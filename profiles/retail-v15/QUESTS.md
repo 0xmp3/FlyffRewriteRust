@@ -25,8 +25,33 @@ chains match V15; other chains may have changed. No captures of retail V15 survi
 | 151-154 | Mercenary 1st job change | `scenario jobchange-mercenary` |
 | 57-66, 163-192 | **all eight 2nd job changes** (Knight, Blade, Jester, Ranger, Ringmaster, Billposter, Psykeeper, Elementor) | verified end to end with no GM help (2026-12-01), after the item spawns of section 2 |
 | 77, 85, 94, 141, 161, 1019, 2003, 2014, 2055, 2060, 2069, 2083, 2085, 2099, 2120, 5016 | a sample of regular quests, levels 1-116 | all complete; several needed `/ci` only because the runner does not farm regular monster drops yet |
+| 5022 | **master change** "Journey to becoming a Master" (Knight 120 -> Knight Master 60) | `scenario master-change` (2026-12-01); see below |
 
-Not tested yet: the Acrobat, Assist and Magician **1st** job changes, and every quest not listed here.
+Not tested yet: the Acrobat, Assist and Magician **1st** job changes, quest 5023 "New Hero" (master 120 -> hero 121,
+same NPC), and every quest not listed here.
+
+### The master change (5022)
+
+There is no automatic master change and no "Master Grade" chain in V15. The Master Grade (1)-(6) quests on
+madrigalinside.com ("[Master Quests] Leila": levels lowered by 10 and climbed back, Master Cloak at the end) are Flyff
+Universe only and exist nowhere in our data.
+
+- **Quest 5022** (`propQuest.inc`): giver and end NPC `MaDa_RedRobeGirl`. To start, level 120. To hand in, level 120 at
+  **99.99% EXP** with **10 Rincruets** (Muffrins, levels 99-104) and **5 Popshifts** (Popcranks, levels 102-105),
+  which are regular monster drops, not quest drops. Reward: 400 skill points.
+- **The job change is in the NPC script**, not the quest (`mada_redrobegirl` #questEndComplete, ported as
+  `content/npc/mada_redrobegirl.lua`). A pro job at 120 and 99.99% becomes its master job, then `InitStat`,
+  `SetLevel(60)` and `AddGPPoint(-120)`. Result: level 60, stats 15, 118 GP.
+- **Skill points:** the 400 are capped by the job's total (`CMover::AddSkillPoint`: Knight/Blade 870, Jester/Ranger
+  910, Ringmaster 902, Billposter/Psykeeper 950, others 1280). A Knight with 658 ends at 870, the same in the C++.
+- **Verified** with the gems farmed from real Muffrins and Popcranks and picked up. GM help: drop rate x10 while
+  farming, EXP rate x1000 to reach 99.99% (there is no set-EXP command; at 120 the overflow is clamped to 99.99%,
+  as in the C++).
+- **Fixed (server):** the client showed 238 GP after the change until a relog (the server had 118). `InitStat`
+  queues a dialog op that sets the GP on the client, while `AddGPPoint` sent its packet at once, so the stale 238
+  arrived last. `AddGPPoint` now waits for the dialog ops when one is queued (`npc/helpers.rs` `add_gp`,
+  `npc/engine.rs`), matching the call order of `ScriptLib.cpp`. Affects the hero change (5023) too.
+- Also open on `MaDa_RedRobeGirl`: master/hero-only request quests (e.g. 2053, 2054: 30 gems for EXP), not tested.
 
 ## 2. Second job change: relics lying on the ground (done)
 

@@ -12,7 +12,7 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -819,8 +819,15 @@ async function serve() {
       if (!existsSync(file)) throw new Error(`no scenario ${pos[0]}`);
       const mod = await import(`${pathToFileURL(file).href}?t=${Date.now()}`);
       const steps = [];
-      const log = (msg, data) => steps.push(data === undefined ? msg : { msg, data });
+      // every step also goes to .dev/agent/scenario.log as it happens (tail it to follow a long run)
+      const liveLog = join(DEV, 'agent', 'scenario.log');
       const started = Date.now();
+      writeFileSync(liveLog, `${new Date().toISOString()} scenario ${pos.join(' ')}\n`);
+      const log = (msg, data) => {
+        steps.push(data === undefined ? msg : { msg, data });
+        const t = ((Date.now() - started) / 1000).toFixed(0).padStart(5);
+        appendFileSync(liveLog, `${t}s ${msg}${data === undefined ? '' : ' ' + JSON.stringify(data)}\n`);
+      };
       try {
         const result = await mod.default({ ...h, log, sleep, settle, page }, { pos: pos.slice(1), flags });
         return { scenario: pos[0], pass: true, ms: Date.now() - started, steps, result };

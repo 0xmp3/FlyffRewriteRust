@@ -51,7 +51,7 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `console [N] [--errors]` | Browser console lines |
 | `sends [N]` | Last messages the client sent to the server |
 | `serverlog [N] [--grep re]` | Tail of `.dev-server.log` |
-| `scenario <name> [args]` / `scenarios` | Runs `scenarios/<name>.mjs`; pass/fail with steps, screenshot on failure |
+| `scenario <name> [args]` / `scenarios` | Runs `scenarios/<name>.mjs`; pass/fail with steps, screenshot on failure. Each step is also appended to `.dev/agent/scenario.log` as it happens (`Get-Content .dev/agent/scenario.log -Wait` to follow a long run: the daemon answers nothing else while a scenario runs) |
 
 On Git Bash, a leading `/` in an argument is rewritten into a Windows path: use `gm`, not `chat /…`.
 
@@ -86,6 +86,10 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   character (`/level`, `/RemoveAllQuest`, `/InvenClear`, a Wooden Sword equipped) and completes the previous quests.
 - `scenario jobchange-second <first quest>`: a whole second job chain plus the job change (163 Knight, 168 Blade,
   57 Jester, 62 Ranger, 173 Billposter, 178 Ringmaster, 183 Psykeeper, 188 Elementor).
+- `scenario master-change [--job Knight] [--drop 10] [--gm-items]`: the master change (quest 5022) at 120: farms the
+  10 Rincruets and 5 Popshifts from real Muffrins and Popcranks (drop rate x10 unless `--drop 1`; only the gems are
+  picked up, by teleporting next to each), reaches 99.99% EXP at EXP rate x1000, plays 5022 with `quest-run --keep`
+  and checks job, level 60, stats 15, 118 GP and the gems taken. `/rates` refuses values above 1000 without a reply.
 - `scenario quest-batch <ids…> | --audit [--levels 1-60] [--limit N] [--resume]`: many quests, verdicts kept in
   `.dev/agent/quest-batch.json` after each one.
 - Probe helpers these use: `d.features.dialog()` now has `newQuestIds` / `currentQuestIds`; `d.features.inventoryUse(slot)`
