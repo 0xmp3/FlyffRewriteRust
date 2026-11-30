@@ -8,6 +8,14 @@
       "after": "QuestItem( MI_KIDLER, II_SYS_SYS_QUE_PROVGOLDHELM, 3000000000, 1 );",
       "insert": "QuestItem( MI_KIDLER, II_SYS_SYS_QUE_GOLDHELM, 3000000000, 1 );",
       "why": "Successor of Hero -Helmet- (Knight) needs the Golden Helmet of Billaon (18169), which no quest drop, monster drop or world chest provides in either source base (madrigalinside.com lists no source either). The quest text says the grave-robber Kidler stole it and hid it; its goal points behind the Darken Quest Office (3842, 4409), where retail probably had an object that the source bases lack. Closest equivalent: Kidler, the quest's kill target, drops it together with the Clue."
+    },
+    {
+      "quest": "QUEST_HEROBLA_TRN2",
+      "id": 169,
+      "file": "propQuest.inc",
+      "after": "SetEndCondItem( -1, 0, 1, II_SYS_SYS_QUE_EARRHEREN, 1, 2987, 4768, 1 );",
+      "insert": "QuestItem( MI_HOPPRE1, II_SYS_SYS_QUE_EARRHEREN, 3000000000, 1 );",
+      "why": "Successor of Hero -Earring- (Blade) needs the Earring of Heren (18171), which no quest drop, monster drop or world chest provides in either source base. The quest only says it is 'hidden somewhere in Heret, in Darkon 3' and has no kill goal; its goal (2987, 4768) is an empty spot in a Small Hoppre field, so retail probably had an object there that the source bases lack. Closest equivalent: the Small Hoppres living at the goal spot drop it (a quest drop: only while 169 is active, at most one)."
     }
   ]
 }
