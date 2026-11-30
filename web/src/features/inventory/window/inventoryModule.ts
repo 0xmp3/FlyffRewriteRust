@@ -547,5 +547,13 @@ export const inventoryModule: FeatureModule = {
         lastUse: use.last,
       };
     });
+    // Agent harness: a double click on bag slot `slot` without pixel hunting (equip, use, open); the real dispatch runs,
+    // so the checks and the sent request are the game's. `false` for an empty slot.
+    addProbeMember(ctx, 'inventoryUse', (slot: number) => {
+      const it = store.getState().container.getAtSlot(slot);
+      if (!it) return false;
+      use.doubleClick(it);
+      return true;
+    });
   },
 };

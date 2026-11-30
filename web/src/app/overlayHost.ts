@@ -299,6 +299,15 @@ export function createOverlayHost(
             return renderer?.drawnQuestMarks ?? [];
           },
           attached: () => layer !== null,
+          /**
+           * The screen rects (CSS pixels) of the objects in `ids` in the frame just drawn, the ones the picker and the target
+           * brackets use; `null` for an object that is not drawn (off screen, culled, not loaded). Agents click their centre.
+           */
+          bounds: (ids: readonly number[]) =>
+            ids.map((id) => {
+              const b = ctx.render?.projectBounds?.(id) ?? null;
+              return b ? { x: b.x, y: b.y, w: b.w, h: b.h } : null;
+            }),
         });
       }
     },

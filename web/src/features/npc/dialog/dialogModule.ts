@@ -298,6 +298,9 @@ export function registerDialog(fc: FeatureContext, menu: MenuFeature): DialogFea
       links: s.shown ? [...s.shown.links.entries()] : [],
       newQuests: s.newQuests.map((q) => q.word),
       currentQuests: s.currentQuests.map((q) => q.word),
+      // the quest ids of the two lists, in the same order (agents pick a quest by id)
+      newQuestIds: s.newQuests.map((q) => q.questId),
+      currentQuestIds: s.currentQuests.map((q) => q.questId),
       stats: { ...stats },
     };
   });

@@ -51,6 +51,12 @@ export interface ProbeEntity {
   readonly drawnPos?: Vec3Tuple;
   /** `true` for a monster that attacks on sight (the red name; `SpawnNpc.active_attack`); absent for every other entity. */
   readonly activeAttack?: boolean;
+  /** What a non-player mover (`kind: 'npc'`, the client's mover kind) is: `monster`, `npc` or `pet` (absent before its visual state). */
+  readonly mover?: 'player' | 'monster' | 'npc' | 'pet';
+  /** The MoverProp / ItemProp / CtrlProp id (absent when unknown). */
+  readonly propId?: number;
+  /** `[hp, maxHp]` of a mover whose maximum the client knows. */
+  readonly hp?: readonly [number, number];
 }
 
 export interface ProbeNet {
