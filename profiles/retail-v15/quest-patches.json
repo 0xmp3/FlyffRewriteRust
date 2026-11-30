@@ -16,6 +16,14 @@
       "after": "SetEndCondItem( -1, 0, 1, II_SYS_SYS_QUE_EARRHEREN, 1, 2987, 4768, 1 );",
       "insert": "QuestItem( MI_HOPPRE1, II_SYS_SYS_QUE_EARRHEREN, 3000000000, 1 );",
       "why": "Successor of Hero -Earring- (Blade) needs the Earring of Heren (18171), which no quest drop, monster drop or world chest provides in either source base. The quest only says it is 'hidden somewhere in Heret, in Darkon 3' and has no kill goal; its goal (2987, 4768) is an empty spot in a Small Hoppre field, so retail probably had an object there that the source bases lack. Closest equivalent: the Small Hoppres living at the goal spot drop it (a quest drop: only while 169 is active, at most one)."
+    },
+    {
+      "quest": "QUEST_HEROPSY_TRN4",
+      "id": 186,
+      "file": "propQuest.inc",
+      "after": "SetEndCondItem( -1, 0, 4, II_SYS_SYS_QUE_TRAOPEREB, 1, 4056, 4458, 1 );",
+      "insert": "QuestItem( MI_CARRIERBOMB3, II_SYS_SYS_QUE_TRAOPEREB, 3000000000, 1 );",
+      "why": "Successor of Hero -Altar- (Psykeeper) needs the Trace of Offerep (18178), 'an ancient relic from the war somewhere in the Eienble Cave in Darkon 2', which no quest drop, monster drop or world chest provides in either source base. No kill goal; the goal (4056, 4458) is an empty spot in the mine among about 20 Captain Carrierbombs. Closest equivalent: the Captain Carrierbombs there drop it (a quest drop: only while 186 is active, at most one)."
     }
   ]
 }

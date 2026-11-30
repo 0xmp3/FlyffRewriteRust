@@ -20,8 +20,8 @@ the item text, old guides), and is marked `data patch` here so it is never taken
 | 151-154 | Mercenary 1st job change | `scenario jobchange-mercenary` |
 | 57-61, 62-66 | Jester, Ranger (2nd job) | no GM help |
 | 173-177, 178-182 | Billposter, Ringmaster (2nd job) | no GM help |
-| 163-167, 168-172 | Knight, Blade (2nd job) | verified with no GM help since the 164 and 169 data patches |
-| 183-187, 188-192 | Psykeeper, Elementor (2nd job) | pass, except the missing items of section 2 |
+| 163-167, 168-172, 183-187 | Knight, Blade, Psykeeper (2nd job) | verified with no GM help since the 164, 169 and 186 data patches |
+| 188-192 | Elementor (2nd job) | pass, except the missing items of section 2 |
 | 77, 85, 94, 141, 161, 1019, 2003, 2014, 2055, 2060, 2069, 2083, 2085, 2099, 2120, 5016 | a sample of regular quests, levels 1-116 | all complete; several needed `/ci` only because the runner does not farm regular monster drops yet |
 
 Not tested yet: the Acrobat, Assist and Magician **1st** job changes, and every quest not listed here.
@@ -35,7 +35,7 @@ only be finished with GM help. Each has a goal position in its quest; retail mos
 | --- | --- | --- | --- | --- | --- |
 | 164 (then 165) | Knight | Golden Helmet of Billaon (18169) | 3842, 4409 | the Clue item: "hidden behind the Quest Office"; the story says the grave-robber Kidler stole it. Nothing stands at the goal spot (Darken, between buildings); madrigalinside.com lists no source either | **data patch** (2026-12-01): Kidler drops it with the Clue (`quest-patches.json`); Knight chain verified with no GM help |
 | 169 (then 170) | Blade | Earring of Heren (18171) | 2987, 4768 | "hidden somewhere in Heret, in Darkon 3"; no kill goal; the goal spot is an empty Small Hoppre field | **data patch** (2026-12-01): Small Hoppres there drop it (`quest-patches.json`); Blade chain verified with no GM help |
-| 186 | Psykeeper | Trace of Offerep (18178) | 4056, 4458 | | todo |
+| 186 | Psykeeper | Trace of Offerep (18178) | 4056, 4458 | "an ancient relic from the war somewhere in the Eienble Cave in Darkon 2"; no kill goal; the goal spot is a mine full of Captain Carrierbombs | **data patch** (2026-12-01): the Captain Carrierbombs there drop it (`quest-patches.json`); Psykeeper chain verified with no GM help |
 | 189 (then 190) | Elementor | Feather of Magic Power (18179) | 2968, 3046 | "made by Lillip from a Luia feather" | todo |
 | 191 | Elementor | Perfume of Lillip (18180) | 2647, 4587 | | todo |
 
