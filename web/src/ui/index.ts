@@ -30,6 +30,7 @@ import { JobWindowsService } from './windows/jobs';
 import { MessengerWindowsService } from './windows/messenger';
 import { CoupleWindowsService } from './windows/couple';
 import { NavWindowsService } from './windows/nav';
+import { OptionsWindowsService } from './windows/options';
 import { NpcWindowsService } from './windows/npc';
 import { PartyWindowsService } from './windows/party';
 import { PetWindowsService } from './windows/pets';
@@ -155,6 +156,8 @@ export type {
 } from './windows/skills/ports';
 export { NpcWindowsService } from './windows/npc';
 export { NavWindowsService, WorldMapLayer } from './windows/nav';
+export { OptionsWindowsService } from './windows/options';
+export type { OptionsWindowPorts, OptionsWindowView } from './windows/options';
 export type {
   CollectingActions,
   CollectingPorts,
@@ -459,6 +462,8 @@ export interface UiApi extends UiPort {
   readonly readable: ReadableWindowsService;
   /** The navigator, the TELE16 teleporter, the inspection window, the collecting panel and the world-map overlay (WP-UI-36). */
   readonly nav: NavWindowsService;
+  /** The options window APP_OPTIONEX (start menu "Option"): `setPorts` from 45 `features/options`. */
+  readonly optionsWindow: OptionsWindowsService;
   /** The character core windows (WP-UI-21): inventory, status, character, motion, the stat confirm; `setPorts`, `statConfirm`. */
   readonly char: CharService;
   /** The NPC dialog and shop windows (WP-UI-24): dialog, shop, buy / sell confirmations, quick sell, the mover menu popup. */
@@ -609,6 +614,10 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
   const npc = new NpcWindowsService({
     wm,
     tooltip,
+    getText: (tid) => host.bundles.texts?.text(tid) ?? '',
+  });
+  const optionsWindow = new OptionsWindowsService({
+    wm,
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
   });
   const nav = new NavWindowsService({
@@ -764,6 +773,7 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     // ---- mini-games (ui-minigames, M7)
     minigame,
     nav,
+    optionsWindow,
     trade,
     vendor,
     readable,

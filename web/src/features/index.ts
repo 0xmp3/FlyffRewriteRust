@@ -8,6 +8,7 @@ export { NPC_M4_FEATURE_MODULES } from './npcM4';
 export { ITEMS_M4_FEATURE_MODULES } from './itemsM4';
 export { ITEMUSE_M4_FEATURE_MODULES } from './itemuseM4';
 export { PVP_M5_FEATURE_MODULES } from './pvpM5';
+export { OPTIONS_M8_FEATURE_MODULES } from './optionsM8';
 export { SKILL_WINDOWS_M5_FEATURE_MODULES } from './skillWindowsM5';
 export { ACTIONSLOT_M5_FEATURE_MODULES } from './actionslotM5';
 export { PARTY_M5_FEATURE_MODULES } from './partyM5';
