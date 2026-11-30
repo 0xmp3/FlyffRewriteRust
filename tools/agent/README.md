@@ -86,7 +86,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   character (`/level`, `/RemoveAllQuest`, `/InvenClear`, a Wooden Sword equipped) and completes the previous quests.
 - `scenario jobchange-second <first quest>`: a whole second job chain plus the job change (163 Knight, 168 Blade,
   57 Jester, 62 Ranger, 173 Billposter, 178 Ringmaster, 183 Psykeeper, 188 Elementor).
-- `scenario master-change [--job Knight] [--drop 10] [--gm-items]`: the master change (quest 5022) at 120: farms the
+- `scenario master-change [--hero] [--job Knight] [--drop 10] [--rounds N] [--gm-items]`: the master change (quest
+  5022; `--hero`: the hero change, quest 5023, from the master at 120, gems from Meteonyker and Cyclops X) at 120: farms the
   10 Rincruets and 5 Popshifts from real Muffrins and Popcranks (drop rate x10 unless `--drop 1`; only the gems are
   picked up, by teleporting next to each), reaches 99.99% EXP at EXP rate x1000, plays 5022 with `quest-run --keep`
   and checks job, level 60, stats 15, 118 GP and the gems taken. `/rates` refuses values above 1000 without a reply.

@@ -26,11 +26,11 @@ chains match V15; other chains may have changed. No captures of retail V15 survi
 | 57-66, 163-192 | **all eight 2nd job changes** (Knight, Blade, Jester, Ranger, Ringmaster, Billposter, Psykeeper, Elementor) | verified end to end with no GM help (2026-12-01), after the item spawns of section 2 |
 | 77, 85, 94, 141, 161, 1019, 2003, 2014, 2055, 2060, 2069, 2083, 2085, 2099, 2120, 5016 | a sample of regular quests, levels 1-116 | all complete; several needed `/ci` only because the runner does not farm regular monster drops yet |
 | 5022 | **master change** "Journey to becoming a Master" (Knight 120 -> Knight Master 60) | `scenario master-change` (2026-12-01); see below |
+| 5023 | **hero change** "New Hero" (Knight Master 120 -> Knight Hero 121) | `scenario master-change --hero` (2026-12-01); see below |
 
-Not tested yet: the Acrobat, Assist and Magician **1st** job changes, quest 5023 "New Hero" (master 120 -> hero 121,
-same NPC), and every quest not listed here.
+Not tested yet: the Acrobat, Assist and Magician **1st** job changes, and every quest not listed here.
 
-### The master change (5022)
+### The master and hero changes (5022, 5023)
 
 There is no automatic master change and no "Master Grade" chain in V15. The Master Grade (1)-(6) quests on
 madrigalinside.com ("[Master Quests] Leila": levels lowered by 10 and climbed back, Master Cloak at the end) are Flyff
@@ -51,6 +51,12 @@ Universe only and exist nowhere in our data.
   queues a dialog op that sets the GP on the client, while `AddGPPoint` sent its packet at once, so the stale 238
   arrived last. `AddGPPoint` now waits for the dialog ops when one is queued (`npc/helpers.rs` `add_gp`,
   `npc/engine.rs`), matching the call order of `ScriptLib.cpp`. Affects the hero change (5023) too.
+- **Quest 5023 "New Hero"**: same NPC; a master at 120 and 99.99% EXP hands in **5 Dragon Hearts** and **10 Dragon
+  Teeth** (Meteonyker, world 203) and **10 Mysterious Eyeballs** (Cyclops X, world 203). The dialogue asks for 10
+  Dragon Hearts; the quest data (what the game checks) says 5. No quest reward; the script makes the master the hero
+  of its job at level 121 (EXP 0), keeps the stats and adds 15 GP. **Verified** with every gem farmed from real kills
+  (drop rate x30: the Meteonykers respawn slowly and Dragon Heart is about 3.3% per kill at x1; Red Meteonyker,
+  the other Dragon Heart source, spawns nowhere).
 - Also open on `MaDa_RedRobeGirl`: master/hero-only request quests (e.g. 2053, 2054: 30 gems for EXP), not tested.
 
 ## 2. Second job change: relics lying on the ground (done)
