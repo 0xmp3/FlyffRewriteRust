@@ -26,9 +26,11 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `status` | Client state, network, session |
 | `login [--slot N] [--force]` | Logs in and enters the world, waits until assets settle, returns `state` |
 | `relog` | A fresh page + login (what a real relog does; the server reloads the character) |
+| `reload` | Reloads the page and waits for the resumed session (a player's F5) |
 | `newchar --name X [--pin 1234]` | Creates a character from character select |
 | `state [--near N]` | Self, base stats, gold, nearest entities with distance, open windows, recent chat, net, render counters |
 | `stores` / `store <name>` | Any client store as JSON (`self`, `party`, `events`, …) |
+| `labels [--grep re]` | Texts the overlay drew last frame (names, `[structure]` lines, balloons) with screen positions |
 | `ui [--all]` | Visible windows and their controls by the original `WIDC_*` names, with texts, disabled/checked flags |
 | `click <WIDC_NAME> [--app N]` | Real mouse click on a control |
 | `type <WIDC_NAME> <text>` | Replaces an edit box's text |
@@ -50,6 +52,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 `h.state()`, `h.gm({ pos: [...] })`, … plus `h.log(msg, data)` and `h.page` (Playwright). Throwing fails it.
 
 - `stat-persists-relog [stat] [value]`: a GM stat change survives a relog.
+- `npc-structure-labels`: NPC role lines read `[General]`, not `[8]` or `[]`, after login and after a reload.
 
 ## Notes
 

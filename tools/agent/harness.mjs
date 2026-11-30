@@ -4,7 +4,7 @@
 //
 //   node tools/agent/harness.mjs <command> [args] [--flags]      (the daemon starts on the first call)
 //
-// Commands: status | login [--slot N] [--account A --password P] | relog | state [--near N] | store <name> | stores
+// Commands: status | login [--slot N] [--account A --password P] | relog | reload | labels [--grep re] | state [--near N] | store <name> | stores
 //           chat <text> | key <Key> [Key...] | eval <js expression> | shot [name] [--nohud] | console [N] [--errors]
 //           sends [N] | serverlog [N] [--grep re] | wait <ms> | scenario <name> | scenarios | stop
 // Env: FLYFF_URL (http://127.0.0.1:5173), FLYFF_AGENT_PORT (5199), FLYFF_AGENT_HEADED=1, FLYFF_AGENT_BROWSER (msedge|chrome)
@@ -305,6 +305,24 @@ async function serve() {
       const box = (await h.ui()).find((w) => w.app === 500);
       if (box) throw new Error(`character creation refused: ${box.text}`);
       return { name, session: await probe(() => window.__flyffDebug.session()) };
+    },
+
+    /** The texts the overlay drew last frame (names, `[structure]` lines, balloons) with screen positions; `--grep re` filters. */
+    async labels({ flags = {} } = {}) {
+      await probe(() => window.__flyffDebug.overlay?.texts()); // the first call switches the recording on
+      await sleep(250);
+      let texts = await probe(() => window.__flyffDebug.overlay?.texts() ?? []);
+      if (flags.grep) texts = texts.filter((t) => new RegExp(flags.grep, 'i').test(t.text));
+      return texts.map((t) => ({ text: t.text, x: Math.round(t.x), y: Math.round(t.y) }));
+    },
+
+    /** Reloads the page and waits for the resumed session (what a player gets after F5). */
+    async reload() {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitFor(() => page.evaluate(() => typeof window.__flyffDebug?.state === 'function'), 30_000, 'probe');
+      await waitFor(async () => (await gameState()) === 'InGame', 60_000, 'InGame after reload');
+      await settle();
+      return h.state();
     },
 
     async stores() {
