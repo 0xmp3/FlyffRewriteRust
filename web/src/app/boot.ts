@@ -39,6 +39,7 @@ import { installRenderHost } from './renderHost';
 import { installGameSim } from './simHost';
 import { loadSimInputs } from './simInputs';
 import { installedWatchdog } from './watchdog';
+import { installAgentProbe } from '../debug/agentProbe';
 
 /** Retry delays of `GET /api/bootstrap` (Plan/40 section 3.1 B1a). */
 export const BOOTSTRAP_RETRY_MS: readonly number[] = [1000, 2000, 4000];
@@ -333,6 +334,7 @@ export async function start(
   // the keyboard and pointer of the game (43): the key router on `window`, the pointer handlers on the `#world` canvas
   installInputHost(ctx, { canvas: renderHost.canvas });
   installProbe(ctx.probe);
+  installAgentProbe(ctx, import.meta.env.DEV || new URLSearchParams(location.search).get('e2e') === '1');
   installedWatchdog()?.attach({
     recovery: ctx.recovery,
     loop: ctx.loop,

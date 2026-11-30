@@ -89,3 +89,6 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+
+# local dev server log (start-flyff-rust.ps1, tools/agent serverlog)
+/.dev-server.log

@@ -1,0 +1,16 @@
+{
+  "name": "flyff-agent-harness",
+  "private": true,
+  "type": "module",
+  "description": "Headless browser harness so an agent can drive and inspect the web client through window.__flyffDebug",
+  "packageManager": "pnpm@12.11.2",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "agent": "node harness.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}
