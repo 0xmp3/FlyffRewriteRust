@@ -205,6 +205,18 @@ export default async function (h, { pos, flags = {} }) {
       ok = await hunt(d.mover, have, `collect ${it.num} ${itemName(item)} from ${moverName(d.mover)}`);
       if (ok) break;
     }
+    // an item lying on the ground (a respawn line of type item, e.g. the 2nd job relics): go to the item's goal position
+    // and pick it up like a player
+    if (!ok && it.goal && it.goal.x > 0 && it.goal.z > 0) {
+      for (let tries = 0; tries < 3 && !ok; tries++) {
+        await gm('teleport', (await self()).worldId || 1, it.goal.x, it.goal.z - 3);
+        await sleep(2500);
+        const loot = await h.loot({ flags: { range: 20 } });
+        ok = await have();
+        step(`pick up ${itemName(item)} at its goal (${it.goal.x}, ${it.goal.z})`, { taken: loot.taken.map((t) => t.prop), ok });
+        if (!ok) await sleep(5000); // someone took it: it respawns
+      }
+    }
     if (!ok) {
       const n = it.num - (await invCount(item));
       await gm('createitem', item, n);

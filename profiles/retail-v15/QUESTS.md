@@ -18,26 +18,31 @@ the item text, old guides), and is marked `data patch` here so it is never taken
 | Quests | What | Notes |
 | --- | --- | --- |
 | 151-154 | Mercenary 1st job change | `scenario jobchange-mercenary` |
-| 57-61, 62-66 | Jester, Ranger (2nd job) | no GM help |
-| 173-177, 178-182 | Billposter, Ringmaster (2nd job) | no GM help |
-| 163-167, 168-172, 183-187 | Knight, Blade, Psykeeper (2nd job) | verified with no GM help since the 164, 169 and 186 data patches |
-| 188-192 | Elementor (2nd job) | pass, except the missing items of section 2 |
+| 57-66, 163-192 | **all eight 2nd job changes** (Knight, Blade, Jester, Ranger, Ringmaster, Billposter, Psykeeper, Elementor) | verified end to end with no GM help (2026-12-01), after the item spawns of section 2 |
 | 77, 85, 94, 141, 161, 1019, 2003, 2014, 2055, 2060, 2069, 2083, 2085, 2099, 2120, 5016 | a sample of regular quests, levels 1-116 | all complete; several needed `/ci` only because the runner does not farm regular monster drops yet |
 
 Not tested yet: the Acrobat, Assist and Magician **1st** job changes, and every quest not listed here.
 
-## 2. Second job change: quest items with no source (priority)
+## 2. Second job change: relics lying on the ground (done)
 
-These items exist nowhere in the VS19 or VS22 data (no quest drop, no monster drop, no world chest), so the chain can
-only be finished with GM help. Each has a goal position in its quest; retail most likely had a chest or object there.
+Five relics of the 2nd job quests exist nowhere in the VS19 or VS22 data. In Flyff Universe they **lie on the ground**
+at fixed spots (madrigalinside.com "Spawn Locations"; "No monster drops this item"), and those spots match each
+quest's own goal position. Restored as item respawn lines in `World/WdMadrigal/WdMadrigal.rgn` (one item, back 60 s
+after pickup), through `quest-patches.json`. All four chains verified picking them up like a player.
 
-| Quest | Chain | Item | Goal (world 1) | Hint | Status |
+| Quest | Chain | Item | Spawn (Flyff Universe) | Quest goal | Status |
 | --- | --- | --- | --- | --- | --- |
-| 164 (then 165) | Knight | Golden Helmet of Billaon (18169) | 3842, 4409 | the Clue item: "hidden behind the Quest Office"; the story says the grave-robber Kidler stole it. Nothing stands at the goal spot (Darken, between buildings); madrigalinside.com lists no source either | **data patch** (2026-12-01): Kidler drops it with the Clue (`quest-patches.json`); Knight chain verified with no GM help |
-| 169 (then 170) | Blade | Earring of Heren (18171) | 2987, 4768 | "hidden somewhere in Heret, in Darkon 3"; no kill goal; the goal spot is an empty Small Hoppre field | **data patch** (2026-12-01): Small Hoppres there drop it (`quest-patches.json`); Blade chain verified with no GM help |
-| 186 | Psykeeper | Trace of Offerep (18178) | 4056, 4458 | "an ancient relic from the war somewhere in the Eienble Cave in Darkon 2"; no kill goal; the goal spot is a mine full of Captain Carrierbombs | **data patch** (2026-12-01): the Captain Carrierbombs there drop it (`quest-patches.json`); Psykeeper chain verified with no GM help |
-| 189 (then 190) | Elementor | Feather of Magic Power (18179) | 2968, 3046 | "made by Lillip from a Luia feather" | todo |
-| 191 | Elementor | Perfume of Lillip (18180) | 2647, 4587 | | todo |
+| 164 (then 165) | Knight | Golden Helmet of Billaon (18169) | 3840, 4408 (behind the Darken Quest Office) | 3842, 4409 | **data patch**, verified |
+| 169 (then 170) | Blade | Earring of Heren (18171) | 2984, 4768 (Heret, Darkon 3) | 2987, 4768 | **data patch**, verified |
+| 186 | Psykeeper | Trace of Offerep (18178) | 4056, 4460 (Eienble Cave, Darkon 2) | 4056, 4458 | **data patch**, verified |
+| 189 (then 190) | Elementor | Feather of Magic Power (18179) | 2964, 3040 | 2968, 3046 | **data patch**, verified |
+| 191 | Elementor | Perfume of Lillip (18180) | 2652, 4584 | 2647, 4587 | **data patch**, verified |
+
+History: 164, 169 and 186 were first patched as monster drops (Kidler, Small Hoppre, Captain Carrierbomb); replaced
+the same day once the Flyff Universe spawn data showed the real mechanism. The respawn time (60 s) is a guess.
+
+**Lead for section 5:** other quest items with "no known source" may be ground spawns too. Check their
+madrigalinside.com pages first (the coordinates are in the page source, `madrigalinside['locations'][<id>]`).
 
 ## 3. NPCs that stand nowhere (the quest cannot start or end)
 
@@ -136,6 +141,6 @@ The audit knows quest drops, monster drops (propMoverEx.inc), quest rewards and 
 - The runner does not farm regular (low-rate) monster drops: it creates them with `/ci` and says so.
 - It does not click `SetEndCondDialog` keys (the end check ignores them, as in the original, where `m_bDialog` is only
   shown in the quest window).
-- A server/client position desync (11-80 m), seen 2-3 times per job-change chain, mostly right after a teleport away
+- A server/client position desync (11-80 m), now 1-4 times per job-change chain, mostly right after a teleport away
   from a fight makes NPC requests fail silently; `goto` detects, repairs and
   logs it. Root cause unknown; it could hit real players.

@@ -21,7 +21,9 @@ came only from `Event.lua`. GM rate commands still change them live.
 
 The quest status list (what works, what needs data or a fix, one quest at a time) is [QUESTS.md](QUESTS.md).
 
-Quest data the source bases lack is patched, not shipped: the quest files themselves (VS19's, in `.dev/overrides/`)
-are game data and stay out of the repo. `quest-patches.json` lists each patch (the quest, the anchor line, the line
-to insert and why); `apply-quest-patches.mjs` applies them to `.dev/overrides/propQuest*.inc` on every start
-(idempotent; each inserted line ends with a `// retail-v15 data patch` comment). `--check` reports without writing.
+Quest data the source bases lack is patched, not shipped: the game files themselves (VS19's quest files and the VS22
+world files) stay out of the repo. `quest-patches.json` lists each patch (a line inserted into a quest block, or a
+respawn line appended to a world's `.rgn`, e.g. an item lying on the ground) with the reason and the source.
+`apply-quest-patches.mjs` rebuilds every patched file in `.dev/overrides/` from a pristine copy
+(`.dev/overrides-pristine/`) on each start, so removing a patch from the JSON removes it from the game. Each added line
+ends with a `// retail-v15 data patch` comment; `--check` reports whether the overrides match without writing.

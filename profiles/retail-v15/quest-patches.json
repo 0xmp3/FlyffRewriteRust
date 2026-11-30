@@ -1,29 +1,46 @@
 {
-  "about": "Data patches for quests whose data is incomplete in the VS19 / VS22 source bases. Applied to the quest files in .dev/overrides by apply-quest-patches.mjs (the game data itself is not in the repo). Each entry is listed in QUESTS.md with status 'data patch'.",
+  "about": "Data patches for quests whose data is incomplete in the VS19 / VS22 source bases. apply-quest-patches.mjs rebuilds each patched file in .dev/overrides from a pristine copy (.dev/overrides-pristine) on every run, so removing a patch here removes it from the game too. The game data itself is not in the repo. Each patch is listed in QUESTS.md with status 'data patch'.",
+  "sources": "Item spawn positions: madrigalinside.com item pages ('Spawn Locations', Flyff Universe data; 'No monster drops this item'). They match the quests' own goal positions.",
   "patches": [
     {
-      "quest": "QUEST_HEROKNI_TRN2",
+      "kind": "rgn-respawn",
       "id": 164,
-      "file": "propQuest.inc",
-      "after": "QuestItem( MI_KIDLER, II_SYS_SYS_QUE_PROVGOLDHELM, 3000000000, 1 );",
-      "insert": "QuestItem( MI_KIDLER, II_SYS_SYS_QUE_GOLDHELM, 3000000000, 1 );",
-      "why": "Successor of Hero -Helmet- (Knight) needs the Golden Helmet of Billaon (18169), which no quest drop, monster drop or world chest provides in either source base (madrigalinside.com lists no source either). The quest text says the grave-robber Kidler stole it and hid it; its goal points behind the Darken Quest Office (3842, 4409), where retail probably had an object that the source bases lack. Closest equivalent: Kidler, the quest's kill target, drops it together with the Clue."
+      "file": "World/WdMadrigal/WdMadrigal.rgn",
+      "item": "Golden Helmet of Billaon (18169)",
+      "line": "respawn7 4 18169 3840.000000 59.000000 4408.000000 1 60 0 3837 4405 3843 4411 1 30 1 24 1 1 2 0.000000 -1 0 0",
+      "why": "Successor of Hero -Helmet- (Knight). The item lies on the ground behind the Darken Quest Office (the Clue item: 'hidden behind the Quest Office'; quest goal 3842, 4409; Flyff Universe spawn 3840, 4408). No respawn line for it in either source base."
     },
     {
-      "quest": "QUEST_HEROBLA_TRN2",
+      "kind": "rgn-respawn",
       "id": 169,
-      "file": "propQuest.inc",
-      "after": "SetEndCondItem( -1, 0, 1, II_SYS_SYS_QUE_EARRHEREN, 1, 2987, 4768, 1 );",
-      "insert": "QuestItem( MI_HOPPRE1, II_SYS_SYS_QUE_EARRHEREN, 3000000000, 1 );",
-      "why": "Successor of Hero -Earring- (Blade) needs the Earring of Heren (18171), which no quest drop, monster drop or world chest provides in either source base. The quest only says it is 'hidden somewhere in Heret, in Darkon 3' and has no kill goal; its goal (2987, 4768) is an empty spot in a Small Hoppre field, so retail probably had an object there that the source bases lack. Closest equivalent: the Small Hoppres living at the goal spot drop it (a quest drop: only while 169 is active, at most one)."
+      "file": "World/WdMadrigal/WdMadrigal.rgn",
+      "item": "Earring of Heren (18171)",
+      "line": "respawn7 4 18171 2984.000000 48.800000 4768.000000 1 60 0 2981 4765 2987 4771 1 30 1 24 1 1 2 0.000000 -1 0 0",
+      "why": "Successor of Hero -Earring- (Blade): 'hidden somewhere in Heret, in Darkon 3' (quest goal 2987, 4768; Flyff Universe spawn 2984, 4768)."
     },
     {
-      "quest": "QUEST_HEROPSY_TRN4",
+      "kind": "rgn-respawn",
       "id": 186,
-      "file": "propQuest.inc",
-      "after": "SetEndCondItem( -1, 0, 4, II_SYS_SYS_QUE_TRAOPEREB, 1, 4056, 4458, 1 );",
-      "insert": "QuestItem( MI_CARRIERBOMB3, II_SYS_SYS_QUE_TRAOPEREB, 3000000000, 1 );",
-      "why": "Successor of Hero -Altar- (Psykeeper) needs the Trace of Offerep (18178), 'an ancient relic from the war somewhere in the Eienble Cave in Darkon 2', which no quest drop, monster drop or world chest provides in either source base. No kill goal; the goal (4056, 4458) is an empty spot in the mine among about 20 Captain Carrierbombs. Closest equivalent: the Captain Carrierbombs there drop it (a quest drop: only while 186 is active, at most one)."
+      "file": "World/WdMadrigal/WdMadrigal.rgn",
+      "item": "Trace of Offerep (18178)",
+      "line": "respawn7 4 18178 4056.000000 59.000000 4460.000000 1 60 0 4053 4457 4059 4463 1 30 1 24 1 1 2 0.000000 -1 0 0",
+      "why": "Successor of Hero -Altar- (Psykeeper): 'somewhere in the Eienble Cave in Darkon 2' (quest goal 4056, 4458; Flyff Universe spawn 4056, 4460)."
+    },
+    {
+      "kind": "rgn-respawn",
+      "id": 189,
+      "file": "World/WdMadrigal/WdMadrigal.rgn",
+      "item": "Feather of Magic Power (18179)",
+      "line": "respawn7 4 18179 2964.000000 99.000000 3040.000000 1 60 0 2961 3037 2967 3043 1 30 1 24 1 1 2 0.000000 -1 0 0",
+      "why": "Successor of Hero -Feather- (Elementor) (quest goal 2968, 3046; Flyff Universe spawn 2964, 3040)."
+    },
+    {
+      "kind": "rgn-respawn",
+      "id": 191,
+      "file": "World/WdMadrigal/WdMadrigal.rgn",
+      "item": "Perfume of Lillip (18180)",
+      "line": "respawn7 4 18180 2652.000000 63.000000 4584.000000 1 60 0 2649 4581 2655 4587 1 30 1 24 1 1 2 0.000000 -1 0 0",
+      "why": "Successor of Hero -Altar- (Elementor) (quest goal 2647, 4587; Flyff Universe spawn 2652, 4584)."
     }
   ]
 }
