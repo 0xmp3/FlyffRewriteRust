@@ -260,10 +260,21 @@ fn object_name(g: &Game, id: ObjId) -> String {
     if let Some(p) = m.player() {
         return p.ident.name.clone();
     }
+    if let Some(name) = npc_name(g, m) {
+        return name.to_owned();
+    }
     g.data
         .mover(m.prop_id())
         .map(|p| p.name.clone())
         .unwrap_or_default()
+}
+
+/// The `character.inc` name of an NPC (`Mustang`), the one players see; `None` for other movers and for NPCs without
+/// a definition or with an empty name (their prop name, e.g. `Male NPC`, is all there is).
+fn npc_name<'g>(g: &'g Game, m: &Mover) -> Option<&'g str> {
+    let def = g.data.npc(&m.npc()?.character_key)?;
+    let name = def.name.trim();
+    (!name.is_empty()).then_some(name)
 }
 
 // ---- LayerList ----------------------------------------------------------------------------------------------------
@@ -469,10 +480,11 @@ fn find_hits(g: &Game, text: &str) -> Vec<FindHit> {
         .filter(|(id, p)| number == Some(*id) || match_rank(&p.name.to_lowercase(), &q).is_some())
         .map(|(id, _)| id)
         .collect();
-    // an NPC is also found by its `character.inc` key
+    // an NPC is also found by its `character.inc` key (exact) and by the name players see (its prop name is generic)
     let by_key = |m: &Mover| {
         m.npc()
             .is_some_and(|n| !n.character_key.is_empty() && n.character_key.to_lowercase() == q)
+            || npc_name(g, m).is_some_and(|name| match_rank(&name.to_lowercase(), &q).is_some())
     };
     for id in store.ids() {
         if out.len() >= FIND_LIMIT {
