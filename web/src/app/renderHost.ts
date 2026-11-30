@@ -40,7 +40,7 @@ import type {
   WorldRenderer,
 } from '../render';
 import type { TextureNotFoundError } from '../render/gl/textures';
-import type { tierPreset } from '../render/quality';
+import type { RenderOptions, tierPreset } from '../render/quality';
 import type { CameraState, GaugeState, Vec3LH, WorldRenderDesc } from '../render/types';
 import type { createManagerPorts } from '../render/world/managerPorts';
 import type { DecorSink } from '../render/objects/decor';
@@ -49,7 +49,7 @@ import { FUEL_GAUGE_MAX, flightOf } from '../game/flight';
 import { OBJSTAF as STAF } from '../game/world/constants';
 import type { createWorldRegistry } from '../render/world/ports';
 import { Prio } from '../workers/priority';
-import { startTier } from './capabilities';
+import { explicitTier } from './capabilities';
 import type { ClientContext } from './context';
 import { qaCamera } from './qaHooks';
 import { createOverlayHost, type OverlayChunk, type OverlayHost } from './overlayHost';
@@ -233,6 +233,7 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
   const life = { disposed: false };
   const isDisposed = (): boolean => life.disposed;
   let removeResize: (() => void) | null = null;
+  let removeOptions: (() => void) | null = null;
   const outPos: [number, number, number] = [0, 0, 0];
 
   const fetchTexture = async (
@@ -408,20 +409,39 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
         },
       });
       const dpr = typeof window === 'object' ? window.devicePixelRatio : 1;
-      // Medium (the original options) on every device; `?tier=low|medium|high` is the player's choice (owner 2026-10-29)
-      const tier = startTier(
+      // the saved `render` options (Medium, the original options, until the player changes them in the options window);
+      // `?tier=low|medium|high` in the address overrides them for this page (owner 2026-10-29)
+      const optionsStore = defineOptionsStore(ctx.stores.registry);
+      const urlTier = explicitTier(
         options.search ?? (typeof location === 'object' ? location.search : ''),
       );
+      const startOptions = urlTier
+        ? c.tierPreset(urlTier, dpr)
+        : { ...optionsStore.getState().render };
       ctx.log.info(
         'render',
-        `the renderer starts in the ${tier} tier (device pixel ratio ${String(dpr)})`,
+        `the renderer starts in the ${startOptions.tier} tier${urlTier ? ' (address)' : ''} (device pixel ratio ${String(dpr)})`,
       );
-      advise(tier);
-      await r.init(canvas, c.tierPreset(tier, dpr), ctx.features);
+      advise(startOptions.tier);
+      await r.init(canvas, startOptions, ctx.features);
       if (isDisposed()) {
         r.dispose();
         return;
       }
+      // live changes of the options window: only the fields that changed are applied, so an address override keeps the rest
+      let applied = startOptions;
+      removeOptions?.();
+      removeOptions = optionsStore.subscribe((state, prev) => {
+        if (state.render === prev.render) return;
+        const patch: Partial<RenderOptions> = {};
+        for (const key of Object.keys(state.render) as (keyof RenderOptions)[]) {
+          if (state.render[key] !== prev.render[key])
+            Object.assign(patch, { [key]: state.render[key] });
+        }
+        if (Object.keys(patch).length === 0) return;
+        applied = { ...applied, ...patch };
+        r.setOptions(applied);
+      });
       // the 2-D layer above the world canvas, after the device exists (its size and stacking follow the canvas); names and
       // balloons are cosmetic: a failure leaves the world running
       try {
@@ -633,6 +653,8 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
       life.disposed = true;
       removeResize?.();
       removeResize = null;
+      removeOptions?.();
+      removeOptions = null;
       overlay?.dispose();
       overlay = null;
       renderer?.dispose();

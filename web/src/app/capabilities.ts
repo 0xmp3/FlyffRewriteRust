@@ -88,8 +88,13 @@ export function proposeQualityTier(
  * `medium` (the original options). Never derived from the device (owner 2026-10-29); `search` is `location.search`.
  */
 export function startTier(search: string): QualityTier {
+  return explicitTier(search) ?? 'medium';
+}
+
+/** The `tier` parameter of the page address when it is exactly `low`, `medium` or `high`, else `null` (no override). */
+export function explicitTier(search: string): QualityTier | null {
   const t = new URLSearchParams(search).get('tier');
-  return t === 'low' || t === 'medium' || t === 'high' ? t : 'medium';
+  return t === 'low' || t === 'medium' || t === 'high' ? t : null;
 }
 
 function navigatorOf(env: ProbeEnv): NavLike | undefined {
