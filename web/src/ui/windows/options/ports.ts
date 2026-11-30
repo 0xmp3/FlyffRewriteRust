@@ -24,6 +24,13 @@ export interface OptionsWindowView {
   readonly ignoreNpcDialogue: boolean;
   /** The page shows the whole screen (the browser's Fullscreen API stands in for `m_bStartFullScreen`). */
   readonly fullscreen: boolean;
+  /** The sliders: `m_nSfxLevel` 0..5 ("item effect"), `m_bSFXRenderOff` ("BG effect", off = the other players' skill effects). */
+  readonly sfxLevel: number;
+  readonly sfxRenderOff: boolean;
+  /** `m_fGamma`, `m_nOverBright`, `m_fContrast` (the colour ramp). */
+  readonly gamma: number;
+  readonly bright: number;
+  readonly contrast: number;
   // ---- Game (APP_OPTEX_GAME12) ----
   readonly trade: boolean;
   readonly whisper: boolean;
@@ -37,6 +44,9 @@ export interface OptionsWindowView {
   /** `m_nWindowAlpha != 255`. */
   readonly translucent: boolean;
   readonly battleBgm: boolean;
+  /** The volume sliders, 0..10 (`m_fEffectVolume * 10`, `m_fBGMVolume * 10`). */
+  readonly sfxStep: number;
+  readonly bgmStep: number;
   readonly autoAttack: boolean;
   /** `PVPCONFIRM_MODE` is NOT set on the own mover (duel requests are accepted). */
   readonly acceptPvp: boolean;
@@ -79,6 +89,11 @@ const NULL_VIEW: OptionsWindowView = {
   offTarget: false,
   ignoreNpcDialogue: false,
   fullscreen: false,
+  sfxLevel: 5,
+  sfxRenderOff: false,
+  gamma: 1,
+  bright: 10,
+  contrast: 1,
   trade: true,
   whisper: true,
   party: true,
@@ -88,6 +103,8 @@ const NULL_VIEW: OptionsWindowView = {
   guide: true,
   translucent: false,
   battleBgm: false,
+  sfxStep: 10,
+  bgmStep: 5,
   autoAttack: true,
   acceptPvp: true,
   allowInspect: true,
