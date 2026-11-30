@@ -426,7 +426,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         dec: Dec::Port,
         needs_self: true,
         item_ok: false,
-        usage: "<player> or <worldId> <x> <z> or <worldId> <regionKey>",
+        usage: "<player> or <worldId> <x> [y] <z> or <worldId> <regionKey>",
         help: "Teleport to a player, to world x z, or to a world region key",
         milestone: 2,
         handler: Some(cmd::move_::teleport),

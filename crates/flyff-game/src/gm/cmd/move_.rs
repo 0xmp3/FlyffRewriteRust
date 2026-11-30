@@ -30,7 +30,7 @@ fn go(
     }
 }
 
-/// Row 28 `/teleport (te)`: `<player>`, `<worldId> <x> <z>` or `<worldId> <regionKey>`.
+/// Row 28 `/teleport (te)`: `<player>`, `<worldId> <x> <z>`, `<worldId> <x> <y> <z>` (fork) or `<worldId> <regionKey>`.
 pub fn teleport(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     let me = cx.self_player.ok_or(CmdError::NeedsSelf)?;
     let first = args.token().to_owned();
@@ -66,7 +66,17 @@ pub fn teleport(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     let second = args.token().to_owned();
     if args.token_is_number() {
         let x = c_atoi(second.as_bytes());
-        let z = args.number();
+        let mut z = args.number();
+        // fork extension: `<worldId> <x> <y> <z>` keeps the height (an NPC on a structure, e.g. the hero altars, stands
+        // far above the terrain the two-number form lands on); y 0 still means "on the ground"
+        let mut y = 0.0_f32;
+        if let Some(third) = args.rest_raw().split_whitespace().next()
+            && let Ok(v) = third.parse::<i32>()
+        {
+            y = z as f32;
+            z = v;
+            let _ = args.number();
+        }
         if x <= 0 || z <= 0 {
             return Ok(CmdDone::default());
         }
@@ -78,7 +88,7 @@ pub fn teleport(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
             cx,
             me,
             world,
-            Vec3::new(x as f32, 0.0, z as f32),
+            Vec3::new(x as f32, y, z as f32),
             layer,
             ReplaceKind::Normal,
         );
