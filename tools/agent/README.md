@@ -60,6 +60,13 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `render-options-live`: object range, object detail and terrain view change the frame live and apply at start.
 - `options-window`: both tabs of the options window with real clicks (store, mode bits, drawn names).
 - `options-sliders`: the seven sliders with drags and bar clicks (render options, audio engine).
+- `kill-timing [maxMs] [job] [level] [monster] [x z]`: attacks an on-screen monster with real clicks and records
+  HP, Damage messages, swing requests and the drop every 30 ms; fails when the drop comes later than `maxMs` after
+  HP 0. Turn GM `onekill` off first; `FLYFF_KILL_STR=n` in the daemon's environment lowers STR for longer fights.
+- `jobchange-mercenary`: the retail Mercenary job-change quest chain through the real NPC dialogs (needs
+  `features.fast_jobchange = false`, as in `profiles/retail-v15`); resets the character to a level 15 vagrant first.
+  NPC dialogs are driven with `d.features.npcMenuRun(0, npcId)`, `d.features.dialog()` and
+  `d.features.dialogAct({ kind: 'answer' | 'key' | 'quest' | 'link' | 'next', ... })`.
 
 ## Notes
 

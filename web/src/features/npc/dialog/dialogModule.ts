@@ -301,5 +301,14 @@ export function registerDialog(fc: FeatureContext, menu: MenuFeature): DialogFea
       stats: { ...stats },
     };
   });
+  // Agent harness: what a click in the window does, without pixel hunting. `next` turns the page; the others go
+  // through `actions.click`, so the throttle and the sent `ScriptDlg` are the real ones.
+  addProbeMember(ctx, 'dialogAct', (click: DialogClick | { readonly kind: 'next' }) => {
+    if (click.kind === 'next') {
+      actions.next();
+      return true;
+    }
+    return actions.click(click);
+  });
   return feature;
 }

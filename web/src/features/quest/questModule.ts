@@ -644,6 +644,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
     });
     return {
       available,
+      load: { decided, requested, loggedIn: ctx.bundles.isLoggedIn },
       count: bundle()?.quests.length ?? 0,
       ids: [...defs().keys()],
       appletAvailable: ui?.wm.applets.isAvailable(APP_QUEST_EX_LIST) === true,
