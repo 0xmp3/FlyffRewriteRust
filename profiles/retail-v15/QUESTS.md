@@ -1,4 +1,4 @@
-# Retail V15 quest status
+# Retail V15 quest status wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) | wontfix: retired (`removequest.txt`) |
 
 The working list of quests that need attention, from the session 4 sweep (2026-12-01): the static audit of all 585
 quests (`node tools/agent/quest-audit.mjs`) and the quests played end to end with the harness. From here on, quests
@@ -88,9 +88,10 @@ Neither world dataset places these NPCs. Decide per group: event content to leav
 | --- | --- | --- | --- |
 | Karma / PK repentance | 4000-4037 (38) | KePe_Heron; its "Criminal" monsters (670-686, 719) never spawn either | todo (a real V15 feature) |
 | New Support Officer | 5091-5106 (16) | MaFl_Newbie | todo (tutorial or support quests?) |
-| Blessing of Alice | 5062-5068 | end NPC MaFl_Alice | todo |
+| Blessing of Alice | 5062-5068 | end NPC MaFl_Alice | wontfix: Korea only (`SetCharacter( "MaFl_Alice", LANG_KOR )`) |
 | Old pre-V15 job change | 1, 3, 4 (Promote Mercenary / Assist / Magician) | Valin, Rooney, Mule | probably retired (replaced by 151+) |
-| Old level-15 quests | 22, 51, 52, 69, 1000, 1002-1007, 1012, 1013 | Masa, Priest, Hans, Nevil of Prison (DuDk_CTRL), Geron, Roji, Macus, Dunkan, Neidan, Valin, Molang, Adin | todo (retired or missing?) |
+| Old level-15 quests | 22, 1000, 1002-1007, 1012, 1013 | Masa, Geron, Roji, Macus, Dunkan, Neidan, Valin, Molang, Adin | wontfix: retired by retail (`removequest.txt`, section 6) |
+| Old quests, not retired | 51, 52, 69 | Priest, Hans, Nevil of Prison (DuDk_CTRL) | todo |
 | Wine (Beaujolais) | 80-82 | Furan (Flaris, Saint Morning, Darkon) | event? |
 | Seasonal events | 98-100, 106, 119-121, 143-147, 5005-5013, 5024-5029, 5032-5038, 5045-5048, 5056-5061, 5072, 5077-5084, 5087-5090, 5107-5111 | Santa, Cupid, Snowman, Leprechaun, Ivil (Thanksgiving), Arbor Day, Star Festival, Nescafe, Teachers, Cooks, Van Harlen, ... | wontfix unless an event system wants them |
 | Confession | 5004 | Priest of Confession (MaMa_PKNPC01) | todo (PK system?) |
@@ -168,11 +169,42 @@ The audit knows quest drops, monster drops (propMoverEx.inc), quest rewards and 
 | 5073 | Melon's diet plan! | 1 | (no giver) | Exercise with Boboku, Freesia Tea Leaf (Collecting) | todo |
 | 5074 | The Brewing Kettle | 1 | (no giver) | Small Toothed Wheel | todo |
 | 5075 | Hops and Malt | 1 | (no giver) | Malt, Hops | todo |
-| 5076 | Magic Girl Peeksyrose | 1 | (no giver) | Plasma Particle, Takion Particle | todo |
+| 5076 | Magic Girl Peeksyrose | 1 | (no giver) | Plasma Particle, Takion Particle | wontfix: Japan only |
 | 5085 | Special Soil | 1 | (no giver) | Enriched Soil Deposit, Water, Chunk of Soil | todo |
 | 5086 | Christmas Tree Decorations | 1 | (no giver) | Wax, Glass, Rope | todo |
 
-## 6. Harness gaps (not quest bugs)
+## 6. Missing quests and chains (survey, 2026-12-01)
+
+A read-only survey of the source code, both Resource folders, our NPC scripts and the Flyff Universe chain list
+(api.flyff.com; flyffipedia's chain pages need WebAssembly). **No V15-era quest or chain is missing from our data.**
+What looks missing is reserved ids, quests retail retired itself, or content from after V15.
+
+- **Retired by retail:** `Resource/removequest.txt` (in both bases) lists quests 7-8, 13-40 and 1000-1016. A
+  DatabaseServer tool mode (`bToolRemoveQuest`, `DatabaseServer.cpp:746`) deletes them from every character. This
+  covers the Clown Miracle / Clockworks chains (1000-1016), Save the Garden (36-38), the flying school (25-27) and
+  most of the "no giver" rows in sections 3 and 5 (now `wontfix`). Flyff Universe later revived Save the Garden and
+  the flying school ("Laws of Aviation").
+- **Ids without data (19):** 5, 6, 9-12, 41-47, 79, 5014, 5015, 5031, 5055, 5057. 41-45, 47, 5014, 5031, 5055
+  and 5057 are commented out in `propQuest.inc` itself (41-45: the old 2nd job change "The Path of Heroes"; 5055 a
+  stat-reset promo; the rest events); 5 and 6 are marked "not implemented" in `definequest.h`; 5015 is skipped at
+  load on purpose (`Project.cpp:2507`). The only code that names one is a harmless check of 41 in `mada_eliff` and
+  `mada_lorein`.
+- **Broken chain links:** none (no previous/next quest points at a missing id).
+- **Possibly cut short:** the Dekane Mine chain 67-78 ends at "ID card (2)"; 79 (`QUEST_DUDK_VOL13`) is defined with
+  no data here or in later retail dumps. Flyff Universe continues with "Bloody corridor" and "The bottom of the mine",
+  probably FU only. Uncertain.
+- **Quest files in a source base but not loaded:** none (VS22's are empty; VS19's are identical to `.dev/overrides`).
+- **Language gates:** Alice (5062-5068) is Korea only; 5076 is Japan only.
+- **Later than V15** (not to add for V15 parity): Reonan chapters 1-4, the 3rd job "Job Evolution", Eillun (later
+  retail dumps on E:); Flyff Universe only: Azria, Coral Island, Leren Chasm, Ishirut, Envy Depths, Twisted
+  Sanctuary, Volkane, A New Weapon, King of Beasts, Herneos, Master/Hero Grade, "To Awakening", Scars of the
+  Battlefield, Laws of Aviation, Mars "Menacing Phantom".
+- **A quirk of the original, kept:** `mada_eliff_1` and `mada_lorein_1` check each other's quest (Jester and
+  Ranger swapped); one extra dialog line only.
+- **Not checked:** no V15 capture exists; older packs (Titanium, v5) were not parsed (they could only show quests
+  removed before V15); title matching against Flyff Universe is heuristic.
+
+## 7. Harness gaps (not quest bugs)
 
 - The runner does not farm regular (low-rate) monster drops: it creates them with `/ci` and says so.
 - It does not click `SetEndCondDialog` keys (the end check ignores them, as in the original, where `m_bDialog` is only
