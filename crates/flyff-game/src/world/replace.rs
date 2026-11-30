@@ -21,6 +21,8 @@
 //! [`WorldHooks::world_change_entered`](super::WorldHooks::world_change_entered).
 
 use super::Worlds;
+use super::catalog::WorldStatic;
+use crate::combat::effects::{SimCtx, SimFx, apply_sim_fx_phase};
 use super::object::LinkState;
 use super::phases::PhaseEnv;
 use super::visibility::remove_from_view;
@@ -205,9 +207,34 @@ impl Worlds {
             env.sink.relay(v, &msg);
         }
         self.set_pos(e.id, pos);
+        self.stand_after_replace(e.id, e.world, e.layer, &statics, env);
         if is_player {
             env.sink.urgent(e.id);
         }
+    }
+
+    /// The `OBJMSG_STAND` of `CMover::Replace` (`Mover.cpp:2229-2232`: `ClearDest`, `ACC_STOP`, `STOP_TURN`,
+    /// `STAND`). The request ([`Worlds::replace`]) clears the destinations; without the stand, a mover that was
+    /// walking (a player clicking a ground item or an NPC, then teleported) kept its move state and velocity, so the
+    /// server copy walked on from the target at walking speed while the client stood there: the two drifted apart
+    /// (tens of metres) until the player moved again, and every NPC request failed the range check silently.
+    fn stand_after_replace(
+        &mut self,
+        id: ObjId,
+        world: WorldId,
+        layer: LayerId,
+        statics: &WorldStatic,
+        env: &mut PhaseEnv<'_>,
+    ) {
+        let shared = std::sync::Arc::clone(&self.movement.shared);
+        let dynamic = self.dynamic_of(world, layer);
+        let sc = SimCtx {
+            frame: env.tick.frames_completed_after(),
+            shared: &shared,
+            collision: &statics.collision,
+            dynamic: &dynamic,
+        };
+        apply_sim_fx_phase(&mut self.store, env.rng.world(world), &sc, id, SimFx::Stand);
     }
 
     /// 15 §10.4: a world or layer change of a player.
@@ -266,6 +293,7 @@ impl Worlds {
             m.core.pending_relink = false;
             m.core.viewers.clear();
         }
+        self.stand_after_replace(e.id, e.world, e.layer, &statics, env);
         // 7: the target layer's `_add` sends `SpawnSelf` first
         self.pending_self.insert(e.id);
         if let Some(layer) = self.layer_mut(e.world, e.layer) {
