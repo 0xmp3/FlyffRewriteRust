@@ -85,7 +85,7 @@ export function sampleOf(
   const vis = rec.visual;
   const isPlayer = rec.kind === EntityKind.Player;
   const prop = isPlayer ? undefined : ctx.data?.mover(rec.propId);
-  const structure = !isPlayer && vis?.structure != null ? Number(vis.structure) : -1;
+  const structure = isPlayer ? -1 : (vis?.structureId ?? -1);
   return {
     id,
     idPlayer: isPlayer ? (rec.idPlayer ?? 0) : 0,
@@ -95,7 +95,7 @@ export function sampleOf(
     gm: (vis?.authorization ?? 0) >= AUTH_GAMEMASTER,
     guildId: vis?.guild?.idGuild ?? 0,
     rank: prop?.class ?? -1,
-    structure: Number.isFinite(structure) ? structure : -1,
+    structure,
     questEmoticon: isPlayer || !emoticon ? -1 : emoticon(id),
     x,
     z,

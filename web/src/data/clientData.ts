@@ -218,6 +218,15 @@ export class ClientDataIndex implements TextApi {
     return soundValue(this.bundles.get('music')?.music[String(id)]);
   }
 
+  /**
+   * The name of the `SRT_*` structure `id` of `etc.inc` (`tables.structures`). `""` for an id without a name, like the
+   * zeroed `prj.m_aStructure` slot of the original (`SRT_NONE` itself has an empty name).
+   */
+  structureName(id: number): string {
+    const v = this.bundles.get('tables')?.structures[String(id)];
+    return typeof v === 'string' ? v : '';
+  }
+
   job(id: number): JobRow | undefined {
     const map = this.memoized('tables:jobs', () => {
       const b = this.bundles.get('tables');
