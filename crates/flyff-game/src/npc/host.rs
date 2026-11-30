@@ -38,6 +38,8 @@ struct Frame {
 pub struct Outcome {
     /// The dialog operations in call order.
     pub ops: Vec<pb::DialogOp>,
+    /// Packets the engine sends after `DialogOps` (see [`DialogHost::after_ops`]).
+    pub after: crate::stats::Out,
 }
 
 /// The helper host of one invocation (see the module documentation).
@@ -59,6 +61,11 @@ pub struct DialogHost<'a, 'b> {
     pub(super) script_name: String,
     frames: Vec<Frame>,
     pub(super) ops: Vec<pb::DialogOp>,
+    /// Packets that must reach the client after the queued dialog ops, because an earlier op of the same call
+    /// would overwrite them: `InitStat` (a queued op that sets the growth points) followed by `AddGPPoint`
+    /// (`mada_redrobegirl`, the master and hero changes). In `ScriptLib.cpp` both go to the user's send buffer in
+    /// call order, so the client ends on the `AddGPPoint` value.
+    pub(super) after_ops: crate::stats::Out,
     pub(super) preds: Arc<dyn QuestPredicates>,
     pub(super) data: Arc<GameData>,
 }
@@ -95,6 +102,7 @@ impl<'a, 'b> DialogHost<'a, 'b> {
             script_name,
             frames: Vec::new(),
             ops: Vec::new(),
+            after_ops: crate::stats::Out::new(),
             preds,
             data,
         })
@@ -122,7 +130,10 @@ impl<'a, 'b> DialogHost<'a, 'b> {
 
     /// The operations collected so far, consuming the host.
     pub fn take_outcome(self) -> Outcome {
-        Outcome { ops: self.ops }
+        Outcome {
+            ops: self.ops,
+            after: self.after_ops,
+        }
     }
 
     /// Takes the operations collected so far, keeping the host.

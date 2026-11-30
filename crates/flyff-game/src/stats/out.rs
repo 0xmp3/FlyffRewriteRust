@@ -48,6 +48,11 @@ impl Out {
         Out::default()
     }
 
+    /// Appends the messages of `other`, keeping their order.
+    pub fn extend(&mut self, other: Out) {
+        self.msgs.extend(other.msgs);
+    }
+
     /// Appends a message for `aud`.
     pub fn push(&mut self, aud: Aud, body: impl Into<pb::server_msg::Msg>) {
         self.msgs.push(OutMsg {

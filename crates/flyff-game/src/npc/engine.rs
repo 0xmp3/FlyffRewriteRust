@@ -154,7 +154,7 @@ pub fn on_script_dlg(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, 
         return;
     };
     let result = host.run_dialog(key, i64::from(m.param), i64::from(m.quest_id));
-    let ops = host.take_outcome().ops;
+    let super::host::Outcome { ops, after } = host.take_outcome();
     // 10: the dialog-condition hook (runs even when the script has no function for the key)
     let preds = std::sync::Arc::clone(&svc.npc.predicates);
     let matched = ctx
@@ -208,6 +208,7 @@ pub fn on_script_dlg(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, 
                     session_seq: seq,
                 },
             );
+            after.flush(ctx, who.0);
         }
         Err(e) => {
             svc.npc.stats.faulted += 1;
@@ -236,6 +237,8 @@ pub fn on_script_dlg(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, 
                     session_seq: seq,
                 },
             );
+            // what the script changed before it failed stays changed: the client is told
+            after.flush(ctx, who.0);
         }
     }
 }

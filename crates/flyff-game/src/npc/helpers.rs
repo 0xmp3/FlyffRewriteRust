@@ -358,14 +358,19 @@ impl DialogHost<'_, '_> {
         );
     }
 
-    /// `AddGPPoint(n)` (negative allowed).
+    /// `AddGPPoint(n)` (negative allowed). The growth-point packet waits for the dialog ops when one is queued: a
+    /// queued `InitStat` sets the growth points on the client and would otherwise arrive after it and undo it.
     fn add_gp(&mut self, who: PlayerRef, n: i64) {
         let Ok(n) = i32::try_from(n) else { return };
         let mut out = Out::new();
         if let Some(m) = self.ctx.worlds.player_mut(who.0) {
             progression::add_gp(m, n, &mut out);
         }
-        out.flush(self.ctx, who.0);
+        if self.ops.is_empty() {
+            out.flush(self.ctx, who.0);
+        } else {
+            self.after_ops.extend(out);
+        }
     }
 
     /// `Replace(world, x, y, z)`: only for `x > 0 && z > 0`, `exit` first.
