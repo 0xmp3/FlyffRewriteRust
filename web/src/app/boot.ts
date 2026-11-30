@@ -263,8 +263,10 @@ export async function runBoot(
   });
   const token = ctx.session.token();
   const marker = ctx.session.inWorld();
-  if (token !== null && bootstrap.gated) {
-    // a reload while logged in: the asset cookie is still valid, so the boot set can load now
+  if (token !== null) {
+    // a reload while logged in: the asset cookie is still valid, so a gated server's boot set can load now. An
+    // ungated server needs the call too: it marks the session logged in, which the lazy bundles wait for (the
+    // quest module asks for `quests` only then; without it a reloaded page never had quest data).
     ctx.bundles.onLoggedIn().catch((error: unknown) => {
       stepFailed(ctx, status, 'bundles', error);
     });
