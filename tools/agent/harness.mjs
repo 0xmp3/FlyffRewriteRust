@@ -5,13 +5,15 @@
 //   node tools/agent/harness.mjs <command> [args] [--flags]      (the daemon starts on the first call)
 //
 // Commands: status | login [--slot N] [--account A --password P] | relog | reload | labels [--grep re] | state [--near N] | store <name> | stores
+//           near [re] [--kind K] [--range m] | find <name> | goto <name> [--index N] | pick <objId> [--attack|--talk]
 //           chat <text> | key <Key> [Key...] | eval <js expression> | shot [name] [--nohud] | console [N] [--errors]
 //           sends [N] | serverlog [N] [--grep re] | wait <ms> | scenario <name> | scenarios | stop
 // Env: FLYFF_URL (http://127.0.0.1:5173), FLYFF_AGENT_PORT (5199), FLYFF_AGENT_HEADED=1, FLYFF_AGENT_BROWSER (msedge|chrome)
 
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -42,13 +44,29 @@ function parseArgs(argv) {
   return { pos, flags };
 }
 
-async function call(cmd, args) {
-  const res = await fetch(`http://127.0.0.1:${PORT}/cmd`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ cmd, args }),
+// `node:http`, not `fetch`: fetch gives up after 5 minutes without response headers, and a scenario (a job change
+// chain, a quest batch) runs much longer than that
+function call(cmd, args) {
+  const body = JSON.stringify({ cmd, args });
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { host: '127.0.0.1', port: PORT, path: '/cmd', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => (data += c));
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
   });
-  return res.json();
 }
 
 async function daemonUp() {
@@ -163,6 +181,40 @@ async function serve() {
     };
   }
 
+  // The admin API (`/admin/api/*`, through the Vite proxy) with a staff session of the harness account: the pwhash is
+  // `md5(salt + password)` like the admin page sends it. The cookie is kept and renewed once on a 401.
+  let adminCookie = null;
+  const desyncs = [];
+  async function adminLogin() {
+    const { account, password } = testAccount();
+    if (!account || !password) throw new Error('admin API: no credentials in .dev/agent-account.txt');
+    const boot = await fetch(`${BASE}/api/bootstrap`).then((r) => r.json());
+    const salt = boot?.auth?.md5_salt || 'kikugalanet';
+    const pwhash = createHash('md5').update(salt + password).digest('hex');
+    const r = await fetch(`${BASE}/admin/api/session`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'staff', account, pwhash }),
+    });
+    if (!r.ok) throw new Error(`admin sign-in: HTTP ${r.status} ${await r.text()}`);
+    adminCookie = r.headers
+      .getSetCookie()
+      .map((c) => c.split(';')[0])
+      .join('; ');
+  }
+  async function adminGet(path) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!adminCookie) await adminLogin();
+      const r = await fetch(`${BASE}${path}`, { headers: { cookie: adminCookie } });
+      if (r.status === 401 && attempt === 0) {
+        adminCookie = null;
+        continue;
+      }
+      if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status} ${await r.text()}`);
+      return r.json();
+    }
+  }
+
   // ---- commands (also the API of scenarios: `h.login()`, `h.state()`, ...) ----
 
   const h = {
@@ -237,6 +289,259 @@ async function serve() {
           render: d.render?.(),
         };
       }, near);
+    },
+
+    /**
+     * What the client sees around the own character, nearest first: id, kind, name, prop id, HP, distance and offset
+     * (`delta` = [dx, dz] in metres), and where it is on the screen (`screen.click` is the centre of its drawn rect, the
+     * point `pick` clicks; `null` when it is not drawn this frame). `questMark` is the NPC's quest emoticon index.
+     * Flags: `--kind npc|monster|player|item`, `--grep re` (name), `--range m`, `--n N` (20).
+     */
+    async near({ pos = [], flags = {} } = {}) {
+      const opts = {
+        kind: flags.kind ?? null,
+        grep: flags.grep ?? pos[0] ?? null,
+        range: flags.range ? Number(flags.range) : null,
+        n: Number(flags.n ?? 20),
+      };
+      // the quest emoticons are recorded from the first call on: switch it on and let a frame draw
+      await probe(() => window.__flyffDebug.overlay?.questMarks?.());
+      await sleep(60);
+      return probe((o) => {
+        const d = window.__flyffDebug;
+        const self = d.self();
+        const sp = self?.pos ?? [0, 0, 0];
+        const re = o.grep ? new RegExp(o.grep, 'i') : null;
+        const r1 = (v) => Math.round(v * 10) / 10;
+        const list = d
+          .entities()
+          // `mover` tells monsters, NPCs and pets apart (the client's own kind is `npc` for all of them)
+          .map((e) => ({ ...e, kind: e.mover && e.mover !== 'player' ? e.mover : e.kind }))
+          .filter((e) => (!self || e.objId !== self.objId) && (!o.kind || e.kind === o.kind) && (!re || re.test(e.name)))
+          .map((e) => {
+            const p = e.drawnPos ?? e.pos;
+            return { e, p, dx: p[0] - sp[0], dz: p[2] - sp[2] };
+          })
+          .map((x) => ({ ...x, dist: Math.hypot(x.dx, x.dz) }))
+          .filter((x) => o.range === null || x.dist <= o.range)
+          .sort((a, b) => a.dist - b.dist)
+          .slice(0, o.n);
+        const bounds = d.overlay?.bounds?.(list.map((x) => x.e.objId)) ?? [];
+        const marks = new Map((d.overlay?.questMarks?.() ?? []).map((m) => [m.id, m.index]));
+        const W = window.innerWidth;
+        const H = window.innerHeight;
+        return list.map(({ e, p, dx, dz, dist }, i) => {
+          const b = bounds[i];
+          const visible = b && b.w > 0 && b.h > 0 && b.x + b.w > 0 && b.y + b.h > 0 && b.x < W && b.y < H;
+          const cx = visible ? Math.min(W - 2, Math.max(2, b.x + b.w / 2)) : 0;
+          const cy = visible ? Math.min(H - 2, Math.max(2, b.y + b.h / 2)) : 0;
+          return {
+            id: e.objId,
+            kind: e.kind,
+            name: e.name,
+            ...(e.propId !== undefined ? { prop: e.propId } : {}),
+            ...(e.hp && e.hp[1] < 2 ** 31 ? { hp: e.hp } : {}), // NPCs carry a sentinel max HP
+            ...(e.activeAttack ? { aggressive: true } : {}),
+            ...(marks.has(e.objId) ? { questMark: marks.get(e.objId) } : {}),
+            dist: r1(dist),
+            delta: [r1(dx), r1(dz)],
+            pos: [r1(p[0]), r1(p[1]), r1(p[2])],
+            screen: visible
+              ? { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.w), h: Math.round(b.h), click: [Math.round(cx), Math.round(cy)] }
+              : null,
+          };
+        });
+      }, opts);
+    },
+
+    /**
+     * Server-wide search (the admin "Find on map", `GET /admin/api/world/find`): live NPCs by the name players see,
+     * monsters by name or prop id, online players, then titled regions and teleport places. Every hit carries its
+     * distance from the own character (same world only) and the `gm` teleport that goes there. `--kind npc|monster|…`
+     * filters, `--n N` (10) caps. Signs in to the admin API with the harness account (cached cookie).
+     */
+    async find({ pos = [], flags = {} } = {}) {
+      const q = pos.join(' ').trim();
+      if (q.length < 2) throw new Error('find <name>: at least 2 characters');
+      const res = await adminGet(`/admin/api/world/find?q=${encodeURIComponent(q)}`);
+      const self = await probe(() => {
+        const d = window.__flyffDebug;
+        return { pos: d.self()?.pos ?? null, world: d.agent?.store('self')?.worldId ?? null };
+      });
+      let hits = res.hits ?? [];
+      if (flags.kind) hits = hits.filter((x) => x.kind === flags.kind);
+      // live hits nearest first (same world), then the places in the server's order
+      const far = (x) => (self.pos && self.world === x.world ? Math.hypot(x.x - self.pos[0], x.z - self.pos[2]) : 1e9);
+      const live = hits.filter((x) => x.obj_id).sort((a, b) => far(a) - far(b));
+      hits = [...live, ...hits.filter((x) => !x.obj_id)];
+      return hits.slice(0, Number(flags.n ?? 10)).map((x) => ({
+        kind: x.kind,
+        name: x.name.replace(/\r?\n/g, ' '),
+        ...(x.obj_id ? { id: x.obj_id } : {}),
+        ...(x.prop ? { prop: x.prop } : {}),
+        ...(x.level && x.level < 100000 ? { level: x.level } : {}), // NPCs carry a sentinel level
+        ...(x.detail ? { detail: x.detail } : {}),
+        world: x.world,
+        x: Math.round(x.x),
+        z: Math.round(x.z),
+        dist: self.pos && self.world === x.world ? Math.round(Math.hypot(x.x - self.pos[0], x.z - self.pos[2])) : null,
+        teleport: `gm teleport ${x.world} ${Math.round(x.x)} ${Math.round(x.z)}`,
+      }));
+    },
+
+    /**
+     * Teleports next to a live NPC, monster or player found by `find` (the nearest hit, or `--index N` of the list;
+     * `--kind` narrows), `--offset m` (4) short of it so it is not inside the own model, and waits until the client
+     * has it. Returns its `near` entry (with the screen rect when it is in view).
+     */
+    async goto({ pos = [], flags = {} } = {}) {
+      const off = Number(flags.offset ?? 4);
+      const pickIdx = flags.index !== undefined ? Number(flags.index) : null;
+      let lastErr = null;
+      // two attempts: the hit of the search can die or despawn before the client gets it (a unique boss someone just
+      // killed); then any live one with the same name next to it will do, else search again
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const hits = (await h.find({ pos, flags: { ...flags, n: 50 } })).filter((x) => x.id);
+        if (!hits.length) {
+          lastErr = `goto: no live hit for "${pos.join(' ')}"`;
+          await sleep(5000);
+          continue;
+        }
+        const sorted = pickIdx === null ? [...hits].sort((a, b) => (a.dist ?? 1e9) - (b.dist ?? 1e9)) : hits;
+        const t = sorted[pickIdx ?? 0];
+        if (!t) throw new Error(`goto: no hit #${pickIdx} (${hits.length} hits)`);
+        await h.gm({ pos: ['teleport', String(t.world), String(t.x), String(t.z - off)] });
+        const match = (list) => list.find((e) => e.id === t.id) ?? list.find((e) => e.name === t.name && e.dist < 40) ?? null;
+        let entry = null;
+        const until = Date.now() + 15_000;
+        while (Date.now() < until && !entry) {
+          await sleep(300);
+          entry = match(await h.near({ flags: { n: 200 } }));
+        }
+        if (!entry) {
+          lastErr = `goto: teleported to ${t.x} ${t.z}, but ${t.name} (object ${t.id}) did not appear`;
+          continue;
+        }
+        // the plain teleport lands on the terrain: a target on a structure (an altar, a tower) is far above, out of
+        // talking range; go again at its height (`/teleport <world> <x> <y> <z>`, a fork extension)
+        const myY = await probe(() => window.__flyffDebug.self()?.pos?.[1] ?? 0);
+        if (Math.abs(entry.pos[1] - myY) > 8) {
+          await h.gm({ pos: ['teleport', String(t.world), String(t.x), String(Math.round(entry.pos[1] + 1)), String(t.z - off)] });
+          await sleep(1500);
+        }
+        await settle(20_000).catch(() => {});
+        // the server's and the client's idea of where the character is must agree (a desync makes every NPC request
+        // fail the server's range check silently); seen once after long runs on the hero altars, not yet explained
+        const drift = await h.desync();
+        if (drift > 10) {
+          desyncs.push({ at: new Date().toISOString(), target: t.name, drift: Math.round(drift) });
+          await page.keyboard.down('KeyW');
+          await sleep(300);
+          await page.keyboard.up('KeyW');
+          await sleep(500);
+          await h.gm({ pos: ['teleport', String(t.world), String(t.x), String(Math.round(entry.pos[1] + 1)), String(t.z - off)] });
+          await sleep(1500);
+        }
+        return match(await h.near({ flags: { n: 200 } })) ?? entry;
+      }
+      throw new Error(lastErr);
+    },
+
+    /** Metres between where the server has the own character (admin API) and where the client draws it; `desyncs` lists the ones `goto` repaired. */
+    async desync() {
+      const me = await probe(() => window.__flyffDebug.self());
+      if (!me) return 0;
+      const o = await adminGet(`/admin/api/objects/${me.objId}`);
+      return Math.hypot(o.x - me.pos[0], o.y - me.pos[1], o.z - me.pos[2]);
+    },
+    async desyncs() {
+      return desyncs;
+    },
+
+    /**
+     * Clicks an entity on the screen with the real mouse (what a player does): hovers and clicks the centre of its drawn
+     * rect and checks that it became the target. Off screen, the camera turns (left arrow) until it is drawn.
+     * `--attack` double-clicks it (melee/attack on a monster), `--talk` double-clicks an NPC; the id comes from `near`.
+     */
+    async pick({ pos, flags = {} }) {
+      const id = Number(pos[0]);
+      if (!Number.isFinite(id)) throw new Error('pick <objId> [--attack]: the id comes from `near`');
+      const entryOf = async () => (await h.near({ flags: { n: 500 } })).find((e) => e.id === id) ?? null;
+      let e = await entryOf();
+      if (!e) throw new Error(`pick: object ${id} is not near (not in the client's view range)`);
+      for (let i = 0; i < 20 && !e?.screen; i++) {
+        await page.keyboard.down('ArrowLeft');
+        await sleep(200);
+        await page.keyboard.up('ArrowLeft');
+        await sleep(150);
+        e = await entryOf();
+      }
+      if (!e?.screen) throw new Error(`pick: ${e?.name ?? id} is not drawn on screen after turning the camera`);
+      // the target may walk: aim at its rect of the current frame, hover (the picker highlights on the next frame), act
+      const aim = async () => {
+        const cur = await entryOf();
+        if (!cur?.screen) throw new Error(`pick: ${e.name} left the screen`);
+        const [ax, ay] = cur.screen.click;
+        await page.mouse.move(ax, ay);
+        await sleep(120);
+        return [ax, ay];
+      };
+      const targeting = () => probe(() => window.__flyffDebug.input?.targeting?.() ?? {});
+      let [x, y] = await aim();
+      await page.mouse.click(x, y);
+      await sleep(150);
+      let t = await targeting();
+      if (t.focus !== id) throw new Error(`pick: clicked ${x},${y} on ${e.name}, but the target is ${t.focus}`);
+      if (flags.attack || flags.talk) {
+        [x, y] = await aim();
+        await page.mouse.dblclick(x, y);
+        await sleep(200);
+        t = await targeting();
+        if (flags.attack && !t.autoAttack)
+          throw new Error(`pick --attack: double-clicked ${x},${y}, but no attack started (focus ${t.focus})`);
+      }
+      const focus = t.focus;
+      return { picked: id, name: e.name, at: [x, y], focus, action: flags.attack ? 'attack' : flags.talk ? 'talk' : 'select' };
+    },
+
+    /**
+     * Picks up the items on the ground around the own character like a player: clicks each one on the screen (the
+     * character walks there and takes it) and waits until it is gone. `--range m` (20), `--max N` (20). Returns what was
+     * taken, what stayed (not drawn, someone else's loot, a full inventory) and the inventory count of each taken prop.
+     */
+    async loot({ flags = {} } = {}) {
+      const range = Number(flags.range ?? 20);
+      const taken = [];
+      const left = [];
+      const tried = new Set();
+      for (let i = 0; i < Number(flags.max ?? 20); i++) {
+        const items = (await h.near({ flags: { kind: 'item', range, n: 50 } })).filter((e) => !tried.has(e.id));
+        if (!items.length) break;
+        const it = items.find((e) => e.screen) ?? items[0];
+        tried.add(it.id);
+        if (!it.screen) {
+          left.push({ id: it.id, name: it.name, why: 'not on screen' });
+          continue;
+        }
+        const [x, y] = it.screen.click;
+        await page.mouse.move(x, y);
+        await sleep(100);
+        // a held press, like a player's: the pickup runs on the input tick while the button is down
+        await page.mouse.down();
+        await sleep(150);
+        await page.mouse.up();
+        let gone = false;
+        for (let t = 0; t < 30 && !gone; t++) {
+          await sleep(200);
+          gone = !(await probe((id) => window.__flyffDebug.entities('item').some((e) => e.objId === id), it.id));
+        }
+        (gone ? taken : left).push({ id: it.id, name: it.name, prop: it.prop, ...(gone ? {} : { why: 'still on the ground' }) });
+      }
+      const counts = await probe((props) => {
+        const inv = window.__flyffDebug.agent.store('inventory').container.items;
+        return Object.fromEntries(props.map((p) => [p, inv.filter((s) => s?.itemId === p).reduce((n, s) => n + s.num, 0)]));
+      }, [...new Set(taken.map((t) => t.prop).filter(Boolean))]);
+      return { taken, left, inventory: counts };
     },
 
     /**
@@ -489,7 +794,7 @@ async function serve() {
     async scenarios() {
       return readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4));
     },
-    async scenario({ pos }) {
+    async scenario({ pos, flags = {} }) {
       const file = join(HERE, 'scenarios', `${pos[0]}.mjs`);
       if (!existsSync(file)) throw new Error(`no scenario ${pos[0]}`);
       const mod = await import(`${pathToFileURL(file).href}?t=${Date.now()}`);
@@ -497,7 +802,7 @@ async function serve() {
       const log = (msg, data) => steps.push(data === undefined ? msg : { msg, data });
       const started = Date.now();
       try {
-        const result = await mod.default({ ...h, log, sleep, settle, page }, { pos: pos.slice(1) });
+        const result = await mod.default({ ...h, log, sleep, settle, page }, { pos: pos.slice(1), flags });
         return { scenario: pos[0], pass: true, ms: Date.now() - started, steps, result };
       } catch (e) {
         const shot = await h.shot({ pos: [`fail-${pos[0]}`] }).catch(() => null);

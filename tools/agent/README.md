@@ -29,6 +29,11 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `reload` | Reloads the page and waits for the resumed session (a player's F5) |
 | `newchar --name X [--pin 1234]` | Creates a character from character select |
 | `state [--near N]` | Self, base stats, gold, nearest entities with distance, open windows, recent chat, net, render counters |
+| `near [re] [--kind npc\|monster\|player\|item] [--range m] [--n N]` | What the client sees, nearest first: id, kind (monsters and NPCs told apart), name, prop, HP, distance, `delta` [dx, dz], position, quest emoticon, and `screen` (its drawn rect and the `click` point; `null` off screen) |
+| `find <name> [--kind K]` | Server-wide search (the admin "Find on map"): live NPCs by the name players see, monsters by name or prop id, online players, then regions and teleport places; each hit has its distance and the `gm teleport` that goes there |
+| `goto <name> [--index N] [--offset m]` | Teleports `--offset` (4) metres short of the nearest live `find` hit, waits until the client has it, returns its `near` entry |
+| `pick <id> [--attack\|--talk]` | Real mouse click on the entity's drawn rect (turns the camera when it is off screen) and checks it became the target; `--attack` double-clicks and checks the attack started |
+| `loot [--range m] [--max N]` | Picks up the ground items around the character with real held clicks; reports what was taken and the inventory counts |
 | `stores` / `store <name>` | Any client store as JSON (`self`, `party`, `events`, …) |
 | `labels [--grep re]` | Texts the overlay drew last frame (names, `[structure]` lines, balloons) with screen positions |
 | `ui [--all]` | Visible windows and their controls by the original `WIDC_*` names, with texts, disabled/checked flags |
@@ -67,6 +72,33 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `features.fast_jobchange = false`, as in `profiles/retail-v15`); resets the character to a level 15 vagrant first.
   NPC dialogs are driven with `d.features.npcMenuRun(0, npcId)`, `d.features.dialog()` and
   `d.features.dialogAct({ kind: 'answer' | 'key' | 'quest' | 'link' | 'next', ... })`.
+
+## Quests
+
+- `node tools/agent/quest-audit.mjs` checks all 585 quests against the exported game data (`gamedata.mjs` runs
+  `flyff export gamedata-json` once into `.dev/agent/gamedata`; delete that folder after data changes) and the live
+  server (where NPCs stand, which monsters spawn, monster `DropItem`s, shops). Errors = the quest cannot work (a giver
+  or end NPC placed nowhere, a kill target that never spawns); warnings = unproven (an item with no known source).
+  Report: `.dev/agent/quest-audit.json`.
+- `scenario quest-run <id> [--job J --level N] [--keep] [--real]`: plays one quest from its propQuest definition
+  through the real dialogs (begin at the giver, kills with `/aroundkill` + `loot`, quest drops, patrol, hand-in) and
+  reports `pass`, `pass-with-gm` (a GM stand-in was needed, listed in `gmHelp`) or the failure. The setup resets the
+  character (`/level`, `/RemoveAllQuest`, `/InvenClear`, a Wooden Sword equipped) and completes the previous quests.
+- `scenario jobchange-second <first quest>`: a whole second job chain plus the job change (163 Knight, 168 Blade,
+  57 Jester, 62 Ranger, 173 Billposter, 178 Ringmaster, 183 Psykeeper, 188 Elementor).
+- `scenario quest-batch <ids…> | --audit [--levels 1-60] [--limit N] [--resume]`: many quests, verdicts kept in
+  `.dev/agent/quest-batch.json` after each one.
+- Probe helpers these use: `d.features.dialog()` now has `newQuestIds` / `currentQuestIds`; `d.features.inventoryUse(slot)`
+  is a bag double-click (equip, use) without pixel hunting.
+- GM `/teleport <world> <x> <y> <z>` (fork extension) keeps the height; `goto` uses it for NPCs on structures (the hero
+  altars), which the plain teleport puts 70 m below.
+
+## Finding things
+
+`near` only knows what the server streamed to the client (its view range; an NPC 74 m away was still listed). For anything further, `find`
+asks the server (`GET /admin/api/world/find`, signed in with the harness account; the cookie is cached in the daemon).
+A typical flow: `goto Mustang`, then `pick <id> --talk`, or `near --kind monster --n 1`, then `pick <id> --attack`.
+In a scenario: `const e = await h.goto({ pos: ['Mustang'] })`, `await h.pick({ pos: [e.id], flags: { attack: true } })`.
 
 ## Notes
 
