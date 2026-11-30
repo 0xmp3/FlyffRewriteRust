@@ -366,7 +366,32 @@ pub fn player_parts(load: &CharacterLoad, gd: &GameData) -> (ObjCore, SimMover) 
     sim.act.state = ObjState(row.act_state);
     sim.act.flags = StateFlags(row.act_state_flags);
     sim.motion.id = row.motion;
+    drop_transient_action(&mut sim);
     (core, sim)
+}
+
+/// A character saved in the middle of a swing, a jump or a hit reaction would come back in that state with no
+/// motion clip loaded: the original's `InitMotion(m_dwMotion)` loaded the clip so the action played out, the
+/// sim only loads one in `set_motion`. A swing without a clip never reaches its hit or its end, so every later
+/// `MeleeAttackReq` is answered "busy" and queued behind it: the character swings on its own screen and never
+/// hits. Those actions restart from standing; death, sitting and the state flags are kept.
+fn drop_transient_action(sim: &mut SimMover) {
+    use flyff_sim::types::{
+        OBJSTA_ATK_ALL, OBJSTA_DIE_ALL, OBJSTA_DMG_ALL, OBJSTA_JUMP_ALL, OBJSTA_MOVE_ALL,
+        OBJSTA_STAND,
+    };
+    let transient = OBJSTA_ATK_ALL | OBJSTA_JUMP_ALL | (OBJSTA_DMG_ALL & !OBJSTA_DIE_ALL);
+    let state = sim.act.state.0;
+    if state & transient == 0 {
+        return;
+    }
+    let mut kept = state & !transient;
+    if kept & OBJSTA_MOVE_ALL == 0 {
+        kept |= OBJSTA_STAND;
+    }
+    sim.act.state = ObjState(kept);
+    // the motion is chosen again by the next frame of the sim (`motion.id = -1` forces it, as the act code does)
+    sim.motion.id = u32::MAX;
 }
 
 /// `(mover_index, repaired)`: `MI_MALE` for sex 0, `MI_FEMALE` for sex 1 when the stored index is neither.
@@ -616,5 +641,49 @@ impl Mover {
             },
             repairs,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drop_transient_action;
+    use flyff_common::ObjId;
+    use flyff_common::math::Vec3;
+    use flyff_sim::mover::{SimMover, SimMoverParams};
+    use flyff_sim::types::{
+        MoverKind, OBJSTA_ATK1, OBJSTA_DEAD, OBJSTA_SIT, OBJSTA_SJUMP2, OBJSTA_STAND, ObjState,
+    };
+
+    fn restored(state: u32, motion: u32) -> SimMover {
+        let mut sim = SimMover::new(
+            ObjId::NULL,
+            Vec3::ZERO,
+            0.0,
+            SimMoverParams::default_for(MoverKind::Player),
+        );
+        sim.act.state = ObjState(state);
+        sim.motion.id = motion;
+        drop_transient_action(&mut sim);
+        sim
+    }
+
+    #[test]
+    fn a_swing_saved_mid_attack_restarts_from_standing() {
+        let sim = restored(OBJSTA_STAND | OBJSTA_ATK1, 23);
+        assert_eq!(sim.act.state, ObjState(OBJSTA_STAND));
+        assert_eq!(sim.motion.id, u32::MAX);
+    }
+
+    #[test]
+    fn a_jump_without_a_move_state_lands_standing() {
+        assert_eq!(restored(OBJSTA_SJUMP2, 7).act.state, ObjState(OBJSTA_STAND));
+    }
+
+    #[test]
+    fn death_and_sitting_are_kept() {
+        let dead = restored(OBJSTA_STAND | OBJSTA_DEAD, 40);
+        assert_eq!(dead.act.state, ObjState(OBJSTA_STAND | OBJSTA_DEAD));
+        assert_eq!(dead.motion.id, 40);
+        assert_eq!(restored(OBJSTA_SIT, 3).act.state, ObjState(OBJSTA_SIT));
     }
 }
