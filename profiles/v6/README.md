@@ -44,5 +44,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   overflows V15 has too, a few vendor rules that find no item).
 - The web client logs in, creates a character and enters 2006 Flaris.
 - `MAX_LEVEL` is 120 (V15's header); v6's own header says 150, but the user remembers a 120 cap. To check.
+- **Known bug: faces 6-11 render blank.** v6 has 5 faces per sex (`Part_femaleHead01-05.o3d`, v6 `MAX_HEAD 5`), V15
+  has 11; the web client hard-codes 11 (`HEAD_MESHES` in `web/src/features/charcreate/charCreateController.ts` and
+  `web/src/features/npc/beauty/state.ts`), so character creation can pick a face v6 lacks (the test character got
+  face 11: `part_femalehead11.o3d` 404, hair fine). Fix with the version setting: the face count (and the server's
+  check of it) from the data. Hair counts may differ the same way (v6 has 10 female hair models).
 - Not done: everything that makes it play like v6 (power dice, skill EXP, karma PK, the v6 NPC dialog scripts, the v6
   windows). See the plan.
