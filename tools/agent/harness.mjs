@@ -132,7 +132,8 @@ async function serve() {
   const ctrlLocator = (name, app) => {
     if (!name) throw new Error('control name (WIDC_*) required; `ui` lists them');
     const wnd = app ? `.wnd[data-app="${app}"]` : '.wnd:not([data-visible="false"])';
-    return page.locator(`${wnd} .ctrl[data-name="${name}"]:not([data-visible="false"])`).last();
+    // the same WIDC name can exist on several tab pages: only the visible one counts
+    return page.locator(`${wnd} .ctrl[data-name="${name}"]:not([data-visible="false"])`).filter({ visible: true }).last();
   };
   const gameState = () => probe(() => window.__flyffDebug.state());
 
@@ -254,10 +255,11 @@ async function serve() {
             ? {}
             : { text: (w.innerText ?? '').replace(w.getAttribute('aria-label') ?? '', '').trim().slice(0, 300) }),
           controls: [...w.querySelectorAll('.ctrl')]
-            .filter((c) => vis(c) && (all || c.dataset.name))
+            // a control of a hidden tab page (`.wnd-page[data-visible=false]`) or hidden itself is left out
+            .filter((c) => !c.closest('[data-visible="false"]') && (all || c.dataset.name))
             .map((c) => {
               const input = c.querySelector('input,textarea');
-              const btn = c.querySelector('[role=button]');
+              const btn = c.querySelector('[role=button],[role=checkbox],[role=radio]');
               const text = (input ? input.value : c.textContent ?? '').trim();
               return {
                 name: c.dataset.name || undefined,
@@ -265,7 +267,7 @@ async function serve() {
                 wtype: Number(c.dataset.wtype),
                 ...(input ? { input: input.type } : {}),
                 ...(btn?.getAttribute('aria-disabled') === 'true' ? { disabled: true } : {}),
-                ...(btn?.dataset.checked === 'true' ? { checked: true } : {}),
+                ...(btn?.getAttribute('aria-checked') === 'true' || btn?.dataset.checked === 'true' ? { checked: true } : {}),
                 ...(text ? { text: text.slice(0, 120) } : {}),
               };
             }),
@@ -273,10 +275,27 @@ async function serve() {
       }, Boolean(flags.all));
     },
 
+    /** Selects a tab by its label (`tab "Game / Audio"`) with a real click. */
+    async tab({ pos }) {
+      const name = pos.join(' ');
+      // the tab list lies over its captions and hit-tests the click itself (like `CWndTabCtrl`): a real click at the caption's position
+      await page.getByRole('tab', { name, exact: true }).filter({ visible: true }).last().click({ force: true });
+      await sleep(300);
+      return { tab: name, ui: await h.ui() };
+    },
+
+    /** Opens a window through the applet registry like the start menu (`applet APP_OPTIONEX`), so its controller runs. */
+    async applet({ pos }) {
+      const ok = await probe((a) => window.__flyffDebug.agent?.openApplet(/^\d+$/.test(a) ? Number(a) : a), pos[0]);
+      if (!ok) throw new Error(`could not open ${pos[0]} (unknown APP name, or the UI is not up)`);
+      await sleep(400);
+      return { opened: pos[0], ui: await h.ui() };
+    },
+
     /** Clicks a control by its `WIDC_*` name (in the window `--app N`, else the topmost visible one that has it). */
     async click({ pos, flags = {} }) {
       const loc = ctrlLocator(pos[0], flags.app);
-      const inner = loc.locator('[role=button],input,textarea').first();
+      const inner = loc.locator('[role=button],[role=checkbox],[role=radio],input,textarea').first();
       const target = (await inner.count()) > 0 ? inner : loc;
       await target.click({ clickCount: flags.double ? 2 : 1 });
       await sleep(Number(flags.wait ?? 300));

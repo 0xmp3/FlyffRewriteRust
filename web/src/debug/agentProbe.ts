@@ -3,6 +3,9 @@
 // never mutates client state. Installed only in dev builds or on `?e2e=1` pages.
 
 import type { ClientContext } from '../app/context';
+import type { UiApi } from '../ui';
+import { WINDOW_CATALOG } from '../ui/catalog';
+import { openApplet } from '../ui/wm/applets';
 
 function copy(v: unknown): unknown {
   try {
@@ -31,6 +34,17 @@ export function installAgentProbe(ctx: ClientContext, enabled: boolean): void {
     store: (name: string) => {
       const s = registry.get(name);
       return s ? copy(s.getState()) : undefined;
+    },
+    /**
+     * Opens a window the way the start menu and the hotkeys do (`openApplet`: the applet registry, so the window's controller runs),
+     * by APP name (`APP_OPTIONEX`) or id. `false` when the UI is not up or the name is unknown.
+     */
+    openApplet: (app: string | number): boolean => {
+      const ui = ctx.ui as Partial<UiApi> | null;
+      const id = typeof app === 'number' ? app : WINDOW_CATALOG[app]?.id;
+      if (!ui?.wm || id === undefined) return false;
+      openApplet(ui.wm, ui.wm.applets, id);
+      return true;
     },
   });
 }
