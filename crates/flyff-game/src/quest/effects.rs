@@ -350,16 +350,22 @@ pub fn end_quest(
     campus(svc, ctx, who, prop.end_reward_tsp, prop.end_remove_tsp);
     // 12. removals
     for slot in &prop.end_remove_items {
+        // `RemoveItemA(item, num)`: -1 removes every piece (`RemoveAllItem`; 99 of the V15 quests take their quest
+        // items back this way), a positive count that many, any other value nothing
+        let count = match slot.num {
+            -1 => Some(None),
+            n if n > 0 => u32::try_from(n).ok().map(Some),
+            _ => None,
+        };
         if slot.item != 0
-            && let Ok(n) = u32::try_from(slot.num)
-            && n > 0
+            && let Some(count) = count
         {
             item::ops::remove_item_by_id(
                 svc,
                 ctx,
                 who,
                 slot.item,
-                Some(n),
+                count,
                 item::ops::RemoveReason::Other("quest"),
             );
         }
