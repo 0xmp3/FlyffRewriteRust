@@ -12,7 +12,9 @@
 //   CHECK4 window mode                  WEB: the browser's full screen (the original stored `m_bStartFullScreen` for the next start and
 //                                       showed "the game will restart"; a page can switch at once)
 //
-// Not here yet: the five sliders the original draws in `OnDraw` (item effect, BG effect, gamma, brightness, shade).
+// Sliders (`sliders.ts`): CUSTOM2 item effect `render.sfxLevel` 0..5, CUSTOM3 BG effect `render.sfxRenderOff` (step 0 = off), CUSTOM1
+// gamma `render.gamma` = step / 5, CUSTOM4 brightness `render.bright` = `m_nBrightTable[step]`, CUSTOM5 shade `render.contrast` =
+// step / 5.
 
 import {
   APP_OPTEX_AV12,
@@ -27,6 +29,11 @@ import {
   WIDC_CHECK7,
   WIDC_CHECK8,
   WIDC_CHECK_IDIALOG,
+  WIDC_CUSTOM1,
+  WIDC_CUSTOM2,
+  WIDC_CUSTOM3,
+  WIDC_CUSTOM4,
+  WIDC_CUSTOM5,
   WIDC_OBJECT_DISTANT_HIGH,
   WIDC_OBJECT_DISTANT_LOW,
   WIDC_OBJECT_DISTANT_MID,
@@ -41,12 +48,29 @@ import {
   WIDC_TERRAIN_LOD_MID,
   WIDC_VIEWMASK,
 } from '../../../gen/defs/resdata';
+import { SpriteLayer } from '../../controls/SpriteLayer';
+import type { Point } from '../../layout/geometry';
 import type { Shortcut } from '../../dnd/shortcut';
 import { Wnm } from '../../layout/styles';
 import type { WndBase } from '../../wnd/WndBase';
 import { WndNeuz } from '../../wnd/WndNeuz';
 import { isChecked, setChecked, setRadio } from './buttons';
 import type { OptionsWindowPorts } from './ports';
+import { MAX_SLIDER, SliderSet } from './sliders';
+
+/** `m_nBrightTable`: the brightness of each step of the slider. */
+export const BRIGHT_TABLE = [-40, -30, -20, -10, 0, 10, 20, 30, 40, 50, 60] as const;
+/** The id of the sprite layer the sliders are painted on. */
+const ID_SLIDERS = 0x7e90;
+
+/** The step of a brightness value (the nearest table entry; the original left the step unset for a value outside the table). */
+export function brightStep(bright: number): number {
+  let best = 0;
+  BRIGHT_TABLE.forEach((b, i) => {
+    if (Math.abs(b - bright) < Math.abs((BRIGHT_TABLE[best] ?? 0) - bright)) best = i;
+  });
+  return best;
+}
 
 const DETAIL = [WIDC_OBJECT_LOD_HIGH, WIDC_OBJECT_LOD_MID, WIDC_OBJECT_LOD_LOW] as const;
 const DISTANT = [
@@ -75,14 +99,65 @@ export class WndOptVideo extends WndNeuz {
   readonly appId = APP_OPTEX_AV12;
   readonly #ports: OptionsWindowPorts;
   #unsubscribe: (() => void) | null = null;
+  #sprites: SpriteLayer | null = null;
+  readonly #sliders: SliderSet;
 
   constructor(ports: OptionsWindowPorts) {
     super();
     this.#ports = ports;
+    const v = (): ReturnType<OptionsWindowPorts['view']> => this.#ports.view();
+    this.#sliders = new SliderSet(this, [
+      {
+        id: WIDC_CUSTOM2,
+        division: 5,
+        read: () => v().sfxLevel,
+        write: (s) => {
+          this.#ports.set('render.sfxLevel', s);
+        },
+      },
+      {
+        id: WIDC_CUSTOM3,
+        division: 1,
+        read: () => (v().sfxRenderOff ? 0 : 1),
+        write: (s) => {
+          this.#ports.set('render.sfxRenderOff', s === 0);
+        },
+      },
+      {
+        id: WIDC_CUSTOM1,
+        division: MAX_SLIDER,
+        read: () => Math.round(v().gamma * 5),
+        write: (s) => {
+          this.#ports.set('render.gamma', s / 5);
+        },
+      },
+      {
+        id: WIDC_CUSTOM4,
+        division: MAX_SLIDER,
+        read: () => brightStep(v().bright),
+        write: (s) => {
+          this.#ports.set('render.bright', BRIGHT_TABLE[s] ?? 10);
+        },
+      },
+      {
+        id: WIDC_CUSTOM5,
+        division: MAX_SLIDER,
+        read: () => Math.round(v().contrast * 5),
+        write: (s) => {
+          this.#ports.set('render.contrast', s / 5);
+        },
+      },
+    ]);
+  }
+
+  /** The sliders (tests and the probe). */
+  get sliders(): SliderSet {
+    return this.#sliders;
   }
 
   override onInitialUpdate(): void {
     super.onInitialUpdate();
+    this.#sprites = this.addControl(new SpriteLayer(), ID_SLIDERS, this.getClientRect(false));
     this.refresh();
     // the original read `g_Option` once; values that change elsewhere (the inventory's view mask, full screen left with Esc) follow here
     this.#unsubscribe = this.#ports.subscribe(() => {
@@ -110,6 +185,34 @@ export class WndOptVideo extends WndNeuz {
     setChecked(this, WIDC_CHECK_IDIALOG, v.ignoreNpcDialogue);
     // checked = window mode, like `SetCheck(!g_Option.m_bStartFullScreen)`
     setChecked(this, WIDC_CHECK4, !v.fullscreen);
+    this.#paintSliders();
+  }
+
+  // ---- the sliders (`OnDraw`, `OnLButtonDown`, `OnMouseMove`, `OnLButtonUp`) ----
+
+  #paintSliders(): void {
+    this.#sprites?.setEntries(this.#sliders.sprites());
+  }
+
+  override onLButtonDown(pt: Point): void {
+    this.#sliders.press(pt);
+  }
+
+  /** The second press of a quick pair arrives as a double click: on a bar it is one more step (the original dropped it). */
+  override onLButtonDblClk(pt: Point): void {
+    this.#sliders.press(pt);
+  }
+
+  override onMouseMove(pt: Point): void {
+    this.#sliders.move(pt);
+  }
+
+  override onLButtonUp(): void {
+    this.#sliders.release();
+  }
+
+  override onPointerRelease(): void {
+    this.#sliders.release();
   }
 
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
