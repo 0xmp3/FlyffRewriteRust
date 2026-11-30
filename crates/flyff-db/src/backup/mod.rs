@@ -130,7 +130,10 @@ fn copy_and_verify(src: &Connection, part: &Path) -> Result<(), DbError> {
         check_integrity(&dst, CheckOnStart::Quick)?;
         dst.close().map_err(|(_, e)| DbError::from(e))?;
     }
-    std::fs::File::open(part)?.sync_all()?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(part)?
+        .sync_all()?;
     Ok(())
 }
 
@@ -393,6 +396,13 @@ fn db_footprint(db_path: &Path) -> u64 {
 }
 
 /// Free bytes available to an unprivileged writer on the file system of `dir` (`None` when unknown).
+#[cfg(not(unix))]
+pub fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// Free bytes available to an unprivileged writer on the file system of `dir` (`None` when unknown).
+#[cfg(unix)]
 #[allow(clippy::unnecessary_cast)] // the field types differ between the rustix backends
 pub fn free_bytes(dir: &Path) -> Option<u64> {
     let st = rustix::fs::statvfs(dir).ok()?;

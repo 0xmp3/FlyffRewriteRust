@@ -237,7 +237,12 @@ pub fn restore(
     let tmp = with_suffix(&db_path, ".restore-tmp");
     let _ = std::fs::remove_file(&tmp);
     let copied = std::fs::copy(file, &tmp)
-        .and_then(|_| std::fs::File::open(&tmp)?.sync_all())
+        .and_then(|_| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)?
+                .sync_all()
+        })
         .map_err(DbError::from);
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&tmp);
