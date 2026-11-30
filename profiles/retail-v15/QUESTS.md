@@ -141,6 +141,6 @@ The audit knows quest drops, monster drops (propMoverEx.inc), quest rewards and 
 - The runner does not farm regular (low-rate) monster drops: it creates them with `/ci` and says so.
 - It does not click `SetEndCondDialog` keys (the end check ignores them, as in the original, where `m_bDialog` is only
   shown in the quest window).
-- A server/client position desync (11-80 m), now 1-4 times per job-change chain, mostly right after a teleport away
-  from a fight makes NPC requests fail silently; `goto` detects, repairs and
-  logs it. Root cause unknown; it could hit real players.
+- ~~Server/client position desync~~ **fixed** (2026-12-01, `crates/flyff-game/src/world/replace.rs`): a teleport cleared the
+  walk destination but not the walking state (the original's `CMover::Replace` also sends `OBJMSG_STAND`), so the
+  server copy walked on from the target. Repro: `scenario desync-hunt` (was 3 of 8 rounds, now 0 of 10).

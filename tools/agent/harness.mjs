@@ -434,7 +434,24 @@ async function serve() {
         // fail the server's range check silently); seen once after long runs on the hero altars, not yet explained
         const drift = await h.desync();
         if (drift > 10) {
-          desyncs.push({ at: new Date().toISOString(), target: t.name, drift: Math.round(drift) });
+          // evidence for the root cause: both positions and the client's last messages to the server
+          const me = await probe(() => window.__flyffDebug.self());
+          const srv = await adminGet(`/admin/api/objects/${me.objId}`).catch(() => null);
+          const sent = await probe(() =>
+            window.__flyffDebug.test.sentLog(15).map((m) => {
+              const v = Object.values(m.json)[0] ?? {};
+              const p = v.pos ?? v.start?.pos;
+              return `${m.case}${v.reason !== undefined ? `(${v.reason})` : ''}${p ? ` @${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}` : ''}${v.target ? ` ->${v.target}` : ''}`;
+            }),
+          );
+          desyncs.push({
+            at: new Date().toISOString(),
+            target: t.name,
+            drift: Math.round(drift),
+            client: me.pos.map(Math.round),
+            server: srv && [srv.x, srv.y, srv.z].map(Math.round),
+            sent,
+          });
           await page.keyboard.down('KeyW');
           await sleep(300);
           await page.keyboard.up('KeyW');
@@ -453,6 +470,9 @@ async function serve() {
       if (!me) return 0;
       const o = await adminGet(`/admin/api/objects/${me.objId}`);
       return Math.hypot(o.x - me.pos[0], o.y - me.pos[1], o.z - me.pos[2]);
+    },
+    async adminObject(id) {
+      return adminGet(`/admin/api/objects/${id}`);
     },
     async desyncs() {
       return desyncs;
