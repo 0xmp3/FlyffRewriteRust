@@ -13,6 +13,11 @@ profile adds data the source bases lack; say what retail had and why the patch i
 `profiles/retail-v15/overrides`, one quest at a time, as close to retail as we can find out (the quest's goal position,
 the item text, old guides), and is marked `data patch` here so it is never taken for original data.
 
+**References** (Flyff Universe, a mix of versions: compare, do not copy blindly): madrigalinside.com for items (monster
+drops, ground spawn locations; the coordinates are in the page source, `madrigalinside['locations'][<id>]`) and
+flyffipedia.com for whole quest chains with each step's dialogue (`/quests/overview?category=chain`). The job change
+chains match V15; other chains may have changed. No captures of retail V15 survive.
+
 ## 1. Verified working
 
 | Quests | What | Notes |
