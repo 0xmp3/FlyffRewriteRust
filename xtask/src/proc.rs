@@ -137,7 +137,7 @@ impl<'a> Run<'a> {
     }
 
     fn command(&self) -> Command {
-        let mut c = Command::new(&self.program);
+        let mut c = command(&self.program);
         c.args(&self.args);
         c.env("PATH", self.ctx.path_env());
         for (k, v) in &self.envs {
@@ -229,4 +229,15 @@ impl<'a> Run<'a> {
             String::from_utf8_lossy(&out.stderr).into_owned(),
         ))
     }
+}
+
+/// `Command::new` for a tool name. On Windows, npm-installed tools such as `pnpm` are `.cmd` shims, which
+/// `Command::new` does not find without the extension.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    let program = program.as_ref();
+    #[cfg(windows)]
+    if program == "pnpm" {
+        return Command::new("pnpm.cmd");
+    }
+    Command::new(program)
 }
