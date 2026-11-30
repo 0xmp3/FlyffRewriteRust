@@ -67,7 +67,6 @@ export function playerVisual(
     activeAttack: false,
     peaceful: false,
     structureId: -1,
-    structure: null,
     ...over,
   };
 }
