@@ -275,6 +275,59 @@ async function serve() {
       }, Boolean(flags.all));
     },
 
+    /**
+     * The visible sliders (the bar / knob pictures of the option tabs: `WndVolumeBar.tga` + `ButtSpin.tga`) in screen coordinates, in
+     * page order, with the knob's position as a 0..1 fraction of the bar.
+     */
+    async sliders() {
+      return probe(() => {
+        const box = (e) => e.getBoundingClientRect();
+        const shown = (e) => !e.closest('[data-visible="false"]') && box(e).width > 0;
+        const of = (re) => [...document.querySelectorAll('.wnd-page [style]')].filter((e) => re.test(e.getAttribute('style')) && shown(e));
+        const bars = of(/wndvolumebar/i);
+        const knobs = of(/buttspin/i);
+        return bars.map((b, i) => {
+          const r = box(b);
+          const k = knobs[i] ? box(knobs[i]) : null;
+          return {
+            index: i,
+            bar: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) },
+            knobX: k ? Math.round(k.x) : null,
+            at: k ? Math.round(((k.x - r.x) / Math.max(1, r.width - 16)) * 100) / 100 : null,
+          };
+        });
+      });
+    },
+
+    /** Drags slider `index` (see `sliders`) with the mouse to `fraction` of its bar (0 = left end, 1 = right end); `--click` presses the bar instead. */
+    async slide({ pos, flags = {} }) {
+      const list = await h.sliders();
+      const s = list[Number(pos[0])];
+      if (!s || s.knobX === null) throw new Error(`no visible slider ${pos[0]} (${list.length} visible)`);
+      const f = Math.min(1, Math.max(0, Number(pos[1] ?? 1)));
+      const y = s.bar.y + s.bar.h / 2;
+      // the pointer like a player's: 0 = the left end of the bar, 1 = the right end
+      const tx = s.bar.x + 2 + f * (s.bar.w - 4);
+      if (flags.click) {
+        await page.mouse.click(tx, y);
+      } else {
+        await page.mouse.move(s.knobX + 8, y);
+        await page.mouse.down();
+        await page.mouse.move(tx, y, { steps: 8 });
+        await page.mouse.up();
+      }
+      await sleep(300);
+      return (await h.sliders())[Number(pos[0])];
+    },
+
+    /** A raw mouse click at screen coordinates (`--right`, `--double`), for things drawn without a DOM handle. */
+    async mouse({ pos, flags = {} }) {
+      const [x, y] = pos.map(Number);
+      await page.mouse.click(x, y, { button: flags.right ? 'right' : 'left', clickCount: flags.double ? 2 : 1 });
+      await sleep(Number(flags.wait ?? 300));
+      return { clicked: [x, y] };
+    },
+
     /** Selects a tab by its label (`tab "Game / Audio"`) with a real click. */
     async tab({ pos }) {
       const name = pos.join(' ');
@@ -286,7 +339,13 @@ async function serve() {
 
     /** Opens a window through the applet registry like the start menu (`applet APP_OPTIONEX`), so its controller runs. */
     async applet({ pos }) {
-      const ok = await probe((a) => window.__flyffDebug.agent?.openApplet(/^\d+$/.test(a) ? Number(a) : a), pos[0]);
+      const ok = await probe((a) => {
+        const d = window.__flyffDebug;
+        const id = /^\d+$/.test(a) ? Number(a) : d.ui?.catalog()[a]?.id;
+        // the start menu toggles: a window that is already open stays open
+        if (id !== undefined && document.querySelector(`.wnd[data-app="${id}"]:not([data-visible="false"])`)) return true;
+        return d.agent?.openApplet(id ?? a);
+      }, pos[0]);
       if (!ok) throw new Error(`could not open ${pos[0]} (unknown APP name, or the UI is not up)`);
       await sleep(400);
       return { opened: pos[0], ui: await h.ui() };
@@ -297,7 +356,9 @@ async function serve() {
       const loc = ctrlLocator(pos[0], flags.app);
       const inner = loc.locator('[role=button],[role=checkbox],[role=radio],input,textarea').first();
       const target = (await inner.count()) > 0 ? inner : loc;
-      await target.click({ clickCount: flags.double ? 2 : 1 });
+      // a real mouse click at the control: the UI hit-tests windows itself (`isPickupSpace`), so a sprite layer lying over a control
+      // in the DOM does not take the click from a player; skip Playwright's "another element is on top" check
+      await target.click({ clickCount: flags.double ? 2 : 1, force: true });
       await sleep(Number(flags.wait ?? 300));
       return { clicked: pos[0], ui: await h.ui() };
     },

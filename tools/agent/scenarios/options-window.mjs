@@ -23,6 +23,7 @@ export default async function (h) {
   await h.gm({ pos: ['teleport', '1', '6968', '3328'] });
   await h.settle();
   await h.applet({ pos: ['APP_OPTIONEX'] });
+  await h.tab({ pos: ['Video'] });
 
   // ---- Video tab ----
   await click('WIDC_OBJECT_DISTANT_LOW');
