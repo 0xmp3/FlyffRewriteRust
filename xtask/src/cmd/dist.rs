@@ -479,6 +479,7 @@ pub fn run(ctx: &Ctx, args: &Args) -> Result<()> {
     let dest_bin = out.join("flyff");
     let tmp_bin = out.join(".flyff.new");
     std::fs::copy(&binary, &tmp_bin)?;
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp_bin, std::fs::Permissions::from_mode(0o755))?;

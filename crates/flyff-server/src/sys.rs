@@ -19,6 +19,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicI32, Ordering};
 
 /// Restores the default `SIGPIPE` disposition for this process (call once, at the start of a CLI command).
+#[cfg(unix)]
 pub fn reset_sigpipe() {
     // SAFETY: `signal(2)` with `SIG_DFL` only changes the disposition of one signal; no handler function is
     // installed and no memory is read or written. It runs before the command starts any thread.
@@ -28,6 +29,7 @@ pub fn reset_sigpipe() {
 }
 
 /// `true` when standard input is a terminal.
+#[cfg(unix)]
 pub fn stdin_is_tty() -> bool {
     // SAFETY: `isatty(3)` only inspects a file descriptor number.
     unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
@@ -35,6 +37,7 @@ pub fn stdin_is_tty() -> bool {
 
 /// Prints `prompt` to stderr and reads one line from standard input with the terminal's echo switched off; the
 /// trailing line break is removed. `Err(Unsupported)` when standard input is not a terminal.
+#[cfg(unix)]
 pub fn read_line_no_echo(prompt: &str) -> io::Result<String> {
     if !stdin_is_tty() {
         return Err(io::Error::new(
@@ -73,6 +76,7 @@ pub fn read_line_no_echo(prompt: &str) -> io::Result<String> {
 static STARTUP_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 /// The handler: stores the signal number and does nothing else (a lock-free atomic store is async-signal-safe).
+#[cfg(unix)]
 extern "C" fn record_startup_signal(sig: libc::c_int) {
     STARTUP_SIGNAL.store(sig, Ordering::SeqCst);
 }
@@ -80,6 +84,7 @@ extern "C" fn record_startup_signal(sig: libc::c_int) {
 /// Makes `SIGINT` and `SIGTERM` record themselves instead of killing the process (`SIGHUP` is ignored: it is not
 /// recorded, so it never aborts the start); [`take_startup_signal`] reads the record. Call once, early in `serve`,
 /// before any thread exists. Tokio's own handlers replace these when the runtime installs them.
+#[cfg(unix)]
 pub fn install_startup_handlers() {
     let handler = record_startup_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
     for sig in [libc::SIGINT, libc::SIGTERM] {
@@ -103,3 +108,37 @@ pub fn take_startup_signal() -> Option<i32> {
         sig => Some(sig),
     }
 }
+
+/// Windows: no `SIGPIPE`.
+#[cfg(not(unix))]
+pub fn reset_sigpipe() {}
+
+/// `true` when standard input is a terminal.
+#[cfg(not(unix))]
+pub fn stdin_is_tty() -> bool {
+    use std::io::IsTerminal;
+    io::stdin().is_terminal()
+}
+
+/// Windows fallback: reads the line with echo on (local development only).
+#[cfg(not(unix))]
+pub fn read_line_no_echo(prompt: &str) -> io::Result<String> {
+    if !stdin_is_tty() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "standard input is not a terminal",
+        ));
+    }
+    let _ = write!(io::stderr(), "{prompt}");
+    let _ = io::stderr().flush();
+    let mut line = String::new();
+    io::stdin().lock().read_line(&mut line)?;
+    while line.ends_with(['\n', '\r']) {
+        line.pop();
+    }
+    Ok(line)
+}
+
+/// Windows: Ctrl-C during start-up keeps its default behaviour.
+#[cfg(not(unix))]
+pub fn install_startup_handlers() {}

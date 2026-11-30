@@ -799,7 +799,11 @@ impl Cache {
     fn commit_sync(&self, mut s: Staged) -> CachedFile {
         let res = match s.tmp.clone() {
             None => Err(io::Error::other("temp file was not written")),
-            Some(tmp) => match fs::File::open(&tmp).and_then(|f| f.sync_data()) {
+            Some(tmp) => match fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)
+                .and_then(|f| f.sync_data())
+            {
                 Ok(()) => self.rename_into_place(&mut s),
                 Err(e) => {
                     Self::discard_tmp(&mut s);
@@ -884,9 +888,13 @@ impl Cache {
         let synced: Vec<bool> = batch
             .iter()
             .map(|s| {
-                s.tmp
-                    .as_ref()
-                    .is_some_and(|t| fs::File::open(t).and_then(|f| f.sync_data()).is_ok())
+                s.tmp.as_ref().is_some_and(|t| {
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open(t)
+                        .and_then(|f| f.sync_data())
+                        .is_ok()
+                })
             })
             .collect();
         for (mut s, ok) in batch.into_iter().zip(synced) {
@@ -926,7 +934,7 @@ impl Cache {
         })?;
         let fin = || -> io::Result<()> {
             if durable {
-                fs::File::open(&tmp)?.sync_data()?;
+                fs::OpenOptions::new().write(true).open(&tmp)?.sync_data()?;
             }
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent)?;

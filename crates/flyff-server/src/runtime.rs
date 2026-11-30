@@ -1387,6 +1387,7 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
             .await;
             let _ = done_tx.send(());
         });
+        #[cfg(unix)]
         if opts.handle_signals {
             let coord = coordinator.clone();
             let reload_ops = Arc::clone(&ops);
@@ -1419,6 +1420,15 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
                             });
                         }
                     }
+                }
+            });
+        }
+        #[cfg(not(unix))]
+        if opts.handle_signals {
+            let coord = coordinator.clone();
+            runtime.spawn(async move {
+                while tokio::signal::ctrl_c().await.is_ok() {
+                    coord.request(None, None, ShutdownTrigger::Signal(2));
                 }
             });
         }
@@ -1531,12 +1541,13 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
 /// Writes the commented default configuration (mode 0640, Plan/10 §3.1 S2).
 fn write_default_config(path: &Path) -> Result<(), StartupError> {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o640)
-        .open(path)
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o640);
+    opts.open(path)
         .and_then(|mut f| f.write_all(config::TEMPLATE.as_bytes()))
         .map_err(|e| StartupError::Setup(format!("write {}: {e}", path.display())))
 }

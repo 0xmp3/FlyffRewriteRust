@@ -485,6 +485,7 @@ fn worker_loop(shared: &Shared, class: &Class, nice: i32) {
 }
 
 /// Lowers the calling thread's priority (Linux `nice` is per thread).
+#[cfg(unix)]
 fn lower_priority(nice: i32) {
     if nice <= 0 {
         return;
@@ -493,3 +494,7 @@ fn lower_priority(nice: i32) {
         tracing::debug!(error = %e, nice, "could not lower asset worker priority");
     }
 }
+
+/// Windows: thread priority is left unchanged.
+#[cfg(not(unix))]
+fn lower_priority(_nice: i32) {}

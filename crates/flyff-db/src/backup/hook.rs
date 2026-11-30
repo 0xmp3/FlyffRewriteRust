@@ -8,6 +8,7 @@
 
 use super::BackupStats;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -69,9 +70,10 @@ impl HookRunner {
             .env("FLYFF_DB_PATH", db_path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            // its own process group, so a timeout kills the script and what it started
-            .process_group(0);
+            .stderr(Stdio::piped());
+        // its own process group, so a timeout kills the script and what it started
+        #[cfg(unix)]
+        cmd.process_group(0);
         let busy = Arc::clone(&self.busy);
         let stats = Arc::clone(stats);
         let program = program.clone();
@@ -155,7 +157,12 @@ fn run_hook(mut cmd: Command, program: &str, timeout: Duration) -> bool {
     }
 }
 
+/// Windows: no process groups; `run_hook` still kills the hook process itself.
+#[cfg(not(unix))]
+fn kill_group(_child: &std::process::Child) {}
+
 /// SIGKILL to the hook's process group.
+#[cfg(unix)]
 fn kill_group(child: &std::process::Child) {
     if let Some(pid) = i32::try_from(child.id())
         .ok()

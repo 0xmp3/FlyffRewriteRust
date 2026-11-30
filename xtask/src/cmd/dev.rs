@@ -121,12 +121,13 @@ pub fn run(ctx: &Ctx, args: &Args) -> Result<()> {
     );
     children.0.push(server.spawn().context("start the server")?);
     if web && !args.no_vite {
-        let mut vite = Command::new("pnpm");
-        vite.args(["--dir", "web", "dev"])
+        let mut vite = crate::proc::command("pnpm");
+        // run inside web/ (not `--dir web`): Corepack picks the pinned pnpm from the package.json of the cwd
+        vite.arg("dev")
             .env("PATH", &path)
             .env("FLYFF_DEV_PORT", args.port.to_string())
-            .current_dir(&ctx.root);
-        println!("$ pnpm --dir web dev");
+            .current_dir(ctx.root.join("web"));
+        println!("$ (cd web && pnpm dev)");
         children.0.push(vite.spawn().context("start vite")?);
     }
     if web && !args.no_wasm_watch {
