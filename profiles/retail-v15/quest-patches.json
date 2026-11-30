@@ -1,6 +1,18 @@
 {
   "about": "Data patches for quests whose data is incomplete in the VS19 / VS22 source bases. apply-quest-patches.mjs rebuilds each patched file in .dev/overrides from a pristine copy (.dev/overrides-pristine) on every run, so removing a patch here removes it from the game too. The game data itself is not in the repo. Each patch is listed in QUESTS.md with status 'data patch'.",
   "sources": "Item spawn positions: madrigalinside.com item pages ('Spawn Locations', Flyff Universe data; 'No monster drops this item'). They match the quests' own goal positions.",
+  "layers": [
+    {
+      "file": "character.inc",
+      "from": "vs19",
+      "why": "The VS22 repack's character.inc changed three retail things that VS19's (Korean comments, SetLang blocks: the original layout) still has: (1) stores: 13 NPCs got a 'Misc' tab of jewelry, crystals, element cards and Diamond instead of the food, refresher, VitalDrink, pill and blinkwing tabs (Lui, Bill, Achaben, Tandy, Yuna, Luca, Deek, the Siege Merchants), Is sells cash scrolls (Common Bank, Full Shout, party/stat scrolls), Peach sells protection, re-stat, item-transfer, level-reduction and guild-create scrolls, the Pet Tamer sells 57 pets; (2) Buff Pang (MaFl_Helper): level-20 buffs up to character level 200 instead of level-7 buffs up to level 60; (3) the NPC 'Dialog' menu (AddMenu(MMI_DIALOG)) commented out on 327 NPCs. The other 46 stores are identical. character.txt.txt goes with it (12 differing lines, all vendor tab names)."
+    },
+    {
+      "file": "character.txt.txt",
+      "from": "vs19",
+      "why": "The strings of VS19's character.inc (its vendor tab names: the repack renamed 9 of them)."
+    }
+  ],
   "patches": [
     {
       "kind": "rgn-respawn",

@@ -13,8 +13,13 @@
 //   quest-insert  { quest, after, insert }: a line inserted after `after` inside the quest block `quest`
 //   rgn-respawn   { line }: a respawn line appended to a world's .rgn (e.g. an item lying on the ground)
 // Every inserted line ends with MARK, so a stray patched file can always be recognised.
+//
+// Layers (`layers` in the JSON, applied first): { file, from, why } copies a whole file of another source base (`from`:
+// "vs19" = FLYFF_VS19_RESOURCE, default E:/Flyff/FlyFF-VS19/Resource) into overrides/, e.g. VS19's character.inc where
+// the VS22 repack changed the stores. The files copied are recorded in overrides-pristine/.layers.json, so a layer
+// removed from the JSON is removed from overrides/ too. A layered file must not also be patched.
 // `--check` only reports whether the overrides match "pristine + patches" (exit code 1 when not).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,7 +30,8 @@ const MARK = '// retail-v15 data patch (profiles/retail-v15/quest-patches.json)'
 const args = process.argv.slice(2);
 const home = args.includes('--home') ? resolve(args[args.indexOf('--home') + 1]) : join(REPO, '.dev');
 const check = args.includes('--check');
-const { patches } = JSON.parse(readFileSync(join(HERE, 'quest-patches.json'), 'utf8'));
+const { patches, layers = [] } = JSON.parse(readFileSync(join(HERE, 'quest-patches.json'), 'utf8'));
+const SOURCES = { vs19: process.env.FLYFF_VS19_RESOURCE ?? 'E:/Flyff/FlyFF-VS19/Resource' };
 
 const decode = (buf) => {
   const bom = buf[0] === 0xff && buf[1] === 0xfe;
@@ -59,6 +65,56 @@ function pristine(rel) {
   return decode(readFileSync(p));
 }
 
+// ---- layers: whole files of another source base -------------------------------------------------------------------
+let bad = 0;
+{
+  const record = join(home, 'overrides-pristine', '.layers.json');
+  const before = existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : [];
+  const now = [];
+  for (const l of layers) {
+    const src = join(SOURCES[l.from] ?? l.from, l.file);
+    const target = join(home, 'overrides', l.file);
+    if (patches.some((p) => p.file === l.file)) {
+      console.log(`FAIL  layer ${l.file}: also patched (a layered file cannot be patched)`);
+      bad++;
+      continue;
+    }
+    if (!existsSync(src)) {
+      console.log(`FAIL  layer ${l.file}: no ${src}`);
+      bad++;
+      continue;
+    }
+    now.push(l.file);
+    const want = readFileSync(src);
+    const have = existsSync(target) ? readFileSync(target) : null;
+    if (have && have.equals(want)) continue;
+    if (check) {
+      console.log(`DIFF  layer ${l.file}: overrides/ is not ${src}`);
+      bad++;
+    } else {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, want);
+      console.log(`layer ${l.file} <- ${src}`);
+    }
+  }
+  // a layer taken out of the JSON: its copy leaves overrides/ (the server falls back to Resource/)
+  for (const file of before.filter((f) => !now.includes(f))) {
+    const target = join(home, 'overrides', file);
+    if (!existsSync(target)) continue;
+    if (check) {
+      console.log(`DIFF  layer ${file}: removed from the JSON but still in overrides/`);
+      bad++;
+    } else {
+      rmSync(target);
+      console.log(`unlayer ${file}`);
+    }
+  }
+  if (!check) {
+    mkdirSync(dirname(record), { recursive: true });
+    writeFileSync(record, JSON.stringify(now, null, 2));
+  }
+}
+
 // the files to rebuild: every file a patch names, plus every pristine copy whose patches were all removed
 const files = new Map();
 const walk = (dir, rel = '') => {
@@ -70,10 +126,10 @@ const walk = (dir, rel = '') => {
   }
 };
 walk(join(home, 'overrides-pristine'));
+files.delete('.layers.json');
 for (const p of patches) if (!files.has(p.file)) files.set(p.file, []);
 for (const p of patches) files.get(p.file).push(p);
 
-let bad = 0;
 for (const [rel, list] of files) {
   const { text, bom } = pristine(rel);
   const lines = text.split('\r\n');
