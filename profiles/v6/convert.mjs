@@ -1,0 +1,265 @@
+// Converts the v6 client data (Flyff USA, January 2006) into the V15 file formats the Rust server reads, as an
+// overrides folder layered over the raw v6 Resource:
+//
+//   flyff --home .dev-v6 --resource <v6 Resource> serve        (the overrides are <home>/overrides)
+//
+//   node profiles/v6/convert.mjs [--v6 <dir>] [--v15 <dir>] [--home <dir>]
+//
+// What it writes (everything else is read from the v6 Resource as it is: models, worlds, textures, sounds, ...):
+// - the V15 define headers, plus the names only v6 defines (values moved where they collide; see lib/defines.mjs);
+// - the prop tables in the V15 column layout (lib/props.mjs), with the English text in `*.txt.txt` string tables and
+//   the v6-only columns in `v6/*.json`;
+// - the scripts and text files whose inline six-language text becomes IDS keys (lib/strings.mjs);
+// - `.rgn` files with their text keyed and the numeric ids of moved defines translated;
+// - Masquerade.prj with a `string` line per table;
+// - convert-report.json: what was skipped, guessed or missing.
+//
+// The data stays out of the repo (it is the user's game data); only this converter is versioned.
+import { cpSync, existsSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compareHeaders, family, parseHeader } from './lib/defines.mjs';
+import { findCi, read, walk, write } from './lib/io.mjs';
+import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
+import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, '..', '..');
+const args = process.argv.slice(2);
+const arg = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
+const V6 = arg('--v6', process.env.FLYFF_V6_RESOURCE ?? 'E:/Flyff/_extracted/v6-client-060119/Resource');
+const V15 = arg('--v15', process.env.FLYFF_RESOURCE ?? 'E:/Flyff/_extracted/VS22-Stable-Base/V15 - Stable Base/Resource');
+const HOME = resolve(arg('--home', join(REPO, '.dev-v6')));
+const OUT = join(HOME, 'overrides');
+
+if (!existsSync(V6)) throw new Error(`no v6 Resource at ${V6}`);
+if (!existsSync(V15)) throw new Error(`no V15 Resource at ${V15}`);
+// the overrides folder is generated: rebuilt from scratch on every run
+if (existsSync(OUT)) rmSync(OUT, { recursive: true, force: true });
+
+const report = { v6: V6, v15: V15, tables: [], scripts: [], defines: {}, rgn: [], notes: [] };
+const tables = []; // every StringTable written, for Masquerade.prj
+
+// ---- 1. defines: V15's headers plus the v6-only names ----------------------------------------------------------
+const HEADERS = [
+  'define.h', 'defineNeuz.h', 'defineQuest.h', 'defineJob.h', 'defineItem.h', 'defineWorld.h', 'defineItemkind.h',
+  'lang.h', 'defineObj.h', 'defineAttribute.h', 'defineSkill.h', 'defineText.h', 'defineSound.h',
+];
+const cmp = compareHeaders(
+  HEADERS.map((h) => [h, findCi(V6, h)]),
+  HEADERS.map((h) => [h, findCi(V15, h)]),
+);
+const famValues = new Map(); // family -> Set of V15 values
+for (const [k, v] of cmp.v15) {
+  const f = family(k);
+  if (f && v.num !== null) (famValues.get(f) ?? famValues.set(f, new Set()).get(f)).add(v.num);
+}
+const appended = new Map(); // header -> lines
+const defined = new Set(cmp.v15.keys());
+const renumbered = [];
+const skippedDefines = [];
+for (const name of cmp.v6only) {
+  const d = cmp.v6.get(name);
+  const f = family(name);
+  if (f === 'JOB') {
+    skippedDefines.push(name); // the disabled old job list of defineJob.h
+    continue;
+  }
+  let value = d.raw;
+  if (f && d.num !== null) {
+    const used = famValues.get(f) ?? new Set();
+    let v = d.num;
+    if (used.has(v)) {
+      v = Math.max(...used) + 1;
+      while (used.has(v)) v++;
+      renumbered.push({ name, v6: d.num, now: v });
+      cmp.remap.set(`${f}:${d.num}`, v); // numbers in v6 data that meant this name
+    }
+    used.add(v);
+    famValues.set(f, used);
+    value = String(v);
+  }
+  const target = HEADERS.find((h) => h.toLowerCase() === d.file.toLowerCase()) ?? d.file;
+  (appended.get(target) ?? appended.set(target, []).get(target)).push(`#define ${name.padEnd(40)} ${value}`);
+  defined.add(name);
+}
+for (const h of HEADERS) {
+  const p = findCi(V15, h);
+  if (!p) continue;
+  const { text, bom } = read(p);
+  const extra = appended.get(h);
+  write(join(OUT, h), extra ? `${text.replace(/\n*$/, '\n')}\n// v6-only names (profiles/v6/convert.mjs)\n${extra.join('\n')}\n` : text, bom);
+}
+report.defines = {
+  movedValues: cmp.moved.length,
+  appended: [...appended.values()].reduce((n, l) => n + l.length, 0),
+  renumbered,
+  skipped: skippedDefines,
+};
+const isDefined = (name) => defined.has(name);
+
+// ---- 2. prop tables -----------------------------------------------------------------------------------------------
+for (const [file, stem, idRe] of [
+  ['propItem.txt', 'PROPITEM_TXT', /^II_/],
+  ['propSkill.txt', 'PROPSKILL_TXT', /^SI_/],
+  ['propTroupeSkill.txt', 'PROPTROUPESKILL_TXT', /^ST_/],
+]) {
+  // a value naming a stat define that exists nowhere (DST_BLOCK: the Rapi earrings; v6's own headers lack it too, so
+  // the stat was dead in v6) is written as `=` instead of failing the load
+  const undefinedValue = (v) => /^DST_[A-Z0-9_]+$/.test(v) && !isDefined(v);
+  tables.push(
+    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, textCols: ['szname', 'szcomment'] }, report.tables),
+  );
+}
+for (const [file, stem, idRe, textCols, ver] of [
+  ['propMover.txt', 'PROPMOVER_TXT', /^MI_/, ['szname', 'szcomment'], false],
+  ['propCtrl.txt', 'PROPCTRL_TXT', /^CI_/, ['szname', 'szcomment'], false],
+  ['propMotion.txt', 'PROPMOTION_TXT', /^MOT_/, ['szname', 'szdesc'], true],
+]) {
+  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver }, report.tables));
+}
+convertSkillAdd(V6, V15, OUT, report.tables);
+convertJob(V6, V15, OUT, report.tables);
+
+// expTable.inc: v6's expCharacter has rows for levels 0-200 (201), the loader holds 200; the level-200 row goes (the
+// cap is 120 anyway). Everything else in the file is as v6 has it.
+{
+  const { text, bom } = read(findCi(V6, 'expTable.inc'));
+  const lines = text.split('\n');
+  const start = lines.findIndex((l) => /^expCharacter\b/.test(l));
+  let rows = 0;
+  let dropped = null;
+  for (let i = start + 1; i < lines.length && lines[i].trim() !== '}'; i++) {
+    if (!/^\s*\d/.test(lines[i])) continue;
+    if (++rows > 200) {
+      dropped = lines[i].trim();
+      lines.splice(i, 1);
+      i--;
+    }
+  }
+  write(join(OUT, 'expTable.inc'), lines.join('\n'), bom);
+  report.notes.push(`expTable.inc: expCharacter cut to 200 rows (dropped: ${dropped})`);
+}
+
+// ---- 3. scripts with inline language lists -------------------------------------------------------------------------
+const stemOf = (rel) => rel.split('/').pop().replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9]+/g, '_').toUpperCase();
+const tableFile = (rel) => rel.replace(/\.[^./]+$/, '') + '.txt.txt';
+const rootFiles = walk(V6, (r) => !r.includes('/')).map((r) => r);
+const pick = (re) => rootFiles.filter((r) => re.test(r));
+const quoted = [
+  ...pick(/^character(-etc|-school)?\.inc$/i),
+  ...pick(/^propQuest.*\.inc$/i),
+  ...pick(/^propGuildQuest\.inc$/i),
+  ...pick(/^World\.inc$/i),
+  ...pick(/^etc\.inc$/i),
+  ...pick(/^Constant\.inc$/i),
+  ...pick(/^propItemEtc\.inc$/i),
+];
+// resdata.inc (window layouts) is taken from V15, not converted: the web client is built for V15's windows, and v6's
+// ResData.h gives 9 control ids other values than the code was generated with. The v6 windows come with the client
+// work (the old skill window and others).
+const fromV15 = ['ResData.h', 'resdata.inc', 'resData.txt.txt'];
+const blocks = [...pick(/^textClient\.inc$/i), ...walk(V6, (r) => /^Client\/[^/]+\.inc$/i.test(r))];
+for (const rel of quoted) {
+  const { text, bom } = read(join(V6, rel));
+  const t = new StringTable(`${stemOf(rel)}_INC`, tableFile(rel));
+  write(join(OUT, rel), rewriteSix(rewriteQuoted(text, t), t), bom);
+  t.save(OUT);
+  tables.push(t);
+  report.scripts.push({ file: rel, form: 'quoted', keys: t.rows.length, missingEnglish: t.missingEnglish });
+}
+for (const rel of blocks) {
+  const { text, bom } = read(join(V6, rel));
+  const t = new StringTable(`${stemOf(rel)}_INC`, tableFile(rel));
+  write(join(OUT, rel), rewriteQuoted(rewriteBlocks(text, t), t), bom);
+  t.save(OUT);
+  tables.push(t);
+  report.scripts.push({ file: rel, form: 'block', keys: t.rows.length, missingEnglish: t.missingEnglish });
+}
+const v15Strings = [];
+for (const rel of fromV15) {
+  const p = findCi(V15, rel);
+  if (!p) throw new Error(`V15 has no ${rel}`);
+  const { text, bom } = read(p);
+  write(join(OUT, rel), text, bom);
+  if (/\.txt\.txt$/i.test(rel)) v15Strings.push(rel);
+}
+report.notes.push(`taken from V15 as they are: ${fromV15.join(', ')}`);
+// the UI images go with the V15 window layouts: the web client asks for V15's flat Theme/ (theme/buttlogin.bmp), v6
+// keeps its own art in Theme/Default and Theme/English (sized for v6's windows)
+cpSync(findCi(V15, 'Theme'), join(OUT, 'Theme'), { recursive: true });
+report.notes.push('Theme/ taken from V15 (the UI art of the V15 window layouts)');
+
+// ---- 4. worlds: .rgn text and numeric ids ---------------------------------------------------------------------------
+// respawn lines: `respawnN <object type> <id> ...`; OT_ITEM 4 and OT_MOVER 5 hold item and mover ids
+const OT_FAMILY = { 4: 'II', 5: 'MI', 2: 'CI' };
+for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
+  const path = join(V6, 'World', rel);
+  const { text, bom } = read(path);
+  const world = rel.split('/')[0];
+  const t = new StringTable(`${world.toUpperCase()}_RGN`, `World/${world}/${world}.txt.txt`);
+  let moved = 0;
+  const body = rewriteBlocks(text, t)
+    .split('\n')
+    .map((line) => {
+      const m = /^(\s*respawn\d*\s+)(\d+)(\s+)(\d+)(.*)$/.exec(line);
+      if (!m) return line;
+      const f = OT_FAMILY[m[2]];
+      const to = f ? cmp.remap.get(`${f}:${m[4]}`) : undefined;
+      if (to === undefined) return line;
+      moved++;
+      return `${m[1]}${m[2]}${m[3]}${to}${m[5]}`;
+    })
+    .join('\n');
+  write(join(OUT, 'World', rel), body, bom);
+  t.save(OUT);
+  tables.push(t);
+  report.rgn.push({ file: `World/${rel}`, keys: t.rows.length, missingEnglish: t.missingEnglish, idsTranslated: moved });
+}
+
+// ---- 5. Masquerade.prj: v6's, with a string line per table ----------------------------------------------------------
+{
+  const { text, bom } = read(findCi(V6, 'Masquerade.prj'));
+  const lines = text.split('\n');
+  const lastDefine = lines.reduce((at, l, i) => (/^\s*define\b/.test(l) ? i : at), 0);
+  const strings = [...tables.filter((t) => t.rows.length).map((t) => t.file), ...v15Strings].map(
+    (f) => `string\t"${f.split('/').join('\\')}"`,
+  );
+  lines.splice(lastDefine + 1, 0, '', ...strings);
+  write(join(OUT, 'Masquerade.prj'), lines.join('\n'), bom);
+  report.notes.push(`Masquerade.prj: ${strings.length} string tables`);
+}
+
+// ---- 6. self-checks: known English texts landed in their tables (a wrong language column fails here) -------------
+{
+  const expect = [
+    ['etc.txt.txt', 'Vagrant'],
+    ['etc.txt.txt', 'General'],
+    ['character.txt.txt', 'Lui'],
+    ['propItem.txt.txt', 'Wooden Sword'],
+    ['propMover.txt.txt', 'Aibatt'],
+    ['propSkill.txt.txt', 'Clean Hit'],
+    ['textClient.txt.txt', 'Navigator'],
+  ];
+  const bad = [];
+  for (const [file, text] of expect) {
+    const t = tables.find((x) => x.file.toLowerCase() === file.toLowerCase());
+    if (!t || !t.rows.some(([, v]) => v.includes(text))) bad.push(`${file}: no "${text}"`);
+  }
+  if (bad.length) throw new Error(`self-check failed: ${bad.join('; ')}`);
+}
+
+write(join(HOME, 'convert-report.json'), JSON.stringify(report, null, 2), false);
+console.log(`v6 converted into ${OUT}`);
+for (const t of report.tables)
+  console.log(
+    `  ${t.file.padEnd(22)} rows ${String(t.rows).padStart(5)}` +
+      (t.skippedUndefinedIds?.length ? `, ${t.skippedUndefinedIds.length} undefined ids skipped` : '') +
+      (t.v15ColumnsWithoutV6Source?.length ? `, ${t.v15ColumnsWithoutV6Source.length} V15 columns defaulted` : '') +
+      (t.missingEnglish ? `, ${t.missingEnglish} without English text` : ''),
+  );
+const miss = report.scripts.reduce((n, s) => n + s.missingEnglish, 0);
+console.log(`  scripts: ${report.scripts.length} files, ${report.scripts.reduce((n, s) => n + s.keys, 0)} texts (${miss} without English)`);
+console.log(`  worlds: ${report.rgn.length} .rgn, ${report.rgn.reduce((n, r) => n + r.idsTranslated, 0)} respawn ids translated`);
+console.log(`  defines: ${report.defines.appended} v6-only names appended, ${renumbered.length} renumbered, ${skippedDefines.length} skipped`);
+console.log(`  report: ${join(HOME, 'convert-report.json')}`);

@@ -92,3 +92,6 @@ __pycache__/
 
 # local dev server log (start-flyff-rust.ps1, tools/agent serverlog)
 /.dev-server.log
+
+# v6 profile dev home (profiles/v6/convert.mjs output, server data)
+/.dev-v6/
