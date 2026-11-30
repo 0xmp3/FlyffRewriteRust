@@ -60,6 +60,9 @@ export interface MoverVisualState {
   vendorTitle: string | null;
   activeAttack: boolean;
   peaceful: boolean;
+  /** The NPC's `character.inc` structure (`m_nStructure`, `SRT_*`), `-1` for none. */
+  structureId: number;
+  /** The name of {@link structureId} drawn as `[name]` above the NPC, `null` for none. */
   structure: string | null;
 }
 

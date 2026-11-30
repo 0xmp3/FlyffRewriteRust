@@ -17,7 +17,7 @@ import type {
 } from '../../gen/proto/flyff/v1/mover_types_pb';
 
 /** The data the visual builders consult; a bundle that is not loaded gives the defaults. */
-export type VisualData = Pick<ClientDataIndex, 'mover' | 'npc'>;
+export type VisualData = Pick<ClientDataIndex, 'mover' | 'npc' | 'structureName'>;
 
 type Equip = MoverVisualState['equip'];
 
@@ -97,6 +97,7 @@ function base(
     vendorTitle: null,
     activeAttack: false,
     peaceful: (mover?.belligerence ?? 0) === BELLI_PEACEFUL,
+    structureId: -1,
     structure: null,
   };
 }
@@ -163,6 +164,8 @@ export function npcVisual(
   v.activeAttack = npc?.activeAttack === true;
   for (const e of npc?.equip ?? [])
     v.equip.set(e.part, { itemId: e.itemId, flag: e.flag, option: 0 });
-  v.structure = row && row.structure >= 0 ? String(row.structure) : null;
+  // `MoverRender.cpp`: any structure but -1 draws `[%s]` with `prj.m_aStructure[n].szName`, the minimap its icon `6 + n`
+  v.structureId = row && row.structure >= 0 ? row.structure : -1;
+  v.structure = v.structureId >= 0 ? (data?.structureName(v.structureId) ?? '') : null;
   return v;
 }
