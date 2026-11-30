@@ -214,6 +214,17 @@ export function createOverlayHost(
     };
   };
 
+  /**
+   * The `[name]` line of an NPC with a structure (`MoverRender.cpp`: `prj.m_aStructure[n].szName`), looked up per frame so a `tables` bundle
+   * that arrives after the spawn (a resumed session) still shows the name.
+   */
+  const structureFacts = (rec: {
+    readonly visual?: { readonly structureId?: number };
+  }): { structure?: string } => {
+    const id = rec.visual?.structureId ?? -1;
+    return id >= 0 ? { structure: ctx.data?.structureName(id) ?? '' } : {};
+  };
+
   /** `m_nQuestEmoticonIndex` of an NPC (`questOf(ctx).emoticonOf`); nothing while the quest data is empty (PL-148) or for anything but an NPC. */
   const questFacts = (rec: {
     readonly objId: number;
@@ -324,6 +335,7 @@ export function createOverlayHost(
             ...legendFacts(rec, own),
             // the quest emoticon of an NPC; nothing at all while the quest data is empty (PL-148: `emoticonOf` answers -1 then too)
             ...questFacts(rec),
+            ...structureFacts(rec),
           },
           camera.pos,
         );

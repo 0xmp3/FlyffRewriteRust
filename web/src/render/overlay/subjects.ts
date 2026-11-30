@@ -46,7 +46,6 @@ export interface VisualLike {
   readonly partyMember: boolean;
   readonly activeAttack: boolean;
   readonly peaceful: boolean;
-  readonly structure: string | null;
 }
 
 /** The subset of `EntityRecord` the overlay reads. */
@@ -68,6 +67,8 @@ export interface Placement {
   readonly headY: number;
   /** The object is outside the frustum. */
   readonly culled: boolean;
+  /** The name of the NPC's structure (`prj.m_aStructure[n].szName`, `""` when it has none), absent for no structure. */
+  readonly structure?: string;
   /** `m_nQuestEmoticonIndex` of an NPC (render-audio-m7; absent = none). */
   readonly questEmoticon?: number;
   /** `CHS_STUN`, `IK3_TEXT_DISGUISE`, `IsStateDbuff()` and the disguise model: from the buff and state mirrors. */
@@ -122,7 +123,7 @@ export function subjectOf(
     textDisguise: place.textDisguise ?? false,
     peaceful: v.peaceful,
     activeAttack: v.activeAttack,
-    structure: v.structure,
+    structure: place.structure ?? null,
     propName: place.propName ?? '',
     disguise: place.disguise ?? null,
     stun: place.stun ?? false,

@@ -66,7 +66,7 @@ export function playerVisual(
     vendorTitle: null,
     activeAttack: false,
     peaceful: false,
-    structure: null,
+    structureId: -1,
     ...over,
   };
 }

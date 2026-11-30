@@ -60,7 +60,11 @@ export interface MoverVisualState {
   vendorTitle: string | null;
   activeAttack: boolean;
   peaceful: boolean;
-  structure: string | null;
+  /**
+   * The NPC's `character.inc` structure (`m_nStructure`, `SRT_*`), `-1` for none. The overlay draws its name (`[Weapon]`), the
+   * minimap its icon (`6 + n`); the name is looked up when drawn, so a `tables` bundle that arrives after the spawn still shows.
+   */
+  structureId: number;
 }
 
 /** The last spawn message of an entity (immutable). */

@@ -97,7 +97,7 @@ function base(
     vendorTitle: null,
     activeAttack: false,
     peaceful: (mover?.belligerence ?? 0) === BELLI_PEACEFUL,
-    structure: null,
+    structureId: -1,
   };
 }
 
@@ -163,6 +163,6 @@ export function npcVisual(
   v.activeAttack = npc?.activeAttack === true;
   for (const e of npc?.equip ?? [])
     v.equip.set(e.part, { itemId: e.itemId, flag: e.flag, option: 0 });
-  v.structure = row && row.structure >= 0 ? String(row.structure) : null;
+  v.structureId = row && row.structure >= 0 ? row.structure : -1;
   return v;
 }
