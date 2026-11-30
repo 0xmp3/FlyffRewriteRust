@@ -1,0 +1,13 @@
+{
+  "about": "Data patches for quests whose data is incomplete in the VS19 / VS22 source bases. Applied to the quest files in .dev/overrides by apply-quest-patches.mjs (the game data itself is not in the repo). Each entry is listed in QUESTS.md with status 'data patch'.",
+  "patches": [
+    {
+      "quest": "QUEST_HEROKNI_TRN2",
+      "id": 164,
+      "file": "propQuest.inc",
+      "after": "QuestItem( MI_KIDLER, II_SYS_SYS_QUE_PROVGOLDHELM, 3000000000, 1 );",
+      "insert": "QuestItem( MI_KIDLER, II_SYS_SYS_QUE_GOLDHELM, 3000000000, 1 );",
+      "why": "Successor of Hero -Helmet- (Knight) needs the Golden Helmet of Billaon (18169), which no quest drop, monster drop or world chest provides in either source base (madrigalinside.com lists no source either). The quest text says the grave-robber Kidler stole it and hid it; its goal points behind the Darken Quest Office (3842, 4409), where retail probably had an object that the source bases lack. Closest equivalent: Kidler, the quest's kill target, drops it together with the Clue."
+    }
+  ]
+}

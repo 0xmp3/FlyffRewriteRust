@@ -16,3 +16,12 @@ retail V15 played. `start-flyff-rust.ps1` applies it on every start:
 
 The multipliers in `[rates]` (flyff.toml) and `Constant.inc` were already 1.0; the repack's rates
 came only from `Event.lua`. GM rate commands still change them live.
+
+## Quests
+
+The quest status list (what works, what needs data or a fix, one quest at a time) is [QUESTS.md](QUESTS.md).
+
+Quest data the source bases lack is patched, not shipped: the quest files themselves (VS19's, in `.dev/overrides/`)
+are game data and stay out of the repo. `quest-patches.json` lists each patch (the quest, the anchor line, the line
+to insert and why); `apply-quest-patches.mjs` applies them to `.dev/overrides/propQuest*.inc` on every start
+(idempotent; each inserted line ends with a `// retail-v15 data patch` comment). `--check` reports without writing.

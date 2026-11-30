@@ -1,0 +1,140 @@
+# Retail V15 quest status
+
+The working list of quests that need attention, from the session 4 sweep (2026-12-01): the static audit of all 585
+quests (`node tools/agent/quest-audit.mjs`) and the quests played end to end with the harness. From here on, quests
+are investigated **one at a time**: `node tools/agent/harness.mjs scenario quest-run <id>` (one quest),
+`scenario jobchange-second <first quest>` (a 2nd job chain). Update the status column as you go.
+
+**Status:** `todo` not looked at · `investigating` · `fixed` (a code or data change; say where) · `data patch` (the
+profile adds data the source bases lack; say what retail had and why the patch is the closest equivalent) · `wontfix`
+(event, test or retired content, left off on purpose) · `verified` (played end to end).
+
+**Fix policy:** engine bugs are fixed in code (an upstream `fix/*` PR when it is upstream-worthy). Missing data goes into
+`profiles/retail-v15/overrides`, one quest at a time, as close to retail as we can find out (the quest's goal position,
+the item text, old guides), and is marked `data patch` here so it is never taken for original data.
+
+## 1. Verified working
+
+| Quests | What | Notes |
+| --- | --- | --- |
+| 151-154 | Mercenary 1st job change | `scenario jobchange-mercenary` |
+| 57-61, 62-66 | Jester, Ranger (2nd job) | no GM help |
+| 173-177, 178-182 | Billposter, Ringmaster (2nd job) | no GM help |
+| 163-167 | Knight (2nd job) | verified with no GM help since the 164 data patch |
+| 168-172, 183-187, 188-192 | Blade, Psykeeper, Elementor (2nd job) | pass, except the missing items of section 2 |
+| 77, 85, 94, 141, 161, 1019, 2003, 2014, 2055, 2060, 2069, 2083, 2085, 2099, 2120, 5016 | a sample of regular quests, levels 1-116 | all complete; several needed `/ci` only because the runner does not farm regular monster drops yet |
+
+Not tested yet: the Acrobat, Assist and Magician **1st** job changes, and every quest not listed here.
+
+## 2. Second job change: quest items with no source (priority)
+
+These items exist nowhere in the VS19 or VS22 data (no quest drop, no monster drop, no world chest), so the chain can
+only be finished with GM help. Each has a goal position in its quest; retail most likely had a chest or object there.
+
+| Quest | Chain | Item | Goal (world 1) | Hint | Status |
+| --- | --- | --- | --- | --- | --- |
+| 164 (then 165) | Knight | Golden Helmet of Billaon (18169) | 3842, 4409 | the Clue item: "hidden behind the Quest Office"; the story says the grave-robber Kidler stole it. Nothing stands at the goal spot (Darken, between buildings); madrigalinside.com lists no source either | **data patch** (2026-12-01): Kidler drops it with the Clue (`quest-patches.json`); Knight chain verified with no GM help |
+| 169 (then 170) | Blade | Earring of Heren (18171) | 2987, 4768 | | todo |
+| 186 | Psykeeper | Trace of Offerep (18178) | 4056, 4458 | | todo |
+| 189 (then 190) | Elementor | Feather of Magic Power (18179) | 2968, 3046 | "made by Lillip from a Luia feather" | todo |
+| 191 | Elementor | Perfume of Lillip (18180) | 2647, 4587 | | todo |
+
+## 3. NPCs that stand nowhere (the quest cannot start or end)
+
+Neither world dataset places these NPCs. Decide per group: event content to leave off, or a feature to restore.
+
+| Group | Quests | NPC(s) | Status |
+| --- | --- | --- | --- |
+| Karma / PK repentance | 4000-4037 (38) | KePe_Heron; its "Criminal" monsters (670-686, 719) never spawn either | todo (a real V15 feature) |
+| New Support Officer | 5091-5106 (16) | MaFl_Newbie | todo (tutorial or support quests?) |
+| Blessing of Alice | 5062-5068 | end NPC MaFl_Alice | todo |
+| Old pre-V15 job change | 1, 3, 4 (Promote Mercenary / Assist / Magician) | Valin, Rooney, Mule | probably retired (replaced by 151+) |
+| Old level-15 quests | 22, 51, 52, 69, 1000, 1002-1007, 1012, 1013 | Masa, Priest, Hans, Nevil of Prison (DuDk_CTRL), Geron, Roji, Macus, Dunkan, Neidan, Valin, Molang, Adin | todo (retired or missing?) |
+| Wine (Beaujolais) | 80-82 | Furan (Flaris, Saint Morning, Darkon) | event? |
+| Seasonal events | 98-100, 106, 119-121, 143-147, 5005-5013, 5024-5029, 5032-5038, 5045-5048, 5056-5061, 5072, 5077-5084, 5087-5090, 5107-5111 | Santa, Cupid, Snowman, Leprechaun, Ivil (Thanksgiving), Arbor Day, Star Festival, Nescafe, Teachers, Cooks, Van Harlen, ... | wontfix unless an event system wants them |
+| Confession | 5004 | Priest of Confession (MaMa_PKNPC01) | todo (PK system?) |
+| Test quests | 500, 501, 502 | Series1, Series2, MultiQuest1 | wontfix |
+
+## 4. Monsters that never spawn
+
+| Quest | What | Status |
+| --- | --- | --- |
+| 71, 72 | Death Mine and Roaches: the Pink and Blue Roach Larvae and Queens never spawn (the Death Mine not loaded or not spawning?) | todo |
+| 1055 | The final chapter (4): [Deathbringer] Kheldor never spawns | todo |
+| 4000-4037 | Karma: the Criminal monsters (section 3) | todo |
+
+## 5. Needed items with no known source
+
+The audit knows quest drops, monster drops (propMoverEx.inc), quest rewards and start items, shops and the four
+`CreateItem` calls of the NPC scripts; these items come from none of them. Many belong to old quests without a giver
+(they start from an item, or are retired): check each one when its quest is investigated.
+
+| Quest | Title | Level | Giver | Items | Status |
+| --- | --- | --- | --- | --- | --- |
+| 16 | Deliver the Mark | 21 | (no giver) | Crest of Bulrox | todo |
+| 18 | Letters to Family | 18 | (no giver) | Tina Letter | todo |
+| 27 | Department of Flying Vehicles, Part Three | 19 | (no giver) | Marche Certificate | todo |
+| 29 | A Broom for the Groom | 20 | (no giver) | Magic Broom | todo |
+| 32 | Save Saint Pangs Pet! | 30 | (no giver) | Roli-Pang | todo |
+| 33 | Whew!   What stinks? | 32 | (no giver) | Hearth Cargo | todo |
+| 35 | The Mystery of Saint Holy, Part Two | 37 | (no giver) | Saint Holy | todo |
+| 38 | Save the Garden!  Part Three | 43 | (no giver) | Live Tea | todo |
+| 67 | Entering the Dekane Mine | 70 | MaDa_Cell | Rankashu Letter | todo |
+| 70 | Keakoon in Mine(3) | 85 | DuDk_Nevil | Cargo of Drian | todo |
+| 73 | Dwarpet Kazen | 85 | DuDk_Kazen | Cillin | todo |
+| 85 | Plot of Colack | 35 | MaSa_Colack | Meteoritill | todo |
+| 88 | Helper Text Book | 20 | MaFl_Is | Lesson 2 | todo |
+| 96 | The 1st Bone Bowl | 44 | MaSa_Bowler | Black Curse Book, Black Heroca | todo |
+| 105 | Uncovered Past | 20 | MaSa_Porgo | Disappearance Investigation | todo |
+| 107 | Legend of Dreadpet <Big Thyred> | 20 | MaFl_Gergantes | Fortress Map | todo |
+| 108 | Legend of Dreadpet <Krren Dacid> | 30 | MaFl_Gergantes | Temple Map | todo |
+| 109 | Legend of Dreadpet <Moot Arvan> | 40 | MaFl_Gergantes | Boggy Map | todo |
+| 118 | Legendary Redmantis (Part 3) | 60 | MaSa_Helgar | Emerald Mantis Egg | todo |
+| 126 | New Puppy Yorrn | 5 | MaFl_Loyah | Yorrn | todo |
+| 131 | Serus Uriel | 20 | MaFl_DrEstly | Piece of Key | todo |
+| 134 | Great Clockwork War - 1st | 70 | MaDa_DrEst | War Remenant | todo |
+| 135 | Great Clockwork War - 2nd | 70 | MaFl_DrEstern | War Scar | todo |
+| 139 | Temple of Crowns | 45 | MaSa_SainMayor | Rubbed Copy of the Ivillis Revelation | todo |
+| 1001 | Find Astro Paper | 15 | MaFl_Noier | Astro-Paper | todo |
+| 1017 | Questioning | 20 | MaFl_Martinyc | Scholarship Application | todo |
+| 1018 | Cracked Continent | 20 | MaFl_Martinyc | Stone Piece of Flaris, Stone Piece of Saintmorning, Stone Piece of Darkon | todo |
+| 1021 | Chapter 1: Field of Bubble: The Strange Pattern | 20 | MaDa_CloneHachal | Piece of Strange Cloth | todo |
+| 1024 | Chapter 2 Hill of Shade: The Great Troupe Leader. | 20 | MaSa_Rovanett | Piece of Unknown Cloth | todo |
+| 1027 | Chapter 3 Purple Magician: The Secret of the Altar | 20 | MaSa_Gothante | Ancient Book | todo |
+| 1028 | Chapter 3 Purple Magician: A Mysterious Bead. | 20 | MaSa_Gothante | Mysterious Red Gem, Mysterious Black Gem | todo |
+| 1029 | Chapter 3 Purple Magician: The Great Magician Laola | 20 | MaDa_Laloa | Mysterious Red Gem, Mysterious Black Gem | todo |
+| 1044 | Gergantes's request (3) | 121 | MaFl_Gergantes | Magic Liquor | todo |
+| 1045 | Information about Red Powder (4) | 121 | MaFl_Gergantes | Red Powder | todo |
+| 1048 | Exploration of New area (2) | 121 | MaHa_Ryan | Mysterious Box | todo |
+| 2001 | Unknown Situation (1) | 7 | MaFl_Mikyel | Unknown Letter | todo |
+| 2002 | Unknown Situation (1) | 7 | MaFl_Mikyel | Unknown Cerificate | todo |
+| 2008 | Lyangglatang | 17 | MaFl_Mikyel | Nyanyang | todo |
+| 2013 | Lost Documents | 23 | MaFl_Mikyel | Office Document | todo |
+| 2015 | Unknown Situation (2) | 25 | MaFl_Mikyel | Unknown Letter | todo |
+| 5000 | Gather Leaves 01 | 1 | (no giver) | Leaf | todo |
+| 5001 | Gather Leaves 02 | 1 | (no giver) | Leaf | todo |
+| 5002 | Gather Leaves 03 | 1 | (no giver) | Leaf | todo |
+| 5003 | Gather Leaves 04 | 1 | (no giver) | Leaf | todo |
+| 5030 | Fun fun fun Kawibawibo! | 1 | (no giver) | Mosquito | todo |
+| 5042 | Introcuction to Shields |  | MaFl_Luda | Long Sword | todo |
+| 5049 | Cursed! | 1 | (no giver) | Red Candle, Charm | todo |
+| 5050 | Cursed Again!  Lucky you! | 1 | (no giver) | Red Candle, Charm | todo |
+| 5051 | Return of the Curse! | 1 | (no giver) | Red Candle, Charm | todo |
+| 5052 | Rescue the 'Snow Flakes' | 1 | (no giver) | Snow Flake | todo |
+| 5053 | Rescue the 'Snow Fairies' | 1 | (no giver) | Snow Fairy | todo |
+| 5058 | What is the Candy? | 1 | (no giver) | Red Cotton Candy, Blue Cotton Candy, Green Cotton Candy | todo |
+| 5069 | Lost Cuisine Recipe | 1 | (no giver) | Recipe of legend-Introduction, Recipe of legend-Material, Recipe of legend-Cookery, Recipe of legend-Decoration, Recipe of legend-Appreciation | todo |
+| 5073 | Melon's diet plan! | 1 | (no giver) | Exercise with Boboku, Freesia Tea Leaf (Collecting) | todo |
+| 5074 | The Brewing Kettle | 1 | (no giver) | Small Toothed Wheel | todo |
+| 5075 | Hops and Malt | 1 | (no giver) | Malt, Hops | todo |
+| 5076 | Magic Girl Peeksyrose | 1 | (no giver) | Plasma Particle, Takion Particle | todo |
+| 5085 | Special Soil | 1 | (no giver) | Enriched Soil Deposit, Water, Chunk of Soil | todo |
+| 5086 | Christmas Tree Decorations | 1 | (no giver) | Wax, Glass, Rope | todo |
+
+## 6. Harness gaps (not quest bugs)
+
+- The runner does not farm regular (low-rate) monster drops: it creates them with `/ci` and says so.
+- It does not click `SetEndCondDialog` keys (the end check ignores them, as in the original, where `m_bDialog` is only
+  shown in the quest window).
+- An occasional server/client position desync (16-80 m) makes NPC requests fail silently; `goto` detects, repairs and
+  logs it. Root cause unknown; it could hit real players.
