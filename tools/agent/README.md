@@ -32,7 +32,11 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `stores` / `store <name>` | Any client store as JSON (`self`, `party`, `events`, …) |
 | `labels [--grep re]` | Texts the overlay drew last frame (names, `[structure]` lines, balloons) with screen positions |
 | `ui [--all]` | Visible windows and their controls by the original `WIDC_*` names, with texts, disabled/checked flags |
-| `click <WIDC_NAME> [--app N]` | Real mouse click on a control |
+| `applet <APP_NAME>` | Opens a window like the start menu does (its controller runs); an open window stays open |
+| `tab <label>` | Selects a tab of the visible window (`tab "Game / Audio"`) |
+| `click <WIDC_NAME> [--app N]` | Real mouse click on a visible control |
+| `sliders` / `slide <n> <0..1> [--click]` | The visible option sliders and their knob positions; drag slider `n` to a fraction of its bar (or press the bar) |
+| `mouse <x> <y> [--right] [--double]` | A raw click at screen coordinates |
 | `type <WIDC_NAME> <text>` | Replaces an edit box's text |
 | `chat <text>` | Types a chat line like a player |
 | `gm <command>` | GM command without the slash (`gm stat str 30`, `gm teleport 1 6968 3328`); returns the replies |
@@ -53,6 +57,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 
 - `stat-persists-relog [stat] [value]`: a GM stat change survives a relog.
 - `npc-structure-labels`: NPC role lines read `[General]`, not `[8]` or `[]`, after login and after a reload.
+- `render-options-live`: object range, object detail and terrain view change the frame live and apply at start.
+- `options-window`: both tabs of the options window with real clicks (store, mode bits, drawn names).
+- `options-sliders`: the seven sliders with drags and bar clicks (render options, audio engine).
 
 ## Notes
 
