@@ -358,6 +358,24 @@ pub fn remove_buff(cx: &mut CmdCtx<'_, '_>, _args: &mut CmdArgs<'_>) -> CmdResul
     Ok(CmdDone::default())
 }
 
+/// `/addexp <n>` (fork tooling, no original counterpart): `AddExperience(n, TRUE, FALSE)` on yourself, like a quest
+/// reward without the factor, through the whole grant sequence (level-ups, their messages and hooks, `SetExperience`).
+/// For testing the level and tier caps without hours of kills; `n` is an `i64` (the EXP rows above 100 pass `i32`).
+pub fn add_exp(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
+    let who = me(cx)?;
+    let Ok(n) = args.token().parse::<i64>() else {
+        return Err(CmdError::Refused("usage: /addexp <n>".to_owned()));
+    };
+    crate::stats::progression::grant_experience(
+        cx.svc,
+        cx.ctx,
+        who,
+        crate::stats::progression::ExpGrant::reward(n, false),
+        Out::new(),
+    );
+    Ok(CmdDone::default())
+}
+
 /// Row 154 `/AExp (aexp) <n>` (`TextCmd_AngelExp`): with an angel buff the angel EXP grows by `n`, capped at the
 /// buff's share (`nAdjParamVal1` percent, 100 when unset or out of range) of the EXP of the angel level
 /// (`exp1 / 100 * percent`); a full angel is announced `complete`. `Angel{state 1, exp, level, complete}` to the

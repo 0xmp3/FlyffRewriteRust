@@ -80,6 +80,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `/level mercenary 20`, kills filling PXP, Clean Hit cast on monsters (probe `skillUse(slot)`, an F-key press on the
   current target) until level 2 with the hits landing, the PXP cost at level 6, skill EXP and PXP over a relog. About
   2 minutes. It rebuilds the character, so it runs only on `--char` (default VSixTest) and refuses any other.
+- `level-cap-v6 [--char VSixTest]` (v6): the 15 / 60 / 120 caps of Vagrant, first and second job with `/addexp` (fork GM
+  command: `AddExperience(n)` without the rate) past each cap, then kills at 120: the level stays, no EXP, no PXP.
+  About 1 minute; only on `--char`.
 - `npc-talk <npc key> [answer:X|link:X|key:X|next|close]... [--quests 41,42] [--items DEFINE,id]`: one NPC dialog
   step by step, with the dialog, the quest states, job, gold and item counts after each click. For exploring
   dialog-driven chains before writing a scenario.

@@ -316,7 +316,8 @@ pub struct ProgressState {
     pub angel_exp: i64,
     /// `m_nAngelLevel`.
     pub angel_level: i32,
-    /// `m_nExp2`, before v7 only ([`crate::skill_exp`]): a gain fills it first and only the rest becomes EXP.
+    /// `m_nExp2`, before v7 only ([`crate::skill_exp`]): a gain fills it first and only the rest becomes EXP. `Some`
+    /// also selects the v5 cap of a professional: at `MAX_LEVEL` it earns nothing and its EXP is 0.
     pub pxp: Option<i64>,
 }
 
@@ -445,8 +446,12 @@ pub fn level_up_math(
         }
         // 5: the tier caps, before adding (a vagrant at 15 and an expert at 60 earn nothing; a pro or master above
         // 120 and a hero above 129 are put back)
+        // before v7 (the skill EXP versions, `st.pxp` set) a professional at 120 earns nothing either, PXP included,
+        // and its EXP reads 0 (v5 `AddExperience`, MoverParam.cpp:1291-1298); from v7 it fills up to the next row - 1
+        let early_pro_cap = st.pxp.is_some() && tier.pro && st.level >= MAX_LEVEL;
         let capped = if (tier.base && st.level >= MAX_JOB_LEVEL)
             || (tier.expert && st.level >= MAX_JOB_LEVEL + crate::consts::MAX_EXP_LEVEL)
+            || early_pro_cap
         {
             st.exp = 0;
             Some(true)

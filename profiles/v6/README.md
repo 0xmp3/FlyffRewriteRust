@@ -81,7 +81,13 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 - The server loads the converted data with **0 errors** (237 warnings: optional V15-only files v6 lacks, number
   overflows V15 has too, a few vendor rules that find no item).
 - The web client logs in, creates a character and enters 2006 Flaris.
-- `MAX_LEVEL` is 120 (V15's header); v6's own header says 150, but the user remembers a 120 cap. To check.
+- **Level cap 120, confirmed:** the job chart of the official Korean site (flyff.com, Wayback Machine capture of
+  2006-05-29, in the user's `E:\Flyff\v6 website assets\level cap v6 confirmed.png`) runs 1 -> 15 (first job) -> 60
+  (second job) -> 120. `MAX_LEVEL` is 120 (V15's header; v6's own header says 150 and its EXP table goes to 200, so
+  the cap was the game's rule, not the data's). A Vagrant stops at 15, a first job at 60, a second job at 120; at the
+  cap a character earns nothing, PXP included, and before v7 a second job's EXP reads 0 at 120 as in v5 (V15's
+  rule for v7-9 fills it to the next row - 1). **Verified** with `scenario level-cap-v6` (GM `/addexp`, a fork
+  command, past each cap, and kills at 120).
 - **Faces and hairs by version** (`flyff_rules::appearance::appearance_limits`): v6 has 5 head models per sex
   (`Part_femaleHead01-05.o3d`) and its header says `MAX_BASE_HAIR 5`, `MAX_HAIR 10`, `MAX_HEAD 5`, so creation
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face

@@ -3,7 +3,9 @@
 //!
 //! - **PXP** (`m_nExp2`): every EXP gain fills the PXP pool of the current level first, up to `expCharacter[level]`'s
 //!   second column, and only the rest becomes EXP ([`fill_pxp`], v5 `CMover::AddExperience`,
-//!   src:_Common/MoverParam.cpp:1306-1312). The pool is not emptied by a level-up.
+//!   src:_Common/MoverParam.cpp:1306-1312). The pool is not emptied by a level-up. A character at its tier's cap
+//!   (Vagrant 15, first job 60, second job 120) earns nothing, PXP included, so its skills stop gaining
+//!   (`crate::progression::level_up_math`).
 //! - **A use** (`CMover::IncSkillExp`, src:_Common/MoverParam.cpp:1141-1260; [`inc_skill_exp`]): nothing when the
 //!   skill's EXP switch is off (`bStop == FALSE`), when PXP is below the level row's cost (`dwExp`; the skill still
 //!   works) or when the skill is at its `dwExpertMax`. Otherwise the cost is taken from PXP and the row's
