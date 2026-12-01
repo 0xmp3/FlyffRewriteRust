@@ -93,6 +93,7 @@ function createWorldRuntime(ctx: ClientContext): WorldRuntime {
     sim: simRef,
     data: () => ctx.data,
     parts: () => parts ?? DEFAULT_PART_FILES,
+    gameVersion: () => ctx.features.gameplay.game_version,
   });
   const feeder = createPoseFeeder({
     sim: simRef,

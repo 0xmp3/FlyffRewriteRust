@@ -13,6 +13,7 @@ use super::object::{LinkState, ObjCore, ObjRef};
 use super::phases::PhaseEnv;
 use super::visibility::remove_from_view;
 use crate::mover::Mover;
+use flyff_common::defs::neuz::AII_MONSTER;
 use flyff_common::math::Vec3;
 use flyff_common::{LayerId, ObjId, WorldId};
 
@@ -100,6 +101,13 @@ impl Worlds {
         Self::stamp(&mut m.core, world, layer, &p);
         m.sim.id = p.id;
         m.sim.pos = p.pos;
+        // the constructors halve an `AII_MONSTER`'s speed as v9's `CreateObj` does; before v9 it keeps its full
+        // prop speed (`flyff_rules::early::halves_monster_speed`). Every runtime spawn passes here once.
+        if m.sim.params.ai == AII_MONSTER
+            && !flyff_rules::early::halves_monster_speed(self.movement.shared.game_version)
+        {
+            m.sim.params.base_speed *= 2.0;
+        }
         if let Some(pl) = m.player_mut() {
             pl.view.seen.clear();
         }

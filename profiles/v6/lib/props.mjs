@@ -99,7 +99,8 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
 /**
  * A table whose v6 form is the V15 form plus language columns (propMover, propCtrl, propMotion): every V15 column is
  * found by name in the v6 header; text columns take the English column of their group. `ver`: V15 rows of this
- * table start with a version number its header does not list.
+ * table start with a version number its header does not list. `fixed`: `{ v15column: value }` written in every row
+ * instead of the v6 column of that name (a column whose meaning changed between the versions).
  */
 export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
   const src = read(findCi(v6dir, opts.file));
@@ -108,6 +109,7 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
   const h15 = header(ref.text).filter((h) => h !== '');
   const table = new StringTable(opts.stem, `${opts.file}.txt`);
   const plan = h15.map((h) => {
+    if (opts.fixed && h in opts.fixed) return { kind: 'fixed', h, v: opts.fixed[h] };
     const at = h6.indexOf(h);
     if (at < 0) return { kind: 'missing', h };
     return opts.textCols.includes(h) ? { kind: 'text', at: at + 1 } : { kind: 'copy', at };
@@ -126,6 +128,7 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
     rows++;
     const cols = plan.map((p) => {
       if (p.kind === 'missing') return '=';
+      if (p.kind === 'fixed') return p.v;
       if (p.kind === 'text') return table.add(unq(c[p.at]));
       const v = (c[p.at] ?? '=').trim();
       return v === '' ? '=' : v;

@@ -100,6 +100,11 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `scenario early-death [--levels 1,8,13,20]`: the pre-v8/v9 death penalty and revival HP by level (lodestar and
   Resurrection scroll; EXP from passive monsters spawned with `/cn` at EXP rate x1000). The first standing
   regeneration can land in the revival's tick, so the HP is checked with and without the next HP step.
+  `scenario monster-speed [--monster MI_AIBATT1] [--speed 0.075] [--version 6] [--trace]`: the monster speed model
+  (v6: full speed, no factors; V15: half, x2 chase, x2.66 home) timed from positions while a `/cn` monster strolls,
+  chases (one blow at STR 1, then a 15 m teleport) and walks home (drawn away by 20 m teleports until it gives up,
+  then watched from halfway). Start it in an open field (e.g. `gm teleport 1 6980 3350`): a monster nobody sees
+  stops thinking, and the chase click sometimes does not engage (a note, not a failure).
 - Probe helpers these use: `d.features.dialog()` now has `newQuestIds` / `currentQuestIds`; `d.features.inventoryUse(slot)`
   is a bag double-click (equip, use) without pixel hunting.
 - GM `/teleport <world> <x> <y> <z>` (fork extension) keeps the height; `goto` uses it for NPCs on structures (the hero

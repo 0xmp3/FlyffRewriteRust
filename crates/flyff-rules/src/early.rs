@@ -19,6 +19,12 @@
 //!   "no shop within 3 m of an NPC" rule came with v9 (`__JEFF_9`).
 //! - **Attack mode** (before `__RECOVERY10`): a 5 s window instead of 10, opened by attacking only (a hit does not
 //!   put the victim in it), and the natural HP/MP/FP regeneration without the 10 % cut.
+//! - **Monster speed** (before `__AI_0509`, v9): a monster moves at its full `fSpeed` ([`halves_monster_speed`];
+//!   v9 halved it at creation, src:_Common/CreateObj.cpp:645-652, and made up for it with the speed factors 2.0 when
+//!   chasing and 2.66 when returning home, src:_AIInterface/AIMonster.cpp:163, 295). No speed factor exists before
+//!   v9 (`GetSpeed` has no `m_fSpeedFactor`, src:_Common/MoverParam.cpp:3262), so a chase or a way home runs at the
+//!   same full speed as a stroll. The walk animation follows the speed only from v9 (`fFrame`, `Mover.cpp:3827`);
+//!   the v6 converter writes that column as 0 (no factor).
 
 /// The first version of the eighth update ("8차"): `__S8_PK`, the table death penalty, no after-death EXP.
 pub const V8: u32 = 8;
@@ -33,6 +39,16 @@ pub fn before_v8(game_version: u32) -> bool {
 /// The rules switched off by v9 apply.
 pub fn before_v9(game_version: u32) -> bool {
     game_version < V9
+}
+
+/// `CreateObj` halves the speed of an `AII_MONSTER` mover (v9 `__AI_0509`); before v9 it keeps its `fSpeed`.
+pub fn halves_monster_speed(game_version: u32) -> bool {
+    !before_v9(game_version)
+}
+
+/// The AI's chase speed factor (`SetSpeedFactor(2.0)` in `MoveToDst(id)`, v9); 1.0 (none) before v9.
+pub fn chase_speed_factor(game_version: u32) -> f32 {
+    if before_v9(game_version) { 1.0 } else { 2.0 }
 }
 
 /// `CRITICAL_BERSERK_HP`: below this HP percent the low-HP bonuses start.
@@ -148,6 +164,14 @@ mod tests {
     fn gates() {
         assert!(before_v8(6) && before_v8(7) && !before_v8(8));
         assert!(before_v9(8) && !before_v9(9) && !before_v9(15));
+    }
+
+    #[test]
+    fn monster_speed_model() {
+        assert!(!halves_monster_speed(6) && !halves_monster_speed(8));
+        assert!(halves_monster_speed(9) && halves_monster_speed(15));
+        assert_eq!(chase_speed_factor(6), 1.0);
+        assert_eq!(chase_speed_factor(15), 2.0);
     }
 
     #[test]

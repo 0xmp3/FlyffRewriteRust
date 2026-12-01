@@ -84,9 +84,20 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     "3 m from an NPC" rule (v9).
   - monster AI (`__AI_0509`): gives up after 20 s without landing an attack, the only leash is 120 m from the target,
     no switch to the next party member, no retreat from safety zones, no full heal on the way home, a returning
-    monster can be hit and counters after 5 s, an idle monster warps home after 10 s. Not ported: the v9 speed
-    model (monster speed halved, x2 chase / x2.66 return factors; v6 had neither), PATROL states (absent in Rust).
-  - Verified in game with `scenario early-death` (death and revival by level); the rest is unit-tested.
+    monster can be hit and counters after 5 s, an idle monster warps home after 10 s. Not ported: PATROL states
+    (absent in Rust).
+  - monster speed (before `__AI_0509`): a monster strolls, chases and walks home at its full `fSpeed` (v9 halved it
+    at creation and made up with the factors 2.0 chasing and 2.66 returning; v6 had no factor at all). Server:
+    `Worlds::spawn_mover` keeps the full speed, the AI sends no factor; client: `buildMoverParams`. Without the
+    factor a returning monster collides and gets position corrections like any other (v9 exempted factor > 1.9).
+    The walk animation does not follow the speed before v9 (no `fFrame` column): the converter writes the V15
+    `fFrame` column (`dwVerticalRate`) as 0, the v9 code's "no factor". Not ported: the pre-v9 `m_fAniSpeed` tweaks
+    (a player's walk at 1.5 / 0.7 with a speed buff / debuff, a slowed NPC at 0.5). **Verified** with `scenario
+    monster-speed` (Small Aibatt, fSpeed 0.075 per frame: stroll 0.074-0.077, chase 0.071-0.078, way home
+    0.073-0.080; V15 would stroll at 0.0375 and return at 0.0998). Static `.dyo` NPCs are placed before the version
+    is known and would keep v9's halving if their prop were `AII_MONSTER` (not checked whether any is).
+  - Verified in game with `scenario early-death` (death and revival by level) and `scenario monster-speed`; the rest
+    is unit-tested.
   - penya on the ground (`DropGold`, the legacy `DROPGOLD`): drag the purse from the bag onto the world, the amount
     box, at most 30 000 (more is cut with `TID_GAME_LIMITMONEY`), a gold seed 1 m from the player. With
     `events.drop_item_remove` (on by default, as for items) the penya is only taken. Verified with the probe hook

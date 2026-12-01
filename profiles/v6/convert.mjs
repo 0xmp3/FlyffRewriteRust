@@ -111,12 +111,16 @@ for (const [file, stem, idRe] of [
     convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, textCols: ['szname', 'szcomment'] }, report.tables),
   );
 }
-for (const [file, stem, idRe, textCols, ver] of [
-  ['propMover.txt', 'PROPMOVER_TXT', /^MI_/, ['szname', 'szcomment'], false],
+// propMover: V15 reads its `dwVerticalRate` column as `fFrame` (`ProjectCmn.cpp:195`, `__AI_0509`), the factor of the
+// v9 walk animation that follows the move speed (`Mover.cpp:3827`); v6 had no such factor (the walk plays at the
+// animation speed alone) and its column is the old, unused vertical rate. `0` is the v9 code's "no factor" value.
+const MOVER_FIXED = { dwverticalrate: '0' };
+for (const [file, stem, idRe, textCols, ver, fixed] of [
+  ['propMover.txt', 'PROPMOVER_TXT', /^MI_/, ['szname', 'szcomment'], false, MOVER_FIXED],
   ['propCtrl.txt', 'PROPCTRL_TXT', /^CI_/, ['szname', 'szcomment'], false],
   ['propMotion.txt', 'PROPMOTION_TXT', /^MOT_/, ['szname', 'szdesc'], true],
 ]) {
-  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver }, report.tables));
+  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver, fixed }, report.tables));
 }
 convertSkillAdd(V6, V15, OUT, report.tables);
 convertJob(V6, V15, OUT, report.tables);
