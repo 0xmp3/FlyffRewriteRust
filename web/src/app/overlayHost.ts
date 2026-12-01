@@ -16,6 +16,7 @@
 // Everything of the overlay chunk comes through the `OverlayChunk` seam of the render chunk (the host never imports `render/`
 // values itself: the chunk loads lazily).
 
+import { FAME_TITLE_OVER_NAME_BEFORE, fameTitleTid } from '../features/character/fame';
 import { defineOptionsStore } from '../features/options';
 import { fullUi } from '../features/common/module';
 import { siegeMarksOf } from '../features/guildmarks';
@@ -218,6 +219,26 @@ export function createOverlayHost(
   };
 
   /**
+   * The title over a player's name before v13 (`RenderName`: `[GetFameName()] name`; the honor title replaced it in v13): the fame title of the
+   * job line, the own one from the self store, another player's from the mirror (`features/guildmarks`). From v13 on nothing (`visual.title`).
+   */
+  const titleFacts = (
+    rec: {
+      readonly isSelf: boolean;
+      readonly visual?: { readonly kind?: string; readonly job?: number; readonly fame?: number };
+    },
+    own: { readonly job: number; readonly fame: number },
+  ): { title?: string } => {
+    const v = rec.visual;
+    if (v?.kind !== 'player' || ctx.features.gameplay.game_version >= FAME_TITLE_OVER_NAME_BEFORE)
+      return {};
+    const job = rec.isSelf ? own.job : v.job;
+    const fame = rec.isSelf ? own.fame : v.fame;
+    const tid = job === undefined || fame === undefined ? null : fameTitleTid(job, fame);
+    return { title: tid === null ? '' : (ctx.data?.text(tid) ?? '') };
+  };
+
+  /**
    * The `[name]` line of an NPC with a structure (`MoverRender.cpp`: `prj.m_aStructure[n].szName`), looked up per frame so a `tables` bundle
    * that arrives after the spawn (a resumed session) still shows the name.
    */
@@ -345,6 +366,7 @@ export function createOverlayHost(
             headY: headYOf(visual),
             culled: false,
             ...legendFacts(rec, own),
+            ...titleFacts(rec, own),
             // the quest emoticon of an NPC; nothing at all while the quest data is empty (PL-148: `emoticonOf` answers -1 then too)
             ...questFacts(rec),
             ...structureFacts(rec),

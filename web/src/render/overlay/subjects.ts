@@ -82,6 +82,8 @@ export interface Placement {
   readonly level?: number;
   /** The job TYPE (`JobRow.type`, `JTYPE_*`) of a player: the master / hero icon. */
   readonly jobType?: number;
+  /** The title over a player's name when it is not the honor title (`visual.title`): the fame title before v13. */
+  readonly title?: string;
 }
 
 /** The viewer's position, for the distance. */
@@ -104,7 +106,7 @@ export function subjectOf(
     ...(v.kind === 'player' && legendOf(place.jobType) !== null
       ? { legend: legendOf(place.jobType) }
       : {}),
-    title: v.title,
+    title: place.title ?? v.title,
     authorization: v.authorization,
     transparent: (v.mode & MODE_TRANSPARENT) !== 0,
     renderSkip: !rec.isSelf && (v.mode & (MODE_QUIZ_RENDER_SKIP | MODE_GCWAR_RENDER_SKIP)) !== 0,

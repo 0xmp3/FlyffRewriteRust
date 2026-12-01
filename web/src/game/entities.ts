@@ -55,6 +55,8 @@ export interface MoverVisualState {
    */
   level?: number;
   job?: number;
+  /** `m_nFame` of a PLAYER other than the own one: set by the spawn, kept current by `SetFame`; the fame title before v13 reads it. */
+  fame?: number;
   pk: { chaotic: boolean; pink: boolean; karma: number };
   partyMember: boolean;
   vendorTitle: string | null;

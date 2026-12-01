@@ -12,6 +12,7 @@ import {
   unflattenDerived,
 } from './derived';
 import { karmaRow, karmaRows } from '../../../game/karma';
+import { fameTitleTid } from '../fame';
 import { peekRulesRuntime } from '../../../game/rules';
 import { derivedMatches, statInputOf } from '../../../game/rules/selfStats';
 import type { DerivedStatsJs } from '../../../rules';
@@ -50,6 +51,12 @@ function karmaLine(ctx: ClientContext, karma: number): string | null {
 /** What decides the identity of a view: everything the window prints (the `preview` closure is stable). */
 function keyOf(v: CharacterView): string {
   return JSON.stringify({ ...v, preview: undefined });
+}
+
+/** `GetFameName()` of the own character, `''` for none. */
+function fameName(ctx: ClientContext, job: number, fame: number): string {
+  const tid = fameTitleTid(job, fame);
+  return tid === null ? '' : (ctx.data?.text(tid) ?? '');
 }
 
 export function createCharacterView(ctx: ClientContext): ViewSource<CharacterView> {
@@ -142,8 +149,8 @@ export function createCharacterView(ctx: ClientContext): ViewSource<CharacterVie
       derived: flat ? shown(s, flat) : EMPTY_DERIVED,
       preview,
       statistics: statistics(),
-      // the honor title name needs the title table (WP-CFEAT-40); the fame itself is shown
-      fameName: '',
+      // `GetFameName()`: the job line's fame title (every version; `-` without one)
+      fameName: fameName(ctx, s.job, s.fame),
       fame: s.fame,
       pkValue: s.pk.value,
       pkPropensity: s.pk.propensity,

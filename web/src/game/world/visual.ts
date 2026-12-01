@@ -127,6 +127,7 @@ export function playerVisual(
   v.name = p.name;
   v.level = p.level;
   v.job = p.job;
+  v.fame = p.fame;
   v.pk = pkOf(p);
   v.vendorTitle = other && other.vendorTitle !== '' ? other.vendorTitle : null;
   return v;
