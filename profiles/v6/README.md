@@ -29,6 +29,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 - **Text:** v6 keeps six languages inline (`LANG_KOR, "..", LANG_ENG, ".."`, `{ LANG_KOR .. }` runs, six quoted strings
   in a row). Each becomes an `IDS_*` key with the English text in a `*.txt.txt` table, as V15 does
   (`lib/strings.mjs`). Strings end at the first `"`, as the game's scanner reads them.
+  `textClient.inc` gets the 1736 client texts v6 lacks from V15 (English), so the V15 windows the web client shows have
+  their labels (the character window's stat names were blank); `TID_TOOLTIP_DEFENCE` is taken from V15 too (V15 reused
+  it as the label "DEF", v6's "Defensive Rate" overlapped the value). The profile sets `server.name = V6`.
 - **Tables:** propItem/propSkill/propTroupeSkill (173 columns) and propMover/propCtrl/propMotion are mapped into the V15
   layouts by header name; V15-only columns get `=`; v6-only columns are kept in `overrides/v6/*.json` for the v6 rule
   code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped.

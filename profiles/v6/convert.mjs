@@ -172,10 +172,39 @@ for (const rel of quoted) {
   tables.push(t);
   report.scripts.push({ file: rel, form: 'quoted', keys: t.rows.length, missingEnglish: t.missingEnglish });
 }
+// textClient.inc: the client texts V15 has and v6 lacks (1726: the labels of the V15 windows the web client shows, the character
+// window's stat names among them) are appended with V15's English text and colour, so those windows have their labels
+const v15Texts = () => {
+  const strings = new Map();
+  for (const line of read(findCi(V15, 'textClient.txt.txt')).text.split('\n')) {
+    const tab = line.indexOf('\t');
+    if (tab > 0) strings.set(line.slice(0, tab).trim(), line.slice(tab + 1));
+  }
+  const out = [];
+  const re = /^(TID_\w+)[ \t]+(\S+)[ \t]*\n\{\s*\n\s*(IDS_\w+)\s*\n\}/gm;
+  for (const m of read(findCi(V15, 'textClient.inc')).text.matchAll(re)) {
+    out.push({ tid: m[1], color: m[2], text: strings.get(m[3]) ?? '' });
+  }
+  return out;
+};
 for (const rel of blocks) {
   const { text, bom } = read(join(V6, rel));
   const t = new StringTable(`${stemOf(rel)}_INC`, tableFile(rel));
-  write(join(OUT, rel), rewriteQuoted(rewriteBlocks(text, t), t), bom);
+  let converted = rewriteQuoted(rewriteBlocks(text, t), t);
+  if (/^textClient\.inc$/i.test(rel)) {
+    // ids V15 reused for something else: v6's text does not fit V15's window (TID_TOOLTIP_DEFENCE was the tooltip "Defensive Rate",
+    // V15's character window prints it as the label "DEF")
+    const REUSED = new Set(['TID_TOOLTIP_DEFENCE']);
+    for (const tid of REUSED) {
+      converted = converted.replace(new RegExp(String.raw`^${tid}[ \t]+\S+[ \t]*\n\{\s*\n\s*IDS_\w+\s*\n\}\n?`, 'm'), '');
+    }
+    const have = new Set([...converted.matchAll(/^(TID_\w+)/gm)].map((m) => m[1]));
+    const added = v15Texts().filter((b) => !have.has(b.tid));
+    converted += '\n// ---- from V15 (convert.mjs): texts v6 does not have ----\n';
+    for (const b of added) converted += `${b.tid} ${b.color}\n{\n\t${t.add(b.text)}\n}\n\n`;
+    report.notes.push(`textClient.inc: ${added.length} texts v6 lacks taken from V15 (English)`);
+  }
+  write(join(OUT, rel), converted, bom);
   t.save(OUT);
   tables.push(t);
   report.scripts.push({ file: rel, form: 'block', keys: t.rows.length, missingEnglish: t.missingEnglish });
