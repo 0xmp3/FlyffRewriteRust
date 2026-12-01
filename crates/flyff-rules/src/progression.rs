@@ -317,7 +317,8 @@ pub struct ProgressState {
     /// `m_nAngelLevel`.
     pub angel_level: i32,
     /// `m_nExp2`, before v7 only ([`crate::skill_exp`]): a gain fills it first and only the rest becomes EXP. `Some`
-    /// also selects the v5 cap of a professional: at `MAX_LEVEL` it earns nothing and its EXP is 0.
+    /// also selects the v5 cap of a professional: at `MAX_LEVEL` its EXP is 0 and stays there (the PXP still fills:
+    /// a developer decision, see [`level_up_math`]).
     pub pxp: Option<i64>,
 }
 
@@ -446,14 +447,23 @@ pub fn level_up_math(
         }
         // 5: the tier caps, before adding (a vagrant at 15 and an expert at 60 earn nothing; a pro or master above
         // 120 and a hero above 129 are put back)
-        // before v7 (the skill EXP versions, `st.pxp` set) a professional at 120 earns nothing either, PXP included,
-        // and its EXP reads 0 (v5 `AddExperience`, MoverParam.cpp:1291-1298); from v7 it fills up to the next row - 1
+        // before v7 (the skill EXP versions, `st.pxp` set) a professional at 120 earns no EXP and its EXP reads 0
+        // (v5 `AddExperience`, MoverParam.cpp:1291-1298); from v7 it fills up to the next row - 1.
+        // DEVELOPER DECISION (the project owner, 2026-12-02), not the v5 code: the gain still fills PXP at 120, so
+        // skills keep levelling up to their own maximum (10 or 20) after the character's cap. v5 returned before the
+        // PXP too. No source from 2006 settles it; to revisit if the original developers say otherwise.
         let early_pro_cap = st.pxp.is_some() && tier.pro && st.level >= MAX_LEVEL;
         let capped = if (tier.base && st.level >= MAX_JOB_LEVEL)
             || (tier.expert && st.level >= MAX_JOB_LEVEL + crate::consts::MAX_EXP_LEVEL)
-            || early_pro_cap
         {
             st.exp = 0;
+            Some(true)
+        } else if early_pro_cap {
+            st.exp = 0;
+            if let Some(pxp) = st.pxp.as_mut() {
+                let cap = d.exp_row(st.level).map_or(0, |r| r.exp2);
+                *pxp = crate::skill_exp::fill_pxp(*pxp, cap, n).0;
+            }
             Some(true)
         } else if (tier.pro || tier.master) && st.level > MAX_LEVEL {
             st.level = MAX_LEVEL;

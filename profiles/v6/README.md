@@ -84,10 +84,20 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 - **Level cap 120, confirmed:** the job chart of the official Korean site (flyff.com, Wayback Machine capture of
   2006-05-29, in the user's `E:\Flyff\v6 website assets\level cap v6 confirmed.png`) runs 1 -> 15 (first job) -> 60
   (second job) -> 120. `MAX_LEVEL` is 120 (V15's header; v6's own header says 150 and its EXP table goes to 200, so
-  the cap was the game's rule, not the data's). A Vagrant stops at 15, a first job at 60, a second job at 120; at the
-  cap a character earns nothing, PXP included, and before v7 a second job's EXP reads 0 at 120 as in v5 (V15's
-  rule for v7-9 fills it to the next row - 1). **Verified** with `scenario level-cap-v6` (GM `/addexp`, a fork
-  command, past each cap, and kills at 120).
+  the cap was the game's rule, not the data's). A Vagrant stops at 15 and a first job at 60 and earn nothing there,
+  PXP included, until the job change (v5). A second job at 120 earns no EXP (it reads 0, as in v5; V15's rule for v7-9
+  fills it to the next row - 1), **but its PXP still fills, so skills keep levelling to their own maximum (10 or
+  20): a developer decision** (the project owner, 2026-12-02). The v5 code stopped the PXP at 120 too, and no 2006
+  source settles it; the owner is asking the original developers. One line to change back in
+  `flyff_rules::progression::level_up_math` (`early_pro_cap`). **Verified** with `scenario level-cap-v6` (GM
+  `/addexp`, a fork command, past each cap; at 120 a Clean Hit spends 1 PXP and `/addexp` refills it with EXP at 0;
+  kills at 120).
+- **When v6 ended:** the USA server's Version 7 went live on **2007-01-31** ("Posted by Ceilidhs on January 31, 2007",
+  the user's `flyff v7 release 2.png`). It brought the Skill Point System (so skill EXP is pre-v7, the
+  `game_version < 7` switch) and, absent from v6: quest "!" marks over NPCs, the inventory wastebasket, 5 Blinkwings
+  for new characters, the M-key map of every map with party members as green arrows, the hide-name options, R to
+  reply to a whisper (and whisper from a name in the chat), guards patrolling the towns on server 4. Candidates for
+  the switch-offs.
 - **Faces and hairs by version** (`flyff_rules::appearance::appearance_limits`): v6 has 5 head models per sex
   (`Part_femaleHead01-05.o3d`) and its header says `MAX_BASE_HAIR 5`, `MAX_HAIR 10`, `MAX_HEAD 5`, so creation
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face
