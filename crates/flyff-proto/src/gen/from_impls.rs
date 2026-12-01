@@ -290,6 +290,12 @@ impl From<pb::DuelPartyNoReq> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::RecoverChaoModeReq> for pb::client_envelope::Msg {
+    fn from(v: pb::RecoverChaoModeReq) -> Self {
+        Self::RecoverChaoModeReq(v)
+    }
+}
+
 impl From<pb::DropItem> for pb::client_envelope::Msg {
     fn from(v: pb::DropItem) -> Self {
         Self::DropItem(v)

@@ -170,6 +170,9 @@ pub struct StatInputJs {
     pub equip: Vec<EquipJs>,
     /// The part of the active weapon (`PARTS_RWEAPON` by default).
     pub weapon_part: u32,
+    /// Before v8: the karma trial's percent cut of `[str, sta, dex, int]` (`flyff_rules::karma::trial_stat_cut`);
+    /// zeros otherwise.
+    pub stat_cut: [i32; 4],
 }
 
 impl Default for StatInputJs {
@@ -181,6 +184,7 @@ impl Default for StatInputJs {
             base: [15; 4],
             equip: Vec::new(),
             weapon_part: PARTS_RWEAPON,
+            stat_cut: [0; 4],
         }
     }
 }
@@ -694,6 +698,7 @@ impl RulesCore {
             mover_prop: &self.mover_prop,
             rates: MonsterRates::default(),
             sm_attack_up: false,
+            stat_cut: [0; 4],
         };
         ParamRow {
             speed_adj_pct: dst.adj(DST_SPEED),
@@ -839,6 +844,7 @@ impl RulesCore {
             mover_prop: &self.mover_prop,
             rates: MonsterRates::default(),
             sm_attack_up: false,
+            stat_cut: input.stat_cut,
         };
         stats::derived_stats(&inputs, &self.rules, &self.cfg)
     }

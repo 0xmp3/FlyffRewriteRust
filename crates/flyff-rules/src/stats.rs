@@ -213,6 +213,9 @@ pub struct StatInputs<'a> {
     pub rates: MonsterRates,
     /// `SM_ATTACK_UP | SM_ATTACK_UP1` (×1.2 ATK, composed by doc 17).
     pub sm_attack_up: bool,
+    /// Before v8: the karma trial's percent cut of `[str, sta, dex, int]` ([`crate::karma::trial_stat_cut`]; zeros
+    /// otherwise).
+    pub stat_cut: [i32; 4],
 }
 
 impl StatInputs<'_> {
@@ -346,28 +349,37 @@ pub fn base_speed(inp: &StatInputs<'_>, game_version: u32) -> f32 {
 /// parameter, at least 1 (`__JEFF_11`). **KEEP**: an override (`chg`) is *added* to the base, because the
 /// parameter is read with base 0 (16 §5.1).
 pub fn stat(dst: &DstTable, stat_dst: u32, base: i32) -> i32 {
-    let n = base.wrapping_add(dst.param(stat_dst, 0));
+    cut_stat(dst, stat_dst, base, 0)
+}
+
+/// [`stat`] with the karma trial's cut before v8 (V15 `GetStr()`, `__VER < 8`, MoverParam.cpp:3163-3175): the sum
+/// loses `(int)(sum * (cut / 100.0f))` before the minimum of 1.
+pub fn cut_stat(dst: &DstTable, stat_dst: u32, base: i32, cut: i32) -> i32 {
+    let mut n = base.wrapping_add(dst.param(stat_dst, 0));
+    if cut != 0 {
+        n = n.wrapping_sub(c_int(n as f32 * (cut as f32 / 100.0)));
+    }
     if n < 1 { 1 } else { n }
 }
 
 /// `GetStr()`.
 pub fn get_str(inp: &StatInputs<'_>) -> i32 {
-    stat(inp.dst, DST_STR, inp.base.str)
+    cut_stat(inp.dst, DST_STR, inp.base.str, inp.stat_cut[0])
 }
 
 /// `GetSta()`.
 pub fn get_sta(inp: &StatInputs<'_>) -> i32 {
-    stat(inp.dst, DST_STA, inp.base.sta)
+    cut_stat(inp.dst, DST_STA, inp.base.sta, inp.stat_cut[1])
 }
 
 /// `GetDex()`.
 pub fn get_dex(inp: &StatInputs<'_>) -> i32 {
-    stat(inp.dst, DST_DEX, inp.base.dex)
+    cut_stat(inp.dst, DST_DEX, inp.base.dex, inp.stat_cut[2])
 }
 
 /// `GetInt()`.
 pub fn get_int(inp: &StatInputs<'_>) -> i32 {
-    stat(inp.dst, DST_INT, inp.base.int)
+    cut_stat(inp.dst, DST_INT, inp.base.int, inp.stat_cut[3])
 }
 
 /// The job factors of `job`: its row, else the vagrant's, else zeros (`GetJobProp` returns NULL for an
@@ -1134,7 +1146,13 @@ pub fn derived_stats(inp: &StatInputs<'_>, d: &RulesData, cfg: &RulesConfig) -> 
         critical_prob: critical_prob_base(inp, d, cfg),
         attack_speed: attack_speed(inp, d),
         casting_ani_speed: casting_ani_speed(inp.dst),
-        move_speed: move_speed(base_speed(inp, cfg.game_version), 1.0, 0.0, inp.dst, cfg.set_max_speed),
+        move_speed: move_speed(
+            base_speed(inp, cfg.game_version),
+            1.0,
+            0.0,
+            inp.dst,
+            cfg.set_max_speed,
+        ),
         statistics: statistics(inp, cfg),
     }
 }

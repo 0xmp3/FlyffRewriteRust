@@ -511,6 +511,10 @@ pub struct HonorDoc {
     /// with the other PvP standing, so that no schema change is needed.
     #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub karma: i32,
+    /// `m_nRecoverChao_Slaughter`: the karma the running karma trial began at (0 = none; its grade gives the karma
+    /// back at the end). v5 kept it in memory only, so a relog in mid-trial ended it with +0 (FIX: saved).
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub trial_karma: i32,
 }
 
 impl Default for HonorDoc {
@@ -519,6 +523,7 @@ impl Default for HonorDoc {
             schema_version: Self::SCHEMA_VERSION,
             counters: BTreeMap::new(),
             karma: 0,
+            trial_karma: 0,
         }
     }
 }

@@ -344,3 +344,15 @@ message SetKarma {
   // m_nNumKill (the PvP window's kill count)
   sint32 num_kill = 2;
 }
+
+// ext 0xFE000043 (C2S, M5): the player accepts the karma trial its client offered after a revival (v5
+// PACKETTYPE_NW_RECOVERCHAO_MODE 0x00FF00EE, `SendRecoverChaoMode`, src:_Network/DPClient.cpp:11933-11937; that id is
+// CHANGEFACE in V15). Before v8 only (gameplay.game_version < 8): a chaotic grade (-2000 and below) not already in the
+// trial gets RECOVERCHAO_MODE and the stat cuts (`OnRecoverChaoMode`, src:WORLDSERVER/DPSrvr.cpp:9136-9166); anything
+// else is ignored. The answers are ModifyMode and SmMode.
+message RecoverChaoModeReq {
+  option (flyff.ext_id) = 0xFE000043;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+}

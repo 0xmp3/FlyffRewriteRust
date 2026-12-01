@@ -619,6 +619,7 @@ impl Mover {
                 pk_exp: row.pk_exp,
                 karma: docs.honor.karma,
                 karma_tick: None,
+                trial_karma: docs.honor.trial_karma,
             },
             view: PlayerView::default(),
             region_attr: 0,

@@ -53,6 +53,7 @@ impl Limits for pb::client_envelope::Msg {
             pb::client_envelope::Msg::DuelPartyRequestReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DuelPartyYes(m) => m.check_limits(),
             pb::client_envelope::Msg::DuelPartyNoReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::RecoverChaoModeReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DropItem(m) => m.check_limits(),
             pb::client_envelope::Msg::DoEquipReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DoUseItemTarget(m) => m.check_limits(),
@@ -1661,6 +1662,12 @@ impl Limits for pb::ReassembleOpenWnd {
 impl Limits for pb::ReassembleStart {
     fn check_limits(&self) -> Result<(), LimitViolation> {
         crate::limits::check_count("ReassembleStart.item_obj_ids", self.item_obj_ids.len(), 9)?;
+        Ok(())
+    }
+}
+
+impl Limits for pb::RecoverChaoModeReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
         Ok(())
     }
 }

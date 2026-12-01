@@ -829,6 +829,11 @@ export interface KarmaRow {
   point: number;
   /** `fSellPenaltyRate` x 1000 (NPC sell prices). */
   sell_rate_x1000: number;
+  /**
+   * `nStatLimitRate`: the percent the karma trial cuts each debuffed stat by (the client's own stat numbers; 0 in
+   * a bundle built before the field existed).
+   */
+  stat_limit_rate: number;
 }
 
 /** When the client loads a bundle. */

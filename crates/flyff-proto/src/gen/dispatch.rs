@@ -197,6 +197,10 @@ pub trait ClientHandlers {
     fn on_duel_party_no_req(&mut self, sid: Self::Sid, _m: pb::DuelPartyNoReq) {
         self.unhandled(sid, "DuelPartyNoReq");
     }
+    /// Handles `RecoverChaoModeReq`.
+    fn on_recover_chao_mode_req(&mut self, sid: Self::Sid, _m: pb::RecoverChaoModeReq) {
+        self.unhandled(sid, "RecoverChaoModeReq");
+    }
     /// Handles `DropItem`.
     fn on_drop_item(&mut self, sid: Self::Sid, _m: pb::DropItem) {
         self.unhandled(sid, "DropItem");
@@ -1220,6 +1224,7 @@ pub fn dispatch_client<H: ClientHandlers>(h: &mut H, sid: H::Sid, msg: pb::clien
         pb::client_envelope::Msg::DuelPartyRequestReq(m) => h.on_duel_party_request_req(sid, m),
         pb::client_envelope::Msg::DuelPartyYes(m) => h.on_duel_party_yes(sid, m),
         pb::client_envelope::Msg::DuelPartyNoReq(m) => h.on_duel_party_no_req(sid, m),
+        pb::client_envelope::Msg::RecoverChaoModeReq(m) => h.on_recover_chao_mode_req(sid, m),
         pb::client_envelope::Msg::DropItem(m) => h.on_drop_item(sid, m),
         pb::client_envelope::Msg::DoEquipReq(m) => h.on_do_equip_req(sid, m),
         pb::client_envelope::Msg::DoUseItemTarget(m) => h.on_do_use_item_target(sid, m),
@@ -3272,6 +3277,7 @@ pub static CLIENT_MSG_NAMES: &[(u32, &str)] = &[
     (259, "DuelPartyRequestReq"),
     (260, "DuelPartyYes"),
     (261, "DuelPartyNoReq"),
+    (266, "RecoverChaoModeReq"),
     (288, "DropItem"),
     (289, "DoEquipReq"),
     (290, "DoUseItemTarget"),
@@ -3968,6 +3974,8 @@ pub enum ClientCase {
     DuelPartyYes,
     /// `DuelPartyNoReq`.
     DuelPartyNoReq,
+    /// `RecoverChaoModeReq`.
+    RecoverChaoModeReq,
     /// `DropItem`.
     DropItem,
     /// `DoEquipReq`.
@@ -4505,6 +4513,7 @@ impl ClientCase {
         ClientCase::DuelPartyRequestReq,
         ClientCase::DuelPartyYes,
         ClientCase::DuelPartyNoReq,
+        ClientCase::RecoverChaoModeReq,
         ClientCase::DropItem,
         ClientCase::DoEquipReq,
         ClientCase::DoUseItemTarget,
@@ -4800,6 +4809,7 @@ impl ClientCase {
             ClientCase::DuelPartyRequestReq => 259,
             ClientCase::DuelPartyYes => 260,
             ClientCase::DuelPartyNoReq => 261,
+            ClientCase::RecoverChaoModeReq => 266,
             ClientCase::DropItem => 288,
             ClientCase::DoEquipReq => 289,
             ClientCase::DoUseItemTarget => 290,
@@ -5096,6 +5106,7 @@ impl ClientCase {
             ClientCase::DuelPartyRequestReq => "DuelPartyRequestReq",
             ClientCase::DuelPartyYes => "DuelPartyYes",
             ClientCase::DuelPartyNoReq => "DuelPartyNoReq",
+            ClientCase::RecoverChaoModeReq => "RecoverChaoModeReq",
             ClientCase::DropItem => "DropItem",
             ClientCase::DoEquipReq => "DoEquipReq",
             ClientCase::DoUseItemTarget => "DoUseItemTarget",
@@ -5394,6 +5405,7 @@ impl pb::client_envelope::Msg {
             Self::DuelPartyRequestReq(_) => ClientCase::DuelPartyRequestReq,
             Self::DuelPartyYes(_) => ClientCase::DuelPartyYes,
             Self::DuelPartyNoReq(_) => ClientCase::DuelPartyNoReq,
+            Self::RecoverChaoModeReq(_) => ClientCase::RecoverChaoModeReq,
             Self::DropItem(_) => ClientCase::DropItem,
             Self::DoEquipReq(_) => ClientCase::DoEquipReq,
             Self::DoUseItemTarget(_) => ClientCase::DoUseItemTarget,

@@ -130,6 +130,7 @@ fn npc_inputs<'a>(m: &'a Mover, prop: &'a MoverProp) -> StatInputs<'a> {
         mover_prop: prop,
         rates: m.mv.rates,
         sm_attack_up: false,
+        stat_cut: [0; 4],
     }
 }
 

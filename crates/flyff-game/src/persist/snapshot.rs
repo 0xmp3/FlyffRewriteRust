@@ -57,6 +57,7 @@ pub fn docs(m: &Mover, now: GameMs) -> Option<CharacterDocs> {
         sm_timers: p.sm.to_doc(),
         honor: flyff_db::model::docs::HonorDoc {
             karma: p.pk.karma,
+            trial_karma: p.pk.trial_karma,
             ..p.social.honor_doc.clone()
         },
         settings: p.misc.settings.clone(),

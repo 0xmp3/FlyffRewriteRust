@@ -17,6 +17,7 @@ pub mod drop;
 pub mod hit;
 pub mod inspect;
 pub mod karma;
+pub mod trial;
 pub mod kill;
 pub mod pk;
 

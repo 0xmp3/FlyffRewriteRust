@@ -215,7 +215,11 @@ pub fn on_pk_hit(cx: &mut ArbiterCx<'_>, a_id: ObjId, d_id: ObjId, last: GameMs)
     if !(att.is_player() && def.is_player()) {
         return;
     }
-    let case = rk::pk_case(kind_of(rows, att), false, kind_of(rows, def));
+    let case = rk::pk_case(
+        kind_of(rows, att),
+        super::trial::in_trial(att),
+        kind_of(rows, def),
+    );
     let delta = rk::attack_karma(case, zone(att));
     if delta == 0 {
         return;
@@ -245,6 +249,7 @@ pub fn sub_pk(s: &mut Services, ctx: &mut GameCtx<'_>, env: &PvpEnv, k: &KillCtx
     let (v_karma, a_karma) = (karma_of(victim), karma_of(attacker));
     let v_kind = rk::slaughter_kind(&rows, v_karma);
     let a_kind = rk::slaughter_kind(&rows, a_karma);
+    let a_trial = super::trial::in_trial(attacker);
     let v_after_death = crate::stats::death_penalty::is_after_death(victim);
     let a_zone = zone(attacker);
     let staff = victim
@@ -269,7 +274,7 @@ pub fn sub_pk(s: &mut Services, ctx: &mut GameCtx<'_>, env: &PvpEnv, k: &KillCtx
         drop_for_chaotic(s, ctx, v, &rows, v_karma);
     }
     // the killer's karma
-    let case = rk::pk_case(a_kind, false, v_kind);
+    let case = rk::pk_case(a_kind, a_trial, v_kind);
     let new = rk::kill_karma(&rows, a_karma, v_karma, case, a_zone, v_after_death);
     let mut aout = Out::new();
     // an unchanged karma still announces the new kill count (the PvP window reads it)

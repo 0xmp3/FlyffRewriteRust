@@ -177,7 +177,23 @@ pub fn inputs<'a>(
         mover_prop: prop_of(m, c),
         rates: m.mv.rates,
         sm_attack_up: sm_attack_up(m),
+        stat_cut: trial_stat_cut(m, c),
     }
+}
+
+/// Before v8: the karma trial's stat cut of `m` (`RECOVERCHAO_MODE` and the `SM_x_DOWN` timers; the current
+/// karma's rate), zeros otherwise.
+pub fn trial_stat_cut(m: &Mover, c: &StatsCore) -> [i32; 4] {
+    use flyff_rules::consts::{
+        RECOVERCHAO_MODE, SM_DEX_DOWN, SM_INT_DOWN, SM_STA_DOWN, SM_STR_DOWN,
+    };
+    if !flyff_rules::early::before_v8(c.cfg.game_version) {
+        return [0; 4];
+    }
+    let Some(p) = m.player() else { return [0; 4] };
+    let in_trial = m.mv.mode & RECOVERCHAO_MODE != 0;
+    let down = [SM_STR_DOWN, SM_STA_DOWN, SM_DEX_DOWN, SM_INT_DOWN].map(|sm| sm_active(m, sm));
+    flyff_rules::karma::trial_stat_cut(&c.data.karma, p.pk.karma, in_trial, down)
 }
 
 /// [`inputs`] without weapons.

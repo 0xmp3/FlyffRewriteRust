@@ -719,6 +719,14 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::item::handlers::on_drop_gold(self.svc, self.ctx, self.who, m);
     }
 
+    fn on_recover_chao_mode_req(
+        &mut self,
+        _sid: SessionId,
+        _m: flyff_proto::pb::RecoverChaoModeReq,
+    ) {
+        crate::combat::pvp::trial::on_recover_chao_mode(self.svc, self.ctx, self.who);
+    }
+
     fn on_do_use_item(&mut self, _sid: SessionId, m: flyff_proto::pb::DoUseItem) {
         let _ = crate::item::usage::on_do_use_item(self.svc, self.ctx, self.who, m);
     }

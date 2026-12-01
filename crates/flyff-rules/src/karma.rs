@@ -165,6 +165,53 @@ pub fn chao_guard_attacks(karma: i32) -> bool {
     karma > 0
 }
 
+// ---- the trial ("시련", RECOVERCHAO_MODE) ----------------------------------------------------------------------------
+//
+// A chaotic (karma -2000 and below) offered the trial at a revival accepts it: `nStatLimitNum` of the four stats are
+// cut by `nStatLimitRate` % for `dwStatLimitTime`, and when the last cut ends the karma rises by the
+// `nKarmaRecoverNum` of the grade the trial started in (+2000 / +4000 / +6000). v5 src:WORLDSERVER/DPSrvr.cpp:9136-9166
+// (`OnRecoverChaoMode`), _Common/MoverParam.cpp:613-623 (`SetRecoverMode`), _Common/Mover.cpp:509-555 (`SubSMMode`,
+// the end), _Common/MoverParam.cpp:2903-2965 (the cut in `GetStr` .. `GetInt`). V15 dropped the trial except the cut.
+
+/// The trial's stat cut lasts `dwStatLimitTime` **hours** of play (8 / 12 / 24 by grade). The v5 code passes the
+/// value as seconds (its `*3600` is commented out, while the client's tooltip prints HH:MM:SS for these icons): a
+/// **developer decision** of 2026-12-02 (the user's), since 8 s would make each chaotic death a near-free +2000 karma.
+pub const TRIAL_SECONDS_PER_UNIT: u32 = 3600;
+
+/// The trial can begin (`OnRecoverChaoMode` + the client's offer): a chaotic grade (kind 2, -2000 and below; the
+/// client only offered it there, and a semi-chaotic in the mode could never leave it) not already in the trial.
+pub fn trial_may_begin(rows: &[KarmaProp], karma: i32, in_trial: bool) -> bool {
+    !in_trial && slaughter_kind(rows, karma) == SlaughterKind::Chaotic
+}
+
+/// The trial of the grade of `karma`: `(stats cut, percent, online seconds)`; `None` without a row.
+pub fn trial_terms(rows: &[KarmaProp], karma: i32) -> Option<(usize, i32, u32)> {
+    let r = karma_prop(rows, karma)?;
+    let n = usize::try_from(r.stat_limit_num.clamp(0, 4)).unwrap_or(0);
+    Some((
+        n,
+        r.stat_limit_rate,
+        r.stat_limit_time.saturating_mul(TRIAL_SECONDS_PER_UNIT),
+    ))
+}
+
+/// The karma when the trial ends: `m_nSlaughter + prop(m_nRecoverChao_Slaughter)->nKarmaRecoverNum` (the grade the
+/// trial began in, `started`; no cap, as in the original).
+pub fn trial_end_karma(rows: &[KarmaProp], karma: i32, started: i32) -> i32 {
+    let add = karma_prop(rows, started).map_or(0, |r| r.karma_recover_num);
+    karma.saturating_add(add)
+}
+
+/// The percent cut of each stat `[str, sta, dex, int]` (`GetStr()` .. `GetInt()` before v8): `nStatLimitRate` of the
+/// **current** karma's row for each stat whose `SM_x_DOWN` runs, while the mode is on; 0 otherwise.
+pub fn trial_stat_cut(rows: &[KarmaProp], karma: i32, in_trial: bool, down: [bool; 4]) -> [i32; 4] {
+    if !in_trial {
+        return [0; 4];
+    }
+    let rate = karma_prop(rows, karma).map_or(0, |r| r.stat_limit_rate);
+    down.map(|on| if on { rate } else { 0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,6 +245,58 @@ mod tests {
             ..KarmaProp::default()
         })
         .collect()
+    }
+
+    fn trial_rows() -> Vec<KarmaProp> {
+        let mut r = rows();
+        // ColdHearted / Brutal / Death: (+karma, hours, stats, %)
+        for (row, (rec, time, num, rate)) in
+            r[10..]
+                .iter_mut()
+                .zip([(2000, 8, 1, 7), (4000, 12, 2, 5), (6000, 24, 2, 10)])
+        {
+            row.karma_recover_num = rec;
+            row.stat_limit_time = time;
+            row.stat_limit_num = num;
+            row.stat_limit_rate = rate;
+        }
+        r
+    }
+
+    #[test]
+    fn the_trial_is_for_chaotic_grades_once() {
+        let r = trial_rows();
+        assert!(trial_may_begin(&r, -2000, false));
+        assert!(trial_may_begin(&r, -60000, false));
+        assert!(!trial_may_begin(&r, -2000, true));
+        assert!(!trial_may_begin(&r, -1999, false));
+        assert!(!trial_may_begin(&r, 0, false));
+        assert_eq!(trial_terms(&r, -2050), Some((1, 7, 8 * 3600)));
+        assert_eq!(trial_terms(&r, -12000), Some((2, 5, 12 * 3600)));
+        assert_eq!(trial_terms(&r, -50000), Some((2, 10, 24 * 3600)));
+    }
+
+    #[test]
+    fn the_trial_ends_with_the_starting_grades_karma() {
+        let r = trial_rows();
+        assert_eq!(trial_end_karma(&r, -2050, -2050), -50);
+        assert_eq!(trial_end_karma(&r, -12000, -12000), -8000);
+        // the karma moved during the trial (another kill): the starting grade still decides
+        assert_eq!(trial_end_karma(&r, -14050, -12000), -10050);
+    }
+
+    #[test]
+    fn the_cut_reads_the_current_grade() {
+        let r = trial_rows();
+        assert_eq!(
+            trial_stat_cut(&r, -2050, true, [true, false, false, true]),
+            [7, 0, 0, 7]
+        );
+        assert_eq!(
+            trial_stat_cut(&r, -12000, true, [false, true, false, false]),
+            [0, 5, 0, 0]
+        );
+        assert_eq!(trial_stat_cut(&r, -2050, false, [true; 4]), [0; 4]);
     }
 
     const N: SlaughterKind = SlaughterKind::Normal;

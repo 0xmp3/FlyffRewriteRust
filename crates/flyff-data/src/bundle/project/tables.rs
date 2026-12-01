@@ -121,6 +121,7 @@ pub fn project_tables(src: &Sources<'_>) -> Result<TablesBundle, BundleError> {
                     color: k.color,
                     buy_rate_x1000: (k.discount_rate * 1000.0).round() as i32,
                     sell_rate_x1000: (k.sell_penalty_rate * 1000.0).round() as i32,
+                    stat_limit_rate: k.stat_limit_rate,
                 })
                 .collect(),
         },

@@ -120,6 +120,8 @@ fn expire(m: &mut Mover, c: &StatsCore, sm: usize, out: &mut Out) {
         }
         _ => {}
     }
+    // the karma trial's stat cuts (before v8): the stats follow, the last one ends the trial (`SubSMMode`)
+    let trial_down = crate::combat::pvp::trial::DOWN.contains(&sm);
     if let Some(p) = m.player_mut() {
         p.sm.events.push(SmEvent {
             sm: sm as u8,
@@ -127,6 +129,9 @@ fn expire(m: &mut Mover, c: &StatsCore, sm: usize, out: &mut Out) {
         });
     }
     out.to_self(mode_msg(sm, 0));
+    if trial_down {
+        crate::combat::pvp::trial::on_down_expired(m, c, out);
+    }
 }
 
 /// `SubSMMode()` (16 §14.2): one pass over the 26 timers in index order. `now_unix` is the wall-clock sample of

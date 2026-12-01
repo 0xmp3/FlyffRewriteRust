@@ -144,7 +144,22 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     on the pad: the character walks onto it).
   - **Client:** every player's name in its grade's colour (v5 `RenderName`), the character window's "Disposition"
     line shows the grade and the karma, PK targeting gets Ctrl, the PK switch and the karma rules (the client never
-    passed them before; V15 ships with PK off). GM `/p_Param <fame> <karma>` sets the karma.
+    passed them before; V15 ships with PK off). GM `/p_Param <fame> <karma>` sets the karma. The blue names some
+    players had are the good grades (Proper 1 000+ light blue .. Glorious navy; a normal player gains karma by
+    killing chaotics). Before v13 the name reads `[fame title] name` (`GetFameName`: Trainer, Fighter, Gladiator ...
+    by job line and fame 10 / 100 / 1 000 ...), also shown in the character window (in V15 too, where it read "-").
+  - **The trial** (`RECOVERCHAO_MODE`, "시련"; in the 2006 client: its window, texts and the four "P.K penalty"
+    items; V15 removed it). After each revival a chaotic (-2000 and below) not in a trial is asked "You died as a
+    criminal ... Do you want to suffer the trial?" (a Yes / No box here). Yes: `nStatLimitNum` of STR / STA / DEX /
+    INT (drawn without repeats) lose `nStatLimitRate` % (the current grade's) for `dwStatLimitTime` **hours of play**
+    (ColdHearted 1 stat 7 % 8 h, Brutal 2 stats 5 % 12 h, Death 2 stats 10 % 24 h), shown as the penalty icons;
+    the player counts as semi-chaotic when attacking (`GetPKCase`); when the last cut ends the karma rises by the
+    starting grade's `nKarmaRecoverNum` (+2000 / +4000 / +6000, "You have overcome all trail"). **Hours are a
+    developer decision**: the v5 code passes seconds (its `*3600` is commented out, the tooltip prints HH:MM:SS),
+    which would make each death a near-free +2000 (`flyff_rules::karma::TRIAL_SECONDS_PER_UNIT`). FIXes: no trial
+    for a semi-chaotic (v5 gave the mode and no timer, so it never ended), no re-roll while one runs, the starting
+    karma is saved (v5 lost it on relog: +0). Server `combat/pvp/trial.rs`, wire `RecoverChaoModeReq` (ext
+    0xFE000043), client `features/pvp/trial`, the cut in `flyff_rules::stats::cut_stat` (server and wasm alike).
   - **Profile: the server-wide PK switch** is `events.pk` (`EVE_PK`), documented in `config.env`; on by default (the
     USA servers had one PK server; this world is it, a developer decision). The admin console switches it live
     (Events, `events.pk`). **Off:** no player can hit another outside duels and wars (the server's v6 hit rule refuses,
@@ -158,7 +173,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     verified** with `scenario kebaras-quests-v6`: Heron's offers at karma 0 / -2050 / -50, 4001 (200 real kills,
     -2050 -> -50), 4018 (50 kills, -> 0), 4035 (a real Bead pickup, the rest by `/ci`; 30 Beads -> a key) and the
     Flaris warp pad (no key: refused; with the key: Flaris (6961, 3413), the key used). **Not checked in game yet:**
-    the shop prices, the guards, the death EXP factor, the name colours by eye. **Not ported yet** (next pieces): the bounty board (Npc_Reward), the trial mode, the PK-enemy flag over
+    the shop prices, the guards, the death EXP factor, the name colours by eye. **Trial verified** with `scenario
+    trial-v6` (offer, accept, an 8 h INT cut 15 -> 14, relog, no second offer, end -2050 -> -50, no offer to a
+    semi-chaotic). **Not ported yet** (next pieces): the bounty board (Npc_Reward), the PK-enemy flag over
     heads, the 10 s logout wait outside towns, fame for a kill 80+ levels apart, the PK session flag on the client
     (`UPDATE_PLAYER_ENEMY`: a player who attacked you still needs Ctrl to be hit back in a penalty zone).
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;

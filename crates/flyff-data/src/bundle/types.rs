@@ -903,6 +903,10 @@ pub struct KarmaRow {
     pub buy_rate_x1000: i32,
     /// `fSellPenaltyRate` x 1000 (NPC sell prices).
     pub sell_rate_x1000: i32,
+    /// `nStatLimitRate`: the percent the karma trial cuts each debuffed stat by (the client's own stat numbers; 0 in
+    /// a bundle built before the field existed).
+    #[serde(default)]
+    pub stat_limit_rate: i32,
 }
 
 /// One entry of `teleport16.inc` (the 16-level teleporter window).

@@ -11,7 +11,7 @@ import {
   derivedForWindow,
   unflattenDerived,
 } from './derived';
-import { karmaRow, karmaRows } from '../../../game/karma';
+import { karmaRow, karmaRows, trialStatCut } from '../../../game/karma';
 import { fameTitleTid } from '../fame';
 import { peekRulesRuntime } from '../../../game/rules';
 import { derivedMatches, statInputOf } from '../../../game/rules/selfStats';
@@ -103,7 +103,13 @@ export function createCharacterView(ctx: ClientContext): ViewSource<CharacterVie
     const rules = peekRulesRuntime(ctx)?.rules();
     if (!rec || !rules) return null;
     try {
-      const d = rules.statPreview(rec.objId, statInputOf(s, rec.visual), [
+      const cut = trialStatCut(
+        karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version),
+        s.pk.karma,
+        s.modeFlags,
+        s.smTimers,
+      );
+      const d = rules.statPreview(rec.objId, statInputOf(s, rec.visual, cut), [
         p.str,
         p.sta,
         p.dex,

@@ -109,6 +109,7 @@ message ClientEnvelope {
     DuelPartyRequestReq duel_party_request_req = 259;
     DuelPartyYes duel_party_yes = 260;
     DuelPartyNoReq duel_party_no_req = 261;
+    RecoverChaoModeReq recover_chao_mode_req = 266;
     // END pvp.proto
     // BEGIN inventory.proto (tags 288..319)
     DropItem drop_item = 288;

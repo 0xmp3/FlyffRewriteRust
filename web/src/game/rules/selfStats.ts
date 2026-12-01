@@ -33,6 +33,7 @@ export function equipOf(visual: Pick<MoverVisualState, 'equip'> | undefined): Eq
 export function statInputOf(
   self: Pick<SelfState, 'level' | 'job' | 'base'>,
   visual: Pick<MoverVisualState, 'equip'> | undefined,
+  statCut?: readonly [number, number, number, number],
 ): StatInputJs {
   return {
     isPlayer: true,
@@ -41,6 +42,7 @@ export function statInputOf(
     base: [self.base.str, self.base.sta, self.base.dex, self.base.int],
     equip: equipOf(visual),
     weaponPart: PARTS_RWEAPON,
+    ...(statCut ? { statCut } : {}),
   };
 }
 

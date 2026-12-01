@@ -80,6 +80,10 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `/level mercenary 20`, kills filling PXP, Clean Hit cast on monsters (probe `skillUse(slot)`, an F-key press on the
   current target) until level 2 with the hits landing, the PXP cost at level 6, skill EXP and PXP over a relog. About
   2 minutes. It rebuilds the character, so it runs only on `--char` (default VSixTest) and refuses any other.
+- `trial-v6` (v6): the karma trial with VSixTest: karma -2050, a death by a Criminal Luia on Kebaras (GM `/kill`
+  lands only part of a player's HP), the offer after the revival (probe `features.trial()`), Yes, one 8 h stat timer
+  and its 7 % cut in the own numbers, a relog, no second offer, `/RemoveBuff` ends the timer: -2050 + 2000 = -50, the
+  stat back, no offer to a semi-chaotic. About 2 minutes.
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
   (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
   rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).

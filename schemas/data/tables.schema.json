@@ -466,6 +466,12 @@
           "description": "`fSellPenaltyRate` x 1000 (NPC sell prices).",
           "format": "int32",
           "type": "integer"
+        },
+        "stat_limit_rate": {
+          "default": 0,
+          "description": "`nStatLimitRate`: the percent the karma trial cuts each debuffed stat by (the client's own stat numbers; 0 in\na bundle built before the field existed).",
+          "format": "int32",
+          "type": "integer"
         }
       },
       "required": [
@@ -475,7 +481,8 @@
         "kind",
         "color",
         "buy_rate_x1000",
-        "sell_rate_x1000"
+        "sell_rate_x1000",
+        "stat_limit_rate"
       ],
       "type": "object"
     },

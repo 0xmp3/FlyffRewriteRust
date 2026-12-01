@@ -14,6 +14,7 @@ import type { ResettableScope } from '../../stores/registry';
 import { EntityKind, type EntityRecord } from '../entities';
 import type { RulesItem, SimBridge } from '../ports';
 import { worldRuntime } from '../world/runtime';
+import { karmaRows, trialStatCut } from '../karma';
 import { flattenDerived, statInputOf, weaponItemOf } from './selfStats';
 import { RulesSync, type RulesPort } from './sync';
 
@@ -238,7 +239,14 @@ function createRulesRuntime(ctx: ClientContext, options: RulesRuntimeOptions): R
         const rec = ctx.entities.self();
         if (!r || !rec) return;
         const s = selfStore.getState();
-        const input = statInputOf(s, rec.visual);
+        // before v8 the karma trial cuts stats while it runs (mode, timers and karma are the self store's)
+        const cut = trialStatCut(
+          karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version),
+          s.pk.karma,
+          s.modeFlags,
+          s.smTimers,
+        );
+        const input = statInputOf(s, rec.visual, cut);
         const d = r.derivedStats(rec.objId, input);
         stats.derivedRuns += 1;
         rec.maxHp = d.maxHp;
@@ -322,7 +330,8 @@ export const rulesModule = {
       rt.sync.addSnapshot(objId, triples, triples.length > 0);
     });
 
-    // the base values of the own character changed: the derived numbers (max HP, ...) and its attack speed are recomputed
+    // the base values of the own character changed: the derived numbers (max HP, ...) and its attack speed are recomputed;
+    // before v8 the karma trial's mode, timers and karma decide a stat cut too
     for (const c of [
       'spawnSelf',
       'setExperience',
@@ -330,6 +339,10 @@ export const rulesModule = {
       'setStatLevel',
       'setState',
       'jobChanged',
+      'modifyMode',
+      'smMode',
+      'smModeAll',
+      'setKarma',
     ] as const) {
       registry.on(c, Phase.Sim, OWNER, (objId) => {
         if (c === 'spawnSelf' || objId === 0 || objId === selfId()) rt.markSelfStatsDirty();

@@ -9,6 +9,7 @@ import { dpsModule } from './hud/dps/dpsModule';
 import { duelModule } from './pvp/duel/duelModule';
 import { pvpOptionModule } from './pvp/option/pvpOption';
 import { resurrectionModule } from './pvp/resurrection/resurrectionModule';
+import { trialModule } from './pvp/trial/trialModule';
 
 /** A feature module under its own handler-module id (the registry refuses two modules with one id). */
 function named(id: string, m: FeatureModule): HandlerModule {
@@ -23,6 +24,7 @@ function named(id: string, m: FeatureModule): HandlerModule {
 export const PVP_M5_FEATURE_MODULES: readonly HandlerModule[] = [
   named('pvp.duel', duelModule),
   named('pvp.resurrection', resurrectionModule),
+  named('pvp.trial', trialModule),
   named('pvp.option', pvpOptionModule),
   named('hud.dps', dpsModule),
 ];

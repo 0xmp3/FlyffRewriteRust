@@ -30,6 +30,8 @@ export interface StatInputJs {
   readonly equip: readonly EquipJs[];
   /** The part of the active weapon (`PARTS_RWEAPON` 10 for the normal case). */
   readonly weaponPart: number;
+  /** Before v8: the karma trial's percent cut of `[str, sta, dex, int]` (`trialStatCut`); absent = none. */
+  readonly statCut?: readonly [number, number, number, number];
 }
 
 /** The `__STATISTICS` numbers of the character window. */
