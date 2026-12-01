@@ -6,7 +6,15 @@ import { read, write, findCi } from './io.mjs';
 import { StringTable } from './strings.mjs';
 
 const unq = (s) => String(s ?? '').trim().replace(/^"+|"+$/g, '');
-const norm = (h) => h.trim().replace(/^\/\//, '').replace(/^"+|"+$/g, '').toLowerCase();
+// a v6 header may carry a note in brackets: `"dwUseMotion(01,02,03 ...)"` (propItem/propSkill/propTroupeSkill) is dwUseMotion
+const norm = (h) =>
+  h
+    .trim()
+    .replace(/^\/\//, '')
+    .replace(/^"+|"+$/g, '')
+    .replace(/\(.*$/, '')
+    .trim()
+    .toLowerCase();
 
 /** The header line (`//...dwID...`) split on tabs, normalised. */
 function header(text, sep = '\t') {

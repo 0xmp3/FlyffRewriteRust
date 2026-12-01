@@ -26,6 +26,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 - **Defines:** keeps V15's headers (the values the Rust code was generated with), so a v6 table that names
   `DST_HP_MAX_RATE` gets V15's value; appends the 859 names only v6 defines (745 items and others), renumbering the 9
   whose v6 value V15 uses for something else; translates numeric ids in `.rgn` respawn lines for moved names.
+- **Column names:** the wide tables are mapped to V15's layout by header name. v6 writes one header with a Korean note,
+  `"dwUseMotion(01,02,03 ...)"` (propItem, propSkill, propTroupeSkill); the note is cut off before matching. Until
+  2026-12-02 it was not, so every skill had no motion: the cast paid its MP/FP and gained skill EXP but never reached
+  its hit frame (no damage, no effect).
 - **Text:** v6 keeps six languages inline (`LANG_KOR, "..", LANG_ENG, ".."`, `{ LANG_KOR .. }` runs, six quoted strings
   in a row). Each becomes an `IDS_*` key with the English text in a `*.txt.txt` table, as V15 does
   (`lib/strings.mjs`). Strings end at the first `"`, as the game's scanner reads them.
@@ -104,10 +108,12 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     level-up), `pxp` on `SetExperience` and `PlayerSelf`, `exp` on `Skill`. Stored in the `skills` document (`exp` per
     slot, `pxp`), no new column.
   - Client: the status window's second small gauge (the rest bonus in V15) shows PXP with its percent, as the v6
-    window's "Pxp." bar did; the skill tooltip has an `EXP : 45.00%` line (`MAX` at the maximum); the level-up says so
+    window's "Pxp." bar did (uncapped: a full pool reads 100.00 %, v5 `WndField.cpp:6824`; at low levels the cap is 1-2
+    PXP, so one kill fills it); the skill tooltip has an `EXP : 45.00%` line (`MAX` at the maximum); the level-up says so
     in the chat like a GM skill level. The old skill window (`APP_SKILL`) itself is part of the v6 windows piece.
-  - **Verified** with `scenario skill-exp-v6` (about 1.5 minutes): the 18 skills at level 1 after `/level mercenary 20`
-    and no points; kills filling PXP (0 -> 18 of 19); Clean Hit +4 a use and level 2 after 10 hits; level 6 costing 1
+  - **Verified** with `scenario skill-exp-v6` (about 2 minutes, only on the character VSixTest): the 18 skills at level 1
+    after `/level mercenary 20` and no points; kills filling PXP (0 -> 18 of 19); Clean Hit landing (the client's
+    skill-hit counter), +4 a use and level 2 after 10 hits; level 6 costing 1
     PXP for +2; skill EXP and PXP kept over a relog. The death PXP clear is not checked in game.
 - **Power-dice upgrades** (`gameplay.game_version = 6` from `config.env`; rules in `crates/flyff-rules/src/item/dice.rs`,
   ported from the `__VER < 8` branches of `OnEnchant`): Die 4 up to +4, Die 6 from +5, Die 12 at any level, max +10;

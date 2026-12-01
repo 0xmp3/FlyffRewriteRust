@@ -1,14 +1,15 @@
 // Skill EXP on the v6 profile (gameplay.game_version < 7, flyff_rules::skill_exp): skills that level up with use, paid
 // with PXP, the pool that kill EXP fills first.
 //
-//   node tools/agent/harness.mjs scenario skill-exp-v6 [--monster Mushpang]
+//   node tools/agent/harness.mjs scenario skill-exp-v6 [--monster Mushpang] [--char VSixTest]
 //
 // 1. `/level mercenary 20`: the job's skills are level 1, there are no skill points.
 // 2. Kills fill PXP (up to the level's cap) before EXP.
-// 3. Clean Hit (slot 0, level 1: +4 skill EXP, free) cast on a monster until it reaches level 2 (40 skill EXP: 10 uses).
+// 3. Clean Hit (slot 0, level 1: +4 skill EXP, free) cast on a monster until it reaches level 2 (40 skill EXP: 10 uses);
+//    the casts must land (the client's skill-hit counter).
 // 4. Clean Hit at level 6 (`/skilllevel`): each use costs 1 PXP and gives 2 skill EXP.
 // 5. A relog keeps the skill EXP and PXP.
-// GM help: the level, undying, the kills (`/aroundkill`), the level-6 skill. Run against the v6 profile.
+// It runs only on the character `--char` (default VSixTest) and rebuilds it. GM help: the level, undying, the kills (`/aroundkill`), the level-6 skill. Run against the v6 profile.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadGamedata } from '../gamedata.mjs';
@@ -75,7 +76,15 @@ export default async function (h, { flags = {} }) {
   };
 
   // ---- 1: the job change ----------------------------------------------------------------------------------------------------
+  // the scenario rebuilds the character: only ever the test character (`--char`, default VSixTest), never one a player uses
+  const wanted = String(flags.char ?? 'VSixTest');
+  const name = () => ev(() => window.__flyffDebug.agent.store('self').name).catch(() => null);
   await h.login();
+  if ((await name()) !== wanted) {
+    const chars = (await ev(() => window.__flyffDebug.session())).characters ?? [];
+    await h.relog({ flags: { slot: String(chars.find((c) => c.name === wanted)?.slot ?? 0) } });
+  }
+  if ((await name()) !== wanted) fail(`logged in as ${await name()}, not ${wanted}: refusing to rebuild it`);
   await gm('level', 'mercenary', 20);
   await sleep(2000);
   await gm('undying');
@@ -96,15 +105,22 @@ export default async function (h, { flags = {} }) {
   await gm('aroundkill');
   await sleep(2500);
   const s2 = await self();
-  step('kills', { pxpBefore: p0, pxpAfter: s2.pxp, exp: s2.exp });
-  if (!(s2.pxp > p0)) fail('the kills did not fill PXP');
+  // the level's cap (`expCharacter[level].nExp2`): a pool already full from an earlier run stays at it
+  const cap = Number(JSON.parse(readFileSync(join(gd.dir, 'exp.json'), 'utf8')).character[s2.level]?.exp2 ?? 0);
+  step('kills', { pxpBefore: p0, pxpAfter: s2.pxp, cap, exp: s2.exp });
+  if (s2.pxp > cap) fail(`PXP ${s2.pxp} above the cap ${cap}`);
+  if (!(s2.pxp > p0) && !(p0 === cap && s2.pxp === cap)) fail('the kills did not fill PXP');
 
   // ---- 3: Clean Hit level 1 -> 2 ---------------------------------------------------------------------------------------------
-  const lv1 = await cast(14, (ch) => ch.level >= 2);
+  const lv1 = await cast(25, (ch) => ch.level >= 2);
   const ch3 = await cleanHit();
   step('Clean Hit 1 -> 2', { casts: lv1.length, seen: lv1, now: ch3 });
   if (ch3.level !== 2) fail('Clean Hit did not reach level 2');
   if (lv1.length < 10) fail(`Clean Hit levelled after ${lv1.length} casts (10 expected)`);
+  // the casts must land, not only pay and gain (a skill without its motion never reaches its hit frame)
+  const hits = await ev(() => window.__flyffDebug.combat.skills().stats.hits);
+  step('skill hits', { hits });
+  if (hits < 8) fail(`only ${hits} skill hits for ${lv1.length} casts`);
 
   // ---- 4: the PXP cost of level 6 --------------------------------------------------------------------------------------------
   await gm('skilllevel', CLEANHIT, 6);

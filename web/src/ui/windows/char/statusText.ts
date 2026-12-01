@@ -53,6 +53,11 @@ export function expPercentText(x100: number): string {
   return `${f.toFixed(2)}%`;
 }
 
+/** The PXP text of the skill EXP versions: `%.2f%%` with no cap (a full pool reads "100.00%", v5 `WndField.cpp:6824`). */
+export function pxpPercentText(x100: number): string {
+  return `${(x100 / 100).toFixed(2)}%`;
+}
+
 /** The rects of the five gauges, in client coordinates. */
 export interface StatusRects {
   readonly hp: Rect;
@@ -115,7 +120,7 @@ export function statusTexts(o: {
   const x = rects.hp.r - 7;
   put(x - Math.trunc(exp.length * 5.8), rects.exp.t, exp);
   if (view.pxpPercentX100 !== undefined) {
-    const pxp = expPercentText(view.pxpPercentX100);
+    const pxp = pxpPercentText(view.pxpPercentX100);
     put(x - Math.trunc(pxp.length * 5.8), rects.rest.t, pxp);
   } else if (view.restText) {
     const rest = `${String(view.restPoint)}%`;

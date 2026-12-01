@@ -78,7 +78,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `jobchange-second 57` / `62`.
 - `skill-exp-v6 [--monster Mushpang]` (v6): the skill EXP rules: a mercenary's skills at level 1 with no points after
   `/level mercenary 20`, kills filling PXP, Clean Hit cast on monsters (probe `skillUse(slot)`, an F-key press on the
-  current target) until level 2, the PXP cost at level 6, skill EXP and PXP over a relog. About 1.5 minutes.
+  current target) until level 2 with the hits landing, the PXP cost at level 6, skill EXP and PXP over a relog. About
+  2 minutes. It rebuilds the character, so it runs only on `--char` (default VSixTest) and refuses any other.
 - `npc-talk <npc key> [answer:X|link:X|key:X|next|close]... [--quests 41,42] [--items DEFINE,id]`: one NPC dialog
   step by step, with the dialog, the quest states, job, gold and item counts after each click. For exploring
   dialog-driven chains before writing a scenario.
