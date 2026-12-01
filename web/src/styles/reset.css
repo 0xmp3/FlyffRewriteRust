@@ -1,4 +1,9 @@
 /* Minimal reset and the CSS-only boot screen (shown before any asset is loaded). */
+:root {
+  /* the game draws its own colours: opt out of the browser's dark theme (Chrome's auto dark mode inverted the UI text) */
+  color-scheme: only light;
+}
+
 *,
 *::before,
 *::after {
