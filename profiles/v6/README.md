@@ -43,6 +43,20 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   first block of a key wins and text before the first key string is skipped. Two source typos are patched (marked in
   `PATCHES`: MaFl_Juria, MaDa_Guardian06-SQ1) and a dead second `else` in MaSa_Tina is dropped; the report's
   `dialogs` section lists them. Checked in game: Dior (v6-only keys, multi-page text) and Juria.
+- **First job changes (reconstruction):** the English dialog files are a 2009 revision. In late 2005 it switched off
+  the old job changes of Mercenary, Assist and Magician (`QUEST_CHANGEJOB1/3/4`: Juria, then Valin / Rooney / Mule)
+  for the Job Transfer Training Centers (Mustang, Ellic, Wingyei). The January 2006 data has none of them: no NPCs and
+  no `QUEST_VOCMER/VOCASS/VOCMAG` quests. So without help only the Acrobat (Hent → Pyre → Tucani → Tailer, regular
+  quest files) could change jobs. Eight `PATCHES` marked "job change" undo the switch-offs, guided by the code left
+  commented out in the files:
+  - Juria offers the quest again at level 15. Her line is our translation of the commented-out Korean one; it was
+    replaced on 2005-10-18 by "ask Leily".
+  - Her job choice text, cut off at `[Assist][__KEY` in the source, links all three jobs.
+  - Valin, Rooney and Mule show their "Class change" key again (removed 2005-11-01).
+  - The three guards that could never pass take the state the chain is in: Losha 1, Lui 1, Marche 4.
+
+  Leily still describes the Training Centers (not patched). Verified with `scenario jobchange-v6-first
+  mercenary|assist|magician` and `quest-run 53`..`56` for the Acrobat.
 - **Tables:** propItem/propSkill/propTroupeSkill (173 columns) and propMover/propCtrl/propMotion are mapped into the V15
   layouts by header name; V15-only columns get `=`; v6-only columns are kept in `overrides/v6/*.json` for the v6 rule
   code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped.

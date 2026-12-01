@@ -68,6 +68,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `kill-timing [maxMs] [job] [level] [monster] [x z]`: attacks an on-screen monster with real clicks and records
   HP, Damage messages, swing requests and the drop every 30 ms; fails when the drop comes later than `maxMs` after
   HP 0. Turn GM `onekill` off first; `FLYFF_KILL_STR=n` in the daemon's environment lowers STR for longer fights.
+- `jobchange-v6-first mercenary|assist|magician` (v6 profile, `FLYFF_GAMEDATA=<repo>/.dev-v6/agent/gamedata`): the
+  old dialog job changes (Juria, then Valin / Rooney / Mule) through text links and key buttons, with the quest drops
+  farmed; resets to a level 15 vagrant first.
 - `jobchange-mercenary`: the retail Mercenary job-change quest chain through the real NPC dialogs (needs
   `features.fast_jobchange = false`, as in `profiles/retail-v15`); resets the character to a level 15 vagrant first.
   NPC dialogs are driven with `d.features.npcMenuRun(0, npcId)`, `d.features.dialog()` and

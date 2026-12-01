@@ -517,6 +517,59 @@ const PATCHES = [
     'GetItemNum( II_SYS_SYS_QUE_HEROAUTH ) >= 1 && GetItemNum',
     'a doubled "&&" in the quest end condition',
   ],
+  // The old first job changes (QUEST_CHANGEJOB1/3/4: Juria -> Valin / Rooney / Mule). The English files are a 2009
+  // revision that switched them off in late 2005 for the Job Transfer Training Centers (Mustang, Ellic, Wingyei, with
+  // the QUEST_VOCMER/VOCASS/VOCMAG quests), none of which the January 2006 data has, so without these patches only the
+  // Acrobat could change jobs. RECONSTRUCTION: each patch undoes one switch-off, guided by the code left commented out
+  // in the files; the wording of Juria's offer is ours (translated from her commented-out Korean line).
+  [
+    'MaFl_Juria.txt',
+    'Say( "Do you want to transfer your job? Unfortunately, I am not in charge of Job Transfer anymore. You have to go to Job Training Center in Ease Flarine and ask Leily for the details.");',
+    'Say( "You have reached the point where you can take the job change quest. Would you like to try it? \\n [Yes][Yes_Chaningjobquest] / [No][No_Chaningjobquest]");',
+    'job change: Juria offers the job change quest again (replaced on 2005-10-18 by "ask Leily"; reconstructed)',
+  ],
+  [
+    'MaFl_Juria.txt',
+    '[Assist][__KEY");',
+    '[Assist][Changingjob_Assist] [Magician][Changingjob_Magician]");',
+    'job change: the job choice text, cut off after "Assist" (reconstructed from the three Changingjob_ keys)',
+  ],
+  [
+    'MaFl_Valin.txt',
+    'AddKey("Job","Introduction", 1);',
+    'AddKey("Job","Introduction", 1);\n\tAddKey("Class change");',
+    'job change: the "Class change" key (commented out on 2005-11-01; reconstructed)',
+  ],
+  [
+    'MaFl_Rooney.txt',
+    'AddKey("Class","Introduction", 1);',
+    'AddKey("Class","Introduction", 1);\n\tAddKey("Class Change");',
+    'job change: the "Class Change" key (commented out; reconstructed)',
+  ],
+  [
+    'MaFl_Mule.txt',
+    'AddKey("Class","Introduction", 1);',
+    'AddKey("Class","Introduction", 1);\n\tAddKey("Class Change");',
+    'job change: the "Class Change" key (commented out; reconstructed)',
+  ],
+  [
+    'MaFl_Losha.txt',
+    'GetQuestState( QUEST_CHANGEJOB1 ) == 1 && GetQuestState( QUEST_CHANGEJOB1 ) > 2',
+    'GetQuestState( QUEST_CHANGEJOB1 ) == 1',
+    'job change: the lunch box guard could never pass (state 1 and above 2; reconstructed as state 1)',
+  ],
+  [
+    'MaFl_Lui.txt',
+    'IsSetQuest( QUEST_CHANGEJOB3 ) == TRUE && GetQuestState(QUEST_CHANGEJOB3) > 2',
+    'IsSetQuest( QUEST_CHANGEJOB3 ) == TRUE && GetQuestState(QUEST_CHANGEJOB3) == 1',
+    "job change: Rooney's letter guard could never pass (above 2, the quest is at 1; reconstructed as state 1)",
+  ],
+  [
+    'MaFl_Marche.txt',
+    'GetItemNum( II_SYS_SYS_QUE_BOOKPIECE ) >= 10 && GetQuestState(QUEST_CHANGEJOB4) > 5',
+    'GetItemNum( II_SYS_SYS_QUE_BOOKPIECE ) >= 10 && GetQuestState(QUEST_CHANGEJOB4) == 4',
+    'job change: the torn pieces guard could never pass (above 5, the quest is at 4; reconstructed as state 4)',
+  ],
 ];
 
 export function transpile(sources, stem, helpers, lines, report) {
