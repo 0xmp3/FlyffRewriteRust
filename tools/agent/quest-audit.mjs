@@ -19,7 +19,7 @@ import { loadGamedata } from './gamedata.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
-const DEV = join(REPO, '.dev');
+const DEV = join(REPO, process.env.FLYFF_DEV_HOME ?? '.dev');
 const BASE = (process.env.FLYFF_URL ?? 'http://127.0.0.1:5173').replace(/\/$/, '');
 
 const args = process.argv.slice(2);
@@ -38,7 +38,7 @@ function gamedata() {
 let cookie = null;
 async function admin(path) {
   if (!cookie) {
-    const txt = readFileSync(join(DEV, 'agent-account.txt'), 'utf8');
+    const txt = readFileSync(process.env.FLYFF_AGENT_ACCOUNT_FILE ?? join(DEV, 'agent-account.txt'), 'utf8');
     const account = /user:\s*(\S+)/.exec(txt)?.[1];
     const password = /password:\s*(\S+)/.exec(txt)?.[1];
     const boot = await fetch(`${BASE}/api/bootstrap`).then((r) => r.json());

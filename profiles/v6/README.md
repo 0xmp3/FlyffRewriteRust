@@ -126,15 +126,29 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     the Kebaras guards (`MI_CHAOGUARDIAN`) karma above 0 (v5's fixed thresholds). The 37 Kebaras quests read their
     karma conditions and rewards (`SetBeginCondKarmaPoint`, `SetBeginCondChaotic`, `SetEndRewardKarmaPoint`; before,
     the parser dropped them).
+  - **The Kebaras quests** (Heron, `PropQuest-DungeonandPK.inc` 4000-4037; no data patch needed). Every one needs
+    **level 15** or more: below it Heron only says "Your aura shines brightly" (a level 3 chaotic sees no quest at all,
+    as in 2006, when nobody under 15 could PK). By level band (15-21, 22-26, 27-31 ... 104-120) and karma:
+    karma -2000 and below gets "Hunting the monsters(+2000)" (4036, 4000-4016: 200 kills of the band's Criminal
+    monster, karma +2000); a chaotic above -2000 gets "...(recover the Karma point up to 0)" (4037, 4017-4033: 50
+    kills, karma set to 0; at 15-25 also 4034: 10 Beads of Sin, karma 0); anyone 15-120 gets "Get a Key into Kebaras
+    Island" (4035: 30 Beads of Sin for one Key of Kebaras Island). Heron lists them under "New Quest", or opens the
+    quest at once when only one is new. (The client draws the quest "!" over him: a v7 feature, still on; a
+    switch-off candidate.) The **Beads of Sin** lie on the ground in the fenced
+    field west of the camp (`WdKebaras.rgn` respawn, 10 every 600 s, half at a time; the fan site's "some every five
+    minutes"); the island's Criminal monsters drop the key itself at 1 %. The three warp pads use one key each (a click
+    on the pad: the character walks onto it).
   - **Client:** every player's name in its grade's colour (v5 `RenderName`), the character window's "Disposition"
     line shows the grade and the karma, PK targeting gets Ctrl, the PK switch and the karma rules (the client never
     passed them before; V15 ships with PK off). GM `/p_Param <fame> <karma>` sets the karma.
   - **Profile:** `events.pk` and `events.pk_cost` on. The USA servers had one PK server; this world is it (a developer
     decision, easy to turn off in `config.env`). The client's level limit is 14 (v5 client: attacking needs level 15).
   - **Verified** with `scenario pk-karma-v6` (two players): attack and kill karma, the colour seen by the other
-    player, the chaotic penya drop and the killer's gain, the revival on Kebaras, the recovery. **Not checked in
-    game yet:** the shop prices, the guards, the Kebaras quests and key warps, the death EXP factor, the name colours
-    by eye. **Not ported yet** (next pieces): the bounty board (Npc_Reward), the trial mode, the PK-enemy flag over
+    player, the chaotic penya drop and the killer's gain, the revival on Kebaras, the recovery. **Kebaras quests
+    verified** with `scenario kebaras-quests-v6`: Heron's offers at karma 0 / -2050 / -50, 4001 (200 real kills,
+    -2050 -> -50), 4018 (50 kills, -> 0), 4035 (a real Bead pickup, the rest by `/ci`; 30 Beads -> a key) and the
+    Flaris warp pad (no key: refused; with the key: Flaris (6961, 3413), the key used). **Not checked in game yet:**
+    the shop prices, the guards, the death EXP factor, the name colours by eye. **Not ported yet** (next pieces): the bounty board (Npc_Reward), the trial mode, the PK-enemy flag over
     heads, the 10 s logout wait outside towns, fame for a kill 80+ levels apart, the PK session flag on the client
     (`UPDATE_PLAYER_ENEMY`: a player who attacked you still needs Ctrl to be hit back in a penalty zone).
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;

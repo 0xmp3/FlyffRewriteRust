@@ -705,10 +705,20 @@ async function serve() {
       return (await h.sliders())[Number(pos[0])];
     },
 
-    /** A raw mouse click at screen coordinates (`--right`, `--double`), for things drawn without a DOM handle. */
+    /**
+     * A raw mouse click at screen coordinates (`--right`, `--double`), for things drawn without a DOM handle.
+     * `--hold ms` keeps the button down that long (the world input reads a press only across a frame: ground items
+     * and ctrls such as warp pads are used on a held click).
+     */
     async mouse({ pos, flags = {} }) {
       const [x, y] = pos.map(Number);
-      await page.mouse.click(x, y, { button: flags.right ? 'right' : 'left', clickCount: flags.double ? 2 : 1 });
+      if (flags.hold) {
+        await page.mouse.move(x, y);
+        await sleep(120);
+        await page.mouse.down();
+        await sleep(Number(flags.hold));
+        await page.mouse.up();
+      } else await page.mouse.click(x, y, { button: flags.right ? 'right' : 'left', clickCount: flags.double ? 2 : 1 });
       await sleep(Number(flags.wait ?? 300));
       return { clicked: [x, y] };
     },

@@ -89,12 +89,19 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   1 per 6 s. Both end at karma 0. About 2 minutes. Staff characters start invincible (`/noundying` first).
   Scenario API for this: `h.second({ file, name })` logs a second player in (its own browser context; creates the
   character when missing), `h.as2(fn)` runs harness calls as that player, `h.closeSecond()` logs it out.
+- `kebaras-quests-v6 [--kills N]` (v6): Heron's quests on Kebaras (`PropQuest-DungeonandPK.inc` 4000-4037) with
+  VSixTest (level 27-31; refuses any other character): what Heron offers by karma (0: the key quest 4035 only; -2050:
+  4001 "+2000" and 4035; -50: 4018 "back to 0" and 4035), 4001 played out (200 Criminal MrPumpkin by `/aroundkill`,
+  karma +2000), 4018 (50 kills, karma set to 0), 4035 (Beads of Sin picked up from their ground spawn west of the camp,
+  the rest by `/ci`, listed in `topUps`; 30 Beads taken, a Key of Kebaras Island given) and the Flaris warp ctrl with
+  the key (world 1, the key eaten). About 12 minutes; `--kills N` caps the kill goals (dialog check only).
 - `level-cap-v6 [--char VSixTest]` (v6): the 15 / 60 / 120 caps of Vagrant, first and second job with `/addexp` (fork GM
   command: `AddExperience(n)` without the rate) past each cap: the level stays, no EXP; at 120 the PXP still fills
   (developer decision: a Clean Hit spends one, `/addexp` refills it); kills at 120 give no EXP.
   About 1 minute; only on `--char`.
-- `npc-talk <npc key> [answer:X|link:X|key:X|next|close]... [--quests 41,42] [--items DEFINE,id]`: one NPC dialog
-  step by step, with the dialog, the quest states, job, gold and item counts after each click. For exploring
+- `npc-talk <npc key> [answer:X|link:X|key:X|quest:N|next|close]... [--quests 41,42] [--items DEFINE,id]`: one NPC
+  dialog step by step, with the dialog, the New / Current Quest lists (`id=title`), the quest states, job, gold and
+  item counts after each click; `quest:N` clicks quest N in either list. For exploring
   dialog-driven chains before writing a scenario.
 - `jobchange-mercenary`: the retail Mercenary job-change quest chain through the real NPC dialogs (needs
   `features.fast_jobchange = false`, as in `profiles/retail-v15`); resets the character to a level 15 vagrant first.
@@ -107,6 +114,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `flyff export gamedata-json` once into `.dev/agent/gamedata`; delete that folder after data changes) and the live
   server (where NPCs stand, which monsters spawn, monster `DropItem`s, shops). Errors = the quest cannot work (a giver
   or end NPC placed nowhere, a kill target that never spawns); warnings = unproven (an item with no known source).
+  On v6: `FLYFF_URL=http://127.0.0.1:18089 FLYFF_DEV_HOME=.dev-v6 FLYFF_AGENT_ACCOUNT_FILE=.dev-v6/test-account.txt
+  node tools/agent/quest-audit.mjs --data .dev-v6/agent/gamedata` (196 quests). It does not know ground spawns: the
+  Beads of Sin of 4034 / 4035 lie on Kebaras (`WdKebaras.rgn`) though the audit warns "no source".
   Report: `.dev/agent/quest-audit.json`.
 - `scenario quest-run <id> [--job J --level N] [--keep] [--real] [--full-drops]`: plays one quest from its propQuest definition
   through the real dialogs (begin at the giver, kills with `/aroundkill` + `loot`, quest drops, patrol, hand-in) and
