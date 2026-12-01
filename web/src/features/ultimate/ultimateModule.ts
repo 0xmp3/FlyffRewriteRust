@@ -25,6 +25,7 @@ import {
   APP_SMELT_REMOVE_PIERCING_EX,
   APP_TRADE,
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
 } from '../../gen/defs/resdata';
 import {
   II_GEN_MAT_MOONSTONE,
@@ -87,7 +88,7 @@ const PANEL = {
 } as const;
 
 /** The windows that end the ultimate windows when they open (a trade partner or the own stall: the legacy `Process`). */
-const TRADE_WINDOWS: readonly number[] = [APP_TRADE, APP_VENDOR_REVISION];
+const TRADE_WINDOWS: readonly number[] = [APP_TRADE, APP_VENDOR_REVISION, APP_VENDOREX];
 
 /** The windows of this feature and of the piercing shells it wires. */
 const GUARDED_WINDOWS: readonly number[] = [

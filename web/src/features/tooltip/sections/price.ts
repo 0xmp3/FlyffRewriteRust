@@ -3,7 +3,7 @@
 // beside): in a penya shop window the line prints `buy_unit + buy_tax` and the tax line (the price before tax); with a shop open the
 // inventory prints what a piece sells for (`sell_unit`, at least 1); a personal vendor prints its listed price.
 
-import { APP_INVENTORY, APP_SHOPEX, APP_VENDOR_REVISION } from '../../../gen/defs/resdata';
+import { APP_INVENTORY, APP_SHOPEX, APP_VENDOR, APP_VENDOR_REVISION } from '../../../gen/defs/resdata';
 import {
   TID_GAME_REDCHIP,
   TID_GAME_TAX_RATE,
@@ -69,7 +69,8 @@ export function putItemGold(cx: ComposeCx): void {
     if (shop.taxApplies && isTaxableItem(cx.item.itemId)) taxLine(cx, before);
     return;
   }
-  if (flag === APP_VENDOR_REVISION) {
+  // `APP_VENDOR`: the flag of the shop window before v8 (`APP_VENDOREX`)
+  if (flag === APP_VENDOR_REVISION || flag === APP_VENDOR) {
     const price = extra.vendorPrice;
     if (price === null || price === undefined || price === 0xffff_ffff) return;
     b.add('\n', DEFAULT_TEXT_COLOR);

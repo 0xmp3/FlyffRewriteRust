@@ -14,6 +14,11 @@
 // The decisions of the rules stay on the server (D1); the client keeps the legacy gates (the total-gold rule of `total.ts`, the title check of `title.ts`,
 // the tradeable function of the rules before an item is offered).
 //
+// Before v8 (`gameplay.game_version`, the v6 profile; the `#else` branches of `__S8_VENDOR_REVISION`) the window is `APP_VENDOREX` with all 30
+// slots (`MAX_VENDITEM`), OK opens the shop without a confirmation box, the registration has no total-gold rule (v8) and a purchase no wallet
+// check (the server sells what the buyer can pay for); the goods are not saved for the next opening (`__MOD_VENDOR`, v11) and opening has no
+// total-gold rule either (v11).
+//
 // Other features reach it with `vendorOf(ctx)`.
 
 import type { ClientContext } from '../../app/context';
@@ -28,6 +33,7 @@ import {
   APP_SHOPEX,
   APP_TRADE,
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
 } from '../../gen/defs/resdata';
 import {
   TID_GAME_BUY_INFO,
@@ -59,6 +65,7 @@ import type { WndNeuz } from '../../ui/wnd/WndNeuz';
 import { createWordFilter } from '../chat/wordFilter';
 import { type FeatureContext, type FeatureModule, fullUi } from '../common/module';
 import { addProbeMember } from '../common/probe';
+import { ITYPE_ITEM } from '../../gen/defs/define';
 import { formatTid, sysChat } from '../common/text';
 import { foreignItemFields, tradeRefusal } from '../common/tradeItems';
 import { derivedView } from '../common/view';
@@ -157,6 +164,11 @@ function registerVendor(fc: FeatureContext): VendorFeature {
   const stats = { opened: 0, registered: 0, sales: 0, purchases: 0, visits: 0 };
 
   const selfObj = (): number => selfStore.getState().objId;
+  const version = (): number => ctx.features.gameplay.game_version;
+  /** Before v8 (`__S8_VENDOR_REVISION`): the old window and its rules. */
+  const early = (): boolean => version() < 8;
+  /** The slots the window shows: all `MAX_VENDITEM` before v8, `MAX_VENDOR_REVISION` from v8. */
+  const shownSlots = (): number => (early() ? MAX_VENDITEM : MAX_VENDOR_REVISION);
 
   // ---- the read models ---------------------------------------------------------------------------------------------------------
 
@@ -191,7 +203,7 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     const s = store.getState();
     const cells: (VendorEntry | null)[] = [];
     if (s.browse) {
-      for (let i = 0; i < MAX_VENDOR_REVISION; i += 1) {
+      for (let i = 0; i < shownSlots(); i += 1) {
         const g = s.browse.goods[i];
         cells.push(g ? browseEntry(s.browse.vendor, i, g) : null);
       }
@@ -204,7 +216,7 @@ function registerVendor(fc: FeatureContext): VendorFeature {
         cells,
       };
     }
-    for (let i = 0; i < MAX_VENDOR_REVISION; i += 1) {
+    for (let i = 0; i < shownSlots(); i += 1) {
       const g = s.own[i];
       cells.push(g ? entryOf(i, g) : null);
     }
@@ -323,7 +335,7 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     const s = store.getState();
     if (!i || !ui || s.browse || s.open) return false;
     if (sc.kind !== SC.ITEM || sc.data === 0) return false;
-    if (slot < 0 || slot >= MAX_VENDOR_REVISION || s.own[slot]) return false;
+    if (slot < 0 || slot >= shownSlots() || s.own[slot]) return false;
     const it = i.item(sc.id);
     if (!it) return false;
     const prop = ctx.data?.item(it.itemId);
@@ -341,6 +353,7 @@ function registerVendor(fc: FeatureContext): VendorFeature {
       slot,
       name: prop?.name ?? '',
       stack: it.num,
+      ...(early() ? { npcPrice: prop?.cost ?? 0 } : {}),
       register: (at, quantity, priceText) => registerGoods(it.objId, at, quantity, priceText),
     };
     ui.vendor.openSell(sell);
@@ -364,7 +377,8 @@ function registerVendor(fc: FeatureContext): VendorFeature {
         return false;
     }
     const wallet = selfStore.getState().gold;
-    if (!registrationAllowed(wallet, listed(), price, quantity)) {
+    // the total-gold rule of the registration came with v8 (`WndRegVend.cpp`)
+    if (!early() && !registrationAllowed(wallet, listed(), price, quantity)) {
       box(TID_GAME_VENDOR_MAX_ALL_GOLD, fullUi(ctx)?.vendor.sell() ?? undefined);
       return false;
     }
@@ -376,7 +390,7 @@ function registerVendor(fc: FeatureContext): VendorFeature {
   /** `ReloadItemList`: the goods of the last session are registered again while the shop is closed. */
   const reload = (): void => {
     const s = store.getState();
-    if (s.open || s.browse) return;
+    if (s.open || s.browse || version() < 11) return;
     const i = inv();
     if (!i) return;
     for (let slot = 0; slot < MAX_VENDITEM; slot += 1) {
@@ -397,7 +411,8 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     // flying, or nothing registered: the button does nothing
     if (selfStore.getState().isFlying || !hasGoods() || s.browse || s.open) return false;
     const owner = fullUi(ctx)?.vendor.vendor() ?? undefined;
-    if (!openingAllowed(selfStore.getState().gold, listed())) {
+    // the total-gold rule of the opening came with `__MOD_VENDOR` (v11)
+    if (version() >= 11 && !openingAllowed(selfStore.getState().gold, listed())) {
       box(TID_GAME_VENDOR_MAX_ALL_GOLD, owner);
       return false;
     }
@@ -406,6 +421,11 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     if (!check.ok) {
       box(check.tid, owner);
       return false;
+    }
+    if (early()) {
+      // before v8 OK opens the shop at once (`SendPVendorOpen`; the confirmation box `CWndVendorConfirm` came with v8)
+      senders.open(check.title);
+      return true;
     }
     fullUi(ctx)?.msgbox.open(text(TID_GAME_VENDOR_START), MB.OKCANCEL, owner, (id) => {
       if (id === MBID.OK) {
@@ -450,8 +470,8 @@ function registerVendor(fc: FeatureContext): VendorFeature {
         const good = cur?.goods[at];
         if (!cur || !good) return true; // the goods are gone (sold out meanwhile): the window just closes
         const n = Math.min(quantity, good.count);
-        // `GetGold() < m_nCost * nBufNum` (exact here: the original multiplied two `int`)
-        if (selfStore.getState().gold < good.price * n) {
+        // `GetGold() < m_nCost * nBufNum` (exact here: the original multiplied two `int`); from v8 only
+        if (!early() && selfStore.getState().gold < good.price * n) {
           box(TID_GAME_LACKMONEY, ui.vendor.buy() ?? undefined);
           return false;
         }
@@ -504,8 +524,8 @@ function registerVendor(fc: FeatureContext): VendorFeature {
         store.setState(endBrowse(store.getState()));
         return;
       }
-      // `OnDestroy`: the goods are saved for the next opening; the shop closes with the window
-      store.setState(saveGoods(s, (id) => inv()?.item(id)?.itemId ?? 0));
+      // `OnDestroy`: the goods are saved for the next opening (`__MOD_VENDOR`, v11); the shop closes with the window
+      if (version() >= 11) store.setState(saveGoods(s, (id) => inv()?.item(id)?.itemId ?? 0));
       if (s.open || hasGoods()) senders.close(selfObj());
     },
   };
@@ -531,12 +551,14 @@ function registerVendor(fc: FeatureContext): VendorFeature {
 
   // ---- the drop of a good on the bag (`CWndInventory::OnDropIcon` for a shortcut of the shop window) -----------------------------
 
-  inv()?.registerDropIn(APP_VENDOR_REVISION, (sc) => {
+  const dropOnBag = (sc: Shortcut): boolean => {
     const s = store.getState();
     if (s.browse) return buyWindow(sc.index);
     if (!s.open) actions.unregister(sc.index);
     return true;
-  });
+  };
+  inv()?.registerDropIn(APP_VENDOR_REVISION, dropOnBag);
+  inv()?.registerDropIn(APP_VENDOREX, dropOnBag);
 
   // ---- the messages --------------------------------------------------------------------------------------------------------------
 
@@ -561,7 +583,8 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     // the owner joins the room of the own shop and sees its window (`SendEnterChattingRoom( self )`; the room exists already)
     senders.enterChatting(selfStore.getState().idPlayer);
     store.setState(onRoomState(store.getState(), true));
-    openChat();
+    // `pWnd->SetFocus()`: the shop window stays in front of its chat window
+    ui.vendor.openChat(chatPorts, true);
   });
 
   fc.net.on('pVendorCloseNtf', (m, objId) => {
@@ -792,6 +815,11 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     return regionAt(folder.regions, folder.settings.pk_mode, pos[0], pos[2]).safe;
   };
 
+  // Agent harness: an item of the bag dropped on slot `slot` of the own, closed shop (the drop of `CWndVendor::OnChildNotify( 100, 100 )`:
+  // the feature's checks run and the price window opens). `false` when the drop is refused.
+  addProbeMember(ctx, 'vendorPlace', (slot: number, objId: number) =>
+    registerDrop({ kind: SC.ITEM, id: objId, type: ITYPE_ITEM, index: 0, userId: 0, data: 1 }, slot),
+  );
   addProbeMember(ctx, 'vendor', () => {
     const s = store.getState();
     return {

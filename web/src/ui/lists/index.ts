@@ -9,6 +9,8 @@ export {
 export {
   VendorGrid,
   VENDOR_LAYOUT,
+  EARLY_VENDOR_LAYOUT,
+  EARLY_VENDOR_SLOTS,
   VENDOR_NAME_EXTENT,
   VENDOR_SLOTS,
   type VendorCell,

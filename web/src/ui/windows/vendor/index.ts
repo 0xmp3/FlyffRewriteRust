@@ -1,7 +1,7 @@
 // `VendorWindowsService` (`ui.vendor`, Plan/42 §19.4 F; WP-UI-26, WP-UI-37): the personal-shop windows.
 //
 //   ui.vendor.setPorts({ view, actions, canOpen })   45 WP-CFEAT-22: the read model and the actions of the shop window
-//   (applet)   APP_VENDOR_REVISION opens through the applet registry (the start menu entry, the feature's `openOwn` / the `PVendorItem` answer)
+//   (applet)   APP_VENDOR_REVISION (before v8 APP_VENDOREX, `AppletRegistry.versionApp`) opens through the applet registry (the start menu entry, the feature's `openOwn` / the `PVendorItem` answer)
 //   ui.vendor.openSell(request)                      APP_VENDOREX_SELL: the quantity and unit price of an item put into the shop
 //   ui.vendor.openBuy(request)                       APP_VENDOREX_BUY: the quantity of a purchase
 //   ui.vendor.toggleChat(ports)                      APP_VENDOREX_CHAT: opens the room window, or hides / shows the open one (the Chat button)
@@ -11,6 +11,7 @@
 
 import {
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
   APP_VENDOREX_BUY,
   APP_VENDOREX_CHAT,
   APP_VENDOREX_SELL,
@@ -83,7 +84,9 @@ export class VendorWindowsService {
     this.#wm = deps.wm;
     this.#tooltip = deps.tooltip;
     this.#getText = deps.getText;
-    deps.wm.applets.register({ app: APP_VENDOR_REVISION, factory: () => this.createVendor() });
+    deps.wm.applets.register({ app: APP_VENDOR_REVISION, factory: () => this.createVendor(APP_VENDOR_REVISION) });
+    // before v8 the shop is the old 30-slot window (`APP_VENDOREX`): `#app()`
+    deps.wm.applets.register({ app: APP_VENDOREX, factory: () => this.createVendor(APP_VENDOREX) });
   }
 
   /** Installs the ports of 45. */
@@ -95,8 +98,14 @@ export class VendorWindowsService {
     return this.#ports;
   }
 
-  createVendor(): WndVendor {
+  /** The shop window of this game version: `APP_VENDOREX` before v8, else `APP_VENDOR_REVISION`. */
+  #app(): number {
+    return this.#wm.applets.versionApp(APP_VENDOR_REVISION);
+  }
+
+  createVendor(app: number = this.#app()): WndVendor {
     return new WndVendor({
+      app,
       view: this.#ports.view,
       actions: this.#ports.actions,
       tooltip: this.#tooltip,
@@ -106,14 +115,14 @@ export class VendorWindowsService {
 
   /** The open shop window (not one on its way out), if any. */
   vendor(): WndVendor | null {
-    const w = this.#wm.get(APP_VENDOR_REVISION);
+    const w = this.#wm.get(this.#app());
     return w instanceof WndVendor && !this.#wm.isDestroying(w) ? w : null;
   }
 
   /** `CreateApplet( APP_VENDOR_REVISION )`: an open window is kept and focused; `null` when the window refuses to open. */
   openVendor(): WndVendor | null {
     this.#wm.flushDestroyed();
-    return this.#wm.open<WndVendor>(APP_VENDOR_REVISION);
+    return this.#wm.open<WndVendor>(this.#app());
   }
 
   // ---- the dialogs of the shop window ------------------------------------------------------------------------------------------
@@ -175,14 +184,19 @@ export class VendorWindowsService {
   }
 
   /** Opens the room window (an open one is kept). */
-  openChat(ports: VendorChatPorts): WndVendorChat | null {
+  /**
+   * `shopInFront`: the shop window is focused once the chat window exists (`OnPVendorOpen`: `pWnd->SetFocus()` after the owner's chat window
+   * opened), also when the lazy class arrives later.
+   */
+  openChat(ports: VendorChatPorts, shopInFront = false): WndVendorChat | null {
     const existing = this.chat();
     if (existing) return existing;
-    return this.#open(
-      APP_VENDOREX_CHAT,
-      VENDOR_LAZY.WndVendorChat,
-      (C) => new C({ ...ports, getText: this.#getText }),
-    );
+    return this.#open(APP_VENDOREX_CHAT, VENDOR_LAZY.WndVendorChat, (C) => {
+      const w = new C({ ...ports, getText: this.#getText });
+      // the window manager initialises the window right after this builder returns
+      if (shopInFront) queueMicrotask(() => this.vendor()?.setFocus());
+      return w;
+    });
   }
 
   /** The Chat button: no window opens it; an open one is hidden, a hidden one shown (`SetVisible( !IsVisible() )`). */

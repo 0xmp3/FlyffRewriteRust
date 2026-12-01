@@ -8,6 +8,7 @@
 //   * a double click on somebody else's shop opens the purchase box (`delegate.dblClick`), a right click on the own shop
 //     unregisters the item (`delegate.rightClick`);
 //   * a drop on an EMPTY slot registers the item there (`delegate.drop(sc, slot)`; the shell asks for the price).
+// Before v8 (`early`): 30 icons in six columns (`EARLY_VENDOR_LAYOUT`), no text beside them.
 // Deviations: the 1.15 enlargement of the hovered icon is the 36 px of every `IconCell`; the stack count uses the shared
 // cell count (the original prints it in blue at a hand-tuned offset).
 
@@ -35,6 +36,29 @@ export const VENDOR_LAYOUT: SlotLayout = {
   },
 };
 
+/**
+ * Before v8 (`__S8_VENDOR_REVISION` off, the v6 profile): `MAX_VENDITEM` (30) icons, six to a row on a 32 px pitch, the icon
+ * at (x * 32 + 6, y * 32 + 10), the hit rect (x * 32 + 7, y * 32 + 11) - (x * 32 + 37, y * 32 + 41); no name or price
+ * beside the icon (the price is in the tooltip).
+ */
+export const EARLY_VENDOR_SLOTS = 30;
+export const EARLY_VENDOR_COLUMNS = 6;
+
+export const EARLY_VENDOR_LAYOUT: SlotLayout = {
+  count: EARLY_VENDOR_SLOTS,
+  columns: EARLY_VENDOR_COLUMNS,
+  rowPitch: 32,
+  origin: (slot): Point => ({
+    x: (slot % EARLY_VENDOR_COLUMNS) * 32 + 6,
+    y: Math.floor(slot / EARLY_VENDOR_COLUMNS) * 32 + 10,
+  }),
+  hit: (slot): Rect => {
+    const x = (slot % EARLY_VENDOR_COLUMNS) * 32 + 7;
+    const y = Math.floor(slot / EARLY_VENDOR_COLUMNS) * 32 + 11;
+    return { l: x, t: y, r: x + 30, b: y + 30 };
+  },
+};
+
 /** One registered item of the shop. */
 export interface VendorCell extends IconCellData {
   readonly name: string;
@@ -55,19 +79,20 @@ export function vendorNameText(cell: VendorCell): string {
 
 export class VendorGrid extends SlotGrid<VendorCell> {
   /** `frame = false` is the vendor window (`WBS_NODRAWFRAME`: the grid sits on the window's own picture, `PaintFrame` does not run). */
-  constructor(delegate: SlotGridDelegate = {}, newFontColor = true, frame = true) {
+  /** `early`: the icon grid of the versions before v8 ([`EARLY_VENDOR_LAYOUT`]), drawn by the plain slot grid. */
+  constructor(delegate: SlotGridDelegate = {}, newFontColor = true, frame = true, early = false) {
     super(
       {
-        layout: VENDOR_LAYOUT,
+        layout: early ? EARLY_VENDOR_LAYOUT : VENDOR_LAYOUT,
         frame,
         scrolls: false,
         selectColor: '#00ffff',
-        selectRect: [0, 0, 32, 32],
+        selectRect: early ? [1, 1, 30, 30] : [0, 0, 32, 32],
         dropOnEmptyOnly: true,
         newFontColor,
       },
       delegate,
     );
-    this.view = viewOf<SlotGrid>(VendorGridView);
+    if (!early) this.view = viewOf<SlotGrid>(VendorGridView);
   }
 }

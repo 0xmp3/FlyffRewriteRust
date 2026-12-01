@@ -101,6 +101,11 @@ export interface VendorSellRequest {
   /** The stack the item holds (`m_nItemNum`): the quantity cannot pass it. */
   readonly stack: number;
   /**
+   * Before v8 (`__S8_VENDOR_REVISION` off): the item's NPC price (`dwCost`). The price starts at it and Max sets it (from v8 the price starts at
+   * 0 and Max is 2 100 000 000), and OK refuses a price of more than nine digits.
+   */
+  readonly npcPrice?: number;
+  /**
    * OK with the quantity (at least 1, at most `stack`) and the price as typed; returns `true` when the registration was sent and the window may
    * close, `false` when a box refused it (the window stays: the digits are still there to change).
    */

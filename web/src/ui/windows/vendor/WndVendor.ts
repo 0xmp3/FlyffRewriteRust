@@ -10,11 +10,18 @@
 // The twenty edit boxes `WIDC_EDIT2-21` of the layout are only the panels behind the slots: they are disabled (the grid, created after them, takes the
 // pointer). The window is not an Esc target (`ESC_SKIP_APPS`) and is not remembered. It opens beside the inventory (left of it when the inventory is on the
 // right half of the screen).
+//
+// Before v8 (`deps.app` = `APP_VENDOREX`, 256 x 320, the v6 profile; the `#else` branches of `__S8_VENDOR_REVISION`): the 30 icons of
+// `EARLY_VENDOR_LAYOUT` in (18, 80, 220, 250) on the panel `WIDC_EDIT2`, the layout's caption ("Player Shop": no `TID_GAME_VENDOR_TITLE`), no Reset,
+// the owner cannot press (select or drag) the own goods (`OnLButtonDown` returns; a right click still unregisters), Cancel closes an open shop at once
+// (no "stop selling?" box), the tooltip flag is `APP_VENDOR`, and the window is an Esc target.
 
 import { ITYPE_ITEM } from '../../../gen/defs/define';
 import {
   APP_INVENTORY,
+  APP_VENDOR,
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
   WIDC_CANCEL,
   WIDC_CHAT,
   WIDC_EDIT1,
@@ -37,6 +44,8 @@ import type { VendorActions, VendorEntry, VendorView, ViewSource } from './ports
 /** `m_wndctrlVendor.Create( WLVS_ICON | WBS_NODRAWFRAME, CRect( 5, 60, 440, 460 ), this, 100 )`. */
 export const WIDC_VENDOR_GRID = 100;
 export const VENDOR_GRID_RECT: Rect = { l: 5, t: 60, r: 440, b: 460 };
+/** Before v8: `CRect( 18, 80, 220, 250 )` in `APP_VENDOREX`. */
+export const EARLY_VENDOR_GRID_RECT: Rect = { l: 18, t: 80, r: 220, b: 250 };
 /** The longest title the edit takes (the protocol's `PVendorOpenReq.title`). */
 export const VENDOR_TITLE_MAX = 47;
 /** `WIDC_EDIT2`-`WIDC_EDIT21`: the panels behind the slots (window ids 897, 794, 436 ... 1185). */
@@ -46,6 +55,8 @@ const PANEL_NAMES: readonly string[] = Array.from(
 );
 
 export interface VendorDeps {
+  /** `APP_VENDOR_REVISION`, or `APP_VENDOREX` before v8 (the default: `APP_VENDOR_REVISION`). */
+  readonly app?: number;
   readonly view: ViewSource<VendorView>;
   readonly actions: VendorActions;
   readonly tooltip: TooltipService;
@@ -54,7 +65,9 @@ export interface VendorDeps {
 }
 
 export class WndVendor extends WndNeuz {
-  readonly appId = APP_VENDOR_REVISION;
+  readonly appId: number;
+  /** The window of the versions before v8 (`APP_VENDOREX`). */
+  readonly early: boolean;
   readonly #deps: VendorDeps;
   readonly #cells = new WeakMap<VendorEntry, VendorCell>();
   #grid: VendorGrid | null = null;
@@ -68,6 +81,8 @@ export class WndVendor extends WndNeuz {
   constructor(deps: VendorDeps) {
     super();
     this.#deps = deps;
+    this.appId = deps.app ?? APP_VENDOR_REVISION;
+    this.early = this.appId === APP_VENDOREX;
     this.putRegInfo = false;
   }
 
@@ -107,10 +122,14 @@ export class WndVendor extends WndNeuz {
     super.onInitialUpdate();
     this.#edit = this.getDlgItem<EditCtrl>(WIDC_EDIT1);
     this.#edit?.setMaxLength(VENDOR_TITLE_MAX);
-    for (const name of PANEL_NAMES) this.getDlgItemByName(name)?.enableWindow(false);
+    for (const name of this.early ? ['WIDC_EDIT2'] : PANEL_NAMES) {
+      this.getDlgItemByName(name)?.enableWindow(false);
+    }
     this.#grid = this.addControl(
       new VendorGrid(
         {
+          // before v8 the owner's own goods take no press (`if( m_pMover == g_pPlayer ) return;`)
+          press: () => !(this.early && this.#deps.view.get().owner),
           shortcutOf: (slot) => this.#payload(slot),
           hover: (slot, r) => {
             this.#hover(slot, r);
@@ -126,9 +145,10 @@ export class WndVendor extends WndNeuz {
         },
         true,
         false,
+        this.early,
       ),
       WIDC_VENDOR_GRID,
-      VENDOR_GRID_RECT,
+      this.early ? EARLY_VENDOR_GRID_RECT : VENDOR_GRID_RECT,
     );
     this.#placeNextToInventory();
     this.#off = this.#deps.view.subscribe(() => {
@@ -181,7 +201,8 @@ export class WndVendor extends WndNeuz {
 
   #apply(v: VendorView): void {
     this.#applied = v;
-    if (this.getTitle() !== v.windowTitle) this.setTitle(v.windowTitle);
+    // before v8 the caption is the layout's
+    if (!this.early && this.getTitle() !== v.windowTitle) this.setTitle(v.windowTitle);
     const edit = this.#edit;
     if (edit) {
       // the owner types into the edit while the shop is closed; a visitor and an open shop show the title read-only. The feature's title goes
@@ -200,7 +221,8 @@ export class WndVendor extends WndNeuz {
     // `CWndVendor::Process`: Reset is visible while the shop is closed (and for the owner only)
     this.resetButton?.setVisible(setup);
     const cells: (VendorCell | null)[] = [];
-    for (let i = 0; i < 20; i += 1) {
+    const count = this.#grid?.options.layout.count ?? 20;
+    for (let i = 0; i < count; i += 1) {
       const e = v.cells[i];
       cells.push(e ? this.#cellOf(e) : null);
     }
@@ -235,7 +257,7 @@ export class WndVendor extends WndNeuz {
     const hover = itemHover({
       tooltip: this.#deps.tooltip,
       owner: this,
-      flag: APP_VENDOR_REVISION,
+      flag: this.early ? APP_VENDOR : APP_VENDOR_REVISION,
       itemAt: (s) => v.cells[s] ?? null,
       ctx: () => ({
         extra: { vendorPrice: slot === null ? null : (v.cells[slot]?.price ?? null) },
@@ -269,8 +291,8 @@ export class WndVendor extends WndNeuz {
         return true;
       }
       if (id === WIDC_CANCEL || id === WTBID_CLOSE) {
-        // an open shop asks "stop selling?" first; otherwise the window just closes (`Destroy( FALSE )`)
-        if (this.#deps.view.get().open) this.#deps.actions.cancel();
+        // an open shop asks "stop selling?" first (from v8); otherwise the window just closes (`Destroy( FALSE )`)
+        if (this.#deps.view.get().open && !this.early) this.#deps.actions.cancel();
         else this.destroy();
         return true;
       }

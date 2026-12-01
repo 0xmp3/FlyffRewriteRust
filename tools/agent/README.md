@@ -105,6 +105,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   chases (one blow at STR 1, then a 15 m teleport) and walks home (drawn away by 20 m teleports until it gives up,
   then watched from halfway). Start it in an open field (e.g. `gm teleport 1 6980 3350`): a monster nobody sees
   stops thinking, and the chase click sometimes does not engage (a note, not a failure).
+  `scenario vendor-early [--cost 60]`: the pre-v8 shop window as the owner (`APP_VENDOREX` from the start menu, 30
+  Wooden Swords into the 30 slots through the price window, which must start at the NPC price; OK opens and Cancel
+  closes without a box). Probe hook `vendorPlace(slot, objId)` = a bag item dropped on a free shop slot.
 - Probe helpers these use: `d.features.dialog()` now has `newQuestIds` / `currentQuestIds`; `d.features.inventoryUse(slot)`
   is a bag double-click (equip, use) without pixel hunting.
 - GM `/teleport <world> <x> <y> <z>` (fork extension) keeps the height; `goto` uses it for NPCs on structures (the hero

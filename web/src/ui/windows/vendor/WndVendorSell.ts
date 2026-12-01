@@ -1,6 +1,6 @@
 // `WndVendorSell` (`CWndRegVend`, `src:_Interface/WndRegVend.cpp`, ref/22 §17 F, ref/99 §4.7, Plan/42 §19.4 F, 45 §15.1; WP-UI-26):
 // `APP_VENDOREX_SELL` (304 x 160), the registration of an item in the personal shop: the QUANTITY (`WIDC_SELLNUM`, starts at the stack) and the
-// UNIT PRICE (`WIDC_SELLPRI`, starts at 0), both money statics typed on a number pad (`WIDC_NUM0`-`NUM9`, `00`, `000`, Min, Max and a
+// UNIT PRICE (`WIDC_SELLPRI`, starts at 0; before v8 at the NPC price, `request.npcPrice`), both money statics typed on a number pad (`WIDC_NUM0`-`NUM9`, `00`, `000`, Min, Max and a
 // four-function calculator `+ - * /` with `=`). A click on a field moves the focus marker (`WndVenderArrowEx.tga` at the field's top-left
 // minus (4, 4)); the keyboard types digits (`OnChar`), Backspace deletes, Escape resets the focused number to 0. With a stack of one the price is
 // focused from the start.
@@ -71,7 +71,7 @@ export class WndVendorSell extends WndNeuz {
     super();
     this.#request = request;
     // `SetItem`: the quantity starts at the stack, the price at 0 (`__S8_VENDOR_REVISION`); a stack of one goes straight to the price
-    this.#pads = [initialPad(String(request.stack)), initialPad('0')];
+    this.#pads = [initialPad(String(request.stack)), initialPad(String(request.npcPrice ?? 0))];
     this.#focus = request.stack <= 1 ? 1 : 0;
   }
 
@@ -199,10 +199,13 @@ export class WndVendorSell extends WndNeuz {
         this.#set(padMin(this.#pad()));
         return true;
       case WIDC_VENMAX:
-        // the quantity goes to the stack, the price to 2 100 000 000
+        // the quantity goes to the stack, the price to 2 100 000 000 (before v8: the NPC price)
         this.#set({
           ...this.#pad(),
-          text: this.#focus === 0 ? String(this.#request.stack) : String(PRICE_MAX),
+          text:
+            this.#focus === 0
+              ? String(this.#request.stack)
+              : String(this.#request.npcPrice ?? PRICE_MAX),
         });
         return true;
       case WIDC_OK:
@@ -225,6 +228,8 @@ export class WndVendorSell extends WndNeuz {
     if (qty0 < 1) return false;
     const qty = Math.min(qty0, this.#request.stack);
     const priceText = this.#pads[1].text;
+    // before v8: `if( strlen( str ) > 9 ) return TRUE;`
+    if (this.#request.npcPrice !== undefined && priceText.length > 9) return false;
     const price = Math.min(Number(priceText.replace(/[^0-9-]/g, '') || '0'), INT_MAX);
     if (!(price >= 1)) return false;
     const sent = this.#request.register(this.#request.slot, qty, priceText);

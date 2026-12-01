@@ -21,6 +21,7 @@ import {
   APP_TRADE,
   APP_TRADE_CONFIRM,
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
   WIDC_CANCEL,
   WIDC_CLEAR,
   WIDC_OK_I,
@@ -56,6 +57,7 @@ export const TRADE_EXCLUDES: readonly number[] = [
   APP_COMMON_BANK,
   APP_GUILD_BANK,
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
 ];
 
 export interface TradeDeps {

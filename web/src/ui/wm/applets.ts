@@ -45,6 +45,7 @@ import {
   APP_TEST,
   APP_TRADE,
   APP_VENDOR_REVISION,
+  APP_VENDOREX,
 } from '../../gen/defs/resdata';
 import {
   TID_APP_BAG_EX,
@@ -143,6 +144,7 @@ export const APPLET_TABLE: readonly AppletEntry[] = [
   row(APP_MOTION, 'WndMotion', 'Icon_Motion.dds', TID_TIP_MOTION, 'O'),
   row(APP_TRADE, 'WndTrade', 'Icon_Trade.dds', TID_TIP_TRADE),
   row(APP_VENDOR_REVISION, 'WndVendor', 'Icon_Applet.dds', TID_TIP_VENDOR),
+  row(APP_VENDOREX, 'WndVendor', 'Icon_Applet.dds', TID_TIP_VENDOR),
   row(APP_QUEST_EX_LIST, 'WndQuest', 'Icon_Quest.dds', TID_TIP_QUEST),
   row(APP_PARTY, 'WndParty', 'Icon_Troupe.dds', TID_TIP_PARTY, 'P'),
   row(APP_GUILD, 'WndGuild', 'Icon_Troupe.dds', TID_TIP_COMPANY, 'G'),
@@ -234,6 +236,15 @@ export class AppletRegistry {
     return this.#factories.has(app);
   }
 
+  /**
+   * The applet of `app` in this game version (`gameplay.game_version`): before v8 the personal shop is `APP_VENDOREX`
+   * (`FuncApplet.cpp:202-204`, `WndTaskBar.cpp:2609-2611`: `__S8_VENDOR_REVISION` chose `APP_VENDOR_REVISION`).
+   */
+  versionApp(app: number): number {
+    if (app === APP_VENDOR_REVISION && (this.#features()?.gameplay.game_version ?? 15) < 8) return APP_VENDOREX;
+    return app;
+  }
+
   /** `true` when the row's `[features]` switch is on (a row without a switch is always on). */
   featureOn(app: number): boolean {
     const f = this.#entries.get(app)?.feature;
@@ -311,6 +322,7 @@ export function objectExecutorApplet(
   app: number,
 ): void {
   if (wm.isOpen(APP_DIALOG_EX)) return;
+  app = registry.versionApp(app);
   if (app === APP_SKILL3) {
     if (wm.isOpen(APP_QUEITMWARNING)) return;
     if (wm.isOpen(APP_SKILL3) && wm.skillTreeEsc?.hasUnspentEdits()) {
@@ -330,7 +342,7 @@ export function objectExecutorApplet(
     hooks.toggleWorldMap?.();
     return;
   }
-  if (app === APP_VENDOR_REVISION && wm.isOpen(APP_SUMMON_ANGEL)) return;
+  if ((app === APP_VENDOR_REVISION || app === APP_VENDOREX) && wm.isOpen(APP_SUMMON_ANGEL)) return;
   if (!registry.featureOn(app)) return;
   if (app === APP_PARTY) {
     const wasOpen = wm.isOpen(APP_PARTY);
@@ -361,8 +373,9 @@ function openApp(wm: WindowManager, registry: AppletRegistry, app: number): void
 
 /** `openApplet(app)`: open or focus (`CreateApplet`), never toggles. Pending applets do nothing. */
 export function openApplet(wm: WindowManager, registry: AppletRegistry, app: number): void {
-  if (!registry.featureOn(app)) return;
-  openApp(wm, registry, app);
+  const a = registry.versionApp(app);
+  if (!registry.featureOn(a)) return;
+  openApp(wm, registry, a);
 }
 
 /**

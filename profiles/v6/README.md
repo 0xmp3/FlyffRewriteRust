@@ -79,9 +79,15 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
   - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
     without v9's 10 % cut.
-  - player shops: 30 slots on the server (the web client still shows V15's 20-slot window), price at most 1000 x the
-    NPC price (the client says `TID_GAME_LIMITSELL`), a buyer short of money buys as many as he can pay for, no
-    "3 m from an NPC" rule (v9).
+  - player shops: 30 slots, price at most 1000 x the NPC price (the client says `TID_GAME_LIMITSELL`), a buyer short of
+    money buys as many as he can pay for, no "3 m from an NPC" rule (v9). The client shows the pre-v8 window
+    (`APP_VENDOREX`, 256 x 320, "Player Shop"; `AppletRegistry.versionApp` maps the start menu's `APP_VENDOR_REVISION`
+    to it): 30 icons in six columns with no name or price beside them (the price is in the tooltip), the price window
+    starts at the NPC price and its Max sets that price, OK opens the shop and Cancel closes it without a box, the
+    owner cannot press the own goods (a right click still takes one back), no Reset and no saved list (v11), no
+    wallet check before a purchase or total-gold rule on registering (v8). `scenario vendor-early` checks the owner
+    side; the visitor side (a second player) is not checked in game. The labels "Shop Name" and "Item to Sell" are
+    cut off: the 2006 layout gives them 52-54 px and controls clip to their rect.
   - monster AI (`__AI_0509`): gives up after 20 s without landing an attack, the only leash is 120 m from the target,
     no switch to the next party member, no retreat from safety zones, no full heal on the way home, a returning
     monster can be hit and counters after 5 s, an idle monster warps home after 10 s. Not ported: PATROL states
