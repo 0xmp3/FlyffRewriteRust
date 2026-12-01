@@ -141,9 +141,15 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - **Client:** every player's name in its grade's colour (v5 `RenderName`), the character window's "Disposition"
     line shows the grade and the karma, PK targeting gets Ctrl, the PK switch and the karma rules (the client never
     passed them before; V15 ships with PK off). GM `/p_Param <fame> <karma>` sets the karma.
-  - **Profile:** `events.pk` and `events.pk_cost` on. The USA servers had one PK server; this world is it (a developer
-    decision, easy to turn off in `config.env`). The client's level limit is 14 (v5 client: attacking needs level 15).
-  - **Verified** with `scenario pk-karma-v6` (two players): attack and kill karma, the colour seen by the other
+  - **Profile: the server-wide PK switch** is `events.pk` (`EVE_PK`), documented in `config.env`; on by default (the
+    USA servers had one PK server; this world is it, a developer decision). The admin console switches it live
+    (Events, `events.pk`). **Off:** no player can hit another outside duels and wars (the server's v6 hit rule refuses,
+    as V15's pre-v8 `GetHitType` did, and the client refuses the Ctrl attack), so fights change no karma and nothing
+    drops; no guards spawn (read at server start, V15's non-Korean rule). Karma a GM or a Kebaras quest sets still
+    counts (name colour, shop prices, Kebaras revival), as in the original, where none of these read `EVE_PK`.
+    `events.pk_cost` only matters with PK on (the chaotic drops). The client's level limit is 14 (v5 client:
+    attacking needs level 15).
+  - **Verified** with `scenario pk-karma-v6` (two players): PK switched off live (no hit, no karma), attack and kill karma, the colour seen by the other
     player, the chaotic penya drop and the killer's gain, the revival on Kebaras, the recovery. **Kebaras quests
     verified** with `scenario kebaras-quests-v6`: Heron's offers at karma 0 / -2050 / -50, 4001 (200 real kills,
     -2050 -> -50), 4018 (50 kills, -> 0), 4035 (a real Bead pickup, the rest by `/ci`; 30 Beads -> a key) and the

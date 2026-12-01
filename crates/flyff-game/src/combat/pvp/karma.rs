@@ -123,6 +123,11 @@ pub fn hit_type_pvp(
     if is_school_target(env) {
         return HitType::School;
     }
+    // `EVE_PK` off (`events.pk`): no player kills, only duels, wars and school targets (V15's pre-v8
+    // `GetHitType`, MoverAttack.cpp:1787; the v5 client refused the attack the same way, `IsPKAttackAble`)
+    if !env.pk {
+        return HitType::Fail;
+    }
     let za = zone(att);
     if za == PkZone::Safety || za != zone(def) {
         return HitType::Fail;
@@ -163,7 +168,7 @@ pub fn hit_type2_pvp(att: &Mover, def: &Mover, env: &PvpEnv) -> HitType {
     if is_school_target(env) {
         return HitType::School;
     }
-    if in_session(att, def, env.now) {
+    if env.pk && in_session(att, def, env.now) {
         return HitType::Pk;
     }
     HitType::Fail

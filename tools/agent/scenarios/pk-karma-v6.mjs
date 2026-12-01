@@ -7,7 +7,8 @@
 //
 // The partner gets GM rights only for its setup (level, STR, penya, place), through the server CLI, and loses them
 // before the fight: staff never drop items when they die chaotic. Steps and checks:
-//   1. both mercenaries of level 30 at karma 0 in a penalty-PK field west of Flaris;
+//   1. both mercenaries of level 30 at karma 0 in a penalty-PK field west of Flaris; with `events.pk` switched off
+//      live (admin API), the partner's Ctrl attack lands nothing and costs no karma (then PK back on);
 //   2. the partner attacks VSixTest with Ctrl held: -50 karma for the new PK session;
 //   3. the partner kills VSixTest: karma -2000 (ColdHearted, chaotic), and VSixTest sees it (SetKarma);
 //   4. VSixTest (normal) kills the chaotic partner, no Ctrl needed: the partner drops 20 % of its penya on the ground
@@ -20,6 +21,7 @@ import { join } from 'node:path';
 
 const FIELD = [6700, 3300]; // west of Flaris town: Madrigal's default zone, penalty PK
 const KEBARAS = 2; // WI_WORLD_KEBARAS
+const EVE_PK = 11; // the event id of `events.pk` (GET /admin/api/events)
 
 export default async function (h, { flags = {} }) {
   const { sleep, log } = h;
@@ -121,6 +123,23 @@ export default async function (h, { flags = {} }) {
   const p0 = await h.as2(() => me());
   steps.setup = { main: await me(), partner: p0 };
   check(p0.karma === 0 && p0.level === 30, `partner ready (karma ${p0.karma}, level ${p0.level})`);
+
+  // ---- 1b. PK switched off live (`events.pk`, event 11, the admin console's switch): no PK hit, no karma ---------------
+  await h.admin('PUT', `/admin/api/events/${EVE_PK}`, { state: 0 });
+  try {
+    await gm('heal');
+    const hp0 = (await me()).hp;
+    // the client may refuse the attack itself (it reads EVE_PK too); either way nothing may land
+    await h.as2(() => attack(main, { ctrl: true })).catch((e) => log('PK off: the attack did not start', String(e.message ?? e)));
+    await sleep(2500);
+    const off = { mainHp: [hp0, (await me()).hp], partnerKarma: (await h.as2(() => me())).karma };
+    steps.pkOff = off;
+    check(off.mainHp[1] === hp0 && off.partnerKarma === 0, `PK off: no PK hit and no karma (${JSON.stringify(off)})`);
+    await h.as2(() => h.page.keyboard.press('Escape'));
+  } finally {
+    await h.admin('PUT', `/admin/api/events/${EVE_PK}`, { state: 1 });
+  }
+  await sleep(3000); // the attack mode of the refused swing ends before the real fight
 
   // ---- 2. + 3. the partner attacks and kills VSixTest -----------------------------------------------------------------
   await gm('heal');

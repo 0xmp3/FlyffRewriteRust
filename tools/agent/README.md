@@ -83,11 +83,13 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
   (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
   rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).
-  Checks: the first PK hit (Ctrl held) costs 50 karma, the kill makes it -2050 (ColdHearted) and VSixTest sees it;
+  Checks: with `events.pk` switched off live (admin API) a Ctrl attack lands nothing and costs no karma; then, PK
+  on again, the first PK hit (Ctrl held) costs 50 karma, the kill makes it -2050 (ColdHearted) and VSixTest sees it;
   VSixTest revives in Madrigal; VSixTest kills the chaotic partner without Ctrl, the partner drops 20 % of its penya
   as a gold seed and VSixTest gains the grade gap (+4); the partner revives on Kebaras (world 2); karma -500 recovers
   1 per 6 s. Both end at karma 0. About 2 minutes. Staff characters start invincible (`/noundying` first).
-  Scenario API for this: `h.second({ file, name })` logs a second player in (its own browser context; creates the
+  Scenario API for this: `h.admin(method, path, body)` calls the admin API as the harness account (changes carry
+  the `X-Flyff-Admin: 1` header); `h.second({ file, name })` logs a second player in (its own browser context; creates the
   character when missing), `h.as2(fn)` runs harness calls as that player, `h.closeSecond()` logs it out.
 - `kebaras-quests-v6 [--kills N]` (v6): Heron's quests on Kebaras (`PropQuest-DungeonandPK.inc` 4000-4037) with
   VSixTest (level 27-31; refuses any other character): what Heron offers by karma (0: the key quest 4035 only; -2050:

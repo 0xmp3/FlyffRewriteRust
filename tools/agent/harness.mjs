@@ -203,22 +203,37 @@ async function serve() {
       .map((c) => c.split(';')[0])
       .join('; ');
   }
-  async function adminGet(path) {
+  async function adminCall(method, path, body) {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (!adminCookie) await adminLogin();
-      const r = await fetch(`${BASE}${path}`, { headers: { cookie: adminCookie } });
+      const r = await fetch(`${BASE}${path}`, {
+        method,
+        // changes need the admin page's marker header (a CSRF guard)
+        headers: {
+          cookie: adminCookie,
+          ...(method === 'GET' ? {} : { 'x-flyff-admin': '1' }),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
       if (r.status === 401 && attempt === 0) {
         adminCookie = null;
         continue;
       }
-      if (!r.ok) throw new Error(`GET ${path}: HTTP ${r.status} ${await r.text()}`);
+      if (!r.ok) throw new Error(`${method} ${path}: HTTP ${r.status} ${await r.text()}`);
       return r.json();
     }
   }
+  const adminGet = (path) => adminCall('GET', path);
 
   // ---- commands (also the API of scenarios: `h.login()`, `h.state()`, ...) ----
 
   const h = {
+    /** The admin API for scenarios: `h.admin('PUT', '/admin/api/events/pk', { state: 0 })` (staff session). */
+    admin(method, path, body) {
+      return adminCall(method, path, body);
+    },
+
     async status() {
       return {
         url: page.url(),
