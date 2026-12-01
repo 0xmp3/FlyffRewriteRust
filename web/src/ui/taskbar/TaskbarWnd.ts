@@ -638,17 +638,22 @@ export class TaskbarWnd extends WndNeuz {
   }
 
   /**
-   * A shown item slot whose PICTURE changed without a change of the model repaints the bar: a pet that grew a grade
-   * (`item/itm_tiger_00.dds` -> `_01`, bug #017) keeps its slot, its id and its shortcut, only the icon path the port answers differs.
+   * A shown item slot whose PICTURE or COUNT changed without a change of the model repaints the bar: a pet that grew a grade
+   * (`item/itm_tiger_00.dds` -> `_01`, bug #017) keeps its slot, its id and its shortcut, only the icon path the port answers differs;
+   * a used food or potion keeps everything but its count (the bar kept showing the old count).
    */
   #syncIcons(): void {
     const s = this.#deps.model.get();
     const row = s.items[s.page] ?? [];
+    // the picture and the stack count of every shown item slot (a used potion lowers the count, nothing else changes)
+    const part = (sc: Shortcut | null | undefined): string => {
+      if (sc?.kind !== SC.ITEM) return '|';
+      const icon = this.#iconOf(sc);
+      return `${icon?.path ?? ''}#${String(icon?.count ?? '')}|`;
+    };
     let sig = '';
-    for (let i = 0; i < MAX_SLOT_ITEM; i += 1) {
-      const sc = row[i];
-      sig += `${sc?.kind === SC.ITEM ? (this.#iconOf(sc)?.path ?? '') : ''}|`;
-    }
+    for (let i = 0; i < MAX_SLOT_ITEM; i += 1) sig += part(row[i]);
+    for (const sc of s.applets) sig += part(sc);
     if (sig === this.#iconSig) return;
     this.#iconSig = sig;
     this.invalidate();

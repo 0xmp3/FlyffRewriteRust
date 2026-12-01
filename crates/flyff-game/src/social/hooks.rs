@@ -148,8 +148,11 @@ pub fn on_player_killed(
     }
 }
 
-/// An item was used (doc 19, `OnAfterUseItem`): honor `HI_USE_ITEM` counts the item (WP-SOCIAL-23).
+/// An item was used (doc 19, `OnAfterUseItem`, src:_Common/MoverSkill.cpp:1227-1270): the prop's `dwSfxObj3` effect for
+/// everyone near the user (food and potions: `XI_GEN_CURE01`, whose creation plays the heal sound on the client), then
+/// honor `HI_USE_ITEM` counts the item (WP-SOCIAL-23).
 pub fn on_item_used(svc: &mut Services, ctx: &mut GameCtx<'_>, p: PlayerRef, item: u32) {
+    use_sfx(ctx, p.0, item);
     super::honor::add(
         svc,
         ctx,
@@ -273,4 +276,57 @@ impl crate::session::CharacterDeleteHooks for SocialDeleteHooks {
         // ---- housing (doc 22 §13, WP-EVENT-16): the character stops being a visitor of every room (the ops join the batch)
         crate::event::housing::on_character_deleted(svc, ctx, character, ops);
     }
+}
+
+/// The effect of `OnAfterUseItem`: on the user (position zero), or for the firework items of `IK3_MAGICTRICK` at a
+/// point of their own: 3 m in front of the user, or 3 m above it. **Deviation:** the original put the in-front point on
+/// the ground there (`GetUnderHeight`); the game context has no terrain query, so it takes the user's height.
+fn use_sfx(ctx: &mut GameCtx<'_>, user: ObjId, item: u32) {
+    use flyff_common::defs::item::{
+        II_CHR_MAG_TRI_HEARTBOMB, II_CHR_MAG_TRI_ROCKETBOMB, II_CHR_MAG_TRI_TWISTERBOMB,
+        II_GEN_MAG_TRI_FIRESHOWER, II_GEN_MAG_TRI_GOODBYEBOMB, II_GEN_MAG_TRI_HWFIREWORKS,
+        II_GEN_MAG_TRI_NEWYEARBOMB, II_GEN_MAG_TRI_SULNALBOMB,
+    };
+    use flyff_common::defs::itemkind::IK3_MAGICTRICK;
+    let Some(prop) = ctx.data.item(item) else {
+        return;
+    };
+    let Some(sfx) = prop
+        .sfx_obj
+        .get(2)
+        .copied()
+        .filter(|&s| s != flyff_rules::consts::NULL_ID && s != 0)
+    else {
+        return;
+    };
+    let mut pos = flyff_common::math::Vec3::ZERO;
+    if prop.item_kind3 == IK3_MAGICTRICK {
+        let Some(core) = ctx.worlds.core(user) else {
+            return;
+        };
+        let (me, theta) = (core.pos, flyff_sim::num::to_radian(core.angle));
+        match prop.id {
+            II_GEN_MAG_TRI_FIRESHOWER
+            | II_GEN_MAG_TRI_HWFIREWORKS
+            | II_CHR_MAG_TRI_ROCKETBOMB
+            | II_CHR_MAG_TRI_HEARTBOMB
+            | II_CHR_MAG_TRI_TWISTERBOMB => {
+                pos = flyff_common::math::Vec3::new(
+                    me.x + flyff_sim::num::sinf(theta) * 3.0,
+                    me.y,
+                    me.z - flyff_sim::num::cosf(theta) * 3.0,
+                );
+            }
+            II_GEN_MAG_TRI_NEWYEARBOMB | II_GEN_MAG_TRI_SULNALBOMB | II_GEN_MAG_TRI_GOODBYEBOMB => {
+                pos = flyff_common::math::Vec3::new(me.x, me.y + 3.0, me.z);
+            }
+            _ => {}
+        }
+    }
+    ctx.broadcast(
+        None,
+        user,
+        crate::outbox::Audience::NearInclSelf,
+        crate::world::fx::create_sfx_msg(sfx, pos, false),
+    );
 }
