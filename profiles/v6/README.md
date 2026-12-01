@@ -57,6 +57,12 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 
   Leily still describes the Training Centers (not patched). Verified with `scenario jobchange-v6-first
   mercenary|assist|magician` and `quest-run 53`..`56` for the Acrobat.
+- **Second job changes:** no patches needed. All eight verified through the real dialogs:
+  - Jester and Ranger: the "Successor of Hero" quest chains, `jobchange-second 57` / `62`.
+  - The other six: "Path of Heroes" (quests 41-45), `jobchange-v6-second <job>`.
+  - Open question: the Traces of Hero (Ancimys' rock-paper-scissors prizes) drop on the ground inside her chest, as in
+    the original (`DropQuestItem`: ±1 m around the NPC). The harness could not click them, so the scenario gives them
+    by `/ci`. Whether a player can pick them up is not checked yet.
 - **Tables:** propItem/propSkill/propTroupeSkill (173 columns) and propMover/propCtrl/propMotion are mapped into the V15
   layouts by header name; V15-only columns get `=`; v6-only columns are kept in `overrides/v6/*.json` for the v6 rule
   code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped.
