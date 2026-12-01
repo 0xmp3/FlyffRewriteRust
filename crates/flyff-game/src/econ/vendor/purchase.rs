@@ -96,8 +96,15 @@ fn judge(
         return Verdict::Ignore;
     }
     let reserved = it.reserved.min(it.count);
-    let num = u16::try_from(msg.num.min(i32::from(reserved)).max(1)).unwrap_or(1);
+    let mut num = u16::try_from(msg.num.min(i32::from(reserved)).max(1)).unwrap_or(1);
     let price = good.price;
+    // before `__S8_VENDOR_REVISION` a buyer short of money buys as many as he can pay for
+    if flyff_rules::early::before_v8(ctx.cfg.rules.gameplay.game_version) {
+        num = flyff_rules::early::vendor_affordable(num, price, i64::from(bp.items.gold));
+        if num == 0 {
+            return Verdict::Text(TID_GAME_LACKMONEY);
+        }
+    }
     let total = i64::from(price) * i64::from(num);
     if price > 0 && i64::from(bp.items.gold) < total {
         return Verdict::Text(TID_GAME_LACKMONEY);

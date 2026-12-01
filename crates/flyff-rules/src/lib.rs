@@ -30,6 +30,7 @@ pub mod combat;
 pub mod consts;
 pub mod data;
 pub mod dst;
+pub mod early;
 pub mod equip_rules;
 pub mod exp_share;
 pub mod item;
@@ -81,6 +82,8 @@ pub struct RulesConfig {
     pub max_block_value: i32,
     /// `gameplay.max_block_value_gw`.
     pub max_block_value_gw: i32,
+    /// `gameplay.game_version`: the version whose rules apply where versions differ ([`crate::early`]).
+    pub game_version: u32,
 }
 
 impl Default for RulesConfig {
@@ -99,6 +102,7 @@ impl Default for RulesConfig {
             set_max_crit: 100,
             max_block_value: 75,
             max_block_value_gw: 75,
+            game_version: 15,
         }
     }
 }
@@ -121,6 +125,7 @@ impl RulesConfig {
             set_max_crit: cap(cfg.gameplay.set_max_crit),
             max_block_value: cap(cfg.gameplay.max_block_value),
             max_block_value_gw: cap(cfg.gameplay.max_block_value_gw),
+            game_version: cfg.gameplay.game_version,
         }
     }
 }

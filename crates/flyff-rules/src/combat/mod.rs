@@ -291,6 +291,10 @@ pub trait CombatantView {
     fn party_crit(&self) -> Option<i32>;
     /// The mover stands in `WI_WORLD_GUILDWAR` (the block cap of PvP there).
     fn in_guild_war_world(&self) -> bool;
+    /// `IsAfterDeath()` of a player (below the EXP of its last death penalty); read by the early versions only.
+    fn is_after_death(&self) -> bool {
+        false
+    }
 
     /// `IsPlayer()`.
     fn is_player(&self) -> bool {
@@ -463,6 +467,8 @@ pub struct Combatant<'a> {
     pub guild_war_world: bool,
     /// `HasBuff(kind, id)`; `None` = no buffs.
     pub buffs: Option<&'a dyn BuffQuery>,
+    /// `IsAfterDeath()` (players).
+    pub after_death: bool,
 }
 
 impl<'a> Combatant<'a> {
@@ -482,6 +488,7 @@ impl<'a> Combatant<'a> {
             party_crit: None,
             guild_war_world: false,
             buffs: None,
+            after_death: false,
         }
     }
 }
@@ -531,6 +538,9 @@ impl CombatantView for Combatant<'_> {
     }
     fn in_guild_war_world(&self) -> bool {
         self.guild_war_world
+    }
+    fn is_after_death(&self) -> bool {
+        self.after_death
     }
 }
 

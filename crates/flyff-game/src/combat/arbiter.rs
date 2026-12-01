@@ -690,8 +690,8 @@ fn on_after_damage(
         dmg = hooks.gold(att).min(dmg);
         post.hop_pay = dmg;
     }
-    // 4. a monster walking home takes nothing
-    if is_return_to_begin(def) {
+    // 4. a monster walking home takes nothing (`__AI_0509`, AttackArbiter.cpp:423-429: before v9 it is hit)
+    if !flyff_rules::early::before_v9(env.cfg.rules.game_version) && is_return_to_begin(def) {
         dmg = 0;
         info.flags = AtkFlags::MISS;
     }
@@ -1068,7 +1068,10 @@ fn on_damaged(
     hp_after: i32,
 ) {
     let yaw = cx.w.store.mover(a_id).map(|a| a.sim.angle);
-    if let Some(d) = cx.w.store.mover_mut(d_id) {
+    // `__RECOVERY10` (v9): before it a hit does not put the victim in attack mode
+    if !flyff_rules::early::before_v9(cx.env.cfg.rules.game_version)
+        && let Some(d) = cx.w.store.mover_mut(d_id)
+    {
         d.sim.atk_cnt = 1;
     }
     cx.fx.sim.push((

@@ -36,6 +36,25 @@ use flyff_rules::exp_share::{
 };
 use flyff_rules::progression::limit_exp;
 
+/// The early versions' kill-EXP bonuses of `who` ([`flyff_rules::early`]): `(after death, before v8)`,
+/// `(low-HP bonus, before v9)` and the HP percent (`GetHitPointPercent(100)`). `None` when neither applies.
+fn early_exp_state(ctx: &GameCtx<'_>, c: &StatsCore, who: ObjId) -> Option<(bool, bool, i32)> {
+    let v = c.cfg.game_version;
+    if !flyff_rules::early::before_v9(v) {
+        return None;
+    }
+    let m = ctx.worlds.player(who)?;
+    let after_death = flyff_rules::early::before_v8(v) && super::death_penalty::is_after_death(m);
+    let max = super::env::max_hp(m, c);
+    let hp = super::env::point_param(m, c, flyff_rules::consts::dst::DST_HP);
+    let pct = if max == 0 {
+        0
+    } else {
+        flyff_rules::combat::mul_div(hp, 100, max)
+    };
+    Some((after_death, true, pct))
+}
+
 /// Doc 21's `PartyService::party_of(player)` as the kill distribution needs it: the party the player is a member
 /// of (`g_PartyMng.GetParty( m_idparty )` + `IsMember`).
 fn party_of(svc: &Services, ctx: &GameCtx<'_>, who: ObjId) -> Option<PartyId> {
@@ -378,7 +397,10 @@ pub fn exp_party(
         party_level_mode(f_exp, &levels, floor)
     };
     for (m, share) in members.iter().zip(shares) {
-        let Some(e) = share else { continue };
+        let Some(mut e) = share else { continue };
+        if let Some((after_death, low_hp, pct)) = early_exp_state(ctx, c, m.obj) {
+            e = flyff_rules::early::exp_bonus_member(e, after_death, low_hp, pct);
+        }
         let cap = limit_exp(&c.rules, m.level);
         grant_experience(
             svc,
@@ -410,6 +432,13 @@ pub fn exp_solo(
     if c.exp.party_exp_solo && in_party {
         solo_party_points(svc, ctx, who.0, corpse.level);
     }
+    // the early versions' bonuses come before the level-gap factor
+    let f_exp = match early_exp_state(ctx, c, who.0) {
+        Some((after_death, low_hp, pct)) => {
+            flyff_rules::early::exp_bonus_solo(f_exp, after_death, low_hp, pct)
+        }
+        None => f_exp,
+    };
     let (exp, fxp) = solo_share(&c.rules, f_exp, f_fxp, level, corpse.level);
     let mut pre = Out::new();
     if fxp != 0.0

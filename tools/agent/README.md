@@ -97,6 +97,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `scenario dice-upgrade [--attempts 40]` (power-dice refine and element cards through the upgrade cursor) and
   `scenario dice-piercing [--attempts 40]` (Die 8 / 10 through the piercing window: probe `piercingWindow()`,
   `piercingPlace(slot, objId)` = a drop from the bag, `piercingOk()` = OK and the confirm box's OK).
+  `scenario early-death [--levels 1,8,13,20]`: the pre-v8/v9 death penalty and revival HP by level (lodestar and
+  Resurrection scroll; EXP from passive monsters spawned with `/cn` at EXP rate x1000). The first standing
+  regeneration can land in the revival's tick, so the HP is checked with and without the next HP step.
 - Probe helpers these use: `d.features.dialog()` now has `newQuestIds` / `currentQuestIds`; `d.features.inventoryUse(slot)`
   is a bag double-click (equip, use) without pixel hunting.
 - GM `/teleport <world> <x> <y> <z>` (fork extension) keeps the height; `goto` uses it for NPCs on structures (the hero

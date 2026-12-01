@@ -68,6 +68,22 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   dice-piercing` (40 attempts through the real window: 23 successes, 12 destroyed, 5 protected; the window's suit and
   die rules; the price shown equals the penya taken). The 5th-socket refusal is unit-tested only (no suit reached 4).
   v5 had the same odds but no price and no scroll; the 2006 data has the scroll, so v7 again.
+- **The small v7 rules** (`crates/flyff-rules/src/early.rs`, the `__VER < 8` / `< 9` branches; all gated on
+  `gameplay.game_version`, V15 unchanged):
+  - death penalty hard-coded by level (`GetDieDecExp`): revive with 80/60/50/40/30 % HP (levels 1/2/≤5/≤10/above),
+    lose 2 % of the next level's EXP at 11-15 and 3 % above, nothing up to 10; an active blessing (`SM_REVIVAL`) spares
+    the loss and is used up. The PXP clear from level 6 waits for skill EXP; the karma factor for the karma system.
+  - the Resurrection scroll costs no EXP and restores 80..30 % HP up to level 15, only 10 % above (no last `else`).
+  - after death (below the EXP of the last penalty): kill EXP x1.5 and critical +22; below 30 % HP: critical up to +22
+    and kill EXP up to +20 % (solo and party shares).
+  - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
+  - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
+    without v9's 10 % cut.
+  - player shops: 30 slots on the server (the web client still shows V15's 20-slot window), price at most 1000 x the
+    NPC price (the client says `TID_GAME_LIMITSELL`), a buyer short of money buys as many as he can pay for, no
+    "3 m from an NPC" rule (v9).
+  - Verified in game with `scenario early-death` (death and revival by level); the rest is unit-tested.
+  - Not yet: penya on the ground (`DROPGOLD`, needs a new wire message and `buf` for the proto generation).
 - **Known bug (client, any version):** after `/InvenClear` the first created item gets object id 0, which the client
   keeps but shows in no bag slot (`objIndex[0] = -1`). The `dice-upgrade` scenario works around it with a filler.
 - Not done: everything else that makes it play like v6 (skill EXP, karma PK, the v6 NPC dialog scripts, the v6

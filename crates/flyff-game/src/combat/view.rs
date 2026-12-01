@@ -152,6 +152,7 @@ pub fn combatant<'a>(
     c.party_crit = party_crit;
     c.guild_war_world = m.core.world.0 == flyff_common::defs::world::WI_WORLD_GUILDWAR;
     c.buffs = Some(&m.buffs);
+    c.after_death = m.is_player() && crate::stats::death_penalty::is_after_death(m);
     c
 }
 

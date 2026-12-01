@@ -83,6 +83,7 @@ export function rulesConfigOf(config: ClientFeatureConfig): RulesCfgJs {
     setMaxCrit: g.set_max_crit,
     maxBlockValue: g.max_block_value,
     maxBlockValueGw: g.max_block_value_gw,
+    gameVersion: g.game_version,
   };
 }
 

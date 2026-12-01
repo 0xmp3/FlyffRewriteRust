@@ -23,7 +23,7 @@
 use super::helpers::{
     TargetView, hp_percent, inc_hp, inc_mp, is_in_range, max_hp, max_mp, mover_ex,
 };
-use super::{CHASE_TIMER_MS, MonsterAi};
+use super::{MonsterAi, chase_timer_ms};
 use crate::ai::ctx::AiCx;
 use crate::ai::rng::x_random;
 use crate::combat::action::{npc_range, npc_special};
@@ -177,7 +177,7 @@ pub fn do_attack(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, method: u
         // always the first attack motion, also for method 2 (Q6); the act parameters stay as they are
         let _ = cx.send_act(m, ActMsg::with(OBJMSG_ATK1, [target.0 as i32, 0, 0, 0, 0]));
     }
-    ai.tm_attack = GameMs(cx.now.0 + CHASE_TIMER_MS);
+    ai.tm_attack = GameMs(cx.now.0 + chase_timer_ms(cx.before_v9()));
 }
 
 /// The Recovery AI (`m_bRecvCond`, unused in V15 data): at or below `recv_cond_me` % HP and with MP left the

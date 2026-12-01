@@ -502,6 +502,11 @@ pub fn max_fp(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
 /// `GetHPRecovery()`: `v = (int)(L / 3.0f + maxHP / (500.0f * L) + STA * f)`, `v = (int)(v - v * 0.1f)`,
 /// then `param(DST_HP_RECOVERY, v)`; `f` is the job factor, 1.0 for NPCs.
 pub fn hp_recovery(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
+    hp_recovery_with(inp, d, true)
+}
+
+/// The same with the 10 % cut of `__RECOVERY10` (v9) optional: `cut = false` is the rule of the earlier versions.
+pub fn hp_recovery_with(inp: &StatInputs<'_>, d: &RulesData, cut: bool) -> i32 {
     let f = if inp.is_player {
         job_prop(d, inp.job).factor_hp_recovery
     } else {
@@ -511,13 +516,22 @@ pub fn hp_recovery(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
     let v = ((l as f32 / 3.0_f32)
         + (max_hp(inp, d) as f32 / (500.0_f32 * l as f32))
         + (get_sta(inp) as f32 * f)) as i32;
-    let v = (v as f32 - (v as f32 * 0.1_f32)) as i32;
+    let v = if cut {
+        (v as f32 - (v as f32 * 0.1_f32)) as i32
+    } else {
+        v
+    };
     inp.dst.param(DST_HP_RECOVERY, v)
 }
 
 /// `GetMPRecovery()`: `v = (int)(((L * 1.5f) + maxMP / (500.0f * L) + INT * f) * 0.2f)`, then the 10 % cut and
 /// `param(DST_MP_RECOVERY, v)`.
 pub fn mp_recovery(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
+    mp_recovery_with(inp, d, true)
+}
+
+/// The same with the 10 % cut of `__RECOVERY10` (v9) optional: `cut = false` is the rule of the earlier versions.
+pub fn mp_recovery_with(inp: &StatInputs<'_>, d: &RulesData, cut: bool) -> i32 {
     let f = if inp.is_player {
         job_prop(d, inp.job).factor_mp_recovery
     } else {
@@ -528,13 +542,22 @@ pub fn mp_recovery(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
         + (max_mp(inp, d) as f32 / (500.0_f32 * l as f32))
         + (get_int(inp) as f32 * f))
         * 0.2_f32) as i32;
-    let v = (v as f32 - (v as f32 * 0.1_f32)) as i32;
+    let v = if cut {
+        (v as f32 - (v as f32 * 0.1_f32)) as i32
+    } else {
+        v
+    };
     inp.dst.param(DST_MP_RECOVERY, v)
 }
 
 /// `GetFPRecovery()`: `v = (int)(((L * 2.0f) + maxFP / (500.0f * L) + STA * f) * 0.2f)`, then the 10 % cut and
 /// `param(DST_FP_RECOVERY, v)`.
 pub fn fp_recovery(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
+    fp_recovery_with(inp, d, true)
+}
+
+/// The same with the 10 % cut of `__RECOVERY10` (v9) optional: `cut = false` is the rule of the earlier versions.
+pub fn fp_recovery_with(inp: &StatInputs<'_>, d: &RulesData, cut: bool) -> i32 {
     let f = if inp.is_player {
         job_prop(d, inp.job).factor_fp_recovery
     } else {
@@ -545,7 +568,11 @@ pub fn fp_recovery(inp: &StatInputs<'_>, d: &RulesData) -> i32 {
         + (max_fp(inp, d) as f32 / (500.0_f32 * l as f32))
         + (get_sta(inp) as f32 * f))
         * 0.2_f32) as i32;
-    let v = (v as f32 - (v as f32 * 0.1_f32)) as i32;
+    let v = if cut {
+        (v as f32 - (v as f32 * 0.1_f32)) as i32
+    } else {
+        v
+    };
     inp.dst.param(DST_FP_RECOVERY, v)
 }
 

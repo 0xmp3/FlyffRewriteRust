@@ -106,6 +106,8 @@ pub struct RulesCfgJs {
     pub max_block_value: Option<i32>,
     /// `gameplay.max_block_value_gw`.
     pub max_block_value_gw: Option<i32>,
+    /// `gameplay.game_version` (default 15): the early versions' regeneration and critical rules.
+    pub game_version: Option<u32>,
     /// `features.only_armor_awakes` (default true): which items carry a random-option kind in the tooltip
     /// numbers (WP-MOVER-22). Not part of `RulesConfig`.
     pub only_armor_awakes: Option<bool>,
@@ -132,6 +134,7 @@ impl RulesCfgJs {
             set_max_crit: self.set_max_crit.unwrap_or(d.set_max_crit),
             max_block_value: self.max_block_value.unwrap_or(d.max_block_value),
             max_block_value_gw: self.max_block_value_gw.unwrap_or(d.max_block_value_gw),
+            game_version: self.game_version.unwrap_or(d.game_version),
         }
     }
 }

@@ -42,6 +42,15 @@ pub const RANGE_MOVE: f32 = 30.0;
 pub const RANGE_RETURN_TO_BEGIN: f32 = 120.0;
 /// `s_tmAttack` (`CHASE_TIMER`): the stuck-check period and the "aggro refresh" after a hit, 15 s.
 pub const CHASE_TIMER_MS: u64 = 15_000;
+/// `s_tmAttack` before v9 (`AIMonster.cpp:77-81`, `__JEFF_9`): 20 s.
+pub const CHASE_TIMER_MS_V8: u64 = 20_000;
+/// `RANGE_CANCEL`: before v9 the chase ends when the target is this far away (`AIMonster.cpp:18`, `1693-1706`).
+pub const RANGE_CANCEL: f32 = 120.0;
+/// Before v9 a returning monster ignores hits, and stops looking at its old target, for this long
+/// (`SEC(5)`, `AIMonster.cpp:339-364`, `489-491`).
+pub const RETURN_GRACE_MS_V8: u64 = 5_000;
+/// IDLE warps home when a return takes this long before v9 (`AIMonster.cpp:366-370`).
+pub const RETURN_WARP_AFTER_IDLE_MS_V8: u64 = 10_000;
 /// The speed factor of the chase (`MoveToDst(id)`).
 pub const SPEED_FACTOR_CHASE: f32 = 2.0;
 /// The speed factor of the way home (`DoReturnToBegin`).
@@ -203,7 +212,7 @@ impl MonsterAi {
         self.target = None;
         self.target_party = 0;
         self.returning = false;
-        self.tm_attack = GameMs(now.0 + CHASE_TIMER_MS);
+        self.tm_attack = GameMs(now.0 + chase_timer_ms(cx.before_v9()));
         self.tm_attack_delay = now;
         self.tm_move = now;
         self.tm_return = now;
@@ -251,5 +260,80 @@ impl MonsterAi {
             // INIT / WANDER / PURSUE / EVADE / PATROL / RAGE_PATROL: empty or unmapped
             _ => {}
         }
+    }
+}
+
+/// `s_tmAttack`: 15 s, 20 s before v9 (`AIMonster.cpp:77-81`, a `__JEFF_9` block of the AI).
+pub fn chase_timer_ms(before_v9: bool) -> u64 {
+    if before_v9 {
+        CHASE_TIMER_MS_V8
+    } else {
+        CHASE_TIMER_MS
+    }
+}
+
+/// The IDLE warp-home time of a return: 20 s, 10 s before v9 (`AIMonster.cpp:366-370`).
+pub fn return_warp_after_idle_ms(before_v9: bool) -> u64 {
+    if before_v9 {
+        RETURN_WARP_AFTER_IDLE_MS_V8
+    } else {
+        RETURN_WARP_AFTER_IDLE_MS
+    }
+}
+
+/// Whether `AIMSG_DAMAGE` in IDLE / STAND / PATROL starts the rage: always when the monster is not returning;
+/// before v9 also when it has been returning for more than 5 s (`AIMonster.cpp:489-491`, `610-612`, `739-741`).
+pub fn damage_engages(before_v9: bool, returning: bool, since_return_ms: u64) -> bool {
+    !returning || (before_v9 && since_return_ms > RETURN_GRACE_MS_V8)
+}
+
+/// The pre-v9 "counter while returning" test of `MoveProcessIdle` / `MoveProcessStand` (`AIMonster.cpp:339-364`,
+/// `799-824`): more than 5 s on the way home, the old target closer than `attack_first_range` (3D,
+/// `fDistSq < range * range`) and flying the same as the monster (`__JHMA_VER_8_6` is off).
+pub fn counter_from_return(
+    since_return_ms: u64,
+    dist_sq: f32,
+    attack_first_range: i32,
+    flying_npc: bool,
+    target_fly: bool,
+) -> bool {
+    since_return_ms > RETURN_GRACE_MS_V8
+        && dist_sq < (attack_first_range * attack_first_range) as f32
+        && flying_npc == target_fly
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chase_and_warp_timers() {
+        assert_eq!(chase_timer_ms(false), 15_000);
+        assert_eq!(chase_timer_ms(true), 20_000);
+        assert_eq!(return_warp_after_idle_ms(false), 20_000);
+        assert_eq!(return_warp_after_idle_ms(true), 10_000);
+    }
+
+    #[test]
+    fn damage_while_returning() {
+        // not returning: every version engages
+        assert!(damage_engages(false, false, 0));
+        assert!(damage_engages(true, false, 0));
+        // V15: never while returning
+        assert!(!damage_engages(false, true, 60_000));
+        // before v9: only after more than 5 s
+        assert!(!damage_engages(true, true, 5_000));
+        assert!(damage_engages(true, true, 5_001));
+    }
+
+    #[test]
+    fn counter_while_returning() {
+        // range 5: 4.9 m away, after 6 s, both on the ground
+        assert!(counter_from_return(6_000, 4.9 * 4.9, 5, false, false));
+        // too early, too far, flight mismatch
+        assert!(!counter_from_return(5_000, 1.0, 5, false, false));
+        assert!(!counter_from_return(6_000, 25.0, 5, false, false));
+        assert!(!counter_from_return(6_000, 1.0, 5, false, true));
+        assert!(counter_from_return(6_000, 1.0, 5, true, true));
     }
 }

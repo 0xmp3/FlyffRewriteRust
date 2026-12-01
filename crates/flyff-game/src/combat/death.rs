@@ -523,11 +523,21 @@ pub fn on_revival_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
     if let Some(m) = ctx.worlds.player_mut(who.0) {
         m.combat.dead_ticks = REVIVAL_INVULNERABLE_TICKS;
     }
-    if ctx.worlds.player(who.0).is_some_and(is_chaotic) {
+    let version = ctx.cfg.rules.gameplay.game_version;
+    // the chaotic penalty is `__S8_PK`'s; before v8 the scroll costs no EXP
+    if !flyff_rules::early::before_v8(version) && ctx.worlds.player(who.0).is_some_and(is_chaotic) {
         crate::stats::death_penalty::apply_for(s, ctx, who, true, 0, true);
     }
     let guild_war = world.0 == WI_WORLD_GUILDWAR;
-    let rate = if guild_war { 1.0 } else { REVIVAL_RATE };
+    let rate = if guild_war {
+        1.0
+    } else if flyff_rules::early::before_v9(version) {
+        // before `__S_9_ADD`: by level, 0.1 above level 15
+        let level = ctx.worlds.player(who.0).map_or(1, |m| m.mv.level);
+        flyff_rules::early::scroll_revival_rate(level)
+    } else {
+        REVIVAL_RATE
+    };
     let frame = ctx.clock.frame0;
     let sfx3 = core
         .data
@@ -583,7 +593,7 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
     if let Some(m) = ctx.worlds.player_mut(who.0) {
         m.combat.dead_ticks = REVIVAL_INVULNERABLE_TICKS;
     }
-    let _ = crate::stats::death_penalty::apply_for(s, ctx, who, true, 0, false);
+    let penalty_rate = crate::stats::death_penalty::apply_for(s, ctx, who, true, 0, false);
     let guild_war = world.0 == WI_WORLD_GUILDWAR;
     let gc1 = matches!(
         world.0,
@@ -592,7 +602,14 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
             | WI_WORLD_GUILDWAR1TO1_2
             | WI_WORLD_GUILDWAR1TO1_3
     ) || (s.combat.death.gc_1to1_player)(s, ctx, who);
-    let rate = if guild_war || gc1 { 1.0 } else { REVIVAL_RATE };
+    let rate = if guild_war || gc1 {
+        1.0
+    } else if flyff_rules::early::before_v9(ctx.cfg.rules.gameplay.game_version) {
+        // before `__S_9_ADD` the lodestar revival restores the penalty's own rate (0.8 at level 1 .. 0.3)
+        penalty_rate
+    } else {
+        REVIVAL_RATE
+    };
     let frame = ctx.clock.frame0;
     with_action_at(s, ctx, who.0, frame, |cx| {
         cx.arb.fx.sim.push((who.0, SimFx::ClearState));

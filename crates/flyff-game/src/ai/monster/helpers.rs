@@ -1,7 +1,7 @@
 //! The shared movement helpers of the monster AI (Plan/18 §8.8, §9.10): `MoveToDst`, `SetStop`, `IsEndStop`,
 //! `IsInRange`, `MoveToRandom`, `SetTarget`, `DoReturnToBegin`, the HP seam and the target views.
 
-use super::{MonsterAi, MonsterState, RANGE_MOVE, SPEED_FACTOR_RETURN};
+use super::{MonsterAi, MonsterState, RANGE_MOVE, SPEED_FACTOR_CHASE, SPEED_FACTOR_RETURN};
 use crate::ai::ctx::{AiCmd, AiCx};
 use crate::ai::rng::x_rand;
 use crate::movement::{IntentAudience, intents};
@@ -310,19 +310,32 @@ impl MonsterAi {
 
     /// `DoReturnToBegin(bReturn)` (18 §9.10). `true`: start the way home at speed factor 2.66 (target dropped).
     /// `false`: the way is over; target dropped, hit points restored, enemies forgotten.
+    ///
+    /// Before v9 (`AIMonster.cpp:293-307`, `__AI_0509`) the arrival restores nothing and forgets nobody: the
+    /// monster keeps its wounds and its enemy list. The original has no speed factor before v9 either (nor the
+    /// `CreateObj.cpp:645` halving of the monster speed it compensates); with the halved speed kept, the way
+    /// home runs at the chase factor 2.0, so that it takes the full prop speed as the pre-v9 return did.
     pub fn do_return_to_begin(&mut self, m: &mut Mover, cx: &mut AiCx<'_>, ret: bool) {
+        let early = cx.before_v9();
         if ret {
             self.returning = true;
             self.tm_return = cx.now;
             self.set_target(m, None, 0);
-            intents::set_speed_factor(m, SPEED_FACTOR_RETURN);
+            let factor = if early {
+                SPEED_FACTOR_CHASE
+            } else {
+                SPEED_FACTOR_RETURN
+            };
+            intents::set_speed_factor(m, factor);
             let home = self.spawn_pos;
             self.move_to_pos(m, home);
         } else {
             self.returning = false;
             self.set_target(m, None, 0);
-            heal_full(m, cx);
-            remove_all_enemies(m, cx);
+            if !early {
+                heal_full(m, cx);
+                remove_all_enemies(m, cx);
+            }
         }
     }
 

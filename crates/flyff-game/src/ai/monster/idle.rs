@@ -2,8 +2,8 @@
 
 use super::helpers::{is_in_range, mover_ex, mover_is_die, target_view};
 use super::{
-    CHASE_TIMER_MS, MonsterAi, MonsterState, RANGE_MOVE, RETURN_DONE_RANGE_IDLE,
-    RETURN_WARP_AFTER_IDLE_MS,
+    MonsterAi, MonsterState, RANGE_MOVE, RETURN_DONE_RANGE_IDLE, RETURN_GRACE_MS_V8,
+    chase_timer_ms, counter_from_return, damage_engages, return_warp_after_idle_ms,
 };
 use crate::ai::ctx::{AiCx, emote};
 use crate::ai::msg::AiMsg;
@@ -29,26 +29,63 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
         }
         AiMsg::InitTargetClear => ai.set_target(m, None, 0),
         AiMsg::Process => move_process_idle(ai, m, cx),
-        AiMsg::Damage { attacker, .. } => {
-            // damage is ignored while the monster is on its way home (KQ-13 Q3)
-            if !ai.returning {
-                ai.move_to_obj(m, cx, attacker);
-                ai.send(
-                    m,
-                    cx,
-                    AiMsg::SetState {
-                        state: MonsterState::Rage as u32,
-                        param: Some(attacker),
-                    },
-                );
-                ai.tm_attack = GameMs(cx.now.0 + CHASE_TIMER_MS);
-                ai.pos_damage = Some(m.sim.pos);
-            }
-        }
+        AiMsg::Damage { attacker, .. } => on_damage(ai, m, cx, attacker),
         AiMsg::Die => ai.send(m, cx, AiMsg::Exit),
         AiMsg::Collision => ai.move_to_random(m, cx, MonsterState::Idle),
         AiMsg::Arrival { pos_arrival, .. } => arrival(ai, m, cx, pos_arrival),
         _ => {}
+    }
+}
+
+/// `AIMSG_DAMAGE` of IDLE and STAND (their handlers are identical): chase the attacker. Damage is ignored while
+/// the monster is on its way home (KQ-13 Q3); before v9 only during the first 5 s of the way
+/// (`AIMonster.cpp:489-491`, `610-612`).
+pub(super) fn on_damage(
+    ai: &mut MonsterAi,
+    m: &mut Mover,
+    cx: &mut AiCx<'_>,
+    attacker: flyff_common::ObjId,
+) {
+    let early = cx.before_v9();
+    let since = cx.now.0.saturating_sub(ai.tm_return.0);
+    if damage_engages(early, ai.returning, since) {
+        ai.move_to_obj(m, cx, attacker);
+        ai.send(
+            m,
+            cx,
+            AiMsg::SetState {
+                state: MonsterState::Rage as u32,
+                param: Some(attacker),
+            },
+        );
+        ai.tm_attack = GameMs(cx.now.0 + chase_timer_ms(early));
+        ai.pos_damage = Some(m.sim.pos);
+    }
+}
+
+/// Before v9 (`AIMonster.cpp:339-364`, `799-824`, `__AI_0509`): a monster on its way home that still has a
+/// target goes back to RAGE (keeping that target: `SetState(RAGE, NULL_ID)`) once it has been walking for more
+/// than 5 s and the target is within `attack_first_range` and flies as it does. Called only when the monster
+/// has not arrived yet.
+pub(super) fn counter_while_returning(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
+    let Some(id) = ai.target else { return };
+    let since = cx.now.0.saturating_sub(ai.tm_return.0);
+    if since <= RETURN_GRACE_MS_V8 {
+        return;
+    }
+    let Some(t) = target_view(cx, id) else { return };
+    let d = t.pos - m.sim.pos;
+    let dist_sq = d.x * d.x + d.y * d.y + d.z * d.z;
+    let range = mover_ex(m, cx).attack_first_range;
+    if counter_from_return(since, dist_sq, range, m.sim.params.flying_npc, t.fly) {
+        ai.send(
+            m,
+            cx,
+            AiMsg::SetState {
+                state: MonsterState::Rage as u32,
+                param: None,
+            },
+        );
     }
 }
 
@@ -76,6 +113,7 @@ fn move_process_idle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         return;
     }
     if ai.returning {
+        let early = cx.before_v9();
         // arrived at the spawn point? (full HP, enemies forgotten) -- the 20 s warp check runs regardless
         if is_in_range(ai.spawn_pos - m.sim.pos, RETURN_DONE_RANGE_IDLE) {
             ai.do_return_to_begin(m, cx, false);
@@ -87,8 +125,11 @@ fn move_process_idle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
                     pos_arrival: false,
                 },
             );
+        } else if early {
+            counter_while_returning(ai, m, cx);
         }
-        if cx.now.0.saturating_sub(ai.tm_return.0) >= RETURN_WARP_AFTER_IDLE_MS {
+        // 10 s before v9 (`AIMonster.cpp:366-370`)
+        if cx.now.0.saturating_sub(ai.tm_return.0) >= return_warp_after_idle_ms(early) {
             // not getting home: put it there
             ai.warp_home(m, cx);
         }

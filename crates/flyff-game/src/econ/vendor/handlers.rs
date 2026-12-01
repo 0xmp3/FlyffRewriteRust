@@ -62,7 +62,15 @@ pub fn on_register(
     msg: pb::RegisterPVendorItemReq,
 ) {
     let slot = msg.slot as usize;
-    if slot >= MAX_VENDOR_REVISION {
+    let version = ctx.cfg.rules.gameplay.game_version;
+    let early = flyff_rules::early::before_v8(version);
+    // before `__S8_VENDOR_REVISION` all 30 slots register
+    let slots = if early {
+        flyff_rules::early::VENDOR_SLOTS
+    } else {
+        MAX_VENDOR_REVISION
+    };
+    if slot >= slots {
         return;
     }
     let cost = msg.cost.max(1);
@@ -86,9 +94,11 @@ pub fn on_register(
     if m.core.world.0 == WI_WORLD_MINIROOM {
         return;
     }
-    if ctx
-        .worlds
-        .any_menu_npc_within_xz(m.core.world, m.core.layer, m.core.pos, radius)
+    // the NPC distance rule is `__JEFF_9`'s (v9)
+    if !flyff_rules::early::before_v9(version)
+        && ctx
+            .worlds
+            .any_menu_npc_within_xz(m.core.world, m.core.layer, m.core.pos, radius)
     {
         notice::defined(ctx, who, TID_GAME_NPC_RADIUS, Vec::new());
         return;
@@ -125,6 +135,10 @@ pub fn on_register(
         return;
     }
     let num = u16::try_from(msg.num.min(i32::from(it.count)).max(1)).unwrap_or(1);
+    // before v8 the price is at most 1000 x the NPC price (refused without a message; the client says so)
+    if early && !flyff_rules::early::vendor_price_allowed(cost, prop.cost) {
+        return;
+    }
     // VR-019: the legacy client's total rule, enforced by the server
     let total = i64::from(p.items.gold)
         + p.econ.vendor.registered_value()

@@ -31,13 +31,20 @@ pub fn attack_result(
 /// `GetCriticalProb()` (`MoverAttack.cpp:711-753`): `(int)((DEX / 10) * fCritical)` (0 for every job of the data,
 /// 1.0 for NPCs), `GetParam(DST_CHR_CHANCECRITICAL, ·)`, clamped to `[0, gameplay.set_max_crit]`, plus the
 /// one-shot party bonus `party_size / 2` of a player whose `MVRF_CRITICAL` is armed (added **after** the clamp;
-/// the caller clears the flag, see [`AttackInfo::party_crit_used`]).
+/// the caller clears the flag, see [`AttackInfo::party_crit_used`]). Before v9 a player also gains the
+/// after-death and low-HP bonuses ([`crate::early::critical_bonus`]), after the party bonus.
 pub fn critical_prob(v: &dyn CombatantView, cfg: &CombatConfig) -> i32 {
     let mut p = stats::critical_prob_base(v.stat(), v.rules(), &cfg.rules);
     if v.is_player()
         && let Some(bonus) = v.party_crit()
     {
         p = p.wrapping_add(bonus);
+    }
+    if v.is_player() && crate::early::before_v9(cfg.rules.game_version) {
+        p = p.wrapping_add(crate::early::critical_bonus(
+            v.is_after_death(),
+            v.hp_percent(),
+        ));
     }
     p
 }

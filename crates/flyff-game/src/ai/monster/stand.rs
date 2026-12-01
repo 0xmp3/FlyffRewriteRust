@@ -3,16 +3,12 @@
 //! spawn angle.
 
 use super::helpers::{is_in_range, mover_is_die};
-use super::idle::{arrival, reset_pattern, scan_and_engage};
-use super::{
-    CHASE_TIMER_MS, MonsterAi, MonsterState, RANGE_MOVE, RETURN_DONE_RANGE_STAND,
-    RETURN_WARP_AFTER_STAND_MS,
-};
+use super::idle::{arrival, counter_while_returning, on_damage, reset_pattern, scan_and_engage};
+use super::{MonsterAi, RANGE_MOVE, RETURN_DONE_RANGE_STAND, RETURN_WARP_AFTER_STAND_MS};
 use crate::ai::ctx::AiCx;
 use crate::ai::msg::AiMsg;
 use crate::movement::{IntentAudience, PendingIntent, intents};
 use crate::mover::Mover;
-use flyff_common::GameMs;
 use flyff_sim::num::set_angle_quantized;
 use flyff_sim::types::OBJSTA_DMG_FLY_ALL;
 
@@ -31,21 +27,7 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
         }
         AiMsg::InitTargetClear => ai.set_target(m, None, 0),
         AiMsg::Process => move_process_stand(ai, m, cx),
-        AiMsg::Damage { attacker, .. } => {
-            if !ai.returning {
-                ai.move_to_obj(m, cx, attacker);
-                ai.send(
-                    m,
-                    cx,
-                    AiMsg::SetState {
-                        state: MonsterState::Rage as u32,
-                        param: Some(attacker),
-                    },
-                );
-                ai.tm_attack = GameMs(cx.now.0 + CHASE_TIMER_MS);
-                ai.pos_damage = Some(m.sim.pos);
-            }
-        }
+        AiMsg::Damage { attacker, .. } => on_damage(ai, m, cx, attacker),
         AiMsg::Die => ai.send(m, cx, AiMsg::Exit),
         // `AIMSG_COLLISION`: the IDLE side step is commented out in the original
         AiMsg::Collision => {}
@@ -80,6 +62,9 @@ fn move_process_stand(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
                     pos_arrival: false,
                 },
             );
+        } else if cx.before_v9() {
+            // `AIMonster.cpp:799-824`
+            counter_while_returning(ai, m, cx);
         }
         // the 0.1 m radius is rarely met: usually the monster is put home after 10 s (KQ-13 Q4)
         if cx.now.0.saturating_sub(ai.tm_return.0) >= RETURN_WARP_AFTER_STAND_MS {

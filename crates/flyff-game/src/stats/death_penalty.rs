@@ -63,7 +63,16 @@ pub fn apply(
         return 0.0;
     }
     let level = m.mv.level;
-    let (rate, mut dec, _level_down) = die_penalty_rates(&c.rules, level);
+    // before v8 the penalty is hard-coded by level (`flyff_rules::early::die_dec_exp`); its PXP clear waits for
+    // the skill EXP system
+    let early = flyff_rules::early::before_v8(c.cfg.game_version);
+    let (rate, mut dec) = if early {
+        let (rate, dec, _pxp_clear) = flyff_rules::early::die_dec_exp(level);
+        (rate, dec)
+    } else {
+        let (rate, dec, _level_down) = die_penalty_rates(&c.rules, level);
+        (rate, dec)
+    };
     let flags = m.player().map(|p| p.death_flags).unwrap_or_default();
     if flags.last_pk || flags.guild_combat {
         return rate;
@@ -90,6 +99,22 @@ pub fn apply(
         dec = recovery_exp_adjust(dec, recovery_exp);
     }
     let revival = sm_active(m, SM_REVIVAL);
+    if early {
+        // the pre-v8 `SubDieDecExp`: an active `SM_REVIVAL` is used up and spares the whole loss (also on a
+        // resurrection); the karma factor of `GetDieDecExpRate` comes with the karma system
+        if revival {
+            consume_revival(m, out);
+        } else {
+            let loss = death_exp_loss(next_exp(&c.rules, level), dec);
+            if let Some(p) = m.player_mut() {
+                p.progression.exp = exp_after_loss(level, p.progression.exp, loss);
+            }
+        }
+        if transfer {
+            emit_experience(m, out);
+        }
+        return rate;
+    }
     let chaotic = m.player().is_some_and(|p| p.pk.propensity > 0);
     if chaotic && (revival || resurrection) {
         dec *= 0.9;

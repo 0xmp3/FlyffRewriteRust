@@ -88,14 +88,21 @@ pub fn hit_power(
         min = (min as f32 * f_min * bonus) as i32;
         max = (max as f32 * f_max * bonus) as i32;
 
-        let mut fly = x_random(rng, 100) < 15;
+        // before `__FLYBYATTACK0608` (v9) 30 % of the critical hits knock up, players too
+        let early = crate::early::before_v9(cx.cfg.rules.game_version);
+        let chance = if early {
+            crate::early::FLY_BY_PERCENT
+        } else {
+            15
+        };
+        let mut fly = x_random(rng, 100) < chance;
         let yoyo = att
             .hand_prop()
             .is_some_and(|p| p.weapon_type == WT_MELEE_YOYO);
         if yoyo || info.flags.intersects(AtkFlags::FORCE) {
             fly = false;
         }
-        if def.is_player() {
+        if def.is_player() && !early {
             fly = false;
         }
         if can_fly_by_attack(def) && fly {

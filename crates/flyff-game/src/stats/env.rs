@@ -232,10 +232,12 @@ pub fn point_param(m: &Mover, c: &StatsCore, dst: u32) -> i32 {
 /// The three recoveries (`GetHPRecovery`, `GetMPRecovery`, `GetFPRecovery`).
 pub fn recoveries(m: &Mover, c: &StatsCore) -> (i32, i32, i32) {
     let i = bare_inputs(m, c);
+    // `__RECOVERY10` (v9) cut the natural regeneration by 10 %
+    let cut = !flyff_rules::early::before_v9(c.cfg.game_version);
     (
-        stats::hp_recovery(&i, &c.rules),
-        stats::mp_recovery(&i, &c.rules),
-        stats::fp_recovery(&i, &c.rules),
+        stats::hp_recovery_with(&i, &c.rules, cut),
+        stats::mp_recovery_with(&i, &c.rules, cut),
+        stats::fp_recovery_with(&i, &c.rules, cut),
     )
 }
 

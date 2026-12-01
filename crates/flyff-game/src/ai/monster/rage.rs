@@ -7,8 +7,8 @@ use super::helpers::{
     TargetView, hp_percent, is_in_range, is_moving, mover_ex, mover_is_die, target_view,
 };
 use super::{
-    CHASE_TIMER_MS, MonsterAi, MonsterState, NEXT_SCAN_RANGE, NEXT_SCAN_RANGE_INSTANCE, RANGE_MOVE,
-    RANGE_RETURN_TO_BEGIN, STUCK_MOVE_MAX, attack, summon,
+    MonsterAi, MonsterState, NEXT_SCAN_RANGE, NEXT_SCAN_RANGE_INSTANCE, RANGE_CANCEL, RANGE_MOVE,
+    RANGE_RETURN_TO_BEGIN, STUCK_MOVE_MAX, attack, chase_timer_ms, summon,
 };
 use crate::ai::ctx::{AiCx, emote};
 use crate::ai::msg::AiMsg;
@@ -43,14 +43,20 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
             {
                 ai.set_target(m, Some(p), t.party);
             }
-            ai.tm_attack = GameMs(cx.now.0 + CHASE_TIMER_MS);
+            ai.tm_attack = GameMs(cx.now.0 + chase_timer_ms(cx.before_v9()));
             // the first attack comes without a delay
             ai.tm_attack_delay = cx.now;
             ai.set_stop(m, cx, 0);
         }
         AiMsg::InitTargetClear => {
-            // I killed my target: the next member of its party, else back to the base state
-            match scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party) {
+            // I killed my target: the next member of its party, else back to the base state (before v9 no
+            // next member: `AIMonster.cpp:2081-2096`)
+            let next = if cx.before_v9() {
+                None
+            } else {
+                scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party)
+            };
+            match next {
                 Some(t) => ai.send(m, cx, set_state(MonsterState::Rage, Some(t))),
                 None => {
                     ai.set_target(m, None, 0);
@@ -63,8 +69,10 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
         AiMsg::Collision => ai.move_to_random(m, cx, MonsterState::Rage),
         AiMsg::DstDie { dead } => {
             if ai.target == Some(dead) {
-                if let Some(t) =
-                    scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party)
+                // before v9 no next party member (`AIMonster.cpp:2155-2167`)
+                if !cx.before_v9()
+                    && let Some(t) =
+                        scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party)
                 {
                     ai.send(m, cx, set_state(MonsterState::Rage, Some(t)));
                     return;
@@ -140,10 +148,16 @@ fn move_process_rage(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         return;
     }
     let inst = cx.instance;
+    let early = cx.before_v9();
     let guard = m.monster().is_some_and(|x| x.class == RANK_GUARD);
     // the target must exist, live and be in this world
     let t = match ai.target.and_then(|id| target_view(cx, id)) {
         Some(t) if !t.die => t,
+        _ if early => {
+            // before v9 no next party member (`AIMonster.cpp:1581-1594`)
+            give_up(ai, m, cx, true);
+            return;
+        }
         _ => {
             let range = if inst {
                 NEXT_SCAN_RANGE_INSTANCE
@@ -157,8 +171,9 @@ fn move_process_rage(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
             return;
         }
     };
-    // the target stands in a safety zone: a monster that is not a guard goes home
-    if t.in_safety && !guard {
+    // the target stands in a safety zone: a monster that is not a guard goes home (from v9,
+    // `AIMonster.cpp:1599-1606`)
+    if !early && t.in_safety && !guard {
         leash_home(ai, m, cx);
         return;
     }
@@ -167,16 +182,34 @@ fn move_process_rage(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         give_up(ai, m, cx, true);
         return;
     }
-    // every 15 s: stuck? teleport onto the target
+    // every 15 s (20 s before v9) without an attack: stuck? teleport onto the target
     if cx.now.0 > ai.tm_attack.0 {
-        ai.tm_attack = GameMs(cx.now.0 + CHASE_TIMER_MS);
+        ai.tm_attack = GameMs(cx.now.0 + chase_timer_ms(early));
         let mut moved = m.sim.pos - ai.old_pos;
         moved.y = 0.0;
-        if is_in_range(moved, STUCK_MOVE_MAX) && own_speed(&m.sim) > 0.0 {
-            // a monster that cannot move (rooted by a spell) must not be warped
-            intents::warp_npc(m, t.pos);
+        if is_in_range(moved, STUCK_MOVE_MAX) {
+            if own_speed(&m.sim) > 0.0 {
+                // a monster that cannot move (rooted by a spell) must not be warped
+                intents::warp_npc(m, t.pos);
+            }
+        } else if early {
+            // before v9 a monster that moved but did not attack for 20 s gives up; hits taken in the next 5 s
+            // are ignored if it is returning (`AIMonster.cpp:1646-1655`). `old_pos` is not updated.
+            ai.tm_return = cx.now;
+            give_up(ai, m, cx, true);
+            return;
         }
         ai.old_pos = m.sim.pos;
+    }
+    // before v9 the only leash is the distance to the target (`RANGE_CANCEL`, `AIMonster.cpp:1693-1706`): a
+    // STAND monster walks home, an IDLE one stops where it is
+    if early {
+        if !inst && !is_in_range(t.pos - m.sim.pos, RANGE_CANCEL) {
+            give_up(ai, m, cx, true);
+            return;
+        }
+        chase_and_attack(ai, m, cx, &t);
+        return;
     }
     // the leashes: 150 m (210 m flying) from the spawn point, 120 m from where it was last hit
     let mut spawn_range = RANGE_MOVE;
@@ -198,6 +231,13 @@ fn move_process_rage(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         leash_home(ai, m, cx);
         return;
     }
+    chase_and_attack(ai, m, cx, &t);
+}
+
+/// The tail of `MoveProcessRage` shared by every version: the transparent target, the chase, the summons and
+/// the attack.
+fn chase_and_attack(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, t: &TargetView) {
+    let inst = cx.instance;
     // the target made itself invisible
     if t.transparent {
         if inst
@@ -211,17 +251,17 @@ fn move_process_rage(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         return;
     }
     // chase (or keep the range of a ranged attacker: no V15 monster has such an AI)
-    ai.range_attack = attack::select_attack_type(ai, m, cx, &t);
+    ai.range_attack = attack::select_attack_type(ai, m, cx, t);
     if ai.range_attack {
-        keep_range(ai, m, cx, &t);
+        keep_range(ai, m, cx, t);
     } else {
         ai.move_to_obj(m, cx, t.id);
     }
     if mover_ex(m, cx).ai.summ_prob != 0 {
-        summon::sub_summon_process(ai, m, cx, &t);
+        summon::sub_summon_process(ai, m, cx, t);
     }
     if cx.now.0 > ai.tm_attack_delay.0 {
-        attack::sub_attack_chance(ai, m, cx, &t);
+        attack::sub_attack_chance(ai, m, cx, t);
     }
 }
 

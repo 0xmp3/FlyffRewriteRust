@@ -82,6 +82,8 @@ export interface RulesCfgJs {
   readonly setMaxCrit?: number;
   readonly maxBlockValue?: number;
   readonly maxBlockValueGw?: number;
+  /** `gameplay.game_version` (default 15): the early versions' regeneration and critical rules. */
+  readonly gameVersion?: number;
   /** `features.only_armor_awakes` (default true): which items carry a random-option kind in the tooltip numbers. */
   readonly onlyArmorAwakes?: boolean;
 }

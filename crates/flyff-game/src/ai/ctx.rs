@@ -179,6 +179,11 @@ impl AiCx<'_> {
         &self.shared.data
     }
 
+    /// `gameplay.game_version` is below 9: the `#if __VER < 9 // __AI_0509` rules of the monster AI apply.
+    pub fn before_v9(&self) -> bool {
+        flyff_rules::early::before_v9(self.shared.game_version)
+    }
+
     /// `SendActMsg(msg)` on `m` at [`AiCx::frame`] (18 §3.5): the sim call with this context's environment.
     pub fn send_act(&mut self, m: &mut Mover, msg: ActMsg) -> ActResult {
         self.with_cx(m, |sim, cx| flyff_sim::act::send_act_msg_cx(sim, cx, msg))

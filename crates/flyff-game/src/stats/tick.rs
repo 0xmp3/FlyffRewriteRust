@@ -281,6 +281,13 @@ pub fn tick_tail_at(
     out: &mut Out,
 ) {
     tick_atk_cnt(m);
+    // before `__RECOVERY10` (v9) the window closes after 5 s: the counter jumps past the V15 window, so every
+    // `is_attack_mode` reader sees the early rule
+    if flyff_rules::early::before_v9(c.cfg.game_version)
+        && (flyff_rules::early::ATTACK_MODE_TICKS..ATTACK_MODE_TICKS).contains(&m.sim.atk_cnt)
+    {
+        m.sim.atk_cnt = ATTACK_MODE_TICKS;
+    }
     if m.is_player() {
         // the flying fuel report (`CUser::Process`, WP-MOVER-21): every 16 ticks while flying and accelerating
         super::fame_fuel::report_fuel(m, out);

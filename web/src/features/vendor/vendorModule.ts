@@ -36,6 +36,7 @@ import {
   TID_GAME_VENCHATIN,
   TID_GAME_VENCHATOUT,
   TID_GAME_VENDOR_MAX_ALL_GOLD,
+  TID_GAME_LIMITSELL,
   TID_GAME_VENDOR_START,
   TID_GAME_VENDOR_STOP,
   TID_GAME_VENDOR_TITLE,
@@ -355,6 +356,13 @@ function registerVendor(fc: FeatureContext): VendorFeature {
   ): boolean => {
     const price = parsePrice(priceText);
     if (price < 1 || quantity < 1) return false;
+    // before v8 (`gameplay.game_version`) the price is at most 1000 x the NPC price (`WndRegVend.cpp`, `TID_GAME_LIMITSELL`)
+    const goodId = inv()?.item(objId)?.itemId;
+    const goodProp = goodId === undefined ? undefined : ctx.data?.item(goodId);
+    if (ctx.features.gameplay.game_version < 8 && goodProp && price > goodProp.cost * 1000) {
+        box(TID_GAME_LIMITSELL, fullUi(ctx)?.vendor.sell() ?? undefined);
+        return false;
+    }
     const wallet = selfStore.getState().gold;
     if (!registrationAllowed(wallet, listed(), price, quantity)) {
       box(TID_GAME_VENDOR_MAX_ALL_GOLD, fullUi(ctx)?.vendor.sell() ?? undefined);
