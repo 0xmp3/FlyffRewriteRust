@@ -96,15 +96,20 @@ export class WndPiercing extends WndNeuz {
       x: ptWindow.x - (this.rectClient.l - this.rectWindow.l),
       y: ptWindow.y - (this.rectClient.t - this.rectWindow.t),
     };
-    const req = this.#deps.request;
-    const item = req.item(sc.id);
-    if (item === null) return false;
     const slot = this.#slots.findIndex((r) => rectContains(r, pt));
-    if (slot < 0) return true;
+    if (slot < 0) return this.#deps.request.item(sc.id) !== null;
+    return this.place(slot as 0 | 1 | 2, sc.id);
+  }
+
+  /** The drop of the bag item `objId` onto `slot`, once the slot is known (also the debug probe's entry). */
+  place(slot: 0 | 1 | 2, objId: number): boolean {
+    const req = this.#deps.request;
+    const item = req.item(objId);
+    if (item === null) return false;
     const target = this.#items[0];
     // the moonstone and the scroll need the item first (the original ignores the drop without it)
     if (slot > 0 && target === null) return true;
-    if (!req.accept(slot as 0 | 1 | 2, item.objId, target)) {
+    if (!req.accept(slot, item.objId, target)) {
       this.env.wm.drag.forbid();
       return false;
     }

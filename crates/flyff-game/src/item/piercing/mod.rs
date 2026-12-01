@@ -34,18 +34,22 @@ use flyff_common::GameMs;
 use flyff_common::defs::item::{
     II_GEN_MAT_MOONSTONE, II_GEN_MAT_MOONSTONE_1, II_SYS_SYS_SCR_PIEPROT,
 };
-use flyff_common::defs::itemkind::IK3_VIS;
+use flyff_common::defs::itemkind::{IK3_PIERDICE, IK3_SOCKETCARD, IK3_SUIT, IK3_VIS};
 use flyff_common::defs::text::{
     TID_GAME_EQUIPPUT, TID_GAME_LACKMONEY, TID_GAME_REMOVE_PIERCING_ERROR,
     TID_GAME_REMOVE_PIERCING_SUCCESS, TID_MMI_PIERCINGFAIL, TID_MMI_PIERCINGSUCCESS,
-    TID_PIERCING_ERROR_NOPIERCING, TID_PIERCING_POSSIBLE_ITEM, TID_SBEVE_NOTUSEITEM,
-    TID_UPGRADE_ERROR_WRONGUPLEVEL,
+    TID_PIERCING_ERROR_NOPIERCING, TID_PIERCING_POSSIBLE, TID_PIERCING_POSSIBLE_ITEM,
+    TID_SBEVE_NOTUSEITEM, TID_UPGRADE_ERROR_WRONGUPLEVEL,
 };
 use flyff_common::rng::GameRng;
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
 use flyff_db::audit::ev;
 use flyff_proto::pb;
+use flyff_rules::item::dice::{
+    PIERCE_SPACE, dice_pierce_able, dice_pierce_cost, dice_pierce_fails, dice_pierce_odds,
+    is_pierce_die,
+};
 use flyff_rules::item::piercing::{
     PIERCING_REMOVE_COST, PIERCING_SIZE_COST, PIERCING_SIZE_DENOM, cards_apply, first_empty,
     is_pierce_able, last_filled, size_prob, size_roll_fails,
@@ -111,6 +115,14 @@ fn pierce_able(
     card_kind3: Option<u32>,
     size: bool,
 ) -> bool {
+    if env.cfg().dice_upgrades() {
+        // before `__ULTIMATE` (v9) only a suit has sockets, for `IK3_SOCKETCARD` cards (the pre-v12 `OnPiercing`)
+        let n = it.piercing.cards.len() + usize::from(size);
+        return !env.cfg().no_piercing
+            && prop.item_kind3 == IK3_SUIT
+            && n <= flyff_rules::item::piercing::MAX_PIERCING_SUIT
+            && card_kind3.is_none_or(|k| k == IK3_SOCKETCARD);
+    }
     is_pierce_able(
         prop,
         it.piercing.cards.len(),
@@ -178,7 +190,9 @@ pub fn card_dsts(
 // ---- PiercingSize ---------------------------------------------------------------------------------------------
 
 /// `PiercingSize{item, moonstone, protection}` (`CItemUpgrade::OnPiercingSize`): one more socket for 100 000
-/// penya and a moonstone. `protection` is `NULL_ID` for none.
+/// penya and a moonstone. `protection` is `NULL_ID` for none. Before v8 (`gameplay.game_version`) the pre-v12
+/// `CDPSrvr::OnPiercingSize`: a suit only, Power Dice 8 or 10 in the moonstone's place, the odds and the
+/// rarity-based price of `flyff_rules::item::dice`; the failure and protection rules are the same.
 pub fn piercing_size(
     m: &mut Mover,
     cx: &mut PierceCx<'_>,
@@ -206,14 +220,37 @@ pub fn piercing_size(
     let Some(prop) = data.item(target.item_id) else {
         return Outcome::Ignored;
     };
-    // a vis pet grows through the vis key (WP-ITEM-18, PL-070), never through a moonstone
-    if target.is_vis_pet(prop) || !pierce_able(env, prop, target, None, true) {
-        fx.text(TID_PIERCING_POSSIBLE_ITEM);
-        return Outcome::Refused;
-    }
-    if stone.item_id != II_GEN_MAT_MOONSTONE && stone.item_id != II_GEN_MAT_MOONSTONE_1 {
-        fx.text(TID_SBEVE_NOTUSEITEM);
-        return Outcome::Refused;
+    let size = target.piercing.cards.len();
+    // the versions before 8 (`gameplay.game_version`): Die 8 / Die 10 on a suit, `IsPiercingSize`'s order
+    let dice = env.cfg().dice_upgrades();
+    if dice {
+        if prop.item_kind3 != IK3_SUIT {
+            fx.text(TID_PIERCING_POSSIBLE_ITEM);
+            return Outcome::Refused;
+        }
+        if !dice_pierce_able(prop.item_kind3, size) {
+            fx.text(TID_PIERCING_POSSIBLE);
+            return Outcome::Refused;
+        }
+        let stone_kind3 = data.item(stone.item_id).map(|p| p.item_kind3);
+        if stone_kind3 != Some(IK3_PIERDICE) {
+            fx.text(TID_UPGRADE_ERROR_WRONGUPLEVEL);
+            return Outcome::Refused;
+        }
+        if !is_pierce_die(stone.item_id) {
+            fx.text(TID_SBEVE_NOTUSEITEM);
+            return Outcome::Refused;
+        }
+    } else {
+        // a vis pet grows through the vis key (WP-ITEM-18, PL-070), never through a moonstone
+        if target.is_vis_pet(prop) || !pierce_able(env, prop, target, None, true) {
+            fx.text(TID_PIERCING_POSSIBLE_ITEM);
+            return Outcome::Refused;
+        }
+        if stone.item_id != II_GEN_MAT_MOONSTONE && stone.item_id != II_GEN_MAT_MOONSTONE_1 {
+            fx.text(TID_SBEVE_NOTUSEITEM);
+            return Outcome::Refused;
+        }
     }
     // the protection scroll: a usable entry must be the PIEPROT; anything else is no protection at all
     let prot = usable(m, protection);
@@ -224,7 +261,6 @@ pub fn piercing_size(
         return Outcome::Refused;
     }
     let prot_id = prot.map(|(id, _)| id);
-    let size = target.piercing.cards.len();
     let before = target.clone();
     let stone_item = stone.item_id;
     let suit_prob = data
@@ -238,15 +274,29 @@ pub fn piercing_size(
         .as_ref()
         .map_or(&[][..], |c| c.weapon_prob.as_slice());
     let prob = size_prob(prop, size, suit_prob, weapon_prob);
-    if crate::item::gold::core::gold(m) < i64::from(PIERCING_SIZE_COST) {
+    // the dice price grows with the rarity and the socket; the original gives up silently at `nCost <= 0`
+    let cost = if dice {
+        match dice_pierce_cost(prop.item_rare, size) {
+            Some(c) => c,
+            None => return Outcome::Refused,
+        }
+    } else {
+        PIERCING_SIZE_COST
+    };
+    if crate::item::gold::core::gold(m) < i64::from(cost) {
         fx.text(TID_GAME_LACKMONEY);
         return Outcome::Refused;
     }
     // the point of no return: the penya first, then the roll (the original takes it before it rolls)
-    let _ = pay(m, env, PIERCING_SIZE_COST, fx);
+    let _ = pay(m, env, cost, fx);
     fx.mark_urgent();
     let mut materials = vec![material(stone_item, 1)];
-    let fails = size_roll_fails(prob, cx.rng.random_below(PIERCING_SIZE_DENOM));
+    let fails = if dice {
+        let odds = dice_pierce_odds(stone_item, size).unwrap_or(0);
+        dice_pierce_fails(odds, cx.rng.random_below(PIERCE_SPACE))
+    } else {
+        size_roll_fails(prob, cx.rng.random_below(PIERCING_SIZE_DENOM))
+    };
     let outcome = if fails {
         feedback(m, fx, false);
         fx.text(TID_MMI_PIERCINGFAIL);

@@ -93,6 +93,10 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   and checks job, level 60, stats 15, 118 GP and the gems taken. `/rates` refuses values above 1000 without a reply.
 - `scenario quest-batch <ids…> | --audit [--levels 1-60] [--limit N] [--resume]`: many quests, verdicts kept in
   `.dev/agent/quest-batch.json` after each one.
+- v6 profile (`FLYFF_URL=http://127.0.0.1:5174 FLYFF_AGENT_PORT=5299 FLYFF_AGENT_ACCOUNT_FILE=../.dev-v6/test-account.txt`):
+  `scenario dice-upgrade [--attempts 40]` (power-dice refine and element cards through the upgrade cursor) and
+  `scenario dice-piercing [--attempts 40]` (Die 8 / 10 through the piercing window: probe `piercingWindow()`,
+  `piercingPlace(slot, objId)` = a drop from the bag, `piercingOk()` = OK and the confirm box's OK).
 - Probe helpers these use: `d.features.dialog()` now has `newQuestIds` / `currentQuestIds`; `d.features.inventoryUse(slot)`
   is a bag double-click (equip, use) without pixel hunting.
 - GM `/teleport <world> <x> <y> <z>` (fork extension) keeps the height; `goto` uses it for NPCs on structures (the hero

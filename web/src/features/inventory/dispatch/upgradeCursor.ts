@@ -91,8 +91,10 @@ export function isCursorMaterial(prop: ClientItem, betterSafe: boolean, dice = f
     case IK3_SOCKETCARD:
     case IK3_SOCKETCARD2:
     case IK3_RANDOM_SCROLL:
-    case IK3_PIERDICE:
       return true;
+    case IK3_PIERDICE:
+      // before v8 Die 8 / Die 10 go into the piercing window only (`__VER >= 9` added the material to the cursor)
+      return !dice;
     case IK3_SMELT_ULTIMATE_MATERIAL:
     case IK3_SMELT_GENERAL_MATERIAL:
     case IK3_SMELT_ACCESSORY_MATERIAL:

@@ -58,8 +58,17 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   failure rule. No smelt-safety confirm (that window is v14). **Verified** with `scenario dice-upgrade` (40 attempts
   through the real client: successes, failures kept below +3, destroyed from +3, the die and card rules). Why the v7
   rules and not v5's: the 2006 data has Die 12 and SProtect, the v5 source had dice only on its internal test server.
-  Not yet: piercing with Die 8/10 (the old `OnPiercingSize`).
+- **Piercing with Power Dice 8 / 10** (the pre-v12 `CDPSrvr::OnPiercingSize` / `IsPiercingSize` and `CWndPiercing`, v7
+  branch; rules in `dice.rs`): `features.no_piercing = false` in `config.env` (four v6 NPCs offer `MMI_PIERCING`). The
+  piercing window takes a suit only (weapons and shields came with v9), up to 4 sockets; Die 8 or Die 10 (not a cursor
+  material before v8); optional Scroll of GProtect. Price `dwItemRare x (200 + (size + 1) x 200)` penya (Cotton Suit,
+  rarity 1: 400 / 600 / 800 / 1000). Odds by current size: Die 8 `{80, 50, 20, 5}` %, Die 10 `{85, 55, 25, 10}` %, with
+  the original's `xRandom(100) > p` (one point more in fact). A failure destroys the suit unless the scroll was given;
+  die and scroll are always used. Cards go into suits only (`IK3_SOCKETCARD`). **Verified** with `scenario
+  dice-piercing` (40 attempts through the real window: 23 successes, 12 destroyed, 5 protected; the window's suit and
+  die rules; the price shown equals the penya taken). The 5th-socket refusal is unit-tested only (no suit reached 4).
+  v5 had the same odds but no price and no scroll; the 2006 data has the scroll, so v7 again.
 - **Known bug (client, any version):** after `/InvenClear` the first created item gets object id 0, which the client
   keeps but shows in no bag slot (`objIndex[0] = -1`). The `dice-upgrade` scenario works around it with a filler.
-- Not done: everything else that makes it play like v6 (power dice, skill EXP, karma PK, the v6 NPC dialog scripts, the v6
+- Not done: everything else that makes it play like v6 (skill EXP, karma PK, the v6 NPC dialog scripts, the v6
   windows). See the plan.

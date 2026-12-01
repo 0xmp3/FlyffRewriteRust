@@ -6,6 +6,8 @@
 
 import type { ClientContext } from '../../app/context';
 import {
+  II_GEN_MAT_DIE_EIGHT,
+  II_GEN_MAT_DIE_TEN,
   II_GEN_MAT_MOONSTONE,
   II_GEN_MAT_MOONSTONE_1,
   II_SYS_SYS_SCR_PIEPROT,
@@ -23,6 +25,7 @@ import {
   APP_DROP_ITEM,
   APP_GUILD_BANK,
   APP_INVENTORY,
+  APP_MESSAGEBOX,
   APP_PIERCING,
   APP_REMOVE_ELEM,
   APP_SHOPEX,
@@ -41,6 +44,10 @@ import {
 } from '../../gen/defs/text';
 import { peekFxRuntime } from '../../game/fx/runtime';
 import { MB, MBID } from '../../ui/msgbox/types';
+import type { MessageBoxWnd } from '../../ui/msgbox/MessageBoxWnd';
+import { Wnm } from '../../ui/layout/styles';
+import type { WndPiercing } from '../../ui/windows/upgrade/WndPiercing';
+import { addProbeMember } from '../common/probe';
 import type { PiercingRequest, RemovePiercingRequest } from '../../ui/windows/upgrade/ports';
 import { type FeatureContext, fullUi } from '../common/module';
 import type { InvItem } from '../inventory/items';
@@ -84,6 +91,15 @@ export function canGrowSocket(target: InvItem, prop: ClientItem, noPiercing: boo
   return isPierceAble(grown, prop, 0xffff_ffff, noPiercing);
 }
 
+/**
+ * The price of the socket `size + 1` before v8 (mirror of `flyff_rules::item::dice::dice_pierce_cost`): `dwItemRare * (200 + (size + 1) * 200)`
+ * in a C `int`; 0 where the server gives up (`nCost <= 0`).
+ */
+export function dicePierceCost(itemRare: number, size: number): number {
+  const cost = Math.imul(itemRare >>> 0, (200 + (size + 1) * 200) >>> 0);
+  return cost > 0 ? cost : 0;
+}
+
 /** The sockets an item may use: a suit 4, anything else 10. */
 export const socketLimit = (prop: ClientItem): number =>
   prop.item_kind3 === IK3_SUIT ? MAX_PIERCING_SUIT : MAX_PIERCING_WEAPON;
@@ -113,6 +129,8 @@ export function registerPiercing(d: PiercingDeps): {
 } {
   const { ctx, inv, senders } = d;
   const noPiercing = (): boolean => ctx.features.features.no_piercing;
+  /** `gameplay.game_version` below 8: Die 8 / Die 10 on a suit, the rarity-based price (the pre-v12 `CWndPiercing`). */
+  const dice = (): boolean => ctx.features.gameplay.game_version < 8;
   const prop = (it: InvItem): ClientItem | undefined => ctx.data?.item(it.itemId);
 
   /** A bag item that is not worn, as the shells' `DialogItem`. */
@@ -135,6 +153,18 @@ export function registerPiercing(d: PiercingDeps): {
       const it = inv.item(objId);
       if (!it) return false;
       const p = prop(it);
+      if (slot === 0 && dice()) {
+        // `__VER < 9`: a suit only, then the socket count, then the rarity
+        if (p?.item_kind3 !== IK3_SUIT || p.item_rare === 0xffff_ffff) {
+          d.say(TID_PIERCING_POSSIBLE_ITEM);
+          return false;
+        }
+        if (it.cards.length >= MAX_PIERCING_SUIT) {
+          d.say(TID_PIERCING_POSSIBLE);
+          return false;
+        }
+        return true;
+      }
       if (slot === 0) {
         if (!p || !canGrowSocket(it, p, noPiercing())) {
           d.say(TID_PIERCING_POSSIBLE);
@@ -148,7 +178,10 @@ export function registerPiercing(d: PiercingDeps): {
         return true;
       }
       if (slot === 1) {
-        if (it.itemId === II_GEN_MAT_MOONSTONE || it.itemId === II_GEN_MAT_MOONSTONE_1) return true;
+        const ok = dice()
+          ? it.itemId === II_GEN_MAT_DIE_EIGHT || it.itemId === II_GEN_MAT_DIE_TEN
+          : it.itemId === II_GEN_MAT_MOONSTONE || it.itemId === II_GEN_MAT_MOONSTONE_1;
+        if (ok) return true;
         d.say(TID_SBEVE_NOTUSEITEM);
         return false;
       }
@@ -156,7 +189,13 @@ export function registerPiercing(d: PiercingDeps): {
       d.say(TID_SBEVE_NOTUSEITEM);
       return false;
     },
-    cost: (target) => (target ? PIERCING_SIZE_COST : 0),
+    cost: (target) => {
+      if (!target) return 0;
+      if (!dice()) return PIERCING_SIZE_COST;
+      const it = inv.item(target.objId);
+      const p = it ? prop(it) : undefined;
+      return it && p ? dicePierceCost(p.item_rare, it.cards.length) : 0;
+    },
     ask: (yes) => {
       fullUi(ctx)?.msgbox.open(d.text(TID_PIERCING_ERROR_NOTICE), MB.OKCANCEL, undefined, (id) => {
         if (id === MBID.OK) yes();
@@ -230,6 +269,24 @@ export function registerPiercing(d: PiercingDeps): {
     if (!ui.wm.isOpen(APP_INVENTORY)) ui.wm.openApplet(APP_INVENTORY);
     return ui.upgrade.openRemovePiercing(removeRequest()) !== null;
   };
+
+  // the debug probe: the harness fills the open APP_PIERCING like drops from the bag, then presses OK and the box's OK
+  const piercingWnd = (): WndPiercing | null =>
+    (fullUi(ctx)?.wm.get(APP_PIERCING) as WndPiercing | null | undefined) ?? null;
+  addProbeMember(ctx, 'piercingWindow', () => {
+    const w = piercingWnd();
+    return w ? { open: true, items: w.items.map((it) => it?.objId ?? null), cost: w.costText } : { open: false };
+  });
+  addProbeMember(ctx, 'piercingPlace', (slot: 0 | 1 | 2, objId: number) => piercingWnd()?.place(slot, objId) ?? false);
+  addProbeMember(ctx, 'piercingOk', () => {
+    const w = piercingWnd();
+    if (!w) return false;
+    w.ok();
+    const box = fullUi(ctx)?.wm.get(APP_MESSAGEBOX, 'main') as MessageBoxWnd | null | undefined;
+    if (!box) return false;
+    box.onChildNotify(Wnm.CLICKED, MBID.OK, null);
+    return true;
+  });
 
   return { openPiercing, openRemove };
 }
