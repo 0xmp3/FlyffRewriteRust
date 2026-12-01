@@ -108,7 +108,9 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
  * A table whose v6 form is the V15 form plus language columns (propMover, propCtrl, propMotion): every V15 column is
  * found by name in the v6 header; text columns take the English column of their group. `ver`: V15 rows of this
  * table start with a version number its header does not list. `fixed`: `{ v15column: value }` written in every row
- * instead of the v6 column of that name (a column whose meaning changed between the versions).
+ * instead of the v6 column of that name (a column whose meaning changed between the versions). `texts`: marked text
+ * patches, `{ id: { textColumn: [v6Text, newText, why] } }`; the v6 text must match (else the conversion fails, so a
+ * different data set is never patched blindly), every patch must apply, and the report lists them (`textPatches`).
  */
 export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
   const src = read(findCi(v6dir, opts.file));
@@ -120,11 +122,20 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
     if (opts.fixed && h in opts.fixed) return { kind: 'fixed', h, v: opts.fixed[h] };
     const at = h6.indexOf(h);
     if (at < 0) return { kind: 'missing', h };
-    return opts.textCols.includes(h) ? { kind: 'text', at: at + 1 } : { kind: 'copy', at };
+    return opts.textCols.includes(h) ? { kind: 'text', h, at: at + 1 } : { kind: 'copy', at };
   });
   const out = [];
   const skipped = [];
+  const patched = [];
   let rows = 0;
+  const text = (id, h, v6) => {
+    const patch = opts.texts?.[id]?.[h];
+    if (!patch) return v6;
+    const [from, to, why] = patch;
+    if (v6 !== from) throw new Error(`${opts.file} ${id} ${h}: the text patch expects "${from}", the v6 data has "${v6}"`);
+    patched.push({ id, column: h, from, to, why });
+    return to;
+  };
   for (const line of src.text.split('\n')) {
     const c = line.split('\t');
     if (!opts.idRe.test(c[0]?.trim() ?? '')) continue;
@@ -137,12 +148,18 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
     const cols = plan.map((p) => {
       if (p.kind === 'missing') return '=';
       if (p.kind === 'fixed') return p.v;
-      if (p.kind === 'text') return table.add(unq(c[p.at]));
+      if (p.kind === 'text') return table.add(text(id, p.h, unq(c[p.at])));
       const v = (c[p.at] ?? '=').trim();
       return v === '' ? '=' : v;
     });
     out.push((opts.ver ? ['6', ...cols] : cols).join('\t'));
   }
+  const unused = Object.entries(opts.texts ?? {}).flatMap(([id, cols]) =>
+    Object.keys(cols)
+      .filter((h) => !patched.some((x) => x.id === id && x.column === h))
+      .map((h) => `${id} ${h}`),
+  );
+  if (unused.length) throw new Error(`${opts.file}: text patches never applied: ${unused.join(', ')}`);
   const headLine = ref.text.split('\n').find((l) => /^\/\/.*dwID/i.test(l));
   write(`${outdir}/${opts.file}`, `${headLine}\n${out.join('\n')}\n`, ref.bom);
   table.save(outdir);
@@ -152,6 +169,7 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
     skippedUndefinedIds: skipped,
     v15ColumnsWithoutV6Source: plan.filter((p) => p.kind === 'missing').map((p) => p.h),
     missingEnglish: table.missingEnglish,
+    ...(patched.length ? { textPatches: patched } : {}),
   });
   return table;
 }

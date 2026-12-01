@@ -123,7 +123,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     not work there; the three key warps out (Key of Kebaras Island) were already implemented (ctrl `UA_ITEM`).
   - **NPCs:** shop prices x the grade's factors (x0.95 .. x5 buying, x1.05 .. x0.2 selling; Death cannot trade,
     `TID_PK_MARKETNOUSE`), the client shows the same prices; town guards (`MI_GUARDIAN`) attack karma -2000 and below,
-    the Kebaras guards (`MI_CHAOGUARDIAN`) karma above 0 (v5's fixed thresholds). The 37 Kebaras quests read their
+    the Kebaras guards (`MI_CHAOGUARDIAN`) karma above 0 (v5's fixed thresholds). Their names are a marked **text
+    patch** (the user's decision): "Guardian NPC" and "Chaos Guardian NPC", the later official English text (V15
+    `propMover.txt.txt`; the 2010 gpotato wiki says "Guardian NPC" too) instead of the 2006 client's "Guardian Npc" /
+    "ChaoGuardian Npc" (`MOVER_TEXTS` in `convert.mjs`; the conversion fails if the v6 text differs; listed in
+    `convert-report.json` under `textPatches`). The 37 Kebaras quests read their
     karma conditions and rewards (`SetBeginCondKarmaPoint`, `SetBeginCondChaotic`, `SetEndRewardKarmaPoint`; before,
     the parser dropped them).
   - **The Kebaras quests** (Heron, `PropQuest-DungeonandPK.inc` 4000-4037; no data patch needed). Every one needs

@@ -117,12 +117,19 @@ for (const [file, stem, idRe] of [
 // v9 walk animation that follows the move speed (`Mover.cpp:3827`); v6 had no such factor (the walk plays at the
 // animation speed alone) and its column is the old, unused vertical rate. `0` is the v9 code's "no factor" value.
 const MOVER_FIXED = { dwverticalrate: '0' };
-for (const [file, stem, idRe, textCols, ver, fixed] of [
-  ['propMover.txt', 'PROPMOVER_TXT', /^MI_/, ['szname', 'szcomment'], false, MOVER_FIXED],
+// Marked text patches (the user's decision of 2026-12-02): the guards' names as the later official English data has
+// them (V15 propMover.txt.txt IDS_PROPMOVER_TXT_000734 / 000736, about 2009; the 2010 gpotato wiki also says
+// "Guardian NPC"). The 2006 client's own English text is "Guardian Npc" / "ChaoGuardian Npc".
+const MOVER_TEXTS = {
+  MI_GUARDIAN: { szname: ['Guardian Npc', 'Guardian NPC', 'the later official English name (V15)'] },
+  MI_CHAOGUARDIAN: { szname: ['ChaoGuardian Npc', 'Chaos Guardian NPC', 'the later official English name (V15)'] },
+};
+for (const [file, stem, idRe, textCols, ver, fixed, texts] of [
+  ['propMover.txt', 'PROPMOVER_TXT', /^MI_/, ['szname', 'szcomment'], false, MOVER_FIXED, MOVER_TEXTS],
   ['propCtrl.txt', 'PROPCTRL_TXT', /^CI_/, ['szname', 'szcomment'], false],
   ['propMotion.txt', 'PROPMOTION_TXT', /^MOT_/, ['szname', 'szdesc'], true],
 ]) {
-  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver, fixed }, report.tables));
+  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver, fixed, texts }, report.tables));
 }
 convertSkillAdd(V6, V15, OUT, report.tables);
 convertJob(V6, V15, OUT, report.tables);
@@ -359,6 +366,7 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
     ['character.txt.txt', 'Lui'],
     ['propItem.txt.txt', 'Wooden Sword'],
     ['propMover.txt.txt', 'Aibatt'],
+    ['propMover.txt.txt', 'Chaos Guardian NPC'],
     ['propSkill.txt.txt', 'Clean Hit'],
     ['textClient.txt.txt', 'Navigator'],
     ['propKarma.txt.txt', 'ColdHearted'],
