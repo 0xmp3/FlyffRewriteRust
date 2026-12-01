@@ -532,15 +532,27 @@ async function serve() {
      * Picks up the items on the ground around the own character like a player: clicks each one on the screen (the
      * character walks there and takes it) and waits until it is gone. `--range m` (20), `--max N` (20). Returns what was
      * taken, what stayed (not drawn, someone else's loot, a full inventory) and the inventory count of each taken prop.
+     * `--props 6001,6002` takes only those items (the quest drops among the junk: each click costs a walk and a wait).
      */
     async loot({ flags = {} } = {}) {
       const range = Number(flags.range ?? 20);
+      const only = flags.props ? new Set(String(flags.props).split(',').map(Number)) : null;
       const taken = [];
       const left = [];
       const tried = new Set();
       for (let i = 0; i < Number(flags.max ?? 20); i++) {
-        const items = (await h.near({ flags: { kind: 'item', range, n: 50 } })).filter((e) => !tried.has(e.id));
+        const nearItems = async () =>
+          (await h.near({ flags: { kind: 'item', range, n: 50 } })).filter((e) => !tried.has(e.id) && (!only || only.has(e.prop)));
+        let items = await nearItems();
         if (!items.length) break;
+        // none drawn: turn the camera (left arrow, as `pick` does) until one is
+        for (let turn = 0; turn < 20 && !items.some((e) => e.screen); turn++) {
+          await page.keyboard.down('ArrowLeft');
+          await sleep(200);
+          await page.keyboard.up('ArrowLeft');
+          await sleep(150);
+          items = await nearItems();
+        }
         const it = items.find((e) => e.screen) ?? items[0];
         tried.add(it.id);
         if (!it.screen) {

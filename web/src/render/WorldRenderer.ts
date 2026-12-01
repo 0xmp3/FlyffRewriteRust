@@ -966,6 +966,11 @@ export class WorldRenderer implements WorldRendererApi {
     return this.moversRef ? this.moversRef.ownModelReady(id) : true;
   }
 
+  /** The `render.items` probe: the ground items' counters and one row per item. */
+  itemsProbe(): Record<string, unknown> | null {
+    return this.itemsRef?.probe() ?? null;
+  }
+
   /** The `render.ctrls` probe: the stats and one row per ctrl (load state, drawn, pick box), plus the proxies the pick support sees. */
   ctrlsProbe(): Record<string, unknown> | null {
     const c = this.ctrlsRef;
@@ -1425,6 +1430,11 @@ export function installRenderProbe(probe: FlyffDebugProbe, renderer: WorldRender
   Object.defineProperty(section, 'ctrls', {
     enumerable: true,
     get: () => current().ctrlsProbe(),
+  });
+  // `render.items`: the ground items (counters, one row per item: load state, fallback, drawn, height)
+  Object.defineProperty(section, 'items', {
+    enumerable: true,
+    get: () => current().itemsProbe(),
   });
   // `render.sfx`: the effect runtime (instances, drawn, quads, runs, rejected requests, textures, prototypes)
   Object.defineProperty(section, 'sfx', {

@@ -3,13 +3,16 @@
 // NPC and check the rewards. GM help is limited to the setup (job, level, the previous quests, undying/onekill, teleports)
 // and is reported whenever it had to stand in for the game (an item no monster dropped, a quest started with /bq).
 //
-//   node tools/agent/harness.mjs scenario quest-run <questId> [--job NAME] [--level N] [--keep] [--real]
+//   node tools/agent/harness.mjs scenario quest-run <questId> [--job NAME] [--level N] [--keep] [--real] [--full-drops]
 //
 //   --job / --level  the character the quest is played with (default: the first job and the lowest level it allows)
 //   --keep           no reset (play on from the current character and quest state, e.g. the next quest of a chain)
 //   --real           kill with real double-click attacks instead of /aroundkill (slower)
+//   --full-drops     farm every piece of a quest drop. By default the farming stops at the first real drop (the drop
+//                    path is proven: the monster, the quest state, the pickup) and the rest comes by /ci, listed in
+//                    `topUps` (not GM help: the verdict stays `pass`). Quest drops are 1-10 % and ignore /rates.
 //
-// Result: { quest, verdict: 'pass' | 'pass-with-gm' | 'fail', steps, gmHelp, rewards }.
+// Result: { quest, verdict: 'pass' | 'pass-with-gm' | 'fail', steps, gmHelp, topUps, rewards }.
 import { loadGamedata } from '../gamedata.mjs';
 
 const QS_END = 14;
@@ -25,6 +28,7 @@ export default async function (h, { pos, flags = {} }) {
   const itemName = (i) => gd.items[i]?.name ?? `item ${i}`;
   const moverName = (m) => gd.movers[m]?.name ?? `mover ${m}`;
   const gmHelp = [];
+  const topUps = [];
   const steps = [];
   const step = (what, data) => {
     steps.push({ what, ...(data === undefined ? {} : { data }) });
@@ -169,7 +173,7 @@ export default async function (h, { pos, flags = {} }) {
 
   // ---- goals -------------------------------------------------------------------------------------------------------
   /** Kills `mover` near its spawn until `done()` (or the rounds run out), picking up the drops in between. */
-  const hunt = async (mover, done, label) => {
+  const hunt = async (mover, done, label, props = null) => {
     let rounds = 0;
     let loot = null;
     while (!(await done()) && rounds < 25) {
@@ -184,7 +188,7 @@ export default async function (h, { pos, flags = {} }) {
         await gm('aroundkill');
         await sleep(1500);
       }
-      loot = await h.loot({ flags: { range: 30 } });
+      loot = await h.loot({ flags: { range: 30, ...(props ? { props } : {}) } });
     }
     step(label, { rounds, equip: await gear(), done: await done(), lastLoot: loot && { taken: loot.taken.length, left: loot.left.length } });
     return done();
@@ -200,10 +204,19 @@ export default async function (h, { pos, flags = {} }) {
     const have = () => invCount(item).then((n) => n >= it.num);
     if (await have()) continue;
     const drops = (q.quest_items ?? []).filter((d) => d.item === item);
+    // fast: one real piece proves the drop; --full-drops farms them all
+    const goal = flags['full-drops'] ? it.num : 1;
+    const enough = () => invCount(item).then((n) => n >= goal);
     let ok = false;
     for (const d of drops) {
-      ok = await hunt(d.mover, have, `collect ${it.num} ${itemName(item)} from ${moverName(d.mover)}`);
+      ok = await hunt(d.mover, enough, `collect ${goal === it.num ? it.num : `1 of ${it.num}`} ${itemName(item)} from ${moverName(d.mover)}`, String(item));
       if (ok) break;
+    }
+    if (ok && !(await have())) {
+      const n = it.num - (await invCount(item));
+      await gm('createitem', item, n);
+      topUps.push(`${itemName(item)} x${n} via /ci after a real drop`);
+      ok = await have();
     }
     // an item lying on the ground (a respawn line of type item, e.g. the 2nd job relics): go to the item's goal position
     // and pick it up like a player
@@ -276,5 +289,5 @@ export default async function (h, { pos, flags = {} }) {
     },
   };
   await gm('noonekill');
-  return { quest: id, title: q.title, verdict: gmHelp.length ? 'pass-with-gm' : 'pass', gmHelp, rewards, steps: steps.length };
+  return { quest: id, title: q.title, verdict: gmHelp.length ? 'pass-with-gm' : 'pass', gmHelp, topUps, rewards, steps: steps.length };
 }

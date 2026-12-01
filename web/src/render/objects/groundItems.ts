@@ -163,6 +163,8 @@ interface Item {
   drawn: boolean;
   usedFallback: boolean;
   readonly matrix: Matrix4;
+  /** The culling of the last frame (the `render.items` probe): the distance to the sphere, the class limit, the frustum test. */
+  cull?: { dist: number; limit: number; frustum: boolean | null; center: [number, number, number]; radius: number };
 }
 
 export interface GroundItemStats {
@@ -235,6 +237,24 @@ export class GroundItems {
     return this.items.has(id);
   }
 
+  /** The `render.items` probe: the counters and one row per item (load state, fallback, drawn, height). */
+  probe(): Record<string, unknown> {
+    return {
+      ...this.stats,
+      rows: [...this.items.values()].map((it) => ({
+        id: it.id,
+        itemId: it.itemId,
+        state: it.state,
+        fallback: it.usedFallback,
+        drawn: it.drawn,
+        hasInstance: it.inst !== null,
+        y: it.y,
+        pos: it.pos,
+        cull: it.cull ?? null,
+      })),
+    };
+  }
+
   /** The visible state of an item (tests, probes). */
   stateOf(id: ObjId): {
     y: number;
@@ -304,11 +324,21 @@ export class GroundItems {
           ) - WORLD.radius,
         );
       }
-      let visible = dist <= cullDistance(opt, it.distant);
+      const limit = cullDistance(opt, it.distant);
+      let visible = dist <= limit;
+      let inFrustum: boolean | null = null;
       if (visible && frustum && it.model) {
         SPHERE.set(WORLD.center, WORLD.radius);
-        visible = frustum.intersectsSphere(SPHERE);
+        inFrustum = frustum.intersectsSphere(SPHERE);
+        visible = inFrustum;
       }
+      it.cull = {
+        dist,
+        limit,
+        frustum: inFrustum,
+        center: [WORLD.center.x, WORLD.center.y, WORLD.center.z],
+        radius: WORLD.radius,
+      };
       inst.root.visible = visible;
       it.drawn = visible;
       if (it.bounce?.active === true) bouncing++;
