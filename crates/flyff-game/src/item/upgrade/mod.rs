@@ -122,7 +122,8 @@ pub fn enchant(
     let Some(mp) = cx.prop(mt.item_id) else {
         return Outcome::Ignored;
     };
-    match enchant_branch(mp, cx.env.cfg().better_safe_upgrades) {
+    let cfg = cx.env.cfg();
+    match enchant_branch(mp, cfg.better_safe_upgrades, cfg.dice_upgrades()) {
         EnchantBranch::Element => element::legacy(m, cx, target, mat, rng, fx),
         EnchantBranch::General => refine::legacy(m, cx, target, mat, rng, fx),
         EnchantBranch::Other => {

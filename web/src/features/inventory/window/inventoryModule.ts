@@ -555,5 +555,13 @@ export const inventoryModule: FeatureModule = {
       use.doubleClick(it);
       return true;
     });
+    // Agent harness: a press on bag slot `slot` while the upgrade cursor is armed (the click on the target item of an upgrade);
+    // the cursor's own checks and the send run. `false` for an empty slot or a cursor that is not armed.
+    addProbeMember(ctx, 'inventoryPress', (slot: number) => {
+      const it = store.getState().container.getAtSlot(slot);
+      if (!it || !use.cursor.armed) return false;
+      use.cursor.press(it);
+      return true;
+    });
   },
 };

@@ -3,6 +3,7 @@
 
 pub mod angel;
 pub mod buffitem;
+pub mod dice;
 pub mod pet;
 pub mod piercing;
 pub mod price;

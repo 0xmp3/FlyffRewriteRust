@@ -357,7 +357,7 @@ export function onItemDoubleClick(d: DoubleClickDeps, item: InvItem): void {
   }
   let able = true;
   // D4
-  if (hasFree(item) && isCursorMaterial(prop, e.features().better_safe_upgrades)) {
+  if (hasFree(item) && isCursorMaterial(prop, e.features().better_safe_upgrades, e.features().dice)) {
     if (e.quizWorld()) {
       e.say(TID_SBEVE_NOTUSEITEM);
       d.decide('D4', 'refused');

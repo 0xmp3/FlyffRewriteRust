@@ -158,6 +158,8 @@ export interface DispatchEnv {
   readonly features: () => {
     readonly better_safe_upgrades: boolean;
     readonly randomoption_retry: boolean;
+    /** `gameplay.game_version` below 8: the power-dice upgrades (`flyff_rules::item::dice`). */
+    readonly dice: boolean;
   };
   readonly rules: UpgradeRules;
   readonly send: DispatchSenders;

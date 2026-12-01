@@ -14,6 +14,7 @@ import {
   IK2_ARMOR,
   IK2_ARMORETC,
   IK2_JEWELRY,
+  IK3_DICE,
   IK3_ELECARD,
   IK3_ENCHANT,
   IK3_PIERDICE,
@@ -26,11 +27,19 @@ import {
   WEAPON_ULTIMATE,
 } from '../../../gen/defs/itemkind';
 import {
+  II_GEN_MAT_DIE_FOUR,
+  II_GEN_MAT_DIE_SIX,
+  II_GEN_MAT_DIE_TWELVE,
   II_GEN_MAT_ELE_CYCLON,
   II_GEN_MAT_ELE_DESERT,
   II_GEN_MAT_ELE_FLAME,
+  II_GEN_MAT_ELE_GALE,
   II_GEN_MAT_ELE_GENERATOR,
+  II_GEN_MAT_ELE_LAKE,
   II_GEN_MAT_ELE_RIVER,
+  II_GEN_MAT_ELE_STONE,
+  II_GEN_MAT_ELE_TOUCH,
+  II_GEN_MAT_ELE_VOLTAGE,
   II_GEN_MAT_MOONSTONE,
   II_GEN_MAT_MOONSTONE_1,
   II_GEN_MAT_ORICHALCUM01,
@@ -69,9 +78,14 @@ export type UpgradeCursorState =
 /** `IsNeedTarget(prop)`: the item is applied to another inventory item (`dwExeTarget == EXT_ITEM`). */
 export const isNeedTarget = (prop: ClientItem): boolean => prop.exe_target === EXT_ITEM;
 
-/** The kind3 values of the materials the cursor takes (D4 / `Process`): the safe-upgrade materials only with `better_safe_upgrades`. */
-export function isCursorMaterial(prop: ClientItem, betterSafe: boolean): boolean {
+/**
+ * The kind3 values of the materials the cursor takes (D4 / `Process`): the safe-upgrade materials only with `better_safe_upgrades`,
+ * the power dice only with `dice` (the versions before 8).
+ */
+export function isCursorMaterial(prop: ClientItem, betterSafe: boolean, dice = false): boolean {
   switch (prop.item_kind3) {
+    case IK3_DICE:
+      return dice || isNeedTarget(prop);
     case IK3_ELECARD:
     case IK3_ENCHANT:
     case IK3_SOCKETCARD:
@@ -85,6 +99,34 @@ export function isCursorMaterial(prop: ClientItem, betterSafe: boolean): boolean
       return betterSafe;
     default:
       return isNeedTarget(prop);
+  }
+}
+
+/**
+ * The dice versions (before 8; mirror of `flyff_rules::item::dice`): Die 12 refines at any level, otherwise Die 4 up to +4 and
+ * Die 6 above; Die 8 and 10 are the piercing dice.
+ */
+export function dieFits(die: number, level: number): boolean {
+  if (die === II_GEN_MAT_DIE_TWELVE) return true;
+  return die === (level <= 4 ? II_GEN_MAT_DIE_FOUR : II_GEN_MAT_DIE_SIX);
+}
+
+/** The element card of the dice versions (pre-v12 `WhatEleCard(level, element)`): the low card up to level 4, the high card above. */
+export function cardAtLevel(element: number, level: number): number {
+  const low = level <= 4;
+  switch (element) {
+    case 1:
+      return low ? II_GEN_MAT_ELE_TOUCH : II_GEN_MAT_ELE_FLAME;
+    case 2:
+      return low ? II_GEN_MAT_ELE_LAKE : II_GEN_MAT_ELE_RIVER;
+    case 3:
+      return low ? II_GEN_MAT_ELE_VOLTAGE : II_GEN_MAT_ELE_GENERATOR;
+    case 4:
+      return low ? II_GEN_MAT_ELE_GALE : II_GEN_MAT_ELE_CYCLON;
+    case 5:
+      return low ? II_GEN_MAT_ELE_STONE : II_GEN_MAT_ELE_DESERT;
+    default:
+      return 0;
   }
 }
 
@@ -186,6 +228,7 @@ export class UpgradeCursor {
     const betterSafe = e.features().better_safe_upgrades;
     const k3 = prop.item_kind3;
     const enchantLike =
+      (k3 === IK3_DICE && e.features().dice) ||
       k3 === IK3_ELECARD ||
       k3 === IK3_ENCHANT ||
       k3 === IK3_PIERDICE ||
@@ -277,7 +320,22 @@ export class UpgradeCursor {
         fail(TID_UPGRADE_ERROR_TWOELEMENT);
         return;
       }
-      if (prop.id !== wantedCard(prop.item_type)) {
+      const wanted = e.features().dice
+        ? cardAtLevel(prop.item_type, target.resistAbilityOption)
+        : wantedCard(prop.item_type);
+      if (prop.id !== wanted) {
+        fail(TID_UPGRADE_ERROR_WRONGUPLEVEL);
+        return;
+      }
+      wait();
+      return;
+    }
+    if (k3 === IK3_DICE && e.features().dice) {
+      if (!e.rules.isDiceRefineryAble(tprop)) {
+        fail(TID_GAME_NOTEQUALITEM);
+        return;
+      }
+      if (!dieFits(material.itemId, target.abilityOption)) {
         fail(TID_UPGRADE_ERROR_WRONGUPLEVEL);
         return;
       }
@@ -344,6 +402,11 @@ export class UpgradeCursor {
     const s = this.#state;
     if (s.kind !== 'armed') return;
     const e = this.#env;
+    // the dice versions (before 8) had no smelt-safety confirm (`__SMELT_SAFETY` is v14): a failed upgrade just broke the item
+    if (e.features().dice) {
+      this.click(target);
+      return;
+    }
     const material = s.material;
     const prop = e.prop(material.itemId);
     const tprop = e.prop(target.itemId);

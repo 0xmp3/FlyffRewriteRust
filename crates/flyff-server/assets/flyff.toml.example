@@ -706,6 +706,10 @@
 ## lock duration
 ## Legacy: new. Owner: doc 19. Restart required.
 # bank_pin_lock_s = 900
+## the game version whose rules apply where versions differ: 15 (default) or 6 (profiles/v6:
+## power-dice upgrades and the old element cards)
+## Legacy: VersionCommon.h __VER (15). Owner: doc 19. Restart required.
+# game_version = 15
 ## min interval between upgrade attempts (PL-076)
 ## Legacy: new (original: client pacing only). Ledger: PL-076. Owner: doc 19. Restart required.
 # upgrade_min_interval_ms = 600

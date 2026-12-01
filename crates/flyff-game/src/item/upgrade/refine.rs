@@ -19,12 +19,18 @@ use crate::item::fx::Fx;
 use crate::item::ops::{UiParam, core as ops};
 use crate::mover::Mover;
 use flyff_common::defs::item::{
-    II_SYS_SYS_SCR_SMELPROT, II_SYS_SYS_SCR_SMELTING, II_SYS_SYS_SCR_SUPERSMELTING,
+    II_SYS_SYS_SCR_SMELPROT, II_SYS_SYS_SCR_SMELPROT2, II_SYS_SYS_SCR_SMELTING,
+    II_SYS_SYS_SCR_SUPERSMELTING,
 };
 use flyff_common::defs::text::{
-    TID_GAME_NOTEQUALITEM, TID_UPGRADE_FAIL, TID_UPGRADE_MAXOVER, TID_UPGRADE_SUCCEEFUL,
+    TID_GAME_NOTEQUALITEM, TID_UPGRADE_ERROR_WRONGUPLEVEL, TID_UPGRADE_FAIL, TID_UPGRADE_MAXOVER,
+    TID_UPGRADE_SUCCEEFUL,
 };
 use flyff_common::rng::GameRng;
+use flyff_rules::item::dice::{
+    DICE_MAX_LEVEL, DICE_SPACE, DiceFailure, dice_bonus, dice_failure, dice_odds, die_fits,
+    is_refine_die,
+};
 use flyff_rules::item::refine::{
     GENERAL_BONUS_BELOW, SMELTING_BONUS, SPACE_10000, SUPER_SMELTING_BONUS, fails_over,
     legacy_failure_destroys,
@@ -99,6 +105,9 @@ pub(super) fn legacy(
     let Some(tp) = cx.prop(before.item_id) else {
         return Outcome::Ignored;
     };
+    if cx.env.cfg().dice_upgrades() {
+        return dice(m, cx, target, mat, rng, fx);
+    }
     if is_ultimate_weapon(tp) || !is_orichalcum(mat_item.item_id) || !is_dice_refinery_able(tp) {
         fx.text(TID_GAME_NOTEQUALITEM);
         return Outcome::Refused;
@@ -135,6 +144,146 @@ pub(super) fn legacy(
         fx,
         "refine",
         "legacy",
+        result,
+        &before,
+        after.as_ref(),
+        materials,
+    );
+    outcome
+}
+
+/// The buffs of the dice paths (general and element alike), in the original's order (DPSrvr.cpp:5819-5858):
+/// `SMELPROT` (protects; removed whenever present), `SMELTING` (`+100` below `+7`), `SMELPROT2` (lowers instead
+/// of destroying; removed when present without `SMELPROT`), `SUPERSMELTING` (`+1000` below `+7`). Returns the
+/// mods (bonus per 1000) and whether `SMELPROT2` was taken.
+pub(super) fn take_dice_buffs(
+    m: &mut Mover,
+    cx: &UpgradeCx<'_>,
+    level: i32,
+    fx: &mut Fx,
+) -> (BuffMods, bool) {
+    let mut mods = BuffMods::default();
+    if has_item_buff(m, II_SYS_SYS_SCR_SMELPROT) {
+        mods.protected = true;
+        mods.used.push(II_SYS_SYS_SCR_SMELPROT);
+        remove_item_buff(m, cx, II_SYS_SYS_SCR_SMELPROT, fx);
+    }
+    if level < GENERAL_BONUS_BELOW && has_item_buff(m, II_SYS_SYS_SCR_SMELTING) {
+        mods.bonus += dice_bonus(level, true, false);
+        mods.used.push(II_SYS_SYS_SCR_SMELTING);
+        remove_item_buff(m, cx, II_SYS_SYS_SCR_SMELTING, fx);
+    }
+    let mut prot2 = false;
+    if !mods.protected && has_item_buff(m, II_SYS_SYS_SCR_SMELPROT2) {
+        prot2 = true;
+        mods.used.push(II_SYS_SYS_SCR_SMELPROT2);
+        remove_item_buff(m, cx, II_SYS_SYS_SCR_SMELPROT2, fx);
+    }
+    if level < GENERAL_BONUS_BELOW && has_item_buff(m, II_SYS_SYS_SCR_SUPERSMELTING) {
+        mods.bonus += dice_bonus(level, false, true);
+        mods.used.push(II_SYS_SYS_SCR_SUPERSMELTING);
+        remove_item_buff(m, cx, II_SYS_SYS_SCR_SUPERSMELTING, fx);
+    }
+    (mods, prot2)
+}
+
+/// The roll and the failure rule of the dice paths: `p` per 1000 (bonus included); fails when
+/// `random_below(1000) > p`. On a failure from `+3`: kept with `SMELPROT`, one level lower with `SMELPROT2`
+/// (`lower` is called with the new level), destroyed otherwise.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dice_roll(
+    m: &mut Mover,
+    cx: &UpgradeCx<'_>,
+    target: StorageId,
+    level: i32,
+    p: i32,
+    protected: bool,
+    prot2: bool,
+    lower: impl FnOnce(&mut Mover, i32, &mut Fx),
+    raise: impl FnOnce(&mut Mover, &mut Fx),
+    rng: &mut dyn GameRng,
+    fx: &mut Fx,
+) -> (&'static str, Outcome) {
+    fx.mark_urgent();
+    if fails_over(rng.random_below(DICE_SPACE), p) {
+        fx.text(TID_UPGRADE_FAIL);
+        feedback(m, fx, false);
+        match dice_failure(level, protected, prot2) {
+            DiceFailure::Keep => ("failed", Outcome::Failed),
+            DiceFailure::LevelDown => {
+                lower(m, level - 1, fx);
+                ("lowered", Outcome::Failed)
+            }
+            DiceFailure::Destroy => {
+                destroy(m, cx, target, fx);
+                ("destroyed", Outcome::Destroyed)
+            }
+        }
+    } else {
+        fx.text(TID_UPGRADE_SUCCEEFUL);
+        feedback(m, fx, true);
+        raise(m, fx);
+        ("success", Outcome::Success)
+    }
+}
+
+/// The general refine with a power die (`gameplay.game_version` < 8; `flyff_rules::item::dice`): the target must
+/// take a refine (`TID_GAME_NOTEQUALITEM`), the die must fit the level (Die 4 up to `+4`, Die 6 above, Die 12
+/// always; `TID_UPGRADE_ERROR_WRONGUPLEVEL`), `+10` is the cap (`TID_UPGRADE_MAXOVER`); odds per 1000 by die.
+fn dice(
+    m: &mut Mover,
+    cx: &UpgradeCx<'_>,
+    target: StorageId,
+    mat: StorageId,
+    rng: &mut dyn GameRng,
+    fx: &mut Fx,
+) -> Outcome {
+    let (Some(before), Some(mat_item)) = (item_at(m, target).cloned(), item_at(m, mat).cloned())
+    else {
+        return Outcome::Ignored;
+    };
+    let Some(tp) = cx.prop(before.item_id) else {
+        return Outcome::Ignored;
+    };
+    if !is_dice_refinery_able(tp) {
+        fx.text(TID_GAME_NOTEQUALITEM);
+        return Outcome::Refused;
+    }
+    let ao = before.upgrade_level;
+    if !is_refine_die(mat_item.item_id) || !die_fits(mat_item.item_id, ao) {
+        fx.text(TID_UPGRADE_ERROR_WRONGUPLEVEL);
+        return Outcome::Refused;
+    }
+    if ao >= DICE_MAX_LEVEL {
+        fx.text(TID_UPGRADE_MAXOVER);
+        return Outcome::Refused;
+    }
+    // the USA client of v6 was a non-Korean server: the 10 % penalty from +3 applies
+    let p = dice_odds(mat_item.item_id, ao, false).unwrap_or(0);
+    let (mods, prot2) = take_dice_buffs(m, cx, ao, fx);
+    let p = p.saturating_add(mods.bonus);
+    let mut materials: Vec<_> = mods.used.iter().map(|&b| buff_material(b)).collect();
+    materials.push(material(mat_item.item_id, 1));
+    let env = cx.env;
+    let (result, outcome) = dice_roll(
+        m,
+        cx,
+        target,
+        ao,
+        p,
+        mods.protected,
+        prot2,
+        |m, to, fx| ops::update_item(m, env, target, UiParam::Ao, to as u32, 0, fx),
+        |m, fx| ops::update_item(m, env, target, UiParam::Ao, (ao + 1) as u32, 0, fx),
+        rng,
+        fx,
+    );
+    take_one(m, cx, mat, fx);
+    let after = item_at(m, target).cloned();
+    audit(
+        fx,
+        "refine",
+        "dice",
         result,
         &before,
         after.as_ref(),

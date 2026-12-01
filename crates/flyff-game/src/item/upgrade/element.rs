@@ -7,7 +7,7 @@
 //! * [`on_change`]: `ChangeAttribute` with `II_SYS_SYS_SCR_SOKCHANG` keeps the level.
 //! * [`on_remove`]: `RemoveAttributeReq` for 100 000 penya.
 
-use super::refine::{BuffMods, has_item_buff, remove_item_buff};
+use super::refine::{BuffMods, dice_roll, has_item_buff, remove_item_buff, take_dice_buffs};
 use super::txn::{
     Outcome, UpgradeCx, audit, buff_material, destroy, distinct, equipped, feedback, item_at,
     material, pay, refuse_stone, take_one, usable,
@@ -29,6 +29,7 @@ use flyff_common::defs::text::{
 };
 use flyff_common::rng::GameRng;
 use flyff_proto::pb;
+use flyff_rules::item::dice::{DICE_MAX_LEVEL, dice_odds, element_card_at};
 use flyff_rules::item::refine::{
     ELEMENT_BONUS_BELOW, GENERAL_BONUS_BELOW, REMOVE_ELEMENT_COST, SMELTING_BONUS, SPACE_10000,
     SUPER_SMELTING_BONUS, fails_over, legacy_failure_destroys,
@@ -84,6 +85,9 @@ pub(super) fn legacy(
         fx.text(TID_GAME_NOTEQUALITEM);
         return Outcome::Refused;
     }
+    if cx.env.cfg().dice_upgrades() {
+        return dice(m, cx, target, card, rng, fx);
+    }
     if !is_the_element_card(cp) {
         fx.text(TID_UPGRADE_ERROR_WRONGUPLEVEL);
         return Outcome::Refused;
@@ -121,6 +125,73 @@ pub(super) fn legacy(
         fx,
         "element",
         "legacy",
+        result,
+        &before,
+        after.as_ref(),
+        materials,
+    );
+    outcome
+}
+
+/// The element upgrade of the dice versions (`gameplay.game_version` < 8; `flyff_rules::item::dice`), after the
+/// two-element and target checks of [`legacy`]: the card must be the one of its element for the current level
+/// (the low card up to level 4, the high card above; `TID_UPGRADE_ERROR_WRONGUPLEVEL`), level 10 is the cap
+/// (`TID_UPGRADE_MAXOVER`); the odds, buffs and failure rule are the general refine's (one code path in
+/// `OnEnchant`, DPSrvr.cpp:5643-5960).
+fn dice(
+    m: &mut Mover,
+    cx: &UpgradeCx<'_>,
+    target: StorageId,
+    card: StorageId,
+    rng: &mut dyn GameRng,
+    fx: &mut Fx,
+) -> Outcome {
+    let (Some(before), Some(card_item)) = (item_at(m, target).cloned(), item_at(m, card).cloned())
+    else {
+        return Outcome::Ignored;
+    };
+    let Some(cp) = cx.prop(card_item.item_id) else {
+        return Outcome::Ignored;
+    };
+    let level = before.element_level;
+    if element_card_at(cp.item_type, level) != Some(cp.id) {
+        fx.text(TID_UPGRADE_ERROR_WRONGUPLEVEL);
+        return Outcome::Refused;
+    }
+    if level >= DICE_MAX_LEVEL {
+        fx.text(TID_UPGRADE_MAXOVER);
+        return Outcome::Refused;
+    }
+    // the USA client of v6 was a non-Korean server: the 10 % penalty from +3 applies
+    let p = dice_odds(cp.id, level, false).unwrap_or(0);
+    let (mods, prot2) = take_dice_buffs(m, cx, level, fx);
+    let p = p.saturating_add(mods.bonus);
+    let mut materials: Vec<_> = mods.used.iter().map(|&b| buff_material(b)).collect();
+    materials.push(material(card_item.item_id, 1));
+    let env = cx.env;
+    let element = cp.item_type;
+    let (result, outcome) = dice_roll(
+        m,
+        cx,
+        target,
+        level,
+        p,
+        mods.protected,
+        prot2,
+        |m, to, fx| ops::update_item(m, env, target, UiParam::Rao, to as u32, 0, fx),
+        |m, fx| {
+            ops::update_item(m, env, target, UiParam::Ir, element, 0, fx);
+            ops::update_item(m, env, target, UiParam::Rao, (level + 1) as u32, 0, fx);
+        },
+        rng,
+        fx,
+    );
+    take_one(m, cx, card, fx);
+    let after = item_at(m, target).cloned();
+    audit(
+        fx,
+        "element",
+        "dice",
         result,
         &before,
         after.as_ref(),

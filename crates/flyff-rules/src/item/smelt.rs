@@ -13,9 +13,9 @@ use flyff_common::defs::item::{
     II_GEN_MAT_ORICHALCUM01_1, II_GEN_MAT_ORICHALCUM02,
 };
 use flyff_common::defs::itemkind::{
-    IK2_ARMOR, IK2_ARMORETC, IK2_SYSTEM, IK2_WEAPON_DIRECT, IK2_WEAPON_MAGIC, IK3_ELECARD,
-    IK3_ENCHANT, IK3_PIERDICE, IK3_SMELT_ACCESSORY_MATERIAL, IK3_SMELT_GENERAL_MATERIAL,
-    IK3_SMELT_ULTIMATE_MATERIAL, IK3_SUIT, WEAPON_ULTIMATE,
+    IK2_ARMOR, IK2_ARMORETC, IK2_SYSTEM, IK2_WEAPON_DIRECT, IK2_WEAPON_MAGIC, IK3_DICE,
+    IK3_ELECARD, IK3_ENCHANT, IK3_PIERDICE, IK3_SMELT_ACCESSORY_MATERIAL,
+    IK3_SMELT_GENERAL_MATERIAL, IK3_SMELT_ULTIMATE_MATERIAL, IK3_SUIT, WEAPON_ULTIMATE,
 };
 use flyff_data::props::item::ItemProp;
 
@@ -71,16 +71,23 @@ pub enum EnchantBranch {
     /// `IK3_ELECARD`: the element upgrade.
     Element,
     /// `IK3_ENCHANT` (and, with `features.better_safe_upgrades`, the two repack smelt materials): general.
+    /// Before v8 (`dice`): `IK3_DICE` instead, and the sunstone is no material (`crate::item::dice`).
     General,
     /// Anything else: the accessory or collector refine when the target is one.
     Other,
 }
 
-/// `OnEnchant`'s `switch ( dwItemKind3 )`.
-pub fn enchant_branch(material: &ItemProp, better_safe_upgrades: bool) -> EnchantBranch {
+/// `OnEnchant`'s `switch ( dwItemKind3 )`. `dice`: the rules before v8 (`gameplay.game_version` < 8), where a
+/// power die is the material of the general refine (`#if __VER < 8 // __Y_NEW_ENCHANT`, DPSrvr.cpp:5692-5696).
+pub fn enchant_branch(
+    material: &ItemProp,
+    better_safe_upgrades: bool,
+    dice: bool,
+) -> EnchantBranch {
     match material.item_kind3 {
         IK3_ELECARD => EnchantBranch::Element,
-        IK3_ENCHANT => EnchantBranch::General,
+        IK3_DICE if dice => EnchantBranch::General,
+        IK3_ENCHANT if !dice => EnchantBranch::General,
         IK3_SMELT_ULTIMATE_MATERIAL | IK3_SMELT_GENERAL_MATERIAL if better_safe_upgrades => {
             EnchantBranch::General
         }
@@ -246,6 +253,8 @@ pub struct RouteInput<'a> {
     pub better_safe_upgrades: bool,
     /// `features.no_piercing`.
     pub no_piercing: bool,
+    /// The power-dice rules of the versions before 8 (`crate::item::dice::dice_upgrades`).
+    pub dice: bool,
 }
 
 /// The branch and the items the safe path asks for.
@@ -305,10 +314,15 @@ pub fn route(i: &RouteInput<'_>) -> Route {
         branch: Branch::Element,
         protection: II_SYS_SYS_SCR_SMELPROT,
         smelt_scroll: II_SYS_SYS_SCR_SMELTING2,
-        max_level: 20,
+        // the element cards of the dice versions stop at 10 (crate::item::dice::DICE_MAX_LEVEL)
+        max_level: if i.dice {
+            super::dice::DICE_MAX_LEVEL
+        } else {
+            20
+        },
     };
     if !i.safe {
-        return match enchant_branch(i.material, i.better_safe_upgrades) {
+        return match enchant_branch(i.material, i.better_safe_upgrades, i.dice) {
             EnchantBranch::Element => element,
             EnchantBranch::General => general,
             EnchantBranch::Other if i.target_is_accessory => accessory,

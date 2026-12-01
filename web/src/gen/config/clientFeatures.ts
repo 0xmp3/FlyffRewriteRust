@@ -181,6 +181,8 @@ export interface ClientGameplay {
   admin_name_color: string;
   /** minimum level to shout (0 = none, ENG parity, KQ-12) (ServerCommon.h:152 __SHOUT_LEVEL 15 applies only to TWN/HK) */
   shout_min_level: number;
+  /** the game version whose rules apply where versions differ: 15 (default) or 6 (profiles/v6: power-dice upgrades and the old element cards) (VersionCommon.h __VER (15)) */
+  game_version: number;
   /** logout delay outside safe zones (TIMEWAIT_CLOSE) */
   timewait_close_s: number;
   /** chat line cut (VR-071) (client SetStrNull(120)) */
@@ -315,6 +317,7 @@ export const CLIENT_FEATURE_KEYS = [
   'gameplay.gm_name_color',
   'gameplay.admin_name_color',
   'gameplay.shout_min_level',
+  'gameplay.game_version',
   'gameplay.timewait_close_s',
   'gameplay.chat_max_chars',
   'gameplay.chat_same_text_ms',
@@ -425,6 +428,7 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "gm_name_color": "#FF4500",
     "admin_name_color": "#FF4500",
     "shout_min_level": 0,
+    "game_version": 15,
     "timewait_close_s": 10,
     "chat_max_chars": 120,
     "chat_same_text_ms": 2000,

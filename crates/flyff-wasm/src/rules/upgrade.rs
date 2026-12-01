@@ -69,6 +69,8 @@ pub struct RouteInputJs {
     pub better_safe_upgrades: bool,
     /// `features.no_piercing` (default `true`).
     pub no_piercing: bool,
+    /// `gameplay.game_version` below 8: the power-dice rules (default `false`).
+    pub dice: bool,
 }
 
 impl Default for RouteInputJs {
@@ -82,6 +84,7 @@ impl Default for RouteInputJs {
             safe: false,
             better_safe_upgrades: true,
             no_piercing: true,
+            dice: false,
         }
     }
 }
@@ -177,6 +180,7 @@ impl RulesCore {
             safe: i.safe,
             better_safe_upgrades: i.better_safe_upgrades,
             no_piercing: i.no_piercing,
+            dice: i.dice,
         });
         RouteJs {
             branch: match r.branch {

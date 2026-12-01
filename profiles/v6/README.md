@@ -49,5 +49,17 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   `web/src/features/npc/beauty/state.ts`), so character creation can pick a face v6 lacks (the test character got
   face 11: `part_femalehead11.o3d` 404, hair fine). Fix with the version setting: the face count (and the server's
   check of it) from the data. Hair counts may differ the same way (v6 has 10 female hair models).
-- Not done: everything that makes it play like v6 (power dice, skill EXP, karma PK, the v6 NPC dialog scripts, the v6
+- **Power-dice upgrades** (`gameplay.game_version = 6` from `config.env`; rules in `crates/flyff-rules/src/item/dice.rs`,
+  ported from the `__VER < 8` branches of `OnEnchant`): Die 4 up to +4, Die 6 from +5, Die 12 at any level, max +10;
+  odds per 1000 (`{900, 850, 800, 600, 450, 300, 200, 100, 50, 20}`, Die 12 `{1000, 1000, 900, 750, 550, 400, 250,
+  150, 80, 40}`, x0.9 from +3 as on the USA server); a failure from +3 destroys the item unless an SProtect scroll
+  buff protects it (SProtect2: one level down); smelting scrolls +10 % / +100 % below +7. Element cards by level:
+  Touch/Lake/Voltage/Stone/Gale up to level 4, Flame/River/Generator/Desert/Cyclon above, max 10, same odds and
+  failure rule. No smelt-safety confirm (that window is v14). **Verified** with `scenario dice-upgrade` (40 attempts
+  through the real client: successes, failures kept below +3, destroyed from +3, the die and card rules). Why the v7
+  rules and not v5's: the 2006 data has Die 12 and SProtect, the v5 source had dice only on its internal test server.
+  Not yet: piercing with Die 8/10 (the old `OnPiercingSize`).
+- **Known bug (client, any version):** after `/InvenClear` the first created item gets object id 0, which the client
+  keeps but shows in no bag slot (`objIndex[0] = -1`). The `dice-upgrade` scenario works around it with a filler.
+- Not done: everything else that makes it play like v6 (power dice, skill EXP, karma PK, the v6 NPC dialog scripts, the v6
   windows). See the plan.

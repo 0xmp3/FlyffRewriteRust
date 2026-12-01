@@ -159,6 +159,7 @@ export function createDispatchGlue(deps: DispatchGlueDeps): DispatchGlue {
     features: () => ({
       better_safe_upgrades: ctx.features.features.better_safe_upgrades,
       randomoption_retry: ctx.features.features.randomoption_retry,
+      dice: ctx.features.gameplay.game_version < 8,
     }),
     rules: createUpgradeRules({ noPiercing: () => ctx.features.features.no_piercing }),
     send: senders,
