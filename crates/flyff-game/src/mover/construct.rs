@@ -366,7 +366,7 @@ pub fn player_parts(load: &CharacterLoad, gd: &GameData) -> (ObjCore, SimMover) 
     sim.act.state = ObjState(row.act_state);
     sim.act.flags = StateFlags(row.act_state_flags);
     sim.motion.id = row.motion;
-    drop_transient_action(&mut sim);
+    drop_transient_action(&mut sim, row.hp > 0);
     (core, sim)
 }
 
@@ -374,13 +374,24 @@ pub fn player_parts(load: &CharacterLoad, gd: &GameData) -> (ObjCore, SimMover) 
 /// motion clip loaded: the original's `InitMotion(m_dwMotion)` loaded the clip so the action played out, the
 /// sim only loads one in `set_motion`. A swing without a clip never reaches its hit or its end, so every later
 /// `MeleeAttackReq` is answered "busy" and queued behind it: the character swings on its own screen and never
-/// hits. Those actions restart from standing; death, sitting and the state flags are kept.
-fn drop_transient_action(sim: &mut SimMover) {
+/// hits. Those actions restart from standing; sitting and the state flags are kept, and death only with no HP left.
+///
+/// `alive` (the saved HP is above 0): a character that left the game dead was revived by the logout
+/// (`logout_while_dead`: the penalty, 30..80 % pools, the revival point; "the character logs in alive",
+/// `CUser::DestroyPlayer`) but its saved action state is still the death. Kept, the server would treat it as dead
+/// (no movement, no attack, no revival window on the client, which sees the HP and shows it standing): it stands up.
+fn drop_transient_action(sim: &mut SimMover, alive: bool) {
     use flyff_sim::types::{
         OBJSTA_ATK_ALL, OBJSTA_DIE_ALL, OBJSTA_DMG_ALL, OBJSTA_JUMP_ALL, OBJSTA_MOVE_ALL,
         OBJSTA_STAND,
     };
-    let transient = OBJSTA_ATK_ALL | OBJSTA_JUMP_ALL | (OBJSTA_DMG_ALL & !OBJSTA_DIE_ALL);
+    let transient = OBJSTA_ATK_ALL
+        | OBJSTA_JUMP_ALL
+        | if alive {
+            OBJSTA_DMG_ALL
+        } else {
+            OBJSTA_DMG_ALL & !OBJSTA_DIE_ALL
+        };
     let state = sim.act.state.0;
     if state & transient == 0 {
         return;
@@ -658,6 +669,10 @@ mod tests {
     };
 
     fn restored(state: u32, motion: u32) -> SimMover {
+        restored_with(state, motion, true)
+    }
+
+    fn restored_with(state: u32, motion: u32, alive: bool) -> SimMover {
         let mut sim = SimMover::new(
             ObjId::NULL,
             Vec3::ZERO,
@@ -666,7 +681,7 @@ mod tests {
         );
         sim.act.state = ObjState(state);
         sim.motion.id = motion;
-        drop_transient_action(&mut sim);
+        drop_transient_action(&mut sim, alive);
         sim
     }
 
@@ -683,10 +698,18 @@ mod tests {
     }
 
     #[test]
-    fn death_and_sitting_are_kept() {
-        let dead = restored(OBJSTA_STAND | OBJSTA_DEAD, 40);
+    fn death_without_hp_and_sitting_are_kept() {
+        let dead = restored_with(OBJSTA_STAND | OBJSTA_DEAD, 40, false);
         assert_eq!(dead.act.state, ObjState(OBJSTA_STAND | OBJSTA_DEAD));
         assert_eq!(dead.motion.id, 40);
         assert_eq!(restored(OBJSTA_SIT, 3).act.state, ObjState(OBJSTA_SIT));
+    }
+
+    #[test]
+    fn a_character_revived_by_its_dead_logout_stands_up() {
+        // logged out dead: `logout_while_dead` gave it HP back, the saved state is still the death (motion 8)
+        let sim = restored_with(OBJSTA_DEAD, 8, true);
+        assert_eq!(sim.act.state, ObjState(OBJSTA_STAND));
+        assert_eq!(sim.motion.id, u32::MAX);
     }
 }
