@@ -345,3 +345,24 @@ message SetActionPoint {
   option (flyff.milestone) = "M5";
   sint32 action_point = 1 [(flyff.legacy_type) = "i32 nAP"];
 }
+
+// ext 0xFE000041 (S2C, M5); obj_id: 0 (self). Before v7 only (gameplay.game_version, the skill EXP versions): a use
+// of a skill gained skill EXP, paid with PXP, or levelled it up (v5 SNAPSHOTTYPE_SETSKILLEXP, `CUser::AddSetSkillExp`,
+// src:WORLDSERVER/User.cpp:814; V15 has none). The v5 client worked the level-up out itself; here the server sends
+// the new level.
+message SetSkillExp {
+  option (flyff.ext_id) = 0xFE000041;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  // the skill (its slot is the one that holds it)
+  uint32 skill_id = 1;
+  // the level after the use
+  uint32 level = 2;
+  // the skill EXP inside that level (0 after a level-up)
+  uint32 exp = 3;
+  // m_nExp2 after the cost
+  sint64 pxp = 4 [(flyff.js_safe_number) = true];
+  // the use completed a level
+  bool level_up = 5;
+}

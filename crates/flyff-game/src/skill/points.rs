@@ -54,6 +54,7 @@ pub fn skill_table(m: &Mover) -> SkillTable {
             *dst = RulesSkill {
                 skill_id: src.skill_id,
                 level: src.level,
+                exp: src.exp,
             };
         }
     }
@@ -64,9 +65,16 @@ pub fn skill_table(m: &Mover) -> SkillTable {
 fn store_table(m: &mut Mover, t: &SkillTable) {
     if let Some(p) = m.player_mut() {
         for (dst, src) in p.progression.job_skills.iter_mut().zip(t.iter()) {
+            // the skill EXP stays with the skill while the slot keeps it
+            let exp = if dst.skill_id == src.skill_id {
+                dst.exp
+            } else {
+                0
+            };
             *dst = JobSkill {
                 skill_id: src.skill_id,
                 level: src.level,
+                exp,
             };
         }
     }
@@ -82,6 +90,7 @@ pub fn do_use_skill_point_ntf(m: &Mover) -> pb::DoUseSkillPointNtf {
                 .map(|s| pb::Skill {
                     skill_id: s.skill_id,
                     level: s.level,
+                    exp: s.exp,
                 })
                 .collect(),
             p.progression.skill_points,
@@ -148,6 +157,7 @@ pub fn use_skill_points(
         *slot = RulesSkill {
             skill_id: sk.skill_id,
             level: sk.level,
+            exp: 0,
         };
     }
     let (level, job, sp) = (

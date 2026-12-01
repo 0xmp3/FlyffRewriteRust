@@ -76,6 +76,9 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   guardian) through the real dialogs, about 5 minutes. The 12 Traces of Hero come by `/ci` (Ancimys drops them inside
   her chest, where `loot` cannot click them); the other drops as in `quest-run`'s fast mode. Jester/Ranger:
   `jobchange-second 57` / `62`.
+- `skill-exp-v6 [--monster Mushpang]` (v6): the skill EXP rules: a mercenary's skills at level 1 with no points after
+  `/level mercenary 20`, kills filling PXP, Clean Hit cast on monsters (probe `skillUse(slot)`, an F-key press on the
+  current target) until level 2, the PXP cost at level 6, skill EXP and PXP over a relog. About 1.5 minutes.
 - `npc-talk <npc key> [answer:X|link:X|key:X|next|close]... [--quests 41,42] [--items DEFINE,id]`: one NPC dialog
   step by step, with the dialog, the quest states, job, gold and item counts after each click. For exploring
   dialog-driven chains before writing a scenario.

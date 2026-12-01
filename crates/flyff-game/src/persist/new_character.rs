@@ -971,6 +971,7 @@ pub fn build(
             *slot = Some(SkillSlot {
                 skill_id: s.skill,
                 level: s.level,
+                exp: 0,
             });
         }
     }

@@ -61,6 +61,9 @@ message SetExperience {
     (flyff.js_safe_number) = true
   ];
   uint32 death_level = 6 [(flyff.legacy_type) = "u16"];
+  // m_nExp2, the PXP pool of the skill EXP versions (before v7, gameplay.game_version; the v5 SETEXPERIENCE carried
+  // it); 0 otherwise
+  sint64 pxp = 100 [(flyff.js_safe_number) = true];
 }
 
 // legacy SETLEVEL 0x0011 (S2C); obj_id: the player. Sent to near minus self: the others play the level-up effect.

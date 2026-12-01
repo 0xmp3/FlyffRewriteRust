@@ -70,6 +70,7 @@ export function applySpawnSelf(m: SpawnSelf, objId: number, worldId: number): Se
     exp: s ? n64(s.exp) : 0,
     // the percentage and the maxima come from the rules context (`derived_stats`, `exp_percent_x100`): 0 until it ran
     expPercentX100: 0,
+    pxp: s ? n64(s.pxp) : 0,
     deathExp: s ? n64(s.deathExp) : 0,
     deathLevel: s?.deathLevel ?? 0,
     hp: m.mover.hp,
@@ -151,6 +152,7 @@ export function applySetExperience(live: SelfLive, m: SetExperience): Partial<Se
   return {
     level: m.level,
     skillPoints: m.skillPoint,
+    pxp: n64(m.pxp),
     deathExp: n64(m.deathExp),
     deathLevel: m.deathLevel,
   };

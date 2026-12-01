@@ -18,6 +18,8 @@ export interface SelfState {
   readonly level: number;
   readonly exp: number;
   readonly expPercentX100: number;
+  /** `m_nExp2`: the PXP pool of the skill EXP versions (before v7); 0 otherwise. */
+  readonly pxp: number;
   readonly deathExp: number;
   readonly deathLevel: number;
   readonly hp: number;
@@ -69,6 +71,7 @@ export function initialSelfState(): SelfState {
     level: 1,
     exp: 0,
     expPercentX100: 0,
+    pxp: 0,
     deathExp: 0,
     deathLevel: 0,
     hp: 0,

@@ -1839,6 +1839,10 @@ pub trait ServerHandlers {
     fn on_set_action_point(&mut self, obj_id: u32, _m: pb::SetActionPoint) {
         self.unhandled(obj_id, "SetActionPoint");
     }
+    /// Handles `SetSkillExp`.
+    fn on_set_skill_exp(&mut self, obj_id: u32, _m: pb::SetSkillExp) {
+        self.unhandled(obj_id, "SetSkillExp");
+    }
     /// Handles `DuelRequestNtf`.
     fn on_duel_request_ntf(&mut self, obj_id: u32, _m: pb::DuelRequestNtf) {
         self.unhandled(obj_id, "DuelRequestNtf");
@@ -2955,6 +2959,7 @@ pub fn dispatch_server<H: ServerHandlers>(h: &mut H, obj_id: u32, msg: pb::serve
         pb::server_msg::Msg::CommonSkill(m) => h.on_common_skill(obj_id, m),
         pb::server_msg::Msg::EndSkillQueueNtf(m) => h.on_end_skill_queue_ntf(obj_id, m),
         pb::server_msg::Msg::SetActionPoint(m) => h.on_set_action_point(obj_id, m),
+        pb::server_msg::Msg::SetSkillExp(m) => h.on_set_skill_exp(obj_id, m),
         pb::server_msg::Msg::DuelRequestNtf(m) => h.on_duel_request_ntf(obj_id, m),
         pb::server_msg::Msg::DuelNoNtf(m) => h.on_duel_no_ntf(obj_id, m),
         pb::server_msg::Msg::DuelPartyRequestNtf(m) => h.on_duel_party_request_ntf(obj_id, m),
@@ -3601,6 +3606,7 @@ pub static SERVER_MSG_NAMES: &[(u32, &str)] = &[
     (235, "CommonSkill"),
     (236, "EndSkillQueueNtf"),
     (237, "SetActionPoint"),
+    (238, "SetSkillExp"),
     (256, "DuelRequestNtf"),
     (257, "DuelNoNtf"),
     (258, "DuelPartyRequestNtf"),
@@ -5817,6 +5823,8 @@ pub enum MsgCase {
     EndSkillQueueNtf,
     /// `SetActionPoint`.
     SetActionPoint,
+    /// `SetSkillExp`.
+    SetSkillExp,
     /// `DuelRequestNtf`.
     DuelRequestNtf,
     /// `DuelNoNtf`.
@@ -6423,6 +6431,7 @@ impl MsgCase {
         MsgCase::CommonSkill,
         MsgCase::EndSkillQueueNtf,
         MsgCase::SetActionPoint,
+        MsgCase::SetSkillExp,
         MsgCase::DuelRequestNtf,
         MsgCase::DuelNoNtf,
         MsgCase::DuelPartyRequestNtf,
@@ -6775,6 +6784,7 @@ impl MsgCase {
             MsgCase::CommonSkill => 235,
             MsgCase::EndSkillQueueNtf => 236,
             MsgCase::SetActionPoint => 237,
+            MsgCase::SetSkillExp => 238,
             MsgCase::DuelRequestNtf => 256,
             MsgCase::DuelNoNtf => 257,
             MsgCase::DuelPartyRequestNtf => 258,
@@ -7128,6 +7138,7 @@ impl MsgCase {
             MsgCase::CommonSkill => "CommonSkill",
             MsgCase::EndSkillQueueNtf => "EndSkillQueueNtf",
             MsgCase::SetActionPoint => "SetActionPoint",
+            MsgCase::SetSkillExp => "SetSkillExp",
             MsgCase::DuelRequestNtf => "DuelRequestNtf",
             MsgCase::DuelNoNtf => "DuelNoNtf",
             MsgCase::DuelPartyRequestNtf => "DuelPartyRequestNtf",
@@ -7483,6 +7494,7 @@ impl pb::server_msg::Msg {
             Self::CommonSkill(_) => MsgCase::CommonSkill,
             Self::EndSkillQueueNtf(_) => MsgCase::EndSkillQueueNtf,
             Self::SetActionPoint(_) => MsgCase::SetActionPoint,
+            Self::SetSkillExp(_) => MsgCase::SetSkillExp,
             Self::DuelRequestNtf(_) => MsgCase::DuelRequestNtf,
             Self::DuelNoNtf(_) => MsgCase::DuelNoNtf,
             Self::DuelPartyRequestNtf(_) => MsgCase::DuelPartyRequestNtf,

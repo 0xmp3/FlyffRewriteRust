@@ -101,6 +101,16 @@
           },
           "type": "array"
         },
+        "skill": {
+          "default": [],
+          "description": "`expSkill`: the skill EXP that completes level `i - 1` (index 0 and 1 unused); the skill EXP gauge of the\nversions before v7 (`flyff_rules::skill_exp`).",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "upitem": {
           "description": "`expUpitem` by column (weapon, helmet, suit, gauntlet, boots, shield) then row `+0..=+10`.",
           "items": {
@@ -118,7 +128,8 @@
         "party",
         "party_skill",
         "upitem",
-        "set_item_avail"
+        "set_item_avail",
+        "skill"
       ],
       "type": "object"
     },

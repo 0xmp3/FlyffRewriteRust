@@ -331,6 +331,11 @@ export interface ExpSection {
   party_skill: [number, number][];
   /** The set-item bonus per number of equipped pieces. */
   set_item_avail: SetItemAvail[];
+  /**
+   * `expSkill`: the skill EXP that completes level `i - 1` (index 0 and 1 unused); the skill EXP gauge of the
+   * versions before v7 (`flyff_rules::skill_exp`).
+   */
+  skill: number[];
   /** `expUpitem` by column (weapon, helmet, suit, gauntlet, boots, shield) then row `+0..=+10`. */
   upitem: number[][];
 }

@@ -202,6 +202,17 @@ pub struct SkillSlot {
     pub skill_id: u32,
     /// Skill level.
     pub level: u32,
+    /// `dwExp`: the skill EXP inside the level (skill EXP versions only, before v7; absent = 0).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub exp: u32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
 }
 
 /// `character_docs.skills`: `slots[SkillPosition]` = `m_aJobSkill[position]`, `null` = unlearned.
@@ -213,6 +224,10 @@ pub struct SkillsDoc {
     pub schema_version: u32,
     /// Length [`MAX_SKILL_JOB`] after [`SkillsDoc::normalize`].
     pub slots: Vec<Option<SkillSlot>>,
+    /// `m_nExp2`, the PXP pool that skill EXP is paid from (skill EXP versions only, before v7; absent = 0). Kept
+    /// in this document, next to the skill EXP it pays for, rather than in a new character column.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub pxp: i64,
 }
 
 impl Default for SkillsDoc {
@@ -220,6 +235,7 @@ impl Default for SkillsDoc {
         Self {
             schema_version: Self::SCHEMA_VERSION,
             slots: vec![None; MAX_SKILL_JOB],
+            pxp: 0,
         }
     }
 }

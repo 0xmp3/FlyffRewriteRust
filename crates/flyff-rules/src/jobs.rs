@@ -149,6 +149,8 @@ pub struct JobSkill {
     pub skill_id: u32,
     /// The skill level.
     pub level: u32,
+    /// `dwExp`: the skill EXP inside the level, before v7 only ([`crate::skill_exp`]); 0 otherwise.
+    pub exp: u32,
 }
 
 impl JobSkill {
@@ -156,6 +158,7 @@ impl JobSkill {
     pub const EMPTY: JobSkill = JobSkill {
         skill_id: NULL_ID,
         level: 0,
+        exp: 0,
     };
 
     /// `true` for an empty slot.
@@ -228,6 +231,7 @@ pub fn fill_job_block(
         if let Some(slot) = table.get_mut(base + i) {
             slot.skill_id = id;
             slot.level = fresh_level(src, id, job, auto_max);
+            slot.exp = 0;
         }
     }
     true
@@ -294,6 +298,7 @@ pub fn init_level_plan(
                 } else {
                     0
                 },
+                exp: 0,
             };
         }
     }

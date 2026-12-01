@@ -88,6 +88,7 @@ pub fn project_tables(src: &Sources<'_>) -> Result<TablesBundle, BundleError> {
             party_skill: e.party_skill.iter().map(|r| [r.exp, r.level]).collect(),
             upitem: e.upitem.iter().map(|col| col.to_vec()).collect(),
             set_item_avail: e.set_item_avail.clone(),
+            skill: e.skill.clone(),
         },
         guild: GuildSection {
             levels: g

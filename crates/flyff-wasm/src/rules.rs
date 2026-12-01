@@ -1020,7 +1020,11 @@ fn skill_table_from_words(words: &[u32], what: &str) -> Result<SkillTable, Rules
     let mut table = EMPTY_SKILLS;
     let (pairs, _) = words.as_chunks::<2>();
     for (slot, &[skill_id, level]) in table.iter_mut().zip(pairs) {
-        *slot = JobSkill { skill_id, level };
+        *slot = JobSkill {
+            skill_id,
+            level,
+            exp: 0,
+        };
     }
     Ok(table)
 }

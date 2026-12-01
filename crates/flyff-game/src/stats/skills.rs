@@ -26,6 +26,7 @@ pub fn do_use_skill_point_ntf(skills: &SkillTable, skill_points: i32) -> pb::DoU
             .map(|s| pb::Skill {
                 skill_id: s.skill_id,
                 level: s.level,
+                exp: s.exp,
             })
             .collect(),
         skill_point: skill_points,

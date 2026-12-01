@@ -41,6 +41,7 @@ pub mod progression;
 pub mod regen;
 pub mod sets;
 pub mod skill;
+pub mod skill_exp;
 pub mod skill_points;
 pub mod sm;
 pub mod social;

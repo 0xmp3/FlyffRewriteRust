@@ -144,6 +144,11 @@ export interface StatusView {
   readonly fpMax: number;
   /** `exp * 10000 / maxExp` (integer, `rules.expPercentX100`): the EXP gauge and its percent text. */
   readonly expPercentX100: number;
+  /**
+   * Before v7 (the skill EXP versions): `m_nExp2 * 10000 / expCharacter[level].nExp2`, drawn on the second small gauge (the v6
+   * status window's "Pxp." bar) instead of the rest bonus; `undefined` otherwise.
+   */
+  readonly pxpPercentX100?: number;
   /** The guild-house rest bonus in px of the AEXP gauge (`GuildHouse->m_nExtraExp`, 0 = none). */
   readonly restPoint: number;
   /** `features.remove_bt_exp = false`: the percent text of the rest bonus is drawn (the gauge always is). */

@@ -178,7 +178,8 @@ export class WndStatus extends WndNeuz {
     // the rest bonus: its value is already a width in px; 1..8 px are drawn as 9 (`MakeGaugeVertex` needs two slices)
     const width = this.#rects ? this.#rects.rest.r - this.#rects.rest.l : 0;
     const rest = v.restPoint > 0 && v.restPoint < 9 ? 9 : v.restPoint;
-    this.#rest?.set(Math.min(rest, width), width);
+    if (v.pxpPercentX100 !== undefined) this.#rest?.set(v.pxpPercentX100, 10000);
+    else this.#rest?.set(Math.min(rest, width), width);
     this.#expStop?.setVisible(v.expStopFeature);
     this.#expStop?.setCheck(v.expStopped);
     this.#paintTexts();

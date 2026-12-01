@@ -189,6 +189,8 @@ message PlayerSelf {
   repeated sint32 honor_progress = 36 [(flyff.legacy_type) = "i32[150]"];
   uint32 id_campus = 37 [(flyff.legacy_type) = "u32"];
   sint32 campus_point = 38 [(flyff.legacy_type) = "i32"];
+  // m_nExp2, the PXP pool of the skill EXP versions (before v7, gameplay.game_version); 0 otherwise
+  sint64 pxp = 100 [(flyff.js_safe_number) = true];
 }
 
 // Player METHOD_EXCLUDE_ITEM part: every other player (ref/08 section 7.5.4).
@@ -254,6 +256,8 @@ message Skill {
   // NULL_ID (0xFFFFFFFF) verbatim for empty slots
   uint32 skill_id = 1 [(flyff.legacy_type) = "u32"];
   uint32 level = 2 [(flyff.legacy_type) = "u32"];
+  // dwExp: the skill EXP inside the level, before v7 only (gameplay.game_version); 0 otherwise
+  uint32 exp = 100;
 }
 
 // SHORTCUT (ref/07a section 13, ref/08 section 12.10).

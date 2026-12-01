@@ -28,6 +28,8 @@ export const SLOT_HERO = 44;
 export interface SkillSlot {
   readonly skillId: number;
   readonly level: number;
+  /** `dwExp`: the skill EXP inside the level, before v7 only (the skill EXP versions); absent = 0. */
+  readonly exp?: number;
 }
 
 export const EMPTY_SLOT: SkillSlot = { skillId: NULL_ID, level: 0 };

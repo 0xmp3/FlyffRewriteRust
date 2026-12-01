@@ -2300,6 +2300,12 @@ impl From<pb::SetActionPoint> for pb::server_msg::Msg {
     }
 }
 
+impl From<pb::SetSkillExp> for pb::server_msg::Msg {
+    fn from(v: pb::SetSkillExp) -> Self {
+        Self::SetSkillExp(v)
+    }
+}
+
 impl From<pb::DuelRequestNtf> for pb::server_msg::Msg {
     fn from(v: pb::DuelRequestNtf) -> Self {
         Self::DuelRequestNtf(v)

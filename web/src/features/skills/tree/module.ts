@@ -74,6 +74,7 @@ import {
   applyInitSkillPoint,
   applyJobChanged,
   applySetExperience,
+  applySetSkillExp,
   applySpawn,
 } from './reducers';
 import { defineSkillTreeStore, type SkillTreeStore } from './store';
@@ -315,6 +316,9 @@ export const skillTreeModule: FeatureModule = {
       table: () => tree().server,
       param: dstParam,
       reuseMs: (id) => reuse?.(id) ?? 0,
+      // before v7 the tooltip shows the skill EXP of the level (`expSkill`)
+      skillExp: () =>
+        ctx.features.gameplay.game_version < 7 ? ctx.bundles.get('tables')?.exp.skill : undefined,
     });
 
     // ---- the taskbar's view of the skills ----------------------------------------------------------------------------------------
@@ -471,6 +475,18 @@ export const skillTreeModule: FeatureModule = {
         );
       }
     });
+    // before v7: a use gained skill EXP (paid with PXP) or completed a level; the level-up says so like `CmdSetSkillLevel`
+    fc.net.on('setSkillExp', (m) => {
+      const next = applySetSkillExp(store.getState(), m.skillId, m.level, m.exp);
+      if (next) store.setState(next);
+      const pxp = Number(m.pxp);
+      if (selfStore.getState().pxp !== pxp) selfStore.setState({ pxp });
+      const name = m.levelUp ? ctx.data?.skill(m.skillId)?.name : undefined;
+      if (name !== undefined) {
+        const text = formatTemplate(fc.texts.text(TID_GAME_SKILLLEVELUP), [name, m.level]);
+        fullUi(ctx)?.chat.putString(text, null, fc.texts.textColor(TID_GAME_REAPSKILL), SYSTEM_CHAT);
+      }
+    });
     // `SetSkillLevel` (another player's skill level) is read and ignored (KEEP, ref/09a §5.6)
     fc.net.on('setExperience', (m, objId) => {
       if (!isSelf(objId)) return;
@@ -528,6 +544,11 @@ export const skillTreeModule: FeatureModule = {
       return fullUi(ctx)?.skills.heroSkillUp()?.setJewel(item.objId) ?? false;
     });
 
+    // the harness's F-key press: the skill of a job slot on the current target (`useSkillShortcut`)
+    addProbeMember(ctx, 'skillUse', (slot: number) => {
+      ctx.input.skills?.useSkillShortcut(slot);
+      return true;
+    });
     addProbeMember(ctx, 'skillTree', () => {
       const t = tree();
       const v = view.get();
@@ -545,6 +566,7 @@ export const skillTreeModule: FeatureModule = {
           id: s.skillId,
           level: s.level,
           serverLevel: s.serverLevel,
+          exp: t.server[s.index]?.exp ?? 0,
           learnable: s.learnable,
           name: ctx.data?.skill(s.skillId)?.name ?? '',
         })),

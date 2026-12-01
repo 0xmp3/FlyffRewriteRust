@@ -262,6 +262,10 @@ fn on_hit(cx: &mut ActionCx<'_>, attacker: ObjId, count: i32, frame: u64, shot_i
     let mut out = Out::new();
     if let Some(m) = cx.arb.w.store.mover_mut(attacker) {
         pay_magic(m, core, add, &mut out);
+        // before v7 the first shot of a magic skill gains its skill EXP (v5 MoverActEvent.cpp:1147)
+        if count == 0 {
+            super::exp::on_use(m, core, prop.id, &mut out);
+        }
         set_cooldown(Some(m), prop, add, now);
     }
     cx.arb.fx.extend_out(attacker, out);
@@ -489,6 +493,10 @@ fn run_hit(
     let mut fx = Fx::new();
     if let Some(m) = ctx.worlds.mover_mut(caster) {
         pay_magic(m, &core, add, &mut fx.out);
+        // before v7 the skill EXP of the magic skill (v5 MoverActEvent.cpp:1260)
+        if count == 0 {
+            super::exp::on_use(m, &core, prop.id, &mut fx.out);
+        }
     }
     fx.flush_for(s, ctx, caster);
     match prop.id {

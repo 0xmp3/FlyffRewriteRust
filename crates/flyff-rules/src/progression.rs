@@ -316,6 +316,8 @@ pub struct ProgressState {
     pub angel_exp: i64,
     /// `m_nAngelLevel`.
     pub angel_level: i32,
+    /// `m_nExp2`, before v7 only ([`crate::skill_exp`]): a gain fills it first and only the rest becomes EXP.
+    pub pxp: Option<i64>,
 }
 
 /// One call of `AddExperience`: the raw EXP and the switches (16 §8.2 signature).
@@ -463,8 +465,17 @@ pub fn level_up_math(
             }
             break;
         }
-        // 6: add
-        st.exp = st.exp.wrapping_add(n);
+        // 6: add (before v7 the PXP pool of the level takes its share first, v5 MoverParam.cpp:1306-1312)
+        let to_exp = match st.pxp.as_mut() {
+            Some(pxp) => {
+                let cap = d.exp_row(st.level).map_or(0, |r| r.exp2);
+                let (p, e) = crate::skill_exp::fill_pxp(*pxp, cap, n);
+                *pxp = p;
+                e
+            }
+            None => n,
+        };
+        st.exp = st.exp.wrapping_add(to_exp);
         if outermost {
             out.added = n;
         }

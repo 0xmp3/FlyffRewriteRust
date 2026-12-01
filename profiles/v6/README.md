@@ -83,6 +83,32 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face
   shop refuses a face from 5 (no v6 NPC offers the hair or face shop anyway). Before this, creation offered V15's
   11 faces and faces 6-11 rendered blank; the test character's face 11 was set to 5 in `.dev-v6/data/flyff.db`.
+- **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;
+  ported from the v5 source's `CMover::IncSkillExp`, src:_Common/MoverParam.cpp:1141-1260; every rule gated on
+  `gameplay.game_version < 7`, V15 unchanged):
+  - **PXP**: kill and quest EXP fill the PXP pool of the level first (`expCharacter`'s second column: 1 at level 1,
+    19 at 20, 1 794 at 57), only the rest becomes EXP. A level-up keeps the pool; a death that costs EXP (level 11
+    and above, no blessing) empties it.
+  - **A use**: a melee skill when its motion starts, a magic skill at its first shot (Resurrection never): the level
+    row's `dwExp` PXP is taken and its `dwSkillExp` added to the skill; at `expSkill[level + 1]` (40, 100, 138 ... 12 000)
+    the skill goes up a level and its EXP restarts at 0. Not enough PXP: the skill works and gains nothing. It stops at
+    `dwExpertMax`. Clean Hit: +4 a use at level 1 (free), so level 2 after 10 uses; at level 6 a use costs 1 PXP for +2.
+  - **No skill points**: the job's skills are level 1 from the start (job change, `/level`, and any character at load
+    whose learned skill is at 0); a level-up grants no points. `features.auto_skill_max = false` in `config.env`.
+    Using a skill still needs its character level and prerequisite skill levels (the existing cast checks).
+  - **No job-level cap**: the "two skill levels per job level" block of `IncSkillExp` is compiled out by
+    `__11_MONTH_JOB_PRO`, which this source always defines, so job levels play no part.
+  - **Not ported**: the per-skill switch that stops a skill from gaining (`bStop`, a toggle in the old skill window and
+    its packet); every skill gains. The `skillExpRate` factor (`__CONSTANT0401`) was off.
+  - Wire (fork-only additions): `SetSkillExp` (ext 0xFE000041, v5 `SNAPSHOTTYPE_SETSKILLEXP`: skill, level, EXP, PXP,
+    level-up), `pxp` on `SetExperience` and `PlayerSelf`, `exp` on `Skill`. Stored in the `skills` document (`exp` per
+    slot, `pxp`), no new column.
+  - Client: the status window's second small gauge (the rest bonus in V15) shows PXP with its percent, as the v6
+    window's "Pxp." bar did; the skill tooltip has an `EXP : 45.00%` line (`MAX` at the maximum); the level-up says so
+    in the chat like a GM skill level. The old skill window (`APP_SKILL`) itself is part of the v6 windows piece.
+  - **Verified** with `scenario skill-exp-v6` (about 1.5 minutes): the 18 skills at level 1 after `/level mercenary 20`
+    and no points; kills filling PXP (0 -> 18 of 19); Clean Hit +4 a use and level 2 after 10 hits; level 6 costing 1
+    PXP for +2; skill EXP and PXP kept over a relog. The death PXP clear is not checked in game.
 - **Power-dice upgrades** (`gameplay.game_version = 6` from `config.env`; rules in `crates/flyff-rules/src/item/dice.rs`,
   ported from the `__VER < 8` branches of `OnEnchant`): Die 4 up to +4, Die 6 from +5, Die 12 at any level, max +10;
   odds per 1000 (`{900, 850, 800, 600, 450, 300, 200, 100, 50, 20}`, Die 12 `{1000, 1000, 900, 750, 550, 400, 250,
@@ -106,7 +132,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   `gameplay.game_version`, V15 unchanged):
   - death penalty hard-coded by level (`GetDieDecExp`): revive with 80/60/50/40/30 % HP (levels 1/2/≤5/≤10/above),
     lose 2 % of the next level's EXP at 11-15 and 3 % above, nothing up to 10; an active blessing (`SM_REVIVAL`) spares
-    the loss and is used up. The PXP clear from level 6 waits for skill EXP; the karma factor for the karma system.
+    the loss and is used up. A loss also empties PXP (skill EXP above); the karma factor waits for the karma system.
   - the Resurrection scroll costs no EXP and restores 80..30 % HP up to level 15, only 10 % above (no last `else`).
   - after death (below the EXP of the last penalty): kill EXP x1.5 and critical +22; below 30 % HP: critical up to +22
     and kill EXP up to +20 % (solo and party shares).

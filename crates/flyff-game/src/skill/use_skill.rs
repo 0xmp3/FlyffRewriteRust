@@ -877,6 +877,8 @@ fn start_effects(
             if mp > 0 {
                 inc_mp(m, core, mp.wrapping_neg(), &mut out);
             }
+            // before v7 a melee skill gains its skill EXP now (v5 MoverSkill.cpp:593)
+            super::exp::on_use(m, core, prop.id, &mut out);
         }
         if prop.skill_type == KT_MAGIC && req_mp(&dst, add.req_mp) == REQ_ALL {
             let (fp, mp) = (m.mv.fp, m.mv.mp);

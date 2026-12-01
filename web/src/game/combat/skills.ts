@@ -472,6 +472,9 @@ export function registerSkillHandlers(ctx: ClientContext): SkillRuntime {
   registry.on('cmdSetSkillLevel', Phase.Core, OWNER, (_id, m) => {
     rt.setLevel(m.skillId, m.level);
   });
+  registry.on('setSkillExp', Phase.Core, OWNER, (_id, m) => {
+    if (m.levelUp) rt.setLevel(m.skillId, m.level);
+  });
   // `SetSkillLevel` (another player's visible level) is read and ignored (KEEP, ref/09a 5.6)
 
   // ---- animation speed of the caster ------------------------------------------------------------------------------------------

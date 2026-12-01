@@ -50,6 +50,7 @@ pub fn add_change_job(m: &mut Mover, c: &StatsCore, job: i32) -> bool {
         return false;
     }
     m.mv.job = job;
+    crate::skill::exp::unlock_levels(m, c);
     true
 }
 
@@ -63,6 +64,7 @@ pub fn job_changed_self(job: i32, skills: &SkillTable) -> pb::JobChanged {
             .map(|s| pb::Skill {
                 skill_id: s.skill_id,
                 level: s.level,
+                exp: s.exp,
             })
             .collect(),
     }
@@ -85,6 +87,7 @@ pub fn job_changed_observer(c: &StatsCore, job: i32, skills: &SkillTable) -> pb:
             .map(|s| pb::Skill {
                 skill_id: s.skill_id,
                 level: s.level,
+                exp: s.exp,
             })
             .collect(),
     }
@@ -148,7 +151,13 @@ pub fn apply_init_level(
         if gamma {
             pr.exp = 0;
         }
+        // no skill points before v7 (the skills level up with use)
+        if crate::skill::exp::enabled(c) {
+            pr.skill_points = 0;
+            pr.skill_level_total = 0;
+        }
     }
+    crate::skill::exp::unlock_levels(m, c);
     // the pools at the new maxima (silently: the forced absolute messages end the sequence)
     refresh_sim_params(m, c);
     fill_pools_silent(m, c);

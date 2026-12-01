@@ -3,8 +3,8 @@
 //! The power dice and the dice piercing are in [`crate::item::dice`].
 //!
 //! - **Death penalty** (`GetDieDecExp`, src:_Common/Mover.cpp:7111-7118, before v8): hard-coded by level instead of
-//!   `DiePenalty.inc` ([`die_dec_exp`]). The PXP clear flag is reported but has nothing to clear until the skill
-//!   EXP system exists.
+//!   `DiePenalty.inc` ([`die_dec_exp`]). A loss (level 11 and above, no blessing) also empties PXP before v7
+//!   ([`crate::skill_exp`]); levels 6-10 lose nothing, so their PXP clear flag never acts.
 //! - **Revival HP** (before `__S_9_ADD`): the lodestar revival restores the penalty's rate (0.8 at level 1 down to
 //!   0.3), the resurrection scroll its own table, which stops at level 15 and leaves 0.1 above
 //!   ([`scroll_revival_rate`], src:WORLDSERVER/DPSrvr.cpp:994-1003); v9 made both 0.2.

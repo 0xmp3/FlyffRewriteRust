@@ -95,6 +95,9 @@ pub struct Progression {
     pub angel_exp: i64,
     /// `m_nAngelLevel`.
     pub angel_level: i32,
+    /// `m_nExp2`: the PXP pool of the skill EXP versions (before v7, `flyff_rules::skill_exp`); stored in the
+    /// `skills` document.
+    pub pxp: i64,
 }
 
 impl Default for Progression {
@@ -113,6 +116,7 @@ impl Default for Progression {
             fame: 0,
             angel_exp: 0,
             angel_level: 0,
+            pxp: 0,
         }
     }
 }
@@ -122,7 +126,15 @@ impl Progression {
     /// document keeps them).
     pub fn job_skills_from_doc(doc: &SkillsDoc) -> [JobSkill; MAX_SKILL_JOB] {
         std::array::from_fn(|i| match doc.slots.get(i).copied().flatten() {
-            Some(SkillSlot { skill_id, level }) => JobSkill { skill_id, level },
+            Some(SkillSlot {
+                skill_id,
+                level,
+                exp,
+            }) => JobSkill {
+                skill_id,
+                level,
+                exp,
+            },
             None => JobSkill::EMPTY,
         })
     }
@@ -137,9 +149,11 @@ impl Progression {
                     (!s.is_empty()).then_some(SkillSlot {
                         skill_id: s.skill_id,
                         level: s.level,
+                        exp: s.exp,
                     })
                 })
                 .collect(),
+            pxp: self.pxp,
             ..SkillsDoc::default()
         }
     }

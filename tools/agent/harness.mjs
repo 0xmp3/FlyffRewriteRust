@@ -845,7 +845,19 @@ async function serve() {
         appendFileSync(liveLog, `${t}s ${msg}${data === undefined ? '' : ' ' + JSON.stringify(data)}\n`);
       };
       try {
-        const result = await mod.default({ ...h, log, sleep, settle, page }, { pos: pos.slice(1), flags });
+        // `page` is a getter: `relog` opens a fresh page, and a scenario that relogs must see the new one
+        const result = await mod.default(
+          {
+            ...h,
+            log,
+            sleep,
+            settle,
+            get page() {
+              return page;
+            },
+          },
+          { pos: pos.slice(1), flags },
+        );
         return { scenario: pos[0], pass: true, ms: Date.now() - started, steps, result };
       } catch (e) {
         const shot = await h.shot({ pos: [`fail-${pos[0]}`] }).catch(() => null);

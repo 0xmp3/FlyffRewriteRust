@@ -31,6 +31,17 @@ export interface SkillTooltipDeps {
   param(dst: number, base: number): number;
   /** `GetReuseDelay(slot)`: the remaining reuse delay of a skill in ms, `0` = ready. */
   reuseMs?(skillId: number): number;
+  /** Before v7 (the skill EXP versions): `expSkill`, for the skill EXP line; `undefined` otherwise. */
+  skillExp?(): readonly number[] | undefined;
+}
+
+/** The skill EXP of a level as the old skill window showed it: `MAX` at `dwExpertMax`, else the percent of `expSkill[level + 1]`. */
+export function skillExpText(level: number, exp: number, maxLevel: number, table: readonly number[]): string {
+  if (level >= maxLevel) return 'MAX';
+  const need = table[level + 1] ?? 0;
+  if (need <= 0) return '0.00%';
+  const x100 = Math.min(9999, Math.trunc((exp * 10000) / need));
+  return `${String(Math.trunc(x100 / 100))}.${String(x100 % 100).padStart(2, '0')}%`;
 }
 
 /** `GetAddSkillProp(subDefine, level)`: the row of one skill level (`Project.cpp:912`). */
@@ -85,6 +96,11 @@ export function createSkillComposer(deps: SkillTooltipDeps): SkillTooltipCompose
     let s = active
       ? `${NAME_COLOR}${prop.name}   Lv ${String(shown)}#nb#nc`
       : `${NAME_COLOR}${prop.name}#nb#nc`;
+    const expTable = deps.skillExp?.();
+    if (expTable && own && active) {
+      s += `
+EXP : ${skillExpText(own.level, own.exp ?? 0, prop.expert_max, expTable)}`;
+    }
     if (add.req_mp >>> 0 !== NULL_ID) {
       s += `\nMP : ${String(reducedCost(add.req_mp, deps.param(DST_MP_DEC_RATE, 0)))}`;
     }

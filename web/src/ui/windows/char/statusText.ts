@@ -114,7 +114,10 @@ export function statusTexts(o: {
   const exp = expPercentText(view.expPercentX100);
   const x = rects.hp.r - 7;
   put(x - Math.trunc(exp.length * 5.8), rects.exp.t, exp);
-  if (view.restText) {
+  if (view.pxpPercentX100 !== undefined) {
+    const pxp = expPercentText(view.pxpPercentX100);
+    put(x - Math.trunc(pxp.length * 5.8), rects.rest.t, pxp);
+  } else if (view.restText) {
     const rest = `${String(view.restPoint)}%`;
     put(x - Math.trunc(rest.length * 5.8), rects.rest.t, rest);
   }

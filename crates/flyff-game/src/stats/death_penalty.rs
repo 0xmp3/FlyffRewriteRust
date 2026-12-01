@@ -63,15 +63,15 @@ pub fn apply(
         return 0.0;
     }
     let level = m.mv.level;
-    // before v8 the penalty is hard-coded by level (`flyff_rules::early::die_dec_exp`); its PXP clear waits for
-    // the skill EXP system
+    // before v8 the penalty is hard-coded by level (`flyff_rules::early::die_dec_exp`); with skill EXP (before
+    // v7) a loss also empties PXP (`DecExperiencePercent(fDecExp, bPxpClear, ...)`)
     let early = flyff_rules::early::before_v8(c.cfg.game_version);
-    let (rate, mut dec) = if early {
-        let (rate, dec, _pxp_clear) = flyff_rules::early::die_dec_exp(level);
-        (rate, dec)
+    let (rate, mut dec, pxp_clear) = if early {
+        let (rate, dec, pxp_clear) = flyff_rules::early::die_dec_exp(level);
+        (rate, dec, pxp_clear && crate::skill::exp::enabled(c))
     } else {
         let (rate, dec, _level_down) = die_penalty_rates(&c.rules, level);
-        (rate, dec)
+        (rate, dec, false)
     };
     let flags = m.player().map(|p| p.death_flags).unwrap_or_default();
     if flags.last_pk || flags.guild_combat {
@@ -108,6 +108,9 @@ pub fn apply(
             let loss = death_exp_loss(next_exp(&c.rules, level), dec);
             if let Some(p) = m.player_mut() {
                 p.progression.exp = exp_after_loss(level, p.progression.exp, loss);
+                if pxp_clear {
+                    p.progression.pxp = 0;
+                }
             }
         }
         if transfer {

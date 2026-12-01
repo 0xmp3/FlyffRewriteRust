@@ -216,6 +216,7 @@ pub fn player_self(m: &Mover, now: GameMs) -> Option<pb::PlayerSelf> {
         fxp: p.progression.flight_exp,
         gold: u32::try_from(p.items.gold).unwrap_or(0),
         exp: p.progression.exp,
+        pxp: p.progression.pxp,
         skill_level: p.progression.skill_level_total,
         skill_point: p.progression.skill_points,
         death_exp: p.progression.death_exp,
@@ -240,6 +241,7 @@ pub fn player_self(m: &Mover, now: GameMs) -> Option<pb::PlayerSelf> {
             .map(|s| pb::Skill {
                 skill_id: s.skill_id,
                 level: s.level,
+                exp: s.exp,
             })
             .collect(),
         cheer_point: u32::try_from(p.social.cheer_points).unwrap_or(0),

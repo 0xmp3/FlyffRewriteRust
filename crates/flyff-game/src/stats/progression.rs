@@ -316,6 +316,7 @@ pub fn add_experience(
         death_level: p.progression.death_level,
         angel_exp: p.progression.angel_exp,
         angel_level: p.progression.angel_level,
+        pxp: crate::skill::exp::enabled(c).then_some(p.progression.pxp),
     };
     let tier = Tier::of(&c.rules, m.mv.job);
     let factor = if first_call && multiply {
@@ -347,6 +348,9 @@ pub fn add_experience(
         p.progression.exp = st.exp;
         p.progression.stat_points = st.stat_points;
         p.progression.angel_exp = st.angel_exp;
+        if let Some(pxp) = st.pxp {
+            p.progression.pxp = pxp;
+        }
         p.progression.max_level = p
             .progression
             .max_level
@@ -368,7 +372,8 @@ pub fn add_experience(
         }
         if tier.master {
             master_skill_levels.push(step.level);
-        } else if !tier.hero {
+        } else if !tier.hero && !crate::skill::exp::enabled(c) {
+            // (no skill points before v7: the skills level up with use)
             sp_granted += add_skill_points(m, c, skill_points_on_level(step.level));
         }
     }
@@ -397,6 +402,7 @@ pub fn emit_experience(m: &Mover, out: &mut Out) {
         skill_point: p.progression.skill_points,
         death_exp: p.progression.death_exp,
         death_level: u32::try_from(p.progression.death_level).unwrap_or(0),
+        pxp: p.progression.pxp,
     });
 }
 

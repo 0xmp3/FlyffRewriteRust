@@ -838,6 +838,10 @@ pub struct ExpSection {
     pub upitem: Vec<Vec<i32>>,
     /// The set-item bonus per number of equipped pieces.
     pub set_item_avail: Vec<SetItemAvail>,
+    /// `expSkill`: the skill EXP that completes level `i - 1` (index 0 and 1 unused); the skill EXP gauge of the
+    /// versions before v7 (`flyff_rules::skill_exp`).
+    #[serde(default)]
+    pub skill: Vec<u32>,
 }
 
 /// The guild tables.

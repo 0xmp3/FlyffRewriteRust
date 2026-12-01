@@ -16,8 +16,14 @@ import {
 import type { SkillTreeState } from './store';
 
 /** The slots of a wire list (`Skill{skill_id, level}`): padded or cut to 45, an empty entry is `NULL_ID / 0`. */
-export function tableFromWire(skills: readonly Pick<Skill, 'skillId' | 'level'>[]): SkillSlot[] {
-  return normalizeTable(skills.map((s) => ({ skillId: s.skillId >>> 0, level: s.level >>> 0 })));
+export function tableFromWire(
+  skills: readonly (Pick<Skill, 'skillId' | 'level'> & { exp?: number })[],
+): SkillSlot[] {
+  return normalizeTable(
+    skills.map((s) =>
+      s.exp ? { skillId: s.skillId >>> 0, level: s.level >>> 0, exp: s.exp >>> 0 } : { skillId: s.skillId >>> 0, level: s.level >>> 0 },
+    ),
+  );
 }
 
 /** The server table / points changed: the local copy is dropped (`InitItem`), nothing is selected. */
@@ -104,6 +110,22 @@ export function applyCmdSetSkillLevel(
   if (at < 0) return null;
   const next = s.tree.server.slice();
   next[at] = { skillId, level };
+  return reloaded(s, next, s.tree.serverSp);
+}
+
+/**
+ * `SetSkillExp{skill, level, exp}` (before v7): a use gained skill EXP or completed a level. An unknown skill changes nothing.
+ */
+export function applySetSkillExp(
+  s: SkillTreeState,
+  skillId: number,
+  level: number,
+  exp: number,
+): SkillTreeState | null {
+  const at = s.tree.server.findIndex((x) => x.skillId === skillId);
+  if (at < 0) return null;
+  const next = s.tree.server.slice();
+  next[at] = { skillId, level, exp };
   return reloaded(s, next, s.tree.serverSp);
 }
 

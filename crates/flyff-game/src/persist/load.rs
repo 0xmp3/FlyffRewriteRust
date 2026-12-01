@@ -43,11 +43,16 @@ pub struct LoadReport {
 pub struct LoadOptions {
     /// `gameplay.max_pack_item`.
     pub max_pack: u16,
+    /// The skill EXP rules apply (`gameplay.game_version < 7`): a learned skill at level 0 becomes level 1.
+    pub skill_exp: bool,
 }
 
 impl Default for LoadOptions {
     fn default() -> Self {
-        LoadOptions { max_pack: 9999 }
+        LoadOptions {
+            max_pack: 9999,
+            skill_exp: false,
+        }
     }
 }
 
@@ -110,6 +115,9 @@ pub fn apply_character_load(
             stripped = format_args!("{:#x}", report.gm_modes_stripped),
             "load: GM-only mode bits stripped from a non-GM"
         );
+    }
+    if opts.skill_exp {
+        crate::skill::exp::unlock(&mut built.mover);
     }
     for h in hooks.iter_mut() {
         h.after_load(&mut built.mover, load, gd);

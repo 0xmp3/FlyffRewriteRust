@@ -2,4 +2,4 @@
 
 /// Hash of all `.proto` sources: first 16 hex chars of blake3 over every `proto/**/*.proto`
 /// sorted by path (`path 0x00 content 0x00`, LF line ends); sent in `Hello.proto_hash` (11 section 4.4).
-pub const PROTO_HASH: &str = "9a9b1fe85de90976";
+pub const PROTO_HASH: &str = "9aefd410abc8cefd";

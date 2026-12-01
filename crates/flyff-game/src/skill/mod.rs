@@ -31,6 +31,7 @@ pub mod apply;
 pub mod area;
 pub mod cast;
 pub mod ctrl;
+pub mod exp;
 pub mod hardcoded;
 pub mod monster;
 pub mod points;

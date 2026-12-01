@@ -523,6 +523,7 @@ message ServerMsg {
     CommonSkill common_skill = 235;
     EndSkillQueueNtf end_skill_queue_ntf = 236;
     SetActionPoint set_action_point = 237;
+    SetSkillExp set_skill_exp = 238;
     // END skill.proto
     // BEGIN pvp.proto (tags 256..287)
     // reserved 268 to 270 (was WantedListNtf, WantedInfoNtf, WantedNameNtf)
