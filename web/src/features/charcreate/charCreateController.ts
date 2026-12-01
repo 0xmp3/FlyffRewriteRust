@@ -1,7 +1,7 @@
 // The character creation controller (Plan/45 §5, WP-CFEAT-04; 12 §9, ref/02 §7.2): the `CharCreateView` /
 // `CharCreateActions` behind `WndCreateChar`.
 //
-// State: sex (initial female), hair mesh 0..9 and head mesh 0..10 (random initial values, arrows with wrap-around), skin
+// State: sex (initial female), hair mesh 0..9 and head mesh 0..10 (v6: 0..4 and 0..4, `creationMeshes`; random initial values, arrows with wrap-around), skin
 // set fixed 0. The preview subject: the default hair colour of the shared rule (`lobbyRules.defaultHairColor`) and the
 // Vagrant starter set of the `tables.job_items` row by sex.
 //
@@ -37,6 +37,15 @@ const noEquipment = (): ReturnType<typeof starterEquipment> => new Map();
 /** `MAX_BASE_HAIR`, `MAX_DEFAULT_HEAD` (`defineNeuz.h:1134-1137`): hair meshes 0..9, head meshes 0..10. */
 export const HAIR_MESHES = 10;
 export const HEAD_MESHES = 11;
+
+/**
+ * The hair and head meshes creation offers in `gameplay.game_version` (`flyff_rules::appearance::appearance_limits`,
+ * which the lobby checks): v6 and earlier 5 and 5 (the v6 `MAX_BASE_HAIR 5`, `MAX_HEAD 5`; five head models per sex),
+ * later versions `HAIR_MESHES` and `HEAD_MESHES`.
+ */
+export function creationMeshes(gameVersion: number): { hair: number; head: number } {
+  return gameVersion <= 6 ? { hair: 5, head: 5 } : { hair: HAIR_MESHES, head: HEAD_MESHES };
+}
 /** `SEX_FEMALE`: the initial sex of the window. */
 export const INITIAL_SEX = 1;
 
@@ -64,6 +73,7 @@ export function createCharCreateController(
   const ctx = fc.app;
   const random = deps.random ?? ((n: number) => Math.floor(Math.random() * n));
   const local = localState({ sex: INITIAL_SEX, hairMesh: 0, headMesh: 0 });
+  const meshes = (): { hair: number; head: number } => creationMeshes(ctx.features.gameplay.game_version);
   const session = ctx.stores.sessionStore;
   const partsOf = (id: number): number | undefined => ctx.data?.item(id)?.parts;
 
@@ -182,10 +192,10 @@ export function createCharCreateController(
       local.set({ sex: sex === 0 ? 0 : 1 });
     },
     stepHair: (d) => {
-      local.set({ hairMesh: wrap(local.get().hairMesh + d, HAIR_MESHES) });
+      local.set({ hairMesh: wrap(local.get().hairMesh + d, meshes().hair) });
     },
     stepHead: (d) => {
-      local.set({ headMesh: wrap(local.get().headMesh + d, HEAD_MESHES) });
+      local.set({ headMesh: wrap(local.get().headMesh + d, meshes().head) });
     },
     ok,
     cancel: () => {
@@ -203,8 +213,8 @@ export function createCharCreateController(
       if (ui.wm.isOpen(APP_CREATE_CHAR)) return;
       local.set({
         sex: INITIAL_SEX,
-        hairMesh: random(HAIR_MESHES),
-        headMesh: random(HEAD_MESHES),
+        hairMesh: random(meshes().hair),
+        headMesh: random(meshes().head),
       });
       ui.wm.open(APP_CREATE_CHAR, () => new WndCreateChar(model, actions, previewPortOf(ctx)));
     },

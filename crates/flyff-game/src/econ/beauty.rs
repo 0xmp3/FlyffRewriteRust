@@ -1,7 +1,8 @@
 //! The beauty shop (Plan/19 §7.8, WP-ECON-02; ref/07b §6; src:WORLDSERVER/DPSrvr.cpp:4558, 4952-5008,
 //! _Common/Mover.cpp:651-690): `SetHairReq` and `ChangeFaceReq`.
 //!
-//! * **VR-026.** A hair mesh `>= 10` (`MAX_HAIR`) and a face `>= 11` (`MAX_HEAD`) are ignored; with a coupon
+//! * **VR-026.** A hair mesh `>= 10` (`MAX_HAIR`) and a face `>= 11` (`MAX_HEAD`; 5 in v6,
+//!   `flyff_rules::appearance::appearance_limits`) are ignored; with a coupon
 //!   the coupon item is looked up and checked *before* anything changes (the original set the hair mesh
 //!   first and then bailed out of a missing coupon); without a coupon the gold is checked first.
 //! * **VR-001.** The request changes the session's own character, whatever ids the payload carries (the
@@ -31,7 +32,7 @@ use flyff_common::defs::neuz::{CHANGE_FACE_COST, MAX_HAIR, MAX_HEAD};
 use flyff_common::defs::text::{TID_GAME_LACKMONEY, TID_GAME_WARNNING_COUPON};
 use flyff_db::audit::ev;
 use flyff_proto::pb;
-use flyff_rules::appearance::set_hair_color;
+use flyff_rules::appearance::{appearance_limits, set_hair_color};
 use flyff_rules::item::hair_cost;
 use serde_json::json;
 
@@ -142,7 +143,9 @@ pub fn on_change_face(
     let Ok(face) = u8::try_from(msg.face) else {
         return;
     };
-    if u32::from(face) >= MAX_HEAD {
+    if u32::from(face) >= MAX_HEAD
+        || u32::from(face) >= appearance_limits(ctx.cfg.rules.gameplay.game_version).head
+    {
         return;
     }
     let core = svc.items.handle();
