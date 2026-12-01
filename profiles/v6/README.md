@@ -79,7 +79,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
   - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
     without v9's 10 % cut.
-  - player shops: 30 slots, price at most 1000 x the NPC price (the client says `TID_GAME_LIMITSELL`), a buyer short of
+  - player shops: 30 slots, price at most 1000 x the NPC price (the client says `TID_GAME_LIMITSELL`; v5 checked 100 x,
+    V15's pre-v8 branch 1000 x, the packed v6 `Neuz.exe` cannot tell, and the "100 times" text was never updated even in
+    V15: 1000 x kept by the user's choice, 2026-12-01; an item with NPC price 0 cannot be offered), a buyer short of
     money buys as many as he can pay for, no "3 m from an NPC" rule (v9). The client shows the pre-v8 window
     (`APP_VENDOREX`, 256 x 320, "Player Shop"; `AppletRegistry.versionApp` maps the start menu's `APP_VENDOR_REVISION`
     to it): 30 icons in six columns with no name or price beside them (the price is in the tooltip), the price window
