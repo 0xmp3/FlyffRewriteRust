@@ -82,6 +82,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - player shops: 30 slots on the server (the web client still shows V15's 20-slot window), price at most 1000 x the
     NPC price (the client says `TID_GAME_LIMITSELL`), a buyer short of money buys as many as he can pay for, no
     "3 m from an NPC" rule (v9).
+  - monster AI (`__AI_0509`): gives up after 20 s without landing an attack, the only leash is 120 m from the target,
+    no switch to the next party member, no retreat from safety zones, no full heal on the way home, a returning
+    monster can be hit and counters after 5 s, an idle monster warps home after 10 s. Not ported: the v9 speed
+    model (monster speed halved, x2 chase / x2.66 return factors; v6 had neither), PATROL states (absent in Rust).
   - Verified in game with `scenario early-death` (death and revival by level); the rest is unit-tested.
   - Not yet: penya on the ground (`DROPGOLD`, needs a new wire message and `buf` for the proto generation).
 - **Known bug (client, any version):** after `/InvenClear` the first created item gets object id 0, which the client
