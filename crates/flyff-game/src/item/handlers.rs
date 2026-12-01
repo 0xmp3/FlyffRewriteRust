@@ -510,6 +510,33 @@ pub fn on_drop_gold(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, m
             m.core.layer,
         )
     };
+    let Some(seed) = spawn_gold_seed(svc, ctx, who, amount, pos, world, layer, &mut fx) else {
+        return;
+    };
+    if limited {
+        fx.text(TID_GAME_LIMITMONEY);
+    }
+    fx.audit(ev::ITEM_DROP, json!({ "gold": amount, "seed": seed }));
+    fx.flush(svc, ctx, who);
+}
+
+/// The second half of `CMover::DropGold` (`MoverEquip.cpp:2649-2700`; the caller has checked the state and that
+/// `1 <= amount <= gold`): a gold seed by amount (the `dwAbilityMax` steps of `II_GOLD_SEED1..4`) appears at `pos`,
+/// unowned, and the penya leaves the purse. Returns the seed, `None` when the item could not be placed. Also the
+/// penya a chaotic PK victim drops (`SubPK`, `bPK = TRUE`, no 30 000 cap).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_gold_seed(
+    svc: &mut Services,
+    ctx: &mut GameCtx<'_>,
+    who: PlayerRef,
+    amount: i64,
+    pos: Vec3,
+    world: flyff_common::WorldId,
+    layer: flyff_common::LayerId,
+    fx: &mut Fx,
+) -> Option<u32> {
+    let core = svc.items.handle();
+    let env = core.env(ctx.clock.unix_ms.to_unix_time());
     let seed_of = |id: u32| env.data().item(id).map_or(0, |p| i64::from(p.ability_max));
     let seed = if amount <= seed_of(II_GOLD_SEED1) {
         II_GOLD_SEED1
@@ -532,14 +559,10 @@ pub fn on_drop_gold(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, m
     };
     let drop = ItemDrop::gold_seed(seed, amount as i32, pos, angle, meta);
     if ctx.worlds.spawn_item(world, layer, drop).is_err() {
-        return;
+        return None;
     }
     if let Some(m) = ctx.worlds.player_mut(who.0) {
-        super::gold::core::add_gold(m, &env, -amount, true, &mut fx);
+        super::gold::core::add_gold(m, &env, -amount, true, fx);
     }
-    if limited {
-        fx.text(TID_GAME_LIMITMONEY);
-    }
-    fx.audit(ev::ITEM_DROP, json!({ "gold": amount, "seed": seed }));
-    fx.flush(svc, ctx, who);
+    Some(seed)
 }

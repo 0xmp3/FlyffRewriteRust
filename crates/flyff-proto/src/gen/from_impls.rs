@@ -2378,6 +2378,12 @@ impl From<pb::PkRelation> for pb::server_msg::Msg {
     }
 }
 
+impl From<pb::SetKarma> for pb::server_msg::Msg {
+    fn from(v: pb::SetKarma) -> Self {
+        Self::SetKarma(v)
+    }
+}
+
 impl From<pb::CreateItem> for pb::server_msg::Msg {
     fn from(v: pb::CreateItem) -> Self {
         Self::CreateItem(Box::new(v))

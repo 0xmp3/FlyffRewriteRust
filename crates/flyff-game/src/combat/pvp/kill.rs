@@ -85,6 +85,9 @@ pub fn sub_pvp(s: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx) {
     };
     match get_pvp_case(&env, victim, attacker) {
         PvpCase::GuildWar => sub_war(s, ctx, k),
+        // before v8 only a player kill outside duels and wars (`PVP_MODE_PK`) runs `SubPK`
+        PvpCase::Pk if env.karma => super::karma::sub_pk(s, ctx, &env, k),
+        PvpCase::None if env.karma => {}
         PvpCase::None | PvpCase::Pk => sub_pk(s, ctx, &env, k),
         PvpCase::Duel => duel::sub_duel(s, ctx, a, v),
     }

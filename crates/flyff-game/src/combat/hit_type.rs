@@ -119,7 +119,20 @@ pub fn hit_type_ex(
     if att.is_player() && def.is_player() {
         let ty = hooks
             .hit_type_pvp(att, def, is_target, reflect)
-            .unwrap_or_else(|| pvp::hit_type_pvp(att, def, &env.pvp, &env.core.rules, hooks));
+            .unwrap_or_else(|| {
+                if env.pvp.karma {
+                    pvp::karma::hit_type_pvp(
+                        att,
+                        def,
+                        &env.pvp,
+                        &env.core.rules,
+                        &data.karma,
+                        is_target,
+                    )
+                } else {
+                    pvp::hit_type_pvp(att, def, &env.pvp, &env.core.rules, hooks)
+                }
+            });
         return ok(ty);
     }
     if !att.is_player()

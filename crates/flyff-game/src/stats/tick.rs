@@ -294,6 +294,11 @@ pub fn tick_tail_at(
         let env = unix.map(|unix| SmEnv { core: c, unix });
         second_timer_with(m, now, env, second, out);
         process_recovery(m, c, now, party, out);
+        // before v8: the karma part of `ProcessRecovery` (+1 karma every `dwKarmaRecoverPoint` s in the semi-chaotic
+        // grades)
+        if flyff_rules::early::before_v8(c.cfg.game_version) {
+            crate::combat::pvp::karma::recover_tick(m, &c.data.karma, now, out);
+        }
         // the mute counts down once per `CF_SEC` pass, only while the avatar is in the world (KQ-22, 23 §2.6)
         crate::gm::modes::mute_tick(m);
     }

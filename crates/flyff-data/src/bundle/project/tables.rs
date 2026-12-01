@@ -110,6 +110,19 @@ pub fn project_tables(src: &Sources<'_>) -> Result<TablesBundle, BundleError> {
             chao_color: pk.chao_color,
             limit_level: pk.limit_level,
             penalties: pk.penalties.clone(),
+            karma: g
+                .karma
+                .iter()
+                .map(|k| crate::bundle::types::KarmaRow {
+                    grade: k.grade,
+                    name: k.name.clone(),
+                    point: k.point,
+                    kind: k.kind,
+                    color: k.color,
+                    buy_rate_x1000: (k.discount_rate * 1000.0).round() as i32,
+                    sell_rate_x1000: (k.sell_penalty_rate * 1000.0).round() as i32,
+                })
+                .collect(),
         },
         emotes: g.emotes.iter().map(|(_, m)| m.clone()).collect(),
         structures: g.etc.structures.clone(),

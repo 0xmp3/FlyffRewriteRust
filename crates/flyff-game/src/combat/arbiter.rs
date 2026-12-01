@@ -972,18 +972,25 @@ pub(crate) fn on_attacked(
         (Some(a), Some(d)) => hit_type_ex(a, d, env, &*cx.hooks, is_target, reflect).ty,
         _ => return,
     };
+    let mut last = flyff_common::GameMs(0);
     if !matches!(
         ty,
         HitType::Pvp | HitType::War | HitType::School | HitType::Arena
     ) {
         if let Some(d) = cx.w.store.mover_mut(d_id) {
-            d.combat.hate.add(a_id, dmg, now);
+            last = d.combat.hate.add(a_id, dmg, now);
         }
         if let Some(a) = cx.w.store.mover_mut(a_id) {
             a.combat.hate.add(d_id, 0, now);
         }
     }
     match ty {
+        HitType::Pk if env.pvp.karma => {
+            // before v8: the karma of a new PK session (`ChangeSlaughter(CHANGE_SLAUGHTER_ATTACK)`), no pink
+            if reflect == 0 {
+                super::pvp::karma::on_pk_hit(cx, a_id, d_id, last);
+            }
+        }
         HitType::Pk => {
             let (a_chaotic, d_chaotic) = (
                 cx.w.store.mover(a_id).is_some_and(is_chaotic),

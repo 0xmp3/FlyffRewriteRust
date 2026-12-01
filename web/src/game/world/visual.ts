@@ -37,7 +37,8 @@ function scaleOf(obj: ObjCommon | undefined): number {
 }
 
 function pkOf(p: PlayerPublic): MoverVisualState['pk'] {
-  return { chaotic: p.pkPropensity > 0, pink: p.pkTimeMs > 0 };
+  // before v8 a negative karma is chaotic (the server sends 0 in later versions)
+  return { chaotic: p.pkPropensity > 0 || p.karma < 0, pink: p.pkTimeMs > 0, karma: p.karma };
 }
 
 function playerEquipOther(p: PlayerPublic, other: PlayerOther | undefined): Equip {
@@ -92,7 +93,7 @@ function base(
     title: '',
     guild: null,
     idWar: 0,
-    pk: { chaotic: false, pink: false },
+    pk: { chaotic: false, pink: false, karma: 0 },
     partyMember: false,
     vendorTitle: null,
     activeAttack: false,

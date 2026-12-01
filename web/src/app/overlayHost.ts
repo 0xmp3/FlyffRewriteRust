@@ -47,6 +47,7 @@ import type { WorldRenderer } from '../render';
 import { MISSING } from '../ui/skin/images';
 import type { CameraState } from '../render/types';
 import type { ClientContext } from './context';
+import { karmaRows } from '../game/karma';
 
 /** What the host needs of the lazily imported overlay modules (part of `RenderChunk`; a test seam). */
 export interface OverlayChunk {
@@ -172,6 +173,7 @@ export function createOverlayHost(
       ctx.bundles.get('tables') as
         { pk?: { general_color?: number; ready_color?: number; chao_color?: number } } | undefined
     )?.pk;
+    const karma = karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version);
     const base = renderer.config.colors;
     const g = ctx.features.gameplay;
     const colors: NameColors = {
@@ -180,6 +182,7 @@ export function createOverlayHost(
       chao: pk?.chao_color ?? base.chao,
       gm: chunk.parseArgb(g.gm_name_color, base.gm),
       admin: chunk.parseArgb(g.admin_name_color, base.admin),
+      ...(karma.length > 0 ? { karma } : {}),
     };
     renderer.configure({
       names: {

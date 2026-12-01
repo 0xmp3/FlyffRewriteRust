@@ -813,6 +813,24 @@ export interface JobRow {
   type: number;
 }
 
+/** One karma grade for the client (`KarmaProp`; the price factors in thousandths, -1000 = no NPC trade). */
+export interface KarmaRow {
+  /** `fDiscountRate` x 1000 (NPC buy prices). */
+  buy_rate_x1000: number;
+  /** `dwColor`: the name colour (ARGB). */
+  color: number;
+  /** `nGrade` (6 .. -6). */
+  grade: number;
+  /** `dwKarmaGrade`: 0 normal, 1 semi-chaotic, 2 chaotic. */
+  kind: number;
+  /** `szName` (Glorious .. Death). */
+  name: string;
+  /** `nKarmaPoint`: the lowest karma of the grade. */
+  point: number;
+  /** `fSellPenaltyRate` x 1000 (NPC sell prices). */
+  sell_rate_x1000: number;
+}
+
 /** When the client loads a bundle. */
 export type LoadClass = "boot" | "lazy";
 
@@ -1316,6 +1334,8 @@ export interface PkSection {
   chao_color: number;
   /** `GENERAL_COLOR`. */
   general_color: number;
+  /** `propKarma.txt`: the karma grades of the pre-v8 PK system (name colour, PvP window, shop prices). */
+  karma: KarmaRow[];
   /** `LIMITE_LEVEL`. */
   limit_level: number;
   /** The `ADDPENALTY` steps. */

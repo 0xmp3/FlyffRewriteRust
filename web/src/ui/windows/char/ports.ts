@@ -233,6 +233,8 @@ export interface CharacterView {
   readonly fame: number;
   readonly pkValue: number;
   readonly pkPropensity: number;
+  /** Before v8 the "Disposition" line: the karma grade and value (`GetSlaughterName()`, `m_nSlaughter`); `null` later. */
+  readonly karma: string | null;
 }
 
 export interface CharacterActions {

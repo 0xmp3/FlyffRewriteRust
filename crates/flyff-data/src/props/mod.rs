@@ -6,6 +6,7 @@ pub mod ctrl;
 pub mod item;
 pub mod item_index;
 pub mod job;
+pub mod karma;
 pub mod motion;
 pub mod mover;
 pub mod skill;

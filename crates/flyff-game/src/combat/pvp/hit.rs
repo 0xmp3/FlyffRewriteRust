@@ -23,7 +23,7 @@ pub fn is_vagrant(m: &Mover, jobs: &RulesData) -> bool {
 }
 
 /// The id of the party `m` is in (`m_idparty`, 0 = none).
-pub(super) fn party_id(m: &Mover) -> u32 {
+pub(crate) fn party_id(m: &Mover) -> u32 {
     m.player()
         .and_then(|p| p.social.party)
         .map_or(0, |party| party.0)
@@ -186,6 +186,9 @@ pub fn hit_type2(
     }
     if att.sim.act.flags.fly() || def.sim.act.flags.fly() {
         return HitType::Fail;
+    }
+    if env.karma {
+        return super::karma::hit_type2_pvp(att, def, env);
     }
     if is_pvp_target(att, def) {
         return HitType::Pvp;

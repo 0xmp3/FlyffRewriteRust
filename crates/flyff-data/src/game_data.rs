@@ -339,6 +339,9 @@ pub struct GameData {
     pub die_penalty: DiePenaltyTable,
     /// L43: `PKSetting.inc`.
     pub pk: PkSetting,
+    /// `propKarma.txt`: the karma grades of the pre-v8 PK system (the rules read it only when
+    /// `gameplay.game_version < 8`).
+    pub karma: Vec<crate::props::karma::KarmaProp>,
     /// L22 `expCompanyTest`, L66 `guildbuff.inc`, L73 `GuildCombat.txt`.
     pub guild: GuildTables,
     /// L10-L11: `mdlObj.inc` and `mdlDyna.inc`.

@@ -129,6 +129,7 @@ pub fn player_public(m: &Mover, now: GameMs) -> Option<pb::PlayerPublic> {
         pk_value: p.pk.value,
         pk_propensity: p.pk.propensity,
         pk_exp: p.pk.pk_exp,
+        karma: p.pk.karma,
         fame: p.progression.fame,
         duel: u32::from(m.combat.duel.duel),
         honor: p.social.honor.unwrap_or(-1),

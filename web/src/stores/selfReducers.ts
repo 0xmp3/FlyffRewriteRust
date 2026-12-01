@@ -19,7 +19,7 @@ import type {
   SmMode,
   SmModeAll,
 } from '../gen/proto/flyff/v1/character_pb';
-import type { PkRelation } from '../gen/proto/flyff/v1/pvp_pb';
+import type { PkRelation, SetKarma } from '../gen/proto/flyff/v1/pvp_pb';
 import type { SpawnSelf } from '../gen/proto/flyff/v1/world_pb';
 import { n64 } from '../net/int64';
 import type { SelfState } from './self';
@@ -92,7 +92,7 @@ export function applySpawnSelf(m: SpawnSelf, objId: number, worldId: number): Se
     partyId: p.idParty,
     fame: p.fame,
     smTimers,
-    pk: { pink: p.pkTimeMs > 0, propensity: p.pkPropensity, value: p.pkValue },
+    pk: { pink: p.pkTimeMs > 0, propensity: p.pkPropensity, value: p.pkValue, karma: p.karma },
     derived: null,
     fxp: s?.fxp ?? 0,
     flightLevel: 1,
@@ -231,6 +231,11 @@ export function applyPkRelation(state: SelfState, m: PkRelation): Partial<SelfSt
     case undefined:
       return null;
   }
+}
+
+/** `SetKarma{karma, num_kill}` (before v8): the karma and the kill count. */
+export function applySetKarma(state: SelfState, m: SetKarma): Partial<SelfState> {
+  return { pk: { ...state.pk, karma: m.karma, value: m.numKill } };
 }
 
 /** `SmMode{sm_type, value}`: one premium timer (an absolute expiry in unix seconds or a raw counter; 0 = off). */

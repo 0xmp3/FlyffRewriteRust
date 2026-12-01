@@ -35,6 +35,7 @@ pub mod equip_rules;
 pub mod exp_share;
 pub mod item;
 pub mod jobs;
+pub mod karma;
 pub mod names;
 pub mod pin;
 pub mod progression;

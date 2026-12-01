@@ -118,6 +118,9 @@ message PlayerPublic {
   ];
   // exactly 5 entries (__HIDE_FASHION): 0 HAT, 1 CLOTH, 2 GLOVE, 3 BOOTS, 4 CLOAK
   repeated bool hide_coat = 35 [(flyff.legacy_type) = "raw(BOOL[5])"];
+  // m_nSlaughter: the karma of the pre-v8 PK system (game versions before 8; the name colour by grade). The v5
+  // object serialisation carried it (ObjSerialize.cpp:289); V15 has none.
+  sint32 karma = 100;
 }
 
 // Player METHOD_NONE part: the receiver's own character only (ref/08 section 7.5.3).

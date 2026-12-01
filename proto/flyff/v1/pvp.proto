@@ -330,3 +330,17 @@ message PkRelation {
     sint32 pk_value = 1 [(flyff.legacy_type) = "i32"];
   }
 }
+
+// ext 0xFE000042 (S2C, M5); obj_id: the player whose karma changed (audience: near, the player included). Before v8
+// only (gameplay.game_version < 8, the karma PK system): v5 SNAPSHOTTYPE_SET_SLAUGHTER_POINT 0x28
+// (`CUserMng::AddSetSlaughterPoint`, src:WORLDSERVER/User.cpp; client DPClient.cpp:3484-3507).
+message SetKarma {
+  option (flyff.ext_id) = 0xFE000042;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  // m_nSlaughter
+  sint32 karma = 1;
+  // m_nNumKill (the PvP window's kill count)
+  sint32 num_kill = 2;
+}

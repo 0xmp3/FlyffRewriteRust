@@ -12,7 +12,7 @@
 //! * `targetView`: the same flat shape with `kind` `'other'` (a ground item or a ctrl), `'player'` (the default; also
 //!   `vendorOpen`, `pking`) or `'npc'` (`dead`, `killable`, `peaceful`, `guard`, `alignment` = `nChaotic`, `flyingNpc`);
 //! * `ctx`: `{ eve18, eventsPk, guildWar, schoolBattle, guildCombat, guildCombat1to1, worldIsGuildWar,
-//!   worldIsArena, gc1to1Target, pkLimitLevel }` (the event flags and the kind of world; `eve18` defaults to
+//!   worldIsArena, gc1to1Target, pkLimitLevel, karma }` (the event flags and the kind of world; `eve18` defaults to
 //!   true, `pkLimitLevel` to 20).
 //!
 //! The Rust core ([`RulesCore::client_attackable`]) has no `JsValue` and is tested natively.
@@ -199,6 +199,8 @@ pub struct AttackCtxJs {
     pub gc1to1_target: bool,
     /// `PKSetting.LIMITE_LEVEL`.
     pub pk_limit_level: i32,
+    /// Before v8: the karma PK rules.
+    pub karma: bool,
 }
 
 impl Default for AttackCtxJs {
@@ -215,6 +217,7 @@ impl Default for AttackCtxJs {
             world_is_arena: d.world_is_arena,
             gc1to1_target: d.gc1to1_target,
             pk_limit_level: d.pk_limit_level,
+            karma: d.karma,
         }
     }
 }
@@ -232,6 +235,7 @@ impl From<AttackCtxJs> for AttackCtx {
             world_is_arena: v.world_is_arena,
             gc1to1_target: v.gc1to1_target,
             pk_limit_level: v.pk_limit_level,
+            karma: v.karma,
         }
     }
 }

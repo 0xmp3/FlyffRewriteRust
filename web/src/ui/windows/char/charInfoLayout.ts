@@ -330,7 +330,7 @@ export function charInfoTexts(s: CharInfoState): TextItem[] {
   put(90, vy[0], view.fameName === '' ? '-' : view.fameName, COLOR_VALUE);
   put(90, vy[1], String(view.fame), COLOR_VALUE);
   put(90, vy[2], String(view.pkValue), COLOR_VALUE);
-  put(90, vy[3], String(view.pkPropensity), COLOR_VALUE);
+  put(90, vy[3], view.karma ?? String(view.pkPropensity), COLOR_VALUE);
   const pvpTids = [
     TID_GAME_CHARACTTER_PVP1,
     TID_GAME_CHARACTTER_PVP2,

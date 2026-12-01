@@ -42,6 +42,7 @@ import {
   EVE_GUILDCOMBAT,
   EVE_GUILDCOMBAT1TO1,
   EVE_GUILDWAR,
+  EVE_PK,
   playerAttackViews,
 } from './attackable';
 import { DuelBook, type DuelFields } from './book';
@@ -434,6 +435,19 @@ function registerDuel(fc: FeatureContext): DuelFeature {
     );
 
   // the player branch of the attack gate: `rules.clientAttackable` with the duel fields of the book (a duel partner once the fight began)
+  // `GetAsyncKeyState(VK_CONTROL)`: Ctrl held anywhere (the forced attack of a penalty-PK zone)
+  let ctrlHeld = false;
+  if (typeof window !== 'undefined') {
+    const track = (e: KeyboardEvent | PointerEvent): void => {
+      ctrlHeld = e.ctrlKey;
+    };
+    window.addEventListener('keydown', track, true);
+    window.addEventListener('keyup', track, true);
+    window.addEventListener('pointerdown', track, true);
+    window.addEventListener('blur', () => {
+      ctrlHeld = false;
+    });
+  }
   inputProvidersOf(ctx).playerAttackable = (id) => {
     const rules = peekRulesRuntime(ctx)?.rules();
     const rec = ctx.entities.get(id);
@@ -447,7 +461,7 @@ function registerDuel(fc: FeatureContext): DuelFeature {
       self: {
         objId: s.objId,
         flying: s.isFlying,
-        chaotic: s.pk.propensity > 0,
+        chaotic: s.pk.propensity > 0 || s.pk.karma < 0,
         partyId: s.partyId,
         guildId: s.guildId,
         level: s.level,
@@ -457,6 +471,7 @@ function registerDuel(fc: FeatureContext): DuelFeature {
         worldId: worldStore.getState().worldId,
         warId: own?.visual?.idWar ?? 0,
         guildCombatState: (own?.spawn as SpawnSelf | undefined)?.player?.guildCombatState ?? 0,
+        forceAttack: ctrlHeld,
       },
       target: {
         objId: id,
@@ -478,6 +493,16 @@ function registerDuel(fc: FeatureContext): DuelFeature {
         guildCombat1to1: events?.isEventOn(EVE_GUILDCOMBAT1TO1) === true,
       },
       gc1to1Target: inputProvidersOf(ctx).gc1to1?.possible(id) ?? false,
+      // before v8 (the karma PK system) the level limit is the first job change (v5 client: level 15)
+      pk: {
+        eventsPk: events?.isEventOn(EVE_PK) === true,
+        karma: ctx.features.gameplay.game_version < 8,
+        limitLevel:
+          ctx.features.gameplay.game_version < 8
+            ? 14
+            : ((ctx.bundles.get('tables') as { pk?: { limit_level?: number } } | undefined)?.pk
+                ?.limit_level ?? 20),
+      },
     });
     try {
       return rules.clientAttackable(views.self, views.target, views.ctx);

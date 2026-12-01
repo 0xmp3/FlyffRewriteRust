@@ -880,6 +880,29 @@ pub struct PkSection {
     pub limit_level: i32,
     /// The `ADDPENALTY` steps.
     pub penalties: Vec<PropensityPenalty>,
+    /// `propKarma.txt`: the karma grades of the pre-v8 PK system (name colour, PvP window, shop prices).
+    #[serde(default)]
+    pub karma: Vec<KarmaRow>,
+}
+
+/// One karma grade for the client (`KarmaProp`; the price factors in thousandths, -1000 = no NPC trade).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct KarmaRow {
+    /// `nGrade` (6 .. -6).
+    pub grade: i32,
+    /// `szName` (Glorious .. Death).
+    pub name: String,
+    /// `nKarmaPoint`: the lowest karma of the grade.
+    pub point: i32,
+    /// `dwKarmaGrade`: 0 normal, 1 semi-chaotic, 2 chaotic.
+    pub kind: u32,
+    /// `dwColor`: the name colour (ARGB).
+    pub color: u32,
+    /// `fDiscountRate` x 1000 (NPC buy prices).
+    pub buy_rate_x1000: i32,
+    /// `fSellPenaltyRate` x 1000 (NPC sell prices).
+    pub sell_rate_x1000: i32,
 }
 
 /// One entry of `teleport16.inc` (the 16-level teleporter window).

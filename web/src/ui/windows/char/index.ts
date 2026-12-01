@@ -101,6 +101,7 @@ const EMPTY_CHARACTER: CharacterView = {
   fame: 0,
   pkValue: 0,
   pkPropensity: 0,
+  karma: null,
 };
 const EMPTY_MOTION: MotionView = { motions: [], emoticons: [], tooltip: (m) => m.description };
 

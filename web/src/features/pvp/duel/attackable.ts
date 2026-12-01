@@ -13,6 +13,8 @@ import type { DuelBook } from './book';
 /** `EVE_GUILDWAR` and `EVE_GUILDCOMBAT`: the ids of the event flags (`events.guild_war`, `events.guild_combat`). */
 export const EVE_GUILDWAR = 3;
 export const EVE_GUILDCOMBAT = 15;
+/** `EVE_PK` (`events.pk`): the PK server switch. */
+export const EVE_PK = 11;
 /** `EVE_GUILDCOMBAT1TO1`: the event flag of the 1:1 guild combat (ui-minigames). */
 export const EVE_GUILDCOMBAT1TO1 = 22;
 
@@ -43,6 +45,8 @@ export interface AttackFacts {
     readonly warId?: number;
     /** `m_nGuildCombatState` (1 = a combatant of the siege). */
     readonly guildCombatState?: number;
+    /** `IsForceAttack()`: Ctrl is held (a penalty-PK zone needs it to attack a player who is not chaotic). */
+    readonly forceAttack?: boolean;
   };
   readonly target: {
     readonly objId: number;
@@ -70,6 +74,12 @@ export interface AttackFacts {
     readonly guildWar: boolean;
     readonly guildCombat: boolean;
     readonly guildCombat1to1?: boolean;
+  };
+  /** The PK switches: `events.pk`, the karma rules (before v8) and the level limit (`PKSetting.LIMITE_LEVEL`; 14 before v8). */
+  readonly pk?: {
+    readonly eventsPk: boolean;
+    readonly karma: boolean;
+    readonly limitLevel: number;
   };
   /** `g_GuildCombat1to1Mng.IsPossibleMover( target )`: the target takes part in the 1:1 combat (`inputProvidersOf( ctx ).gc1to1.possible( target )`). */
   readonly gc1to1Target?: boolean;
@@ -107,6 +117,7 @@ export function playerAttackViews(book: DuelBook, f: AttackFacts): PlayerAttackV
       guildId: f.self.guildId,
       ...(f.self.warId !== undefined && { warId: f.self.warId }),
       ...(f.self.guildCombatState !== undefined && { guildCombatState: f.self.guildCombatState }),
+      ...(f.self.forceAttack !== undefined && { forceAttack: f.self.forceAttack }),
       level: f.self.level,
       regionAttr: regionClassOf(f.self.regionAttribute),
       x: f.self.x,
@@ -137,6 +148,7 @@ export function playerAttackViews(book: DuelBook, f: AttackFacts): PlayerAttackV
       ...(f.events && { guildWar: f.events.guildWar, guildCombat: f.events.guildCombat }),
       ...(f.events?.guildCombat1to1 !== undefined && { guildCombat1to1: f.events.guildCombat1to1 }),
       ...(f.gc1to1Target !== undefined && { gc1to1Target: f.gc1to1Target }),
+      ...(f.pk && { eventsPk: f.pk.eventsPk, karma: f.pk.karma, pkLimitLevel: f.pk.limitLevel }),
     },
   };
 }

@@ -57,6 +57,8 @@ export interface ProbeEntity {
   readonly propId?: number;
   /** `[hp, maxHp]` of a mover whose maximum the client knows. */
   readonly hp?: readonly [number, number];
+  /** A player's PK state as this client sees it (chaotic, pink, the pre-v8 karma). */
+  readonly pk?: { readonly chaotic: boolean; readonly pink: boolean; readonly karma: number };
 }
 
 export interface ProbeNet {

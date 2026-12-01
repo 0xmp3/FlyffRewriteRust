@@ -55,7 +55,10 @@ pub fn docs(m: &Mover, now: GameMs) -> Option<CharacterDocs> {
         taskbar,
         buffs: buffs_doc(m, now),
         sm_timers: p.sm.to_doc(),
-        honor: p.social.honor_doc.clone(),
+        honor: flyff_db::model::docs::HonorDoc {
+            karma: p.pk.karma,
+            ..p.social.honor_doc.clone()
+        },
         settings: p.misc.settings.clone(),
     })
 }

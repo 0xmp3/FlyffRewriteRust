@@ -418,7 +418,11 @@ fn dispatch_prj(cx: &mut LoadCtx<'_>, log: &mut Vec<StepRecord>, e: &PrjEntry) {
             props::load_party_skills(cx);
             record(log, "L16", p, "propTroupeSkill.txt", Done);
         }
-        PrjKey::PropKarma => record(log, "-", p, &e.arg, Skipped), // __VER < 8 only
+        PrjKey::PropKarma => {
+            // the pre-v8 karma grades (the rules read them only before v8)
+            props::load_karma(cx, &e.arg);
+            record(log, "L17k", p, &e.arg, Done);
+        }
         PrjKey::PropJob => {
             props::load_jobs(cx);
             record(log, "L17", p, "propJob.inc", Done);

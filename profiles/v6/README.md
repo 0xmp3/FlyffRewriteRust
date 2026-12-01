@@ -103,6 +103,40 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face
   shop refuses a face from 5 (no v6 NPC offers the hair or face shop anyway). Before this, creation offered V15's
   11 faces and faces 6-11 rendered blank; the test character's face 11 was set to 5 in `.dev-v6/data/flyff.db`.
+- **The karma PK system** (the "new PK policy" of 2005, v5 `__NPP_050308`; every rule gated on `gameplay.game_version
+  < 8`, V15 unchanged). Rules `crates/flyff-rules/src/karma.rs`, server `crates/flyff-game/src/combat/pvp/karma.rs`,
+  research and source references in `Documents\Flyff\v6-research\karma-catalog.md` (with the 2006 fan-site witness).
+  - **Data:** the converter writes v6's `propKarma.txt` in V15's layout (13 grades, Glorious +50 000 .. Death -50 000;
+    the numbers are V15's too); the server loads it (`GameData.karma`), the client gets it in the tables bundle.
+  - **Karma** (`m_nSlaughter`) is kept in the honor doc (no schema change), sent with the player and by the new
+    `SetKarma` (ext 0xFE000042, v5 `SET_SLAUGHTER_POINT`). Any negative karma is chaotic (`IsChaotic`: Rude and worse).
+  - **Who can hit a player:** both in the same kind of zone and not a safety zone (Madrigal outside the towns is
+    penalty PK, Kebaras free PK), not the same party or guild, no Vagrant, nobody flying; a chaotic target always, a
+    targeted attack always (the client asks for Ctrl in a penalty zone), an area skill only inside a 60 s PK session.
+  - **Karma changes:** the first hit of a session in a penalty zone -50 (-30 when semi-chaotic); a kill of a normal
+    player -2000 more (so a first kill ends at **-2050**, as the v5 code orders it: `OnAttacked` before `OnDied`); a
+    normal killing a chaotic gains the grade gap (not from a victim in the after-death state); a semi-chaotic victim
+    moves one grade up. Recovery +1 per 120 / 12 / 6 s in the three semi-chaotic grades; chaotic grades never recover.
+  - **A chaotic's death:** to a player (with `events.pk_cost`): `nDropGoldPercent` of the penya as a gold seed and
+    `nDropItem` tries of `nDropPercent` (the first never a worn item), not for staff; any death: the EXP loss x0.7
+    (Glorious) .. x1.3 (Death); the revival goes to the only chaotic revival point, **Kebaras island**. Blinkwings do
+    not work there; the three key warps out (Key of Kebaras Island) were already implemented (ctrl `UA_ITEM`).
+  - **NPCs:** shop prices x the grade's factors (x0.95 .. x5 buying, x1.05 .. x0.2 selling; Death cannot trade,
+    `TID_PK_MARKETNOUSE`), the client shows the same prices; town guards (`MI_GUARDIAN`) attack karma -2000 and below,
+    the Kebaras guards (`MI_CHAOGUARDIAN`) karma above 0 (v5's fixed thresholds). The 37 Kebaras quests read their
+    karma conditions and rewards (`SetBeginCondKarmaPoint`, `SetBeginCondChaotic`, `SetEndRewardKarmaPoint`; before,
+    the parser dropped them).
+  - **Client:** every player's name in its grade's colour (v5 `RenderName`), the character window's "Disposition"
+    line shows the grade and the karma, PK targeting gets Ctrl, the PK switch and the karma rules (the client never
+    passed them before; V15 ships with PK off). GM `/p_Param <fame> <karma>` sets the karma.
+  - **Profile:** `events.pk` and `events.pk_cost` on. The USA servers had one PK server; this world is it (a developer
+    decision, easy to turn off in `config.env`). The client's level limit is 14 (v5 client: attacking needs level 15).
+  - **Verified** with `scenario pk-karma-v6` (two players): attack and kill karma, the colour seen by the other
+    player, the chaotic penya drop and the killer's gain, the revival on Kebaras, the recovery. **Not checked in
+    game yet:** the shop prices, the guards, the Kebaras quests and key warps, the death EXP factor, the name colours
+    by eye. **Not ported yet** (next pieces): the bounty board (Npc_Reward), the trial mode, the PK-enemy flag over
+    heads, the 10 s logout wait outside towns, fame for a kill 80+ levels apart, the PK session flag on the client
+    (`UPDATE_PLAYER_ENEMY`: a player who attacked you still needs Ctrl to be hit back in a penalty zone).
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;
   ported from the v5 source's `CMover::IncSkillExp`, src:_Common/MoverParam.cpp:1141-1260; every rule gated on
   `gameplay.game_version < 7`, V15 unchanged):

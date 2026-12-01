@@ -215,6 +215,10 @@ fn is_zero_i64(v: &i64) -> bool {
     *v == 0
 }
 
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
+}
+
 /// `character_docs.skills`: `slots[SkillPosition]` = `m_aJobSkill[position]`, `null` = unlearned.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -503,6 +507,10 @@ pub struct HonorDoc {
         deserialize_with = "deserialize_nonzero_counters"
     )]
     pub counters: BTreeMap<u16, i32>,
+    /// `m_nSlaughter`: the karma of the pre-v8 PK system (game versions before 8 only; absent = 0). Kept here,
+    /// with the other PvP standing, so that no schema change is needed.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub karma: i32,
 }
 
 impl Default for HonorDoc {
@@ -510,6 +518,7 @@ impl Default for HonorDoc {
         Self {
             schema_version: Self::SCHEMA_VERSION,
             counters: BTreeMap::new(),
+            karma: 0,
         }
     }
 }

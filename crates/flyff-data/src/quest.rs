@@ -333,6 +333,68 @@ pub struct QuestProp {
     pub states: [Option<QuestStateDef>; MAX_QUEST_STATE],
     /// Every `QuestItem` of the definition, in parse order.
     pub quest_items: Vec<QuestItemDef>,
+    /// The karma conditions and reward of the pre-v8 PK system (the Kebaras quests; V15 quests have none).
+    #[serde(default)]
+    pub karma: QuestKarma,
+}
+
+/// The karma part of a quest (`__NPP_050308`; v5 src:_Common/Project.cpp:1653-1664, 1863-1874, 2111-2116, checks in
+/// `ScriptLib.cpp:981-990, 1063-1084, 1545-1566`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestKarma {
+    /// `SetBeginCondKarmaPoint(comp, point)`: `(comp, point)`; comp 0 `==`, -1 `<`, 1 `>` (strict).
+    pub begin: Option<(i32, i32)>,
+    /// `SetEndCondKarmaPoint(comp, point)`: comp 0 `==`, -1 `<=`, 1 `>=` (not strict).
+    pub end: Option<(i32, i32)>,
+    /// `SetBeginCondChaotic(n)`: 1 must be chaotic, 2 must not (0 none).
+    pub begin_chaotic: i32,
+    /// `SetEndCondChaotic(n)`: as `begin_chaotic`.
+    pub end_chaotic: i32,
+    /// `SetEndRewardKarmaPoint(style, point)`: style 1 sets the karma to `point`, 2 adds `point`.
+    pub reward: Option<(i32, i32)>,
+}
+
+impl QuestKarma {
+    /// The begin conditions hold for `karma` (`chaotic`: `IsChaotic()`).
+    pub fn begin_ok(&self, karma: i32, chaotic: bool) -> bool {
+        let point_ok = match self.begin {
+            None => true,
+            Some((0, p)) => karma == p,
+            Some((-1, p)) => karma < p,
+            Some((1, p)) => karma > p,
+            Some(_) => true,
+        };
+        point_ok && chaotic_ok(self.begin_chaotic, chaotic)
+    }
+
+    /// The end conditions hold for `karma`.
+    pub fn end_ok(&self, karma: i32, chaotic: bool) -> bool {
+        let point_ok = match self.end {
+            None => true,
+            Some((0, p)) => karma == p,
+            Some((-1, p)) => karma <= p,
+            Some((1, p)) => karma >= p,
+            Some(_) => true,
+        };
+        point_ok && chaotic_ok(self.end_chaotic, chaotic)
+    }
+
+    /// The karma after the reward, `None` without one.
+    pub fn rewarded(&self, karma: i32) -> Option<i32> {
+        match self.reward? {
+            (1, p) => Some(p),
+            (2, p) => Some(karma.saturating_add(p)),
+            _ => None,
+        }
+    }
+}
+
+fn chaotic_ok(cond: i32, chaotic: bool) -> bool {
+    match cond {
+        1 => chaotic,
+        2 => !chaotic,
+        _ => true,
+    }
 }
 
 impl QuestProp {
@@ -430,6 +492,7 @@ impl QuestProp {
             dialog: Default::default(),
             states: Default::default(),
             quest_items: Vec::new(),
+            karma: QuestKarma::default(),
         }
     }
 
@@ -1232,6 +1295,32 @@ mod parse {
             "SetBeginCondPetExp" => {
                 sc.get_token(); // (
                 def.prop.begin_cond_pet_exp = sc.get_number_i32();
+            }
+            "SetBeginCondKarmaPoint" => {
+                sc.get_token(); // (
+                let comp = sc.get_number_i32();
+                sc.get_token(); // ,
+                def.prop.karma.begin = Some((comp, sc.get_number_i32()));
+            }
+            "SetEndCondKarmaPoint" => {
+                sc.get_token(); // (
+                let comp = sc.get_number_i32();
+                sc.get_token(); // ,
+                def.prop.karma.end = Some((comp, sc.get_number_i32()));
+            }
+            "SetBeginCondChaotic" => {
+                sc.get_token(); // (
+                def.prop.karma.begin_chaotic = sc.get_number_i32();
+            }
+            "SetEndCondChaotic" => {
+                sc.get_token(); // (
+                def.prop.karma.end_chaotic = sc.get_number_i32();
+            }
+            "SetEndRewardKarmaPoint" => {
+                sc.get_token(); // (
+                let style = sc.get_number_i32();
+                sc.get_token(); // ,
+                def.prop.karma.reward = Some((style, sc.get_number_i32()));
             }
             "SetBeginCondPetLevel" => {
                 sc.get_token(); // (

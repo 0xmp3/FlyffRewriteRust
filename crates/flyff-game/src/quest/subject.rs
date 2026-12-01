@@ -53,6 +53,14 @@ pub trait QuestSubject {
     fn exp_percent(&self) -> i32;
     /// `GetPKValue()`.
     fn pk_value(&self) -> i32;
+    /// `GetKarma()` (`m_nSlaughter`, before v8; 0 later).
+    fn karma(&self) -> i32 {
+        0
+    }
+    /// `IsChaotic()`.
+    fn chaotic(&self) -> bool {
+        false
+    }
     /// `GetSkill(s)`: the level of the job skill `s` the player has learned (any level), `None` without it.
     fn skill_level(&self, s: SkillId) -> Option<u32>;
     /// `CMover::CheckSkill(s)`.
@@ -135,6 +143,14 @@ impl QuestSubject for PlayerSubject<'_> {
 
     fn pk_value(&self) -> i32 {
         self.p.pk.value
+    }
+
+    fn karma(&self) -> i32 {
+        self.p.pk.karma
+    }
+
+    fn chaotic(&self) -> bool {
+        crate::combat::state::is_chaotic(self.m)
     }
 
     fn skill_level(&self, s: SkillId) -> Option<u32> {

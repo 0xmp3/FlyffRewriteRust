@@ -16,6 +16,7 @@
 pub mod drop;
 pub mod hit;
 pub mod inspect;
+pub mod karma;
 pub mod kill;
 pub mod pk;
 
@@ -36,6 +37,7 @@ pub use pk::{
 
 use crate::ctx::{GameCtx, Services};
 use crate::live::LiveConfig;
+use flyff_common::GameMs;
 use flyff_common::config::{EventId, RulesConfig};
 use flyff_data::rules::pk_setting::PkSetting;
 
@@ -65,6 +67,10 @@ pub struct PvpEnv {
     pub ready_attack_s: u32,
     /// `features.pvp_points_per_kill`: +1 fame per PvP kill.
     pub pvp_points_per_kill: bool,
+    /// `gameplay.game_version < 8`: the karma PK system of [`karma`] replaces pink and propensity.
+    pub karma: bool,
+    /// The current game time (the 60 s PK sessions of [`karma`]).
+    pub now: GameMs,
 }
 
 impl Default for PvpEnv {
@@ -79,13 +85,15 @@ impl Default for PvpEnv {
             general_attack_s: 16,
             ready_attack_s: 8,
             pvp_points_per_kill: true,
+            karma: false,
+            now: GameMs(0),
         }
     }
 }
 
 impl PvpEnv {
     /// The snapshot of the live event flags, the `[features]` switches and `PKSetting.inc`.
-    pub fn new(live: &LiveConfig, rules: &RulesConfig, pk: &PkSetting) -> PvpEnv {
+    pub fn new(live: &LiveConfig, rules: &RulesConfig, pk: &PkSetting, now: GameMs) -> PvpEnv {
         let on = |e| live.event_state(e) != 0;
         PvpEnv {
             eve_18: live.event_state(EventId::Eve18) == 1,
@@ -97,16 +105,23 @@ impl PvpEnv {
             general_attack_s: u32::try_from(pk.general_attack_time).unwrap_or(0),
             ready_attack_s: u32::try_from(pk.ready_attack_time).unwrap_or(0),
             pvp_points_per_kill: rules.features.pvp_points_per_kill,
+            karma: flyff_rules::early::before_v8(rules.gameplay.game_version),
+            now,
         }
     }
 
     /// The snapshot of a service-context caller (`PKSetting` from the stats environment).
     pub fn from_services(s: &Services, ctx: &GameCtx<'_>) -> PvpEnv {
-        PvpEnv::new(ctx.live, &ctx.cfg.rules, &s.stats.core().data.pk)
+        PvpEnv::new(
+            ctx.live,
+            &ctx.cfg.rules,
+            &s.stats.core().data.pk,
+            ctx.clock.game_ms,
+        )
     }
 
     /// The snapshot of a caller that has no services (`PKSetting` from the game data of the context).
     pub fn from_ctx(ctx: &GameCtx<'_>) -> PvpEnv {
-        PvpEnv::new(ctx.live, &ctx.cfg.rules, &ctx.data.pk)
+        PvpEnv::new(ctx.live, &ctx.cfg.rules, &ctx.data.pk, ctx.clock.game_ms)
     }
 }

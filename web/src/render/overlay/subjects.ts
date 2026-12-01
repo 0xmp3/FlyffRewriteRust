@@ -42,7 +42,7 @@ export interface VisualLike {
   readonly mode: number;
   readonly scale: number;
   readonly guild: GuildBriefLike | null;
-  readonly pk: { readonly chaotic: boolean; readonly pink: boolean };
+  readonly pk: { readonly chaotic: boolean; readonly pink: boolean; readonly karma?: number };
   readonly partyMember: boolean;
   readonly activeAttack: boolean;
   readonly peaceful: boolean;
@@ -110,6 +110,7 @@ export function subjectOf(
     renderSkip: !rec.isSelf && (v.mode & (MODE_QUIZ_RENDER_SKIP | MODE_GCWAR_RENDER_SKIP)) !== 0,
     chaotic: v.pk.chaotic,
     pink: v.pk.pink,
+    karma: v.pk.karma ?? 0,
     partyMember: v.partyMember,
     guild: g
       ? {

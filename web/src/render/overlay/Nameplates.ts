@@ -2,6 +2,8 @@
 // colour and position. Pure functions over `OverlaySubject`: the colour decision table is unit-tested one row at a
 // time, the Canvas2D drawing is `OverlayRenderer`'s.
 
+import type { KarmaRow } from '../../gen/bundles/types';
+import { karmaRow } from '../../game/karma';
 import { even } from './anchor';
 import { OVERLAY_FONTS, type TextMeter } from './GlyphAtlas';
 import {
@@ -50,6 +52,8 @@ export interface NameColors {
   gm: number;
   /** `gameplay.admin_name_color`. */
   admin: number;
+  /** Before v8: the karma grades (`propKarma.txt`); every player's name takes its grade's colour (v5 `RenderName`). */
+  karma?: readonly KarmaRow[];
 }
 
 export const DEFAULT_NAME_COLORS: NameColors = {
@@ -128,6 +132,10 @@ export function playerNameColor(
   viewer: OverlayViewer,
   colors: NameColors,
 ): number {
+  // before v8 (`__NPP_050308`) the karma grade alone gives the colour
+  const karma =
+    colors.karma && colors.karma.length > 0 ? karmaRow(colors.karma, s.karma ?? 0) : null;
+  if (karma) return karma.color >>> 0;
   let c: number;
   if (s.chaotic) c = colors.chao;
   else if (s.pink) c = colors.ready;

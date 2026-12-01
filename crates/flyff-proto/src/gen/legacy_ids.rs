@@ -675,5 +675,6 @@ pub static EXT_IDS: &[(&str, u32)] = &[
     ("flyff.v1.ReturnToCharSelect", 0xFE000007),
     ("flyff.v1.ServerTime", 0xFE000005),
     ("flyff.v1.ServerTimeReq", 0xFE000004),
+    ("flyff.v1.SetKarma", 0xFE000042),
     ("flyff.v1.SetSkillExp", 0xFE000041),
 ];

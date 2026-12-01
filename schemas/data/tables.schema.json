@@ -428,6 +428,57 @@
       ],
       "type": "object"
     },
+    "KarmaRow": {
+      "description": "One karma grade for the client (`KarmaProp`; the price factors in thousandths, -1000 = no NPC trade).",
+      "properties": {
+        "buy_rate_x1000": {
+          "description": "`fDiscountRate` x 1000 (NPC buy prices).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "color": {
+          "description": "`dwColor`: the name colour (ARGB).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "grade": {
+          "description": "`nGrade` (6 .. -6).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "kind": {
+          "description": "`dwKarmaGrade`: 0 normal, 1 semi-chaotic, 2 chaotic.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "`szName` (Glorious .. Death).",
+          "type": "string"
+        },
+        "point": {
+          "description": "`nKarmaPoint`: the lowest karma of the grade.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "sell_rate_x1000": {
+          "description": "`fSellPenaltyRate` x 1000 (NPC sell prices).",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "grade",
+        "name",
+        "point",
+        "kind",
+        "color",
+        "buy_rate_x1000",
+        "sell_rate_x1000"
+      ],
+      "type": "object"
+    },
     "LordEventRate": {
       "description": "One row of `lordevent.inc` (`m_vEFactor` / `m_vIFactor`): the bonus factor of a lord event and its price.",
       "properties": {
@@ -620,6 +671,14 @@
           "minimum": 0,
           "type": "integer"
         },
+        "karma": {
+          "default": [],
+          "description": "`propKarma.txt`: the karma grades of the pre-v8 PK system (name colour, PvP window, shop prices).",
+          "items": {
+            "$ref": "#/$defs/KarmaRow"
+          },
+          "type": "array"
+        },
         "limit_level": {
           "description": "`LIMITE_LEVEL`.",
           "format": "int32",
@@ -644,7 +703,8 @@
         "ready_color",
         "chao_color",
         "limit_level",
-        "penalties"
+        "penalties",
+        "karma"
       ],
       "type": "object"
     },

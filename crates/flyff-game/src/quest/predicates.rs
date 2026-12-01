@@ -268,6 +268,10 @@ fn begin_rows_ok(p: &QuestProp, s: &dyn QuestSubject, fixes: bool, level: LevelR
     if !(p.begin_cond_pk_value == 0 || p.begin_cond_pk_value <= s.pk_value()) {
         return false;
     }
+    // the karma conditions of the pre-v8 PK quests (Kebaras)
+    if !p.karma.begin_ok(s.karma(), s.chaotic()) {
+        return false;
+    }
     // B10 items that must not be owned
     if !items_ok(&p.begin_cond_not_item, s, fixes, false) {
         return false;
@@ -436,6 +440,10 @@ pub fn can_end(p: &QuestProp, s: &dyn QuestSubject, fixes: bool) -> bool {
     if !(p.end_cond_exp_percent_min == 0
         || (pct >= p.end_cond_exp_percent_min && pct <= p.end_cond_exp_percent_max))
     {
+        return false;
+    }
+    // the karma conditions of the pre-v8 PK quests
+    if !p.karma.end_ok(s.karma(), s.chaotic()) {
         return false;
     }
     // E8 pet, E9 disguise, E10 state, E11 completed quests

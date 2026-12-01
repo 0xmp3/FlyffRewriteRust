@@ -71,6 +71,8 @@ export interface OverlaySubject {
   renderSkip: boolean;
   chaotic: boolean;
   pink: boolean;
+  /** `m_nSlaughter` before v8 (0 later): the name colour of [`NameColors.karma`]. */
+  karma?: number;
   /** `g_Party.FindMember(idPlayer) != -1`. */
   partyMember: boolean;
   guild: SubjectGuild | null;

@@ -55,7 +55,7 @@ export interface MoverVisualState {
    */
   level?: number;
   job?: number;
-  pk: { chaotic: boolean; pink: boolean };
+  pk: { chaotic: boolean; pink: boolean; karma: number };
   partyMember: boolean;
   vendorTitle: string | null;
   activeAttack: boolean;

@@ -127,6 +127,35 @@ for (const [file, stem, idRe, textCols, ver, fixed] of [
 convertSkillAdd(V6, V15, OUT, report.tables);
 convertJob(V6, V15, OUT, report.tables);
 
+// propKarma.txt (the karma grades of the pre-v8 PK system): v6 writes six quoted names and six quoted comments per row
+// (`"""Glorious"""`), V15 one IDS key each. The numbers are the same in both (V15 kept the table for its `__VER < 8`
+// code); the English name becomes the key's text.
+{
+  const { text, bom } = read(findCi(V6, 'propKarma.txt'));
+  const t = new StringTable('PROPKARMA_TXT', 'propKarma.txt.txt');
+  const out = [];
+  let rows = 0;
+  for (const line of text.split('\n')) {
+    const cells = line.replace(/\r$/, '').split('\t').map((c) => c.trim());
+    if (line.startsWith('//') || !/^-?\d+$/.test(cells[0] ?? '')) {
+      out.push(line.replace(/\r$/, ''));
+      continue;
+    }
+    const unq = (c) => c.replace(/^"+|"+$/g, '');
+    // nGrade, 6 names, 15 numbers, 6 comments
+    const [grade, , eng, , , , , ...rest] = cells;
+    const nums = rest.slice(0, 15);
+    const comment = unq(rest[16] ?? '');
+    out.push([grade, t.add(unq(eng)), ...nums, t.add(comment)].join('\t'));
+    rows++;
+  }
+  if (rows !== 13) throw new Error(`propKarma.txt: ${rows} rows, expected 13`);
+  write(join(OUT, 'propKarma.txt'), out.join('\n'), bom);
+  t.save(OUT);
+  tables.push(t);
+  report.notes.push(`propKarma.txt: ${rows} grades in the V15 layout`);
+}
+
 // expTable.inc: v6's expCharacter has rows for levels 0-200 (201), the loader holds 200; the level-200 row goes (the
 // cap is 120 anyway). Everything else in the file is as v6 has it.
 {
@@ -332,6 +361,7 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
     ['propMover.txt.txt', 'Aibatt'],
     ['propSkill.txt.txt', 'Clean Hit'],
     ['textClient.txt.txt', 'Navigator'],
+    ['propKarma.txt.txt', 'ColdHearted'],
   ];
   const bad = [];
   for (const [file, text] of expect) {

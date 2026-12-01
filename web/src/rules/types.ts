@@ -391,6 +391,8 @@ export interface AttackContext {
   readonly gc1to1Target?: boolean;
   /** `PKSetting.LIMITE_LEVEL` (default 20). */
   readonly pkLimitLevel?: number;
+  /** Before v8 (`gameplay.game_version < 8`): the karma PK rules (no PK inside the own party or guild). */
+  readonly karma?: boolean;
 }
 
 /** `clientAttackable`: the target cannot be attacked. */

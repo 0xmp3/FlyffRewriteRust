@@ -6,6 +6,7 @@
 // only for a player of authority GENERAL (`econ/quick_sell.rs`); the shop-rate and event factors are the server's runtime values the
 // client does not know (1.0).
 
+import { karmaPriceRates, karmaRows } from '../../../game/karma';
 import type { ClientContext } from '../../../app/context';
 import { rulesRuntime } from '../../../game/rules';
 import { taxOf } from '../../events/tax/taxModule';
@@ -43,24 +44,35 @@ export function shopPricesOf(ctx: ClientContext, cost: (itemId: number) => numbe
     const t = taxOf(ctx);
     return t?.applies() === true ? t.salesRate() : null;
   };
+  // before v8 the karma grade scales the NPC prices (the server applies the same factors, `econ::shop`)
+  const karma = (): { buy: number; sell: number } | null =>
+    karmaPriceRates(
+      karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version),
+      ctx.stores.selfStore.getState().pk.karma,
+    );
+  const scaled = (unit: number, rate: number | undefined): number =>
+    rate === undefined || rate === 1 ? unit : Math.max(1, Math.trunc(unit * rate));
   return {
     buy(itemId) {
       const r = rules();
-      if (r) return r.buyUnitPrice({ itemId, abilityOption: 0, taxRate: purchaseTax() });
-      return { unit: Math.max(1, cost(itemId)), tax: 0 };
+      const base = r
+        ? r.buyUnitPrice({ itemId, abilityOption: 0, taxRate: purchaseTax() })
+        : { unit: Math.max(1, cost(itemId)), tax: 0 };
+      return { ...base, unit: scaled(base.unit, karma()?.buy) };
     },
     chip(itemId) {
       return rules()?.chipCost(itemId) ?? -1;
     },
     sell(item) {
       const r = rules();
-      if (r)
-        return r.sellUnitPrice({
-          itemId: item.itemId,
-          abilityOption: item.abilityOption,
-          taxRate: salesTax(),
-        }).unit;
-      return Math.max(1, Math.trunc(cost(item.itemId) / 4));
+      const base = r
+        ? r.sellUnitPrice({
+            itemId: item.itemId,
+            abilityOption: item.abilityOption,
+            taxRate: salesTax(),
+          }).unit
+        : Math.max(1, Math.trunc(cost(item.itemId) / 4));
+      return scaled(base, karma()?.sell);
     },
     quick(item) {
       const r = rules();

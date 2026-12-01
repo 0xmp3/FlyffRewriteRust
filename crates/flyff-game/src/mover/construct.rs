@@ -606,6 +606,8 @@ impl Mover {
                 value: row.pk_value,
                 propensity: row.pk_propensity,
                 pk_exp: row.pk_exp,
+                karma: docs.honor.karma,
+                karma_tick: None,
             },
             view: PlayerView::default(),
             region_attr: 0,

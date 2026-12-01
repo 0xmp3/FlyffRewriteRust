@@ -172,14 +172,20 @@ pub fn level(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
 }
 
 /// Row 44 `/PvpParam (p_Param) <fame> [slaughter]` (`TextCmd_PvpParam`): the fame becomes `fame` and goes to the
-/// near set as `SetFame`; the slaughter argument is read and ignored (version 15).
+/// near set as `SetFame`. Before v8 the slaughter argument, when given, becomes the karma (`ChangeSlaughter(SET)`,
+/// v5 `FuncTextCmd.cpp:3326-3339`); version 15 reads and ignores it.
 pub fn pvp_param(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     let who = me(cx)?;
     let fame = args.number();
-    let _slaughter = args.number();
+    let has_slaughter = !args.finished();
+    let slaughter = args.number();
+    let karma_rules = flyff_rules::early::before_v8(cx.ctx.cfg.rules.gameplay.game_version);
     let mut out = Out::new();
     if let Some(m) = cx.ctx.worlds.player_mut(who.0) {
         crate::stats::fame_fuel::set_fame(m, fame, &mut out);
+        if karma_rules && has_slaughter {
+            crate::combat::pvp::karma::set_karma(m, slaughter, &mut out);
+        }
     }
     out.flush(cx.ctx, who.0);
     Ok(CmdDone::default())

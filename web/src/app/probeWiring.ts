@@ -109,6 +109,7 @@ export function createContextProbe(ctx: ClientContext, options: { e2e: boolean }
           if (rec.kind === EntityKind.Npc && rec.visual) entity.mover = rec.visual.kind;
           if (rec.propId !== 0) entity.propId = rec.propId;
           if (rec.maxHp !== undefined && rec.maxHp > 0) entity.hp = [rec.hp, rec.maxHp];
+          if (rec.kind === EntityKind.Player && rec.visual) entity.pk = { ...rec.visual.pk };
           if (live?.posOf(rec.objId, at) === true) {
             entity.pos = [at[0], at[1], at[2]];
             entity.renderPos = [at[0], at[1], at[2]];

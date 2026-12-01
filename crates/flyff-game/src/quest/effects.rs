@@ -329,6 +329,25 @@ pub fn end_quest(
     ) {
         pk_reward(svc, ctx, who, q, cut);
     }
+    // 8b. the karma reward of the pre-v8 PK quests (`SetEndRewardKarmaPoint`: set or add; `ChangeSlaughter(SET)`)
+    let karma_now = ctx
+        .worlds
+        .player(who.0)
+        .and_then(|m| m.player())
+        .map_or(0, |p| p.pk.karma);
+    if let Some(karma) = prop.karma.rewarded(karma_now) {
+        let mut out = Out::new();
+        if let Some(m) = ctx.worlds.player_mut(who.0) {
+            crate::combat::pvp::karma::set_karma(m, karma, &mut out);
+        }
+        out.flush(ctx, who.0);
+        crate::audit::emit_for(
+            ctx,
+            who,
+            ev::CHAR_PK,
+            json!({ "source": "quest", "quest": q, "karma": karma }),
+        );
+    }
     // 9. teleport (layer 0)
     if prop.end_reward_teleport != 0 {
         let [x, y, z] = prop.end_reward_teleport_pos;

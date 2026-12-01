@@ -1891,6 +1891,10 @@ pub trait ServerHandlers {
     fn on_pk_relation(&mut self, obj_id: u32, _m: pb::PkRelation) {
         self.unhandled(obj_id, "PkRelation");
     }
+    /// Handles `SetKarma`.
+    fn on_set_karma(&mut self, obj_id: u32, _m: pb::SetKarma) {
+        self.unhandled(obj_id, "SetKarma");
+    }
     /// Handles `CreateItem`.
     fn on_create_item(&mut self, obj_id: u32, _m: pb::CreateItem) {
         self.unhandled(obj_id, "CreateItem");
@@ -2972,6 +2976,7 @@ pub fn dispatch_server<H: ServerHandlers>(h: &mut H, obj_id: u32, msg: pb::serve
         pb::server_msg::Msg::SetDuel(m) => h.on_set_duel(obj_id, m),
         pb::server_msg::Msg::DuelCount(m) => h.on_duel_count(obj_id, m),
         pb::server_msg::Msg::PkRelation(m) => h.on_pk_relation(obj_id, m),
+        pb::server_msg::Msg::SetKarma(m) => h.on_set_karma(obj_id, m),
         pb::server_msg::Msg::CreateItem(m) => h.on_create_item(obj_id, *m),
         pb::server_msg::Msg::MoveItemNtf(m) => h.on_move_item_ntf(obj_id, m),
         pb::server_msg::Msg::DoEquipNtf(m) => h.on_do_equip_ntf(obj_id, m),
@@ -3619,6 +3624,7 @@ pub static SERVER_MSG_NAMES: &[(u32, &str)] = &[
     (265, "SetDuel"),
     (266, "DuelCount"),
     (267, "PkRelation"),
+    (271, "SetKarma"),
     (288, "CreateItem"),
     (289, "MoveItemNtf"),
     (290, "DoEquipNtf"),
@@ -5849,6 +5855,8 @@ pub enum MsgCase {
     DuelCount,
     /// `PkRelation`.
     PkRelation,
+    /// `SetKarma`.
+    SetKarma,
     /// `CreateItem`.
     CreateItem,
     /// `MoveItemNtf`.
@@ -6444,6 +6452,7 @@ impl MsgCase {
         MsgCase::SetDuel,
         MsgCase::DuelCount,
         MsgCase::PkRelation,
+        MsgCase::SetKarma,
         MsgCase::CreateItem,
         MsgCase::MoveItemNtf,
         MsgCase::DoEquipNtf,
@@ -6797,6 +6806,7 @@ impl MsgCase {
             MsgCase::SetDuel => 265,
             MsgCase::DuelCount => 266,
             MsgCase::PkRelation => 267,
+            MsgCase::SetKarma => 271,
             MsgCase::CreateItem => 288,
             MsgCase::MoveItemNtf => 289,
             MsgCase::DoEquipNtf => 290,
@@ -7151,6 +7161,7 @@ impl MsgCase {
             MsgCase::SetDuel => "SetDuel",
             MsgCase::DuelCount => "DuelCount",
             MsgCase::PkRelation => "PkRelation",
+            MsgCase::SetKarma => "SetKarma",
             MsgCase::CreateItem => "CreateItem",
             MsgCase::MoveItemNtf => "MoveItemNtf",
             MsgCase::DoEquipNtf => "DoEquipNtf",
@@ -7507,6 +7518,7 @@ impl pb::server_msg::Msg {
             Self::SetDuel(_) => MsgCase::SetDuel,
             Self::DuelCount(_) => MsgCase::DuelCount,
             Self::PkRelation(_) => MsgCase::PkRelation,
+            Self::SetKarma(_) => MsgCase::SetKarma,
             Self::CreateItem(_) => MsgCase::CreateItem,
             Self::MoveItemNtf(_) => MsgCase::MoveItemNtf,
             Self::DoEquipNtf(_) => MsgCase::DoEquipNtf,

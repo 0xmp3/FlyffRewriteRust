@@ -119,6 +119,7 @@ async function serve() {
     args: ['--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
   });
   let context;
+  let second = null; // the second player of `second()` / `as2()`: { context, page }
   let page;
   const consoleBuf = [];
 
@@ -244,6 +245,49 @@ async function serve() {
       await waitFor(async () => (await gameState()) === 'InGame', 60_000, 'InGame');
       await settle();
       return h.state();
+    },
+
+    /**
+     * Scenario helper: a second player in its own browser context (its own session and storage), logged in with the
+     * account file `file` (`user:` / `password:` lines, relative to the home of FLYFF_AGENT_ACCOUNT_FILE); a character
+     * named `name` is created when the account has none. Then `as2(fn)` runs harness calls as that player.
+     */
+    async second({ file, name }) {
+      const f = join(dirname(join(DEV, process.env.FLYFF_AGENT_ACCOUNT_FILE ?? 'agent-account.txt')), file);
+      const txt = readFileSync(f, 'utf8');
+      const account = /user:\s*(\S+)/.exec(txt)?.[1];
+      const password = /password:\s*(\S+)/.exec(txt)?.[1];
+      if (second) await second.context.close().catch(() => {});
+      const ctx2 = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+      const page2 = await ctx2.newPage();
+      page2.on('pageerror', (e) => pushConsole('pageerror(2)', String(e?.stack ?? e)));
+      await page2.goto(`${BASE}/index.html?e2e=1`, { waitUntil: 'domcontentloaded' });
+      await waitFor(() => page2.evaluate(() => typeof window.__flyffDebug?.state === 'function'), 30_000, 'probe (2)');
+      second = { context: ctx2, page: page2 };
+      return h.as2(async () => {
+        const first = await h.login({ flags: { account, password } });
+        if (first.state !== 'CharSelect') return first;
+        await h.newchar({ flags: { name } });
+        return h.login({ flags: { account, password } });
+      });
+    },
+
+    /** Runs `fn` with every harness call acting on the second player's page (see `second`). */
+    async as2(fn) {
+      if (!second) throw new Error('no second player: call second() first');
+      const main = page;
+      page = second.page;
+      try {
+        return await fn(second.page);
+      } finally {
+        page = main;
+      }
+    },
+
+    /** Closes the second player's browser context (it logs out). */
+    async closeSecond() {
+      if (second) await second.context.close().catch(() => {});
+      second = null;
     },
 
     /** A fresh page (empty session storage) and a new login: what a player sees after logging out and in again. */

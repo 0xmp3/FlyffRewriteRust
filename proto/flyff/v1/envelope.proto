@@ -539,6 +539,7 @@ message ServerMsg {
     SetDuel set_duel = 265;
     DuelCount duel_count = 266;
     PkRelation pk_relation = 267;
+    SetKarma set_karma = 271;
     // END pvp.proto
     // BEGIN inventory.proto (tags 288..319)
     CreateItem create_item = 288;

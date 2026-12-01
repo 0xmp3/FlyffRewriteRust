@@ -80,6 +80,15 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `/level mercenary 20`, kills filling PXP, Clean Hit cast on monsters (probe `skillUse(slot)`, an F-key press on the
   current target) until level 2 with the hits landing, the PXP cost at level 6, skill EXP and PXP over a relog. About
   2 minutes. It rebuilds the character, so it runs only on `--char` (default VSixTest) and refuses any other.
+- `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
+  (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
+  rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).
+  Checks: the first PK hit (Ctrl held) costs 50 karma, the kill makes it -2050 (ColdHearted) and VSixTest sees it;
+  VSixTest revives in Madrigal; VSixTest kills the chaotic partner without Ctrl, the partner drops 20 % of its penya
+  as a gold seed and VSixTest gains the grade gap (+4); the partner revives on Kebaras (world 2); karma -500 recovers
+  1 per 6 s. Both end at karma 0. About 2 minutes. Staff characters start invincible (`/noundying` first).
+  Scenario API for this: `h.second({ file, name })` logs a second player in (its own browser context; creates the
+  character when missing), `h.as2(fn)` runs harness calls as that player, `h.closeSecond()` logs it out.
 - `level-cap-v6 [--char VSixTest]` (v6): the 15 / 60 / 120 caps of Vagrant, first and second job with `/addexp` (fork GM
   command: `AddExperience(n)` without the rate) past each cap: the level stays, no EXP; at 120 the PXP still fills
   (developer decision: a Clean Hit spends one, `/addexp` refills it); kills at 120 give no EXP.

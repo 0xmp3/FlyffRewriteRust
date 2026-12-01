@@ -101,7 +101,10 @@ pub fn apply(
     let revival = sm_active(m, SM_REVIVAL);
     if early {
         // the pre-v8 `SubDieDecExp`: an active `SM_REVIVAL` is used up and spares the whole loss (also on a
-        // resurrection); the karma factor of `GetDieDecExpRate` comes with the karma system
+        // resurrection); the karma grade scales the loss, x0.7 (Glorious) .. x1.3 (Death), monster deaths
+        // included (`fDecExp *= 1 + nSubtractExpRate / 100`, v5 Mover.cpp:6799-6807)
+        let karma = m.player().map_or(0, |p| p.pk.karma);
+        dec = (f64::from(dec) * flyff_rules::karma::death_exp_factor(&c.data.karma, karma)) as _;
         if revival {
             consume_revival(m, out);
         } else {

@@ -287,6 +287,11 @@ pub struct PkFields {
     pub propensity: u32,
     /// `m_dwPKExp`.
     pub pk_exp: u32,
+    /// `m_nSlaughter`: the karma of the pre-v8 PK system (`flyff_rules::karma`; 0 in later versions), stored in
+    /// the honor doc.
+    pub karma: i32,
+    /// `m_dwKarmaTick`: when the next +1 karma of the natural recovery is due (not saved).
+    pub karma_tick: Option<GameMs>,
 }
 
 /// Positions, counters and per-character settings without an owner doc of their own (16 §3.3 `misc`: no

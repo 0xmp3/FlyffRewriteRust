@@ -164,6 +164,8 @@ pub struct AttackCtx {
     pub gc1to1_target: bool,
     /// `prj.m_PKSetting.nLimitLevel`: players up to this level cannot be attacked (20).
     pub pk_limit_level: i32,
+    /// `gameplay.game_version < 8`: the karma PK rules (`__NPP_050308`): the same party or guild is never a PK target.
+    pub karma: bool,
 }
 
 impl Default for AttackCtx {
@@ -179,6 +181,7 @@ impl Default for AttackCtx {
             world_is_arena: false,
             gc1to1_target: false,
             pk_limit_level: 20,
+            karma: false,
         }
     }
 }
@@ -250,6 +253,13 @@ fn pk_inspection(
     pking: bool,
     c: &AttackCtx,
 ) -> bool {
+    // before v8: never the own party or guild (`IsPKInspection`, v5 Mover.cpp:6138-6215)
+    if c.karma
+        && ((me.player.party_id > 0 && me.player.party_id == other.party_id)
+            || (me.player.guild_id > 0 && me.player.guild_id == other.guild_id))
+    {
+        return false;
+    }
     let region = me.player.region_attr;
     let mut able = pk_inspection_base(region, &me.player, c, me.alt_key) == 0;
     if pk_inspection_base(region, other, c, me.alt_key) != 0 {
@@ -261,7 +271,11 @@ fn pk_inspection(
             if !me.force_attack && !pking {
                 able = false;
             }
-        } else if region == RA_PENALTY_PK && !me.force_attack && !other.chaotic {
+        } else if region == RA_PENALTY_PK
+            && !me.force_attack
+            && !other.chaotic
+            && !(c.karma && pking)
+        {
             // the penalty-PK region protects everybody who is not chaotic, unless the attack is forced
             able = false;
         }

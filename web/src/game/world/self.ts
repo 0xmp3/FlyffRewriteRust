@@ -19,6 +19,7 @@ import {
   applyJobChanged,
   applyModifyMode,
   applyPkRelation,
+  applySetKarma,
   applySetExperience,
   applySetFame,
   applySetFxp,
@@ -125,6 +126,12 @@ export function registerSelfHandlers(ctx: ClientContext, live: SelfLive): void {
       peekWorldRuntime(ctx)?.params.mark(id);
     }
     if (isSelf(objId)) patch(applyModifyMode(m));
+  });
+  registry.on('setKarma', Phase.Core, OWNER, (objId, m) => {
+    const id = objId === 0 ? live.objId : objId;
+    const rec = ctx.entities.get(id);
+    if (rec?.visual) rec.visual.pk = { ...rec.visual.pk, karma: m.karma, chaotic: m.karma < 0 };
+    if (isSelf(objId)) patch(applySetKarma(selfStore.getState(), m));
   });
   registry.on('pkRelation', Phase.Core, OWNER, (objId, m) => {
     const id = objId === 0 ? live.objId : objId;

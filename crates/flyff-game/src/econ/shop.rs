@@ -35,7 +35,7 @@ use flyff_common::defs::itemkind::IK3_EVENTMAIN;
 use flyff_common::defs::neuz::MMI_TRADE;
 use flyff_common::defs::text::{
     TID_GAME_CANNOT_DO_USINGITEM, TID_GAME_EQUIPTRADE, TID_GAME_LACKCHIP, TID_GAME_LACKMONEY,
-    TID_GAME_LACKSPACE, TID_GAME_SECRETROOM_STORE_BUY, TID_GAME_TRADELIMITNPC,
+    TID_GAME_LACKSPACE, TID_GAME_SECRETROOM_STORE_BUY, TID_GAME_TRADELIMITNPC, TID_PK_MARKETNOUSE,
 };
 use flyff_data::GameData;
 use flyff_data::character::{MAX_VENDOR_INVENTORY, MAX_VENDOR_INVENTORY_TAB, NpcDef};
@@ -169,6 +169,17 @@ pub fn chaotic_may_shop(data: &GameData, propensity: u32) -> bool {
     row.is_some_and(|r| r.shop != 0)
 }
 
+/// Before v8 the karma grade scales NPC prices (`fDiscountRate` on buying, `fSellPenaltyRate` on selling;
+/// `DPSrvr.cpp:4396-4424, 4586-4605`): x0.95 / x1.05 for Glorious .. x5 / x0.2 for Brutal. `None`: the grade may not
+/// trade with NPCs at all (Death). Later versions: `Some((1.0, 1.0))`.
+pub fn karma_price_rates(ctx: &GameCtx<'_>, data: &GameData, m: &Mover) -> Option<(f32, f32)> {
+    if !flyff_rules::early::before_v8(ctx.cfg.rules.gameplay.game_version) {
+        return Some((1.0, 1.0));
+    }
+    let karma = m.player().map_or(0, |p| p.pk.karma);
+    flyff_rules::karma::shop_rates(&data.karma, karma)
+}
+
 /// `OpenShopWndReq{npc_obj_id}` (Plan/19 §7.2; ref/07a §8.3). Ignored (silently) unless: the player has no
 /// partner, is alive and not vending; the object is an NPC with a shop of this world and layer within
 /// `gameplay.npc_menu_range`; a chaotic player's penalty row allows shopping. An open bank answers
@@ -198,6 +209,13 @@ pub fn on_open(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, msg: p
     }
     // chaotic players: the propensity penalty row decides
     if p.pk.propensity > 0 && !chaotic_may_shop(data, p.pk.propensity) {
+        return;
+    }
+    // before v8 the Death grade cannot trade (the original client refused to open the window)
+    if karma_price_rates(ctx, data, m).is_none() {
+        let mut fx = Fx::new();
+        fx.text(TID_PK_MARKETNOUSE);
+        fx.flush(svc, ctx, who);
         return;
     }
     let Some(def) = data.npc(&ext.character_key) else {
@@ -369,6 +387,14 @@ fn judge_purchase(
                 entry.item_id == II_SYS_SYS_SCR_PERIN,
                 quote.purchase,
             );
+            // before v8: the karma grade's factor (`cost * m_fShopCost * fDiscountRate`, at least 1)
+            let Some((buy_rate, _)) = karma_price_rates(ctx, env.data(), m) else {
+                return Verdict::Ignore;
+            };
+            let mut price = price;
+            if buy_rate != 1.0 {
+                price.unit = ((price.unit as f32 * buy_rate) as i32).max(1);
+            }
             // the quantity is limited by the price *before* tax; the tax can then make the total unaffordable,
             // which is a silent refusal (KEEP-QUIRK)
             let num = want.min(gold / i64::from(price.unit));
@@ -616,7 +642,14 @@ pub fn on_sell(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, msg: p
         let num = msg.num.min(i32::from(item.count)).max(1);
         let quote = TaxQuote::of(&svc.event.tax, m.core.pos, m.core.world, item.item_id);
         let cost = get_cost(prop, item.upgrade_level);
-        let sale = sell_unit_price(cost, svc.event.factors().shop_sell(), quote.sales);
+        let mut sale = sell_unit_price(cost, svc.event.factors().shop_sell(), quote.sales);
+        // before v8: the karma grade's factor (`fSellPenaltyRate`, at least 1); the Death grade cannot sell
+        let Some((_, sell_rate)) = karma_price_rates(ctx, env.data(), m) else {
+            return;
+        };
+        if sell_rate != 1.0 {
+            sale.unit = ((sale.unit as f32 * sell_rate) as i32).max(1);
+        }
         let total = i64::from(sale.unit) * i64::from(num);
         let total_tax = i64::from(sale.tax) * i64::from(num);
         let gold = i64::from(p.items.gold);

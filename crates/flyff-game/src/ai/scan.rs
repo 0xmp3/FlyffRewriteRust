@@ -52,8 +52,10 @@ pub struct PlayerScan {
     pub level: i32,
     /// `m_idparty` (0 = none).
     pub party: u32,
-    /// `IsChaotic()`: `m_dwPKPropensity > 0`.
+    /// `IsChaotic()`: `m_dwPKPropensity > 0` (before v8: a negative karma).
     pub chaotic: bool,
+    /// `m_nSlaughter` (before v8; 0 later): the guards' `chao` scan reads it.
+    pub karma: i32,
     /// `IsMode(TRANSPARENT_MODE)` (a GM in invisible mode).
     pub transparent: bool,
     /// `HasBuffByIk3(IK3_TEXT_DISGUISE)`.
@@ -107,7 +109,8 @@ impl PlayerScan {
             party: player
                 .and_then(|p| p.social.party)
                 .map_or(0, |party| party.0),
-            chaotic: player.is_some_and(|p| p.pk.propensity > 0),
+            chaotic: crate::combat::state::is_chaotic(m),
+            karma: player.map_or(0, |p| p.pk.karma),
             transparent: m.mv.mode & TRANSPARENT_MODE != 0,
             disguised: m.mv.disguise.is_some(),
             in_safety_region: player.is_some_and(|p| p.region_attr & RA_SAFETY != 0),
@@ -248,6 +251,7 @@ pub fn scan_target(
         return None;
     }
     let guard = me.monster().is_some_and(|x| x.class == RANK_GUARD);
+    let karma_rules = flyff_rules::early::before_v8(cx.shared.game_version);
     let fly_mob = me.sim.params.flying_npc;
     let radius = (range_m * range_m) as f32;
     let pos = me.core.pos;
@@ -264,8 +268,12 @@ pub fn scan_target(
             let job_ok = job == 0 || job == JOB_ALL || p.job == job;
             let item_ok = item == 0 || p.item_num(item) != 0;
             let quest_ok = quest == 0 || p.has_quest(quest);
+            // before v8 the guards react to fixed karma thresholds (`IsGuardReactionChao` -2000 and below,
+            // `IsGuardReactionNormal` above 0; v5 AIInterface.cpp:314-330), not to `IsChaotic`
             let chao_ok = match chao {
                 0 => true,
+                100 if karma_rules => flyff_rules::karma::guard_attacks_chaotic(p.karma),
+                101 if karma_rules => flyff_rules::karma::chao_guard_attacks(p.karma),
                 100 => p.chaotic,
                 101 => !p.chaotic,
                 _ => false,

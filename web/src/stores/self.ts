@@ -48,7 +48,13 @@ export interface SelfState {
   readonly partyId: number;
   readonly fame: number;
   readonly smTimers: readonly { readonly kind: number; readonly endUnix: number }[];
-  readonly pk: { readonly pink: boolean; readonly propensity: number; readonly value: number };
+  readonly pk: {
+    readonly pink: boolean;
+    readonly propensity: number;
+    readonly value: number;
+    /** `m_nSlaughter`: the karma before v8 (0 later). */
+    readonly karma: number;
+  };
   readonly derived: DerivedStatsView | null;
   /** Flight experience (`SetFxp`, `PlayerSelf.fxp`). */
   readonly fxp: number;
@@ -93,7 +99,7 @@ export function initialSelfState(): SelfState {
     partyId: 0,
     fame: 0,
     smTimers: [],
-    pk: { pink: false, propensity: 0, value: 0 },
+    pk: { pink: false, propensity: 0, value: 0, karma: 0 },
     derived: null,
     fxp: 0,
     flightLevel: 0,

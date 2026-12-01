@@ -297,6 +297,16 @@ pub fn load_movers(cx: &mut LoadCtx<'_>) {
     }
 }
 
+/// `propKarma.txt` (the pre-v8 karma grades) into `karma`.
+pub fn load_karma(cx: &mut LoadCtx<'_>, path: &str) {
+    let Some(text) = cx.read_text(path, Need::Warn) else {
+        return;
+    };
+    let sctx = cx.script_ctx();
+    let file = cx.file_arc(path);
+    cx.gd.karma = crate::props::karma::parse_karma_file(&text, &file, &sctx, &mut cx.diags);
+}
+
 /// L31: `propMotion.txt` (emote/action icons) into `emotes`.
 pub fn load_motion(cx: &mut LoadCtx<'_>, path: &str) {
     let Some(text) = cx.read_text(path, Need::Warn) else {

@@ -312,7 +312,10 @@ pub fn is_peaceful(m: &Mover) -> bool {
     belli == flyff_rules::consts::dst::BELLI_PEACEFUL
 }
 
-/// `IsChaotic()` (§8.3): `pk_propensity > 0`.
+/// `IsChaotic()` (§8.3): `pk_propensity > 0`; before v8 a negative karma (`GetSlaughterGrade() != SLAUGHTER_NORMAL`:
+/// in `propKarma.txt` every row below 0 is semi-chaotic or chaotic, so the sign decides without the table). Only one
+/// of the two is ever non-zero: each version moves only its own.
 pub fn is_chaotic(m: &Mover) -> bool {
-    m.player().is_some_and(|p| p.pk.propensity > 0)
+    m.player()
+        .is_some_and(|p| p.pk.propensity > 0 || p.pk.karma < 0)
 }

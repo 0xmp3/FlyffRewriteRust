@@ -11,6 +11,7 @@ import {
   derivedForWindow,
   unflattenDerived,
 } from './derived';
+import { karmaRow, karmaRows } from '../../../game/karma';
 import { peekRulesRuntime } from '../../../game/rules';
 import { derivedMatches, statInputOf } from '../../../game/rules/selfStats';
 import type { DerivedStatsJs } from '../../../rules';
@@ -37,6 +38,14 @@ const pair = (total: number | undefined, base: number): { total: number; base: n
 /** The sm-mode timer of a kind is positive (`IsSMMode`). */
 const smActive = (s: SelfState, kind: number): boolean =>
   s.smTimers.some((t) => t.kind === kind && t.endUnix > 0);
+
+/** Before v8: "<grade name> <karma>" for the Disposition line (v5 `CWndPvp`); `null` when the version has no karma. */
+function karmaLine(ctx: ClientContext, karma: number): string | null {
+  const rows = karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version);
+  if (rows.length === 0) return null;
+  const row = karmaRow(rows, karma);
+  return row ? `${row.name} ${karma}` : String(karma);
+}
 
 /** What decides the identity of a view: everything the window prints (the `preview` closure is stable). */
 function keyOf(v: CharacterView): string {
@@ -138,6 +147,7 @@ export function createCharacterView(ctx: ClientContext): ViewSource<CharacterVie
       fame: s.fame,
       pkValue: s.pk.value,
       pkPropensity: s.pk.propensity,
+      karma: karmaLine(ctx, s.pk.karma),
     };
   };
 
