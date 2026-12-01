@@ -59,7 +59,7 @@ SendDoUseItem,DOUSEITEM:00FF0021;SEALCHARGET_REQ:F000F814,"WndChangeFace.cpp:297
 SendDoUseItemInput,DO_USE_ITEM_INPUT:8FFFFF00,"WndChangeName.cpp:221, WndField.cpp:13473, WndSelectCh.cpp:101",M4,done
 SendDoUseItemTarget,DO_USE_ITEM_TARGET:70000004,WndField.cpp:1820,M4,done
 SendDoUseSkillPoint,DOUSESKILLPOINT:000F0003,WndField.cpp:14238,M5,done
-SendDropGold,DROPGOLD:00FF0008,WndField.cpp:8864,,dropped
+SendDropGold,DROPGOLD:00FF0008,WndField.cpp:8864,M3,done
 SendDropItem,DROPITEM:00FF0007,"WndField.cpp:214, WndField.cpp:290",M3,done
 SendDuelNo,DUELNO:FFFFFF25,WndDuelConfirm.cpp:323,M5,done
 SendDuelPartyNo,DUELPARTYNO:FFFFFF28,WndDuelConfirm.cpp:349,M5,done

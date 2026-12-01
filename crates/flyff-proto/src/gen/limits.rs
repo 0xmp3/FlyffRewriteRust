@@ -70,6 +70,7 @@ impl Limits for pb::client_envelope::Msg {
             pb::client_envelope::Msg::SealCharReq(m) => m.check_limits(),
             pb::client_envelope::Msg::SealCharConmReq(m) => m.check_limits(),
             pb::client_envelope::Msg::SealCharGetReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::DropGold(m) => m.check_limits(),
             pb::client_envelope::Msg::Enchant(m) => m.check_limits(),
             pb::client_envelope::Msg::SmeltSafetyReq(m) => m.check_limits(),
             pb::client_envelope::Msg::PiercingSize(m) => m.check_limits(),
@@ -707,6 +708,12 @@ impl Limits for pb::DoUseItemTarget {
 impl Limits for pb::DoUseSkillPointReq {
     fn check_limits(&self) -> Result<(), LimitViolation> {
         crate::limits::check_count("DoUseSkillPointReq.skills", self.skills.len(), 45)?;
+        Ok(())
+    }
+}
+
+impl Limits for pb::DropGold {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
         Ok(())
     }
 }

@@ -62,7 +62,7 @@ message MoveItemReq {
 
 // legacy DROPITEM 0x00FF0007 (C2S): drop part of a stack (ref/07a section 7.3, Plan/19 section 5.14). With
 // events.drop_item_remove (shipped) the items are destroyed instead of spawning a ground item. num <= 0 is
-// ignored, num is clamped to the stack (VR-028). The legacy DROPGOLD is dropped (it returned immediately).
+// ignored, num is clamped to the stack (VR-028).
 message DropItem {
   option (flyff.legacy_id) = {
     ns: LEGACY_NAMESPACE_PACKETTYPE
@@ -80,6 +80,25 @@ message DropItem {
   sint32 num = 3 [(flyff.legacy_type) = "i16 nDropNum"];
   // client-chosen ground position; the server clamps it to at most 3 m from the player (PL-078)
   Vec3 pos = 4 [(flyff.legacy_type) = "vec3 vPos"];
+}
+
+// legacy DROPGOLD 0x00FF0008 (C2S): drop penya on the ground (OnDropGold, src:WORLDSERVER/DPSrvr.cpp:838-878).
+// Only before v8 (gameplay.game_version < 8; the V15 handler returned at once): at most 30 000 (more is cut,
+// with TID_GAME_LIMITMONEY), a gold seed by amount appears 1 m from the player towards pos; with
+// events.drop_item_remove the penya is only taken.
+message DropGold {
+  option (flyff.legacy_id) = {
+    ns: LEGACY_NAMESPACE_PACKETTYPE
+    value: 0xFF0008
+    name: "DROPGOLD"
+  };
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "19";
+  option (flyff.milestone) = "M3";
+  // the amount
+  uint32 gold = 1 [(flyff.legacy_type) = "u32 dwGold"];
+  // the ground position (the original client sends 1 m from the player towards the cursor)
+  Vec3 pos = 2 [(flyff.legacy_type) = "vec3 vPos"];
 }
 
 // legacy DOEQUIP 0x00FF000B (C2S): equip or unequip an item (ref/07a section 7.1, Plan/19 section 5.13.2).

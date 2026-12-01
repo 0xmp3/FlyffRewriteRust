@@ -87,7 +87,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     monster can be hit and counters after 5 s, an idle monster warps home after 10 s. Not ported: the v9 speed
     model (monster speed halved, x2 chase / x2.66 return factors; v6 had neither), PATROL states (absent in Rust).
   - Verified in game with `scenario early-death` (death and revival by level); the rest is unit-tested.
-  - Not yet: penya on the ground (`DROPGOLD`, needs a new wire message and `buf` for the proto generation).
+  - penya on the ground (`DropGold`, the legacy `DROPGOLD`): drag the purse from the bag onto the world, the amount
+    box, at most 30 000 (more is cut with `TID_GAME_LIMITMONEY`), a gold seed 1 m from the player. With
+    `events.drop_item_remove` (on by default, as for items) the penya is only taken. Verified with the probe hook
+    `penyaDrop(n)` (the amount box's OK path): 1 000 and 50 000 -> 30 000 taken, both seeds lie on the ground and give
+    the 31 000 back; the drag itself was not driven by the harness.
 - **Known bug (client, any version):** after `/InvenClear` the first created item gets object id 0, which the client
   keeps but shows in no bag slot (`objIndex[0] = -1`). The `dice-upgrade` scenario works around it with a filler.
 - Not done: everything else that makes it play like v6 (skill EXP, karma PK, the v6 NPC dialog scripts, the v6

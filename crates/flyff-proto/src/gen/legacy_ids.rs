@@ -127,6 +127,7 @@ pub static LEGACY_IDS: &[LegacyIdEntry] = &[
     LegacyIdEntry { message: "flyff.v1.DoUseSkillPointNtf", ns: LegacyNamespace::Snapshot, value: 0x7D, name: "DOUSESKILLPOINT", sub: "", dir: Direction::ServerToClient, ext_id: 0x0 },
     LegacyIdEntry { message: "flyff.v1.DoUseSkillPointReq", ns: LegacyNamespace::Packet, value: 0xF0003, name: "DOUSESKILLPOINT", sub: "", dir: Direction::ClientToServer, ext_id: 0x0 },
     LegacyIdEntry { message: "flyff.v1.DpsUpdate", ns: LegacyNamespace::Snapshot, value: 0x8903, name: "DPS_UPDATE", sub: "", dir: Direction::ServerToClient, ext_id: 0x0 },
+    LegacyIdEntry { message: "flyff.v1.DropGold", ns: LegacyNamespace::Packet, value: 0xFF0008, name: "DROPGOLD", sub: "", dir: Direction::ClientToServer, ext_id: 0x0 },
     LegacyIdEntry { message: "flyff.v1.DropItem", ns: LegacyNamespace::Packet, value: 0xFF0007, name: "DROPITEM", sub: "", dir: Direction::ClientToServer, ext_id: 0x0 },
     LegacyIdEntry { message: "flyff.v1.DuelCancel", ns: LegacyNamespace::Snapshot, value: 0x33, name: "DUELCANCEL", sub: "", dir: Direction::ServerToClient, ext_id: 0x0 },
     LegacyIdEntry { message: "flyff.v1.DuelCount", ns: LegacyNamespace::Snapshot, value: 0x67, name: "DUELCOUNT", sub: "", dir: Direction::ServerToClient, ext_id: 0x0 },

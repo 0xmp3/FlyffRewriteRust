@@ -6,7 +6,8 @@ clean: true
 inputs:
   - directory: proto
 plugins:
-  - local: web/node_modules/.bin/protoc-gen-es
+  # through node, so the plugin also starts on Windows (the .bin shim is a .cmd file there)
+  - local: ["node", "web/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es"]
     out: web/src/gen/proto
     opt:
       - target=ts

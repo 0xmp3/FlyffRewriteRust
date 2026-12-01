@@ -715,6 +715,10 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::item::handlers::on_drop_item(self.svc, self.ctx, self.who, m);
     }
 
+    fn on_drop_gold(&mut self, _sid: SessionId, m: flyff_proto::pb::DropGold) {
+        crate::item::handlers::on_drop_gold(self.svc, self.ctx, self.who, m);
+    }
+
     fn on_do_use_item(&mut self, _sid: SessionId, m: flyff_proto::pb::DoUseItem) {
         let _ = crate::item::usage::on_do_use_item(self.svc, self.ctx, self.who, m);
     }

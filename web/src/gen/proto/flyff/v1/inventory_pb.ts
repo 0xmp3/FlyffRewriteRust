@@ -30,7 +30,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file flyff/v1/inventory.proto.
  */
 export const file_flyff_v1_inventory: GenFile = /*@__PURE__*/
-  fileDesc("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", [file_flyff_options, file_flyff_v1_common, file_flyff_v1_item_types]);
+  fileDesc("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SXRlbRIXCgZwb2NrZXQYASABKBFCB+r5GANpMzISOgoEaXRlbRgCIAEoCzISLmZseWZmLnYxLkl0ZW1FbGVtQhjq+RgUQ0l0ZW1FbGVtOjpTZXJpYWxpemU6KsrzGBYIAhCBBBoPUE9DS0VUX0FERF9JVEVN4PMYAurzGAIxOfLzGAJNNCKJAQoQUG9ja2V0UmVtb3ZlSXRlbRIXCgZwb2NrZXQYASABKBFCB+r5GANpMzISFwoGb2JqX2lkGAIgASgRQgfq+RgDaTMyEhQKA251bRgDIAEoEUIH6vkYA2kxNjotyvMYGQgCEIIEGhJQT0NLRVRfUkVNT1ZFX0lURU3g8xgC6vMYAjE58vMYAk00Ij4KD1N0YXJ0Q29sbGVjdGluZzoryvMYFwgCEKMCGhBTVEFSVF9DT0xMRUNUSU5H4PMYAurzGAIxOfLzGAJNNCI8Cg5TdG9wQ29sbGVjdGluZzoqyvMYFggCEKQCGg9TVE9QX0NPTExFQ1RJTkfg8xgC6vMYAjE58vMYAk00IlwKEVJlc3RhcnRDb2xsZWN0aW5nEhgKB2l0ZW1faWQYASABKA1CB+r5GAN1MzI6LcrzGBkIAhDDAhoSUkVTVEFSVF9DT0xMRUNUSU5H4PMYAurzGAIxOfLzGAJNNCI6Cg9SZXR1cm5TY3JvbGxOdGY6J8rzGBMIAhCtARoMUkVUVVJOU0NPUkxM4PMYAurzGAIxOfLzGAJNNCKBAQoLU2VhbENoYXJOdGYSSQoHZW50cmllcxgBIAMoCzIXLmZseWZmLnYxLlNlYWxDaGFyRW50cnlCH+r5GBtpMTYgbiArIG4geCB7aTMyLCB1MzIsIHN0cn06J8rzGBMIAhDEAhoMU0VBTENIQVJfUkVR4PMYAurzGAIxOfLzGAJNOCI8Cg5TZWFsQ2hhckdldE50ZjoqyvMYFggCEMUCGg9TRUFMQ0hBUkdFVF9SRVHg8xgC6vMYAjE58vMYAk04IvQBCg9RdWVyeUVxdWlwRW50cnkSFQoEcGFydBgBIAEoEUIH6vkYA2kzMhIjChJyYW5kb21fb3B0X2l0ZW1faWQYAiABKBJCB+r5GANpNjQSOwoIcGllcmNpbmcYAyABKAsyEi5mbHlmZi52MS5QaWVyY2luZ0IV6vkYEVNlcmlhbGl6ZVBpZXJjaW5nEikKC2l0ZW1fcmVzaXN0GAQgASgNQhTq+RgQdTggbV9iSXRlbVJlc2lzdBI9ChVyZXNpc3RfYWJpbGl0eV9vcHRpb24YBSABKBFCHur5GBppMzIgbV9uUmVzaXN0QWJpbGl0eU9wdGlvbiJyCg1TZWFsQ2hhckVudHJ5EiEKBHNsb3QYASABKBFCE+r5GA9pMzIgblBsYXllclNsb3QSIwoJaWRfcGxheWVyGAIgASgNQhDq+RgMdTMyIGlkUGxheWVyEhkKBG5hbWUYAyABKAlCC+r5GAdzdHI8PTQyYgZwcm90bzM", [file_flyff_options, file_flyff_v1_common, file_flyff_v1_item_types]);
 
 /**
  * legacy DOUSEITEM 0x00FF0021 (C2S): use or equip-toggle an item (ref/07a section 7.5, Plan/19 section 5.1).
@@ -110,7 +110,7 @@ export const MoveItemReqSchema: GenMessage<MoveItemReq> = /*@__PURE__*/
 /**
  * legacy DROPITEM 0x00FF0007 (C2S): drop part of a stack (ref/07a section 7.3, Plan/19 section 5.14). With
  * events.drop_item_remove (shipped) the items are destroyed instead of spawning a ground item. num <= 0 is
- * ignored, num is clamped to the stack (VR-028). The legacy DROPGOLD is dropped (it returned immediately).
+ * ignored, num is clamped to the stack (VR-028).
  *
  * @generated from message flyff.v1.DropItem
  */
@@ -152,6 +152,37 @@ export const DropItemSchema: GenMessage<DropItem> = /*@__PURE__*/
   messageDesc(file_flyff_v1_inventory, 2);
 
 /**
+ * legacy DROPGOLD 0x00FF0008 (C2S): drop penya on the ground (OnDropGold, src:WORLDSERVER/DPSrvr.cpp:838-878).
+ * Only before v8 (gameplay.game_version < 8; the V15 handler returned at once): at most 30 000 (more is cut,
+ * with TID_GAME_LIMITMONEY), a gold seed by amount appears 1 m from the player towards pos; with
+ * events.drop_item_remove the penya is only taken.
+ *
+ * @generated from message flyff.v1.DropGold
+ */
+export type DropGold = Message<"flyff.v1.DropGold"> & {
+  /**
+   * the amount
+   *
+   * @generated from field: uint32 gold = 1;
+   */
+  gold: number;
+
+  /**
+   * the ground position (the original client sends 1 m from the player towards the cursor)
+   *
+   * @generated from field: flyff.v1.Vec3 pos = 2;
+   */
+  pos?: Vec3 | undefined;
+};
+
+/**
+ * Describes the message flyff.v1.DropGold.
+ * Use `create(DropGoldSchema)` to create a new message.
+ */
+export const DropGoldSchema: GenMessage<DropGold> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_inventory, 3);
+
+/**
  * legacy DOEQUIP 0x00FF000B (C2S): equip or unequip an item (ref/07a section 7.1, Plan/19 section 5.13.2).
  * part >= 31 is ignored; an equipped item is only unequipped with an explicit part. Answer: DoEquipNtf to
  * near.
@@ -181,7 +212,7 @@ export type DoEquipReq = Message<"flyff.v1.DoEquipReq"> & {
  * Use `create(DoEquipReqSchema)` to create a new message.
  */
 export const DoEquipReqSchema: GenMessage<DoEquipReq> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 3);
+  messageDesc(file_flyff_v1_inventory, 4);
 
 /**
  * legacy DO_USE_ITEM_TARGET 0x70000004 (C2S): apply a scroll onto another item (awakening, blessing, level
@@ -211,7 +242,7 @@ export type DoUseItemTarget = Message<"flyff.v1.DoUseItemTarget"> & {
  * Use `create(DoUseItemTargetSchema)` to create a new message.
  */
 export const DoUseItemTargetSchema: GenMessage<DoUseItemTarget> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 4);
+  messageDesc(file_flyff_v1_inventory, 5);
 
 /**
  * legacy DO_USE_ITEM_INPUT 0x8FFFFF00 (C2S; __AZRIA_1023): use an item that needs a text (a ticket layer
@@ -240,7 +271,7 @@ export type DoUseItemInput = Message<"flyff.v1.DoUseItemInput"> & {
  * Use `create(DoUseItemInputSchema)` to create a new message.
  */
 export const DoUseItemInputSchema: GenMessage<DoUseItemInput> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 5);
+  messageDesc(file_flyff_v1_inventory, 6);
 
 /**
  * legacy REMOVEINVENITEM 0x00FF0019 (C2S): destroy items from the bag (ref/07b section 8.15, Plan/19 section
@@ -270,7 +301,7 @@ export type RemoveInvenItem = Message<"flyff.v1.RemoveInvenItem"> & {
  * Use `create(RemoveInvenItemSchema)` to create a new message.
  */
 export const RemoveInvenItemSchema: GenMessage<RemoveInvenItem> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 6);
+  messageDesc(file_flyff_v1_inventory, 7);
 
 /**
  * legacy QUERYEQUIP 0xF000D009 (C2S): inspect another player's equipment (ref/07b section 9.2, Plan/19
@@ -293,7 +324,7 @@ export type QueryEquipReq = Message<"flyff.v1.QueryEquipReq"> & {
  * Use `create(QueryEquipReqSchema)` to create a new message.
  */
 export const QueryEquipReqSchema: GenMessage<QueryEquipReq> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 7);
+  messageDesc(file_flyff_v1_inventory, 8);
 
 /**
  * legacy SORT_INVENTORY 0xAA000002 (C2S; custom): sort the bag by item kind (ref/07c section 30.1, Plan/19
@@ -309,7 +340,7 @@ export type SortInventory = Message<"flyff.v1.SortInventory"> & {
  * Use `create(SortInventorySchema)` to create a new message.
  */
 export const SortInventorySchema: GenMessage<SortInventory> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 8);
+  messageDesc(file_flyff_v1_inventory, 9);
 
 /**
  * legacy AVAIL_POCKET 0x70000006 (C2S): make a pocket (bag) available with a pocket item (ref/07c section
@@ -338,7 +369,7 @@ export type AvailPocket = Message<"flyff.v1.AvailPocket"> & {
  * Use `create(AvailPocketSchema)` to create a new message.
  */
 export const AvailPocketSchema: GenMessage<AvailPocket> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 9);
+  messageDesc(file_flyff_v1_inventory, 10);
 
 /**
  * legacy MOVE_ITEM_POCKET 0x70000007 (C2S): move items between the bag and a pocket or between two pockets
@@ -380,7 +411,7 @@ export type MoveItemPocket = Message<"flyff.v1.MoveItemPocket"> & {
  * Use `create(MoveItemPocketSchema)` to create a new message.
  */
 export const MoveItemPocketSchema: GenMessage<MoveItemPocket> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 10);
+  messageDesc(file_flyff_v1_inventory, 11);
 
 /**
  * legacy QUERY_START_COLLECTING 0xF000F800 (C2S): start collecting with the collector weapon (ref/07c
@@ -397,7 +428,7 @@ export type QueryStartCollecting = Message<"flyff.v1.QueryStartCollecting"> & {
  * Use `create(QueryStartCollectingSchema)` to create a new message.
  */
 export const QueryStartCollectingSchema: GenMessage<QueryStartCollecting> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 11);
+  messageDesc(file_flyff_v1_inventory, 12);
 
 /**
  * legacy QUERY_STOP_COLLECTING 0xF000F801 (C2S): stop collecting. Answer: StopCollecting to near. No
@@ -413,7 +444,7 @@ export type QueryStopCollecting = Message<"flyff.v1.QueryStopCollecting"> & {
  * Use `create(QueryStopCollectingSchema)` to create a new message.
  */
 export const QueryStopCollectingSchema: GenMessage<QueryStopCollecting> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 12);
+  messageDesc(file_flyff_v1_inventory, 13);
 
 /**
  * legacy CREATEMONSTER 0x0000002A (C2S): use a monster-summon item at a ground position (ref/07b section
@@ -442,7 +473,7 @@ export type CreateMonster = Message<"flyff.v1.CreateMonster"> & {
  * Use `create(CreateMonsterSchema)` to create a new message.
  */
 export const CreateMonsterSchema: GenMessage<CreateMonster> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 13);
+  messageDesc(file_flyff_v1_inventory, 14);
 
 /**
  * legacy DO_ESCAPE 0x00000020 (C2S): the free "escape" command (the Blinkwing escape without an item;
@@ -458,7 +489,7 @@ export type DoEscape = Message<"flyff.v1.DoEscape"> & {
  * Use `create(DoEscapeSchema)` to create a new message.
  */
 export const DoEscapeSchema: GenMessage<DoEscape> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 14);
+  messageDesc(file_flyff_v1_inventory, 15);
 
 /**
  * legacy RETURNSCROLL 0xF000D010 (C2S): choose the destination of a return scroll (ref/07b section 15.2,
@@ -480,7 +511,7 @@ export type ReturnScrollReq = Message<"flyff.v1.ReturnScrollReq"> & {
  * Use `create(ReturnScrollReqSchema)` to create a new message.
  */
 export const ReturnScrollReqSchema: GenMessage<ReturnScrollReq> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 15);
+  messageDesc(file_flyff_v1_inventory, 16);
 
 /**
  * legacy SEALCHAR_REQ 0xF000F811 (C2S): start sealing the character into a scroll (ref/07c section 15.2).
@@ -496,7 +527,7 @@ export type SealCharReq = Message<"flyff.v1.SealCharReq"> & {
  * Use `create(SealCharReqSchema)` to create a new message.
  */
 export const SealCharReqSchema: GenMessage<SealCharReq> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 16);
+  messageDesc(file_flyff_v1_inventory, 17);
 
 /**
  * legacy SEALCHARCONM_REQ 0xF000F812 (C2S): confirm sealing the character towards a destination player
@@ -518,7 +549,7 @@ export type SealCharConmReq = Message<"flyff.v1.SealCharConmReq"> & {
  * Use `create(SealCharConmReqSchema)` to create a new message.
  */
 export const SealCharConmReqSchema: GenMessage<SealCharConmReq> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 17);
+  messageDesc(file_flyff_v1_inventory, 18);
 
 /**
  * legacy SEALCHARGET_REQ 0xF000F814 (C2S): unseal a sealed character from its scroll (ref/07c section 15.2).
@@ -540,7 +571,7 @@ export type SealCharGetReq = Message<"flyff.v1.SealCharGetReq"> & {
  * Use `create(SealCharGetReqSchema)` to create a new message.
  */
 export const SealCharGetReqSchema: GenMessage<SealCharGetReq> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 18);
+  messageDesc(file_flyff_v1_inventory, 19);
 
 /**
  * legacy CREATEITEM 0x0003 (S2C); obj_id: 0 (self). Items were added to the bag (pickup, shop, reward, split
@@ -585,7 +616,7 @@ export type CreateItem = Message<"flyff.v1.CreateItem"> & {
  * Use `create(CreateItemSchema)` to create a new message.
  */
 export const CreateItemSchema: GenMessage<CreateItem> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 19);
+  messageDesc(file_flyff_v1_inventory, 20);
 
 /**
  * legacy MOVEITEM 0x0004 (S2C); obj_id: 0 (self). Two bag slots were swapped (answer of MoveItemReq, and one
@@ -621,7 +652,7 @@ export type MoveItemNtf = Message<"flyff.v1.MoveItemNtf"> & {
  * Use `create(MoveItemNtfSchema)` to create a new message.
  */
 export const MoveItemNtfSchema: GenMessage<MoveItemNtf> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 20);
+  messageDesc(file_flyff_v1_inventory, 21);
 
 /**
  * legacy DOEQUIP 0x0006 (S2C); obj_id: the wearer. An item was equipped or unequipped (ref/08 section 12.1,
@@ -673,7 +704,7 @@ export type DoEquipNtf = Message<"flyff.v1.DoEquipNtf"> & {
  * Use `create(DoEquipNtfSchema)` to create a new message.
  */
 export const DoEquipNtfSchema: GenMessage<DoEquipNtf> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 21);
+  messageDesc(file_flyff_v1_inventory, 22);
 
 /**
  * legacy UPDATE_ITEM 0x0018 (S2C); obj_id: 0 (self). One property of one bag item changed (count,
@@ -735,7 +766,7 @@ export type UpdateItem = Message<"flyff.v1.UpdateItem"> & {
  * Use `create(UpdateItemSchema)` to create a new message.
  */
 export const UpdateItemSchema: GenMessage<UpdateItem> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 22);
+  messageDesc(file_flyff_v1_inventory, 23);
 
 /**
  * legacy UPDATE_ITEM_EX 0x0140 (S2C); obj_id: 0 (self). A 64-bit property of one bag item changed: the
@@ -774,7 +805,7 @@ export type UpdateItemEx = Message<"flyff.v1.UpdateItemEx"> & {
  * Use `create(UpdateItemExSchema)` to create a new message.
  */
 export const UpdateItemExSchema: GenMessage<UpdateItemEx> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 23);
+  messageDesc(file_flyff_v1_inventory, 24);
 
 /**
  * legacy QUERYEQUIP 0x00AC (S2C); obj_id: the inspected player. The answer of QueryEquipReq to the requester
@@ -797,7 +828,7 @@ export type QueryEquipNtf = Message<"flyff.v1.QueryEquipNtf"> & {
  * Use `create(QueryEquipNtfSchema)` to create a new message.
  */
 export const QueryEquipNtfSchema: GenMessage<QueryEquipNtf> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 24);
+  messageDesc(file_flyff_v1_inventory, 25);
 
 /**
  * legacy POCKET_ATTRIBUTE 0x0200 (S2C); obj_id: 0 (self). Pocket availability or expiry changed (only with
@@ -827,7 +858,7 @@ export type PocketAttribute = Message<"flyff.v1.PocketAttribute"> & {
  * Use `create(PocketAttributeSchema)` to create a new message.
  */
 export const PocketAttributeSchema: GenMessage<PocketAttribute> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 25);
+  messageDesc(file_flyff_v1_inventory, 26);
 
 /**
  * legacy POCKET_ADD_ITEM 0x0201 (S2C); obj_id: 0 (self). An item was put into a pocket.
@@ -851,7 +882,7 @@ export type PocketAddItem = Message<"flyff.v1.PocketAddItem"> & {
  * Use `create(PocketAddItemSchema)` to create a new message.
  */
 export const PocketAddItemSchema: GenMessage<PocketAddItem> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 26);
+  messageDesc(file_flyff_v1_inventory, 27);
 
 /**
  * legacy POCKET_REMOVE_ITEM 0x0202 (S2C); obj_id: 0 (self). Items were taken out of a pocket.
@@ -880,7 +911,7 @@ export type PocketRemoveItem = Message<"flyff.v1.PocketRemoveItem"> & {
  * Use `create(PocketRemoveItemSchema)` to create a new message.
  */
 export const PocketRemoveItemSchema: GenMessage<PocketRemoveItem> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 27);
+  messageDesc(file_flyff_v1_inventory, 28);
 
 /**
  * legacy START_COLLECTING 0x0123 (S2C); obj_id: the collector. Audience: near including self. No payload.
@@ -895,7 +926,7 @@ export type StartCollecting = Message<"flyff.v1.StartCollecting"> & {
  * Use `create(StartCollectingSchema)` to create a new message.
  */
 export const StartCollectingSchema: GenMessage<StartCollecting> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 28);
+  messageDesc(file_flyff_v1_inventory, 29);
 
 /**
  * legacy STOP_COLLECTING 0x0124 (S2C); obj_id: the collector. Audience: near including self. No payload.
@@ -910,7 +941,7 @@ export type StopCollecting = Message<"flyff.v1.StopCollecting"> & {
  * Use `create(StopCollectingSchema)` to create a new message.
  */
 export const StopCollectingSchema: GenMessage<StopCollecting> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 29);
+  messageDesc(file_flyff_v1_inventory, 30);
 
 /**
  * legacy RESTART_COLLECTING 0x0143 (S2C); obj_id: 0 (self; the legacy header is the player). One item was
@@ -932,7 +963,7 @@ export type RestartCollecting = Message<"flyff.v1.RestartCollecting"> & {
  * Use `create(RestartCollectingSchema)` to create a new message.
  */
 export const RestartCollectingSchema: GenMessage<RestartCollecting> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 30);
+  messageDesc(file_flyff_v1_inventory, 31);
 
 /**
  * legacy RETURNSCORLL 0x00AD (S2C); obj_id: 0 (self). The answer of ReturnScrollReq 0..2: the client then
@@ -948,7 +979,7 @@ export type ReturnScrollNtf = Message<"flyff.v1.ReturnScrollNtf"> & {
  * Use `create(ReturnScrollNtfSchema)` to create a new message.
  */
 export const ReturnScrollNtfSchema: GenMessage<ReturnScrollNtf> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 31);
+  messageDesc(file_flyff_v1_inventory, 32);
 
 /**
  * legacy SEALCHAR_REQ 0x0144 (S2C); obj_id: 0 (self). The other characters of the account to choose the
@@ -969,7 +1000,7 @@ export type SealCharNtf = Message<"flyff.v1.SealCharNtf"> & {
  * Use `create(SealCharNtfSchema)` to create a new message.
  */
 export const SealCharNtfSchema: GenMessage<SealCharNtf> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 32);
+  messageDesc(file_flyff_v1_inventory, 33);
 
 /**
  * legacy SEALCHARGET_REQ 0x0145 (S2C); obj_id: 0 (self). The character was sealed: the client shows
@@ -986,7 +1017,7 @@ export type SealCharGetNtf = Message<"flyff.v1.SealCharGetNtf"> & {
  * Use `create(SealCharGetNtfSchema)` to create a new message.
  */
 export const SealCharGetNtfSchema: GenMessage<SealCharGetNtf> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 33);
+  messageDesc(file_flyff_v1_inventory, 34);
 
 /**
  * One equipped part of QueryEquipNtf.
@@ -1031,7 +1062,7 @@ export type QueryEquipEntry = Message<"flyff.v1.QueryEquipEntry"> & {
  * Use `create(QueryEquipEntrySchema)` to create a new message.
  */
 export const QueryEquipEntrySchema: GenMessage<QueryEquipEntry> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 34);
+  messageDesc(file_flyff_v1_inventory, 35);
 
 /**
  * One character of the account in SealCharNtf.
@@ -1062,5 +1093,5 @@ export type SealCharEntry = Message<"flyff.v1.SealCharEntry"> & {
  * Use `create(SealCharEntrySchema)` to create a new message.
  */
 export const SealCharEntrySchema: GenMessage<SealCharEntry> = /*@__PURE__*/
-  messageDesc(file_flyff_v1_inventory, 35);
+  messageDesc(file_flyff_v1_inventory, 36);
 

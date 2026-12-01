@@ -30,6 +30,7 @@ import {
   TID_GAME_CANNOT_DROPMONEY,
   TID_GAME_DROPITEMREMOVE,
   TID_GAME_DROPITEMREMOVE2,
+  TID_GAME_DROPPENYAREMOVE,
   TID_GAME_ERROR_UNDESTRUCTABLE_ITEM,
   TID_GAME_NOTDROP,
   TID_GAME_QUEITMWARNING,
@@ -73,6 +74,26 @@ export interface DropEnv {
   >;
   /** `PlaySound(SND_INF_GROUNDDROP)`. */
   dropSound?(): void;
+  /** Before v8 (`gameplay.game_version`) the purse can be dropped: the wallet, the player's position, the amount box
+   * (`CWndTradeGold` on `APP_TRADE_GOLD`) and the send. Absent from v8 on. */
+  penya?: PenyaDropEnv;
+}
+
+/** What the pre-v8 penya drop needs. */
+export interface PenyaDropEnv {
+  gold(): number;
+  selfPos(): Position;
+  /** The amount box: OK gives `1..=max`; `prompt` replaces the question (the drop-remove event text). */
+  ask(max: number, ok: (n: number) => void, prompt?: string): void;
+  send(gold: number, pos: Position): void;
+}
+
+/** `SendDropGold`'s position: 1 m from the player towards `to` (`D3DXVec3Normalize`; the player's own spot when equal). */
+export function penyaDropPos(me: Position, to: Position): Position {
+  const v = [to[0] - me[0], to[1] - me[1], to[2] - me[2]] as const;
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (len === 0) return me;
+  return [me[0] + v[0] / len, me[1] + v[1] / len, me[2] + v[2] / len];
 }
 
 /** The APP id of the frame a shortcut came from (`pShortcut->m_pFromWnd->GetFrameWnd()->GetWndId()`), `0` when unknown. */
@@ -115,6 +136,20 @@ export function dropOnWorld(env: DropEnv, sc: Shortcut, pt: Point): boolean {
   const pos = env.groundPos(pt);
   env.dropSound?.();
   if (sc.data === 0) {
+    const penya = env.penya;
+    if (penya) {
+      // before v8: the amount box, then `SendDropGold` (`CWndTradeGold`, `m_nIdWndTo == APP_INVENTORY`)
+      const max = penya.gold();
+      if (max <= 0) return false;
+      penya.ask(
+        max,
+        (n) => {
+          penya.send(Math.min(n, penya.gold()), penyaDropPos(penya.selfPos(), pos));
+        },
+        env.dropRemoves() ? env.text(TID_GAME_DROPPENYAREMOVE) : undefined,
+      );
+      return true;
+    }
     // the purse cannot be dropped (V8 and later)
     env.say(TID_GAME_CANNOT_DROPMONEY);
     return false;

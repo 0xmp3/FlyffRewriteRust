@@ -29,7 +29,7 @@ PT,000F0003,DOUSESKILLPOINT,C2S,DoUseSkillPointReq,skill.proto,M5,17,port,
 PT,00FF0000,CHAT,C2S,ChatReq,chat.proto,M2,21,port,commands parsed server-side (ref/24)
 PT,00FF0006,MOVEITEM,C2S,MoveItemReq,inventory.proto,M3,19,port,
 PT,00FF0007,DROPITEM,C2S,DropItem,inventory.proto,M3,19,port,
-PT,00FF0008,DROPGOLD,C2S,,,,19,drop,handler returns immediately (__VER >= 8)
+PT,00FF0008,DROPGOLD,C2S,DropGold,inventory.proto,M3,19,port,only before v8 (gameplay.game_version); the V15 handler returns immediately
 PT,00FF000B,DOEQUIP,C2S,DoEquipReq,inventory.proto,M3,19,port,
 PT,00FF0010,MELEE_ATTACK,C2S,MeleeAttackReq,combat.proto,M3,17,port,__HACK_1023 attack-speed float dropped
 PT,00FF0011,MAGIC_ATTACK,C2S,MagicAttackReq,combat.proto,M3,17,port,"idSfxHit removed (server projectiles, D4)"

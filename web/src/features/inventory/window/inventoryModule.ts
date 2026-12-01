@@ -25,7 +25,7 @@ import { setOptionByPath } from '../../options/store';
 import { defineOptionsStore } from '../../options';
 import type { TaskbarItemSource } from '../../taskbar/taskbarModule';
 import { taskbarOf } from '../../taskbar/taskbarModule';
-import { type DropEnv, dropOnWorld } from '../drop/drop';
+import { type DropEnv, dropOnWorld, penyaDropPos } from '../drop/drop';
 import { partsOf } from '../info';
 import { itemFromWire, type InvItem, UI } from '../items';
 import { itemRulesOf } from '../rules';
@@ -48,7 +48,7 @@ import {
 } from '../state';
 import { type InvItemView, InventoryViewBuilder } from '../view';
 import { createInventoryActions } from './actions';
-import { groundPosition } from './ground';
+import { groundPosition, selfPosition } from './ground';
 import type { ItemUse } from './use';
 import { createDispatchGlue } from './dispatchEnv';
 import { createShiftTracker, createSummonAngelRequest } from '../dispatch/windows';
@@ -246,6 +246,20 @@ export const inventoryModule: FeatureModule = {
       groundPos: (pt) => groundPosition(ctx, pt),
       dropRemoves: () => dropRemoves(),
       send: senders,
+      ...(ctx.features.gameplay.game_version < 8
+        ? {
+            penya: {
+              gold: () => selfStore.getState().gold,
+              selfPos: () => selfPosition(ctx),
+              ask: (max: number, ok: (n: number) => void, prompt?: string) => {
+                fullUi(ctx)?.msgbox.quantity(max, ok, undefined, undefined, prompt ? { prompt } : undefined);
+              },
+              send: (gold: number, pos: readonly [number, number, number]) => {
+                senders.dropGold(gold, pos);
+              },
+            },
+          }
+        : {}),
       get dialogs() {
         const ui = fullUi(ctx);
         if (!ui) throw new Error('the item dialogs need the UI');
@@ -553,6 +567,15 @@ export const inventoryModule: FeatureModule = {
       const it = store.getState().container.getAtSlot(slot);
       if (!it) return false;
       use.doubleClick(it);
+      return true;
+    });
+    // Agent harness: the pre-v8 penya drop as the amount box's OK sends it (`n` penya 1 m from the player towards the screen centre)
+    addProbeMember(ctx, 'penyaDrop', (n: number) => {
+      const penya = dropEnv.penya;
+      if (!penya) return false;
+      const vp = fullUi(ctx)?.scaler.get().virtual;
+      const centre = groundPosition(ctx, { x: (vp?.width ?? 1024) / 2, y: (vp?.height ?? 768) / 2 });
+      penya.send(n, penyaDropPos(penya.selfPos(), centre));
       return true;
     });
     // Agent harness: a press on bag slot `slot` while the upgrade cursor is armed (the click on the target item of an upgrade);

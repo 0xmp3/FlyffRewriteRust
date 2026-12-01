@@ -12,6 +12,7 @@ import { Vec3Schema } from '../../gen/proto/flyff/v1/common_pb';
 import {
   DoEquipReqSchema,
   DoUseItemSchema,
+  DropGoldSchema,
   DropItemSchema,
   MoveItemReqSchema,
   RemoveInvenItemSchema,
@@ -31,6 +32,8 @@ export interface InventorySenders {
   moveItem(src: number, dst: number): void;
   /** `SendDropItem(0, objId, num, pos)`. */
   dropItem(objId: number, num: number, pos: readonly [number, number, number]): void;
+  /** `SendDropGold(gold, playerPos, pos)` (before v8): `pos` is already the point 1 m from the player. */
+  dropGold(gold: number, pos: readonly [number, number, number]): void;
   /** `SendRemoveItem(objId, num)`. */
   removeItem(objId: number, num: number): void;
   /** `SendHdr(PACKETTYPE_SORT_INVENTORY)`. */
@@ -72,6 +75,16 @@ export function createInventorySenders(ctx: ClientContext): InventorySenders {
           itemType: 0,
           objId,
           num,
+          pos: create(Vec3Schema, { x: pos[0], y: pos[1], z: pos[2] }),
+        }),
+      });
+    },
+    dropGold(gold, pos) {
+      // legacy-send: SendDropGold
+      send({
+        case: 'dropGold',
+        value: create(DropGoldSchema, {
+          gold,
           pos: create(Vec3Schema, { x: pos[0], y: pos[1], z: pos[2] }),
         }),
       });

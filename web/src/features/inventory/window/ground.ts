@@ -18,7 +18,7 @@ interface PickSource {
 }
 
 /** The player's logical position (the 4 Hz store value; the sim view is not needed for a 3 m clamp). */
-function selfPosition(ctx: ClientContext): Position {
+export function selfPosition(ctx: ClientContext): Position {
   const p = ctx.stores.selfStore.getState().pos;
   return [p[0], p[1], p[2]];
 }

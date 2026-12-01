@@ -392,6 +392,12 @@ impl From<pb::SealCharGetReq> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::DropGold> for pb::client_envelope::Msg {
+    fn from(v: pb::DropGold) -> Self {
+        Self::DropGold(v)
+    }
+}
+
 impl From<pb::Enchant> for pb::client_envelope::Msg {
     fn from(v: pb::Enchant) -> Self {
         Self::Enchant(v)

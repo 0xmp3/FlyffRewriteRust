@@ -19,11 +19,14 @@ use crate::mover::Mover;
 use crate::stats::equip::{self, EquipFacts};
 use crate::world::{ItemDrop, terrain::HeightAttr};
 use flyff_common::config::EventId;
-use flyff_common::defs::item::{II_CHP_RED, II_SYS_SYS_SCR_SEALCHARACTER};
+use flyff_common::defs::item::{
+    II_CHP_RED, II_GOLD_SEED1, II_GOLD_SEED2, II_GOLD_SEED3, II_GOLD_SEED4,
+    II_SYS_SYS_SCR_SEALCHARACTER,
+};
 use flyff_common::defs::itemkind::{IK3_EGG, IK3_QUEST};
 use flyff_common::defs::text::{
-    TID_GAME_CANNOT_DO_USINGITEM, TID_GAME_FLIGHTDROP, TID_GAME_SUCCESS_REMOVE_ITEM,
-    TID_GAME_TRADELIMITITEM,
+    TID_GAME_CANNOT_DO_USINGITEM, TID_GAME_FLIGHTDROP, TID_GAME_LIMITMONEY,
+    TID_GAME_SUCCESS_REMOVE_ITEM, TID_GAME_TRADELIMITITEM,
 };
 use flyff_common::math::Vec3;
 use flyff_common::rng::GameRng;
@@ -443,5 +446,100 @@ pub fn on_drop_item(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, m
         ev::ITEM_DROP,
         json!({ "item": super::fx::item_json(&dropped) }),
     );
+    fx.flush(svc, ctx, who);
+}
+
+/// The largest drop of `DropGold`: more is cut to it, with `TID_GAME_LIMITMONEY`.
+pub const DROP_GOLD_MAX: u32 = 30_000;
+
+/// `DropGold` (`CDPSrvr::OnDropGold`, `CMover::DropGold`; src:WORLDSERVER/DPSrvr.cpp:838-878,
+/// _Common/MoverEquip.cpp:2419-2475): only before v8 (`gameplay.game_version`; from v8 the handler returns at once).
+/// At most 30 000 (more is cut, with `TID_GAME_LIMITMONEY` once the drop succeeded); `IsDropableState`: not in
+/// the air (`TID_GAME_FLIGHTDROP`), not trading (`TID_GAME_TRADELIMITITEM`), no shop open, not `ITEM_MODE`; the
+/// amount must be in `1..=gold`. A gold seed by amount (the `dwAbilityMax` steps of `II_GOLD_SEED1..4`) appears at
+/// the requested position, clamped to 3 m like `DropItem`. With `events.drop_item_remove` the penya is only taken.
+pub fn on_drop_gold(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, msg: pb::DropGold) {
+    if !flyff_rules::early::before_v8(ctx.cfg.rules.gameplay.game_version) {
+        return;
+    }
+    let limited = msg.gold > DROP_GOLD_MAX;
+    let amount = i64::from(msg.gold.min(DROP_GOLD_MAX));
+    let core = svc.items.handle();
+    let env = core.env(ctx.clock.unix_ms.to_unix_time());
+    let remove_mode = ctx.live.event_state(EventId::DropItemRemove) != 0;
+    let mut fx = Fx::new();
+    let (pos, world, layer) = {
+        let Some(m) = ctx.worlds.player(who.0) else {
+            return;
+        };
+        let Some(p) = m.player() else { return };
+        let have = super::gold::core::gold(m);
+        if remove_mode {
+            // `EVE_DROPITEMREMOVE`: the penya goes, nothing appears
+            if have >= amount
+                && let Some(m) = ctx.worlds.player_mut(who.0)
+            {
+                super::gold::core::add_gold(m, &env, -amount, true, &mut fx);
+                fx.flush(svc, ctx, who);
+            }
+            return;
+        }
+        if m.sim.act.ground == 0 || m.sim.act.flags.fly() {
+            fx.text(TID_GAME_FLIGHTDROP);
+            fx.flush(svc, ctx, who);
+            return;
+        }
+        if p.econ.has_partner() {
+            fx.text(TID_GAME_TRADELIMITITEM);
+            fx.flush(svc, ctx, who);
+            return;
+        }
+        if p.econ.vendor.is_open() || m.mv.mode & ITEM_MODE != 0 {
+            return;
+        }
+        if amount <= 0 || amount > have {
+            return;
+        }
+        let wanted = msg
+            .pos
+            .as_ref()
+            .map_or(m.core.pos, |v| Vec3::new(v.x, v.y, v.z));
+        (
+            clamp_drop_pos(m.core.pos, wanted, DROP_MAX_DISTANCE),
+            m.core.world,
+            m.core.layer,
+        )
+    };
+    let seed_of = |id: u32| env.data().item(id).map_or(0, |p| i64::from(p.ability_max));
+    let seed = if amount <= seed_of(II_GOLD_SEED1) {
+        II_GOLD_SEED1
+    } else if amount <= seed_of(II_GOLD_SEED2) {
+        II_GOLD_SEED2
+    } else if amount <= seed_of(II_GOLD_SEED3) {
+        II_GOLD_SEED3
+    } else {
+        II_GOLD_SEED4
+    };
+    let angle = ctx.rng.world(world).random_below(360) as f32;
+    let meta = GroundItemMeta {
+        owner: None,
+        holder: None,
+        drop_time: ctx.clock.game_ms,
+        from_monster: false,
+        event_monster: None,
+        gold: None,
+        respawned: false,
+    };
+    let drop = ItemDrop::gold_seed(seed, amount as i32, pos, angle, meta);
+    if ctx.worlds.spawn_item(world, layer, drop).is_err() {
+        return;
+    }
+    if let Some(m) = ctx.worlds.player_mut(who.0) {
+        super::gold::core::add_gold(m, &env, -amount, true, &mut fx);
+    }
+    if limited {
+        fx.text(TID_GAME_LIMITMONEY);
+    }
+    fx.audit(ev::ITEM_DROP, json!({ "gold": amount, "seed": seed }));
     fx.flush(svc, ctx, who);
 }
