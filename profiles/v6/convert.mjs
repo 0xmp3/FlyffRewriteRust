@@ -15,10 +15,12 @@
 // - convert-report.json: what was skipped, guessed or missing.
 //
 // The data stays out of the repo (it is the user's game data); only this converter is versioned.
-import { cpSync, existsSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareHeaders, family, parseHeader } from './lib/defines.mjs';
+import { DialogLines, encodeCp1252, loadHelpers, transpile } from './lib/dialog.mjs';
 import { findCi, read, walk, write } from './lib/io.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
@@ -250,6 +252,63 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
   report.rgn.push({ file: `World/${rel}`, keys: t.rows.length, missingEnglish: t.missingEnglish, idsTranslated: moved });
 }
 
+// ---- 4b. NPC dialogs: the v6 dialog files -> Lua (format 2) and a WorldDialog.txt ----------------------------------
+// v6 ran each NPC's `m_szDialog` file in the pre-v7 script interpreter; the files are not in the client. 0xCifra's v5
+// server package has the English ones for every file v6's character.inc names (lib/dialog.mjs). The Lua goes to
+// <home>/npc (the profile points `paths.npc_scripts_dir` there), the line table to the overrides.
+{
+  const DIALOGS = arg(
+    '--dialogs',
+    process.env.FLYFF_V6_DIALOGS ?? 'E:/Flyff/_extracted/FV5_VS2022_0xCifra/Run/Server/Resource/Dialog/English',
+  );
+  const NPC_OUT = join(HOME, 'npc');
+  if (existsSync(NPC_OUT)) rmSync(NPC_OUT, { recursive: true, force: true });
+  const dialog = { source: DIALOGS, scripts: 0, companions: 0, missing: [], failed: [], unknownFunctions: {}, problems: [], texts: 0 };
+  if (!existsSync(DIALOGS)) {
+    dialog.failed.push(`no dialog folder at ${DIALOGS}: the NPCs have no dialogs`);
+  } else {
+    const helpers = loadHelpers(join(REPO, 'crates', 'flyff-lua', 'src', 'npc', 'helper.rs'));
+    const base = read(findCi(V15, 'WorldDialog.txt')).text.replace(/\n$/, '').split('\n');
+    const lines = new DialogLines(base);
+    const chr = read(findCi(V6, 'character.inc')).text;
+    const files = [...new Set([...chr.matchAll(/m_szDialog\s*=\s*"([^"]+)"/g)].map((m) => m[1]))].sort();
+    const out = { unknown: new Map(), arity: [] };
+    const manifest = [];
+    for (const name of files) {
+      const p = findCi(DIALOGS, name);
+      if (!p) {
+        dialog.missing.push(name);
+        continue;
+      }
+      const stem = name.replace(/\.txt$/i, '').toLowerCase();
+      // `LoadScript` also loads `<name>-*.txt` from the same folder, after the file itself
+      const companions = readdirSync(DIALOGS)
+        .filter((f) => f.toLowerCase().startsWith(`${stem}-`) && f.toLowerCase().endsWith('.txt'))
+        .sort();
+      const sources = [name, ...companions].map((f) => ({ name: f, text: read(join(DIALOGS, f)).text }));
+      sources[0].text = read(p).text;
+      dialog.companions += companions.length;
+      try {
+        const r = transpile(sources, stem, helpers, lines, out);
+        mkdirSync(NPC_OUT, { recursive: true });
+        writeFileSync(join(NPC_OUT, `${stem}.lua`), r.lua);
+        manifest.push(`${createHash('sha256').update(r.lua).digest('hex')}  ${stem}.lua`);
+        dialog.scripts++;
+      } catch (e) {
+        dialog.failed.push(`${name}: ${e.message}`);
+      }
+    }
+    if (manifest.length) writeFileSync(join(NPC_OUT, 'MANIFEST.txt'), `${manifest.sort((a, b) => a.slice(66).localeCompare(b.slice(66))).join('\n')}\n`);
+    dialog.unknownFunctions = Object.fromEntries([...out.unknown.entries()].sort((a, b) => b[1] - a[1]));
+    dialog.problems = out.arity;
+    dialog.texts = lines.added;
+    dialog.unencodable = lines.unencodable;
+    // windows-1252, CRLF (as V15's file)
+    writeFileSync(join(OUT, 'WorldDialog.txt'), encodeCp1252(`${lines.lines.join('\r\n')}\r\n`));
+  }
+  report.dialogs = dialog;
+}
+
 // ---- 5. Masquerade.prj: v6's, with a string line per table ----------------------------------------------------------
 {
   const { text, bom } = read(findCi(V6, 'Masquerade.prj'));
@@ -295,4 +354,13 @@ const miss = report.scripts.reduce((n, s) => n + s.missingEnglish, 0);
 console.log(`  scripts: ${report.scripts.length} files, ${report.scripts.reduce((n, s) => n + s.keys, 0)} texts (${miss} without English)`);
 console.log(`  worlds: ${report.rgn.length} .rgn, ${report.rgn.reduce((n, r) => n + r.idsTranslated, 0)} respawn ids translated`);
 console.log(`  defines: ${report.defines.appended} v6-only names appended, ${renumbered.length} renumbered, ${skippedDefines.length} skipped`);
+if (report.dialogs) {
+  const d = report.dialogs;
+  console.log(
+    `  dialogs: ${d.scripts} NPC scripts (+${d.companions} companion files), ${d.texts} texts added to WorldDialog.txt` +
+      `, ${Object.keys(d.unknownFunctions).length} unsupported functions, ${d.problems.length} problems` +
+      (d.missing.length ? `, ${d.missing.length} files missing` : '') +
+      (d.failed.length ? `, ${d.failed.length} FAILED` : ''),
+  );
+}
 console.log(`  report: ${join(HOME, 'convert-report.json')}`);

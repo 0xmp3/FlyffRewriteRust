@@ -8,7 +8,12 @@
 //!
 //! Every file runs in its **own environment** (reads fall back to the trimmed standard library, a write to a name
 //! of it is an error), is checked (`format == 1`, `defines` known, function keys within
-//! [`DIALOG_KEY_LINES`]) and registered under its lower-case stem. A file that does not load is not registered:
+//! [`DIALOG_KEY_LINES`]) and registered under its lower-case stem.
+//!
+//! **Format 2** (the v6 profile: scripts converted from the pre-v7 dialog files by `profiles/v6/convert.mjs`, whose
+//! keys are free texts, "Seeds Delivery", "KEY_HELP_YES"): a function may sit at any non-empty `WorldDialog.txt` line,
+//! and that line's text becomes a dialog key (the first line with a text wins, as for the 46 key lines). Format 1
+//! files keep the rules above. A file that does not load is not registered:
 //! the NPCs bound to it behave like scriptless NPCs (KQ-26) and the load report names it (§3.8).
 //!
 //! [`NpcRuntime`] is the cheap-to-clone (reference counted) handle of the loaded scripts. The game takes one
@@ -103,6 +108,16 @@ impl DialogKeyMap {
         (map, diags)
     }
 
+    /// Makes line `line` (text `text`) a dialog key (a format 2 function key). An empty text, a disabled map or a text
+    /// that is already a key changes nothing.
+    pub(crate) fn add_key(&mut self, line: u16, text: &str) {
+        if self.disabled || text.is_empty() || self.by_text.contains_key(text) {
+            return;
+        }
+        self.text_of.insert(line, text.to_owned());
+        self.by_text.insert(text.to_owned(), line);
+    }
+
     /// A map from explicit `(line, text)` pairs (tests); nothing is disabled.
     pub fn from_pairs(pairs: &[(u16, &str)]) -> DialogKeyMap {
         let mut map = DialogKeyMap::default();
@@ -158,6 +173,8 @@ fn key_diag(severity: Severity, message: String) -> Diagnostic {
 pub(crate) struct NpcInputs {
     pub keys: DialogKeyMap,
     pub constants: ConstantResolver,
+    /// The dialog lines (the texts of format 2 function keys).
+    pub dialog: Rc<DialogText>,
 }
 
 /// The outcome of loading a set of NPC files.
@@ -182,6 +199,8 @@ pub struct NpcStats {
 
 struct Script {
     stem: String,
+    /// `format` of the file: 1 (V15) or 2 (free key lines, see the module documentation).
+    format: i64,
     funcs: BTreeMap<u16, Function>,
     faulted: Cell<bool>,
     sha256: [u8; 32],
@@ -259,6 +278,11 @@ impl NpcState {
         for (stem, file) in &sources.files {
             match state.load_script(stem, &file.text, &file.sha256, inputs, &mut report) {
                 Ok(script) => {
+                    if script.format == 2 {
+                        for &line in script.funcs.keys() {
+                            state.keys.add_key(line, inputs.dialog.get(u32::from(line)));
+                        }
+                    }
                     let id = NpcScriptId(u32::try_from(state.scripts.len()).unwrap_or(u32::MAX));
                     state.by_name.insert(stem.clone(), id);
                     state.scripts.push(script);
@@ -319,16 +343,21 @@ impl NpcState {
             ));
         };
         let fail = |m: String| LuaFault::Runtime(m);
-        match table.raw_get::<Value>("format") {
-            Ok(Value::Integer(1)) => {}
+        let format = match table.raw_get::<Value>("format") {
+            Ok(Value::Integer(f @ (1 | 2))) => f,
             Ok(other) => {
                 return Err(fail(format!(
-                    "unsupported script format ({} instead of 1)",
+                    "unsupported script format ({} instead of 1 or 2)",
                     describe(&other)
                 )));
             }
             Err(e) => return Err(fail(e.to_string())),
-        }
+        };
+        // format 2: a function key is any line with a text
+        let key_line = |l: u16| {
+            DIALOG_KEY_LINES.contains(&l)
+                || (format == 2 && !inputs.dialog.get(u32::from(l)).is_empty())
+        };
         match table.raw_get::<Value>("script") {
             Ok(Value::String(s)) if s.to_string_lossy().eq_ignore_ascii_case(stem) => {}
             Ok(other) => report.diagnostics.push(file_diag(
@@ -361,7 +390,7 @@ impl NpcState {
             .for_each(|k: Value, v: Value| {
                 if let Value::Integer(line) = k {
                     match (u16::try_from(line), v) {
-                        (Ok(l), Value::Function(f)) if DIALOG_KEY_LINES.contains(&l) => {
+                        (Ok(l), Value::Function(f)) if key_line(l) => {
                             funcs.insert(l, f);
                         }
                         _ => odd.push(line),
@@ -381,6 +410,7 @@ impl NpcState {
         }
         Ok(Script {
             stem: stem.to_owned(),
+            format,
             funcs,
             faulted: Cell::new(false),
             sha256: *sha256,

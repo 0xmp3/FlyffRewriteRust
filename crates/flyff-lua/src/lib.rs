@@ -302,6 +302,7 @@ impl LuaHost {
         let defines = Arc::clone(&data.defines);
         let inputs = npc::NpcInputs {
             keys,
+            dialog: Rc::new(data.dialog_text.clone()),
             constants: Rc::new(move |name: &str| defines.get(name).map(i64::from)),
         };
         match npc::NpcState::build(

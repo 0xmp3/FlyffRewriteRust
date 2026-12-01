@@ -32,6 +32,17 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   `textClient.inc` gets the 1736 client texts v6 lacks from V15 (English), so the V15 windows the web client shows have
   their labels (the character window's stat names were blank); `TID_TOOLTIP_DEFENCE` is taken from V15 too (V15 reused
   it as the label "DEF", v6's "Defensive Rate" overlapped the value). The profile sets `server.name = V6`.
+- **NPC dialogs** (`lib/dialog.mjs`): v6 ran each NPC's `m_szDialog` file in the pre-v7 script interpreter; the files
+  are not in the client. The English ones come from 0xCifra's v5 server package (`--dialogs` /
+  `FLYFF_V6_DIALOGS`, default `E:\Flyff\_extracted\FV5_VS2022_0xCifra\Run\Server\Resource\Dialog\English`;
+  all 147 files v6's character.inc names, plus 49 `<npc>-*.txt` companions that `LoadScript` merged in). Each becomes
+  a format 2 Lua script in `<home>/npc` (the profile sets `paths.npc_scripts_dir = npc`), and every text a line of a
+  generated `WorldDialog.txt` (V15's file first, so the 46 key lines keep their numbers, then 3452 v6 texts). Format 2
+  (`crates/flyff-lua/src/npc/mod.rs`) lets a function sit on any line with a text, which becomes a dialog key (v6 keys
+  are free texts: "Seeds Delivery", "KEY_HELP_YES"); V15's format 1 scripts are unchanged. As in `LoadScript`, the
+  first block of a key wins and text before the first key string is skipped. Two source typos are patched (marked in
+  `PATCHES`: MaFl_Juria, MaDa_Guardian06-SQ1) and a dead second `else` in MaSa_Tina is dropped; the report's
+  `dialogs` section lists them. Checked in game: Dior (v6-only keys, multi-page text) and Juria.
 - **Tables:** propItem/propSkill/propTroupeSkill (173 columns) and propMover/propCtrl/propMotion are mapped into the V15
   layouts by header name; V15-only columns get `=`; v6-only columns are kept in `overrides/v6/*.json` for the v6 rule
   code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped.
