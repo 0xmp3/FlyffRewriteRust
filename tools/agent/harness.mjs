@@ -401,7 +401,11 @@ async function serve() {
       // two attempts: the hit of the search can die or despawn before the client gets it (a unique boss someone just
       // killed); then any live one with the same name next to it will do, else search again
       for (let attempt = 0; attempt < 2; attempt++) {
-        const hits = (await h.find({ pos, flags: { ...flags, n: 50 } })).filter((x) => x.id);
+        let hits = (await h.find({ pos, flags: { ...flags, n: 50 } })).filter((x) => x.id);
+        // the server also matches the prop's name, and NPCs share props (v6: the prop of Juria is named "Juria", and
+        // Is, Iske, Isruel... use it too): a hit with exactly the asked name wins over the nearer ones
+        const exact = hits.filter((x) => x.name.toLowerCase() === pos.join(' ').trim().toLowerCase());
+        if (exact.length) hits = exact;
         if (!hits.length) {
           lastErr = `goto: no live hit for "${pos.join(' ')}"`;
           await sleep(5000);
