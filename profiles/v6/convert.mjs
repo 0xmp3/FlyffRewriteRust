@@ -110,8 +110,10 @@ for (const [file, stem, idRe] of [
   // a value naming a stat define that exists nowhere (DST_BLOCK: the Rapi earrings; v6's own headers lack it too, so
   // the stat was dead in v6) is written as `=` instead of failing the load
   const undefinedValue = (v) => /^DST_[A-Z0-9_]+$/.test(v) && !isDefined(v);
+  // V15 put the repair limit (`nMaxRepair`) where the hardness was; the durability rules before v7 read the hardness there
+  const aliases = file === 'propItem.txt' ? { nmaxrepair: 'nhardness' } : undefined;
   tables.push(
-    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, textCols: ['szname', 'szcomment'] }, report.tables),
+    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, aliases, textCols: ['szname', 'szcomment'] }, report.tables),
   );
 }
 // propMover: V15 reads its `dwVerticalRate` column as `fFrame` (`ProjectCmn.cpp:195`, `__AI_0509`), the factor of the

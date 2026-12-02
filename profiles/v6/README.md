@@ -275,6 +275,20 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     combat; a dropped connection leaves the character in the world for 10 s. Staff leave at once.
   - Left out on purpose: v5's "no attack on your own victim" client text and the old 10-minute re-kill limit (pre-NPP code,
     not compiled), the 3-D bounty arrow (the navigator marker instead).
+- **Durability** (`crates/flyff-rules/src/durability.rs`, `crates/flyff-game/src/item/durability.rs`; v5's rules, every one gated on
+  `gameplay.game_version < 7`; removed from the game in v11):
+  - **Wear**, per hit that is not a miss: the weapon loses `nAbrasion / 10` plus what the target's `nAbrasion` exceeds its `nHardness` by (a common
+    sword on any monster: 143 of 7 200 000); a hit on a player wears one armour part (shield 50 %, else helmet 20 / suit 40 / gauntlet 25 /
+    boots 15 %) by the weapon's abrasion less its hardness. x2 at 75 % and below, x3 at 50 % and below: about 27 000 hits from new to broken.
+  - **Effect:** full above 75 %, x0.8 above 50 %, x0.6 above 0 %, nothing at 0 % ("There is no durability about an item...").
+  - **Repair:** the five smiths with `MMI_REPAIR` (Boboko, Bozman, Roocky, Chenbing, Rocbin), bag items only, missing percent x
+    (price / 1000 + 1) penya. The repaired percents add up; at 100 the item is worth one more upgrade level (v5 `m_nRepairNumber`). No repair limit.
+  - **Why v5 and not V15's `#if __VER < 11` code:** the January 2006 `propItem` has v5's `nHardness` column (V15 put `nMaxRepair` there; the converter maps
+    it back), its repair-limit columns are empty, and the 2006 tooltip still shows one percentage, not V15's "x% / y%".
+  - FIX against v5: the server checks that a smith is near, that the item is not worn and that no id counts twice. The warning at 0 % comes from
+    the server with each hit (v5: the client, per swing). The repair list empties after Ok, and a right click gives an item back. A wear counts from the next hit.
+  - GM `/durability <0-100>` (fork): everything worn.
+  - **Verified:** bot test `v6_durability` (exact wear, effect, repair, relog), scenario `durability-v6` (stats, tooltip, menu, window by hand).
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;
   ported from the v5 source's `CMover::IncSkillExp`, src:_Common/MoverParam.cpp:1141-1260; every rule gated on
   `gameplay.game_version < 7`, V15 unchanged):

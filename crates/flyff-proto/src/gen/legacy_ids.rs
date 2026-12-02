@@ -673,6 +673,7 @@ pub static EXT_IDS: &[(&str, u32)] = &[
     ("flyff.v1.ProjectileHit", 0xFE000021),
     ("flyff.v1.ProjectileSpawn", 0xFE000020),
     ("flyff.v1.RecoverChaoModeReq", 0xFE000043),
+    ("flyff.v1.RepairItemReq", 0xFE00004C),
     ("flyff.v1.ReturnToCharSelect", 0xFE000007),
     ("flyff.v1.ServerTime", 0xFE000005),
     ("flyff.v1.ServerTimeReq", 0xFE000004),

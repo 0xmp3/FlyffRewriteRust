@@ -9,6 +9,7 @@ import {
   APP_CONFIRM_BANK,
   APP_DROP_ITEM,
   APP_GUILD_BANK,
+  APP_REPAIR,
   APP_SHOPEX,
   APP_SUMMON_ANGEL,
   APP_TRADE,
@@ -17,15 +18,17 @@ import {
   TID_GAME_BANKNOTRADE,
   TID_GAME_BANKSTILLUSING,
   TID_GAME_BEAUTYSHOPUSING,
+  TID_GAME_REPAIR_NOACTION,
   TID_GAME_SUMMONANGELUSING,
   TID_GAME_TRADENOBANK,
 } from '../../gen/defs/text';
 
 export type BusyReason = number | 'silent' | null;
 
-/** `APP_REPAIR` never exists in this client (Plan/45 §17); the rest follows the original's order. */
+/** `APP_REPAIR` exists before v7 only; the rest follows the original's order. */
 export const BANK_BUSY: readonly (readonly [app: number, tid: number | 'silent'])[] = [
   [APP_TRADE, TID_GAME_TRADENOBANK],
+  [APP_REPAIR, TID_GAME_REPAIR_NOACTION],
   [APP_SHOPEX, TID_GAME_BANKNOTRADE],
   [APP_COMMON_BANK, TID_GAME_BANKSTILLUSING],
   [APP_CONFIRM_BANK, TID_GAME_BANKSTILLUSING],

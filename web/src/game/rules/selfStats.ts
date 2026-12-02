@@ -10,8 +10,23 @@ import type { MoverVisualState } from '../entities';
 /** `CItemElem::m_byFlag` bit 0: the item expired. */
 const ITEM_FLAG_EXPIRED = 0x01;
 
+/** The durability of the own item worn in a part, `undefined` where nothing wears (the equipment of the visual state has none). */
+export type WornDurability = (
+  part: number,
+) => { readonly endurance: number; readonly repairNumber: number } | undefined;
+
+const wornSources = new WeakMap<object, WornDurability>();
+/** `features/durability` says what the own items are worth. */
+export function setWornDurability(ctx: object, fn: WornDurability): void {
+  wornSources.set(ctx, fn);
+}
+export const wornDurabilityOf = (ctx: object): WornDurability | undefined => wornSources.get(ctx);
+
 /** The worn items of a visual state as the rules want them (`PARTS_*` order, so the input is deterministic). */
-export function equipOf(visual: Pick<MoverVisualState, 'equip'> | undefined): EquipJs[] {
+export function equipOf(
+  visual: Pick<MoverVisualState, 'equip'> | undefined,
+  worn?: WornDurability,
+): EquipJs[] {
   const out: EquipJs[] = [];
   if (!visual) return out;
   const parts = [...visual.equip.keys()].sort((a, b) => a - b);
@@ -24,6 +39,7 @@ export function equipOf(visual: Pick<MoverVisualState, 'equip'> | undefined): Eq
       // `EquipInfo.option` is `GetAttrOption()` (`ability_option | element << 16 | element_level << 24`): the rules want the +N
       abilityOption: e.option & 0xffff,
       expired: (e.flag & ITEM_FLAG_EXPIRED) !== 0,
+      ...worn?.(part),
     });
   }
   return out;
@@ -34,13 +50,14 @@ export function statInputOf(
   self: Pick<SelfState, 'level' | 'job' | 'base'>,
   visual: Pick<MoverVisualState, 'equip'> | undefined,
   statCut?: readonly [number, number, number, number],
+  worn?: WornDurability,
 ): StatInputJs {
   return {
     isPlayer: true,
     level: self.level,
     job: self.job,
     base: [self.base.str, self.base.sta, self.base.dex, self.base.int],
-    equip: equipOf(visual),
+    equip: equipOf(visual, worn),
     weaponPart: PARTS_RWEAPON,
     ...(statCut ? { statCut } : {}),
   };

@@ -15,7 +15,7 @@ import {
 import { karmaRow, karmaRows, trialStatCut } from '../../../game/karma';
 import { fameTitleTid } from '../fame';
 import { peekRulesRuntime } from '../../../game/rules';
-import { derivedMatches, statInputOf } from '../../../game/rules/selfStats';
+import { derivedMatches, statInputOf, wornDurabilityOf } from '../../../game/rules/selfStats';
 import type { DerivedStatsJs } from '../../../rules';
 import type { SelfState } from '../../../stores/self';
 import type { CharacterView, DerivedStats, StatDelta } from '../../../ui/windows/char/ports';
@@ -118,12 +118,11 @@ export function createCharacterView(ctx: ClientContext): ViewSource<CharacterVie
         s.modeFlags,
         s.smTimers,
       );
-      const d = rules.statPreview(rec.objId, statInputOf(s, rec.visual, cut), [
-        p.str,
-        p.sta,
-        p.dex,
-        p.int,
-      ]);
+      const d = rules.statPreview(
+        rec.objId,
+        statInputOf(s, rec.visual, cut, wornDurabilityOf(ctx)),
+        [p.str, p.sta, p.dex, p.int],
+      );
       previewValue = shown(s, d);
     } catch {
       previewValue = null;

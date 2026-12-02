@@ -3,8 +3,10 @@
 
 import type { HandlerModule } from '../app/features';
 import { toHandlerModule } from './common/module';
+import { durabilityModule } from './durability/durabilityModule';
 import { upgradeModule } from './upgrade';
 
-export const UPGRADE_M4B_FEATURE_MODULES: readonly HandlerModule[] = [upgradeModule].map(
-  toHandlerModule,
-);
+export const UPGRADE_M4B_FEATURE_MODULES: readonly HandlerModule[] = [
+  upgradeModule,
+  durabilityModule,
+].map(toHandlerModule);

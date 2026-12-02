@@ -49,6 +49,7 @@ export type FeatureId =
   | 'mail'
   | 'pockets'
   | 'upgrade'
+  | 'durability'
   | 'ultimate'
   | 'exchange'
   | 'pet'

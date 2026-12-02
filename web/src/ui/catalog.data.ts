@@ -357,7 +357,7 @@ export const CATALOG_ROWS: readonly CatalogRow[] = [
     '',
     'superseded by a newer layout (old version)',
   ],
-  ['APP_REPAIR', 276, 'Drop', null, null, '-', '', 'repair dead at V15 (F-239)'],
+  ['APP_REPAIR', 276, 'P2', 'M4', 'WP-UI-31', 'L', '45 upgrade (19)', 'before v7 only (fork)'],
   ['APP_SHOPEX', 280, 'P0', 'M4', 'WP-UI-24', 'E', '45 npc/shop (19, 20)', ''],
   [
     'APP_MESSENGER_SEARCH',

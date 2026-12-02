@@ -274,7 +274,7 @@ pub fn origin_max(m: &Mover, c: &StatsCore) -> OriginMax {
 pub fn refresh_sim_params(m: &mut Mover, c: &StatsCore) {
     let (attack_speed, casting_ani_speed) = {
         // the worn weapons decide the attack speed (doc 16 §13: `stats::equip::weapon_views`)
-        let (right, left) = super::equip::weapon_views(m, &c.data);
+        let (right, left) = super::equip::weapon_views(m, c);
         let i = inputs(m, c, right, left);
         (
             stats::attack_speed(&i, &c.rules),

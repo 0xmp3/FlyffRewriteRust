@@ -151,6 +151,10 @@ pub struct EquipJs {
     pub ability_option: i32,
     /// `CItemElem::expired`: contributes nothing.
     pub expired: bool,
+    /// `m_nHitPoint` (the own items; absent: as new). Read before v7 only.
+    pub endurance: Option<i32>,
+    /// `m_nRepairNumber`.
+    pub repair_number: u8,
 }
 
 /// The character-window input (Plan/16 §18.4 `StatInputJs`); the DST part is the replica of the object.
@@ -794,9 +798,14 @@ impl RulesCore {
             .equip
             .iter()
             .filter_map(|e| {
-                self.items
-                    .get(e.item_id)
-                    .map(|p| (e.part, WeaponView::new(p, e.ability_option, e.expired)))
+                self.items.get(e.item_id).map(|p| {
+                    let v = WeaponView::new(p, e.ability_option, e.expired).worn_down(
+                        self.cfg.game_version,
+                        e.endurance.unwrap_or(-1),
+                        e.repair_number,
+                    );
+                    (e.part, v)
+                })
             })
             .collect();
         let at = |part: u32| worn.iter().find(|(p, _)| *p == part).map(|(_, v)| *v);

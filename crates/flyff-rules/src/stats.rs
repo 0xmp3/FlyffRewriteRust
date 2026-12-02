@@ -170,6 +170,10 @@ pub struct WeaponView<'a> {
     pub refer_ultimate: bool,
     /// `CItemElem::expired`.
     pub expired: bool,
+    /// `GetItemEnduranceInfluence`: what the durability leaves of it (1.0 where nothing wears, [`crate::durability`]).
+    pub influence: f32,
+    /// `m_nRepairNumber == 100`: the repaired item counts one more upgrade level.
+    pub repair_bonus: bool,
 }
 
 impl<'a> WeaponView<'a> {
@@ -180,6 +184,38 @@ impl<'a> WeaponView<'a> {
             ability_option,
             refer_ultimate: prop.refer_stat1 == WEAPON_ULTIMATE,
             expired,
+            influence: 1.0,
+            repair_bonus: false,
+        }
+    }
+
+    /// The view with its durability (`m_nHitPoint`, `m_nRepairNumber`) where items wear; unchanged in later versions.
+    pub fn worn_down(mut self, game_version: u32, hit_point: i32, repair_number: u8) -> Self {
+        use crate::durability as d;
+        if d::has_durability(game_version) {
+            self.influence = d::influence(d::percent(hit_point, self.prop));
+            self.repair_bonus = repair_number >= d::REPAIR_BONUS_AT;
+        }
+        self
+    }
+
+    /// `GetItemMultiplier( pItemElem )` with the durability.
+    pub fn multiplier(&self, d: &RulesData) -> f32 {
+        item_multiplier(
+            d,
+            self.prop,
+            self.ability_option,
+            self.expired,
+            self.refer_ultimate,
+        ) * self.influence
+    }
+
+    /// The bonus of a fully repaired item (`GetExpUpItem( dwItemKind3, 1 )`), 0 without it.
+    pub fn repair_flat(&self, d: &RulesData) -> i32 {
+        if self.repair_bonus {
+            exp_up_item(d, self.prop.item_kind3, 1)
+        } else {
+            0
         }
     }
 }
@@ -680,8 +716,8 @@ pub fn equip_defense_sum<'a>(
 ) -> (i32, i32) {
     let (mut min, mut max) = (0_i32, 0_i32);
     for w in armour {
-        let flat = upgrade_flat(w.ability_option);
-        let f = item_multiplier(d, w.prop, w.ability_option, w.expired, w.refer_ultimate);
+        let flat = upgrade_flat(w.ability_option).wrapping_add(w.repair_flat(d));
+        let f = w.multiplier(d);
         min = min
             .wrapping_add((w.prop.ability_min as f32 * f) as i32)
             .wrapping_add(flat);
@@ -834,8 +870,8 @@ pub fn item_atk_power(
     let mut f = 1.0_f32;
     let mut add = 0;
     if let Some(w) = weapon {
-        add = upgrade_flat(w.ability_option);
-        f = item_multiplier(d, w.prop, w.ability_option, w.expired, w.refer_ultimate);
+        add = upgrade_flat(w.ability_option).wrapping_add(w.repair_flat(d));
+        f = w.multiplier(d);
     }
     let min = inp.dst.param(DST_ABILITY_MIN, prop.ability_min as i32);
     let max = inp.dst.param(DST_ABILITY_MAX, prop.ability_max as i32);
@@ -949,7 +985,7 @@ pub fn attack_min_max(inp: &StatInputs<'_>, d: &RulesData, cfg: &RulesConfig) ->
         min = min.wrapping_add(plus);
         max = max.wrapping_add(plus);
         if let Some(w) = &inp.weapon {
-            let f = item_multiplier(d, w.prop, w.ability_option, w.expired, w.refer_ultimate);
+            let f = w.multiplier(d);
             min = (min as f32 * f) as i32;
             max = (max as f32 * f) as i32;
             if w.ability_option > 0 {

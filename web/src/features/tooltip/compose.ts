@@ -8,7 +8,7 @@
 //     system (vis, seal scroll), disguise
 //   8 eat pet skill, vis pet totals  9 cooldown  11 keep time  12 job  13 level  14 description  15 price  16 named set
 //   17 pet card / feed pocket  18 socketed cards  19 awakening / blessing  20 ultimate options
-// (row 10, the endurance, is compiled out of the original.)
+// Row 10, the endurance, is compiled out of V15; before v7 it follows the ability range (`sections/durability.ts`).
 
 import {
   IK2_ARMOR,
@@ -70,6 +70,7 @@ import {
   putSex,
   putWeapon,
 } from './sections/head';
+import { putDurability } from './sections/durability';
 import { putPetFeedPocket, putPetInfo } from './sections/pet';
 import { putItemGold } from './sections/price';
 import { putCommand, putJob, putLevel } from './sections/requirements';
@@ -140,6 +141,7 @@ export function composeItem(
     case IK2_BLINKWING:
       putItemMinMax(cx);
       putItemSpeed(cx);
+      putDurability(cx);
       if (prop.item_kind3 === IK3_ELECARD) putItemResist(cx);
       else if (
         item.resistAbilityOption !== 0 &&

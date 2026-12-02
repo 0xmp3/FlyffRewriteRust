@@ -12,6 +12,9 @@ export interface EquipJs {
   readonly abilityOption: number;
   /** `CItemElem::expired`: contributes nothing. */
   readonly expired: boolean;
+  /** `m_nHitPoint` and `m_nRepairNumber`: the durability of the own items (read before v7; absent = as new). */
+  readonly endurance?: number;
+  readonly repairNumber?: number;
 }
 
 /**
@@ -193,6 +196,8 @@ export interface ItemTooltipInput {
   /** `GetAbilityOption()`: the upgrade level. */
   readonly abilityOption?: number;
   readonly expired?: boolean;
+  /** `m_nHitPoint` where items wear (before v7). */
+  readonly endurance?: number;
   /** The element (`SAI79::ePropType`), 0 = none. */
   readonly element?: number;
   readonly elementLevel?: number;

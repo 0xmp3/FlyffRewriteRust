@@ -727,6 +727,12 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::combat::pvp::trial::on_recover_chao_mode(self.svc, self.ctx, self.who);
     }
 
+    // ---- durability (before v7) ----
+
+    fn on_repair_item_req(&mut self, _sid: SessionId, m: flyff_proto::pb::RepairItemReq) {
+        crate::item::durability::on_repair(self.svc, self.ctx, self.who, &m);
+    }
+
     // ---- the bounty board (before v8) ----
 
     fn on_wanted_name_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::WantedNameReq) {

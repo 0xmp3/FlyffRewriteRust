@@ -16,6 +16,7 @@ export const UPGRADE_CONTROLLERS: Readonly<Record<string, () => Promise<WndCtor>
   APP_LVREQDOWN: () => UPGRADE_LAZY.WndLvReqDown.load(),
   APP_PET_AWAK_CANCEL: () => UPGRADE_LAZY.WndPetAwakCancel.load(),
   APP_PIERCING: () => UPGRADE_LAZY.WndPiercing.load(),
+  APP_REPAIR: () => UPGRADE_LAZY.WndRepair.load(),
   APP_SMELT_REMOVE_PIERCING: () => UPGRADE_LAZY.WndRemovePiercing.load(),
   APP_SMELT_REMOVE_PIERCING_EX: () => UPGRADE_LAZY.WndRemovePiercing.load(),
 };

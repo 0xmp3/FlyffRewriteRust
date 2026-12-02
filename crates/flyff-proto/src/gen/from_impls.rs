@@ -428,6 +428,12 @@ impl From<pb::DropGold> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::RepairItemReq> for pb::client_envelope::Msg {
+    fn from(v: pb::RepairItemReq) -> Self {
+        Self::RepairItemReq(v)
+    }
+}
+
 impl From<pb::Enchant> for pb::client_envelope::Msg {
     fn from(v: pb::Enchant) -> Self {
         Self::Enchant(v)

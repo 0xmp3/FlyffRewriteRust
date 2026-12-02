@@ -42,6 +42,8 @@ export interface TooltipItemRecord {
   readonly repair: number;
   /** `m_nRepairNumber`: for a seal scroll the level. */
   readonly repairNumber: number;
+  /** `m_nHitPoint`: the durability (shown before v7). */
+  readonly hitPoint?: number | undefined;
   readonly pet?: PetRecord | undefined;
   readonly transformVisPet?: boolean | undefined;
 }
@@ -124,6 +126,8 @@ export interface ComposeEnv {
   /** `prj.GetAddSkillProp(subDefine, level)` (the `idx < 5` quirk included). */
   readonly addSkill: (subDefine: number, level: number) => AddSkillRow | undefined;
   readonly features: () => Features;
+  /** Items wear in this version (before v7). */
+  readonly durability?: () => boolean;
   /** `g_Option.m_nToolTipText`. */
   readonly colorSet: () => number;
   /** `time_null()`: wall-clock unix seconds. */

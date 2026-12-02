@@ -133,6 +133,7 @@ message ClientEnvelope {
     SealCharConmReq seal_char_conm_req = 303;
     SealCharGetReq seal_char_get_req = 304;
     DropGold drop_gold = 305;
+    RepairItemReq repair_item_req = 306;
     // END inventory.proto
     // BEGIN upgrade.proto (tags 320..351)
     Enchant enchant = 320;

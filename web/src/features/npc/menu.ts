@@ -52,7 +52,7 @@ import {
 } from '../../gen/defs/text';
 
 /**
- * The ids that no client lists (Plan/45 §11.2 "hidden"): the repair window is dropped, the rankings are off, and the wanted board is
+ * The ids that no client lists (Plan/45 §11.2 "hidden"): the repair window is dropped (before v7 `repair()` of the env shows it), the rankings are off, and the wanted board is
  * off from v8 on (before v8 `bountyBoard()` of the env shows its two entries at the "Guardian Master").
  */
 export const HIDDEN_NPC_MENUS: ReadonlySet<number> = new Set([
@@ -77,12 +77,15 @@ export interface NpcMenuEnv {
   vagrant(): boolean;
   /** `g_eLocal.GetState(id)`. */
   eventOn(id: number): boolean;
+  /** Before v7: the smiths repair (`MMI_REPAIR`). */
+  repair?(): boolean;
   /** Before v8: the bounty board of the karma PK system (`MMI_INPUT_REWARD`, `MMI_SHOW_REWARD`) works. */
   bountyBoard?(): boolean;
 }
 
 const isHiddenId = (id: number, env: NpcMenuEnv): boolean =>
-  ((id === MMI_INPUT_REWARD || id === MMI_SHOW_REWARD) && env.bountyBoard?.() === true
+  ((id === MMI_REPAIR && env.repair?.() === true) ||
+  ((id === MMI_INPUT_REWARD || id === MMI_SHOW_REWARD) && env.bountyBoard?.() === true)
     ? false
     : HIDDEN_NPC_MENUS.has(id)) ||
   // the 1:1 guild combat entries are hidden while its event is off

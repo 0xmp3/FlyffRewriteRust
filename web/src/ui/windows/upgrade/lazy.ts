@@ -4,6 +4,7 @@ import type * as Commercial from './WndCommercialElem';
 import type * as Piercing from './WndPiercing';
 import type * as RemoveAttribute from './WndRemoveAttribute';
 import type * as RemovePiercing from './WndRemovePiercing';
+import type * as Repair from './WndRepair';
 import type * as SelectAwake from './WndSelectAwakeCase';
 import type * as Smelt from './WndSmeltSafety';
 import type * as StartItem from './WndStartItem';
@@ -53,6 +54,10 @@ export const UPGRADE_LAZY = {
   WndPiercing: new LazyWnd<typeof Piercing.WndPiercing>(
     'WndPiercing',
     async () => (await import('./WndPiercing')).WndPiercing,
+  ),
+  WndRepair: new LazyWnd<typeof Repair.WndRepair>(
+    'WndRepair',
+    async () => (await import('./WndRepair')).WndRepair,
   ),
   WndRemovePiercing: new LazyWnd<typeof RemovePiercing.WndRemovePiercing>(
     'WndRemovePiercing',

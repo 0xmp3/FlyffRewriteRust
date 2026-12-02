@@ -38,6 +38,10 @@ pub struct WornItem {
     pub element: u32,
     /// `m_nResistAbilityOption`.
     pub element_level: i32,
+    /// `m_nHitPoint`: the durability.
+    pub endurance: i32,
+    /// `m_nRepairNumber`.
+    pub repair_number: u8,
 }
 
 /// The item worn in equipment part `part` (`m_Inventory.GetEquip(part)`) of a player; `None` for an empty part
@@ -50,6 +54,8 @@ pub fn worn_item(m: &Mover, part: u32) -> Option<WornItem> {
         expired: it.is_expired(),
         element: it.element as u32,
         element_level: it.element_level,
+        endurance: it.endurance,
+        repair_number: it.repair_number,
     })
 }
 
@@ -61,12 +67,14 @@ fn element_of(w: Option<WornItem>) -> ElementItem {
 }
 
 /// The `WeaponView` of a worn item whose prop is in `data`.
-pub fn weapon_view<'a>(data: &'a GameData, w: WornItem) -> Option<WeaponView<'a>> {
-    Some(WeaponView::new(
-        data.item(w.item_id)?,
-        w.ability_option,
-        w.expired,
-    ))
+pub fn weapon_view(core: &StatsCore, w: WornItem) -> Option<WeaponView<'_>> {
+    Some(
+        WeaponView::new(core.data.item(w.item_id)?, w.ability_option, w.expired).worn_down(
+            core.cfg.game_version,
+            w.endurance,
+            w.repair_number,
+        ),
+    )
 }
 
 /// The attack item of an NPC hit (`GetHitMinMax`): `info.param >> 16` when that names an item (not 0, not
@@ -129,8 +137,8 @@ pub fn combatant<'a>(
     };
     let (weapon, left_weapon) = if m.is_player() {
         (
-            strike.and_then(|w| weapon_view(data, w)),
-            other.and_then(|w| weapon_view(data, w)),
+            strike.and_then(|w| weapon_view(core, w)),
+            other.and_then(|w| weapon_view(core, w)),
         )
     } else {
         (

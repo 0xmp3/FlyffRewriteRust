@@ -115,6 +115,18 @@ export interface PiercingRequest {
   closed?(): void;
 }
 
+// ---- APP_REPAIR (before v7) ---------------------------------------------------------------------------------------------------
+
+export interface RepairRequest {
+  /** A bag item dropped on a slot next to `listed`: its view, or `null` with the reason said. */
+  accept(objId: number, listed: readonly number[]): DialogItem | null;
+  reserve(objId: number, on: boolean): void;
+  /** The penya for these items. */
+  cost(objIds: readonly number[]): number;
+  /** OK: `SendRepairItem`; `false` when there was nothing to send. */
+  send(objIds: readonly number[]): boolean;
+}
+
 // ---- APP_SMELT_REMOVE_PIERCING / APP_SMELT_REMOVE_PIERCING_EX ---------------------------------------------------------------
 
 /** What the removal window shows of the item in its slot: the sockets and the text of the card in each. */

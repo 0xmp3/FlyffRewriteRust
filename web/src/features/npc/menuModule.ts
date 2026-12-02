@@ -7,7 +7,7 @@
 import type { ClientContext } from '../../app/context';
 import { inputProvidersOf } from '../../app/inputProviders';
 import { EntityKind } from '../../game/entities';
-import { hasCampus } from '../../game/versionFeatures';
+import { hasCampus, hasDurability } from '../../game/versionFeatures';
 import { JOB_VAGRANT } from '../../gen/defs/job';
 import type { SpawnNpc } from '../../gen/proto/flyff/v1/world_pb';
 import type { ScreenRect } from '../../render/types';
@@ -81,6 +81,7 @@ export function registerMenu(fc: FeatureContext): MenuFeature {
 
   const npcEnv = (): NpcMenuEnv => ({
     guilded: () => ctx.stores.selfStore.getState().guildId !== 0,
+    repair: () => hasDurability(ctx.features.gameplay.game_version),
     bountyBoard: () => ctx.features.gameplay.game_version < 8,
     vagrant: () => ctx.stores.selfStore.getState().job === JOB_VAGRANT,
     // the flags of the server (`FlyffEvent`, `SetLocalEvent`); while the events feature is absent both default on (`events.eve_18`, `events.guild_bank`) and the 1:1 guild combat is off

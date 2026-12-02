@@ -30,6 +30,7 @@ pub mod combat;
 pub mod consts;
 pub mod data;
 pub mod dst;
+pub mod durability;
 pub mod early;
 pub mod equip_rules;
 pub mod exp_share;

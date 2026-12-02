@@ -27,6 +27,11 @@ export function hasV7Client(gameVersion: number): boolean {
   return gameVersion >= 7;
 }
 
+/** Items wear and are repaired (`flyff_rules::durability`); v5's rules, ported for the versions before v7. */
+export function hasDurability(gameVersion: number): boolean {
+  return gameVersion < 7;
+}
+
 /** The campus (master and pupils, v15): its entry in the menu of a player. */
 export function hasCampus(gameVersion: number): boolean {
   return gameVersion >= 15;

@@ -643,3 +643,14 @@ message SealCharEntry {
   uint32 id_player = 2 [(flyff.legacy_type) = "u32 idPlayer"];
   string name = 3 [(flyff.legacy_type) = "str<=42"];
 }
+
+// ext 0xFE00004C (C2S): the smith (MMI_REPAIR) repairs these bag items to 100 %, before v7 only (gameplay.game_version; v5
+// PACKETTYPE_REPAIRITEM, src:WORLDSERVER/DPSrvr.cpp:7498-7556). At most 25 ids; ids that need no repair are skipped; without the
+// penya for all of them nothing happens. Answer: UpdateItem UI_HP and UI_RN per item, the purse, TID_GAME_REPAIRITEM.
+message RepairItemReq {
+  option (flyff.ext_id) = 0xFE00004C;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "19";
+  option (flyff.milestone) = "M4";
+  repeated uint32 obj_ids = 1;
+}

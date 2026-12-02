@@ -112,6 +112,8 @@ pub struct ItemTooltipInput {
     pub ability_option: i32,
     /// `CItemElem::expired`.
     pub expired: bool,
+    /// `m_nHitPoint` where items wear ([`crate::durability`]); `None` = no wear (every later version).
+    pub endurance: Option<i32>,
     /// The element (`SAI79::ePropType`, 0 = none).
     pub element: u8,
     /// `m_nResistAbilityOption`: the element level.
@@ -410,8 +412,16 @@ pub fn item_tooltip_numbers(t: &TooltipTables<'_>, input: &ItemTooltipInput) -> 
         return ItemTooltipNumbers::default();
     };
     let ultimate = prop.refer_stat1 == WEAPON_ULTIMATE;
-    let multiplier = item_multiplier(t.rules, prop, input.ability_option, input.expired, ultimate);
-    let (min, max) = item_min_max(t.rules, prop, input.ability_option, input.expired, ultimate);
+    let mut multiplier =
+        item_multiplier(t.rules, prop, input.ability_option, input.expired, ultimate);
+    let (mut min, mut max) =
+        item_min_max(t.rules, prop, input.ability_option, input.expired, ultimate);
+    if let Some(hp) = input.endurance {
+        multiplier *= crate::durability::influence(crate::durability::percent(hp, prop));
+        let flat = crate::stats::upgrade_flat(input.ability_option);
+        min = ((prop.ability_min as f32 * multiplier) as i32).wrapping_add(flat);
+        max = ((prop.ability_max as f32 * multiplier) as i32).wrapping_add(flat);
+    }
     let word = input.random_option;
     let equip_denied = input.owner.map_or(0, |o| {
         let bow = t

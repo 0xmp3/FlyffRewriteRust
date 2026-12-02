@@ -289,6 +289,10 @@ pub trait ClientHandlers {
     fn on_drop_gold(&mut self, sid: Self::Sid, _m: pb::DropGold) {
         self.unhandled(sid, "DropGold");
     }
+    /// Handles `RepairItemReq`.
+    fn on_repair_item_req(&mut self, sid: Self::Sid, _m: pb::RepairItemReq) {
+        self.unhandled(sid, "RepairItemReq");
+    }
     /// Handles `Enchant`.
     fn on_enchant(&mut self, sid: Self::Sid, _m: pb::Enchant) {
         self.unhandled(sid, "Enchant");
@@ -1263,6 +1267,7 @@ pub fn dispatch_client<H: ClientHandlers>(h: &mut H, sid: H::Sid, msg: pb::clien
         pb::client_envelope::Msg::SealCharConmReq(m) => h.on_seal_char_conm_req(sid, m),
         pb::client_envelope::Msg::SealCharGetReq(m) => h.on_seal_char_get_req(sid, m),
         pb::client_envelope::Msg::DropGold(m) => h.on_drop_gold(sid, m),
+        pb::client_envelope::Msg::RepairItemReq(m) => h.on_repair_item_req(sid, m),
         pb::client_envelope::Msg::Enchant(m) => h.on_enchant(sid, m),
         pb::client_envelope::Msg::SmeltSafetyReq(m) => h.on_smelt_safety_req(sid, m),
         pb::client_envelope::Msg::PiercingSize(m) => h.on_piercing_size(sid, m),
@@ -3340,6 +3345,7 @@ pub static CLIENT_MSG_NAMES: &[(u32, &str)] = &[
     (303, "SealCharConmReq"),
     (304, "SealCharGetReq"),
     (305, "DropGold"),
+    (306, "RepairItemReq"),
     (320, "Enchant"),
     (321, "SmeltSafetyReq"),
     (322, "PiercingSize"),
@@ -4068,6 +4074,8 @@ pub enum ClientCase {
     SealCharGetReq,
     /// `DropGold`.
     DropGold,
+    /// `RepairItemReq`.
+    RepairItemReq,
     /// `Enchant`.
     Enchant,
     /// `SmeltSafetyReq`.
@@ -4592,6 +4600,7 @@ impl ClientCase {
         ClientCase::SealCharConmReq,
         ClientCase::SealCharGetReq,
         ClientCase::DropGold,
+        ClientCase::RepairItemReq,
         ClientCase::Enchant,
         ClientCase::SmeltSafetyReq,
         ClientCase::PiercingSize,
@@ -4892,6 +4901,7 @@ impl ClientCase {
             ClientCase::SealCharConmReq => 303,
             ClientCase::SealCharGetReq => 304,
             ClientCase::DropGold => 305,
+            ClientCase::RepairItemReq => 306,
             ClientCase::Enchant => 320,
             ClientCase::SmeltSafetyReq => 321,
             ClientCase::PiercingSize => 322,
@@ -5193,6 +5203,7 @@ impl ClientCase {
             ClientCase::SealCharConmReq => "SealCharConmReq",
             ClientCase::SealCharGetReq => "SealCharGetReq",
             ClientCase::DropGold => "DropGold",
+            ClientCase::RepairItemReq => "RepairItemReq",
             ClientCase::Enchant => "Enchant",
             ClientCase::SmeltSafetyReq => "SmeltSafetyReq",
             ClientCase::PiercingSize => "PiercingSize",
@@ -5496,6 +5507,7 @@ impl pb::client_envelope::Msg {
             Self::SealCharConmReq(_) => ClientCase::SealCharConmReq,
             Self::SealCharGetReq(_) => ClientCase::SealCharGetReq,
             Self::DropGold(_) => ClientCase::DropGold,
+            Self::RepairItemReq(_) => ClientCase::RepairItemReq,
             Self::Enchant(_) => ClientCase::Enchant,
             Self::SmeltSafetyReq(_) => ClientCase::SmeltSafetyReq,
             Self::PiercingSize(_) => ClientCase::PiercingSize,

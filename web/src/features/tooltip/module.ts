@@ -29,6 +29,7 @@ import { defaultItemComposer } from '../../ui/tooltip/TooltipService';
 import { type FeatureModule, fullUi } from '../common/module';
 import { addProbeMember } from '../common/probe';
 import { guildOf } from '../guild/api';
+import { hasDurability } from '../../game/versionFeatures';
 import { inventoryOf } from '../inventory';
 import { isExpired, partsOf } from '../inventory/info';
 import { defineOptionsStore } from '../options';
@@ -173,6 +174,11 @@ export const tooltipModule: FeatureModule = {
         itemId: it.itemId,
         abilityOption: it.abilityOption,
         expired: (it.flag & 1) !== 0,
+        ...(hasDurability(ctx.features.gameplay.game_version) &&
+        !inspected &&
+        it.hitPoint !== undefined
+          ? { endurance: it.hitPoint }
+          : {}),
         element: it.itemResist,
         elementLevel: it.resistAbilityOption,
         ...splitRandomOptionWord(it.randomOpt),
@@ -221,7 +227,7 @@ export const tooltipModule: FeatureModule = {
       return ctx.data?.bundle('tables')?.exp.set_item_avail[level - 1] ?? null;
     };
 
-    const env = createComposeEnv({
+    const composeEnv = createComposeEnv({
       data: () => ctx.data,
       features: () => ctx.features,
       colorSet: () => options.getState().ui.tooltipColorSet,
@@ -235,6 +241,10 @@ export const tooltipModule: FeatureModule = {
       },
     });
 
+    const env = {
+      ...composeEnv,
+      durability: () => hasDurability(ctx.features.gameplay.game_version),
+    };
     const baseComposer = createItemComposer(env, defaultItemComposer);
     const composer = (view: ItemView, c: ItemTooltipCtx) => {
       if (!isTooltipItemView(view)) return baseComposer(view, c);

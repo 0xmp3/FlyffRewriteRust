@@ -10,6 +10,7 @@
 //   ui.upgrade.openPetAwakCancel(request)      APP_PET_AWAK_CANCEL: cancel the awakening of a pick-up pet
 //   ui.upgrade.openPiercing(request)           APP_PIERCING: pierce an item (moonstone, optional protection scroll)
 //   ui.upgrade.openRemovePiercing(request)     APP_SMELT_REMOVE_PIERCING(_EX): remove the last card of a pierced item
+//   ui.upgrade.openRepair(request)             APP_REPAIR: the smith repairs items (before v7)
 //   ui.upgrade.openUpgradeBase(request)        APP_TEST: the old supplement-stone upgrade (hidden in the port)
 //
 // Each `open*` replaces the window of the same kind that is still open (the original's `SAFE_DELETE(m_pWndX); new ...`). The requests carry the data and the
@@ -26,6 +27,7 @@ import {
   APP_PIERCING,
   APP_REMOVE_ATTRIBUTE,
   APP_REMOVE_ATTRIBUTE_CONFIRM,
+  APP_REPAIR,
   APP_SMELT_REMOVE_PIERCING,
   APP_SMELT_REMOVE_PIERCING_EX,
   APP_SMELT_SAFETY,
@@ -40,6 +42,7 @@ import type {
   PiercingRequest,
   RemoveAttributeRequest,
   RemovePiercingRequest,
+  RepairRequest,
   SelectAwakeRequest,
   SmeltSafetyRequest,
   StartItemRequest,
@@ -49,6 +52,7 @@ import type { WndCommercialElem } from './WndCommercialElem';
 import type { WndPiercing } from './WndPiercing';
 import type { WndRemoveAttribute, WndRemoveAttributeConfirm } from './WndRemoveAttribute';
 import type { WndRemovePiercing } from './WndRemovePiercing';
+import type { WndRepair } from './WndRepair';
 import type { WndSelectAwakeCase } from './WndSelectAwakeCase';
 import type { WndSmeltSafety } from './WndSmeltSafety';
 import type {
@@ -73,6 +77,7 @@ export type {
   WndRemoveAttribute,
   WndRemoveAttributeConfirm,
   WndRemovePiercing,
+  WndRepair,
   WndSelectAwakeCase,
   WndSmeltSafety,
   WndUpgradeBase,
@@ -182,6 +187,14 @@ export class UpgradeWindowsService {
   openRemovePiercing(request: RemovePiercingRequest): WndRemovePiercing | null {
     const app = request.extended ? APP_SMELT_REMOVE_PIERCING_EX : APP_SMELT_REMOVE_PIERCING;
     return this.#open(app, UPGRADE_LAZY.WndRemovePiercing, (C) => new C(request, this.#tooltip));
+  }
+
+  openRepair(request: RepairRequest): WndRepair | null {
+    return this.#open(
+      APP_REPAIR,
+      UPGRADE_LAZY.WndRepair,
+      (C) => new C({ request, tooltip: this.#tooltip }),
+    );
   }
 
   openUpgradeBase(request: UpgradeBaseRequest): WndUpgradeBase | null {

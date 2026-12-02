@@ -96,6 +96,8 @@ pub struct ItemTooltipInputJs {
     pub ability_option: i32,
     /// The item is expired.
     pub expired: bool,
+    /// `m_nHitPoint` where items wear (before v7); absent = no wear.
+    pub endurance: Option<i32>,
     /// The element (0 = none).
     pub element: u8,
     /// The element level.
@@ -124,6 +126,7 @@ impl ItemTooltipInputJs {
             item_id: self.item_id,
             ability_option: self.ability_option,
             expired: self.expired,
+            endurance: self.endurance,
             element: self.element,
             element_level: self.element_level,
             random_option: RandomOptWord(

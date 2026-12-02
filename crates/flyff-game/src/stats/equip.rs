@@ -120,12 +120,18 @@ pub fn worn<'a>(m: &Mover, data: &'a GameData) -> Worn<'a> {
 /// The weapon views of the right and left hand for the attack formulas (`GetWeaponItem`).
 pub fn weapon_views<'a>(
     m: &Mover,
-    data: &'a GameData,
+    core: &'a super::StatsCore,
 ) -> (Option<WeaponView<'a>>, Option<WeaponView<'a>>) {
     let view = |part: u32| {
         let it = m.player()?.items.inventory.get_equip(part)?;
-        let prop = data.item(it.item_id)?;
-        Some(WeaponView::new(prop, it.upgrade_level, it.is_expired()))
+        let prop = core.data.item(it.item_id)?;
+        Some(
+            WeaponView::new(prop, it.upgrade_level, it.is_expired()).worn_down(
+                core.cfg.game_version,
+                it.endurance,
+                it.repair_number,
+            ),
+        )
     };
     (view(PARTS_RWEAPON), view(PARTS_LWEAPON))
 }
@@ -482,7 +488,13 @@ pub fn update_param(m: &mut Mover, env: &ItemEnv<'_>) {
             continue;
         };
         if prop.item_kind2 == IK2_ARMOR || prop.item_kind2 == IK2_ARMORETC {
-            armour.push(WeaponView::new(prop, it.upgrade_level, it.is_expired()));
+            armour.push(
+                WeaponView::new(prop, it.upgrade_level, it.is_expired()).worn_down(
+                    env.stats().cfg.game_version,
+                    it.endurance,
+                    it.repair_number,
+                ),
+            );
         }
         hit = hit.wrapping_add(prop.adj_hit_rate.max(0));
         parry = parry.wrapping_add(if (prop.parry as i32) > 0 {

@@ -15,7 +15,7 @@ import { EntityKind, type EntityRecord } from '../entities';
 import type { RulesItem, SimBridge } from '../ports';
 import { worldRuntime } from '../world/runtime';
 import { karmaRows, trialStatCut } from '../karma';
-import { flattenDerived, statInputOf, weaponItemOf } from './selfStats';
+import { flattenDerived, statInputOf, weaponItemOf, wornDurabilityOf } from './selfStats';
 import { RulesSync, type RulesPort } from './sync';
 
 const OWNER = 'rules';
@@ -246,7 +246,7 @@ function createRulesRuntime(ctx: ClientContext, options: RulesRuntimeOptions): R
           s.modeFlags,
           s.smTimers,
         );
-        const input = statInputOf(s, rec.visual, cut);
+        const input = statInputOf(s, rec.visual, cut, wornDurabilityOf(ctx));
         const d = r.derivedStats(rec.objId, input);
         stats.derivedRuns += 1;
         rec.maxHp = d.maxHp;

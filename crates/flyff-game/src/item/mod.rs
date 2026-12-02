@@ -23,6 +23,7 @@ mod cloak;
 pub mod collect;
 pub mod container;
 pub mod drop;
+pub mod durability;
 pub mod env;
 pub mod expiry;
 

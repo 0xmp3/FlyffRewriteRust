@@ -382,6 +382,41 @@ pub fn add_exp(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     Ok(CmdDone::default())
 }
 
+/// `/durability <percent>` (fork tooling, no original counterpart; before v7): everything worn gets this durability, for testing
+/// what worn gear does without tens of thousands of hits.
+pub fn durability(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
+    use crate::item::ops::{UiParam, core::update_item};
+    let who = me(cx)?;
+    let percent = match args.token().parse::<i64>() {
+        Ok(n @ 0..=100) if crate::item::durability::active(cx.svc) => n,
+        _ => {
+            return Err(CmdError::Refused(
+                "usage (before v7): /durability <0-100>".to_owned(),
+            ));
+        }
+    };
+    let core = cx.svc.items.handle();
+    let env = core.env(cx.ctx.clock.unix_ms.to_unix_time());
+    let mut fx = crate::item::fx::Fx::new();
+    if let Some(m) = cx.ctx.worlds.player_mut(who.0) {
+        for part in 0..flyff_common::defs::neuz::MAX_HUMAN_PARTS as u32 {
+            let Some((id, prop)) = m.player().and_then(|p| {
+                let inv = &p.items.inventory;
+                let prop = env.data().item(inv.get_equip(part)?.item_id)?;
+                Some((inv.equip_id(part)?, prop))
+            }) else {
+                continue;
+            };
+            if flyff_rules::durability::wears(prop) {
+                let value = i64::from(prop.endurance) * percent / 100;
+                update_item(m, &env, id, UiParam::Hp, value as u32, 0, &mut fx);
+            }
+        }
+    }
+    fx.flush(cx.svc, cx.ctx, who);
+    Ok(CmdDone::default())
+}
+
 /// Row 154 `/AExp (aexp) <n>` (`TextCmd_AngelExp`): with an angel buff the angel EXP grows by `n`, capped at the
 /// buff's share (`nAdjParamVal1` percent, 100 when unset or out of range) of the EXP of the angel level
 /// (`exp1 / 100 * percent`); a full angel is announced `complete`. `Angel{state 1, exp, level, complete}` to the

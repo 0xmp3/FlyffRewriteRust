@@ -126,6 +126,15 @@ pub enum SkillJob {
         /// The `CHS_*` bits.
         bits: u32,
     },
+    /// `CMover::Abrade`: the wear of one hand of a hit (before v7, [`crate::item::durability::on_hit`]).
+    Abrade {
+        /// The attacker.
+        attacker: ObjId,
+        /// The mover that was hit.
+        victim: ObjId,
+        /// The left hand struck.
+        left: bool,
+    },
 }
 
 /// The skill hit handlers (see the module documentation); installed by default in
@@ -406,6 +415,11 @@ fn run_job(s: &mut Services, ctx: &mut GameCtx<'_>, job: SkillJob) {
         SkillJob::RemoveSkillBuff { mover, skill } => {
             crate::buff::api::remove_skill(s, ctx, mover, skill);
         }
+        SkillJob::Abrade {
+            attacker,
+            victim,
+            left,
+        } => crate::item::durability::on_hit(s, ctx, attacker, victim, left),
         SkillJob::RemoveChrState { mover, bits } => {
             crate::buff::api::remove_flags(s, ctx, mover, crate::buff::RemoveFlags::CHRSTATE, bits);
         }
