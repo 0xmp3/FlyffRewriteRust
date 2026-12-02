@@ -80,6 +80,7 @@ import {
   TID_TIP_VENDOR,
 } from '../../gen/defs/text';
 import type { ClientFeatureConfig } from '../../gen/config/clientFeatures';
+import { appletInVersion } from '../../game/versionFeatures';
 import type { Logger } from '../../platform/log';
 import type { WndNeuz } from '../wnd/WndNeuz';
 import type { WindowManager } from './WindowManager';
@@ -245,8 +246,9 @@ export class AppletRegistry {
     return app;
   }
 
-  /** `true` when the row's `[features]` switch is on (a row without a switch is always on). */
+  /** `true` when the applet exists in this game version and the row's `[features]` switch is on (a row without one is always on). */
   featureOn(app: number): boolean {
+    if (!appletInVersion(app, this.#features()?.gameplay.game_version ?? 15)) return false;
     const f = this.#entries.get(app)?.feature;
     if (!f) return true;
     const cfg = this.#features();
@@ -349,7 +351,7 @@ export function objectExecutorApplet(
     toggle(wm, registry, APP_PARTY);
     if (wasOpen) {
       wm.close(APP_PARTY_QUICK);
-    } else if (wm.isOpen(APP_PARTY) && (hooks.partyHasQuick?.() ?? false)) {
+    } else if (wm.isOpen(APP_PARTY) && registry.featureOn(APP_PARTY_QUICK) && (hooks.partyHasQuick?.() ?? false)) {
       if (!wm.isOpen(APP_PARTY_QUICK)) openApp(wm, registry, APP_PARTY_QUICK);
     }
     return;

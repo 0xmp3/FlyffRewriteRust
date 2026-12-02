@@ -142,8 +142,8 @@ config_tables! {
         set_max_speed: u32 = 150; Startup Both client -; "ServerCommon.h:167"; "16-movers-stats-progression"; None; "speed adjustment cap %";
         set_max_cast: u32 = 100; Startup Both client -; "ServerCommon.h:168"; "16-movers-stats-progression/45-client-game-screens"; None; "cast-speed cap (display only in original)";
         set_max_crit: u32 = 100; Startup Both client -; "ServerCommon.h:169"; "17-combat-skills-buffs"; None; "crit chance cap";
-        all_cs_price: u32 = 25_000_000; Startup Server - -; "ServerCommon.h:171"; "14-game-data-and-vfs"; None; "dwCost of IK3_HAT/CLOTH/GLOVE/SHOES at load";
-        all_pet_price: u32 = 25_000_000; Startup Server - -; "ServerCommon.h:172"; "14-game-data-and-vfs"; None; "dwCost of IK3_PET at load";
+        all_cs_price: u32 = 25_000_000; Startup Server - -; "ServerCommon.h:171"; "14-game-data-and-vfs"; None; "dwCost of IK3_HAT/CLOTH/GLOVE/SHOES at load; 0 keeps the data's price";
+        all_pet_price: u32 = 25_000_000; Startup Server - -; "ServerCommon.h:172"; "14-game-data-and-vfs"; None; "dwCost of IK3_PET at load; 0 keeps the data's price";
         welcome_messages: Vec<String> = vec!["Welcome #1".to_owned(), "Welcome #2".to_owned()]; Startup Server - -; "ServerCommon.h:148–149"; "23-gm-admin-chat"; None; "chat lines at login (features.welcome_notice)";
         gm_title: String = "[Gm]".to_owned(); Startup Both client -; "ServerCommon.h:146"; "41-client-rendering"; None; "name suffix for GM ≥ L";
         admin_title: String = "[Admin]".to_owned(); Startup Both client -; "ServerCommon.h:143"; "41-client-rendering"; None; "name suffix for admin P";

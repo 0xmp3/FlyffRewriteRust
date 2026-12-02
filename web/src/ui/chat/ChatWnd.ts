@@ -675,6 +675,7 @@ export class ChatWnd extends WndNeuz implements ChatTextTarget {
 
   /** `OnRButtonDown`: a right click on a chat line starts a whisper to its speaker. */
   whisperToLineAt(pt: Point): void {
+    if (this.#host.ports().view.lineWhisper?.() === false) return;
     const s = this.text.state.get();
     const pitch = lineHeight(this.text.font) + s.lineSpace;
     const first =

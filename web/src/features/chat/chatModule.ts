@@ -17,6 +17,7 @@ import { type FeatureModule, fullUi } from '../common/module';
 import { addProbeMember } from '../common/probe';
 import { sysChat } from '../common/text';
 import { EntityKind, type EntityRecord } from '../../game/entities';
+import { hasV7Client } from '../../game/versionFeatures';
 import { localCommandsOf } from './commands';
 import {
   type ChatAction,
@@ -140,7 +141,9 @@ export const chatModule: FeatureModule = {
             fxOf(ctx)?.emoticon(a.objId, a.set, a.index);
             break;
           case 'lastWhisperer':
-            store.setState({ lastWhisperer: a.name });
+            // no reply (R, `/r`) before v7: without a last whisperer both do nothing
+            if (hasV7Client(ctx.features.gameplay.game_version))
+              store.setState({ lastWhisperer: a.name });
             break;
         }
       }
@@ -220,6 +223,7 @@ export const chatModule: FeatureModule = {
           inGuild: () => ctx.stores.selfStore.getState().guildId !== 0,
           isGm: () => ctx.stores.sessionStore.getState().authority >= AUTH_GAMEMASTER,
           selfName: () => ctx.stores.selfStore.getState().name,
+          lineWhisper: () => hasV7Client(ctx.features.gameplay.game_version),
           helpPrefix: () => fc.texts.text(TID_SYS_HELP),
         },
         actions: {

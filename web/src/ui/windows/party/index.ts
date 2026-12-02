@@ -161,6 +161,7 @@ export class PartyWindowsService {
 
   /** `CWndParty` button 2: opens the simple display with the members, or closes it. */
   toggleQuick(): void {
+    if (!this.#wm.applets.featureOn(APP_PARTY_QUICK)) return;
     if (this.#live(APP_PARTY_QUICK)) {
       this.#wm.get(APP_PARTY_QUICK)?.destroy();
       return;

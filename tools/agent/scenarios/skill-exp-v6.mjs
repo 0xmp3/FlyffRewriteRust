@@ -88,6 +88,19 @@ export default async function (h, { flags = {} }) {
   await gm('level', 'mercenary', 20);
   await sleep(2000);
   await gm('undying');
+  // `/aroundkill` and Clean Hit need a weapon (another scenario may have emptied the bag)
+  const inv = () => ev(() => window.__flyffDebug.features.inventory());
+  const armed = async () => (await inv()).equip.some((e) => e.part === 10);
+  if (!(await armed())) {
+    await gm('createitem', 3207, 1); // after /InvenClear the first item is invisible (known client bug)
+    await gm('createitem', 21, 1); // Wooden Sword
+    await sleep(1500);
+    const sword = (await inv()).bag.find((i) => i.itemId === 21);
+    if (!sword) fail('no Wooden Sword in the bag');
+    await ev((slot) => window.__flyffDebug.features.inventoryUse(slot), sword.slot);
+    await sleep(1500);
+    if (!(await armed())) fail('could not equip the Wooden Sword');
+  }
   const t1 = await tree();
   const s1 = await self();
   const learned = t1.skills.filter((s) => s.serverLevel > 0 || s.level > 0);
@@ -102,14 +115,16 @@ export default async function (h, { flags = {} }) {
   await h.goto({ pos: [monster], flags: { kind: 'monster', offset: 3 } });
   await sleep(1500);
   const p0 = (await self()).pxp;
+  await gm('onekill'); // `/aroundkill` is one hit: without `/ok` a weak character leaves the monsters alive
   await gm('aroundkill');
+  await gm('noonekill');
   await sleep(2500);
   const s2 = await self();
   // the level's cap (`expCharacter[level].nExp2`): a pool already full from an earlier run stays at it
   const cap = Number(JSON.parse(readFileSync(join(gd.dir, 'exp.json'), 'utf8')).character[s2.level]?.exp2 ?? 0);
   step('kills', { pxpBefore: p0, pxpAfter: s2.pxp, cap, exp: s2.exp });
   if (s2.pxp > cap) fail(`PXP ${s2.pxp} above the cap ${cap}`);
-  if (!(s2.pxp > p0) && !(p0 === cap && s2.pxp === cap)) fail('the kills did not fill PXP');
+  if (!(s2.pxp > p0) && !(p0 >= cap && s2.pxp === cap)) fail('the kills did not fill PXP');
 
   // ---- 3: Clean Hit level 1 -> 2 ---------------------------------------------------------------------------------------------
   const lv1 = await cast(25, (ch) => ch.level >= 2);
@@ -124,7 +139,9 @@ export default async function (h, { flags = {} }) {
 
   // ---- 4: the PXP cost of level 6 --------------------------------------------------------------------------------------------
   await gm('skilllevel', CLEANHIT, 6);
+  await gm('onekill'); // `/aroundkill` is one hit: without `/ok` a weak character leaves the monsters alive
   await gm('aroundkill');
+  await gm('noonekill');
   await sleep(2500);
   const before = await self();
   const ch4a = await cleanHit();

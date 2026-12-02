@@ -31,6 +31,14 @@ pub const V8: u32 = 8;
 /// The first version of the ninth update: `__S_9_ADD`, `__RECOVERY10`, `__FLYBYATTACK0608`.
 pub const V9: u32 = 9;
 
+/// The first version of the twelfth update: the lord.
+pub const V12: u32 = 12;
+
+/// The lord exists (elections, lord events, lord skills), from v12.
+pub fn has_lord(game_version: u32) -> bool {
+    game_version >= V12
+}
+
 /// The rules switched off by v8 apply.
 pub fn before_v8(game_version: u32) -> bool {
     game_version < V8

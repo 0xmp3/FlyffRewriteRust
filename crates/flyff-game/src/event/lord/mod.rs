@@ -382,8 +382,11 @@ impl LordService {
 }
 
 /// P4 `event::lord::minute` (22 §2.3, §9.2; legacy `CTLord::OnTimer`, src:databaseserver/tlord.cpp:150-158): the election
-/// step ONLY while the process is on, then the lord-event ticks, then the lord-skill ticks.
+/// step ONLY while the process is on, then the lord-event ticks, then the lord-skill ticks. Nothing before v12.
 pub fn minute(s: &mut Services, ctx: &mut GameCtx<'_>) {
+    if !flyff_rules::early::has_lord(ctx.cfg.rules.gameplay.game_version) {
+        return;
+    }
     if s.event.lord.enabled {
         election::step(s, ctx);
     }

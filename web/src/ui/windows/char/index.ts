@@ -63,6 +63,7 @@ const EMPTY_INVENTORY: InventoryView = {
   sorting: false,
   hideFashion: false,
   newFontColor: true,
+  wastebasket: true,
   version: 0,
   upgradeMode: false,
 };

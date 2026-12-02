@@ -91,6 +91,8 @@ export interface InventoryView {
   readonly version: number;
   /** `m_bIsUpgradeMode`: the pointer is the hammer over the window (the cursor itself is 43's). */
   readonly upgradeMode: boolean;
+  /** The wastebasket exists (from v7). */
+  readonly wastebasket: boolean;
   /** The subject of the paper doll (`MoverVisualState`, opaque). */
   readonly subject?: unknown;
 }

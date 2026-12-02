@@ -657,10 +657,10 @@
 ## crit chance cap
 ## Legacy: ServerCommon.h:169. Owner: doc 17. Restart required.
 # set_max_crit = 100
-## dwCost of IK3_HAT/CLOTH/GLOVE/SHOES at load
+## dwCost of IK3_HAT/CLOTH/GLOVE/SHOES at load; 0 keeps the data's price
 ## Legacy: ServerCommon.h:171. Owner: doc 14. Restart required.
 # all_cs_price = 25000000
-## dwCost of IK3_PET at load
+## dwCost of IK3_PET at load; 0 keeps the data's price
 ## Legacy: ServerCommon.h:172. Owner: doc 14. Restart required.
 # all_pet_price = 25000000
 ## chat lines at login (features.welcome_notice)

@@ -12,6 +12,7 @@ import { PARTS_BULLET } from '../../../gen/defs/neuz';
 import { IK3_ARROW } from '../../../gen/defs/itemkind';
 import { EntityKind } from '../../../game/entities';
 import { peekRulesRuntime } from '../../../game/rules';
+import { hasV7Client } from '../../../game/versionFeatures';
 import { wallNow } from '../../../platform/time';
 import type { InventoryView } from '../../../ui/windows/char/ports';
 import type { Shortcut } from '../../../ui/dnd/shortcut';
@@ -167,6 +168,7 @@ export const inventoryModule: FeatureModule = {
         sorting: ctx.features.features.inventory_sorting,
         hideFashion: ctx.features.features.hide_fashion,
         newFontColor: ctx.features.features.new_font_color,
+        wastebasket: hasV7Client(ctx.features.gameplay.game_version),
       }),
       gold: () => selfStore.getState().gold - goldHold,
       modeFlags: () => selfStore.getState().modeFlags,

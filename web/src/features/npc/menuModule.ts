@@ -7,6 +7,7 @@
 import type { ClientContext } from '../../app/context';
 import { inputProvidersOf } from '../../app/inputProviders';
 import { EntityKind } from '../../game/entities';
+import { hasCampus } from '../../game/versionFeatures';
 import { JOB_VAGRANT } from '../../gen/defs/job';
 import type { SpawnNpc } from '../../gen/proto/flyff/v1/world_pb';
 import type { ScreenRect } from '../../render/types';
@@ -153,6 +154,7 @@ export function registerMenu(fc: FeatureContext): MenuFeature {
         duelAllowed: false,
         partyLeader: false,
         campus: 'none',
+        campusSystem: hasCampus(ctx.features.gameplay.game_version),
         ...playerEnv(id),
         ...addedEnv(id),
       };

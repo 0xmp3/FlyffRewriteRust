@@ -103,6 +103,25 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face
   shop refuses a face from 5 (no v6 NPC offers the hair or face shop anyway). Before this, creation offered V15's
   11 faces and faces 6-11 rendered blank; the test character's face 11 was set to 5 in `.dev-v6/data/flyff.db`.
+- **Switched off: what came after v6.** Two places:
+  - *Code, by `gameplay.game_version`* (`web/src/game/versionFeatures.ts`): before v7 no quest marks over NPCs and on the minimap
+    (the v5 code exists, but `__V050524_QUESTEMOTICON` is commented out), no wastebasket (no `WndInventoryGarbage.dds` in the 2006
+    client), no options to hide player names, no whisper reply (R, `/r`) and no whisper by a right click on a chat line (no
+    `m_szWhisperName` in v5). Applets not in the 2006 `resdata.inc`: the quick party window (v8), backpack (v11), lord skills
+    (v12), couple, housing (v13), guild furniture (v15); their keys and start-menu entries are gone. No campus entry in the player
+    menu. Server: no lord elections and events before v12 (`flyff_rules::early::has_lord`).
+  - *`config.env`*: the repack's extras (`features.*`) and the later events. Checked against v5 where in doubt: the block formula
+    without `improved_block_calculation` and `dmgcorrect` is v5's, arrows are consumed, potions stop at their cap, a collision
+    ends the walk. The list of what stays on, and why, is in the file. `events.drop_item_remove` is off (v5 has no such event):
+    dropped items and penya lie on the ground. `all_cs_price` / `all_pet_price` = 0 keep the prices of the data (new meaning of 0).
+  - The 2006 `resdata.inc` has mail (`APP_POST`), so mail stays. The guards in the towns came with v7 too; they belong to the
+    PK-server decision and stay.
+  - **Still V15 / repack:** 168 bag slots and stacks of 9999 (fixed when the database is created; 2006: 42 slots, stack sizes by
+    item); the weapon attack formulas (v5: wand `(INT-10)*f + 1.2*Lv` with charge, bow `((DEX-14)*4 + 1.3*Lv + 0.2*STR)*0.7`, other
+    constants per weapon); `rates.party_exp` 10; the buff strip and the V15 window layouts.
+  - **Checked** in the real client: the six applet keys open nothing, start menu, options, inventory and marks (2 with the gate
+    open at the same spot, 0 closed), penya on the ground. Scenarios `monster-speed`, `skill-exp-v6`, `level-cap-v6`,
+    `early-death`, `dice-upgrade`, `teleport-back`, `vendor-early`, `pk-ctrl-hidden` pass. Most flags were not tried one by one.
 - **The world map (key M)**: V15's, as a convenience (the user's **developer decision**, 2026-12-02; the M-key map came with v7,
   in the v5 source M opens the Motion window). v6 has no continent outlines, so `convert.mjs` takes V15's
   `WdMadrigal.wld.cnt` (the same land and coordinates) without the Estia blocks, which carry their own sky and fog. Checked by
@@ -142,8 +161,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     monster, karma +2000); a chaotic above -2000 gets "...(recover the Karma point up to 0)" (4037, 4017-4033: 50
     kills, karma set to 0; at 15-25 also 4034: 10 Beads of Sin, karma 0); anyone 15-120 gets "Get a Key into Kebaras
     Island" (4035: 30 Beads of Sin for one Key of Kebaras Island). Heron lists them under "New Quest", or opens the
-    quest at once when only one is new. (The client draws the quest "!" over him: a v7 feature, still on; a
-    switch-off candidate.) The **Beads of Sin** lie on the ground in the fenced
+    quest at once when only one is new. (The quest "!" over him, a v7 feature, is off now.) The **Beads of Sin** lie on the ground in the fenced
     field west of the camp (`WdKebaras.rgn` respawn, 10 every 600 s, half at a time; the fan site's "some every five
     minutes"); the island's Criminal monsters drop the key itself at 1 %. The three warp pads use one key each (a click
     on the pad: the character walks onto it).

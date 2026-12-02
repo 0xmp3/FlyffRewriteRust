@@ -54,7 +54,7 @@ import type { Shortcut } from '../../dnd/shortcut';
 import { Wnm } from '../../layout/styles';
 import type { WndBase } from '../../wnd/WndBase';
 import { WndNeuz } from '../../wnd/WndNeuz';
-import { isChecked, setChecked, setRadio } from './buttons';
+import { hide, isChecked, setChecked, setRadio } from './buttons';
 import type { OptionsWindowPorts } from './ports';
 import { MAX_SLIDER, SliderSet } from './sliders';
 
@@ -157,6 +157,17 @@ export class WndOptVideo extends WndNeuz {
 
   override onInitialUpdate(): void {
     super.onInitialUpdate();
+    // the two switches for the player names came with v7; the monster names could be hidden before
+    if (!this.#ports.view().hideNames) {
+      hide(this, WIDC_CHECK6);
+      hide(this, WIDC_CHECK7);
+    }
+    // the repack's options (`features.hide_pets`, `features.ignore_npc_dialogue`)
+    if (!this.#ports.view().petOptions) {
+      hide(this, WIDC_CHECK24);
+      hide(this, WIDC_CHECK25);
+    }
+    if (!this.#ports.view().npcDialogueOption) hide(this, WIDC_CHECK_IDIALOG);
     this.#sprites = this.addControl(new SpriteLayer(), ID_SLIDERS, this.getClientRect(false));
     this.refresh();
     // the original read `g_Option` once; values that change elsewhere (the inventory's view mask, full screen left with Esc) follow here

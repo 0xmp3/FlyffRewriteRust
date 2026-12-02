@@ -15,6 +15,8 @@ export interface ChatView {
   isGm(): boolean;
   /** The own character name (right-click on a line starts a whisper unless it is the own line). */
   selfName(): string;
+  /** A right click on a line starts a whisper (from v7); absent = yes. */
+  lineWhisper?(): boolean;
   /** `InstantHelp.inc` lines for the help tips (`options.instantHelp`), may be empty. */
   helpLines?(): readonly string[];
   /** The localised help prefix (`TID_SYS_HELP`). */

@@ -124,6 +124,7 @@ const EMPTY_VIEW: InventoryView = {
   newFontColor: true,
   version: 0,
   upgradeMode: false,
+  wastebasket: true,
 };
 
 export class WndInventory extends WndNeuz {
@@ -196,9 +197,9 @@ export class WndInventory extends WndNeuz {
   partRect(part: number): Rect | null {
     return this.#rects.get(part) ?? null;
   }
-  /** The rect of the trash slot (`WIDC_CUSTOM21`) in client coordinates. */
+  /** The rect of the trash slot (`WIDC_CUSTOM21`) in client coordinates; `null` before v7. */
   get trashRect(): Rect | null {
-    return this.#trash;
+    return this.#view.wastebasket ? this.#trash : null;
   }
 
   // ---- OnInitialUpdate -----------------------------------------------------------------------------------------------
@@ -358,7 +359,7 @@ export class WndInventory extends WndNeuz {
       hideCoat: v.hideCoat,
       newFontColor: v.newFontColor,
     });
-    const t = this.#trash;
+    const t = this.trashRect;
     if (t) {
       const size = this.#trashHover ? TRASH_HOVER_SIZE : TRASH_SIZE;
       layers.push({
@@ -463,7 +464,7 @@ export class WndInventory extends WndNeuz {
         return false;
       }
     } else if (from.id === APP_INVENTORY) {
-      const trash = this.#trash;
+      const trash = this.trashRect;
       // the gates of the delete route refuse silently (no forbid icon)
       if (trash && rectContains(trash, pt) && sc.type === ITYPE_ITEM && sc.data !== 0) {
         return this.#deps.actions.trash(sc);
@@ -545,7 +546,7 @@ export class WndInventory extends WndNeuz {
   /** `OnMouseWndSurface` + the trash tooltip of `OnDraw`: tooltips of the slot under the pointer. */
   #hover(pt: Point): void {
     const co = this.#screenOrigin();
-    const trash = this.#trash;
+    const trash = this.trashRect;
     const overTrash = trash !== null && rectContains(trash, pt);
     if (overTrash !== this.#trashHover) {
       this.#trashHover = overTrash;

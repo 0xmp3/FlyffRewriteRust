@@ -24,7 +24,7 @@ export interface InvItemView extends InventoryItem {
 export interface InventoryViewEnv {
   data(): Pick<ClientDataIndex, 'item' | 'version'> | null | undefined;
   /** `features.inventory_sorting`, `hide_fashion`, `new_font_color`. */
-  features(): { sorting: boolean; hideFashion: boolean; newFontColor: boolean };
+  features(): { sorting: boolean; hideFashion: boolean; newFontColor: boolean; wastebasket: boolean };
   /** The purse (`GetGold()`). */
   gold(): number;
   /** The mode word (`MODE_OPTION_DONT_RENDER_MASK` is the inverse of `g_Option.m_bViewMask`). */
@@ -99,6 +99,7 @@ export class InventoryViewBuilder {
       f.sorting,
       f.hideFashion,
       f.newFontColor,
+      f.wastebasket,
       gold,
       mask,
       state.hideCoat,
@@ -138,6 +139,7 @@ export class InventoryViewBuilder {
       newFontColor: f.newFontColor,
       version: state.equipVersion,
       upgradeMode: false,
+      wastebasket: f.wastebasket,
       ...(subject === undefined ? {} : { subject }),
     };
     this.#last = view;

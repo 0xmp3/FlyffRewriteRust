@@ -6,6 +6,7 @@ import { create } from '@bufbuild/protobuf';
 import { OptionEnableRenderMaskSchema } from '../../gen/proto/flyff/v1/character_pb';
 import type { OptionsWindowPorts, OptionsWindowView } from '../../ui';
 import type { FeatureModule } from '../common/module';
+import { hasV7Client } from '../../game/versionFeatures';
 import { inspectOf } from '../inspect/module';
 import {
   acceptsPvp,
@@ -41,6 +42,9 @@ export const optionsWindowModule: FeatureModule = {
         terrainView: o.render.terrainView,
         shadow: o.render.shadow,
         damageRender: o.game.damageRender,
+        hideNames: hasV7Client(ctx.features.gameplay.game_version),
+        petOptions: ctx.features.features.hide_pets,
+        npcDialogueOption: ctx.features.features.ignore_npc_dialogue,
         nameSelf: o.render.nameSelf,
         nameOthers: o.render.nameOthers,
         nameMonsters: o.render.nameMonsters,

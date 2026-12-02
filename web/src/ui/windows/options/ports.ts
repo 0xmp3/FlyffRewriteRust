@@ -10,6 +10,12 @@ export interface OptionsWindowView {
   readonly terrainView: number;
   readonly shadow: number;
   readonly damageRender: boolean;
+  /** The rows "Show My / Other Character Name" exist (from v7). */
+  readonly hideNames: boolean;
+  /** `features.hide_pets`: the rows "Hide Pets" and "Disable Pets Target" exist. */
+  readonly petOptions: boolean;
+  /** `features.ignore_npc_dialogue`: the row "Disable NPC Dialog" exists. */
+  readonly npcDialogueOption: boolean;
   readonly nameSelf: boolean;
   readonly nameOthers: boolean;
   readonly nameMonsters: boolean;
@@ -82,6 +88,9 @@ const NULL_VIEW: OptionsWindowView = {
   terrainView: 1,
   shadow: 2,
   damageRender: false,
+  hideNames: true,
+  petOptions: true,
+  npcDialogueOption: true,
   nameSelf: true,
   nameOthers: true,
   nameMonsters: true,

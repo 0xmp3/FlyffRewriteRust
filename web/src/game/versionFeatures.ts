@@ -1,0 +1,42 @@
+// What the client offers by `gameplay.game_version`: the features later updates added, off in an earlier version (the v6 profile).
+//
+// v7 (the USA release post of 2007-01-31; the v5 client and the January 2006 data have none of them):
+//   quest marks      the "!" over the NPCs and on the minimap (v5 has the code, but `__V050524_QUESTEMOTICON` is commented out)
+//   wastebasket      the trash slot of the inventory (no `WndInventoryGarbage.dds` in the 2006 client)
+//   hide names       "Show My / Other Character Name" in the options (v5 has only the switch for monster names)
+//   whisper reply    R and `/r` (no `m_szWhisperName` in v5), and the whisper by a right click on a chat line
+// The world map (M) came with v7 too; the v6 profile keeps it (the project owner's decision).
+
+import {
+  APP_BAG_EX,
+  APP_COUPLE_MAIN,
+  APP_GH_FURNITURE_STORAGE,
+  APP_HOUSING,
+  APP_LORD_SKILL,
+  APP_PARTY_QUICK,
+} from '../gen/defs/resdata';
+
+/** The v7 client features listed above exist. */
+export function hasV7Client(gameVersion: number): boolean {
+  return gameVersion >= 7;
+}
+
+/** The campus (master and pupils, v15): its entry in the menu of a player. */
+export function hasCampus(gameVersion: number): boolean {
+  return gameVersion >= 15;
+}
+
+/** The first version of the applets that later updates added (none is in the `resdata.inc` of the 2006 client). */
+const FIRST_VERSION: ReadonlyMap<number, number> = new Map([
+  [APP_PARTY_QUICK, 8], // `__CSC_VER8_2`
+  [APP_BAG_EX, 11], // `__SYS_POCKET`
+  [APP_LORD_SKILL, 12],
+  [APP_HOUSING, 13],
+  [APP_COUPLE_MAIN, 13],
+  [APP_GH_FURNITURE_STORAGE, 15],
+]);
+
+/** The applet exists in this game version. */
+export function appletInVersion(app: number, gameVersion: number): boolean {
+  return gameVersion >= (FIRST_VERSION.get(app) ?? 0);
+}

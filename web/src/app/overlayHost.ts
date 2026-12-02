@@ -49,6 +49,7 @@ import { MISSING } from '../ui/skin/images';
 import type { CameraState } from '../render/types';
 import type { ClientContext } from './context';
 import { karmaRows } from '../game/karma';
+import { hasV7Client } from '../game/versionFeatures';
 
 /** What the host needs of the lazily imported overlay modules (part of `RenderChunk`; a test seam). */
 export interface OverlayChunk {
@@ -187,8 +188,9 @@ export function createOverlayHost(
     };
     renderer.configure({
       names: {
-        nameSelf: o.nameSelf,
-        nameOthers: o.nameOthers,
+        // the options to hide the player names came with v7 (a stored "off" does not count before)
+        nameSelf: o.nameSelf || !hasV7Client(ctx.features.gameplay.game_version),
+        nameOthers: o.nameOthers || !hasV7Client(ctx.features.gameplay.game_version),
         nameMonsters: o.nameMonsters,
         hidePets: o.hidePets,
         guildColor: ctx.features.features.guild_color,

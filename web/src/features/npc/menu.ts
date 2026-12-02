@@ -140,6 +140,8 @@ export interface PlayerMenuEnv {
   partyLeader: boolean;
   /** The own character belongs to a campus, and whether the target is a member of it. */
   campus: 'none' | 'member' | 'other';
+  /** The campus exists (v15); absent = yes. */
+  campusSystem?: boolean;
 }
 
 /** The menu of a player target, in the order of the original. */
@@ -153,7 +155,8 @@ export function playerMenuIds(env: PlayerMenuEnv): number[] {
   }
   ids.push(MMI_TRACE, MMI_QUERYEQUIP, MMI_CHEER);
   // `CCampusHelper`: without a campus the invitation; a member of the own campus the severance; else the invitation
-  ids.push(env.campus === 'member' ? MMI_REMOVE_CAMPUS : MMI_INVITE_CAMPUS);
+  if (env.campusSystem !== false)
+    ids.push(env.campus === 'member' ? MMI_REMOVE_CAMPUS : MMI_INVITE_CAMPUS);
   return ids;
 }
 
