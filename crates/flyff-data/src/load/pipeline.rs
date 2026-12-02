@@ -570,7 +570,8 @@ fn check_required(cx: &mut LoadCtx<'_>) {
 
 /// P8: counts from the diagnostics, the source table, the fingerprint and the diagnostics digest.
 fn finalize(cx: &mut LoadCtx<'_>, load_ms: u32) {
-    let fingerprint = data_fingerprint(cx.source_records(), GAMEDATA_LOADER_VERSION).0;
+    let fingerprint = data_fingerprint(cx.source_records(), GAMEDATA_LOADER_VERSION).0
+        ^ cx.opts.fingerprint();
     let sources = cx.source_infos();
     let overflow = cx.diags.count_code(DiagCode::NumberOverflow);
     let range = cx.diags.count_code(DiagCode::IndexOutOfRange);

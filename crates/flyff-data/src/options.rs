@@ -13,6 +13,9 @@ pub struct DataOptions {
     /// `gameplay.max_pack_item` = 9999 (`__MAX_PACK_ITEM`; init-only, 03 §4.5): every prop with
     /// `pack_max > 1` is forced to this stack size.
     pub max_pack_item: u32,
+    /// `gameplay.game_version` before 15 (the v6 profile): every prop keeps the stack size of the data, capped at
+    /// [`Self::max_pack_item`] (the repack's `__MAX_PACK_ITEM` forces one size).
+    pub data_pack_sizes: bool,
     /// `gameplay.all_cs_price` = 25,000,000 (`__ALL_CS_PRICE`): `cost` of `IK3_HAT/CLOTH/GLOVE/SHOES`.
     pub cs_item_price: u32,
     /// `gameplay.all_pet_price` = 25,000,000 (`__ALL_PET_PRICE`): `cost` of `IK3_PET`.
@@ -39,6 +42,7 @@ impl Default for DataOptions {
     fn default() -> Self {
         Self {
             max_pack_item: 9_999,
+            data_pack_sizes: false,
             cs_item_price: 25_000_000,
             pet_item_price: 25_000_000,
             guild_exp_divisor: 200,
@@ -61,10 +65,21 @@ impl DataOptions {
         }
     }
 
+    /// FNV-1a (128 bit) of every option, mixed into `GameData.meta.fingerprint`: the cached client bundles are built
+    /// again when a value that changes the loaded data (stack sizes, prices) changes.
+    pub fn fingerprint(&self) -> u128 {
+        const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+        format!("{self:?}")
+            .bytes()
+            .fold(OFFSET, |h, b| (h ^ u128::from(b)).wrapping_mul(PRIME))
+    }
+
     /// The loading-relevant values of a [`RulesConfig`]; `[data]` values stay at their defaults.
     pub fn from_rules(rules: &RulesConfig) -> Self {
         Self {
             max_pack_item: rules.gameplay.max_pack_item,
+            data_pack_sizes: rules.gameplay.game_version < 15,
             cs_item_price: rules.gameplay.all_cs_price,
             pet_item_price: rules.gameplay.all_pet_price,
             guild_exp_divisor: rules.gameplay.guild_rate,

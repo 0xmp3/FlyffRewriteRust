@@ -116,8 +116,13 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     dropped items and penya lie on the ground. `all_cs_price` / `all_pet_price` = 0 keep the prices of the data (new meaning of 0).
   - The 2006 `resdata.inc` has mail (`APP_POST`), so mail stays. The guards in the towns came with v7 too; they belong to the
     PK-server decision and stay.
-  - **Still V15 / repack:** 168 bag slots and stacks of 9999 (fixed when the database is created; 2006: 42 slots, stack sizes by
-    item); the weapon attack formulas (v5: wand `(INT-10)*f + 1.2*Lv` with charge, bow `((DEX-14)*4 + 1.3*Lv + 0.2*STR)*0.7`, other
+  - **The 2006 bag:** 42 slots (`features.inventory_168 = false`) and the stack sizes of the data (cards and dice 10, food 99;
+    `DataOptions::data_pack_sizes`, `game_version < 15`; `max_pack_item` is only a cap). The bag size is fixed when a database is
+    created: an older one needs `node profiles/v6/migrate-bag.mjs` once (header comment; done here on 2026-12-02, backup
+    `.dev-v6/backups/flyff-before-bag-42.db`). Worn items, slots and action-bar shortcuts are kept. The data fingerprint covers
+    the loading options now: before, the client kept cached prices and stack sizes after a config change. Verified: create,
+    stack split, relog, `vendor-early`, `skill-exp-v6`, `dice-upgrade`, `dice-piercing`. Not checked: a new character, a full bag.
+  - **Still V15 / repack:** the weapon attack formulas (v5: wand `(INT-10)*f + 1.2*Lv` with charge, bow `((DEX-14)*4 + 1.3*Lv + 0.2*STR)*0.7`, other
     constants per weapon); `rates.party_exp` 10; the buff strip and the V15 window layouts.
   - **Checked** in the real client: the six applet keys open nothing, start menu, options, inventory and marks (2 with the gate
     open at the same spot, 0 closed), penya on the ground. Scenarios `monster-speed`, `skill-exp-v6`, `level-cap-v6`,

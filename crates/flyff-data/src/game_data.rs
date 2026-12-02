@@ -251,7 +251,7 @@ pub struct DataCounts {
 pub struct DataMeta {
     /// [`GAMEDATA_LOADER_VERSION`].
     pub loader_version: u32,
-    /// `xxh3_128` over the sorted source records and the loader version (hex digits via
+    /// `xxh3_128` over the sorted source records and the loader version, xor `DataOptions::fingerprint` (hex digits via
     /// `format!("{:032x}")`).
     pub fingerprint: u128,
     /// Every file that was looked up, by normalised path.

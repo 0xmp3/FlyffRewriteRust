@@ -44,7 +44,7 @@ pub struct ItemProp {
     // c3..c27 kinds, ownership, economy, parts
     /// c3: default stack count when created.
     pub num: u32,
-    /// c4: maximum stack; `> 1` is forced to `gameplay.max_pack_item` (F2).
+    /// c4: maximum stack; `> 1` is forced to `gameplay.max_pack_item` (F2) unless `DataOptions::data_pack_sizes`.
     pub pack_max: u32,
     /// c5: `IK1_*` (skills: `JTYPE_*`).
     pub item_kind1: u32,
@@ -363,7 +363,12 @@ mod parse {
             let num = sc.get_number();
             let mut pack_max = sc.get_number();
             if pack_max > 1 {
-                pack_max = opts.max_pack_item; // __MAX_PACK_ITEM
+                // __MAX_PACK_ITEM; before v15 the size of the data
+                pack_max = if opts.data_pack_sizes {
+                    pack_max.min(opts.max_pack_item)
+                } else {
+                    opts.max_pack_item
+                };
             }
             let mut p = ItemProp {
                 ver,
