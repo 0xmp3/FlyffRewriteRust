@@ -108,6 +108,8 @@ const EMPTY_CHARACTER: CharacterView = {
   karmaPoints: 0,
   flightLevel: 0,
   flightPercentX100: 0,
+  parry: 0,
+  resistMagic: 0,
 };
 const EMPTY_MOTION: MotionView = { motions: [], emoticons: [], tooltip: (m) => m.description };
 

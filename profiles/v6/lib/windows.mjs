@@ -19,6 +19,9 @@ export const V6_WINDOWS = new Map([
 export const V6_ART = [
   ['English', 'screen.bmp'], // the login background of the USA client
   ['English', 'WndAboutFlyff.tga'],
+  ['English', 'WndCharacter1.tga'], // the character panes with their labels painted in
+  ['English', 'WndCharacter2.tga'],
+  ['English', 'WndPVP.tga'],
   ['Default', 'WndTrade.tga'], // narrower penya fields
   ['Default', 'ButtChatTroupe.BMP'], // "Troupe", the old word for the party
 ];

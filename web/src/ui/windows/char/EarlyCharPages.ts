@@ -1,30 +1,9 @@
-// The three panes of the character window before v7 (`APP_CHARACTER`, 192 x 192: Base, Detail, PvP): `CWndCharacterBase`,
-// `CWndCharacterDetail` (V15 `src:_Interface/WndField.cpp:4527-5150`, the classes v9 replaced) and the `__VER < 8` branch of `CWndPvpBase`
-// (`WndPvp.cpp`). The pictures are V15's (lines only, the code prints the labels); the January 2006 files have the labels of an older text
-// revision painted in. Each `+` asks and then adds one point (the 2006 window has no pending allocation).
+// The three panes of the character window before v7 (`APP_CHARACTER`, 192 x 192: Base, Detail, PvP), as the v5 client draws them
+// (`WndField.cpp:2169-2586`, `WndPvp.cpp` the branch without `__NPP_050308`, whose rows are the ones of the picture). The labels are painted in
+// the January 2006 English pictures ("A.Rt.", "D.Rt.", "Ev", "Res", "R.CP Point", "Dual Repu."...): the project owner's choice. "Job Level" and
+// "Travel Exp" stay empty: v5 has their values commented out or not at all. Each `+` asks and then adds one point.
 
 import { TID_DIAG_0082, TID_GAME_CHARSTATUS_APPLY_Q } from '../../../gen/defs/text';
-import {
-  TID_APP_CHARACTER_JOB,
-  TID_GAME_CHARACTER_01,
-  TID_GAME_CHARACTER_02,
-  TID_GAME_CHARACTER_04,
-  TID_GAME_CHARACTER_05,
-  TID_GAME_CHARACTER_08,
-  TID_GAME_CHARACTER_09,
-  TID_GAME_CHARACTER_10,
-  TID_GAME_CHARACTER_11,
-  TID_GAME_CHARACTER_12,
-  TID_GAME_CHARACTER_13,
-  TID_GAME_CHARACTER_14,
-  TID_GAME_CHARACTER_15,
-  TID_GAME_CHAR_SERVER,
-  TID_TOOLTIP_DEFENCE,
-  TID_TOOLTIP_DEX,
-  TID_TOOLTIP_INT,
-  TID_TOOLTIP_STA,
-  TID_TOOLTIP_STR,
-} from '../../../gen/defs/text';
 import type { Button } from '../../controls/Button';
 import { TextLayer, type TextItem } from '../../controls/TextLayer';
 import { type Point, rectOffset } from '../../layout/geometry';
@@ -32,15 +11,7 @@ import { WTYPE_BUTTON, Wnm } from '../../layout/styles';
 import type { Shortcut } from '../../dnd/shortcut';
 import type { WndBase } from '../../wnd/WndBase';
 import type { CharInfoDeps } from './CharInfoPage';
-import {
-  blinkOn,
-  charInfoTip,
-  COLOR_LABEL,
-  COLOR_RED,
-  COLOR_VALUE,
-  NO_PENDING,
-  statColor,
-} from './charInfoLayout';
+import { charInfoTip, COLOR_VALUE, NO_PENDING, statColor } from './charInfoLayout';
 import { CodePage } from './CodePage';
 import type { CharacterView } from './ports';
 
@@ -85,12 +56,12 @@ abstract class EarlyCharPage extends CodePage {
     const put: Put = (x, y, text, color = COLOR_VALUE) => {
       items.push({ x, y, text, color });
     };
-    this.draw(put, this.deps.view.get(), now);
+    this.draw(put, this.deps.view.get());
     this.#texts?.setItems(items);
     super.process(now);
   }
 
-  protected abstract draw(put: Put, view: CharacterView, now: number): void;
+  protected abstract draw(put: Put, view: CharacterView): void;
 }
 
 /** `CWndCharacterBase` (`WndCharacter1.tga`). */
@@ -100,23 +71,11 @@ export class EarlyBasePage extends EarlyCharPage {
   }
 
   protected override draw(put: Put, view: CharacterView): void {
-    const t = this.deps.getText;
-    [view.name, view.job, String(view.level), view.server].forEach((s, i) => {
-      put(50, 10 + i * 15, s);
+    [view.name, view.job, String(view.level)].forEach((s, i) => {
+      put(65, 10 + i * 15, s);
     });
-    put(96, 96, String(view.flightLevel));
-    put(90, 111, `${(view.flightPercentX100 / 100).toFixed(2).padStart(5, ' ')}%`);
-    const labels = [
-      TID_GAME_CHARACTER_01,
-      TID_APP_CHARACTER_JOB,
-      TID_GAME_CHARACTER_02,
-      TID_GAME_CHAR_SERVER,
-    ];
-    labels.forEach((tid, i) => {
-      put(7, 10 + i * 15, t(tid), COLOR_LABEL);
-    });
-    put(7, 96, t(TID_GAME_CHARACTER_04), COLOR_LABEL);
-    put(7, 111, t(TID_GAME_CHARACTER_05), COLOR_LABEL);
+    put(96, 81, String(view.flightLevel));
+    put(90, 96, `${(view.flightPercentX100 / 100).toFixed(2).padStart(5, ' ')}%`);
   }
 }
 
@@ -139,29 +98,18 @@ export class EarlyDetailPage extends EarlyCharPage {
     });
   }
 
-  protected override draw(put: Put, view: CharacterView, now: number): void {
-    const t = this.deps.getText;
-    const d = view.derived;
-    put(50, 10, String(d.atk));
-    put(50, 25, String(d.def));
-    put(130, 10, `${String(d.critical)}%`);
-    put(130, 25, `${String(d.attackSpeed)}%`);
-    put(7, 10, t(TID_GAME_CHARACTER_13), COLOR_LABEL);
-    put(75, 10, t(TID_GAME_CHARACTER_14), COLOR_LABEL);
-    put(7, 25, t(TID_TOOLTIP_DEFENCE), COLOR_LABEL);
-    put(75, 25, t(TID_GAME_CHARACTER_15), COLOR_LABEL);
-    const tids = [TID_TOOLTIP_STR, TID_TOOLTIP_STA, TID_TOOLTIP_DEX, TID_TOOLTIP_INT];
+  protected override draw(put: Put, view: CharacterView): void {
+    put(50, 10, String(view.derived.atk));
+    put(50, 25, String(view.parry));
+    put(125, 10, String(view.derived.def));
+    put(125, 25, String(view.resistMagic));
     STATS.forEach((key, i) => {
       const y = STAT_Y + i * 15;
       put(65, y, String(view[key].total), statColor(view[key]));
       put(135, y, '1');
-      put(7, y, t(tids[i] ?? 0), COLOR_LABEL);
       this.#plus[i]?.enableWindow(view.remainGp > 0);
     });
-    const warn = view.remainGp !== 0 && blinkOn(now);
-    put(105, STAT_Y + 60, String(view.remainGp), warn ? COLOR_RED : COLOR_VALUE);
-    // the stills have the short label; V15's text is "Stat Points"
-    put(7, STAT_Y + 60, 'GP', COLOR_LABEL);
+    put(105, STAT_Y + 60, String(view.remainGp));
   }
 
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
@@ -207,23 +155,17 @@ export class EarlyDetailPage extends EarlyCharPage {
   }
 }
 
-/** `CWndPvpBase` before v8 (`WndPVP.tga`): the fame title, the fame, the kills, the karma grade and the karma. */
+/** `CWndPvpBase` (`WndPVP.tga`): the fame title and the karma grade, then the fame, the karma and the kills. */
 export class EarlyPvpPage extends EarlyCharPage {
   constructor(deps: CharInfoDeps) {
     super(deps, 'WndPVP.tga');
   }
 
   protected override draw(put: Put, view: CharacterView): void {
-    const rows: readonly [number, string][] = [
-      [TID_GAME_CHARACTER_08, view.fameName === '' ? '-' : view.fameName],
-      [TID_GAME_CHARACTER_09, String(view.fame)],
-      [TID_GAME_CHARACTER_10, String(view.pkValue)],
-      [TID_GAME_CHARACTER_11, view.karmaName === '' ? '-' : view.karmaName],
-      [TID_GAME_CHARACTER_12, String(view.karmaPoints)],
-    ];
-    rows.forEach(([tid, value], i) => {
-      put(90, i === 0 ? 15 : 14 + i * 19, value);
-      put(7, 13 + i * 19, this.deps.getText(tid), COLOR_LABEL);
+    put(95, 22, view.fameName === '' ? '-' : view.fameName);
+    put(95, 37, view.karmaName === '' ? '-' : view.karmaName);
+    [view.fame, view.karmaPoints, view.pkValue].forEach((n, i) => {
+      put(95, 65 + i * 15, String(n));
     });
   }
 }

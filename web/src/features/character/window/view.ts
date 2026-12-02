@@ -3,6 +3,7 @@
 // most 10 Hz) and the preview of a pending stat allocation (`rules.statPreview`).
 
 import type { ClientContext } from '../../../app/context';
+import { DST_RESIST_MAGIC } from '../../../gen/defs/attribute';
 import { JTYPE_BASE, JTYPE_HERO, JTYPE_MASTER } from '../../../gen/defs/job';
 import {
   SM_ATTACK_UP,
@@ -178,6 +179,8 @@ export function createCharacterView(ctx: ClientContext): ViewSource<CharacterVie
       karmaPoints: s.pk.karma,
       flightLevel: s.flightLevel,
       flightPercentX100: flightPercentX100(ctx, s.flightLevel, s.fxp),
+      parry: flat?.parry ?? 0,
+      resistMagic: adjOf(s)?.[DST_RESIST_MAGIC] ?? 0,
     };
   };
 

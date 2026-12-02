@@ -247,6 +247,9 @@ export interface CharacterView {
   /** `GetFlightLv()` and the flight EXP in hundredths of a percent (its Base pane). */
   readonly flightLevel: number;
   readonly flightPercentX100: number;
+  /** `GetParrying()` and `GetResistMagic()` ("Ev" and "Res" of its Detail pane). */
+  readonly parry: number;
+  readonly resistMagic: number;
 }
 
 export interface CharacterActions {

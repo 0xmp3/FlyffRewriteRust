@@ -77,7 +77,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   the layout behind `gameplay.game_version < 7` (the views carry `early`), and extend `scenario ui-2006-v6`.
   - **Done:** login (About Flyff, Credit greyed or Register, Quit, the version line: the link time of the 2006 `Neuz.exe`), status
     (192 x 112, Exp. and Pxp., "Name Lv69"), skill tree (the selected skill with its EXP bar, "Master" at the maximum, no points or level
-    numbers; no EXP line in the tooltip), character (Base / Detail / PvP; `+` asks and adds one point), party (352 x 336, the texts overlap as
+    numbers; no EXP line in the tooltip), character (Base / Detail / PvP with the labels of the January 2006 art, the user's choice: A.Rt., D.Rt., Ev, Res, R.CP Point...; "Job
+    Level" and "Travel Exp" stay empty as in v5; `+` asks and adds one point), party (352 x 336, the texts overlap as
     they did), trade (the clear-gold button shows and does nothing, as in the sources), chat bar ("Troupe", no SYSTEM button).
   - **Not done:** the messenger (its portrait icons need each character's sex, which the player cache does not carry; a Party tab; the
     list), the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only drawn).
