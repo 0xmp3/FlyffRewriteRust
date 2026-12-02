@@ -364,3 +364,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   keeps but shows in no bag slot (`objIndex[0] = -1`). The `dice-upgrade` scenario works around it with a filler.
 - Not done: everything else that makes it play like v6 (skill EXP, karma PK, the v6 NPC dialog scripts, the v6
   windows). See the plan.
+
+## The weather (before v7)
+
+`crates/flyff-game/src/event/weather.rs`, after v5 `_Common/Environment.cpp`. By the real calendar (`server.timezone`): snow in December, January and February, rain in the other
+months. Once a minute 5 in 1440 starts it, so it comes after about 5 hours on average; it lasts at least 10 minutes. The first 10 minutes after a server start are dry. GM: `/FallRain`
+(`/frain`), `/FallSnow` (`/fs`) show within a minute and stay, `/StopRain` (`/sr`) or `/StopSnow` (`/ss`) end any weather at once. Always shown (no option before v7), not in
+indoor worlds. The snow that never ends on Kebaras came with v11.
