@@ -466,6 +466,7 @@ mod tests {
         pb::Skill {
             skill_id: id,
             level,
+            exp: 0,
         }
     }
 

@@ -242,7 +242,14 @@ impl Bot {
         self.start_follow(mon, follow_range);
         loop {
             self.run_frames(12).await?;
-            if let Some(d) = self.fight.deaths.iter().rev().find(|d| d.obj == mon) {
+            // a player revives: only a death of this fight counts
+            if let Some(d) = self
+                .fight
+                .deaths
+                .iter()
+                .rev()
+                .find(|d| d.obj == mon && d.seq > from_seq)
+            {
                 // the killer is the bot, or its damage dealt the blow before another one finished it
                 if d.attacker == self.fight.me
                     || self

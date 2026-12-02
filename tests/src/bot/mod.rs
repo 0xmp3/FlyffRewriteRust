@@ -43,6 +43,7 @@ pub mod flight;
 pub mod guild;
 pub mod guildbank;
 pub mod items;
+pub mod karma;
 pub mod kpi;
 pub mod lockstep;
 pub mod mailbox;
@@ -497,6 +498,7 @@ pub struct Bot {
     pub(crate) buffs: buffs::BuffMirror,
     pub(crate) skills: skills::SkillMirror,
     pub(crate) dst: skills::DstLedger,
+    pub(crate) karma: karma::KarmaMirror,
     pub(crate) party: party::PartyMirror,
     pub(crate) duel: duel::DuelMirror,
     pub(crate) flight: flight::FlightMirror,
@@ -629,6 +631,7 @@ impl Bot {
             buffs: buffs::BuffMirror::default(),
             skills: skills::SkillMirror::default(),
             dst: skills::DstLedger::default(),
+            karma: karma::KarmaMirror::default(),
             party: party::PartyMirror::default(),
             duel: duel::DuelMirror::default(),
             flight: flight::FlightMirror::default(),
@@ -772,6 +775,11 @@ impl Bot {
     /// The sum of every `SetDestParam` / `ResetDestParam` per mover and DST (WP-TEST-22).
     pub fn dst(&self) -> &skills::DstLedger {
         &self.dst
+    }
+
+    /// The karma of the players in view (before v8).
+    pub fn karma(&self) -> &karma::KarmaMirror {
+        &self.karma
     }
 
     /// The party the bot is in and its invitations (WP-TEST-22).

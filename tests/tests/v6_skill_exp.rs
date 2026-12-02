@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 use flyff_common::defs::skill::SI_VAG_ONE_CLEANHIT as CLEANHIT;
 use flyff_e2e::bot::actions::combat::monsters_in_view;
 use flyff_e2e::bot::{Bot, LeaveMode};
-use flyff_e2e::rig::{Rig, gm};
+use flyff_e2e::rig::{Rig, gm, run_test};
 use std::time::{Duration, Instant};
 
 async fn to_monsters(rig: &Rig, b: &mut Bot, name: &str) -> Result<()> {
@@ -73,19 +73,14 @@ async fn cast(rig: &Rig, b: &mut Bot, monster: &str) -> Result<bool> {
 
 #[test]
 fn skill_exp() {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(4)
-        .enable_all()
-        .build()
-        .unwrap();
-    rt.block_on(run()).unwrap();
+    run_test(60, run()).unwrap();
 }
 
 async fn run() -> Result<()> {
     let t = Instant::now();
     let mark = |what: &str| println!("{:6.2}s  {what}", t.elapsed().as_secs_f64());
     let monster = "Mushpang";
-    let rig = Rig::v6(1).await?;
+    let rig = Rig::v6(1, 1).await?;
     mark("the server is up");
     let mut b = rig.bot(0).await?;
     mark("in the world");

@@ -8,9 +8,11 @@ use crate::bot::lockstep::LockstepGroup;
 use crate::bot::{Bot, BotConfig, ChatKind, Pace, session};
 use crate::server::{TestServer, TestServerOptions};
 use anyhow::{Context, Result, ensure};
+use futures_util::future::BoxFuture;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
 
 const PASSWORD: &str = "test";
 
@@ -37,8 +39,8 @@ fn profile_env(file: &Path) -> Result<Vec<(String, String)>> {
 }
 
 impl Rig {
-    /// A v6 server for `bots` bots that are game masters.
-    pub async fn v6(bots: usize) -> Result<Rig> {
+    /// A v6 server for `bots` bots, the first `gms` of them game masters.
+    pub async fn v6(bots: usize, gms: usize) -> Result<Rig> {
         let home = std::env::var_os("FLYFF_V6_HOME")
             .map(PathBuf::from)
             .context("FLYFF_V6_HOME: the home with the converted v6 data (.dev-v6)")?;
@@ -68,6 +70,9 @@ impl Rig {
         for i in 0..bots {
             let name = Self::account(i);
             session::create_account(&rig.shared, rig.addr(), &rig.token, &name, PASSWORD).await?;
+            if i >= gms {
+                continue;
+            }
             rig.ticking(session::set_authority(
                 rig.addr(),
                 &rig.token,
@@ -87,6 +92,74 @@ impl Rig {
         format!("rigbot{i}")
     }
 
+    /// The character of bot `i`.
+    pub fn name(i: usize) -> String {
+        format!("Rigbot{}", char::from(b'a' + (i % 26) as u8)) // BOUNDS: below 26
+    }
+
+    /// A GM line the administrator runs on behalf of bot `i`, which needs no rights for it. Returns the answer.
+    pub async fn as_bot(&self, i: usize, line: &str) -> Result<serde_json::Value> {
+        let line = format!("as {} /{line}", Self::name(i));
+        self.ticking(session::admin_console(self.addr(), &self.token, &line))
+            .await
+    }
+
+    /// Switches a world event live (`PUT /admin/api/events/{id}`).
+    pub async fn set_event(&self, id: u32, state: u32) -> Result<()> {
+        let (addr, auth) = (self.addr(), format!("Bearer {}", self.token));
+        let r = self
+            .ticking(async move {
+                tokio::task::spawn_blocking(move || {
+                    let body = serde_json::json!({ "state": state }).to_string();
+                    let path = format!("/admin/api/events/{id}");
+                    crate::http::json_request(
+                        "PUT",
+                        addr,
+                        &path,
+                        &body,
+                        &[("Authorization", &auth)],
+                    )
+                })
+                .await?
+            })
+            .await?;
+        ensure!(
+            r.status == 200,
+            "event {id}: HTTP {}: {}",
+            r.status,
+            r.text()
+        );
+        Ok(())
+    }
+
+    /// All bots in the world, each in its own task (see [`Crew`]).
+    pub async fn crew(self: &Arc<Self>, bots: usize) -> Result<Crew> {
+        // every seat of the lockstep group has to play until the last one is in: each bot goes on from its login by itself
+        let (mut tx, mut ready) = (Vec::new(), Vec::new());
+        for i in 0..bots {
+            let (job_tx, jobs) = mpsc::unbounded_channel();
+            let (in_tx, in_rx) = oneshot::channel();
+            let rig = Arc::clone(self);
+            tokio::spawn(async move {
+                match rig.bot(i).await {
+                    Ok(b) => {
+                        let _ = in_tx.send(Ok(()));
+                        play(b, jobs).await;
+                    }
+                    Err(e) => {
+                        let _ = in_tx.send(Err(e));
+                    }
+                }
+            });
+            tx.push(job_tx);
+            ready.push(in_rx);
+        }
+        for (i, r) in ready.into_iter().enumerate() {
+            r.await?.with_context(|| format!("login of bot {i}"))?;
+        }
+        Ok(Crew { tx })
+    }
+
     /// Runs `f` while the server ticks: an admin request that the game thread answers would wait for ever on a server that stands still.
     pub async fn ticking<T>(&self, f: impl Future<Output = Result<T>>) -> Result<T> {
         tokio::pin!(f);
@@ -100,7 +173,7 @@ impl Rig {
 
     /// Bot `i`, with a new character, in the world.
     pub async fn bot(&self, i: usize) -> Result<Bot> {
-        let name = format!("Rigbot{}", char::from(b'a' + u8::try_from(i)?));
+        let name = Self::name(i);
         let mut c = BotConfig::new(&self.server.base_url(), &Self::account(i), PASSWORD, &name);
         c.shared = Some(Arc::clone(&self.shared));
         c.pace = Pace::Lockstep(self.group.member(i));
@@ -144,4 +217,83 @@ pub async fn gm(b: &mut Bot, line: &str, frames: u64) -> Result<()> {
     b.chat(ChatKind::Say, &format!("/{line}")).await?;
     b.run_frames(frames).await?;
     Ok(())
+}
+
+type Job = Box<dyn for<'a> FnOnce(&'a mut Bot) -> BoxFuture<'a, ()> + Send>;
+
+/// Several bots for one sequential script: a bot without a job stands still and keeps the time running for the others.
+pub struct Crew {
+    tx: Vec<mpsc::UnboundedSender<Job>>,
+}
+
+async fn play(mut b: Bot, mut jobs: mpsc::UnboundedReceiver<Job>) {
+    loop {
+        match jobs.try_recv() {
+            Ok(job) => job(&mut b).await,
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+            Err(mpsc::error::TryRecvError::Empty) => {
+                if b.advance().await.is_err() {
+                    break; // the next job of this bot reports that it has stopped
+                }
+            }
+        }
+    }
+}
+
+impl Crew {
+    /// Lets bot `i` do `f` (`|b| Box::pin(async move { ... })`) and returns its result.
+    pub async fn act<T, F>(&self, i: usize, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: for<'a> FnOnce(&'a mut Bot) -> BoxFuture<'a, Result<T>> + Send + 'static,
+    {
+        let (done, result) = oneshot::channel();
+        let job: Job = Box::new(move |b| {
+            Box::pin(async move {
+                let _ = done.send(f(b).await);
+            })
+        });
+        self.tx
+            .get(i)
+            .context("no such bot")?
+            .send(job)
+            .map_err(|_| anyhow::anyhow!("bot {i} has stopped"))?;
+        result
+            .await
+            .with_context(|| format!("bot {i} has stopped"))?
+    }
+
+    /// What bot `i` knows.
+    pub async fn look<T: Send + 'static>(
+        &self,
+        i: usize,
+        f: impl FnOnce(&Bot) -> T + Send + 'static,
+    ) -> Result<T> {
+        self.act(i, move |b| {
+            let t = f(b);
+            Box::pin(async move { Ok(t) })
+        })
+        .await
+    }
+
+    /// `seconds` of game time.
+    pub async fn wait(&self, seconds: u64) -> Result<()> {
+        self.act(0, move |b| {
+            Box::pin(async move { Ok(b.run_frames(seconds * 60).await?) })
+        })
+        .await
+    }
+}
+
+/// Runs a test on its own runtime; it fails after `seconds` of real time instead of hanging.
+pub fn run_test(seconds: u64, test: impl Future<Output = Result<()>>) -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .enable_all()
+        .build()?;
+    let r = rt.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(seconds), test).await
+    });
+    rt.shutdown_background();
+    r.with_context(|| format!("not finished after {seconds} s"))?
 }
