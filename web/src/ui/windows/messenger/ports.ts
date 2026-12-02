@@ -49,6 +49,8 @@ export interface MessengerRow {
   readonly blocked: boolean;
   /** Housing (M7): the friend may visit my house (a green name and level). Absent = no housing. */
   readonly visitAllowed?: boolean;
+  /** 0 male, 1 female (the hats of the 2006 messenger). */
+  readonly sex?: number;
 }
 
 /** What the messenger window shows. */
@@ -117,7 +119,33 @@ export interface MessengerActions {
   clearTarget(): void;
 }
 
+/** A member on the party page of the messenger before v7. */
+export interface EarlyPartyRow {
+  readonly id: number;
+  readonly name: string;
+  readonly levelText: string;
+  readonly job: number;
+  readonly sex: number;
+  readonly inView: boolean;
+  readonly status: 'ok' | 'low' | 'dead' | 'away' | 'offline';
+  /** 0..1. */
+  readonly hp: number;
+}
+
+/** What only the messenger before v7 shows and does. */
+export interface EarlyMessengerPorts {
+  self(): { readonly job: number; readonly sex: number };
+  /** The same array until something changed. */
+  party(): readonly EarlyPartyRow[];
+  /** A double click on a party member: its message window. */
+  activateParty(id: number): void;
+  /** A click on a party member: the target, when it is in view. */
+  focusParty(id: number): void;
+}
+
 export interface MessengerPorts {
+  /** Present before v7: the 2006 window. */
+  readonly early?: EarlyMessengerPorts;
   readonly view: ViewSource<MessengerView>;
   readonly actions: MessengerActions;
 }

@@ -36,10 +36,14 @@ import {
   TID_GAME_NOTLOGIN,
   TID_GAME_SUMMON_FRIEND_MY_NOUSE,
 } from '../../gen/defs/text';
+import { APP_HOUSING } from '../../gen/defs/resdata';
 import { WI_WORLD_GUILDWAR } from '../../gen/defs/world';
+import { appletInVersion } from '../../game/versionFeatures';
 import type { InputInstance } from '../../input/input';
 import type {
   AddFriendRequest,
+  EarlyMessengerPorts,
+  EarlyPartyRow,
   FriendMenuEntry,
   ImRequest,
   MessengerActions,
@@ -225,7 +229,9 @@ function registerMessenger(fc: FeatureContext): MessengerFeature {
   const rowFacts = (): RowFacts => ({
     cached: (id) => {
       const e = playerData.get(id);
-      return e ? { name: e.name, level: e.level, job: e.job, online: e.online } : undefined;
+      return e
+        ? { name: e.name, level: e.level, job: e.job, online: e.online, sex: e.sex }
+        : undefined;
     },
     job: (j) => {
       const row = ctx.data?.job(j);
@@ -662,6 +668,42 @@ function registerMessenger(fc: FeatureContext): MessengerFeature {
     else refusedLine(text(TID_GAME_NOTLOGIN));
   };
 
+  // ---- the messenger before v7: the own hat and the party page ----------------------------------------------------------------------------
+
+  let partyFrom: unknown = null;
+  let partyRows: readonly EarlyPartyRow[] = [];
+  const earlyPorts: EarlyMessengerPorts = {
+    self: () => ({ job: selfStore.getState().job, sex: playerData.need(selfId()).sex }),
+    party: () => {
+      const members = partyOf(ctx)?.view.get().members;
+      if (members === partyFrom) return partyRows;
+      partyFrom = members;
+      partyRows = (members ?? []).map((m) => {
+        const e = playerData.get(m.id);
+        return {
+          id: m.id,
+          name: m.name,
+          levelText: m.levelText,
+          job: e?.job ?? 0,
+          sex: e?.sex ?? 0,
+          inView: m.inView,
+          status: m.status,
+          hp: m.hp,
+        };
+      });
+      return partyRows;
+    },
+    activateParty: (id) => {
+      const m = partyRows.find((r) => r.id === id);
+      if (m && id !== selfId()) openMessage(m.name, id);
+    },
+    focusParty: (id) => {
+      // the own row and a member out of view leave the target alone
+      const m = partyRows.find((r) => r.id === id);
+      if (m?.inView === true && id !== selfId()) partyOf(ctx)?.actions.focusMember(id);
+    },
+  };
+
   const isPartyMember = (id: number): boolean =>
     partyOf(ctx)
       ?.store.getState()
@@ -887,7 +929,11 @@ function registerMessenger(fc: FeatureContext): MessengerFeature {
     const ui = fullUi(ctx);
     if (!ui || installed.has(ui)) return;
     installed.add(ui);
-    const ports: MessengerPorts = { view, actions };
+    const ports: MessengerPorts = {
+      view,
+      actions,
+      ...(ctx.features.gameplay.game_version < 7 ? { early: earlyPorts } : {}),
+    };
     ui.messenger.setPorts({ messenger: ports });
   };
   ctx.tickSystems.register('messenger.ui', ensureUi);
@@ -928,6 +974,8 @@ function registerMessenger(fc: FeatureContext): MessengerFeature {
       });
     },
     setVisitPorts(ports) {
+      // housing came with v13: no menu entry and no green names before
+      if (!appletInVersion(APP_HOUSING, ctx.features.gameplay.game_version)) return;
       visit = ports;
       view.invalidate();
       ports?.subscribe(() => {

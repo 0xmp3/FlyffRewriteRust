@@ -3,6 +3,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type { SpriteEntry, SpriteLayer } from './SpriteLayer';
+import { tintedSprite } from './tint';
 import { useSprite } from './useSprite';
 
 function Entry({ layer, entry }: { layer: SpriteLayer; entry: SpriteEntry }) {
@@ -24,6 +25,7 @@ function Entry({ layer, entry }: { layer: SpriteLayer; entry: SpriteEntry }) {
       const k = entry.scale ?? 1;
       style.backgroundSize = `${String(sprite.width * k)}px ${String(sprite.height * k)}px`;
       style.backgroundPosition = `${String(-entry.src.x * k)}px ${String(-entry.src.y * k)}px`;
+      Object.assign(style, tintedSprite(entry.tint, sprite, entry.src.x, entry.src.y));
     } else {
       style.backgroundSize = `${String(entry.w)}px ${String(entry.h)}px`;
     }

@@ -74,6 +74,32 @@ export default async function (h) {
   await h.page.keyboard.press('KeyP'); // closes it
   await sleep(600);
 
+  // the messenger: friends (made once; the two test characters stay friends), party, guild, a state
+  const messenger = () => h.page.evaluate(() => window.__flyffDebug.features.messenger());
+  if (!(await messenger()).friends.some((f) => f.name === 'PkVictim')) {
+    await menu(/my list/i);
+    check(await until(() => h.as2(async () => (await messenger()).confirmOpen)), 'the partner gets the friend request');
+    await h.as2(() => h.click({ pos: ['WIDC_OK'], flags: { wait: 800 } }).catch(() => h.click({ pos: ['WIDC_YES'], flags: { wait: 800 } })));
+  }
+  check(await until(async () => (await messenger()).friends.some((f) => f.name === 'PkVictim')), 'PkVictim is a friend');
+  await h.applet({ pos: ['APP_MESSENGER_EX'] });
+  await sleep(1200);
+  const m = await size('Messenger');
+  check(m !== null && m[0] === 176 && m[1] === 288, `the messenger is 176 x 288 (${JSON.stringify(m)})`);
+  await h.shot({ pos: ['2006-msg-friend'] });
+  await h.tab({ pos: ['Party'] });
+  await sleep(600);
+  await h.shot({ pos: ['2006-msg-party'] });
+  await h.tab({ pos: ['Guild'] });
+  await sleep(600);
+  await h.shot({ pos: ['2006-msg-guild'] });
+  await h.tab({ pos: ['Friend'] });
+  await h.click({ pos: ['WIDC_BUTTON1'], flags: { wait: 600 } });
+  await h.shot({ pos: ['2006-msg-state'] });
+  await h.page.keyboard.press('Escape');
+  await h.page.keyboard.press('KeyE'); // closes it
+  await sleep(600);
+
   await menu(/trade/i);
   check(await until(() => h.as2(async () => (await trade()).requestOpen)), 'the partner gets the trade request');
   await h.as2(() => h.click({ pos: ['WIDC_OK'], flags: { wait: 1500 } }));

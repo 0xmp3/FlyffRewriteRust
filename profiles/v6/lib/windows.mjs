@@ -12,6 +12,7 @@ export const V6_WINDOWS = new Map([
   ['APP_CHARACTER', 'APP_CHARACTER3'],
   ['APP_PARTY', 'APP_PARTY'],
   ['APP_TRADE', 'APP_TRADE'],
+  ['APP_MESSENGER', 'APP_MESSENGER_EX'], // not v6's APP_MESSENGER_EX: the stills have the "?" button and the arrow at x 44
   ['APP_COMMUNICATION_CHAT', 'APP_COMMUNICATION_CHAT'],
 ]);
 

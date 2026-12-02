@@ -67,7 +67,7 @@ export function registerProbe(
       })),
       view: v,
       messengerOpen: ui?.wm.isOpen(APP_MESSENGER_EX) ?? false,
-      tab: w?.tabIndex ?? null,
+      tab: w?.tabIndex ?? m?.messengerEarly()?.tabIndex ?? null,
       friendOrder: w?.friendPage?.rows.map((r) => r.name) ?? [],
       confirmOpen: m?.isFriendConfirmOpen() ?? false,
       addFriendOpen: m?.addFriend() != null,
@@ -95,7 +95,10 @@ export function registerProbe(
         meta: popups.get(key) ?? null,
       })),
       blockList: m?.blockList()?.names ?? [],
-      menu: w?.friendMenu?.isVisible() === true ? w.friendMenu.items.map((i) => i.getTitle()) : [],
+      menu: (() => {
+        const menu = w?.friendMenu ?? m?.messengerEarly()?.friendMenu;
+        return menu?.isVisible() === true ? menu.items.map((i) => i.getTitle()) : [];
+      })(),
     };
   });
 

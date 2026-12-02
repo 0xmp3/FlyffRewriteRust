@@ -27,6 +27,8 @@ export interface CachedFacts {
   readonly level: number;
   readonly job: number;
   readonly online: boolean;
+  /** 0 male, 1 female. */
+  readonly sex: number;
 }
 
 export interface RowFacts {
@@ -59,6 +61,7 @@ export function friendRow(
     // there is one channel in this build: `uLogin` of an online character is 1, an offline friend shows 100
     channel: state === FRS.OFFLINE ? 100 : 1,
     blocked,
+    sex: c?.sex ?? 0,
     ...(visit === undefined ? {} : { visitAllowed: visit }),
   };
 }
@@ -93,6 +96,7 @@ export function guildRowsOf(
       state: online ? FRS.ONLINE : FRS.OFFLINE,
       channel: online ? (multi > 0 ? multi : 1) : 0,
       blocked: false,
+      sex: c?.sex ?? 0,
     };
   });
 }

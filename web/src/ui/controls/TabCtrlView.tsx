@@ -28,6 +28,8 @@ export function TabCtrlView({ control }: { control: TabCtrl }) {
   const n = s.tabs.length;
   const len = tabCaptionLen(w, n);
   const y = tabCaptionY(h);
+  // v5 `CWndTabCtrl::OnDraw`: the captions start 2 px from the left of their tab (`SetTabTitleAlign` is later)
+  const early = (env.host.features?.gameplay.game_version ?? 15) < 7;
   return (
     <div className="tab" data-testid="tabctrl" role="tablist" style={{ width: w, height: h }}>
       {n > 0 &&
@@ -58,7 +60,7 @@ export function TabCtrlView({ control }: { control: TabCtrl }) {
           aria-selected={i === s.cur}
           data-selected={i === s.cur}
           style={{
-            left: tabCaptionX(i, len, textWidth(FONT.text, tab.text), s.align),
+            left: tabCaptionX(i, len, textWidth(FONT.text, tab.text), early ? 'left' : s.align),
             top: y,
             height: lineHeight(FONT.text),
             color: i === s.cur ? '#000' : '#fff',

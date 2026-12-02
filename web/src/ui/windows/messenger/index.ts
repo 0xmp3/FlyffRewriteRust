@@ -52,12 +52,14 @@ import type { WndMessage } from './WndMessage';
 import { imKey } from './imKey';
 import { instantPosition } from './instantStack';
 import type { WndMessageNote } from './WndMessageNote';
+import { WndMessengerEarly } from './WndMessengerEarly';
 import { WndMessenger } from './WndMessenger';
 import type { WndMessengerNote } from './WndMessengerNote';
 import type { WndSummonFriend, WndSummonFriendMsg } from './WndSummonFriend';
 
 export * from './ports';
 export { WndMessenger, STATE_MENU, stateStatusText, TAB } from './WndMessenger';
+export { WndMessengerEarly } from './WndMessengerEarly';
 export { WndCampusTab, MASTER_ROW_Y, DISCIPLE_ROW_Y } from './WndCampusTab';
 export { MessengerListPage } from './MessengerListPage';
 export { MessengerList, memberRowOf } from './MessengerList';
@@ -129,7 +131,16 @@ export class MessengerWindowsService {
 
   // ---- the applet -------------------------------------------------------------------------------------------------------------
 
-  createMessenger(): WndMessenger {
+  createMessenger(): WndMessenger | WndMessengerEarly {
+    const early = this.#ports.messenger.early;
+    if (early) {
+      return new WndMessengerEarly({
+        ports: this.#ports.messenger,
+        early,
+        atlases: this.#atlases,
+        getText: this.#getText,
+      });
+    }
     return new WndMessenger({
       ports: this.#ports.messenger,
       campus: () => this.#ports.campus,
@@ -137,6 +148,12 @@ export class MessengerWindowsService {
       atlases: this.#atlases,
       getText: this.#getText,
     });
+  }
+
+  /** The open messenger before v7. */
+  messengerEarly(): WndMessengerEarly | null {
+    const w = this.#wm.get(APP_MESSENGER_EX);
+    return w instanceof WndMessengerEarly ? w : null;
   }
 
   messenger(): WndMessenger | null {

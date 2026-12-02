@@ -28,6 +28,8 @@ export interface SpriteEntry {
   readonly scale?: number;
   /** `0..1`, default 1. */
   readonly alpha?: number;
+  /** A colour the cut-out is multiplied with (a vertex colour); with `src` at scale 1 only. */
+  readonly tint?: string;
 }
 
 export interface SpriteLayerState extends ControlViewState {
@@ -46,6 +48,7 @@ export function sameSprites(a: readonly SpriteEntry[], b: readonly SpriteEntry[]
     if (p.w !== q.w || p.h !== q.h || (p.alpha ?? 1) !== (q.alpha ?? 1)) return false;
     if (p.src?.x !== q.src?.x || p.src?.y !== q.src?.y || (p.scale ?? 1) !== (q.scale ?? 1))
       return false;
+    if (p.tint !== q.tint) return false;
   }
   return true;
 }
