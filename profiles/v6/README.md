@@ -98,6 +98,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     Nine English texts are empty in January 2006 (PK, PvP, Exploring rows): V15's are used (`V15_ENGLISH` in `lib/windows.mjs`).
     "Off SFX" has no v5 code: it hides the skill effects of other players, by its label. Gone with V15's window: gamma, brightness, shade, item effect, camera fix,
     expanded view, battle music; **what was set there before stays in force**, except the automatic attack, which is always on.
+    Character creation and selection (scenario `create-char-v6`): the 2006 `APP_CREATE_CHAR`, **no bank PIN** (it came with v15, `__2ND_PASSWORD_SYSTEM`): the
+    character starts with "0000" and the first visit to the bank asks for a new one (`flyff_rules::pin::creation_pin`, bot test `v6_bank_pin`). It starts with the
+    first hair and face (V15: random). The selection writes "Empty" and has no green fill behind the selected slot (v5).
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),

@@ -181,6 +181,8 @@ export interface CharSelectView {
   readonly busy: boolean;
   /** `TID_GAME_WND_SELECT_CHARACTER_EMPTY` ("Available"). */
   readonly emptyLabel: string;
+  /** The green fill of the selected slot (not in v5). */
+  readonly highlight: boolean;
   /** The hover texts: `{name}`, `Lv. {level}`... built by the feature (texts bundle). */
   readonly infoText: (slot: CharSlotView) => string;
 }
@@ -208,6 +210,8 @@ export interface CharCreateView {
   readonly subject: unknown;
   /** `gameplay.max_name_letters` (the name edit's maximum length). */
   readonly maxNameLength: number;
+  /** The bank PIN and its confirmation are asked (from v15 on). */
+  readonly askPin: boolean;
 }
 
 export interface CharCreateActions {

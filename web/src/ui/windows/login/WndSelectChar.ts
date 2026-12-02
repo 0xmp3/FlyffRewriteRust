@@ -2,7 +2,7 @@
 // `APP_SELECT_CHAR` (544 x 368, `WndSelectChar.tga`). Three slots of 158 x 238 px at 170 px pitch (`m_aRect`: client
 // coordinates `(16, 16)`, `(186, 16)`, `(356, 16)`), each with a 3-D preview canvas (41's `charSelect` preset), the name
 // (bold `0xff6060ff` for the selected slot, `0xff505050` for the others) at `rect.bottom + 10`, the selection highlight
-// `ARGB(20, 80, 250, 80)` and a hover tooltip with the character's data (legacy `PutToolTip_Character`).
+// `ARGB(20, 80, 250, 80)` (`CharSelectView.highlight`: none before v7, v5 `WndTitle.cpp:1636`) and a hover tooltip with the character's data (legacy `PutToolTip_Character`).
 //
 // Buttons: Back, Create (enabled on an empty selected slot), Delete and Accept (enabled on an occupied one); everything is
 // disabled while a lobby request is in flight (45 §4.2). The left / right arrow KEYS (key-up) cycle the selection with
@@ -157,7 +157,7 @@ export class WndSelectChar extends WndNeuz {
             ? NAME_COLOR_SELECTED
             : NAME_COLOR_OTHER,
       );
-      this.#fills[i]?.setColor(selected ? HIGHLIGHT_COLOR : 0);
+      this.#fills[i]?.setColor(selected && m.highlight ? HIGHLIGHT_COLOR : 0);
       this.#hits[i]?.setToolTip(slot ? m.infoText(slot) : '');
       this.#syncPreview(i, slot, selected);
     }

@@ -15,6 +15,7 @@ export const V6_WINDOWS = new Map([
   ['APP_MESSENGER', 'APP_MESSENGER_EX'], // not v6's APP_MESSENGER_EX: the stills have the "?" button and the arrow at x 44
   ['APP_COMMUNICATION_CHAT', 'APP_COMMUNICATION_CHAT'],
   ['APP_QUEST', 'APP_QUEST_EX_LIST'],
+  ['APP_CREATE_CHAR', 'APP_CREATE_CHAR'],
   ['APP_OPTIONEX', 'APP_OPTIONEX'],
   ['APP_OPTEX_AV', 'APP_OPTEX_AV'],
   ['APP_OPTEX_ETC', 'APP_OPTEX_ETC'],

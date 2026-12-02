@@ -37,6 +37,11 @@ export function hasOldCollecting(gameVersion: number): boolean {
   return gameVersion < 7;
 }
 
+/** Character creation asks for the bank PIN (`__2ND_PASSWORD_SYSTEM`, v15; `flyff_rules::pin::creation_pin`). */
+export function hasCreationPin(gameVersion: number): boolean {
+  return gameVersion >= 15;
+}
+
 /** The campus (master and pupils, v15): its entry in the menu of a player. */
 export function hasCampus(gameVersion: number): boolean {
   return gameVersion >= 15;

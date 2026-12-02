@@ -52,3 +52,42 @@ pub fn validate_bank_pin(pin: &str) -> Result<[u8; 4], PinError> {
     }
     Ok(digits)
 }
+
+/// The PIN of a character that has none yet: the first visit to the bank asks for a new one (`BankWindow.mode` 0).
+pub const UNSET_PIN: [u8; 4] = *b"0000";
+
+/// The first version whose character creation asks for the bank PIN (`__2ND_PASSWORD_SYSTEM`, `#if __VER >= 15`).
+pub const CREATION_PIN_VERSION: u32 = 15;
+
+/// The PIN a new character gets: from v15 on the typed one ([`validate_bank_pin`]), before [`UNSET_PIN`] whatever was sent.
+pub fn creation_pin(game_version: u32, pin: &str) -> Result<[u8; 4], PinError> {
+    if game_version < CREATION_PIN_VERSION {
+        return Ok(UNSET_PIN);
+    }
+    validate_bank_pin(pin)
+}
+
+/// The PIN of a creation request the lobby has already checked: four digits, [`UNSET_PIN`] included.
+pub fn request_pin(pin: &[u8; 4]) -> Result<[u8; 4], PinError> {
+    if pin.iter().all(u8::is_ascii_digit) {
+        Ok(*pin)
+    } else {
+        Err(PinError::Format)
+    }
+}
+
+#[cfg(test)]
+mod creation_tests {
+    use super::*;
+
+    #[test]
+    fn only_v15_asks_for_a_pin() {
+        assert_eq!(creation_pin(6, ""), Ok(UNSET_PIN));
+        assert_eq!(creation_pin(14, "1234"), Ok(UNSET_PIN));
+        assert_eq!(creation_pin(15, "1234"), Ok(*b"1234"));
+        assert_eq!(creation_pin(15, "0000"), Err(PinError::AllZero));
+        assert_eq!(creation_pin(15, ""), Err(PinError::Format));
+        assert_eq!(request_pin(b"0000"), Ok(UNSET_PIN));
+        assert_eq!(request_pin(b"12a4"), Err(PinError::Format));
+    }
+}

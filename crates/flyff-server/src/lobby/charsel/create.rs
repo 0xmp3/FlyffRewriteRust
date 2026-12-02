@@ -17,7 +17,7 @@ use flyff_game::input::{CharOpError, CreateCharacterRequest};
 use flyff_proto::pb;
 use flyff_rules::appearance::validate_appearance_for;
 use flyff_rules::names::validate_character_name;
-use flyff_rules::pin::validate_bank_pin;
+use flyff_rules::pin::creation_pin;
 
 /// The `LobbyError` of a game-thread refusal (12 §16.3).
 pub(super) fn char_op_error(e: CharOpError, delete: bool) -> pb::ServerMsg {
@@ -86,8 +86,8 @@ impl Lobby {
         if validate_appearance_for(version, m.sex, m.hair_mesh, m.head_mesh, m.skin_set).is_err() {
             return refuse(s, illegal_access());
         }
-        // 5: the bank PIN (VR-083)
-        let pin = match validate_bank_pin(&m.bank_pin) {
+        // 5: the bank PIN (VR-083); before v15 none is asked and the first visit to the bank sets it
+        let pin = match creation_pin(version, &m.bank_pin) {
             Ok(p) => p,
             Err(e) => return refuse(s, lobby_error(code::ILLEGAL_ACCESS, e.tid())),
         };

@@ -27,10 +27,8 @@ use flyff_data::GameData;
 use flyff_db::DbOp;
 use flyff_proto::pb;
 use flyff_rules::consts::NULL_ID;
+use flyff_rules::pin::UNSET_PIN;
 use serde_json::json;
-
-/// The PIN of a new character that was never changed: the client then asks for a new one (`BankWindow.mode` 0).
-const UNSET_PIN: [u8; 4] = *b"0000";
 
 /// `NUM` of `UpdateBankItem` (the only parameter that is sent).
 const UI_NUM: i32 = 0;

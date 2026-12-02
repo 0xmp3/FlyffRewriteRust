@@ -12,6 +12,7 @@ import { create } from '@bufbuild/protobuf';
 import { createAuthActions, type AuthActions } from '../../app/authActions';
 import { enterWorld, quit } from '../../game/session/actions';
 import { beginLobbyRequest } from '../../game/session/actions';
+import { hasV7Client } from '../../game/versionFeatures';
 import { APP_DELETE_CHAR, APP_SELECT_CHAR } from '../../gen/defs/resdata';
 import {
   TID_APP_CHARACTER_JOB,
@@ -107,6 +108,7 @@ export function createCharSelectController(
       const st = lobby.getState();
       const screen = session.getState().screen;
       const busy = screen.s === 'CharSelect' ? screen.busy : true;
+      const early = !hasV7Client(ctx.features.gameplay.game_version);
       const slots = st.slots.map((s): CharSlotView | null =>
         s === null
           ? null
@@ -128,7 +130,9 @@ export function createCharSelectController(
         slots,
         selected: st.selected,
         busy,
-        emptyLabel: text(TID_GAME_WND_SELECT_CHARACTER_EMPTY),
+        // v5 `CWndSelectChar::OnDraw` writes "Empty"; the text id came later
+        emptyLabel: early ? 'Empty' : text(TID_GAME_WND_SELECT_CHARACTER_EMPTY),
+        highlight: !early,
         infoText,
       };
     },
@@ -137,6 +141,7 @@ export function createCharSelectController(
       a.selected === b.selected &&
       a.busy === b.busy &&
       a.emptyLabel === b.emptyLabel &&
+      a.highlight === b.highlight &&
       a.slots.length === b.slots.length &&
       a.slots.every((s, i) => s === b.slots[i] || sameSlot(s, b.slots[i] ?? null)),
   );

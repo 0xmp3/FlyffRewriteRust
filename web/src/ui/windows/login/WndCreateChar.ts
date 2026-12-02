@@ -1,11 +1,14 @@
 // `WndCreateChar` (`CWndCreateChar`, `src:_Interface/WndTitle.cpp:2397-3025`, ref/22 §17 B, Plan/42 §4.5, §8.12, 45 §5):
 // `APP_CREATE_CHAR` (544 x 368, `WndTile08`). Name edit, sex buttons, hair-style and face arrows, the (disabled) hair-colour
-// arrows, the bank PIN and its confirmation (masked, digits only, 4 characters) and OK / Cancel. The 3-D preview of the
+// arrows, the bank PIN and its confirmation (masked, digits only, 4 characters; only with `CharCreateView.askPin`, v15: the 2006 layout
+// has no such fields) and OK / Cancel. The 3-D preview of the
 // new character fills `(280, 0, 550, 305)` of the client area (the viewport of `OnDraw`); its state (sex, hair mesh,
 // head mesh) lives in the controller (`CharCreateView.subject`), the shell only turns clicks into `CharCreateActions`.
 
 import {
   APP_CREATE_CHAR,
+  WIDC_2ND_PASSWORD,
+  WIDC_2ND_PASSWORD_CONFIRM,
   WIDC_EDIT_2ND_PASSWORD,
   WIDC_EDIT_2ND_PASSWORD_CONFIRM,
   WIDC_FACE_LEFT,
@@ -47,6 +50,15 @@ export const CREATE_PREVIEW_RECT: Rect = { l: 280, t: 0, r: 550, b: 305 };
 
 /** `D3DCOLOR_ARGB(255, 255, 0, 0)`: the colour of the PIN note. */
 export const PIN_NOTE_COLOR = 0xffff0000;
+
+/** The PIN rows. */
+const PIN_CONTROLS = [
+  WIDC_2ND_PASSWORD,
+  WIDC_2ND_PASSWORD_CONFIRM,
+  WIDC_EDIT_2ND_PASSWORD,
+  WIDC_EDIT_2ND_PASSWORD_CONFIRM,
+  WIDC_STATIC_2ND_PASSWORD_TEXT,
+] as const;
 
 export class WndCreateChar extends WndNeuz {
   readonly appId = APP_CREATE_CHAR;
@@ -126,6 +138,7 @@ export class WndCreateChar extends WndNeuz {
     this.#pin = pin;
     this.#pinConfirm = confirm;
     this.getDlgItem<Static>(WIDC_STATIC_2ND_PASSWORD_TEXT)?.setTextColor(PIN_NOTE_COLOR);
+    if (!m.askPin) for (const id of PIN_CONTROLS) this.getDlgItem(id)?.setVisible(false);
     this.moveParentCenter();
     this.#apply(m);
     this.#off = this.#model.subscribe(() => {

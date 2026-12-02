@@ -13,6 +13,7 @@
 
 import { create } from '@bufbuild/protobuf';
 import { beginLobbyRequest } from '../../game/session/actions';
+import { hasCreationPin, hasV7Client } from '../../game/versionFeatures';
 import { APP_CREATE_CHAR } from '../../gen/defs/resdata';
 import {
   TID_2ND_PASSWORD_INPUT_ERROR01,
@@ -73,9 +74,13 @@ export function createCharCreateController(
   const ctx = fc.app;
   const random = deps.random ?? ((n: number) => Math.floor(Math.random() * n));
   const local = localState({ sex: INITIAL_SEX, hairMesh: 0, headMesh: 0 });
-  const meshes = (): { hair: number; head: number } => creationMeshes(ctx.features.gameplay.game_version);
+  const meshes = (): { hair: number; head: number } =>
+    creationMeshes(ctx.features.gameplay.game_version);
+  const early = (): boolean => !hasV7Client(ctx.features.gameplay.game_version);
   const session = ctx.stores.sessionStore;
   const partsOf = (id: number): number | undefined => ctx.data?.item(id)?.parts;
+
+  const askPin = (): boolean => hasCreationPin(ctx.features.gameplay.game_version);
 
   let subject: { sig: string; value: MoverVisualState } | null = null;
 
@@ -119,6 +124,7 @@ export function createCharCreateController(
       busy: busy(),
       subject: subjectNow(),
       maxNameLength: ctx.features.gameplay.max_name_letters,
+      askPin: askPin(),
     }),
     [local, session, ctx.bundles],
   );
@@ -148,23 +154,24 @@ export function createCharCreateController(
       }
       name = r.name ?? name;
     }
-    // 2. the bank PIN, in the order of the legacy client
-    if (pin === '') {
+    // 2. the bank PIN, in the order of the legacy client (before v15 none: the first visit to the bank asks for a new one)
+    const typed = askPin();
+    if (typed && pin === '') {
       msg(TID_2ND_PASSWORD_INPUT_ERROR01);
       return;
     }
-    if (rules) {
+    if (typed && rules) {
       const tid = rules.validateBankPin(pin);
       if (tid !== 0) {
         msg(tid, tid === TID_2ND_PASSWORD_INPUT_ERROR02 ? ['4'] : []);
         return;
       }
     }
-    if (confirm === '') {
+    if (typed && confirm === '') {
       msg(TID_2ND_PASSWORD_INPUT_ERROR04);
       return;
     }
-    if (pin !== confirm) {
+    if (typed && pin !== confirm) {
       msg(TID_2ND_PASSWORD_INPUT_ERROR05);
       return;
     }
@@ -181,7 +188,7 @@ export function createCharCreateController(
         hairMesh,
         sex,
         headMesh,
-        bankPin: pin,
+        bankPin: typed ? pin : '',
       }),
     });
     fc.net.flush();
@@ -213,8 +220,9 @@ export function createCharCreateController(
       if (ui.wm.isOpen(APP_CREATE_CHAR)) return;
       local.set({
         sex: INITIAL_SEX,
-        hairMesh: random(meshes().hair),
-        headMesh: random(meshes().head),
+        // V15 starts with random ones (`xRandom`), v5 with the first
+        hairMesh: early() ? 0 : random(meshes().hair),
+        headMesh: early() ? 0 : random(meshes().head),
       });
       ui.wm.open(APP_CREATE_CHAR, () => new WndCreateChar(model, actions, previewPortOf(ctx)));
     },

@@ -44,7 +44,7 @@ use flyff_db::model::{EQUIPMENT_PREVIEW_LEN, MAX_SKILL_JOB};
 use flyff_rules::appearance::{
     AppearanceError, default_hair_color, mover_index, validate_appearance,
 };
-use flyff_rules::pin::{PinError, validate_bank_pin};
+use flyff_rules::pin::{PinError, request_pin};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -72,24 +72,22 @@ pub enum RequestError {
     /// Sex, hair, head or skin set out of range.
     #[error("appearance: {0}")]
     Appearance(AppearanceError),
-    /// The bank PIN is not four digits or is `0000`.
+    /// The bank PIN is not four digits.
     #[error("bank PIN: {0}")]
     Pin(PinError),
 }
 
 impl CreateCharacterRequest {
     /// The structural rules of 12 §9.1 steps 2, 4 and 5 (slot range, appearance, bank PIN through
-    /// `flyff_rules::pin::validate_bank_pin`; no own copy of the rules). The name rules and the uniqueness
-    /// belong to the lobby and the directory.
+    /// `flyff_rules::pin::request_pin`: `0000` is the unset PIN before v15, the lobby refuses it from then on). The name
+    /// rules and the uniqueness belong to the lobby and the directory.
     pub fn validate(&self) -> Result<(), RequestError> {
         if self.slot > 2 {
             return Err(RequestError::Slot(self.slot));
         }
         validate_appearance(self.sex, self.hair_mesh, self.head_mesh, self.skin_set)
             .map_err(RequestError::Appearance)?;
-        let pin =
-            std::str::from_utf8(&self.bank_pin).map_err(|_| RequestError::Pin(PinError::Format))?;
-        validate_bank_pin(pin).map_err(RequestError::Pin)?;
+        request_pin(&self.bank_pin).map_err(RequestError::Pin)?;
         Ok(())
     }
 }
@@ -1058,8 +1056,7 @@ pub fn build(
             honor: HonorDoc::default(),
             settings: SettingsDoc::default(),
         },
-        bank_pin: validate_bank_pin(std::str::from_utf8(&req.bank_pin).unwrap_or(""))
-            .map_err(RequestError::Pin)?,
+        bank_pin: request_pin(&req.bank_pin).map_err(RequestError::Pin)?,
         bank: BankDoc::empty(),
     })
 }
