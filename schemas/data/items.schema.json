@@ -505,7 +505,7 @@
         },
         "pack_max": {
           "default": 0,
-          "description": "c4: maximum stack; `> 1` is forced to `gameplay.max_pack_item` (F2).",
+          "description": "c4: maximum stack; `> 1` is forced to `gameplay.max_pack_item` (F2) unless `DataOptions::data_pack_sizes`.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"

@@ -89,6 +89,7 @@ pub fn project_tables(src: &Sources<'_>) -> Result<TablesBundle, BundleError> {
             upitem: e.upitem.iter().map(|col| col.to_vec()).collect(),
             set_item_avail: e.set_item_avail.clone(),
             skill: e.skill.clone(),
+            flight: e.flight.iter().map(|r| r.0).collect(),
         },
         guild: GuildSection {
             levels: g

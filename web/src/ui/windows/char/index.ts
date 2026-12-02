@@ -103,6 +103,11 @@ const EMPTY_CHARACTER: CharacterView = {
   pkValue: 0,
   pkPropensity: 0,
   karma: null,
+  early: false,
+  karmaName: '',
+  karmaPoints: 0,
+  flightLevel: 0,
+  flightPercentX100: 0,
 };
 const EMPTY_MOTION: MotionView = { motions: [], emoticons: [], tooltip: (m) => m.description };
 

@@ -9,6 +9,7 @@ export const V6_WINDOWS = new Map([
   ['APP_LOGIN', 'APP_LOGIN'],
   ['APP_STATUS', 'APP_STATUS1'],
   ['APP_SKILL', 'APP_SKILL3'],
+  ['APP_CHARACTER', 'APP_CHARACTER3'],
 ]);
 
 /** The UI art the 2006 client has and V15 changed or dropped: [folder under Theme/, file]. Both go to the flat `Theme/`. */

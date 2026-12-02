@@ -48,6 +48,13 @@ function karmaLine(ctx: ClientContext, karma: number): string | null {
   return row ? `${row.name} ${karma}` : String(karma);
 }
 
+/** The flight EXP in hundredths of a percent of `m_aFxpCharacter[level + 1]` (`CWndCharacterBase::OnDraw`). */
+function flightPercentX100(ctx: ClientContext, level: number, fxp: number): number {
+  // a server built before this field existed sends none
+  const need = ctx.bundles.get('tables')?.exp.flight?.[level + 1] ?? 0;
+  return need > 0 ? Math.trunc((fxp * 10000) / need) : 0;
+}
+
 /** What decides the identity of a view: everything the window prints (the `preview` closure is stable). */
 function keyOf(v: CharacterView): string {
   return JSON.stringify({ ...v, preview: undefined });
@@ -161,6 +168,15 @@ export function createCharacterView(ctx: ClientContext): ViewSource<CharacterVie
       pkValue: s.pk.value,
       pkPropensity: s.pk.propensity,
       karma: karmaLine(ctx, s.pk.karma),
+      early: ctx.features.gameplay.game_version < 7,
+      karmaName:
+        karmaRow(
+          karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version),
+          s.pk.karma,
+        )?.name ?? '',
+      karmaPoints: s.pk.karma,
+      flightLevel: s.flightLevel,
+      flightPercentX100: flightPercentX100(ctx, s.flightLevel, s.fxp),
     };
   };
 

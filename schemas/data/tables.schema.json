@@ -66,6 +66,16 @@
           },
           "type": "array"
         },
+        "flight": {
+          "default": [],
+          "description": "`expFlight`: the flight EXP per row (the flight percent of the character window before v7).",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "party": {
           "description": "`expParty` rows `[exp, point]`.",
           "items": {
@@ -129,7 +139,8 @@
         "party_skill",
         "upitem",
         "set_item_avail",
-        "skill"
+        "skill",
+        "flight"
       ],
       "type": "object"
     },

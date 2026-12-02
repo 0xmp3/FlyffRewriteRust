@@ -239,6 +239,14 @@ export interface CharacterView {
   readonly pkPropensity: number;
   /** Before v8 the "Disposition" line: the karma grade and value (`GetSlaughterName()`, `m_nSlaughter`); `null` later. */
   readonly karma: string | null;
+  /** Before v7: the 2006 window (`APP_CHARACTER`, the panes Base / Detail / PvP). */
+  readonly early: boolean;
+  /** `GetSlaughterName()` and `m_nSlaughter` (the PvP pane of the 2006 window). */
+  readonly karmaName: string;
+  readonly karmaPoints: number;
+  /** `GetFlightLv()` and the flight EXP in hundredths of a percent (its Base pane). */
+  readonly flightLevel: number;
+  readonly flightPercentX100: number;
 }
 
 export interface CharacterActions {

@@ -325,6 +325,8 @@ export interface ExchangeSet {
 export interface ExpSection {
   /** `expCharacter` rows `[exp1, exp2, lp, limit]` (row index = file row). */
   character: [number, number, number, number][];
+  /** `expFlight`: the flight EXP per row (the flight percent of the character window before v7). */
+  flight: number[];
   /** `expParty` rows `[exp, point]`. */
   party: [number, number][];
   /** `expPartySkill` rows `[exp, level]`. */
@@ -653,7 +655,7 @@ export interface ItemProp {
   name_key: string | null;
   /** c3: default stack count when created. */
   num: number;
-  /** c4: maximum stack; `> 1` is forced to `gameplay.max_pack_item` (F2). */
+  /** c4: maximum stack; `> 1` is forced to `gameplay.max_pack_item` (F2) unless `DataOptions::data_pack_sizes`. */
   pack_max: number;
   /** c34. */
   parry: number;

@@ -842,6 +842,9 @@ pub struct ExpSection {
     /// versions before v7 (`flyff_rules::skill_exp`).
     #[serde(default)]
     pub skill: Vec<u32>,
+    /// `expFlight`: the flight EXP per row (the flight percent of the character window before v7).
+    #[serde(default)]
+    pub flight: Vec<u32>,
 }
 
 /// The guild tables.
