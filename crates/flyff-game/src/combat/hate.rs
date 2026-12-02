@@ -15,9 +15,10 @@ use std::collections::BTreeMap;
 pub struct HateEntry {
     /// `nHit`: the summed damage (wraps).
     pub hits: i32,
-    /// `dwTick`: when the last hit landed. Stored for parity with the `__VER < 8` PK sessions, which are not
-    /// compiled in V15; never used for a decision.
+    /// `dwTick`: when the last hit landed. Decides the PK sessions before v8 ([`super::pvp::karma::in_session`]).
     pub last_hit: GameMs,
+    /// The entry is a PK session before v8 ([`super::pvp::karma::on_pk_hit`]): its early end is told to both players.
+    pub pk: bool,
 }
 
 /// The stand-in name of WP-MOVER-02.
@@ -46,6 +47,7 @@ impl HateList {
                     HateEntry {
                         hits: dmg,
                         last_hit: now,
+                        pk: false,
                     },
                 );
                 GameMs(0)
@@ -66,6 +68,13 @@ impl HateList {
     /// The entry of `obj`.
     pub fn get(&self, obj: ObjId) -> Option<&HateEntry> {
         self.map.get(&obj)
+    }
+
+    /// Marks the entry of `obj` as a PK session (before v8).
+    pub fn mark_pk(&mut self, obj: ObjId) {
+        if let Some(e) = self.map.get_mut(&obj) {
+            e.pk = true;
+        }
     }
 
     /// `true` when `obj` is in the list.
@@ -121,13 +130,17 @@ impl HateList {
 
 /// `CMover::RemoveEnemy(obj)` (`Mover.cpp:5170-5204`) on mover `m`: if `obj` is in `m`'s list, `m`'s melee hit
 /// target is cleared when it was `obj`, `m`'s AI receives `DstDie{dead: obj}` (queued through the AI mailbox),
-/// `m`'s destination object is cleared (and `OBJMSG_STAND` sent) when it was `obj`, and the entry is erased.
+/// `m`'s destination object is cleared (and `OBJMSG_STAND` sent) when it was `obj`, and the entry is erased. A PK
+/// session of the last 60 s (before v8) ends for both players (`UpdatePlayerEnemy`, v5 Mover.cpp:4402-4411).
 pub fn remove_enemy(w: &mut Arena<'_>, fx: &mut Effects, m: ObjId, obj: ObjId) {
     let Some(mv) = w.store.mover_mut(m) else {
         return;
     };
-    if !mv.combat.hate.contains(obj) {
+    let Some(entry) = mv.combat.hate.get(obj).copied() else {
         return;
+    };
+    if entry.pk && w.now.0.saturating_sub(entry.last_hit.0) <= super::pvp::karma::PK_SESSION_MS {
+        super::pvp::karma::end_session(fx, m, obj);
     }
     if mv.sim.act.objid_hit == obj {
         mv.sim.act.objid_hit = ObjId::NONE;

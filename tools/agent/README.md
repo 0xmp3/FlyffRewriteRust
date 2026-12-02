@@ -90,6 +90,10 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   double click; Yes: 1 000 penya, "same world"), kills the now chaotic partner: a P.K Reward lies there, the payout notice
   reaches the chat, the reward (picked up after the partner revives: the corpse takes the click) pays the bounty, the
   board is empty. About 3 minutes. Deposits add up over runs (a bounty never paid stays on the board).
+- `pk-extras-v6` (v6): the extras of the karma PK system with **two players** (the `pk-karma-v6` setup): the PK session on both
+  clients and the hit back without Ctrl, "automatic P.K", a dropped connection (10 s in the world), a duel outside the
+  towns and its fame, no first strike for 10 s after a duel, a kill 80+ levels apart, the Scroll of Forgiveness, the
+  10 s logout. Shots `pk-flag`, `pk-options`. Probes `features.pkEnemies()`, `features.attackable(id)`. About 5 minutes.
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
   (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
   rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).

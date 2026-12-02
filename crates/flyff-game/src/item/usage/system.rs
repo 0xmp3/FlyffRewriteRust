@@ -256,6 +256,20 @@ pub fn use_system(
             let busy = sm::sm_active(m, SM_REVIVAL);
             sm_scroll(m, prop, SM_REVIVAL, busy, now_unix, fx)
         }
+        // the Scroll of Forgiveness (before v8, V15 MoverSkill.cpp:2147-2162): one karma grade up, chaotics only
+        II_SYS_SYS_SCR_FORGIVE if flyff_rules::early::before_v8(env.cfg().game_version) => {
+            let karma = crate::combat::pvp::karma::karma_of(m);
+            let up = (karma < 0)
+                .then(|| flyff_rules::karma::upgrade_karma(&c.data.karma, karma))
+                .flatten();
+            let Some(up) = up else {
+                fx.text(TID_GAME_NOTCHOAS);
+                return FALLTHROUGH;
+            };
+            crate::combat::pvp::karma::set_karma(m, up, &mut fx.out);
+            fx.text(TID_GAME_GETKARMA);
+            CONSUME
+        }
         II_SYS_SYS_SCR_VELOCIJUMP => match sm::use_velocity_jump(m, env, prop, fx) {
             sm::SmUse::Used => CONSUME,
             _ => IN_USE,

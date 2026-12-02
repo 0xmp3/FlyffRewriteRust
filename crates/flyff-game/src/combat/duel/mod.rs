@@ -253,6 +253,8 @@ pub(crate) fn clear_duel(m: &mut Mover, now: GameMs) {
     d.end_at = GameMs(now.0 + DUEL_IDLE_MS);
     d.leader = None;
     d.finishing = false;
+    // `SetPKTargetLimit( 10 )`: read before v8 only
+    super::pvp::karma::set_strike_limit(m, now, super::pvp::karma::STRIKE_LIMIT_MS);
 }
 
 /// `ClearDuelParty()`: no duel, no opposing party, state 0.

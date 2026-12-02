@@ -190,8 +190,12 @@ impl GuildWarService {
     }
 }
 
-/// The 10 s protection after a war (`pUser->SetPKTargetLimit( 10 )`, `guildwar.cpp:244` and `:260`). A SEAM: neither
-/// the combat crate nor the C++ tree defines `SetPKTargetLimit` (the original's two call sites are all there is, so
-/// the real limit is unspecified); the call is made once for every online member of both guilds, the declarer's
-/// guild first, and does nothing yet.
-pub fn on_pk_limit(_ctx: &mut GameCtx<'_>, _who: PlayerRef, _seconds: u32) {}
+/// The 10 s protection after a war (`pUser->SetPKTargetLimit( 10 )`, `guildwar.cpp:244` and `:260`; `Mover.cpp:8571`):
+/// no first strike on an innocent player. Made once for every online member of both guilds, the declarer's guild first;
+/// only the PK rules before v8 read it (`combat::pvp::karma::may_strike_first`).
+pub fn on_pk_limit(ctx: &mut GameCtx<'_>, who: PlayerRef, seconds: u32) {
+    let now = ctx.clock.game_ms;
+    if let Some(m) = ctx.worlds.player_mut(who.0) {
+        crate::combat::pvp::karma::set_strike_limit(m, now, u64::from(seconds) * 1000);
+    }
+}

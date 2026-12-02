@@ -547,6 +547,7 @@ message ServerMsg {
     WantedNameNtf wanted_name_ntf = 272;
     WantedListNtf wanted_list_ntf = 273;
     WantedInfoNtf wanted_info_ntf = 274;
+    UpdatePlayerEnemy update_player_enemy = 275;
     // END pvp.proto
     // BEGIN inventory.proto (tags 288..319)
     CreateItem create_item = 288;

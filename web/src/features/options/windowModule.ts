@@ -7,7 +7,13 @@ import { OptionEnableRenderMaskSchema } from '../../gen/proto/flyff/v1/character
 import type { OptionsWindowPorts, OptionsWindowView } from '../../ui';
 import type { FeatureModule } from '../common/module';
 import { inspectOf } from '../inspect/module';
-import { acceptsPvp, PVPCONFIRM_MODE, pvpOptionFlag } from '../pvp/option/pvpOption';
+import {
+  acceptsPvp,
+  FREEPK_MODE,
+  MODE_FLAG,
+  PVPCONFIRM_MODE,
+  pvpOptionFlag,
+} from '../pvp/option/pvpOption';
 import { sendChangeMode } from '../pvp/option/senders';
 import { defineOptionsStore, setOptionByPath } from './store';
 
@@ -64,6 +70,7 @@ export const optionsWindowModule: FeatureModule = {
         bgmStep: o.audio.bgmStep,
         autoAttack: o.input.autoAttack,
         acceptPvp: acceptsPvp(mode),
+        autoPk: ctx.features.gameplay.game_version < 8 ? (mode & FREEPK_MODE) !== 0 : null,
         allowInspect: (mode & EQUIP_DENIAL_MODE) === 0,
       };
     };
@@ -101,6 +108,9 @@ export const optionsWindowModule: FeatureModule = {
       },
       setAcceptPvp(accept) {
         sendChangeMode(ctx, PVPCONFIRM_MODE, pvpOptionFlag(accept));
+      },
+      setAutoPk(on) {
+        sendChangeMode(ctx, FREEPK_MODE, on ? MODE_FLAG.SET_FREEPK : MODE_FLAG.CLEAR_FREEPK);
       },
       setAllowInspect(allow) {
         inspectOf(ctx)?.setAllow(allow);

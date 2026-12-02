@@ -7,13 +7,14 @@
 //   hooks.flagHidden      `IsMode(TRANSPARENT_MODE)` of the flag's mover (the Dark Illusion buff of OTHER players is not mirrored)
 //   hooks.hotAirPainTick  the audio cue of the Hot Air effect (44 T08h)
 //   frame()               `CMover::RenderFlag`: one `XI_GEN_PVP_FLAG01` (scale 1.5, `nSec = -1`) over every duel opponent and every enemy of the
-//                         declared guild war that has none (WP-REND-26)
+//                         declared guild war, and (before v8) every player of a running PK session, that has none (WP-REND-26)
 //
 // `partyModeOn` is not answered: the party feature does not exist yet and the effect then assumes the mode is on.
 
 import { eventOf } from '../features/events/api';
 import { duelOf } from '../features/pvp/duel/duelModule';
 import { DUEL_STATE_OUT } from '../features/pvp/duel/book';
+import { pkEnemiesOf } from '../features/pvp/pkEnemies';
 import { EntityKind } from '../game/entities';
 import { ST_STRETCHING } from '../gen/defs/skill';
 import { XI_GEN_PVP_FLAG01 } from '../gen/defs/obj';
@@ -52,6 +53,8 @@ export function createSkillFxHost(ctx: ClientContext): SkillFxHost {
     duelEnded: (mover, kind) => {
       // `CSfxDuelParty::Process`: a guild-war flag ends when the mover is in no war any more (it may be created again later)
       if (kind === ENEMY.WAR) return (ctx.entities.get(mover)?.visual?.idWar ?? 0) === 0;
+      // a PK flag ends with the session (`IsPKing`, before v8)
+      if (kind === ENEMY.PK) return !pkEnemiesOf(ctx).isPking(mover, ctx.now());
       const f = duelOf(ctx)?.fieldsOf(mover);
       if (!f) return false;
       switch (kind) {
@@ -61,7 +64,6 @@ export function createSkillFxHost(ctx: ClientContext): SkillFxHost {
         case ENEMY.PVP:
           return f.duel !== 1;
         default:
-          // PK flags (`IsPKing`; `events.pk` is off) have no mirror here: they stay until the mover goes
           return false;
       }
     },
@@ -122,6 +124,10 @@ export function createSkillFxHost(ctx: ClientContext): SkillFxHost {
       const markers = duel.markers();
       for (const id of markers.solo) wanted.set(id, ENEMY.PVP);
       for (const id of markers.party) wanted.set(id, ENEMY.PVP_PARTY);
+    }
+    // the players of the running PK sessions (before v8), ahead of the war enemies like `RenderName`
+    for (const id of pkEnemiesOf(ctx).active(ctx.now())) {
+      if (!wanted.has(id) && ctx.entities.get(id)) wanted.set(id, ENEMY.PK);
     }
     warEnemies(wanted);
     if (!duel && wanted.size === 0 && flags.size === 0) return;

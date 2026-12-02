@@ -61,7 +61,7 @@ export function playerVisual(
     title: '',
     guild: null,
     idWar: 0,
-    pk: { chaotic: false, pink: false },
+    pk: { chaotic: false, pink: false, karma: 0 },
     partyMember: false,
     vendorTitle: null,
     activeAttack: false,

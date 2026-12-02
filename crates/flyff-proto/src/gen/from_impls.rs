@@ -2432,6 +2432,12 @@ impl From<pb::WantedInfoNtf> for pb::server_msg::Msg {
     }
 }
 
+impl From<pb::UpdatePlayerEnemy> for pb::server_msg::Msg {
+    fn from(v: pb::UpdatePlayerEnemy) -> Self {
+        Self::UpdatePlayerEnemy(v)
+    }
+}
+
 impl From<pb::CreateItem> for pb::server_msg::Msg {
     fn from(v: pb::CreateItem) -> Self {
         Self::CreateItem(Box::new(v))

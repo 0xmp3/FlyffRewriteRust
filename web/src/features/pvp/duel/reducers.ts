@@ -16,7 +16,7 @@ import {
   TID_GAME_PDVICTORY,
   TID_GAME_PVPLEAVE,
 } from '../../../gen/defs/text';
-import { RA_FIGHT } from '../../../gen/defs/define';
+import { RA_FIGHT, RA_SAFETY } from '../../../gen/defs/define';
 import { NULL_ID } from '../store';
 import { DUEL_STATE_COUNTDOWN, DUEL_STATE_FIGHT, DUEL_STATE_OUT, type DuelBook } from './book';
 
@@ -231,4 +231,16 @@ export function duelMenuAllowed(
 ): boolean {
   if (targetDead || targetAttr === null) return false;
   return (ownAttr & RA_FIGHT) === RA_FIGHT && (targetAttr & RA_FIGHT) === RA_FIGHT;
+}
+
+/**
+ * The duel entries before v8 (`__NPP_050308`, v5 src:_Interface/WndWorld.cpp:3287-3300): no duel zone; the own character has changed its job and
+ * stands outside a safety zone, the target lives. The server checks that both stand in the same kind of zone.
+ */
+export function duelMenuAllowedBeforeV8(
+  ownAttr: number,
+  ownVagrant: boolean,
+  targetDead: boolean,
+): boolean {
+  return !ownVagrant && !targetDead && (ownAttr & RA_SAFETY) !== RA_SAFETY;
 }

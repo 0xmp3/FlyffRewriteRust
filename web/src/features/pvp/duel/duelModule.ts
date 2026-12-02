@@ -21,6 +21,7 @@ import { OBJMSG } from '../../../game/combat/constants';
 import { EntityKind, type EntityRecord } from '../../../game/entities';
 import { peekRulesRuntime } from '../../../game/rules';
 import { regionAt } from '../../../game/world/region';
+import { JTYPE_BASE } from '../../../gen/defs/job';
 import { MTI_HEAD, MTI_HIPKIDDING, MMI_DUEL, MMI_DUEL_PARTY } from '../../../gen/defs/neuz';
 import { APP_PARTY_CONFIRM } from '../../../gen/defs/resdata';
 import {
@@ -37,6 +38,8 @@ import { eventOf } from '../../events/api';
 import { inventoryOf } from '../../inventory';
 import { ANILOOP } from '../../motions/execute';
 import { menuOf } from '../../npc/menuModule';
+import { FREEPK_MODE } from '../option/pvpOption';
+import { pkEnemiesOf } from '../pkEnemies';
 import { definePvpStore, type DuelRequestInfo, NULL_ID, type PvpStore } from '../store';
 import {
   EVE_GUILDCOMBAT,
@@ -51,6 +54,7 @@ import {
   type DuelEffect,
   type DuelWorld,
   duelMenuAllowed,
+  duelMenuAllowedBeforeV8,
   enemyMarkers,
   onDuelCancel,
   onDuelNo,
@@ -82,7 +86,7 @@ export interface DuelFeature {
   markers(): { readonly solo: readonly number[]; readonly party: readonly number[] };
   /** `MMI_DUEL` / `MMI_DUEL_PARTY`: challenge the player `targetObjId` (a dead or unknown player is refused). */
   request(targetObjId: number, party?: boolean): boolean;
-  /** The menu rule: both stand in an `RA_FIGHT` region and the target lives. */
+  /** The menu rule: both stand in an `RA_FIGHT` region (before v8: the own character outside a safety zone) and the target lives. */
   duelAllowed(targetObjId: number): boolean;
   /** The duel confirm window is open. */
   confirmOpen(): boolean;
@@ -427,12 +431,16 @@ function registerDuel(fc: FeatureContext): DuelFeature {
     return true;
   };
 
-  const duelAllowed = (targetObjId: number): boolean =>
-    duelMenuAllowed(
-      worldStore.getState().region.attribute,
-      regionOf(targetObjId),
-      info(targetObjId)?.dead === true,
-    );
+  const beforeV8 = (): boolean => ctx.features.gameplay.game_version < 8;
+  const duelAllowed = (targetObjId: number): boolean => {
+    const own = worldStore.getState().region.attribute;
+    const dead = info(targetObjId)?.dead === true;
+    if (beforeV8()) {
+      const job = ctx.data?.job(selfStore.getState().job);
+      return duelMenuAllowedBeforeV8(own, (job?.type ?? JTYPE_BASE) === JTYPE_BASE, dead);
+    }
+    return duelMenuAllowed(own, regionOf(targetObjId), dead);
+  };
 
   // the player branch of the attack gate: `rules.clientAttackable` with the duel fields of the book (a duel partner once the fight began)
   // `GetAsyncKeyState(VK_CONTROL)`: Ctrl held anywhere (the forced attack of a penalty-PK zone)
@@ -457,6 +465,9 @@ function registerDuel(fc: FeatureContext): DuelFeature {
     const at = info(id)?.pos;
     const own = ctx.entities.self();
     const events = eventOf(ctx);
+    const vendorOpen = rec.visual?.vendorTitle != null;
+    // "automatic P.K" of the options (`FREEPK_MODE`): no Ctrl needed, except for a private shop (v5 `IsPKInspection`)
+    const freePk = beforeV8() && (s.modeFlags & FREEPK_MODE) !== 0 && !vendorOpen;
     const views = playerAttackViews(book, {
       self: {
         objId: s.objId,
@@ -471,7 +482,7 @@ function registerDuel(fc: FeatureContext): DuelFeature {
         worldId: worldStore.getState().worldId,
         warId: own?.visual?.idWar ?? 0,
         guildCombatState: (own?.spawn as SpawnSelf | undefined)?.player?.guildCombatState ?? 0,
-        forceAttack: ctrlHeld,
+        forceAttack: ctrlHeld || freePk,
       },
       target: {
         objId: id,
@@ -482,7 +493,8 @@ function registerDuel(fc: FeatureContext): DuelFeature {
         regionAttribute: regionOf(id),
         x: at?.[0] ?? 0,
         z: at?.[2] ?? 0,
-        vendorOpen: rec.visual?.vendorTitle != null,
+        vendorOpen,
+        pking: pkEnemiesOf(ctx).isPking(id, ctx.now()),
         warId: rec.visual?.idWar ?? 0,
         guildCombatState: sp?.guildCombatState ?? 0,
       },
@@ -496,12 +508,11 @@ function registerDuel(fc: FeatureContext): DuelFeature {
       // before v8 (the karma PK system) the level limit is the first job change (v5 client: level 15)
       pk: {
         eventsPk: events?.isEventOn(EVE_PK) === true,
-        karma: ctx.features.gameplay.game_version < 8,
-        limitLevel:
-          ctx.features.gameplay.game_version < 8
-            ? 14
-            : ((ctx.bundles.get('tables') as { pk?: { limit_level?: number } } | undefined)?.pk
-                ?.limit_level ?? 20),
+        karma: beforeV8(),
+        limitLevel: beforeV8()
+          ? 14
+          : ((ctx.bundles.get('tables') as { pk?: { limit_level?: number } } | undefined)?.pk
+              ?.limit_level ?? 20),
       },
     });
     try {

@@ -619,6 +619,7 @@ impl Mover {
                 pk_exp: row.pk_exp,
                 karma: docs.honor.karma,
                 karma_tick: None,
+                strike_limit: GameMs(0),
                 trial_karma: docs.honor.trial_karma,
                 murderer: docs.honor.murderer,
             },

@@ -9,14 +9,17 @@
 //!   side hit the other within 60 s). The client asks for Ctrl in a penalty-PK zone; the server does not.
 //! * **PK sessions** ([`on_pk_hit`], `OnAttacked`): the hate lists hold the last hit of each side; the first PK hit
 //!   of a session (none before, or more than 60 s ago) costs the attacker karma ([`flyff_rules::karma::attack_karma`]).
+//!   Every PK hit tells both players (`UpdatePlayerEnemy`): their clients then let them hit back without Ctrl and
+//!   show the PK flag; a death or logout ends the session for both ([`end_session`]).
+//! * **No first strike** ([`set_strike_limit`], `SetPKTargetLimit`): for 10 s after a duel or a guild war a player may
+//!   only hit chaotics and the opponents of a running session.
 //! * **A PK kill** ([`sub_pk`], `SubPK`, Mover.cpp:4802-4866): the killer's kill count, the chaotic victim's penya
 //!   and item drops (`events.pk_cost`, not for staff), the killer's karma ([`flyff_rules::karma::kill_karma`]), a
-//!   semi-chaotic victim one grade up. Only kills by players outside duels and wars (`PVP_MODE_PK`); a chaotic
-//!   killed by a monster drops nothing.
+//!   semi-chaotic victim one grade up; a kill 80 or more levels apart changes the fame of both like a duel. Only
+//!   kills by players outside duels and wars (`PVP_MODE_PK`); a chaotic killed by a monster drops nothing.
 //! * **Recovery** ([`recover_tick`], `ProcessRecovery`): +1 per `dwKarmaRecoverPoint` seconds while alive.
 //!
-//! Not ported yet (later pieces): the bounty list (Npc_Reward), the trial mode, the PK-enemy flag over heads, the
-//! fame change of a kill 80+ levels apart, the 10 s no-first-strike after a party duel or war (`m_dwPKTargetLimit`).
+//! The bounty board is [`super::bounty`], the trial [`super::trial`].
 
 use super::PvpEnv;
 use super::drop::drop_random_item;
@@ -46,6 +49,37 @@ const RA_PK: u32 = 0x0000_1000;
 
 /// A PK session lasts 60 s after the last hit of either side (`MIN(1)`).
 pub const PK_SESSION_MS: u64 = 60_000;
+
+/// `SetPKTargetLimit(10)`: no first strike for 10 s after a duel or a war.
+pub const STRIKE_LIMIT_MS: u64 = 10_000;
+
+/// The level gap from which a PK kill changes the fame of both players (`SubPK`).
+pub const FAME_LEVEL_GAP: i32 = 80;
+
+/// `SetPKTargetLimit`: `m` cannot strike an innocent player first for `ms` (read by the rules before v8 only).
+pub fn set_strike_limit(m: &mut Mover, now: GameMs, ms: u64) {
+    if let Some(p) = m.player_mut() {
+        p.pk.strike_limit = GameMs(now.0.saturating_add(ms));
+    }
+}
+
+/// `GetTickCount() >= m_dwPKTargetLimit`: `m` may strike first again.
+pub fn may_strike_first(m: &Mover, now: GameMs) -> bool {
+    m.player().is_none_or(|p| now >= p.pk.strike_limit)
+}
+
+/// `UpdatePlayerEnemy(DEL_PLAYER_ENEMY)` to both players of a PK session that ends early.
+pub fn end_session(fx: &mut crate::combat::effects::Effects, a: ObjId, b: ObjId) {
+    for (to, target) in [(a, b), (b, a)] {
+        fx.to_self(
+            to,
+            pb::UpdatePlayerEnemy {
+                target: target.0,
+                active: false,
+            },
+        );
+    }
+}
 
 /// `GetPKPVPRegionAttr()` of the stored region attribute: safety first, then penalty PK, then free PK. An attribute
 /// with none of the three (v6: only the Saint Morning arena, `RA_DANGER | RA_FIGHT`) counts as a penalty zone, the
@@ -96,7 +130,7 @@ pub fn in_session(att: &Mover, def: &Mover, now: GameMs) -> bool {
 /// either a vagrant                                       -> Fail
 /// EVE_GUILDWAR and either at war                         -> Fail
 /// defender chaotic (karma -1 and below)                  -> Pk
-/// the attacker's target (not a splash)                   -> Pk
+/// the attacker's target (not a splash), no strike limit  -> Pk
 /// a PK session with the defender (60 s)                  -> Pk
 /// otherwise                                              -> Fail
 /// ```
@@ -149,7 +183,10 @@ pub fn hit_type_pvp(
             return HitType::Fail;
         }
     }
-    if kind_of(karma, def) != SlaughterKind::Normal || is_target || in_session(att, def, env.now) {
+    if kind_of(karma, def) != SlaughterKind::Normal
+        || (is_target && may_strike_first(att, env.now))
+        || in_session(att, def, env.now)
+    {
         return HitType::Pk;
     }
     HitType::Fail
@@ -202,9 +239,26 @@ pub fn set_karma(m: &mut Mover, karma: i32, out: &mut Out) -> i32 {
 
 /// The pre-v8 PK part of `OnAttacked` (`MoverAttack.cpp:1887-1948`) for a `HITTYPE_PK` hit; `last` is what the
 /// defender's hate list held for the attacker before this hit (`dwLast`). A new session (no hit before, or the last
-/// more than 60 s ago) costs the attacker karma in a penalty zone (`ChangeSlaughter(CHANGE_SLAUGHTER_ATTACK)`).
+/// more than 60 s ago) costs the attacker karma in a penalty zone (`ChangeSlaughter(CHANGE_SLAUGHTER_ATTACK)`). Every
+/// hit starts or renews the session on both clients (`UpdatePlayerEnemy(ADD_PLAYER_ENEMY)`).
 pub fn on_pk_hit(cx: &mut ArbiterCx<'_>, a_id: ObjId, d_id: ObjId, last: GameMs) {
     let now = cx.w.now;
+    let player = |id: ObjId| cx.w.store.mover(id).is_some_and(Mover::is_player);
+    if !(player(a_id) && player(d_id)) {
+        return;
+    }
+    for (id, target) in [(a_id, d_id), (d_id, a_id)] {
+        if let Some(m) = cx.w.store.mover_mut(id) {
+            m.combat.hate.mark_pk(target);
+        }
+        cx.fx.to_self(
+            id,
+            pb::UpdatePlayerEnemy {
+                target: target.0,
+                active: true,
+            },
+        );
+    }
     if last.0 != 0 && now.0.saturating_sub(last.0) <= PK_SESSION_MS {
         return;
     }
@@ -212,9 +266,6 @@ pub fn on_pk_hit(cx: &mut ArbiterCx<'_>, a_id: ObjId, d_id: ObjId, last: GameMs)
     let (Some(att), Some(def)) = (cx.w.store.mover(a_id), cx.w.store.mover(d_id)) else {
         return;
     };
-    if !(att.is_player() && def.is_player()) {
-        return;
-    }
     let case = rk::pk_case(
         kind_of(rows, att),
         super::trial::in_trial(att),
@@ -262,6 +313,7 @@ pub fn sub_pk(s: &mut Services, ctx: &mut GameCtx<'_>, env: &PvpEnv, k: &KillCtx
     let attacker_id = attacker.player().map(|p| p.ident.character_id);
     let victim_id = victim.player().map(|p| p.ident.character_id);
     let (v_pos, v_world, v_layer) = (victim.core.pos, victim.core.world, victim.core.layer);
+    let level_gap = (victim.mv.level - attacker.mv.level).abs();
     // `m_idMurderer`: the victim may now put a bounty on the killer
     if let Some(id) = attacker_id {
         super::bounty::note_murderer(ctx, v, id);
@@ -276,6 +328,12 @@ pub fn sub_pk(s: &mut Services, ctx: &mut GameCtx<'_>, env: &PvpEnv, k: &KillCtx
         vec![format!("\"{attacker_name}\"")],
     ));
     vout.flush(ctx, v);
+    // FIX: the sources (v5 Mover.cpp:4817, V15 Mover.cpp:5651) call `ChangeFame( this )` on the victim itself, which
+    // gives the victim 5 fame and takes 5 % of it again; the comment ("the fame changes by exception") and the
+    // function mean the killer as the winner
+    if level_gap >= FAME_LEVEL_GAP {
+        crate::combat::duel::solo::change_fame(s, ctx, a, v);
+    }
     // the cost of dying chaotic (semi-chaotic included): penya and items fall, free for all
     if env.pk_cost && v_kind != SlaughterKind::Normal && !staff {
         drop_for_chaotic(s, ctx, v, &rows, v_karma);
@@ -392,5 +450,12 @@ mod tests {
     fn session_window() {
         // the window is inclusive of 60 s
         assert_eq!(PK_SESSION_MS, 60_000);
+    }
+
+    #[test]
+    fn an_early_end_tells_both_players() {
+        let mut fx = crate::combat::effects::Effects::default();
+        end_session(&mut fx, ObjId(7), ObjId(9));
+        assert_eq!(fx.emits.len(), 2);
     }
 }

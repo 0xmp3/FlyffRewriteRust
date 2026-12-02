@@ -50,6 +50,8 @@ export interface OptionsWindowView {
   readonly autoAttack: boolean;
   /** `PVPCONFIRM_MODE` is NOT set on the own mover (duel requests are accepted). */
   readonly acceptPvp: boolean;
+  /** `FREEPK_MODE` of the own mover ("automatic P.K": no Ctrl), before v8; `null` later: the row is hidden. */
+  readonly autoPk: boolean | null;
   /** `EQUIP_DENIAL_MODE` is NOT set (others may view the equipment). */
   readonly allowInspect: boolean;
 }
@@ -66,6 +68,8 @@ export interface OptionsWindowPorts {
   setViewMask(on: boolean): void;
   /** `SendChangePKPVPMode(PVPCONFIRM_MODE, accept ? 3 : 2)`. */
   setAcceptPvp(accept: boolean): void;
+  /** `SendChangePKPVPMode(FREEPK_MODE, on ? 0 : 1)`. */
+  setAutoPk(on: boolean): void;
   /** `SendQueryEquipSetting(allow)`. */
   setAllowInspect(allow: boolean): void;
   /** Enters or leaves the browser's full screen (must run inside the click). */
@@ -107,6 +111,7 @@ const NULL_VIEW: OptionsWindowView = {
   bgmStep: 5,
   autoAttack: true,
   acceptPvp: true,
+  autoPk: null,
   allowInspect: true,
 };
 
@@ -116,6 +121,7 @@ export const NULL_OPTIONS_PORTS: OptionsWindowPorts = {
   set: () => undefined,
   setViewMask: () => undefined,
   setAcceptPvp: () => undefined,
+  setAutoPk: () => undefined,
   setAllowInspect: () => undefined,
   setFullscreen: () => undefined,
 };

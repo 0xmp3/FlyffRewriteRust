@@ -450,3 +450,18 @@ message WantedInfoNtf {
   uint32 world_id = 3;
   string world_title = 4;
 }
+
+// ext 0xFE00004B (S2C, self): the 60 s PK session of the karma PK system, before v8 only (v5 SNAPSHOTTYPE_UPDATE_PLAYER_ENEMY
+// 0x65, `CUser::UpdatePlayerEnemy`, src:WORLDSERVER/User.cpp:2175-2186; client DPClient.cpp:12039-12061). `active`: a PK hit
+// landed between the receiver and `target` (sent to both sides on every hit; the client's own 60 s restart); else the
+// session ended early (a death, a logout). While it runs the receiver may attack `target` without Ctrl and sees the PK
+// flag over it.
+message UpdatePlayerEnemy {
+  option (flyff.ext_id) = 0xFE00004B;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  // the other player's object id
+  uint32 target = 1;
+  bool active = 2;
+}

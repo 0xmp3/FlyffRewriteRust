@@ -13,22 +13,22 @@
 //! pipeline can run them without services. The duels (WP-COMBAT-13) are [`super::duel`]; with the default
 //! `events.pk = false` none of the PK branches runs, but all of them are implemented and tested.
 
+pub mod bounty;
 pub mod drop;
 pub mod hit;
 pub mod inspect;
-pub mod bounty;
 pub mod karma;
-pub mod trial;
 pub mod kill;
 pub mod pk;
+pub mod trial;
 
 pub use hit::{
     hit_type_pvp, hit_type2, is_arena_target, is_guild_combat_target, is_pvp_target,
     is_school_target, is_war_target, region_class,
 };
 pub use inspect::{
-    InspectError, pk_pvp_inspection_base, pvp_inspection_base, pvp_inspection_solo,
-    skill_region_refused, summon_state,
+    InspectError, duel_inspection_before_v8, pk_pvp_inspection_base, pvp_inspection_base,
+    pvp_inspection_solo, skill_region_refused, summon_state,
 };
 pub use kill::{PvpCase, get_pvp_case, pk_flags, pvp_fame, sub_pvp};
 pub use pk::{

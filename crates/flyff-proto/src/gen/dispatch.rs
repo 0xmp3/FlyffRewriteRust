@@ -1932,6 +1932,10 @@ pub trait ServerHandlers {
     fn on_wanted_info_ntf(&mut self, obj_id: u32, _m: pb::WantedInfoNtf) {
         self.unhandled(obj_id, "WantedInfoNtf");
     }
+    /// Handles `UpdatePlayerEnemy`.
+    fn on_update_player_enemy(&mut self, obj_id: u32, _m: pb::UpdatePlayerEnemy) {
+        self.unhandled(obj_id, "UpdatePlayerEnemy");
+    }
     /// Handles `CreateItem`.
     fn on_create_item(&mut self, obj_id: u32, _m: pb::CreateItem) {
         self.unhandled(obj_id, "CreateItem");
@@ -3017,6 +3021,7 @@ pub fn dispatch_server<H: ServerHandlers>(h: &mut H, obj_id: u32, msg: pb::serve
         pb::server_msg::Msg::WantedNameNtf(m) => h.on_wanted_name_ntf(obj_id, m),
         pb::server_msg::Msg::WantedListNtf(m) => h.on_wanted_list_ntf(obj_id, m),
         pb::server_msg::Msg::WantedInfoNtf(m) => h.on_wanted_info_ntf(obj_id, m),
+        pb::server_msg::Msg::UpdatePlayerEnemy(m) => h.on_update_player_enemy(obj_id, m),
         pb::server_msg::Msg::CreateItem(m) => h.on_create_item(obj_id, *m),
         pb::server_msg::Msg::MoveItemNtf(m) => h.on_move_item_ntf(obj_id, m),
         pb::server_msg::Msg::DoEquipNtf(m) => h.on_do_equip_ntf(obj_id, m),
@@ -3673,6 +3678,7 @@ pub static SERVER_MSG_NAMES: &[(u32, &str)] = &[
     (272, "WantedNameNtf"),
     (273, "WantedListNtf"),
     (274, "WantedInfoNtf"),
+    (275, "UpdatePlayerEnemy"),
     (288, "CreateItem"),
     (289, "MoveItemNtf"),
     (290, "DoEquipNtf"),
@@ -5941,6 +5947,8 @@ pub enum MsgCase {
     WantedListNtf,
     /// `WantedInfoNtf`.
     WantedInfoNtf,
+    /// `UpdatePlayerEnemy`.
+    UpdatePlayerEnemy,
     /// `CreateItem`.
     CreateItem,
     /// `MoveItemNtf`.
@@ -6540,6 +6548,7 @@ impl MsgCase {
         MsgCase::WantedNameNtf,
         MsgCase::WantedListNtf,
         MsgCase::WantedInfoNtf,
+        MsgCase::UpdatePlayerEnemy,
         MsgCase::CreateItem,
         MsgCase::MoveItemNtf,
         MsgCase::DoEquipNtf,
@@ -6897,6 +6906,7 @@ impl MsgCase {
             MsgCase::WantedNameNtf => 272,
             MsgCase::WantedListNtf => 273,
             MsgCase::WantedInfoNtf => 274,
+            MsgCase::UpdatePlayerEnemy => 275,
             MsgCase::CreateItem => 288,
             MsgCase::MoveItemNtf => 289,
             MsgCase::DoEquipNtf => 290,
@@ -7255,6 +7265,7 @@ impl MsgCase {
             MsgCase::WantedNameNtf => "WantedNameNtf",
             MsgCase::WantedListNtf => "WantedListNtf",
             MsgCase::WantedInfoNtf => "WantedInfoNtf",
+            MsgCase::UpdatePlayerEnemy => "UpdatePlayerEnemy",
             MsgCase::CreateItem => "CreateItem",
             MsgCase::MoveItemNtf => "MoveItemNtf",
             MsgCase::DoEquipNtf => "DoEquipNtf",
@@ -7615,6 +7626,7 @@ impl pb::server_msg::Msg {
             Self::WantedNameNtf(_) => MsgCase::WantedNameNtf,
             Self::WantedListNtf(_) => MsgCase::WantedListNtf,
             Self::WantedInfoNtf(_) => MsgCase::WantedInfoNtf,
+            Self::UpdatePlayerEnemy(_) => MsgCase::UpdatePlayerEnemy,
             Self::CreateItem(_) => MsgCase::CreateItem,
             Self::MoveItemNtf(_) => MsgCase::MoveItemNtf,
             Self::DoEquipNtf(_) => MsgCase::DoEquipNtf,

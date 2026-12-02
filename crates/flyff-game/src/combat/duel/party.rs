@@ -8,7 +8,7 @@ use super::{
     DUEL_IDLE_MS, DuelMember, DuelRequest, OPPONENT_CHECK_MS, STATE_COUNTDOWN, avatar_of,
     character_of, clear_duel_party, send_set_duel, tell, text, valid_player,
 };
-use crate::combat::pvp::pvp_inspection_base;
+use crate::combat::pvp::{PvpEnv, duel_inspection_before_v8, pvp_inspection_base};
 use crate::combat::state::DuelState;
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::stats::out::{Aud, Out};
@@ -98,9 +98,16 @@ fn pvp_inspection_party(
     let Some(world) = world else {
         return Err(None);
     };
+    let env = PvpEnv::from_services(s, ctx);
+    let zone = ctx.worlds.mover(a).map(crate::combat::pvp::karma::zone);
     for id in online(ctx, &ma).into_iter().chain(online(ctx, &mb)) {
         if let Some(m) = ctx.worlds.mover(id) {
-            let code = pvp_inspection_base(m, world, &s.stats.core().rules);
+            let code = match zone {
+                Some(zone) if env.karma => {
+                    duel_inspection_before_v8(m, zone, world, &s.stats.core().rules)
+                }
+                _ => pvp_inspection_base(m, world, &s.stats.core().rules),
+            };
             if code != 0 {
                 return Err(super::super::pvp::InspectError::Code(code).tid());
             }

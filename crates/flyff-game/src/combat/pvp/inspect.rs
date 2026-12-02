@@ -20,6 +20,7 @@ use flyff_common::defs::text::{
 };
 use flyff_common::defs::world::{WI_WORLD_GUILDWAR, WI_WORLD_QUIZ};
 use flyff_rules::data::RulesData;
+use flyff_rules::karma::PkZone;
 
 /// The level gap from which two players cannot duel (`abs(a - b) >= 30`).
 pub const DUEL_LEVEL_GAP: i32 = 30;
@@ -114,11 +115,48 @@ pub fn pvp_inspection_base(m: &Mover, other_world: WorldId, jobs: &RulesData) ->
     0
 }
 
+/// The pre-v8 duel check (`IsPKPVPInspectionBase(dwAttr, TRUE)`, v5 Mover.cpp:6428-6484): why `m` cannot duel with a
+/// player whose zone kind is `zone` in world `world`; `0` = may. A safety zone -> 1; another kind of zone -> 2; a
+/// vagrant -> 3; already in a duel -> 9; flying or at war -> 1. FIX: another world counts as another zone (-> 2); v5
+/// compared the kinds only.
+pub fn duel_inspection_before_v8(m: &Mover, zone: PkZone, world: WorldId, jobs: &RulesData) -> u32 {
+    if zone == PkZone::Safety {
+        return 1;
+    }
+    if zone != super::karma::zone(m) || world != m.core.world {
+        return 2;
+    }
+    if is_vagrant(m, jobs) {
+        return 3;
+    }
+    if m.combat.duel.state != 0 {
+        return 9;
+    }
+    if m.sim.act.flags.fly() || m.player().is_some_and(|p| p.social.war > 0) {
+        return 1;
+    }
+    0
+}
+
 /// `IsPVPInspection(target, 1)` (this = `a`): may the two players duel? The level gap first, then the base
-/// inspection of `a` against the world of `b` and, if that passes, of `b` against the world of `a`.
-pub fn pvp_inspection_solo(a: &Mover, b: &Mover, jobs: &RulesData) -> Result<(), InspectError> {
+/// inspection of `a` against the world of `b` and, if that passes, of `b` against the world of `a`. Before v8 the
+/// zone rule of [`duel_inspection_before_v8`] applies to both, with the zone of `a`.
+pub fn pvp_inspection_solo(
+    a: &Mover,
+    b: &Mover,
+    env: &PvpEnv,
+    jobs: &RulesData,
+) -> Result<(), InspectError> {
     if (a.mv.level - b.mv.level).abs() >= DUEL_LEVEL_GAP {
         return Err(InspectError::LevelGap);
+    }
+    if env.karma {
+        let zone = super::karma::zone(a);
+        return [a, b]
+            .into_iter()
+            .map(|m| duel_inspection_before_v8(m, zone, a.core.world, jobs))
+            .find(|code| *code != 0)
+            .map_or(Ok(()), |code| Err(InspectError::Code(code)));
     }
     let mut code = pvp_inspection_base(a, b.core.world, jobs);
     if code == 0 {

@@ -190,9 +190,29 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     the shop prices, the guards, the death EXP factor, the name colours by eye. **Trial verified** with `scenario
     trial-v6` (offer, accept, an 8 h INT cut 15 -> 14, relog, no second offer, end -2050 -> -50, no offer to a
     semi-chaotic). **Bounty board verified** with
-    `scenario bounty-v6`. **Not ported yet** (next pieces): the PK-enemy flag over
-    heads, the 10 s logout wait outside towns, fame for a kill 80+ levels apart, the PK session flag on the client
-    (`UPDATE_PLAYER_ENEMY`: a player who attacked you still needs Ctrl to be hit back in a penalty zone).
+    `scenario bounty-v6`; the extras below with `scenario pk-extras-v6`.
+  - **The PK session on the client** (`UpdatePlayerEnemy`, ext 0xFE00004B; v5 `UPDATE_PLAYER_ENEMY`): every PK hit
+    tells both players; for 60 s from the last one each may attack the other without Ctrl (a private shop too) and sees
+    the crossed-swords flag over them (`XI_GEN_PVP_FLAG01`, `ENEMY_PK`). A death or a logout ends it for both. It shows
+    when the attacker stays "normal" (karma above 50 before the hit; a chaotic never needed Ctrl). Client
+    `web/src/features/pvp/pkEnemies.ts`.
+  - **"Automatic P.K Mode"** (Options, Game tab; `FREEPK_MODE`): no Ctrl needed to attack an innocent in a penalty zone
+    (a private shop still needs it). V15 hides the row; before v8 it stays.
+  - **No first strike for 10 s** after a duel (both players) or a guild war (`SetPKTargetLimit`): only chaotics and the
+    opponents of a running session can be hit. v5 has it for party duels and wars, V15's pre-v8 code for solo duels too
+    (that one is used).
+  - **A PK kill 80+ levels apart** changes the fame like a duel (killer 80+ above: +1, the victim -1 %; killer 80+ below:
+    +100 / -15 %). **FIX:** v5 and V15 both call `ChangeFame( this )` on the victim itself (it gains 5 and loses 5 %),
+    against their own comment; here the killer is the winner.
+  - **Duels** need no duel zone before v8: the menu offers them outside safety zones after the first job change; the
+    server wants both in the same kind of zone (`duel_inspection_before_v8`). Leaving the zone loses the duel.
+    The profile turns the repack's `features.pvp_points_per_kill` off (a duel gave +6 fame instead of +5).
+  - **Scroll of Forgiveness** (10427; V15's pre-v8 code, the 2006 fan site confirms it was in use): a chaotic goes one
+    karma grade up (ColdHearted -> -1999); a normal player keeps the scroll. It is a cash item: no shop or drop has it.
+  - **The 10 s logout wait** outside safety zones was already there (shared with V15): "Quit after N sec.", refused in
+    combat; a dropped connection leaves the character in the world for 10 s. Staff leave at once.
+  - Left out on purpose: v5's "no attack on your own victim" client text and the old 10-minute re-kill limit (pre-NPP code,
+    not compiled), the 3-D bounty arrow (the navigator marker instead).
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;
   ported from the v5 source's `CMover::IncSkillExp`, src:_Common/MoverParam.cpp:1141-1260; every rule gated on
   `gameplay.game_version < 7`, V15 unchanged):

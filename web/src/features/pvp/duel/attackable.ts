@@ -61,6 +61,8 @@ export interface AttackFacts {
     readonly z: number;
     /** A personal shop is open. */
     readonly vendorOpen: boolean;
+    /** `m_NeuzEnemy.IsPKing( target )`: a PK session runs with the target (before v8). */
+    readonly pking?: boolean;
     /** `m_idWar` of the target (0 or missing = none). */
     readonly warId?: number;
     /** `m_nGuildCombatState` of the target. */
@@ -141,6 +143,7 @@ export function playerAttackViews(book: DuelBook, f: AttackFacts): PlayerAttackV
       x: f.target.x,
       z: f.target.z,
       vendorOpen: f.target.vendorOpen,
+      ...(f.target.pking !== undefined && { pking: f.target.pking }),
     },
     ctx: {
       worldIsGuildWar: f.self.worldId === WI_WORLD_GUILDWAR,

@@ -9,7 +9,7 @@ use super::{
 use crate::buff::api::remove_flags;
 use crate::buff::core::RemoveFlags;
 use crate::combat::hooks::KillCtx;
-use crate::combat::pvp::{pvp_inspection_solo, summon_state};
+use crate::combat::pvp::{PvpEnv, pvp_inspection_solo, summon_state};
 use crate::combat::state::DuelState;
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::stats::out::{Aud, Out};
@@ -70,7 +70,8 @@ pub fn on_duel_request(
     if ctx.cfg.rules.fidelity.duel_target_summon_check && summon_state(b) != 0 {
         return;
     }
-    if let Err(e) = pvp_inspection_solo(a, b, &s.stats.core().rules) {
+    if let Err(e) = pvp_inspection_solo(a, b, &PvpEnv::from_services(s, ctx), &s.stats.core().rules)
+    {
         if let Some(tid) = e.tid() {
             text(ctx, me, tid, Vec::new());
         }
@@ -153,7 +154,8 @@ pub fn on_duel_yes(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, m: p
     if vending(a) || vending(b) {
         return;
     }
-    if let Err(e) = pvp_inspection_solo(a, b, &s.stats.core().rules) {
+    if let Err(e) = pvp_inspection_solo(a, b, &PvpEnv::from_services(s, ctx), &s.stats.core().rules)
+    {
         if let Some(tid) = e.tid() {
             text(ctx, src, tid, Vec::new());
         }
@@ -267,7 +269,7 @@ pub fn duel_result(s: &mut Services, ctx: &mut GameCtx<'_>, winner: ObjId, loser
 
 /// `ChangeFame(lose)` (this = `winner`, `MoverParam.cpp:754-796`): the winner gains and the loser loses fame by
 /// the level gap ([`solo_fame`]); both flying doubles the gain.
-fn change_fame(s: &mut Services, ctx: &mut GameCtx<'_>, winner: ObjId, loser: ObjId) {
+pub(crate) fn change_fame(s: &mut Services, ctx: &mut GameCtx<'_>, winner: ObjId, loser: ObjId) {
     let (Some(w), Some(l)) = (ctx.worlds.mover(winner), ctx.worlds.mover(loser)) else {
         return;
     };

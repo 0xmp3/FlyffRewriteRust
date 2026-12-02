@@ -11,7 +11,8 @@
 //   CHECK3 translucency                                       `ui.windowAlpha` 128 / 255
 //   CHECK_BATTLE_BGM                                          `audio.battleBgm`
 //
-// V15 hides the automatic P.K row (`__CSC_VER9_REMOVE_PKSETTING`) and moves the duel row into its place. KEEP-QUIRK: RADIO8 (message
+// V15 hides the automatic P.K row (`__CSC_VER9_REMOVE_PKSETTING`) and moves the duel row into its place; before v8 the row stays
+// (AUTOPK_ON/OFF: `SendChangePKPVPMode(FREEPK_MODE, 0 / 1)`, attack players without Ctrl). KEEP-QUIRK: RADIO8 (message
 // alarm OFF) has no `break` and falls into MESSENGER_ON, so it also allows friend invites.
 //
 // Sliders (`sliders.ts`): CUSTOM2 sound effect volume `audio.sfxStep`, CUSTOM1 BGM volume `audio.bgmStep`, 0..10.
@@ -108,12 +109,15 @@ export class WndOptionGame extends WndNeuz {
   override onInitialUpdate(): void {
     super.onInitialUpdate();
     // `__CSC_VER9_REMOVE_PKSETTING`: no automatic P.K row; the duel row takes its place
-    hide(this, WIDC_AUTOPK_ON);
-    hide(this, WIDC_AUTOPK_OFF);
-    hide(this, WIDC_STATIC8);
-    moveTo(this, WIDC_STATIC9, WIDC_STATIC8);
-    moveTo(this, WIDC_ACCEPTPVP_ON, WIDC_AUTOPK_ON);
-    moveTo(this, WIDC_ACCEPTPVP_OFF, WIDC_AUTOPK_OFF);
+    // (before v8 the row stays: `FREEPK_MODE`)
+    if (this.#ports.view().autoPk === null) {
+      hide(this, WIDC_AUTOPK_ON);
+      hide(this, WIDC_AUTOPK_OFF);
+      hide(this, WIDC_STATIC8);
+      moveTo(this, WIDC_STATIC9, WIDC_STATIC8);
+      moveTo(this, WIDC_ACCEPTPVP_ON, WIDC_AUTOPK_ON);
+      moveTo(this, WIDC_ACCEPTPVP_OFF, WIDC_AUTOPK_OFF);
+    }
     this.#sprites = this.addControl(new SpriteLayer(), ID_SLIDERS, this.getClientRect(false));
     this.refresh();
     // the mode bits change with the server's answer (`ModifyMode`), and the options from elsewhere (the chat filter, ...)
@@ -135,6 +139,7 @@ export class WndOptionGame extends WndNeuz {
     };
     for (const [on, off, path] of PRIVACY) setRadio(this, [on, off], allow[path] === true ? 0 : 1);
     setRadio(this, [WIDC_ACCEPTPVP_ON, WIDC_ACCEPTPVP_OFF], v.acceptPvp ? 0 : 1);
+    if (v.autoPk !== null) setRadio(this, [WIDC_AUTOPK_ON, WIDC_AUTOPK_OFF], v.autoPk ? 0 : 1);
     setRadio(this, [WIDC_RADIO12, WIDC_RADIO13], v.allowInspect ? 0 : 1);
     setChecked(this, WIDC_CHECK1, v.instantHelp);
     setChecked(this, WIDC_CHECK2, v.guide);
@@ -195,6 +200,12 @@ export class WndOptionGame extends WndNeuz {
         return true;
       case WIDC_ACCEPTPVP_OFF:
         p.setAcceptPvp(false);
+        return true;
+      case WIDC_AUTOPK_ON:
+        p.setAutoPk(true);
+        return true;
+      case WIDC_AUTOPK_OFF:
+        p.setAutoPk(false);
         return true;
       case WIDC_RADIO12:
         p.setAllowInspect(true);

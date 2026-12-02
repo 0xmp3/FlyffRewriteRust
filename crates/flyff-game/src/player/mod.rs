@@ -292,6 +292,8 @@ pub struct PkFields {
     pub karma: i32,
     /// `m_dwKarmaTick`: when the next +1 karma of the natural recovery is due (not saved).
     pub karma_tick: Option<GameMs>,
+    /// `m_dwPKTargetLimit`: until then no first strike on an innocent player, before v8 (not saved).
+    pub strike_limit: GameMs,
     /// `m_nRecoverChao_Slaughter`: the karma the running trial began at (0 = none), saved in the honor doc.
     pub trial_karma: i32,
     /// `m_idMurderer`: the character id of the last player who PK-killed this one (0 = none), saved in the honor doc.
