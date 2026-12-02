@@ -103,6 +103,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face
   shop refuses a face from 5 (no v6 NPC offers the hair or face shop anyway). Before this, creation offered V15's
   11 faces and faces 6-11 rendered blank; the test character's face 11 was set to 5 in `.dev-v6/data/flyff.db`.
+- **The world map (key M)**: V15's, as a convenience (the user's **developer decision**, 2026-12-02; the M-key map came with v7,
+  in the v5 source M opens the Motion window). v6 has no continent outlines, so `convert.mjs` takes V15's
+  `WdMadrigal.wld.cnt` (the same land and coordinates) without the Estia blocks, which carry their own sky and fog. Checked by
+  screenshot in Flaris, Saint Morning and Darkon; Kebaras and the dungeons have no map (V15 neither). It is V15's map: Rhisis,
+  Shaduwar, Valley of the Risen and its "Monster Info" show later content.
 - **The karma PK system** (the "new PK policy" of 2005, v5 `__NPP_050308`; every rule gated on `gameplay.game_version
   < 8`, V15 unchanged). Rules `crates/flyff-rules/src/karma.rs`, server `crates/flyff-game/src/combat/pvp/karma.rs`,
   research and source references in `Documents\Flyff\v6-research\karma-catalog.md` (with the 2006 fan-site witness).

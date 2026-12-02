@@ -288,6 +288,18 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
   report.rgn.push({ file: `World/${rel}`, keys: t.rows.length, missingEnglish: t.missingEnglish, idsTranslated: moved });
 }
 
+// the world map (key M): v6 has no continent outlines (`.wld.cnt`), and without them the client knows no map anywhere. A convenience
+// (the user's developer decision, 2026-12-02): the M-key map came with v7. The outlines are V15's (the same 30 x 30 land with the
+// same coordinates), without the blocks that bring their own sky and fog (`C_useEnvir 1`: Estia, which v6 does not have)
+{
+  const { text, bom } = read(findCi(V15, 'World/WdMadrigal/WdMadrigal.wld.cnt'));
+  const kept = text.replace(/Continent BEGIN[\s\S]*?Continent END\s*/g, (b) => (/^C_useEnvir\s+1$/m.test(b) ? '' : b));
+  const names = [...kept.matchAll(/^C_name\s+(\S+)/gm)].map((m) => m[1]);
+  if (!names.includes('Flaris') || !names.includes('Saint')) throw new Error(`the V15 continents changed: ${names}`);
+  write(join(OUT, 'World', 'WdMadrigal', 'WdMadrigal.wld.cnt'), kept, bom);
+  report.notes.push(`WdMadrigal.wld.cnt taken from V15 for the world map: ${names.join(', ')}`);
+}
+
 // ---- 4b. NPC dialogs: the v6 dialog files -> Lua (format 2) and a WorldDialog.txt ----------------------------------
 // v6 ran each NPC's `m_szDialog` file in the pre-v7 script interpreter; the files are not in the client. 0xCifra's v5
 // server package has the English ones for every file v6's character.inc names (lib/dialog.mjs). The Lua goes to
