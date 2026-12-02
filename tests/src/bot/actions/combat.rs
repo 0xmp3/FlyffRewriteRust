@@ -1,0 +1,375 @@
+//! Combat actions of the bot (Plan/60 §11.4 `target`, `attack_until_dead`, `wait_level`, `revive`; WP-TEST-13).
+//!
+//! `attack_until_dead` is the browser's melee loop reduced to its messages: the bot claims the target
+//! (`SetTargetReq`), follows it with the shared sim (`start_follow`, the local `CmdFollow` of the browser's auto-attack),
+//! and sends `MeleeAttackReq{ATK1}` every `swing_every_frames` frames while the target is within reach (or
+//! `RangeAttackReq{ATK_RANGE1}` for a bow). A target that is not reached within `give_up` of making progress (the straight
+//! walk of the follow ends at a wall) is given up: `stuck`.
+
+use crate::bot::fight::DST_HP;
+use crate::bot::mirror::EntityKind;
+use crate::bot::{Bot, BotError, BotErrorKind};
+use flyff_proto::pb;
+use flyff_sim::num::Vec3;
+use std::time::Duration;
+
+/// `OBJMSG_ATK1` (the first step of the combo).
+pub const ATK1: u32 = 29;
+/// `OBJMSG_ATK_RANGE1`.
+pub const ATK_RANGE1: u32 = 35;
+
+/// Horizontal distance in metres.
+pub fn dist(a: Vec3, b: Vec3) -> f32 {
+    ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt()
+}
+
+/// How the bot attacks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackKind {
+    /// `MeleeAttackReq{ATK1}` within reach.
+    Melee,
+    /// `RangeAttackReq{ATK_RANGE1, item_id = power}` (a bow with an arrow in the bullet slot).
+    Bow {
+        /// Charge level 0..=4.
+        power: u32,
+    },
+}
+
+/// The tuning of [`Bot::attack_until_dead`].
+#[derive(Clone, Copy, Debug)]
+pub struct AttackOpts {
+    /// Melee or bow.
+    pub kind: AttackKind,
+    /// The swing is sent when the target is this close (metres).
+    pub reach_m: f32,
+    /// Frames between two swings.
+    pub swing_every_frames: u64,
+    /// Give the target up when it comes no closer than 1 m in this long (and is out of reach).
+    pub give_up: Duration,
+    /// The whole fight may last this long.
+    pub within: Duration,
+    /// Stop (without having killed) when the own HP falls to this or below.
+    pub stop_at_hp: Option<i32>,
+}
+
+impl AttackOpts {
+    /// A melee fight: reach 2.2 m, a swing every 1.1 s, 10 s to get close, 150 s in all.
+    pub fn melee() -> AttackOpts {
+        AttackOpts {
+            kind: AttackKind::Melee,
+            reach_m: 2.2,
+            swing_every_frames: 66,
+            give_up: Duration::from_secs(10),
+            within: Duration::from_secs(150),
+            stop_at_hp: None,
+        }
+    }
+
+    /// A bow fight: from 7 m, a shot every 1.5 s at the charge `power`.
+    pub fn bow(power: u32) -> AttackOpts {
+        AttackOpts {
+            kind: AttackKind::Bow { power },
+            reach_m: 7.0,
+            swing_every_frames: 90,
+            give_up: Duration::from_secs(10),
+            within: Duration::from_secs(150),
+            stop_at_hp: None,
+        }
+    }
+}
+
+/// How a fight ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AttackOutcome {
+    /// The target.
+    pub target: u32,
+    /// The target died by the bot's hand (`MoverDeath` with the bot as the killer).
+    pub killed: bool,
+    /// The target died, killed by somebody else (another player took it).
+    pub killed_by_other: bool,
+    /// The bot died in the fight.
+    pub died: bool,
+    /// The target could not be reached.
+    pub stuck: bool,
+    /// The target vanished without a `MoverDeath`.
+    pub vanished: bool,
+    /// The fight was stopped by `stop_at_hp`.
+    pub retreated: bool,
+    /// The time ran out.
+    pub timed_out: bool,
+    /// Swings sent.
+    pub swings: u32,
+    /// The last known position of the target.
+    pub last_pos: Vec3,
+    /// The fight record's sequence number when the fight began (messages with a higher number belong to it).
+    pub from_seq: u64,
+    /// Bot frames the fight took.
+    pub frames: u64,
+}
+
+/// A monster the bot knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MonsterView {
+    /// Object id.
+    pub id: u32,
+    /// `MoverProp` id.
+    pub prop: u32,
+    /// Level of the prop.
+    pub level: u32,
+    /// `RANK_*` (0 normal ... ).
+    pub class: u32,
+    /// `bKillable`.
+    pub killable: bool,
+    /// It flies.
+    pub flying: bool,
+    /// Horizontal distance from the bot.
+    pub dist: f32,
+    /// Its position now (extrapolated by the mirror).
+    pub pos: Vec3,
+    /// It attacks first (`NpcPart.active_attack`).
+    pub aggressive: bool,
+}
+
+/// The living monsters of the bot's view, nearest first.
+pub fn monsters_in_view(bot: &Bot) -> Vec<MonsterView> {
+    let from = bot.pos().unwrap_or(Vec3::ZERO);
+    let world = bot.world();
+    let mut out: Vec<MonsterView> = world
+        .entities
+        .values()
+        .filter(|e| e.kind == EntityKind::Monster)
+        // a corpse stays in view for a few seconds after its MoverDeath; it is no target
+        .filter(|e| !bot.fight.dead(e.id))
+        .filter_map(|e| {
+            let pos = world.pos_of(e.id).unwrap_or(e.spawn_pos);
+            let row = bot.shared.mover(e.prop)?;
+            Some(MonsterView {
+                id: e.id,
+                prop: e.prop,
+                level: row.level,
+                class: row.class,
+                killable: row.killable,
+                flying: row.flying != 0,
+                dist: dist(from, pos),
+                pos,
+                aggressive: bot.fight.aggressive.contains(&e.id),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.dist.total_cmp(&b.dist));
+    out
+}
+
+/// What [`Bot::revive`] asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviveKind {
+    /// `RevivalToLodestarReq`.
+    Lodestar,
+    /// `RevivalReq` (a Resurrection scroll of the bag).
+    InPlace,
+}
+
+/// What happened at a revival.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviveReport {
+    /// `(level, exp)` when the bot died.
+    pub at_death: Option<(u32, i64)>,
+    /// `(level, exp)` after the revival's messages settled.
+    pub after: (u32, i64),
+    /// The position after the revival.
+    pub pos: Vec3,
+    /// The HP the pool messages set.
+    pub hp: Option<i32>,
+    /// A `SetExperience` followed the revival (the death penalty was sent).
+    pub exp_message: bool,
+    /// The fight record's sequence number when the request was sent.
+    pub from_seq: u64,
+}
+
+impl Bot {
+    /// `SetTargetReq{target, clear: 0}`: the focus click of the browser (claims the target).
+    pub fn target(&mut self, id: u32) {
+        self.send(pb::SetTargetReq {
+            target: id,
+            clear: 0,
+        });
+    }
+
+    /// `SetTargetReq{target: 0, clear: 1}`: drops the claim.
+    pub fn release_target(&mut self, id: u32) {
+        self.send(pb::SetTargetReq {
+            target: id,
+            clear: 1,
+        });
+    }
+
+    /// Follows `mon` and attacks it until it dies, the bot dies, it is given up or `opts.within` passes
+    /// (see the module docs). The inbox is not touched: the combat messages land in [`Bot::fight`].
+    pub async fn attack_until_dead(
+        &mut self,
+        mon: u32,
+        first_pos: Vec3,
+        opts: AttackOpts,
+    ) -> Result<AttackOutcome, BotError> {
+        self.step("attack_until_dead");
+        let began = self.frame();
+        let deadline = began + (opts.within.as_secs_f64() * 60.0) as u64;
+        let give_up_frames = (opts.give_up.as_secs_f64() * 60.0) as u64;
+        let from_seq = self.fight.seq();
+        let mut out = AttackOutcome {
+            target: mon,
+            killed: false,
+            killed_by_other: false,
+            died: false,
+            stuck: false,
+            vanished: false,
+            retreated: false,
+            timed_out: false,
+            swings: 0,
+            last_pos: first_pos,
+            from_seq,
+            frames: 0,
+        };
+        let mut best = f32::MAX;
+        let mut best_at = began;
+        let mut last_swing = 0u64;
+        self.target(mon);
+        // the follow stops at the distance the weapon reaches (a bow shoots from afar)
+        let follow_range = match opts.kind {
+            AttackKind::Melee => 1.0,
+            AttackKind::Bow { .. } => (opts.reach_m - 1.5).max(1.0),
+        };
+        self.start_follow(mon, follow_range);
+        loop {
+            self.run_frames(12).await?;
+            if let Some(d) = self.fight.deaths.iter().rev().find(|d| d.obj == mon) {
+                // the killer is the bot, or its damage dealt the blow before another one finished it
+                if d.attacker == self.fight.me
+                    || self
+                        .fight
+                        .dealt
+                        .iter()
+                        .any(|h| h.defender == mon && h.seq > from_seq)
+                {
+                    out.killed = true;
+                } else {
+                    out.killed_by_other = true;
+                }
+                break;
+            }
+            if self.fight.vitals.dead {
+                out.died = true;
+                break;
+            }
+            let Some(me) = self.pos() else { break };
+            if let Some(p) = self.world.pos_of(mon) {
+                out.last_pos = p;
+            } else {
+                out.vanished = true;
+                break;
+            }
+            if let Some(hp) = opts.stop_at_hp
+                && self.fight.vitals.hp.is_some_and(|h| h <= hp)
+            {
+                out.retreated = true;
+                break;
+            }
+            let d = dist(me, out.last_pos);
+            if d < best - 1.0 {
+                best = d;
+                best_at = self.frame();
+            } else if d > opts.reach_m && self.frame() > best_at + give_up_frames {
+                out.stuck = true;
+                break;
+            }
+            if self.frame() >= deadline {
+                out.timed_out = true;
+                break;
+            }
+            if d <= opts.reach_m && self.frame() >= last_swing + opts.swing_every_frames {
+                last_swing = self.frame();
+                out.swings += 1;
+                match opts.kind {
+                    AttackKind::Melee => self.send(pb::MeleeAttackReq {
+                        atk_msg: ATK1,
+                        target: mon,
+                        param2: 0,
+                        param3: 0,
+                    }),
+                    AttackKind::Bow { power } => self.send(pb::RangeAttackReq {
+                        atk_msg: ATK_RANGE1,
+                        target: mon,
+                        item_id: power,
+                    }),
+                }
+            }
+        }
+        self.stop();
+        out.frames = self.frame() - began;
+        Ok(out)
+    }
+
+    /// Waits until the character reaches `level` (the `SetExperience` stream), at most `within`.
+    pub async fn wait_level(&mut self, level: u32, within: Duration) -> Result<(), BotError> {
+        self.step("wait_level");
+        self.wait_until(within, |b| b.fight.vitals.level >= level)
+            .await
+    }
+
+    /// Waits until the own HP is at least `hp` (regeneration out of combat), at most `within`; `Ok(false)` on a timeout.
+    pub async fn rest_until_hp(&mut self, hp: i32, within: Duration) -> Result<bool, BotError> {
+        self.step("rest_until_hp");
+        let r = self
+            .wait_until(within, |b| {
+                b.fight.vitals.dead || b.fight.vitals.hp.is_some_and(|h| h >= hp)
+            })
+            .await;
+        match r {
+            Ok(()) => Ok(true),
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Asks for the revival of a dead character and waits until the server's answer has settled: the `RevivalNtf`, the
+    /// pools and (at the lodestar) the teleport.
+    pub async fn revive(&mut self, kind: ReviveKind) -> Result<ReviveReport, BotError> {
+        self.step("revive");
+        let from_seq = self.fight.seq();
+        let at_death = self.fight.vitals.exp_at_death;
+        let before = self.fight.revivals.len();
+        let teleports = self.teleports();
+        self.fight.on_revival_request();
+        match kind {
+            ReviveKind::Lodestar => {
+                self.expect_teleport();
+                self.send(pb::RevivalToLodestarReq {});
+            }
+            ReviveKind::InPlace => self.send(pb::RevivalReq {}),
+        }
+        self.wait_until(Duration::from_secs(30), |b| {
+            b.fight.revivals.len() > before
+                && (kind == ReviveKind::InPlace || b.teleports() > teleports)
+        })
+        .await?;
+        // the pools and the experience follow in the same frame; give the last of them a moment
+        self.run_frames(30).await?;
+        let hp = self
+            .fight
+            .pools
+            .iter()
+            .rev()
+            .take_while(|p| p.0 > from_seq)
+            .find(|p| p.2 == DST_HP)
+            .map(|p| p.3);
+        let exp_message = self.fight.exp.iter().any(|e| e.seq > from_seq);
+        Ok(ReviveReport {
+            at_death,
+            after: (self.fight.vitals.level, self.fight.vitals.exp),
+            pos: self.pos().unwrap_or(Vec3::ZERO),
+            hp,
+            exp_message,
+            from_seq,
+        })
+    }
+}

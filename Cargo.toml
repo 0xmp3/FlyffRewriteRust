@@ -3,7 +3,7 @@
 # docs/adr/ADR-017-workspace-and-toolchain.md. `Cargo.lock` is committed.
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/npcscript-transpile", "tools/proto-coverage", "xtask"]
+members = ["crates/*", "tools/npcscript-transpile", "tools/proto-coverage", "xtask", "tests"]
 default-members = ["crates/*", "xtask"]
 
 [workspace.package]

@@ -746,6 +746,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyff-e2e"
+version = "0.0.0-dev"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "flume",
+ "flyff-common",
+ "flyff-db",
+ "flyff-game",
+ "flyff-proto",
+ "flyff-rules",
+ "flyff-server",
+ "flyff-sim",
+ "futures-util",
+ "prost",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "toml",
+]
+
+[[package]]
 name = "flyff-formats"
 version = "0.0.0-dev"
 dependencies = [
