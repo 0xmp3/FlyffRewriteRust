@@ -8,6 +8,8 @@
 //           near [re] [--kind K] [--range m] | find <name> | goto <name> [--index N] | pick <objId> [--attack|--talk]
 //           chat <text> | key <Key> [Key...] | eval <js expression> | shot [name] [--nohud] | console [N] [--errors]
 //           sends [N] | serverlog [N] [--grep re] | wait <ms> | scenario <name> | scenarios | stop
+//           events [N] [--since seq] [--kind send,chat] | hit <x> <y> | until <js expression> [--ms N]
+// `click`, `mouse`, `key`, `tab`, `chat` and `gm` end when their effect is there and report it (`effects`); `--full` adds the window list.
 // Env: FLYFF_URL (http://127.0.0.1:5173), FLYFF_AGENT_PORT (5199), FLYFF_AGENT_HEADED=1, FLYFF_AGENT_BROWSER (msedge|chrome)
 
 import { spawn } from 'node:child_process';
@@ -97,6 +99,8 @@ async function cli() {
     }
   }
   const out = await call(cmd, parseArgs(rest));
+  // the next command must start a new daemon, not reach the one that is closing
+  if (cmd === 'stop') for (let i = 0; i < 100 && (await daemonUp()); i++) await sleep(100);
   print(out, out.ok === false ? 1 : 0);
 }
 
@@ -127,6 +131,8 @@ async function serve() {
     if (context) await context.close().catch(() => {});
     context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
     page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30_000);
     page.on('console', (m) => pushConsole(m.type(), m.text()));
     page.on('pageerror', (e) => pushConsole('pageerror', String(e?.stack ?? e)));
     // `/index.html`: the Vite dev proxy forwards `/?e2e=1` to the Rust server (only a bare `/` is served by Vite)
@@ -143,7 +149,7 @@ async function serve() {
     for (;;) {
       if (await fn().catch(() => false)) return;
       if (Date.now() > until) throw new Error(`timeout waiting for ${what}`);
-      await sleep(200);
+      await sleep(50);
     }
   }
   const probe = (fn, arg) => page.evaluate(fn, arg);
@@ -156,7 +162,76 @@ async function serve() {
   };
   const gameState = () => probe(() => window.__flyffDebug.state());
 
-  /** Assets idle for 1 s (models, textures and lands requested by the new world are loaded). */
+  // ---- the event recorder of the page (web/src/debug/agentRecorder.ts): waiting for effects and reporting them ----
+
+  /** What the last press was aimed at and hit (the failure report shows it). */
+  let lastPress = null;
+  const seqNow = () => probe(() => window.__flyffDebug.agent?.seq?.() ?? 0);
+  const eventsSince = (since) => probe((s) => window.__flyffDebug.agent?.events?.(s) ?? [], since);
+  /** Steady trickle that is no effect of a command: regeneration, the focus moving between windows. */
+  const BACKGROUND = /^(hp|mp|fp) \d+ -> \d+$/;
+  /** Events as short lines; the steps of one value in a row (`hp 10 -> 12`, `hp 12 -> 15`) become one. */
+  function lines(events, n = 40) {
+    const out = [];
+    for (const e of events) {
+      const v = e.kind === 'self' ? /^(\w+) (.+) -> (.+)$/.exec(e.text) : null;
+      const prev = out[out.length - 1];
+      if (v && prev?.key === v[1]) prev.text = `self: ${v[1]} ${prev.from} -> ${v[3]}`;
+      else if (prev && prev.text === `${e.kind}: ${e.text}`) prev.n = (prev.n ?? 1) + 1;
+      else out.push({ key: v?.[1], from: v?.[2], text: `${e.kind}: ${e.text}` });
+    }
+    return out.slice(-n).map((x) => (x.n ? `${x.text} (x${x.n})` : x.text));
+  }
+  /**
+   * Runs `act`, then waits until its effect has come and nothing more followed for `quiet` ms, at most `max` ms in all. With `need` (a kind of event
+   * or a function over the new events) the wait goes on until that came. Returns the events as lines.
+   */
+  async function withEffects(act, { max = 300, quiet = 120, need = null } = {}) {
+    const since = await seqNow();
+    await act();
+    const from = Date.now();
+    let events = [];
+    let last = from;
+    for (;;) {
+      const now = await eventsSince(since);
+      const real = now.filter((e) => e.kind !== 'focus' && !(e.kind === 'self' && BACKGROUND.test(e.text)));
+      if (real.length !== events.length) {
+        events = real;
+        last = Date.now();
+      }
+      const came = need === null ? events.length > 0 : typeof need === 'function' ? need(events) : events.some((e) => e.kind === need);
+      if ((came && Date.now() - last >= quiet) || Date.now() - from >= max) return lines(now);
+      await sleep(25);
+    }
+  }
+  /** The next frame was drawn (the picker and the hover state follow the pointer once per frame). */
+  const nextFrame = () => probe(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+  /** A press point of the entity that the client's own hit test gives to it; `{ ok: false, why }` otherwise. */
+  const aimAt = (id) => probe((i) => window.__flyffDebug.agent.aimEntity(i), id);
+  async function notePress(what, x, y) {
+    lastPress = { what, hit: await probe(([a, b]) => window.__flyffDebug.agent?.hit?.(a, b)?.what ?? null, [x, y]).catch(() => null) };
+    lastPress.at = [x, y];
+  }
+  /** Turns the camera (the left arrow, like a player) until `ok()` says so; false after a full turn. */
+  async function turnUntil(ok, ms = 8000) {
+    if (await ok()) return true;
+    const until = Date.now() + ms;
+    await page.keyboard.down('ArrowLeft');
+    try {
+      while (Date.now() < until) {
+        await sleep(30);
+        if (await ok()) return true;
+      }
+    } finally {
+      await page.keyboard.up('ArrowLeft');
+      await nextFrame();
+    }
+    return ok();
+  }
+  /** Waits for a condition over the page (checked on every frame), at most `ms`; returns whether it came. */
+  const pageUntil = (fn, arg, ms) => page.waitForFunction(fn, arg, { polling: 'raf', timeout: ms }).then(() => true, () => false);
+
+  /** Assets idle for half a second (models, textures and lands requested by the new world are loaded). */
   async function settle(ms = 60_000) {
     let quietSince = 0;
     await waitFor(
@@ -165,7 +240,7 @@ async function serve() {
         const busy = a.inflight > 0 || a.queued > 0;
         if (busy) quietSince = 0;
         else if (quietSince === 0) quietSince = Date.now();
-        return quietSince !== 0 && Date.now() - quietSince > 1000;
+        return quietSince !== 0 && Date.now() - quietSince > 500;
       },
       ms,
       'assets to settle',
@@ -226,6 +301,48 @@ async function serve() {
   }
   const adminGet = (path) => adminCall('GET', path);
 
+  /** Where the server of this profile writes its log: next to the account file's home for v6, the launcher's log for V15. */
+  const serverLogFile = () => {
+    if (process.env.FLYFF_SERVER_LOG) return process.env.FLYFF_SERVER_LOG;
+    const home = dirname(join(DEV, process.env.FLYFF_AGENT_ACCOUNT_FILE ?? 'agent-account.txt'));
+    const own = join(home, 'serve.err.log');
+    return existsSync(own) ? own : join(REPO, '.dev-server.log');
+  };
+  function serverLines() {
+    const f = serverLogFile();
+    if (!existsSync(f)) return null;
+    const raw = readFileSync(f);
+    const txt = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString('utf16le') : raw.toString('utf8');
+    // eslint-disable-next-line no-control-regex
+    return txt.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(Boolean);
+  }
+  /** What one needs to understand a failure without a picture. */
+  async function report() {
+    const page_ = await probe(() => {
+      const d = window.__flyffDebug;
+      const s = d.agent?.store('self');
+      return {
+        screen: d.state(),
+        self: s && { name: s.name, level: s.level, job: s.job, hp: [s.hp, s.maxHp], dead: s.dead, world: s.worldId, pos: d.self()?.pos?.map(Math.round) },
+        target: d.input?.targeting?.() ?? null,
+        windows: [...document.querySelectorAll('.wnd')]
+          .filter((w) => w.dataset.visible !== 'false')
+          .map((w) => {
+            const named = w.querySelector('.ctrl[data-name]:not([data-name=""])');
+            const title = w.getAttribute('aria-label') || `app ${w.dataset.app}`;
+            return named ? title : `${title}: ${(w.innerText ?? '').replace(title, '').replace(/\s+/g, ' ').trim().slice(0, 120)}`;
+          }),
+      };
+    }).catch((e) => ({ screen: `the page does not answer: ${e.message.split('\n')[0]}`, windows: [] }));
+    return {
+      ...page_,
+      lastPress,
+      lastEvents: lines(await eventsSince(0).catch(() => []), 25),
+      consoleErrors: consoleBuf.filter((r) => r.type === 'error' || r.type === 'pageerror').slice(-5).map((r) => `${r.t} ${r.text.slice(0, 300)}`),
+      serverErrors: (serverLines() ?? []).filter((l) => /\b(ERROR|panicked)\b/.test(l)).slice(-5).map((l) => l.slice(0, 300)),
+    };
+  }
+
   // ---- commands (also the API of scenarios: `h.login()`, `h.state()`, ...) ----
 
   const h = {
@@ -275,6 +392,8 @@ async function serve() {
       if (second) await second.context.close().catch(() => {});
       const ctx2 = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
       const page2 = await ctx2.newPage();
+      page2.setDefaultTimeout(8000);
+      page2.setDefaultNavigationTimeout(30_000);
       page2.on('pageerror', (e) => pushConsole('pageerror(2)', String(e?.stack ?? e)));
       await page2.goto(`${BASE}/index.html?e2e=1`, { waitUntil: 'domcontentloaded' });
       await waitFor(() => page2.evaluate(() => typeof window.__flyffDebug?.state === 'function'), 30_000, 'probe (2)');
@@ -364,8 +483,13 @@ async function serve() {
         n: Number(flags.n ?? 20),
       };
       // the quest emoticons are recorded from the first call on: switch it on and let a frame draw
-      await probe(() => window.__flyffDebug.overlay?.questMarks?.());
-      await sleep(60);
+      if (!(await probe(() => window.__agentMarks === true))) {
+        await probe(() => {
+          window.__flyffDebug.overlay?.questMarks?.();
+          window.__agentMarks = true;
+        });
+        await nextFrame();
+      }
       return probe((o) => {
         const d = window.__flyffDebug;
         const self = d.self();
@@ -465,6 +589,10 @@ async function serve() {
         // Is, Iske, Isruel... use it too): a hit with exactly the asked name wins over the nearer ones
         const exact = hits.filter((x) => x.name.toLowerCase() === pos.join(' ').trim().toLowerCase());
         if (exact.length) hits = exact;
+        // the server still lists a corpse for some seconds: not one the client knows as dead, unless there is nothing else
+        const dead = new Set((await h.near({ flags: { n: 200 } })).filter((e) => e.hp?.[0] === 0).map((e) => e.id));
+        const live = hits.filter((x) => !dead.has(x.id));
+        if (live.length && pickIdx === null) hits = live;
         if (!hits.length) {
           lastErr = `goto: no live hit for "${pos.join(' ')}"`;
           await sleep(5000);
@@ -474,11 +602,11 @@ async function serve() {
         const t = sorted[pickIdx ?? 0];
         if (!t) throw new Error(`goto: no hit #${pickIdx} (${hits.length} hits)`);
         await h.gm({ pos: ['teleport', String(t.world), String(t.x), String(t.z - off)] });
-        const match = (list) => list.find((e) => e.id === t.id) ?? list.find((e) => e.name === t.name && e.dist < 40) ?? null;
+        const match = (list) => list.find((e) => e.id === t.id) ?? list.find((e) => e.name === t.name && e.dist < 40 && e.hp?.[0] !== 0) ?? null;
         let entry = null;
         const until = Date.now() + 15_000;
         while (Date.now() < until && !entry) {
-          await sleep(300);
+          await sleep(60);
           entry = match(await h.near({ flags: { n: 200 } }));
         }
         if (!entry) {
@@ -490,7 +618,7 @@ async function serve() {
         const myY = await probe(() => window.__flyffDebug.self()?.pos?.[1] ?? 0);
         if (Math.abs(entry.pos[1] - myY) > 8) {
           await h.gm({ pos: ['teleport', String(t.world), String(t.x), String(Math.round(entry.pos[1] + 1)), String(t.z - off)] });
-          await sleep(1500);
+          await pageUntil((y) => Math.abs((window.__flyffDebug.self()?.pos?.[1] ?? 1e9) - y) < 5, entry.pos[1], 1500);
         }
         await settle(20_000).catch(() => {});
         // the server's and the client's idea of where the character is must agree (a desync makes every NPC request
@@ -520,7 +648,7 @@ async function serve() {
           await page.keyboard.up('KeyW');
           await sleep(500);
           await h.gm({ pos: ['teleport', String(t.world), String(t.x), String(Math.round(entry.pos[1] + 1)), String(t.z - off)] });
-          await sleep(1500);
+          await pageUntil((y) => Math.abs((window.__flyffDebug.self()?.pos?.[1] ?? 1e9) - y) < 5, entry.pos[1], 1500);
         }
         return match(await h.near({ flags: { n: 200 } })) ?? entry;
       }
@@ -549,42 +677,69 @@ async function serve() {
     async pick({ pos, flags = {} }) {
       const id = Number(pos[0]);
       if (!Number.isFinite(id)) throw new Error('pick <objId> [--attack]: the id comes from `near`');
-      const entryOf = async () => (await h.near({ flags: { n: 500 } })).find((e) => e.id === id) ?? null;
-      let e = await entryOf();
-      if (!e) throw new Error(`pick: object ${id} is not near (not in the client's view range)`);
-      for (let i = 0; i < 20 && !e?.screen; i++) {
-        await page.keyboard.down('ArrowLeft');
-        await sleep(200);
-        await page.keyboard.up('ArrowLeft');
-        await sleep(150);
-        e = await entryOf();
+      const known = await probe((i) => {
+        const e = window.__flyffDebug.entities().find((x) => x.objId === i);
+        return e ? { name: e.name } : null;
+      }, id);
+      if (!known) throw new Error(`pick: object ${id} is not near (not in the client's view range)`);
+      // a point of it that the client's own hit test gives to it. Off the screen the camera turns; covered, it fails at once and says by what
+      // (`--turn`: look for a free view then too)
+      let a = await aimAt(id);
+      if (!a.ok && (flags.turn || /not drawn/.test(a.why))) {
+        await turnUntil(async () => (a = await aimAt(id)).ok);
+        // it may have walked since the camera stopped
+        if (!a.ok) a = await aimAt(id);
       }
-      if (!e?.screen) throw new Error(`pick: ${e?.name ?? id} is not drawn on screen after turning the camera`);
-      // the target may walk: aim at its rect of the current frame, hover (the picker highlights on the next frame), act
-      const aim = async () => {
-        const cur = await entryOf();
-        if (!cur?.screen) throw new Error(`pick: ${e.name} left the screen`);
-        const [ax, ay] = cur.screen.click;
-        await page.mouse.move(ax, ay);
-        await sleep(120);
-        return [ax, ay];
+      for (let i = 0; i < 6 && !a.ok; i++) {
+        await sleep(50);
+        a = await aimAt(id);
+      }
+      if (!a.ok) throw new Error(`pick: ${known.name || id}: ${a.why}`);
+      const focusIs = (i) => window.__flyffDebug.input?.targeting?.()?.focus === i;
+      /** Presses where the target is in this frame (it may walk); answers the point. */
+      const press = async (double) => {
+        let cur = await aimAt(id);
+        for (let i = 0; i < 10 && !cur.ok; i++) {
+          await sleep(50);
+          cur = await aimAt(id);
+        }
+        if (!cur.ok) throw new Error(`pick: ${known.name || id}: ${cur.why}`);
+        await page.mouse.move(...cur.at);
+        await nextFrame();
+        const again = await aimAt(id);
+        const at = again.ok ? again.at : cur.at;
+        await notePress(`${known.name} ${id}`, ...at);
+        if (double) await page.mouse.dblclick(...at);
+        else await page.mouse.click(...at);
+        return at;
       };
-      const targeting = () => probe(() => window.__flyffDebug.input?.targeting?.() ?? {});
-      let [x, y] = await aim();
-      await page.mouse.click(x, y);
-      await sleep(150);
-      let t = await targeting();
-      if (t.focus !== id) throw new Error(`pick: clicked ${x},${y} on ${e.name}, but the target is ${t.focus}`);
-      if (flags.attack || flags.talk) {
-        [x, y] = await aim();
-        await page.mouse.dblclick(x, y);
-        await sleep(200);
-        t = await targeting();
-        if (flags.attack && !t.autoAttack)
-          throw new Error(`pick --attack: double-clicked ${x},${y}, but no attack started (focus ${t.focus})`);
+      const since = await seqNow();
+      let at = await press(false);
+      // a press on a walking target can miss by a frame: once more before it counts as a failure
+      if (!(await pageUntil(focusIs, id, 400))) {
+        at = await press(false);
+        if (!(await pageUntil(focusIs, id, 500))) {
+          const t = await probe(() => window.__flyffDebug.input?.targeting?.() ?? {});
+          throw new Error(`pick: pressed ${at} on ${known.name}, but the target is ${t.focus}; the press hit ${lastPress?.hit}`);
+        }
       }
-      const focus = t.focus;
-      return { picked: id, name: e.name, at: [x, y], focus, action: flags.attack ? 'attack' : flags.talk ? 'talk' : 'select' };
+      let t = {};
+      if (flags.attack || flags.talk) {
+        at = await press(true);
+        if (flags.attack) await pageUntil(() => window.__flyffDebug.input?.targeting?.()?.autoAttack === true, null, 500);
+        else await sleep(100);
+      }
+      t = await probe(() => window.__flyffDebug.input?.targeting?.() ?? {});
+      if (flags.attack && !t.autoAttack)
+        throw new Error(`pick --attack: double-clicked ${at}, but no attack started (focus ${t.focus}; the press hit ${lastPress?.hit})`);
+      return {
+        picked: id,
+        name: known.name,
+        at,
+        focus: t.focus,
+        action: flags.attack ? 'attack' : flags.talk ? 'talk' : 'select',
+        effects: lines(await eventsSince(since), 12),
+      };
     },
 
     /**
@@ -604,32 +759,32 @@ async function serve() {
           (await h.near({ flags: { kind: 'item', range, n: 50 } })).filter((e) => !tried.has(e.id) && (!only || only.has(e.prop)));
         let items = await nearItems();
         if (!items.length) break;
-        // none drawn: turn the camera (left arrow, as `pick` does) until one is
-        for (let turn = 0; turn < 20 && !items.some((e) => e.screen); turn++) {
-          await page.keyboard.down('ArrowLeft');
-          await sleep(200);
-          await page.keyboard.up('ArrowLeft');
-          await sleep(150);
-          items = await nearItems();
-        }
-        const it = items.find((e) => e.screen) ?? items[0];
+        // one that the pointer can reach; else turn the camera (as `pick` does) until there is one
+        const free = async () => {
+          for (const e of items) {
+            const a = await aimAt(e.id);
+            if (a.ok) return { e, at: a.at };
+          }
+          return null;
+        };
+        let got = await free();
+        if (!got) await turnUntil(async () => (got = await free()) !== null);
+        const it = got?.e ?? items[0];
         tried.add(it.id);
-        if (!it.screen) {
-          left.push({ id: it.id, name: it.name, why: 'not on screen' });
+        if (!got) {
+          left.push({ id: it.id, name: it.name, why: (await aimAt(it.id)).why });
           continue;
         }
-        const [x, y] = it.screen.click;
+        const now = await aimAt(it.id);
+        const [x, y] = now.ok ? now.at : got.at;
         await page.mouse.move(x, y);
-        await sleep(100);
+        await nextFrame();
+        await notePress(`item ${it.name} ${it.id}`, x, y);
         // a held press, like a player's: the pickup runs on the input tick while the button is down
         await page.mouse.down();
         await sleep(150);
         await page.mouse.up();
-        let gone = false;
-        for (let t = 0; t < 30 && !gone; t++) {
-          await sleep(200);
-          gone = !(await probe((id) => window.__flyffDebug.entities('item').some((e) => e.objId === id), it.id));
-        }
+        const gone = await pageUntil((id) => !window.__flyffDebug.entities('item').some((e) => e.objId === id), it.id, 6000);
         (gone ? taken : left).push({ id: it.id, name: it.name, prop: it.prop, ...(gone ? {} : { why: 'still on the ground' }) });
       }
       const counts = await probe((props) => {
@@ -727,50 +882,116 @@ async function serve() {
      */
     async mouse({ pos, flags = {} }) {
       const [x, y] = pos.map(Number);
-      if (flags.hold) {
-        await page.mouse.move(x, y);
-        await sleep(120);
-        await page.mouse.down();
-        await sleep(Number(flags.hold));
-        await page.mouse.up();
-      } else await page.mouse.click(x, y, { button: flags.right ? 'right' : 'left', clickCount: flags.double ? 2 : 1 });
-      await sleep(Number(flags.wait ?? 300));
-      return { clicked: [x, y] };
+      await notePress('mouse', x, y);
+      const effects = await withEffects(
+        async () => {
+          if (flags.hold) {
+            await page.mouse.move(x, y);
+            await sleep(120);
+            await page.mouse.down();
+            await sleep(Number(flags.hold));
+            await page.mouse.up();
+          } else await page.mouse.click(x, y, { button: flags.right ? 'right' : 'left', clickCount: flags.double ? 2 : 1 });
+        },
+        { max: Number(flags.wait ?? 300) },
+      );
+      return { clicked: [x, y], hit: lastPress.hit, effects };
     },
 
     /** Selects a tab by its label (`tab "Game / Audio"`) with a real click. */
     async tab({ pos }) {
       const name = pos.join(' ');
       // the tab list lies over its captions and hit-tests the click itself (like `CWndTabCtrl`): a real click at the caption's position
-      await page.getByRole('tab', { name, exact: true }).filter({ visible: true }).last().click({ force: true });
-      await sleep(300);
-      return { tab: name, ui: await h.ui() };
+      const effects = await withEffects(() => page.getByRole('tab', { name, exact: true }).filter({ visible: true }).last().click({ force: true }), { max: 150 });
+      await nextFrame();
+      return { tab: name, effects, ui: await h.ui() };
     },
 
     /** Opens a window through the applet registry like the start menu (`applet APP_OPTIONEX`), so its controller runs. */
     async applet({ pos }) {
-      const ok = await probe((a) => {
-        const d = window.__flyffDebug;
-        const id = /^\d+$/.test(a) ? Number(a) : d.ui?.catalog()[a]?.id;
-        // the start menu toggles: a window that is already open stays open
-        if (id !== undefined && document.querySelector(`.wnd[data-app="${id}"]:not([data-visible="false"])`)) return true;
-        return d.agent?.openApplet(id ?? a);
-      }, pos[0]);
+      let ok = false;
+      const effects = await withEffects(
+        async () => {
+          ok = await probe((a) => {
+            const d = window.__flyffDebug;
+            const id = /^\d+$/.test(a) ? Number(a) : d.ui?.catalog()[a]?.id;
+            // the start menu toggles: a window that is already open stays open
+            if (id !== undefined && document.querySelector(`.wnd[data-app="${id}"]:not([data-visible="false"])`)) return true;
+            return d.agent?.openApplet(id ?? a);
+          }, pos[0]);
+        },
+        { max: 400, quiet: 60, need: 'window' },
+      );
       if (!ok) throw new Error(`could not open ${pos[0]} (unknown APP name, or the UI is not up)`);
-      await sleep(400);
-      return { opened: pos[0], ui: await h.ui() };
+      return { opened: pos[0], effects, ui: await h.ui() };
     },
 
-    /** Clicks a control by its `WIDC_*` name (in the window `--app N`, else the topmost visible one that has it). */
+    /** A weapon in the hand: equips a Wooden Sword (from the bag, else created) when there is none. Scenarios empty the gear of the test character. */
+    async arm() {
+      const inv = () => probe(() => window.__flyffDebug.features.inventory());
+      const armed = () => pageUntil(() => window.__flyffDebug.features.inventory().equip.some((e) => e.part === 10), null, 2500);
+      if ((await inv()).equip.some((e) => e.part === 10)) return { weapon: 'already there' };
+      const sword = async () => (await inv()).bag.find((i) => i.itemId === 21);
+      if (!(await sword())) {
+        await h.gm({ pos: ['createitem', '3207', '1'] }); // after /InvenClear the first item is invisible (known client bug)
+        await h.gm({ pos: ['createitem', '21', '1'] });
+        await pageUntil(() => window.__flyffDebug.features.inventory().bag.some((i) => i.itemId === 21), null, 2500);
+      }
+      const s = await sword();
+      if (!s) throw new Error('arm: no Wooden Sword in the bag (is it full?)');
+      await probe((slot) => window.__flyffDebug.features.inventoryUse(slot), s.slot);
+      if (!(await armed())) throw new Error('arm: the Wooden Sword could not be equipped');
+      return { weapon: 'Wooden Sword' };
+    },
+
+    /** Leaves the party, if in one (members cannot attack each other, and a party outlives the scenario that made it). */
+    async leaveparty() {
+      const id = () => probe(() => window.__flyffDebug.agent.store('self').partyId);
+      if (!(await id())) return { party: 0 };
+      await h.applet({ pos: ['APP_PARTY'] });
+      await h.click({ pos: ['WIDC_LEAVE'] });
+      const yes = (await h.ui()).at(-1).controls.map((c) => c.name).find((n) => /^WIDC_(YES|OK)$/.test(n));
+      await h.click({ pos: [yes ?? 'WIDC_YES'], flags: { wait: 1500 } });
+      if (!(await pageUntil(() => !window.__flyffDebug.agent.store('self').partyId, null, 3000))) throw new Error('leaveparty: still in the party');
+      // the applet toggles: this closes the window again
+      await probe(() => {
+        const d = window.__flyffDebug;
+        const app = d.ui?.catalog().APP_PARTY?.id;
+        if (document.querySelector(`.wnd[data-app="${app}"]:not([data-visible="false"])`)) d.agent.openApplet(app);
+      });
+      return { left: true };
+    },
+
+    /**
+     * Clicks a control by its `WIDC_*` name (in the window `--app N`, else the topmost visible one that has it). It waits for the control (`--timeout`
+     * 3000 ms), checks with the client's own hit test that the window under the pointer is the right one, and says what is in the way if not.
+     * `--clear` closes message boxes that cover it. Ends when the effect is there (`--wait` ms at most, 300) and reports it.
+     */
     async click({ pos, flags = {} }) {
-      const loc = ctrlLocator(pos[0], flags.app);
-      const inner = loc.locator('[role=button],[role=checkbox],[role=radio],input,textarea').first();
-      const target = (await inner.count()) > 0 ? inner : loc;
-      // a real mouse click at the control: the UI hit-tests windows itself (`isPickupSpace`), so a sprite layer lying over a control
-      // in the DOM does not take the click from a player; skip Playwright's "another element is on top" check
-      await target.click({ clickCount: flags.double ? 2 : 1, force: true });
-      await sleep(Number(flags.wait ?? 300));
-      return { clicked: pos[0], ui: await h.ui() };
+      const name = pos[0];
+      if (!name) throw new Error('control name (WIDC_*) required; `ui` lists them');
+      const app = flags.app === undefined ? undefined : Number(flags.app);
+      const aim = () => probe(([n, a]) => window.__flyffDebug.agent.aimControl(n, a), [name, app]);
+      const until = Date.now() + Number(flags.timeout ?? 3000);
+      let a = await aim();
+      while (!a.ok && Date.now() < until) {
+        if (flags.clear && a.blocker?.app === 'APP_MESSAGEBOX') {
+          await page.keyboard.press('Enter');
+          await nextFrame();
+        }
+        await sleep(50);
+        a = await aim();
+      }
+      if (!a.ok) throw new Error(`click: ${a.why}`);
+      const [x, y] = a.at;
+      const effects = await withEffects(
+        async () => {
+          await notePress(name, x, y);
+          await page.mouse.click(x, y, { clickCount: flags.double ? 2 : 1 });
+        },
+        { max: Number(flags.wait ?? 300) },
+      );
+      return { clicked: name, hit: lastPress.hit, effects, ui: await h.ui() };
     },
 
     /** Replaces the text of an edit control by its `WIDC_*` name. */
@@ -822,36 +1043,68 @@ async function serve() {
       return probe((n) => window.__flyffDebug.agent?.store(n), pos[0]);
     },
 
-    /** Types a chat line (also GM commands, e.g. `/teleport 1 6968 3328`) like a player: Enter, text, Enter. */
-    async chat({ pos }) {
+    /** Types a chat line (also GM commands, e.g. `/teleport 1 6968 3328`) like a player: Enter, text, Enter. Ends when the effect is there (`--wait` 800 ms at most). */
+    async chat({ pos, flags = {} }) {
       const text = pos.join(' ');
-      await page.keyboard.press('Enter');
-      await sleep(150);
-      await page.keyboard.type(text, { delay: 5 });
-      await page.keyboard.press('Enter');
-      await sleep(800);
-      return { sent: text, chat: (await h.state()).chat };
+      const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '');
+      if (!(await probe(typing))) await page.keyboard.press('Enter');
+      if (!(await pageUntil(typing, null, 500))) throw new Error(`chat: no edit took the focus (${(await report()).windows.join(', ')})`);
+      await page.keyboard.insertText(text);
+      const effects = await withEffects(() => page.keyboard.press('Enter'), { max: Number(flags.wait ?? 800), quiet: 150, need: (ev) => ev.some((e) => e.kind !== 'send') });
+      return { sent: text, effects, chat: (await h.state()).chat };
     },
 
     /** A GM command without its slash (`gm stat str 30`); Git Bash on Windows rewrites a leading `/` into a path. */
-    async gm({ pos }) {
+    async gm({ pos, flags = {} }) {
       const count = () => probe(() => window.__flyffDebug.chat().length);
       const before = await count();
-      const res = await h.chat({ pos: [`/${pos.join(' ')}`] });
+      const res = await h.chat({ pos: [`/${pos.join(' ')}`], flags });
       const replies = await probe((n) => window.__flyffDebug.chat().slice(n), before);
-      return { sent: res.sent, replies: replies.map((r) => r.text ?? r) };
+      return { sent: res.sent, replies: replies.map((r) => r.text ?? r), effects: res.effects };
+    },
+
+    /** The recorded events (`--since seq`, `--kind send,recv,chat,window,self,item,target,hud,error`), the last N (40). */
+    async events({ pos = [], flags = {} } = {}) {
+      const kinds = flags.kind ? String(flags.kind).split(',') : null;
+      const list = (await eventsSince(Number(flags.since ?? 0))).filter((e) => !kinds || kinds.includes(e.kind));
+      return { seq: await seqNow(), events: list.slice(-Number(pos[0] ?? 40)).map((e) => `${(e.t / 1000).toFixed(2)} #${e.seq} ${e.kind}: ${e.text}`) };
+    },
+
+    /** What a press at `x y` would hit: the window and control, the entity, or the ground. */
+    async hit({ pos }) {
+      return probe(([x, y]) => window.__flyffDebug.agent.hit(x, y), pos.map(Number));
+    },
+
+    /** Waits until a JS expression over `d` (`window.__flyffDebug`) is true, checked on every frame; `--ms` (10000) at most. Fails with the report. */
+    async until({ pos, flags = {} }) {
+      const expr = pos.join(' ');
+      const ms = Number(flags.ms ?? 10_000);
+      const from = Date.now();
+      const ok = await page.waitForFunction(`(() => { const d = window.__flyffDebug; return Boolean(${expr}); })()`, undefined, { polling: 'raf', timeout: ms }).then(() => true, () => false);
+      if (!ok) throw new Error(`until: not true after ${ms} ms: ${expr}\n${JSON.stringify(await report(), null, 1)}`);
+      return { after: Date.now() - from };
+    },
+
+    /** The state a failure report shows, at any time. */
+    async report() {
+      return report();
     },
 
     async key({ pos, flags = {} }) {
-      for (const k of pos) {
-        if (flags.hold) {
-          await page.keyboard.down(k);
-          await sleep(Number(flags.hold));
-          await page.keyboard.up(k);
-        } else await page.keyboard.press(k);
-        await sleep(100);
-      }
-      return { pressed: pos };
+      const effects = await withEffects(
+        async () => {
+          for (const k of pos) {
+            if (flags.hold) {
+              await page.keyboard.down(k);
+              await sleep(Number(flags.hold));
+              await page.keyboard.up(k);
+            } else await page.keyboard.press(k);
+            await nextFrame();
+          }
+        },
+        { max: Number(flags.wait ?? 150), quiet: 80 },
+      );
+      return { pressed: pos, effects };
     },
 
     async eval({ pos }) {
@@ -881,14 +1134,10 @@ async function serve() {
 
     /** The tail of the server log written by the launcher (`.dev-server.log`, UTF-8 or UTF-16). */
     async serverlog({ pos, flags = {} }) {
-      const f = process.env.FLYFF_SERVER_LOG ?? join(REPO, '.dev-server.log');
-      if (!existsSync(f)) return { error: `no server log at ${f}` };
-      const raw = readFileSync(f);
-      const txt = raw[0] === 0xff && raw[1] === 0xfe ? raw.toString('utf16le') : raw.toString('utf8');
-      // eslint-disable-next-line no-control-regex
-      let lines = txt.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(Boolean);
-      if (flags.grep) lines = lines.filter((l) => new RegExp(flags.grep, 'i').test(l));
-      return lines.slice(-Number(pos[0] ?? 40));
+      let list = serverLines();
+      if (!list) return { error: `no server log at ${serverLogFile()}` };
+      if (flags.grep) list = list.filter((l) => new RegExp(flags.grep, 'i').test(l));
+      return list.slice(-Number(pos[0] ?? 40));
     },
 
     async wait({ pos }) {
@@ -921,6 +1170,9 @@ async function serve() {
             log,
             sleep,
             settle,
+            withEffects,
+            /** `await h.pageUntil((a) => ..., arg, ms)`: a condition over the page, checked on every frame; true when it came. */
+            pageUntil,
             get page() {
               return page;
             },
@@ -929,8 +1181,31 @@ async function serve() {
         );
         return { scenario: pos[0], pass: true, ms: Date.now() - started, steps, result };
       } catch (e) {
+        const why = await report().catch((x) => ({ error: String(x?.message ?? x) }));
         const shot = await h.shot({ pos: [`fail-${pos[0]}`] }).catch(() => null);
-        return { scenario: pos[0], pass: false, ms: Date.now() - started, steps, error: String(e?.message ?? e), shot };
+        // the whole event log of the page (and of the second player's): the report shows only its end
+        const events = [];
+        const save = async (who) => {
+          const file = join(DEV, 'agent', `fail-${pos[0]}${who}-${started}.events.txt`);
+          const all = await eventsSince(0).catch(() => []);
+          writeFileSync(file, all.map((e) => `${(e.t / 1000).toFixed(2)}s ${e.kind}: ${e.text}`).join('\n'));
+          events.push(file);
+        };
+        await save('');
+        if (second) {
+          why.second = await h.as2(async () => {
+            await save('-second');
+            return report();
+          }).catch((x) => ({ error: String(x?.message ?? x) }));
+          if (why.second) await h.as2(() => h.shot({ pos: [`fail-${pos[0]}-second`] })).catch(() => {});
+        }
+        // the GM modes it left on would break the next scenario (undying: `/kill` does nothing)
+        const mode = await probe(() => window.__flyffDebug.agent.store('self').modeFlags).catch(() => 0);
+        if (mode & 1) await h.gm({ pos: ['noundying'] }).catch(() => {});
+        if (mode & 4) await h.gm({ pos: ['noonekill'] }).catch(() => {});
+        // where in the scenario it happened
+        const at = /scenarios[\\/]([\w-]+\.mjs)\?t=\d+:(\d+)/.exec(String(e?.stack ?? ''));
+        return { scenario: pos[0], pass: false, ms: Date.now() - started, steps, error: String(e?.message ?? e), ...(at ? { line: `${at[1]}:${at[2]}` } : {}), report: why, events, shot };
       }
     },
 
@@ -958,6 +1233,8 @@ async function serve() {
           const { cmd, args } = JSON.parse(body);
           const fn = h[cmd];
           out = fn ? { ok: true, cmd, result: await fn(args ?? { pos: [], flags: {} }) } : { ok: false, error: `unknown command ${cmd}` };
+          // a command answers with its effects; the whole window list only with `--full` (scenarios always get it)
+          if (fn && !args?.flags?.full && out.result?.effects && out.result.ui) delete out.result.ui;
         } catch (e) {
           out = { ok: false, error: String(e?.message ?? e) };
         }

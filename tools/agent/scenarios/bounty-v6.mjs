@@ -92,6 +92,8 @@ export default async function (h, { flags = {} }) {
   const main = (await me()).name;
   if (main !== 'VSixTest') throw new Error(`the harness page plays ${main}; this scenario changes levels and karma: VSixTest only`);
   // staff characters start invincible (`MATCHLESS_MODE`): a hit would never land
+  await h.leaveparty(); // party members cannot fight
+  await h.arm();
   await gm('noundying');
   await gm('level', 'mercenary', 30);
   await gm('stat', 'str', 200);

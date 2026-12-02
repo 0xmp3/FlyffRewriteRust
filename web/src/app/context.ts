@@ -42,6 +42,9 @@ import type { ClientFeatureConfig } from '../gen/config/clientFeatures';
 import { DEFAULT_CLIENT_FEATURES } from '../gen/config/clientFeatures';
 import { createNetClient, type NetClient } from '../net/client';
 import { createConnection, type Connection, type ConnectionDeps } from '../net/connection';
+import { agentTap } from '../debug/agentTap';
+import type { ServerBatch } from '../gen/proto/flyff/v1/envelope_pb';
+import type { ClientMsg } from '../net/codec';
 import { createInspector, netDebugEnabled } from '../net/inspector';
 import { createLogger, type Logger } from '../platform/log';
 import { session as defaultSession, type SessionKeys } from '../platform/session';
@@ -267,7 +270,16 @@ export function createContext(env: ContextEnv): ClientContext {
   });
   const tickSystems = createTickSystems();
   const sessionHost: Partial<SessionHost> = {};
-  const inspector = (env.netDebug ?? netDebugEnabled(searchString())) ? createInspector(log) : null;
+  // `?debug=net` logs every message; the pages of the agent harness (`?e2e=1`) let its recorder listen
+  const netLog = (env.netDebug ?? netDebugEnabled(searchString())) ? createInspector(log) : null;
+  const inspector =
+    netLog ??
+    (e2eEnabled(searchString())
+      ? {
+          onBatch: (batch: ServerBatch) => agentTap.onBatch?.(batch),
+          onSend: (msg: ClientMsg) => agentTap.onSend?.(msg),
+        }
+      : null);
 
   // `ctx` is filled in below; the closures only run after construction
   const ctx = {

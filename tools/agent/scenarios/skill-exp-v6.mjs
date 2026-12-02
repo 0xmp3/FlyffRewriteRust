@@ -23,7 +23,6 @@ export default async function (h, { flags = {} }) {
   const ev = (fn, ...a) => h.page.evaluate(fn, ...a);
   const gm = async (...w) => {
     await h.gm({ pos: w.map(String) });
-    await sleep(400);
   };
   const tree = () => ev(() => window.__flyffDebug.features.skillTree());
   const self = () =>
@@ -40,23 +39,27 @@ export default async function (h, { flags = {} }) {
   const fail = (msg) => {
     throw new Error(`${msg}\n${JSON.stringify(steps, null, 1)}`);
   };
-  /** The nearest live monster of the kind drawn on screen, selected with the mouse (the next one when a click misses). */
-  const target = async (tries = 0) => {
-    const list = (await h.near({ flags: { kind: 'monster', n: 40, range: 20 } })).filter(
-      (e) => e.name === monster && (!e.hp || e.hp[0] > 0) && e.screen && e.screen.click[1] < 680,
+  /** The nearest live monster of the kind, selected with the mouse (the next one when a click misses). */
+  const target = async (tries = 0, why = []) => {
+    const list = (await h.near({ flags: { kind: 'monster', n: 40, range: 9 } })).filter(
+      (e) => e.name === monster && (!e.hp || e.hp[0] > 0),
     );
+    // the drawn ones first; for another one `pick` turns the camera
+    list.sort((a, b) => Number(!a.screen) - Number(!b.screen));
+    if (!list.length) why.push('none alive within 9 m');
     for (const e of list.slice(0, 4)) {
       try {
         await h.pick({ pos: [String(e.id)] });
         return e.id;
-      } catch {
+      } catch (x) {
         // covered by another object or the UI: the next one
+        why.push(x.message);
       }
     }
-    if (tries > 3) fail(`no ${monster} could be selected`);
+    if (tries > 3) fail(`no ${monster} could be selected: ${why.join(' | ')}`);
     await h.goto({ pos: [monster], flags: { kind: 'monster', offset: 3 } });
     await sleep(1500);
-    return target(tries + 1);
+    return target(tries + 1, why);
   };
   /** Casts slot 0 on a monster until `done(ch)` or `max` casts; returns the Clean Hit slot after each cast. */
   const cast = async (max, done) => {
@@ -65,8 +68,17 @@ export default async function (h, { flags = {} }) {
       const focus = await ev(() => window.__flyffDebug.input?.targeting?.()?.focus ?? null).catch(() => null);
       const alive = focus !== null && (await h.near({ flags: { kind: 'monster', n: 60 } })).some((e) => e.id === focus && (!e.hp || e.hp[0] > 0));
       if (!alive) await target();
+      const t0 = Date.now();
+      const seq = await ev(() => window.__flyffDebug.agent.seq());
       await ev(() => window.__flyffDebug.features.skillUse(0));
-      await sleep(1800);
+      // out of range the character walks first: wait for the server's answer, then for the motion
+      const answer = await h.pageUntil(
+        (n) => window.__flyffDebug.agent.events(n).some((e) => /^recv$/.test(e.kind) && /^(setSkillExp|clearUseSkill)/.test(e.text)),
+        seq,
+        5000,
+      );
+      if (!answer) h.log(`cast ${i}: no answer of the server in 5 s`);
+      await sleep(Math.max(answer ? 1100 : 0, 1800 - (Date.now() - t0)));
       const ch = await cleanHit();
       const s = await self();
       seen.push(`${ch.level}/${ch.exp}/pxp${s.pxp}`);
@@ -88,19 +100,7 @@ export default async function (h, { flags = {} }) {
   await gm('level', 'mercenary', 20);
   await sleep(2000);
   await gm('undying');
-  // `/aroundkill` and Clean Hit need a weapon (another scenario may have emptied the bag)
-  const inv = () => ev(() => window.__flyffDebug.features.inventory());
-  const armed = async () => (await inv()).equip.some((e) => e.part === 10);
-  if (!(await armed())) {
-    await gm('createitem', 3207, 1); // after /InvenClear the first item is invisible (known client bug)
-    await gm('createitem', 21, 1); // Wooden Sword
-    await sleep(1500);
-    const sword = (await inv()).bag.find((i) => i.itemId === 21);
-    if (!sword) fail('no Wooden Sword in the bag');
-    await ev((slot) => window.__flyffDebug.features.inventoryUse(slot), sword.slot);
-    await sleep(1500);
-    if (!(await armed())) fail('could not equip the Wooden Sword');
-  }
+  await h.arm(); // `/aroundkill` and Clean Hit need a weapon
   const t1 = await tree();
   const s1 = await self();
   const learned = t1.skills.filter((s) => s.serverLevel > 0 || s.level > 0);
@@ -115,11 +115,17 @@ export default async function (h, { flags = {} }) {
   await h.goto({ pos: [monster], flags: { kind: 'monster', offset: 3 } });
   await sleep(1500);
   const p0 = (await self()).pxp;
-  await gm('onekill'); // `/aroundkill` is one hit: without `/ok` a weak character leaves the monsters alive
-  await gm('aroundkill');
-  await gm('noonekill');
-  await sleep(2500);
-  const s2 = await self();
+  // a level 3 monster gives a level 20 character 0 or 1 PXP: more than one group until the pool moves
+  let s2;
+  for (let i = 0; i < 5; i++) {
+    if (i) await h.goto({ pos: [monster], flags: { kind: 'monster', offset: 3 } });
+    await gm('onekill'); // `/aroundkill` is one hit: without `/ok` a weak character leaves the monsters alive
+    await gm('aroundkill');
+    await gm('noonekill');
+    await sleep(1000);
+    s2 = await self();
+    if (s2.pxp > p0) break;
+  }
   // the level's cap (`expCharacter[level].nExp2`): a pool already full from an earlier run stays at it
   const cap = Number(JSON.parse(readFileSync(join(gd.dir, 'exp.json'), 'utf8')).character[s2.level]?.exp2 ?? 0);
   step('kills', { pxpBefore: p0, pxpAfter: s2.pxp, cap, exp: s2.exp });
@@ -162,6 +168,6 @@ export default async function (h, { flags = {} }) {
   if (ch5.level !== 6 || ch5.exp !== ch4b.exp) fail('the skill EXP did not survive the relog');
   if (s5.pxp !== after.pxp) fail('PXP did not survive the relog');
 
-  await gm('undying');
+  await gm('noundying');
   return { pass: true, steps };
 }

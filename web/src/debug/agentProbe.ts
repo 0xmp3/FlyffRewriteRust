@@ -6,6 +6,9 @@ import type { ClientContext } from '../app/context';
 import type { UiApi } from '../ui';
 import { WINDOW_CATALOG } from '../ui/catalog';
 import { openApplet } from '../ui/wm/applets';
+import { aimControl, aimEntity, hitAt } from './agentHit';
+import { AgentRecorder } from './agentRecorder';
+import { e2eEnabled } from './probe';
 
 function copy(v: unknown): unknown {
   try {
@@ -27,6 +30,9 @@ function copy(v: unknown): unknown {
 export function installAgentProbe(ctx: ClientContext, enabled: boolean): void {
   if (!enabled) return;
   const registry = ctx.stores.registry;
+  // only on the pages of the harness: a page somebody plays on records nothing
+  const recorder = e2eEnabled(location.search) ? new AgentRecorder(ctx) : null;
+  recorder?.start();
   ctx.probe.extend('agent', {
     /** The names of all registered stores. */
     stores: () => [...registry.names()],
@@ -35,6 +41,14 @@ export function installAgentProbe(ctx: ClientContext, enabled: boolean): void {
       const s = registry.get(name);
       return s ? copy(s.getState()) : undefined;
     },
+    /** The recorded events after `since` (`agentRecorder.ts`), and the number of the last one. */
+    events: (since?: number) => recorder?.list(since) ?? [],
+    seq: () => recorder?.seq ?? 0,
+    /** What a press at this point of the page would hit. */
+    hit: (x: number, y: number) => hitAt(ctx, x, y),
+    /** A point that really hits the entity or the control, or what is in the way. */
+    aimEntity: (id: number) => aimEntity(ctx, id),
+    aimControl: (name: string, app?: number) => aimControl(ctx, name, app),
     /**
      * Opens a window the way the start menu and the hotkeys do (`openApplet`: the applet registry, so the window's controller runs),
      * by APP name (`APP_OPTIONEX`) or id. `false` when the UI is not up or the name is unknown.

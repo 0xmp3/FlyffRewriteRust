@@ -31,6 +31,10 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `state [--near N]` | Self, base stats, gold, nearest entities with distance, open windows, recent chat, net, render counters |
 | `near [re] [--kind npc\|monster\|player\|item] [--range m] [--n N]` | What the client sees, nearest first: id, kind (monsters and NPCs told apart), name, prop, HP, distance, `delta` [dx, dz], position, quest emoticon, and `screen` (its drawn rect and the `click` point; `null` off screen) |
 | `find <name> [--kind K]` | Server-wide search (the admin "Find on map"): live NPCs by the name players see, monsters by name or prop id, online players, then regions and teleport places; each hit has its distance and the `gm teleport` that goes there |
+| `events [N] [--since seq] [--kind send,chat]` | The last events of the page: messages, windows, focus, target, own values, items, chat, errors (`web/src/debug/agentRecorder.ts`) |
+| `hit <x> <y>` | What a press at this point would hit: a window and its control, an entity, the ground |
+| `until <js expression> [--ms N]` | Waits until the expression is true in the page |
+| `arm` / `leaveparty` | A Wooden Sword in the hand / out of the party: what other scenarios left behind |
 | `goto <name> [--index N] [--offset m]` | Teleports `--offset` (4) metres short of the nearest live `find` hit, waits until the client has it, returns its `near` entry |
 | `pick <id> [--attack\|--talk]` | Real mouse click on the entity's drawn rect (turns the camera when it is off screen) and checks it became the target; `--attack` double-clicks and checks the attack started |
 | `loot [--range m] [--max N] [--props a,b]` | Picks up the ground items around the character with real held clicks (only the props listed, if given; the camera turns when none is drawn); reports what was taken and the inventory counts |
@@ -98,6 +102,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   clients and the hit back without Ctrl, "automatic P.K", a dropped connection (10 s in the world), a duel outside the
   towns and its fame, no first strike for 10 s after a duel, a kill 80+ levels apart, the Scroll of Forgiveness, the
   10 s logout. Shots `pk-flag`, `pk-options`. Probes `features.pkEnemies()`, `features.attackable(id)`. About 5 minutes.
+- `stat-cooldown-v6` (v6): each `+` of the character window asks its own question and prints the 2006 line; the cooldown radar of a food on the
+  taskbar moves and goes away. About 16 s. It puts a Biscuit on F1 of VSixTest.
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
   (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
   rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).
@@ -187,3 +193,8 @@ In a scenario: `const e = await h.goto({ pos: ['Mustang'] })`, `await h.pick({ p
 - Headless Edge renders WebGL2 on the real GPU (ANGLE/D3D11); screenshots match what a player sees.
 - `FLYFF_AGENT_HEADED=1` shows the browser window; `FLYFF_URL`, `FLYFF_AGENT_PORT` (5199) and `FLYFF_AGENT_BROWSER`
   (`msedge`/`chrome`) override the defaults.
+
+`click`, `mouse`, `key`, `tab`, `chat` and `gm` end when their effect is there and report it (`effects`). `click` and `pick` ask the client's own hit test
+first and say what is in the way. A failed scenario carries a `report`: screen, character, windows, the last press, the last events, errors.
+
+Game rules are tested faster without a browser: `tests/` (`cargo test --profile fasttest -p flyff-e2e`).
