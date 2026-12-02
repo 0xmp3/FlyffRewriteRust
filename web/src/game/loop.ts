@@ -176,6 +176,8 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
   let initialised = false;
   let simFrame = 0;
   let frameSkew = 0;
+  /** The sim `simFrame` counts for. */
+  let steppedSim: unknown = null;
   let droppedSteps = 0;
   let iterations = 0;
   let renderedFrames = 0;
@@ -224,9 +226,19 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
 
     // 0. due and alpha
     const target = clientFrameAt(nowMs);
-    if (!initialised) {
+    if (!initialised || steppedSim !== ports.sim) {
+      // every sim counts its frames from 0: the wasm sim replaces the null sim seconds into the page's life. The skew carries the frames
+      // before it (`clientFrame = simFrame + frameSkew`); without it the sim clock runs that far behind the server, and every
+      // frame-stamped command (a remote move, a hit, a teleport) waits that long in the sim's queue.
       initialised = true;
-      simFrame = target;
+      steppedSim = ports.sim;
+      simFrame = 0;
+      frameSkew = target;
+      try {
+        ports.sim.setFrameSkew(frameSkew);
+      } catch (error) {
+        fail('skew', error);
+      }
     }
     let due = target - (simFrame + frameSkew);
     let dropped = 0;

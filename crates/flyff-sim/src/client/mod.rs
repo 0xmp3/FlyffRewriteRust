@@ -759,6 +759,12 @@ impl ClientSim {
         }
     }
 
+    /// Drops the queued commands of mover `id`: it was removed or is spawned anew, and a command of its earlier life
+    /// (a teleport the viewer lost sight of it with) must not move the new one.
+    fn forget_queued(&mut self, id: ObjId) {
+        self.queue.retain(|q| q.cmd.mover() != Some(id));
+    }
+
     /// Frame-stamped commands whose local frame has arrived.
     fn drain_due(&mut self) {
         if self.queue.is_empty() {
@@ -800,6 +806,7 @@ impl ClientSim {
                 true
             }
             Cmd::RemoveMover(id) => {
+                self.forget_queued(id);
                 let before = self.movers.len() + self.previews.len();
                 self.movers.retain(|m| m.sim.id != id);
                 self.previews.retain(|p| p.sim.id != id);
@@ -1340,6 +1347,7 @@ impl ClientSim {
 
     fn add_mover(&mut self, a: AddMover) -> Result<(), SimError> {
         // an existing id is replaced (a re-spawn after a lost `DelObj`)
+        self.forget_queued(a.id);
         self.movers.retain(|m| m.sim.id != a.id);
         self.previews.retain(|p| p.sim.id != a.id);
         if self.active == Some(a.id) {
@@ -1701,4 +1709,42 @@ impl ClientSim {
 /// `IntentOp` is `Copy`; a named helper keeps the closure above readable.
 fn op_clone(op: &IntentOp) -> IntentOp {
     *op
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn teleport(id: u32, frame: u64, x: f32) -> Cmd {
+        Cmd::Intent {
+            id: ObjId(id),
+            frame,
+            stamp: sync::IntentStampData {
+                pos: Vec3::new(0.0, 0.0, 0.0),
+                angle: 0.0,
+                state: ObjState(0),
+                flags: StateFlags(0),
+                angle_x: 0.0,
+            },
+            op: IntentOp::SetPos {
+                pos: Vec3::new(x, 0.0, 0.0),
+            },
+        }
+    }
+
+    #[test]
+    fn a_removal_drops_the_queued_commands_of_the_mover() {
+        let mut sim = ClientSim::new(&[0, 0, 1, 30]).expect("valid words");
+        // both stamps lie ahead of the local frame 0: they wait in the queue
+        for id in [1, 2] {
+            assert!(
+                sim.submit(teleport(id, 50, 99.0))
+                    .is_ok_and(|queued| queued)
+            );
+        }
+        assert_eq!(sim.queue.len(), 2);
+        assert!(sim.submit(Cmd::RemoveMover(ObjId(1))).is_ok());
+        assert_eq!(sim.queue.len(), 1);
+        assert_eq!(sim.queue[0].cmd.mover(), Some(ObjId(2)));
+    }
 }

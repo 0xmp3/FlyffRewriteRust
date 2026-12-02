@@ -220,7 +220,6 @@ export default async function (h, { flags = {} }) {
     await gm('teleport', 1, 6968, 3328);
     const ended = Date.now();
     check(await until(() => h.as2(async () => (await me()).fame > famePartner), 5000, 100), 'leaving the zone loses the duel');
-    // known bug (any version): after a teleport away and back within about a second the others keep the old position
     await sleep(Math.max(0, 3000 - (Date.now() - ended)));
     await gm('teleport', 1, FIELD[0], FIELD[1]);
     // the partner's client must show VSixTest back in the field (it keeps the old position in town for a moment)

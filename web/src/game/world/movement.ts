@@ -67,7 +67,26 @@ function intent(
   return { id, frame, kind, stamp, args, ...(bitArgs ? { bitArgs } : {}) };
 }
 
+/** The `SetPos` intents of other movers written in the running drain, by object id. */
+const drainTeleports = new WeakMap<ClientContext, Map<number, IntentCmd>>();
+
+/**
+ * A mover re-appears at `pos` in the drain that also teleported it: the teleport may still wait in the sim's queue for its frame, so the new
+ * position goes behind it as a second teleport of the same stamp. `false` when the drain has no teleport of the mover.
+ */
+export function overrideDrainTeleport(ctx: ClientContext, id: number, pos: Vec3): boolean {
+  const last = drainTeleports.get(ctx)?.get(id);
+  if (!last) return false;
+  ctx.sim.cmd.intent({ ...last, args: [pos[0], pos[1], pos[2], 0, 0, 0] });
+  return true;
+}
+
 export function registerMovementHandlers(ctx: ClientContext): void {
+  const teleports = new Map<number, IntentCmd>();
+  drainTeleports.set(ctx, teleports);
+  ctx.net.registry.onDrainEnd(OWNER, () => {
+    teleports.clear();
+  });
   const { registry } = ctx.net;
   const cmd = (): ClientContext['sim']['cmd'] => ctx.sim.cmd;
   const isSelf = (id: number): boolean => ctx.entities.get(id)?.isSelf === true;
@@ -150,7 +169,9 @@ export function registerMovementHandlers(ctx: ClientContext): void {
       ctx.sim.resetRenderSmoothing();
       return;
     }
-    cmd().intent(intent(INTENT.SET_POS, id, m.stamp, [p[0], p[1], p[2], 0, 0, 0]));
+    const teleport = intent(INTENT.SET_POS, id, m.stamp, [p[0], p[1], p[2], 0, 0, 0]);
+    teleports.set(id, teleport);
+    cmd().intent(teleport);
   });
 
   registry.on('motionNtf', Phase.Sim, OWNER, (id, m) => {

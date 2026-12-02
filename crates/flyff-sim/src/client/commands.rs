@@ -330,6 +330,20 @@ impl Cmd {
             _ => None,
         }
     }
+
+    /// The mover a frame-stamped mover command is addressed to (`None` for ctrls, projectiles and unstamped ones).
+    pub fn mover(&self) -> Option<ObjId> {
+        match self {
+            Cmd::State { id, .. }
+            | Cmd::Intent { id, .. }
+            | Cmd::Keyframe { id, .. }
+            | Cmd::Act { id, .. }
+            | Cmd::DamageFx { defender: id, .. }
+            | Cmd::PushPower { id, .. }
+            | Cmd::Die { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 fn bad(msg: &'static str) -> SimError {

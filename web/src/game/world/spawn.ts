@@ -28,6 +28,7 @@ import { Prio } from '../../workers/priority';
 import { EntityKind, type EntityRecord } from '../entities';
 import type { SimMoverKind } from '../moverParams';
 import { ctrlWorldMat43, ZERO_AABB } from './ctrlMatrix';
+import { overrideDrainTeleport } from './movement';
 import { simKindOf } from './params';
 import type { WorldRuntime } from './runtime';
 import { npcKind, npcVisual, playerVisual } from './visual';
@@ -103,6 +104,8 @@ function snapReappeared(
   pos: { x: number; y: number; z: number } | undefined,
 ): void {
   if (!pos) return;
+  // the view is older than this drain: a teleport of the drain is not in it yet
+  if (overrideDrainTeleport(ctx, objId, [pos.x, pos.y, pos.z])) return;
   const view = ctx.sim.view;
   const at: [number, number, number] = [0, 0, 0];
   if (
