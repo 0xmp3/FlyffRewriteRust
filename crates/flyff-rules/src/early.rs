@@ -44,6 +44,11 @@ pub fn before_v8(game_version: u32) -> bool {
     game_version < V8
 }
 
+/// A death that costs EXP leaves an EXP box (until v9, `CreateExpBox`'s commented-out `__S_9_ADD`).
+pub fn has_exp_box(game_version: u32) -> bool {
+    before_v9(game_version)
+}
+
 /// The rules switched off by v9 apply.
 pub fn before_v9(game_version: u32) -> bool {
     game_version < V9

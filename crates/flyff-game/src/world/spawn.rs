@@ -132,10 +132,13 @@ pub fn spawn_item(store: &ObjectStore, id: ObjId) -> Option<pb::SpawnItem> {
 }
 
 /// `SpawnCtrl` of a ctrl (the `CObj` prefix and the id, ref/08 §7.3).
-pub fn spawn_ctrl(store: &ObjectStore, id: ObjId) -> Option<pb::SpawnCtrl> {
+pub fn spawn_ctrl(store: &ObjectStore, id: ObjId, now: GameMs) -> Option<pb::SpawnCtrl> {
     let c = store.ctrl(id)?;
+    let (exp_owner, exp_left_ms) = super::ctrl::exp_box::info(c, now);
     Some(pb::SpawnCtrl {
         obj: Some(obj_common(&c.core)),
+        exp_owner,
+        exp_left_ms,
     })
 }
 
@@ -147,7 +150,7 @@ pub fn encode_others(store: &ObjectStore, x: ObjId, now: GameMs) -> Option<Encod
         }
         ObjRef::Mover(_) => spawn_npc(store, x, now).map(|m| EncodedMsg::new(x.0, m)),
         ObjRef::Item(_) => spawn_item(store, x).map(|m| EncodedMsg::new(x.0, m)),
-        ObjRef::Ctrl(_) => spawn_ctrl(store, x).map(|m| EncodedMsg::new(x.0, m)),
+        ObjRef::Ctrl(_) => spawn_ctrl(store, x, now).map(|m| EncodedMsg::new(x.0, m)),
     }
 }
 

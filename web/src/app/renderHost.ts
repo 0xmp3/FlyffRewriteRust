@@ -28,6 +28,7 @@ import type { RenderViewReader } from '../game/renderView';
 import { peekSkillsRuntime } from '../game/combat/skills';
 import { fxRuntime } from '../game/fx';
 import { createMotionLookup, type MotionLookup } from '../game/motionLookup';
+import { expBoxGauge } from '../features/hud/status/expBox';
 import { defineOptionsStore } from '../features/options';
 import { worldRuntime } from '../game/world/runtime';
 import type {
@@ -556,7 +557,7 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
           charge: g >= 4 ? 4 : g === 3 ? 3 : g === 2 ? 2 : g === 1 ? 1 : 0,
         };
         // the casting bar of the own skill (`UseSkillNtf` cast time; WP-SKILL-12)
-        const cast = peekSkillsRuntime(ctx)?.castGauge(frame.nowMs);
+        const cast = peekSkillsRuntime(ctx)?.castGauge(frame.nowMs) ?? expBoxGauge(ctx, frame.nowMs);
         if (cast) gauges.casting = cast;
         // the turbo bar and the speed of a flying player (WP-REND-25; the fuel is the mirror of `SetFuel` + the burn of the turbo)
         const flightFlags = self && view?.valid === true ? view.stateFlagsOf(self.objId) : 0;

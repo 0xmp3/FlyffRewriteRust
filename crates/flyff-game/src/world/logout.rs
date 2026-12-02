@@ -35,8 +35,8 @@ pub enum LogoutStep {
     DeactivateEatPet,
     /// Step 2, guild-war world and alive: `remove_all_enemies` (doc 17).
     RemoveAllEnemiesGuildWar,
-    /// Step 2, dead: death EXP penalty (KQ-09), HP = max * rate, MP/FP raised to max * rate (doc 16/17; the exp
-    /// box is DROP).
+    /// Step 2, dead: death EXP penalty (KQ-09), HP = max * rate, MP/FP raised to max * rate (doc 16/17), and
+    /// before v9 the EXP box (`ctrl::exp_box`).
     DeadLogout,
     /// Step 2, alive and flying: `stop` (doc 18).
     StopFlying,

@@ -4,6 +4,7 @@
 //! |---|---|
 //! | this file | the entity ([`Ctrl`], `CCommonCtrl`), the constants of the ctrl data, registration at `_add` / destroy (collider, per-layer keys), the doc-17 seam [`CtrlHooks`] |
 //! | [`process`] | `CCommonCtrl::Process` (§14.5): the four sub-frame steps, `_ProcessAction`, `DropItem`, `DropNPC`, `_ProcessTrap`, linked ctrls, the open timer |
+//! | [`exp_box`] | the EXP box of a death (before v9) |
 //! | [`arrival`] | `CUser::OnMsgArrival` for an `OT_CTRL` (§14.3): the open flow, `CtrlCoolTimeCancel` |
 //!
 //! # What the server runs
@@ -24,6 +25,7 @@
 //!   at itself); a trap fires the ctrl its `link_ctrl_key` names in the same layer.
 
 pub mod arrival;
+pub mod exp_box;
 pub mod process;
 
 use super::Worlds;
@@ -122,8 +124,12 @@ pub struct Ctrl {
     pub delete_at: Option<GameMs>,
     /// `m_dwCtrlReadyTime`: the open timer.
     pub ready_at: Option<GameMs>,
-    /// `m_idExpPlayer` (exp boxes only: the dead path).
+    /// `m_idExpPlayer` (EXP boxes only, [`exp_box`]).
     pub exp_player: Option<CharacterId>,
+    /// The name of [`Ctrl::exp_player`] (the client shows it).
+    pub exp_name: String,
+    /// `m_nExpBox`: the EXP inside.
+    pub exp: i64,
     /// `m_bAction`.
     pub action_done: bool,
     /// Special behaviour.
@@ -153,6 +159,8 @@ impl Ctrl {
             delete_at: None,
             ready_at: None,
             exp_player: None,
+            exp_name: String::new(),
+            exp: 0,
             action_done: false,
             special: if index == CI_PSYCHICWALL {
                 CtrlSpecial::PsychicWall(Box::default())
@@ -174,6 +182,8 @@ impl Ctrl {
         self.delete_at = None;
         self.ready_at = None;
         self.exp_player = None;
+        self.exp_name.clear();
+        self.exp = 0;
         self.action_done = false;
     }
 

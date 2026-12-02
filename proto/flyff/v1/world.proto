@@ -107,6 +107,9 @@ message SpawnCtrl {
   option (flyff.doc) = "15";
   option (flyff.milestone) = "M2";
   ObjCommon obj = 1;
+  // an EXP box (before v9): its owner's name and the time left (legacy EXPBOXINFO, asked for when the box is targeted)
+  string exp_owner = 100;
+  uint32 exp_left_ms = 101;
 }
 
 // legacy DEL_OBJ 0x00F1: header only. obj_id: the object that left the viewer's view.

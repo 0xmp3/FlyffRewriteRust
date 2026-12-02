@@ -33,6 +33,7 @@ use super::hooks::KillCtx;
 use super::state::{is_chaotic, is_die};
 use super::{duel, pvp};
 use crate::ai::AiMsg;
+use crate::world::ctrl::exp_box;
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::item::ops::RemoveReason;
 use crate::stats::StatsCore;
@@ -593,7 +594,9 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
     if let Some(m) = ctx.worlds.player_mut(who.0) {
         m.combat.dead_ticks = REVIVAL_INVULNERABLE_TICKS;
     }
+    let death = exp_box::before_penalty(ctx, who);
     let penalty_rate = crate::stats::death_penalty::apply_for(s, ctx, who, true, 0, false);
+    exp_box::create(ctx, who, death);
     let guild_war = world.0 == WI_WORLD_GUILDWAR;
     let gc1 = matches!(
         world.0,
@@ -671,7 +674,9 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
 /// table and revives with 30..80 % pools at the revival point (doc 16's `logout_while_dead`; the position is
 /// doc 15's `select_revival`). No message is sent. Installed as `LogoutStep::DeadLogout` by [`CombatLogout`].
 pub fn on_logout_dead(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
+    let death = exp_box::before_penalty(ctx, who);
     crate::stats::death_penalty::logout_while_dead(s, ctx, who);
+    exp_box::create(ctx, who, death);
 }
 
 /// The combat cleanups of the logout (15 §18.2): the enemies of a leaving player drop it, and a dead player pays

@@ -14082,10 +14082,14 @@ impl ::prost::Name for SpawnItem {
         "/flyff.v1.SpawnItem".into()
     }
 }
-#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SpawnCtrl {
     #[prost(message, optional, tag = "1")]
     pub obj: ::core::option::Option<ObjCommon>,
+    #[prost(string, tag = "100")]
+    pub exp_owner: ::prost::alloc::string::String,
+    #[prost(uint32, tag = "101")]
+    pub exp_left_ms: u32,
 }
 impl ::prost::Name for SpawnCtrl {
     const NAME: &'static str = "SpawnCtrl";

@@ -18,6 +18,7 @@ use super::pool::{set_fp_silent, set_hp_silent, set_mp_silent};
 use super::progression::emit_experience;
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::mover::Mover;
+use crate::world::ctrl::exp_box;
 use crate::world::logout::{LogoutHooks, LogoutStep};
 use flyff_common::WorldId;
 use flyff_common::math::Vec3;
@@ -233,7 +234,9 @@ impl std::fmt::Debug for StatsLogout {
 impl LogoutHooks for StatsLogout {
     fn step(&mut self, step: LogoutStep, svc: &mut Services, ctx: &mut GameCtx<'_>, p: PlayerRef) {
         if step == LogoutStep::DeadLogout {
+            let death = exp_box::before_penalty(ctx, p);
             logout_while_dead(svc, ctx, p);
+            exp_box::create(ctx, p, death);
         }
         if let Some(inner) = self.inner.as_mut() {
             inner.step(step, svc, ctx, p);

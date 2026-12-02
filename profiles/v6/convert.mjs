@@ -124,12 +124,13 @@ const MOVER_TEXTS = {
   MI_GUARDIAN: { szname: ['Guardian Npc', 'Guardian NPC', 'the later official English name (V15)'] },
   MI_CHAOGUARDIAN: { szname: ['ChaoGuardian Npc', 'Chaos Guardian NPC', 'the later official English name (V15)'] },
 };
-for (const [file, stem, idRe, textCols, ver, fixed, texts] of [
+for (const [file, stem, idRe, textCols, ver, fixed, texts, v15Rows] of [
   ['propMover.txt', 'PROPMOVER_TXT', /^MI_/, ['szname', 'szcomment'], false, MOVER_FIXED, MOVER_TEXTS],
-  ['propCtrl.txt', 'PROPCTRL_TXT', /^CI_/, ['szname', 'szcomment'], false],
+  // the EXP box came during 2006 (after the January data): its row, model and texts are V15's
+  ['propCtrl.txt', 'PROPCTRL_TXT', /^CI_/, ['szname', 'szcomment'], false, undefined, undefined, ['CI_EXPBOX']],
   ['propMotion.txt', 'PROPMOTION_TXT', /^MOT_/, ['szname', 'szdesc'], true],
 ]) {
-  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver, fixed, texts }, report.tables));
+  tables.push(convertNarrow(V6, V15, OUT, { file, stem, idRe, isDefined, textCols, ver, fixed, texts, v15Rows }, report.tables));
 }
 convertSkillAdd(V6, V15, OUT, report.tables);
 convertJob(V6, V15, OUT, report.tables);
@@ -260,6 +261,18 @@ report.notes.push(`taken from V15 as they are: ${fromV15.join(', ')}`);
 // keeps its own art in Theme/Default and Theme/English (sized for v6's windows)
 cpSync(findCi(V15, 'Theme'), join(OUT, 'Theme'), { recursive: true });
 report.notes.push('Theme/ taken from V15 (the UI art of the V15 window layouts)');
+
+// the EXP box (`CI_EXPBOX`, crates/flyff-game/src/world/ctrl/exp_box.rs): the model row after v6's last ctrl, the model and its texture
+{
+  const { text, bom } = read(findCi(V6, 'mdlDyna.inc'));
+  const row = read(findCi(V15, 'mdlDyna.inc')).text.split('\n').find((l) => /\bCI_EXPBOX\b/.test(l));
+  const last = text.match(/^.*\bCI_DUDKWARP4\b.*$/m)?.[0];
+  if (!row || !last || /\bCI_EXPBOX\b/.test(text)) throw new Error('mdlDyna.inc: the EXP box row does not fit');
+  write(join(OUT, 'mdlDyna.inc'), text.replace(last, () => `${last}\n${row}`), bom);
+  for (const f of ['Model/Ctrl_GenGhost.o3d', 'Model/Texture/Ctrl_GenGhost.dds'])
+    cpSync(findCi(V15, f), join(OUT, f), { recursive: true });
+  report.notes.push('the EXP box (CI_EXPBOX) taken from V15: propCtrl.txt and mdlDyna.inc rows, Ctrl_GenGhost.o3d, .dds');
+}
 
 // ---- 4. worlds: .rgn text and numeric ids ---------------------------------------------------------------------------
 // respawn lines: `respawnN <object type> <id> ...`; OT_ITEM 4 and OT_MOVER 5 hold item and mover ids

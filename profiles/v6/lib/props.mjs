@@ -154,6 +154,19 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
     });
     out.push((opts.ver ? ['6', ...cols] : cols).join('\t'));
   }
+  // rows the v6 file lacks, taken from V15 (`opts.v15Rows`: ids), their texts from V15's string table
+  for (const id of opts.v15Rows ?? []) {
+    const line = ref.text.split('\n').find((l) => l.split('\t')[0].trim() === id);
+    if (!line) throw new Error(`${opts.file}: V15 has no row ${id}`);
+    const strings = new Map(read(findCi(v15dir, `${opts.file}.txt`)).text.split('\n').map((l) => l.split('\t')));
+    out.push(
+      line
+        .split('\t')
+        .map((v) => (/^IDS_/.test(v.trim()) ? table.add(strings.get(v.trim()) ?? '') : v.trim()))
+        .join('\t'),
+    );
+    rows++;
+  }
   const unused = Object.entries(opts.texts ?? {}).flatMap(([id, cols]) =>
     Object.keys(cols)
       .filter((h) => !patched.some((x) => x.id === id && x.column === h))

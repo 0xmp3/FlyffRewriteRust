@@ -194,6 +194,8 @@ pub struct Worlds {
     pub(crate) ctrl_models: Arc<flyff_sim::collision::CtrlModelSet>,
     /// The seams of the ctrl code (trap skills, the psychic wall: doc 17).
     pub(crate) ctrl_hooks: ctrl::CtrlHookSlot,
+    /// The EXP boxes opened in this world phase: `(player, EXP)`, paid by `ctrl::exp_box::drain`.
+    pub(crate) exp_boxes_opened: Vec<(ObjId, i64)>,
     /// The TELE16 cool-downs per `(character, row)` (VR-063, 15 §10.7; in memory, not persisted).
     pub tele16_cooldowns: tele16::Cooldowns,
     /// The lap timer of the world frame (`flyff_world_phase_seconds`, WP-OPS-10): unarmed (a no-op) until the game

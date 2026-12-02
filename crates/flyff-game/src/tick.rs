@@ -1150,6 +1150,7 @@ impl Game {
         // doc 17: the deaths the hit frames caused (kill EXP, loot, quests ... need the services)
         let (services, mut ctx) = self.split();
         crate::combat::tick::finish(services, &mut ctx);
+        crate::world::ctrl::exp_box::drain(services, &mut ctx);
         // doc 21 §7.5 (WP-SOCIAL-17): the deaths of the siege fighters, their points and the server's own revival
         crate::social::siege::fight::drain_deaths(services, &mut ctx);
         // doc 22 §8 (task instances): the portal triggers and the layer changes the world phase noted (the entry

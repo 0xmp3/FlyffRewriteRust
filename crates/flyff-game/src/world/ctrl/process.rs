@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! 1. psychic wall: doc 17 (WorldHooks::process_ctrl); no CtrlProp: nothing
-//! 2. delete_at passed -> delete          open timer passed -> the exp box completes (EXP award: DROP)
+//! 2. delete_at passed -> delete          open timer passed -> the EXP box completes (paid by `exp_box::drain`)
 //! 3. four sub-frames (sim frames 4n .. 4n+3):
 //!      attribute HIT at the clock's frame (exact equality, o3d rule) -> _ProcessAction
 //!      end frame && trapped -> alpha
@@ -283,7 +283,7 @@ impl Worlds {
             return;
         };
         let id = c.core.id;
-        // the open timer (an exp box): the completion needs its player; the EXP award is dropped with the boxes
+        // the open timer (an exp box): the completion needs its player
         let timer_done = c.ready_at.is_some_and(|t| env.now.0 > t.0);
         let exp_player = c.exp_player;
         let attrs = self
@@ -343,6 +343,7 @@ impl Worlds {
             c.ready_at = None;
             c.action_done = true;
             c.alpha = true;
+            self.exp_boxes_opened.push((pid, c.exp));
         }
         sink.relay(pid, &EncodedMsg::new(0, pb::ExpBoxCoolTimeCancel {}));
     }

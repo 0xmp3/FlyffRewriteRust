@@ -12,6 +12,7 @@ import type { SpawnPlayer } from '../../../gen/proto/flyff/v1/world_pb';
 import { type FeatureModule, fullUi } from '../../common/module';
 import { addProbeMember } from '../../common/probe';
 import { formatTid } from '../../common/text';
+import { expBoxFrame, registerExpBox } from './expBox';
 import { sendExpStop } from './senders';
 import { createStatusView } from './view';
 import { type TargetEnv, targetFrameModel, type TargetInput } from '../targetFrame/model';
@@ -49,6 +50,8 @@ export const statusModule: FeatureModule = {
     const job = new Map<number, number>();
     const overrides: TargetOverrides = { level, job };
     const maxHpCache = new Map<number, { at: number; level: number; job: number; maxHp: number }>();
+
+    registerExpBox(fc);
 
     // another player's level and job follow `SetLevel` and `JobChanged` after the spawn
     fc.net.on('setLevel', (m, objId) => {
@@ -104,6 +107,12 @@ export const statusModule: FeatureModule = {
         target.set(null);
         return;
       }
+      const width = fullUi(ctx)?.scaler.get().virtual.width ?? 1024;
+      const box = expBoxFrame(ctx, rec, fc.texts, width);
+      if (box) {
+        target.set(box);
+        return;
+      }
       let input = targetInputOf(ctx, rec, overrides);
       if (!input) {
         target.set(null);
@@ -111,12 +120,11 @@ export const statusModule: FeatureModule = {
       }
       if (input.player && input.maxHp <= 0) input = { ...input, maxHp: playerMaxHp(input) };
       const s = selfStore.getState();
-      const ui = fullUi(ctx);
       const env: TargetEnv = {
         viewerAuth: s.authority,
         viewerLevel: s.level,
         additional: ctx.features.features.additional_target_info,
-        width: ui?.scaler.get().virtual.width ?? 1024,
+        width,
         gmInfo: (t) =>
           t.player
             ? ''
