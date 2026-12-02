@@ -30,6 +30,7 @@ export interface MemberFacts {
   readonly name: string;
   readonly level: number;
   readonly job: number;
+  readonly sex: number;
   /** `uLogin > 0`. */
   readonly online: boolean;
 }
@@ -46,6 +47,8 @@ export interface ViewFacts {
   /** `tables.guild.levels`: `[pxp, penya, max_member]` per level. */
   readonly levels: readonly (readonly number[])[];
   text(tid: number): string;
+  /** Before v7: the war tab writes "0 Win", "0 Lose", "0 Surrender" (v5 `wndguildtabwar.cpp`; the text ids came later). */
+  readonly early: boolean;
 }
 
 /** `GetMaxMemeber( level )`: the member limit of a guild level (row `level - 1`), 0 outside the table. */
@@ -77,6 +80,7 @@ export function memberRows(f: ViewFacts): GuildMemberRow[] {
       level: c?.level ?? 1,
       job,
       jobType: f.jobType(job),
+      sex: c?.sex ?? 0,
       online: (f.presence(id) ?? 0) > 0 || c?.online === true,
       givePxp: m.givePxp,
       giveGold: m.giveGold,
@@ -105,9 +109,15 @@ export function warView(f: ViewFacts): GuildWarView {
     win: b.win,
     lose: b.lose,
     surrender: b.surrender,
-    winText: formatTemplate(f.text(TID_GAME_GUILD_WAR_DATA_WIN), [b.win]),
-    loseText: formatTemplate(f.text(TID_GAME_GUILD_WAR_DATA_LOSE), [b.lose]),
-    surrenderText: formatTemplate(f.text(TID_GAME_GUILD_WAR_DATA_SURRENDER), [b.surrender]),
+    winText: f.early
+      ? `${String(b.win)} Win`
+      : formatTemplate(f.text(TID_GAME_GUILD_WAR_DATA_WIN), [b.win]),
+    loseText: f.early
+      ? `${String(b.lose)} Lose`
+      : formatTemplate(f.text(TID_GAME_GUILD_WAR_DATA_LOSE), [b.lose]),
+    surrenderText: f.early
+      ? `${String(b.surrender)} Surrender`
+      : formatTemplate(f.text(TID_GAME_GUILD_WAR_DATA_SURRENDER), [b.surrender]),
     startAt,
   };
 }

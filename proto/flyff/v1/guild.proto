@@ -251,11 +251,12 @@ message GuildContributionReq {
   option (flyff.dir) = DIRECTION_C2S;
   option (flyff.doc) = "21";
   option (flyff.milestone) = "M6";
-  // dropped: cbPxpCount (u8, unused by the original)
   // penya to donate; > 0 selects the penya donation
   sint32 gold = 1 [(flyff.legacy_type) = "i32 nGold"];
   // true = donate every usable gem stack (used when gold <= 0)
   bool item_flag = 2 [(flyff.legacy_type) = "u8 cbItemFlag"];
+  // true = donate the full PXP bar, one point (before v7; comes before the two others, ignored later)
+  bool pxp = 3 [(flyff.legacy_type) = "u8 cbPxpCount"];
 }
 
 // legacy NW_GUILDNOTICE 0xF000B012 (C2S): set the guild notice (ref/07a section 15.9, Plan/21 section 5.7).

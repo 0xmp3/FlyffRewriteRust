@@ -68,7 +68,7 @@ export interface GuildSenders {
   /** `SendGuildLogo( logo )`. */
   logo(logo: number): void;
   /** `SendGuildContribution( cbPxpCount, gold, cbItemFlag )`. */
-  contribution(gold: number, itemFlag: boolean): void;
+  contribution(gold: number, itemFlag: boolean, pxp?: boolean): void;
   /** `SendGuildNotice( notice )`. */
   notice(notice: string): void;
   /** `SendCreateGuildCloak()`. */
@@ -164,11 +164,11 @@ export function guildSenders(send: Send): GuildSenders {
       // legacy-send: SendGuildLogo
       send({ case: 'guildLogoReq', value: create(GuildLogoReqSchema, { logo }) });
     },
-    contribution(gold, itemFlag) {
+    contribution(gold, itemFlag, pxp = false) {
       // legacy-send: SendGuildContribution
       send({
         case: 'guildContributionReq',
-        value: create(GuildContributionReqSchema, { gold, itemFlag }),
+        value: create(GuildContributionReqSchema, { gold, itemFlag, pxp }),
       });
     },
     notice(notice) {

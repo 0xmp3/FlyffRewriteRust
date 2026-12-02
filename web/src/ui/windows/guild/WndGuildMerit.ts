@@ -8,6 +8,7 @@ import {
   APP_GUILD_MERIT1,
   WIDC_BUTTON1,
   WIDC_BUTTON2,
+  WIDC_CHECK1,
   WIDC_CHECK2,
   WIDC_EDIT1,
   WIDC_LISTBOX1,
@@ -126,7 +127,9 @@ export class WndGuildMerit extends WndNeuz {
   /** `WIDC_BUTTON1` / Enter: contribute and close. */
   ok(): void {
     const penya = atoiPenya(this.#edit?.getString() ?? '');
-    this.#request.submit(penya, this.#checked);
+    // `WIDC_CHECK1` ("Contribute PXP") is only in the 2006 `APP_GUILD_MERIT`, which the v6 converter writes under this id
+    const pxp = (this.getDlgItem<Button>(WIDC_CHECK1)?.getCheck() ?? 0) !== 0;
+    this.#request.submit(penya, this.#checked, pxp);
     this.destroy();
   }
 

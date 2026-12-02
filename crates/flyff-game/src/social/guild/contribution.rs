@@ -8,6 +8,9 @@
 //! call tells the members with `GuildContributionNtf` - except when the guild is still unnamed (KEEP-QUIRK KQ-39 c:
 //! state and persistence change, nothing is sent).
 //!
+//! **Before v7** (v5 `CDPSrvr::OnGuildContribution`, `DPSrvr.cpp:2605`): `pxp` gives the full PXP bar of the player for one
+//! point and empties it. (A gem was worth one point there; every gem of the 2006 data has level 1, so the formula gives the same.)
+//!
 //! **Kill contribution**: [`kill_hook`] (`DeathHooks.guild_kill`) adds `gameplay.guild_kill_contri` PXP for EVERY
 //! kill by a guild member, any victim, not gated by `events.guild_bank` (as the original), persisted as the two single
 //! ops `UpsertGuild` + `UpsertGuildMember`: no snapshot, no log row, no audit.
@@ -133,6 +136,23 @@ struct Call {
     after: ContribState,
 }
 
+/// The contribution rules of v5 (PXP exists).
+fn early(ctx: &GameCtx<'_>) -> bool {
+    flyff_rules::skill_exp::uses_skill_exp(ctx.cfg.rules.gameplay.game_version)
+}
+
+/// `GetExp2() >= GetMaxExp2()`: the PXP bar of the player is full.
+fn pxp_full(ctx: &GameCtx<'_>, who: PlayerRef) -> bool {
+    let Some(m) = ctx.player(who) else {
+        return false;
+    };
+    let cap = usize::try_from(m.mv.level)
+        .ok()
+        .and_then(|l| ctx.data.exp.character.get(l))
+        .map_or(0, |r| r.exp2);
+    cap > 0 && m.player().is_some_and(|p| p.progression.pxp >= cap)
+}
+
 /// The gem stacks of an inventory in slot order that give contribution points: `(slot, count, value)` with
 /// `value = ((item level + 1) / 2) * count` (usable `IK3_GEM` stacks only).
 fn gem_stacks(ctx: &GameCtx<'_>, who: PlayerRef) -> Vec<(StorageId, u16, u32)> {
@@ -185,7 +205,20 @@ pub fn on_guild_contribution(
     let mut calls: Vec<Call> = Vec::new();
     let mut paid_gold = 0_u32;
     let mut stacks: Vec<(StorageId, u16)> = Vec::new();
-    if m.gold > 0 {
+    let mut paid_pxp = false;
+    if m.pxp && early(ctx) {
+        if pxp_full(ctx, who)
+            && let Some((after, level_up)) = add_to(&state, 1, 0, table)
+        {
+            paid_pxp = true;
+            calls.push(Call {
+                pxp: 1,
+                penya: 0,
+                level_up,
+                after,
+            });
+        }
+    } else if m.gold > 0 {
         let have = ctx
             .player(who)
             .and_then(|mv| mv.player())
@@ -223,6 +256,16 @@ pub fn on_guild_contribution(
         return;
     }
     // ---- the commit block ----
+    if paid_pxp {
+        let mut out = crate::stats::out::Out::new();
+        if let Some(m) = ctx.worlds.player_mut(who.0) {
+            if let Some(p) = m.player_mut() {
+                p.progression.pxp = 0;
+            }
+            crate::stats::progression::emit_experience(m, &mut out);
+        }
+        out.flush(ctx, who.0);
+    }
     if paid_gold > 0 {
         crate::item::gold::add_gold(svc, ctx, who, -i64::from(paid_gold), true);
     }

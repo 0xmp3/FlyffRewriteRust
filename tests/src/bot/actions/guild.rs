@@ -127,6 +127,7 @@ impl Bot {
             pb::GuildContributionReq {
                 gold,
                 item_flag: false,
+                pxp: false,
             },
         )
         .await

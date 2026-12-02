@@ -3934,6 +3934,8 @@ pub struct GuildContributionReq {
     pub gold: i32,
     #[prost(bool, tag = "2")]
     pub item_flag: bool,
+    #[prost(bool, tag = "3")]
+    pub pxp: bool,
 }
 impl ::prost::Name for GuildContributionReq {
     const NAME: &'static str = "GuildContributionReq";

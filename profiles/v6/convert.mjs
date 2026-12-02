@@ -37,6 +37,8 @@ const OUT = join(HOME, 'overrides');
 
 if (!existsSync(V6)) throw new Error(`no v6 Resource at ${V6}`);
 if (!existsSync(V15)) throw new Error(`no V15 Resource at ${V15}`);
+// the bot tests set FLYFF_RESOURCE to the v6 data: stop before the old overrides are deleted
+if (resolve(V15) === resolve(V6)) throw new Error(`the V15 Resource is the v6 one (${V15}): unset FLYFF_RESOURCE or pass --v15`);
 // the overrides folder is generated: rebuilt from scratch on every run
 if (existsSync(OUT)) rmSync(OUT, { recursive: true, force: true });
 

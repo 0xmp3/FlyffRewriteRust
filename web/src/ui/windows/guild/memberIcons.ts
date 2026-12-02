@@ -34,6 +34,30 @@ export const COL = {
   alias: SX + 264,
 } as const;
 
+/**
+ * The columns before v7 (v5 `wndguildtabmember.cpp:75-176`): the marks and hats of `icon_IconMessenger.inc`, `sx - 5`, `sx + 50`, the texts at 95, 135 and
+ * 220; every text black (the selected row blue), the hat of an offline member tinted, the name not cut.
+ */
+export const EARLY_COL = {
+  rank: SX - 5,
+  hat: SX + 50,
+  level: SX + 95,
+  name: SX + 135,
+  alias: SX + 220,
+} as const;
+/** The marks of a member level are 17 px apart. */
+export const EARLY_MARK_PITCH = 17;
+
+/** `43 + rank + 6` of `icon_IconMessenger.inc`: one for the master, `cls + 1` for the others. */
+export function earlyRankMarks(rank: number, cls: number): RankMark[] {
+  if (!Number.isInteger(rank) || rank < 0 || rank > 4) return [];
+  const n = rank === 0 ? 1 : Math.max(1, Math.min(3, Math.trunc(cls) + 1));
+  return Array.from({ length: n }, (_, j) => ({
+    sprite: 49 + rank,
+    x: EARLY_COL.rank + j * EARLY_MARK_PITCH,
+  }));
+}
+
 /** The vertical offsets of the pictures against the text (`sy - 4` for the rank marks, `sy - 3` for the job marks). */
 export const RANK_DY = -4;
 export const JOB_DY = -3;

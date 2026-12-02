@@ -49,6 +49,8 @@ export interface GuildMemberRow {
   readonly job: number;
   /** `prj.m_aJob[job].dwJobType` (the comparators group by it). */
   readonly jobType: number;
+  /** 0 male, 1 female (the hats of the 2006 list). */
+  readonly sex: number;
   /** `uLogin > 0`, or the presence overlay of `GuildGameJoin` / `GuildGameLogin`. */
   readonly online: boolean;
   /** `m_dwGivePxpCount`. */
@@ -205,6 +207,8 @@ export interface GuildPorts {
   readonly view: ViewSource<GuildView>;
   readonly power: ViewSource<PowerView>;
   readonly actions: GuildActions;
+  /** Before v7: the 2006 guild window (four tabs, the member list of v5). */
+  early(): boolean;
   /** The wall clock in unix seconds (the time left of the war tab). */
   now(): number;
 }
@@ -274,8 +278,11 @@ export interface MeritRequest {
   gems(): readonly InventoryItem[];
   /** `SetExtra( n )`: reserves `extra` pieces of a stack (0 releases it). */
   reserve(objId: number, extra: number): void;
-  /** OK / Enter: the penya typed (`atoi`, never below 0) and whether the gems are contributed; the caller pre-checks and sends `SendGuildContribution`. */
-  submit(penya: number, gems: boolean): void;
+  /**
+   * OK / Enter: the penya typed (`atoi`, never below 0), whether the gems and (only the 2006 window, `WIDC_CHECK1`) the PXP bar are contributed; the caller pre-checks
+   * and sends `SendGuildContribution`.
+   */
+  submit(penya: number, gems: boolean, pxp: boolean): void;
   closed?(): void;
 }
 

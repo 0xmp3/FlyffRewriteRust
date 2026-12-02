@@ -101,7 +101,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     Character creation and selection (scenario `create-char-v6`): the 2006 `APP_CREATE_CHAR`, **no bank PIN** (it came with v15, `__2ND_PASSWORD_SYSTEM`): the
     character starts with "0000" and the first visit to the bank asks for a new one (`flyff_rules::pin::creation_pin`, bot test `v6_bank_pin`). It starts with the
     first hair and face (V15: random). The selection writes "Empty" and has no green fill behind the selected slot (v5).
-  - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
+    The guild windows (scenario `guild-v6`): the 2006 `APP_GUILD` (352 x 368) with four tabs (no agit page), the member list of v5 (plain headers, character order, the marks
+    and hats of `icon_IconMessenger.inc`), "0 Win / 0 Lose / 0 Surrender", the naming, invitation (without the guild's name), logo and bank windows (no log, no dragon cloak).
+    The contribution window is the 2006 `APP_GUILD_MERIT` under `APP_GUILD_MERIT1`: its **PXP box** gives a full PXP bar for one guild point and empties the bar (v5
+    `OnGuildContribution`; `GuildContributionReq.pxp`, ignored from v7 on; bot test `v6_guild_pxp`). Long captions are cut at their boxes, as the original clips them.
+  - **Not done:** the ranking boards (`APP_RANK_*`, three bankers offer them), the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
   `dwSkillReady` as `dwCastingTime`, `DST_BLOCK` (defined nowhere, v6 included) written as no stat.

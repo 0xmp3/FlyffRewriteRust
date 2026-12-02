@@ -24,6 +24,7 @@ import {
 import {
   TID_GAME_CANNT_USE_GLOG,
   TID_GAME_EQUIPPUT,
+  TID_GAME_GUILDMERITLOWPXP,
   TID_GAME_GUILD_APPELLATIONDOWN,
   TID_GAME_GUILD_APPELLATIONUP,
   TID_GAME_GUILD_CLASSDOWN,
@@ -85,6 +86,7 @@ import { menuOf } from '../npc/menuModule';
 import { type GuildEnvSeams, type GuildFeature, setGuildOf } from './api';
 import type { LogEntry, LogEnv } from './bankLog';
 import { registerGuildProbe } from './probe';
+import { hasV7Client } from '../../game/versionFeatures';
 import { canContribute, gemPoints, type GemStack, meritResultTid } from './contribution';
 import { checkGuildName, checkNickname, checkSalary, noticeFits, warTargetOk } from './names';
 import { PowerDraft } from './power';
@@ -186,6 +188,8 @@ function registerGuild(fc: FeatureContext): GuildFeature {
 
   // ---- the facts the reducers and the views read -------------------------------------------------------------------------------------------
 
+  const early = (): boolean => !hasV7Client(ctx.features.gameplay.game_version);
+
   const env = (): GuildEnv => ({
     selfId: selfId(),
     nameOf: (id) => playerData.get(id)?.name ?? '',
@@ -212,12 +216,15 @@ function registerGuild(fc: FeatureContext): GuildFeature {
     selfId: selfId(),
     member: (id) => {
       const e = playerData.get(id);
-      return e ? { name: e.name, level: e.level, job: e.job, online: e.online } : undefined;
+      return e
+        ? { name: e.name, level: e.level, job: e.job, sex: e.sex, online: e.online }
+        : undefined;
     },
     presence: presenceOf,
     jobType: (job) => ctx.data?.job(job)?.type ?? 0,
     levels: levels(),
     text,
+    early: early(),
   });
 
   // ---- the power draft and the views --------------------------------------------------------------------------------------------------------
@@ -439,11 +446,25 @@ function registerGuild(fc: FeatureContext): GuildFeature {
   };
 
   /** `CWndGuildMerit::OnChildNotify( WIDC_BUTTON1 )`: the pre-checks, then `GuildContributionReq`. */
-  const contribute = (penya: number, gems: boolean): void => {
+  const contribute = (penya: number, gems: boolean, pxp: boolean): void => {
     const g = contributionGuild();
     if (!g) return;
     const rec = myRecord();
     const member = rec ? { givePxp: rec.givePxp, giveGold: rec.giveGold } : null;
+    if (pxp) {
+      // v5: only a full bar, one point (the server empties the bar)
+      const s = ctx.stores.selfStore.getState();
+      const cap = ctx.bundles.get('tables')?.exp.character[s.level]?.[1] ?? 0;
+      if (cap <= 0 || s.pxp < cap) say(TID_GAME_GUILDMERITLOWPXP);
+      else {
+        const r = canContribute(g, member, 1, 0);
+        if (r === 'ok') senders.contribution(0, false, true);
+        else {
+          const tid = meritResultTid(r);
+          if (tid !== 0) say(tid);
+        }
+      }
+    }
     if (penya > 0) {
       const r = canContribute(g, member, 0, penya);
       if (r === 'ok') senders.contribution(penya, false);
@@ -1177,7 +1198,13 @@ function registerGuild(fc: FeatureContext): GuildFeature {
 
   // ---- the windows -------------------------------------------------------------------------------------------------------------------------------
 
-  const ports: GuildPorts = { view, power: powerView, actions, now: nowUnix };
+  const ports: GuildPorts = {
+    view,
+    power: powerView,
+    actions,
+    early,
+    now: nowUnix,
+  };
   const installed = new WeakSet<object>();
   const ensureUi = (): void => {
     const ui = fullUi(ctx);

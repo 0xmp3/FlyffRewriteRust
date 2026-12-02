@@ -130,6 +130,7 @@ export const NULL_GUILD_PORTS: { guild: GuildPorts } = {
     view: constantView(EMPTY_GUILD_VIEW),
     power: constantView(EMPTY_POWER_VIEW),
     actions: NO_ACTIONS,
+    early: () => false,
     now: () => Math.floor(Date.now() / 1000),
   },
 };

@@ -31,6 +31,8 @@ import type { GuildActions, GuildMemberRow, GuildView } from './ports';
 const ID_LIST = 0x7f11;
 /** The right edge of the list control: the docked bar sits at 376..391 of the page (the original put it 25 px from the right edge of the tab page). */
 const LIST_RIGHT = 391;
+/** v5 `OnSize`: the bar at `right - 40 .. right - 25` of the 332 px page. */
+const EARLY_LIST_RIGHT = 307;
 /** The bottom edge of the list control (the original left 10 px below). */
 const LIST_BOTTOM = 296;
 
@@ -49,6 +51,8 @@ export interface MemberPageDeps {
   readonly getText: (tid: number) => string;
   /** The popup of the right click (`m_wndMenu.CreateMenu( this )`). */
   readonly menu: MoverMenu | null;
+  /** The page of v5 (`APP_GUILD_TABMEMBER`, 332 x 300): plain headers, no sorting (character id order), the columns of `EARLY_COL`. */
+  readonly early: boolean;
 }
 
 export class GuildMemberPage extends CodePage {
@@ -83,16 +87,24 @@ export class GuildMemberPage extends CodePage {
     super.onInitialUpdate();
     const size = this.getClientRect(false);
     this.#list = this.addControl(
-      new GuildMemberList({
-        context: (id, at) => {
-          this.#openMenu(id, at);
+      new GuildMemberList(
+        {
+          context: (id, at) => {
+            this.#openMenu(id, at);
+          },
+          hover: (row, at) => {
+            this.#hover(row, at);
+          },
         },
-        hover: (row, at) => {
-          this.#hover(row, at);
-        },
-      }),
+        this.#deps.early,
+      ),
       ID_LIST,
-      rect(0, LIST_TOP, Math.min(LIST_RIGHT, size.r), Math.min(LIST_BOTTOM, size.b)),
+      rect(
+        0,
+        LIST_TOP,
+        Math.min(this.#deps.early ? EARLY_LIST_RIGHT : LIST_RIGHT, size.r),
+        Math.min(LIST_BOTTOM, size.b),
+      ),
     );
     this.#list.setMembers(this.#shown);
   }
@@ -100,7 +112,7 @@ export class GuildMemberPage extends CodePage {
   /** `UpdateData`: the rows of the view, sorted in the direction of the last click (the member level before any click). */
   apply(v: GuildView): void {
     this.#raw = v.members;
-    this.#shown = this.#sort.sortRebuild(this.#raw);
+    this.#shown = this.#deps.early ? this.#raw : this.#sort.sortRebuild(this.#raw);
     this.#list?.setMembers(this.#shown);
   }
 

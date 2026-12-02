@@ -14,6 +14,8 @@ import { ControlHost } from '../../wnd/FrameWindowView';
 import type { GuildMemberList } from './GuildMemberList';
 import {
   COL,
+  EARLY_COL,
+  earlyRankMarks,
   cutMemberName,
   JOB_DY,
   memberJobMarks,
@@ -24,26 +26,30 @@ import {
   rankMarks,
   TEXT_COLOR,
 } from './memberIcons';
+import { hatSprite } from '../messenger/earlyIcons';
+import { MESSENGER_ICON_ATLAS } from './GuildAppPage';
 import type { GuildMemberRow } from './ports';
 
 /** The id of the SVG filter that multiplies the colour by (255, 100, 100). */
 export const OFFLINE_FILTER_ID = 'flyff-guild-offline-tint';
 
-/** One sprite of `icon_PlayerData.inc`, cut out of its texture at natural size. */
+/** One sprite of `icon_PlayerData.inc` (or `atlas`), cut out of its texture at natural size. */
 function AtlasIcon({
   env,
   sprite,
   x,
   y,
   tint,
+  atlas = PLAYER_DATA_ATLAS,
 }: {
   env: WndEnv;
+  atlas?: string;
   sprite: number | null;
   x: number;
   y: number;
   tint: boolean;
 }) {
-  const dto = sprite === null ? undefined : env.host.bundles.atlases?.atlases[PLAYER_DATA_ATLAS];
+  const dto = sprite === null ? undefined : env.host.bundles.atlases?.atlases[atlas];
   const tex = useSprite(env, dto?.texture ?? null);
   const s = sprite === null ? undefined : dto?.sprites[sprite];
   if (!s || typeof tex !== 'object') return null;
@@ -130,17 +136,67 @@ const Row = memo(function Row({
   );
 });
 
+/** A row of the member page before v7 (v5 `CWndGuildTabMember::OnDraw`). */
+const EarlyRow = memo(function EarlyRow({
+  env,
+  row,
+  y,
+  width,
+  selected,
+}: {
+  env: WndEnv;
+  row: GuildMemberRow;
+  y: number;
+  width: number;
+  selected: boolean;
+}) {
+  const color = selected ? TEXT_COLOR.selected : TEXT_COLOR.online;
+  return (
+    <div
+      data-testid="guild-row"
+      data-id={row.id}
+      data-selected={selected}
+      data-online={row.online}
+      style={{ position: 'absolute', left: 0, top: y, width, height: ROW_PITCH }}
+    >
+      {earlyRankMarks(row.rank, row.cls).map((m, i) => (
+        <AtlasIcon
+          key={i}
+          env={env}
+          sprite={m.sprite}
+          x={m.x}
+          y={RANK_DY}
+          tint={false}
+          atlas={MESSENGER_ICON_ATLAS}
+        />
+      ))}
+      <AtlasIcon
+        env={env}
+        sprite={hatSprite(row.job, row.sex, false)}
+        x={EARLY_COL.hat}
+        y={JOB_DY}
+        tint={!row.online}
+        atlas={MESSENGER_ICON_ATLAS}
+      />
+      <Text x={EARLY_COL.level} text={String(row.level)} color={color} />
+      <Text x={EARLY_COL.name} text={row.name} color={color} />
+      <Text x={EARLY_COL.alias} text={row.alias} color={color} />
+    </div>
+  );
+});
+
 export function GuildMemberListView({ control }: { control: GuildMemberList }) {
   const s = useSyncExternalStore(control.state.subscribe, control.state.get);
   const w = control.rectWindow;
   const c = control.rectClient;
   const [first, last] = visibleRows(s.scroll, s.page, s.rows.length);
+  const RowView = control.early ? EarlyRow : Row;
   const rows = [];
   for (let i = first; i < last; i += 1) {
     const row = s.rows[i];
     if (!row) continue;
     rows.push(
-      <Row
+      <RowView
         key={row.id}
         env={control.env}
         row={row}

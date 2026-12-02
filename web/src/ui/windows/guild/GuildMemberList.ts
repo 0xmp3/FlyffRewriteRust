@@ -25,8 +25,10 @@ export interface GuildMemberListHooks {
 
 export class GuildMemberList extends RowList<GuildMemberRow, GuildMemberListState> {
   readonly #hooks: GuildMemberListHooks;
+  /** The rows of v5 (`EarlyRow` of the view). */
+  readonly early: boolean;
 
-  constructor(hooks: GuildMemberListHooks) {
+  constructor(hooks: GuildMemberListHooks, early = false) {
     super(
       { pitch: ROW_PITCH, top: 0, inset: 0, bar: true, frame: false },
       {
@@ -40,6 +42,7 @@ export class GuildMemberList extends RowList<GuildMemberRow, GuildMemberListStat
       },
     );
     this.#hooks = hooks;
+    this.early = early;
     this.view = viewOf<GuildMemberList>(GuildMemberListView);
   }
 

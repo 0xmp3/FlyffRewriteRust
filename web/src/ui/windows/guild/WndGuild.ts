@@ -1,6 +1,7 @@
 // `WndGuild` (`CWndGuild`, `src:_Interface/WndGuild.cpp:20-170`, ref/22 §17 J, Plan/42 §19.4 J, 45 §23; WP-UI-45): `APP_GUILD` (448 x 368, hotkey G), the tab host of the guild.
 // One tab control (`WIDC_TABCTRL1`) with five pages in the order of the original: information (`GuildInfoPage`), members (`GuildMemberPage`), appellation (`GuildAppPage`),
 // war (`GuildWarPage`) and - as in the original's `__GUILD_HOUSE` build - the agit page (`GuildPowerPage`). The window opens blank for a player without a guild and
+// Before v7 (`GuildPorts.early`, the 2006 `APP_GUILD`, 352 x 368) there are four tabs: no agit page, and the member page of v5 (`APP_GUILD_TABMEMBER`).
 // rebuilds every page on any change of the view (`UpdateDataAll`); it centres itself. The shell draws views and sends actions (`GuildPorts`); the decisions are the feature's.
 
 import {
@@ -8,6 +9,7 @@ import {
   APP_GUILD_TABAPPELLATION,
   APP_GUILD_TABGUILDWAR,
   APP_GUILD_TABINFO,
+  APP_GUILD_TABMEMBER,
   APP_GUILD_TABMEMBER_EX,
   APP_GUILD_TAPPOWER,
   WIDC_TABCTRL1,
@@ -90,6 +92,7 @@ export class WndGuild extends WndNeuz {
     const tab = this.getDlgItem<TabCtrl>(WIDC_TABCTRL1);
     if (tab) {
       this.#tab = tab;
+      const early = d.ports.early();
       const menu = new MoverMenu();
       menu.attach(this);
       this.#menu = menu;
@@ -102,17 +105,15 @@ export class WndGuild extends WndNeuz {
         tooltip: d.tooltip,
         getText: d.getText,
         menu,
+        early,
       });
-      member.attach(tab, APP_GUILD_TABMEMBER_EX);
+      member.attach(tab, early ? APP_GUILD_TABMEMBER : APP_GUILD_TABMEMBER_EX);
       const war = new GuildWarPage({ actions: d.ports.actions, now: () => d.ports.now() });
       war.attach(tab, APP_GUILD_TABGUILDWAR);
-      const power = new GuildPowerPage(d.ports.actions);
-      power.attach(tab, APP_GUILD_TAPPOWER);
       this.#info = info;
       this.#app = app;
       this.#member = member;
       this.#war = war;
-      this.#power = power;
       tab.insertItem(GUILD_TAB.info, { text: d.getText(TID_GAME_TOOLTIP_GUILDINFO), page: info });
       tab.insertItem(GUILD_TAB.member, {
         text: d.getText(TID_GAME_TOOLTIP_GUILDMEMBER),
@@ -123,7 +124,12 @@ export class WndGuild extends WndNeuz {
         page: app,
       });
       tab.insertItem(GUILD_TAB.war, { text: d.getText(TID_GAME_TOOLTIP_GUILDWAR), page: war });
-      tab.insertItem(GUILD_TAB.agit, { text: d.getText(TID_GAME_TOOLTIP_AGIT), page: power });
+      if (!early) {
+        const power = new GuildPowerPage(d.ports.actions);
+        power.attach(tab, APP_GUILD_TAPPOWER);
+        this.#power = power;
+        tab.insertItem(GUILD_TAB.agit, { text: d.getText(TID_GAME_TOOLTIP_AGIT), page: power });
+      }
       tab.setCurSel(this.#restoreTab);
     }
     this.#apply(d.ports.view.get());

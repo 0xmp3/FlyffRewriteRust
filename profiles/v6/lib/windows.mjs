@@ -16,6 +16,16 @@ export const V6_WINDOWS = new Map([
   ['APP_COMMUNICATION_CHAT', 'APP_COMMUNICATION_CHAT'],
   ['APP_QUEST', 'APP_QUEST_EX_LIST'],
   ['APP_CREATE_CHAR', 'APP_CREATE_CHAR'],
+  ['APP_GUILD', 'APP_GUILD'],
+  ['APP_GUILD_TABINFO', 'APP_GUILD_TABINFO'],
+  ['APP_GUILD_TABMEMBER', 'APP_GUILD_TABMEMBER'],
+  ['APP_GUILD_TABAPPELLATION', 'APP_GUILD_TABAPPELLATION'],
+  ['APP_GUILD_TABGUILDWAR', 'APP_GUILD_TABGUILDWAR'],
+  ['APP_GUILDNAME', 'APP_GUILDNAME'],
+  ['APP_GUILD_INVATE', 'APP_GUILD_INVATE'],
+  ['APP_GUILD_SETLOGO', 'APP_GUILD_SETLOGO'],
+  ['APP_GUILD_BANK', 'APP_GUILD_BANK'],
+  ['APP_GUILD_MERIT', 'APP_GUILD_MERIT1'], // with the PXP box, which V15's window dropped
   ['APP_OPTIONEX', 'APP_OPTIONEX'],
   ['APP_OPTEX_AV', 'APP_OPTEX_AV'],
   ['APP_OPTEX_ETC', 'APP_OPTEX_ETC'],
@@ -68,6 +78,7 @@ export const V6_ART = [
   ['English', 'WndCharacter2.tga'],
   ['English', 'WndPVP.tga'],
   ['Default', 'WndTrade.tga'], // narrower penya fields
+  ['Default', 'WndGuildBank.tga'], // no slot grid painted in
   ['Default', 'ButtChatTroupe.BMP'], // "Troupe", the old word for the party
 ];
 
