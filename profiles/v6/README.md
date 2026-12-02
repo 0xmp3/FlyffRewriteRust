@@ -85,7 +85,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     says "Not Working yet.." as it did. The tab captions are left-aligned before v7 in every window (v5 `CWndTabCtrl::OnDraw`). No housing
     entry in the friend menu before v13.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
-    drawn). The state names are the January texts ("Not Available."); the later stills have "AFK" (open question in HANDOFF).
+    drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
   `dwSkillReady` as `dwCastingTime`, `DST_BLOCK` (defined nowhere, v6 included) written as no stat.
 - **Self-checks** at the end: known English texts must land in their tables, or the run fails.
