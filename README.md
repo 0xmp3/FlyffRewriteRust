@@ -184,7 +184,7 @@ pnpm --dir web typecheck
 pnpm --dir web lint
 ```
 
-This distribution contains only the game sources and the tools needed to build them and generate data. Test suites, fixtures, demo pages, internal tracking tools, and private configurations are excluded. Some code comments still reference historical design documents that are not included.
+This distribution contains only the game sources and the tools needed to build them and generate data. The original test suites, fixtures, demo pages, internal tracking tools, and private configurations are excluded; this fork adds bot tests of its game rules in `tests/` (see [Credits](#credits)). Some code comments still reference historical design documents that are not included.
 
 ## Repository layout
 
@@ -198,6 +198,7 @@ This distribution contains only the game sources and the tools needed to build t
 | `crates/flyff-assets`, `crates/flyff-data`, `crates/flyff-formats`, `crates/flyff-vfs`, `crates/flyff-script` | Game data loading and conversion |
 | `crates/flyff-common`, `crates/flyff-proto`, `crates/flyff-wasm` | Shared types, protocol, and WASM interface |
 | `web/` | Browser client, interface, and administration |
+| `tests/` | Rule tests with a headless bot (they need separately supplied game data) |
 | `content/` | NPC scripts, supplemental quests, and sample quiz |
 | `proto/`, `schemas/` | Network protocol and data schemas |
 | `xtask/`, `tools/` | Building, generation, and verification |
@@ -209,6 +210,15 @@ Generated protocol, constant, and schema files are retained because they are req
 Open an issue or pull request on [Laarm/FlyffRewriteRust](https://github.com/Laarm/FlyffRewriteRust). Describe the behavior involved, reproduction steps, and checks performed. Keep dependency lockfiles.
 
 Do not attach player databases, logs containing personal data, deployment secrets, or archives of original assets.
+
+## Credits
+
+This project is the work of **GravityLizard**, the original author of FlyffRewriteRust. This fork builds on it and, with their permission, also uses parts of their fuller, unpublished source:
+
+- the in-process test server and the headless protocol bot in [`tests/`](tests) (`server.rs`, `bot/`, `http.rs`, `ws.rs`);
+- the projected shadows and the round shadow fixes of the web client ([`web/src/render/shadows`](web/src/render/shadows) and the code that uses them).
+
+Thank you!
 
 ## License
 
