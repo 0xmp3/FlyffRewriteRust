@@ -1,8 +1,8 @@
 // Hidden-tab behaviour (Plan/40 section 10.5, PL-014, WP-CLIENT-10 loop side): when the tab is hidden rAF
 // stops, so a background pump keeps the session alive: it drains the network, steps the sim (with the same
 // backlog cap) and lets the move reporter and audio director keep running, but never renders, uploads or
-// publishes. The pump is triggered by a timer (browsers throttle it to >= 1 s and, after minutes, to once a
-// minute) AND by every inbound frame (network events are not throttled), rate-limited to one pump per
+// publishes. The pump is triggered by a timer (a worker's, `workers/ticker.ts`: browsers throttle the page's own to >= 1 s
+// and, after minutes, to once a minute) AND by every inbound frame (network events are not throttled), rate-limited to one pump per
 // 250 ms (<= 4 Hz). On return one immediate pump runs, remote movers snap, the clock is re-synced and the
 // publishers flush; rAF resumes by itself.
 

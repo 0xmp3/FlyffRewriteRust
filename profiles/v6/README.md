@@ -198,6 +198,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     `web/src/features/pvp/pkEnemies.ts`.
   - **"Automatic P.K Mode"** (Options, Game tab; `FREEPK_MODE`): no Ctrl needed to attack an innocent in a penalty zone
     (a private shop still needs it). V15 hides the row; before v8 it stays.
+  - **Ctrl + click starts the auto-attack** at once (V15 `#if __VER < 8`; v8 removed it). Without it a Ctrl click landed one
+    hit and the second click started the auto-attack.
+  - **A chaotic killer loses little more** (`IncSlaughterPoint`, `CHAO_AND_NORMAL`): 5 at ColdHearted, 3 at Brutal, 1 at Death
+    per innocent in a penalty zone, and nothing for the attack itself. Original, confirmed in the v5 source.
   - **No first strike for 10 s** after a duel (both players) or a guild war (`SetPKTargetLimit`): only chaotics and the
     opponents of a running session can be hit. v5 has it for party duels and wars, V15's pre-v8 code for solo duels too
     (that one is used).

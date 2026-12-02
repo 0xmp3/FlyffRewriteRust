@@ -210,6 +210,17 @@ export class WorldClicks implements WorldHandlers {
       t.nextTarget = null;
       t.renderTarget = null;
     }
+    // before v8 a Ctrl click on a mover starts the auto-attack at once (`(nFlags & MK_CONTROL) == MK_CONTROL`, `#if __VER < 8`,
+    // WndWorld.cpp:6935-6941; v5 WndWorld.cpp:3413-3416); `attackable` ends it for a target that cannot be attacked
+    if (
+      sel?.kind === 'mover' &&
+      e.mods.ctrl &&
+      !self.flying &&
+      hooks?.ctrlAutoAttack?.() === true
+    ) {
+      t.autoAttack = true;
+      t.nextTarget = null;
+    }
     t.nextSkill = NEXTSKILL_NONE; // a left click cancels a reserved skill
     c.skill.onLeftClick(); // and ends a running action slot (`EndSkillQueueReq`, §7.12)
     c.commands.clearSkillFlag();

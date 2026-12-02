@@ -280,6 +280,8 @@ export interface InputHooks {
   showMoverMenu?(id: number, anchor: ScreenRect | null): void;
   /** The player branch of `IsAttackAble` (`rules.clientAttackable`: duels, wars, PK): `0` no, `1` yes, `2` yes and remember. Default: no. */
   playerAttackable?(id: number): number;
+  /** Before v8 a Ctrl click on a mover starts the auto-attack. */
+  ctrlAutoAttack?(): boolean;
   /** `ctrlMenu.open` (guild-house furniture). */
   showCtrlMenu?(id: number): void;
   /**

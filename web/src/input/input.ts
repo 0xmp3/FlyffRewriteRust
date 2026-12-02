@@ -520,7 +520,12 @@ export function createInput(rawDeps: InputDeps): InputInstance {
     worldTick(nowMs: number): unknown {
       if (deps.mode() !== 'game') return null;
       if (deps.hidden?.() === true) {
-        // a hidden tab: nothing is held, the character stands, auto-run is only suspended (§2.4)
+        // a hidden tab: nothing is held, the character stands, auto-run is only suspended (§2.4). A running auto-attack or a reserved
+        // skill goes on, like in the original client, which kept playing behind other windows
+        const t = core.targeting;
+        if (t.autoAttack || t.nextSkill !== NEXTSKILL_NONE) {
+          return tick.tick(Math.floor(clockOverride ?? nowMs));
+        }
         return tick.neutralRecord(deps.self()?.level ?? 1);
       }
       return tick.tick(Math.floor(clockOverride ?? nowMs));

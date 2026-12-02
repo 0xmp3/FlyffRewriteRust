@@ -92,6 +92,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   board is empty. About 3 minutes. Deposits add up over runs (a bounty never paid stays on the board).
 - `teleport-back` (v6 accounts, any version's bug): VSixTest teleports out of the partner's view and back after 0 / 300 / 700 /
   1500 ms (`--gaps`); the partner's client must show it where it stands. About 1 minute.
+- `pk-ctrl-hidden` (v6, two players): one Ctrl click keeps attacking with Ctrl released; the fight goes on in a hidden tab
+  whose page draws no frames. About 1 minute.
 - `pk-extras-v6` (v6): the extras of the karma PK system with **two players** (the `pk-karma-v6` setup): the PK session on both
   clients and the hit back without Ctrl, "automatic P.K", a dropped connection (10 s in the world), a duel outside the
   towns and its fame, no first strike for 10 s after a duel, a kill 80+ levels apart, the Scroll of Forgiveness, the

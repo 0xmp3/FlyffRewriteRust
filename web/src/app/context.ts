@@ -54,6 +54,7 @@ import type { StoreRegistry, StoreRegistryOptions } from '../stores/registry';
 import type { ScreenName } from '../stores/screen';
 import { e2eEnabled, type FlyffDebugProbe } from '../debug/probe';
 import type { WorkerPool } from '../workers/pool';
+import { workerTimers } from '../workers/ticker';
 import type { WasmApi } from '../wasm/loader';
 import type { Bootstrap } from './bootstrap';
 import { detectCapabilities, type Capabilities } from './capabilities';
@@ -499,6 +500,7 @@ export function createContext(env: ContextEnv): ClientContext {
     },
     isHidden,
     now,
+    timers: workerTimers,
   });
   mutable.screens = createScreenRegistry();
   mutable.probe = createContextProbe(ctx, {
