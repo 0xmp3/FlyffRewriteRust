@@ -70,6 +70,8 @@ export interface PartyView {
   readonly dueling: boolean;
   /** `features.party_find`. */
   readonly findEnabled: boolean;
+  /** Before v7: the 2006 window (`APP_PARTY`, 352 x 336) with the columns of v5. */
+  readonly early: boolean;
   /** The nine cells of the skill tab (the data has eight; a ninth would be empty). */
   readonly skills: readonly PartySkillRow[];
 }
@@ -88,6 +90,7 @@ export const EMPTY_PARTY_VIEW: PartyView = {
   canChange: false,
   dueling: false,
   findEnabled: true,
+  early: false,
   skills: [],
 };
 

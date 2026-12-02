@@ -18,6 +18,15 @@ export const INFO_COL = {
   name: 180,
   gauge: 275,
 } as const;
+/** The columns of the 2006 window (v5 `CWndPartyInfo::OnDraw`): its texts overlap when they are long, as they did. */
+export const INFO_COL_EARLY = {
+  square: 10,
+  level: 30,
+  cls: 50,
+  job: 80,
+  name: 135,
+  gauge: 200,
+} as const;
 export const INFO_GAUGE_W = 110;
 /** The selection highlight (`RenderFillRect( CRect( 5, 8 + n * 15, 410, 22 + n * 15 ), 0x60ffff00 )`). */
 export const INFO_SELECT_FILL = 0x60ffff00;
@@ -26,8 +35,8 @@ export const INFO_SELECT_FILL = 0x60ffff00;
 export const infoRowY = (i: number): number => INFO_ROW_TOP + i * INFO_ROW_PITCH;
 
 /** The highlight rect of the selected row. */
-export function infoSelectRect(i: number): Rect {
-  return { l: 5, t: 8 + i * INFO_ROW_PITCH, r: 410, b: 22 + i * INFO_ROW_PITCH };
+export function infoSelectRect(i: number, early = false): Rect {
+  return { l: 5, t: 8 + i * INFO_ROW_PITCH, r: early ? 315 : 410, b: 22 + i * INFO_ROW_PITCH };
 }
 
 /** The status square (`CRect( 10, y, 20, y + 10 )`, the colour inside `( 11, y + 1, 19, y + 9 )`). */
@@ -40,8 +49,12 @@ export function infoSquare(i: number): { outer: Rect; inner: Rect } {
 }
 
 /** The HP gauge of a row (`rect.SetRect( 275, y + 2, 275 + 110, y + 12 )`). */
-export function infoGaugeRect(i: number): Rect {
+export function infoGaugeRect(i: number, early = false): Rect {
   const y = infoRowY(i);
+  if (early) {
+    const l = INFO_COL_EARLY.gauge;
+    return { l, t: y, r: l + INFO_GAUGE_W, b: y + 12 };
+  }
   return { l: INFO_COL.gauge, t: y + 2, r: INFO_COL.gauge + INFO_GAUGE_W, b: y + 12 };
 }
 
@@ -50,6 +63,11 @@ export function infoRowAt(x: number, y: number, size: number): number {
   if (x < 10 || x >= 365 || y < INFO_ROW_TOP || y >= INFO_ROW_TOP + size * INFO_ROW_PITCH)
     return -1;
   return Math.trunc((y - INFO_ROW_TOP) / INFO_ROW_PITCH);
+}
+
+/** The name of the 2006 window: 8 characters, then "...". */
+export function earlyPartyName(name: string): string {
+  return name.length > 8 ? `${name.slice(0, 8)}...` : name;
 }
 
 /** The status colours (`0xAARRGGBB`). */

@@ -63,6 +63,8 @@ export interface ViewFacts {
   readonly partySkill: (id: number) => ClientItem | undefined;
   readonly dueling: boolean;
   readonly findEnabled: boolean;
+  /** Before v7 (`gameplay.game_version`): the 2006 window. */
+  readonly early: boolean;
 }
 
 /** `"%.2f %%"` of the experience of the party: the denominator of level 10 and up is `((50 + level) * level / 13) * 10` (C `int` arithmetic). */
@@ -184,6 +186,7 @@ export function buildPartyView(f: ViewFacts): PartyView {
     canChange: p.level >= MAX_PARTYLEVEL && leader,
     dueling: f.dueling,
     findEnabled: f.findEnabled,
+    early: f.early,
     skills: skillRows(f),
   };
 }

@@ -191,7 +191,7 @@ export class EarlyDetailPage extends EarlyCharPage {
       this.deps.getText,
     );
     // only the rows of the stats: the other areas of the V15 page belong to its edits
-    if (!tip || tip.rect.l !== 10) {
+    if (tip?.rect.l !== 10) {
       this.#lastTip = '';
       return;
     }

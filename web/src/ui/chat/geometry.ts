@@ -33,18 +33,22 @@ export interface ChatGeometry {
   imeStatic: Point;
 }
 
-/** Positions of everything in the client rect `c = (0, 0, cw, ch)`. */
-export function chatGeometry(c: Rect): ChatGeometry {
+/**
+ * Positions of everything in the client rect `c = (0, 0, cw, ch)`. `system` = false: the layout has no SYSTEM button (before v8), Lock and
+ * Filter move right into its place and the edit takes the whole width (the 2006 `resdata.inc`).
+ */
+export function chatGeometry(c: Rect, system = true): ChatGeometry {
+  const gap = system ? 0 : 50;
   const rowY = c.b - 38;
   const second = rowY + 1;
   return {
     text: { l: 0, t: 0, r: c.r, b: c.b - 39 },
     headY: { t: c.b - 18, b: c.b },
     macroY: { t: c.b - 19, b: c.b },
-    edit: { t: c.b - 18, b: c.b, r: c.r - 20 },
+    edit: { t: c.b - 18, b: c.b, r: system ? c.r - 20 : c.r },
     radios: RADIO_X.map((x) => ({ x, y: rowY })),
-    lock: { x: c.r - 200, y: rowY },
-    filter: { x: c.r - 150, y: rowY },
+    lock: { x: c.r - 200 + gap, y: rowY },
+    filter: { x: c.r - 150 + gap, y: rowY },
     system: { x: c.r - 100, y: rowY },
     moveLock: { x: c.r - 49, y: second },
     help: { x: c.r - 32, y: second },

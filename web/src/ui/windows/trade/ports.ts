@@ -45,6 +45,8 @@ export interface TradeView {
   readonly version: number;
   /** A trade session exists (a window opened by hand, without one, closes itself). */
   readonly active: boolean;
+  /** Before v11 the clear-gold button shows (it did nothing in v5 and in V15's source: its send is commented out). */
+  readonly clearGold?: boolean;
   /** The partner (left grid, "you") and the own side (right grid, "me"). */
   readonly you: TradeSideView;
   readonly me: TradeSideView;

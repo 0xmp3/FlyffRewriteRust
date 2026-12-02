@@ -249,7 +249,7 @@ export class ChatWnd extends WndNeuz implements ChatTextTarget {
       super.onSize(type, cx, cy);
       return;
     }
-    const g = chatGeometry(this.getClientRect(false));
+    const g = chatGeometry(this.getClientRect(false), this.#button(WIDC_CHECK3) !== null);
     this.text.setWndRect(g.text, true);
     this.text.scrollToEnd();
     const head = this.getDlgItem(WIDC_HEAD);

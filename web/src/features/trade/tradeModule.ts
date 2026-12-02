@@ -160,6 +160,7 @@ function registerTrade(fc: FeatureContext): TradeFeature {
     return {
       version: s.version,
       active: s.active,
+      clearGold: ctx.features.gameplay.game_version < 11,
       you: sideView(s.partnerName, s.you, 'trade:you'),
       me: sideView(selfStore.getState().name, s.me, 'trade:me'),
     };

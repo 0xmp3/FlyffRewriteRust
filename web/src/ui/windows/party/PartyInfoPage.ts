@@ -9,11 +9,13 @@ import { TextLayer, type TextItem } from '../../controls/TextLayer';
 import type { Point } from '../../layout/geometry';
 import { CodePage } from '../char/CodePage';
 import {
+  earlyPartyName,
   infoGaugeRect,
   infoRowAt,
   infoSelectRect,
   infoSquare,
   INFO_COL,
+  INFO_COL_EARLY,
   INFO_ROW_PITCH,
   INFO_SELECT_FILL,
   infoRowY,
@@ -80,6 +82,7 @@ export class PartyInfoPage extends CodePage {
   override onInitialUpdate(): void {
     super.onInitialUpdate();
     const client = this.getClientRect(false);
+    const early = this.#deps.view.get().early;
     this.#rects = this.addControl(new RectLayer(), ID_RECTS, client);
     for (let i = 0; i < 8; i += 1) {
       const g = this.addControl(
@@ -89,7 +92,7 @@ export class PartyInfoPage extends CodePage {
           color: PARTY_GAUGE_COLOR,
         }),
         ID_GAUGE0 + i,
-        infoGaugeRect(i),
+        infoGaugeRect(i, early),
       );
       g.setVisible(false);
       this.#gauges.push(g);
@@ -112,7 +115,7 @@ export class PartyInfoPage extends CodePage {
     const rects: RectEntry[] = [];
     const items: TextItem[] = [];
     if (this.#selected >= 0) {
-      const r = infoSelectRect(this.#selected);
+      const r = infoSelectRect(this.#selected, v.early);
       rects.push({ x: r.l, y: r.t, w: r.r - r.l, h: r.b - r.t, fill: INFO_SELECT_FILL });
     }
     v.members.forEach((m, i) => {
@@ -132,11 +135,13 @@ export class PartyInfoPage extends CodePage {
         fill: STATUS_COLOR[m.status],
       });
       const y = infoRowY(i);
-      const color = m.leader ? LEADER_COLOR : TEXT_COLOR;
-      items.push({ x: INFO_COL.level, y, text: m.levelText, color });
-      items.push({ x: INFO_COL.cls, y, text: m.classText, color });
-      items.push({ x: INFO_COL.job, y, text: m.jobName, color });
-      items.push({ x: INFO_COL.name, y, text: m.name, color });
+      const color = m.leader && !v.early ? LEADER_COLOR : TEXT_COLOR;
+      const col = v.early ? INFO_COL_EARLY : INFO_COL;
+      const name = v.early ? earlyPartyName(m.name) : m.name;
+      items.push({ x: col.level, y, text: m.levelText, color });
+      items.push({ x: col.cls, y, text: m.classText, color });
+      items.push({ x: col.job, y, text: m.jobName, color });
+      items.push({ x: col.name, y, text: name, color });
     });
     this.#rects?.setRects(rects);
     this.#texts?.setItems(items);

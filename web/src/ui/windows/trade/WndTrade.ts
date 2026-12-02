@@ -8,7 +8,7 @@
 //   * `WIDC_OK_I` sends OK; once a side pressed OK its button is checked and disabled (`SetCheck( TRUE ); EnableWindow( FALSE )`). Cancel and
 //     the title-bar button send the cancel and the window STAYS until the answer closes it (`return TRUE`).
 //   * While `APP_TRADE_CONFIRM` is open the window is deaf (`if( pWndTradeConfirm ) return( TRUE )`), grids included.
-//   * `WIDC_CLEAR` (clear gold) is hidden and disabled (`__CSC_VER11_1`); the bag-pockets window closes when the trade opens, and a shop, bank,
+//   * `WIDC_CLEAR` (clear gold) is hidden and disabled from v11 (`__CSC_VER11_1`), before it shows and does nothing; the bag-pockets window closes when the trade opens, and a shop, bank,
 //     guild bank or private shop window closes the trade again.
 //   * It opens centred on the root. The window is not remembered in the window rect store (`SetPutRegInfo( FALSE )`).
 
@@ -217,10 +217,11 @@ export class WndTrade extends WndNeuz {
       GRID_ME_RECT,
     );
 
-    // `__CSC_VER11_1`: the clear-gold button is neither enabled nor visible
+    // `__CSC_VER11_1`: from v11 the clear-gold button is neither enabled nor visible
     const clear = this.clearButton;
-    clear?.enableWindow(false);
-    clear?.setVisible(false);
+    const clearGold = this.#deps.view.get().clearGold === true;
+    clear?.enableWindow(clearGold);
+    clear?.setVisible(clearGold);
 
     this.moveParentCenter();
 

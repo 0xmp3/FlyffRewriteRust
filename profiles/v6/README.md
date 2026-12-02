@@ -70,8 +70,17 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 - **Tables:** propItem/propSkill/propTroupeSkill (173 columns) and propMover/propCtrl/propMotion are mapped into the V15
   layouts by header name; V15-only columns get `=`; v6-only columns are kept in `overrides/v6/*.json` for the v6 rule
   code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped.
-- **Taken from V15 for now:** the window layouts (`resdata.inc`, `ResData.h`) and the UI art (`Theme/`), because the
-  web client is built for V15's windows. The v6 windows (the old skill window) come with the client work.
+- **Window layouts and art:** `resdata.inc` is V15's with the 2006 blocks of the windows listed in `lib/windows.mjs` (`V6_WINDOWS`),
+  each written under the id the client opens (`APP_STATUS` as `APP_STATUS1`, `APP_SKILL` as `APP_SKILL3`, `APP_CHARACTER` as
+  `APP_CHARACTER3`), so hotkeys and taskbar icons stay the same. Their texts are appended to `resData.txt.txt` (the server reads a fixed
+  list of string tables). `Theme/` is V15's with the files of `V6_ART` over it. To add a window: list it there, make its client class follow
+  the layout behind `gameplay.game_version < 7` (the views carry `early`), and extend `scenario ui-2006-v6`.
+  - **Done:** login (About Flyff, Credit greyed or Register, Quit, the version line: the link time of the 2006 `Neuz.exe`), status
+    (192 x 112, Exp. and Pxp., "Name Lv69"), skill tree (the selected skill with its EXP bar, "Master" at the maximum, no points or level
+    numbers; no EXP line in the tooltip), character (Base / Detail / PvP; `+` asks and adds one point), party (352 x 336, the texts overlap as
+    they did), trade (the clear-gold button shows and does nothing, as in the sources), chat bar ("Troupe", no SYSTEM button).
+  - **Not done:** the messenger (its portrait icons need each character's sex, which the player cache does not carry; a Party tab; the
+    list), the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only drawn).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
   `dwSkillReady` as `dwCastingTime`, `DST_BLOCK` (defined nowhere, v6 included) written as no stat.
 - **Self-checks** at the end: known English texts must land in their tables, or the run fails.

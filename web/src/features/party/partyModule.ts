@@ -269,6 +269,7 @@ function registerParty(fc: FeatureContext): PartyFeature {
     partySkill: (id) => ctx.data?.partySkill(id),
     dueling: (duelOf(ctx)?.store.getState().duel ?? 0) === 2,
     findEnabled: ctx.features.features.party_find,
+    early: ctx.features.gameplay.game_version < 7,
   });
   const playerDataStore = playerData.store;
   // a local tick store: the remaining time of a mode and the HP of the members change without a store write

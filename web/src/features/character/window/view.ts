@@ -51,7 +51,8 @@ function karmaLine(ctx: ClientContext, karma: number): string | null {
 /** The flight EXP in hundredths of a percent of `m_aFxpCharacter[level + 1]` (`CWndCharacterBase::OnDraw`). */
 function flightPercentX100(ctx: ClientContext, level: number, fxp: number): number {
   // a server built before this field existed sends none
-  const need = ctx.bundles.get('tables')?.exp.flight?.[level + 1] ?? 0;
+  const table = ctx.bundles.get('tables')?.exp.flight as readonly number[] | undefined;
+  const need = table?.[level + 1] ?? 0;
   return need > 0 ? Math.trunc((fxp * 10000) / need) : 0;
 }
 

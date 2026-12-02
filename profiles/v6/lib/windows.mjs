@@ -10,12 +10,17 @@ export const V6_WINDOWS = new Map([
   ['APP_STATUS', 'APP_STATUS1'],
   ['APP_SKILL', 'APP_SKILL3'],
   ['APP_CHARACTER', 'APP_CHARACTER3'],
+  ['APP_PARTY', 'APP_PARTY'],
+  ['APP_TRADE', 'APP_TRADE'],
+  ['APP_COMMUNICATION_CHAT', 'APP_COMMUNICATION_CHAT'],
 ]);
 
 /** The UI art the 2006 client has and V15 changed or dropped: [folder under Theme/, file]. Both go to the flat `Theme/`. */
 export const V6_ART = [
   ['English', 'screen.bmp'], // the login background of the USA client
   ['English', 'WndAboutFlyff.tga'],
+  ['Default', 'WndTrade.tga'], // narrower penya fields
+  ['Default', 'ButtChatTroupe.BMP'], // "Troupe", the old word for the party
 ];
 
 /** [start, end) of the block of `app` in a resdata.inc text ('\n' line ends). */
