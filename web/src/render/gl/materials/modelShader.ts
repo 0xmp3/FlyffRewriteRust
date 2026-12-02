@@ -45,6 +45,11 @@ uniform vec3 uSkinAmb;
 uniform vec3 uLightDir;
 uniform vec2 uFogRange;
 uniform float uNight;
+#ifdef SHADOW_RECV
+// the projected shadow map (Plan/41 13.2): THREE-space world position -> (x', y', divisor), per vertex like the fixed-function unit
+uniform mat4 uShadowMatrix;
+out vec3 vShadow;
+#endif
 #ifdef HAIR
 #ifdef INSTANCED_SKIN
 in vec3 aHairColor;
@@ -80,6 +85,9 @@ void main() {
     vUv = vec2(0.0);
     vColor = vec3(0.0);
     vFog = 1.0;
+#ifdef SHADOW_RECV
+    vShadow = vec3(0.0);
+#endif
     return;
   }
 #endif
@@ -89,6 +97,9 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mv;
   vUv = uv;
+#ifdef SHADOW_RECV
+  vShadow = (uShadowMatrix * (modelMatrix * vec4(pos, 1.0))).xyz;
+#endif
 #ifdef MERGED_SLOTS
   vSlot = aSlot;
 #endif
@@ -164,6 +175,13 @@ uniform sampler2D uMap;
 #endif
 uniform float uAlpha;
 uniform vec3 uFogColor;
+// the shadow pass (Plan/41 13.2): every drawn fragment is flat grey after the alpha test
+uniform float uCaster;
+#ifdef SHADOW_RECV
+uniform sampler2D uShadowMap;
+uniform float uShadowOn;
+in vec3 vShadow;
+#endif
 #ifdef REFLECT
 uniform sampler2D uReflectMap;
 #endif
@@ -199,10 +217,27 @@ void main() {
   // half a step below the reference so that 8-bit alpha 0xB0 passes exactly
   if (t.a < ALPHA_REF) discard;
 #endif
+#ifdef CASTER_ALPHA_TEST
+  // XE_OPACITY with amount < 255 is blended in the main pass, but the caster state tests 0xB0 on the texture alpha too
+  if (uCaster > 0.5 && t.a < ALPHA_REF) discard;
+#endif
+  if (uCaster > 0.5) {
+    // TFACTOR ARGB(255, 192, 192, 192): no lighting, no fog, no blending
+    fragColor = vec4(vec3(192.0 / 255.0), 1.0);
+    return;
+  }
   vec3 c = t.rgb * vColor;
 #ifdef REFLECT
   vec3 r = texture(uReflectMap, vReflectUv).rgb;
   c = clamp(2.0 * (c + r - 0.5), 0.0, 1.0);
+#endif
+#ifdef SHADOW_RECV
+  // MODULATE with the map after the reflect stage and before the vertex fog; the divisor is the THIRD coordinate and a point
+  // behind the light camera (divisor <= 0) gets no shadow; the map is stored bottom-up, D3D's v = 0 is its top row
+  if (uShadowOn > 0.5 && vShadow.z > 0.0) {
+    vec2 suv = vShadow.xy / vShadow.z;
+    c *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;
+  }
 #endif
 #ifdef FOG
   c = mix(uFogColor, c, vFog);
@@ -362,6 +397,13 @@ export function modelShader(key: MaterialKey, options: ModelShaderOptions = {}):
     defines['ALPHA_REF'] = ((OPACITY_ALPHA_REF - 0.5) / 255).toFixed(8);
   }
   if (key.blend === 'alpha' || key.blend === 'mul') defines['ALPHA_SCALE'] = 1;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  if (key.shadowRecv) defines['SHADOW_RECV'] = 1;
+  if (key.queue === 'blended' && !key.alphaTest) {
+    // the blended queue (XE_OPACITY, amount < 255) keeps the 0xB0 alpha test as a caster
+    defines['CASTER_ALPHA_TEST'] = 1;
+    defines['ALPHA_REF'] = ((OPACITY_ALPHA_REF - 0.5) / 255).toFixed(8);
+  }
   if (key.fog === 'vertex') {
     defines['FOG'] = 1;
     defines['FOG_VERTEX'] = 1;

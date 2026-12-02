@@ -3,7 +3,17 @@
 // every material. WP-REND-07 computes the real `EnvLight` (light table, sun angle, fog, continents); until then a
 // static default is used.
 
-import { Vector2, Vector3 } from 'three';
+import {
+  DataTexture,
+  LinearFilter,
+  Matrix4,
+  RedFormat,
+  UnsignedByteType,
+  Vector2,
+  Vector3,
+  ClampToEdgeWrapping,
+  type Texture,
+} from 'three';
 import type { RGB } from '../../types';
 
 /** The light and fog of one frame, after the boosts of section 8.2 (what the shaders consume). */
@@ -54,6 +64,28 @@ export interface EnvUniforms {
   readonly uFogRange: Uniform<Vector2>;
   /** 1 at night. */
   readonly uNight: Uniform<number>;
+  // ---- render-env (doc 41 §13.2, task render-env): the projected shadow map
+  /** `1` while the shadow pass draws the casters (every fragment flat grey 192/255 after the alpha test), `0` otherwise. */
+  readonly uCaster: Uniform<number>;
+  /** `1` when receivers sample the map (option 0/1 with a map, an active mover, not in the mini room), else `0`. */
+  readonly uShadowOn: Uniform<number>;
+  /** `transpose(T) * diag(1, 1, -1, 1)` of `shadows/lightCamera.ts`: THREE-space world position -> (x', y', divisor). */
+  readonly uShadowMatrix: Uniform<Matrix4>;
+  /** The shadow map (`R8`, clamp, linear); the 1x1 white map until one exists. */
+  readonly uShadowMap: Uniform<Texture>;
+}
+
+/** The 1x1 white `R8` map the shadow uniform holds while there is no shadow map (no shadow anywhere). */
+export function whiteShadowMap(): DataTexture {
+  const t = new DataTexture(new Uint8Array([255]), 1, 1, RedFormat, UnsignedByteType);
+  t.minFilter = LinearFilter;
+  t.magFilter = LinearFilter;
+  t.wrapS = ClampToEdgeWrapping;
+  t.wrapT = ClampToEdgeWrapping;
+  t.generateMipmaps = false;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
 }
 
 const trunc8 = (v: number): number => Math.floor(Math.min(1, Math.max(0, v)) * 255) / 255;
@@ -69,6 +101,10 @@ export function createEnvUniforms(env: EnvLight = DEFAULT_ENV): EnvUniforms {
     uFogColor: { value: new Vector3() },
     uFogRange: { value: new Vector2() },
     uNight: { value: 0 },
+    uCaster: { value: 0 },
+    uShadowOn: { value: 0 },
+    uShadowMatrix: { value: new Matrix4() },
+    uShadowMap: { value: whiteShadowMap() },
   };
   applyEnv(u, env);
   return u;

@@ -255,12 +255,20 @@ export class MaterialFactory {
         m.blendDstAlpha = ZeroFactor;
         break;
     }
-    if (!key.twoSided) {
+    // ---- render-env (doc 41 §13.2): while the shadow pass draws the casters (`uCaster`) every material is double-sided (`D3DCULL_NONE`: the
+    // light looks from below) and unblended (`ALPHABLENDENABLE` false); the hook puts both back for the other passes
+    const blending = m.blending;
+    const caster = this.env.uCaster;
+    m.onBeforeRender = (_r, _s, _c, _g, object: Object3D) => {
+      if (caster.value > 0.5) {
+        m.side = DoubleSide;
+        m.blending = NoBlending;
+        return;
+      }
+      m.blending = blending;
       // KEEP-QUIRK culling of mirrored nodes (see the file comment)
-      m.onBeforeRender = (_r, _s, _c, _g, object: Object3D) => {
-        m.side = det3x3(object.matrixWorld) < 0 ? BackSide : FrontSide;
-      };
-    }
+      m.side = key.twoSided ? DoubleSide : det3x3(object.matrixWorld) < 0 ? BackSide : FrontSide;
+    };
     return m;
   }
 }

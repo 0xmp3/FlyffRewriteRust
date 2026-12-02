@@ -35,7 +35,7 @@ import {
 } from '../gl/instancing';
 import { Geo, keyString, type MaterialKey } from '../gl/materials/key';
 import type { MaterialFactory, ModelMaterial } from '../gl/materials/MaterialFactory';
-import { LAYER } from '../layers';
+import { applyLayer, LAYER, setCasterBit } from '../layers';
 import { MERGE_SLOTS } from './merge';
 import type { MoverVisual } from './MoverVisual';
 
@@ -83,6 +83,8 @@ interface MeshRecord {
   material: ModelMaterial;
   alpha: number;
   maps: (Texture | null)[];
+  /** The caster bit the batch was chosen for (render-env): a mesh that starts or stops casting moves to another batch. */
+  caster: number | null;
 }
 
 /** The textures a material samples: `uMap`, or the merged slots `uMap0 .. uMap7`. */
@@ -153,7 +155,7 @@ export class MoverInstancer {
       if (!batch) return;
       this.push(batch, world, base, m);
       this.nowSet.add(mesh);
-      mesh.layers.set(LAYER.hidden); // the batch draws it now (set every frame: a material swap of the visual resets the layer)
+      applyLayer(mesh, LAYER.hidden); // the batch draws it now (set every frame: a material swap of the visual resets the layer)
       n++;
     });
     this.lastTotal = total;
@@ -165,7 +167,7 @@ export class MoverInstancer {
     for (const mesh of this.prevSet) {
       if (this.nowSet.has(mesh)) continue;
       const k = (mesh.material as ModelMaterial).userData.key as MaterialKey | undefined;
-      if (k) mesh.layers.set(LAYER[k.queue]);
+      if (k) applyLayer(mesh, LAYER[k.queue]);
     }
     let batches = 0;
     let instances = 0;
@@ -199,8 +201,16 @@ export class MoverInstancer {
   private batchFor(mesh: Mesh, m: ModelMaterial, key: MaterialKey): Batch | null {
     const alpha = (m.uniforms['uAlpha']?.value as number | undefined) ?? 1;
     const n = mapsOf(m, this.scratch);
+    // ---- render-env (doc 41 §13.2): a batch never mixes casters and non-casters - the bit is part of the key
+    const caster = mesh.userData['caster'] as unknown;
+    const casterBit = caster === LAYER.casterMover || caster === LAYER.casterOther ? caster : null;
     const rec = this.meshes.get(mesh);
-    if (rec?.material === m && rec.alpha === alpha && rec.batch.pass !== -1) {
+    if (
+      rec?.material === m &&
+      rec.alpha === alpha &&
+      rec.caster === casterBit &&
+      rec.batch.pass !== -1
+    ) {
       let same = rec.maps.length === n;
       for (let i = 0; same && i < n; i++) same = rec.maps[i] === this.scratch[i];
       if (same && this.batches.get(rec.batch.key) === rec.batch) return rec.batch;
@@ -209,13 +219,19 @@ export class MoverInstancer {
     for (let i = 0; i < n; i++) ids.push(String(this.scratch[i]?.id ?? 'w'));
     const k = `${mesh.geometry.uuid}|${keyString(key)}|${String(Math.round(alpha * 255))}|${ids.join(',')}|${
       key.hair ? String(m.uniforms['uHairLit']?.value) : ''
-    }`;
+    }|${casterBit === null ? '' : `c${String(casterBit)}`}`;
     let batch = this.batches.get(k);
     if (!batch) {
-      batch = this.createBatch(k, mesh.geometry, m, key);
+      batch = this.createBatch(k, mesh.geometry, m, key, casterBit);
       this.batches.set(k, batch);
     }
-    this.meshes.set(mesh, { batch, material: m, alpha, maps: this.scratch.slice(0, n) });
+    this.meshes.set(mesh, {
+      batch,
+      material: m,
+      alpha,
+      maps: this.scratch.slice(0, n),
+      caster: casterBit,
+    });
     return batch;
   }
 
@@ -224,6 +240,7 @@ export class MoverInstancer {
     source: BufferGeometry,
     m: ModelMaterial,
     mk: MaterialKey,
+    casterBit: number | null = null,
   ): Batch {
     const g = new InstancedBufferGeometry();
     for (const name of Object.keys(source.attributes)) {
@@ -270,7 +287,8 @@ export class MoverInstancer {
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
-    mesh.layers.set(LAYER[mk.queue]);
+    setCasterBit(mesh, casterBit);
+    applyLayer(mesh, LAYER[mk.queue]);
     mesh.name = `movers:${key.slice(0, 40)}`;
     this.d.scene.add(mesh);
     return {
@@ -379,7 +397,7 @@ export class MoverInstancer {
     this.batches.clear();
     for (const mesh of this.prevSet) {
       const k = (mesh.material as ModelMaterial).userData.key as MaterialKey | undefined;
-      if (k) mesh.layers.set(LAYER[k.queue]);
+      if (k) applyLayer(mesh, LAYER[k.queue]);
     }
     this.prevSet.clear();
     this.nowSet.clear();

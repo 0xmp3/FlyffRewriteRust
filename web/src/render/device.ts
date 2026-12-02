@@ -30,6 +30,8 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
   ClampToEdgeWrapping,
+  Color,
+  LinearFilter,
   type Camera,
 } from 'three';
 import { probeCaps, type DeviceCaps, type ProbeOptions } from './gl/caps';
@@ -382,6 +384,101 @@ export class RenderDevice {
     this.renderer.sortObjects = sortObjects;
     this.renderer.setRenderTarget(this.ensureTarget());
     this.renderer.render(scene, camera);
+  }
+
+  // ---- render-env (doc 41 §13.2, task render-env): off-screen targets of their own (the projected shadow map)
+  /**
+   * An `R8` colour render target of `size` x `size` without a depth buffer (clamp, linear, no mips), `null` when it cannot be created:
+   * `size` above `MAX_TEXTURE_SIZE`, an incomplete framebuffer or an out-of-memory error (the original creates a 16-bit map and lowers
+   * the shadow option when that fails, Neuz.cpp:340-360).
+   */
+  createR8Target(size: number): WebGLRenderTarget | null {
+    if (size > this.caps.maxTextureSize) return null;
+    let target: WebGLRenderTarget | null = null;
+    try {
+      this.gl.getError(); // forget an earlier error: the check below is about this target only
+      target = new WebGLRenderTarget(size, size, {
+        format: RedFormat,
+        type: UnsignedByteType,
+        internalFormat: 'R8',
+        depthBuffer: false,
+        stencilBuffer: false,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        wrapS: ClampToEdgeWrapping,
+        wrapT: ClampToEdgeWrapping,
+        generateMipmaps: false,
+      });
+      target.texture.colorSpace = NoColorSpace;
+      this.renderer.setRenderTarget(target); // allocates the texture and the framebuffer
+      const gl = this.gl;
+      const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      const error = gl.getError();
+      if (complete && error === gl.NO_ERROR) return target;
+    } catch {
+      // a thrown allocation counts as a failed creation
+    }
+    target?.dispose();
+    return null;
+  }
+
+  /**
+   * Renders the layers `layers` of `scene` through `camera` into `target` (an off-screen target of its own, not the frame target) without
+   * sorting, then binds the frame target again. The camera's layer mask is replaced for the draw.
+   */
+  renderTo(
+    target: WebGLRenderTarget,
+    scene: Scene,
+    camera: Camera,
+    layers: readonly number[],
+  ): void {
+    camera.layers.disableAll();
+    for (const l of layers) camera.layers.enable(l);
+    this.renderer.sortObjects = false;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(scene, camera);
+    this.renderer.setRenderTarget(this.ensureTarget());
+  }
+
+  /** Clears the colour of `target` to the grey `value` (0..1, alpha 1) and binds the frame target again; the clear colour of the frame is kept. */
+  clearTarget(target: WebGLRenderTarget, value: number): void {
+    const prev = new Color();
+    this.renderer.getClearColor(prev);
+    const alpha = this.renderer.getClearAlpha();
+    this.renderer.setRenderTarget(target);
+    this.renderer.setClearColor(new Color(value, value, value), 1);
+    this.renderer.clear(true, false, false);
+    this.renderer.setClearColor(prev, alpha);
+    this.renderer.setRenderTarget(this.ensureTarget());
+  }
+
+  /**
+   * A frame of `thickness` pixels of the grey `value` around the whole `target`: four scissored clears, no geometry (the 1-pixel white border
+   * that keeps the clamped lookups outside the map white, `_DrawRect(0, 0, 2048, 2048)` of the original).
+   */
+  borderTarget(target: WebGLRenderTarget, value: number, thickness = 1): void {
+    const w = target.width;
+    const h = target.height;
+    const t = thickness;
+    const prev = new Color();
+    this.renderer.getClearColor(prev);
+    const alpha = this.renderer.getClearAlpha();
+    this.renderer.setClearColor(new Color(value, value, value), 1);
+    target.scissorTest = true;
+    for (const [x, y, sw, sh] of [
+      [0, 0, w, t],
+      [0, h - t, w, t],
+      [0, 0, t, h],
+      [w - t, 0, t, h],
+    ] as const) {
+      target.scissor.set(x, y, sw, sh);
+      this.renderer.setRenderTarget(target);
+      this.renderer.clear(true, false, false);
+    }
+    target.scissorTest = false;
+    this.renderer.setRenderTarget(target); // applies the scissor state
+    this.renderer.setClearColor(prev, alpha);
+    this.renderer.setRenderTarget(this.ensureTarget());
   }
 
   /** Draw calls and triangles accumulated since `beginFrame`. */

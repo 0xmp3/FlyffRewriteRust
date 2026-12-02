@@ -48,12 +48,20 @@ import type { MoverEntry } from '../movers/MoverBatcher';
 export const SHADOW_MODEL = 'model/shadow.o3d';
 /** A mover more than this above its ground has no shadow (`> 10.0f`). */
 export const MAX_HEIGHT_ABOVE_GROUND = 10;
+/**
+ * A mover this far below its ground (or less) still has its shadow. The original tests `pos.y - m_fCurrentHeight < 0` on values
+ * that it keeps in one float pipeline; here a walking monster's `pos.y` (the server's position) and `currentHeight` (the client's
+ * ground query) come from two height functions and differ by up to a millimetre on slopes, so a strict `< 0` hid the shadow of
+ * every second monster in the field (D-015). A mover really sunk into the floor is more than a few centimetres below it (the
+ * sim's own fall test is 0.25).
+ */
+export const BELOW_GROUND_TOLERANCE = 0.01;
 
 export type ShadowSkip = 'water' | 'high' | 'below';
 
 /**
  * The skip rules of the original loop, in its order: ground under water (`currentHeight < byWaterHeight`), more than 10 above
- * the ground, below the ground (the mover is inside the floor). `null` = the mover gets a shadow.
+ * the ground, below the ground (the mover is inside the floor, `BELOW_GROUND_TOLERANCE` aside). `null` = the mover gets a shadow.
  */
 export function shadowSkip(
   posY: number,
@@ -62,7 +70,7 @@ export function shadowSkip(
 ): ShadowSkip | null {
   if (currentHeight < waterHeight) return 'water';
   if (posY - currentHeight > MAX_HEIGHT_ABOVE_GROUND) return 'high';
-  if (posY - currentHeight < 0) return 'below';
+  if (posY - currentHeight < -BELOW_GROUND_TOLERANCE) return 'below';
   return null;
 }
 
@@ -118,6 +126,38 @@ export const SHADOW_KEY: MaterialKey = {
   queue: 'translucent',
 };
 
+/**
+ * How far the blob is pulled toward the camera along every view ray, in metres (its depth bias).
+ *
+ * The original draws the blob at the sim's `currentHeight` with `D3DRS_DEPTHBIAS = -0.0001` (World3D.cpp:1001-1004; 1e-4 of the
+ * depth range is about 1700 steps of a 24-bit buffer). The port's `polygonOffset` is a single step and its slope term, a
+ * thousand times less, and the plaza of Flaris showed it: its floor is an object whose mesh lies 2.5 to 3 cm above the ground the
+ * sim walks on (`currentHeight` = the terrain), so the floor hid the blob under the own character (D-015). The gap to beat is a
+ * distance in metres, while a bias in depth units covers a metre less and less the farther the camera is (about with the square
+ * of the distance): the pull is that distance. It beats a surface `g` above the blob when `PULL * sin(pitch) >= g` (a camera
+ * looking down at 35 degrees: 7 cm; the picture does not move, the vertex slides along its own ray) and lets the blob show over
+ * the lowest centimetres of the mover and of anything that lies that close in front of it, as the original's bias does.
+ */
+export const BLOB_DEPTH_PULL = 0.12;
+
+const MAIN = 'void main() {';
+const CLIP_POSITION = 'gl_Position = projectionMatrix * mv;';
+
+/**
+ * The vertex shader of the blob with the depth pull (`uDepthPull`, metres): the view-space position slides toward the camera by
+ * the pull (at most half way, so a vertex next to the camera stays in front of it). `null` when the model shader no longer has
+ * the two lines it is patched at (a unit test reads the real shader).
+ */
+export function pullTowardCamera(vertex: string): string | null {
+  if (!vertex.includes(MAIN) || !vertex.includes(CLIP_POSITION)) return null;
+  return vertex
+    .replace(MAIN, `uniform float uDepthPull;\n\n${MAIN}`)
+    .replace(
+      CLIP_POSITION,
+      'gl_Position = projectionMatrix * vec4(mv.xyz * (1.0 - uDepthPull / max(length(mv.xyz), 2.0 * uDepthPull)), 1.0);',
+    );
+}
+
 export interface BlobShadowDeps {
   /** The shared model scene (the shadow meshes sit in `LAYER.shadow`). */
   readonly scene: Object3D;
@@ -151,7 +191,7 @@ export class BlobShadows {
   count = 0;
   /** Movers skipped by the last `update` per rule. */
   readonly skipped: Record<ShadowSkip, number> = { water: 0, high: 0, below: 0 };
-  /** Off while the projected shadows draw (not ported: always on, `WorldRenderer.updateMovers`). */
+  /** Enabled by the render option `shadow == 2`. */
   enabled = true;
 
   constructor(private readonly d: BlobShadowDeps) {}
@@ -224,7 +264,17 @@ export class BlobShadows {
     const bind = (map: Texture | null): void => {
       const material = this.d.materials.create(SHADOW_KEY, { map, alpha: 1 });
       makeInstanced(material, SHADOW_KEY);
-      // the shadow quad sits ON the ground: a depth bias against z-fighting (`D3DRS_DEPTHBIAS -0.0001`), no depth write
+      // the shadow quad sits ON the ground: a depth bias (`D3DRS_DEPTHBIAS -0.0001`, see `BLOB_DEPTH_PULL`), no depth write
+      const pulled = pullTowardCamera(material.vertexShader);
+      if (pulled === null) {
+        this.d.log?.(
+          'blob shadow: the model shader has no depth pull hook, the shadows may hide in floors',
+        );
+      } else {
+        material.vertexShader = pulled;
+        material.uniforms['uDepthPull'] = { value: BLOB_DEPTH_PULL };
+        material.needsUpdate = true;
+      }
       material.depthWrite = false;
       material.polygonOffset = true;
       material.polygonOffsetFactor = -1;

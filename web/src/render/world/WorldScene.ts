@@ -58,6 +58,8 @@ export interface WorldSceneDeps {
   readonly pool: TerrainTexturePool;
   readonly assets: WorldAssets;
   readonly options: () => RenderOptions;
+  /** The EFFECTIVE shadow option (2 = blob shadows); absent = 2. The static objects cast and receive by it. */
+  readonly shadowOption?: () => 0 | 1 | 2;
   /** `gameplay.game_version` (default 15), for the weather. */
   readonly gameVersion?: number;
   readonly desc: WorldRenderDesc;
@@ -114,6 +116,7 @@ export class WorldScene {
       indoor: d.indoor,
       mpu: d.mpu,
       ...(deps.decor ? { decor: deps.decor } : {}),
+      ...(deps.shadowOption ? { shadowOption: deps.shadowOption } : {}),
       ...(deps.log ? { log: deps.log } : {}),
     });
     this.terrain = new Terrain({

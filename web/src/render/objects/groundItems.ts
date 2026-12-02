@@ -23,6 +23,8 @@ import { II_ARM_M_VAG_HELMET02 } from '../../gen/defs/item';
 import { XI_GEN_ITEM_SHINE01 } from '../../gen/defs/obj';
 import type { SfxOptions } from '../fx';
 import { XE } from '../gl/materials/key';
+// ---- render-env (doc 41 §13.2, task render-env)
+import { LAYER } from '../layers';
 import type { PickSource } from '../pick/PickSupport';
 import type { EntityViewSource, ObjId, PickProxy } from '../types';
 import { Prio } from '../../workers/priority';
@@ -97,6 +99,8 @@ export class DropBounce {
 export interface ItemInstanceLike {
   readonly root: Object3D;
   setTransform(m: Matrix4): void;
+  /** Makes the model cast into the projected shadow map (`LAYER.casterOther`) or not (`null`); optional: a fake without it never casts. */
+  setCasts?(bit: number | null): void;
 }
 
 export interface GroundItemsDeps {
@@ -105,7 +109,9 @@ export interface GroundItemsDeps {
   /** The model row of an item id (the registry's fallback for missing rows included), `undefined` when unknown. */
   readonly modelOf: (
     itemId: number,
-  ) => { readonly file: string | null; readonly distant?: number } | undefined;
+  ) =>
+    | { readonly file: string | null; readonly distant?: number; readonly shadow?: boolean }
+    | undefined;
   /** `.o3d` loading; `null` when the file does not exist (the fallback model is tried). */
   readonly models: { model(path: string, prio?: Prio): Promise<ModelGeometry | null> };
   readonly host: {
@@ -123,6 +129,8 @@ export interface GroundItemsDeps {
   readonly rnd?: () => number;
   /** `RenderOptions.objectDistant`. */
   readonly objectDistant: () => 0 | 1 | 2;
+  /** The EFFECTIVE shadow option (2 = blob shadows: nothing casts); absent = 2. Option 0 adds the items whose model row has `shadow`. */
+  readonly shadowOption?: () => 0 | 1 | 2;
   readonly log?: (message: string) => void;
 }
 
@@ -160,11 +168,19 @@ interface Item {
   /** The y the item is drawn at (the protocol y until a landed bounce moves it to the ground). */
   y: number;
   distant: number;
+  /** The `shadow` flag of the model row in use: the item casts with option 0. */
+  shadow: boolean;
   drawn: boolean;
   usedFallback: boolean;
   readonly matrix: Matrix4;
   /** The culling of the last frame (the `render.items` probe): the distance to the sphere, the class limit, the frustum test. */
-  cull?: { dist: number; limit: number; frustum: boolean | null; center: [number, number, number]; radius: number };
+  cull?: {
+    dist: number;
+    limit: number;
+    frustum: boolean | null;
+    center: [number, number, number];
+    radius: number;
+  };
 }
 
 export interface GroundItemStats {
@@ -198,6 +214,8 @@ export class GroundItems {
   private version = -1;
   private readonly rnd: () => number;
   private disposed = false;
+  /** The shadow option made the items cast at the last frame. */
+  private castingNow = false;
   readonly stats: GroundItemStats = {
     items: 0,
     drawn: 0,
@@ -216,6 +234,11 @@ export class GroundItems {
 
   constructor(private readonly deps: GroundItemsDeps) {
     this.rnd = deps.rnd ?? Math.random;
+  }
+
+  /** The effective shadow option makes the casters cast (0 or 1; the items are casters of option 0 only, which the pass decides by the layer). */
+  private casting(): boolean {
+    return (this.deps.shadowOption?.() ?? 2) !== 2;
   }
 
   /** `SpawnItem` outside the join batch: the item bounces when it lands near the ground. */
@@ -289,6 +312,13 @@ export class GroundItems {
     this.frameCasts = 0;
     this.frameHeights = 0;
     this.reconcile(entities);
+    // ---- render-env (doc 41 §13.2): option 0 adds the items with `shadow` to the casters; a switch is applied to the live instances
+    const casting = this.casting();
+    if (casting !== this.castingNow) {
+      this.castingNow = casting;
+      for (const it of this.items.values())
+        it.inst?.setCasts?.(casting && it.shadow ? LAYER.casterOther : null);
+    }
     const opt = this.deps.objectDistant();
     let drawn = 0;
     let bouncing = 0;
@@ -413,6 +443,7 @@ export class GroundItems {
       distant: 0,
       drawn: false,
       usedFallback: false,
+      shadow: false,
       matrix: new Matrix4(),
     };
     this.announced.delete(r.objId);
@@ -425,6 +456,7 @@ export class GroundItems {
   private load(it: Item): void {
     const row = this.deps.modelOf(it.itemId);
     it.distant = row?.distant ?? 0;
+    it.shadow = row?.shadow === true;
     const fallback = (): void => {
       if (it.usedFallback) {
         this.fail(it, 'the fallback model is missing too');
@@ -432,6 +464,7 @@ export class GroundItems {
       }
       it.usedFallback = true;
       const fb = this.deps.modelOf(II_ARM_M_VAG_HELMET02);
+      it.shadow = fb?.shadow === true;
       if (fb?.file) this.request(it, fb.file);
       else this.fail(it, 'no fallback model');
     };
@@ -467,7 +500,10 @@ export class GroundItems {
     it.state = 'ready';
     const reflect = this.deps.reflectOf(it.itemId) > 0;
     // `SetEffect(0, XE_REFLECT)` on the whole model
-    const options: ModelInstanceOptions = reflect ? { elementEffect: XE.REFLECT } : {};
+    const options: ModelInstanceOptions = {
+      ...(reflect ? { elementEffect: XE.REFLECT } : {}),
+      ...(this.casting() && it.shadow ? { casts: LAYER.casterOther } : {}),
+    };
     it.inst = this.deps.host.createInstance(model, options);
     it.inst.root.visible = false;
     if (it.dropped) it.needsGround = true;

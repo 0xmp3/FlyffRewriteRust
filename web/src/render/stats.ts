@@ -6,6 +6,8 @@ import type { QualityTier } from './quality';
 /** Names of the passes of Plan/41 section 2.4 (draw calls are counted per pass). */
 export type PassName =
   | 'clear'
+  // ---- render-env (doc 41 §13.2, task render-env): the projected shadow map, between the clear and the sky
+  | 'shadowMap'
   | 'sky'
   | 'terrain'
   | 'opaque'

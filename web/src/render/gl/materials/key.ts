@@ -84,6 +84,9 @@ export interface BlockState {
   readonly fog?: FogMode;
   /** The hair element of a player (skinned only): ambient = hair colour x fblack, diffuse 0 (Plan/41 section 12.5). */
   readonly hair?: boolean;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /** The block receives the projected shadow (a static object near the player): rigid, opaque (model blend 255), not a light object. */
+  readonly shadowRecv?: boolean;
 }
 
 /** The result of the derivation: the key and the constant alpha factor of the blend (uniform `uAlpha`). */
@@ -108,7 +111,8 @@ export function deriveMaterial(b: BlockState): DerivedMaterial {
     hair: b.hair === true && b.skinned,
     fog,
     instanced: false,
-    shadowRecv: false,
+    // ---- render-env: only rigid, fully opaque blocks of a model that is not faded receive the shadow
+    shadowRecv: b.shadowRecv === true && !b.skinned && !b.light && modelBlend >= 255,
   };
 
   if (b.light) {

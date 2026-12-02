@@ -60,6 +60,9 @@ precision highp int;
 
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
+uniform mat4 modelMatrix;
+// render-env (Plan/41 13.2): the projected shadow map - THREE-space world position -> (x', y', divisor)
+uniform mat4 uShadowMatrix;
 uniform float uMpu;
 uniform vec3 uDif;
 uniform vec3 uAmb;
@@ -73,6 +76,7 @@ in vec3 normal;
 out vec2 vCell;
 out vec3 vLight;
 out float vFog;
+out vec3 vShadow;
 
 invariant gl_Position;
 
@@ -85,6 +89,7 @@ void main() {
   vLight = clamp(uAmb + uAmbRender + uDif * ndl, 0.0, 1.0);
   float dist = length(mv.xyz);
   vFog = clamp((uFogRange.y - dist) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
+  vShadow = (uShadowMatrix * (modelMatrix * vec4(position, 1.0))).xyz;
 }
 `;
 
@@ -111,10 +116,14 @@ uniform int uLayerBase;
 uniform int uLayerCount;
 uniform vec3 uFogColor;
 uniform float uFade;
+// render-env (Plan/41 13.2): the terrain receives the projected shadow everywhere (SetStateShadowMap before RenderTerrain)
+uniform sampler2D uShadowMap;
+uniform float uShadowOn;
 
 in vec2 vCell;
 in vec3 vLight;
 in float vFog;
+in vec3 vShadow;
 
 layout(location = 0) out highp vec4 fragColor;
 
@@ -157,6 +166,12 @@ void main() {
     float a = (uint(li) == m.b) ? t.a : textureLod(uAlpha, vec3(lmUV, float(li)), 0.0).r;
     S = S * (1.0 - a) + col * a;
     P *= 1.0 - a;
+  }
+  // the shadow stage MODULATEs the colour of every pass before the vertex fog; the divisor is the THIRD texture coordinate and a point
+  // behind the light camera (divisor <= 0) gets no shadow; the map is stored bottom-up, D3D's v = 0 is its top row
+  if (uShadowOn > 0.5 && vShadow.z > 0.0) {
+    vec2 suv = vShadow.xy / vShadow.z;
+    S *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;
   }
   // premultiplied result of the per-layer SRCALPHA/INVSRCALPHA composite with vertex fog
   vec3 rgb = vFog * S + (1.0 - vFog) * uFogColor * (1.0 - P);

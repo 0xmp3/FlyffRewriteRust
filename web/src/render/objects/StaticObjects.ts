@@ -45,8 +45,10 @@ import { deriveMaterial, keyString, type MaterialKey } from '../gl/materials/key
 import type { MaterialFactory, ModelMaterial } from '../gl/materials/MaterialFactory';
 import { modelTexturePath, textureCandidates } from '../gl/textureNames';
 import type { TextureCache, TextureHandle } from '../gl/textures';
-import { LAYER } from '../layers';
+import { applyLayer, LAYER, setCasterBit } from '../layers';
 import type { RenderOptions } from '../quality';
+// ---- render-env (doc 41 §13.2, task render-env)
+import { isStaticReceiver, modelRadius } from '../shadows/receivers';
 import type { PlacementData } from '../terrain/landData';
 import type { Vec3LH } from '../types';
 import {
@@ -87,6 +89,11 @@ export interface StaticDeps {
   readonly mpu: number;
   /** The sim side of the animated objects (resolved at each use: the movers may attach after the world); absent = bind pose. */
   readonly decor?: () => DecorSink | undefined;
+  /**
+   * The EFFECTIVE shadow option (2 = blob shadows: nothing casts or receives); absent = 2. Option 0 adds the objects whose model row has
+   * `shadow` to the casters (`LAYER.casterOther`); the option joins the compaction key so that a switch recompacts.
+   */
+  readonly shadowOption?: () => 0 | 1 | 2;
   readonly log?: (message: string) => void;
 }
 
@@ -177,6 +184,13 @@ interface LandRec {
 }
 
 const TMP_C = { center: new Vector3(), radius: 0 };
+const TMP_SIZE = new Vector3();
+
+/** Whether two positions (LH) are the same point (`null` equals only `null`). */
+function samePos(a: Vec3LH | null, b: Vec3LH | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
 
 /** The occluder ray of the fade aims this high above the player's feet (his chest). */
 const CHEST_HEIGHT = 1;
@@ -207,6 +221,14 @@ export class StaticObjects {
   /** `camera.viewProjection.elements` of the last compaction (NaN = never). */
   private readonly lastViewProjection = new Float64Array(16).fill(Number.NaN);
   private lastOptions = '';
+  /** The shadow pass is running and the objects near the player receive (`setShadowReceiving`); false in the mini room and guild houses. */
+  private receiving = false;
+  /** The active mover's position the receiver set was computed for. */
+  private recvPos: Vec3LH | null = null;
+  /** The objects that drew as receivers in the last compaction (probe). */
+  private receiverCount = 0;
+  /** The casters were switched on at the last compaction (option 0 or 1). */
+  private castingNow = false;
   private frustumCulling = true;
   private ownLand: { x: number; z: number } | null = null;
   private activePos: Vec3LH | null = null;
@@ -476,8 +498,9 @@ export class StaticObjects {
           mesh.matrixAutoUpdate = false;
           mesh.visible = false;
           mesh.name = `static:${rec.path}#${String(obj.index)}.${String(block.blockIndex)}.l${String(lod)}`;
-          mesh.layers.set(this.layerFor(key));
           mesh.userData['nightOnly'] = key.nightOnly;
+          setCasterBit(mesh, this.casterBitFor(rec, key));
+          applyLayer(mesh, this.layerFor(key));
           const group: Group = {
             lod,
             object: obj,
@@ -659,7 +682,7 @@ export class StaticObjects {
     this.night = night;
     for (const rec of this.models.values()) {
       for (const g of rec.groups) {
-        if (g.key.nightOnly) g.mesh.layers.set(this.layerFor(g.key));
+        if (g.key.nightOnly) applyLayer(g.mesh, this.layerFor(g.key));
       }
     }
     for (const rec of this.models.values()) {
@@ -671,6 +694,63 @@ export class StaticObjects {
   setViewer(active: Vec3LH | null, ownLand: { x: number; z: number } | null): void {
     this.activePos = active;
     this.ownLand = ownLand;
+    // ---- render-env: the receiver set follows the player, not only the view - a step of the player recompacts
+    if (this.receiving && !samePos(active, this.recvPos)) this.dirty = true;
+  }
+
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /**
+   * The caster layer of a group of `rec` under `key`: `LAYER.casterOther` when the shadow map runs (effective option 0 or 1; option 1 draws
+   * layer 6 only, so the bit costs nothing there), the model row has `shadow` and the block is not a night-only light object.
+   */
+  private casterBitFor(rec: ModelRec, key: MaterialKey): number | null {
+    return this.casting() && rec.info.shadow && !key.nightOnly ? LAYER.casterOther : null;
+  }
+
+  private casting(): boolean {
+    return (this.deps.shadowOption?.() ?? 2) !== 2;
+  }
+
+  /**
+   * The shadow pass runs for this frame and the static objects close to the active mover receive (`isStaticReceiver`): `false` in the mini
+   * room, in guild houses, without an active mover and while the map is off. A change recompacts.
+   */
+  setShadowReceiving(on: boolean): void {
+    if (on === this.receiving) return;
+    this.receiving = on;
+    if (!on) this.recvPos = null;
+    this.dirty = true;
+  }
+
+  /** The objects drawn as shadow receivers in the last compaction (probe, tests). */
+  get shadowReceivers(): number {
+    return this.receiverCount;
+  }
+
+  /** The casters in the last compaction: groups and individual instances that carry a caster bit (probe, tests). */
+  casterCounts(): { groups: number; instances: number } {
+    let groups = 0;
+    let instances = 0;
+    for (const rec of this.models.values()) {
+      for (const g of rec.groups)
+        if (g.mesh.userData['caster'] !== undefined && g.mesh.visible) groups++;
+      for (const o of rec.objects)
+        if (o.instance?.casts != null && o.instance.root.visible) instances++;
+    }
+    return { groups, instances };
+  }
+
+  /** A switch of the shadow option: the caster bits of every group and individual instance follow (a recompaction applies the receivers). */
+  private applyCasterBits(): void {
+    const casting = this.casting();
+    for (const rec of this.models.values()) {
+      for (const g of rec.groups) {
+        setCasterBit(g.mesh, this.casterBitFor(rec, g.key));
+        applyLayer(g.mesh, this.layerFor(g.key));
+      }
+      for (const o of rec.objects)
+        o.instance?.setCasts(casting && rec.info.shadow ? LAYER.casterOther : null);
+    }
   }
 
   /** Models of the land `(x, z)`: how many are wanted / loaded (the loading gate counts the own land). */
@@ -773,7 +853,13 @@ export class StaticObjects {
     if (this.disposed) return 0;
     const pos = camera.position;
     const opts = this.deps.options();
-    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}`;
+    // ---- render-env: the effective shadow option joins the key (a switch recompacts); the caster bits follow it
+    const casting = this.casting();
+    if (casting !== this.castingNow) {
+      this.castingNow = casting;
+      this.applyCasterBits();
+    }
+    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}`;
     // recomputed whenever the view changed: any element of the view-projection matrix (position, direction, FOV, aspect), no
     // thresholds (a cached set left props at the frustum edge hidden or shown wrongly, #018). An unchanged camera produces
     // identical elements, so a still camera costs nothing.
@@ -794,7 +880,10 @@ export class StaticObjects {
     const frustum = camera.frustum;
     const planes = frustum.planes;
     let drawn = 0;
+    let receivers = 0;
     const lodCount = 3;
+    const player = this.receiving ? this.activePos : null;
+    this.recvPos = player ? [player[0], player[1], player[2]] : null;
     for (const rec of this.models.values()) {
       if (rec.state !== 'ready' || !rec.geometry || !rec.resident) continue;
       const limit = cullDistance(opts.objectDistant, rec.info.distant);
@@ -856,12 +945,26 @@ export class StaticObjects {
           drawn++;
           continue;
         }
-        this.hideInstance(o);
+        // ---- render-env: a rigid, opaque object within the reach of the player receives the shadow: it leaves its group for an individual
+        // instance with the receiver key (the path the fading objects take); until that instance can draw, the group still draws it
+        if (player && this.isReceiver(rec, o, player)) {
+          const inst = this.drawIndividually(rec, o, lod, true);
+          if (inst?.drawable === true) {
+            receivers++;
+            drawn++;
+            continue;
+          }
+          if (inst) inst.root.visible = false;
+          this.dirty = true;
+        } else {
+          this.hideInstance(o);
+        }
         perLod[lod]?.push(o);
         drawn++;
       }
       if (rec.instanced) this.fillGroups(rec, perLod);
     }
+    this.receiverCount = receivers;
     this.visibleInstances = drawn;
     this.lastCompactMs = performance.now() - t0;
     return drawn;
@@ -1075,7 +1178,12 @@ export class StaticObjects {
    * order and with other parents, so LOD-0 matrices applied to another group fly, rotate and sink the bodies (#022). The
    * Plan/30 13.4 shortcut "reuse the LOD-0 matrices when the object counts match" is wrong for exactly these models.
    */
-  private drawIndividually(rec: ModelRec, o: ObjRec, lod: number): ModelInstance | null {
+  private drawIndividually(
+    rec: ModelRec,
+    o: ObjRec,
+    lod: number,
+    receives = false,
+  ): ModelInstance | null {
     const g = rec.geometry;
     if (!g) return null;
     const group = rec.animated ? 0 : lod;
@@ -1084,7 +1192,15 @@ export class StaticObjects {
       o.instance = new ModelInstance(
         g,
         { materials: this.deps.materials, textures: this.deps.textures },
-        { lod: group, rules, modelBlend: o.blend, texturePrio: Prio.Statics },
+        {
+          lod: group,
+          rules,
+          modelBlend: o.blend,
+          texturePrio: Prio.Statics,
+          // ---- render-env (doc 41 §13.2): a caster with option 0 (or 1: the bit is inert there), a receiver near the player
+          ...(this.casting() && rec.info.shadow ? { casts: LAYER.casterOther } : {}),
+          ...(receives ? { receivesShadow: true } : {}),
+        },
       );
       o.instance.setNight(this.night);
       o.instance.setTransform(o.matrix);
@@ -1093,8 +1209,20 @@ export class StaticObjects {
     o.instance.root.visible = true;
     o.instance.setLod(group); // a no-op when unchanged
     o.instance.setModelBlend(o.blend);
+    o.instance.setReceivesShadow(receives && o.blend === 255);
     if (rec.animated && this.registerDecor(rec, o)) this.setDecorVisible(o, true);
     return o.instance;
+  }
+
+  /** `true` when the object receives the shadow of the mover at `player` (LH): rigid and instanceable, opaque, in reach (`shadows/receivers.ts`). */
+  private isReceiver(rec: ModelRec, o: ObjRec, player: Vec3LH): boolean {
+    const g = rec.geometry;
+    if (!g || !rec.instanced || o.blend < 255) return false;
+    g.bbox.getSize(TMP_SIZE);
+    const e = o.matrix.elements;
+    const r = modelRadius(TMP_SIZE, Math.hypot(e[0], e[1], e[2]));
+    // the pivot in LH: the stored position is three.js space (z mirrored)
+    return isStaticReceiver(player, [o.px, o.py, -o.pz], r);
   }
 
   /** Writes the instance buffers of every group of `rec`. */

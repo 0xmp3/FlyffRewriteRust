@@ -15,6 +15,8 @@ import { LAYER } from './layers';
 /** Numbers of the passes in section 2.4 (the order of the table). */
 export const PASS_ORDER: Readonly<Record<PassName, number>> = {
   clear: 0,
+  // the shadow map is drawn into its own target after the clear, before anything samples it (doc 41 §13.2)
+  shadowMap: 0.5,
   sky: 1,
   terrain: 2,
   opaque: 3,

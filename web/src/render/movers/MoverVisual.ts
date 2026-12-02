@@ -13,6 +13,7 @@ import { MI_FEMALE, MI_MALE } from '../../gen/defs/obj';
 import { PARTS_HEAD } from '../../gen/defs/neuz';
 import type { MoverVisualState } from '../../game/entities';
 import { XE } from '../gl/materials/key';
+import { LAYER } from '../layers';
 import type { HairBinding, MaterialFactory, SkinBinding } from '../gl/materials/MaterialFactory';
 import type { TextureCache } from '../gl/textures';
 import { withSkinSetLiteral, type TextureNameRules } from '../gl/textureNames';
@@ -82,13 +83,15 @@ export interface VisualRegistryLike extends PartRegistry {
   mover(id: number): MoverVisualProp | undefined;
   moverModel(
     index: number,
-  ): { file: string | null; bone: string | null; texture_ex: number } | undefined;
+  ): { file: string | null; bone: string | null; texture_ex: number; shadow?: boolean } | undefined;
   /** The registry entry of an item model (the model viewer); optional for fakes. */
   itemModel?(
     id: number,
-  ): { file: string | null; distant?: number; bone?: string | null } | undefined;
+  ): { file: string | null; distant?: number; bone?: string | null; shadow?: boolean } | undefined;
   /** The registry entry of a ctrl model (`models.types["2"]`); optional for fakes (no ctrls are drawn without it). */
-  ctrlModel?(index: number): { file: string | null; distant?: number } | undefined;
+  ctrlModel?(
+    index: number,
+  ): { file: string | null; distant?: number; shadow?: boolean } | undefined;
 }
 
 // ---- the plan: which models a state shows -------------------------------------------------------------------
@@ -107,6 +110,9 @@ export interface VisualPlan {
   readonly elements: readonly PartElement[];
   /** `true` for a player that is not disguised: its head blinks. */
   readonly blinks: boolean;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /** The `shadow` flag of the model row the plan used (`MI_MALE` / `MI_FEMALE` for humans, the disguise row, the monster row): the mover casts into the shadow map. */
+  readonly shadow: boolean;
 }
 
 const whole = (file: string | null): PartElement => ({
@@ -150,6 +156,7 @@ export function resolveVisualPlan(
       ifParts: false,
       elements: [whole(row?.file ?? null)],
       blinks: false,
+      shadow: row?.shadow === true,
     };
   }
   const sex: 0 | 1 = state.sex;
@@ -176,6 +183,7 @@ export function resolveVisualPlan(
     ifParts: isHuman,
     elements,
     blinks: isHuman && state.kind === 'player',
+    shadow: row?.shadow === true,
   };
 }
 
@@ -335,6 +343,9 @@ export class MoverVisual {
     models: ModelGeometry[];
   } | null = null;
   private mergedPending: string | null = null;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /** The mover casts into the projected shadow map (`setCaster`): its parts, the merged body and the ride carry `LAYER.casterMover`. */
+  private casterOn = false;
   /**
    * The candidate signature the last COMPLETED `buildMerged` ran for (also when it made no merged body: nothing worth
    * merging); `null` while none is valid. The body is rebuilt only when the candidate set differs from it.
@@ -598,6 +609,7 @@ export class MoverVisual {
           modelBlend: this.blend,
           lod: this.lod,
           ...(this.o.texturePrio !== undefined ? { texturePrio: this.o.texturePrio } : {}),
+          ...(this.casterOn ? { casts: LAYER.casterMover } : {}),
         },
         this.root,
       );
@@ -655,6 +667,7 @@ export class MoverVisual {
       ...(el.role === 'hair' ? { hair: this.hair } : {}),
       ...(el.reflect ? { elementEffect: XE.REFLECT } : {}),
       ...(this.o.texturePrio !== undefined ? { texturePrio: this.o.texturePrio } : {}),
+      ...(this.casterOn ? { casts: LAYER.casterMover } : {}),
     };
     const inst = this.o.host.createInstance(model, options, this.root);
     inst.root.visible = !el.hidden;
@@ -706,6 +719,26 @@ export class MoverVisual {
     this.merged?.body.setModelBlend(b);
   }
 
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /**
+   * Makes the mover cast into the projected shadow map or not (`LAYER.casterMover` on every block mesh of its parts, the merged body and the
+   * ride; weapons and hair are parts of the model and cast with it). The batcher calls it when the value changes: `on = decorated &&
+   * plan.shadow && the effective shadow option is 0 or 1`. Parts built later start with the flag.
+   */
+  setCaster(on: boolean): void {
+    if (on === this.casterOn) return;
+    this.casterOn = on;
+    const bit = on ? LAYER.casterMover : null;
+    for (const p of this.parts.values()) p.inst.setCasts(bit);
+    this.merged?.body.setCasts(bit);
+    this.rideVisual.instance?.setCasts(bit);
+  }
+
+  /** `true` while the mover casts (`setCaster`). */
+  get casting(): boolean {
+    return this.casterOn;
+  }
+
   /**
    * One frame: reads the pose, positions the root and the attachments, selects the LOD, drives the eye blink.
    * Returns `false` (and hides the mover) when the source has no pose for it.
@@ -735,6 +768,11 @@ export class MoverVisual {
 
     for (const p of this.parts.values()) this.updatePart(p, fr);
     this.rideVisual.update(fr, f.decor ?? null);
+    // the ride model loads after the state (a broom, a wing): it joins the casters as soon as it exists
+    const ride = this.rideVisual.instance;
+    if (ride && (ride.casts !== null) !== this.casterOn) {
+      ride.setCasts(this.casterOn ? LAYER.casterMover : null);
+    }
     if (this.blink) {
       const closed = this.blink.update(f.nowMs, dist, (fr.flags & MOVER_FLAGS.DEAD) !== 0);
       for (const p of this.parts.values()) p.alt?.set(closed);

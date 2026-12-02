@@ -14,9 +14,43 @@ export const LAYER = {
   highlight: 4,
   /** Pass 8: the blob shadows under the movers (Plan/41 13.1). */
   shadow: 5,
+  // ---- render-env (doc 41 §13.2, task render-env): the shadow map's casters carry one of these bits IN ADDITION to the layer of their pass
+  /** The casters of the projected shadow map that option 1 draws: the movers (`userData.caster`, see {@link applyLayer}). */
+  casterMover: 6,
+  /** The casters that only option 0 adds: static objects, ground items and ctrls. */
+  casterOther: 7,
   /** No pass draws this layer: where a mesh goes while it must not be drawn (light objects by day). */
   hidden: 30,
 } as const;
 
 /** The pass queues (a `LAYER` entry that a pass draws). */
 export type Queue = 'opaque' | 'blended' | 'translucent';
+
+// ---- render-env (doc 41 §13.2, task render-env)
+/**
+ * Puts `mesh` into the layer of its pass and re-enables the caster bit it carries (`mesh.userData['caster']`: {@link LAYER}`.casterMover`,
+ * `.casterOther` or absent). `Layers.set()` REPLACES the whole mask, and about ten sites re-set the layer of a mesh (a night switch, a
+ * fade, a delegation to a batch), so a bare `layers.enable` would be lost at the next one: every such site goes through here. A mesh in
+ * the hidden layer casts nothing (the main pass does not draw it, so the shadow pass must not either).
+ */
+export function applyLayer(
+  mesh: {
+    readonly layers: { set(layer: number): void; enable(layer: number): void };
+    readonly userData: Record<string, unknown>;
+  },
+  passLayer: number,
+): void {
+  mesh.layers.set(passLayer);
+  if (passLayer === LAYER.hidden) return;
+  const caster = mesh.userData['caster'];
+  if (caster === LAYER.casterMover || caster === LAYER.casterOther) mesh.layers.enable(caster);
+}
+
+/** The value of `userData['caster']` for a mesh that casts (`undefined` for one that does not: the key is deleted, not set to `undefined`). */
+export function setCasterBit(
+  mesh: { readonly userData: Record<string, unknown> },
+  bit: number | null | undefined,
+): void {
+  if (bit === null || bit === undefined) delete mesh.userData['caster'];
+  else mesh.userData['caster'] = bit;
+}

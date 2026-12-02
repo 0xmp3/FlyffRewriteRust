@@ -13,7 +13,7 @@
 // without it, and a LOD change keeps the old level shown until every block of the new one is settled (BFIX1 B8, #018).
 
 import { Group, type Matrix4, Mesh, Quaternion, Vector3, type Texture } from 'three';
-import { LAYER } from '../layers';
+import { applyLayer, LAYER, setCasterBit } from '../layers';
 import type { TextureHandle, TextureCache } from '../gl/textures';
 import {
   deriveMaterial,
@@ -63,6 +63,14 @@ export interface ModelInstanceOptions {
    * block gets another one and with the instance. Without it the blocks use the shared materials of the factory.
    */
   readonly materialFor?: (key: MaterialKey, map: Texture | null, alpha: number) => ModelMaterial;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /**
+   * The model casts into the projected shadow map: `LAYER.casterMover` (option 1 and 0) or `LAYER.casterOther` (option 0 only), set on every
+   * block mesh that is not a night-only light object (`userData['caster']`, kept by `applyLayer`). Absent = not a caster.
+   */
+  readonly casts?: number;
+  /** The rigid, opaque blocks receive the projected shadow (`MaterialKey.shadowRecv`): a static object near the player. */
+  readonly receivesShadow?: boolean;
 }
 
 /** A second texture of one block that can be switched on and off without a frame without texture (eye blink). */
@@ -120,6 +128,9 @@ export class ModelInstance {
   private pendingLod = -1;
   private blend: number;
   private night = false;
+  // ---- render-env: the shadow map roles
+  private castBit: number | null;
+  private receives: boolean;
   private readonly handles: TextureHandle[] = [];
   private readonly pending: Promise<unknown>[] = [];
   private readonly alternates: AlternateSlot[] = [];
@@ -131,6 +142,8 @@ export class ModelInstance {
     private readonly options: ModelInstanceOptions = {},
   ) {
     this.blend = options.modelBlend ?? 255;
+    this.castBit = options.casts ?? null;
+    this.receives = options.receivesShadow === true;
     this.root.matrixAutoUpdate = false;
     this.root.name = model.key;
     this.setLod(options.lod ?? 0);
@@ -268,8 +281,53 @@ export class ModelInstance {
       modelBlend: this.blend,
       ...(this.options.fog !== undefined ? { fog: this.options.fog } : {}),
       ...(this.options.hair ? { hair: true } : {}),
+      ...(this.receives ? { shadowRecv: true } : {}),
     });
     return { key: d.key, alpha: d.alphaScale };
+  }
+
+  // ---- render-env (doc 41 §13.2, task render-env): the shadow map roles
+  /** The caster bit of a block of this key: night-only light objects are never casters. */
+  private casterOf(key: MaterialKey): number | null {
+    return key.nightOnly ? null : this.castBit;
+  }
+
+  /** The caster layer in force (`LAYER.casterMover` / `.casterOther`), `null` when the model does not cast. */
+  get casts(): number | null {
+    return this.castBit;
+  }
+
+  /** `true` while the blocks carry the receiver key. */
+  get receivesShadow(): boolean {
+    return this.receives;
+  }
+
+  /**
+   * Makes the model cast (a caster layer) or not (`null`): the bit on every block mesh follows, the pass layers stay. Light objects
+   * (night only) never cast.
+   */
+  setCasts(bit: number | null): void {
+    if (bit === this.castBit) return;
+    this.castBit = bit;
+    for (const lod of this.lods.values()) {
+      for (const bm of lod.blocks) {
+        setCasterBit(bm.mesh, this.casterOf(bm.key));
+        applyLayer(bm.mesh, this.layerFor(bm.key));
+      }
+    }
+  }
+
+  /** Switches the receiver key of the rigid blocks on or off (a static object comes into or leaves the range of the player). */
+  setReceivesShadow(on: boolean): void {
+    if (on === this.receives) return;
+    this.receives = on;
+    for (const lod of this.lods.values()) {
+      for (const bm of lod.blocks) {
+        const { key, alpha } = this.deriveFor(bm.object, bm.blockIndex);
+        if (keyString(key) === keyString(bm.key) && alpha === bm.alpha) continue;
+        this.setMaterial(bm, key, bm.map, alpha);
+      }
+    }
   }
 
   /** `true` for the blocks that read the bone palette (their materials are this instance's own). */
@@ -296,7 +354,8 @@ export class ModelInstance {
     const { key, alpha } = this.deriveFor(obj, blockIndex);
     const material = this.materialFor(key, null, alpha);
     const mesh = new Mesh(block.geometry, material);
-    mesh.layers.set(this.layerFor(key));
+    setCasterBit(mesh, this.casterOf(key));
+    applyLayer(mesh, this.layerFor(key));
     mesh.matrixAutoUpdate = false;
     // the bounding box of skinned geometry is the bind pose: the caller culls whole movers
     if (this.palettized(key)) mesh.frustumCulled = false;
@@ -363,7 +422,7 @@ export class ModelInstance {
     this.night = night;
     for (const lod of this.lods.values()) {
       for (const bm of lod.blocks) {
-        if (bm.key.nightOnly) bm.mesh.layers.set(this.layerFor(bm.key));
+        if (bm.key.nightOnly) applyLayer(bm.mesh, this.layerFor(bm.key));
       }
     }
   }
@@ -382,7 +441,8 @@ export class ModelInstance {
     const next = this.materialFor(key, map, alpha);
     bm.mesh.material = next;
     this.deps.materials.releaseShared(old);
-    bm.mesh.layers.set(this.layerFor(key));
+    setCasterBit(bm.mesh, this.casterOf(key));
+    applyLayer(bm.mesh, this.layerFor(key));
     bm.mesh.userData['nightOnly'] = key.nightOnly;
     bm.key = key;
     bm.alpha = alpha;

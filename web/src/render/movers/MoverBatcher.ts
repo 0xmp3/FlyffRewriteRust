@@ -90,6 +90,12 @@ export interface MoverBatcherDeps {
   readonly onAppearanceChanged?: (id: number) => void;
   /** The sim side of rides and wings (decor entries, wing clips, WP-REND-25). */
   readonly rides?: RideAssets;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /**
+   * The EFFECTIVE shadow option: 2 = blob shadows (no mover casts), 0 / 1 = the projected shadow map. Default: `options().shadow`. The renderer
+   * answers 2 while the shadow map cannot be created.
+   */
+  readonly shadowOption?: () => 0 | 1 | 2;
 }
 
 /** One mover of the batcher (the record of the last frame it was visited). */
@@ -251,6 +257,7 @@ export class MoverBatcher {
       return;
     }
     const opts = this.d.options();
+    const shadow = this.d.shadowOption?.() ?? opts.shadow;
     const self = entities.self?.();
     this.selfId = self?.objId ?? 0;
     const viewerAuthority = self?.visual?.authorization ?? 0;
@@ -272,6 +279,7 @@ export class MoverBatcher {
         viewerAuthority,
         opts,
         nowMs,
+        shadow,
       });
     });
     // entities that are gone; a visual inside the pose window stays (the server removes what leaves it)
@@ -300,6 +308,8 @@ export class MoverBatcher {
       viewerAuthority: number;
       opts: RenderOptions;
       nowMs: number;
+      /** The effective shadow option of the frame. */
+      shadow: 0 | 1 | 2;
     },
   ): void {
     const id = rec.objId;
@@ -413,6 +423,8 @@ export class MoverBatcher {
     }
     // draw
     this.adjustWorld(e, vis, visual, fr);
+    // ---- render-env (doc 41 §13.2): a decorated mover whose model row has `shadow` casts into the shadow map (not with option 2)
+    visual.setCaster(e.decorated && visual.currentPlan?.shadow === true && f.shadow !== 2);
     if (visual.complete && e.completeAt === 0) e.completeAt = f.nowMs;
     // the highlighted mover is drawn on its own: its additive twins repeat exactly the draw of its meshes (equal depth, LEQUAL)
     const instancer = id !== this.highlight ? this.d.instancer : undefined;

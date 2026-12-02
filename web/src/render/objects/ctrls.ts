@@ -20,6 +20,8 @@ import { Matrix4, Sphere, Vector3, type Frustum, type Object3D } from 'three';
 import { OT_CTRL } from '../../gen/defs/define';
 import type { SfxOptions } from '../fx';
 import { XE } from '../gl/materials/key';
+// ---- render-env (doc 41 §13.2, task render-env)
+import { LAYER } from '../layers';
 import { rayVsMesh, type PickMesh } from '../pick/meshRay';
 import type { PickSource } from '../pick/PickSupport';
 import type { EntityViewSource, ObjId, PickProxy, Ray3 } from '../types';
@@ -48,6 +50,8 @@ export interface CtrlInstanceLike {
   setTransform(m: Matrix4): void;
   /** The model blend factor 0..255. */
   setModelBlend(blend: number): void;
+  /** Makes the model cast into the projected shadow map (`LAYER.casterOther`) or not (`null`); optional: a fake without it never casts. */
+  setCasts?(bit: number | null): void;
   /** The matrix of node `objectIndex` relative to its parent node. */
   setNodeMatrix(objectIndex: number, m: Matrix4): void;
   /** The node group of object `objectIndex` (its `matrixWorld` is the pose for the precise pick). */
@@ -58,7 +62,9 @@ export interface CtrlsDeps {
   /** The model row of a ctrl id (`models.types["2"]`), `undefined` when unknown. */
   readonly modelOf: (
     ctrlId: number,
-  ) => { readonly file: string | null; readonly distant?: number } | undefined;
+  ) =>
+    | { readonly file: string | null; readonly distant?: number; readonly shadow?: boolean }
+    | undefined;
   /** `CtrlProp.dwSfxCtrl` of a ctrl id (`NULL_ID` / `undefined`: none). */
   readonly sfxOf?: (ctrlId: number) => number | undefined;
   readonly models: { model(path: string, prio?: Prio): Promise<ModelGeometry | null> };
@@ -76,6 +82,8 @@ export interface CtrlsDeps {
   readonly sfx: (xi: number, o: SfxOptions) => void;
   /** `RenderOptions.objectDistant`. */
   readonly objectDistant: () => 0 | 1 | 2;
+  /** The EFFECTIVE shadow option (2 = blob shadows: nothing casts); absent = 2. Option 0 adds the ctrls whose model row has `shadow`. */
+  readonly shadowOption?: () => 0 | 1 | 2;
   readonly log?: (message: string) => void;
 }
 
@@ -108,6 +116,8 @@ interface Ctrl {
   /** Node parents of the LOD-0 objects (for the local matrices). */
   nodes: NodeParent[];
   distant: number;
+  /** The `shadow` flag of the model row: the ctrl casts with option 0. */
+  shadow: boolean;
   drawn: boolean;
   /** What the sim was told last (`null` = nothing yet). */
   visibleSent: boolean | null;
@@ -170,6 +180,8 @@ export class Ctrls {
   private readonly clipsSent = new Set<number>();
   private version = -1;
   private disposed = false;
+  /** The shadow option made the ctrls cast at the last frame (`LAYER.casterOther` on the instances of the `shadow` rows). */
+  private castingNow = false;
   readonly stats: CtrlStats = {
     ctrls: 0,
     drawn: 0,
@@ -183,6 +195,11 @@ export class Ctrls {
   };
 
   constructor(private readonly deps: CtrlsDeps) {}
+
+  /** The effective shadow option makes the casters cast (0 or 1; the ctrls are casters of option 0 only, which the pass decides by the layer). */
+  private casting(): boolean {
+    return (this.deps.shadowOption?.() ?? 2) !== 2;
+  }
 
   has(id: ObjId): boolean {
     return this.ctrls.has(id);
@@ -268,6 +285,13 @@ export class Ctrls {
   ): void {
     if (this.disposed) return;
     this.reconcile(entities);
+    // ---- render-env (doc 41 §13.2): option 0 adds the ctrls with `shadow` to the casters; a switch of the option is applied to the live instances
+    const casting = this.casting();
+    if (casting !== this.castingNow) {
+      this.castingNow = casting;
+      for (const c of this.ctrls.values())
+        c.inst?.setCasts?.(casting && c.shadow ? LAYER.casterOther : null);
+    }
     const haveView = this.decorView.bind(view);
     const opt = this.deps.objectDistant();
     let drawn = 0;
@@ -409,6 +433,7 @@ export class Ctrls {
       state: 'loading',
       nodes: [],
       distant: 0,
+      shadow: false,
       drawn: false,
       visibleSent: null,
       alpha: false,
@@ -428,6 +453,7 @@ export class Ctrls {
   private load(c: Ctrl): void {
     const row = this.deps.modelOf(c.index);
     c.distant = row?.distant ?? 0;
+    c.shadow = row?.shadow === true;
     if (!row?.file) {
       this.fail(c, 'no model');
       return;
@@ -455,7 +481,10 @@ export class Ctrls {
     c.nodes = (model.lods[0] ?? []).map((o) => ({
       parent: o.parent.kind === 'object' ? o.parent.index : -1,
     }));
-    c.inst = this.deps.host.createInstance(model, {});
+    c.inst = this.deps.host.createInstance(
+      model,
+      this.casting() && c.shadow ? { casts: LAYER.casterOther } : {},
+    );
     c.inst.root.visible = false;
     if (c.blend < 255) c.inst.setModelBlend(c.blend);
     this.placeAt(c);

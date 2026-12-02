@@ -8,7 +8,7 @@
 // stays drawn until the textures arrive; a mover never has a frame without a body at a LOD step.
 
 import { Group, Mesh, type Object3D, type Texture } from 'three';
-import { LAYER } from '../layers';
+import { applyLayer, LAYER, setCasterBit } from '../layers';
 import { deriveMaterial, keyString } from '../gl/materials/key';
 import type { MaterialFactory, ModelMaterial, SkinBinding } from '../gl/materials/MaterialFactory';
 import {
@@ -42,6 +42,9 @@ export interface MergedBodyOptions {
   readonly modelBlend: number;
   readonly lod: number;
   readonly texturePrio?: Prio;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /** The caster layer of the meshes (`LAYER.casterMover`); absent = the body does not cast. */
+  readonly casts?: number;
 }
 
 interface Level {
@@ -67,6 +70,8 @@ export class MergedBody {
   /** The LOD level built and waiting for its textures, `-1` for none (the shown level stays drawn meanwhile). */
   private pending = -1;
   private blend: number;
+  /** The caster bit of the meshes (`null` = not a caster). */
+  private castBit: number | null;
   private closed = false;
   private disposed = false;
   private readonly files: string[];
@@ -79,6 +84,7 @@ export class MergedBody {
     parent: Object3D,
   ) {
     this.blend = o.modelBlend;
+    this.castBit = o.casts ?? null;
     this.files = parts.map((p) => p.file);
     this.headIndex = parts.findIndex((p) => p.head === true);
     this.root.matrixAutoUpdate = false;
@@ -245,7 +251,8 @@ export class MergedBody {
       });
       level.materials.set(state, { material, state });
       const mesh = new Mesh(geo, material);
-      mesh.layers.set(LAYER[d.key.queue]);
+      setCasterBit(mesh, this.castBit);
+      applyLayer(mesh, LAYER[d.key.queue]);
       mesh.matrixAutoUpdate = false;
       mesh.frustumCulled = false; // the bounds are the bind pose; the mover is culled as a whole
       mesh.visible = level.ready;
@@ -346,6 +353,25 @@ export class MergedBody {
     const lv = this.levels.get(this.shown);
     if (!lv || lv.eyeSlot < 0) return null;
     return lv.uniforms[lv.eyeSlot]?.value ?? null;
+  }
+
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /** The caster layer in force, `null` when the body does not cast. */
+  get casts(): number | null {
+    return this.castBit;
+  }
+
+  /** Makes the meshes of every level cast (a caster layer) or not (`null`); the pass layers stay. */
+  setCasts(bit: number | null): void {
+    if (bit === this.castBit) return;
+    this.castBit = bit;
+    for (const lv of this.levels.values()) {
+      for (const m of lv.meshes) {
+        setCasterBit(m, bit);
+        const key = (m.material as ModelMaterial).userData.key;
+        applyLayer(m, LAYER[key.queue]);
+      }
+    }
   }
 
   /** Changes the model blend factor (fade, TRANSPARENT_MODE): the material states get their new keys. */

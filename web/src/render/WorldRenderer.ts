@@ -36,6 +36,8 @@ import type { SkillFxHooks } from './sfx/classSpec';
 import type { YoyoHooks } from './sfx/yoyo';
 import { FrameWorld } from './sfx/worldQuery';
 import { BlobShadows } from './shadows/BlobShadows';
+import { isGuildHouseWorld } from './shadows/receivers';
+import { ShadowMap, type ShadowMapProbe } from './shadows/ShadowMap';
 import { HighlightTwins } from './movers/HighlightTwins';
 import { MoverBatcher, type MoverSimSink } from './movers/MoverBatcher';
 import { MoverInstancer } from './movers/MoverInstancer';
@@ -310,6 +312,8 @@ export class WorldRenderer implements WorldRendererApi {
   private moversRef: MoverBatcher | null = null;
   private poseRef: SimPoseSource | null = null;
   private shadowsRef: BlobShadows | null = null;
+  /** The projected shadow map (options 0 and 1 of the shadow setting, doc 41 §13.2). */
+  private shadowMapRef: ShadowMap | null = null;
   private instancerRef: MoverInstancer | null = null;
   private pickRef: PickSupport | null = null;
   private moverAssets: MoverAssets | null = null;
@@ -374,6 +378,14 @@ export class WorldRenderer implements WorldRendererApi {
     // the whole graph in every frame
     this.scene.matrixAutoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
+    // the shadow map pass (after the clear, before the sky); it does nothing without a map
+    this.passes.register({
+      name: 'shadowMap',
+      enabled: true,
+      render: (ctx) => {
+        this.shadowMapRef?.render(ctx);
+      },
+    });
     this.passes.register(scenePass('opaque', 'opaque', true));
     this.passes.register(scenePass('blended', 'blended', true));
     this.passes.register(scenePass('translucent', 'translucent', true));
@@ -449,6 +461,14 @@ export class WorldRenderer implements WorldRendererApi {
       neutralReflect: () => textures.solidTexture([64, 64, 64, 255]),
     });
     this.materialsRef.setEnvironment(this.envState);
+    // the shadow map is created on first use; the target dies with the context
+    this.shadowMapRef = new ShadowMap({
+      device,
+      scene: this.scene,
+      env: this.materialsRef.env,
+      accounting: this.accounting,
+      ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
+    });
     const pool = new TerrainTexturePool({
       renderer: device.textureHost,
       caps: device.caps,
@@ -460,6 +480,7 @@ export class WorldRenderer implements WorldRendererApi {
     });
     this.terrainPoolRef = pool;
     device.onContextLost(() => {
+      this.shadowMapRef?.release();
       textures.onContextLost();
       pool.onContextLost();
       this.poseRef?.onContextLost();
@@ -507,6 +528,8 @@ export class WorldRenderer implements WorldRendererApi {
     this.world = w;
     // the sim of the old world is gone: every mover (and what the sim was told about it) starts over
     this.moversRef?.reset();
+    // the map of the old world is freed (a new world creates its own at first use)
+    this.shadowMapRef?.release();
     this.highlight.clear();
     this.sfxRef?.clear();
     this.bossRef?.clear();
@@ -546,6 +569,7 @@ export class WorldRenderer implements WorldRendererApi {
       pool,
       assets,
       options: () => this.optionsState,
+      shadowOption: () => this.effectiveShadowOption(),
       gameVersion: this.features?.gameplay.game_version ?? 15,
       desc: w,
       // rain splashes (`XI_GEN_RAINCIRCLE01`) go through the effect API, overlay composition included
@@ -646,6 +670,8 @@ export class WorldRenderer implements WorldRendererApi {
     const t0 = performance.now();
     if (this.config.autoUploads === true) this.runUploads();
     this.cameraRig.update(frame.camera, device.aspect);
+    // decide the shadow map of this frame BEFORE the static objects compact (they pick the receivers by it)
+    this.updateShadowMap(frame);
     // the world computes the light of the frame from the game clock (WP-REND-07); without a world the last
     // `setEnvironment` stays in force (dev pages)
     const worldEnv = this.worldSceneRef?.update(frame) ?? null;
@@ -791,6 +817,7 @@ export class WorldRenderer implements WorldRendererApi {
       ...(assets.onAppearanceChanged ? { onAppearanceChanged: assets.onAppearanceChanged } : {}),
       ...(assets.rides ? { rides: assets.rides } : {}),
       options: () => this.optionsState,
+      shadowOption: () => this.effectiveShadowOption(),
       bindView: (view) => {
         const v = view as (RenderViewViews & { valid?: boolean }) | null;
         if (!v || v.valid === false) return false;
@@ -838,6 +865,7 @@ export class WorldRenderer implements WorldRendererApi {
         this.sfxRef?.create(xi, o);
       },
       objectDistant: () => this.optionsState.objectDistant,
+      shadowOption: () => this.effectiveShadowOption(),
       ...(assets.rand ? { rnd: assets.rand } : {}),
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
@@ -859,6 +887,7 @@ export class WorldRenderer implements WorldRendererApi {
         this.sfxRef?.create(xi, o);
       },
       objectDistant: () => this.optionsState.objectDistant,
+      shadowOption: () => this.effectiveShadowOption(),
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
     this.ctrlsRef = ctrls;
@@ -1020,6 +1049,37 @@ export class WorldRenderer implements WorldRendererApi {
     };
   }
 
+  // ---- the projected shadow map (doc 41 §13.2)
+  /** The shadow option in force: the stored one, 2 (blob shadows) while the shadow map cannot be created. */
+  effectiveShadowOption(): 0 | 1 | 2 {
+    return this.shadowMapRef
+      ? this.shadowMapRef.effectiveOption(this.optionsState.shadow)
+      : this.optionsState.shadow;
+  }
+
+  /** The `render.shadowMap()` probe, `null` before `init`. */
+  shadowMapProbe(): ShadowMapProbe | null {
+    const sm = this.shadowMapRef;
+    if (!sm) return null;
+    return sm.probe(
+      this.worldSceneRef?.statics.shadowReceivers ?? 0,
+      this.worldSceneRef?.terrain.drawnLands ?? 0,
+    );
+  }
+
+  /** Decides the shadow map of a frame and tells the static objects whether they receive (`shadows/ShadowMap.ts`). */
+  private updateShadowMap(frame: FrameInput): void {
+    const sm = this.shadowMapRef;
+    if (!sm) return;
+    const worldId = this.world?.worldId ?? 0;
+    const player = frame.activePos ?? null;
+    sm.update({ option: this.optionsState.shadow, worldId, eye: frame.camera.pos, player });
+    // the terrain receives in every world with a map; the objects not in a guild house (`IsWorldGuildHouse`)
+    this.worldSceneRef?.statics.setShadowReceiving(
+      sm.isRunning && sm.isReceiving && !isGuildHouseWorld(worldId),
+    );
+  }
+
   /** Mover visuals, shadows and the highlight of this frame (called by `draw` before the passes). */
   private updateMovers(frame: FrameInput): void {
     const movers = this.moversRef;
@@ -1027,9 +1087,8 @@ export class WorldRenderer implements WorldRendererApi {
     movers.update(frame, this.cameraRig.frustum);
     const shadows = this.shadowsRef;
     if (shadows) {
-      // High and Middle (0, 1) are the projected shadow map of the original (`g_Option.m_nShadow < 2`), which is not ported: until it is, they draw
-      // the blobs of Low (2) instead of nothing
-      shadows.enabled = true;
+      // the blob shadows are on while the EFFECTIVE option is 2 (the map unavailable falls back to them)
+      shadows.enabled = this.effectiveShadowOption() === 2;
       shadows.update(movers.drawn, this.worldSceneRef?.terrain.field ?? null);
     }
     // pass 5: the highlighted mover (never a TRANSPARENT_MODE one) gets its additive twins
@@ -1329,6 +1388,8 @@ export class WorldRenderer implements WorldRendererApi {
     this.detachMovers();
     this.worldSceneRef?.dispose();
     this.worldSceneRef = null;
+    this.shadowMapRef?.dispose();
+    this.shadowMapRef = null;
     for (const i of [...this.instances]) this.removeInstance(i);
     this.models.dispose();
     this.mergedGeometry.dispose();
@@ -1423,6 +1484,11 @@ export function installRenderProbe(probe: FlyffDebugProbe, renderer: WorldRender
   Object.defineProperty(section, 'movers', {
     enumerable: true,
     get: () => current().moversProbe(),
+  });
+  // `render.shadowMap()`: the projected shadow map
+  Object.defineProperty(section, 'shadowMap', {
+    enumerable: true,
+    get: () => () => current().shadowMapProbe(),
   });
   // `render.statics`: the static objects of the world (counters, instance-limit violations, spheres, animated LODs)
   Object.defineProperty(section, 'statics', {
