@@ -6,9 +6,29 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default)]
 pub struct KarmaMirror {
     seen: BTreeMap<u32, (i32, i32)>,
+    /// The own `m_dwMode` (`ModifyMode`).
+    pub mode: u32,
+    /// The own running `SM_*` timers: the value of the last `SmMode` or of the join.
+    pub sm: BTreeMap<usize, i64>,
 }
 
 impl KarmaMirror {
+    /// The join: the mode and the timers.
+    pub fn on_join(&mut self, mode: u32, sm: &[i64]) {
+        self.mode = mode;
+        self.sm = (0..).zip(sm.iter().copied()).filter(|t| t.1 != 0).collect();
+    }
+
+    /// `SmMode` (0: the timer ended).
+    pub fn on_sm(&mut self, kind: i32, value: i64) {
+        let Ok(k) = usize::try_from(kind) else { return };
+        if value == 0 {
+            self.sm.remove(&k);
+        } else {
+            self.sm.insert(k, value);
+        }
+    }
+
     /// A spawn or a `SetKarma` of player `obj`.
     pub fn set(&mut self, obj: u32, karma: i32, kills: i32) {
         self.seen.insert(obj, (karma, kills));

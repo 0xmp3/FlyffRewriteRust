@@ -249,6 +249,7 @@ impl ServerHandlers for Bot {
         self.fight.on_spawn_self(obj_id, &m, frame);
         if let Some(p) = &m.player {
             self.karma.set(obj_id, p.karma, p.pk_value);
+            self.karma.on_join(p.mode, &p.sm_time);
         }
         // a join (or world change) starts with no dialog and no shop; the buffs are the ones the batch carries
         self.dialog.close();
@@ -264,6 +265,16 @@ impl ServerHandlers for Bot {
         let batch_frame = self.last_batch_frame;
         self.buffs.on_join(&m.buffs, frame, batch_frame);
         self.skills.on_join(&m);
+    }
+
+    fn on_modify_mode(&mut self, obj_id: u32, m: pb::ModifyMode) {
+        if obj_id == 0 || obj_id == self.me.obj_id {
+            self.karma.mode = m.mode;
+        }
+    }
+
+    fn on_sm_mode(&mut self, _obj_id: u32, m: pb::SmMode) {
+        self.karma.on_sm(m.sm_type, m.value);
     }
 
     fn on_set_karma(&mut self, obj_id: u32, m: pb::SetKarma) {

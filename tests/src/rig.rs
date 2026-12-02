@@ -41,6 +41,15 @@ fn profile_env(file: &Path) -> Result<Vec<(String, String)>> {
 impl Rig {
     /// A v6 server for `bots` bots, the first `gms` of them game masters.
     pub async fn v6(bots: usize, gms: usize) -> Result<Rig> {
+        Self::v6_with(bots, gms, Vec::new()).await
+    }
+
+    /// [`Rig::v6`] with more configuration (`rates.monster_aggressive`: the monsters are peaceful without it).
+    pub async fn v6_with(
+        bots: usize,
+        gms: usize,
+        extra: Vec<(String, toml::Value)>,
+    ) -> Result<Rig> {
         let home = std::env::var_os("FLYFF_V6_HOME")
             .map(PathBuf::from)
             .context("FLYFF_V6_HOME: the home with the converted v6 data (.dev-v6)")?;
@@ -58,6 +67,7 @@ impl Rig {
                 text(std::path::absolute(repo().join("target/e2e/v6-cache"))?),
             ),
         ]);
+        opts.config_overrides.extend(extra);
         let lock_path = repo().join("target/e2e/v6-cache.lock");
         let server = tokio::task::spawn_blocking(move || -> Result<TestServer> {
             // one start at a time, also across processes: servers that fill an empty cache together fail on each other's files
@@ -194,8 +204,15 @@ impl Rig {
 
     /// Where the admin "Find on map" sees `name` (a live monster or NPC): `(world, x, z)`.
     pub async fn find(&self, name: &str) -> Result<(u64, f64, f64)> {
+        let all = self.find_all(name).await?;
+        let h = all.first().with_context(|| format!("no live {name}"))?;
+        Ok((h.1, h.2, h.3))
+    }
+
+    /// Every live hit of "Find on map": `(object id, world, x, z)`.
+    pub async fn find_all(&self, name: &str) -> Result<Vec<(u64, u64, f64, f64)>> {
         let (addr, auth) = (self.addr(), format!("Bearer {}", self.token));
-        let path = format!("/admin/api/world/find?q={name}");
+        let path = format!("/admin/api/world/find?q={}", name.replace(' ', "%20"));
         let r = self
             .ticking(async move {
                 tokio::task::spawn_blocking(move || {
@@ -211,13 +228,16 @@ impl Rig {
             r.text()
         );
         let v: serde_json::Value = serde_json::from_slice(&r.body)?;
-        v["hits"]
+        let hit = |h: &serde_json::Value| {
+            let id = h["obj_id"].as_u64().filter(|id| *id != 0)?;
+            Some((id, h["world"].as_u64()?, h["x"].as_f64()?, h["z"].as_f64()?))
+        };
+        Ok(v["hits"]
             .as_array()
             .into_iter()
             .flatten()
-            .find(|h| h["obj_id"].as_u64().is_some_and(|id| id != 0))
-            .and_then(|h| Some((h["world"].as_u64()?, h["x"].as_f64()?, h["z"].as_f64()?)))
-            .with_context(|| format!("no live {name}"))
+            .filter_map(hit)
+            .collect())
     }
 }
 
