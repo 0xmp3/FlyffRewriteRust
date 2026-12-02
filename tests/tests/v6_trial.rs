@@ -176,7 +176,7 @@ fn during_the_trial_only_a_luia_that_attacks_first_kills() {
             "rates.monster_aggressive".to_owned(),
             toml::Value::Float(1.0),
         );
-        let rig = Rig::v6_with(1, 1, vec![aggressive]).await?;
+        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.push(aggressive)).await?;
         let mut b = start(&rig).await?;
         ask(&mut b).await?;
         ensure!(in_trial(&b), "no trial");

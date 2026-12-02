@@ -48,6 +48,8 @@ export function weatherOfSeason(season: number): WeatherKind {
 export interface WeatherWorld {
   readonly worldId: number;
   readonly indoor: boolean;
+  /** It always snows on Kebaras (from v11, `__JEFF_11`); default `true`. */
+  readonly kebarasSnow?: boolean;
 }
 
 /** `true` when the world processes and draws weather: outdoor worlds and the Krrr dungeon. */
@@ -85,11 +87,13 @@ export class WeatherController {
    * Changes are detected here (the message handlers only write the stores); the season is applied before the effect.
    */
   input(season: number, effect: boolean): void {
-    if (season !== this.seenSeason) {
+    const otherSeason = season !== this.seenSeason;
+    if (otherSeason) {
       this.seenSeason = season;
       this.season = season;
     }
-    if (effect !== this.seenEffect) {
+    // the kind follows a season that changes while the effect is on (snow after rain: before v7 the server picks the season)
+    if (effect !== this.seenEffect || (otherSeason && effect)) {
       this.seenEffect = effect;
       this.onEffect(effect);
     }
@@ -106,6 +110,7 @@ export class WeatherController {
    * client season to WINTER for good (KEEP: later weather toggles in other worlds snow too).
    */
   process(): void {
+    if (!(this.world.kebarasSnow ?? true)) return;
     if (this.world.worldId === WI_WORLD_KEBARAS && this.season !== SEASON_WINTER) {
       this.season = SEASON_WINTER;
       this.setWeather('snow', true);

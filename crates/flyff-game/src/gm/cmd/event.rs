@@ -112,3 +112,29 @@ pub fn coupon(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     }
     Ok(CmdDone::default())
 }
+
+/// The weather commands of the versions before v7 (v5 `TextCmd_FallSnow` ..). From v7 they are not available.
+fn weather(cx: &mut CmdCtx<'_, '_>, act: impl FnOnce(&mut crate::ctx::GameCtx<'_>)) -> CmdResult {
+    if !crate::event::weather::runs(cx.ctx) {
+        return Err(CmdError::Refused(
+            "the weather commands exist before v7 only".to_owned(),
+        ));
+    }
+    act(cx.ctx);
+    Ok(CmdDone::default())
+}
+
+/// Row 39 `/FallSnow (fs)`: snow, from the next minute run on, until it is stopped.
+pub fn fall_snow(cx: &mut CmdCtx<'_, '_>, _args: &mut CmdArgs<'_>) -> CmdResult {
+    weather(cx, |ctx| crate::event::weather::fall(ctx, true))
+}
+
+/// Row 41 `/FallRain (frain)`: rain, from the next minute run on, until it is stopped.
+pub fn fall_rain(cx: &mut CmdCtx<'_, '_>, _args: &mut CmdArgs<'_>) -> CmdResult {
+    weather(cx, |ctx| crate::event::weather::fall(ctx, false))
+}
+
+/// Rows 40 and 42 `/StopSnow (ss)` and `/StopRain (sr)`: any weather ends at once.
+pub fn stop_weather(cx: &mut CmdCtx<'_, '_>, _args: &mut CmdArgs<'_>) -> CmdResult {
+    weather(cx, crate::event::weather::stop)
+}

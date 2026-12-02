@@ -58,6 +58,8 @@ export interface WorldSceneDeps {
   readonly pool: TerrainTexturePool;
   readonly assets: WorldAssets;
   readonly options: () => RenderOptions;
+  /** `gameplay.game_version` (default 15), for the weather. */
+  readonly gameVersion?: number;
   readonly desc: WorldRenderDesc;
   /** The renderer's effect API (rain splashes of the weather); may be absent. */
   readonly fx?: () => RenderFx | undefined;
@@ -150,6 +152,7 @@ export class WorldScene {
       textures: deps.textures,
       desc: d,
       options: deps.options,
+      ...(deps.gameVersion === undefined ? {} : { gameVersion: deps.gameVersion }),
       ground: this.terrain.field,
       occlusion: () => createOcclusion(this.terrain.field, this.statics),
       ...(deps.fx ? { fx: deps.fx } : {}),

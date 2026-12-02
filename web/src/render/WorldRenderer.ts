@@ -546,6 +546,7 @@ export class WorldRenderer implements WorldRendererApi {
       pool,
       assets,
       options: () => this.optionsState,
+      gameVersion: this.features?.gameplay.game_version ?? 15,
       desc: w,
       // rain splashes (`XI_GEN_RAINCIRCLE01`) go through the effect API, overlay composition included
       fx: () => this.fx,

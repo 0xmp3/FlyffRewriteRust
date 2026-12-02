@@ -41,14 +41,14 @@ fn profile_env(file: &Path) -> Result<Vec<(String, String)>> {
 impl Rig {
     /// A v6 server for `bots` bots, the first `gms` of them game masters.
     pub async fn v6(bots: usize, gms: usize) -> Result<Rig> {
-        Self::v6_with(bots, gms, Vec::new()).await
+        Self::v6_with(bots, gms, |_| ()).await
     }
 
-    /// [`Rig::v6`] with more configuration (`rates.monster_aggressive`: the monsters are peaceful without it).
+    /// [`Rig::v6`] with other server options (`config_overrides`, e.g. `rates.monster_aggressive`: the monsters are peaceful without it).
     pub async fn v6_with(
         bots: usize,
         gms: usize,
-        extra: Vec<(String, toml::Value)>,
+        change: impl FnOnce(&mut TestServerOptions),
     ) -> Result<Rig> {
         let home = std::env::var_os("FLYFF_V6_HOME")
             .map(PathBuf::from)
@@ -67,7 +67,7 @@ impl Rig {
                 text(std::path::absolute(repo().join("target/e2e/v6-cache"))?),
             ),
         ]);
-        opts.config_overrides.extend(extra);
+        change(&mut opts);
         let lock_path = repo().join("target/e2e/v6-cache.lock");
         let server = tokio::task::spawn_blocking(move || -> Result<TestServer> {
             // one start at a time, also across processes: servers that fill an empty cache together fail on each other's files

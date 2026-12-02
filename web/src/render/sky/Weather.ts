@@ -40,6 +40,8 @@ export const MAX_STEPS_PER_FRAME = 8;
 export interface WeatherDeps {
   readonly world: WeatherWorld;
   readonly options: () => RenderOptions;
+  /** Before v7 there was no weather option (none in v5, no box in the options window of 2006): it is always shown. */
+  readonly always?: boolean;
   readonly textures: SkyTextures;
   readonly ground: FallGround;
   /** The effect API (rain splashes); may be absent in tests. */
@@ -124,7 +126,10 @@ export class Weather {
 
   /** The world allows weather and the option is on (the controller state still follows the messages when it is off). */
   get enabled(): boolean {
-    return this.deps.options().weatherEffect && worldAllowsWeather(this.deps.world);
+    return (
+      (this.deps.always === true || this.deps.options().weatherEffect) &&
+      worldAllowsWeather(this.deps.world)
+    );
   }
 
   get kind(): WeatherKind {

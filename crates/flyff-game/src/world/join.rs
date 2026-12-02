@@ -244,11 +244,7 @@ impl JoinContributor for EnvironmentAllStep {
         JoinStep::EnvironmentAll
     }
     fn write(&self, cx: &JoinCtx<'_>, out: &mut Outbox) {
-        out.to_session(
-            cx.session,
-            0,
-            season_msg(&cx.worlds.seasons, &cx.clock.local),
-        );
+        out.to_session(cx.session, 0, season_msg(cx.worlds, &cx.clock.local));
     }
 }
 

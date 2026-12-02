@@ -105,6 +105,8 @@ export interface SkyDeps {
   readonly textures: Pick<TextureCache, 'acquire'>;
   readonly desc: Pick<WorldRenderDesc, 'worldId' | 'indoor' | 'settings'>;
   readonly options: () => RenderOptions;
+  /** `gameplay.game_version` (default 15): the weather rules before v7 and v11. */
+  readonly gameVersion?: number;
   /** The visual ground queries (rain, splashes): the terrain's height field. */
   readonly ground: FallGround;
   /** The sun occlusion queries (terrain and object boxes); `null` = never occluded. */
@@ -251,8 +253,13 @@ export class SkySystem implements SkyRenderer {
     this.glow = body('sky-glow', 'alpha');
 
     this.weather = new Weather({
-      world: { worldId: deps.desc.worldId, indoor: deps.desc.indoor },
+      world: {
+        worldId: deps.desc.worldId,
+        indoor: deps.desc.indoor,
+        kebarasSnow: (deps.gameVersion ?? 15) >= 11,
+      },
       options: deps.options,
+      always: (deps.gameVersion ?? 15) < 7,
       textures: this.textures,
       ground: deps.ground,
       ...(deps.fx ? { fx: deps.fx } : {}),

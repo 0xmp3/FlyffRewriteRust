@@ -43,6 +43,7 @@ export const optionsWindowModule: FeatureModule = {
         shadow: o.render.shadow,
         damageRender: o.game.damageRender,
         hideNames: hasV7Client(ctx.features.gameplay.game_version),
+        weatherOption: hasV7Client(ctx.features.gameplay.game_version),
         petOptions: ctx.features.features.hide_pets,
         npcDialogueOption: ctx.features.features.ignore_npc_dialogue,
         nameSelf: o.render.nameSelf,

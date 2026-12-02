@@ -32,6 +32,11 @@ pub struct EnvironmentState {
     pub effect: bool,
     /// The title text of the weather event (`GetWeatherEventTitle()`, doc 22); `""` when unknown.
     pub title: String,
+    /// The season the weather service of the versions before v7 chose: summer rains, winter snows (the wire has only the season; the
+    /// v5 server sent `m_bRain` and `m_bSnow`). `None`: the season table.
+    pub season: Option<u32>,
+    /// The weather timer before v7.
+    pub timer: crate::event::weather::WeatherTimer,
 }
 
 /// Stores the effect (no message). Returns `true` when `effect` changed (doc 22's `WeatherService` decides
@@ -55,10 +60,14 @@ pub fn environment_msg(w: &Worlds) -> pb::Environment {
     }
 }
 
-/// The season of the real month `local.month` (`1..=12`) for the server language.
-pub fn season_msg(table: &SeasonTable, local: &LocalStamp) -> pb::EnvironmentAll {
+/// The season the weather service chose ([`EnvironmentState::season`]), else the one of the real month `local.month` (`1..=12`) for the server
+/// language.
+pub fn season_msg(w: &Worlds, local: &LocalStamp) -> pb::EnvironmentAll {
     pb::EnvironmentAll {
-        season: table.season(LANG_ENG, local.month),
+        season: w.environment.season.map_or_else(
+            || w.seasons.season(LANG_ENG, local.month),
+            |s| s as i32, // BOUNDS: below SEASON_MAX
+        ),
     }
 }
 
@@ -66,6 +75,13 @@ pub fn season_msg(table: &SeasonTable, local: &LocalStamp) -> pb::EnvironmentAll
 pub fn broadcast_environment(ctx: &mut GameCtx<'_>) {
     let msg = environment_msg(ctx.worlds);
     ctx.broadcast(None, ObjId(0), Audience::AllOnline, msg);
+}
+
+/// `EnvironmentAll`, then `Environment`, to every player that is in a world: the kind of the weather changed with it.
+pub fn broadcast_weather(ctx: &mut GameCtx<'_>) {
+    let season = season_msg(ctx.worlds, &ctx.clock.local);
+    ctx.broadcast(None, ObjId(0), Audience::AllOnline, season);
+    broadcast_environment(ctx);
 }
 
 /// The effect half of the legacy `/FallRain`: effect on, no broadcast.

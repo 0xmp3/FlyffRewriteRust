@@ -12,6 +12,8 @@ export interface OptionsWindowView {
   readonly damageRender: boolean;
   /** The rows "Show My / Other Character Name" exist (from v7). */
   readonly hideNames: boolean;
+  /** The row of the weather effect exists (from v7). */
+  readonly weatherOption: boolean;
   /** `features.hide_pets`: the rows "Hide Pets" and "Disable Pets Target" exist. */
   readonly petOptions: boolean;
   /** `features.ignore_npc_dialogue`: the row "Disable NPC Dialog" exists. */
@@ -89,6 +91,7 @@ const NULL_VIEW: OptionsWindowView = {
   shadow: 2,
   damageRender: false,
   hideNames: true,
+  weatherOption: true,
   petOptions: true,
   npcDialogueOption: true,
   nameSelf: true,

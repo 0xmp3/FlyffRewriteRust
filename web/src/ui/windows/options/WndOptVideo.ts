@@ -162,6 +162,8 @@ export class WndOptVideo extends WndNeuz {
       hide(this, WIDC_CHECK6);
       hide(this, WIDC_CHECK7);
     }
+    // no weather switch before v7: the weather is always shown
+    if (!this.#ports.view().weatherOption) hide(this, WIDC_CHECK3);
     // the repack's options (`features.hide_pets`, `features.ignore_npc_dialogue`)
     if (!this.#ports.view().petOptions) {
       hide(this, WIDC_CHECK24);
