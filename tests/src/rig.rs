@@ -58,7 +58,16 @@ impl Rig {
                 text(std::path::absolute(repo().join("target/e2e/v6-cache"))?),
             ),
         ]);
-        let server = Arc::new(tokio::task::spawn_blocking(move || TestServer::start(opts)).await??);
+        let lock_path = repo().join("target/e2e/v6-cache.lock");
+        let server = tokio::task::spawn_blocking(move || -> Result<TestServer> {
+            // one start at a time, also across processes: servers that fill an empty cache together fail on each other's files
+            std::fs::create_dir_all(repo().join("target/e2e"))?;
+            let lock = std::fs::File::create(&lock_path)?;
+            lock.lock()?;
+            TestServer::start(opts) // the lock ends with the file
+        })
+        .await??;
+        let server = Arc::new(server);
         let token = server.admin_token()?;
         let shared = BotShared::load(server.local_addr()).await?;
         let rig = Rig {
