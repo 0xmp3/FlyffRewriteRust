@@ -620,6 +620,7 @@ impl Mover {
                 karma: docs.honor.karma,
                 karma_tick: None,
                 trial_karma: docs.honor.trial_karma,
+                murderer: docs.honor.murderer,
             },
             view: PlayerView::default(),
             region_attr: 0,

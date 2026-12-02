@@ -1,7 +1,8 @@
 // PvP messages (Plan/11 section 4.2, WP-PROTO-13; tag block 256-287). Transcribed from ref/07a section 17,
 // ref/08 sections 9.1 (PK_RELATION, SETDUEL) and 13.5, ref/09a section 5.8 and Plan/17 sections 8.3, 8.6 and 8.7.
-// The bounty board (wanted board) is dropped (Plan/03 F-179, PL-142, Plan/11a R1-1): there is no `Wanted*`
-// message and the ClientEnvelope tags 262-265 and the ServerMsg tags 268-270 are reserved in envelope.proto.
+// The bounty board (wanted board) was dropped for V15 (Plan/03 F-179, PL-142, Plan/11a R1-1; the ClientEnvelope tags
+// 262-265 and the ServerMsg tags 268-270 stay reserved); the fork brings it back for the karma PK system before v8 (the
+// `Wanted*` messages at the end, on new tags).
 //
 // Duel state (Mover fields): `duel` 0 none, 1 solo, 2 party; `duel_state` 104..100 countdown, 1 fighting,
 // 300 out (party duel member left). VR-001: the requester of a C2S message is always the session character;
@@ -14,13 +15,15 @@
 import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_flyff_options } from "../options_pb";
+import type { Vec3 } from "./common_pb";
+import { file_flyff_v1_common } from "./common_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file flyff/v1/pvp.proto.
  */
 export const file_flyff_v1_pvp: GenFile = /*@__PURE__*/
-  fileDesc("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", [file_flyff_options]);
+  fileDesc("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", [file_flyff_options, file_flyff_v1_common]);
 
 /**
  * legacy DUELREQUEST 0xFFFFFF23 (C2S): challenge a player to a solo duel (ref/07a section 17.1, Plan/17
@@ -640,4 +643,205 @@ export type RecoverChaoModeReq = Message<"flyff.v1.RecoverChaoModeReq"> & {
  */
 export const RecoverChaoModeReqSchema: GenMessage<RecoverChaoModeReq> = /*@__PURE__*/
   messageDesc(file_flyff_v1_pvp, 19);
+
+/**
+ * ext 0xFE000044 (C2S): MMI_INPUT_REWARD at the Guardian Master: who killed me last? (v5 PACKETTYPE_NW_WANTED_NAME
+ * 0x00FF00FC, src:WORLDSERVER/DPSrvr.cpp:9230-9250). Answer: WantedNameNtf.
+ *
+ * @generated from message flyff.v1.WantedNameReq
+ */
+export type WantedNameReq = Message<"flyff.v1.WantedNameReq"> & {
+};
+
+/**
+ * Describes the message flyff.v1.WantedNameReq.
+ * Use `create(WantedNameReqSchema)` to create a new message.
+ */
+export const WantedNameReqSchema: GenMessage<WantedNameReq> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 20);
+
+/**
+ * ext 0xFE000045 (S2C): the name of the player's last killer, "" for none (the client then says TID_PK_REWARD_NO2; else it
+ * opens the bounty input window APP_REWARD_INPUT). v5 PACKETTYPE_WN_WANTED_NAME 0x00FF00FD.
+ *
+ * @generated from message flyff.v1.WantedNameNtf
+ */
+export type WantedNameNtf = Message<"flyff.v1.WantedNameNtf"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message flyff.v1.WantedNameNtf.
+ * Use `create(WantedNameNtfSchema)` to create a new message.
+ */
+export const WantedNameNtfSchema: GenMessage<WantedNameNtf> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 21);
+
+/**
+ * ext 0xFE000046 (C2S): put `gold` penya (1 000 .. 200 000 000, plus a 10 % fee that is destroyed) on the last killer, with
+ * a message of 1..20 characters (v5 PACKETTYPE_NW_WANTED_GOLD 0x00FF00EF, `OnNWWantedGold`, DPSrvr.cpp:9170-9210).
+ * Anything not allowed is ignored; the purse change is the answer.
+ *
+ * @generated from message flyff.v1.WantedGold
+ */
+export type WantedGold = Message<"flyff.v1.WantedGold"> & {
+  /**
+   * @generated from field: sint32 gold = 1;
+   */
+  gold: number;
+
+  /**
+   * @generated from field: string msg = 2;
+   */
+  msg: string;
+};
+
+/**
+ * Describes the message flyff.v1.WantedGold.
+ * Use `create(WantedGoldSchema)` to create a new message.
+ */
+export const WantedGoldSchema: GenMessage<WantedGold> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 22);
+
+/**
+ * ext 0xFE000047 (C2S): MMI_SHOW_REWARD: the bounty board (v5 PACKETTYPE_NW_WANTED_LIST 0x00FF00F0). Answer: WantedListNtf.
+ *
+ * @generated from message flyff.v1.WantedListReq
+ */
+export type WantedListReq = Message<"flyff.v1.WantedListReq"> & {
+};
+
+/**
+ * Describes the message flyff.v1.WantedListReq.
+ * Use `create(WantedListReqSchema)` to create a new message.
+ */
+export const WantedListReqSchema: GenMessage<WantedListReq> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 23);
+
+/**
+ * One bounty of the board.
+ *
+ * @generated from message flyff.v1.WantedEntry
+ */
+export type WantedEntry = Message<"flyff.v1.WantedEntry"> & {
+  /**
+   * the wanted player
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * the bounty in penya
+   *
+   * @generated from field: sint64 gold = 2;
+   */
+  gold: bigint;
+
+  /**
+   * when it lapses (unix seconds)
+   *
+   * @generated from field: sint64 end_unix = 3;
+   */
+  endUnix: bigint;
+
+  /**
+   * the message of the latest large deposit
+   *
+   * @generated from field: string msg = 4;
+   */
+  msg: string;
+};
+
+/**
+ * Describes the message flyff.v1.WantedEntry.
+ * Use `create(WantedEntrySchema)` to create a new message.
+ */
+export const WantedEntrySchema: GenMessage<WantedEntry> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 24);
+
+/**
+ * ext 0xFE000048 (S2C): the board, highest bounty first, at most 100 (v5 PACKETTYPE_WN_WANTED_LIST 0x00FF00F1; the client
+ * opens APP_WANTED).
+ *
+ * @generated from message flyff.v1.WantedListNtf
+ */
+export type WantedListNtf = Message<"flyff.v1.WantedListNtf"> & {
+  /**
+   * when the list was made (unix seconds; the window title shows the time)
+   *
+   * @generated from field: sint64 now_unix = 1;
+   */
+  nowUnix: bigint;
+
+  /**
+   * @generated from field: repeated flyff.v1.WantedEntry entries = 2;
+   */
+  entries: WantedEntry[];
+};
+
+/**
+ * Describes the message flyff.v1.WantedListNtf.
+ * Use `create(WantedListNtfSchema)` to create a new message.
+ */
+export const WantedListNtfSchema: GenMessage<WantedListNtf> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 25);
+
+/**
+ * ext 0xFE000049 (C2S): where is this wanted player? 1 000 penya, taken only when the player is online (v5
+ * PACKETTYPE_NW_WANTED_INFO 0x00FF00F2, DPSrvr.cpp:9254-9298). Answer: WantedInfoNtf, or TID_GAME_LACKMONEY.
+ *
+ * @generated from message flyff.v1.WantedInfoReq
+ */
+export type WantedInfoReq = Message<"flyff.v1.WantedInfoReq"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message flyff.v1.WantedInfoReq.
+ * Use `create(WantedInfoReqSchema)` to create a new message.
+ */
+export const WantedInfoReqSchema: GenMessage<WantedInfoReq> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 26);
+
+/**
+ * ext 0xFE00004A (S2C): the wanted player's position at this moment (a snapshot, not tracking); `online` false: not logged
+ * in (TID_GAME_NOTLOGIN). v5 SNAPSHOTTYPE_WANTED_INFO 0x80.
+ *
+ * @generated from message flyff.v1.WantedInfoNtf
+ */
+export type WantedInfoNtf = Message<"flyff.v1.WantedInfoNtf"> & {
+  /**
+   * @generated from field: flyff.v1.Vec3 pos = 1;
+   */
+  pos?: Vec3 | undefined;
+
+  /**
+   * @generated from field: bool online = 2;
+   */
+  online: boolean;
+
+  /**
+   * @generated from field: uint32 world_id = 3;
+   */
+  worldId: number;
+
+  /**
+   * @generated from field: string world_title = 4;
+   */
+  worldTitle: string;
+};
+
+/**
+ * Describes the message flyff.v1.WantedInfoNtf.
+ * Use `create(WantedInfoNtfSchema)` to create a new message.
+ */
+export const WantedInfoNtfSchema: GenMessage<WantedInfoNtf> = /*@__PURE__*/
+  messageDesc(file_flyff_v1_pvp, 27);
 

@@ -201,6 +201,22 @@ pub trait ClientHandlers {
     fn on_recover_chao_mode_req(&mut self, sid: Self::Sid, _m: pb::RecoverChaoModeReq) {
         self.unhandled(sid, "RecoverChaoModeReq");
     }
+    /// Handles `WantedNameReq`.
+    fn on_wanted_name_req(&mut self, sid: Self::Sid, _m: pb::WantedNameReq) {
+        self.unhandled(sid, "WantedNameReq");
+    }
+    /// Handles `WantedGold`.
+    fn on_wanted_gold(&mut self, sid: Self::Sid, _m: pb::WantedGold) {
+        self.unhandled(sid, "WantedGold");
+    }
+    /// Handles `WantedListReq`.
+    fn on_wanted_list_req(&mut self, sid: Self::Sid, _m: pb::WantedListReq) {
+        self.unhandled(sid, "WantedListReq");
+    }
+    /// Handles `WantedInfoReq`.
+    fn on_wanted_info_req(&mut self, sid: Self::Sid, _m: pb::WantedInfoReq) {
+        self.unhandled(sid, "WantedInfoReq");
+    }
     /// Handles `DropItem`.
     fn on_drop_item(&mut self, sid: Self::Sid, _m: pb::DropItem) {
         self.unhandled(sid, "DropItem");
@@ -1225,6 +1241,10 @@ pub fn dispatch_client<H: ClientHandlers>(h: &mut H, sid: H::Sid, msg: pb::clien
         pb::client_envelope::Msg::DuelPartyYes(m) => h.on_duel_party_yes(sid, m),
         pb::client_envelope::Msg::DuelPartyNoReq(m) => h.on_duel_party_no_req(sid, m),
         pb::client_envelope::Msg::RecoverChaoModeReq(m) => h.on_recover_chao_mode_req(sid, m),
+        pb::client_envelope::Msg::WantedNameReq(m) => h.on_wanted_name_req(sid, m),
+        pb::client_envelope::Msg::WantedGold(m) => h.on_wanted_gold(sid, m),
+        pb::client_envelope::Msg::WantedListReq(m) => h.on_wanted_list_req(sid, m),
+        pb::client_envelope::Msg::WantedInfoReq(m) => h.on_wanted_info_req(sid, m),
         pb::client_envelope::Msg::DropItem(m) => h.on_drop_item(sid, m),
         pb::client_envelope::Msg::DoEquipReq(m) => h.on_do_equip_req(sid, m),
         pb::client_envelope::Msg::DoUseItemTarget(m) => h.on_do_use_item_target(sid, m),
@@ -1899,6 +1919,18 @@ pub trait ServerHandlers {
     /// Handles `SetKarma`.
     fn on_set_karma(&mut self, obj_id: u32, _m: pb::SetKarma) {
         self.unhandled(obj_id, "SetKarma");
+    }
+    /// Handles `WantedNameNtf`.
+    fn on_wanted_name_ntf(&mut self, obj_id: u32, _m: pb::WantedNameNtf) {
+        self.unhandled(obj_id, "WantedNameNtf");
+    }
+    /// Handles `WantedListNtf`.
+    fn on_wanted_list_ntf(&mut self, obj_id: u32, _m: pb::WantedListNtf) {
+        self.unhandled(obj_id, "WantedListNtf");
+    }
+    /// Handles `WantedInfoNtf`.
+    fn on_wanted_info_ntf(&mut self, obj_id: u32, _m: pb::WantedInfoNtf) {
+        self.unhandled(obj_id, "WantedInfoNtf");
     }
     /// Handles `CreateItem`.
     fn on_create_item(&mut self, obj_id: u32, _m: pb::CreateItem) {
@@ -2982,6 +3014,9 @@ pub fn dispatch_server<H: ServerHandlers>(h: &mut H, obj_id: u32, msg: pb::serve
         pb::server_msg::Msg::DuelCount(m) => h.on_duel_count(obj_id, m),
         pb::server_msg::Msg::PkRelation(m) => h.on_pk_relation(obj_id, m),
         pb::server_msg::Msg::SetKarma(m) => h.on_set_karma(obj_id, m),
+        pb::server_msg::Msg::WantedNameNtf(m) => h.on_wanted_name_ntf(obj_id, m),
+        pb::server_msg::Msg::WantedListNtf(m) => h.on_wanted_list_ntf(obj_id, m),
+        pb::server_msg::Msg::WantedInfoNtf(m) => h.on_wanted_info_ntf(obj_id, m),
         pb::server_msg::Msg::CreateItem(m) => h.on_create_item(obj_id, *m),
         pb::server_msg::Msg::MoveItemNtf(m) => h.on_move_item_ntf(obj_id, m),
         pb::server_msg::Msg::DoEquipNtf(m) => h.on_do_equip_ntf(obj_id, m),
@@ -3278,6 +3313,10 @@ pub static CLIENT_MSG_NAMES: &[(u32, &str)] = &[
     (260, "DuelPartyYes"),
     (261, "DuelPartyNoReq"),
     (266, "RecoverChaoModeReq"),
+    (267, "WantedNameReq"),
+    (268, "WantedGold"),
+    (269, "WantedListReq"),
+    (270, "WantedInfoReq"),
     (288, "DropItem"),
     (289, "DoEquipReq"),
     (290, "DoUseItemTarget"),
@@ -3631,6 +3670,9 @@ pub static SERVER_MSG_NAMES: &[(u32, &str)] = &[
     (266, "DuelCount"),
     (267, "PkRelation"),
     (271, "SetKarma"),
+    (272, "WantedNameNtf"),
+    (273, "WantedListNtf"),
+    (274, "WantedInfoNtf"),
     (288, "CreateItem"),
     (289, "MoveItemNtf"),
     (290, "DoEquipNtf"),
@@ -3976,6 +4018,14 @@ pub enum ClientCase {
     DuelPartyNoReq,
     /// `RecoverChaoModeReq`.
     RecoverChaoModeReq,
+    /// `WantedNameReq`.
+    WantedNameReq,
+    /// `WantedGold`.
+    WantedGold,
+    /// `WantedListReq`.
+    WantedListReq,
+    /// `WantedInfoReq`.
+    WantedInfoReq,
     /// `DropItem`.
     DropItem,
     /// `DoEquipReq`.
@@ -4514,6 +4564,10 @@ impl ClientCase {
         ClientCase::DuelPartyYes,
         ClientCase::DuelPartyNoReq,
         ClientCase::RecoverChaoModeReq,
+        ClientCase::WantedNameReq,
+        ClientCase::WantedGold,
+        ClientCase::WantedListReq,
+        ClientCase::WantedInfoReq,
         ClientCase::DropItem,
         ClientCase::DoEquipReq,
         ClientCase::DoUseItemTarget,
@@ -4810,6 +4864,10 @@ impl ClientCase {
             ClientCase::DuelPartyYes => 260,
             ClientCase::DuelPartyNoReq => 261,
             ClientCase::RecoverChaoModeReq => 266,
+            ClientCase::WantedNameReq => 267,
+            ClientCase::WantedGold => 268,
+            ClientCase::WantedListReq => 269,
+            ClientCase::WantedInfoReq => 270,
             ClientCase::DropItem => 288,
             ClientCase::DoEquipReq => 289,
             ClientCase::DoUseItemTarget => 290,
@@ -5107,6 +5165,10 @@ impl ClientCase {
             ClientCase::DuelPartyYes => "DuelPartyYes",
             ClientCase::DuelPartyNoReq => "DuelPartyNoReq",
             ClientCase::RecoverChaoModeReq => "RecoverChaoModeReq",
+            ClientCase::WantedNameReq => "WantedNameReq",
+            ClientCase::WantedGold => "WantedGold",
+            ClientCase::WantedListReq => "WantedListReq",
+            ClientCase::WantedInfoReq => "WantedInfoReq",
             ClientCase::DropItem => "DropItem",
             ClientCase::DoEquipReq => "DoEquipReq",
             ClientCase::DoUseItemTarget => "DoUseItemTarget",
@@ -5406,6 +5468,10 @@ impl pb::client_envelope::Msg {
             Self::DuelPartyYes(_) => ClientCase::DuelPartyYes,
             Self::DuelPartyNoReq(_) => ClientCase::DuelPartyNoReq,
             Self::RecoverChaoModeReq(_) => ClientCase::RecoverChaoModeReq,
+            Self::WantedNameReq(_) => ClientCase::WantedNameReq,
+            Self::WantedGold(_) => ClientCase::WantedGold,
+            Self::WantedListReq(_) => ClientCase::WantedListReq,
+            Self::WantedInfoReq(_) => ClientCase::WantedInfoReq,
             Self::DropItem(_) => ClientCase::DropItem,
             Self::DoEquipReq(_) => ClientCase::DoEquipReq,
             Self::DoUseItemTarget(_) => ClientCase::DoUseItemTarget,
@@ -5869,6 +5935,12 @@ pub enum MsgCase {
     PkRelation,
     /// `SetKarma`.
     SetKarma,
+    /// `WantedNameNtf`.
+    WantedNameNtf,
+    /// `WantedListNtf`.
+    WantedListNtf,
+    /// `WantedInfoNtf`.
+    WantedInfoNtf,
     /// `CreateItem`.
     CreateItem,
     /// `MoveItemNtf`.
@@ -6465,6 +6537,9 @@ impl MsgCase {
         MsgCase::DuelCount,
         MsgCase::PkRelation,
         MsgCase::SetKarma,
+        MsgCase::WantedNameNtf,
+        MsgCase::WantedListNtf,
+        MsgCase::WantedInfoNtf,
         MsgCase::CreateItem,
         MsgCase::MoveItemNtf,
         MsgCase::DoEquipNtf,
@@ -6819,6 +6894,9 @@ impl MsgCase {
             MsgCase::DuelCount => 266,
             MsgCase::PkRelation => 267,
             MsgCase::SetKarma => 271,
+            MsgCase::WantedNameNtf => 272,
+            MsgCase::WantedListNtf => 273,
+            MsgCase::WantedInfoNtf => 274,
             MsgCase::CreateItem => 288,
             MsgCase::MoveItemNtf => 289,
             MsgCase::DoEquipNtf => 290,
@@ -7174,6 +7252,9 @@ impl MsgCase {
             MsgCase::DuelCount => "DuelCount",
             MsgCase::PkRelation => "PkRelation",
             MsgCase::SetKarma => "SetKarma",
+            MsgCase::WantedNameNtf => "WantedNameNtf",
+            MsgCase::WantedListNtf => "WantedListNtf",
+            MsgCase::WantedInfoNtf => "WantedInfoNtf",
             MsgCase::CreateItem => "CreateItem",
             MsgCase::MoveItemNtf => "MoveItemNtf",
             MsgCase::DoEquipNtf => "DoEquipNtf",
@@ -7531,6 +7612,9 @@ impl pb::server_msg::Msg {
             Self::DuelCount(_) => MsgCase::DuelCount,
             Self::PkRelation(_) => MsgCase::PkRelation,
             Self::SetKarma(_) => MsgCase::SetKarma,
+            Self::WantedNameNtf(_) => MsgCase::WantedNameNtf,
+            Self::WantedListNtf(_) => MsgCase::WantedListNtf,
+            Self::WantedInfoNtf(_) => MsgCase::WantedInfoNtf,
             Self::CreateItem(_) => MsgCase::CreateItem,
             Self::MoveItemNtf(_) => MsgCase::MoveItemNtf,
             Self::DoEquipNtf(_) => MsgCase::DoEquipNtf,

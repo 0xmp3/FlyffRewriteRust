@@ -1,7 +1,8 @@
 // PvP messages (Plan/11 section 4.2, WP-PROTO-13; tag block 256-287). Transcribed from ref/07a section 17,
 // ref/08 sections 9.1 (PK_RELATION, SETDUEL) and 13.5, ref/09a section 5.8 and Plan/17 sections 8.3, 8.6 and 8.7.
-// The bounty board (wanted board) is dropped (Plan/03 F-179, PL-142, Plan/11a R1-1): there is no `Wanted*`
-// message and the ClientEnvelope tags 262-265 and the ServerMsg tags 268-270 are reserved in envelope.proto.
+// The bounty board (wanted board) was dropped for V15 (Plan/03 F-179, PL-142, Plan/11a R1-1; the ClientEnvelope tags
+// 262-265 and the ServerMsg tags 268-270 stay reserved); the fork brings it back for the karma PK system before v8 (the
+// `Wanted*` messages at the end, on new tags).
 //
 // Duel state (Mover fields): `duel` 0 none, 1 solo, 2 party; `duel_state` 104..100 countdown, 1 fighting,
 // 300 out (party duel member left). VR-001: the requester of a C2S message is always the session character;
@@ -11,6 +12,7 @@ syntax = "proto3";
 package flyff.v1;
 
 import "flyff/options.proto";
+import "flyff/v1/common.proto";
 
 // legacy DUELREQUEST 0xFFFFFF23 (C2S): challenge a player to a solo duel (ref/07a section 17.1, Plan/17
 // section 8.6). Refused for the reasons of IsPVPInspection (party, level gap >= 30, vagrant, flying, other
@@ -355,4 +357,96 @@ message RecoverChaoModeReq {
   option (flyff.dir) = DIRECTION_C2S;
   option (flyff.doc) = "17";
   option (flyff.milestone) = "M5";
+}
+
+// ---- the bounty board ("Guardian Master" Npc_Reward, MMI_INPUT_REWARD / MMI_SHOW_REWARD), before v8 only ----------------
+// gameplay.game_version < 8 (the karma PK system, v5 __NPP_050308; V15 dropped it). A player PK-killed by another may put a
+// bounty on that last killer (`m_idMurderer`); the board keeps the top 100 for 31 days; whoever PK-kills a wanted player
+// gets the bounty as a "P.K Reward" gold item on the ground. Research: v6-research/karma-catalog.md "Bounty / wanted
+// system". Every request is ignored in later versions.
+
+// ext 0xFE000044 (C2S): MMI_INPUT_REWARD at the Guardian Master: who killed me last? (v5 PACKETTYPE_NW_WANTED_NAME
+// 0x00FF00FC, src:WORLDSERVER/DPSrvr.cpp:9230-9250). Answer: WantedNameNtf.
+message WantedNameReq {
+  option (flyff.ext_id) = 0xFE000044;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+}
+
+// ext 0xFE000045 (S2C): the name of the player's last killer, "" for none (the client then says TID_PK_REWARD_NO2; else it
+// opens the bounty input window APP_REWARD_INPUT). v5 PACKETTYPE_WN_WANTED_NAME 0x00FF00FD.
+message WantedNameNtf {
+  option (flyff.ext_id) = 0xFE000045;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  string name = 1;
+}
+
+// ext 0xFE000046 (C2S): put `gold` penya (1 000 .. 200 000 000, plus a 10 % fee that is destroyed) on the last killer, with
+// a message of 1..20 characters (v5 PACKETTYPE_NW_WANTED_GOLD 0x00FF00EF, `OnNWWantedGold`, DPSrvr.cpp:9170-9210).
+// Anything not allowed is ignored; the purse change is the answer.
+message WantedGold {
+  option (flyff.ext_id) = 0xFE000046;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  sint32 gold = 1;
+  string msg = 2;
+}
+
+// ext 0xFE000047 (C2S): MMI_SHOW_REWARD: the bounty board (v5 PACKETTYPE_NW_WANTED_LIST 0x00FF00F0). Answer: WantedListNtf.
+message WantedListReq {
+  option (flyff.ext_id) = 0xFE000047;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+}
+
+// One bounty of the board.
+message WantedEntry {
+  // the wanted player
+  string name = 1;
+  // the bounty in penya
+  sint64 gold = 2 [(flyff.js_safe_number) = true];
+  // when it lapses (unix seconds)
+  sint64 end_unix = 3 [(flyff.js_safe_number) = true];
+  // the message of the latest large deposit
+  string msg = 4;
+}
+
+// ext 0xFE000048 (S2C): the board, highest bounty first, at most 100 (v5 PACKETTYPE_WN_WANTED_LIST 0x00FF00F1; the client
+// opens APP_WANTED).
+message WantedListNtf {
+  option (flyff.ext_id) = 0xFE000048;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  // when the list was made (unix seconds; the window title shows the time)
+  sint64 now_unix = 1 [(flyff.js_safe_number) = true];
+  repeated WantedEntry entries = 2;
+}
+
+// ext 0xFE000049 (C2S): where is this wanted player? 1 000 penya, taken only when the player is online (v5
+// PACKETTYPE_NW_WANTED_INFO 0x00FF00F2, DPSrvr.cpp:9254-9298). Answer: WantedInfoNtf, or TID_GAME_LACKMONEY.
+message WantedInfoReq {
+  option (flyff.ext_id) = 0xFE000049;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  string name = 1;
+}
+
+// ext 0xFE00004A (S2C): the wanted player's position at this moment (a snapshot, not tracking); `online` false: not logged
+// in (TID_GAME_NOTLOGIN). v5 SNAPSHOTTYPE_WANTED_INFO 0x80.
+message WantedInfoNtf {
+  option (flyff.ext_id) = 0xFE00004A;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "17";
+  option (flyff.milestone) = "M5";
+  Vec3 pos = 1;
+  bool online = 2;
+  uint32 world_id = 3;
+  string world_title = 4;
 }

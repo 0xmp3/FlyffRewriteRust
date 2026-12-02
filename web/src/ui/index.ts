@@ -22,6 +22,7 @@ import { MailWindowsService } from './windows/mail';
 import { PocketWindowsService } from './windows/pockets';
 import { CharService } from './windows/char';
 import { ItemDialogsService } from './windows/dialogs';
+import { BountyWindowsService } from './windows/bounty';
 import { DuelWindowsService } from './windows/duel';
 import { ExchangeWindowsService } from './windows/exchange';
 import { GuildWindowsService } from './windows/guild';
@@ -123,6 +124,7 @@ export type {
 } from './windows/appearance/ports';
 export { CharService, NULL_CORE_PORTS } from './windows/char';
 export { ItemDialogsService } from './windows/dialogs';
+export { BountyWindowsService } from './windows/bounty';
 export { DuelWindowsService } from './windows/duel';
 export type {
   DuelConfirmRequest,
@@ -401,6 +403,8 @@ export interface UiApi extends UiPort {
   readonly dialogs: ItemDialogsService;
   /** The duel request, the duel result and the resurrection offer (WP-UI-41): `openConfirm`, `openResult`, `openResurrection`. */
   readonly duel: DuelWindowsService;
+  /** The bounty board windows of the karma PK system before v8: `openInput`, `openList`, `openConfirm`. */
+  readonly bounty: BountyWindowsService;
   /** The item-use dialogs and the buff windows (WP-UI-28): equip-bind confirm, quest item info, return-scroll village, item duration list, angel summon, the buff strip and status window. */
   readonly itemUse: ItemUseWindowsService;
   /** The appearance windows (WP-UI-35): the face window, the sex-change window, the item-transy window; `openChangeFace`, `openChangeSex`, `openItemTransy`. */
@@ -579,6 +583,7 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
   });
   const duel = new DuelWindowsService({ wm });
+  const bounty = new BountyWindowsService({ wm });
   const itemUse = new ItemUseWindowsService({
     wm,
     tooltip,
@@ -742,6 +747,7 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     char,
     dialogs,
     duel,
+    bounty,
     itemUse,
     appearance,
     ultimate,

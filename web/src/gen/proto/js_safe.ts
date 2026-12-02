@@ -76,6 +76,9 @@ export const JS_SAFE_FIELDS: readonly string[] = [
   "flyff.v1.SmModeEntry.value",
   "flyff.v1.SpAttack.server_frame",
   "flyff.v1.UseSkillNtf.server_frame",
+  "flyff.v1.WantedEntry.end_unix",
+  "flyff.v1.WantedEntry.gold",
+  "flyff.v1.WantedListNtf.now_unix",
 ];
 
 const MAX_SAFE = 9007199254740991n; // 2^53 - 1

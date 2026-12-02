@@ -727,6 +727,24 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::combat::pvp::trial::on_recover_chao_mode(self.svc, self.ctx, self.who);
     }
 
+    // ---- the bounty board (before v8) ----
+
+    fn on_wanted_name_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::WantedNameReq) {
+        crate::combat::pvp::bounty::on_wanted_name(self.svc, self.ctx, self.who);
+    }
+
+    fn on_wanted_gold(&mut self, _sid: SessionId, m: flyff_proto::pb::WantedGold) {
+        crate::combat::pvp::bounty::on_wanted_gold(self.svc, self.ctx, self.who, m);
+    }
+
+    fn on_wanted_list_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::WantedListReq) {
+        crate::combat::pvp::bounty::on_wanted_list(self.svc, self.ctx, self.who);
+    }
+
+    fn on_wanted_info_req(&mut self, _sid: SessionId, m: flyff_proto::pb::WantedInfoReq) {
+        crate::combat::pvp::bounty::on_wanted_info(self.svc, self.ctx, self.who, m);
+    }
+
     fn on_do_use_item(&mut self, _sid: SessionId, m: flyff_proto::pb::DoUseItem) {
         let _ = crate::item::usage::on_do_use_item(self.svc, self.ctx, self.who, m);
     }

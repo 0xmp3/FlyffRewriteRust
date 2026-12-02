@@ -515,6 +515,10 @@ pub struct HonorDoc {
     /// back at the end). v5 kept it in memory only, so a relog in mid-trial ended it with +0 (FIX: saved).
     #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub trial_karma: i32,
+    /// `m_idMurderer`: the character id of the player who PK-killed this one last (0 = none; the bounty board's target).
+    /// v5 kept it in memory only (FIX: saved).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub murderer: u32,
 }
 
 impl Default for HonorDoc {
@@ -524,6 +528,7 @@ impl Default for HonorDoc {
             counters: BTreeMap::new(),
             karma: 0,
             trial_karma: 0,
+            murderer: 0,
         }
     }
 }

@@ -80,6 +80,7 @@ export function registerMenu(fc: FeatureContext): MenuFeature {
 
   const npcEnv = (): NpcMenuEnv => ({
     guilded: () => ctx.stores.selfStore.getState().guildId !== 0,
+    bountyBoard: () => ctx.features.gameplay.game_version < 8,
     vagrant: () => ctx.stores.selfStore.getState().job === JOB_VAGRANT,
     // the flags of the server (`FlyffEvent`, `SetLocalEvent`); while the events feature is absent both default on (`events.eve_18`, `events.guild_bank`) and the 1:1 guild combat is off
     eventOn: (id) => {

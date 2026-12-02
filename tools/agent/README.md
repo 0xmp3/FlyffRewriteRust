@@ -84,6 +84,12 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   lands only part of a player's HP), the offer after the revival (probe `features.trial()`), Yes, one 8 h stat timer
   and its 7 % cut in the own numbers, a relog, no second offer, `/RemoveBuff` ends the timer: -2050 + 2000 = -50, the
   stat back, no offer to a semi-chaotic. About 2 minutes.
+- `bounty-v6` (v6): the bounty board with **two players** (the `pk-karma-v6` setup): the partner kills VSixTest; VSixTest at
+  the Guardian Master (Flaris) sets 10 000 on the partner through the real input window (`type`, Yes, the lapse warning
+  OK: 11 000 paid), opens the board (the partner listed), locates the partner (probe `features.bountyLocate(row)` = the
+  double click; Yes: 1 000 penya, "same world"), kills the now chaotic partner: a P.K Reward lies there, the payout notice
+  reaches the chat, the reward (picked up after the partner revives: the corpse takes the click) pays the bounty, the
+  board is empty. About 3 minutes. Deposits add up over runs (a bounty never paid stays on the board).
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
   (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
   rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).

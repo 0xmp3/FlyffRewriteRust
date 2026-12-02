@@ -102,7 +102,6 @@ message ClientEnvelope {
     SendToServerAp send_to_server_ap = 228;
     // END skill.proto
     // BEGIN pvp.proto (tags 256..287)
-    // reserved 262 to 265 (was WantedGold, WantedListReq, WantedInfoReq, WantedNameReq)
     DuelRequestReq duel_request_req = 256;
     DuelYes duel_yes = 257;
     DuelNoReq duel_no_req = 258;
@@ -110,6 +109,10 @@ message ClientEnvelope {
     DuelPartyYes duel_party_yes = 260;
     DuelPartyNoReq duel_party_no_req = 261;
     RecoverChaoModeReq recover_chao_mode_req = 266;
+    WantedNameReq wanted_name_req = 267;
+    WantedGold wanted_gold = 268;
+    WantedListReq wanted_list_req = 269;
+    WantedInfoReq wanted_info_req = 270;
     // END pvp.proto
     // BEGIN inventory.proto (tags 288..319)
     DropItem drop_item = 288;
@@ -527,7 +530,6 @@ message ServerMsg {
     SetSkillExp set_skill_exp = 238;
     // END skill.proto
     // BEGIN pvp.proto (tags 256..287)
-    // reserved 268 to 270 (was WantedListNtf, WantedInfoNtf, WantedNameNtf)
     DuelRequestNtf duel_request_ntf = 256;
     DuelNoNtf duel_no_ntf = 257;
     DuelPartyRequestNtf duel_party_request_ntf = 258;
@@ -540,7 +542,11 @@ message ServerMsg {
     SetDuel set_duel = 265;
     DuelCount duel_count = 266;
     PkRelation pk_relation = 267;
+
     SetKarma set_karma = 271;
+    WantedNameNtf wanted_name_ntf = 272;
+    WantedListNtf wanted_list_ntf = 273;
+    WantedInfoNtf wanted_info_ntf = 274;
     // END pvp.proto
     // BEGIN inventory.proto (tags 288..319)
     CreateItem create_item = 288;

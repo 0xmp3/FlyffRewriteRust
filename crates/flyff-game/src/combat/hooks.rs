@@ -429,6 +429,8 @@ pub struct CombatService {
     pub death: super::death::DeathHooks,
     /// The duels: the party membership seam, the players visited every tick, the counters (WP-COMBAT-13).
     pub duel: super::duel::DuelService,
+    /// The bounty board of the pre-v8 PK system (loaded from `server_kv` at start).
+    pub bounty: super::pvp::bounty::BountyBoard,
 }
 
 impl std::fmt::Debug for CombatService {

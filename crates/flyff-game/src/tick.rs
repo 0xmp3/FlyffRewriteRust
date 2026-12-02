@@ -684,6 +684,9 @@ impl Game {
             wall.now_ms(),
         );
         services.event.tax.apply_config(&services.event.configs.tax);
+        // the bounty board of the pre-v8 PK system (memory + `server_kv pk.bounty_board`)
+        services.combat.bounty =
+            crate::combat::pvp::bounty::BountyBoard::load(&init.startup.server_kv);
         // 22 §11 (task secret-room): the `T` tenders of the round with their line-ups from the start-up state (every side
         // and the manager closed; a war never survives a restart; no batch at boot), and the invite lock of guild-core
         services.event.secret_room =

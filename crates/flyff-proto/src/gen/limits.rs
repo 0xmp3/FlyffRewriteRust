@@ -54,6 +54,10 @@ impl Limits for pb::client_envelope::Msg {
             pb::client_envelope::Msg::DuelPartyYes(m) => m.check_limits(),
             pb::client_envelope::Msg::DuelPartyNoReq(m) => m.check_limits(),
             pb::client_envelope::Msg::RecoverChaoModeReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::WantedNameReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::WantedGold(m) => m.check_limits(),
+            pb::client_envelope::Msg::WantedListReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::WantedInfoReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DropItem(m) => m.check_limits(),
             pb::client_envelope::Msg::DoEquipReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DoUseItemTarget(m) => m.check_limits(),
@@ -2196,6 +2200,30 @@ impl Limits for pb::VisPetRemoveVis {
 }
 
 impl Limits for pb::VisPetSwapVis {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::WantedGold {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::WantedInfoReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::WantedListReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::WantedNameReq {
     fn check_limits(&self) -> Result<(), LimitViolation> {
         Ok(())
     }

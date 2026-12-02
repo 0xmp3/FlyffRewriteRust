@@ -296,6 +296,30 @@ impl From<pb::RecoverChaoModeReq> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::WantedNameReq> for pb::client_envelope::Msg {
+    fn from(v: pb::WantedNameReq) -> Self {
+        Self::WantedNameReq(v)
+    }
+}
+
+impl From<pb::WantedGold> for pb::client_envelope::Msg {
+    fn from(v: pb::WantedGold) -> Self {
+        Self::WantedGold(v)
+    }
+}
+
+impl From<pb::WantedListReq> for pb::client_envelope::Msg {
+    fn from(v: pb::WantedListReq) -> Self {
+        Self::WantedListReq(v)
+    }
+}
+
+impl From<pb::WantedInfoReq> for pb::client_envelope::Msg {
+    fn from(v: pb::WantedInfoReq) -> Self {
+        Self::WantedInfoReq(v)
+    }
+}
+
 impl From<pb::DropItem> for pb::client_envelope::Msg {
     fn from(v: pb::DropItem) -> Self {
         Self::DropItem(v)
@@ -2387,6 +2411,24 @@ impl From<pb::PkRelation> for pb::server_msg::Msg {
 impl From<pb::SetKarma> for pb::server_msg::Msg {
     fn from(v: pb::SetKarma) -> Self {
         Self::SetKarma(v)
+    }
+}
+
+impl From<pb::WantedNameNtf> for pb::server_msg::Msg {
+    fn from(v: pb::WantedNameNtf) -> Self {
+        Self::WantedNameNtf(v)
+    }
+}
+
+impl From<pb::WantedListNtf> for pb::server_msg::Msg {
+    fn from(v: pb::WantedListNtf) -> Self {
+        Self::WantedListNtf(v)
+    }
+}
+
+impl From<pb::WantedInfoNtf> for pb::server_msg::Msg {
+    fn from(v: pb::WantedInfoNtf) -> Self {
+        Self::WantedInfoNtf(v)
     }
 }
 

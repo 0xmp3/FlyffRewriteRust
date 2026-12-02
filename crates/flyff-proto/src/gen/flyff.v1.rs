@@ -10638,6 +10638,136 @@ impl ::prost::Name for RecoverChaoModeReq {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WantedNameReq {}
+impl ::prost::Name for WantedNameReq {
+    const NAME: &'static str = "WantedNameReq";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedNameReq".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedNameReq".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WantedNameNtf {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for WantedNameNtf {
+    const NAME: &'static str = "WantedNameNtf";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedNameNtf".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedNameNtf".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WantedGold {
+    #[prost(sint32, tag = "1")]
+    pub gold: i32,
+    #[prost(string, tag = "2")]
+    pub msg: ::prost::alloc::string::String,
+}
+impl ::prost::Name for WantedGold {
+    const NAME: &'static str = "WantedGold";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedGold".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedGold".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WantedListReq {}
+impl ::prost::Name for WantedListReq {
+    const NAME: &'static str = "WantedListReq";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedListReq".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedListReq".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WantedEntry {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(sint64, tag = "2")]
+    pub gold: i64,
+    #[prost(sint64, tag = "3")]
+    pub end_unix: i64,
+    #[prost(string, tag = "4")]
+    pub msg: ::prost::alloc::string::String,
+}
+impl ::prost::Name for WantedEntry {
+    const NAME: &'static str = "WantedEntry";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedEntry".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedEntry".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WantedListNtf {
+    #[prost(sint64, tag = "1")]
+    pub now_unix: i64,
+    #[prost(message, repeated, tag = "2")]
+    pub entries: ::prost::alloc::vec::Vec<WantedEntry>,
+}
+impl ::prost::Name for WantedListNtf {
+    const NAME: &'static str = "WantedListNtf";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedListNtf".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedListNtf".into()
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WantedInfoReq {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+}
+impl ::prost::Name for WantedInfoReq {
+    const NAME: &'static str = "WantedInfoReq";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedInfoReq".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedInfoReq".into()
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WantedInfoNtf {
+    #[prost(message, optional, tag = "1")]
+    pub pos: ::core::option::Option<Vec3>,
+    #[prost(bool, tag = "2")]
+    pub online: bool,
+    #[prost(uint32, tag = "3")]
+    pub world_id: u32,
+    #[prost(string, tag = "4")]
+    pub world_title: ::prost::alloc::string::String,
+}
+impl ::prost::Name for WantedInfoNtf {
+    const NAME: &'static str = "WantedInfoNtf";
+    const PACKAGE: &'static str = "flyff.v1";
+    fn full_name() -> ::prost::alloc::string::String {
+        "flyff.v1.WantedInfoNtf".into()
+    }
+    fn type_url() -> ::prost::alloc::string::String {
+        "/flyff.v1.WantedInfoNtf".into()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RemoveQuestReq {
     #[prost(uint32, tag = "1")]
     pub quest_id: u32,
@@ -14172,7 +14302,7 @@ impl ::prost::Name for CtrlCoolTimeCancel {
 pub struct ClientEnvelope {
     #[prost(
         oneof = "client_envelope::Msg",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 48, 49, 50, 51, 52, 80, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 192, 193, 194, 195, 196, 224, 225, 226, 227, 228, 256, 257, 258, 259, 260, 261, 266, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 352, 353, 354, 355, 356, 357, 358, 359, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402, 416, 417, 418, 419, 420, 421, 422, 423, 424, 448, 449, 450, 451, 452, 453, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 512, 513, 514, 515, 516, 517, 544, 545, 546, 576, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 651, 652, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 720, 721, 722, 723, 724, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769, 770, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 800, 816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 848, 849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 880, 881, 882, 883, 884, 885, 912, 913, 914, 915, 916, 917, 918, 919, 920, 944, 945, 946, 947, 948, 949, 950, 951, 952, 976, 1008, 1009, 1010, 1011, 1012"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 48, 49, 50, 51, 52, 80, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 192, 193, 194, 195, 196, 224, 225, 226, 227, 228, 256, 257, 258, 259, 260, 261, 266, 267, 268, 269, 270, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 352, 353, 354, 355, 356, 357, 358, 359, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402, 416, 417, 418, 419, 420, 421, 422, 423, 424, 448, 449, 450, 451, 452, 453, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 512, 513, 514, 515, 516, 517, 544, 545, 546, 576, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 651, 652, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 720, 721, 722, 723, 724, 752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 764, 765, 766, 767, 768, 769, 770, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 800, 816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 848, 849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 864, 880, 881, 882, 883, 884, 885, 912, 913, 914, 915, 916, 917, 918, 919, 920, 944, 945, 946, 947, 948, 949, 950, 951, 952, 976, 1008, 1009, 1010, 1011, 1012"
     )]
     pub msg: ::core::option::Option<client_envelope::Msg>,
 }
@@ -14278,6 +14408,14 @@ pub mod client_envelope {
         DuelPartyNoReq(super::DuelPartyNoReq),
         #[prost(message, tag = "266")]
         RecoverChaoModeReq(super::RecoverChaoModeReq),
+        #[prost(message, tag = "267")]
+        WantedNameReq(super::WantedNameReq),
+        #[prost(message, tag = "268")]
+        WantedGold(super::WantedGold),
+        #[prost(message, tag = "269")]
+        WantedListReq(super::WantedListReq),
+        #[prost(message, tag = "270")]
+        WantedInfoReq(super::WantedInfoReq),
         #[prost(message, tag = "288")]
         DropItem(super::DropItem),
         #[prost(message, tag = "289")]
@@ -14797,7 +14935,7 @@ pub struct ServerMsg {
     pub obj_id: u32,
     #[prost(
         oneof = "server_msg::Msg",
-        tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 48, 49, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 112, 113, 114, 115, 116, 117, 118, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 271, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 320, 321, 322, 323, 324, 325, 352, 353, 354, 355, 356, 357, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402, 416, 417, 418, 419, 420, 421, 422, 423, 424, 448, 449, 450, 451, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 512, 544, 545, 546, 547, 548, 549, 550, 576, 577, 578, 579, 580, 581, 582, 583, 608, 609, 610, 611, 612, 613, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 720, 721, 722, 723, 724, 725, 726, 727, 752, 753, 754, 755, 756, 757, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 800, 801, 802, 803, 804, 805, 806, 816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 848, 849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892, 893, 912, 913, 914, 915, 916, 944, 945, 946, 947, 948, 949, 950, 951, 952, 953, 976, 977, 978, 979, 980, 1008"
+        tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 48, 49, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 112, 113, 114, 115, 116, 117, 118, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 271, 272, 273, 274, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 320, 321, 322, 323, 324, 325, 352, 353, 354, 355, 356, 357, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394, 395, 396, 397, 398, 399, 400, 401, 402, 416, 417, 418, 419, 420, 421, 422, 423, 424, 448, 449, 450, 451, 480, 481, 482, 483, 484, 485, 486, 487, 488, 489, 490, 491, 492, 512, 544, 545, 546, 547, 548, 549, 550, 576, 577, 578, 579, 580, 581, 582, 583, 608, 609, 610, 611, 612, 613, 640, 641, 642, 643, 644, 645, 646, 647, 648, 649, 650, 651, 652, 653, 654, 655, 656, 657, 658, 659, 660, 672, 673, 674, 675, 676, 677, 678, 679, 680, 681, 682, 683, 684, 685, 686, 687, 688, 689, 690, 691, 692, 693, 694, 695, 696, 697, 698, 720, 721, 722, 723, 724, 725, 726, 727, 752, 753, 754, 755, 756, 757, 784, 785, 786, 787, 788, 789, 790, 791, 792, 793, 794, 795, 796, 797, 798, 799, 800, 801, 802, 803, 804, 805, 806, 816, 817, 818, 819, 820, 821, 822, 823, 824, 825, 826, 827, 848, 849, 850, 851, 852, 853, 854, 855, 856, 857, 858, 859, 860, 861, 862, 863, 880, 881, 882, 883, 884, 885, 886, 887, 888, 889, 890, 891, 892, 893, 912, 913, 914, 915, 916, 944, 945, 946, 947, 948, 949, 950, 951, 952, 953, 976, 977, 978, 979, 980, 1008"
     )]
     pub msg: ::core::option::Option<server_msg::Msg>,
 }
@@ -15019,6 +15157,12 @@ pub mod server_msg {
         PkRelation(super::PkRelation),
         #[prost(message, tag = "271")]
         SetKarma(super::SetKarma),
+        #[prost(message, tag = "272")]
+        WantedNameNtf(super::WantedNameNtf),
+        #[prost(message, tag = "273")]
+        WantedListNtf(super::WantedListNtf),
+        #[prost(message, tag = "274")]
+        WantedInfoNtf(super::WantedInfoNtf),
         #[prost(message, tag = "288")]
         CreateItem(::prost::alloc::boxed::Box<super::CreateItem>),
         #[prost(message, tag = "289")]

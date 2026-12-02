@@ -259,6 +259,13 @@ pub fn sub_pk(s: &mut Services, ctx: &mut GameCtx<'_>, env: &PvpEnv, k: &KillCtx
         .player()
         .map(|p| p.ident.name.clone())
         .unwrap_or_default();
+    let attacker_id = attacker.player().map(|p| p.ident.character_id);
+    let victim_id = victim.player().map(|p| p.ident.character_id);
+    let (v_pos, v_world, v_layer) = (victim.core.pos, victim.core.world, victim.core.layer);
+    // `m_idMurderer`: the victim may now put a bounty on the killer
+    if let Some(id) = attacker_id {
+        super::bounty::note_murderer(ctx, v, id);
+    }
     // the kill count, and the victim's notice "killed by ..."
     if let Some(p) = ctx.worlds.mover_mut(a).and_then(|m| m.player_mut()) {
         p.pk.value = p.pk.value.wrapping_add(1);
@@ -304,6 +311,10 @@ pub fn sub_pk(s: &mut Services, ctx: &mut GameCtx<'_>, env: &PvpEnv, k: &KillCtx
         ev::CHAR_PK,
         json!({ "kind": "karma_kill", "victim": v.0, "karma": new, "victim_karma": v_karma }),
     );
+    // a wanted victim: the bounty falls where it died
+    if let Some(id) = victim_id {
+        super::bounty::pay_out(s, ctx, id, &attacker_name, v_pos, v_world, v_layer);
+    }
 }
 
 /// The penya and item drop of a chaotic PK victim (`SubPK` with `EVE_PKCOST`): `nDropGoldPercent` % of the purse

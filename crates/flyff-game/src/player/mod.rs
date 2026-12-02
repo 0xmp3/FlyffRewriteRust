@@ -294,6 +294,8 @@ pub struct PkFields {
     pub karma_tick: Option<GameMs>,
     /// `m_nRecoverChao_Slaughter`: the karma the running trial began at (0 = none), saved in the honor doc.
     pub trial_karma: i32,
+    /// `m_idMurderer`: the character id of the last player who PK-killed this one (0 = none), saved in the honor doc.
+    pub murderer: u32,
 }
 
 /// Positions, counters and per-character settings without an owner doc of their own (16 §3.3 `misc`: no

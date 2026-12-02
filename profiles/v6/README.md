@@ -148,6 +148,20 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     players had are the good grades (Proper 1 000+ light blue .. Glorious navy; a normal player gains karma by
     killing chaotics). Before v13 the name reads `[fame title] name` (`GetFameName`: Trainer, Fighter, Gladiator ...
     by job line and fame 10 / 100 / 1 000 ...), also shown in the character window (in V15 too, where it read "-").
+  - **The bounty board** (the "Guardian Master" in Flaris, `Npc_Reward`; v5's wanted system, which V15 dropped). A player
+    PK-killed by another may put a bounty on that last killer: "Register Bounty" (`MMI_INPUT_REWARD`) asks for 1 000 ..
+    200 000 000 penya and a message of up to 20 characters, plus a 10 % fee that is destroyed, and warns that the bounty
+    lapses. Deposits on one player add up; the message changes only with a deposit of 30 % of the total or more; each
+    deposit renews the end to 31 days (today 00:00 + 30 d 23:59:30). "Bounty List" (`MMI_SHOW_REWARD`) shows the top 100
+    with the time the list was made; a double click on a row asks whether to locate that player for 1 000 penya (taken
+    only when online): the answer gives the coordinates, and in the same world sets the navigator's destination marker
+    (v5 drew a 3-D arrow for an hour). Whoever PK-kills a wanted player (any player kill outside duels and wars) gets the
+    bounty: it falls where the player died as a "P.K Reward" gold item anyone may pick up, and every player reads
+    "<killer> You were offered <gold> Penya as a reward, because you got the Bounty <name>." (the English text's order;
+    v5 passed the two the other way round). The board lives in `server_kv pk.bounty_board`. FIXes: the murderer is saved
+    (v5 lost it on relog); `TID_PK_POINT_DIFFER` gets the coordinates only (its English text has no slot for the world
+    name v5 passed first). Server `combat/pvp/bounty.rs`, wire `Wanted*` (ext 0xFE000044-4A), client
+    `features/pvp/bounty` and `ui/windows/bounty` (the three v6 layouts; the board rows drawn like the housing lists).
   - **The trial** (`RECOVERCHAO_MODE`, "시련"; in the 2006 client: its window, texts and the four "P.K penalty"
     items; V15 removed it). After each revival a chaotic (-2000 and below) not in a trial is asked "You died as a
     criminal ... Do you want to suffer the trial?" (a Yes / No box here). Yes: `nStatLimitNum` of STR / STA / DEX /
@@ -175,7 +189,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     Flaris warp pad (no key: refused; with the key: Flaris (6961, 3413), the key used). **Not checked in game yet:**
     the shop prices, the guards, the death EXP factor, the name colours by eye. **Trial verified** with `scenario
     trial-v6` (offer, accept, an 8 h INT cut 15 -> 14, relog, no second offer, end -2050 -> -50, no offer to a
-    semi-chaotic). **Not ported yet** (next pieces): the bounty board (Npc_Reward), the PK-enemy flag over
+    semi-chaotic). **Bounty board verified** with
+    `scenario bounty-v6`. **Not ported yet** (next pieces): the PK-enemy flag over
     heads, the 10 s logout wait outside towns, fame for a kill 80+ levels apart, the PK session flag on the client
     (`UPDATE_PLAYER_ENEMY`: a player who attacked you still needs Ctrl to be hit back in a penalty zone).
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;
