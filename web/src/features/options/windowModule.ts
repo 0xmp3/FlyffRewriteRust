@@ -45,16 +45,14 @@ export const optionsWindowModule: FeatureModule = {
     const store = defineOptionsStore(ctx.stores.registry);
     const { selfStore } = ctx.stores;
     const messenger = defineMessengerStore(ctx.stores.registry);
-    // from v7 on the Game tab still writes the privacy rows to the browser only, where nothing reads them (notes/known-issues.md)
-    const early = (): boolean => !hasV7Client(ctx.features.gameplay.game_version);
 
     const view = (): OptionsWindowView => {
       const o = store.getState();
       const mode = selfStore.getState().modeFlags;
-      const server = early() ? messenger.getState().settings : null;
+      const server = messenger.getState().settings;
       const privacy = server ? { ...server, friendLogin: server.messengerJoin } : o.game.privacy;
       return {
-        early: early(),
+        early: !hasV7Client(ctx.features.gameplay.game_version),
         voice: o.audio.voice,
         shout: privacy.shout,
         buffTime: o.ui.buffTime,
@@ -131,7 +129,7 @@ export const optionsWindowModule: FeatureModule = {
         };
       },
       set(path, value) {
-        const command = early() ? PRIVACY_COMMANDS.get(path) : undefined;
+        const command = PRIVACY_COMMANDS.get(path);
         if (command) {
           ctx.net.sender.send({
             case: 'chatReq',

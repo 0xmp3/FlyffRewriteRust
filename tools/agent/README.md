@@ -68,6 +68,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `npc-structure-labels`: NPC role lines read `[General]`, not `[8]` or `[]`, after login and after a reload.
 - `render-options-live`: object range, object detail and terrain view change the frame live and apply at start.
 - `options-window`: both tabs of the options window with real clicks (store, mode bits, drawn names).
+- `options-privacy` (V15): the privacy rows of the Game tab against the server's settings.
 - `options-sliders`: the seven sliders with drags and bar clicks (render options, audio engine).
 - `kill-timing [maxMs] [job] [level] [monster] [x z]`: attacks an on-screen monster with real clicks and records
   HP, Damage messages, swing requests and the drop every 30 ms; fails when the drop comes later than `maxMs` after
