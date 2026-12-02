@@ -6,7 +6,7 @@
 
 import { defineOptionsStore, setOptionByPath } from '../features/options';
 import { fullUi } from '../features/common/module';
-import { hasOldCollecting } from '../game/versionFeatures';
+import { hasOldCollecting, hasV7Client } from '../game/versionFeatures';
 import type { RenderViewReader } from '../game/renderView';
 import { APP_COMMUNICATION_CHAT } from '../gen/defs/resdata';
 // ---- housing / guild house (ui-house-quiz)
@@ -38,6 +38,8 @@ const MV = RENDER_VIEW.mover;
 const FLAGS = RENDER_VIEW.moverFlags;
 const STRIDE = RENDER_VIEW.MOVER_STRIDE;
 const REPORT_ANGLE_X = 16;
+/** The mover record slot of the flight roll (`flyff_sim::wire`, `M_ROLL`). */
+const M_ROLL = 26;
 /** `m_dwMode` bit of `TRANSPARENT_MODE` (`MoverVisualState.mode`). */
 const MODE_TRANSPARENT = 0x2;
 /** `OBJSTAF_ACC`, `OBJSTAF_TURBO` of the state-flag word of the render view. */
@@ -160,10 +162,13 @@ function optionsOf(ctx: ClientContext): InputDeps['options'] {
   const store = defineOptionsStore(ctx.stores.registry);
   return () => {
     const o = store.getState();
+    const early = !hasV7Client(ctx.features.gameplay.game_version);
     return {
-      mouseSpeed: o.input.mouseSpeed,
+      mouseSpeed: early ? o.input.mouseSpeed : 1,
+      oldInterface: early && o.input.oldInterface,
+      rollEffect: early && o.input.rollEffect,
       cameraLock: o.input.cameraLock,
-      autoAttack: o.input.autoAttack,
+      autoAttack: early || o.input.autoAttack, // no such option in 2006
       zoomLimit: o.input.zoomLimit,
       offTarget: o.input.offTarget,
       offPets: o.render.hidePets,
@@ -258,6 +263,7 @@ function subjectOf(ctx: ClientContext): InputDeps['cameraSubject'] {
       pos: [view.movers[at] ?? 0, view.movers[at + 1] ?? 0, view.movers[at + 2] ?? 0],
       angle: view.movers[i * STRIDE + MV.angle] ?? 0,
       angleX: view.report[REPORT_ANGLE_X] ?? 0,
+      roll: view.movers[i * STRIDE + M_ROLL] ?? 0,
       flying: (flags & FLAGS.FLY) !== 0,
       acc: (sf & STAF_ACC) !== 0,
       turbo: (sf & STAF_TURBO) !== 0,
@@ -346,6 +352,11 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
   const hooks: InputHooks = {
     toggleFps: () => {
       setOptionByPath(optionsStore, 'input.showFps', !optionsStore.getState().input.showFps);
+    },
+    toggleMonsterNames: () => {
+      if (hasV7Client(ctx.features.gameplay.game_version)) return;
+      const o = optionsStore.getState();
+      setOptionByPath(optionsStore, 'render.nameMonsters', !o.render.nameMonsters);
     },
     // ---- housing / guild house (ui-house-quiz, 45 WP-CFEAT-46): the placement controller answers at the moment of use; inert without the provider
     deployActive: () => inputProvidersOf(ctx).deploy?.active() ?? false,

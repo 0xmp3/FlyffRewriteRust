@@ -227,6 +227,10 @@ export interface ActionSlotAccess {
 }
 
 export interface InputOptions {
+  /** `m_nInterface == 0` (before v7): the middle button turns the camera, the right button uses the action slot. */
+  readonly oldInterface: boolean;
+  /** `m_bRollEffect` (before v7): the camera rolls with the broom. */
+  readonly rollEffect: boolean;
   readonly mouseSpeed: number;
   readonly cameraLock: boolean;
   readonly autoAttack: boolean;
@@ -304,6 +308,8 @@ export interface InputHooks {
   playIdleSound?(id: number): void;
   /** Toggles the FPS display (`input.showFps`). */
   toggleFps?(): void;
+  /** The key left of "1" (`__S0810_NOTMONNAME`, before v7): monster names on and off. */
+  toggleMonsterNames?(): void;
   /** The melee request site (`WndWorldControlPlayer.cpp:814`): the audio engine's combat-music cue (44 T40). */
   localAttackStarted?(): void;
   /** The wand attack started: the action-point display grows by one (45, `actionSlot.actionPoint += 1`). */

@@ -28,7 +28,7 @@ import type { ClientMsg } from '../net/codec';
 import type { ObjectInfo, SelfInfo } from './ports';
 import { IK3_BOW, IK3_WAND } from '../gen/defs/itemkind';
 import { modifierGateOpen } from './keymap';
-import { FOCUS_ATTACK_MS, NEXTSKILL_NONE } from './targeting';
+import { FOCUS_ATTACK_MS, NEXTSKILL_ACTIONSLOT, NEXTSKILL_NONE } from './targeting';
 
 /** `BLOCKING_MINIGAMES_AND_SMELT` (§4.4): windows that stop the world clicks and show `CUR_NO`. */
 export const BLOCKING_MINIGAMES_AND_SMELT: readonly number[] = [
@@ -101,7 +101,7 @@ export class WorldClicks implements WorldHandlers {
     } else if (e.button === 2) {
       if (dbl) this.rButtonDblClk();
       else this.rButtonDown(e);
-    }
+    } else if (dbl) this.mButtonDblClk();
   }
 
   up(e: ButtonEvent): void {
@@ -123,8 +123,8 @@ export class WorldClicks implements WorldHandlers {
       m.steerDX += dx;
       m.steerDY += dy;
     }
-    // camera drag: the right button on the ground, the middle button while flying (§8.5, Q18)
-    if (self.flying ? m.M.down : m.R.down) {
+    // camera drag: the right button on the ground, the middle button while flying (§8.5, Q18) and in the old interface
+    if (self.flying || c.deps.options().oldInterface ? m.M.down : m.R.down) {
       m.dragDX += dx;
       m.dragDY += dy;
     }
@@ -370,6 +370,17 @@ export class WorldClicks implements WorldHandlers {
     c.mouse.tRDown = e.t;
     this.tick.noteChord(e.t); // L already down: the chord jumps (owner #002)
     if (self.flying) c.flight.onRButtonDown(); // mode 0: the steering lock is requested in the gesture (§9.3)
+    if (c.deps.options().oldInterface) this.oldRButtonDown(e, self);
+  }
+
+  /** The old interface (v5 `OnRButtonDown`, `m_nInterface == 0`): the right button selects what it hits and uses the action slot on it. */
+  private oldRButtonDown(e: ButtonEvent, self: SelfInfo): void {
+    const c = this.c;
+    c.followId = null;
+    if (self.flying || !this.canAct() || e.t - c.mouse.tLDown < LR_SUPPRESS_MS) return;
+    const hit = this.picker.pickAt(e.p.x, e.p.y);
+    if (hit !== null) c.targeting.setFocus(hit.id);
+    if (hit === null || hit.kind === 'mover') c.targeting.nextSkill = NEXTSKILL_ACTIONSLOT;
   }
 
   /** `OnRButtonUp`: the player menu when the pointer did not move while the button was held. */
@@ -382,6 +393,7 @@ export class WorldClicks implements WorldHandlers {
       self !== null &&
       round(e.p.x) === round(m.ptSpot.x) &&
       round(e.p.y) === round(m.ptSpot.y) &&
+      !c.deps.options().oldInterface && // the right button is the action slot; Alt + left click opens the menu
       this.menuAllowed() &&
       // ---- housing / guild house (ui-house-quiz): a furniture follows the pointer - the release confirms it and opens no player menu (`MenuException`, `WndWorld.cpp:11799-11830`)
       !this.tick.deploy.rightRelease()
@@ -412,10 +424,18 @@ export class WorldClicks implements WorldHandlers {
     const self = this.c.deps.self();
     if (self === null) return;
     if (self.flying) this.c.flight.toggleMouseMode();
-    else this.c.camera.requestSnapBehind();
+    else if (!this.c.deps.options().oldInterface) this.c.camera.requestSnapBehind();
   }
 
   // ---- middle button -------------------------------------------------------------------------------------------------
+
+  /** v5 `OnMButtonDblClk`: only the old interface; on the ground the camera goes behind the player, on the broom its lock changes. */
+  private mButtonDblClk(): void {
+    const self = this.c.deps.self();
+    if (self === null || !this.c.deps.options().oldInterface) return;
+    if (self.flying) this.c.camera.requestLockToggle();
+    else this.c.camera.requestSnapBehind();
+  }
 
   private mButtonUp(): void {
     const self = this.c.deps.self();

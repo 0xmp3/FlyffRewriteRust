@@ -89,6 +89,15 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     conditions (reached ones struck out, karma and chaotic lines) and the rewards: "????" for a quest that hides them, the real ones once it is
     completed. The four blue headers are empty, as in the 2006 layout. No tabs, filter, tick boxes, tracker or detail window. FIX: a quest without a chapter
     (the event quests) shows its texts too.
+    The options window (`EarlyOptionPages.ts`, scenario `options-v6`): 2006 `APP_OPTIONEX` (480 x 320) with v5's three tabs Video/Sound, Etc. and Game.
+    Nearly every switch works: also the mouse sensitivity (V15 forces it to middle), Effect Duration, the flying roll of the camera (the sky does not roll), the old
+    interface (the middle button turns the camera, the right button uses the action slot, no C key) and the key left of "1" for the monster names (v5
+    `__S0810_NOTMONNAME`; V15's check box is gone). The privacy rows send the server's commands (`/traderefuse`...), which also print their line in the chat.
+    Greyed: Glow and Env. Mapping (v5 greys them on a card without the effect). Saved without an effect: slang (every English word becomes "*****" either way)
+    and the guide. The three other command styles do not stay (v5: only with the Korean language). Captions are cut at their boxes, as the original clips them.
+    Nine English texts are empty in January 2006 (PK, PvP, Exploring rows): V15's are used (`V15_ENGLISH` in `lib/windows.mjs`).
+    "Off SFX" has no v5 code: it hides the skill effects of other players, by its label. Gone with V15's window: gamma, brightness, shade, item effect, camera fix,
+    expanded view, battle music; **what was set there before stays in force**, except the automatic attack, which is always on.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),

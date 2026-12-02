@@ -7,6 +7,7 @@
 // Other features reach it with `buffsOf(ctx)`: `has(type, id)`, `hasByIk3(ik3)` of the own buffs (the item router asks for the
 // protection scrolls), `castActive()` (`IsStateMode(STATE_BASEMOTION_MODE)`), `openDurations()`.
 
+import { hasV7Client } from '../../game/versionFeatures';
 import type { ClientContext } from '../../app/context';
 import {
   II_SYS_SYS_FEED_01,
@@ -145,8 +146,9 @@ export const buffsModule: FeatureModule = {
       skill: (id) => ctx.data?.skill(id),
       partySkill: (id) => ctx.data?.partySkill(id),
       betterBuffDisplay: () => ctx.features.features.better_buff_display,
-      // `g_Option.m_bVisibleBuffTimeRender` (default on) has no option in the schema yet
-      timeRender: () => true,
+      // `g_Option.m_bVisibleBuffTimeRender`: only the options window of 2006 has the switch
+      timeRender: () =>
+        options.getState().ui.buffTime || hasV7Client(ctx.features.gameplay.game_version),
       now: () => ctx.now(),
       nowUnix,
       // `GetSystemPetTextureKey`: the tier of the SUMMONED pet's level (not of the buff's item); no pet or an egg: tier 0

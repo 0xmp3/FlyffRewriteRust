@@ -57,6 +57,8 @@ export interface CameraSubject {
   readonly angle: number;
   /** Flight pitch in degrees (`angle_x`). */
   readonly angleX: number;
+  /** `m_fRollAng`: the flight roll in degrees. */
+  readonly roll: number;
   readonly flying: boolean;
   /** `OBJSTAF_ACC`: the broom accelerates (flight FOV). */
   readonly acc: boolean;
@@ -100,6 +102,7 @@ const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 interface Pose {
   eye: V3;
   lookAt: V3;
+  up: V3;
 }
 
 export interface BackCameraOptions {
@@ -124,6 +127,8 @@ export class BackCamera {
   /** `m_vPos` after the collision and `m_vLookAt`. */
   eye: V3 = [0, 0, 0];
   lookAt: V3 = [0, 0, 0];
+  /** The up vector of the view: tilted by the flight roll (`setRoll`). */
+  up: V3 = [0, 1, 0];
   /** The uncorrected eye of the last `smooth` (the collision input). */
   eyeRaw: V3 = [0, 0, 0];
   len1 = 0;
@@ -160,6 +165,16 @@ export class BackCamera {
     this.rotx = 0;
     this.roty = 0;
     this.mode = 'normal';
+  }
+
+  /** `CCamera::Transform` with `m_bRollEffect`: `up = (0, 1, 0) * RotationYawPitchRoll(-angle, 0, roll)`. The sky does not roll. */
+  setRoll(roll: number, angle: number): void {
+    const r = rad(roll);
+    const a = rad(angle);
+    this.up =
+      roll === 0
+        ? [0, 1, 0]
+        : [-Math.sin(r) * Math.cos(a), Math.cos(r), -Math.sin(r) * Math.sin(a)];
   }
 
   /** R double click on the ground: snap behind the player. */
@@ -390,6 +405,7 @@ export class BackCamera {
   commit(): void {
     this.prev = this.cur;
     this.cur = {
+      up: this.up,
       eye: [this.eye[0], this.eye[1], this.eye[2]],
       lookAt: [this.lookAt[0], this.lookAt[1], this.lookAt[2]],
     };
@@ -404,6 +420,7 @@ export class BackCamera {
   /** A teleport, a hidden-tab return, the first frame of a world: no interpolation across the jump. */
   snap(): void {
     this.cur = {
+      up: this.up,
       eye: [this.eye[0], this.eye[1], this.eye[2]],
       lookAt: [this.lookAt[0], this.lookAt[1], this.lookAt[2]],
     };
@@ -429,7 +446,11 @@ export class BackCamera {
     return {
       pos: eye,
       lookAt,
-      up: [0, 1, 0],
+      up: [
+        lerp(prev.up[0], cur.up[0], t),
+        lerp(prev.up[1], cur.up[1], t),
+        lerp(prev.up[2], cur.up[2], t),
+      ],
       fovDiv: this.fDiv,
       telescope: this.telescope,
       yawDeg: this.curRotx,
@@ -449,6 +470,7 @@ export class BackCamera {
       offset: [...this.offset],
       eye: [...this.eye],
       lookAt: [...this.lookAt],
+      up: [...this.up],
       len1: this.len1,
       len2: this.len2,
       old: this.old,

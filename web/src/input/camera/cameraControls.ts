@@ -37,6 +37,9 @@ export interface CameraOptions {
   readonly cameraLock: boolean;
   readonly mouseSpeed: number;
   readonly zoomLimit: boolean;
+  /** The right button is not the camera button (before v7). */
+  readonly oldInterface: boolean;
+  readonly rollEffect: boolean;
 }
 
 export interface CameraDriverDeps {
@@ -70,6 +73,7 @@ export class CameraDriver {
   private pendingSnap = false;
   private pendingTelescope = 0;
   private pendingUnlock = false;
+  private pendingLockToggle = false;
   /** Frames processed since the start (the tests assert the per-step application). */
   steppedFrames = 0;
 
@@ -99,6 +103,11 @@ export class CameraDriver {
   /** R-up / M-up while flying and not locked. */
   requestUnlock(): void {
     this.pendingUnlock = true;
+  }
+
+  /** M double click on the broom (the old interface before v7). */
+  requestLockToggle(): void {
+    this.pendingLockToggle = true;
   }
 
   /** `Replace` (a world change): the telescope is off, the next frame is a fresh `SetPlayer` (lock/unlock, no glide). */
@@ -135,7 +144,8 @@ export class CameraDriver {
     const n = Math.min(MAX_CAMERA_STEPS, Math.max(0, Math.trunc(steps)));
     const o = d.options();
     for (let i = 0; i < n; i += 1) {
-      if (o.cameraLock && !d.mouse.R.down && d.movementHeld() && !subject.flying) {
+      const turning = o.oldInterface ? d.mouse.M.down : d.mouse.R.down;
+      if (o.cameraLock && !turning && d.movementHeld() && !subject.flying) {
         cam.rotx = -subject.angle; // `WndWorld.cpp:8218-8222`
       }
       cam.smooth(
@@ -149,6 +159,7 @@ export class CameraDriver {
       cam.tickQuake();
       this.steppedFrames += 1;
     }
+    cam.setRoll(o.rollEffect ? subject.roll : 0, subject.angle);
     // an iteration without a stepped frame changes nothing: the display only re-interpolates; a fresh subject shows its
     // camera from its first stepped frame (no extra smoothing pass: the cadence of the display must not matter)
     if (n >= 1) {
@@ -166,6 +177,11 @@ export class CameraDriver {
     if (this.pendingUnlock) {
       this.pendingUnlock = false;
       if (!cam.locked) cam.unlock();
+    }
+    if (this.pendingLockToggle) {
+      this.pendingLockToggle = false;
+      if (cam.locked) cam.unlock();
+      else cam.lock(subject, d.focusPos() !== null);
     }
     if (m.dragDX !== 0 || m.dragDY !== 0) {
       cam.drag(m.dragDX, m.dragDY, mouseSpeedFactor(o.mouseSpeed));

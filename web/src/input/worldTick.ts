@@ -522,7 +522,13 @@ export class WorldTick {
     c.skill.onKeyUp();
     // ---- housing / guild house (ui-house-quiz): PageUp / PageDown turn the furniture by 45 degrees while it is placed (`Neuz.cpp:1426-1447`)
     if (this.deploy.pageKey(code)) return;
+    // v5 `CWndWorld::OnKeyDown`: both keys belong to the new interface only
+    if (code === 'Backquote' && !c.deps.options().oldInterface && modifierGateOpen(mods)) {
+      c.deps.hooks?.toggleMonsterNames?.();
+      return;
+    }
     if (code === 'KeyC' && modifierGateOpen(mods)) {
+      if (c.deps.options().oldInterface) return;
       // the action slot key (Plan/43 §7.12): the queue starts on the next tick
       c.skill.onActionSlotKey();
       return;

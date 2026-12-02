@@ -15,7 +15,49 @@ export const V6_WINDOWS = new Map([
   ['APP_MESSENGER', 'APP_MESSENGER_EX'], // not v6's APP_MESSENGER_EX: the stills have the "?" button and the arrow at x 44
   ['APP_COMMUNICATION_CHAT', 'APP_COMMUNICATION_CHAT'],
   ['APP_QUEST', 'APP_QUEST_EX_LIST'],
+  ['APP_OPTIONEX', 'APP_OPTIONEX'],
+  ['APP_OPTEX_AV', 'APP_OPTEX_AV'],
+  ['APP_OPTEX_ETC', 'APP_OPTEX_ETC'],
+  ['APP_OPTEX_GAME', 'APP_OPTEX_GAME'],
 ]);
+
+/** Control ids of the 2006 windows that V15's ResData.h lacks: V15's id for the same control. */
+const V15_IDS = { WIDC_MOUSE_HIGH: 'WIDC_MSHIGH', WIDC_MOUSE_MID: 'WIDC_MSMID', WIDC_MOUSE_LOW: 'WIDC_MSLOW' };
+
+/**
+ * Controls whose English text is empty in the January 2006 file (the Korean and Taiwanese ones are there): [title, tooltip] of V15's
+ * English for the same control of the same window.
+ */
+const V15_ENGLISH = {
+  APP_OPTEX_GAME: {
+    WIDC_STATIC8: ['Auto P.K. Mode', ''],
+    WIDC_STATIC9: ['PvP request approval', ''],
+    WIDC_STATIC10: ['Exploring', ''],
+    WIDC_AUTOPK_ON: ['ON', 'Without force attack, normal attack can damage users'],
+    WIDC_AUTOPK_OFF: ['OFF', 'Damage users with force attack using CTRL'],
+    WIDC_ACCEPTPVP_ON: ['ON', 'Take PvP request'],
+    WIDC_ACCEPTPVP_OFF: ['OFF', 'Do not take PvP request'],
+    WIDC_RADIO12: ['Approve', ''],
+    WIDC_RADIO13: ['Refuse', ''],
+  },
+};
+
+/** The block of `app` with the two tables above applied. */
+function adapt(app, block) {
+  let out = block.replace(/\bWIDC_MOUSE_(?:HIGH|MID|LOW)\b/g, (id) => V15_IDS[id]);
+  for (const [id, texts] of Object.entries(V15_ENGLISH[app] ?? {})) {
+    const at = out.search(new RegExp(`WTYPE_\\w+ +${id}\\b`));
+    if (at < 0) throw new Error(`resdata.inc ${app}: no ${id}`);
+    let n = 0;
+    out = out.slice(0, at) + out.slice(at).replace(/LANG_ENG[ \t]*(.*)/g, (all, text) => {
+      const t = texts[n++];
+      if (t === undefined) return all;
+      if (text.trim()) throw new Error(`resdata.inc ${app} ${id}: has an English text`);
+      return `LANG_ENG ${t}`;
+    });
+  }
+  return out;
+}
 
 /** The UI art the 2006 client has and V15 changed or dropped: [folder under Theme/, file]. Both go to the flat `Theme/`. */
 export const V6_ART = [
@@ -44,7 +86,7 @@ export function mergeWindows(v15, v6, defined, rewrite) {
   let out = v15;
   for (const [app, as] of V6_WINDOWS) {
     const [s, e] = blockOf(v6, app);
-    const block = rewrite(v6.slice(s, e).replace(app, as));
+    const block = rewrite(adapt(app, v6.slice(s, e)).replace(app, as));
     const unknown = [...block.matchAll(/^\s*WTYPE_\w+\s+(\w+)/gm)].map((m) => m[1]).filter((n) => !defined(n));
     if (unknown.length) throw new Error(`resdata.inc ${app}: V15's ResData.h lacks ${unknown.join(', ')}`);
     const [ds, de] = blockOf(out, as);

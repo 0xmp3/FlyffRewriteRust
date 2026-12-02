@@ -1,12 +1,17 @@
 // `CWndTotalOption` (`src:_Interface/WndOption.cpp`, V15 `__UPDATE_OPT`): the options window `APP_OPTIONEX` ("Option" in the start
 // menu), a tab control with the "Video / Audio" tab (`APP_OPTEX_AV12`, `WndOptVideo`) and the "Game" tab (`APP_OPTEX_GAME12`,
-// `WndOptionGame`), centred on the screen.
+// `WndOptionGame`), centred on the screen. Before v7 the three tabs of 2006 (`EarlyOptionPages.ts`).
 
 import { APP_OPTIONEX, WIDC_TABCTRL1 } from '../../../gen/defs/resdata';
-import { TID_TOOLTIP_OPT_GAME, TID_TOOLTIP_OPT_VIDEOAUDIO } from '../../../gen/defs/text';
+import {
+  TID_TOOLTIP_OPT_ETC,
+  TID_TOOLTIP_OPT_GAME,
+  TID_TOOLTIP_OPT_VIDEOAUDIO,
+} from '../../../gen/defs/text';
 import type { TabCtrl } from '../../controls/TabCtrl';
 import { WBS_CHILD, WBS_NODRAWFRAME } from '../../layout/styles';
 import { WndNeuz } from '../../wnd/WndNeuz';
+import { EARLY_OPTION_PAGES, EarlyOptionPage } from './EarlyOptionPages';
 import type { OptionsWindowPorts } from './ports';
 import { WndOptionGame } from './WndOptionGame';
 import { WndOptVideo } from './WndOptVideo';
@@ -41,7 +46,20 @@ export class WndTotalOption extends WndNeuz {
   override onInitialUpdate(): void {
     super.onInitialUpdate();
     const tab = this.getDlgItem<TabCtrl>(WIDC_TABCTRL1);
-    if (tab) {
+    if (tab && this.#deps.ports.view().early) {
+      this.#tab = tab;
+      const pages = [
+        [TID_TOOLTIP_OPT_VIDEOAUDIO, EARLY_OPTION_PAGES.video],
+        [TID_TOOLTIP_OPT_ETC, EARLY_OPTION_PAGES.etc],
+        [TID_TOOLTIP_OPT_GAME, EARLY_OPTION_PAGES.game],
+      ] as const;
+      pages.forEach(([tid, spec], i) => {
+        const page = new EarlyOptionPage(this.#deps.ports, spec);
+        page.initialize(tab, WBS_CHILD | WBS_NODRAWFRAME);
+        tab.insertItem(i, { text: this.#deps.getText(tid), page });
+      });
+      tab.setCurSel(0);
+    } else if (tab) {
       this.#tab = tab;
       const video = new WndOptVideo(this.#deps.ports);
       video.initialize(tab, WBS_CHILD | WBS_NODRAWFRAME);

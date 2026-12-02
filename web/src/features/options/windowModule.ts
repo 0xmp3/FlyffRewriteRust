@@ -3,11 +3,13 @@
 // mode is the browser's Fullscreen API (`m_bStartFullScreen` needed a restart of the original client).
 
 import { create } from '@bufbuild/protobuf';
+import { ChatReqSchema } from '../../gen/proto/flyff/v1/chat_pb';
 import { OptionEnableRenderMaskSchema } from '../../gen/proto/flyff/v1/character_pb';
 import type { OptionsWindowPorts, OptionsWindowView } from '../../ui';
 import type { FeatureModule } from '../common/module';
 import { hasV7Client } from '../../game/versionFeatures';
 import { inspectOf } from '../inspect/module';
+import { defineMessengerStore } from '../messenger/store';
 import {
   acceptsPvp,
   FREEPK_MODE,
@@ -21,6 +23,16 @@ import { defineOptionsStore, setOptionByPath } from './store';
 /** `EQUIP_DENIAL_MODE` (`authorization.h`): others may not view the equipment. */
 export const EQUIP_DENIAL_MODE = 0x20000;
 
+/** The server owns the privacy flags (`crates/flyff-game/src/chat/privacy.rs`); its commands change them: path -> `[accept, refuse]`. */
+const PRIVACY_COMMANDS: ReadonlyMap<string, readonly [string, string]> = new Map([
+  ['game.privacy.trade', ['/tradeagree', '/traderefuse']],
+  ['game.privacy.whisper', ['/whisperagree', '/whisperrefuse']],
+  ['game.privacy.party', ['/stageagree', '/stagerefuse']],
+  ['game.privacy.shout', ['/shoutagree', '/shoutrefuse']],
+  ['game.privacy.messenger', ['/messengeragree', '/messengerrefuse']],
+  ['game.privacy.friendLogin', ['/connectagree', '/connectrefuse']],
+]);
+
 function isFullscreen(): boolean {
   return typeof document === 'object' && document.fullscreenElement !== null;
 }
@@ -32,11 +44,25 @@ export const optionsWindowModule: FeatureModule = {
     const ctx = fc.app;
     const store = defineOptionsStore(ctx.stores.registry);
     const { selfStore } = ctx.stores;
+    const messenger = defineMessengerStore(ctx.stores.registry);
+    // from v7 on the Game tab still writes the privacy rows to the browser only, where nothing reads them (notes/known-issues.md)
+    const early = (): boolean => !hasV7Client(ctx.features.gameplay.game_version);
 
     const view = (): OptionsWindowView => {
       const o = store.getState();
       const mode = selfStore.getState().modeFlags;
+      const server = early() ? messenger.getState().settings : null;
+      const privacy = server ? { ...server, friendLogin: server.messengerJoin } : o.game.privacy;
       return {
+        early: early(),
+        voice: o.audio.voice,
+        shout: privacy.shout,
+        buffTime: o.ui.buffTime,
+        rollEffect: o.input.rollEffect,
+        mouseSpeed: o.input.mouseSpeed,
+        slang: o.ui.slang,
+        guideLevel: o.ui.guideLevel,
+        oldInterface: o.input.oldInterface,
         objectDetail: o.render.objectDetail,
         objectDistant: o.render.objectDistant,
         terrainView: o.render.terrainView,
@@ -62,11 +88,11 @@ export const optionsWindowModule: FeatureModule = {
         gamma: o.render.gamma,
         bright: o.render.bright,
         contrast: o.render.contrast,
-        trade: o.game.privacy.trade,
-        whisper: o.game.privacy.whisper,
-        party: o.game.privacy.party,
-        messenger: o.game.privacy.messenger,
-        friendLogin: o.game.privacy.friendLogin,
+        trade: privacy.trade,
+        whisper: privacy.whisper,
+        party: privacy.party,
+        messenger: privacy.messenger,
+        friendLogin: privacy.friendLogin,
         instantHelp: o.ui.instantHelp,
         guide: o.ui.tips,
         translucent: o.ui.windowAlpha !== 255,
@@ -88,6 +114,9 @@ export const optionsWindowModule: FeatureModule = {
         const offSelf = selfStore.subscribe((s, prev) => {
           if (s.modeFlags !== prev.modeFlags) fn();
         });
+        const offPrivacy = messenger.subscribe((s, prev) => {
+          if (s.settings !== prev.settings) fn();
+        });
         const onFullscreen = (): void => {
           fn();
         };
@@ -96,11 +125,23 @@ export const optionsWindowModule: FeatureModule = {
         return () => {
           offStore();
           offSelf();
+          offPrivacy();
           if (typeof document === 'object')
             document.removeEventListener('fullscreenchange', onFullscreen);
         };
       },
       set(path, value) {
+        const command = early() ? PRIVACY_COMMANDS.get(path) : undefined;
+        if (command) {
+          ctx.net.sender.send({
+            case: 'chatReq',
+            value: create(ChatReqSchema, {
+              text: command[value === true ? 0 : 1],
+              shortcut: false,
+            }),
+          });
+          return;
+        }
         setOptionByPath(store, path, value);
       },
       setViewMask(on) {

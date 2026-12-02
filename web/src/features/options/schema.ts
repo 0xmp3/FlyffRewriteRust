@@ -5,7 +5,7 @@
 //
 // Missing fields take the defaults, unknown fields are kept on save, a version other than 1 or unparsable JSON gives the
 // defaults (`persistedStore`, the broken value is kept under `<key>.bad`). Forced values of the original stay forced
-// (PL-128): `input.mouseSpeed` is 1 at load.
+// (PL-128): from v7 on `app/inputHost.ts` reads the mouse speed as 1; only the 2006 options window can change it.
 
 import {
   DEFAULT_AUDIO_OPTIONS,
@@ -31,16 +31,24 @@ export interface UiOptionsV1 {
   notice: boolean;
   noticeSeenHash: string;
   tips: boolean;
+  // ---- the options window of 2006 (before v7) ----
+  /** "Effect Duration": the remaining time under the buff icons. */
+  buffTime: boolean;
+  slang: 0 | 1;
+  guideLevel: 0 | 1 | 2;
 }
 
 export interface InputOptionsV1 {
-  /** 0/1/2 -> 1.0/0.2/0.1; forced 1 at load. */
+  /** 0/1/2 -> 1.0/0.2/0.1; only before v7, else 1. */
   mouseSpeed: 0 | 1 | 2;
   cameraLock: boolean;
   autoAttack: boolean;
   zoomLimit: boolean;
   offTarget: boolean;
   showFps: boolean;
+  /** Before v7: "Ver. 1.0 (Old)" and "Flying Effect". */
+  oldInterface: boolean;
+  rollEffect: boolean;
 }
 
 export interface GameOptionsV1 {
@@ -82,6 +90,9 @@ export function defaultOptions(): OptionsV1 {
       notice: true,
       noticeSeenHash: '',
       tips: true,
+      buffTime: true,
+      slang: 0,
+      guideLevel: 0,
     },
     input: {
       mouseSpeed: 1,
@@ -90,6 +101,8 @@ export function defaultOptions(): OptionsV1 {
       zoomLimit: true,
       offTarget: false,
       showFps: false,
+      oldInterface: false,
+      rollEffect: false,
     },
     audio: { ...DEFAULT_AUDIO_OPTIONS },
     game: {
@@ -131,6 +144,5 @@ export function forceOptions(state: OptionsV1): OptionsV1 {
     ...merged,
     v: 1,
     audio: normalizeAudioOptions(merged.audio as unknown as Rec),
-    input: { ...merged.input, mouseSpeed: 1 },
   };
 }

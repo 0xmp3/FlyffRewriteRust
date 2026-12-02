@@ -3,6 +3,22 @@
 
 /** The values the two tabs show (`g_Option` and the mode bits of the own mover). */
 export interface OptionsWindowView {
+  /** Before v7: the three tabs of 2006 (`EarlyOptionPages.ts`). */
+  readonly early: boolean;
+  // ---- only in the tabs of 2006 ----
+  /** `m_bVoice`, `m_bShout`, `m_bVisibleBuffTimeRender`, `m_bRollEffect`. */
+  readonly voice: boolean;
+  readonly shout: boolean;
+  readonly buffTime: boolean;
+  readonly rollEffect: boolean;
+  /** `m_MouseSpeed`: 0 high, 1 middle, 2 low. */
+  readonly mouseSpeed: number;
+  /** `m_nSlangWord`: 0 change, 1 hide. */
+  readonly slang: number;
+  /** `*m_pGuide`: 0 full, 1 a part, 2 off. */
+  readonly guideLevel: number;
+  /** `m_nInterface == 0`: the middle button turns the camera, the right button uses the action slot. */
+  readonly oldInterface: boolean;
   // ---- Video / Audio (APP_OPTEX_AV12) ----
   /** `m_nObjectDetail`, `m_nObjectDistant`, `m_nViewArea`, `m_nShadow`: 0 high, 1 middle, 2 low. */
   readonly objectDetail: number;
@@ -85,6 +101,15 @@ export interface OptionsWindowPorts {
 }
 
 const NULL_VIEW: OptionsWindowView = {
+  early: false,
+  voice: true,
+  shout: true,
+  buffTime: true,
+  rollEffect: false,
+  mouseSpeed: 1,
+  slang: 0,
+  guideLevel: 0,
+  oldInterface: false,
   objectDetail: 1,
   objectDistant: 1,
   terrainView: 1,
