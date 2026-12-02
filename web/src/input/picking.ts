@@ -158,6 +158,8 @@ export interface PickFilter {
   readonly offTargetOrPets: boolean;
   /** The own loot pet (`ai == AII_PET` and it is the viewer's). */
   readonly ownPetId?: number;
+  /** Before v7 the corpse of a catcher (`RANK_MATERIAL`) can be picked: it is collected. */
+  readonly corpses?: boolean;
 }
 
 /** `true` when the mover/item/ctrl proxy is a candidate under the filter. */
@@ -165,7 +167,7 @@ export function isCandidate(p: PickProxy, f: PickFilter): boolean {
   if (p.id === f.selfId) return false;
   if (p.kind === 'mover') {
     if (f.onlyNpc && p.isPlayer) return false; // `World3D.cpp:2700`
-    if (p.dead && !p.isPlayer) return false; // `:2706`: dead players stay pickable (resurrection)
+    if (p.dead && !p.isPlayer && !(f.corpses === true && p.rank === RANK_MATERIAL)) return false; // `:2706`: dead players stay pickable (resurrection)
     if (f.hidePetsFeature) {
       if (p.ai === AII_EGG && f.offTargetOrPets) return false; // `:2712`
       if (p.ai === AII_PET && p.id !== f.ownPetId && !p.ownPet) return false; // `:2717`

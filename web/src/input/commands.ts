@@ -25,6 +25,9 @@ export const OBJACT_MAGIC_ATTACK = 2;
 export const OBJACT_RANGE_ATTACK = 3;
 export const OBJACT_USESKILL = 5;
 export const OBJACT_USEITEM = 6;
+export const OBJACT_COLLECT = 7;
+/** `CMD_SetCollect`: the walk ends 3 m from the corpse. */
+const COLLECT_RANGE = 3;
 
 /** `LOCAL_CMD.flags`: report `BEHAVIOR` before the destination (`__BS_ADJUST_SYNC`). */
 export const LOCAL_CMD_BEHAVIOR_FIRST = 1;
@@ -175,6 +178,14 @@ export class LocalCommands {
     this.set(OBJACT_USESKILL, target);
     this.cmdSlot = slot;
     this.cmdSut = sut;
+    return true;
+  }
+
+  /** `CMD_SetCollect(obj)` (before v7): walk to a catcher's corpse; `CmdArrived{COLLECT}` asks the server. */
+  collect(id: number): boolean {
+    if (this.blocked()) return false;
+    this.c.sim.cmd.localCmd(OBJACT_COLLECT, id, COLLECT_RANGE, 0, [id | 0, 0, 0], 0);
+    this.set(OBJACT_COLLECT, id);
     return true;
   }
 

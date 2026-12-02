@@ -664,6 +664,7 @@ pub static EXT_IDS: &[(&str, u32)] = &[
     ("flyff.v1.ClientUiLoad", 0xFE000008),
     ("flyff.v1.ClientUiSave", 0xFE000009),
     ("flyff.v1.DialogOps", 0xFE000030),
+    ("flyff.v1.DoCollectReq", 0xFE00004D),
     ("flyff.v1.Hello", 0xFE000001),
     ("flyff.v1.HelloAck", 0xFE000002),
     ("flyff.v1.Kick", 0xFE000003),

@@ -97,7 +97,7 @@ pub fn approach_range(
 /// What [`on_arrival`] decided; the host turns it into events.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arrival {
-    /// Nothing to report (plain follow, collect).
+    /// Nothing to report (plain follow).
     Quiet,
     /// The command target was reached: doc 43/45 issue the attack/skill/item use.
     Arrived {
@@ -164,7 +164,7 @@ pub fn on_arrival(m: &mut SimMover, cx: &mut Cx<'_>, target_id: ObjId, ar: u32) 
                 target: target_id,
             }
         }
-        CmdKind::UseItem => {
+        CmdKind::UseItem | CmdKind::Collect => {
             m.clear_dest_obj();
             send_act_msg_cx(m, cx, ActMsg::new(OBJMSG_STAND));
             if let Some(t) = snap {
@@ -175,7 +175,6 @@ pub fn on_arrival(m: &mut SimMover, cx: &mut Cx<'_>, target_id: ObjId, ar: u32) 
                 target: target_id,
             }
         }
-        CmdKind::Collect => Arrival::Quiet,
         CmdKind::None => {
             m.clear_dest_obj();
             send_act_msg_cx(m, cx, ActMsg::new(OBJMSG_STOP));

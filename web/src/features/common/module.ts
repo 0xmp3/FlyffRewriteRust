@@ -50,6 +50,7 @@ export type FeatureId =
   | 'pockets'
   | 'upgrade'
   | 'durability'
+  | 'collecting'
   | 'ultimate'
   | 'exchange'
   | 'pet'

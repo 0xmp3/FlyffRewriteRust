@@ -36,6 +36,7 @@ export class Picker {
       onlyNpc: c.keys.isHeld('Tab'),
       hidePetsFeature: f?.hide_pets === true,
       offTargetOrPets: o.offTarget || o.offPets,
+      corpses: c.deps.hooks?.oldCollecting?.() === true,
     };
   }
 

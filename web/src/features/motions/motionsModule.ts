@@ -62,7 +62,7 @@ export function motionsOf(ctx: ClientContext): MotionsFeature | undefined {
 }
 
 /** The input core (commands, targeting, attack), `null` on the null input port. */
-function coreOf(ctx: ClientContext): NonNullable<Partial<InputInstance>['core']> | null {
+export function coreOf(ctx: ClientContext): NonNullable<Partial<InputInstance>['core']> | null {
   return (ctx.input as Partial<InputInstance>).core ?? null;
 }
 
@@ -273,6 +273,10 @@ export const motionsModule: FeatureModule = {
     });
     ensureUi();
 
+    // harness: what a double click on the row does
+    addProbeMember(ctx, 'motionRun', (id: number) => {
+      executor.execute(id);
+    });
     addProbeMember(ctx, 'motions', () => ({
       last: executor.last,
       pending: pending.text,

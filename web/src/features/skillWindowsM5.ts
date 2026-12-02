@@ -4,10 +4,12 @@
 
 import type { HandlerModule } from '../app/features';
 import { toHandlerModule } from './common/module';
+import { collectingModule } from './collecting/collectingModule';
 import { jobChangeModule } from './jobchange';
 import { skillTreeModule } from './skills/tree';
 
 export const SKILL_WINDOWS_M5_FEATURE_MODULES: readonly HandlerModule[] = [
   skillTreeModule,
   jobChangeModule,
+  collectingModule,
 ].map(toHandlerModule);

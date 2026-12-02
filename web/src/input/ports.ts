@@ -315,6 +315,8 @@ export interface InputHooks {
   chaoticPlayer?(id: number): boolean;
   /** On the guild-war map (`WI_WORLD_GUILDWAR`): a dead next target is skipped. */
   guildWarMap?(): boolean;
+  /** Before v7: the corpse of a catcher can be targeted (the old collecting). */
+  oldCollecting?(): boolean;
   /** The own character wears a text-disguise buff (`IK3_TEXT_DISGUISE`): nothing is attackable. */
   textDisguised?(): boolean;
   /** The highlighted object is a ground item: doc 45 shows its tooltip anchored at the projected bound rect (§4.10). */

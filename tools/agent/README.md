@@ -106,6 +106,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   taskbar moves and goes away. About 16 s. It puts a Biscuit on F1 of VSixTest.
 - `durability-v6` (v6): the shown attack at 100 and 40 %, the smith's menu, the repair window with a real drag, the tooltip line. About 20 s. The rules
   are the bot test `tests/tests/v6_durability.rs`.
+- `collector-v6` (v6): a MineCatcher by GM command, killed; the tool in the hand, the click on the corpse, the motion, one Mineral a second, the effect and
+  the shrinking (shots), walking ends it. The rules are the bot test `tests/tests/v6_collector.rs`.
 - `quest-window-v6` (v6): the 2006 quest window with quests 500, 4001, 54 and 70 by GM command (begun and removed again on VSixTest): size, chapters,
   karma lines, hidden rewards, Remove. About 25 s. The strike-through is for the eye (shot `2006-quest-items`).
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`

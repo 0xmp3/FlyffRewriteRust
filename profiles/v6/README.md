@@ -289,6 +289,15 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     the server with each hit (v5: the client, per swing). The repair list empties after Ok, and a right click gives an item back. A wear counts from the next hit.
   - GM `/durability <0-100>` (fork): everything worn.
   - **Verified:** bot test `v6_durability` (exact wear, effect, repair, relog), scenario `durability-v6` (stats, tooltip, menu, window by hand).
+- **The collector** (`crates/flyff-game/src/item/collect/early.rs`, `web/src/features/collecting`; v5's `__XCOLLECT0705`, gated on
+  `gameplay.game_version < 7`; the v11 collecting next to it shares only the name):
+  - **Catchers:** the `RANK_MATERIAL` spawn lines count (V15 skips them): MineCatcher, EronsCatcher, KrasecCatcher, GuruCatcher, three of each.
+  - **How:** kill one, wear a collector (level 15; NPC Lui and others), click the corpse, use the motion "Collect Supplement". Each second takes 20
+    units; a supplement comes per 50 / 40 / 30 / 20 units (Collecter, V3, Power, Ultra). The corpse shrinks and goes when its 2000 units are gone or after 180 s.
+    For 40 s it is the killer's and the party's. Walking or taking off the tool ends it; stepping backwards is refused, as in v5.
+  - FIX against v5: the server checks the distance, never gives more than is left, says when the bag is full, and tells every collector that it is empty.
+  - **Verified:** bot test `v6_collector` (also: version 15 has no catchers and an ordinary corpse), scenario `collector-v6` (motion, effect, shrinking).
+  - What the supplements are for in v6 is open (`Documents\Flyff\notes\collector.md`): dice upgrades and repair do not use them.
 - **Skills that level up with use** (`crates/flyff-rules/src/skill_exp.rs`, `crates/flyff-game/src/skill/exp.rs`;
   ported from the v5 source's `CMover::IncSkillExp`, src:_Common/MoverParam.cpp:1141-1260; every rule gated on
   `gameplay.game_version < 7`, V15 unchanged):

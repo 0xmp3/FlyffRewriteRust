@@ -29,6 +29,8 @@
 //! * **`II_GEN_TOO_COL_NORMALBATTERY`** refills the battery of the worn collector to the maximum (refused with
 //!   `TID_GAME_CANT_USE_BATTERY` without a collector or while collecting; the scroll is then not consumed).
 
+pub mod early;
+
 use crate::combat::SimFx;
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::follow::Followup;
@@ -79,6 +81,8 @@ pub struct CollectState {
     pub counter: u32,
     /// Where the collecting started; `None` while not collecting.
     pub origin: Option<Origin>,
+    /// The old collecting (before v7, [`early`]).
+    pub taking: Option<early::Taking>,
 }
 
 /// How a start request ended.
@@ -338,6 +342,9 @@ pub fn on_stop(
 /// The job of one tick: the interruption check of every collecting player, and the pass of the players whose
 /// phase it is. Called by [`crate::item::tick::process`].
 pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
+    if early::active(svc) {
+        return early::tick(svc, ctx);
+    }
     let tick = ctx.clock.tick.0;
     let players: Vec<_> = ctx.sessions.iter().map(|e| e.player).collect();
     for id in players {

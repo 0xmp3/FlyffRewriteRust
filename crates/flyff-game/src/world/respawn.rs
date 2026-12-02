@@ -142,6 +142,8 @@ pub struct RespawnConfig {
     pub increased_spawn: f32,
     /// `events.pk` at load: without it the `RANK_GUARD` lines are skipped (non-KOR rule, F-097).
     pub pk_server: bool,
+    /// The `RANK_MATERIAL` lines (the catchers) spawn: the old collecting before v7. V15 skips them (`WorldFile.cpp:620`).
+    pub material: bool,
 }
 
 impl Default for RespawnConfig {
@@ -149,6 +151,7 @@ impl Default for RespawnConfig {
         RespawnConfig {
             increased_spawn: 1.0,
             pk_server: false,
+            material: false,
         }
     }
 }
@@ -159,6 +162,7 @@ impl RespawnConfig {
         RespawnConfig {
             increased_spawn: rules.gameplay.increased_spawn,
             pk_server,
+            material: crate::item::collect::early::enabled(rules.gameplay.game_version),
         }
     }
 }
@@ -361,7 +365,7 @@ fn build_proto(
             if prop.class == RANK_GUARD && !cfg.pk_server {
                 return Err(Reject::Guard);
             }
-            if prop.class == RANK_MATERIAL {
+            if prop.class == RANK_MATERIAL && !cfg.material {
                 return Err(Reject::Material);
             }
             if prop.class != RANK_BOSS {

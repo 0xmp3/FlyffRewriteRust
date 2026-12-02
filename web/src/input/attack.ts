@@ -21,6 +21,7 @@ import {
   MeleeAttackReqSchema,
   RangeAttackReqSchema,
 } from '../gen/proto/flyff/v1/combat_pb';
+import { DoCollectReqSchema } from '../gen/proto/flyff/v1/inventory_pb';
 import { MotionReqSchema } from '../gen/proto/flyff/v1/movement_pb';
 import { OBJACT, OBJMSG, STA } from '../game/combat/constants';
 import { useMotionOf as weaponMotion } from '../game/combat/attackMap';
@@ -216,6 +217,10 @@ export class AttackController {
         break;
       case OBJACT.RANGE_ATTACK:
         this.submit(this.shotOp('range', target, power));
+        break;
+      case OBJACT.COLLECT:
+        // legacy-send: SendDoCollect (v5)
+        this.c.deps.send?.({ case: 'doCollectReq', value: create(DoCollectReqSchema, { target }) });
         break;
       default:
         break; // USESKILL (WP-INPUT-13), USEITEM: the sim already stood and faced the target

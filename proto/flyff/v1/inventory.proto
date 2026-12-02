@@ -654,3 +654,14 @@ message RepairItemReq {
   option (flyff.milestone) = "M4";
   repeated uint32 obj_ids = 1;
 }
+
+// ext 0xFE00004D (C2S): collect from this catcher's corpse, before v7 only (v5 PACKETTYPE_DO_COLLECT 0x00FF0FFE,
+// src:WORLDSERVER/dpsrvrlux.cpp:33-66). Answer: SendActMsg{OBJMSG_COLLECT, p1 1} to near (p1 2 when it ends), then CreateItem and
+// SetScale of the corpse; or TID_COLLECT_ERROROTHER.
+message DoCollectReq {
+  option (flyff.ext_id) = 0xFE00004D;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "19";
+  option (flyff.milestone) = "M4";
+  uint32 target = 1;
+}

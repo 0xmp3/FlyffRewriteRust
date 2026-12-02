@@ -135,7 +135,12 @@ pub fn process_state(m: &mut SimMover, cx: &mut Cx<'_>, dw: u32, speed: f32) {
                 m.reset_state(cx, OBJSTA_MOVE_ALL);
             }
         }
-        OBJSTA_COLLECT => {}
+        // v11's collector cannot walk (`MVRF_NOACTION`); before v7 walking ends the collecting (v5 `IsMove()`)
+        OBJSTA_COLLECT => {
+            if m.act.state.is_move() && !m.mvrf.has(MVRF_NOACTION) {
+                m.reset_state(cx, OBJSTA_ACTION_ALL);
+            }
+        }
         OBJSTA_STUN => {
             if m.motion.id != MTI_GROGGY
                 && (m.act.state.bits() & !OBJSTA_ACTION_ALL) != OBJSTA_NOT_STAND

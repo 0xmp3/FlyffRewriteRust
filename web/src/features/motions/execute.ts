@@ -130,7 +130,7 @@ export class MotionExecutor {
 
   constructor(private readonly env: MotionEnv) {}
 
-  /** Registers the row of `MOT_BASE_ESCAPE` (14), `CHEER` and `COUPLE` (40); a later registration replaces an earlier one. */
+  /** Registers the row of `MOT_BASE_COLLECT` (24), `MOT_BASE_ESCAPE` (14), `CHEER` and `COUPLE` (40); a later registration replaces an earlier one. */
   register(id: number, handler: MotionHandler): void {
     this.#handlers.set(id, handler);
   }
@@ -162,7 +162,9 @@ export class MotionExecutor {
         this.#sit();
         return;
       case MOT_BASE_COLLECT:
-        this.last = { id, action: 'collect' }; // the body is commented out in the original
+        // V15's body is commented out; before v7 `features/collecting` registers the row
+        this.last = { id, action: 'collect' };
+        this.#handlers.get(id)?.(e);
         return;
       case MOT_BASE_AUTOATTACK:
         this.#autoAttack();

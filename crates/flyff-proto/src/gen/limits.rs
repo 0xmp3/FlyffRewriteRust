@@ -77,6 +77,7 @@ impl Limits for pb::client_envelope::Msg {
             pb::client_envelope::Msg::SealCharGetReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DropGold(m) => m.check_limits(),
             pb::client_envelope::Msg::RepairItemReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::DoCollectReq(m) => m.check_limits(),
             pb::client_envelope::Msg::Enchant(m) => m.check_limits(),
             pb::client_envelope::Msg::SmeltSafetyReq(m) => m.check_limits(),
             pb::client_envelope::Msg::PiercingSize(m) => m.check_limits(),
@@ -675,6 +676,12 @@ impl Limits for pb::DestPosReq {
 }
 
 impl Limits for pb::DestroyGuildReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::DoCollectReq {
     fn check_limits(&self) -> Result<(), LimitViolation> {
         Ok(())
     }

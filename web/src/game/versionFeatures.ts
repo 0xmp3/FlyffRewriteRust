@@ -32,6 +32,11 @@ export function hasDurability(gameVersion: number): boolean {
   return gameVersion < 7;
 }
 
+/** The old collecting: supplements out of a killed catcher (`flyff_game::item::collect::early`). */
+export function hasOldCollecting(gameVersion: number): boolean {
+  return gameVersion < 7;
+}
+
 /** The campus (master and pupils, v15): its entry in the menu of a player. */
 export function hasCampus(gameVersion: number): boolean {
   return gameVersion >= 15;

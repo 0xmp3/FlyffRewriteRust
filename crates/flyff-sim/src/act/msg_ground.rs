@@ -209,6 +209,33 @@ fn ground(m: &mut SimMover, cx: &mut Cx<'_>, am: ActMsg) -> ActResult {
             set_motion(m, cx, MTI_PICKUP, ANILOOP_1PLAY, MOP_FIXED);
             ACT_OK
         }
+        // the old collecting (v5 `__XCOLLECT0705`): the player may still walk, which ends it (`state_ground`)
+        OBJMSG_COLLECT if p1 == 1 => {
+            let st = m.act.state;
+            if m.act.flags.sit()
+                || st.is_action()
+                || st.is_act_jump()
+                || st.is_act_attack()
+                || st.is_act_damage()
+                || st.is_die()
+            {
+                return ACT_IGNORED;
+            }
+            stop_moving(m, cx);
+            m.set_state(cx, OBJSTA_ACTION_ALL, OBJSTA_COLLECT);
+            set_motion(m, cx, MTI_COLLECT, ANILOOP_LOOP, MOP_FIXED);
+            cx.emit(SimEvent::RemoveInvisible);
+            ACT_OK
+        }
+        OBJMSG_COLLECT if p1 == 2 => {
+            if m.act.state.bits() & OBJSTA_COLLECT == 0 {
+                return ACT_IGNORED;
+            }
+            m.reset_state(cx, OBJSTA_ACTION_ALL);
+            m.set_move_state(cx, OBJSTA_STAND);
+            set_motion(m, cx, MTI_STAND, ANILOOP_LOOP, 0);
+            ACT_OK
+        }
         OBJMSG_COLLECT => {
             m.clear_state(cx);
             m.reset_state(cx, OBJSTA_ACTION_ALL);

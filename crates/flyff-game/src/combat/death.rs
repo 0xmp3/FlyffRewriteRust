@@ -445,6 +445,8 @@ pub fn do_die(s: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx, frame: SimFr
     // 9. siege, secret room, CreateMonster, instance dungeon, Event.lua bookkeeping
     crate::ai::create_monster::on_died(s, ctx, k.victim);
     (h.world_die)(s, ctx, k);
+    // 10. a catcher's corpse stays for the collectors (before v7)
+    crate::item::collect::early::on_died(s, ctx, k);
     true
 }
 

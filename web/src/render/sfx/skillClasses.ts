@@ -350,7 +350,7 @@ export const CLASS_ROWS: readonly ClassRow[] = [
   { cls: 'CSfxSkillAssTampinghole', impl: 'skill', ids: [XI_SKILL_ASS_KNU_TAMPINGHOLE01] },
   { cls: 'CSfxNpcDirSteam', impl: 'boss', ids: [XI_NPC_DIR_STEAM] },
   { cls: 'CSfxDuelParty', impl: 'skill', ids: [XI_GEN_PVP_FLAG01] },
-  { cls: 'CSfxCollect', impl: 'other', ids: [XI_ITEM_COLLECT] },
+  { cls: 'CSfxCollect', impl: 'skill', ids: [XI_ITEM_COLLECT] },
   { cls: 'CSfxClockWorksCharge', impl: 'boss', ids: [XI_NPCSP1DIRAMP] },
   { cls: 'CSfxClockWorksCannon', impl: 'boss', ids: [XI_NPCSP1DIRCANNON] },
   { cls: 'CSfxAtkStraight', impl: 'boss', ids: [XI_NPCSP1RANBALL] },
@@ -490,6 +490,7 @@ define('CSfxSkillAssTampinghole', { behavior: BEHAVIORS.tampinghole });
 // hand links
 define('CSfxAllowPartsLink', { behavior: BEHAVIORS.handLink });
 define('CSfxPartsLinkBlade', { once: false, behavior: BEHAVIORS.bladeLink });
+define('CSfxCollect', { once: false, behavior: BEHAVIORS.collect });
 // wings
 define('CSfxRotate', { once: false, behavior: BEHAVIORS.wingAngel });
 // troupe

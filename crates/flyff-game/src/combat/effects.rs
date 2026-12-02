@@ -94,6 +94,11 @@ pub enum SimFx {
     /// `CMover::StopCollecting()` without the mode bit: the no-action flags off, the action group reset, the
     /// move state stand, the `ETC` state flag off, the stand motion (Plan/19 §14).
     StopCollecting,
+    /// The old collecting before v7 begins or ends (`OBJMSG_COLLECT` with `p1` 1 or 2).
+    EarlyCollect {
+        /// It begins.
+        start: bool,
+    },
 }
 
 impl SimFx {
@@ -135,6 +140,19 @@ impl SimFx {
                     sim,
                     cx,
                     ActMsg::new(flyff_sim::types::OBJMSG_COLLECT),
+                );
+            }
+            SimFx::EarlyCollect { start } => {
+                use crate::item::collect::early::{ACT_START, ACT_STOP};
+                if start {
+                    sim.clear_dest();
+                    let _ = flyff_sim::act::send_act_msg_cx(sim, cx, ActMsg::new(OBJMSG_STOP));
+                }
+                let p1 = if start { ACT_START } else { ACT_STOP };
+                let _ = flyff_sim::act::send_act_msg_cx(
+                    sim,
+                    cx,
+                    ActMsg::with(flyff_sim::types::OBJMSG_COLLECT, [p1, 0, 0, 0, 0]),
                 );
             }
             SimFx::StopCollecting => {

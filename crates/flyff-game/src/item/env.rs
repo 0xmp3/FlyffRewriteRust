@@ -188,6 +188,8 @@ pub struct ItemService {
     core: Arc<ItemCore>,
     /// The instant-bank NPCs alive and when they go (`ProcInstantBanker`, 180 s).
     instant_banks: Vec<(flyff_common::GameMs, flyff_common::ObjId)>,
+    /// The catchers' corpses of the old collecting (before v7).
+    pub corpses: super::collect::early::Corpses,
     /// The branches of the upgrade handlers that other work packages install (ITEM-13: the safe ultimate
     /// enchant, ITEM-18: the stat bonus of summoned pets). Empty until they do.
     pub upgrade_hooks: super::upgrade::UpgradeHooks,
@@ -199,6 +201,7 @@ impl ItemService {
         ItemService {
             core,
             instant_banks: Vec::new(),
+            corpses: super::collect::early::Corpses::new(),
             upgrade_hooks: super::upgrade::UpgradeHooks {
                 // ITEM-13: the Shining Orichalcum branch of the safe smelt
                 ultimate_safe: Some(super::ultimate::safe_enchant_hook),

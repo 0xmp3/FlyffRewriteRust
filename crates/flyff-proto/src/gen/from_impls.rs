@@ -434,6 +434,12 @@ impl From<pb::RepairItemReq> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::DoCollectReq> for pb::client_envelope::Msg {
+    fn from(v: pb::DoCollectReq) -> Self {
+        Self::DoCollectReq(v)
+    }
+}
+
 impl From<pb::Enchant> for pb::client_envelope::Msg {
     fn from(v: pb::Enchant) -> Self {
         Self::Enchant(v)

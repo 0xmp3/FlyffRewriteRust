@@ -31,6 +31,8 @@ export const CHILD_XI = {
   wingAngel: XI_NAT_WINGANGEL01,
 } as const;
 
+/** `OBJSTA_COLLECT`. */
+const OBJSTA_COLLECT = 0x1000_0000;
 /** `OBJSTA_ATK_ALL` and `OBJSTA_ATK_MELEESKILL` (flyff-sim `types`). */
 export const OBJSTA_ATK_ALL = 0x00ff_0000;
 export const OBJSTA_ATK_MELEESKILL = 0x0009_0000;
@@ -206,6 +208,23 @@ const bladeLink: SfxBehavior = {
   },
   place: placeOnHand,
   afterModel: (_inst, _host, finished) => (finished ? 'spent' : undefined),
+};
+
+/** `CSfxCollect` (the old collecting): at the tool in the right hand, looping, until the player leaves `OBJSTA_COLLECT`. */
+const collect: SfxBehavior = {
+  ownLifetime: true,
+  tick(inst, host) {
+    if (!srcAlive(inst, host)) return 'end';
+    if (((host.world.stateOf?.(inst.idSrc) ?? 0) & OBJSTA_COLLECT) !== 0) inst.bh.armed = true;
+    else if (inst.bh.armed || inst.frame >= BLADE_ARM_GRACE_TICKS) return 'end';
+    return undefined;
+  },
+  place(inst, host) {
+    if (!placeOnHand(inst, host)) return false;
+    inst.angle = 90 - host.world.angleOf(inst.idSrc);
+    return true;
+  },
+  afterModel: (_inst, _host, finished) => (finished ? 'restart' : undefined),
 };
 
 // ---- wings, troupe, duel ------------------------------------------------------------------------------------------------------
@@ -409,6 +428,7 @@ export const BEHAVIORS = {
   tampinghole,
   handLink,
   bladeLink,
+  collect,
   wingAngel,
   stretching01,
   stretching02,
