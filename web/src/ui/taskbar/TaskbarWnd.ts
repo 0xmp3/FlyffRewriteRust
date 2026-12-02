@@ -82,6 +82,8 @@ export class TaskbarWnd extends WndNeuz {
   #lamp: HTMLCanvasElement | null = null;
   #lampShown = -1;
   #lastAnim = Number.NEGATIVE_INFINITY;
+  /** A radar was painted the last time (of any kind of slot): repaint until one paint shows none. */
+  #radarShown = false;
   /** The icon paths of the item slots shown at the last check, joined (an empty bar is nine separators). */
   #iconSig = '|'.repeat(MAX_SLOT_ITEM);
   /** Origins of the three rows in client coordinates (the layout's placeholders). */
@@ -249,13 +251,14 @@ export class TaskbarWnd extends WndNeuz {
     }
     // the cool-down of an item group / a skill (`RenderRadar`): not on the queue row (the original draws none there)
     if (radar && icon.cooldown) {
-      drawRadar(
+      const drawn = drawRadar(
         ctx,
         x,
         y,
         this.env.host.now() - icon.cooldown.startMs,
         icon.cooldown.endMs - icon.cooldown.startMs,
       );
+      if (drawn) this.#radarShown = true;
     }
   }
 
@@ -629,8 +632,12 @@ export class TaskbarWnd extends WndNeuz {
     this.#syncItems();
     this.#syncIcons();
     // a cool-down runs (the radar) or the points changed by the clock: repaint about ten times a second
-    if (now - this.#lastAnim >= ANIM_MS && this.#deps.ports.animating?.() === true) {
+    if (
+      now - this.#lastAnim >= ANIM_MS &&
+      (this.#radarShown || this.#deps.ports.animating?.() === true)
+    ) {
       this.#lastAnim = now;
+      this.#radarShown = false; // the paint sets it again while a radar is there
       this.invalidate();
     }
     this.#paintLamp();
@@ -649,7 +656,8 @@ export class TaskbarWnd extends WndNeuz {
     const part = (sc: Shortcut | null | undefined): string => {
       if (sc?.kind !== SC.ITEM) return '|';
       const icon = this.#iconOf(sc);
-      return `${icon?.path ?? ''}#${String(icon?.count ?? '')}|`;
+      // the end of the cool-down: one that starts repaints the bar, the radar then keeps it going
+      return `${icon?.path ?? ''}#${String(icon?.count ?? '')}#${String(icon?.cooldown?.endMs ?? '')}|`;
     };
     let sig = '';
     for (let i = 0; i < MAX_SLOT_ITEM; i += 1) sig += part(row[i]);

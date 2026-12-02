@@ -85,6 +85,7 @@ export function paintTaskbarBackground(
  * The cool-down radar on a 32 x 32 icon (`RenderRadar`, WndManager.cpp:146-229): a white square at alpha 120 and, over it, the part of
  * the clock face that is still covered (alpha 200). `elapsed` of `total` ms are over; the hand angle of frame `MulDiv(elapsed, 127,
  * total)` is `radarAngleDeg` (the area rule of the quadrant images). The icon sits one pixel lower than the cell (`pt.y += 1`).
+ * `false`: it is over, nothing was drawn.
  */
 export function drawRadar(
   ctx: CanvasRenderingContext2D,
@@ -92,10 +93,10 @@ export function drawRadar(
   y: number,
   elapsed: number,
   total: number,
-): void {
-  if (!(total > 0)) return;
+): boolean {
+  if (!(total > 0)) return false;
   const idx = radarIndex(Math.max(0, elapsed), total);
-  if (idx < 0 || idx > RADAR_FRAMES) return;
+  if (idx < 0 || idx > RADAR_FRAMES) return false;
   const top = y + 1;
   ctx.save();
   ctx.fillStyle = 'rgba(255, 255, 255, 0.4706)';
@@ -117,4 +118,5 @@ export function drawRadar(
     ctx.fill();
   }
   ctx.restore();
+  return true;
 }
