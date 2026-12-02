@@ -151,6 +151,8 @@ export interface StatusView {
    * status window's "Pxp." bar) instead of the rest bonus; `undefined` otherwise.
    */
   readonly pxpPercentX100?: number;
+  /** Before v7: the 2006 window (`APP_STATUS`, 192 x 112) with the number positions of v5. */
+  readonly early?: boolean;
   /** The guild-house rest bonus in px of the AEXP gauge (`GuildHouse->m_nExtraExp`, 0 = none). */
   readonly restPoint: number;
   /** `features.remove_bt_exp = false`: the percent text of the rest bonus is drawn (the gauge always is). */

@@ -23,6 +23,7 @@ import { compareHeaders, family, parseHeader } from './lib/defines.mjs';
 import { DialogLines, encodeCp1252, loadHelpers, transpile } from './lib/dialog.mjs';
 import { findCi, read, walk, write } from './lib/io.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
+import { V6_ART, mergeWindows } from './lib/windows.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -198,9 +199,8 @@ const quoted = [
   ...pick(/^Constant\.inc$/i),
   ...pick(/^propItemEtc\.inc$/i),
 ];
-// resdata.inc (window layouts) is taken from V15, not converted: the web client is built for V15's windows, and v6's
-// ResData.h gives 9 control ids other values than the code was generated with. The v6 windows come with the client
-// work (the old skill window and others).
+// resdata.inc (window layouts) is V15's with the 2006 blocks of the windows the client knows in both forms (lib/windows.mjs).
+// ResData.h is V15's: v6's gives 9 control ids other values than the code was generated with, so v6's controls go by name.
 const fromV15 = ['ResData.h', 'resdata.inc', 'resData.txt.txt'];
 const blocks = [...pick(/^textClient\.inc$/i), ...walk(V6, (r) => /^Client\/[^/]+\.inc$/i.test(r))];
 for (const rel of quoted) {
@@ -249,18 +249,32 @@ for (const rel of blocks) {
   report.scripts.push({ file: rel, form: 'block', keys: t.rows.length, missingEnglish: t.missingEnglish });
 }
 const v15Strings = [];
+// the texts of the 2006 windows go to the end of V15's resData.txt.txt: the server reads a fixed list of tables (flyff-script strings.rs)
+const windowTexts = new StringTable('RESDATA_V6_INC', 'resData.txt.txt');
 for (const rel of fromV15) {
   const p = findCi(V15, rel);
   if (!p) throw new Error(`V15 has no ${rel}`);
   const { text, bom } = read(p);
-  write(join(OUT, rel), text, bom);
+  let body = text;
+  if (/^resdata\.inc$/i.test(rel)) {
+    const ids = new Set([...read(findCi(V15, 'ResData.h')).text.matchAll(/^#define\s+(\w+)/gm)].map((m) => m[1]));
+    body = mergeWindows(text, read(findCi(V6, 'resdata.inc')).text, (n) => ids.has(n), (b) => rewriteBlocks(b, windowTexts));
+  }
+  if (/^resData\.txt\.txt$/i.test(rel)) {
+    body = `${text.trimEnd()}\n${windowTexts.rows.map(([k, v]) => `${k}\t${v}`).join('\n')}\n`;
+  }
+  write(join(OUT, rel), body, bom);
   if (/\.txt\.txt$/i.test(rel)) v15Strings.push(rel);
 }
-report.notes.push(`taken from V15 as they are: ${fromV15.join(', ')}`);
-// the UI images go with the V15 window layouts: the web client asks for V15's flat Theme/ (theme/buttlogin.bmp), v6
-// keeps its own art in Theme/Default and Theme/English (sized for v6's windows)
+report.notes.push(`taken from V15: ${fromV15.join(', ')} (resdata.inc with the 2006 windows of lib/windows.mjs)`);
+// the UI images: V15's flat Theme/ (the web client asks for theme/buttlogin.bmp), with the 2006 files of V6_ART over it
 cpSync(findCi(V15, 'Theme'), join(OUT, 'Theme'), { recursive: true });
-report.notes.push('Theme/ taken from V15 (the UI art of the V15 window layouts)');
+for (const [dir, file] of V6_ART) {
+  const from = findCi(V6, `Theme/${dir}/${file}`);
+  if (!from) throw new Error(`v6 has no Theme/${dir}/${file}`);
+  cpSync(from, findCi(OUT, `Theme/${file}`) ?? join(OUT, 'Theme', file));
+}
+report.notes.push(`Theme/ taken from V15, with ${V6_ART.length} files of the 2006 client over it`);
 
 // the EXP box (`CI_EXPBOX`, crates/flyff-game/src/world/ctrl/exp_box.rs): the model row after v6's last ctrl, the model and its texture
 {

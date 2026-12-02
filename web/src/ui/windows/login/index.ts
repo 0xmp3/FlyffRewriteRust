@@ -14,6 +14,7 @@ export {
   WIDC_LOGIN_STATUS,
   WndLogin,
 } from './WndLogin';
+export { WndAbout } from './WndAbout';
 export { WndRegister } from './WndRegister';
 export {
   CHAR_SLOTS,

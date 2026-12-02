@@ -101,6 +101,8 @@ export interface LoginView {
   readonly fastLogin: boolean;
   /** The text of a box when OK is pressed with an empty account (`TID_DIAG_0005`). */
   readonly emptyAccountText: string;
+  /** Before v7: the full 2006 window (About Flyff, Credit greyed, Quit; the layout's title and height). */
+  readonly early: boolean;
 }
 
 export interface LoginActions {
@@ -111,6 +113,10 @@ export interface LoginActions {
   login(account: string, password: string, rememberAccount: boolean): void;
   /** The Register button (only with `registrationEnabled`). */
   openRegister(): void;
+  /** "About Flyff" (before v7). */
+  openAbout(): void;
+  /** Quit (before v7): the original closes the client. */
+  quit(): void;
 }
 
 // ---- registration panel (new; rendered with the APP_LOGIN skin, 45 §3.3) ------------------------------------------------

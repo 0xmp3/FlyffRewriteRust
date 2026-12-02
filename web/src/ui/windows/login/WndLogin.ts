@@ -9,6 +9,8 @@
 //  * Quit closes the client in the original; a browser cannot close its tab, so the button is hidden and a Register button
 //    takes its place when `auth.allow_registration` (45 §3.3),
 //  * the server name is shown in the title strip, a status line below the buttons (45 §3.1 step 3),
+//  * before v7 (`LoginView.early`, v5 `WndTitle.cpp:249-405` without the Korean and Japanese branches) the layout stays as it is: OK, About
+//    Flyff, Credit (greyed), Quit (it closes the tab where the browser allows it); Register takes the place of Credit,
 //  * `features.fast_login = false` slides the window in from the top in 400 ms (cosmetic).
 
 import {
@@ -26,7 +28,8 @@ import {
 import { Button } from '../../controls/Button';
 import type { EditCtrl } from '../../controls/EditCtrl';
 import { Static } from '../../controls/Static';
-import { EBS_PASSWORD, WBS_KEY, Wnm } from '../../layout/styles';
+import type { AppletLayout } from '../../layout/registry';
+import { EBS_PASSWORD, WBS_KEY, WTBID_CLOSE, Wnm } from '../../layout/styles';
 import { MessageBoxService } from '../../msgbox/MessageBoxService';
 import type { Shortcut } from '../../dnd/shortcut';
 import type { WndBase } from '../../wnd/WndBase';
@@ -72,6 +75,10 @@ export class WndLogin extends WndNeuz {
     return super.initialize(parent, WBS_KEY | extraStyle);
   }
 
+  protected override layoutHeight(layout: AppletLayout): number {
+    return this.#model.get().early ? layout.h : super.layoutHeight(layout);
+  }
+
   /** The account edit (tests, the controller's focus calls). */
   get accountEdit(): EditCtrl | null {
     return this.#account;
@@ -110,31 +117,29 @@ export class WndLogin extends WndNeuz {
     const savePassword = this.getDlgItem<Button>(WIDC_CHECK2);
     savePassword?.setVisible(false);
     savePassword?.enableWindow(false);
-    // English variant: About, Credit and Prologue are hidden, OK and Quit move up
-    for (const id of [WIDC_ABOUT, WIDC_CREDIT, WIDC_PROLOGUE]) {
-      const b = this.getDlgItem<Button>(id);
-      b?.enableWindow(false);
-      b?.setVisible(false);
-    }
-    ok?.move(LOGIN_OK_AT);
-    const quit = this.getDlgItem<Button>(WIDC_QUIT);
-    quit?.move(LOGIN_SECOND_AT);
-    // a browser cannot exit: Quit is hidden (the Register button takes its place)
-    quit?.enableWindow(false);
-    quit?.setVisible(false);
-
-    // the Register button (45 §3.3) and the status line (45 §3.1)
-    const register = new Button();
-    this.addControl(register, WIDC_LOGIN_REGISTER, {
+    if (m.early) {
+      this.getDlgItem<Button>(WIDC_PROLOGUE)?.setVisible(false);
+      this.getDlgItem<Button>(WIDC_CREDIT)?.enableWindow(false);
+    } else this.#moveUp(ok);
+    const registerAt = (m.early ? this.getWndCtrl(WIDC_CREDIT)?.rect : null) ?? {
       l: LOGIN_SECOND_AT.x,
       t: LOGIN_SECOND_AT.y,
       r: LOGIN_SECOND_AT.x + 140,
       b: LOGIN_SECOND_AT.y + 20,
-    });
+    };
+
+    // the Register button (45 §3.3) and the status line (45 §3.1)
+    const register = new Button();
+    this.addControl(register, WIDC_LOGIN_REGISTER, registerAt);
     register.setTitle('Register');
     this.#register = register;
     const status = new Static();
-    this.addControl(status, WIDC_LOGIN_STATUS, { l: 10, t: 160, r: 270, b: 176 }, 0);
+    this.addControl(
+      status,
+      WIDC_LOGIN_STATUS,
+      m.early ? { l: 10, t: 2, r: 270, b: 18 } : { l: 10, t: 160, r: 270, b: 176 },
+      0,
+    );
     status.setTextColor(0xffc02020);
     this.#status = status;
 
@@ -149,15 +154,31 @@ export class WndLogin extends WndNeuz {
     else account?.setFocus();
   }
 
+  /** English variant: About, Credit and Prologue are hidden, OK and Quit move up. */
+  #moveUp(ok: Button | null): void {
+    for (const id of [WIDC_ABOUT, WIDC_CREDIT, WIDC_PROLOGUE]) {
+      const b = this.getDlgItem<Button>(id);
+      b?.enableWindow(false);
+      b?.setVisible(false);
+    }
+    ok?.move(LOGIN_OK_AT);
+    const quit = this.getDlgItem<Button>(WIDC_QUIT);
+    quit?.move(LOGIN_SECOND_AT);
+    // a browser cannot exit: Quit is hidden (the Register button takes its place)
+    quit?.enableWindow(false);
+    quit?.setVisible(false);
+  }
+
   /** Diffing setters only: nothing is written when the view did not change. */
   #apply(m: LoginView): void {
-    this.setTitle(m.serverName === '' ? this.getTitle() : m.serverName);
+    this.setTitle(m.early || m.serverName === '' ? this.getTitle() : m.serverName);
     this.#ok?.enableWindow(!m.busy);
     this.#status?.setTitle(m.statusText);
     if (this.#register) {
       const show = m.registrationEnabled;
       this.#register.setVisible(show);
       this.#register.enableWindow(show && !m.busy);
+      if (m.early) this.getDlgItem<Button>(WIDC_CREDIT)?.setVisible(!show);
     }
   }
 
@@ -192,7 +213,18 @@ export class WndLogin extends WndNeuz {
 
   /** `OnChildNotify`: the "save account" check and OK. */
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
+    if (
+      this.#model.get().early &&
+      (id === WTBID_CLOSE || (msg === Wnm.CLICKED && id === WIDC_QUIT))
+    ) {
+      this.#actions.quit();
+      return true;
+    }
     if (msg === Wnm.CLICKED) {
+      if (id === WIDC_ABOUT) {
+        this.#actions.openAbout();
+        return true;
+      }
       if (id === WIDC_OK) {
         this.#submit();
         return true;

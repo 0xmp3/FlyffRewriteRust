@@ -4,6 +4,7 @@
 // `WBS_KEY` frames); in game 43's key router feeds the manager instead.
 
 import type { ClientContext } from '../../app/context';
+import { CLIENT_BUILD_2006 } from '../../game/versionFeatures';
 import { useStoreSel } from '../../stores/framework';
 import type { ScreenName } from '../../stores/screen';
 import { UiRoot, WorldMapLayer } from '../../ui';
@@ -35,6 +36,7 @@ export function UiLayer({ ctx }: { ctx: ClientContext }) {
       tooltip={{ service: ui.tooltip, images: ui.images }}
       cursor={ui.cursor}
       title={title}
+      titleVersion={ctx.features.gameplay.game_version < 7 ? CLIENT_BUILD_2006 : undefined}
       keys={title}
       underlay={title ? undefined : <WorldMapLayer view={ui.nav.worldMap} env={ui.wm.env} />}
     />

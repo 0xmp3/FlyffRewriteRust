@@ -16,6 +16,12 @@ import {
   APP_PARTY_QUICK,
 } from '../gen/defs/resdata';
 
+/**
+ * The "Version" text of the title screens before v7 (v5 `ITheme.cpp:536`: the build date and time of the client). It is the link time of
+ * the `Neuz.exe` our v6 data comes from (its PE header: 2006-01-18 10:15:30 UTC, shown in Korean time).
+ */
+export const CLIENT_BUILD_2006 = 'Jan 18 2006 19:15:30';
+
 /** The v7 client features listed above exist. */
 export function hasV7Client(gameVersion: number): boolean {
   return gameVersion >= 7;

@@ -6,6 +6,7 @@
 import { spriteCell } from '../controls/useSprite';
 import { useSyncExternalStore } from 'react';
 import type { WndEnv } from '../wnd/env';
+import { FONT, fontStyle } from '../text/fonts';
 import { WALLPAPER_FILE, wallpaperBox } from './wallpaper';
 
 export interface TitleBackdropProps {
@@ -13,9 +14,11 @@ export interface TitleBackdropProps {
   /** The virtual viewport. */
   width: number;
   height: number;
+  /** The build text of the top left corner before v7 (`CTheme::RenderWallpaper`, v5 ITheme.cpp:536); absent = none. */
+  version?: string | undefined;
 }
 
-export function TitleBackdrop({ env, width, height }: TitleBackdropProps) {
+export function TitleBackdrop({ env, width, height, version }: TitleBackdropProps) {
   const cell = spriteCell(env, WALLPAPER_FILE);
   const sprite = useSyncExternalStore(cell.subscribe, cell.get);
   const box = wallpaperBox(width, height);
@@ -30,6 +33,15 @@ export function TitleBackdrop({ env, width, height }: TitleBackdropProps) {
           draggable={false}
           style={{ left: box.l, top: box.t, width: box.r - box.l, height: box.b - box.t }}
         />
+      )}
+      {version !== undefined && (
+        <div
+          className="ui-backdrop-version"
+          data-testid="ui-backdrop-version"
+          style={fontStyle(FONT.text)}
+        >
+          {`Version  ${version}`}
+        </div>
       )}
     </div>
   );

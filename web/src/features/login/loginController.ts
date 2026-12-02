@@ -5,7 +5,13 @@
 // account name (the only thing stored: no password, no hash, PL-129) and the notices of the login screen.
 
 import { createAuthActions, type AuthActions, type LoginOutcome } from '../../app/authActions';
-import { APP_CLOSE_EXISTING_CONNECTION, APP_LOGIN, APP_MESSAGEBOX } from '../../gen/defs/resdata';
+import { CLIENT_BUILD_2006 } from '../../game/versionFeatures';
+import {
+  APP_ABOUT,
+  APP_CLOSE_EXISTING_CONNECTION,
+  APP_LOGIN,
+  APP_MESSAGEBOX,
+} from '../../gen/defs/resdata';
 import {
   TID_DIAG_0005,
   TID_DIAG_0030,
@@ -30,6 +36,7 @@ import type {
   ViewSource,
 } from '../../ui/windows/login/ports';
 import { ConnectingBox } from '../../ui/windows/login/ConnectingBox';
+import { WndAbout } from '../../ui/windows/login/WndAbout';
 import { WndCloseExistingConnection } from '../../ui/windows/login/WndCloseExisting';
 import { WndLogin } from '../../ui/windows/login/WndLogin';
 import { WndRegister } from '../../ui/windows/login/WndRegister';
@@ -106,6 +113,7 @@ export function createLoginController(
       busy: local.get().busy || local.get().locked,
       fastLogin: ctx.features.features.fast_login,
       emptyAccountText: text(TID_DIAG_0005),
+      early: ctx.features.gameplay.game_version < 7,
     };
   }, [session, local, ctx.bundles]);
 
@@ -268,6 +276,14 @@ export function createLoginController(
       if (!ui) return;
       ui.wm.open(APP_LOGIN, () => new WndRegister(registerModel, registerActions), REGISTER_KEY);
     },
+    openAbout: () => {
+      fc.ui?.wm.open(APP_ABOUT, () => new WndAbout(CLIENT_BUILD_2006));
+    },
+    quit: () => {
+      // a browser closes only the tabs a script opened: when it refuses, the player is told
+      window.close();
+      if (!window.closed) fc.ui?.msgbox.open('You can close this browser tab now.');
+    },
   };
 
   return {
@@ -281,6 +297,7 @@ export function createLoginController(
     },
     hide() {
       closeApp(APP_CLOSE_EXISTING_CONNECTION);
+      closeApp(APP_ABOUT);
       closeApp(APP_LOGIN, REGISTER_KEY);
       closeApp(APP_LOGIN);
     },

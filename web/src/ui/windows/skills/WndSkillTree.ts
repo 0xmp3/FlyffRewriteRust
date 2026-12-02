@@ -4,6 +4,9 @@
 // of `GetSkillPoint`, a level number on every skill that has levels (a changed level is drawn in the second colour), the selected
 // skill enlarged in `WIDC_CUSTOM1`, the skill points in `WIDC_STATIC9` and the buttons `+`, `-`, Reset and Finish.
 //
+// Before v7 (`SkillTreeView.early`, v5 `WndField.cpp:4047-4240`) the layout is the 2006 `APP_SKILL` (256 x 528): on top the selected skill with
+// its name, level and EXP bar ("Master" at the maximum), no skill points, no buttons, no level numbers on the icons.
+//
 // The window edits nothing itself: the view (`SkillTreeView`) carries the local copy of the 45 slots and everything the rules decide
 // (learnable, the enable states of the four buttons), the actions send the user's intent back. The shell owns the layout: the
 // section folds (`m_bSlot[0..3]`, persisted with the window rect), the vertical positions of the controls under a folded section,
@@ -12,8 +15,10 @@
 import { JTYPE_HERO } from '../../../gen/defs/job';
 import { APP_SKILL3 } from '../../../gen/defs/resdata';
 import type { Button } from '../../controls/Button';
+import { Gauge } from '../../controls/Gauge';
 import { SpriteLayer, type SpriteEntry } from '../../controls/SpriteLayer';
 import type { Static } from '../../controls/Static';
+import { TextLayer, type TextItem } from '../../controls/TextLayer';
 import type { Shortcut } from '../../dnd/shortcut';
 import { SC } from '../../dnd/shortcut';
 import {
@@ -54,6 +59,13 @@ const ARROW_SIZE = 20;
 
 /** The window id of the sprite layer (a code-created control). */
 const LAYER_ID = 0x7c10;
+const EXP_GAUGE_ID = 0x7c11;
+const TEXT_ID = 0x7c12;
+/** The 2006 header of the selected skill: the text colour, the "Master" colour, the fill, the picture of a growing skill (`bStop` = 1). */
+const EARLY_TEXT = 0xff6060ff;
+const EARLY_MASTER = 0xffff0000;
+const EARLY_EXP_FILL = 0x64ff0000;
+const EARLY_GROWING = 'theme/buttskilllevelup01.tga';
 
 export interface SkillTreeDeps {
   readonly view: ViewSource<SkillTreeView>;
@@ -68,6 +80,8 @@ export class WndSkillTree extends WndNeuz {
   readonly appId = APP_SKILL3;
   readonly #deps: SkillTreeDeps;
   #layer: SpriteLayer | null = null;
+  #expGauge: Gauge | null = null;
+  #text: TextLayer | null = null;
   #unsubscribe: (() => void) | null = null;
   #applied: SkillTreeView | null = null;
   /** `m_bSlot[0..3]`: vagrant, expert, professional, hero. */
@@ -140,6 +154,20 @@ export class WndSkillTree extends WndNeuz {
     this.#layoutHeight = rectHeight(this.rectWindow);
     this.#layer = this.addControl(new SpriteLayer(), LAYER_ID, this.getClientRect(false));
     const v = this.#deps.view.get();
+    const head = this.getWndCtrl('WIDC_CUSTOM7')?.rect;
+    if (v.early && head) {
+      // `GaugeRect.right += 60; GaugeRect.OffsetRect( 30, 17 )`
+      this.#expGauge = this.addControl(
+        new Gauge({
+          background: 'GauEmptyNormal.bmp',
+          fill: 'GauFillNormal.bmp',
+          color: EARLY_EXP_FILL,
+        }),
+        EXP_GAUGE_ID,
+        { l: head.l + 30, t: head.t + 17, r: head.r + 90, b: head.t + 29 },
+      );
+      this.#text = this.addControl(new TextLayer(), TEXT_ID, this.getClientRect(false));
+    }
     // the hero section exists for masters and heroes only (`OnInitialUpdate`: `m_bSlot[3] = FALSE` otherwise)
     this.#legend = v.legend;
     this.#flags[3] = v.legend;
@@ -225,8 +253,31 @@ export class WndSkillTree extends WndNeuz {
       this.#panelPaths = v.panels;
       this.requestBake();
     }
+    this.#applyEarlyHeader(v);
     this.#layer?.setEntries(this.#entries(v));
     if (before !== null && v.job !== before.job) this.#hover = -1;
+  }
+
+  /** The selected skill on top of the 2006 window: name, "Lv", the EXP bar with its percent or "Master". */
+  #applyEarlyHeader(v: SkillTreeView): void {
+    if (!this.#expGauge) return;
+    const s = v.slots.find((x) => x.index === v.selected);
+    const growing = s !== undefined && s.level < s.maxLevel;
+    this.#expGauge.setVisible(growing);
+    const head = this.getWndCtrl('WIDC_CUSTOM7')?.rect;
+    const items: TextItem[] = [];
+    if (s && head) {
+      const put = (dx: number, dy: number, text: string, color = EARLY_TEXT): void => {
+        items.push({ x: head.l + dx, y: head.t + dy, text, color });
+      };
+      const x100 = s.expPercentX100 ?? 0;
+      this.#expGauge.set(x100, 10000);
+      put(0, 17, `Lv${String(s.level).padStart(2, ' ')}`);
+      if (growing) put(60, 15, `${(x100 / 100).toFixed(2).padStart(7, ' ')} %`);
+      else put(30, 17, 'Master', EARLY_MASTER);
+      put(30, 0, s.name);
+    }
+    this.#text?.setItems(items);
   }
 
   /** The sections moved or folded: the controls below move, the window height follows, the frame bakes again. */
@@ -249,16 +300,18 @@ export class WndSkillTree extends WndNeuz {
     place('WIDC_STATIC5', offs.expertHeader, flags[1]);
     place('WIDC_STATIC6', offs.proHeader, true);
     place('WIDC_STATIC7', offs.proHeader, flags[2]);
-    place('WIDC_STATIC1', offs.heroHeader, legend);
+    // in the 2006 layout WIDC_STATIC1 is the panel of the selected skill, not the hero header
+    if (v?.early !== true) place('WIDC_STATIC1', offs.heroHeader, legend);
     place('WIDC_STATIC11', offs.heroHeader, legend && flags[3]);
     // the height of the window; one that would leave the layout rect moves up (`SetActiveSlot`)
-    const h = windowHeight(this.#layoutHeight, legend, flags);
+    const h = windowHeight(this.#layoutHeight, legend, flags, v?.early === true);
     const r = this.rectWindow;
     let top = r.t;
     const bottom = this.env.wm.layoutRect.b;
     if (top + h > bottom) top = Math.max(0, bottom - h);
     this.setWndRect({ l: r.l, t: top, r: r.r, b: top + h }, true);
     this.#layer?.setWndRect(this.getClientRect(false));
+    this.#text?.setWndRect(this.getClientRect(false));
     this.requestBake();
   }
 
@@ -296,7 +349,7 @@ export class WndSkillTree extends WndNeuz {
       x: number,
       y: number,
     ): void => {
-      if (!tex) return;
+      if (!tex || v.early) return;
       const f = tex.frames[levelFrame(level, max, edited)];
       if (!f) return;
       out.push({ key, path: tex.path, x, y, w: 28, h: 28, src: { x: f.x, y: f.y } });
@@ -317,7 +370,7 @@ export class WndSkillTree extends WndNeuz {
     for (const s of v.slots) {
       const r = iconRect(s.skillId, s.kind, layout, flags);
       if (!r || s.icon === null) continue;
-      const lit = s.learnable && s.level > 0;
+      const lit = s.learnable && (s.level > 0 || v.early);
       if (lit) {
         out.push({
           key: `icon:${String(s.index)}`,
@@ -361,6 +414,10 @@ export class WndSkillTree extends WndNeuz {
       if (sel.level > 0) {
         number('preview-lv', sel.level, sel.maxLevel, sel.level !== sel.serverLevel, c1.l, c1.t);
       }
+    }
+    const head = this.getWndCtrl('WIDC_CUSTOM7')?.rect;
+    if (v.early && sel && head && sel.level < sel.maxLevel) {
+      out.push({ key: 'growing', path: EARLY_GROWING, x: head.l, y: head.t, w: 24, h: 12 });
     }
     // the fold arrows at the right end of the headers
     HEADERS.forEach((name, i) => {

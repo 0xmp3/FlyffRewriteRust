@@ -35,6 +35,14 @@
   pointer-events: none;
 }
 
+.ui-backdrop-version {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  color: #fff;
+  white-space: pre;
+}
+
 .ui-backdrop-img {
   position: absolute;
   display: block;

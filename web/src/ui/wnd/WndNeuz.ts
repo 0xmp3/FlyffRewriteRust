@@ -173,12 +173,17 @@ export abstract class WndNeuz extends WndBase {
       p.env.log.error('ui', `no window layout for ${String(app)}`);
       return false;
     }
-    const h = layout.id === APP_LOGIN ? 200 : layout.h;
+    const h = this.layoutHeight(layout);
     const rect = rectXYWH(pt.x, pt.y, layout.w, h);
     let style = layout.style | extraStyle;
     if (layout.help !== '') style |= WBS_HELP;
     this.#initParent = p;
     return this.create(style, rect, p, layout.id);
+  }
+
+  /** The window height: the layout's, with `APP_LOGIN` forced to 200 (the login window before v7 keeps its own). */
+  protected layoutHeight(layout: AppletLayout): number {
+    return layout.id === APP_LOGIN ? 200 : layout.h;
   }
 
   /**

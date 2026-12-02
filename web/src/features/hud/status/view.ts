@@ -25,7 +25,14 @@ const NO_TEXTS: TextApi = { text: () => '', textColor: () => 0xff000000 };
 export function statusViewOf(
   s: SelfState,
   title: string,
-  f: { improved: boolean; expStop: boolean; removeBtExp: boolean; restPercent?: number; pxpCap?: number },
+  f: {
+    improved: boolean;
+    expStop: boolean;
+    removeBtExp: boolean;
+    restPercent?: number;
+    pxpCap?: number;
+    early?: boolean;
+  },
   subject?: unknown,
 ): StatusView {
   return {
@@ -40,12 +47,16 @@ export function statusViewOf(
     // before v7 the PXP pool of the level (`pxpCap` is given only then)
     ...(f.pxpCap === undefined
       ? {}
-      : { pxpPercentX100: f.pxpCap > 0 ? Math.min(10000, Math.trunc((s.pxp * 10000) / f.pxpCap)) : 0 }),
+      : {
+          pxpPercentX100:
+            f.pxpCap > 0 ? Math.min(10000, Math.trunc((s.pxp * 10000) / f.pxpCap)) : 0,
+        }),
     // the guild-house rest bonus (`GuildHouse->m_nExtraExp`, 0 .. 100): its value is the width of the AEXP gauge in px; 0 outside a guild house session
     restPoint: f.restPercent ?? 0,
     // the percent text of the rest bonus is drawn unless `features.remove_bt_exp` (`__REMOVE_BT_EXP`) is on
     restText: !f.removeBtExp,
     improved: f.improved,
+    early: f.early === true,
     expStopFeature: f.expStop,
     expStopped: (s.modeFlags & MODE_EXPUP_STOP) !== 0,
     ...(subject === undefined ? {} : { subject }),
@@ -68,16 +79,19 @@ export function createStatusView(ctx: ClientContext): ViewSource<StatusView> {
   return derivedView(() => {
     const s = selfStore.getState();
     const f = ctx.features.features;
+    const early = ctx.features.gameplay.game_version < 7;
     return statusViewOf(
       s,
-      statusTitle(ctx.data ?? NO_TEXTS, s.name, s.level),
+      // the pre-v9 title; the 2006 stills have no space after "Lv"
+      early ? `${s.name} Lv${String(s.level)}` : statusTitle(ctx.data ?? NO_TEXTS, s.name, s.level),
       {
         improved: f.improved_status,
         expStop: f.exp_stop,
         removeBtExp: f.remove_bt_exp,
         restPercent: eventOf(ctx)?.store.getState().guildHouse.restPercent ?? 0,
         // the skill EXP versions (before v7): the PXP cap of the level, `expCharacter[level][1]`
-        ...(ctx.features.gameplay.game_version < 7
+        early,
+        ...(early
           ? { pxpCap: Number(ctx.bundles.get('tables')?.exp.character[s.level]?.[1] ?? 0) }
           : {}),
       },

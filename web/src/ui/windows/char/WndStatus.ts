@@ -4,6 +4,7 @@
 //     rest bonus (`GauEmptySmall.bmp`) - as vertex-colour-modulated three-slice bars (`MakeGaugeVertex`);
 //   * the numbers over them in the outlined title font, in the display mode a click cycles (2 -> 0 -> 1 -> 2);
 //   * the title "name - Lv: n" (the original paints the title itself in `PaintFrame`);
+//   * before v7 (`StatusView.early`) the layout is the 2006 `APP_STATUS` (192 x 112, `WndStatus.tga`): PXP in the EXP colour, no tooltip;
 //   * the head portrait canvas over `WIDC_CUSTOM6` (41's `statusPortrait` preview) and the EXP stop button.
 // The view is polled by `process` (10 Hz): the gauges and the texts are patched with diffing setters, so an unchanged view
 // commits nothing to React.
@@ -141,7 +142,12 @@ export class WndStatus extends WndNeuz {
     this.#mp = gauge(rects.mp, GAUGE_TEXTURE_NORMAL, GAUGE_COLORS.mp);
     this.#fp = gauge(rects.fp, GAUGE_TEXTURE_NORMAL, GAUGE_COLORS.fp);
     this.#exp = gauge(rects.exp, GAUGE_TEXTURE_SMALL, GAUGE_COLORS.exp);
-    this.#rest = gauge(rects.rest, GAUGE_TEXTURE_SMALL, GAUGE_COLORS.rest);
+    const early = this.#deps.view.get().early === true;
+    this.#rest = gauge(
+      rects.rest,
+      GAUGE_TEXTURE_SMALL,
+      early ? GAUGE_COLORS.exp : GAUGE_COLORS.rest,
+    );
     this.#texts = this.addControl(new TextLayer(), ID_TEXTS, this.getClientRect(false));
     this.#expStop = this.getDlgItem<Button>(WIDC_BUTTON1);
 
@@ -204,6 +210,7 @@ export class WndStatus extends WndNeuz {
   /** `OnMouseWndSurface`: the rest-bonus gauge has a tooltip. */
   override onMouseMove(pt: Point): void {
     const r = this.#rects?.rest;
+    if (this.#view.early === true) return;
     if (!r || !rectContains(r, pt) || this.env.wm.isDraggingShortcut()) return;
     const s = this.getScreenClientRect();
     this.#deps.tooltip.put(

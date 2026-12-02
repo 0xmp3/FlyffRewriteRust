@@ -158,6 +158,8 @@ export const skillTreeModule: FeatureModule = {
           level: selfStore.getState().level,
           data: ctx.data,
           env,
+          early: ctx.features.gameplay.game_version < 7,
+          skillExp: ctx.bundles.get('tables')?.exp.skill,
         }),
       [store as StoreApi<unknown>, selfStore, dataSource],
       (a, b) => a === b,
@@ -316,9 +318,6 @@ export const skillTreeModule: FeatureModule = {
       table: () => tree().server,
       param: dstParam,
       reuseMs: (id) => reuse?.(id) ?? 0,
-      // before v7 the tooltip shows the skill EXP of the level (`expSkill`)
-      skillExp: () =>
-        ctx.features.gameplay.game_version < 7 ? ctx.bundles.get('tables')?.exp.skill : undefined,
     });
 
     // ---- the taskbar's view of the skills ----------------------------------------------------------------------------------------
@@ -484,7 +483,12 @@ export const skillTreeModule: FeatureModule = {
       const name = m.levelUp ? ctx.data?.skill(m.skillId)?.name : undefined;
       if (name !== undefined) {
         const text = formatTemplate(fc.texts.text(TID_GAME_SKILLLEVELUP), [name, m.level]);
-        fullUi(ctx)?.chat.putString(text, null, fc.texts.textColor(TID_GAME_REAPSKILL), SYSTEM_CHAT);
+        fullUi(ctx)?.chat.putString(
+          text,
+          null,
+          fc.texts.textColor(TID_GAME_REAPSKILL),
+          SYSTEM_CHAT,
+        );
       }
     });
     // `SetSkillLevel` (another player's skill level) is read and ignored (KEEP, ref/09a §5.6)

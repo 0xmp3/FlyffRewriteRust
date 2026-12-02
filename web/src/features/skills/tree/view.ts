@@ -98,6 +98,16 @@ export interface ViewInput {
   readonly level: number;
   readonly data: ClientDataIndex | null;
   readonly env: TreeEnv;
+  /** Before v7 (`gameplay.game_version`): the 2006 window. */
+  readonly early: boolean;
+  /** `expSkill`, the skill EXP of each level (used by the 2006 window). */
+  readonly skillExp?: readonly number[] | undefined;
+}
+
+/** The skill EXP of a level in hundredths of a percent of `expSkill[level + 1]` (v5 `CWndSkillTreeEx::OnDraw`). */
+export function skillExpX100(level: number, exp: number, table: readonly number[]): number {
+  const need = table[level + 1] ?? 0;
+  return need > 0 ? Math.max(0, Math.min(10000, Math.trunc((exp * 10000) / need))) : 0;
 }
 
 /** The skills a window can draw: a known prop, not an event ("common") skill. */
@@ -125,11 +135,16 @@ export function buildTreeView(i: ViewInput): SkillTreeView {
       serverLevel: t.server[index]?.level ?? 0,
       maxLevel: row.expert_max,
       learnable: checkSkill(t.local, index, i.env, player),
+      name: row.name,
+      ...(i.early && i.skillExp
+        ? { expPercentX100: skillExpX100(slot.level, t.server[index]?.exp ?? 0, i.skillExp) }
+        : {}),
     });
   });
   const hero = panel?.hero ?? null;
   return {
     job: i.job,
+    early: i.early,
     legend: isLegend(i.job),
     titles: [
       jobName(panel?.titles[0] ?? -1),

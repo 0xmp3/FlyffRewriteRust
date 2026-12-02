@@ -74,6 +74,43 @@ export function statusTopGap(frGer = false): number {
   return h > 14 ? h - 14 : 0;
 }
 
+/**
+ * The numbers of the 2006 window (`APP_STATUS`, 80 px gauges): the `TextOut` arguments of v5 `WndField.cpp:6754-6835`, plain numbers and
+ * the EXP and PXP percents.
+ */
+function earlyStatusTexts(
+  view: StatusView,
+  display: StatusDisplay,
+  rects: StatusRects,
+): TextItem[] {
+  const items: TextItem[] = [];
+  const put = (x: number, y: number, text: string): void => {
+    items.push({ x: Math.trunc(x), y, text, color: STATUS_TEXT_COLOR, font: 'shadow' });
+  };
+  const right = rects.hp.r;
+  for (const l of [
+    { t: rects.hp.t, v: view.hp, m: view.hpMax },
+    { t: rects.mp.t, v: view.mp, m: view.mpMax },
+    { t: rects.fp.t, v: view.fp, m: view.fpMax },
+  ]) {
+    const v = String(l.v);
+    if (display === 1) {
+      put(right - 75, l.t, `${String(percentOf(l.v, l.m))}%`);
+      put(right - 7 - Math.trunc((v.length + 1) * 5.8), l.t, `${v}p`);
+    } else {
+      const m = String(l.m);
+      put(right - 65 - Math.trunc(v.length * 2.6), l.t, v);
+      put(right - 27 - m.length * 2, l.t, m);
+      put(right - 48, l.t, '/');
+    }
+  }
+  const exp = expPercentText(view.expPercentX100);
+  put(right - 7 - Math.trunc(exp.length * 5.8), rects.exp.t, exp);
+  const pxp = pxpPercentText(view.pxpPercentX100 ?? 0);
+  put(right - 7 - Math.trunc(pxp.length * 5.8), rects.rest.t, pxp);
+  return items;
+}
+
 /** Every text of the window for a view and a display mode. */
 export function statusTexts(o: {
   readonly view: StatusView;
@@ -83,6 +120,7 @@ export function statusTexts(o: {
 }): TextItem[] {
   const { view, display, rects } = o;
   if (display === 0) return [];
+  if (view.early === true) return earlyStatusTexts(view, display, rects);
   const items: TextItem[] = [];
   const gap = statusTopGap(o.frGer === true);
   const put = (x: number, y: number, text: string): void => {

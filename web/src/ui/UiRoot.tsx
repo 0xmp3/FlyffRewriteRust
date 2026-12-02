@@ -35,6 +35,8 @@ export interface UiRootProps {
   ramp?: UiRamp;
   /** A title state (login, character select/create): paints the wallpaper (§7.7) and forces `WindowAlpha` 255. */
   title?: boolean;
+  /** The build text of the title screens (before v7). */
+  titleVersion?: string | undefined;
   /** Adds the dev outline of every control. */
   outline?: boolean;
   /** The event target of the pointer listeners (default `document`). */
@@ -73,6 +75,7 @@ export function UiRoot({
   options,
   ramp,
   title = false,
+  titleVersion,
   outline = false,
   target,
   tooltip,
@@ -195,7 +198,14 @@ export function UiRoot({
         transform: scale === 1 ? undefined : `scale(${String(scale)})`,
       }}
     >
-      {title && <TitleBackdrop env={wm.env} width={vp.r - vp.l} height={vp.b - vp.t} />}
+      {title && (
+        <TitleBackdrop
+          env={wm.env}
+          width={vp.r - vp.l}
+          height={vp.b - vp.t}
+          version={titleVersion}
+        />
+      )}
       {underlay}
       {modalIndex >= 0 && (
         <div

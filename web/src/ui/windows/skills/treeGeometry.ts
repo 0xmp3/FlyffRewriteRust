@@ -160,10 +160,16 @@ export function controlOffsets(flags: SectionFlags): ControlOffsets {
  * (the original adds and subtracts these step by step, with 90 instead of 100 when the hero section appears: FIX, the height is a
  * function of the flags here).
  */
-export function windowHeight(layoutHeight: number, legend: boolean, flags: SectionFlags): number {
+export function windowHeight(
+  layoutHeight: number,
+  legend: boolean,
+  flags: SectionFlags,
+  early = false,
+): number {
   const [vagrant, expert, pro, hero] = flags;
   let h = layoutHeight;
-  if (!legend) h -= HERO_SECTION_HEIGHT;
+  // the 2006 layout has no hero section to take away
+  if (!legend && !early) h -= HERO_SECTION_HEIGHT;
   if (!vagrant) h -= FOLD_VAGRANT;
   if (!expert) h -= FOLD_TIER;
   if (!pro) h -= FOLD_TIER;

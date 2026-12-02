@@ -8,8 +8,8 @@ import { Control, type ControlViewState } from '../wnd/Control';
 import { viewOf } from './bind';
 import { TextLayerView } from './TextLayerView';
 
-/** The fonts a layer can use: `FONT.text` and the outlined `FONT.title` (`m_pFontWndTitle`). */
-export type TextLayerFont = 'text' | 'title';
+/** The fonts a layer can use: `FONT.text`, the outlined `FONT.title` (`m_pFontWndTitle`) and `FONT.text` with a black shadow (`TextOut` with a shadow colour). */
+export type TextLayerFont = 'text' | 'title' | 'shadow';
 
 export interface TextItem {
   readonly x: number;

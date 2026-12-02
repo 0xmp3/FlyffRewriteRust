@@ -21,6 +21,7 @@ export function TextLayerView({ control }: { control: TextLayer }) {
             top: it.y,
             color: cssColor(it.color),
             ...fontStyle(it.font === 'title' ? FONT.title : FONT.text),
+            ...(it.font === 'shadow' ? { textShadow: '1px 1px 0 #000' } : {}),
           }}
         >
           {it.text}
