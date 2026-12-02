@@ -275,7 +275,9 @@ pub fn on_damage_msg(cx: &mut ArbiterCx<'_>, req: &DamageRequest) -> i32 {
             _ => (0, 0, false),
         };
         damage = damage.wrapping_sub(damage.wrapping_mul(rate_dst) / 100);
-        if !gc_target {
+        // `__CHAO_DMGDEC`, from v9 (WorldServer/AttackArbiter.cpp:200-208): 5 % less damage per PK value. The karma
+        // system before v8 keeps its kill count (`m_nNumKill`) in the same field.
+        if !gc_target && !flyff_rules::early::before_v9(env.cfg.rules.game_version) {
             let rate = pk_value.wrapping_mul(5).min(99);
             damage = damage.wrapping_sub((damage as f32 * (rate as f32 / 100.0_f32)) as i32);
         }

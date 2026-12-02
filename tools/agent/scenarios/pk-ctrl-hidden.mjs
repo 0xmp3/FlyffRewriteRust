@@ -21,6 +21,8 @@ export default async function (h, { flags = {} }) {
     await sleep(600);
   };
   const me = () => h.page.evaluate(() => { const s = window.__flyffDebug.agent.store('self'); return { name: s.name, hp: s.hp, dead: s.dead }; });
+  // the hits among HP samples (regeneration raises the HP in between)
+  const drops = (s) => s.slice(1).filter((v, i) => v < s[i]).length;
   const hp2 = () => h.as2(async () => (await me()).hp);
   const revive = async () => {
     if (!(await me()).dead) return;
@@ -40,7 +42,7 @@ export default async function (h, { flags = {} }) {
   };
   await h.login();
   if ((await me()).name !== 'VSixTest') throw new Error('VSixTest only');
-  await setup(0, 15, 100);
+  await setup(0, 30, 100);
   auth('admin');
   await h.closeSecond();
   await h.second({ file: 'pk-account.txt', name: flags.partner ?? 'PkVictim' });
@@ -73,7 +75,7 @@ export default async function (h, { flags = {} }) {
     await sleep(500);
     samples.push(await hp2());
   }
-  check(new Set(samples).size >= 4, `the attack goes on with Ctrl released (${samples})`);
+  check(drops([first, ...samples]) >= 4, `the attack goes on with Ctrl released (${samples})`);
 
   // ---- 2. hidden
   const pumps0 = await h.page.evaluate(() => {
@@ -89,7 +91,7 @@ export default async function (h, { flags = {} }) {
     await sleep(500);
     hidden.push(await hp2());
   }
-  check(new Set(hidden).size >= 4 && Math.min(...hidden) < h0, `the fight goes on in a hidden tab (frames ${pumps0}; ${h0} -> ${hidden})`);
+  check(drops([h0, ...hidden]) >= 5, `the fight goes on in a hidden tab (frames ${pumps0}; ${h0} -> ${hidden})`);
   await h.closeSecond();
   await h.relog();
   await gm('PvpParam', 0, 0);

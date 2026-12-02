@@ -202,6 +202,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     hit and the second click started the auto-attack.
   - **A chaotic killer loses little more** (`IncSlaughterPoint`, `CHAO_AND_NORMAL`): 5 at ColdHearted, 3 at Brutal, 1 at Death
     per innocent in a penalty zone, and nothing for the attack itself. Original, confirmed in the v5 source.
+  - **No damage cut per PK kill before v9** (`__CHAO_DMGDEC`): V15 takes 5 % per PK value off a player's damage to
+    players, up to 99 %. The karma kill count shares that field, so after 20 kills a v6 player hit for 1 %.
   - **No first strike for 10 s** after a duel (both players) or a guild war (`SetPKTargetLimit`): only chaotics and the
     opponents of a running session can be hit. v5 has it for party duels and wars, V15's pre-v8 code for solo duels too
     (that one is used).
