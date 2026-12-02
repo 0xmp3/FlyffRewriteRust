@@ -3,7 +3,13 @@
 // the January 2006 English pictures ("A.Rt.", "D.Rt.", "Ev", "Res", "R.CP Point", "Dual Repu."...): the project owner's choice. "Job Level" and
 // "Travel Exp" stay empty: v5 has their values commented out or not at all. Each `+` asks and then adds one point.
 
-import { TID_DIAG_0082, TID_GAME_CHARSTATUS_APPLY_Q } from '../../../gen/defs/text';
+import {
+  TID_DIAG_0076,
+  TID_DIAG_0077,
+  TID_DIAG_0078,
+  TID_DIAG_0079,
+  TID_DIAG_0082,
+} from '../../../gen/defs/text';
 import type { Button } from '../../controls/Button';
 import { TextLayer, type TextItem } from '../../controls/TextLayer';
 import { type Point, rectOffset } from '../../layout/geometry';
@@ -19,6 +25,8 @@ const ID_TEXTS = 0x7b11;
 /** `m_wndStr` .. `m_wndInt`. */
 const ID_PLUS = [100, 101, 102, 103] as const;
 const STATS = ['str', 'sta', 'dex', 'int'] as const;
+/** The question of each stat (`CWndStateConfirm`): "Are you going to increase Strength?" ... */
+const QUESTIONS = [TID_DIAG_0076, TID_DIAG_0077, TID_DIAG_0078, TID_DIAG_0079] as const;
 /** The stat rows: 15 px apart from here, the buttons 14 px apart. */
 const STAT_Y = 52;
 /** `charInfoTip` knows the rows of the V15 page, which sit this much lower. */
@@ -113,17 +121,16 @@ export class EarlyDetailPage extends EarlyCharPage {
   }
 
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
-    const key = STATS[ID_PLUS.findIndex((p) => p === id)];
-    if (msg !== Wnm.CLICKED || !key) return super.onChildNotify(msg, id, src);
+    const stat = ID_PLUS.findIndex((p) => p === id);
+    const question = QUESTIONS[stat];
+    if (msg !== Wnm.CLICKED || question === undefined) return super.onChildNotify(msg, id, src);
     const view = this.deps.view.get();
     if (view.remainGp <= 0) return true;
     const t = this.deps.getText;
     this.deps.openStateConfirm({
-      text: [t(TID_GAME_CHARSTATUS_APPLY_Q), ...(view.baseJob ? [t(TID_DIAG_0082)] : [])].join(
-        '\n',
-      ),
+      text: [t(question), ...(view.baseJob ? [t(TID_DIAG_0082)] : [])].join('\n'),
       yes: () => {
-        this.deps.actions.modifyStatus({ ...NO_PENDING, [key]: 1 });
+        this.deps.actions.incStatLevel(stat);
       },
       no: () => undefined,
     });

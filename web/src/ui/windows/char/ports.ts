@@ -255,6 +255,8 @@ export interface CharacterView {
 export interface CharacterActions {
   /** `SendModifyStatus(str, sta, dex, int)` after the confirm window's Yes (45 §20.2). */
   modifyStatus(delta: StatDelta): void;
+  /** `SendIncStatLevel(100 + stat)`: one point into STR, STA, DEX or INT (0..3), the window before v7. */
+  incStatLevel(stat: number): void;
 }
 
 // ---- motion (APP_MOTION, 45 §19.4) ----------------------------------------------------------------------------------------------

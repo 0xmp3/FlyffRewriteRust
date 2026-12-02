@@ -137,7 +137,10 @@ export const NULL_CORE_PORTS: CoreWindowPorts = {
     },
   },
   status: { view: constantView(EMPTY_STATUS), actions: { expStop: () => undefined } },
-  character: { view: constantView(EMPTY_CHARACTER), actions: { modifyStatus: () => undefined } },
+  character: {
+    view: constantView(EMPTY_CHARACTER),
+    actions: { modifyStatus: () => undefined, incStatLevel: () => undefined },
+  },
   motion: {
     view: constantView(EMPTY_MOTION),
     actions: { execute: () => undefined, sendEmoticon: () => undefined },

@@ -14,7 +14,7 @@ import { OBJMSG } from '../../../game/combat/constants';
 import { type FeatureModule, fullUi } from '../../common/module';
 import { addProbeMember } from '../../common/probe';
 import { sysChat } from '../../common/text';
-import { sendModifyStatus } from '../statAlloc/senders';
+import { sendIncStatLevel, sendModifyStatus } from '../statAlloc/senders';
 import { corePreviewPortOf } from './previews';
 import { createCharacterView } from './view';
 
@@ -52,7 +52,7 @@ export const characterModule: FeatureModule = {
       },
     });
 
-    // `SetStatLevel` of the own character: "your STR rose" (the single-point path; V15 itself sends `ModifyStatus`)
+    // `SetStatLevel` of the own character: "your STR rose" (the single-point path of the window before v7; V15 itself sends `ModifyStatus`)
     fc.net.on('setStatLevel', (m, objId) => {
       if (objId !== 0 && !ctx.entities.get(objId)?.isSelf) return;
       const tid = STAT_UP_TID[m.statId - 100];
@@ -89,6 +89,9 @@ export const characterModule: FeatureModule = {
           actions: {
             modifyStatus: (d) => {
               sendModifyStatus(ctx, d);
+            },
+            incStatLevel: (stat) => {
+              sendIncStatLevel(ctx, stat);
             },
           },
         },
