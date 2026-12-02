@@ -151,7 +151,7 @@ export class BlobShadows {
   count = 0;
   /** Movers skipped by the last `update` per rule. */
   readonly skipped: Record<ShadowSkip, number> = { water: 0, high: 0, below: 0 };
-  /** Enabled by the render option `shadow == 2`. */
+  /** Off while the projected shadows draw (not ported: always on, `WorldRenderer.updateMovers`). */
   enabled = true;
 
   constructor(private readonly d: BlobShadowDeps) {}

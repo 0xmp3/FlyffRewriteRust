@@ -1027,7 +1027,9 @@ export class WorldRenderer implements WorldRendererApi {
     movers.update(frame, this.cameraRig.frustum);
     const shadows = this.shadowsRef;
     if (shadows) {
-      shadows.enabled = this.optionsState.shadow === 2;
+      // High and Middle (0, 1) are the projected shadow map of the original (`g_Option.m_nShadow < 2`), which is not ported: until it is, they draw
+      // the blobs of Low (2) instead of nothing
+      shadows.enabled = true;
       shadows.update(movers.drawn, this.worldSceneRef?.terrain.field ?? null);
     }
     // pass 5: the highlighted mover (never a TRANSPARENT_MODE one) gets its additive twins
