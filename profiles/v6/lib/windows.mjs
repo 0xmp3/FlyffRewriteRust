@@ -14,6 +14,7 @@ export const V6_WINDOWS = new Map([
   ['APP_TRADE', 'APP_TRADE'],
   ['APP_MESSENGER', 'APP_MESSENGER_EX'], // not v6's APP_MESSENGER_EX: the stills have the "?" button and the arrow at x 44
   ['APP_COMMUNICATION_CHAT', 'APP_COMMUNICATION_CHAT'],
+  ['APP_QUEST', 'APP_QUEST_EX_LIST'],
 ]);
 
 /** The UI art the 2006 client has and V15 changed or dropped: [folder under Theme/, file]. Both go to the flat `Theme/`. */

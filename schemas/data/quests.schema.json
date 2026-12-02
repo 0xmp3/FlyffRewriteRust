@@ -175,11 +175,39 @@
           "minimum": 0,
           "type": "integer"
         },
+        "head_raw": {
+          "default": 0,
+          "description": "`SetHeadQuest` as written (before the remap): the chapter of the quest window before v7.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hidden_rewards": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestRewards"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The rewards of a quest that hides them (`null` otherwise): the quest window before v7 shows \"????\" per reward and, once the\nquest is completed, the real ones."
+        },
         "id": {
           "description": "The quest id.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "karma": {
+          "$ref": "#/$defs/QuestKarmaData",
+          "default": {
+            "end": null,
+            "end_chaotic": 0,
+            "reward": null
+          },
+          "description": "The karma conditions and reward (before v8)."
         },
         "no_remove": {
           "description": "`SetRemove(0)`: the player cannot cancel.",
@@ -228,6 +256,9 @@
         "begin",
         "end",
         "rewards",
+        "hidden_rewards",
+        "head_raw",
+        "karma",
         "states"
       ],
       "type": "object"
@@ -577,6 +608,48 @@
         "ability_option",
         "flag",
         "goal"
+      ],
+      "type": "object"
+    },
+    "QuestKarmaData": {
+      "description": "The karma part of a quest that the quest window shows (before v8).",
+      "properties": {
+        "end": {
+          "description": "`SetEndCondKarmaPoint`: `[comp, point]`; comp 0 `=`, -1 `<=`, 1 `>=`.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "end_chaotic": {
+          "description": "`SetEndCondChaotic`: 0 none, 1 must be chaotic, 2 must not.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "reward": {
+          "description": "`SetEndRewardKarmaPoint`: `[style, point]`; style 1 sets, 2 adds.",
+          "items": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "end",
+        "end_chaotic",
+        "reward"
       ],
       "type": "object"
     },

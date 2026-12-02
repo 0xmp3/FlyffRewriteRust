@@ -11,6 +11,10 @@
 import type { QuestClientDef, QuestItemCond } from '../../gen/bundles';
 import {
   TID_GAME_QUEST_COMPLETE_TEXT,
+  TID_QUEST_ADD_KARMA1,
+  TID_QUEST_ADD_KARMA2,
+  TID_QUEST_CAOTIC1,
+  TID_QUEST_CAOTIC2,
   TID_QUEST_COMPLETED,
   TID_QUEST_COND_ITEM,
   TID_QUEST_DESTINATION,
@@ -19,6 +23,7 @@ import {
   TID_QUEST_EXP1,
   TID_QUEST_GOLD1,
   TID_QUEST_GOLD2,
+  TID_QUEST_GOLD3,
   TID_QUEST_GUILD,
   TID_QUEST_GUILD_LEADER,
   TID_QUEST_GUILD_LEADER_NUM,
@@ -28,9 +33,13 @@ import {
   TID_QUEST_GUILD_SOLO,
   TID_QUEST_ITEM,
   TID_QUEST_ITEM1,
+  TID_QUEST_ITEM2,
+  TID_QUEST_KARMA_POINT,
   TID_QUEST_KILL_NPC,
   TID_QUEST_LIMIT_TIME,
   TID_QUEST_LIMIT_TIMEOUT,
+  TID_QUEST_MODIFY_KARMA1,
+  TID_QUEST_MODIFY_KARMA2,
   TID_QUEST_NODISQUISE,
   TID_QUEST_PARTY,
   TID_QUEST_PARTY_LEADER,
@@ -89,11 +98,16 @@ export interface CondEnv {
   npcName(key: string): string | undefined;
   /** `prj.GetPatrolDestination( id )`. */
   patrolName(id: number): string;
+  /** Before v7 (v5 `CWndQuest::UpdateText`): reached lines are struck out, the karma lines appear, the patrol zone has its own name. */
+  readonly early?: { karma(): number };
 }
 
-/** `MakeString`: a reached condition is struck out in grey. */
+/** `MakeString`: a reached condition is grey. */
 export const makeString = (text: string, reached: boolean): string =>
   reached ? `#cffa0a0a0${text}#nc` : text;
+/** `MakeQuestString` before v7: a reached condition is grey and struck out. */
+const strikeString = (text: string, reached: boolean): string =>
+  reached ? `#s${makeString(text, true)}#ns` : text;
 
 /** The first missing state of 0..13 (14 when none is missing): the lines show at `i - 1` or at 14. */
 function firstMissingState(def: QuestClientDef): number {
@@ -148,9 +162,10 @@ function groupLine(
           memberNum: TID_QUEST_GUILD_MEMBER_NUM,
           leaderNum: TID_QUEST_GUILD_LEADER_NUM,
         };
+  const style = env.early ? strikeString : makeString;
   if (mode === 1) {
     return {
-      text: makeString(env.fmt(T.solo, []), !member),
+      text: style(env.fmt(T.solo, []), !member),
       data: 0,
       color: member ? c.start : c.end,
       selectColor: c.select,
@@ -175,7 +190,7 @@ function groupLine(
   }
   const reached = result && member;
   return {
-    text: makeString(text, reached),
+    text: style(text, reached),
     data: 0,
     color: reached ? c.end : c.start,
     selectColor: c.select,
@@ -190,6 +205,8 @@ export function conditionLines(
   c: CondColors = DETAIL_COLORS,
 ): CondLine[] {
   const out: CondLine[] = [];
+  const early = env.early;
+  const style = early ? strikeString : makeString;
   const e = def.end;
   const i = firstMissingState(def);
   if (!(rec.state === i - 1 || rec.state === QS_END)) return out;
@@ -208,7 +225,7 @@ export function conditionLines(
     const shown = Math.min(have, kill.num);
     const text = env.fmt(TID_QUEST_KILL_NPC, [env.moverName(kill.mover), have, kill.num]);
     out.push({
-      text: makeString(text, shown === kill.num),
+      text: style(text, shown === kill.num),
       data: kill.goal?.index ?? 0,
       color: makeTextColor(c.start, c.end, have, kill.num),
       selectColor: c.select,
@@ -220,7 +237,7 @@ export function conditionLines(
     const n = env.itemNum(item.item);
     const text = env.fmt(TID_QUEST_ITEM, [env.itemName(item.item), n, item.num]);
     out.push({
-      text: makeString(text, n >= item.num),
+      text: style(text, n >= item.num),
       data: item.goal?.index ?? 0,
       color: makeTextColor(c.start, c.end, n, item.num),
       selectColor: c.select,
@@ -228,23 +245,23 @@ export function conditionLines(
   }
   // E2: the patrol zone
   if (e.patrol) {
-    const destination = e.patrol.destination === null ? '' : env.patrolName(e.patrol.destination);
+    const destination = early
+      ? e.patrol.name
+      : e.patrol.destination === null
+        ? ''
+        : env.patrolName(e.patrol.destination);
     let text = env.fmt(TID_QUEST_PATROL, [destination]);
-    if (rec.patrol) text += ` ${env.fmt(TID_GAME_QUEST_COMPLETE_TEXT, [])}`;
-    push(makeString(text, rec.patrol), e.patrol.goal?.index ?? 0, rec.patrol ? c.end : c.start);
+    if (rec.patrol && !early) text += ` ${env.fmt(TID_GAME_QUEST_COMPLETE_TEXT, [])}`;
+    push(style(text, rec.patrol), e.patrol.goal?.index ?? 0, rec.patrol ? c.end : c.start);
   }
   // E9: the disguise
   if (e.disguise !== 0) {
     const disguised = env.isDisguised();
     if (e.disguise === -1) {
-      push(
-        makeString(env.fmt(TID_QUEST_NODISQUISE, []), !disguised),
-        0,
-        !disguised ? c.end : c.start,
-      );
+      push(style(env.fmt(TID_QUEST_NODISQUISE, []), !disguised), 0, !disguised ? c.end : c.start);
     } else {
       push(
-        makeString(env.fmt(TID_QUEST_DISQUISE, [env.moverName(e.disguise)]), disguised),
+        style(env.fmt(TID_QUEST_DISQUISE, [env.moverName(e.disguise)]), disguised),
         0,
         disguised ? c.end : c.start,
       );
@@ -256,7 +273,7 @@ export function conditionLines(
     const have = env.skillLevel(skill);
     if (env.checkSkill(skill) && have !== undefined) {
       push(
-        makeString(
+        style(
           env.fmt(TID_QUEST_SKILL_LVL, [env.skillName(skill), have, skillLvl]),
           have >= skillLvl,
         ),
@@ -270,6 +287,23 @@ export function conditionLines(
         makeTextColor(c.start, c.end, 0, skillLvl),
       );
     }
+  }
+  // the karma, before v8 (v5 `WndQuest.cpp:663-695`; a zero point shows nothing)
+  const [karmaComp, karmaPoint] = def.karma.end ?? [0, 0];
+  if (early && karmaPoint !== 0) {
+    const have = early.karma();
+    const sign = karmaComp === 0 ? '=' : karmaComp === -1 ? '<=' : '>=';
+    const reached =
+      karmaComp === 0
+        ? have === karmaPoint
+        : karmaComp === -1
+          ? have <= karmaPoint
+          : have >= karmaPoint;
+    push(
+      style(env.fmt(TID_QUEST_KARMA_POINT, [have, sign, karmaPoint]), reached),
+      0,
+      reached ? c.end : c.start,
+    );
   }
   // E12: the party; E13: the guild (KEEP-QUIRK: both read the party)
   const party = groupLine(
@@ -296,6 +330,16 @@ export function conditionLines(
     c,
   );
   if (guild) out.push(guild);
+  // the chaotic state, before v8 (`IsChaotic`: a negative karma)
+  if (early && (def.karma.end_chaotic === 1 || def.karma.end_chaotic === 2)) {
+    const chaotic = def.karma.end_chaotic === 1;
+    const reached = early.karma() < 0 === chaotic;
+    push(
+      style(env.fmt(chaotic ? TID_QUEST_CAOTIC1 : TID_QUEST_CAOTIC2, []), reached),
+      0,
+      reached ? c.end : c.start,
+    );
+  }
   // E14: one of the items (ONE line)
   const applicable = e.one_items.filter((it) => itemApplies(it, env));
   if (applicable.length > 0) {
@@ -310,11 +354,7 @@ export function conditionLines(
   // the dialog
   if (e.dialog && e.dialog.npc !== '') {
     const name = env.npcName(e.dialog.npc.toLowerCase()) ?? '';
-    push(
-      makeString(env.fmt(TID_QUEST_DIALOG, [name]), rec.dialog),
-      e.dialog.goal?.index ?? 0,
-      c.end,
-    );
+    push(style(env.fmt(TID_QUEST_DIALOG, [name]), rec.dialog), e.dialog.goal?.index ?? 0, c.end);
   }
   // the end character, else the first multi character whose item is held
   if (e.character.npc !== '') {
@@ -385,4 +425,42 @@ export function rewardText(def: QuestClientDef, env: CondEnv): string {
   if (r.skill_point !== 0) out += `${env.fmt(TID_QUEST_SKILLPOINT, [])}\n`;
   if (r.pk_value[0] !== 0) out += `${env.fmt(TID_QUEST_PK_REWARD_PKVALUE, [])}\n`;
   return out;
+}
+
+/**
+ * The reward text of the window before v7 (v5 `WndQuest.cpp:918-1040`): a quest that hides its rewards shows "????" for each, and the real ones
+ * once it is completed.
+ */
+export function earlyRewardText(def: QuestClientDef, env: CondEnv, completed: boolean): string {
+  const hidden = def.rewards === null && !completed;
+  const r = def.rewards ?? def.hidden_rewards;
+  if (!r) return '';
+  const lines: string[] = [];
+  for (const it of r.items) {
+    if (!(it.sex === -1 || it.sex === env.sex()) || it.item === 0) continue;
+    const ok =
+      it.type === 0
+        ? it.job_or_item === -1 || it.job_or_item === env.job()
+        : it.type === 1 && (it.job_or_item === -1 || env.itemNum(it.job_or_item) !== 0);
+    if (!ok) continue;
+    lines.push(
+      hidden
+        ? env.fmt(TID_QUEST_ITEM2, [])
+        : env.fmt(TID_QUEST_ITEM1, [env.itemName(it.item), it.num]),
+    );
+  }
+  const [min, max] = r.gold;
+  if (min !== 0) {
+    if (hidden) lines.push(env.fmt(TID_QUEST_GOLD3, []));
+    else if (min === max) lines.push(env.fmt(TID_QUEST_GOLD1, [min]));
+    else lines.push(env.fmt(TID_QUEST_GOLD2, [min, max]));
+  }
+  if (r.exp[0] !== 0) lines.push(env.fmt(TID_QUEST_EXP1, []));
+  const [style, point] = def.karma.reward ?? [0, 0];
+  if (style !== 0) {
+    const set = style === 1;
+    if (hidden) lines.push(env.fmt(set ? TID_QUEST_MODIFY_KARMA2 : TID_QUEST_ADD_KARMA2, []));
+    else lines.push(env.fmt(set ? TID_QUEST_MODIFY_KARMA1 : TID_QUEST_ADD_KARMA1, [point]));
+  }
+  return lines.map((l) => `${l}\n`).join('');
 }

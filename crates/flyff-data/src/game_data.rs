@@ -57,7 +57,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Bump when a loader changes what it produces for the same files (part of the data fingerprint).
-pub const GAMEDATA_LOADER_VERSION: u32 = 2;
+pub const GAMEDATA_LOADER_VERSION: u32 = 3;
 
 /// Where a source file came from (the serialisable form of `flyff_vfs::SourceRecord`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

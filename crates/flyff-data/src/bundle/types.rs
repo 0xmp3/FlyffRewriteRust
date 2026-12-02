@@ -1302,6 +1302,18 @@ pub struct QuestStateDesc {
     pub desc: String,
 }
 
+/// The karma part of a quest that the quest window shows (before v8).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct QuestKarmaData {
+    /// `SetEndCondKarmaPoint`: `[comp, point]`; comp 0 `=`, -1 `<=`, 1 `>=`.
+    pub end: Option<[i32; 2]>,
+    /// `SetEndCondChaotic`: 0 none, 1 must be chaotic, 2 must not.
+    pub end_chaotic: i32,
+    /// `SetEndRewardKarmaPoint`: `[style, point]`; style 1 sets, 2 adds.
+    pub reward: Option<[i32; 2]>,
+}
+
 /// The client definition of one quest (14 §10.5.1; empty in this data set).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1326,6 +1338,16 @@ pub struct QuestClientDef {
     pub end: QuestEnd,
     /// The rewards, `null` when hidden.
     pub rewards: Option<QuestRewards>,
+    /// The rewards of a quest that hides them (`null` otherwise): the quest window before v7 shows "????" per reward and, once the
+    /// quest is completed, the real ones.
+    #[serde(default)]
+    pub hidden_rewards: Option<QuestRewards>,
+    /// `SetHeadQuest` as written (before the remap): the chapter of the quest window before v7.
+    #[serde(default)]
+    pub head_raw: u32,
+    /// The karma conditions and reward (before v8).
+    #[serde(default)]
+    pub karma: QuestKarmaData,
     /// The described states in ascending order.
     pub states: Vec<QuestStateDesc>,
 }

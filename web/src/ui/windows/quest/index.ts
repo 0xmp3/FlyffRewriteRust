@@ -32,6 +32,7 @@ import type {
 } from './ports';
 import type { WndHeavenTower } from './WndHeavenTower';
 import { WndQuest } from './WndQuest';
+import { WndQuestEarly } from './WndQuestEarly';
 import type { WndQuestDetail } from './WndQuestDetail';
 import type { WndQuestQuickInfo } from './WndQuestQuickInfo';
 
@@ -39,6 +40,7 @@ export * from './ports';
 export * from './rows';
 export * from './colors';
 export { WndQuest } from './WndQuest';
+export { WndQuestEarly } from './WndQuestEarly';
 export type { WndHeavenTower, WndQuestDetail, WndQuestQuickInfo };
 
 export interface QuestWindowDeps {
@@ -118,8 +120,17 @@ export class QuestWindowsService {
     return this.#enabled;
   }
 
-  /** `new CWndQuest` (the registry factory). */
-  createList(): WndQuest {
+  /** `new CWndQuest` (the registry factory): the 2006 window when the ports carry its chapters. */
+  createList(): WndQuest | WndQuestEarly {
+    if (this.#ports?.earlyTree()) {
+      return new WndQuestEarly({
+        host: this.#host,
+        ports: () => {
+          if (!this.#ports) throw new Error('the quest list has no ports');
+          return this.#ports;
+        },
+      });
+    }
     return new WndQuest({
       host: this.#host,
       ports: () => {
@@ -137,9 +148,9 @@ export class QuestWindowsService {
   }
 
   /** The open list applet. */
-  list(): WndQuest | null {
+  list(): WndQuest | WndQuestEarly | null {
     const w = this.#wm.get(APP_QUEST_EX_LIST);
-    return w instanceof WndQuest ? w : null;
+    return w instanceof WndQuest || w instanceof WndQuestEarly ? w : null;
   }
 
   // ---- helpers -----------------------------------------------------------------------------------------------------------------------

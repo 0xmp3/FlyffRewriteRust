@@ -84,6 +84,38 @@ export function tabOfQuest(id: number, def: (id: number) => QuestClientDef | und
   return kindTab(rootHeadQuest(id, def));
 }
 
+/**
+ * The tree of the quest window before v7 (v5 `CWndQuest::Update`, `WndQuest.cpp:129-280`): the chapters (`SetHeadQuest` as written: "General",
+ * "Job Transfer(1st)", "Dungeon"...) in the order their first quest comes up, the completed quests first. A quest without a chapter is a root.
+ */
+export function buildEarlyTree(book: QuestBook, env: TreeEnv): QuestNode[] {
+  const roots: QuestNode[] = [];
+  const chapters = new Map<number, QuestNode>();
+  const insert = (id: number, state: number, completed: boolean): void => {
+    const d = env.def(id);
+    if (id === EMPTY_QUEST_ID || !d) return;
+    const label = env.isGm ? `${d.title}(${String(state)},${String(id)})` : d.title;
+    const node: QuestNode = { id, label, isQuest: true, completed, children: [] };
+    const head = d.head_raw === 0 ? undefined : env.def(d.head_raw);
+    if (!head) {
+      roots.push(node);
+      return;
+    }
+    let chapter = chapters.get(head.id);
+    if (!chapter) {
+      chapter = { id: head.id, label: head.title, isQuest: false, completed: false, children: [] };
+      chapters.set(head.id, chapter);
+      roots.push(chapter);
+    }
+    chapter.children.push(node);
+  };
+  for (const id of book.completed) insert(id, QS_END, true);
+  for (const r of book.active) {
+    if (!book.completed.includes(r.id)) insert(r.id, r.state, false);
+  }
+  return roots;
+}
+
 /** The text of a leaf: the title, plus `"(state, id)"` for a game master. */
 export function leafLabel(title: string, state: number, id: number, isGm: boolean): string {
   return isGm ? `${title}(${String(state)}, ${String(id)})` : title;

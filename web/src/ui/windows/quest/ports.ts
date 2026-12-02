@@ -64,6 +64,8 @@ export interface QuestListPorts {
   tabTitle(tab: number): string;
   /** The four trees of a group (`QUEST_GROUP`: 0 all, 1 current, 2 complete). */
   tree(group: number): readonly (readonly QuestTreeNodeView[])[];
+  /** Before v7: the chapters of the one quest window (`WndQuestEarly`); `null` later. */
+  earlyTree(): readonly QuestTreeNodeView[] | null;
   /** The ticked quests (`m_aCheckedQuest`, the store's count). */
   checked(): readonly number[];
   /** The memory of the window (`CTreeInformationManager::m_nSelectedTabNumber` and `m_eQuestListGroup`). */

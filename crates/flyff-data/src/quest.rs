@@ -153,6 +153,9 @@ pub struct QuestProp {
     pub npc_name: String,
     /// `m_nHeadQuest` (`WORD`) after the 1800..=1999 remap to `QUEST_KIND_*`.
     pub head_quest: u16,
+    /// `m_nHeadQuest` as written, before the remap (the chapters of the quest window before v7).
+    #[serde(default)]
+    pub head_raw: u16,
     /// `m_nQuestType` (`CHAR`, `QT_*`).
     pub quest_type: i8,
     /// `m_bNoRemove` = `SetRemove(0)`: the player cannot cancel the quest.
@@ -406,6 +409,7 @@ impl QuestProp {
             title: String::new(),
             npc_name: String::new(),
             head_quest: 0,
+            head_raw: 0,
             quest_type: 0,
             no_remove: false,
             repeat: false,
@@ -629,15 +633,15 @@ impl QuestTables {
 
 use crate::bundle::types::{
     QuestBegin, QuestClientDef, QuestCompleteQuests, QuestEnd, QuestEndCharacter, QuestEndDialog,
-    QuestGoalData, QuestItemCond, QuestKill, QuestPartyCond, QuestPatrol, QuestPrevious,
-    QuestRewardItem, QuestRewards, QuestStateDesc, QuestTeleport,
+    QuestGoalData, QuestItemCond, QuestKarmaData, QuestKill, QuestPartyCond, QuestPatrol,
+    QuestPrevious, QuestRewardItem, QuestRewards, QuestStateDesc, QuestTeleport,
 };
 
 impl QuestProp {
     /// The projection `QuestProp -> QuestClientDef` of Plan/14 §10.5.1 (the `quests` bundle, and the golden
     /// condition tables of the predicate tests): values raw as loaded, NPC keys lower-cased, texts resolved; nothing
     /// server-only (no `QSAY` lines, drops, start effects, removals, params). `SetEndRewardHide(1)` gives
-    /// `rewards: null`; a patrol zone of world 0 is absent; the goal coordinates truncate toward zero.
+    /// `rewards: null` (they are in `hidden_rewards`, for the window before v7); a patrol zone of world 0 is absent; the goal coordinates truncate toward zero.
     pub fn client_def(&self) -> QuestClientDef {
         client_def(self)
     }
@@ -805,11 +809,8 @@ fn end(p: &QuestProp) -> QuestEnd {
     }
 }
 
-fn rewards(p: &QuestProp) -> Option<QuestRewards> {
-    if p.end_reward_hide {
-        return None;
-    }
-    Some(QuestRewards {
+fn rewards(p: &QuestProp) -> QuestRewards {
+    QuestRewards {
         items: p
             .end_reward_items
             .iter()
@@ -836,7 +837,7 @@ fn rewards(p: &QuestProp) -> Option<QuestRewards> {
         }),
         pet_levelup: p.end_reward_pet_levelup,
         tsp: p.end_reward_tsp,
-    })
+    }
 }
 
 /// `QuestProp -> QuestClientDef` (14 §10.5.1).
@@ -851,7 +852,14 @@ fn client_def(p: &QuestProp) -> QuestClientDef {
         givers: lower_pairs(&p.givers),
         begin: begin(p),
         end: end(p),
-        rewards: rewards(p),
+        rewards: (!p.end_reward_hide).then(|| rewards(p)),
+        hidden_rewards: p.end_reward_hide.then(|| rewards(p)),
+        head_raw: u32::from(p.head_raw),
+        karma: QuestKarmaData {
+            end: p.karma.end.map(|(comp, point)| [comp, point]),
+            end_chaotic: p.karma.end_chaotic,
+            reward: p.karma.reward.map(|(style, point)| [style, point]),
+        },
         states: p
             .states
             .iter()
@@ -1718,7 +1726,8 @@ mod parse {
             }
             "SetHeadQuest" => {
                 sc.get_token(); // (
-                def.prop.head_quest = remap_head_quest(sc.get_number() as u16);
+                def.prop.head_raw = sc.get_number() as u16;
+                def.prop.head_quest = remap_head_quest(def.prop.head_raw);
             }
             "SetQuestType" => {
                 sc.get_token(); // (

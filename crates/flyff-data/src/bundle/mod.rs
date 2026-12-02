@@ -45,7 +45,7 @@ pub use project::{PathResolver, Sources, WORLD_MAPS};
 
 /// Bump whenever the export output can change for the same `GameData` (a projection rule, a field, a
 /// transform): it invalidates the `data-bundles` cache (14 §10.8).
-pub const BUNDLE_BUILDER_VERSION: u32 = 6;
+pub const BUNDLE_BUILDER_VERSION: u32 = 7;
 
 /// The 22 bundle names in catalogue order (14 §10.4); the same list as `BUNDLES` of
 /// `web/src/gen/bundles/bundles.ts`.

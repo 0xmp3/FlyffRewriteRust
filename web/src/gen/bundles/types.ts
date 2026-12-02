@@ -1427,8 +1427,17 @@ export interface QuestClientDef {
   givers: [string, number][];
   /** `SetHeadQuest` after the remap: the quest-log tree. */
   head_quest: number;
+  /** `SetHeadQuest` as written (before the remap): the chapter of the quest window before v7. */
+  head_raw: number;
+  /**
+   * The rewards of a quest that hides them (`null` otherwise): the quest window before v7 shows "????" per reward and, once the
+   * quest is completed, the real ones.
+   */
+  hidden_rewards: QuestRewards | null;
   /** The quest id. */
   id: number;
+  /** The karma conditions and reward (before v8). */
+  karma: QuestKarmaData;
   /** `SetRemove(0)`: the player cannot cancel. */
   no_remove: boolean;
   /** `SetQuestType` (`QT_*`). */
@@ -1543,6 +1552,16 @@ export interface QuestItemCond {
   sex: number;
   /** 0: `job_or_item` is a job (-1 any); 1: the item the player must own (-1 any). */
   type: number;
+}
+
+/** The karma part of a quest that the quest window shows (before v8). */
+export interface QuestKarmaData {
+  /** `SetEndCondKarmaPoint`: `[comp, point]`; comp 0 `=`, -1 `<=`, 1 `>=`. */
+  end: [number, number] | null;
+  /** `SetEndCondChaotic`: 0 none, 1 must be chaotic, 2 must not. */
+  end_chaotic: number;
+  /** `SetEndRewardKarmaPoint`: `[style, point]`; style 1 sets, 2 adds. */
+  reward: [number, number] | null;
 }
 
 /** A kill condition (E3). */

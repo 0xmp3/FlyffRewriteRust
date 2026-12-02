@@ -104,6 +104,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   10 s logout. Shots `pk-flag`, `pk-options`. Probes `features.pkEnemies()`, `features.attackable(id)`. About 5 minutes.
 - `stat-cooldown-v6` (v6): each `+` of the character window asks its own question and prints the 2006 line; the cooldown radar of a food on the
   taskbar moves and goes away. About 16 s. It puts a Biscuit on F1 of VSixTest.
+- `quest-window-v6` (v6): the 2006 quest window with quests 500, 4001, 54 and 70 by GM command (begun and removed again on VSixTest): size, chapters,
+  karma lines, hidden rewards, Remove. About 25 s. The strike-through is for the eye (shot `2006-quest-items`).
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`
   (character PkVictim; `.dev-v6/pk-account.txt`, made with `flyff account create pkvictim`). The partner gets admin
   rights for its setup through the server CLI (`account set-auth`) and plays as a normal player (staff drop nothing).

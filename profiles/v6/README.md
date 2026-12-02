@@ -84,6 +84,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     176 x 288 and resizable; hats by job and sex, state badges, channel digit, tabs Friend / Party / Guild (the party with HP gauges), Find
     says "Not Working yet.." as it did. The tab captions are left-aligned before v7 in every window (v5 `CWndTabCtrl::OnDraw`). No housing
     entry in the friend menu before v13.
+    The quest window (`WndQuestEarly`, scenario `quest-window-v6`): 2006 `APP_QUEST` ("Quest Diary", 432 x 368) under `APP_QUEST_EX_LIST`, one window
+    with the chapters as written in the data (General, Job Transfer(1st), Dungeon, P.K, Consultant Agency; completed quests grey), the description, the
+    conditions (reached ones struck out, karma and chaotic lines) and the rewards: "????" for a quest that hides them, the real ones once it is
+    completed. The four blue headers are empty, as in the 2006 layout. No tabs, filter, tick boxes, tracker or detail window. FIX: a quest without a chapter
+    (the event quests) shows its texts too.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),

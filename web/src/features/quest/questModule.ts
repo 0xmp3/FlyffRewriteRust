@@ -64,6 +64,7 @@ import {
   completedLine,
   conditionLines,
   descriptionText,
+  earlyRewardText,
   rewardText,
   type CondEnv,
   type CondLine,
@@ -77,7 +78,7 @@ import { progressEffects, type ProgressEffect } from './progress';
 import { questSenders } from './senders';
 import { defineQuestStore } from './store';
 import { clientSubject } from './subject';
-import { buildQuestTree, rootHeadQuest } from './tree';
+import { buildEarlyTree, buildQuestTree, rootHeadQuest } from './tree';
 import type {
   QuestDetailRequest,
   QuestDetailView,
@@ -148,6 +149,8 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
   let tutorial = 0;
   const subject: QuestSubject = clientSubject(ctx, { book, tutorialState: () => tutorial });
   const fixes = (): boolean => ctx.features.fidelity.quest_condition_fixes;
+  /** The quest window of 2006 (`WndQuestEarly`): one window, no ticks and no tracker. */
+  const early = (): boolean => !hasV7Client(ctx.features.gameplay.game_version);
   const isGm = (): boolean => selfStore.getState().authority >= AUTH_GAMEMASTER;
 
   /** Listeners of the book alone (the list) and of the book plus every fact the lines read (the detail, the quick info, the marks). */
@@ -210,6 +213,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
       const v = bundle()?.patrol_destinations[String(id)];
       return typeof v === 'string' ? v : '';
     },
+    ...(early() ? { early: { karma: () => selfStore.getState().pk.karma } } : {}),
   });
   const nameOf = {
     fmt: (tid: number, args: readonly (string | number)[]) => formatTid(fc.texts, tid, args),
@@ -235,7 +239,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
     return {
       description: descriptionText(d, rec ?? null, completed && !rec),
       lines: completed && !rec ? [completedLine(env)] : linesOf(d, DETAIL_COLORS),
-      reward: rewardText(d, env),
+      reward: early() ? earlyRewardText(d, env, completed) : rewardText(d, env),
     };
   };
 
@@ -328,6 +332,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
       return kind === undefined ? '' : (def(kind)?.title ?? '');
     },
     tree: (group) => buildQuestTree(book(), group as 0 | 1 | 2, { def, isGm: isGm() }).tabs,
+    earlyTree: () => (early() ? buildEarlyTree(book(), { def, isGm: isGm() }) : null),
     checked: () => book().checked,
     memory: () => ({ tab: book().tree.tab, group: book().tree.group }),
     setMemory: (tab, group) => {
@@ -499,7 +504,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
     factsHooked = true;
     let selfKey = '';
     selfStore.subscribe((s) => {
-      const key = `${String(s.level)}|${String(s.job)}|${String(s.sex)}|${String(s.gold)}|${String(s.expPercentX100)}|${String(s.pk.value)}|${String(s.partyId)}|${String(s.guildId)}`;
+      const key = `${String(s.level)}|${String(s.job)}|${String(s.sex)}|${String(s.gold)}|${String(s.expPercentX100)}|${String(s.pk.value)}|${String(s.pk.karma)}|${String(s.partyId)}|${String(s.guildId)}`;
       if (key === selfKey) return;
       selfKey = key;
       bumpFacts();
@@ -534,7 +539,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
       hookFacts();
     }
     // `OpenField`: the quick info exists in the world (visible while a quest is ticked)
-    if (ctx.machine.screen.s === 'InGame' && !ui.quest.isOpen(APP_QUEST_QUICK_INFO)) {
+    if (!early() && ctx.machine.screen.s === 'InGame' && !ui.quest.isOpen(APP_QUEST_QUICK_INFO)) {
       ui.quest.openQuickInfo(quickRequest);
     }
   };
