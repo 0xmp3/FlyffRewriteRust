@@ -64,6 +64,7 @@ export type FeatureId =
   | 'relation'
   | 'pvp'
   | 'map'
+  | 'help'
   | 'options'
   | 'notice'
   | 'modelView'

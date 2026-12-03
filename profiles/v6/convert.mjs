@@ -230,8 +230,40 @@ const v15Texts = () => {
   }
   return out;
 };
+// help.inc finds its topic by the name in treeHelp.inc, and the English names of January 2006 differ in 44 places (17 are missing in the tree): the pairs
+// are told by their Korean names, the tree's English wins, the topic's stands in where the tree has none
+const runsOf = (text) => {
+  const out = [];
+  let depth = 0;
+  text.split('\n').forEach((line, i) => {
+    const l = line.trim();
+    const m = /^LANG_(KOR|ENG)\b[ \t]*(.*)$/.exec(l);
+    if (m?.[1] === 'KOR') out.push({ kor: m[2], eng: '', at: -1, depth });
+    else if (m && out.length) Object.assign(out[out.length - 1], { eng: m[2], at: i });
+    else if (l === '{') depth += 1;
+    else if (l === '}') depth -= 1;
+  });
+  return out;
+};
+const helpText = (name) => read(findCi(V6, `Client/${name}`)).text;
+const helpKeys = runsOf(helpText('help.inc')).filter((r) => r.depth === 0);
+const treeKeys = runsOf(helpText('treeHelp.inc'));
+const alignHelp = (rel, text) => {
+  const isTree = /treeHelp\.inc$/i.test(rel);
+  if (!isTree && !/\/help\.inc$/i.test(rel)) return text;
+  const [mine, other] = isTree ? [treeKeys, helpKeys] : [helpKeys, treeKeys];
+  const byKorean = new Map(other.filter((r) => r.eng).map((r) => [r.kor, r.eng]));
+  const lines = text.split('\n');
+  for (const r of mine) {
+    const eng = byKorean.get(r.kor);
+    if (r.at >= 0 && eng && (!isTree || !r.eng)) lines[r.at] = lines[r.at].replace(/LANG_ENG.*/, () => `LANG_ENG ${eng}`);
+  }
+  return lines.join('\n');
+};
 for (const rel of blocks) {
-  const { text, bom } = read(join(V6, rel));
+  const { text: raw, bom } = read(join(V6, rel));
+  // `/* 20040506 */LANG_KOR ...`: a comment in front of a language line hid it (faq.inc, instantHelp.inc)
+  const text = alignHelp(rel, raw).replace(/^([ \t]*)\/\*[^\n]*?\*\/(?=LANG_)/gm, '$1');
   const t = new StringTable(`${stemOf(rel)}_INC`, tableFile(rel));
   let converted = rewriteQuoted(rewriteBlocks(text, t), t);
   if (/^textClient\.inc$/i.test(rel)) {

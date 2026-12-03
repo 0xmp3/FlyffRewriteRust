@@ -120,6 +120,12 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     leaves for everybody, no sale lines, "PkVictimsay :" as v5 wrote it). Their art is V15's: January's has the Korean title painted in, else the same pixels. The stack counts are blue.
     The shop opens the inventory beside it (both versions, as in the original). Left as in V15: the title rules (v5: up to 37 characters, no forbidden names), and v5's client refused cash shop
     items here ("You can not trade a pay item."), which V15 commented out.
+    Help, FAQ and Tip (scenario `help-v6`; new on both versions, the start menu entries led nowhere): 2006 sizes (496 x 352), the question in its own field. `help.inc` and `treeHelp.inc` of January
+    2006 name 44 topics differently in English: the converter pairs them by their Korean names (8 of 322 stay without a topic). V15's own files have the same fault in 59 places; left, as the original.
+    The dialogs with January texts (`lib/windows.mjs`: buy, sell, drop, trade, party, friend, duel, guild war..., the shop): only those whose English is complete. Kept from V15: `APP_DELETE_CHAR` (garbled
+    English) and every window without English texts. Not for v6: server selection (one server), web shop, premium sale warning, mail (no NPC offers it).
+    **Quest marks** ("!" and "?" over the NPCs and on the minimap): on, a **developer decision** (2026-12-03, `hasQuestMarks`). The rule is the one before v15: grey "!" = a quest you cannot begin, orange "!" = a
+    new one, grey "?" = in progress, orange "?" = to hand in; the art is January's. The evidence for and against: `notes/decisions.md`.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
@@ -144,7 +150,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   kills at 120).
 - **When v6 ended:** the USA server's Version 7 went live on **2007-01-31** ("Posted by Ceilidhs on January 31, 2007",
   the user's `flyff v7 release 2.png`). It brought the Skill Point System (so skill EXP is pre-v7, the
-  `game_version < 7` switch) and, absent from v6: quest "!" marks over NPCs, the inventory wastebasket, 5 Blinkwings
+  `game_version < 7` switch) and, absent from v6: the inventory wastebasket, 5 Blinkwings
   for new characters, the M-key map of every map with party members as green arrows, the hide-name options, R to
   reply to a whisper (and whisper from a name in the chat), guards patrolling the towns on server 4. Candidates for
   the switch-offs.
@@ -154,8 +160,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   shop refuses a face from 5 (no v6 NPC offers the hair or face shop anyway). Before this, creation offered V15's
   11 faces and faces 6-11 rendered blank; the test character's face 11 was set to 5 in `.dev-v6/data/flyff.db`.
 - **Switched off: what came after v6.** Two places:
-  - *Code, by `gameplay.game_version`* (`web/src/game/versionFeatures.ts`): before v7 no quest marks over NPCs and on the minimap
-    (the v5 code exists, but `__V050524_QUESTEMOTICON` is commented out), no wastebasket (no `WndInventoryGarbage.dds` in the 2006
+  - *Code, by `gameplay.game_version`* (`web/src/game/versionFeatures.ts`): before v7 (the quest marks are on, see there)
+    no wastebasket (no `WndInventoryGarbage.dds` in the 2006
     client), no options to hide player names, no whisper reply (R, `/r`) and no whisper by a right click on a chat line (no
     `m_szWhisperName` in v5). Applets not in the 2006 `resdata.inc`: the quick party window (v8), backpack (v11), lord skills
     (v12), couple, housing (v13), guild furniture (v15); their keys and start-menu entries are gone. No campus entry in the player
@@ -225,7 +231,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     monster, karma +2000); a chaotic above -2000 gets "...(recover the Karma point up to 0)" (4037, 4017-4033: 50
     kills, karma set to 0; at 15-25 also 4034: 10 Beads of Sin, karma 0); anyone 15-120 gets "Get a Key into Kebaras
     Island" (4035: 30 Beads of Sin for one Key of Kebaras Island). Heron lists them under "New Quest", or opens the
-    quest at once when only one is new. (The quest "!" over him, a v7 feature, is off now.) The **Beads of Sin** lie on the ground in the fenced
+    quest at once when only one is new. (The quest "!" over him is on again since 2026-12-03.) The **Beads of Sin** lie on the ground in the fenced
     field west of the camp (`WdKebaras.rgn` respawn, 10 every 600 s, half at a time; the fan site's "some every five
     minutes"); the island's Criminal monsters drop the key itself at 1 %. The three warp pads use one key each (a click
     on the pad: the character walks onto it).

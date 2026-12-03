@@ -31,6 +31,7 @@ import { JobWindowsService } from './windows/jobs';
 import { MessengerWindowsService } from './windows/messenger';
 import { CoupleWindowsService } from './windows/couple';
 import { NavWindowsService } from './windows/nav';
+import { HelpWindowsService } from './windows/help';
 import { OptionsWindowsService } from './windows/options';
 import { NpcWindowsService } from './windows/npc';
 import { PartyWindowsService } from './windows/party';
@@ -158,6 +159,7 @@ export type {
 } from './windows/skills/ports';
 export { NpcWindowsService } from './windows/npc';
 export { NavWindowsService, WorldMapLayer } from './windows/nav';
+export { HelpWindowsService } from './windows/help';
 export { OptionsWindowsService } from './windows/options';
 export type { OptionsWindowPorts, OptionsWindowView } from './windows/options';
 export type {
@@ -468,6 +470,7 @@ export interface UiApi extends UiPort {
   readonly nav: NavWindowsService;
   /** The options window APP_OPTIONEX (start menu "Option"): `setPorts` from 45 `features/options`. */
   readonly optionsWindow: OptionsWindowsService;
+  readonly help: HelpWindowsService;
   /** The character core windows (WP-UI-21): inventory, status, character, motion, the stat confirm; `setPorts`, `statConfirm`. */
   readonly char: CharService;
   /** The NPC dialog and shop windows (WP-UI-24): dialog, shop, buy / sell confirmations, quick sell, the mover menu popup. */
@@ -621,6 +624,7 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     tooltip,
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
   });
+  const help = new HelpWindowsService({ wm });
   const optionsWindow = new OptionsWindowsService({
     wm,
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
@@ -780,6 +784,7 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     minigame,
     nav,
     optionsWindow,
+    help,
     trade,
     vendor,
     readable,

@@ -115,6 +115,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   an account with a character it does not know: the account of VSixTest also holds the user's own one. About 20 s.
 - `guild-ranking-v6` (v6): the banker's three ranking entries and their windows. Makes a guild and disbands it. About 45 s.
 - `guild-v6` (v6): the 2006 guild windows with two players, the guild bank and the PXP contribution. Makes a guild and disbands it. About 40 s.
+- `help-v6` (v6; on V15 all but the first topic, which V15's data lacks): the help, FAQ and tip windows, the quest marks over Heron and Juria (shots), the EXP bar after a change of world. About 25 s.
 - `options-v6` (v6): the 2006 options window, every switch by a click (the privacy rows against the server's settings), the volume sliders, the old and new
   mouse interface, the monster name key. About 30 s.
 - `piercing-v6` (v6): the 2006 piercing window with real drags, the price, the question, one socket. Empties the bag of VSixTest. About 20 s.
