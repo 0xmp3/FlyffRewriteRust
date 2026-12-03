@@ -286,6 +286,8 @@ export interface InputHooks {
   playerAttackable?(id: number): number;
   /** Before v8 a Ctrl click on a mover starts the auto-attack. */
   ctrlAutoAttack?(): boolean;
+  /** Before v11 (`__CSC_VER11_2`) a left click stops the auto-attack and selects at once; no next target is queued. */
+  clickStopsAttack?(): boolean;
   /** `ctrlMenu.open` (guild-house furniture). */
   showCtrlMenu?(id: number): void;
   /**

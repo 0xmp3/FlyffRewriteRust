@@ -127,6 +127,8 @@ export interface AudioQuestBook {
 export interface AudioFeatures {
   splashAutoattacks(): boolean;
   betterClockworkAlpha(): boolean;
+  /** Before v9 the battle music always plays (`PlayCombatMusic`, MoverMove.cpp:31-40). */
+  battleMusicAlways?(): boolean;
 }
 
 export const NO_FEATURES: AudioFeatures = {

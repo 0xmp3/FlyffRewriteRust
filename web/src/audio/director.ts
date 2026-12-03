@@ -46,7 +46,7 @@ export interface DirectorDeps {
   readonly worldSettings: () => { readonly bgm: number; readonly indoor: boolean } | undefined;
   /** `WI_*` of the current world. */
   readonly worldId: () => number;
-  /** Option `battleBgm` (legacy `BattleBGM`). */
+  /** Option `battleBgm` (legacy `BattleBGM`); before v9 the battle music always plays. */
   readonly battleBgm: () => boolean;
   /** The local player's LH position into `out`; `false` when there is none yet. */
   readonly selfPos: (out: [number, number, number]) => boolean;

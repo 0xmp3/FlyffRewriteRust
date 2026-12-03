@@ -170,6 +170,8 @@ export class WorldClicks implements WorldHandlers {
     const picked = this.picker.pickAt(e.p.x, e.p.y);
     let sel = picked;
     if (t.nextTarget === null && old === null) t.autoAttack = false;
+    // before v11 every click stops it here, before the selection (a click on nothing: below, the focus stays as before)
+    if (picked !== null && hooks?.clickStopsAttack?.() === true) t.autoAttack = false;
     c.commands.clearCmd();
     if (sel !== null && sel.kind === 'mover') {
       if (m.R.down || m.mouseMode === 1) {

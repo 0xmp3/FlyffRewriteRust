@@ -1,5 +1,6 @@
 //! Calling helpers and summoning (Plan/18 §9.9; `AIMonster.cpp:1061-1160`, `1439-1488`; WP-AI-11). No V15
-//! monster has a `Helper` or `Summon` AI block, so RAGE reaches these only for synthetic data.
+//! monster has a `Helper` or `Summon` AI block, so RAGE reaches these only for synthetic data; the giants and
+//! bosses of v6 do summon.
 //!
 //! * [`call_helper`] (`CAIMonster::CallHelper`, RAGE `Damage`): the movers around the caller are not visible to a
 //!   handler, so it queues an [`AiCmd::CallHelpers`]; the pipeline picks the helpers in the legacy dynamic-grid
@@ -10,6 +11,8 @@
 //! * [`sub_summon_process`] (`SubSummonProcess`, `__NEW_SUMMON_RULE`, RAGE `Process`): every 10 s drop the dead
 //!   summons from the list, and while fewer than `summ_num` live, with chance `summ_prob` % create one monster
 //!   `summ_id` within +-1.5 m (x drawn before z), aggressive, in the caller's layer, with an emoticon.
+//!   Before v12 (`AIMonster.cpp:1490-1556`, the same in v5): every 20 s, only when none of them lives, with that chance
+//!   all `summ_num` at once; the emoticon comes with every try, also a failed one.
 
 use super::MonsterAi;
 use super::helpers::{TargetView, mover_ex, target_view};
@@ -21,6 +24,8 @@ use flyff_common::math::Vec3;
 
 /// `SUMMON_PERIOD`: one summon attempt per this long.
 pub const SUMMON_PERIOD_MS: u64 = 10_000;
+/// [`SUMMON_PERIOD_MS`] before v12.
+pub const SUMMON_PERIOD_EARLY_MS: u64 = 20_000;
 /// `m_nCallHelperMax` once a `Helper` AI block exists.
 pub const HELPER_SLOTS: usize = 5;
 
@@ -65,10 +70,17 @@ pub fn call_helper(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
     }));
 }
 
-/// `SubSummonProcess(target)` (WP-AI-11): at most every 10 s, one summon while fewer than `summ_num` live.
+/// `SubSummonProcess(target)` (WP-AI-11): at most every 10 s, one summon while fewer than `summ_num` live (before v12: the
+/// module docs).
 pub fn sub_summon_process(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, t: &TargetView) {
     let _ = t;
-    if cx.now.0.saturating_sub(ai.tm_summon.0) < SUMMON_PERIOD_MS {
+    let groups = flyff_rules::early::summons_in_groups(cx.shared.game_version);
+    let period = if groups {
+        SUMMON_PERIOD_EARLY_MS
+    } else {
+        SUMMON_PERIOD_MS
+    };
+    if cx.now.0.saturating_sub(ai.tm_summon.0) < period {
         return;
     }
     ai.tm_summon = cx.now;
@@ -82,7 +94,12 @@ pub fn sub_summon_process(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, 
     // the summons that died or vanished leave the list
     ai.summons
         .retain(|&s| target_view(cx, s).is_some_and(|v| !v.die));
-    if num <= i32::try_from(ai.summons.len()).unwrap_or(i32::MAX) {
+    if groups {
+        if !ai.summons.is_empty() {
+            return;
+        }
+        cx.emote(m, emote::SUMMON);
+    } else if num <= i32::try_from(ai.summons.len()).unwrap_or(i32::MAX) {
         return;
     }
     if i64::from(x_random(cx.rng, 100)) >= i64::from(prob) {
@@ -96,20 +113,24 @@ pub fn sub_summon_process(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, 
         );
         return;
     }
-    // somewhere in a 3 x 3 m square around the summoner, x drawn before z
-    let local = Vec3::new(
-        1.5 - x_random_f(cx.rng, 3.0),
-        0.0,
-        1.5 - x_random_f(cx.rng, 3.0),
-    );
-    cx.cmds.push(AiCmd::Spawn(MonsterSpawn {
-        mover,
-        world: cx.world,
-        layer: cx.layer,
-        pos: m.core.pos + local,
-        active_attack: true,
-        gold: None,
-        owner_ai: Some(m.id()),
-    }));
-    cx.emote(m, emote::SUMMON);
+    for _ in 0..if groups { num } else { 1 } {
+        // somewhere in a 3 x 3 m square around the summoner, x drawn before z
+        let local = Vec3::new(
+            1.5 - x_random_f(cx.rng, 3.0),
+            0.0,
+            1.5 - x_random_f(cx.rng, 3.0),
+        );
+        cx.cmds.push(AiCmd::Spawn(MonsterSpawn {
+            mover,
+            world: cx.world,
+            layer: cx.layer,
+            pos: m.core.pos + local,
+            active_attack: true,
+            gold: None,
+            owner_ai: Some(m.id()),
+        }));
+    }
+    if !groups {
+        cx.emote(m, emote::SUMMON);
+    }
 }

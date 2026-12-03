@@ -61,6 +61,7 @@ export function createGameAudio(ctx: ClientContext): Audio {
     features: {
       splashAutoattacks: () => ctx.features.features.splash_autoattacks,
       betterClockworkAlpha: () => ctx.features.features.better_clockwork_alpha,
+      battleMusicAlways: () => ctx.features.gameplay.game_version < 9,
     },
     now: () => ctx.now(),
   });

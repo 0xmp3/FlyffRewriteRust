@@ -97,7 +97,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     and the guide. The three other command styles do not stay (v5: only with the Korean language). Captions are cut at their boxes, as the original clips them.
     Nine English texts are empty in January 2006 (PK, PvP, Exploring rows): V15's are used (`V15_ENGLISH` in `lib/windows.mjs`).
     "Off SFX" has no v5 code: it hides the skill effects of other players, by its label. Gone with V15's window: gamma, brightness, shade, item effect, camera fix,
-    expanded view, battle music; **what was set there before stays in force**, except the automatic attack, which is always on.
+    expanded view, battle music; **what was set there before stays in force**, except the automatic attack and the battle music, which are always on.
     Character creation and selection (scenario `create-char-v6`): the 2006 `APP_CREATE_CHAR`, **no bank PIN** (it came with v15, `__2ND_PASSWORD_SYSTEM`): the
     character starts with "0000" and the first visit to the bank asks for a new one (`flyff_rules::pin::creation_pin`, bot test `v6_bank_pin`). It starts with the
     first hair and face (V15: random). The selection writes "Empty" and has no green fill behind the selected slot (v5).
@@ -401,6 +401,15 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - the Resurrection scroll costs no EXP and restores 80..30 % HP up to level 15, only 10 % above (no last `else`).
   - after death (below the EXP of the last penalty): kill EXP x1.5 and critical +22; below 30 % HP: critical up to +22
     and kill EXP up to +20 % (solo and party shares).
+  - the lodestar revival only raises MP and FP to that rate, it never cuts them (v9 set them; bot test `v6_everyday`).
+  - a skill buff cast again, at any level, only renews the time: the level on the target stays, higher or lower (v8: a
+    higher one replaces, a lower one is refused; `v6_everyday`). A shorter new time does not shorten the running one, as in
+    V15's pre-v8 code (`__PVPDEBUFSKILL`, undated); v5 always set the new time.
+  - monster summons (the giants, Serus Uriel...): a try every 20 s, only when all summons are dead, then the whole group at
+    once (before v12; V15: every 10 s, one at a time; `v6_everyday`).
+  - a left click on another monster stops the auto-attack and selects it (v11 queues it as the next target); a click on the
+    current target still starts the attack. Scenario `click-target`, both versions.
+  - the battle music always plays (v9 removed it, v15 made it an option). Same scenario.
   - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
   - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
     without v9's 10 % cut.

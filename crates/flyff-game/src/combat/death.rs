@@ -607,9 +607,10 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
             | WI_WORLD_GUILDWAR1TO1_2
             | WI_WORLD_GUILDWAR1TO1_3
     ) || (s.combat.death.gc_1to1_player)(s, ctx, who);
+    let early = flyff_rules::early::before_v9(ctx.cfg.rules.gameplay.game_version);
     let rate = if guild_war || gc1 {
         1.0
-    } else if flyff_rules::early::before_v9(ctx.cfg.rules.gameplay.game_version) {
+    } else if early {
         // before `__S_9_ADD` the lodestar revival restores the penalty's own rate (0.8 at level 1 .. 0.3)
         penalty_rate
     } else {
@@ -626,7 +627,8 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
     });
     let mut out = Out::new();
     if let Some(m) = ctx.worlds.player_mut(who.0) {
-        revive_pools(m, &core, rate, false, &mut out);
+        // before `__S_9_ADD` MP and FP are only raised, never cut
+        revive_pools(m, &core, rate, early, &mut out);
     }
     out.flush(ctx, who.0);
     if guild_war {

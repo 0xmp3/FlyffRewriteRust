@@ -242,6 +242,16 @@ pub fn add(
     fx: &mut Fx,
 ) -> bool {
     let key = BuffKey::new(kind, id);
+    // before v8 (`__CSC_VER8_3`) a skill buff cast again, at any level, only renews the time: the level on the mover stays
+    // (`CSkillInfluence::Set`)
+    let level = match m.buffs.get(key) {
+        Some(old)
+            if kind == BuffKind::Skill && flyff_rules::early::before_v8(cx.cfg().game_version) =>
+        {
+            old.level
+        }
+        _ => level,
+    };
     let housing = kind == BuffKind::Item
         && cx
             .data()

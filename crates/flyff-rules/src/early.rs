@@ -39,6 +39,11 @@ pub fn has_lord(game_version: u32) -> bool {
     game_version >= V12
 }
 
+/// Monster summons before `__NEW_SUMMON_RULE` (v12): a try every 20 s, only when all summons are dead, and then the whole group at once.
+pub fn summons_in_groups(game_version: u32) -> bool {
+    game_version < V12
+}
+
 /// The rules switched off by v8 apply.
 pub fn before_v8(game_version: u32) -> bool {
     game_version < V8

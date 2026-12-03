@@ -232,7 +232,7 @@ export function createAudio(deps: AudioDeps): Audio {
     regions,
     worldSettings,
     worldId: () => state.world().worldId,
-    battleBgm: () => engine.options.battleBgm,
+    battleBgm: () => features.battleMusicAlways?.() === true || engine.options.battleBgm,
     selfPos: (out) => state.selfPos(out),
   });
 
