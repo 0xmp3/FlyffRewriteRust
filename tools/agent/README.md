@@ -75,7 +75,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   HP 0. Turn GM `onekill` off first; `FLYFF_KILL_STR=n` in the daemon's environment lowers STR for longer fights.
 - `jobchange-v6-first mercenary|assist|magician` (v6 profile, `FLYFF_GAMEDATA=<repo>/.dev-v6/agent/gamedata`): the
   old dialog job changes (Juria, then Valin / Rooney / Mule) through text links and key buttons, with the quest drops
-  farmed; resets to a level 15 vagrant first.
+  farmed (`--give`: by `/createitem`, about 1 minute instead of 6 to 9); resets to a level 15 vagrant first.
+- `dialog-v6` (v6): the 2006 conversation window at Mikyel's: size, offers as keys, a running quest first. Half a minute.
 - `jobchange-v6-second knight|blade|billposter|ringmaster|psykeeper|elementor [--full-drops]` (v6): "Path of Heroes"
   (quests 41-45: Brodeay, SgRadion, Venken, Luellui, Dien, Kheymerhan, the Clr* NPC, Ollien/Bulrox/Losha, the
   guardian) through the real dialogs, about 5 minutes. The 12 Traces of Hero come by `/ci` (Ancimys drops them inside

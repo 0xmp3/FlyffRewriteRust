@@ -122,8 +122,12 @@ export default async function (h, { flags = {} }) {
    */
   const offers = async () => {
     await openHeron();
+    for (let i = 0; i < 12 && (await dialog()).answers[0]?.key === 'QUEST_END'; i++) await act({ kind: 'answer', index: 0 });
     const d = await dialog();
     if (d.newQuestIds.length) return { list: [...d.newQuestIds].sort((a, b) => a - b), text: d.text };
+    // before v15 the offers are plain keys
+    const keys = d.keys.filter((k) => k.key === 'QUEST_BEGIN').map((k) => k.questId);
+    if (keys.length) return { list: keys.sort((a, b) => a - b), text: d.text };
     const auto = Object.keys(gd.quests)
       .map(Number)
       .filter((id) => id >= 4000 && id <= 4037)
@@ -139,6 +143,10 @@ export default async function (h, { flags = {} }) {
       const answer = d.answers.findIndex((a) => (list === 'new' ? a.key === 'QUEST_BEGIN_YES' : a.key === 'QUEST_END_COMPLETE'));
       if (answer >= 0) await act({ kind: 'answer', index: answer });
       else if (ids?.includes(id)) await act({ kind: 'quest', list, index: ids.indexOf(id) });
+      // before v15 an offer is a plain key
+      else if (list === 'new' && d.keys.some((k) => k.questId === id)) await act({ kind: 'key', index: d.keys.findIndex((k) => k.questId === id) });
+      // before v15 the running quests come first, one per OK
+      else if (d.answers[0]?.key === 'QUEST_END') await act({ kind: 'answer', index: 0 });
       else if (d.pages > 1 && d.page < d.pages - 1) await act({ kind: 'next' });
       else break;
     }

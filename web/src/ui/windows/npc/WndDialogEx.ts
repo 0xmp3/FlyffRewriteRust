@@ -5,6 +5,9 @@
 // original's `OnDraw` and hit-tested by the window itself, so the shell does the same: it lays the words out
 // (`dialogLayout.ts`), pushes them to a `DialogSurface` and answers the pointer events of the frame.
 //
+// Before v15 (`view.early`; `WndDialog.cpp`, the `#else` branches, v5 the same) the window is the 2006 `APP_DIALOG` (512 x 272), which the
+// v6 converter writes under this id: no group box, no quest lists, no purple key; the text stays until the answer comes.
+//
 // What the dialog MEANS (the operations of `DialogOps`, the one-second click throttle, the sends) is behind the ports
 // (`features/npc/dialog`). A click is `actions.click(..)`; the view changes in answer and the window re-applies it at once.
 
@@ -208,6 +211,7 @@ export class WndDialogEx extends WndNeuz {
       this.#keysArea,
       MEASURE,
       isQuestWord,
+      v.early,
     );
 
     // answers (only on the last page; the buttons and links are gone after a click: the view has no answers then)
@@ -217,6 +221,7 @@ export class WndDialogEx extends WndNeuz {
       this.#lines.length,
       this.#text,
       MEASURE,
+      v.early,
     );
     this.#answerLinks = lay.links;
     this.#syncImageButtons(lay.images, answers.length);

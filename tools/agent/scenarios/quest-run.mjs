@@ -100,6 +100,8 @@ export default async function (h, { pos, flags = {} }) {
       seen.push({ text: d.text?.slice(0, 80), answers: d.answers.map((a) => a.key), new: d.newQuestIds, cur: d.currentQuestIds });
       if (d.answers.length) await act({ kind: 'answer', index: 0 });
       else if (ids?.includes(id)) await act({ kind: 'quest', list, index: ids.indexOf(id) });
+      // before v15 an offer is a plain key
+      else if (list === 'new' && d.keys.some((k) => k.questId === id)) await act({ kind: 'key', index: d.keys.findIndex((k) => k.questId === id) });
       else if (d.pages > 1 && d.page < d.pages - 1) await act({ kind: 'next' });
       else break;
     }

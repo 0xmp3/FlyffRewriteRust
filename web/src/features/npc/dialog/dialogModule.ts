@@ -7,6 +7,7 @@
 
 import type { ClientContext } from '../../../app/context';
 import { peekRulesRuntime } from '../../../game/rules';
+import { hasOldDialog } from '../../../game/versionFeatures';
 import { APP_DIALOG_EX, APP_INVENTORY } from '../../../gen/defs/resdata';
 import type { SpawnNpc } from '../../../gen/proto/flyff/v1/world_pb';
 import { EntityKind } from '../../../game/entities';
@@ -74,7 +75,11 @@ export function registerDialog(fc: FeatureContext, menu: MenuFeature): DialogFea
   const stats = { applied: 0, dropped: 0, sent: 0, throttled: 0 };
 
   const text = (tid: number): string => ctx.data?.text(tid) ?? fc.texts.text(tid);
+  const early = (): boolean => hasOldDialog(ctx.features.gameplay.game_version);
   const env: DialogEnv = {
+    get early() {
+      return early();
+    },
     text,
     quest: (id) => questLookup(id),
     diag: {
@@ -96,6 +101,7 @@ export function registerDialog(fc: FeatureContext, menu: MenuFeature): DialogFea
     for (const q of st.currentQuests) if (completable(q.questId)) done.add(q.questId);
     const view: DialogView = {
       version: st.version,
+      early: early(),
       npcId: st.npcId,
       portrait: row && row.portrait !== '' ? row.portrait : null,
       title: st.title,
@@ -290,7 +296,7 @@ export function registerDialog(fc: FeatureContext, menu: MenuFeature): DialogFea
       seq: s.seq,
       title: s.title,
       say: s.say,
-      keys: s.keys.map((k) => ({ word: k.word, key: k.key })),
+      keys: s.keys.map((k) => ({ word: k.word, key: k.key, questId: k.questId })),
       answers: s.answers.map((k) => ({ word: k.word, key: k.key })),
       pages: s.pages.length,
       page: s.page,

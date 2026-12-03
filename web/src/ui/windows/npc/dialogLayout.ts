@@ -24,6 +24,8 @@ export const ANSWER_WIDTH = 70;
 /** The padding of a key button (`__IMPROVE_QUEST_INTERFACE`: `size.cx += 16`) and of an answer text link (`+= 10`). */
 export const KEY_PAD = 16;
 export const ANSWER_LINK_PAD = 10;
+/** The padding of a key button before v15 (`WndDialog.cpp:773`, v5 the same). */
+export const KEY_PAD_EARLY = 20;
 
 /** The extra pixels below a text line (`TextOut_EditString(.., nLineSpace = 6)`, `GetMaxHeight() + 6`). */
 export const LINE_SPACE = 6;
@@ -44,13 +46,15 @@ export interface WordRect {
 /**
  * `MakeKeyButton`: the key buttons flow left to right inside `area` (`WIDC_CUSTOM2`), each as wide as its word plus 16 px,
  * wrapping at the right edge; the "New quest" / "Current quest" pseudo buttons start a new row the first time one of them is
- * placed (`bQuestButtonLinefeedSwitch`).
+ * placed (`bQuestButtonLinefeedSwitch`). `early` (before v15): 20 px, no quest buttons, and the hit rect reaches into the line
+ * space. KEEP-QUIRK: its bottom is `y * size.cy + dwMaxHeight`, so it gets 6 px lower with every row.
  */
 export function layoutKeyButtons(
   words: readonly string[],
   area: Rect,
   m: Measure,
   isQuestWord: (word: string) => boolean,
+  early = false,
 ): WordRect[] {
   const pitch = m.cell + LINE_SPACE;
   const out: WordRect[] = [];
@@ -58,22 +62,23 @@ export function layoutKeyButtons(
   let y = 0;
   let linefeed = false;
   for (const word of words) {
-    const cx = m.width(word) + KEY_PAD;
+    const cx = m.width(word) + (early ? KEY_PAD_EARLY : KEY_PAD);
     const cy = m.cell;
-    let rect: Rect = {
+    const at = (): Rect => ({
       l: area.l + x,
       t: area.t + y * pitch,
       r: area.l + x + cx,
-      b: area.t + y * pitch + cy,
-    };
+      b: area.t + (early ? y * cy + pitch : y * pitch + cy),
+    });
+    let rect = at();
     if (rect.r > area.r) {
       x = 0;
       y += 1;
-      rect = { l: area.l, t: area.t + y * pitch, r: area.l + cx, b: area.t + y * pitch + cy };
-    } else if (isQuestWord(word) && !linefeed) {
+      rect = at();
+    } else if (!early && isQuestWord(word) && !linefeed) {
       x = 0;
       y += 1;
-      rect = { l: area.l, t: area.t + y * pitch, r: area.l + cx, b: area.t + y * pitch + cy };
+      rect = at();
       linefeed = true;
     }
     out.push({ word, rect });
@@ -96,7 +101,7 @@ export interface AnswerLayout {
 
 /**
  * `MakeAnswerButton` (only on the last page): the text links flow under the text, `lineCount` lines below `area.t`; the image
- * answers are centred in the area, `ANSWER_PITCH` apart, 20 px above its bottom. KEEP-QUIRK: the x position advances by 90 for
+ * answers are centred in the area, `ANSWER_PITCH` apart, 20 px above its bottom (10 px before v15: `early`). KEEP-QUIRK: the x position advances by 90 for
  * EVERY answer, a text link in between included, while the centring counts the image buttons only.
  */
 export function layoutAnswers(
@@ -104,6 +109,7 @@ export function layoutAnswers(
   lineCount: number,
   area: Rect,
   m: Measure,
+  early = false,
 ): AnswerLayout {
   const pitch = m.cell + LINE_SPACE;
   const yBegin = area.t + lineCount * pitch + pitch;
@@ -147,7 +153,7 @@ export function layoutAnswers(
         index,
         id: img.id,
         texture: img.texture,
-        rect: { l: ix, t: area.b - 20, r: ix + ANSWER_WIDTH, b: area.b + 10 },
+        rect: { l: ix, t: area.b - (early ? 10 : 20), r: ix + ANSWER_WIDTH, b: area.b + 10 },
       });
     }
     ix += ANSWER_PITCH;

@@ -35,6 +35,11 @@ export function hasOldQuestMarks(gameVersion: number): boolean {
   return gameVersion < 15;
 }
 
+/** The NPC conversation before `__IMPROVE_QUEST_INTERFACE` (v15): `APP_DIALOG`, offers as plain keys (server: `early::old_quest_dialogs`). */
+export function hasOldDialog(gameVersion: number): boolean {
+  return gameVersion < 15;
+}
+
 /** The v7 client features listed above exist. */
 export function hasV7Client(gameVersion: number): boolean {
   return gameVersion >= 7;

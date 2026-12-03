@@ -45,6 +45,8 @@ export interface DialogPage {
 export interface DialogView {
   /** Bumps with every change of the state. */
   readonly version: number;
+  /** Before v15 (`hasOldDialog`): the 2006 `APP_DIALOG`, without a group box, quest lists or a purple key. */
+  readonly early: boolean;
   /** The NPC object id; the window closes when it disappears (the feature does that). */
   readonly npcId: number;
   /** The portrait file (`char/char_x.tga`) or `null` when the NPC has none. */

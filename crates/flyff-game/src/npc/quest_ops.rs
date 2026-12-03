@@ -21,7 +21,7 @@ impl DialogHost<'_, '_> {
         use Helper as H;
         Ok(match h {
             H::LaunchQuest => {
-                flow::quest_end(self, 0, false)?;
+                flow::launch_quest(self)?;
                 0
             }
             H::GetQuestState => {

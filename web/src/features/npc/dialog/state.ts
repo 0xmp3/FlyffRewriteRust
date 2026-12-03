@@ -86,6 +86,8 @@ export function defineDialogStore(registry: StoreRegistry): DialogStore {
 
 /** What the reducers need from the rest of the client. */
 export interface DialogEnv {
+  /** The conversation before v15 (`hasOldDialog`). */
+  readonly early: boolean;
   /** The texts bundle (`TID_GAME_NEW_QUEST`, ...). */
   text(tid: number): string;
   /** The quest title and the level range of a quest id, `null` for an unknown quest (the quest data files are empty in V15). */
@@ -306,6 +308,8 @@ export function clickKey(
 ): ClickResult | null {
   const k = s.keys[index];
   if (!k) return null;
+  // before v15 a key is like an answer: `BeginText` and the request, the shown text stays
+  if (env.early) return requested(beginText(s), now, k);
   let n: DialogState = { ...s, selectedKey: index, title: k.word, say: false };
   n = beginText(n);
   const isNew = k.word === env.text(TID_GAME_NEW_QUEST);

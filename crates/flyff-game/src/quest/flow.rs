@@ -2,6 +2,10 @@
 //! 498-884): `LaunchQuest` = [`quest_end`] with quest 0, the predefined keys `QUEST_BEGIN`, `QUEST_BEGIN_YES`,
 //! `QUEST_BEGIN_NO`, `QUEST_END`, `QUEST_END_FAIL` and `QUEST_END_COMPLETE`.
 //!
+//! Before v15 ([`FlowHost::old_flow`]) the `#else` branches of the same functions run ([`quest_end_old`]; v5
+//! `ScriptLib.cpp:2130-2270` is the same): the running quests that end at this NPC come first, one per `__OK__`, then the
+//! offers: a single one begins at once, several become plain keys. There are no quest lists.
+//!
 //! The flows only *sequence* operations: lists and answers go out through [`FlowHost`] (the dialog host emits
 //! the `DialogOp`s and builds the player's [`QuestSubject`] for the condition questions), the rules come from
 //! [`QuestPredicates`]. [`NoQuestData`] knows no quest (the unit tests and the default of `NpcService`), so
@@ -116,6 +120,12 @@ pub trait FlowHost {
     fn predicates(&self) -> Arc<dyn QuestPredicates>;
     /// The quest book of the player (`None` without a player).
     fn book(&mut self) -> Option<&mut QuestBook>;
+    /// The conversation before `__IMPROVE_QUEST_INTERFACE` (v15).
+    fn old_flow(&self) -> bool;
+    /// The next running quest the old conversation looks at (an index into the active quests); `None` without a dialog.
+    fn quest_cursor(&mut self) -> Option<&mut usize>;
+    /// Op `add_key{title, key, 0, quest}` (`__AddQuestKey` before v15).
+    fn quest_key(&mut self, title: &str, key: &str, quest: u32);
     /// `can_begin(q, mode)`: builds the player's subject, asks the predicates and, when B0a failed and the message
     /// is due, sends `TID_GAME_LACKSPACE`. `false` without a player.
     fn can_begin(&mut self, q: u32, mode: PredicateMode) -> bool;
@@ -218,9 +228,82 @@ fn say_slots(host: &mut dyn FlowHost, q: u32, slots: &[usize]) {
     }
 }
 
+/// `LaunchQuest()`: the quest part of a conversation from its start.
+pub fn launch_quest(host: &mut dyn FlowHost) -> Result<(), HostError> {
+    if let Some(c) = host.quest_cursor() {
+        *c = 0;
+    }
+    quest_end(host, 0, false)
+}
+
+/// `__QuestEnd` before v15 (`ScriptHelper.cpp`, the `#else` branch). KEEP: the cursor is an index, so the quest after one that
+/// was just completed (and left the list) is skipped until the next conversation.
+fn quest_end_old(host: &mut dyn FlowHost) -> Result<(), HostError> {
+    let preds = host.predicates();
+    let npc_key = host.npc_key();
+    host.remove_all_key();
+    loop {
+        let Some(i) = host.quest_cursor().map(|c| {
+            let i = *c;
+            *c += 1;
+            i
+        }) else {
+            break;
+        };
+        let Some((q, state)) = host
+            .book()
+            .and_then(|b| b.doc.active.get(i))
+            .map(|r| (u32::from(r.quest_id), r.state))
+        else {
+            // past the end: the cursor stays there
+            if let Some(c) = host.quest_cursor() {
+                *c = i;
+            }
+            break;
+        };
+        if !preds.exists(q) || !preds.end_character_is(q, &npc_key) || state == super::QS_END {
+            continue;
+        }
+        if host.can_end(q) {
+            say_slots(host, q, &qsay::END_COMPLETE);
+            host.add_answer("__OK__", "QUEST_END_COMPLETE", 0, q);
+        } else {
+            say_slots(host, q, &qsay::END_FAILURE);
+            host.add_answer("__OK__", "QUEST_END", 0, q);
+        }
+        return host.run_key("#addKey", 0, 0);
+    }
+    let mut offers = Vec::new();
+    for q in preds.offered_by(&npc_key) {
+        let free = host
+            .book()
+            .is_some_and(|b| b.find(q).is_none() && !b.is_complete(q));
+        if free && host.can_begin(q, PredicateMode::List) {
+            offers.push(q);
+        }
+    }
+    if let [only] = offers.as_slice() {
+        quest_begin(host, *only)?;
+    } else {
+        for q in &offers {
+            host.quest_key(&preds.title(*q), "QUEST_BEGIN", *q);
+        }
+        let greeting = if offers.is_empty() {
+            "#noQuest"
+        } else {
+            "#yesQuest"
+        };
+        host.run_key(greeting, 0, 0)?;
+    }
+    host.run_key("#addKey", 0, 0)
+}
+
 /// `LaunchQuest()` is `quest_end(host, 0, false)`; `QUEST_END` and `QUEST_END_FAIL` arrive with the quest id
 /// (`butt_ok` is the second). Plan/20 §9.8.
 pub fn quest_end(host: &mut dyn FlowHost, q: u32, butt_ok: bool) -> Result<(), HostError> {
+    if host.old_flow() {
+        return quest_end_old(host);
+    }
     let preds = host.predicates();
     let npc_key = host.npc_key();
     host.remove_all_key();
@@ -297,6 +380,10 @@ pub fn quest_begin(host: &mut dyn FlowHost, q: u32) -> Result<(), HostError> {
     say_slots(host, q, &qsay::BEGIN);
     host.add_answer("__YES__", "QUEST_BEGIN_YES", 0, q);
     host.add_answer("__NO__", "QUEST_BEGIN_NO", 0, q);
+    if host.old_flow() {
+        host.remove_all_key();
+        host.run_key("#addKey", 0, 0)?;
+    }
     host.run_key("#questBegin", 0, i64::from(q))
 }
 
@@ -318,9 +405,11 @@ pub fn quest_begin_yes(host: &mut dyn FlowHost, q: u32) -> Result<(), HostError>
     }
     host.say_quest(q, qsay::BEGIN_YES);
     host.run_quest(q);
-    host.remove_all_key();
-    host.run_key("#addKey", 0, 0)?;
-    build_lists(host, false);
+    if !host.old_flow() {
+        host.remove_all_key();
+        host.run_key("#addKey", 0, 0)?;
+        build_lists(host, false);
+    }
     host.run_key("#questBeginYes", 0, i64::from(q))
 }
 

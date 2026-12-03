@@ -34,6 +34,14 @@ pub const V9: u32 = 9;
 /// The first version of the twelfth update: the lord.
 pub const V12: u32 = 12;
 
+/// The first version of the fifteenth update: `__IMPROVE_QUEST_INTERFACE`.
+pub const V15: u32 = 15;
+
+/// The quest conversation before `__IMPROVE_QUEST_INTERFACE` (v15): running quests first, offers as plain keys, no quest lists.
+pub fn old_quest_dialogs(game_version: u32) -> bool {
+    game_version < V15
+}
+
 /// The first version of the thirteenth update: `__EXT_ENCHANT`.
 pub const V13: u32 = 13;
 

@@ -39,6 +39,7 @@ export const V6_WINDOWS = new Map([
   ['APP_HELPER_FAQ', 'APP_HELPER_FAQ'],
   ['APP_HELPER_TIP', 'APP_HELPER_TIP'],
   // dialogs of the same shape, or nearly, with other texts; only those whose January texts are complete
+  ['APP_DIALOG', 'APP_DIALOG_EX'], // the conversation with an NPC; its art (WndDialog.tga) is the same file in V15
   ['APP_SHOPEX', 'APP_SHOPEX'],
   ['APP_BEAUTY_SHOP', 'APP_BEAUTY_SHOP_EX'],
   ['APP_CONFIRM_BUYEX', 'APP_CONFIRM_BUYEX'],

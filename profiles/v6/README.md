@@ -127,6 +127,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     2006 name 44 topics differently in English: the converter pairs them by their Korean names (8 of 322 stay without a topic). V15's own files have the same fault in 59 places; left, as the original.
     The dialogs with January texts (`lib/windows.mjs`: buy, sell, drop, trade, party, friend, duel, guild war..., the shop): only those whose English is complete. Kept from V15: `APP_DELETE_CHAR` (garbled
     English) and every window without English texts. Not for v6: server selection (one server), web shop, premium sale warning, mail (no NPC offers it).
+    **The conversation with an NPC** (`APP_DIALOG`, 512 x 272, under the id of V15's `APP_DIALOG_EX`; `hasOldDialog`, server `early::old_quest_dialogs`; bot test `v6_quest_dialog`, scenario `dialog-v6`): the flow
+    before `__IMPROVE_QUEST_INTERFACE` (v15). The running quests that end at this NPC come first, one per Ok ("not enough..." or the hand-in); then the offers: a single one begins at once, several are plain keys. No New / Current
+    Quest lists, no offers for a later level. Kept from the original: two offers of the same title show as one key (Mikyel's 2001 and 2002), and after a hand-in the next running quest is skipped until the next talk. Ours: the place in
+    the list is kept per player (the original shared it per NPC). The window is modal as in V15's pre-v15 code; v5's was not.
     **Quest marks** ("!" and "?" over the NPCs and on the minimap): on, a **developer decision** (2026-12-03, `hasQuestMarks`). The rule is the one before v15: grey "!" = a quest you cannot begin, orange "!" = a
     new one, grey "?" = in progress, orange "?" = to hand in; the art is January's. The evidence for and against: `notes/decisions.md`.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only

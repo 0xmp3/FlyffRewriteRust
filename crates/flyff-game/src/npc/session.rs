@@ -71,6 +71,9 @@ pub struct DialogSession {
     pub keys: Vec<Offer>,
     /// Answers and links of the last response.
     pub transient: Vec<Offer>,
+    /// Before v15: the next running quest the conversation looks at (`m_anGlobalVal[15]`, an index into the active
+    /// quests). FIX: per player; the original kept one per NPC, shared by everybody who talked to it.
+    pub quest_cursor: usize,
 }
 
 impl DialogSession {
@@ -82,6 +85,7 @@ impl DialogSession {
             seq: 0,
             keys: Vec::new(),
             transient: Vec::new(),
+            quest_cursor: 0,
         }
     }
 

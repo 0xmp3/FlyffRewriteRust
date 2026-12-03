@@ -277,12 +277,18 @@ impl<'a, 'b> DialogHost<'a, 'b> {
             self.refused("AddQuestKey", &key);
             return;
         }
-        self.push(Op::CurrQuest(pb::DialogKey {
+        let button = pb::DialogKey {
             word: title,
             key,
             param: 0,
             quest_id: q,
-        }));
+        };
+        // `FUNCTYPE_ADDKEY` before v15
+        self.push(if self.old_flow() {
+            Op::AddKey(button)
+        } else {
+            Op::CurrQuest(button)
+        });
     }
 
     fn remove_key(&mut self, args: &[HVal]) {
@@ -578,6 +584,25 @@ impl FlowHost for DialogHost<'_, '_> {
         let who = self.who?;
         let m = self.ctx.player_mut(who)?;
         m.player_mut().map(|p| &mut p.quests)
+    }
+
+    fn old_flow(&self) -> bool {
+        flyff_rules::early::old_quest_dialogs(self.ctx.cfg.rules.gameplay.game_version)
+    }
+
+    fn quest_cursor(&mut self) -> Option<&mut usize> {
+        let who = self.who?;
+        let p = self.ctx.player_mut(who)?.player_mut()?;
+        p.npc.dialog.as_mut().map(|s| &mut s.quest_cursor)
+    }
+
+    fn quest_key(&mut self, title: &str, key: &str, quest: u32) {
+        self.push(Op::AddKey(pb::DialogKey {
+            word: title.to_owned(),
+            key: key.to_owned(),
+            param: 0,
+            quest_id: quest,
+        }));
     }
 
     fn can_begin(&mut self, q: u32, mode: PredicateMode) -> bool {

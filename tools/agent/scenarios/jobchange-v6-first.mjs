@@ -3,7 +3,8 @@
 // the setup only (vagrant 15, no quests, empty bag, undying/onekill, teleports). The Acrobat is a regular quest chain:
 // `quest-run 53` .. `quest-run 56 --keep`. Run against the v6 profile (FLYFF_GAMEDATA=<repo>/.dev-v6/agent/gamedata).
 //
-//   node tools/agent/harness.mjs scenario jobchange-v6-first mercenary|assist|magician
+//   node tools/agent/harness.mjs scenario jobchange-v6-first mercenary|assist|magician [--give]
+// --give: the quest items by /createitem instead of the hunt (the dialogs alone)
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadGamedata } from '../gamedata.mjs';
@@ -61,7 +62,7 @@ const CHAINS = {
   },
 };
 
-export default async function (h, { pos }) {
+export default async function (h, { pos, flags }) {
   const chain = CHAINS[pos[0]];
   if (!chain) throw new Error(`usage: jobchange-v6-first ${Object.keys(CHAINS).join('|')}`);
   const gd = loadGamedata();
@@ -141,6 +142,11 @@ export default async function (h, { pos }) {
     await act({ kind: 'key', index });
   };
   const hunt = async (mover, item, num) => {
+    if (flags?.give) {
+      await gm('createitem', item, num);
+      await sleep(800);
+      return step(`given ${num} ${gd.items[item]?.name ?? item}`, { have: await invCount(item) });
+    }
     const drops = (gd.quests[chain.quest].quest_items ?? []).filter((d) => d.item === item).map((d) => d.mover);
     const movers = mover ? [mover] : drops;
     if (!movers.length) throw new Error(`no quest drop of item ${item}`);
