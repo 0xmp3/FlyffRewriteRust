@@ -39,7 +39,14 @@ pub fn do_use_skill_point_ntf(skills: &SkillTable, skill_points: i32) -> pb::DoU
 /// of the job line. The skill shortcuts leave the taskbar (the whole `TaskBar` is sent) and `InitSkillPoint{points}`
 /// follows. `false` and nothing changed when a learned slot has no skill prop (the scroll is not consumed) or `m`
 /// is not a player.
+///
+/// Before v7 (skill EXP) always `false`: v5's reset (src:_Common/Mover.cpp:1296) put the skills to level 1 and their
+/// EXP into a pool (`m_dwSkillPoint`) the player spent again. We do not have the pool, and without it, or with the
+/// skill points of V15, the trained levels would simply be lost.
 pub fn init_skill_exp(m: &mut Mover, c: &StatsCore, out: &mut Out) -> bool {
+    if crate::skill::exp::enabled(c) {
+        return false;
+    }
     let job = m.mv.job;
     let Some(p) = m.player_mut() else {
         return false;

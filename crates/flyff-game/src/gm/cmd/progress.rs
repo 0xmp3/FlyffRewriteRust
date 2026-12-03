@@ -232,6 +232,11 @@ pub fn pk_param(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
 pub fn init_skill_exp(cx: &mut CmdCtx<'_, '_>, _args: &mut CmdArgs<'_>) -> CmdResult {
     let who = me(cx)?;
     let core = cx.svc.stats.handle();
+    if crate::skill::exp::enabled(&core) {
+        return Err(CmdError::Refused(
+            "no skill reset before v7: there are no skill points".to_owned(),
+        ));
+    }
     let mut out = Out::new();
     if let Some(m) = cx.ctx.worlds.player_mut(who.0) {
         crate::stats::skills::init_skill_exp(m, &core, &mut out);

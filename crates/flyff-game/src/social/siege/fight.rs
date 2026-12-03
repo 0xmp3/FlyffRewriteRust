@@ -1064,10 +1064,7 @@ impl LogoutHooks for SiegeLogout {
     fn is_chaotic(&self, ctx: &GameCtx<'_>, player: PlayerRef) -> bool {
         match self.inner.as_ref() {
             Some(i) => i.is_chaotic(ctx, player),
-            None => ctx
-                .player(player)
-                .and_then(|m| m.player())
-                .is_some_and(|p| p.pk.propensity > 0),
+            None => ctx.player(player).is_some_and(crate::combat::state::is_chaotic),
         }
     }
 }

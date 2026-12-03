@@ -226,7 +226,8 @@ export function selfOf(ctx: ClientContext): InputDeps['self'] {
       sitting,
       combat,
       mp: s.mp,
-      chaotic: s.pk.propensity > 0,
+      // before v8 a negative karma is chaotic
+      chaotic: s.pk.propensity > 0 || s.pk.karma < 0,
       guildId: rec.visual?.guild?.idGuild ?? 0,
     };
   };

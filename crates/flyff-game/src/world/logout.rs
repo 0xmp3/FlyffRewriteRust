@@ -82,11 +82,10 @@ pub trait LogoutHooks: Send {
         false
     }
 
-    /// Doc 17's `is_chaotic` (`pk_propensity > 0`, 16 §16).
+    /// Doc 17's `is_chaotic` (16 §16; before v8 a negative karma).
     fn is_chaotic(&self, ctx: &GameCtx<'_>, player: PlayerRef) -> bool {
         ctx.player(player)
-            .and_then(|m| m.player())
-            .is_some_and(|p| p.pk.propensity > 0)
+            .is_some_and(crate::combat::state::is_chaotic)
     }
 }
 
@@ -129,6 +128,9 @@ pub fn destroy_player(
     player: PlayerRef,
 ) -> Location {
     use LogoutStep as S;
+    // an EXP box being opened: the original let its timer run on and paid the owner after the next login, wherever it
+    // stood (`CCommonCtrl::Process` looks the owner up by id); here leaving gives the opening up like a movement does
+    ctx.worlds.cancel_ctrl_cool_time(player.0);
     hooks.step(S::GuildBuffs, svc, ctx, player);
     hooks.step(S::StopCollecting, svc, ctx, player);
     hooks.step(S::CloseMiniGame, svc, ctx, player);

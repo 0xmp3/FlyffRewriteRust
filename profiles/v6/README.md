@@ -186,6 +186,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - **Checked** in the real client: the six applet keys open nothing, start menu, options, inventory and marks (2 with the gate
     open at the same spot, 0 closed), penya on the ground. Scenarios `monster-speed`, `skill-exp-v6`, `level-cap-v6`,
     `early-death`, `dice-upgrade`, `teleport-back`, `vendor-early`, `pk-ctrl-hidden` pass. Most flags were not tried one by one.
+- **The skill reset** (scroll `II_SYS_SYS_SCR_RECCURENCE`, `/InitSkillExp`, the admin edit) does nothing on v6 and the scroll is kept: it gives back skill points, which came with v7. v5 put the skills to level 1
+  and their EXP into a pool to spend again; the pool is not built. Bot test `v6_skill_exp`.
 - **The EXP box** (`CI_EXPBOX`, before v9; server `world/ctrl/exp_box.rs`, client `features/hud/status/expBox.ts`): a death that cost EXP
   leaves a box where the character died, made at the lodestar revival or when a dead character leaves. 30 % of the loss, for its
   owner only, one click opens it in 10 s (the casting bar; moving gives it up), gone after 30 minutes or with a server restart. The
@@ -194,6 +196,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   remembers it and a video of about 2006 shows it in the Saint Morning arena. Data from V15 (converter): the `propCtrl.txt` and
   `mdlDyna.inc` rows, `Ctrl_GenGhost.o3d` and its texture. One difference: the owner and the time come with `SpawnCtrl`
   (fields 100, 101), not by a request; and the last steps to the box do not count as a movement (the server's character arrives first).
+  Logging out gives a running opening up (the original's server let it run on and paid at the next login; bot test `v6_leaving`).
   **Verified** with `scenario exp-box-v6` (two players, 2160 EXP lost, 648 back); a PK death's box seen in the audit log only.
 - **The world map (key M)**: V15's, as a convenience (the user's **developer decision**, 2026-12-02; the M-key map came with v7,
   in the v5 source M opens the Motion window). v6 has no continent outlines, so `convert.mjs` takes V15's
@@ -216,7 +219,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     moves one grade up. Recovery +1 per 120 / 12 / 6 s in the three semi-chaotic grades; chaotic grades never recover.
   - **A chaotic's death:** to a player (with `events.pk_cost`): `nDropGoldPercent` of the penya as a gold seed and
     `nDropItem` tries of `nDropPercent` (the first never a worn item), not for staff; any death: the EXP loss x0.7
-    (Glorious) .. x1.3 (Death); the revival goes to the only chaotic revival point, **Kebaras island**. Blinkwings do
+    (Glorious) .. x1.3 (Death); the revival (and a logout while dead) goes to the only chaotic revival point, **Kebaras island**. Blinkwings do
     not work there; the three key warps out (Key of Kebaras Island) were already implemented (ctrl `UA_ITEM`).
   - **NPCs:** shop prices x the grade's factors (x0.95 .. x5 buying, x1.05 .. x0.2 selling; Death cannot trade,
     `TID_PK_MARKETNOUSE`), the client shows the same prices; town guards (`MI_GUARDIAN`) attack karma -2000 and below,

@@ -256,7 +256,7 @@ fn apply(
             if !done {
                 return Err(fail(
                     AdminErrorCode::Internal,
-                    "a learned skill has no skill prop: the reset was refused",
+                    "the reset was refused: no skill points before v7, or a learned skill has no skill prop",
                 ));
             }
             out.flush(ctx, who.0);

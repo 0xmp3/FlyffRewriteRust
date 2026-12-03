@@ -159,3 +159,31 @@ async fn run() -> Result<()> {
     mark("relog");
     Ok(())
 }
+
+/// The skill reset is a rule of the skill points (v7): before, the scroll and `/InitSkillExp` change nothing.
+#[test]
+fn no_skill_reset() {
+    run_test(60, reset()).unwrap();
+}
+
+async fn reset() -> Result<()> {
+    use flyff_common::defs::item::II_SYS_SYS_SCR_RECCURENCE as SCROLL;
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.gm_level("Mercenary", 20, None).await?;
+    gm(&mut b, &format!("skilllevel {CLEANHIT} 6"), 10).await?;
+    gm(&mut b, &format!("createitem {SCROLL} 1"), 30).await?;
+    let scroll = b.items().find(SCROLL).expect("the scroll").obj_id();
+    b.use_item(scroll).await?;
+    gm(&mut b, "InitSkillExp", 30).await?;
+    b.leave(LeaveMode::CharSelect).await?;
+    b.enter_world().await?;
+    ensure!(
+        clean_hit(&b).0 == 6 && b.skills().points == 0,
+        "Clean Hit {:?}, {} points",
+        clean_hit(&b),
+        b.skills().points
+    );
+    ensure!(b.items().count_of(SCROLL) == 1, "the scroll was used up");
+    Ok(())
+}

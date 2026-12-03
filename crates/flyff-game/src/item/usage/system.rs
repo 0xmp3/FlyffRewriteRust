@@ -188,6 +188,8 @@ pub fn use_system(
                 FALLTHROUGH
             }
         }
+        // before v7 there are no skill points to give back (`stats::skills::init_skill_exp`): not usable, not consumed
+        II_SYS_SYS_SCR_RECCURENCE if crate::skill::exp::enabled(c) => Sys::NotYet,
         // the skill reset (`InitSkillExp`, 16 §12.3): all skills but the master and hero ones back to level 0, the
         // points refunded, `TaskBar` and `InitSkillPoint`; a missing skill prop leaves the scroll unused
         II_SYS_SYS_SCR_RECCURENCE => {

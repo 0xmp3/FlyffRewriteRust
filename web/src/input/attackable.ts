@@ -20,7 +20,7 @@ import type { ObjectInfo, SelfInfo } from './ports';
 /** What the predicate decides on. */
 export interface AttackerView {
   readonly flying: boolean;
-  /** `pk_propensity > 0`. */
+  /** `IsChaotic()`: `pk_propensity > 0`, before v8 a negative karma. */
   readonly chaotic: boolean;
 }
 

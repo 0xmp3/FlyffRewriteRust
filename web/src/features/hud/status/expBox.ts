@@ -13,12 +13,7 @@ import { RENDER_VIEW } from '../../../gen/sim/wire';
 import type { FeatureContext } from '../../common/module';
 import { addProbeMember } from '../../common/probe';
 import { formatTid } from '../../common/text';
-import {
-  COLOR_MONSTER,
-  GAUGE_TOP,
-  GAUGE_WIDTH,
-  type TargetFrameModel,
-} from '../targetFrame/model';
+import { COLOR_MONSTER, GAUGE_TOP, GAUGE_WIDTH, type TargetFrameModel } from '../targetFrame/model';
 
 /** `OBJSTA_STAND` of the move state (the low nibble). */
 const STATE_MOVE_MASK = 0xff;
@@ -65,6 +60,10 @@ export function registerExpBox(fc: FeatureContext): void {
     openings.set(ctx, { startMs: now, endMs: now + m.timeMs, stood: false });
   });
   fc.net.on('expBoxCoolTimeCancel', () => {
+    openings.delete(ctx);
+  });
+  // a new stay in a world: the server gave the opening up at the logout
+  fc.net.on('spawnSelf', () => {
     openings.delete(ctx);
   });
   ctx.tickSystems.register('hud.expBox', () => {
