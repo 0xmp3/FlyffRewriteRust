@@ -149,7 +149,8 @@ export function createDispatchGlue(deps: DispatchGlueDeps): DispatchGlue {
       const fx = peekFxRuntime(ctx)?.fx();
       const src = ctx.entities.self()?.objId;
       if (!fx || src === undefined) return null;
-      const handle = fx.sfx(XI_INT_INCHANT, { src });
+      // `CreateSfx(..., -1)`: repeats until `BaseMouseCursor` deletes it (the send or a cancel), V15 `WndField.cpp:2363`
+      const handle = fx.sfx(XI_INT_INCHANT, { src, nSec: -1 });
       return () => {
         fx.removeSfx(handle);
       };
