@@ -11,6 +11,7 @@ import { useSprite } from '../../../ui/controls/useSprite';
 import { MISSING } from '../../../ui/skin/images';
 import { spriteRect } from '../../../ui/skin/atlas';
 import type { UiApi } from '../../../ui';
+import { TARGET_BUFF_SIZE, type TargetBuffIcon } from '../../buffs/display';
 import {
   GAUGE_BACKGROUND,
   GAUGE_FILL,
@@ -139,6 +140,76 @@ function AtlasIcon({ css, x, y, scale }: { css: AtlasCss; x: number; y: number; 
   return <div style={style} data-testid="target-icon" />;
 }
 
+/** One buff of the target; alpha 192, below 20 s between 32 and 192 in steps of 6 a frame. */
+function BuffIconView({ ui, b }: { ui: UiApi | null; b: TargetBuffIcon }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [hover, setHover] = useState(false);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!ui) return undefined;
+    let live = true;
+    void ui.images.get(b.icon, 'exact').then((img) => {
+      if (live) setSrc(img === MISSING ? null : ui.images.url(b.icon, 'exact'));
+    });
+    return () => {
+      live = false;
+    };
+  }, [ui, b.icon]);
+  useEffect(() => {
+    if (!box || !b.flash) return undefined;
+    const a = box.animate([{ opacity: 192 / 255 }, { opacity: 32 / 255 }], {
+      duration: 450,
+      iterations: Infinity,
+      direction: 'alternate',
+    });
+    return () => {
+      a.cancel();
+    };
+  }, [box, b.flash]);
+  return (
+    <div
+      style={{ position: 'absolute', left: b.x, top: b.y, pointerEvents: 'auto' }}
+      data-testid="target-buff"
+      onMouseEnter={() => {
+        setHover(true);
+      }}
+      onMouseLeave={() => {
+        setHover(false);
+      }}
+    >
+      <div
+        ref={setBox}
+        style={{
+          width: TARGET_BUFF_SIZE,
+          height: TARGET_BUFF_SIZE,
+          opacity: 192 / 255,
+          backgroundImage: src === null ? undefined : `url("${src}")`,
+          backgroundSize: '100% 100%',
+        }}
+      />
+      {hover && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: TARGET_BUFF_SIZE + 2,
+            background: 'rgba(0,0,0,0.78)',
+            border: '1px solid rgba(255,255,255,0.55)',
+            padding: '3px 6px',
+            fontSize: FONT_PX,
+            lineHeight: `${String(FONT_PX + 4)}px`,
+            color: '#fff',
+            whiteSpace: 'pre',
+            zIndex: 1,
+          }}
+        >
+          {b.tip}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface TargetFrameProps {
   readonly state: TargetFrameState;
   /** The virtual viewport of the UI. */
@@ -220,6 +291,9 @@ export function TargetFrame({ state, viewport, scale, ui }: TargetFrameProps) {
           {m.gmLine}
         </div>
       )}
+      {m.buffs?.map((b) => (
+        <BuffIconView key={b.key} ui={ui} b={b} />
+      ))}
       {m.tooltip && (
         <div
           style={{

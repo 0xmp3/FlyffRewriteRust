@@ -37,7 +37,15 @@ import { petsOf } from '../pets/petsModule';
 import { activeTicketEnd } from '../tickets/active';
 import { createComposeEnv } from '../tooltip/env';
 import { type Buff, BuffSet, type BuffRules, remainOf } from './buffSet';
-import { buildHud, buildStatus, type DisplayEnv, PERMANENT_TIME, smRemaining } from './display';
+import {
+  buildHud,
+  buildStatus,
+  buildTargetBuffs,
+  type DisplayEnv,
+  PERMANENT_TIME,
+  smRemaining,
+  type TargetBuffIcon,
+} from './display';
 import { buildDurationRows, type DurationEnv } from './durations';
 import { expTooltip, hudTooltip, smTooltip, statusTooltip, type TooltipEnv } from './tooltips';
 import { BUFF_ITEM2, BUFF_SKILL } from './types';
@@ -75,6 +83,8 @@ export interface BuffsFeature {
   readonly durations: ViewSource<CommItemView>;
   /** The icons as the world strip draws them (tests, the probe). */
   hud(width: number): BuffHudView;
+  /** The icons under the target bar for this mover. */
+  targetIcons(objId: number, width: number): TargetBuffIcon[];
 }
 
 const features = new WeakMap<ClientContext, BuffsFeature>();
@@ -392,6 +402,8 @@ export const buffsModule: FeatureModule = {
     };
 
     const api: BuffsFeature = {
+      targetIcons: (objId, width) =>
+        buildTargetBuffs(display, setOf(objId, false)?.list() ?? [], width),
       own: () => own,
       of: (objId) => others.get(objId),
       has: (type, id) => own.has(type, id),

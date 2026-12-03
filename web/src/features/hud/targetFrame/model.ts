@@ -11,6 +11,7 @@ import {
   JOB_KNIGHT_HERO,
   JOB_KNIGHT_MASTER,
 } from '../../../gen/defs/job';
+import type { TargetBuffIcon } from '../../buffs/display';
 
 /** `AUTH_JOURNALIST` ('H') and `AUTH_GAMEMASTER` ('L'): `IsAuthHigher(x)` is `x <= authority`. */
 export const AUTH_JOURNALIST = 72;
@@ -111,6 +112,8 @@ export interface TargetFrameModel {
   readonly tooltip: { readonly name: string; readonly lines: readonly string[] } | null;
   /** The GM line under the gauge (vanilla frame, viewer GM). */
   readonly gmLine: string | null;
+  /** The buffs and debuffs of the target (`RenderMoverBuff`; the vanilla frame). */
+  readonly buffs?: readonly TargetBuffIcon[];
 }
 
 /** `200 * hp / maxHp` in integer arithmetic (`(__int64)`), clamped into the gauge. */

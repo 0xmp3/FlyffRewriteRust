@@ -294,6 +294,54 @@ function expIcon(env: DisplayEnv, own: readonly Buff[], kind: number): BuffIcon 
   };
 }
 
+// ---- the target's buffs ---------------------------------------------------------------------------------------------------------
+
+/** One icon of `RenderMoverBuff` under the target bar. */
+export interface TargetBuffIcon {
+  readonly key: string;
+  readonly icon: string;
+  readonly x: number;
+  readonly y: number;
+  /** Less than 20 s left: it blinks. */
+  readonly flash: boolean;
+  /** The name, then `mm:ss` left (no second line for a buff without an end). */
+  readonly tip: string;
+}
+
+export const TARGET_BUFF_SIZE = 24;
+
+/** `CWndWorld::RenderMoverBuff` (v5 `WndWorld.cpp:5288`, V15 `:10824`): 8 icons a row from `(width - 200) / 2 + 4, 44`. */
+export function buildTargetBuffs(
+  env: DisplayEnv,
+  buffs: readonly Buff[],
+  width: number,
+): TargetBuffIcon[] {
+  const out: TargetBuffIcon[] = [];
+  const left = Math.trunc((width - 200) / 2) - 20 + TARGET_BUFF_SIZE;
+  const now = env.now();
+  for (const b of buffs) {
+    const icon = buffIconPath(env, b);
+    const prop = buffProp(env, b);
+    if (!icon || !prop) continue;
+    const timed = b.total > 0 && prop.skill_time !== PERMANENT_TIME;
+    const sec = Math.max(0, Math.floor(remainOf(b, now) / 1000));
+    const two = (n: number): string => String(n).padStart(2, '0');
+    const time = timed
+      ? `
+${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}`
+      : '';
+    out.push({
+      key: buffIconKey(b),
+      icon,
+      x: left + (out.length % 8) * TARGET_BUFF_SIZE,
+      y: 44 + Math.floor(out.length / 8) * TARGET_BUFF_SIZE,
+      flash: timed && sec < 20,
+      tip: `${prop.name}${time}`,
+    });
+  }
+  return out;
+}
+
 // ---- the status window ---------------------------------------------------------------------------------------------------------
 
 /** The skill buffs of `APP_BUFF_STATUS` (an icon without a picture is skipped, and so is its slot). */

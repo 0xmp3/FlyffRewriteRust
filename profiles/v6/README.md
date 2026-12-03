@@ -420,6 +420,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - magic cast times as in v5 (`gameplay.v5_cast_times`, a developer decision of 2026-12-03 to see how it feels; `false` in `config.env`
     = V15's): the first casting motion, then half of the data's `dwSkillReady` (Heal + 0.3 s, Avalanche + 2 s). V15 takes a quarter
     with the motion in it. No casting bar for spells (v5 has one for items only). Bot test `v6_cast_times`, scenario `cast-times`.
+  - the target's buffs and debuffs are icons under its bar (`RenderMoverBuff`, v5 `WndWorld.cpp:5288`): 24 px, 8 a row, blinking below
+    20 s, name and time on hover. Only in the vanilla target frame (`additional_target_info = false`). Scenario `target-buffs`.
   - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
   - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
     without v9's 10 % cut.

@@ -113,6 +113,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `select-tooltip` (both versions): the tooltip of the character selection, the name in colour and the stats. Looks only.
 - `click-target` (both versions): a click on a second monster during the auto-attack (v6: selected, the attack stops; V15: queued), and the battle music (v6: plays; V15: off by default). About 30 s.
 - `cast-times` (v6): a Heap Up in the real client: the moments of the client's and the server's effect, and a picture during the cast. Rebuilds the character. About 20 s.
+- `target-buffs` (v6; V15 with `--none`): Holy Cross on a Giant Aibatt, the icon under the target bar. Rebuilds the character. About 30 s.
 - `guard-chaotic-v6` (v6): a guard by GM command: a normal character cannot hit it, a chaotic one (karma -2050) can. About 25 s.
 - `bank-v6` (v6): the bank's password windows, refusals, the bank beside the inventory, 100 penya in. VSixTest fetches a fresh character that the scenario makes and deletes on
   PkVictim's account (its password is still "0000"). About 40 s.

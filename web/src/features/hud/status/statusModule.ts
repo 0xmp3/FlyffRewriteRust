@@ -11,6 +11,7 @@ import { statInputOf } from '../../../game/rules/selfStats';
 import type { SpawnPlayer } from '../../../gen/proto/flyff/v1/world_pb';
 import { type FeatureModule, fullUi } from '../../common/module';
 import { addProbeMember } from '../../common/probe';
+import { buffsOf } from '../../buffs/buffsModule';
 import { formatTid } from '../../common/text';
 import { expBoxFrame, registerExpBox } from './expBox';
 import { sendExpStop } from './senders';
@@ -130,7 +131,10 @@ export const statusModule: FeatureModule = {
             ? ''
             : formatTid(fc.texts, TID_GAME_SELECT_OBJECT_INFORMATION_MONSTER, [t.hp, t.maxHp]),
       };
-      target.set(targetFrameModel(input, env));
+      const model = targetFrameModel(input, env);
+      // the vanilla frame draws them; the source of the `__ADDITIONAL_TARGET_INFO` frame is not at hand, so that one stays as it was
+      const buffs = env.additional ? [] : (buffsOf(ctx)?.targetIcons(id, width) ?? []);
+      target.set(model && buffs.length > 0 ? { ...model, buffs } : model);
     };
 
     let last = Number.NEGATIVE_INFINITY;
