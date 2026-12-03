@@ -110,6 +110,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   are the bot test `tests/tests/v6_durability.rs`.
 - `collector-v6` (v6): a MineCatcher by GM command, killed; the tool in the hand, the click on the corpse, the motion, one Mineral a second, the effect and
   the shrinking (shots), walking ends it. The rules are the bot test `tests/tests/v6_collector.rs`.
+- `select-tooltip` (both versions): the tooltip of the character selection, the name in colour and the stats. Looks only.
 - `guard-chaotic-v6` (v6): a guard by GM command: a normal character cannot hit it, a chaotic one (karma -2050) can. About 25 s.
 - `bank-v6` (v6): the bank's password windows, refusals, the bank beside the inventory, 100 penya in. VSixTest fetches a fresh character that the scenario makes and deletes on
   PkVictim's account (its password is still "0000"). About 40 s.

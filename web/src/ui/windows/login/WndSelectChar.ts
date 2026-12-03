@@ -126,6 +126,7 @@ export class WndSelectChar extends WndNeuz {
       // the slot hit area: clicks and the hover tooltip
       const hit = new Static();
       this.addControl(hit, ID_HIT + i, r, 0);
+      hit.toolTipMarkup = true; // the name in colour
       this.#hits.push(hit);
     }
     this.moveParentCenter();

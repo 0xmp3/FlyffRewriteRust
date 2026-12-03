@@ -34,7 +34,7 @@ import { type Rect, rectContains } from '../layout/geometry';
 import type { UiHost } from '../host';
 import { FONT, lineHeight } from '../text/fonts';
 import { layoutRich, type RichLine, textExtent } from '../text/layout';
-import { DEFAULT_TEXT_COLOR, plainRuns, type RichRun } from '../text/markup';
+import { DEFAULT_TEXT_COLOR, parseMarkup, plainRuns, type RichRun } from '../text/markup';
 import type { WindowManager, WindowManagerEvent } from '../wm/WindowManager';
 import type { WndBase } from '../wnd/WndBase';
 import { Observable } from '../wnd/observable';
@@ -390,7 +390,8 @@ export class TooltipService {
         this.cancel();
         const t = e.target;
         if (t && t.toolTip !== '' && !this.#wm.isDraggingShortcut()) {
-          this.put(t, t.toolTip, t.getScreenClientRect(), t.toolTipPos);
+          const text = t.toolTipMarkup ? parseMarkup(t.toolTip) : t.toolTip;
+          this.put(t, text, t.getScreenClientRect(), t.toolTipPos);
         }
         return;
       }

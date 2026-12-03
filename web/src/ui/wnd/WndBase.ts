@@ -57,6 +57,8 @@ export abstract class WndBase {
   focusChild: WndBase | null = null;
   /** `m_strToolTip` / `m_nToolTipPos`. */
   toolTip = '';
+  /** The tooltip has markup (`#b#cAARRGGBB...`, the `CEditString` path); a plain one is literal text. */
+  toolTipMarkup = false;
   toolTipPos: ToolTipPos = 0;
   /** A process-unique id (React keys, debugging); assigned by `create()`. */
   uid = 0;

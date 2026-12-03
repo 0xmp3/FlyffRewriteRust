@@ -186,6 +186,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - **Checked** in the real client: the six applet keys open nothing, start menu, options, inventory and marks (2 with the gate
     open at the same spot, 0 closed), penya on the ground. Scenarios `monster-speed`, `skill-exp-v6`, `level-cap-v6`,
     `early-death`, `dice-upgrade`, `teleport-back`, `vendor-early`, `pk-ctrl-hidden` pass. Most flags were not tried one by one.
+- **The tooltip of the character selection** names the stats STR / STA / DEX / INT, a marked **text patch** (the user's decision of 2026-12-03, `CLIENT_TEXTS` in `convert.mjs`, in the report under
+  `textPatches`): so do the other windows of the same client. Its own English text was Power / Strength / Alacrity / Intelligence. Scenario `select-tooltip`.
 - **The skill reset** (scroll `II_SYS_SYS_SCR_RECCURENCE`, `/InitSkillExp`, the admin edit) does nothing on v6 and the scroll is kept: it gives back skill points, which came with v7. v5 put the skills to level 1
   and their EXP into a pool to spend again; the pool is not built. Bot test `v6_skill_exp`.
 - **The EXP box** (`CI_EXPBOX`, before v9; server `world/ctrl/exp_box.rs`, client `features/hud/status/expBox.ts`): a death that cost EXP
@@ -261,7 +263,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     (v5 lost it on relog); `TID_PK_POINT_DIFFER` gets the coordinates only (its English text has no slot for the world
     name v5 passed first). Server `combat/pvp/bounty.rs`, wire `Wanted*` (ext 0xFE000044-4A), client
     `features/pvp/bounty` and `ui/windows/bounty` (the three v6 layouts; the board rows drawn like the housing lists).
-  - **The trial is switched off in this profile** (`FLYFF__GAMEPLAY__KARMA_TRIAL=false`, a **developer decision** of 2026-12-03, on trial itself until the user has played it; `true` brings it back):
+  - **The trial is switched off in this profile** (`FLYFF__GAMEPLAY__KARMA_TRIAL=false`, a **developer decision** of 2026-12-03, confirmed in game by the user; the reason is not its rules: it is only half built, the debuff is not shown properly; to be finished later; `true` brings it back):
     no offer, the request is refused, a trial that still runs ends at the next login without the karma. A chaotic's ways back are then the Kebaras quests and killing chaotics; the Scroll of
     Forgiveness is a cash item that no shop, drop or dialog of the data gives. Bot test `v6_trial` (`switched_off`), scenario `trial-offer-v6`. The rest of this entry is the trial when it is on.
   - **The trial** (`RECOVERCHAO_MODE`, "시련"; in the 2006 client: its window, texts and the four "P.K penalty"

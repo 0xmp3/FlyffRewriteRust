@@ -260,10 +260,31 @@ const alignHelp = (rel, text) => {
   }
   return lines.join('\n');
 };
+// Marked text patches (the user's decision of 2026-12-03): the stats in the tooltip of the character selection as the other windows of the
+// January 2006 client name them (TID_TOOLTIP_STR ...). Its own English there is an odd translation ("Strength" is the stamina); V15
+// has Strength / Stamina / Dexterity / Intelligence
+const CLIENT_TEXTS = {
+  TID_GAME_TOOL_EX_STR: ['Power : %d', 'STR : %d'],
+  TID_GAME_TOOL_EX_STA: ['Strength : %d', 'STA : %d'],
+  TID_GAME_TOOL_EX_DEX: ['Alacrity : %d', 'DEX : %d'],
+  TID_GAME_TOOL_EX_INT: ['Intelligence : %d', 'INT : %d'],
+};
+const patchClientTexts = (text) => {
+  const textPatches = [];
+  for (const [id, [from, to]] of Object.entries(CLIENT_TEXTS)) {
+    const re = new RegExp(String.raw`^(${id}[ \t][^{]*\{[^}]*?LANG_ENG[ \t]+)([^\r\n]*)`, 'm');
+    const v6 = re.exec(text)?.[2].trim();
+    if (v6 !== from) throw new Error(`textClient.inc ${id}: the text patch expects "${from}", the v6 data has "${v6}"`);
+    text = text.replace(re, (_, head) => head + to);
+    textPatches.push({ id, from, to, why: 'the names the other windows use' });
+  }
+  return { text, textPatches };
+};
 for (const rel of blocks) {
   const { text: raw, bom } = read(join(V6, rel));
   // `/* 20040506 */LANG_KOR ...`: a comment in front of a language line hid it (faq.inc, instantHelp.inc)
-  const text = alignHelp(rel, raw).replace(/^([ \t]*)\/\*[^\n]*?\*\/(?=LANG_)/gm, '$1');
+  const aligned = alignHelp(rel, raw).replace(/^([ \t]*)\/\*[^\n]*?\*\/(?=LANG_)/gm, '$1');
+  const { text, textPatches } = /^textClient\.inc$/i.test(rel) ? patchClientTexts(aligned) : { text: aligned };
   const t = new StringTable(`${stemOf(rel)}_INC`, tableFile(rel));
   let converted = rewriteQuoted(rewriteBlocks(text, t), t);
   if (/^textClient\.inc$/i.test(rel)) {
@@ -295,7 +316,7 @@ for (const rel of blocks) {
   write(join(OUT, rel), converted, bom);
   t.save(OUT);
   tables.push(t);
-  report.scripts.push({ file: rel, form: 'block', keys: t.rows.length, missingEnglish: t.missingEnglish });
+  report.scripts.push({ file: rel, form: 'block', keys: t.rows.length, missingEnglish: t.missingEnglish, ...(textPatches ? { textPatches } : {}) });
 }
 const v15Strings = [];
 // the texts of the 2006 windows go to the end of V15's resData.txt.txt: the server reads a fixed list of tables (flyff-script strings.rs)
