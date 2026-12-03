@@ -40,6 +40,7 @@ export const V6_WINDOWS = new Map([
   ['APP_HELPER_TIP', 'APP_HELPER_TIP'],
   // dialogs of the same shape, or nearly, with other texts; only those whose January texts are complete
   ['APP_SHOPEX', 'APP_SHOPEX'],
+  ['APP_BEAUTY_SHOP', 'APP_BEAUTY_SHOP_EX'],
   ['APP_CONFIRM_BUYEX', 'APP_CONFIRM_BUYEX'],
   ['APP_CONFIRM_SELL', 'APP_CONFIRM_SELL'],
   ['APP_CONFIRM_TRADE', 'APP_CONFIRM_TRADE'],
@@ -109,9 +110,22 @@ const V15_ENGLISH = {
 /** Controls V15's ResData.h does not know and nothing draws: an empty picture for a cash shop banner. */
 const DROPPED = { APP_PIERCING: ['WIDC_COMMER_BANNER3'] };
 
+/** Placeholders of a 3-D picture that v6 writes as statics: the client finds its canvases by `WTYPE_CUSTOM`, as V15 has them. */
+const CANVASES = { APP_BEAUTY_SHOP: ['WIDC_CUSTOM5', 'WIDC_CUSTOM6'] };
+
 /** The block of `app` with the tables above applied. */
 function adapt(app, block) {
   let out = block.replace(/\bWIDC_MOUSE_(?:HIGH|MID|LOW)\b/g, (id) => V15_IDS[id]);
+  if (app === 'APP_BEAUTY_SHOP') {
+    // "Total Price :" is wider in our font than its 60 px: up to the field
+    const wide = out.replace(/(WTYPE_STATIC WIDC_STATIC7 "" \S+ 218 278) 278 /, '$1 292 ');
+    if (wide === out) throw new Error('resdata.inc APP_BEAUTY_SHOP: the total caption has changed');
+    out = wide;
+  }
+  for (const id of CANVASES[app] ?? []) {
+    if (!out.includes(`WTYPE_STATIC ${id} `)) throw new Error(`resdata.inc ${app}: no static ${id}`);
+    out = out.replace(`WTYPE_STATIC ${id} `, `WTYPE_CUSTOM ${id} `);
+  }
   for (const id of DROPPED[app] ?? []) {
     // the control's line and its two `{ ... }` groups (title, tooltip)
     const cut = out.replace(new RegExp(`^[ \\t]*WTYPE_\\w+ +${id}\\b[^\\n]*\\n(?:\\s*\\{[^}]*\\}){2}[ \\t]*\\n`, 'm'), '');

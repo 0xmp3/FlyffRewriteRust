@@ -120,6 +120,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     leaves for everybody, no sale lines, "PkVictimsay :" as v5 wrote it). Their art is V15's: January's has the Korean title painted in, else the same pixels. The stack counts are blue.
     The shop opens the inventory beside it (both versions, as in the original). Left as in V15: the title rules (v5: up to 37 characters, no forbidden names), and v5's client refused cash shop
     items here ("You can not trade a pay item."), which V15 commented out.
+    The hair shop (scenario `beauty-v6`, bot test `v6_hair_shop`): `APP_BEAUTY_SHOP` (416 x 368) under the id of V15's successor `APP_BEAUTY_SHOP_EX`. The arrows change the style, three painted colour
+    bars (0.3 to 1.0 of a channel), no confirmation box, plain digits (v5 `CWndBeautyShop`). Prices before v8 (`hair_cost`; v5 `CMover::GetHairCost`): styles 1-5 2 500, others 4 000; a colour 13 penya
+    per step up and 7 per step down in each channel. Our own: the caption "Total Price :" is 14 px wider than in 2006, it was cut off; an unchanged look is not sent.
     Help, FAQ and Tip (scenario `help-v6`; new on both versions, the start menu entries led nowhere): 2006 sizes (496 x 352), the question in its own field. `help.inc` and `treeHelp.inc` of January
     2006 name 44 topics differently in English: the converter pairs them by their Korean names (8 of 322 stay without a topic). V15's own files have the same fault in 59 places; left, as the original.
     The dialogs with January texts (`lib/windows.mjs`: buy, sell, drop, trade, party, friend, duel, guild war..., the shop): only those whose English is complete. Kept from V15: `APP_DELETE_CHAR` (garbled
@@ -157,7 +160,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 - **Faces and hairs by version** (`flyff_rules::appearance::appearance_limits`): v6 has 5 head models per sex
   (`Part_femaleHead01-05.o3d`) and its header says `MAX_BASE_HAIR 5`, `MAX_HAIR 10`, `MAX_HEAD 5`, so creation
   offers 5 hairs and 5 faces (the lobby refuses more; `creationMeshes` in `charCreateController.ts`) and the face
-  shop refuses a face from 5 (no v6 NPC offers the hair or face shop anyway). Before this, creation offered V15's
+  shop refuses a face from 5 (no v6 NPC offers the face shop; the hair shop is at Iske in Flaris and Ann in Saint Morning). Before this, creation offered V15's
   11 faces and faces 6-11 rendered blank; the test character's face 11 was set to 5 in `.dev-v6/data/flyff.db`.
 - **Switched off: what came after v6.** Two places:
   - *Code, by `gameplay.game_version`* (`web/src/game/versionFeatures.ts`): before v7 (the quest marks are on, see there)

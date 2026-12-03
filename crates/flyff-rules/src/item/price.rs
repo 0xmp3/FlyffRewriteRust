@@ -155,8 +155,31 @@ pub fn mail_storage_fee(cost: i32, elapsed_s: i64) -> i32 {
 /// `CMover::GetHairCost` (src:_Common/Mover.cpp:651-690): the current look is `cur_mesh` and the stored
 /// colour `cur_rgb` (bytes). The stored colour is first converted through the original's float path
 /// (`byte / 255.0f * 255`, truncated, so some bytes change by one), then compared with the requested one.
-pub fn hair_cost(cur_mesh: u32, cur_rgb: [u8; 3], rgb: [u8; 3], hair: u8) -> i32 {
+///
+/// Before v8 (the `#else` of `__CSC_VER8_4`, the same in v5 `Mover.cpp:461`) a colour costs 13 penya a step up and 7 a step down in
+/// each channel, the styles 1 to 5 cost 2 500 and the others 4 000.
+pub fn hair_cost(
+    game_version: u32,
+    cur_mesh: u32,
+    cur_rgb: [u8; 3],
+    rgb: [u8; 3],
+    hair: u8,
+) -> i32 {
     let original = cur_rgb.map(hair_color_roundtrip);
+    if crate::early::before_v8(game_version) {
+        let color: i32 = std::iter::zip(rgb, original)
+            .map(|(new, old)| {
+                let d = i32::from(new) - i32::from(old);
+                if d >= 0 { d * 13 } else { -d * 7 }
+            })
+            .sum();
+        let mesh = match hair {
+            _ if cur_mesh == u32::from(hair) => 0,
+            0..=4 => 2_500,
+            _ => 4_000,
+        };
+        return color + mesh;
+    }
     let color = if rgb != original { HAIRCOLOR_COST } else { 0 };
     // `m_dwHairMesh + 1 != nHair + 1`
     let mesh = if cur_mesh.wrapping_add(1) != u32::from(hair) + 1 {

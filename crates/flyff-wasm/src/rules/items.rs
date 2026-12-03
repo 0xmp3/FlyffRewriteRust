@@ -513,7 +513,8 @@ impl RulesCore {
             (i.cur_color >> 8) as u8,
             i.cur_color as u8,
         ];
-        f64::from(hair_cost(i.cur_mesh, cur, i.rgb, i.hair))
+        let version = self.cfg.game_version;
+        f64::from(hair_cost(version, i.cur_mesh, cur, i.rgb, i.hair))
     }
 
     /// `tradeable(input)`: `0` when the item may be put into a trade or a stall, else the `TID_*` of the

@@ -150,6 +150,8 @@ export function registerBeauty(fc: FeatureContext, menu: MenuFeature): BeautyFea
   };
 
   const selfVisual = () => ctx.entities.self()?.visual;
+  /** The shop before `__CSC_VER8_4` (v8). */
+  const early = (): boolean => ctx.features.gameplay.game_version < 8;
   const current = () => {
     const v = selfVisual();
     return {
@@ -181,6 +183,7 @@ export function registerBeauty(fc: FeatureContext, menu: MenuFeature): BeautyFea
     const d = hair.draft;
     return {
       version,
+      early: early(),
       mesh: d.mesh,
       meshCount: HAIR_MESHES,
       rgb: d.rgb,
@@ -273,7 +276,8 @@ export function registerBeauty(fc: FeatureContext, menu: MenuFeature): BeautyFea
 
   const hairActions: HairShopActions = {
     step(delta) {
-      hair = { ...hair, draft: stepPage(hair.draft, delta) };
+      const draft = stepPage(hair.draft, delta);
+      hair = { ...hair, draft: early() ? { ...draft, mesh: draft.page } : draft };
       publish();
     },
     pick(mesh) {
@@ -314,6 +318,10 @@ export function registerBeauty(fc: FeatureContext, menu: MenuFeature): BeautyFea
       const cost = hairView.get().total;
       if (cost <= 0) {
         shop();
+        return;
+      }
+      if (early()) {
+        send(); // v5 `WIDC_OK` sends at once
         return;
       }
       openPaidConfirm('hair', cost, send);

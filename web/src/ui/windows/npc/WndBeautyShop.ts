@@ -9,6 +9,8 @@
 //     own mover (doc 41 presets `beautyHair` and `hairKind`, `previews.port`); the draft's model turns (`RotationY( g_tmCurrent / 1000 )`) and
 //     a selected card gets a translucent yellow fill above its preview. Without previews the cards show a swatch of the colour;
 //   * in coupon mode the title carries `TID_GAME_NOWUSING_COUPON`; the window opens next to the inventory.
+// Before v8 (`view.early`; v5 `CWndBeautyShop`, the 2006 `APP_BEAUTY_SHOP`, 416 x 368, under the id of `APP_BEAUTY_SHOP_EX`): no cards and no edits, the arrows
+// change the style, the colours are three bars of the picture (`EarlyColorBar`) with a knob each and a paler one at the colour the player has; plain digits.
 // Destroying the window in any way calls `actions.closed()` once (the draft is dropped).
 
 import {
@@ -37,6 +39,7 @@ import {
 import { TID_GAME_NOWUSING_COUPON } from '../../../gen/defs/text';
 import type { Button } from '../../controls/Button';
 import type { EditCtrl } from '../../controls/EditCtrl';
+import { SpriteLayer, type SpriteEntry } from '../../controls/SpriteLayer';
 import type { Static } from '../../controls/Static';
 import type { Shortcut } from '../../dnd/shortcut';
 import { EBS_NUMBER, WSS_MONEY, Wnm } from '../../layout/styles';
@@ -45,6 +48,7 @@ import { WndNeuz } from '../../wnd/WndNeuz';
 import type { PreviewHandleLike } from '../login/ports';
 import { placeBesideInventory, turntableDegrees } from './shopLayout';
 import { BeautyCard } from './BeautyCard';
+import { barFraction, EarlyColorBar } from './EarlyColorBar';
 import { ChannelSlider } from './ChannelSlider';
 import type {
   BeautyPreviews,
@@ -65,6 +69,13 @@ export interface HairShopDeps {
 const CARD_IDS = [WIDC_CUSTOM1, WIDC_CUSTOM2, WIDC_CUSTOM3, WIDC_CUSTOM4] as const;
 const SLIDER_IDS = [WIDC_CUSTOM_R, WIDC_CUSTOM_G, WIDC_CUSTOM_B] as const;
 const EDIT_IDS = [WIDC_EDIT1, WIDC_EDIT2, WIDC_EDIT3] as const;
+/** The bars of 2006 in the client (`m_ColorRect`, 22 px higher as `OnMouseWndSurface` takes them) and the knob (`yellowbuttten.tga`, 11 x 11, 2 px lower). */
+const EARLY_BARS = [
+  { l: 44, t: 229, r: 162, b: 245 },
+  { l: 44, t: 250, r: 162, b: 265 },
+  { l: 44, t: 271, r: 162, b: 285 },
+] as const;
+const KNOB = { path: 'theme/yellowbuttten.tga', size: 11 } as const;
 const SLIDER_COLORS = ['#e04040', '#40b040', '#4060e0'] as const;
 
 /** `0xRRGGBB` of a draft colour. */
@@ -82,6 +93,7 @@ export class WndBeautyShop extends WndNeuz {
   #style: Static | null = null;
   #color: Static | null = null;
   #total: Static | null = null;
+  #knobs: SpriteLayer | null = null;
   #view: HairShopView | null = null;
   #off: (() => void) | null = null;
   #closedNotified = false;
@@ -144,7 +156,8 @@ export class WndBeautyShop extends WndNeuz {
     this.#style = this.getDlgItem<Static>(WIDC_STATIC1);
     this.#color = this.getDlgItem<Static>(WIDC_STATIC2);
     this.#total = this.getDlgItem<Static>(WIDC_COST);
-    for (const s of [this.#style, this.#color, this.#total]) s?.addWndStyle(WSS_MONEY);
+    const early = this.#deps.view.get().early;
+    if (!early) for (const s of [this.#style, this.#color, this.#total]) s?.addWndStyle(WSS_MONEY);
     for (const [i, id] of CARD_IDS.entries()) {
       const rect = this.getWndCtrl(id)?.rect;
       if (!rect) continue;
@@ -175,6 +188,15 @@ export class WndBeautyShop extends WndNeuz {
       if (!edit) continue;
       edit.addWndStyle(EBS_NUMBER);
       this.#edits.push(edit);
+    }
+    if (early) {
+      this.#knobs = this.addControl(new SpriteLayer(), 0x7b21, this.getClientRect(false));
+      for (const [i, r] of EARLY_BARS.entries()) {
+        const bar = new EarlyColorBar((v) => {
+          this.#deps.actions.setChannel(i as 0 | 1 | 2, v);
+        });
+        this.addControl(bar, 0x7b22 + i, r);
+      }
     }
     this.getDlgItem<Button>(WIDC_OK)?.setDefault(true);
     placeBesideInventory(this);
@@ -233,8 +255,24 @@ export class WndBeautyShop extends WndNeuz {
     }
   }
 
+  /** `OnDraw`: the knobs, and at alpha 160 the place of a colour that changed. */
+  #drawKnobs(v: HairShopView): void {
+    if (!this.#knobs) return;
+    const knob = (key: string, i: number, value: number, alpha: number): SpriteEntry => {
+      const r = EARLY_BARS[i] ?? EARLY_BARS[0];
+      const x = Math.trunc(r.l + (r.r - r.l) * barFraction(value)) - Math.trunc(KNOB.size / 2);
+      return { key, path: KNOB.path, x, y: r.t + 2, w: KNOB.size, h: KNOB.size, alpha };
+    };
+    const entries = v.rgb.map((value, i) => knob(`now${String(i)}`, i, value, 1));
+    v.currentRgb.forEach((value, i) => {
+      if (value !== v.rgb[i]) entries.push(knob(`was${String(i)}`, i, value, 160 / 255));
+    });
+    this.#knobs.setEntries(entries);
+  }
+
   #apply(v: HairShopView): void {
     this.#view = v;
+    this.#drawKnobs(v);
     for (const [i, card] of this.#cards.entries()) {
       const mesh = v.cards[i];
       if (mesh === undefined) {

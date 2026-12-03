@@ -262,6 +262,8 @@ export interface FacePreviewSubjects {
  */
 export interface HairShopView {
   readonly version: number;
+  /** Before v8: the window of 2006 (`APP_BEAUTY_SHOP`), one style at a time, three colour bars, plain digits, no confirmation. */
+  readonly early: boolean;
   /** The selected style (`m_dwSelectHairMesh - 1`, hair mesh 0..`meshCount - 1`). */
   readonly mesh: number;
   readonly meshCount: number;
@@ -281,7 +283,7 @@ export interface HairShopView {
 }
 
 export interface HairShopActions {
-  /** `WIDC_HAIRSTYLE_LEFT` / `RIGHT`: the four cards page by one style (wraps); the selected style does not change. */
+  /** `WIDC_HAIRSTYLE_LEFT` / `RIGHT`: the four cards page by one style (wraps); the selected style does not change (before v8 it is the one that changes). */
   step(delta: -1 | 1): void;
   /** A click on a style card: the style becomes the selected one. */
   pick(mesh: number): void;

@@ -99,7 +99,8 @@ pub fn on_set_hair(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, ms
         (cur.hair_color >> 8) as u8,
         cur.hair_color as u8,
     ];
-    let cost = hair_cost(u32::from(cur.hair_mesh), cur_rgb, [r, g, b], hair);
+    let version = env.cfg().game_version;
+    let cost = hair_cost(version, u32::from(cur.hair_mesh), cur_rgb, [r, g, b], hair);
     let paid = match payment(m, msg.use_coupon, II_SYS_SYS_SCR_HAIRCHANGE, cost) {
         Ok(p) => p,
         Err(0) => return,
