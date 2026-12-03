@@ -60,6 +60,11 @@ async fn revive(b: &mut Bot) -> Result<()> {
     Ok(())
 }
 
+/// The profile has the trial off.
+fn switch(on: bool) -> (String, toml::Value) {
+    ("gameplay.karma_trial".to_owned(), toml::Value::Boolean(on))
+}
+
 async fn start(rig: &Rig) -> Result<Bot> {
     let mut b = rig.bot(0).await?;
     gm(&mut b, "noundying", 10).await?;
@@ -105,7 +110,7 @@ fn the_trial_survives_relog_and_death_and_ends_with_its_timer() {
     run_test(60, async {
         let t0 = Instant::now();
         let mark = |s: String| println!("{:5.2}s  {s}", t0.elapsed().as_secs_f64());
-        let rig = Rig::v6(1, 1).await?;
+        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.push(switch(true))).await?;
         let mut b = start(&rig).await?;
         die_and_revive(&mut b).await?;
         let first = accept(&mut b).await?;
@@ -176,7 +181,10 @@ fn during_the_trial_only_a_luia_that_attacks_first_kills() {
             "rates.monster_aggressive".to_owned(),
             toml::Value::Float(1.0),
         );
-        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.push(aggressive)).await?;
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.extend([aggressive, switch(true)]);
+        })
+        .await?;
         let mut b = start(&rig).await?;
         ask(&mut b).await?;
         ensure!(in_trial(&b), "no trial");
@@ -248,4 +256,43 @@ async fn beside(b: &mut Bot, w: u64, x: f64, z: f64) -> Result<()> {
         .await?;
     b.run_frames(30).await?;
     Ok(())
+}
+
+/// Off (the profile's setting): nobody gets a trial, and one that was running ends at the next login without the karma.
+#[test]
+fn switched_off() {
+    run_test(60, async {
+        let home = tempfile::tempdir()?;
+        let on_home = home.path().to_path_buf();
+        {
+            let rig = Rig::v6_with(1, 1, |o| {
+                o.home = Some(on_home.clone());
+                o.config_overrides.push(switch(true));
+            })
+            .await?;
+            let mut b = start(&rig).await?;
+            accept(&mut b).await?;
+            b.leave(LeaveMode::CharSelect).await?;
+            drop(b);
+            rig.stop()?;
+        }
+        let rig = Rig::v6_with(1, 1, |o| o.home = Some(on_home)).await?;
+        let mut b = rig.bot(0).await?;
+        b.run_frames(60).await?;
+        ensure!(
+            !in_trial(&b) && timers(&b).is_empty() && karma(&b) == KARMA,
+            "the trial of the other setting: mode {:x}, {:?}, karma {}",
+            b.karma().mode,
+            timers(&b),
+            karma(&b)
+        );
+        ask(&mut b).await?;
+        ensure!(
+            !in_trial(&b) && timers(&b).is_empty(),
+            "a trial although it is off"
+        );
+        drop(b);
+        rig.stop()
+    })
+    .unwrap();
 }

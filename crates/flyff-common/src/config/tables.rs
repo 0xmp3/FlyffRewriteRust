@@ -159,6 +159,7 @@ config_tables! {
         bank_pin_max_failures: u32 = 3; Startup Server - -; "new (original unlimited)"; "19-items-and-economy"; Some("PL-061"); "wrong PINs before lock; 0 = unlimited (= original) (PL-061)";
         bank_pin_lock_s: u32 = 900; Startup Server - -; "new"; "19-items-and-economy"; None; "lock duration";
         game_version: u32 = 15; Startup Both client -; "VersionCommon.h __VER (15)"; "19-items-and-economy"; None; "the game version whose rules apply where versions differ: 15 (default) or 6 (profiles/v6: power-dice upgrades and the old element cards)";
+        karma_trial: bool = true; Startup Both client -; "new (v5 RECOVERCHAO_MODE)"; "17-combat-skills-buffs"; None; "before v8 only: a chaotic is offered the karma trial at a revival (stat cuts for hours of play, then karma back); false = no offer, a running trial ends at the next login without the karma";
         upgrade_min_interval_ms: u32 = 600; Startup Server - -; "new (original: client pacing only)"; "19-items-and-economy"; Some("PL-076"); "min interval between upgrade attempts (PL-076)";
         move_guard_dist_sq: f32 = 1_000_000.0; Startup Server - -; "DPSrvr.cpp:2336"; "18-movement-and-ai"; None; "1 km jump guard (VR-080)";
         timewait_close_s: u32 = 10; Startup Both client -; "TIMEWAIT_CLOSE"; "12-lobby-accounts-sessions"; None; "logout delay outside safe zones";

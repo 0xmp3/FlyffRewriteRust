@@ -40,8 +40,9 @@ function registerTrial(fc: FeatureContext): void {
   let offers = 0;
   let accepted = 0;
 
-  /** The own character may be offered the trial: before v8, a chaotic grade, not in the trial already. */
+  /** The own character may be offered the trial: switched on (`gameplay.karma_trial`), before v8, a chaotic grade, not in the trial already. */
   const eligible = (): boolean => {
+    if (!ctx.features.gameplay.karma_trial) return false;
     const rows = karmaRows(ctx.bundles.get('tables'), ctx.features.gameplay.game_version);
     if (rows.length === 0) return false;
     const s = selfStore.getState();

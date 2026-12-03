@@ -13,6 +13,8 @@
 //!
 //! FIXes against v5: the request is refused for a semi-chaotic (v5 set the mode, gave no timer, so it never ended) and
 //! while a trial runs (v5 re-rolled it); the starting karma survives a relog (v5 lost it: +0 at the end).
+//! `gameplay.karma_trial = false` switches it off: no offer, the request is refused, and a trial that still runs ends
+//! silently at the next login, without the karma ([`drop_at_join`]).
 //! Not ported: the item effect of the first debuff (`DoUseItemVirtual(.., TRUE)`).
 
 use crate::combat::state::is_die;
@@ -48,10 +50,28 @@ fn stats_after_cut(m: &mut Mover, c: &StatsCore, out: &mut Out) {
     send_pools_absolute(m, c, out);
 }
 
+/// `gameplay.karma_trial` is off: a loaded player leaves a trial it was in (mode, timers, noted karma), before the spawn
+/// and without a message. The karma stays.
+pub fn drop_at_join(m: &mut Mover) {
+    if !in_trial(m) {
+        return;
+    }
+    m.mv.mode &= !RECOVERCHAO_MODE;
+    if let Some(p) = m.player_mut() {
+        p.pk.trial_karma = 0;
+        for sm in DOWN {
+            if let Some(t) = p.sm.timers.get_mut(sm) {
+                *t = 0;
+            }
+        }
+    }
+}
+
 /// `RecoverChaoModeReq`: the player accepts the trial (see the module notes). Anything not allowed is ignored.
 pub fn on_recover_chao_mode(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
     let core = svc.stats.handle();
-    if !flyff_rules::early::before_v8(core.cfg.game_version) {
+    if !flyff_rules::early::before_v8(core.cfg.game_version) || !ctx.cfg.rules.gameplay.karma_trial
+    {
         return;
     }
     let now = ctx.clock.unix_ms.to_unix_time().0;

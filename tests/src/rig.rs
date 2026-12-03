@@ -103,6 +103,17 @@ impl Rig {
         Ok(rig)
     }
 
+    /// Stops the server (everything saved), so that another [`Rig`] can run over the same `home`. The bots must be gone.
+    pub fn stop(self) -> Result<()> {
+        let Rig { server, group, .. } = self;
+        drop(group);
+        let server =
+            Arc::try_unwrap(server).map_err(|_| anyhow::anyhow!("the server is still in use"))?;
+        let code = tokio::task::block_in_place(|| server.shutdown());
+        ensure!(code == 0, "the server stopped with exit code {code}");
+        Ok(())
+    }
+
     pub fn addr(&self) -> SocketAddr {
         self.server.local_addr()
     }

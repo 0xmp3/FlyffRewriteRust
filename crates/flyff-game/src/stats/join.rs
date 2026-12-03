@@ -25,6 +25,9 @@ pub fn apply_loaded(svc: &Services, ctx: &GameCtx<'_>, m: &mut Mover) -> Fx {
     redo_equip(m, &env, false, &mut out);
     // 13 §17.4: a summoned slot that holds no pet item is cleared (with its stale `BUFF_PET`)
     crate::item::pets::system::on_player_load(m, env.data());
+    if !ctx.cfg.rules.gameplay.karma_trial {
+        crate::combat::pvp::trial::drop_at_join(m);
+    }
     super::sm::apply_at_join(m, env.stats());
     let cx = BuffCx::new(env, ctx.clock.game_ms);
     let fx = buffs_at_join(m, &cx, ctx.live.event_state(EventId::Pk) != 0);

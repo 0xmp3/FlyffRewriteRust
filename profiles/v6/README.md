@@ -261,6 +261,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     (v5 lost it on relog); `TID_PK_POINT_DIFFER` gets the coordinates only (its English text has no slot for the world
     name v5 passed first). Server `combat/pvp/bounty.rs`, wire `Wanted*` (ext 0xFE000044-4A), client
     `features/pvp/bounty` and `ui/windows/bounty` (the three v6 layouts; the board rows drawn like the housing lists).
+  - **The trial is switched off in this profile** (`FLYFF__GAMEPLAY__KARMA_TRIAL=false`, a **developer decision** of 2026-12-03, on trial itself until the user has played it; `true` brings it back):
+    no offer, the request is refused, a trial that still runs ends at the next login without the karma. A chaotic's ways back are then the Kebaras quests and killing chaotics; the Scroll of
+    Forgiveness is a cash item that no shop, drop or dialog of the data gives. Bot test `v6_trial` (`switched_off`), scenario `trial-offer-v6`. The rest of this entry is the trial when it is on.
   - **The trial** (`RECOVERCHAO_MODE`, "시련"; in the 2006 client: its window, texts and the four "P.K penalty"
     items; V15 removed it). After each revival a chaotic (-2000 and below) not in a trial is asked "You died as a
     criminal ... Do you want to suffer the trial?" (a Yes / No box here). Yes: `nStatLimitNum` of STR / STA / DEX /

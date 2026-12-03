@@ -3,6 +3,7 @@
 //   FLYFF_URL=http://127.0.0.1:5174 FLYFF_AGENT_PORT=5299 FLYFF_AGENT_ACCOUNT_FILE=../.dev-v6/test-account.txt \
 //     FLYFF_GAMEDATA=$PWD/.dev-v6/agent/gamedata node tools/agent/harness.mjs scenario trial-v6
 //
+// The server needs `FLYFF__GAMEPLAY__KARMA_TRIAL=true` (the profile has the trial off).
 // With VSixTest (VSixTest only; it changes karma and stats):
 //   1. karma -2050 (ColdHearted: 1 stat, 7 %, 8 h, +2000), killed by a Criminal Luia on Kebaras, revived at the lodestar: the
 //      client offers the trial;

@@ -85,7 +85,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   `/level mercenary 20`, kills filling PXP, Clean Hit cast on monsters (probe `skillUse(slot)`, an F-key press on the
   current target) until level 2 with the hits landing, the PXP cost at level 6, skill EXP and PXP over a relog. About
   2 minutes. It rebuilds the character, so it runs only on `--char` (default VSixTest) and refuses any other.
-- `trial-v6` (v6): the karma trial with VSixTest: karma -2050, a death by a Criminal Luia on Kebaras (GM `/kill`
+- `trial-offer-v6` (v6): a chaotic's death and revival, no trial offer (the profile has it off); `--on` for a server with `FLYFF__GAMEPLAY__KARMA_TRIAL=true`.
+- `trial-v6` (v6, **needs that switch on**): the karma trial with VSixTest: karma -2050, a death by a Criminal Luia on Kebaras (GM `/kill`
   lands only part of a player's HP), the offer after the revival (probe `features.trial()`), Yes, one 8 h stat timer
   and its 7 % cut in the own numbers, a relog, no second offer, `/RemoveBuff` ends the timer: -2050 + 2000 = -50, the
   stat back, no offer to a semi-chaotic. About 2 minutes.
