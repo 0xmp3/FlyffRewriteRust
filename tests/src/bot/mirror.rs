@@ -619,6 +619,14 @@ impl WorldMirror {
             .map(|n| n.character_key.as_str())
             .unwrap_or_default();
         let ai = row.as_ref().map_or(0, |r| r.ai);
+        // `CreateObj` halves a monster's speed from v9 on, as the server and the browser know it
+        let halved = self
+            .shared
+            .as_ref()
+            .and_then(|s| s.bootstrap["features"]["gameplay"]["game_version"].as_u64())
+            .is_none_or(|v| {
+                flyff_rules::early::halves_monster_speed(u32::try_from(v).unwrap_or(15))
+            });
         let (ekind, mkind, wkind) = if ai == AII_PET || ai == AII_EGG {
             (EntityKind::Pet, MoverKind::Pet, wire::KIND_PET)
         } else if !key.is_empty() {
@@ -641,7 +649,7 @@ impl WorldMirror {
             params.flying_npc = mkind != MoverKind::Player && r.flying == 1;
             params.rank = r.class;
             params.killable = r.killable;
-            params.base_speed = if r.ai == AII_MONSTER {
+            params.base_speed = if r.ai == AII_MONSTER && halved {
                 r.speed / 2.0
             } else {
                 r.speed

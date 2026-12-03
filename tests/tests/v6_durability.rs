@@ -49,7 +49,8 @@ fn prey(b: &Bot) -> Option<MonsterView> {
 /// Fights until `done` (checked between short fights); returns the hits that landed.
 async fn fight(rig: &Rig, b: &mut Bot, done: impl Fn(&Bot, &[i64]) -> bool) -> Result<Vec<i64>> {
     let mut hits = Vec::new();
-    for _ in 0..40 {
+    // a landed blow wears the suit with 20 % only
+    for _ in 0..150 {
         let Some(m) = prey(b) else {
             go(rig, b, MONSTER).await?;
             b.wait_until(Duration::from_secs(30), |b| prey(b).is_some())
@@ -81,6 +82,7 @@ async fn run() -> Result<()> {
     let rig = Rig::v6(1, 1).await?;
     let mut b = rig.bot(0).await?;
     gm(&mut b, "level Vagrant 12", 30).await?;
+    gm(&mut b, "stat sta 400", 10).await?; // it has to live through the fights
     for part in [PARTS_RWEAPON, PARTS_UPPER_BODY] {
         b.unequip(part).await?;
     }
