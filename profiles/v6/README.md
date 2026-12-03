@@ -172,7 +172,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     client), no options to hide player names, no whisper reply (R, `/r`) and no whisper by a right click on a chat line (no
     `m_szWhisperName` in v5). Applets not in the 2006 `resdata.inc`: the quick party window (v8), backpack (v11), lord skills
     (v12), couple, housing (v13), guild furniture (v15); their keys and start-menu entries are gone. No campus entry in the player
-    menu. Server: no lord elections and events before v12 (`flyff_rules::early::has_lord`).
+    menu. Server: no lord elections and events before v12 (`flyff_rules::early::has_lord`); the upgrade packets of later
+    versions do nothing before their version (`has_packet_since`, V15 `DPSrvr.cpp:275-291`): the safe upgrade (v14), element
+    removal (v10), element change (v13), socket removal (v11). Bot test `v6_upgrade_gates`.
   - *`config.env`*: the repack's extras (`features.*`) and the later events. Checked against v5 where in doubt: the block formula
     without `improved_block_calculation` and `dmgcorrect` is v5's, arrows are consumed, potions stop at their cap, a collision
     ends the walk. The list of what stays on, and why, is in the file. `events.drop_item_remove` is off (v5 has no such event):
@@ -441,7 +443,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     to it): 30 icons in six columns with no name or price beside them (the price is in the tooltip), the price window
     starts at the NPC price and its Max sets that price, OK opens the shop and Cancel closes it without a box, the
     owner cannot press the own goods (a right click still takes one back), no Reset and no saved list (v11), no
-    wallet check before a purchase or total-gold rule on registering (v8). `scenario vendor-early` checks the owner
+    wallet check before a purchase (v8). The server keeps two money guards of the fork that the pre-v8 original lacks
+    (review part 4, I2): registering refuses when wallet + goods would pass 2.1 billion (`TID_GAME_VENDOR_MAX_ALL_GOLD`),
+    and a sale that would push the seller past the penya cap is refused where the original cut it. `scenario vendor-early` checks the owner
     side, `vendor-v6` a visitor who talks and buys. The labels "Shop Name" and "Item to Sell" are
     cut off: the 2006 layout gives them 52-54 px and controls clip to their rect.
   - monster AI (`__AI_0509`): gives up after 20 s without landing an attack, the only leash is 120 m from the target,
@@ -462,7 +466,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     is unit-tested.
   - penya on the ground (`DropGold`, the legacy `DROPGOLD`): drag the purse from the bag onto the world, the amount
     box, at most 30 000 (more is cut with `TID_GAME_LIMITMONEY`), a gold seed 1 m from the player. With
-    `events.drop_item_remove` (on by default, as for items) the penya is only taken. Verified with the probe hook
+    `events.drop_item_remove` (on by default on V15, off in this profile's `config.env`) the penya is only taken. Verified with the probe hook
     `penyaDrop(n)` (the amount box's OK path): 1 000 and 50 000 -> 30 000 taken, both seeds lie on the ground and give
     the 31 000 back; the drag itself was not driven by the harness.
 - **Known bug (client, any version):** after `/InvenClear` the first created item gets object id 0, which the client

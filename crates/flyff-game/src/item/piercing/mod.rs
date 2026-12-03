@@ -532,6 +532,11 @@ pub fn on_piercing_remove(
     who: PlayerRef,
     msg: pb::PiercingRemove,
 ) -> Outcome {
+    // `PIERCINGREMOVE` exists from v11 (review part 4, I1)
+    let v = ctx.cfg.rules.gameplay.game_version;
+    if !flyff_rules::early::has_packet_since(v, flyff_rules::early::V11) {
+        return Outcome::Ignored;
+    }
     run(svc, ctx, who, |m, cx, fx| {
         remove_card(m, cx, msg.item_obj_id, fx)
     })

@@ -46,6 +46,8 @@ export interface ItemGridDelegate {
   shortcutOf(slot: number): Shortcut | null;
   /** A press on an occupied slot (`OnLButtonDown`); return `false` to refuse the selection and the drag. */
   press?(slot: number): boolean;
+  /** A press on an empty slot or beside the slots (`OnLButtonDown` with no focus item). */
+  pressEmpty?(): void;
   /** `OnRButtonDown` on the grid (the upgrade cursor of the inventory is cancelled by it). */
   rightPress?(slot: number): void;
   /** `OnLButtonDblClk` on an occupied slot (before `WIN_DBLCLK` is sent to the parent). */
@@ -266,6 +268,7 @@ export class ItemGrid extends Control<ItemGridState> {
     if (slot < 0 || !cell) {
       // an empty slot clears the selection (`m_dwSelectAry.RemoveAll()`)
       this.state.patch({ selected: slot });
+      this.#delegate.pressEmpty?.();
       return;
     }
     if (this.#delegate.press?.(slot) === false) return;

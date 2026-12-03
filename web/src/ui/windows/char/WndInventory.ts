@@ -244,6 +244,10 @@ export class WndInventory extends WndNeuz {
           const item = this.#view.bag[slot] ?? null;
           return item ? (this.#deps.actions.press?.(item, slot) ?? true) : true;
         },
+        // `RunUpgrade(NULL)`: a press on nothing leaves an armed cursor with `TID_UPGRADE_CANCLE` (review part 4, J1)
+        pressEmpty: () => {
+          this.#deps.actions.abortCursor?.();
+        },
         rightPress: () => {
           this.#deps.actions.cancelCursor?.();
         },
@@ -609,6 +613,8 @@ export class WndInventory extends WndNeuz {
   }
 
   override onDestroy(): void {
+    // the upgrade mode lives in `CWndInventory`: closing the bag (Esc, the close button) ends it silently (review part 4, J1)
+    this.#deps.actions.cancelCursor?.();
     this.#preview?.close();
     this.#preview = null;
     super.onDestroy();

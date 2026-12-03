@@ -31,8 +31,21 @@ pub const V8: u32 = 8;
 /// The first version of the ninth update: `__S_9_ADD`, `__RECOVERY10`, `__FLYBYATTACK0608`.
 pub const V9: u32 = 9;
 
+/// The first version of the tenth update: `REMVOE_ATTRIBUTE` (element removal for penya).
+pub const V10: u32 = 10;
+/// The first version of the eleventh update: `PIERCINGREMOVE` (socket card removal for penya).
+pub const V11: u32 = 11;
 /// The first version of the twelfth update: the lord.
 pub const V12: u32 = 12;
+/// The first version of the fourteenth update: `SMELT_SAFETY` (the safe-upgrade window).
+pub const V14: u32 = 14;
+
+/// The upgrade packets of later versions exist from their version on (V15 `WorldServer/DPSrvr.cpp:275-291`: `SMELT_SAFETY` from
+/// 14, `REMVOE_ATTRIBUTE` from 10, `CHANGE_ATTRIBUTE` from 13, `PIERCINGREMOVE` from 11; v5 has none of them). Before that the
+/// server does not dispatch them, so a raw client gets nothing, not the later rule.
+pub fn has_packet_since(game_version: u32, first: u32) -> bool {
+    game_version >= first
+}
 
 /// The first version of the fifteenth update: `__IMPROVE_QUEST_INTERFACE`.
 pub const V15: u32 = 15;

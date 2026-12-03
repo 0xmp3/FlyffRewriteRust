@@ -34,6 +34,9 @@ export function createInventoryActions(env: ActionsEnv): InventoryActions {
     cancelCursor() {
       env.use.cursor.cancel();
     },
+    abortCursor() {
+      env.use.cursor.abort();
+    },
     unequip(item, part) {
       const it = record(item);
       if (it) env.use.equip(it, part);

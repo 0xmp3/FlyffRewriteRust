@@ -107,6 +107,8 @@ export interface InventoryActions {
   press?(item: InventoryItem, slot: number): boolean;
   /** `OnRButtonDown` on the bag grid: the pending upgrade cursor is cancelled. */
   cancelCursor?(): void;
+  /** `OnLButtonDown` on nothing in the bag grid (`RunUpgrade(NULL)`): an armed upgrade cursor is cancelled with its message. */
+  abortCursor?(): void;
   /** `OnLButtonDblClk` on a worn item: `SendDoEquip(item, part)` (45 §9.1). */
   unequip(item: InventoryItem, part: number): void;
   /** A worn item dragged onto the bag: `SendDoUseItem(MAKELONG(ITYPE_ITEM, objId), 0, part)` (45 §9.4 first row). */

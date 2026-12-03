@@ -17,7 +17,13 @@ use flyff_common::defs::neuz::{MMI_BLESSING_CANCEL, MMI_ITEM_AWAKENING, MMI_PET_
 use flyff_common::defs::world::WI_WORLD_QUIZ;
 use flyff_common::rng::GameRng;
 use flyff_proto::pb;
+use flyff_rules::early;
 use flyff_rules::item::refine::UpgradeTables;
+
+/// The packet exists in the configured version (`gameplay.game_version`; review part 4, I1).
+fn since(ctx: &GameCtx<'_>, first: u32) -> bool {
+    early::has_packet_since(ctx.cfg.rules.gameplay.game_version, first)
+}
 
 /// The facts of the player's other states, with the quiz world filled in.
 fn facts_of(m: &Mover) -> UseFacts {
@@ -84,6 +90,9 @@ pub fn on_smelt_safety(
     who: PlayerRef,
     msg: pb::SmeltSafetyReq,
 ) -> u8 {
+    if !since(ctx, early::V14) {
+        return 0;
+    }
     run(svc, ctx, who, |m, cx, facts, hooks, rng, fx| {
         safe::smelt_safety(m, cx, &msg, facts, hooks, rng, fx)
     })
@@ -97,6 +106,9 @@ pub fn on_remove_attribute(
     who: PlayerRef,
     msg: pb::RemoveAttributeReq,
 ) -> Outcome {
+    if !since(ctx, early::V10) {
+        return Outcome::Ignored;
+    }
     run(svc, ctx, who, |m, cx, facts, _, _, fx| {
         element::on_remove(m, cx, &msg, facts, fx)
     })
@@ -110,6 +122,9 @@ pub fn on_change_attribute(
     who: PlayerRef,
     msg: pb::ChangeAttribute,
 ) -> Outcome {
+    if !since(ctx, early::V13) {
+        return Outcome::Ignored;
+    }
     run(svc, ctx, who, |m, cx, facts, _, _, fx| {
         element::on_change(m, cx, &msg, facts, fx)
     })
