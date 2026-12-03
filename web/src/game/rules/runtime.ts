@@ -122,6 +122,7 @@ function createRulesRuntime(ctx: ClientContext, options: RulesRuntimeOptions): R
   /** The (level, exp) the last percentage was computed for. */
   let pctLevel = -1;
   let pctExp = -1;
+  let pctShown = -1;
   let derivedQueued = false;
   let lastDerivedAt = Number.NEGATIVE_INFINITY;
 
@@ -293,12 +294,14 @@ function createRulesRuntime(ctx: ClientContext, options: RulesRuntimeOptions): R
   // ---- the experience percentage: a U call, at most 10 Hz, only when EXP or the level changed ------------------------------
   ctx.publisher.register('selfExpPercent', 10, () => {
     const s = selfStore.getState();
-    if (s.level === pctLevel && s.exp === pctExp) return;
+    // `SpawnSelf` of a new world puts the store's percentage back to 0, maybe after this ran for the same level and EXP
+    if (s.level === pctLevel && s.exp === pctExp && s.expPercentX100 === pctShown) return;
     const r = rules();
     if (!r) return;
     pctLevel = s.level;
     pctExp = s.exp;
     const pct = r.expPercentX100(s.level, s.exp);
+    pctShown = pct;
     stats.expPercentRuns += 1;
     if (pct !== s.expPercentX100) selfStore.setState({ expPercentX100: pct });
   });
