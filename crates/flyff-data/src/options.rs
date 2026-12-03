@@ -27,6 +27,8 @@ pub struct DataOptions {
     /// `features.improved_pets` = true gives 2.80, false 1.0 (`__IMPROVED_PETS`): factor of the
     /// `speed` of `AII_PET`/`AII_EGG` movers.
     pub pet_speed_factor: f32,
+    /// `gameplay.v5_cast_times` = false: the cast times of skill rows older than v9 are kept as they are, not divided by 4.
+    pub full_cast_times: bool,
     /// `features.addshopitem` = true (`__ADDSHOPITEM`): `AddShopItem(slot, item, price)` is honoured.
     pub add_shop_item: bool,
     /// `[data] cp1252_lossy` = false (14 §2.6, ledger PL-132): leftover Korean text in UTF-16 files
@@ -48,6 +50,7 @@ impl Default for DataOptions {
             guild_exp_divisor: 200,
             couple_exp_divisor: 200,
             pet_speed_factor: 2.80,
+            full_cast_times: false,
             add_shop_item: true,
             cp1252_lossy: false,
             strict: false,
@@ -89,6 +92,7 @@ impl DataOptions {
             } else {
                 1.0
             },
+            full_cast_times: rules.gameplay.v5_cast_times,
             add_shop_item: rules.features.addshopitem,
             ..Self::default()
         }

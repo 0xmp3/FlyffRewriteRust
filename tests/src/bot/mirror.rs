@@ -247,6 +247,9 @@ impl WorldMirror {
                 bits |= bit;
             }
         }
+        if features["gameplay"]["v5_cast_times"].as_bool() == Some(true) {
+            bits |= wire::FLAG_V5_CAST_TIMES;
+        }
         let rule = u32::from(features["fidelity"]["hit_attr_rule"].as_str() == Some("window"));
         let cap = features["fidelity"]["remote_extrap_cap_frames"]
             .as_u64()

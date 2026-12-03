@@ -714,6 +714,10 @@
 ## then karma back); false = no offer, a running trial ends at the next login without the karma
 ## Legacy: new (v5 RECOVERCHAO_MODE). Owner: doc 17. Restart required.
 # karma_trial = true
+## magic skills cast as in v5: the first casting motion, then half of the data's value (which is
+## not divided by 4 as from v9 on); no casting bar for spells
+## Legacy: new (v5 ActionMoverState.cpp:640-648). Owner: doc 31. Restart required.
+# v5_cast_times = false
 ## min interval between upgrade attempts (PL-076)
 ## Legacy: new (original: client pacing only). Ledger: PL-076. Owner: doc 19. Restart required.
 # upgrade_min_interval_ms = 600

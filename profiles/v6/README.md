@@ -417,6 +417,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     monsters have an element. Melee skills and wand shots instead add 4 damage per element level of the weapon after defense (or its
     own `wItemEAtk`), less the target's resistance. v5 also cut that by 20 % per level the target is above; left out, because the
     level factor of V15's pre-v9 code (which v5 lacks) already runs. Magic skills are unchanged. Bot test `v6_elements`.
+  - magic cast times as in v5 (`gameplay.v5_cast_times`, a developer decision of 2026-12-03 to see how it feels; `false` in `config.env`
+    = V15's): the first casting motion, then half of the data's `dwSkillReady` (Heal + 0.3 s, Avalanche + 2 s). V15 takes a quarter
+    with the motion in it. No casting bar for spells (v5 has one for items only). Bot test `v6_cast_times`, scenario `cast-times`.
   - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
   - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
     without v9's 10 % cut.

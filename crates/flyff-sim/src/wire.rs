@@ -616,6 +616,8 @@ pub const FLAG_ATTACK_RANGE_CODE: u32 = 4;
 pub const FLAG_SPEED_CAST: u32 = 8;
 /// `SimFlags` bit: `features.improved_pets`.
 pub const FLAG_IMPROVED_PETS: u32 = 16;
+/// `SimFlags` bit: `gameplay.v5_cast_times`.
+pub const FLAG_V5_CAST_TIMES: u32 = 32;
 
 /// The `SimFlags` of the configuration words `[bits, hit_attr_rule]` (`SimWorld::new`).
 #[allow(clippy::field_reassign_with_default)] // keys added to `SimFlags` later keep their defaults
@@ -626,6 +628,7 @@ pub fn sim_flags_from_words(bits: u32, hit_attr_rule: u32) -> SimFlags {
     f.attack_range_code = bits & FLAG_ATTACK_RANGE_CODE != 0;
     f.speed_cast = bits & FLAG_SPEED_CAST != 0;
     f.improved_pets = bits & FLAG_IMPROVED_PETS != 0;
+    f.v5_cast_times = bits & FLAG_V5_CAST_TIMES != 0;
     f.hit_attr_rule = if hit_attr_rule == 0 {
         HitAttrRule::Legacy
     } else {
@@ -651,6 +654,9 @@ pub fn sim_flags_to_words(f: &SimFlags) -> [u32; 2] {
     }
     if f.improved_pets {
         bits |= FLAG_IMPROVED_PETS;
+    }
+    if f.v5_cast_times {
+        bits |= FLAG_V5_CAST_TIMES;
     }
     [
         bits,

@@ -585,7 +585,8 @@ fn process_melee_skill(m: &mut SimMover, cx: &mut Cx<'_>) {
     }
 }
 
-/// `ProcessStateMagicCasting` (Plan/31 §7.4).
+/// `ProcessStateMagicCasting` (Plan/31 §7.4). With `v5_cast_times` the counter starts again at the second motion and runs twice per frame
+/// (v5 `ActionMoverState.cpp:640-648` beside `ActionMover.cpp:502`): the first motion, then half of the cast time.
 fn process_casting(m: &mut SimMover, cx: &mut Cx<'_>, dw: u32) {
     let opt = MOP_SWDFORCE | MOP_NO_TRANS | MOP_FIXED;
     if dw == OBJSTA_ATK_CASTING1 {
@@ -593,8 +594,11 @@ fn process_casting(m: &mut SimMover, cx: &mut Cx<'_>, dw: u32) {
             let next = m.motion.id.wrapping_add(1);
             set_motion(m, cx, next, ANILOOP_LOOP, opt);
             m.set_state(cx, OBJSTA_ATK_ALL, OBJSTA_ATK_CASTING2);
+            if cx.env.flags.v5_cast_times {
+                m.act.count = 0;
+            }
         }
-    } else if dw == OBJSTA_ATK_CASTING2 && m.act.count >= m.act.casting_time {
+    } else if dw == OBJSTA_ATK_CASTING2 && casting_count(m, cx) >= m.act.casting_time {
         let mut next = m.motion.id.wrapping_add(1);
         if cx.client() && m.params.disguised {
             next = MTI_ATK1;
@@ -604,6 +608,15 @@ fn process_casting(m: &mut SimMover, cx: &mut Cx<'_>, dw: u32) {
     }
     if cx.client() {
         cx.emit(SimEvent::CastSpark);
+    }
+}
+
+/// What the cast time is compared with.
+fn casting_count(m: &SimMover, cx: &Cx<'_>) -> i32 {
+    if cx.env.flags.v5_cast_times {
+        m.act.count.saturating_mul(2)
+    } else {
+        m.act.count
     }
 }
 

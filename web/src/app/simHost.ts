@@ -17,6 +17,7 @@ const FLAG_FIX_RANGER_ROLLER = 2;
 const FLAG_ATTACK_RANGE_CODE = 4;
 const FLAG_SPEED_CAST = 8;
 const FLAG_IMPROVED_PETS = 16;
+const FLAG_V5_CAST_TIMES = 32;
 
 /** `[SimFlags bits, hit_attr_rule (0 legacy, 1 window), seed, remote_extrap_cap_frames]` (Plan/31 section 17.3 `SimWorld::new`). */
 export function simConfigWords(config: ClientFeatureConfig, seed: number): number[] {
@@ -27,6 +28,7 @@ export function simConfigWords(config: ClientFeatureConfig, seed: number): numbe
   if (f.attack_range_code) bits |= FLAG_ATTACK_RANGE_CODE;
   if (f.speed_cast) bits |= FLAG_SPEED_CAST;
   if (f.improved_pets) bits |= FLAG_IMPROVED_PETS;
+  if (config.gameplay.v5_cast_times) bits |= FLAG_V5_CAST_TIMES;
   return [
     bits,
     config.fidelity.hit_attr_rule === 'window' ? 1 : 0,

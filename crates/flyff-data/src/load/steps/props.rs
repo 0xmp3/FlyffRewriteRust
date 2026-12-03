@@ -230,7 +230,14 @@ pub fn load_add_skills(cx: &mut LoadCtx<'_>, path: &str) {
     };
     let sctx = cx.script_ctx();
     let file = cx.file_arc(path);
-    let f = parse_add_skill_file(&text, &file, &sctx, &cx.gd.skills, &mut cx.diags);
+    let f = parse_add_skill_file(
+        &text,
+        &file,
+        &sctx,
+        &cx.gd.skills,
+        cx.opts.full_cast_times,
+        &mut cx.diags,
+    );
     let mut rows = 0usize;
     for row in f.rows {
         rows += 1;

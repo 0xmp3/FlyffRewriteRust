@@ -116,12 +116,14 @@ mod parse {
         pub empty_fields: u32,
     }
 
-    /// `CProject::LoadPropAddSkill` over decoded `text`; `skills` is `m_aPropSkill` (needed by F5).
+    /// `CProject::LoadPropAddSkill` over decoded `text`; `skills` is `m_aPropSkill` (needed by F5),
+    /// `full_cast_times` is [`crate::DataOptions::full_cast_times`].
     pub(crate) fn parse_add_skill_file(
         text: &str,
         file: &Arc<str>,
         sctx: &ScriptCtx,
         skills: &IdTable<SkillProp>,
+        full_cast_times: bool,
         diags: &mut Diagnostics,
     ) -> AddSkillFile {
         let mut out = AddSkillFile::default();
@@ -192,7 +194,7 @@ mod parse {
                 && p.cooldown == NULL_ID
             {
                 p.cooldown = skill.skill_ready;
-                if skill.ver < 9 && p.casting_time != NULL_ID {
+                if skill.ver < 9 && !full_cast_times && p.casting_time != NULL_ID {
                     p.casting_time /= 4;
                 }
             }

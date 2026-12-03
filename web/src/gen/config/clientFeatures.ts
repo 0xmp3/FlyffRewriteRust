@@ -185,6 +185,8 @@ export interface ClientGameplay {
   game_version: number;
   /** before v8 only: a chaotic is offered the karma trial at a revival (stat cuts for hours of play, then karma back); false = no offer, a running trial ends at the next login without the karma (new (v5 RECOVERCHAO_MODE)) */
   karma_trial: boolean;
+  /** magic skills cast as in v5: the first casting motion, then half of the data's value (which is not divided by 4 as from v9 on); no casting bar for spells (new (v5 ActionMoverState.cpp:640-648)) */
+  v5_cast_times: boolean;
   /** logout delay outside safe zones (TIMEWAIT_CLOSE) */
   timewait_close_s: number;
   /** chat line cut (VR-071) (client SetStrNull(120)) */
@@ -321,6 +323,7 @@ export const CLIENT_FEATURE_KEYS = [
   'gameplay.shout_min_level',
   'gameplay.game_version',
   'gameplay.karma_trial',
+  'gameplay.v5_cast_times',
   'gameplay.timewait_close_s',
   'gameplay.chat_max_chars',
   'gameplay.chat_same_text_ms',
@@ -433,6 +436,7 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "shout_min_level": 0,
     "game_version": 15,
     "karma_trial": true,
+    "v5_cast_times": false,
     "timewait_close_s": 10,
     "chat_max_chars": 120,
     "chat_same_text_ms": 2000,
