@@ -21,6 +21,8 @@ pub struct Rig {
     group: Arc<LockstepGroup>,
     shared: Arc<BotShared>,
     token: String,
+    /// The server ticks by itself (`TickDriverKind::RealTime`) and the bots run at [`Pace::RealTime`] (load runs).
+    realtime: bool,
 }
 
 fn repo() -> PathBuf {
@@ -82,6 +84,7 @@ impl Rig {
         let shared = BotShared::load(server.local_addr()).await?;
         let rig = Rig {
             group: LockstepGroup::for_server(bots, &server),
+            realtime: server.is_realtime(),
             server,
             shared,
             token,
@@ -122,9 +125,19 @@ impl Rig {
         format!("rigbot{i}")
     }
 
-    /// The character of bot `i`.
+    /// The character of bot `i`: `Rigbota` to `Rigbotz`, then letters only (`Rigbotba`...), as names allow no digits.
     pub fn name(i: usize) -> String {
-        format!("Rigbot{}", char::from(b'a' + (i % 26) as u8)) // BOUNDS: below 26
+        let mut tail = Vec::new();
+        let mut n = i;
+        loop {
+            tail.push(char::from(b'a' + (n % 26) as u8)); // BOUNDS: below 26
+            n /= 26;
+            if n == 0 {
+                break;
+            }
+        }
+        tail.reverse();
+        format!("Rigbot{}", tail.into_iter().collect::<String>())
     }
 
     /// A GM line the administrator runs on behalf of bot `i`, which needs no rights for it. Returns the answer.
@@ -192,6 +205,9 @@ impl Rig {
 
     /// Runs `f` while the server ticks: an admin request that the game thread answers would wait for ever on a server that stands still.
     pub async fn ticking<T>(&self, f: impl Future<Output = Result<T>>) -> Result<T> {
+        if self.realtime {
+            return f.await;
+        }
         tokio::pin!(f);
         loop {
             tokio::select! {
@@ -206,7 +222,11 @@ impl Rig {
         let name = Self::name(i);
         let mut c = BotConfig::new(&self.server.base_url(), &Self::account(i), PASSWORD, &name);
         c.shared = Some(Arc::clone(&self.shared));
-        c.pace = Pace::Lockstep(self.group.member(i));
+        c.pace = if self.realtime {
+            Pace::RealTime
+        } else {
+            Pace::Lockstep(self.group.member(i))
+        };
         let mut b = Bot::connect(c).await?;
         b.ensure_character().await?;
         b.enter_world().await?;

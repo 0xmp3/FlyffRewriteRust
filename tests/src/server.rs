@@ -159,6 +159,7 @@ pub struct TestServer {
     home: Home,
     resource: PathBuf,
     overrides: Vec<(String, toml::Value)>,
+    realtime: bool,
 }
 
 /// The loopback profile (when enabled) followed by the caller's overrides; a caller key replaces the profile's.
@@ -231,6 +232,7 @@ impl TestServer {
         o.console = false;
         o.env = Some(opts.env);
         o.tick_driver = opts.tick_driver;
+        let realtime = !matches!(opts.tick_driver, TickDriverKind::Manual);
         let mut caller = opts.config_overrides;
         // The monsters of the real data attack since the monster brains are installed (B4): a bot that walks or
         // stands in a field is killed by them. The movement, visibility and lobby scenarios are not about fights, so
@@ -258,6 +260,7 @@ impl TestServer {
             home,
             resource,
             overrides,
+            realtime,
         })
     }
 
@@ -354,6 +357,11 @@ impl TestServer {
     /// The Resource folder in use.
     pub fn resource(&self) -> &Path {
         &self.resource
+    }
+
+    /// The server ticks by itself (not the manual driver of the lockstep runs).
+    pub fn is_realtime(&self) -> bool {
+        self.realtime
     }
 
     /// Runs `n` ticks (manual driver only).
