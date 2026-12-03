@@ -19,7 +19,7 @@
 //! | [`hit`] | `attack_result`, `critical_prob`, `is_critical_attack`, `block_factor` |
 //! | [`skillpower`] | `magic_hit_power`, `apply_dpc`, `melee_skill_power`, `magic_skill_power`, `post_calc_magic_skill`, `magic_skill_factor`, `post_asalraalaikum` |
 //! | [`multiplier`] | `atk_multiplier`, `damage_multiplier`, `link_attack_bonus`, `level_gap_factor` |
-//! | [`element`] | the element relation table, `AttributeTable`, `damage_property_factor` |
+//! | [`element`] | the element relation table, `AttributeTable`, `damage_property_factor`, before v13 `early_damage_property_factor` and `prop_damage` |
 
 pub mod attackable;
 pub mod defense;
@@ -33,7 +33,9 @@ pub mod rng;
 pub mod skillpower;
 
 pub use defense::calc_defense;
-pub use element::{AttributeTable, damage_property_factor};
+pub use element::{
+    AttributeTable, damage_property_factor, early_damage_property_factor, prop_damage,
+};
 pub use flags::{
     AtkFlags, AtkType, Hand, HitType, JobFactor, MAX_ACTMSG, MAX_CHARGE_LEVEL, attack_range, objmsg,
 };
@@ -295,6 +297,14 @@ pub trait CombatantView {
     fn is_after_death(&self) -> bool {
         false
     }
+    /// A commercial element stone works in the striking hand (`m_nAttackResistLeft / Right != 255`); read before v13.
+    fn attack_stone(&self) -> bool {
+        false
+    }
+    /// A commercial element stone works in the suit (`m_nDefenseResist != 255`); read before v13.
+    fn defense_stone(&self) -> bool {
+        false
+    }
 
     /// `IsPlayer()`.
     fn is_player(&self) -> bool {
@@ -469,6 +479,10 @@ pub struct Combatant<'a> {
     pub buffs: Option<&'a dyn BuffQuery>,
     /// `IsAfterDeath()` (players).
     pub after_death: bool,
+    /// An attack stone works in the striking hand.
+    pub attack_stone: bool,
+    /// A defense stone works in the suit.
+    pub defense_stone: bool,
 }
 
 impl<'a> Combatant<'a> {
@@ -489,6 +503,8 @@ impl<'a> Combatant<'a> {
             guild_war_world: false,
             buffs: None,
             after_death: false,
+            attack_stone: false,
+            defense_stone: false,
         }
     }
 }
@@ -541,6 +557,12 @@ impl CombatantView for Combatant<'_> {
     }
     fn is_after_death(&self) -> bool {
         self.after_death
+    }
+    fn attack_stone(&self) -> bool {
+        self.attack_stone
+    }
+    fn defense_stone(&self) -> bool {
+        self.defense_stone
     }
 }
 

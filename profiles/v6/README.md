@@ -410,6 +410,13 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   - a left click on another monster stops the auto-attack and selects it (v11 queues it as the next target); a click on the
     current target still starts the attack. Scenario `click-target`, both versions.
   - the battle music always plays (v9 removed it, v15 made it an option). Same scenario.
+  - element combat (before v13, `combat/element.rs`; V15: the table of `ItemUpgrade.lua`). Fire > wind > earth > electricity > water >
+    fire. Normal hits, only when both sides have an element: the same one: 30 % of the hits do 1 damage; the attacker weaker:
+    ATK -(level + 10) %, DEF +(level + 5) %; stronger: ATK +(level + 10) %, DEF -(level + 5) %. The commercial stones add 20 to the
+    better side's plus (attack stone in the striking hand, defense stone in the suit). Monsters count as level 1; nearly all 2006
+    monsters have an element. Melee skills and wand shots instead add 4 damage per element level of the weapon after defense (or its
+    own `wItemEAtk`), less the target's resistance. v5 also cut that by 20 % per level the target is above; left out, because the
+    level factor of V15's pre-v9 code (which v5 lacks) already runs. Magic skills are unchanged. Bot test `v6_elements`.
   - fly-by knock-up on 30 % of critical hits, players too (v9: 15 %, monsters only).
   - attack mode lasts 5 s (v9: 10 s) and only attacking starts it (v9: being hit too); natural HP/MP/FP regeneration
     without v9's 10 % cut.

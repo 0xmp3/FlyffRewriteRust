@@ -160,6 +160,14 @@ pub fn combatant<'a>(
     c.party_crit = party_crit;
     c.guild_war_world = m.core.world.0 == flyff_common::defs::world::WI_WORLD_GUILDWAR;
     c.buffs = Some(&m.buffs);
+    if let Some(p) = m.player() {
+        let attack = match hand {
+            Hand::Right => p.sm.attack_resist_right,
+            Hand::Left => p.sm.attack_resist_left,
+        };
+        c.attack_stone = attack != 0xFF;
+        c.defense_stone = p.sm.defense_resist != 0xFF;
+    }
     c.after_death = m.is_player() && crate::stats::death_penalty::is_after_death(m);
     c
 }

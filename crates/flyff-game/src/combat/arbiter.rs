@@ -38,7 +38,7 @@ use flyff_rules::combat::{
     AtkFlags, AtkType, AttackInfo, CombatantView, DamageParam, Hand, HitType, apply_dpc,
     atk_multiplier, can_fly_by_attack, damage_multiplier, hit_power, link_attack_bonus,
     magic_hit_power, magic_skill_power, melee_skill_power, objmsg, post_asalraalaikum,
-    post_calc_generic, post_calc_magic_skill, x_random,
+    post_calc_generic, post_calc_magic_skill, prop_damage, x_random,
 };
 use flyff_rules::consts::dst::*;
 use flyff_rules::consts::{
@@ -605,7 +605,13 @@ fn post_calc_damage(
     } else if info.flags.intersects(AtkFlags::GENERIC) {
         post_calc_generic(a, d, atk, info, ccx, rng)
     } else {
-        apply_dpc(d, a, atk, info, ccx, rng)
+        let dpc = apply_dpc(d, a, atk, info, ccx, rng);
+        // before `__EXT_ENCHANT` (v13) the element adds its own damage
+        if atk > 0 && flyff_rules::early::before_v13(env.cfg.rules.game_version) {
+            dpc.wrapping_add(prop_damage(a, d))
+        } else {
+            dpc
+        }
     };
     if dmg <= 0 {
         return 0;

@@ -2,7 +2,7 @@
 //! `MoverAttack.cpp:145-158, 514-592, 1518-1650`; WP-COMBAT-02).
 
 use super::defense::calc_defense;
-use super::element::damage_property_factor;
+use super::element::{damage_property_factor, early_damage_property_factor};
 use super::flags::{AtkFlags, rank_resists_knock_up};
 use super::hit::{block_factor, is_critical_attack};
 use super::rng::{bow_charge_multiplier, mul_div, x_random, x_random_range};
@@ -56,7 +56,7 @@ pub fn hit_min_max(
 /// 4. the damage roll `x_random(min, max)` and `MulDiv(atk, factor, 10000)`;
 /// 5. `AF_RANGE`: the bow charge multiplier.
 ///
-/// Draw order: critical, knock-up (only on a critical), damage.
+/// Draw order: the same-element roll (before v13), critical, knock-up (only on a critical), damage.
 pub fn hit_power(
     att: &dyn CombatantView,
     def: &dyn CombatantView,
@@ -64,7 +64,11 @@ pub fn hit_power(
     cx: &CombatCx<'_>,
     rng: &mut dyn GameRng,
 ) -> i32 {
-    let (atk_factor, def_factor) = damage_property_factor(att, def, cx);
+    let (atk_factor, def_factor) = if crate::early::before_v13(cx.cfg.rules.game_version) {
+        early_damage_property_factor(att, def, rng)
+    } else {
+        damage_property_factor(att, def, cx)
+    };
     info.def_factor = def_factor;
     let (mut min, mut max) = hit_min_max(att, info, cx);
 

@@ -34,6 +34,14 @@ pub const V9: u32 = 9;
 /// The first version of the twelfth update: the lord.
 pub const V12: u32 = 12;
 
+/// The first version of the thirteenth update: `__EXT_ENCHANT`.
+pub const V13: u32 = 13;
+
+/// The element combat before `__EXT_ENCHANT` (v13): [`crate::combat::early_damage_property_factor`] and the element damage of skills.
+pub fn before_v13(game_version: u32) -> bool {
+    game_version < V13
+}
+
 /// The lord exists (elections, lord events, lord skills), from v12.
 pub fn has_lord(game_version: u32) -> bool {
     game_version >= V12
