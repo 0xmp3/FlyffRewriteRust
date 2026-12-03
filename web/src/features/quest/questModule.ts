@@ -71,7 +71,7 @@ import {
   DETAIL_COLORS,
   type CondColors,
 } from './conditions';
-import { hasV7Client } from '../../game/versionFeatures';
+import { hasOldQuestMarks, hasQuestMarks, hasV7Client } from '../../game/versionFeatures';
 import { markerIndex } from './markers';
 import { canEnd, type QuestSubject } from './predicates';
 import { progressEffects, type ProgressEffect } from './progress';
@@ -451,7 +451,8 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
   let markCache = new Map<string, number>();
   let markVersion = -1;
   const emoticonOf = (objId: number): number => {
-    if (!available || !hasV7Client(ctx.features.gameplay.game_version)) return -1;
+    const gameVersion = ctx.features.gameplay.game_version;
+    if (!available || !hasQuestMarks(gameVersion)) return -1;
     const rec = ctx.entities.get(objId);
     if (!rec || rec.removed || rec.kind !== EntityKind.Npc) return -1;
     const key = ((rec.spawn as SpawnNpc).npc?.characterKey ?? '').toLowerCase();
@@ -469,6 +470,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
         dst: (k) => b?.quest_dst[k] ?? [],
         subject,
         fixes: fixes(),
+        old: hasOldQuestMarks(gameVersion),
       });
       markCache.set(key, index);
     }

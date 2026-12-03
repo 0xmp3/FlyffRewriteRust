@@ -24,6 +24,8 @@ export interface MarkerFacts {
   readonly subject: QuestSubject;
   /** `fidelity.quest_condition_fixes`. */
   readonly fixes: boolean;
+  /** Before `__IMPROVE_QUEST_INTERFACE` (v15): {@link oldMarkerIndex}. */
+  readonly old?: boolean;
 }
 
 /** The giver item of a quest for an NPC key (`m_anSrcQuestItem[ i ]`): the first giver entry of that NPC, 0 without one. */
@@ -38,10 +40,38 @@ export function destinationItem(def: QuestClientDef, key: string): number {
   return 0;
 }
 
+/**
+ * The loops before v15 (the `#else` of `__IMPROVE_QUEST_INTERFACE`, the same in v5 `Mover.cpp:849`): 0 a quest the player cannot begin (grey "!"), 1 a new
+ * one, 2 in progress, 3 completable; a quest to hand in wins over a new one. Only the record states 0 and 14 count as "in progress" (KEEP).
+ */
+function oldMarkerIndex(key: string, f: MarkerFacts): number {
+  const s = f.subject;
+  const itemRule = (item: number): boolean => item === 0 || s.itemNum(item) !== 0;
+  let index = -1;
+  for (const questId of f.src(key)) {
+    const def = f.def(questId);
+    if (!def || s.record(questId) || s.isComplete(questId)) continue;
+    const held = itemRule(giverItem(def, key));
+    if (held && canBegin(def, s, f.fixes)) index = 1;
+    else if (held && index !== 1) index = 0;
+  }
+  for (const questId of f.dst(key)) {
+    const def = f.def(questId);
+    const record = s.record(questId);
+    if (!def || !record || s.isComplete(questId)) continue;
+    if (record.state !== 0 && record.state !== QS_END) continue;
+    const held = itemRule(destinationItem(def, key));
+    if (held && canEnd(def, s, f.fixes)) index = 3;
+    else if (held && index !== 3) index = 2;
+  }
+  return index;
+}
+
 /** `m_nQuestEmoticonIndex` of the NPC with this key (`''` = no character: -1). */
 export function markerIndex(npcKey: string, f: MarkerFacts): number {
   const key = npcKey.toLowerCase();
   if (key === '') return -1;
+  if (f.old) return oldMarkerIndex(key, f);
   const s = f.subject;
   const itemRule = (item: number): boolean => item === 0 || s.itemNum(item) !== 0;
   let index = -1;

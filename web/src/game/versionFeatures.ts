@@ -1,7 +1,6 @@
 // What the client offers by `gameplay.game_version`: the features later updates added, off in an earlier version (the v6 profile).
 //
 // v7 (the USA release post of 2007-01-31; the v5 client and the January 2006 data have none of them):
-//   quest marks      the "!" over the NPCs and on the minimap (v5 has the code, but `__V050524_QUESTEMOTICON` is commented out)
 //   wastebasket      the trash slot of the inventory (no `WndInventoryGarbage.dds` in the 2006 client)
 //   hide names       "Show My / Other Character Name" in the options (v5 has only the switch for monster names)
 //   whisper reply    R and `/r` (no `m_szWhisperName` in v5), and the whisper by a right click on a chat line
@@ -21,6 +20,20 @@ import {
  * the `Neuz.exe` our v6 data comes from (its PE header: 2006-01-18 10:15:30 UTC, shown in Korean time).
  */
 export const CLIENT_BUILD_2006 = 'Jan 18 2006 19:15:30';
+
+/**
+ * The quest marks ("!" and "?") over the NPCs and on the minimap. The USA release post of v7 (2007-01-31) calls them new and v5 has them switched
+ * off (`__V050524_QUESTEMOTICON`); the client of January 2006 has their art (`icon_QuestEmoticon.dds`), and the project owner saw them in videos of v6:
+ * a developer decision (2026-12-03). To switch them off for v6 again: `gameVersion >= 7`.
+ */
+export function hasQuestMarks(gameVersion: number): boolean {
+  return gameVersion >= 6;
+}
+
+/** The marks as before `__IMPROVE_QUEST_INTERFACE` (v15): a grey "!" for a quest the player cannot begin, no "near level" mark. */
+export function hasOldQuestMarks(gameVersion: number): boolean {
+  return gameVersion < 15;
+}
 
 /** The v7 client features listed above exist. */
 export function hasV7Client(gameVersion: number): boolean {

@@ -1,7 +1,7 @@
 // The quest emoticons over the NPCs (Plan/41 section 19.6, WP-REND-27; `CMover::RenderQuestEmoticon`, `MoverRender.cpp:1217-1268`, `ProcessQuestEmoticon`, `WndWorld.cpp:8194-8210`): a small
 // picture (a "!" for a new quest, a "?" for one in progress or ready to hand in, ...) above the head of an NPC that has something to say about the player's quests.
 //
-//   index    1 new, 2 in progress, 3 completable, 4 near level (`questOf(ctx).emoticonOf(objId)`: ui-quest's port of the `__IMPROVE_QUEST_INTERFACE` loop of `Mover.cpp:1108-1157`); <= 0: none
+//   index    1 new, 2 in progress, 3 completable, 4 near level (`questOf(ctx).emoticonOf(objId)`: ui-quest's port of the `__IMPROVE_QUEST_INTERFACE` loop of `Mover.cpp:1108-1157`); -1: none; before v15 also 0, a quest the player cannot begin
 //   anchor   the head anchor of section 19.1: `(0, bb.max.y, 0)` through the NPC's scale, rotation and translation, projected to the screen
 //   place    `x = trunc(even(trunc(anchor.x)) - 16 s)`, `y = trunc(trunc(anchor.y) - 50 - 16 s)`: the 32 px sprite is drawn at scale `s` from its top-left corner, so it grows about the
 //            point above the head; alpha 255, linear filter
@@ -42,22 +42,22 @@ export class QuestPulse {
 /** `MakeEven( x )`: clears the lowest bit of an integer (two's complement, like the C macro). */
 export const makeEven = (x: number): number => Math.trunc(x) & ~1;
 
-/** The sprite of an emoticon above the head anchor `(x, y)` (screen pixels) at pulse scale `scale`; `null` for an index of 0 or below. */
+/** The sprite of an emoticon above the head anchor `(x, y)` (screen pixels) at pulse scale `scale`; `null` for an index below 0. */
 export function layoutQuestMark(
   anchor: { readonly x: number; readonly y: number },
   index: number,
   scale: number,
 ): SpriteItem | null {
-  if (!(index > 0)) return null;
+  if (!(index >= 0)) return null;
   const x = Math.trunc(makeEven(anchor.x) - HALF * scale);
   const y = Math.trunc(Math.trunc(anchor.y) - LIFT - HALF * scale);
   return { kind: 'sprite', atlas: QUEST_EMOTICON_ATLAS, index, x, y, alpha: 255, scale };
 }
 
-/** Whether a subject gets a mark: an NPC (never a player) with a positive index and no speech balloon. */
+/** Whether a subject gets a mark: an NPC (never a player) with an index and no speech balloon. */
 export function wantsQuestMark(
   s: { readonly kind: string; readonly questEmoticon?: number },
   hasBalloon: boolean,
 ): boolean {
-  return s.kind === 'npc' && (s.questEmoticon ?? 0) > 0 && !hasBalloon;
+  return s.kind === 'npc' && (s.questEmoticon ?? -1) >= 0 && !hasBalloon;
 }

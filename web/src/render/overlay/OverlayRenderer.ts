@@ -342,7 +342,7 @@ export class OverlayRenderer implements OverlayFx {
       }
       // the quest emoticon of an NPC (WP-REND-27): hidden while it has a speech balloon
       if (wantsQuestMark(s, this.balloons.has(s.id))) {
-        const mark = layoutQuestMark(anchor, s.questEmoticon ?? 0, this.questPulse.scale);
+        const mark = layoutQuestMark(anchor, s.questEmoticon ?? -1, this.questPulse.scale);
         if (mark) {
           items.push(mark);
           stats.questMarks += 1;

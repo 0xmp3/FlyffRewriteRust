@@ -260,7 +260,7 @@ export function createOverlayHost(
     const quests = questOf(ctx);
     if (quests?.available() !== true) return {};
     const index = quests.emoticonOf(rec.objId);
-    return index > 0 ? { questEmoticon: index } : {};
+    return index >= 0 ? { questEmoticon: index } : {};
   };
 
   const host: OverlayHost = {
