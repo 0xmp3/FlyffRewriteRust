@@ -117,6 +117,8 @@ export interface VendorSellRequest {
 
 /** `CWndVendorBuy` (304 x 160): the quantity of a purchase, typed on the number pad (it starts at everything that is for sale). */
 export interface VendorBuyRequest {
+  /** Before v8: the three numbers without thousands separators (v5 `CWndVendorBuy` has no `WSS_MONEY`). */
+  readonly early?: boolean;
   readonly slot: number;
   readonly name: string;
   /** What is for sale (`GetExtra()`): the quantity cannot pass it. */
@@ -143,7 +145,7 @@ export interface VendorChatView {
   readonly members: readonly string[];
   /** The talk page: markup lines in order (`#cffff0000name :#nc\n  text\n`). */
   readonly talk: readonly string[];
-  /** The info page of the owner: markup lines in order. */
+  /** The info page of the owner: markup lines in order. Before v11 (`__MOD_VENDOR`) there is none: the joins and leaves are in `talk`. */
   readonly info: readonly string[];
 }
 

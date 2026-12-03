@@ -143,13 +143,15 @@ export class WndVendor extends WndNeuz {
           },
           drop: (sc, slot) => this.#drop(sc, slot),
         },
-        true,
+        !this.early, // the stack counts in blue, as in the bag of 2006
         false,
         this.early,
       ),
       WIDC_VENDOR_GRID,
       this.early ? EARLY_VENDOR_GRID_RECT : VENDOR_GRID_RECT,
     );
+    // `CreateApplet( APP_INVENTORY )`: also when the start menu opened the shop
+    if (!this.env.wm.isOpen(APP_INVENTORY)) this.env.wm.openApplet(APP_INVENTORY);
     this.#placeNextToInventory();
     this.#off = this.#deps.view.subscribe(() => {
       this.#apply(this.#deps.view.get());

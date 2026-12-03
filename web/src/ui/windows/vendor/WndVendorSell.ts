@@ -1,5 +1,5 @@
 // `WndVendorSell` (`CWndRegVend`, `src:_Interface/WndRegVend.cpp`, ref/22 §17 F, ref/99 §4.7, Plan/42 §19.4 F, 45 §15.1; WP-UI-26):
-// `APP_VENDOREX_SELL` (304 x 160), the registration of an item in the personal shop: the QUANTITY (`WIDC_SELLNUM`, starts at the stack) and the
+// `APP_VENDOREX_SELL` (304 x 160; 2006: 256 x 160), the registration of an item in the personal shop: the QUANTITY (`WIDC_SELLNUM`, starts at the stack) and the
 // UNIT PRICE (`WIDC_SELLPRI`, starts at 0; before v8 at the NPC price, `request.npcPrice`), both money statics typed on a number pad (`WIDC_NUM0`-`NUM9`, `00`, `000`, Min, Max and a
 // four-function calculator `+ - * /` with `=`). A click on a field moves the focus marker (`WndVenderArrowEx.tga` at the field's top-left
 // minus (4, 4)); the keyboard types digits (`OnChar`), Backspace deletes, Escape resets the focused number to 0. With a stack of one the price is
@@ -47,7 +47,7 @@ import {
   padZeros,
   SELL_LIMITS,
 } from './keypad';
-import { FOCUS_MARKER, FOCUS_MARKER_SIZE, PRICE_MAX } from './constants';
+import { EARLY_FOCUS_MARKER, FOCUS_MARKER, FOCUS_MARKER_SIZE, PRICE_MAX } from './constants';
 import { PAD_NUMBER_IDS } from './padIds';
 import type { VendorSellRequest } from './ports';
 
@@ -123,12 +123,13 @@ export class WndVendorSell extends WndNeuz {
     if (this.#num && this.#num.getTitle() !== num) this.#num.setTitle(num);
     if (this.#price && this.#price.getTitle() !== price) this.#price.setTitle(price);
     const r = this.#focus === 0 ? this.#numRect : this.#priceRect;
+    const early = this.#request.npcPrice !== undefined;
     this.#marker?.setEntries([
       {
         key: 'focus',
-        path: FOCUS_MARKER,
-        x: r.l - 4,
-        y: r.t - 4,
+        path: early ? EARLY_FOCUS_MARKER : FOCUS_MARKER,
+        x: r.l - (early ? 7 : 4),
+        y: r.t - (early ? 3 : 4),
         w: FOCUS_MARKER_SIZE.w,
         h: FOCUS_MARKER_SIZE.h,
       },

@@ -84,7 +84,10 @@ export class VendorWindowsService {
     this.#wm = deps.wm;
     this.#tooltip = deps.tooltip;
     this.#getText = deps.getText;
-    deps.wm.applets.register({ app: APP_VENDOR_REVISION, factory: () => this.createVendor(APP_VENDOR_REVISION) });
+    deps.wm.applets.register({
+      app: APP_VENDOR_REVISION,
+      factory: () => this.createVendor(APP_VENDOR_REVISION),
+    });
     // before v8 the shop is the old 30-slot window (`APP_VENDOREX`): `#app()`
     deps.wm.applets.register({ app: APP_VENDOREX, factory: () => this.createVendor(APP_VENDOREX) });
   }

@@ -31,6 +31,10 @@ export const V6_WINDOWS = new Map([
   ['APP_BANK_PASSWORD', 'APP_BANK_PASSWORD'],
   ['APP_TRADE_GOLD', 'APP_TRADE_GOLD'], // the quantity box
   ['APP_PIERCING', 'APP_PIERCING'],
+  // the shop itself (APP_VENDOREX) is the same in both. The art of the two is V15's: January's has the Korean title painted in, else the same pixels
+  ['APP_VENDOREX_SELL', 'APP_VENDOREX_SELL'],
+  ['APP_VENDOREX_BUY', 'APP_VENDOREX_BUY'],
+  ['APP_VENDOREX_CHAT', 'APP_VENDOREX_CHAT'],
   ['APP_RANK_GUILD', 'APP_RANK_GUILD'],
   ['APP_RANK_GUILDTABBEST', 'APP_RANK_GUILDTABBEST'],
   ['APP_RANK_GUILDTABUNITED', 'APP_RANK_GUILDTABUNITED'],

@@ -4,6 +4,8 @@
 // edit (`WIDC_EDIT1`) and the Send button (`WIDC_BUTTON1`). Enter in the edit or the button sends the line and empties the edit; an empty line sends
 // nothing. Closing the window with its own button tells the feature (the owner closes the room: `SendCloseChattingRoom`).
 //
+// Before v8 (the 2006 layout, v5 `CWndVendorMessage`): no tabs, one text (`WIDC_TEXT1`) with the lines said, the joins and the leaves for everybody.
+//
 // The pages follow the view: the lists grow, so only the new lines are appended and the pages scroll to the end (`m_wndScrollBar.SetMaxScrollPos()`).
 
 import {
@@ -12,6 +14,7 @@ import {
   WIDC_EDIT1,
   WIDC_LISTBOX1,
   WIDC_TABCTRL1,
+  WIDC_TEXT1,
 } from '../../../gen/defs/resdata';
 import { TID_APP_DIALOG, TID_APP_INFOMATION } from '../../../gen/defs/text';
 import type { Button } from '../../controls/Button';
@@ -62,6 +65,9 @@ export class WndVendorChat extends WndNeuz {
   #tab: TabCtrl | null = null;
   #talk: TextPage | null = null;
   #info: TextPage | null = null;
+  #text: TextCtrl | null = null;
+  /** How many lines `#text` shows already. */
+  #textShown = 0;
   #members: ListBox | null = null;
   #edit: EditCtrl | null = null;
   #applied: VendorChatView | null = null;
@@ -78,7 +84,7 @@ export class WndVendorChat extends WndNeuz {
   // ---- accessors for tests and the feature layer -----------------------------------------------------------------------
 
   get talkPage(): TextCtrl | null {
-    return this.#talk?.text ?? null;
+    return this.#talk?.text ?? this.#text;
   }
   get infoPage(): TextCtrl | null {
     return this.#info?.text ?? null;
@@ -118,6 +124,8 @@ export class WndVendorChat extends WndNeuz {
       }
       tab.setCurSel(0);
     }
+    // the 2006 layout: one text for everything, no tabs
+    if (!tab) this.#text = this.getDlgItem<TextCtrl>(WIDC_TEXT1);
     this.#edit?.setFocus();
     // the window opens at the right edge, 110 px from the top, then centres (`Move`, `MoveParentCenter`)
     this.moveParentCenter();
@@ -136,21 +144,26 @@ export class WndVendorChat extends WndNeuz {
   }
 
   #grow(page: TextPage | null, lines: readonly string[]): void {
-    const text = page?.text;
-    if (!page || !text) return;
-    if (lines.length < page.shown) {
+    if (page?.text) page.shown = this.#append(page.text, page.shown, lines);
+  }
+
+  /** Adds the lines after the first `shown` ones; returns how many the text shows then. */
+  #append(text: TextCtrl, shown: number, lines: readonly string[]): number {
+    let from = shown;
+    if (lines.length < from) {
       // the room was reset: start the page again
       text.setString('');
-      page.shown = 0;
+      from = 0;
     }
-    if (lines.length === page.shown) return;
-    text.addStrings(lines.slice(page.shown).map((t) => ({ text: t, color: 0xff000000 })));
-    page.shown = lines.length;
+    if (lines.length === from) return from;
+    text.addStrings(lines.slice(from).map((t) => ({ text: t, color: 0xff000000 })));
     text.scrollBar?.setMaxScrollPos();
+    return lines.length;
   }
 
   #apply(v: VendorChatView): void {
     this.#applied = v;
+    if (this.#text) this.#textShown = this.#append(this.#text, this.#textShown, v.talk);
     this.#grow(this.#talk, v.talk);
     this.#grow(this.#info, v.info);
     const list = this.#members;

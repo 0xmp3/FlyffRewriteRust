@@ -118,6 +118,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `options-v6` (v6): the 2006 options window, every switch by a click (the privacy rows against the server's settings), the volume sliders, the old and new
   mouse interface, the monster name key. About 30 s.
 - `piercing-v6` (v6): the 2006 piercing window with real drags, the price, the question, one socket. Empties the bag of VSixTest. About 20 s.
+- `vendor-v6` (v6): the player shop with two players: price window, chat, a visitor who buys one biscuit. Empties the bag of VSixTest. About 25 s.
 - `quest-window-v6` (v6): the 2006 quest window with quests 500, 4001, 54 and 70 by GM command (begun and removed again on VSixTest): size, chapters,
   karma lines, hidden rewards, Remove. About 25 s. The strike-through is for the eye (shot `2006-quest-items`).
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`

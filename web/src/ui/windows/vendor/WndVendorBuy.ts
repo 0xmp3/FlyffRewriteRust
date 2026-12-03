@@ -1,5 +1,5 @@
 // `WndVendorBuy` (`CWndVendorBuy`, `src:_Interface/WndVendorBuy.cpp`, ref/22 §17 F, Plan/42 §19.4 F, 45 §15.2; WP-UI-26):
-// `APP_VENDOREX_BUY` (304 x 160), the purchase from somebody else's shop: the QUANTITY (`WIDC_BUYNUM`, starts at everything that is for
+// `APP_VENDOREX_BUY` (304 x 160; 2006: 256 x 160, plain digits), the purchase from somebody else's shop: the QUANTITY (`WIDC_BUYNUM`, starts at everything that is for
 // sale), the unit price (`WIDC_STATIC4`) and the total (`WIDC_STATIC5`), all money statics; the number pad of the sell window without the
 // calculator. The quantity never passes the stock (`GetExtra()`): a larger number is replaced by the stock at once, and the total follows every
 // press. OK needs a quantity of at least 1; the request checks the penya (a box over the window) and sends; the window closes when it says so.
@@ -80,7 +80,9 @@ export class WndVendorBuy extends WndNeuz {
     this.#quantity = this.getDlgItem<Static>(WIDC_BUYNUM);
     this.#price = this.getDlgItem<Static>(WIDC_STATIC4);
     this.#total = this.getDlgItem<Static>(WIDC_STATIC5);
-    for (const s of [this.#quantity, this.#price, this.#total]) s?.addWndStyle(WSS_MONEY);
+    if (!this.#request.early) {
+      for (const s of [this.#quantity, this.#price, this.#total]) s?.addWndStyle(WSS_MONEY);
+    }
     this.#price?.setTitle(String(this.#request.price));
     this.#show();
     this.setFocus();

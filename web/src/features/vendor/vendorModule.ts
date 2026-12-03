@@ -373,8 +373,8 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     const goodId = inv()?.item(objId)?.itemId;
     const goodProp = goodId === undefined ? undefined : ctx.data?.item(goodId);
     if (ctx.features.gameplay.game_version < 8 && goodProp && price > goodProp.cost * 1000) {
-        box(TID_GAME_LIMITSELL, fullUi(ctx)?.vendor.sell() ?? undefined);
-        return false;
+      box(TID_GAME_LIMITSELL, fullUi(ctx)?.vendor.sell() ?? undefined);
+      return false;
     }
     const wallet = selfStore.getState().gold;
     // the total-gold rule of the registration came with v8 (`WndRegVend.cpp`)
@@ -461,6 +461,7 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     if (!ui || !b || !g) return false;
     const prop = ctx.data?.item(g.item.itemId);
     const req: VendorBuyRequest = {
+      early: early(),
       slot,
       name: prop?.name ?? '',
       count: g.count,
@@ -686,10 +687,11 @@ function registerVendor(fc: FeatureContext): VendorFeature {
         );
         break;
       case 'enterMember': {
-        const line = ownerWindow
-          ? `${RED}${formatTid(fc.texts, TID_GAME_VENCHATIN, [sub.value.name])}\n`
-          : null;
-        store.setState(onEnterMember(s, { id: sub.value.idPlayer, name: sub.value.name }, line));
+        const line = `${RED}${formatTid(fc.texts, TID_GAME_VENCHATIN, [sub.value.name])}\n`;
+        const info = ownerWindow && !early() ? line : null;
+        store.setState(onEnterMember(s, { id: sub.value.idPlayer, name: sub.value.name }, info));
+        // before `__MOD_VENDOR` (v11) everybody reads it among the lines said
+        if (early()) store.setState(onTalk(store.getState(), line));
         break;
       }
       case 'deleteChatting':
@@ -697,11 +699,11 @@ function registerVendor(fc: FeatureContext): VendorFeature {
         break;
       case 'removeMember': {
         const who = s.chat.members.find((x) => x.id === sub.value.idPlayer);
-        const line =
-          ownerWindow && who
-            ? `${RED}${formatTid(fc.texts, TID_GAME_VENCHATOUT, [who.name])}\n`
-            : null;
-        store.setState(onRemoveMember(s, sub.value.idPlayer, line));
+        const line = who ? `${RED}${formatTid(fc.texts, TID_GAME_VENCHATOUT, [who.name])}\n` : null;
+        store.setState(
+          onRemoveMember(s, sub.value.idPlayer, ownerWindow && !early() ? line : null),
+        );
+        if (early() && line !== null) store.setState(onTalk(store.getState(), line));
         break;
       }
       case 'chatting': {
@@ -818,7 +820,10 @@ function registerVendor(fc: FeatureContext): VendorFeature {
   // Agent harness: an item of the bag dropped on slot `slot` of the own, closed shop (the drop of `CWndVendor::OnChildNotify( 100, 100 )`:
   // the feature's checks run and the price window opens). `false` when the drop is refused.
   addProbeMember(ctx, 'vendorPlace', (slot: number, objId: number) =>
-    registerDrop({ kind: SC.ITEM, id: objId, type: ITYPE_ITEM, index: 0, userId: 0, data: 1 }, slot),
+    registerDrop(
+      { kind: SC.ITEM, id: objId, type: ITYPE_ITEM, index: 0, userId: 0, data: 1 },
+      slot,
+    ),
   );
   addProbeMember(ctx, 'vendor', () => {
     const s = store.getState();

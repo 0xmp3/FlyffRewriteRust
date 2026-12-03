@@ -116,6 +116,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     January 2006: "Piercing", "Item", "Gprotect" from V15, "Item Piercing" from January's own menu text, "Material" and "Price :" translated (`V15_ENGLISH`). The slot rules are those of V15's
     branch before v8 (the die and the scroll need the suit first; a new suit empties them); in v5 each slot stood alone. The question is January's "Do you pierce this item?" (v5 showed the bounty text).
     Five texts of January 2006 have no English ("piercing succeeded" was one): the converter takes V15's.
+    The player shop (scenario `vendor-v6`, two players): the price and purchase windows (256 x 160, the numbers of the purchase in plain digits) and the shop chat (one text, no tabs; joins and
+    leaves for everybody, no sale lines, "PkVictimsay :" as v5 wrote it). Their art is V15's: January's has the Korean title painted in, else the same pixels. The stack counts are blue.
+    The shop opens the inventory beside it (both versions, as in the original). Left as in V15: the title rules (v5: up to 37 characters, no forbidden names), and v5's client refused cash shop
+    items here ("You can not trade a pay item."), which V15 commented out.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
@@ -392,7 +396,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     starts at the NPC price and its Max sets that price, OK opens the shop and Cancel closes it without a box, the
     owner cannot press the own goods (a right click still takes one back), no Reset and no saved list (v11), no
     wallet check before a purchase or total-gold rule on registering (v8). `scenario vendor-early` checks the owner
-    side; the visitor side (a second player) is not checked in game. The labels "Shop Name" and "Item to Sell" are
+    side, `vendor-v6` a visitor who talks and buys. The labels "Shop Name" and "Item to Sell" are
     cut off: the 2006 layout gives them 52-54 px and controls clip to their rect.
   - monster AI (`__AI_0509`): gives up after 20 s without landing an attack, the only leash is 120 m from the target,
     no switch to the next party member, no retreat from safety zones, no full heal on the way home, a returning
