@@ -26,6 +26,17 @@ export function regionClassOf(attribute: number): number {
   return RA_SAFETY;
 }
 
+/**
+ * The PK zone before v8, as the server's `karma::zone` has it: safety, penalty, free; an attribute with none of them (the Saint Morning arena,
+ * `RA_DANGER | RA_FIGHT`) is a penalty zone, the `pkmode` of Madrigal (v5 `UpdateRegionAttr`, `src:_Common/Mover.cpp:2340`).
+ */
+export function regionClassBeforeV8(attribute: number): number {
+  if ((attribute & RA_SAFETY) !== 0) return RA_SAFETY;
+  if ((attribute & RA_PENALTY_PK) !== 0) return RA_PENALTY_PK;
+  if ((attribute & RA_PK) !== 0) return RA_PK;
+  return attribute === 0 ? RA_SAFETY : RA_PENALTY_PK;
+}
+
 /** What the views are built from (the stores and the entity table, a fake in the tests). */
 export interface AttackFacts {
   readonly self: {
@@ -99,6 +110,7 @@ export interface PlayerAttackViews {
  * duels (`OnDuelPartyStart`).
  */
 export function playerAttackViews(book: DuelBook, f: AttackFacts): PlayerAttackViews {
+  const regionClass = f.pk?.karma === true ? regionClassBeforeV8 : regionClassOf;
   const own = book.get(f.self.objId);
   const other = book.get(f.target.objId);
   // a known opposing member of a party duel belongs to the party the own player duels
@@ -121,7 +133,7 @@ export function playerAttackViews(book: DuelBook, f: AttackFacts): PlayerAttackV
       ...(f.self.guildCombatState !== undefined && { guildCombatState: f.self.guildCombatState }),
       ...(f.self.forceAttack !== undefined && { forceAttack: f.self.forceAttack }),
       level: f.self.level,
-      regionAttr: regionClassOf(f.self.regionAttribute),
+      regionAttr: regionClass(f.self.regionAttribute),
       x: f.self.x,
       z: f.self.z,
     },
@@ -139,7 +151,7 @@ export function playerAttackViews(book: DuelBook, f: AttackFacts): PlayerAttackV
         guildCombatState: f.target.guildCombatState,
       }),
       level: f.target.level,
-      regionAttr: regionClassOf(f.target.regionAttribute ?? f.self.regionAttribute),
+      regionAttr: regionClass(f.target.regionAttribute ?? f.self.regionAttribute),
       x: f.target.x,
       z: f.target.z,
       vendorOpen: f.target.vendorOpen,

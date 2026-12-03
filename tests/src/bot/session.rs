@@ -277,6 +277,15 @@ impl ServerHandlers for Bot {
         self.karma.on_sm(m.sm_type, m.value);
     }
 
+    fn on_pk_relation(&mut self, _obj_id: u32, _m: pb::PkRelation) {
+        self.karma.relations += 1;
+    }
+
+    fn on_wanted_list_ntf(&mut self, _obj_id: u32, m: pb::WantedListNtf) {
+        let row = |e: pb::WantedEntry| (e.name, e.gold);
+        self.karma.wanted = m.entries.into_iter().map(row).collect();
+    }
+
     fn on_set_karma(&mut self, obj_id: u32, m: pb::SetKarma) {
         self.karma.set(obj_id, m.karma, m.num_kill);
     }

@@ -72,7 +72,14 @@ pub fn sub_pvp(s: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx) {
     };
     // a solo duelist killed by somebody who is not its partner: both duels end (no result)
     match victim.combat.duel.duel {
-        1 if attacker.combat.duel.other != Some(v) => duel::cancel_solo(s, ctx, v),
+        1 if attacker.combat.duel.other != Some(v) => {
+            duel::cancel_solo(s, ctx, v);
+            // before v8 the kill counts for nothing (v5 `SubPVP`, Mover.cpp:4953-4970: `return`; V15 took the return out
+            // on 2010-01-14)
+            if env.karma {
+                return;
+            }
+        }
         2 if super::hit::duel_party_id(victim) != super::hit::party_id(attacker)
             || attacker.combat.duel.state == 300 =>
         {

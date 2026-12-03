@@ -432,12 +432,13 @@ function registerDuel(fc: FeatureContext): DuelFeature {
   };
 
   const beforeV8 = (): boolean => ctx.features.gameplay.game_version < 8;
+  const isBaseJob = (job: number): boolean =>
+    (ctx.data?.job(job)?.type ?? JTYPE_BASE) === JTYPE_BASE;
   const duelAllowed = (targetObjId: number): boolean => {
     const own = worldStore.getState().region.attribute;
     const dead = info(targetObjId)?.dead === true;
     if (beforeV8()) {
-      const job = ctx.data?.job(selfStore.getState().job);
-      return duelMenuAllowedBeforeV8(own, (job?.type ?? JTYPE_BASE) === JTYPE_BASE, dead);
+      return duelMenuAllowedBeforeV8(own, isBaseJob(selfStore.getState().job), dead);
     }
     return duelMenuAllowed(own, regionOf(targetObjId), dead);
   };
@@ -456,6 +457,13 @@ function registerDuel(fc: FeatureContext): DuelFeature {
       ctrlHeld = false;
     });
   }
+  /** Before v8 no PK in the own party: the spawn's party id is old when somebody joined or left in sight, the member list is not. */
+  const partyOf = (rec: EntityRecord, spawned: number): number => {
+    const own = selfStore.getState().partyId;
+    if (!beforeV8() || own === 0) return spawned;
+    if (rec.visual?.partyMember === true) return own;
+    return spawned === own ? 0 : spawned;
+  };
   inputProvidersOf(ctx).playerAttackable = (id) => {
     const rules = peekRulesRuntime(ctx)?.rules();
     const rec = ctx.entities.get(id);
@@ -487,8 +495,9 @@ function registerDuel(fc: FeatureContext): DuelFeature {
       target: {
         objId: id,
         chaotic: rec.visual?.pk.chaotic ?? false,
-        partyId: sp?.idParty ?? 0,
-        guildId: sp?.idGuild ?? 0,
+        partyId: partyOf(rec, sp?.idParty ?? 0),
+        // the visual follows who joins and leaves in sight
+        guildId: beforeV8() ? (rec.visual?.guild?.idGuild ?? 0) : (sp?.idGuild ?? 0),
         level: sp?.level ?? 1,
         regionAttribute: regionOf(id),
         x: at?.[0] ?? 0,
@@ -505,12 +514,14 @@ function registerDuel(fc: FeatureContext): DuelFeature {
         guildCombat1to1: events?.isEventOn(EVE_GUILDCOMBAT1TO1) === true,
       },
       gc1to1Target: inputProvidersOf(ctx).gc1to1?.possible(id) ?? false,
-      // before v8 (the karma PK system) the level limit is the first job change (v5 client: level 15)
+      // before v8 (the karma PK system) there is no level limit: nobody before the first job change (server `is_vagrant`)
       pk: {
         eventsPk: events?.isEventOn(EVE_PK) === true,
         karma: beforeV8(),
         limitLevel: beforeV8()
-          ? 14
+          ? isBaseJob(s.job) || isBaseJob(rec.visual?.job ?? -1)
+            ? 0x7fff_ffff
+            : 0
           : ((ctx.bundles.get('tables') as { pk?: { limit_level?: number } } | undefined)?.pk
               ?.limit_level ?? 20),
       },

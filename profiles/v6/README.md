@@ -247,7 +247,7 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     field west of the camp (`WdKebaras.rgn` respawn, 10 every 600 s, half at a time; the fan site's "some every five
     minutes"); the island's Criminal monsters drop the key itself at 1 %. The three warp pads use one key each (a click
     on the pad: the character walks onto it).
-  - **Client:** every player's name in its grade's colour (v5 `RenderName`), the character window's "Disposition"
+  - **Client:** every player's name in its grade's colour (v5 `RenderName`), a party member's in the party colour (it wins over the grade), the character window's "Disposition"
     line shows the grade and the karma, PK targeting gets Ctrl, the PK switch and the karma rules (the client never
     passed them before; V15 ships with PK off). GM `/p_Param <fame> <karma>` sets the karma. The blue names some
     players had are the good grades (Proper 1 000+ light blue .. Glorious navy; a normal player gains karma by
@@ -263,7 +263,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     (v5 drew a 3-D arrow for an hour). Whoever PK-kills a wanted player (any player kill outside duels and wars) gets the
     bounty: it falls where the player died as a "P.K Reward" gold item anyone may pick up, and every player reads
     "<killer> You were offered <gold> Penya as a reward, because you got the Bounty <name>." (the English text's order;
-    v5 passed the two the other way round). The board lives in `server_kv pk.bounty_board`. FIXes: the murderer is saved
+    v5 passed the two the other way round). The board lives in `server_kv pk.bounty_board`
+    and is saved in one batch with the depositor's purse; it shows today's names, no deleted characters, and forgets lapsed entries at each deposit. FIXes: the murderer is saved
     (v5 lost it on relog); `TID_PK_POINT_DIFFER` gets the coordinates only (its English text has no slot for the world
     name v5 passed first). Server `combat/pvp/bounty.rs`, wire `Wanted*` (ext 0xFE000044-4A), client
     `features/pvp/bounty` and `ui/windows/bounty` (the three v6 layouts; the board rows drawn like the housing lists).
@@ -320,6 +321,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     against their own comment; here the killer is the winner.
   - **Duels** need no duel zone before v8: the menu offers them outside safety zones after the first job change; the
     server wants both in the same kind of zone (`duel_inspection_before_v8`). Leaving the zone loses the duel.
+    A solo duelist killed by a third player ends the duel and counts as no PK kill (v5 `SubPVP`; a party duelist's death does).
+    The Saint Morning arena (`RA_DANGER | RA_FIGHT`) is a penalty zone for server and client: Ctrl needed, -50 for the first hit.
     The profile turns the repack's `features.pvp_points_per_kill` off (a duel gave +6 fame instead of +5).
   - **Scroll of Forgiveness** (10427; V15's pre-v8 code, the 2006 fan site confirms it was in use): a chaotic goes one
     karma grade up (ColdHearted -> -1999); a normal player keeps the scroll. It is a cash item: no shop or drop has it.

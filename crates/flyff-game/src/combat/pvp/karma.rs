@@ -196,6 +196,9 @@ pub fn hit_type_pvp(
 /// chaotic steps are commented out there): duel, war and school targets, else a PK target only inside a PK session.
 /// The area skills use it to pick enemies: a splash never starts PK on an innocent.
 pub fn hit_type2_pvp(att: &Mover, def: &Mover, env: &PvpEnv) -> HitType {
+    if !env.eve_18 {
+        return HitType::Fail;
+    }
     if is_pvp_target(att, def) {
         return HitType::Pvp;
     }
@@ -389,8 +392,16 @@ fn drop_for_chaotic(
         return;
     };
     let Some((gold, pos, world, layer)) = ctx.worlds.mover(victim).map(|m| {
+        // `DropGold` asks `IsDropableState`: no penya falls while trading or with a private shop
+        let busy = m
+            .player()
+            .is_some_and(|p| p.econ.vending || p.econ.has_partner());
         (
-            crate::item::gold::core::gold(m),
+            if busy {
+                0
+            } else {
+                crate::item::gold::core::gold(m)
+            },
             m.core.pos,
             m.core.world,
             m.core.layer,

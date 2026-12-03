@@ -101,6 +101,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   1500 ms (`--gaps`); the partner's client must show it where it stands. About 1 minute.
 - `pk-ctrl-hidden` (v6, two players): one Ctrl click keeps attacking with Ctrl released; the fight goes on in a hidden tab
   whose page draws no frames. About 1 minute.
+- `pk-arena-v6` (v6, two players): the client's attack gate in the Saint Morning arena (Ctrl), for a Vagrant and for a party member, and the
+  party colour of a name (pictures `pk-arena-alone`, `pk-arena-party`). About 40 s.
 - `pk-extras-v6` (v6): the extras of the karma PK system with **two players** (the `pk-karma-v6` setup): the PK session on both
   clients and the hit back without Ctrl, "automatic P.K", a dropped connection (10 s in the world), a duel outside the
   towns and its fame, no first strike for 10 s after a duel, a kill 80+ levels apart, the Scroll of Forgiveness, the

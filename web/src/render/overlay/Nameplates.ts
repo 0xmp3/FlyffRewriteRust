@@ -132,10 +132,11 @@ export function playerNameColor(
   viewer: OverlayViewer,
   colors: NameColors,
 ): number {
-  // before v8 (`__NPP_050308`) the karma grade alone gives the colour
+  // before v8 (`__NPP_050308`) the karma grade gives the colour, and the party colour wins over it, a chaotic's too (v5
+  // moverrender.cpp:1172, V15 MoverRender.cpp:1399)
   const karma =
     colors.karma && colors.karma.length > 0 ? karmaRow(colors.karma, s.karma ?? 0) : null;
-  if (karma) return karma.color >>> 0;
+  if (karma) return (s.partyMember ? COLOR_PARTY : karma.color) >>> 0;
   let c: number;
   if (s.chaotic) c = colors.chao;
   else if (s.pink) c = colors.ready;

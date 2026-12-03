@@ -58,7 +58,11 @@ async fn me(c: &Crew, i: usize) -> Result<Me> {
 
 /// Bot `i` attacks the other one for at most `within` seconds.
 async fn attack(c: &Crew, i: usize, within: u64) -> Result<AttackOutcome> {
-    let other = Rig::name(1 - i);
+    attack_on(c, i, 1 - i, within).await
+}
+
+async fn attack_on(c: &Crew, i: usize, target: usize, within: u64) -> Result<AttackOutcome> {
+    let other = Rig::name(target);
     c.act(i, move |b: &mut Bot| {
         Box::pin(async move {
             let t = b
@@ -236,6 +240,12 @@ async fn scenario(rig: &Rig, c: &Crew, run: u32, gap: i32) -> Result<()> {
         m1.karma
     );
 
+    let relations = c.look(MAIN, |b| b.karma().relations).await?;
+    ensure!(
+        relations == 0,
+        "{relations} PkRelation: a viewer takes the dead chaotic for a normal player"
+    );
+
     // 5: a chaotic revives on Kebaras
     revive(c, PARTNER).await?;
     let p = me(c, PARTNER).await?;
@@ -245,7 +255,7 @@ async fn scenario(rig: &Rig, c: &Crew, run: u32, gap: i32) -> Result<()> {
     lines(rig, c, MAIN, &["PvpParam 0 -500"]).await?;
     c.wait(13).await?;
     let k = me(c, MAIN).await?.karma;
-    ensure!((-499..=-497).contains(&k), "recovery: -500 -> {k}");
+    ensure!(k == -498, "recovery: -500 -> {k}");
     mark(format!("Kebaras, recovery -500 -> {k}"));
     Ok(())
 }
@@ -308,6 +318,153 @@ fn a_victim_after_its_death_gives_no_karma() {
         );
         revive(&crew, PARTNER).await?;
         scenario(&rig, &crew, 1, 0).await
+    })
+    .unwrap();
+}
+
+/// v5 `SubPVP` (Mover.cpp:4953): a solo duelist killed by somebody else ends the duel, and the kill counts for nothing. The attack
+/// itself still costs its 50 karma. The bounty board next to it: the victim of a real PK kill pays for a bounty on its killer.
+#[test]
+fn a_duelist_killed_by_a_third_and_a_bounty() {
+    const THIRD: usize = 2;
+    run_test(60, async {
+        let rig = Arc::new(Rig::v6(3, 1).await?);
+        let c = rig.crew(3).await?;
+        for (i, str_) in [(MAIN, 15), (PARTNER, 15), (THIRD, 400)] {
+            let s = format!("stat str {str_}");
+            lines(
+                &rig,
+                &c,
+                i,
+                &["noundying", "level mercenary 30", &s, "PvpParam 0 0"],
+            )
+            .await?;
+            to_field(&rig, &c, i).await?;
+        }
+        lines(&rig, &c, MAIN, &["getgold 100000"]).await?;
+        let dst = c.look(PARTNER, |b| b.me().id_player).await?;
+        c.act(MAIN, move |b: &mut Bot| {
+            Box::pin(async move { Ok(b.duel_request(dst).await?) })
+        })
+        .await?;
+        c.act(PARTNER, |b: &mut Bot| {
+            Box::pin(async move {
+                let src = b.wait_duel_request(0, 240).await?;
+                Ok(b.duel_accept(src).await?)
+            })
+        })
+        .await?;
+        c.wait(8).await?;
+        ensure!(
+            c.look(MAIN, |b| b.duel().fighting()).await?,
+            "the duel did not begin"
+        );
+
+        // the third player kills a duelist
+        let o = attack_on(&c, THIRD, MAIN, 40).await?;
+        ensure!(o.killed, "the third did not kill: {o:?}");
+        c.wait(1).await?;
+        let t = me(&c, THIRD).await?;
+        ensure!(
+            t.karma == -50 && t.kills == 0,
+            "a duelist killed by a third player is no PK kill: {t:?}"
+        );
+
+        // without a duel it is one, and the victim may put a bounty on the killer
+        revive(&c, MAIN).await?;
+        to_field(&rig, &c, MAIN).await?;
+        lines(&rig, &c, MAIN, &["heal"]).await?;
+        let o = attack_on(&c, THIRD, MAIN, 40).await?;
+        ensure!(o.killed, "the third did not kill again: {o:?}");
+        c.wait(1).await?;
+        ensure!(me(&c, THIRD).await?.kills == 1, "the second kill counts");
+        let before = me(&c, MAIN).await?.gold;
+        c.act(MAIN, |b: &mut Bot| {
+            Box::pin(async move {
+                b.send(pb::WantedGold {
+                    gold: 10_000,
+                    msg: "get them".to_owned(),
+                });
+                b.run_frames(30).await?;
+                b.send(pb::WantedListReq {});
+                Ok(b.run_frames(30).await?)
+            })
+        })
+        .await?;
+        let (gold, wanted) = (
+            me(&c, MAIN).await?.gold,
+            c.look(MAIN, |b| b.karma().wanted.clone()).await?,
+        );
+        ensure!(gold == before - 11_000, "penya {before} -> {gold}");
+        ensure!(
+            wanted == [(Rig::name(THIRD), 10_000)],
+            "the board: {wanted:?}"
+        );
+
+        // the board follows a rename (v5 `CWantedList::Rename`); the database commits it in real time, not in game time
+        lines(&rig, &c, THIRD, &["spn Renamed"]).await?;
+        let mut wanted = Vec::new();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            c.act(MAIN, |b: &mut Bot| {
+                Box::pin(async move {
+                    b.send(pb::WantedListReq {});
+                    Ok(b.run_frames(30).await?)
+                })
+            })
+            .await?;
+            wanted = c.look(MAIN, |b| b.karma().wanted.clone()).await?;
+            if wanted == [("Renamed".to_owned(), 10_000)] {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("the board after the rename: {wanted:?}")
+    })
+    .unwrap();
+}
+
+/// The Saint Morning arena (`RA_DANGER | RA_FIGHT`) is a penalty zone like the land around it (`karma::zone`): an attack there costs 50.
+/// The web client asks for Ctrl there by the same rule (`regionClassBeforeV8`).
+#[test]
+fn the_arena_is_a_penalty_zone() {
+    run_test(60, async {
+        let (rig, c) = start().await?;
+        for (i, x) in [(MAIN, 8490), (PARTNER, 8492)] {
+            lines(
+                &rig,
+                &c,
+                i,
+                &["noundying", "level mercenary 30", "PvpParam 0 0"],
+            )
+            .await?;
+            c.act(i, |b| {
+                b.expect_teleport();
+                Box::pin(async { Ok(()) })
+            })
+            .await?;
+            lines(&rig, &c, i, &[&format!("teleport 1 {x} 3470")]).await?;
+            c.act(i, |b: &mut Bot| {
+                Box::pin(async move {
+                    Ok(b.wait_until(Duration::from_secs(60), Bot::world_ready)
+                        .await?)
+                })
+            })
+            .await?;
+        }
+        let mut karma = 0;
+        for _ in 0..20 {
+            attack(&c, PARTNER, 1).await?;
+            karma = me(&c, PARTNER).await?.karma;
+            if karma != 0 {
+                break;
+            }
+        }
+        let dead = me(&c, MAIN).await?.dead;
+        ensure!(
+            karma == if dead { -2050 } else { -50 },
+            "karma {karma}, dead {dead}"
+        );
+        Ok(())
     })
     .unwrap();
 }

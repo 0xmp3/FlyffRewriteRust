@@ -309,8 +309,12 @@ fn add_kill_recovery(s: &mut Services, ctx: &mut GameCtx<'_>, killer: ObjId) {
 }
 
 /// Step 12: a chaotic player who dies (outside the arena) loses `x_random_range(die_min, die_max + 1)` points of
-/// propensity (never below 0), told to the viewers (`PkRelation{PROPENSITY}`, §8.3).
+/// propensity (never below 0), told to the viewers (`PkRelation{PROPENSITY}`, §8.3). Not before v8: there the karma
+/// makes a chaotic, and a propensity of 0 would tell the viewers that he is none.
 fn chaotic_death_loss(s: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx) {
+    if flyff_rules::early::before_v8(ctx.cfg.rules.gameplay.game_version) {
+        return;
+    }
     let Some(v) = ctx.worlds.mover(k.victim) else {
         return;
     };

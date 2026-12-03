@@ -6,6 +6,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default)]
 pub struct KarmaMirror {
     seen: BTreeMap<u32, (i32, i32)>,
+    /// The `PkRelation` messages about anybody (none may come before v8: the karma alone makes a chaotic).
+    pub relations: u32,
+    /// The bounty board of the last `WantedListNtf`: name and penya.
+    pub wanted: Vec<(String, i64)>,
     /// The own `m_dwMode` (`ModifyMode`).
     pub mode: u32,
     /// The own running `SM_*` timers: the value of the last `SmMode` or of the join.

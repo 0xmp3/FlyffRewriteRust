@@ -22,8 +22,10 @@
 
 use crate::chat::ingress::notice;
 use crate::ctx::{GameCtx, PlayerRef, Services};
+use crate::econ::mail::commit::{can_snapshot, snapshot_for_batch, submit};
 use crate::item::loot::GroundItemMeta;
 use crate::stats::out::Out;
+use crate::tickets::TicketResult;
 use crate::world::ItemDrop;
 use flyff_common::CharacterId;
 use flyff_common::defs::item::II_GOLD_REWARD;
@@ -32,6 +34,7 @@ use flyff_common::math::Vec3;
 use flyff_common::rng::GameRng;
 use flyff_db::audit::ev;
 use flyff_db::ops::DbOp;
+use flyff_db::{AtomicBatch, AtomicKind};
 use flyff_proto::pb;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -109,16 +112,22 @@ impl BountyBoard {
         serde_json::to_value(map).unwrap_or(Value::Null)
     }
 
-    fn save(&self, ctx: &mut GameCtx<'_>) {
-        ctx.persist.op(DbOp::SetServerKv {
+    fn save_op(&self) -> DbOp {
+        DbOp::SetServerKv {
             key: KV_BOUNTY_BOARD.to_owned(),
             value: self.to_value(),
-        });
+        }
+    }
+
+    /// `CWantedList::Write`: the lapsed entries are forgotten (v5: at least every 10 minutes; here before each deposit).
+    fn forget_lapsed(&mut self, now_unix: i64) {
+        self.entries.retain(|_, b| b.end_unix >= now_unix);
     }
 
     /// `CWantedList::SetEntry`: the deposit is added, the end is renewed, the message replaced only when the deposit
     /// is at least 30 % of the total before it (a new entry always takes it).
     pub fn deposit(&mut self, id: u32, name: &str, gold: i64, msg: &str, now_unix: i64) {
+        self.forget_lapsed(now_unix);
         let end = end_of(now_unix);
         match self.entries.get_mut(&id) {
             Some(b) => {
@@ -144,15 +153,20 @@ impl BountyBoard {
         }
     }
 
-    /// `CWantedList::Write`: the entries not lapsed, highest bounty first (ties by the older id), at most 100.
-    pub fn listed(&self, now_unix: i64) -> Vec<(u32, &Bounty)> {
-        let mut v: Vec<(u32, &Bounty)> = self
+    /// `CWantedList::Write`: the entries not lapsed, highest bounty first (ties by the older id), at most 100. `name_of`
+    /// is the character's name of today (`CWantedList::Rename`); `None` (deleted) is not listed.
+    pub fn listed(
+        &self,
+        now_unix: i64,
+        name_of: impl Fn(u32) -> Option<String>,
+    ) -> Vec<(u32, String, &Bounty)> {
+        let mut v: Vec<(u32, String, &Bounty)> = self
             .entries
             .iter()
             .filter(|(_, b)| b.end_unix >= now_unix)
-            .map(|(id, b)| (*id, b))
+            .filter_map(|(id, b)| name_of(*id).map(|name| (*id, name, b)))
             .collect();
-        v.sort_by(|a, b| b.1.gold.cmp(&a.1.gold).then(a.0.cmp(&b.0)));
+        v.sort_by(|a, b| b.2.gold.cmp(&a.2.gold).then(a.0.cmp(&b.0)));
         v.truncate(MAX_WANTED_LIST);
         v
     }
@@ -177,6 +191,14 @@ fn active(s: &Services) -> bool {
 
 fn now_unix(ctx: &GameCtx<'_>) -> i64 {
     ctx.clock.unix_ms.to_unix_time().0
+}
+
+/// The name of a character that still exists.
+fn name_of(s: &Services, id: u32) -> Option<String> {
+    s.presence
+        .get(CharacterId(id))
+        .filter(|e| e.owns_name())
+        .map(|e| e.name.clone())
 }
 
 fn send(ctx: &mut GameCtx<'_>, who: PlayerRef, msg: impl Into<pb::server_msg::Msg>) {
@@ -204,10 +226,7 @@ pub fn on_wanted_name(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
     let name = if murderer == 0 {
         String::new()
     } else {
-        s.presence
-            .get(CharacterId(murderer))
-            .map(|e| e.name.clone())
-            .unwrap_or_default()
+        name_of(s, murderer).unwrap_or_default()
     };
     send(ctx, who, pb::WantedNameNtf { name });
 }
@@ -240,21 +259,33 @@ pub fn on_wanted_gold(
     if murderer == 0 {
         return;
     }
-    let Some(name) = s
-        .presence
-        .get(CharacterId(murderer))
-        .map(|e| e.name.clone())
-    else {
+    let Some(name) = name_of(s, murderer) else {
         return;
     };
     let cost = gold + fee_of(gold);
-    if purse < cost {
+    if purse < cost || !can_snapshot(ctx, who) {
         return;
     }
     crate::item::gold::add_gold(s, ctx, who, -cost, true);
     let now = now_unix(ctx);
     s.combat.bounty.deposit(murderer, &name, gold, text, now);
-    s.combat.bounty.save(ctx);
+    // the purse and the board in one batch: a crash between two saves would leave the penya and the bounty
+    let (snapshots, generation) = match snapshot_for_batch(s, ctx, who) {
+        Some((snap, g)) => (vec![snap], Some(g)),
+        None => (Vec::new(), None),
+    };
+    let batch = AtomicBatch {
+        snapshots,
+        ..AtomicBatch::of_ops(
+            AtomicKind::Other("bounty_set"),
+            vec![s.combat.bounty.save_op()],
+        )
+    };
+    submit(s, ctx, who, generation, batch, |_, _, result| {
+        if let TicketResult::Failed(e) = result {
+            tracing::error!(error = ?e, "a bounty deposit could not be saved");
+        }
+    });
     crate::audit::emit_for(
         ctx,
         who,
@@ -272,10 +303,10 @@ pub fn on_wanted_list(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
     let entries = s
         .combat
         .bounty
-        .listed(now)
+        .listed(now, |id| name_of(s, id))
         .into_iter()
-        .map(|(_, b)| pb::WantedEntry {
-            name: b.name.clone(),
+        .map(|(_, name, b)| pb::WantedEntry {
+            name,
             gold: b.gold,
             end_unix: b.end_unix,
             msg: b.msg.clone(),
@@ -302,15 +333,15 @@ pub fn on_wanted_info(
         return;
     }
     let now = now_unix(ctx);
-    let listed = s
+    let Some(wanted) = s
         .combat
         .bounty
-        .listed(now)
-        .iter()
-        .any(|(_, b)| b.name == msg.name);
-    if !listed {
+        .listed(now, |id| name_of(s, id))
+        .into_iter()
+        .find_map(|(id, name, _)| (name == msg.name).then_some(CharacterId(id)))
+    else {
         return;
-    }
+    };
     let purse = ctx.player(who).map_or(0, crate::item::gold::core::gold);
     if purse < REQ_WANTED_GOLD {
         notice::defined(ctx, who, TID_GAME_LACKMONEY, Vec::new());
@@ -318,7 +349,7 @@ pub fn on_wanted_info(
     }
     let target = s
         .presence
-        .by_name(&msg.name)
+        .get(wanted)
         .and_then(|e| e.online)
         .map(|o| PlayerRef(o.obj));
     let place = target
@@ -371,10 +402,11 @@ pub fn pay_out(
     let Some((bounty, gold)) = s.combat.bounty.take(victim_id.0, now) else {
         return;
     };
-    s.combat.bounty.save(ctx);
+    ctx.persist.op(s.combat.bounty.save_op());
     if gold <= 0 {
         return;
     }
+    let wanted = name_of(s, victim_id.0).unwrap_or(bounty.name);
     let mut left = gold;
     while left > 0 {
         let piece = left.min(i64::from(i32::MAX));
@@ -399,7 +431,7 @@ pub fn pay_out(
         "{killer_name} {}",
         fill(
             &template,
-            &[&crate::item::gold::format_number(gold), &bounty.name]
+            &[&crate::item::gold::format_number(gold), &wanted]
         )
     );
     notice::system(s, ctx, &line);
@@ -446,8 +478,26 @@ mod tests {
         b.deposit(1, "A", 5_000, "a", NOW);
         b.deposit(2, "B", 9_000, "b", NOW);
         b.deposit(3, "C", 7_000, "c", NOW - 40 * 86_400);
-        let names: Vec<&str> = b.listed(NOW).iter().map(|(_, e)| e.name.as_str()).collect();
-        assert_eq!(names, ["B", "A"]);
+        let names = |gone: u32| -> Vec<String> {
+            b.listed(NOW, |id| (id != gone).then(|| format!("now{id}")))
+                .into_iter()
+                .map(|(_, name, _)| name)
+                .collect()
+        };
+        assert_eq!(names(0), ["now2", "now1"], "by today's names");
+        assert_eq!(names(2), ["now1"], "a deleted character is not listed");
+    }
+
+    #[test]
+    fn a_deposit_does_not_revive_a_lapsed_bounty() {
+        let mut b = BountyBoard::default();
+        b.deposit(1, "A", 100_000_000, "old", NOW);
+        b.deposit(2, "B", 5_000, "b", NOW);
+        let later = end_of(NOW) + 1;
+        b.deposit(1, "A", 1_000, "new", later);
+        assert_eq!(b.entries().len(), 1);
+        assert_eq!(b.entries()[&1].gold, 1_000);
+        assert_eq!(b.entries()[&1].msg, "new");
     }
 
     #[test]

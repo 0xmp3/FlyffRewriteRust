@@ -66,7 +66,9 @@ export const pkEnemiesModule: FeatureModule = {
     });
     // the next world starts without sessions (`CWndWorld`: `m_NeuzEnemy.Clear()`)
     ctx.machine.subscribe((screen, previous) => {
-      if (previous.s === 'InGame' && screen.s !== 'InGame' && screen.s !== 'Reconnecting') {
+      const left = previous.s === 'InGame' && screen.s !== 'InGame' && screen.s !== 'Reconnecting';
+      // a reconnect that failed ends at the login or the character selection
+      if (left || screen.s === 'Login' || screen.s === 'CharSelect' || screen.s === 'Entering') {
         book.clear();
       }
     });
