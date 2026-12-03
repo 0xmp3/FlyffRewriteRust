@@ -46,7 +46,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   are free texts: "Seeds Delivery", "KEY_HELP_YES"); V15's format 1 scripts are unchanged. As in `LoadScript`, the
   first block of a key wins and text before the first key string is skipped. Two source typos are patched (marked in
   `PATCHES`: MaFl_Juria, MaDa_Guardian06-SQ1) and a dead second `else` in MaSa_Tina is dropped; the report's
-  `dialogs` section lists them. Checked in game: Dior (v6-only keys, multi-page text) and Juria.
+  `dialogs` section lists them. Each patch must match exactly once, and a failed NPC dialog makes the converter exit 1.
+  The third argument of `AddKey` / `AddCondKey` goes with the key and comes back as `GetVal()` (v5; V15 forces 0):
+  Juria's "Introduction" answers by it (bot test `a_key_keeps_its_value`). Checked in game: Dior (v6-only keys,
+  multi-page text) and Juria.
 - **First job changes (reconstruction):** the English dialog files are a 2009 revision. In late 2005 it switched off
   the old job changes of Mercenary, Assist and Magician (`QUEST_CHANGEJOB1/3/4`: Juria, then Valin / Rooney / Mule)
   for the Job Transfer Training Centers (Mustang, Ellic, Wingyei). The January 2006 data has none of them: no NPCs and
@@ -69,7 +72,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     by `/ci`. Whether a player can pick them up is not checked yet.
 - **Tables:** propItem/propSkill/propTroupeSkill (173 columns) and propMover/propCtrl/propMotion are mapped into the V15
   layouts by header name; V15-only columns get `=`; v6-only columns are kept in `overrides/v6/*.json` for the v6 rule
-  code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped.
+  code to come (`dwReqJob`, `dwReqStr`..`dwReqInt`, `dwWeight`, ...). propSkillAdd and propJob are remapped. Rows and
+  defines inside `/* */` are skipped as the game's scanner does (propItem.txt keeps an old copy of 28 weapons in one).
 - **Window layouts and art:** `resdata.inc` is V15's with the 2006 blocks of the windows listed in `lib/windows.mjs` (`V6_WINDOWS`),
   each written under the id the client opens (`APP_STATUS` as `APP_STATUS1`, `APP_SKILL` as `APP_SKILL3`, `APP_CHARACTER` as
   `APP_CHARACTER3`), so hotkeys and taskbar icons stay the same. Their texts are appended to `resData.txt.txt` (the server reads a fixed
