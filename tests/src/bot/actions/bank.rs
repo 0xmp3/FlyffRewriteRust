@@ -255,6 +255,33 @@ impl Bot {
         self.bank_receipt(comp as usize, 0, before).await
     }
 
+    /// `PutBackToBank{flag 1, src, dst, obj_id, num}`: moves an item between two compartments (needs the remote-bank premium mode).
+    pub async fn bank_item_between(
+        &mut self,
+        src: u32,
+        dst: u32,
+        obj_id: u32,
+        num: i32,
+    ) -> Result<BankReceipt, BotError> {
+        self.step("bank_item_between");
+        self.catch_up().await?;
+        let item_id = self
+            .bank
+            .compartment(src as usize)
+            .and_then(|c| c.items.get(obj_id))
+            .map_or(0, |i| i.item_id);
+        let before = self.bank_snap(dst as usize, item_id);
+        self.send(pb::PutBackToBank {
+            flag: 1,
+            src_slot: src,
+            dst_slot: dst,
+            obj_id,
+            num,
+            gold: 0,
+        });
+        self.bank_receipt(dst as usize, item_id, before).await
+    }
+
     /// `PutBackToBank{flag 0, src, dst, gold}`: moves penya between two compartments (needs the remote-bank premium mode).
     pub async fn bank_gold_between(
         &mut self,

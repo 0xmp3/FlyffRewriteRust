@@ -99,6 +99,15 @@ fn chaotic_may_bank(data: &GameData, propensity: u32) -> bool {
     row.is_some_and(|r| r.bank != 0)
 }
 
+/// A quest item that may not leave its compartment this way ([`flyff_rules::early::bank_holds_quest_items`]).
+fn held_quest_item(env: &ItemEnv<'_>, item: &Item) -> bool {
+    flyff_rules::early::bank_holds_quest_items(env.cfg().game_version)
+        && env
+            .data()
+            .item(item.item_id)
+            .is_some_and(|p| p.item_kind3 == IK3_QUEST)
+}
+
 /// `NumberClamp`: the request count in `1..=count`.
 fn clamp_num(num: i32, count: u16) -> u16 {
     let n = num.clamp(1, i32::from(count.max(1)));
@@ -485,7 +494,7 @@ pub fn on_put_item(
 /// The same prefix as [`on_put_item`]; the bank item must exist; the bag needs at least one **empty** slot even
 /// when the item would stack (`count() < 168`, KEEP) else `BankIsFull`. Effect: `CreateItem` (the bag side),
 /// `GetItemBank{item}`, `UpdateBankItem{slot, obj_id, NUM, rest}` (0 removes the entry), audit `bank.take`,
-/// urgent snapshot.
+/// urgent snapshot. Before v7 a quest item of another character's compartment stays there.
 pub fn on_get_item(
     svc: &mut Services,
     ctx: &mut GameCtx<'_>,
@@ -510,6 +519,9 @@ pub fn on_get_item(
         let Some(item) = bank.items.get_at_id(bid) else {
             return;
         };
+        if acc.slot != usize::from(p.ident.slot) && held_quest_item(&env, item) {
+            return;
+        }
         let n = clamp_num(msg.num, item.count);
         if p.items.inventory.empty_count() < 1 {
             fx.out.to_self(pb::BankIsFull {});
@@ -691,7 +703,7 @@ fn move_gold(
 /// between two compartments, which needs the remote-bank mode. A confirmed session; `src != dst`; both slots
 /// `< 3` and occupied by an active character; no banker is needed (as the original). `flag == 1` moves an item
 /// (the source entry must exist, `num` is clamped, the destination must hold fewer than 42 entries, else
-/// `BankIsFull`; no quest or bind restriction, KEEP): `PutItemBank{dst, item}`, `UpdateBankItem{src, ..}`.
+/// `BankIsFull`; no quest (from v7 on) or bind restriction, KEEP): `PutItemBank{dst, item}`, `UpdateBankItem{src, ..}`.
 /// Any other flag moves penya: `n = min(gold, balance)`, the destination must be able to take it: one
 /// `PutGoldBank` per compartment.
 pub fn on_bank_to_bank(
@@ -751,6 +763,9 @@ fn bank_item_to_bank(
         let Some(item) = src.items.get_at_id(id) else {
             return;
         };
+        if held_quest_item(env, item) {
+            return;
+        }
         let n = clamp_num(msg.num, item.count);
         if dst.items.count() >= usize::from(BANK_SLOTS) {
             fx.out.to_self(pb::BankIsFull {});

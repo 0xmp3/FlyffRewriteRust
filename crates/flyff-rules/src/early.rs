@@ -49,6 +49,12 @@ pub fn has_exp_box(game_version: u32) -> bool {
     before_v9(game_version)
 }
 
+/// v5 `__S050504_QUESTITEM` (`DPSrvr.cpp` `OnGetItemBank`, `OnBankToBank`): a quest item in a bank compartment leaves it only into the bag of
+/// the character it belongs to. V15 dropped both checks; nothing dates that, so the versions before 7 keep them.
+pub fn bank_holds_quest_items(game_version: u32) -> bool {
+    game_version < crate::skill_exp::V7
+}
+
 /// The rules switched off by v9 apply.
 pub fn before_v9(game_version: u32) -> bool {
     game_version < V9

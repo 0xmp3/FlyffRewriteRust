@@ -109,6 +109,8 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
   are the bot test `tests/tests/v6_durability.rs`.
 - `collector-v6` (v6): a MineCatcher by GM command, killed; the tool in the hand, the click on the corpse, the motion, one Mineral a second, the effect and
   the shrinking (shots), walking ends it. The rules are the bot test `tests/tests/v6_collector.rs`.
+- `bank-v6` (v6): the bank's password windows, refusals, the bank beside the inventory, 100 penya in. VSixTest fetches a fresh character that the scenario makes and deletes on
+  PkVictim's account (its password is still "0000"). About 40 s.
 - `create-char-v6` (v6, **with `FLYFF_AGENT_ACCOUNT_FILE=../.dev-v6/pk-account.txt`**): the 2006 character creation; makes a character and deletes it again. It refuses
   an account with a character it does not know: the account of VSixTest also holds the user's own one. About 20 s.
 - `guild-ranking-v6` (v6): the banker's three ranking entries and their windows. Makes a guild and disbands it. About 45 s.

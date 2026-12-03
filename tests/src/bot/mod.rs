@@ -1766,11 +1766,24 @@ impl Bot {
         self.send(msg);
     }
 
-    /// Creates the character in `character.slot` when the account has none; returns the slot used.
+    /// Back to the character list, then into the world as the account's character in `slot` (created when the slot is empty).
+    pub async fn switch_character(&mut self, slot: u32, name: &str) -> Result<(), BotError> {
+        self.leave(LeaveMode::CharSelect).await?;
+        self.cfg.character.slot = slot;
+        self.cfg.character.name = name.to_owned();
+        self.ensure_character().await?;
+        self.enter_world().await
+    }
+
+    /// Creates the character in `character.slot` when that slot is empty; returns the slot used.
     pub async fn ensure_character(&mut self) -> Result<CharSlotInfo, BotError> {
         self.step("ensure_character");
         self.check()?;
-        let have = self.char_list.as_ref().is_some_and(|l| !l.slots.is_empty());
+        let mine = self.cfg.character.slot;
+        let have = self
+            .char_list
+            .as_ref()
+            .is_some_and(|l| l.slots.iter().any(|s| s.slot == mine));
         if !have {
             // Player ids are handed out in the order the characters are created. In a lockstep group the members
             // would race for it, and a replay needs the same ids: member `i` waits `4 i` rounds, so the creations
@@ -2014,7 +2027,9 @@ impl Bot {
                 self.char_list = None;
                 self.send(pb::ReturnToCharSelect::default());
                 self.wait_until(Duration::from_secs(40), |b| b.char_list.is_some())
-                    .await
+                    .await?;
+                self.state = BotState::Lobby; // else `lock_settle` waits for a time echo, which the lobby does not send
+                Ok(())
             }
         }
     }

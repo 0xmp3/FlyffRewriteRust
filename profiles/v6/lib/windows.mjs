@@ -26,6 +26,10 @@ export const V6_WINDOWS = new Map([
   ['APP_GUILD_SETLOGO', 'APP_GUILD_SETLOGO'],
   ['APP_GUILD_BANK', 'APP_GUILD_BANK'],
   ['APP_GUILD_MERIT', 'APP_GUILD_MERIT1'], // with the PXP box, which V15's window dropped
+  // the bank itself (APP_COMMON_BANK) is the same in both; these three differ in their texts ("Password", V15: "PIN")
+  ['APP_CONFIRM_BANK', 'APP_CONFIRM_BANK'],
+  ['APP_BANK_PASSWORD', 'APP_BANK_PASSWORD'],
+  ['APP_TRADE_GOLD', 'APP_TRADE_GOLD'], // the quantity box
   ['APP_RANK_GUILD', 'APP_RANK_GUILD'],
   ['APP_RANK_GUILDTABBEST', 'APP_RANK_GUILDTABBEST'],
   ['APP_RANK_GUILDTABUNITED', 'APP_RANK_GUILDTABUNITED'],

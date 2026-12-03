@@ -108,6 +108,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     The guild ranking boards (scenario `guild-ranking-v6`, `crates/flyff-game/src/social/guild/ranking.rs`, `WndGuildRank.ts`): three entries at the bankers Juria, Helena and Ollien open
     `APP_RANK_GUILD`, `_WAR`, `_INFO` (384 x 368), eight boards of at most 20 guilds. The rules come from V15's `Database.sql` (`MAKE_RANKING_STR`). Differences on purpose: guilds of
     game master accounts are listed (the user, 2026-12-03); level and playing time are those of all members, not the master's; made when asked; no unnamed guilds.
+    The bank (scenario `bank-v6`): `APP_COMMON_BANK` is the same file content in both versions; the two password windows and the quantity box have their January texts
+    ("Bank Password" where V15 says "PIN", "Move Penya", cut off at their boxes as in the 2006 still). **Quest items** (v5 `__S050504_QUESTITEM`, `bank_holds_quest_items`, bot
+    test `v6_bank_quest_items`): with the common bank scroll they neither leave another character's compartment nor go from one to another; V15 dropped that.
+    Kept from V15 on purpose: a full compartment still takes pieces that fit on a stack (v5 refused), three wrong passwords lock the bank for 15 minutes (neither original did).
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
