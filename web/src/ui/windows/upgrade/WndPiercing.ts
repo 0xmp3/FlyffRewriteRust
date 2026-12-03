@@ -23,7 +23,7 @@ import {
 } from '../../../gen/defs/resdata';
 import type { Static } from '../../controls/Static';
 import { SC, type Shortcut } from '../../dnd/shortcut';
-import { type Point, type Rect, rectContains, rectOffset } from '../../layout/geometry';
+import { type Point, type Rect, rectContains, rectOffset, rectWidth } from '../../layout/geometry';
 import { WSS_MONEY, Wnm } from '../../layout/styles';
 import type { TooltipService } from '../../tooltip/TooltipService';
 import type { WndBase } from '../../wnd/WndBase';
@@ -77,11 +77,22 @@ export class WndPiercing extends WndNeuz {
       this.getWndCtrl(SLOT_IDS[1])?.rect ?? NO_RECT,
       this.getWndCtrl(SLOT_IDS[2])?.rect ?? NO_RECT,
     ];
-    this.getDlgItem<Static>(WIDC_STATIC9)?.addWndStyle(WSS_MONEY);
+    if (!this.#deps.request.early) this.getDlgItem<Static>(WIDC_STATIC9)?.addWndStyle(WSS_MONEY);
     this.#icons = this.addControl(new PaperDoll(), 0x7e55, this.getClientRect(false));
     this.#removeSfx = this.#deps.request.sfx();
     this.#refresh();
-    this.moveParentCenter();
+    this.#placeNextToInventory();
+  }
+
+  /** `OnInitialUpdate`: left of an inventory on the right half of the screen, else right of it. */
+  #placeNextToInventory(): void {
+    const inv = this.env.wm.get(APP_INVENTORY)?.rectWindow;
+    if (!inv) {
+      this.moveParentCenter();
+      return;
+    }
+    const left = inv.l > rectWidth(this.env.wm.viewport) / 2;
+    this.move({ x: left ? inv.l - rectWidth(this.rectWindow) : inv.r, y: inv.t });
   }
 
   // ---- the slots ----------------------------------------------------------------------------------------------------------------
@@ -211,6 +222,8 @@ export class WndPiercing extends WndNeuz {
             icon: it.icon,
             alpha: 1,
             tint: false,
+            // `m_nItemNum > 1`: the one piece of the stack that is used (`TextOut( right - 11, bottom - 11 )`)
+            ...(it.count > 1 ? { count: { text: '1', right: slot.r - 4, top: slot.b - 11 } } : {}),
           },
         ];
       }),

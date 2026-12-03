@@ -117,6 +117,7 @@ A scenario is `export default async function (h, { pos })` in `scenarios/`, usin
 - `guild-v6` (v6): the 2006 guild windows with two players, the guild bank and the PXP contribution. Makes a guild and disbands it. About 40 s.
 - `options-v6` (v6): the 2006 options window, every switch by a click (the privacy rows against the server's settings), the volume sliders, the old and new
   mouse interface, the monster name key. About 30 s.
+- `piercing-v6` (v6): the 2006 piercing window with real drags, the price, the question, one socket. Empties the bag of VSixTest. About 20 s.
 - `quest-window-v6` (v6): the 2006 quest window with quests 500, 4001, 54 and 70 by GM command (begun and removed again on VSixTest): size, chapters,
   karma lines, hidden rewards, Remove. About 25 s. The strike-through is for the eye (shot `2006-quest-items`).
 - `pk-karma-v6` (v6): the karma PK system with **two players**: VSixTest and the partner account `pkvictim`

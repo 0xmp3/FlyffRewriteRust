@@ -43,6 +43,7 @@ import {
   TID_SBEVE_NOTUSEITEM,
 } from '../../gen/defs/text';
 import { peekFxRuntime } from '../../game/fx/runtime';
+import { hasV7Client } from '../../game/versionFeatures';
 import { MB, MBID } from '../../ui/msgbox/types';
 import type { MessageBoxWnd } from '../../ui/msgbox/MessageBoxWnd';
 import { Wnm } from '../../ui/layout/styles';
@@ -147,6 +148,7 @@ export function registerPiercing(d: PiercingDeps): {
   // ---- APP_PIERCING --------------------------------------------------------------------------------------------------------------
 
   const piercingRequest = (): PiercingRequest => ({
+    early: !hasV7Client(ctx.features.gameplay.game_version),
     item: bagView,
     reserve,
     accept: (slot, objId) => {
@@ -205,8 +207,9 @@ export function registerPiercing(d: PiercingDeps): {
       senders.piercingSize(target, moonstone, protection ?? NO_ITEM);
       d.count('piercingSize');
     },
-    // `CreateSfx( XI_INT_INCHANT )` on the player while the window is open
+    // `CreateSfx( XI_INT_INCHANT )` on the player while the window is open; v5 has none
     sfx: () => {
+      if (!hasV7Client(ctx.features.gameplay.game_version)) return null;
       const fx = peekFxRuntime(ctx)?.fx();
       const src = ctx.entities.self()?.objId;
       if (!fx || src === undefined) return null;
@@ -221,6 +224,8 @@ export function registerPiercing(d: PiercingDeps): {
     const ui = fullUi(ctx);
     if (!ui) return false;
     if (PIERCING_BLOCKERS.some((app) => ui.wm.isOpen(app))) return false;
+    // `CreateApplet( APP_INVENTORY )`: the window opens beside the bag
+    if (!ui.wm.isOpen(APP_INVENTORY)) ui.wm.openApplet(APP_INVENTORY);
     return ui.upgrade.openPiercing(piercingRequest()) !== null;
   };
 
@@ -275,9 +280,15 @@ export function registerPiercing(d: PiercingDeps): {
     (fullUi(ctx)?.wm.get(APP_PIERCING) as WndPiercing | null | undefined) ?? null;
   addProbeMember(ctx, 'piercingWindow', () => {
     const w = piercingWnd();
-    return w ? { open: true, items: w.items.map((it) => it?.objId ?? null), cost: w.costText } : { open: false };
+    return w
+      ? { open: true, items: w.items.map((it) => it?.objId ?? null), cost: w.costText }
+      : { open: false };
   });
-  addProbeMember(ctx, 'piercingPlace', (slot: 0 | 1 | 2, objId: number) => piercingWnd()?.place(slot, objId) ?? false);
+  addProbeMember(
+    ctx,
+    'piercingPlace',
+    (slot: 0 | 1 | 2, objId: number) => piercingWnd()?.place(slot, objId) ?? false,
+  );
   addProbeMember(ctx, 'piercingOk', () => {
     const w = piercingWnd();
     if (!w) return false;

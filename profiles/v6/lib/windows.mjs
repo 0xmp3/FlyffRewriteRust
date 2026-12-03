@@ -30,6 +30,7 @@ export const V6_WINDOWS = new Map([
   ['APP_CONFIRM_BANK', 'APP_CONFIRM_BANK'],
   ['APP_BANK_PASSWORD', 'APP_BANK_PASSWORD'],
   ['APP_TRADE_GOLD', 'APP_TRADE_GOLD'], // the quantity box
+  ['APP_PIERCING', 'APP_PIERCING'],
   ['APP_RANK_GUILD', 'APP_RANK_GUILD'],
   ['APP_RANK_GUILDTABBEST', 'APP_RANK_GUILDTABBEST'],
   ['APP_RANK_GUILDTABUNITED', 'APP_RANK_GUILDTABUNITED'],
@@ -51,10 +52,18 @@ export const V6_WINDOWS = new Map([
 const V15_IDS = { WIDC_MOUSE_HIGH: 'WIDC_MSHIGH', WIDC_MOUSE_MID: 'WIDC_MSMID', WIDC_MOUSE_LOW: 'WIDC_MSLOW' };
 
 /**
- * Controls whose English text is empty in the January 2006 file (the Korean and Taiwanese ones are there): [title, tooltip] of V15's
- * English for the same control of the same window.
+ * Controls whose English text is empty in the January 2006 file (the Korean and Taiwanese ones are there): [title, tooltip], V15's
+ * English for the same control of the same window where it fits. The key '' is the window itself.
  */
 const V15_ENGLISH = {
+  APP_PIERCING: {
+    '': ['Piercing', ''],
+    WIDC_STATIC1: ['Item', ''],
+    WIDC_STATIC2: ['Material', ''], // translated ("refining material"); V15's "Moonstone" came with v8, v6 takes Power Dice 8 / 10
+    WIDC_STATIC3: ['Gprotect', ''], // V15: "Gprotect ->", whose arrow the 2006 box cuts off
+    WIDC_STATIC8: ['Price :', ''], // translated; V15 has a coin here
+    WIDC_STATIC4: ['Item Piercing', ''], // January's own English of the same Korean text (TID_MMI_PIERCING)
+  },
   APP_OPTEX_GAME: {
     WIDC_STATIC8: ['Auto P.K. Mode', ''],
     WIDC_STATIC9: ['PvP request approval', ''],
@@ -68,11 +77,20 @@ const V15_ENGLISH = {
   },
 };
 
-/** The block of `app` with the two tables above applied. */
+/** Controls V15's ResData.h does not know and nothing draws: an empty picture for a cash shop banner. */
+const DROPPED = { APP_PIERCING: ['WIDC_COMMER_BANNER3'] };
+
+/** The block of `app` with the tables above applied. */
 function adapt(app, block) {
   let out = block.replace(/\bWIDC_MOUSE_(?:HIGH|MID|LOW)\b/g, (id) => V15_IDS[id]);
+  for (const id of DROPPED[app] ?? []) {
+    // the control's line and its two `{ ... }` groups (title, tooltip)
+    const cut = out.replace(new RegExp(`^[ \\t]*WTYPE_\\w+ +${id}\\b[^\\n]*\\n(?:\\s*\\{[^}]*\\}){2}[ \\t]*\\n`, 'm'), '');
+    if (cut === out) throw new Error(`resdata.inc ${app}: no ${id}`);
+    out = cut;
+  }
   for (const [id, texts] of Object.entries(V15_ENGLISH[app] ?? {})) {
-    const at = out.search(new RegExp(`WTYPE_\\w+ +${id}\\b`));
+    const at = id === '' ? 0 : out.search(new RegExp(`WTYPE_\\w+ +${id}\\b`));
     if (at < 0) throw new Error(`resdata.inc ${app}: no ${id}`);
     let n = 0;
     out = out.slice(0, at) + out.slice(at).replace(/LANG_ENG[ \t]*(.*)/g, (all, text) => {

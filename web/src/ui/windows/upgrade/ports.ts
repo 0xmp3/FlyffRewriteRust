@@ -96,10 +96,12 @@ export interface SelectAwakeRequest {
 // ---- APP_PIERCING --------------------------------------------------------------------------------------------------------------
 
 /**
- * `CWndPiercing` (192 x 256): the item (`WIDC_STATIC5`), the moonstone (`WIDC_STATIC6`) and the socket protection scroll (`WIDC_STATIC7`). OK with
+ * `CWndPiercing` (192 x 256; 2006: 208 x 336, Die 8 / 10 for the moonstone): the item (`WIDC_STATIC5`), the moonstone (`WIDC_STATIC6`) and the socket protection scroll (`WIDC_STATIC7`). OK with
  * the first two asks `TID_PIERCING_ERROR_NOTICE` (OK / Cancel); OK sends `PiercingSize{item, moonstone, protection | NULL_ID}` and closes the window.
  */
 export interface PiercingRequest {
+  /** Before v7: the price without thousands separators (v5 `CWndPiercing` has no `WSS_MONEY`). */
+  readonly early: boolean;
   item(objId: number): DialogItem | null;
   reserve(objId: number, on: boolean): void;
   /** What a drop on slot `slot` (0 item, 1 moonstone, 2 protection) may do; the request prints the refusal. `target` is the item of slot 0. */

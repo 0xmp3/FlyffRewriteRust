@@ -242,7 +242,20 @@ for (const rel of blocks) {
       converted = converted.replace(new RegExp(String.raw`^${tid}[ \t]+\S+[ \t]*\n\{\s*\n\s*IDS_\w+\s*\n\}\n?`, 'm'), '');
     }
     const have = new Set([...converted.matchAll(/^(TID_\w+)/gm)].map((m) => m[1]));
-    const added = v15Texts().filter((b) => !have.has(b.tid));
+    const later = v15Texts();
+    const added = later.filter((b) => !have.has(b.tid));
+    // texts v6 has in Korean only (five in January 2006, "piercing succeeded" among them): V15's English
+    const korean = new Set([...text.replace(/\r/g, '').matchAll(/^(TID_\w+)[^\n]*\n\{\s*LANG_KOR[ \t]+\S/gm)].map((m) => m[1]));
+    const rows = new Map(t.rows.map((r) => [r[0], r]));
+    const filled = [];
+    for (const m of converted.matchAll(/^(TID_\w+)[ \t]+\S+[ \t]*\n\{\s*\n\s*(IDS_\w+)\s*\n\}/gm)) {
+      const row = rows.get(m[2]);
+      const en = later.find((b) => b.tid === m[1])?.text.trim();
+      if (!row || row[1].trim() || !en || !korean.has(m[1])) continue;
+      row[1] = en;
+      filled.push(m[1]);
+    }
+    report.notes.push(`textClient.inc: English of V15 for ${filled.join(', ')}`);
     converted += '\n// ---- from V15 (convert.mjs): texts v6 does not have ----\n';
     for (const b of added) converted += `${b.tid} ${b.color}\n{\n\t${t.add(b.text)}\n}\n\n`;
     report.notes.push(`textClient.inc: ${added.length} texts v6 lacks taken from V15 (English)`);

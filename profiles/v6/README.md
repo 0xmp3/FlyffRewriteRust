@@ -112,6 +112,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     ("Bank Password" where V15 says "PIN", "Move Penya", cut off at their boxes as in the 2006 still). **Quest items** (v5 `__S050504_QUESTITEM`, `bank_holds_quest_items`, bot
     test `v6_bank_quest_items`): with the common bank scroll they neither leave another character's compartment nor go from one to another; V15 dropped that.
     Kept from V15 on purpose: a full compartment still takes pieces that fit on a stack (v5 refused), three wrong passwords lock the bank for 15 minutes (neither original did).
+    Piercing (scenario `piercing-v6`): the 2006 `APP_PIERCING` (208 x 336) beside the inventory, the price in plain digits, a "1" on a stack, no enchant effect (v5). Its English captions are empty in
+    January 2006: "Piercing", "Item", "Gprotect" from V15, "Item Piercing" from January's own menu text, "Material" and "Price :" translated (`V15_ENGLISH`). The slot rules are those of V15's
+    branch before v8 (the die and the scroll need the suit first; a new suit empties them); in v5 each slot stood alone. The question is January's "Do you pierce this item?" (v5 showed the bounty text).
+    Five texts of January 2006 have no English ("piercing succeeded" was one): the converter takes V15's.
   - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
