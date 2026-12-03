@@ -315,6 +315,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     (a private shop still needs it). V15 hides the row; before v8 it stays.
   - **Ctrl + click starts the auto-attack** at once (V15 `#if __VER < 8`; v8 removed it). Without it a Ctrl click landed one
     hit and the second click started the auto-attack.
+  - **Only Ctrl + click and a double click start the auto-attack** (v5 `OnLButtonDown`, `OnLButtonDblClk`). There is no
+    auto-attack option in 2006, so a slow second click on the target and an attack skill start none (V15's option; review
+    part 6, N1). Holding the button on a target attacks while it is held.
   - **A chaotic killer loses little more** (`IncSlaughterPoint`, `CHAO_AND_NORMAL`): 5 at ColdHearted, 3 at Brutal, 1 at Death
     per innocent in a penalty zone, and nothing for the attack itself. Original, confirmed in the v5 source.
   - **No damage cut per PK kill before v9** (`__CHAO_DMGDEC`): V15 takes 5 % per PK value off a player's damage to

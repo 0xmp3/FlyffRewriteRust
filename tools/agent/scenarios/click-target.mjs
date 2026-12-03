@@ -40,6 +40,19 @@ export default async function (h) {
   await sleep(1500);
   const [a, b] = await mine();
   if (!a || !b) throw new Error('two monsters expected');
+  // a slow second single click on the target: before v7 no auto-attack (v5 starts it only by Ctrl or a double click; review part 6, N1),
+  // on V15 it follows the auto-attack option
+  await h.pick({ pos: [a.id], flags: { turn: true } });
+  await sleep(800);
+  await h.pick({ pos: [a.id], flags: { turn: true } });
+  await sleep(300);
+  const second = await targeting();
+  log('after a slow second click', { autoAttack: second.autoAttack });
+  if (early) check(!second.autoAttack, 'a slow second click starts no auto-attack');
+  if (!early && second.autoAttack) {
+    await h.page.keyboard.press('Escape'); // V15: the option's auto-attack; Esc drops the target before the real test
+    await sleep(300);
+  }
   log('before', { music: await music() });
   await h.pick({ pos: [a.id], flags: { attack: true, turn: true } });
   await sleep(2500);

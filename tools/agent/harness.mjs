@@ -725,6 +725,9 @@ async function serve() {
       }
       let t = {};
       if (flags.attack || flags.talk) {
+        // past the double-click time (500 ms, `input/pointer.ts`): else the select press and the first press of the double click pair
+        // up, and the third press is a plain click that ends the attack again (v5 `OnLButtonDown`: `m_bAutoAttack = FALSE`)
+        await sleep(520);
         at = await press(true);
         if (flags.attack) await pageUntil(() => window.__flyffDebug.input?.targeting?.()?.autoAttack === true, null, 500);
         else await sleep(100);

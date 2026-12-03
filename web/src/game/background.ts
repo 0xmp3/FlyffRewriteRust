@@ -3,7 +3,7 @@
 // backlog cap) and lets the move reporter and audio director keep running, but never renders, uploads or
 // publishes. The pump is triggered by a timer (a worker's, `workers/ticker.ts`: browsers throttle the page's own to >= 1 s
 // and, after minutes, to once a minute) AND by every inbound frame (network events are not throttled), rate-limited to one pump per
-// 250 ms (<= 4 Hz). On return one immediate pump runs, remote movers snap, the clock is re-synced and the
+// about 250 ms (<= 5 Hz, `maybePump`). On return one immediate pump runs, remote movers snap, the clock is re-synced and the
 // publishers flush; rAF resumes by itself.
 
 import { now as platformNow } from '../platform/time';
@@ -78,10 +78,11 @@ export function createBackgroundPump(deps: BackgroundPumpDeps): BackgroundPump {
     deps.loop.iterate(t, false);
   };
 
-  /** A pump if one is due (>= 250 ms since the last one). */
+  /** A pump if one is due (about 250 ms since the last one). The slack lets a worker tick that comes a few ms early through: with the
+   *  old 0.5 ms the 250 ms worker timer lost every jittery tick and pumped at about 2 Hz (review part 6, L2). Still <= 5 Hz. */
   const maybePump = (): void => {
     if (!hidden) return;
-    if (now() - lastPumpAt < intervalMs - 0.5) return;
+    if (now() - lastPumpAt < intervalMs * 0.8) return;
     pump();
   };
 

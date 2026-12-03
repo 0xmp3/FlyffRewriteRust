@@ -168,7 +168,9 @@ function optionsOf(ctx: ClientContext): InputDeps['options'] {
       oldInterface: early && o.input.oldInterface,
       rollEffect: early && o.input.rollEffect,
       cameraLock: o.input.cameraLock,
-      autoAttack: early || o.input.autoAttack, // no such option in 2006
+      // no such option in 2006, and none of what it starts: v5 begins the auto-attack only by a Ctrl click and a double click
+      // (WndWorld.cpp:3412-3416, 3624), not by a second single click or a skill (review part 6, N1)
+      autoAttack: !early && o.input.autoAttack,
       zoomLimit: o.input.zoomLimit,
       offTarget: o.input.offTarget,
       offPets: o.render.hidePets,
