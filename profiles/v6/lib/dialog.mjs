@@ -536,8 +536,10 @@ const PATCHES = [
   ],
   [
     'MaFl_Valin.txt',
-    'AddKey("Job","Introduction", 1);',
-    'AddKey("Job","Introduction", 1);\n\tAddKey("Class change");',
+    // the same AddKey is in Key_ClearCondition too: the comment line after it marks the one in Key_Original (the
+    // file's lines end in CR CR LF, so one CR is left before the LF)
+    'AddKey("Job","Introduction", 1);\r\n\t//',
+    'AddKey("Job","Introduction", 1);\n\tAddKey("Class change");\r\n\t//',
     'job change: the "Class change" key (commented out on 2005-11-01; reconstructed)',
   ],
   [
@@ -580,7 +582,9 @@ export function transpile(sources, stem, helpers, lines, report) {
     let src = text;
     for (const [file, from, to, why] of PATCHES) {
       if (file.toLowerCase() !== name.toLowerCase()) continue;
-      if (!src.includes(from)) throw new Error(`${name}: the patch for ${why} no longer applies`);
+      // exactly once: a patch that matches nothing or twice would change the wrong place unnoticed (review T2)
+      const n = src.split(from).length - 1;
+      if (n !== 1) throw new Error(`${name}: the patch for ${why} matches ${n} times, not once`);
       src = src.replace(from, to);
       report.arity.push(`${name}: patched (${why})`);
     }

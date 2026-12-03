@@ -197,6 +197,17 @@ impl<'a, 'b> DialogHost<'a, 'b> {
 
     // ---- the helper bodies of the dialog output group (§6.4) ---------------------------------------------------
 
+    /// The third argument of `AddKey` / `AddCondKey`: sent with the key and back with the click, read by `GetVal()`.
+    /// Before v15 it is kept (v5 `ScriptLib.cpp` `AddKey`: `rsf.dwVal1 = dwParam`; Juria's "Introduction" answers
+    /// only `GetVal() == 1` or `2`); V15 forces it to 0 (`dwParam = 0`). Review part 5, T1.
+    fn key_param(&self, args: &[HVal]) -> u32 {
+        if flyff_rules::early::old_quest_dialogs(self.ctx.cfg.rules.gameplay.game_version) {
+            u32::try_from(int(args, 2)).unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
     fn add_key(&mut self, args: &[HVal]) {
         let word = self.text(int(args, 0));
         let key = if args.len() >= 2 {
@@ -209,11 +220,11 @@ impl<'a, 'b> DialogHost<'a, 'b> {
             self.refused("AddKey", &key);
             return;
         }
-        // the third argument (param) is forced to 0 by the original
+        let param = self.key_param(args);
         self.push(Op::AddKey(pb::DialogKey {
             word,
             key,
-            param: 0,
+            param,
             quest_id: 0,
         }));
     }
@@ -231,12 +242,13 @@ impl<'a, 'b> DialogHost<'a, 'b> {
         let preds = Arc::clone(&self.preds);
         let npc_key = self.npc_key_exact.clone();
         let matched = FlowHost::book(self).and_then(|b| preds.cond_dialog_quest(b, &npc_key, &key));
+        let param = self.key_param(args);
         match matched {
             Some(_) => {
                 self.push(Op::AddKey(pb::DialogKey {
                     word,
                     key,
-                    param: 0,
+                    param,
                     quest_id: 0,
                 }));
                 1

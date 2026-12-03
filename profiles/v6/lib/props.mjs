@@ -2,7 +2,7 @@
 // v6 text columns are groups of six (KOR, ENG, JAP, CHI, THA, TWN) where V15 has one column holding an IDS key; the
 // English text goes into the string table. V15 columns v6 lacks get `=` (the loaders' "default" token). v6 columns
 // V15 lacks are kept in a side file (`v6/<table>.json`, never read by the server) for the v6 rule code to come.
-import { read, write, findCi } from './io.mjs';
+import { read, write, findCi, stripBlockComments } from './io.mjs';
 import { StringTable } from './strings.mjs';
 
 const unq = (s) => String(s ?? '').trim().replace(/^"+|"+$/g, '');
@@ -56,7 +56,7 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
   let rows = 0;
   let skipped = [];
   const deadValues = []; // values naming a define that exists in neither version (the stat was dead in v6 too)
-  for (const line of src.text.split('\n')) {
+  for (const line of stripBlockComments(src.text).split('\n')) {
     const c = line.split('\t');
     if (!opts.idRe.test(c[0]?.trim() ?? '')) continue;
     const id = c[0].trim();
@@ -136,7 +136,7 @@ export function convertNarrow(v6dir, v15dir, outdir, opts, report) {
     patched.push({ id, column: h, from, to, why });
     return to;
   };
-  for (const line of src.text.split('\n')) {
+  for (const line of stripBlockComments(src.text).split('\n')) {
     const c = line.split('\t');
     if (!opts.idRe.test(c[0]?.trim() ?? '')) continue;
     const id = c[0].trim();
@@ -203,7 +203,7 @@ export function convertSkillAdd(v6dir, v15dir, outdir, report) {
   const plan = h15.map((h) => h6.indexOf(alias[h] ?? h));
   const out = [];
   let rows = 0;
-  for (const line of src.text.split('\n')) {
+  for (const line of stripBlockComments(src.text).split('\n')) {
     const c = line.split(',');
     if (!/^SA_/.test(c[0]?.trim() ?? '')) continue;
     rows++;
@@ -220,7 +220,7 @@ export function convertJob(v6dir, v15dir, outdir, report) {
   const ref = read(findCi(v15dir, 'propJob.inc'));
   const out = [ref.text.split('\n').find((l) => /^\/\/\s*Jobtype/i.test(l)) ?? '//Jobtype'];
   let rows = 0;
-  for (const line of src.text.split('\n')) {
+  for (const line of stripBlockComments(src.text).split('\n')) {
     const m = /^\s*(JOB_[A-Z_]+)\s+(.*)$/.exec(line);
     if (!m) continue;
     const f = m[2].trim().split(/\s+/);

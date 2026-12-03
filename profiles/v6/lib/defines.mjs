@@ -5,14 +5,14 @@
 //   that prefix, with the v6 value when no V15 name of the same prefix family uses it, else a fresh value (reported);
 // - places where v6 data holds a *number* instead of a name (`.rgn` respawn lines): those numbers are v6 values and
 //   are translated through `remap(prefix, v6Value)` (v6 name -> V15 value).
-import { read } from './io.mjs';
+import { read, stripBlockComments } from './io.mjs';
 
-/** `#define NAME value` lines of a header, skipping `#if 0` blocks; value as written and as a number (or null). */
+/** `#define NAME value` lines of a header, skipping `#if 0` blocks and block comments (review D2); value as written and as a number (or null). */
 export function parseHeader(text) {
   const out = new Map();
   let skip = 0; // depth inside `#if 0`
   let depth = 0;
-  for (const raw of text.split('\n')) {
+  for (const raw of stripBlockComments(text).split('\n')) {
     const line = raw.replace(/\/\/.*$/, '').trim();
     if (/^#\s*if\s+0\b/.test(line)) {
       depth++;

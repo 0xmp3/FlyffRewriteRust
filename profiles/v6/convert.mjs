@@ -511,3 +511,8 @@ if (report.dialogs) {
   );
 }
 console.log(`  report: ${join(HOME, 'convert-report.json')}`);
+// an NPC whose dialog failed has none at all: fail the run, not only the summary line (review T2)
+if (report.dialogs.failed.length) {
+  for (const f of report.dialogs.failed) console.error(`  FAILED: ${f}`);
+  process.exitCode = 1;
+}

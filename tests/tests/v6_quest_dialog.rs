@@ -99,3 +99,30 @@ async fn conversation() -> Result<()> {
 fn running_quests_come_first_and_offers_are_keys() {
     run_test(60, conversation()).unwrap();
 }
+
+/// Juria's "Introduction" key carries the value 1 (`AddKey("Introduction", "Introduction", 1)`), and her answer reads it
+/// with `GetVal()`: with 0 (V15's rule) she says nothing. Review part 5, T1.
+async fn key_value() -> Result<()> {
+    let rig = Rig::v6(1, 1).await?;
+    let (_, x, z) = rig.find("Juria").await?;
+    let mut b = rig.bot(0).await?;
+    gm(&mut b, &format!("teleport 1 {x} {z}"), 120).await?;
+    let npc = b.find_npc("MaFl_Juria").context("no Juria in view")?.id;
+    b.npc_open(npc).await?;
+    let key = b
+        .dialog()
+        .button("Introduction")
+        .context("no Introduction key")?;
+    ensure!(key.param == 1, "Introduction carries {}", key.param);
+    let r = b.dialog_key("Introduction").await?;
+    ensure!(
+        r.said.iter().any(|s| s.contains("My name is Juria")),
+        "{r:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_key_keeps_its_value() {
+    run_test(60, key_value()).unwrap();
+}

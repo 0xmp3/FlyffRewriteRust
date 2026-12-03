@@ -12,6 +12,39 @@ export function read(path) {
   return { text, bom };
 }
 
+/**
+ * `text` with every `/* ... *\/` span blanked as the game's script scanner skips it: outside quotes, and not after a
+ * `//` on the same line. Line breaks inside a span are kept, so line numbers stay the same. An unclosed span runs to
+ * the end. The v6 propItem.txt keeps an old copy of 28 weapons in such a block, after the live rows (review D1).
+ */
+export function stripBlockComments(text) {
+  let out = '';
+  let i = 0;
+  let quoted = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\n') quoted = false;
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && ch === '/' && text[i + 1] === '/') {
+      const end = text.indexOf('\n', i);
+      const stop = end < 0 ? text.length : end;
+      out += text.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (!quoted && ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, '');
+      i = stop;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 /** Writes `text` ('\n' line ends) as CRLF, UTF-16LE with a BOM when `bom`, else latin1. */
 export function write(path, text, bom) {
   mkdirSync(dirname(path), { recursive: true });

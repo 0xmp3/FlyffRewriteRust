@@ -97,6 +97,16 @@ export function rewriteBlocks(text, table) {
       } else if (last === LAST_LANG) break;
       else if (last) langs[last] += `\n${lines[k]}`; // a continuation line
     }
+    // a language that starts inside another one's text (`LANG_ENG ... ?<TAB>LANG_JAP ...` in textClient.inc, one in
+    // Client/guide.inc) ends that text there (review D3)
+    for (const lang of Object.keys(langs)) {
+      let m;
+      while ((m = /[ \t\n](LANG_[A-Z]+)\b[ \t]?/.exec(langs[lang]))) {
+        const rest = langs[lang].slice(m.index + m[0].length);
+        langs[lang] = langs[lang].slice(0, m.index).replace(/\s+$/, '');
+        if (!(m[1] in langs)) langs[m[1]] = rest.replace(/\s+$/, '');
+      }
+    }
     out.push(`${/^\s*/.exec(lines[i])[0]}${table.add(pick(langs, table))}`);
     i = k - 1;
   }
