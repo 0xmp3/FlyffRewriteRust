@@ -797,6 +797,10 @@ pub trait ClientHandlers {
     fn on_guild_log_view_req(&mut self, sid: Self::Sid, _m: pb::GuildLogViewReq) {
         self.unhandled(sid, "GuildLogViewReq");
     }
+    /// Handles `GuildRankReq`.
+    fn on_guild_rank_req(&mut self, sid: Self::Sid, _m: pb::GuildRankReq) {
+        self.unhandled(sid, "GuildRankReq");
+    }
     /// Handles `DeclGuildWarReq`.
     fn on_decl_guild_war_req(&mut self, sid: Self::Sid, _m: pb::DeclGuildWarReq) {
         self.unhandled(sid, "DeclGuildWarReq");
@@ -1398,6 +1402,7 @@ pub fn dispatch_client<H: ClientHandlers>(h: &mut H, sid: H::Sid, msg: pb::clien
         pb::client_envelope::Msg::GetItemGuildBankReq(m) => h.on_get_item_guild_bank_req(sid, m),
         pb::client_envelope::Msg::GuildBankMoveItem(m) => h.on_guild_bank_move_item(sid, m),
         pb::client_envelope::Msg::GuildLogViewReq(m) => h.on_guild_log_view_req(sid, m),
+        pb::client_envelope::Msg::GuildRankReq(m) => h.on_guild_rank_req(sid, m),
         pb::client_envelope::Msg::DeclGuildWarReq(m) => h.on_decl_guild_war_req(sid, m),
         pb::client_envelope::Msg::AcptGuildWarReq(m) => h.on_acpt_guild_war_req(sid, m),
         pb::client_envelope::Msg::SurrenderReq(m) => h.on_surrender_req(sid, m),
@@ -2514,6 +2519,10 @@ pub trait ServerHandlers {
     fn on_guild_log_view_ntf(&mut self, obj_id: u32, _m: pb::GuildLogViewNtf) {
         self.unhandled(obj_id, "GuildLogViewNtf");
     }
+    /// Handles `GuildRankNtf`.
+    fn on_guild_rank_ntf(&mut self, obj_id: u32, _m: pb::GuildRankNtf) {
+        self.unhandled(obj_id, "GuildRankNtf");
+    }
     /// Handles `DeclGuildWarNtf`.
     fn on_decl_guild_war_ntf(&mut self, obj_id: u32, _m: pb::DeclGuildWarNtf) {
         self.unhandled(obj_id, "DeclGuildWarNtf");
@@ -3174,6 +3183,7 @@ pub fn dispatch_server<H: ServerHandlers>(h: &mut H, obj_id: u32, msg: pb::serve
         pb::server_msg::Msg::GetItemGuildBankNtf(m) => h.on_get_item_guild_bank_ntf(obj_id, *m),
         pb::server_msg::Msg::RemoveGuildBankItem(m) => h.on_remove_guild_bank_item(obj_id, m),
         pb::server_msg::Msg::GuildLogViewNtf(m) => h.on_guild_log_view_ntf(obj_id, m),
+        pb::server_msg::Msg::GuildRankNtf(m) => h.on_guild_rank_ntf(obj_id, m),
         pb::server_msg::Msg::DeclGuildWarNtf(m) => h.on_decl_guild_war_ntf(obj_id, m),
         pb::server_msg::Msg::AcptGuildWarNtf(m) => h.on_acpt_guild_war_ntf(obj_id, m),
         pb::server_msg::Msg::SurrenderNtf(m) => h.on_surrender_ntf(obj_id, m),
@@ -3477,6 +3487,7 @@ pub static CLIENT_MSG_NAMES: &[(u32, &str)] = &[
     (692, "GetItemGuildBankReq"),
     (693, "GuildBankMoveItem"),
     (694, "GuildLogViewReq"),
+    (695, "GuildRankReq"),
     (720, "DeclGuildWarReq"),
     (721, "AcptGuildWarReq"),
     (722, "SurrenderReq"),
@@ -3833,6 +3844,7 @@ pub static SERVER_MSG_NAMES: &[(u32, &str)] = &[
     (696, "GetItemGuildBankNtf"),
     (697, "RemoveGuildBankItem"),
     (698, "GuildLogViewNtf"),
+    (699, "GuildRankNtf"),
     (720, "DeclGuildWarNtf"),
     (721, "AcptGuildWarNtf"),
     (722, "SurrenderNtf"),
@@ -4334,6 +4346,8 @@ pub enum ClientCase {
     GuildBankMoveItem,
     /// `GuildLogViewReq`.
     GuildLogViewReq,
+    /// `GuildRankReq`.
+    GuildRankReq,
     /// `DeclGuildWarReq`.
     DeclGuildWarReq,
     /// `AcptGuildWarReq`.
@@ -4735,6 +4749,7 @@ impl ClientCase {
         ClientCase::GetItemGuildBankReq,
         ClientCase::GuildBankMoveItem,
         ClientCase::GuildLogViewReq,
+        ClientCase::GuildRankReq,
         ClientCase::DeclGuildWarReq,
         ClientCase::AcptGuildWarReq,
         ClientCase::SurrenderReq,
@@ -5037,6 +5052,7 @@ impl ClientCase {
             ClientCase::GetItemGuildBankReq => 692,
             ClientCase::GuildBankMoveItem => 693,
             ClientCase::GuildLogViewReq => 694,
+            ClientCase::GuildRankReq => 695,
             ClientCase::DeclGuildWarReq => 720,
             ClientCase::AcptGuildWarReq => 721,
             ClientCase::SurrenderReq => 722,
@@ -5340,6 +5356,7 @@ impl ClientCase {
             ClientCase::GetItemGuildBankReq => "GetItemGuildBankReq",
             ClientCase::GuildBankMoveItem => "GuildBankMoveItem",
             ClientCase::GuildLogViewReq => "GuildLogViewReq",
+            ClientCase::GuildRankReq => "GuildRankReq",
             ClientCase::DeclGuildWarReq => "DeclGuildWarReq",
             ClientCase::AcptGuildWarReq => "AcptGuildWarReq",
             ClientCase::SurrenderReq => "SurrenderReq",
@@ -5645,6 +5662,7 @@ impl pb::client_envelope::Msg {
             Self::GetItemGuildBankReq(_) => ClientCase::GetItemGuildBankReq,
             Self::GuildBankMoveItem(_) => ClientCase::GuildBankMoveItem,
             Self::GuildLogViewReq(_) => ClientCase::GuildLogViewReq,
+            Self::GuildRankReq(_) => ClientCase::GuildRankReq,
             Self::DeclGuildWarReq(_) => ClientCase::DeclGuildWarReq,
             Self::AcptGuildWarReq(_) => ClientCase::AcptGuildWarReq,
             Self::SurrenderReq(_) => ClientCase::SurrenderReq,
@@ -6257,6 +6275,8 @@ pub enum MsgCase {
     RemoveGuildBankItem,
     /// `GuildLogViewNtf`.
     GuildLogViewNtf,
+    /// `GuildRankNtf`.
+    GuildRankNtf,
     /// `DeclGuildWarNtf`.
     DeclGuildWarNtf,
     /// `AcptGuildWarNtf`.
@@ -6715,6 +6735,7 @@ impl MsgCase {
         MsgCase::GetItemGuildBankNtf,
         MsgCase::RemoveGuildBankItem,
         MsgCase::GuildLogViewNtf,
+        MsgCase::GuildRankNtf,
         MsgCase::DeclGuildWarNtf,
         MsgCase::AcptGuildWarNtf,
         MsgCase::SurrenderNtf,
@@ -7073,6 +7094,7 @@ impl MsgCase {
             MsgCase::GetItemGuildBankNtf => 696,
             MsgCase::RemoveGuildBankItem => 697,
             MsgCase::GuildLogViewNtf => 698,
+            MsgCase::GuildRankNtf => 699,
             MsgCase::DeclGuildWarNtf => 720,
             MsgCase::AcptGuildWarNtf => 721,
             MsgCase::SurrenderNtf => 722,
@@ -7432,6 +7454,7 @@ impl MsgCase {
             MsgCase::GetItemGuildBankNtf => "GetItemGuildBankNtf",
             MsgCase::RemoveGuildBankItem => "RemoveGuildBankItem",
             MsgCase::GuildLogViewNtf => "GuildLogViewNtf",
+            MsgCase::GuildRankNtf => "GuildRankNtf",
             MsgCase::DeclGuildWarNtf => "DeclGuildWarNtf",
             MsgCase::AcptGuildWarNtf => "AcptGuildWarNtf",
             MsgCase::SurrenderNtf => "SurrenderNtf",
@@ -7793,6 +7816,7 @@ impl pb::server_msg::Msg {
             Self::GetItemGuildBankNtf(_) => MsgCase::GetItemGuildBankNtf,
             Self::RemoveGuildBankItem(_) => MsgCase::RemoveGuildBankItem,
             Self::GuildLogViewNtf(_) => MsgCase::GuildLogViewNtf,
+            Self::GuildRankNtf(_) => MsgCase::GuildRankNtf,
             Self::DeclGuildWarNtf(_) => MsgCase::DeclGuildWarNtf,
             Self::AcptGuildWarNtf(_) => MsgCase::AcptGuildWarNtf,
             Self::SurrenderNtf(_) => MsgCase::SurrenderNtf,

@@ -35,6 +35,7 @@ pub mod handlers;
 pub mod join;
 pub mod model;
 pub mod ops;
+pub mod ranking;
 pub mod salary;
 pub mod war;
 pub mod wire;

@@ -731,6 +731,12 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::item::collect::early::on_request(self.svc, self.ctx, self.who, &m);
     }
 
+    // ---- the guild ranking boards (before v7) ----
+
+    fn on_guild_rank_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::GuildRankReq) {
+        crate::social::guild::ranking::on_request(self.svc, self.ctx, self.who);
+    }
+
     // ---- durability (before v7) ----
 
     fn on_repair_item_req(&mut self, _sid: SessionId, m: flyff_proto::pb::RepairItemReq) {

@@ -203,6 +203,7 @@ impl Limits for pb::client_envelope::Msg {
             pb::client_envelope::Msg::GetItemGuildBankReq(m) => m.check_limits(),
             pb::client_envelope::Msg::GuildBankMoveItem(m) => m.check_limits(),
             pb::client_envelope::Msg::GuildLogViewReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::GuildRankReq(m) => m.check_limits(),
             pb::client_envelope::Msg::DeclGuildWarReq(m) => m.check_limits(),
             pb::client_envelope::Msg::AcptGuildWarReq(m) => m.check_limits(),
             pb::client_envelope::Msg::SurrenderReq(m) => m.check_limits(),
@@ -1067,6 +1068,12 @@ impl Limits for pb::GuildNoticeReq {
 }
 
 impl Limits for pb::GuildPenyaReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::GuildRankReq {
     fn check_limits(&self) -> Result<(), LimitViolation> {
         Ok(())
     }

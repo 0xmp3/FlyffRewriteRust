@@ -105,7 +105,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     and hats of `icon_IconMessenger.inc`), "0 Win / 0 Lose / 0 Surrender", the naming, invitation (without the guild's name), logo and bank windows (no log, no dragon cloak).
     The contribution window is the 2006 `APP_GUILD_MERIT` under `APP_GUILD_MERIT1`: its **PXP box** gives a full PXP bar for one guild point and empties the bar (v5
     `OnGuildContribution`; `GuildContributionReq.pxp`, ignored from v7 on; bot test `v6_guild_pxp`). Long captions are cut at their boxes, as the original clips them.
-  - **Not done:** the ranking boards (`APP_RANK_*`, three bankers offer them), the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
+    The guild ranking boards (scenario `guild-ranking-v6`, `crates/flyff-game/src/social/guild/ranking.rs`, `WndGuildRank.ts`): three entries at the bankers Juria, Helena and Ollien open
+    `APP_RANK_GUILD`, `_WAR`, `_INFO` (384 x 368), eight boards of at most 20 guilds. The rules come from V15's `Database.sql` (`MAKE_RANKING_STR`). Differences on purpose: guilds of
+    game master accounts are listed (the user, 2026-12-03); level and playing time are those of all members, not the master's; made when asked; no unnamed guilds.
+  - **Not done:** the rest of `v6-research/ui-layouts-v6-vs-v15.txt`, the per-skill stop toggle of the skill tree (the arrow is only
     drawn). The state names are the January texts ("Not Available."); the later stills have "AFK"; the user keeps the January ones (2026-12-03).
 - **Guesses**, marked in the code and the report: propJob's BOW factor (v6 has none; the YOYO factor stands in),
   `dwSkillReady` as `dwCastingTime`, `DST_BLOCK` (defined nowhere, v6 included) written as no stat.

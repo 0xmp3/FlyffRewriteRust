@@ -284,6 +284,7 @@ message ClientEnvelope {
     GetItemGuildBankReq get_item_guild_bank_req = 692;
     GuildBankMoveItem guild_bank_move_item = 693;
     GuildLogViewReq guild_log_view_req = 694;
+    GuildRankReq guild_rank_req = 695;
     // END guild.proto
     // BEGIN guild_war.proto (tags 720..751)
     DeclGuildWarReq decl_guild_war_req = 720;
@@ -718,6 +719,7 @@ message ServerMsg {
     GetItemGuildBankNtf get_item_guild_bank_ntf = 696;
     RemoveGuildBankItem remove_guild_bank_item = 697;
     GuildLogViewNtf guild_log_view_ntf = 698;
+    GuildRankNtf guild_rank_ntf = 699;
     // END guild.proto
     // BEGIN guild_war.proto (tags 720..751)
     DeclGuildWarNtf decl_guild_war_ntf = 720;

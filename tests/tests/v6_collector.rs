@@ -126,7 +126,8 @@ async fn run() -> Result<()> {
         c.act(i, move |b: &mut Bot| {
             Box::pin(async move {
                 let p = b.world().pos_of(catcher).context("no corpse")?;
-                b.walk_to(p, WalkMode::Click, 2.0).await?;
+                // 5 m is enough for the server; an obstacle may stop the walk 3 m away
+                b.walk_to(p, WalkMode::Click, 4.0).await?;
                 Ok(())
             })
         })

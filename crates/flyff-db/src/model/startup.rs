@@ -113,6 +113,8 @@ pub struct DirectoryEntry {
     pub state: CharacterState,
     /// `deleted_at` (soft-deleted characters only).
     pub deleted_at: Option<UnixTime>,
+    /// `play_time_s`.
+    pub play_time_s: i64,
 }
 
 /// One row of `party_names` (Plan/13 §7, 21 §4.4): the stored advanced-party name of a leader.

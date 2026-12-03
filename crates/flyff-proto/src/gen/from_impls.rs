@@ -1190,6 +1190,12 @@ impl From<pb::GuildLogViewReq> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::GuildRankReq> for pb::client_envelope::Msg {
+    fn from(v: pb::GuildRankReq) -> Self {
+        Self::GuildRankReq(v)
+    }
+}
+
 impl From<pb::DeclGuildWarReq> for pb::client_envelope::Msg {
     fn from(v: pb::DeclGuildWarReq) -> Self {
         Self::DeclGuildWarReq(v)
@@ -3299,6 +3305,12 @@ impl From<pb::RemoveGuildBankItem> for pb::server_msg::Msg {
 impl From<pb::GuildLogViewNtf> for pb::server_msg::Msg {
     fn from(v: pb::GuildLogViewNtf) -> Self {
         Self::GuildLogViewNtf(v)
+    }
+}
+
+impl From<pb::GuildRankNtf> for pb::server_msg::Msg {
+    fn from(v: pb::GuildRankNtf) -> Self {
+        Self::GuildRankNtf(v)
     }
 }
 

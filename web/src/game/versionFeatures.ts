@@ -42,6 +42,11 @@ export function hasCreationPin(gameVersion: number): boolean {
   return gameVersion >= 15;
 }
 
+/** The guild ranking boards of three bankers (`flyff_game::social::guild::ranking`). */
+export function hasGuildRanking(gameVersion: number): boolean {
+  return gameVersion < 7;
+}
+
 /** The campus (master and pupils, v15): its entry in the menu of a player. */
 export function hasCampus(gameVersion: number): boolean {
   return gameVersion >= 15;

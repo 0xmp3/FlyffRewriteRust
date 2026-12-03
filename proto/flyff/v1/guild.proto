@@ -922,3 +922,38 @@ message GuildLogViewNtf {
     sint32 count = 5 [(flyff.legacy_type) = "i32 nItemCount"];
   }
 }
+
+// ext 0xFE00004E (C2S): the guild ranking boards (MMI_RANK_GUILD, _WAR, _INFO of a banker), before v7 only (v5
+// PACKETTYPE_REQUEST_GUILD_RANKING, src:WORLDSERVER/DPSrvr.cpp:8813). Answer: GuildRankNtf.
+message GuildRankReq {
+  option (flyff.ext_id) = 0xFE00004E;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "21";
+  option (flyff.milestone) = "M6";
+}
+
+// ext 0xFE00004F (S2C): the eight boards (best guild, wins, losses, surrenders, unity, penya, average level, playing time), at
+// most 20 guilds each (v5 SNAPSHOTTYPE_REQUEST_GUILDRANK).
+message GuildRankNtf {
+  option (flyff.ext_id) = 0xFE00004F;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "21";
+  option (flyff.milestone) = "M6";
+  repeated GuildRankBoard boards = 1;
+}
+
+// One board, the best guild first.
+message GuildRankBoard {
+  repeated GuildRankRow rows = 1;
+}
+
+// One guild of a board.
+message GuildRankRow {
+  uint32 logo = 1;
+  string guild = 2;
+  string master = 3;
+  sint32 win = 4;
+  sint32 lose = 5;
+  sint32 surrender = 6;
+  uint32 avg_level = 7;
+}

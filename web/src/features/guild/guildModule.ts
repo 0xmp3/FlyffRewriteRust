@@ -90,6 +90,7 @@ import { hasV7Client } from '../../game/versionFeatures';
 import { canContribute, gemPoints, type GemStack, meritResultTid } from './contribution';
 import { checkGuildName, checkNickname, checkSalary, noticeFits, warTargetOk } from './names';
 import { PowerDraft } from './power';
+import { registerGuildRanking } from './ranking';
 import {
   type GuildEffect,
   type GuildEnv,
@@ -1258,6 +1259,7 @@ function registerGuild(fc: FeatureContext): GuildFeature {
     },
   };
   setGuildOf(ctx, feature);
+  registerGuildRanking(fc);
 
   // ---- the debug probe ----------------------------------------------------------------------------------------------------------------------------
 

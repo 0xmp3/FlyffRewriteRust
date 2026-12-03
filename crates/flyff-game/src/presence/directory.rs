@@ -79,6 +79,8 @@ pub struct DirEntry {
     pub data_version: i32,
     /// Set while the character is in the world.
     pub online: Option<OnlineRef>,
+    /// `characters.play_time_s` at the last logout (the guild ranking).
+    pub play_time_s: i64,
 }
 
 impl DirEntry {
@@ -104,6 +106,7 @@ impl DirEntry {
             deleted_at: None,
             data_version: 1,
             online: None,
+            play_time_s: 0,
         }
     }
 
@@ -165,6 +168,7 @@ impl PlayerDirectory {
             );
             e.state = r.state;
             e.deleted_at = r.deleted_at;
+            e.play_time_s = r.play_time_s;
             d.insert(e);
         }
         d
@@ -289,6 +293,13 @@ impl PlayerDirectory {
     /// Number of outstanding reservations.
     pub fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+
+    /// The playing time of a character that leaves.
+    pub fn set_play_time(&mut self, id: CharacterId, play_time_s: i64) {
+        if let Some(e) = self.by_id.get_mut(&id) {
+            e.play_time_s = play_time_s;
+        }
     }
 
     /// Adds the character a committed `CreateCharacter` produced.

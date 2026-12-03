@@ -81,12 +81,23 @@ fn runtime_overrides(conn: &Connection) -> Result<Vec<RuntimeOverrideRecord>, Db
         .collect()
 }
 
-/// `(id, account_id, name, slot, sex, job, level, state, deleted_at)` of one `characters` row.
-type DirectoryRow = (i64, i64, String, i64, i64, i64, i64, i64, Option<i64>);
+/// `(id, account_id, name, slot, sex, job, level, state, deleted_at, play_time_s)` of one `characters` row.
+type DirectoryRow = (
+    i64,
+    i64,
+    String,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    Option<i64>,
+    i64,
+);
 
 fn directory(conn: &Connection) -> Result<Vec<DirectoryEntry>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT id, account_id, name, slot, sex, job, level, state, deleted_at FROM characters ORDER BY id",
+        "SELECT id, account_id, name, slot, sex, job, level, state, deleted_at, play_time_s FROM characters ORDER BY id",
     )?;
     let rows: Vec<DirectoryRow> = stmt
         .query_map([], |r| {
@@ -100,6 +111,7 @@ fn directory(conn: &Connection) -> Result<Vec<DirectoryEntry>, DbError> {
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
@@ -111,7 +123,7 @@ fn directory(conn: &Connection) -> Result<Vec<DirectoryEntry>, DbError> {
     };
     rows.into_iter()
         .map(
-            |(id, account, name, slot, sex, job, level, state, deleted_at)| {
+            |(id, account, name, slot, sex, job, level, state, deleted_at, play_time_s)| {
                 Ok(DirectoryEntry {
                     id: CharacterId(u32::try_from(id).map_err(|_| bad("id", id))?),
                     account_id: AccountId(
@@ -124,6 +136,7 @@ fn directory(conn: &Connection) -> Result<Vec<DirectoryEntry>, DbError> {
                     level: u16::try_from(level).map_err(|_| bad("level", level))?,
                     state: character_state_from_db(state)?,
                     deleted_at: deleted_at.map(UnixTime),
+                    play_time_s,
                 })
             },
         )

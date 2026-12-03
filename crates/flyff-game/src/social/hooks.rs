@@ -73,9 +73,15 @@ pub fn on_player_joined(svc: &mut Services, ctx: &mut GameCtx<'_>, p: PlayerRef)
 
 /// At the final removal of an avatar, after the linger (21 §3.4 leave step 6): the directory marks it offline.
 pub fn on_player_leaving(svc: &mut Services, ctx: &mut GameCtx<'_>, p: PlayerRef) {
-    let Some(character) = ctx.entry(p).map(|e| e.character) else {
+    let Some((character, played)) = ctx.entry(p).map(|e| {
+        (
+            e.character,
+            crate::persist::snapshot::play_time_s(e, ctx.clock.unix_ms),
+        )
+    }) else {
         return;
     };
+    svc.presence.set_play_time(character, played);
     // 21 §3.4 leave step 1: the invitations of either side disappear
     svc.social.invites.drop_player(character);
     // step 2: the party member goes offline (the party worker purges it after 600 s)
