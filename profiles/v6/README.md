@@ -315,9 +315,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     (a private shop still needs it). V15 hides the row; before v8 it stays.
   - **Ctrl + click starts the auto-attack** at once (V15 `#if __VER < 8`; v8 removed it). Without it a Ctrl click landed one
     hit and the second click started the auto-attack.
-  - **Only Ctrl + click and a double click start the auto-attack** (v5 `OnLButtonDown`, `OnLButtonDblClk`). There is no
-    auto-attack option in 2006, so a slow second click on the target and an attack skill start none (V15's option; review
-    part 6, N1). Holding the button on a target attacks while it is held. **A wand takes the double click too** before v11
+  - **The auto-attack starts** by Ctrl + click, a double click, a second click on the selected target, and an attack skill
+    (V15's `g_Option.m_bAutoAttack`, an ini option without a window control, on by default; forced on for v6). v5's source has
+    only the first two, but an emulator video of v6 shows the second click: **developer decision** of 2026-12-04, which undid
+    review part 6's N1 (`notes/decisions.md`). Holding the button on a target attacks while it is held. **A wand takes the double click too** before v11
     (V15 `WndWorld.cpp:7249-7262`, `__CSC_VER11_2`; the user's report after part 6: with a wand, a double click gave one hit).
   - **The target marker is red only while attacking** (the button held on it, the auto-attack, a skill under way), white while
     only selected: `RenderSelectObj` (v5 `WndWorld.cpp:1408`, V15 `:3108-3112`). Upstream drew it red for any hostile focus,
