@@ -21,7 +21,9 @@ export function tableFromWire(
 ): SkillSlot[] {
   return normalizeTable(
     skills.map((s) =>
-      s.exp ? { skillId: s.skillId >>> 0, level: s.level >>> 0, exp: s.exp >>> 0 } : { skillId: s.skillId >>> 0, level: s.level >>> 0 },
+      s.exp
+        ? { skillId: s.skillId >>> 0, level: s.level >>> 0, exp: s.exp >>> 0 }
+        : { skillId: s.skillId >>> 0, level: s.level >>> 0 },
     ),
   );
 }
@@ -126,7 +128,9 @@ export function applySetSkillExp(
   if (at < 0) return null;
   const next = s.tree.server.slice();
   next[at] = { skillId, level, exp };
-  return reloaded(s, next, s.tree.serverSp);
+  // v5 `OnSetSkillExp` updates the skill in place and keeps the selection (review part 3, W1).
+  const out = reloaded(s, next, s.tree.serverSp);
+  return { ...out, tree: { ...out.tree, selected: s.tree.selected } };
 }
 
 /**

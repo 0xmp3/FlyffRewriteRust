@@ -104,10 +104,10 @@ export interface ViewInput {
   readonly skillExp?: readonly number[] | undefined;
 }
 
-/** The skill EXP of a level in hundredths of a percent of `expSkill[level + 1]` (v5 `CWndSkillTreeEx::OnDraw`). */
+/** The skill EXP of a level in hundredths of a percent of `expSkill[level + 1]`, rounded as v5's `%7.2f` (`CWndSkillTreeEx::OnDraw`). */
 export function skillExpX100(level: number, exp: number, table: readonly number[]): number {
   const need = table[level + 1] ?? 0;
-  return need > 0 ? Math.max(0, Math.min(10000, Math.trunc((exp * 10000) / need))) : 0;
+  return need > 0 ? Math.max(0, Math.min(10000, Math.round((exp * 10000) / need))) : 0;
 }
 
 /** The skills a window can draw: a known prop, not an event ("common") skill. */

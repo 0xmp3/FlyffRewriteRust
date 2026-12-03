@@ -157,6 +157,12 @@ pub fn on_resurrection_ok(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRe
         );
     }
     fx.flush_for(s, ctx, me);
+    // before v7 the caster's skill EXP (v5 `OnResurrectionOK`: `pSrc->IncSkillExp` after `ApplyParam`)
+    let mut fx = Fx::new();
+    if let Some(c) = ctx.worlds.mover_mut(offer.caster) {
+        super::exp::on_resurrection_accepted(c, &core, &mut fx.out);
+    }
+    fx.flush_for(s, ctx, offer.caster);
     // the penalty, softened by the skill level
     if add.dest_param[1] == DST_RECOVERY_EXP {
         let _ =

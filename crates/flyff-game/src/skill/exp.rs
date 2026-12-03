@@ -41,9 +41,24 @@ pub fn unlock(m: &mut Mover) -> bool {
     changed
 }
 
-/// `IncSkillExp` for `skill` of the player `m` (see the module docs). Resurrection never gains.
+/// `IncSkillExp` for `skill` of the player `m` at its use (see the module docs). Resurrection gains only when the
+/// dead player accepts: [`on_resurrection_accepted`].
 pub fn on_use(m: &mut Mover, c: &StatsCore, skill: u32, out: &mut Out) {
-    if !enabled(c) || skill == SI_ASS_HEAL_RESURRECTION {
+    if skill == SI_ASS_HEAL_RESURRECTION {
+        return;
+    }
+    gain(m, c, skill, out);
+}
+
+/// The caster's `IncSkillExp` for Resurrection when the dead player accepts it (v5 `DPSrvr.cpp:9374-9381`,
+/// `OnResurrectionOK`; review part 3, P1). Without it Resurrection stays at level 1, and Circle Healing and
+/// Prevention, which need it, can never be learned.
+pub fn on_resurrection_accepted(m: &mut Mover, c: &StatsCore, out: &mut Out) {
+    gain(m, c, SI_ASS_HEAL_RESURRECTION, out);
+}
+
+fn gain(m: &mut Mover, c: &StatsCore, skill: u32, out: &mut Out) {
+    if !enabled(c) {
         return;
     }
     let Some(slot) = super::use_skill::slot_of(m, skill) else {

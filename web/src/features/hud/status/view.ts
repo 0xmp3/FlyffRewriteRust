@@ -49,7 +49,7 @@ export function statusViewOf(
       ? {}
       : {
           pxpPercentX100:
-            f.pxpCap > 0 ? Math.min(10000, Math.trunc((s.pxp * 10000) / f.pxpCap)) : 0,
+            f.pxpCap > 0 ? Math.min(10000, Math.round((s.pxp * 10000) / f.pxpCap)) : 0,
         }),
     // the guild-house rest bonus (`GuildHouse->m_nExtraExp`, 0 .. 100): its value is the width of the AEXP gauge in px; 0 outside a guild house session
     restPoint: f.restPercent ?? 0,
