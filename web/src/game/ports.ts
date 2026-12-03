@@ -223,6 +223,9 @@ export interface TargetView {
   /** The queued next target during an auto-attack. */
   readonly nextTarget: number | null;
   readonly autoAttack: boolean;
+  /** The marker is red only while the player attacks it: the button held on it (`m_bSelectTarget`), the auto-attack, or a skill
+   *  under way (`OBJACT_USESKILL`); `RenderSelectObj`, V15 WndWorld.cpp:3108-3112, v5 :1408. */
+  readonly attacking?: boolean;
   /** `RenderGauge(0..4)` of the last world tick, `null` for no gauge. */
   readonly gauge: number | null;
   /** The fly targets of the last frame (ascending ObjId) while the own player flies (43 section 9.4); the renderer boxes them. */

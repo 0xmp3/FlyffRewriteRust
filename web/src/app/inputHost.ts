@@ -460,6 +460,7 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
     playerAttackable: (id) => inputProvidersOf(ctx).playerAttackable?.(id) ?? 0,
     ctrlAutoAttack: () => ctx.features.gameplay.game_version < 8,
     clickStopsAttack: () => ctx.features.gameplay.game_version < 11,
+    wandDoubleClick: () => ctx.features.gameplay.game_version < 11,
     // the wand shot of power >= 1 adds one action point to the display (the server's `SetActionPoint` is the truth)
     actionPointUp: () => {
       skillsRuntime(ctx).actionPointUp();

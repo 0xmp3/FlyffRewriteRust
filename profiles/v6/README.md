@@ -317,7 +317,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     hit and the second click started the auto-attack.
   - **Only Ctrl + click and a double click start the auto-attack** (v5 `OnLButtonDown`, `OnLButtonDblClk`). There is no
     auto-attack option in 2006, so a slow second click on the target and an attack skill start none (V15's option; review
-    part 6, N1). Holding the button on a target attacks while it is held.
+    part 6, N1). Holding the button on a target attacks while it is held. **A wand takes the double click too** before v11
+    (V15 `WndWorld.cpp:7249-7262`, `__CSC_VER11_2`; the user's report after part 6: with a wand, a double click gave one hit).
+  - **The target marker is red only while attacking** (the button held on it, the auto-attack, a skill under way), white while
+    only selected: `RenderSelectObj` (v5 `WndWorld.cpp:1408`, V15 `:3108-3112`). Upstream drew it red for any hostile focus,
+    on V15 too; fixed for both.
   - **A chaotic killer loses little more** (`IncSlaughterPoint`, `CHAO_AND_NORMAL`): 5 at ColdHearted, 3 at Brutal, 1 at Death
     per innocent in a penalty zone, and nothing for the attack itself. Original, confirmed in the v5 source.
   - **No damage cut per PK kill before v9** (`__CHAO_DMGDEC`): V15 takes 5 % per PK value off a player's damage to

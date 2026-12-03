@@ -32,7 +32,7 @@ import { FlightControl, type FlightSnapshot } from './flight';
 import { GuildWarTab, type GwTabSnapshot } from './guildWarTab';
 import { BackCamera, type BoundResult } from './camera/backCamera';
 import { CameraDriver, TELESCOPE_NOTICE_COLOR } from './camera/cameraControls';
-import { LocalCommands } from './commands';
+import { LocalCommands, OBJACT_USESKILL } from './commands';
 import { installBrowserGuards } from './guards';
 import { KeyState, type KeyCode } from './keys';
 import {
@@ -353,10 +353,14 @@ export function createInput(rawDeps: InputDeps): InputInstance {
     ...(deps.uiClaimed ? { uiClaimed: (e: object) => deps.uiClaimed?.(e) === true } : {}),
   });
 
+  /** The target marker is red (`TargetView.attacking`). */
+  const attackingNow = (): boolean =>
+    targeting.selectTarget || targeting.autoAttack || core.commands.localCmd === OBJACT_USESKILL;
+
   const debug: InputDebug = {
     keys: () => keys.snapshot(),
     mouse: () => mouse.snapshot(),
-    targeting: () => targeting.snapshot(),
+    targeting: () => ({ ...targeting.snapshot(), attacking: attackingNow() }),
     attack: () => ({
       stats: { ...core.attack.stats },
       pending: core.attack.pending,
@@ -473,6 +477,7 @@ export function createInput(rawDeps: InputDeps): InputInstance {
     renderTarget: null,
     nextTarget: null,
     autoAttack: false,
+    attacking: false,
     gauge: null,
     flyTargets: [],
   };
@@ -504,6 +509,7 @@ export function createInput(rawDeps: InputDeps): InputInstance {
       view.renderTarget = targeting.renderTarget;
       view.nextTarget = targeting.nextTarget;
       view.autoAttack = targeting.autoAttack;
+      view.attacking = attackingNow();
       view.gauge = tick.gauge;
       view.flyTargets = core.flight.targets;
       return view;

@@ -310,13 +310,14 @@ export class WorldClicks implements WorldHandlers {
     if (!this.tick.deploy.active()) this.tick.runImmediate(e.t);
     const t = c.targeting;
     const hl = this.picker.highlight;
-    // regardless of the option (KEEP); a wand does not take the double click (it charges). Not while the own mover flies (owner #011,
+    // regardless of the option (KEEP); from v11 a wand does not take the double click (it charges; `__CSC_VER11_2`, before it the wand
+    // auto-attacks too: the user's report after review part 6). Not while the own mover flies (owner #011,
     // small deviation from `WndWorld.cpp:7447-7467`, which has no IsFly guard): a click in flight focuses a ground monster that the
     // flying attack refuses, and the auto-attack would start right after landing
     if (
       t.focus !== null &&
       hl?.id === t.focus &&
-      c.deps.hand?.()?.kind3 !== IK3_WAND &&
+      (c.deps.hooks?.wandDoubleClick?.() === true || c.deps.hand?.()?.kind3 !== IK3_WAND) &&
       c.deps.self()?.flying !== true
     ) {
       t.autoAttack = true;

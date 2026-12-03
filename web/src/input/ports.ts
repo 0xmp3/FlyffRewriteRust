@@ -288,6 +288,8 @@ export interface InputHooks {
   ctrlAutoAttack?(): boolean;
   /** Before v11 (`__CSC_VER11_2`) a left click stops the auto-attack and selects at once; no next target is queued. */
   clickStopsAttack?(): boolean;
+  /** Before v11 (`__CSC_VER11_2`) a double click starts the auto-attack with a wand in hand too (V15 WndWorld.cpp:7249-7262). */
+  wandDoubleClick?(): boolean;
   /** `ctrlMenu.open` (guild-house furniture). */
   showCtrlMenu?(id: number): void;
   /**

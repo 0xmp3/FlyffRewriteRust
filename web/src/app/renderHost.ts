@@ -544,12 +544,13 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
       const tv = ctx.input.targetView?.();
       if (tv) {
         const focus = tv.focus ?? 0;
-        // red: a hostile focus (43 sets `renderTarget` for a non-peaceful mover or a player); the queued next target is white
+        // red: a hostile focus (43 sets `renderTarget` for a non-peaceful mover or a player) while the player attacks it (`attacking`:
+        // held button, auto-attack, skill; the original's `RenderSelectObj`, all versions); else white. The queued next target is white
         // the fly targets of the frame come with it: the overlay boxes them (43 section 9.4, WP-REND-25)
         r.setTargets({
           focus,
           next: tv.autoAttack ? (tv.nextTarget ?? 0) : 0,
-          red: focus !== 0 && tv.renderTarget === focus,
+          red: focus !== 0 && tv.renderTarget === focus && tv.attacking !== false,
           flyTargets: tv.flyTargets ?? [],
         });
         const g = tv.gauge ?? 0;
