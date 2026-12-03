@@ -574,8 +574,8 @@ fn drop_part_state(m: &mut Mover, env: &ItemEnv<'_>, part: u32, id: StorageId, o
 fn swap_left_over(m: &mut Mover) {
     let Some(p) = m.player_mut() else { return };
     let inv = &mut p.items.inventory;
-    // after a real unequip the right slot is empty (the left item moves over); on the removal path the doomed
-    // item still sits there (the two exchange and the caller deletes the one in the left slot)
+    // after an unequip the right slot is empty (the left item moves over); on the removal path with a full bag the
+    // doomed item still sits there (the two exchange and the caller deletes the one in the left slot)
     let moved = if inv.equip_id(PARTS_RWEAPON).is_none() {
         inv.move_equip(PARTS_LWEAPON, PARTS_RWEAPON)
     } else {
@@ -702,8 +702,11 @@ pub fn commit(m: &mut Mover, env: &ItemEnv<'_>, plan: &EquipPlan, out: &mut Out)
 }
 
 /// `unequip_for_removal(part)` (16 §13.3): the item worn in `part` is about to be destroyed by
-/// `remove_item`. Never fails and needs no bag space: the sources go, `equip_info` empties, a left weapon
+/// `remove_item`. Never fails: the sources go, `equip_info` empties, the item moves into the bag, a left weapon
 /// takes over the right hand, one `DoEquipNtf` (unequip) is queued; the caller deletes the item afterwards.
+/// The way through the bag is the original's (`CMover::RemoveItemId`: `DoEquip( .., FALSE )`, `RemoveAtId`) and the
+/// client's: without it the two disagree on the bag slots until the next login. With a full bag the item stays in its
+/// part on both sides.
 pub fn unequip_for_removal(m: &mut Mover, env: &ItemEnv<'_>, part: u32, out: &mut Out) {
     let Some(p) = m.player() else { return };
     let Some(id) = p.items.inventory.equip_id(part) else {
@@ -716,6 +719,9 @@ pub fn unequip_for_removal(m: &mut Mover, env: &ItemEnv<'_>, part: u32, out: &mu
     let swap = swaps_left_to_right(part, &w);
     drop_part_state(m, env, part, id, out);
     notify(out, id, info, false, part);
+    if let Some(p) = m.player_mut() {
+        p.items.inventory.un_equip(part);
+    }
     if swap {
         swap_left_over(m);
     }
