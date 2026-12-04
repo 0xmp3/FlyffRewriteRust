@@ -6,12 +6,30 @@ core:
 
 | Module | What |
 | --- | --- |
+| `src/layer.rs` | the core's editor layer: where every edit goes (below) |
 | `src/world/` | the core's world part (read side): profile data, worlds, collision; `query.rs` (point, area, ray, line, find), `render.rs` (the map PNG) |
 | `src/mcp.rs` | the MCP server on stdio, for Claude |
 | `src/http.rs` | the page and its API on 127.0.0.1, for the user (today the 2D viewer `src/viewer.html`) |
 
-The front ends only call the core. Today everything **reads only**; the one thing written is the map PNGs
-(`target/editor/maps/`). Edits come with the editor layer (execution plan, step 2).
+The front ends only call the core. The MCP tools and the viewer still **read only** (the one thing they write is
+the map PNGs, `target/editor/maps/`); the first edit tools come with step 3 (spawns).
+
+## The editor layer
+
+Every edit goes to a layer in the profile home, never into `Resource` or `overrides/`:
+
+```text
+<home>/editor/<layer>/          .dev-v6/editor/main, .dev/editor/main (git-ignored)
+    data/                       the edited files, at the base's spelling
+    history/<stamp>/<path>      the version each save replaced (UTC stamp, 2026-12-05_143000.123Z)
+    bases.json                  per edited file: copied from resource / override / none, size, xxh3
+```
+
+- The game server reads `data/` above `overrides/` (`paths.editor_dir`, default `editor/main/data`; a missing folder
+  means no layer). Restart the server to see an edit. The editor's own views read it too.
+- Copy on first edit, a snapshot per save, atomic writes (temp file and rename), and a warning when the base changed
+  since the first edit (`base_status`: the v6 converter rewrites `overrides/`). `revert` drops a file from the layer.
+- Throwing a layer away undoes all of it. Tests: `tests/layer.rs` (a fake data tree, no game data).
 
 Built on our own crates, like the server: `flyff-data` (worlds, regions, respawns, continents, names, models),
 `flyff-formats` (`.lnd` object tables, `.dyo`), `flyff-assets` (the server's collision build) and `flyff-sim` (the

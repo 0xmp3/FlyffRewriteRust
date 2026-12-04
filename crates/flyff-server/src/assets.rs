@@ -33,7 +33,7 @@ use flyff_data::bundle::manifest::data_version_of;
 use flyff_data::bundle::store::BundleStore;
 use flyff_data::bundle::types::{BUNDLE_FORMAT, BundleManifest};
 use flyff_data::{ClientData, GameData};
-use flyff_vfs::{Vfs, VfsConfig};
+use flyff_vfs::Vfs;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -173,7 +173,7 @@ impl AssetsState {
         telemetry: Arc<AssetTelemetry>,
         make_builders: impl FnOnce(&Arc<ManifestParts>) -> Vec<Arc<dyn AssetBuilder>>,
     ) -> Result<AssetsState, AssetError> {
-        let vfs_cfg = VfsConfig::new(&paths.resource).with_overrides(&paths.overrides);
+        let vfs_cfg = paths.vfs_config();
         let mut vfs = Vfs::open_lenient(&vfs_cfg)
             .map_err(|e| AssetError::new(flyff_assets::AssetErrorKind::Io, format!("vfs: {e}")))?;
         vfs.set_cp1252_lossy(cfg.data.cp1252_lossy);

@@ -1,6 +1,6 @@
-//! The world core (read side): opens the data of a profile the way
-//! the server does (the original `Resource` plus the profile's `overrides/`), and answers questions about a world:
-//! what is at a point, what is in a box, where a ray hits, and a top-down map PNG.
+//! The world core (read side): opens the data of a profile the way the server does (the original `Resource`, the
+//! profile's `overrides/` and the editor layer), and answers questions about a world: what is at a point, what is
+//! in a box, where a ray hits, and a top-down map PNG.
 //!
 //! Everything comes from our own crates: `flyff-data` (worlds, regions, respawns, continents, names),
 //! `flyff-formats` (`.lnd` object tables, `.dyo`), `flyff-assets` (the collision build the server uses) and
@@ -9,6 +9,7 @@
 pub mod query;
 pub mod render;
 
+use crate::layer::{DEFAULT_LAYER, EditorLayer};
 use anyhow::{Context, Result, anyhow, bail};
 use flyff_common::defs::define::{OT_CTRL, OT_ITEM, OT_MOVER, OT_OBJ};
 use flyff_data::{DataOptions, GameData};
@@ -32,6 +33,9 @@ pub struct ProfilePaths {
     pub resource: PathBuf,
     /// The profile's override folder (`.dev-v6/overrides`, `.dev/overrides`); may be missing.
     pub overrides: Option<PathBuf>,
+    /// The editor layer (`<home>/editor/main`, [`EditorLayer`]); its `data/` is read above `overrides/`, as the
+    /// server does (`paths.editor_dir`). `None`: no layer.
+    pub layer: Option<EditorLayer>,
 }
 
 /// The default profiles: the paths of the launchers and the test rig. `FLYFF_V6_RESOURCE`,
@@ -46,6 +50,7 @@ pub fn default_profiles(repo: &Path) -> Vec<ProfilePaths> {
             resource: env("FLYFF_V6_RESOURCE")
                 .unwrap_or_else(|| PathBuf::from(r"E:\Flyff\_extracted\v6-client-060119\Resource")),
             overrides: Some(v6_home.join("overrides")),
+            layer: EditorLayer::new(&v6_home, DEFAULT_LAYER).ok(),
         },
         ProfilePaths {
             name: "v15".into(),
@@ -53,6 +58,7 @@ pub fn default_profiles(repo: &Path) -> Vec<ProfilePaths> {
                 PathBuf::from(r"E:\Flyff\_extracted\VS22-Stable-Base\V15 - Stable Base\Resource")
             }),
             overrides: Some(v15_home.join("overrides")),
+            layer: EditorLayer::new(&v15_home, DEFAULT_LAYER).ok(),
         },
     ]
 }
@@ -145,6 +151,9 @@ impl WorldTools {
             && o.is_dir()
         {
             cfg = cfg.with_overrides(o);
+        }
+        if let Some(l) = &paths.layer {
+            cfg = cfg.with_editor(l.data_dir());
         }
         let vfs = Vfs::open_lenient(&cfg)
             .with_context(|| format!("open {}", paths.resource.display()))?;

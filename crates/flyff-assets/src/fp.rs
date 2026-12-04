@@ -135,6 +135,7 @@ pub fn file_fp(e: &VfsEntry) -> Fp {
     h.u8(match e.layer {
         Layer::Resource => 0,
         Layer::Override => 1,
+        Layer::Editor => 2,
     });
     h.u64(e.size);
     h.i64(e.mtime_ns);

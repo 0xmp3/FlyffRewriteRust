@@ -285,6 +285,7 @@ ops_tables! {
     "paths" PathsConfig {
         resource_dir: String = "Resource".to_owned(); "\"Resource\""; NonEmpty; No; "The original data (never written, D6); --resource and FLYFF_RESOURCE override."; "10";
         overrides_dir: String = "overrides".to_owned(); "\"overrides\""; NonEmpty; No; "Files that shadow Resource/."; "10";
+        editor_dir: String = "editor/main/data".to_owned(); "\"editor/main/data\""; NonEmpty; No; "The editor layer (flyff-editor's edited files), above overrides/; missing = none."; "10";
         npc_scripts_dir: String = "scripts/npc".to_owned(); "\"scripts/npc\""; NonEmpty; No; "Transpiled NPC dialogs (restored from the embedded copy when missing)."; "10";
         cache_dir: String = "cache".to_owned(); "\"cache\""; NonEmpty; No; "Derived assets (deletable)."; "10";
     }
