@@ -1,8 +1,8 @@
 //! `map`: a top-down PNG of an area. Heights are shaded (colour by height, light from the north-west), and the
 //! world's things are drawn over them. Top of the image = north (+z), right = east (+x).
 
-use crate::query::{continent_contains, mover_level, region_kind, top_height, top_object};
-use crate::{ProfileData, obb_footprint};
+use super::query::{continent_contains, mover_level, region_kind, top_height, top_object};
+use super::{ProfileData, obb_footprint};
 use anyhow::{Result, bail};
 use flyff_common::defs::define::OT_MOVER;
 use flyff_common::math::Vec3;
@@ -545,8 +545,8 @@ pub fn map(pd: &ProfileData, req: &MapRequest) -> Result<(Vec<u8>, Value)> {
         let top = top_height(c, m[0], m[1]);
         marks.push(json!({
             "label": label, "x": m[0], "z": m[1],
-            "terrain": crate::query::r2(c.land_height(m[0], m[1])),
-            "top_surface": crate::query::r2(top),
+            "terrain": super::query::r2(c.land_height(m[0], m[1])),
+            "top_surface": super::query::r2(top),
             "top_object": top_object(pd, &f, m[0], m[1]),
         }));
     }

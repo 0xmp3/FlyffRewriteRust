@@ -1,7 +1,7 @@
 //! The read-only queries. Each returns JSON for the MCP answer. Coordinates are world metres: `x` east, `z`
 //! north, `y` up (the game's own).
 
-use crate::{FolderView, ProfileData, obb_aabb, obb_contains};
+use super::{FolderView, ProfileData, obb_aabb, obb_contains};
 use anyhow::{Result, bail};
 use flyff_common::defs::define::{OT_CTRL, OT_MOVER};
 use flyff_common::math::Vec3;

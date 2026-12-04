@@ -1,6 +1,6 @@
 [package]
-name = "flyff-world-mcp"
-description = "Read-only world viewer for Claude: an MCP server over the world data of a profile (heights, objects, spawns, collision, map PNG); not shipped"
+name = "flyff-editor"
+description = "The editor tools (world, later models, sfx, GUI, res): one local program with an MCP for Claude and a web page on 127.0.0.1; not shipped with the game"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,11 +11,11 @@ license.workspace = true
 workspace = true
 
 [lib]
-name = "world_mcp"
+name = "flyff_editor"
 path = "src/lib.rs"
 
 [[bin]]
-name = "flyff-world-mcp"
+name = "flyff-editor"
 path = "src/main.rs"
 
 [dependencies]

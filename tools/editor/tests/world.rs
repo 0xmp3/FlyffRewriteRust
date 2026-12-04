@@ -1,15 +1,15 @@
 //! The world MCP: the protocol without data, and a known point of the v6 data (skipped when the data is not on
-//! this machine). `cargo test --profile fasttest -p flyff-world-mcp -- --nocapture`
+//! this machine). `cargo test --profile fasttest -p flyff-editor -- --nocapture`
 
 #![allow(clippy::unwrap_used, clippy::print_stdout, clippy::print_stderr)]
 
+use flyff_editor::{WorldTools, default_profiles, mcp, repo_root};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use world_mcp::{WorldTools, default_profiles, mcp, repo_root};
 
 fn tools() -> WorldTools {
     let repo = repo_root(None);
-    let out = repo.join("target").join("world-mcp").join("test-maps");
+    let out = repo.join("target").join("editor").join("test-maps");
     WorldTools::new(default_profiles(&repo), out)
 }
 

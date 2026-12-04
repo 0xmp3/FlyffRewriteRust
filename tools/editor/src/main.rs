@@ -1,13 +1,13 @@
-//! `flyff-world-mcp [--repo DIR] [--out DIR]`: the read-only world MCP server on stdio.
-//! `flyff-world-mcp call <tool> '<json args>'`: runs one tool and prints its answer (for a check by hand; a map
+//! `flyff-editor [--repo DIR] [--out DIR]`: the MCP server on stdio (for Claude).
+//! `flyff-editor call <tool> '<json args>'`: runs one tool and prints its answer (for a check by hand; a map
 //! answer prints the legend, the PNG is in the out folder).
-//! `flyff-world-mcp --http <port>`: the web viewer on http://127.0.0.1:<port>/ instead of MCP.
+//! `flyff-editor --http <port>`: the web viewer on http://127.0.0.1:<port>/ instead of MCP.
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+use flyff_editor::{WorldTools, default_profiles, mcp, repo_root};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use world_mcp::{WorldTools, default_profiles, mcp, repo_root};
 
 fn run() -> anyhow::Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,7 +18,7 @@ fn run() -> anyhow::Result<()> {
         v
     };
     let repo = repo_root(take("--repo"));
-    let out = take("--out").unwrap_or_else(|| repo.join("target").join("world-mcp").join("maps"));
+    let out = take("--out").unwrap_or_else(|| repo.join("target").join("editor").join("maps"));
     let http = take("--http");
     let tools = WorldTools::new(default_profiles(&repo), out);
     if let Some(port) = http {
@@ -26,7 +26,7 @@ fn run() -> anyhow::Result<()> {
             .to_str()
             .and_then(|p| p.parse().ok())
             .ok_or_else(|| anyhow::anyhow!("--http needs a port number"))?;
-        return world_mcp::http::serve(std::sync::Arc::new(tools), port);
+        return flyff_editor::http::serve(std::sync::Arc::new(tools), port);
     }
     if args.first().map(String::as_str) == Some("call") {
         let name = args.get(1).cloned().unwrap_or_default();
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("flyff-world-mcp: {e:#}");
+            eprintln!("flyff-editor: {e:#}");
             ExitCode::FAILURE
         }
     }

@@ -17,13 +17,13 @@ const MAX_BODY: usize = 64 * 1024;
 pub fn serve(t: Arc<WorldTools>, port: u16) -> Result<()> {
     let l =
         TcpListener::bind(("127.0.0.1", port)).with_context(|| format!("bind 127.0.0.1:{port}"))?;
-    eprintln!("world viewer: http://127.0.0.1:{port}/");
+    eprintln!("flyff-editor: http://127.0.0.1:{port}/");
     for s in l.incoming() {
         let Ok(s) = s else { continue };
         let t = Arc::clone(&t);
         std::thread::spawn(move || {
             if let Err(e) = handle(&t, s) {
-                eprintln!("world viewer: {e:#}");
+                eprintln!("flyff-editor http: {e:#}");
             }
         });
     }

@@ -2,8 +2,8 @@
 //! Protocol). Tools only; every tool is read only.
 
 use crate::WorldTools;
-use crate::query;
-use crate::render::{MapRequest, map};
+use crate::world::query;
+use crate::world::render::{MapRequest, map};
 use anyhow::{Result, anyhow};
 use base64::Engine;
 use serde_json::{Value, json};

@@ -1,14 +1,14 @@
 //! Step 2 of the world tools: every binary world file (`.lnd`, `.dyo`) of both data sets parsed and written back
 //! must give the original bytes, before any editor writes one (`notes/world-tools.md`, "For step 2"). Skips a
 //! data set that is not on this machine. Prints the first differing offset of each failing file.
-//! `cargo test --profile fasttest -p flyff-world-mcp --test round_trip -- --nocapture`
+//! `cargo test --profile fasttest -p flyff-editor --test round_trip -- --nocapture`
 
 #![allow(clippy::unwrap_used, clippy::print_stdout, clippy::print_stderr)]
 
+use flyff_editor::{default_profiles, repo_root};
 use flyff_formats::lnd::{LandOptions, LayerMode};
 use flyff_formats::writer::{write_dyo, write_lnd};
 use std::path::{Path, PathBuf};
-use world_mcp::{default_profiles, repo_root};
 
 fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {

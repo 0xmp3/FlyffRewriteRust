@@ -1,4 +1,4 @@
-//! Read-only world viewer (step 1 of the world tools, `notes/world-tools.md`): opens the data of a profile the way
+//! The world core (read side): opens the data of a profile the way
 //! the server does (the original `Resource` plus the profile's `overrides/`), and answers questions about a world:
 //! what is at a point, what is in a box, where a ray hits, and a top-down map PNG.
 //!
@@ -6,10 +6,6 @@
 //! `flyff-formats` (`.lnd` object tables, `.dyo`), `flyff-assets` (the collision build the server uses) and
 //! `flyff-sim` (the collision queries of the client sim). Nothing here writes a file except the map PNGs.
 
-#![allow(clippy::print_stdout, clippy::print_stderr)]
-
-pub mod http;
-pub mod mcp;
 pub mod query;
 pub mod render;
 
@@ -158,7 +154,7 @@ impl WorldTools {
         };
         let out = flyff_data::load_all(&vfs, &opts).map_err(|e| anyhow!("{e}"))?;
         eprintln!(
-            "world-mcp: profile {name} loaded in {} ms",
+            "flyff-editor: profile {name} loaded in {} ms",
             t.elapsed().as_millis()
         );
         let pd = Arc::new(ProfileData {
@@ -208,7 +204,7 @@ impl ProfileData {
         let t = Instant::now();
         let fv = Arc::new(self.build_folder(&key)?);
         eprintln!(
-            "world-mcp: {}/{key} built in {} ms",
+            "flyff-editor: {}/{key} built in {} ms",
             self.paths.name,
             t.elapsed().as_millis()
         );
@@ -403,7 +399,7 @@ fn empty_dyo() -> DyoFile {
     }
 }
 
-/// The repository root: `--repo`, `FLYFF_REPO`, or the folder above `tools/world-mcp` at build time.
+/// The repository root: `--repo`, `FLYFF_REPO`, or the folder above `tools/editor` at build time.
 pub fn repo_root(arg: Option<PathBuf>) -> PathBuf {
     arg.or_else(|| std::env::var_os("FLYFF_REPO").map(PathBuf::from))
         .unwrap_or_else(|| {

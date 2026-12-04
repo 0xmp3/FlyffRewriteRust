@@ -2,7 +2,7 @@
 //! `.dyo` and `.lnd`, the inverse of [`crate::objects`], [`crate::dyo`] and [`crate::lnd`]. Each writes the
 //! parsed model back in the layout it was read from (the ctrl element in its on-disk variant, the optional
 //! `.lnd` sections only when the file had them), so `parse` then `write` gives the original bytes; the corpus
-//! round trip (`tools/world-mcp`, `world_files_round_trip`) checks that over every world of both data sets.
+//! round trip (`tools/editor`, `world_files_round_trip`) checks that over every world of both data sets.
 //!
 //! Fixed `char[N]` strings are written zero-padded: the readers keep the bytes up to the first NUL only. ATools'
 //! save code (the reference, `notes/world-tools-atools.md`) pads the same way.
