@@ -569,10 +569,12 @@ export class GroundItems {
   /** The pick source of the items drawn in the last frame (`PickSupport.register`). */
   pickSource(): PickSource {
     const matrixOf = (it: Item, out: Matrix4): Matrix4 => {
-      // the LOGICAL placement: the protocol position
+      // where the item is drawn: a dropped item lands half its height above the ground (`startBounce`, the original's
+      // `m_fGroundY`: its position IS that height) and is picked there. The protocol height put the box below the drawn
+      // model, and a click on the drop missed while one beside it hit (the user, 2026-12-05)
       return worldMatrixThree(
         {
-          pos: [it.pos[0], it.pos[1], it.pos[2]],
+          pos: [it.pos[0], it.y, it.pos[2]],
           angle: it.angle,
           angX: 0,
           angZ: 0,
