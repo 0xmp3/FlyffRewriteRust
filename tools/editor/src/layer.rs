@@ -157,9 +157,10 @@ impl EditorLayer {
             .collect())
     }
 
-    /// The record of `key`, when the file is in the layer.
-    pub fn record(&self, key: &str) -> Result<Option<BaseRecord>> {
-        Ok(self.load_bases()?.get(key).and_then(record_of))
+    /// The record of `path` (any spelling), when the file is in the layer.
+    pub fn record(&self, path: &str) -> Result<Option<BaseRecord>> {
+        let key = normalize(path)?;
+        Ok(self.load_bases()?.get(key.as_str()).and_then(record_of))
     }
 
     /// The base of `path` below this layer (`overrides/`, then `Resource/`), with its spelling relative to its root.

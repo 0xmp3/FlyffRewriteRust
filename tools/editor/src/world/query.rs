@@ -142,8 +142,10 @@ pub(crate) fn region_json(r: &RegionDef) -> Value {
     o
 }
 
-pub(crate) fn respawn_json(pd: &ProfileData, r: &RespawnDef) -> Value {
+/// A respawn record; `id` is its place in the `.rgn` (file order), the handle of `respawn_edit`.
+pub(crate) fn respawn_json(pd: &ProfileData, id: usize, r: &RespawnDef) -> Value {
     let mut o = json!({
+        "id": id,
         "what": pd.object_name(r.obj_type, r.index),
         "type": type_name(r.obj_type),
         "index": r.index,
@@ -452,8 +454,9 @@ pub fn point(
         let resp: Vec<Value> = folder
             .respawns
             .iter()
-            .filter(|r| rect_contains(r.rect, x, z))
-            .map(|r| respawn_json(pd, r))
+            .enumerate()
+            .filter(|(_, r)| rect_contains(r.rect, x, z))
+            .map(|(i, r)| respawn_json(pd, i, r))
             .collect();
         v["respawns"] = json!(resp);
     }
@@ -695,8 +698,9 @@ pub fn area(pd: &ProfileData, world: &str, b: [f32; 4], o: &AreaOptions) -> Resu
                 folder
                     .respawns
                     .iter()
-                    .filter(|r| rect_overlaps(r.rect, b))
-                    .map(|r| respawn_json(pd, r))
+                    .enumerate()
+                    .filter(|(_, r)| rect_overlaps(r.rect, b))
+                    .map(|(i, r)| respawn_json(pd, i, r))
                     .collect::<Vec<_>>()
             );
         }
@@ -948,9 +952,9 @@ pub fn find(
     let mut places = Vec::new();
     let mut town_list = Vec::new();
     if let Some(folder) = pd.game.worlds.folders.get(&key) {
-        for r in &folder.respawns {
+        for (i, r) in folder.respawns.iter().enumerate() {
             if has(&pd.object_name(r.obj_type, r.index)) {
-                let mut j = respawn_json(pd, r);
+                let mut j = respawn_json(pd, i, r);
                 let d = d_of(rect_centre(r.rect));
                 if let Some(d) = d {
                     j["dist"] = json!(r2(d));

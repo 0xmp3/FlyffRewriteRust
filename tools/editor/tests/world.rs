@@ -52,7 +52,17 @@ fn protocol_answers_initialize_and_lists_the_tools() {
         .collect();
     assert_eq!(
         names,
-        ["worlds", "point", "area", "ray", "line", "find", "map"]
+        [
+            "worlds",
+            "point",
+            "area",
+            "ray",
+            "line",
+            "find",
+            "map",
+            "respawn_edit",
+            "layer"
+        ]
     );
     let bad = mcp::handle(
         &t,

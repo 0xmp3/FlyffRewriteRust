@@ -27,6 +27,7 @@ png = { workspace = true }
 serde_json = { workspace = true }
 flyff-common = { workspace = true }
 flyff-vfs = { workspace = true }
+flyff-script = { workspace = true }
 flyff-formats = { workspace = true }
 flyff-data = { workspace = true, features = ["load"] }
 flyff-sim = { workspace = true }

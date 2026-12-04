@@ -28,12 +28,15 @@ pub mod cnt;
 pub mod l24;
 pub mod pat;
 pub mod rgn;
+pub mod rgn_patch;
 pub mod wld;
 
 pub use cnt::{CntFile, ContinentDef, parse_cnt};
 pub use l24::parse_24l;
 pub use pat::{PatrolPath, PatrolPoint, parse_pat};
-pub use rgn::{RegionDef, RegionReq, RespawnDef, RgnFile, parse_rgn};
+pub use rgn::{
+    LineSpan, RegionDef, RegionReq, RespawnDef, RgnFile, RgnSpans, parse_rgn, parse_rgn_with_spans,
+};
 pub use wld::{WldSettings, parse_wld};
 
 /// The longest key/script/sound/revival-key string the original's buffers hold (31 characters + NUL).

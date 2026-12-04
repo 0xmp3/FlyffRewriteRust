@@ -7,12 +7,12 @@ core:
 | Module | What |
 | --- | --- |
 | `src/layer.rs` | the core's editor layer: where every edit goes (below) |
-| `src/world/` | the core's world part (read side): profile data, worlds, collision; `query.rs` (point, area, ray, line, find), `render.rs` (the map PNG) |
+| `src/world/` | the core's world part: profile data, worlds, collision; `query.rs` (point, area, ray, line, find), `render.rs` (the map PNG), `edit.rs` (the edit operations) |
 | `src/mcp.rs` | the MCP server on stdio, for Claude |
 | `src/http.rs` | the page and its API on 127.0.0.1, for the user (today the 2D viewer `src/viewer.html`) |
 
-The front ends only call the core. The MCP tools and the viewer still **read only** (the one thing they write is
-the map PNGs, `target/editor/maps/`); the first edit tools come with step 3 (spawns).
+The front ends only call the core. The view tools read only (the one thing they write is the map PNGs,
+`target/editor/maps/`); the edit tools (`respawn_edit`, `layer`, below) write only through the editor layer.
 
 ## The editor layer
 
@@ -46,7 +46,7 @@ client sim's collision queries: `ray_cast`, `full_height`, `under_height`, `over
 first call (0.2 s warm, about 3 s cold), a world's collision on its first query (Madrigal 0.2 s warm, about 6 s cold).
 Run `node profiles/v6/convert.mjs` first if the v6 overrides are stale; restart the server after data changes.
 
-## MCP tools (world, read only)
+## MCP tools (world, view)
 
 Coordinates are world metres: `x` east, `z` north, `y` up. `world` is an id (`1` = Madrigal, the default), a
 `WI_` define or a folder name.
@@ -60,6 +60,20 @@ Coordinates are world metres: `x` east, `z` north, `y` up. `world` is an id (`1`
 | `line` | a height profile on the ground: terrain, top surface, attribute and the top's object every `step` metres; the largest rise and drop |
 | `find` | towns (revival keys with their lodestar point; "Flarine" finds flaris), NPCs / ctrls (with the field that matched, name hits first), monster respawns, places (continents with bounds) and object models by name; `near: [x, z]` sorts nearest first |
 | `map` | a top-down PNG (centre, `size` m, `pixels`), shaded by height, with collision boxes (`boxes`, `highlight`), blocked terrain, water and the cloud sea, continents, regions (R1...), numbered respawns and NPCs (labels that would cover others are left out), a grid with coordinates, a scale bar and lettered `marks`; returns the image, a legend and the file path |
+
+Each respawn in `point`, `area` and `find` carries its `id` (its place in the `.rgn`), the handle of `respawn_edit`.
+
+## MCP tools (world, edit)
+
+| Tool | Does |
+| --- | --- |
+| `respawn_edit` | one respawn of a world's `.rgn`: `pos`, `count`, `time` (s), `aggressive`, `rect` `[x1, z1, x2, z2]`. A dry run by default (the line before and after, the values, warnings); `save: true` writes it into the layer. Refused: a rect or position outside the world, a negative count, time 0. Warned: a monster count over the server's cap of 80, a time over a `short`, the position outside the rect |
+| `layer` | `list` the edited files (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
+
+How an edit is written (`flyff_formats::world_text::rgn_patch`): the record's own line is patched token by token
+(only the changed numbers; V15's irregular spacing stays), the file's other bytes never change, and the result is
+parsed again: only that record may differ and it must hold the edit, else nothing is written. After a save the
+editor drops the loaded profile, so its views read the edit. **Restart the game server to see it in game.**
 
 A buried object (a rock foot under the ground) makes the engine's `GetFullHeight` answer below the terrain; the tools
 show the top as the max of the two and keep the engine value under `from_y`.
@@ -92,8 +106,14 @@ target/fasttest/flyff-editor.exe call point '{"x":6855,"z":3330,"y":110}'
 target/fasttest/flyff-editor.exe call map '{"x":6855,"z":3330,"size":120,"marks":[[6855,3330]]}'
 ```
 
-Tests (the known point skips itself when the v6 data is missing):
+Tests (each skips itself when its data is missing; the edit loop needs the v6 overrides of `FLYFF_V6_HOME`):
 
 ```bash
+export FLYFF_V6_HOME='C:\Users\Neo\Documents\Flyff\FlyffRewriteRust\.dev-v6'
 cargo test --profile fasttest -p flyff-editor -- --nocapture
 ```
+
+- `tests/rgn_edit.rs`: every respawn of both data sets (v6 852, V15 1579) written whole and patched in place parses
+  back to the edit; the loop (dry run, save, reload, revert) on a temporary layer.
+- `tests/tests/editor_layer_spawn.rs` (crate `flyff-e2e`, needs `FLYFF_RESOURCE` too): the edit reaches the game. A
+  v6 server with `paths.editor_dir` on a temporary layer spawns the moved respawn; without it, nothing there.
