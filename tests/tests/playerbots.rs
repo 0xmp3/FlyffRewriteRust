@@ -183,14 +183,16 @@ fn stuck_spots() {
     while t.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_secs(15));
         println!(
-            "{:5.0}s online {} kills {} deaths {} stuck walks {} fights {} no path {}",
+            "{:5.0}s online {} kills {} deaths {} stuck walks {} fights {} no path {} jump walks {} (through {})",
             t.elapsed().as_secs_f64(),
             s.online.load(Ordering::Relaxed),
             s.brain.kills.load(Ordering::Relaxed),
             s.brain.deaths.load(Ordering::Relaxed),
             s.brain.stuck_walks.load(Ordering::Relaxed),
             s.brain.stuck_fights.load(Ordering::Relaxed),
-            s.brain.no_path.load(Ordering::Relaxed)
+            s.brain.no_path.load(Ordering::Relaxed),
+            s.brain.jump_walks.load(Ordering::Relaxed),
+            s.brain.jump_walks_through.load(Ordering::Relaxed)
         );
     }
     let log = s.brain.stuck_log.lock().unwrap().clone();

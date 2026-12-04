@@ -386,6 +386,10 @@ pub struct BrainStats {
     /// Per pick-up: frames from the kill to the start of the pick-up, frames the pick-up took, and whether everything was taken
     /// (the last [`STUCK_LOG`]; the user saw bots wait seconds before they took a drop, 2026-12-05).
     pub loot_log: Mutex<Vec<(u64, u64, bool)>>,
+    /// Click walks that stalled and were tried again straight with the keys, jumping where pressed against something.
+    pub jump_walks: AtomicU64,
+    /// ... of those, the ones that got there.
+    pub jump_walks_through: AtomicU64,
     /// Party invitations accepted.
     pub party_joins: AtomicU64,
     /// Fights joined with the party's leader.
@@ -831,11 +835,14 @@ pub async fn grind(
                         last_kill = Some(b.frame());
                     }
                 }
-                Order::Follow(to) => match b.walk_to(to, WalkMode::Click, 0.8).await {
-                    Ok(_) => {}
-                    Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
-                    Err(e) => return Err(e),
-                },
+                Order::Follow(to) => {
+                    let walked = b.walk_to(to, WalkMode::Click, 0.8).await;
+                    match over_it(b, stats, to, walked).await? {
+                        Ok(_) => {}
+                        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
                 Order::Wait => b.run_frames(15).await?,
             }
             continue;
@@ -1010,6 +1017,7 @@ pub async fn grind(
                 b.walk_to(goal, WalkMode::Click, 2.0).await
             }
         };
+        let walked = over_it(b, stats, goal, walked).await?;
         match walked {
             Ok(_) => stuck_on = None,
             Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
@@ -1062,6 +1070,32 @@ pub async fn grind(
         b.run_frames(10 + dice.next() % 50).await?;
     }
     Ok(GrindEnd::Stopped)
+}
+
+/// A click walk that stalled (`walked` a timeout) is tried again straight at `goal` with the keys, jumping where the bot is pressed
+/// against something ([`WalkMode::Jump`]): the click's mover stops at the rail of Flaris where a key walk crosses it
+/// (`tests/playerbot_jump.rs`: 3 of 8 blocked directions stopped a click, none a key walk; the user, 2026-12-05: "we should have
+/// them able to jump"). Returns the jump walk's result, or the first timeout when that one stalled too.
+async fn over_it(
+    b: &mut Bot,
+    stats: &BrainStats,
+    goal: Vec3,
+    walked: Result<crate::bot::Arrival, BotError>,
+) -> Result<Result<crate::bot::Arrival, BotError>, BotError> {
+    match walked {
+        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
+            bump(&stats.jump_walks);
+            match b.walk_to(goal, WalkMode::Jump, 2.0).await {
+                Ok(a) => {
+                    bump(&stats.jump_walks_through);
+                    Ok(Ok(a))
+                }
+                Err(e2) if matches!(e2.kind, BotErrorKind::Timeout(_)) => Ok(Err(e)),
+                Err(e2) => Err(e2),
+            }
+        }
+        w => Ok(w),
+    }
 }
 
 /// One fight; `true` when the monster died.

@@ -36,7 +36,16 @@ pub enum WalkMode {
     Keys,
     /// Click the ground: one destination, the sim steers.
     Click,
+    /// [`WalkMode::Keys`] that jumps when the walk stalls (no progress for [`JUMP_STALL_FRAMES`]) while facing the target, at
+    /// most every [`JUMP_EVERY_FRAMES`]: a player hopping over a low rail (the playerbots at the fence of Flaris, the user,
+    /// 2026-12-05). On open ground it is a plain key walk: a jump costs the run its speed.
+    Jump,
 }
+
+/// The frames between two jumps of [`WalkMode::Jump`] (a jump lasts about this long).
+pub const JUMP_EVERY_FRAMES: u64 = 45;
+/// A [`WalkMode::Jump`] walk jumps after this many frames without 0.3 m of progress.
+pub const JUMP_STALL_FRAMES: u64 = 20;
 
 /// The highest reason of the report bits: CORR > BEHAVIOR > MOVED > ANGLE > PERIODIC (31 §15.3).
 pub fn reason_of(bits: u32) -> pb::MoveReason {
@@ -71,6 +80,10 @@ enum Job {
         target: Vec3,
         tol: f32,
         aimed_at: u64,
+        /// [`WalkMode::Jump`]: the frame of the last jump (`None`: a plain key walk).
+        jumped_at: Option<u64>,
+        /// Where and when the walk last made 0.3 m of progress.
+        moved: (Vec3, u64),
     },
     Click {
         target: Vec3,
@@ -322,6 +335,15 @@ impl SelfState {
                 target,
                 tol,
                 aimed_at: 0,
+                jumped_at: None,
+                moved: (Vec3::ZERO, frame),
+            },
+            WalkMode::Jump => Job::Keys {
+                target,
+                tol,
+                aimed_at: 0,
+                jumped_at: Some(0),
+                moved: (Vec3::ZERO, frame),
             },
             WalkMode::Click => Job::Click {
                 target,
@@ -433,6 +455,8 @@ impl SelfState {
                 target,
                 tol,
                 aimed_at,
+                jumped_at,
+                moved,
             } => {
                 if horizontal(pos, target) <= tol {
                     sim.local_input(&[input::NEXT_SKILL_NONE as i32]);
@@ -447,12 +471,27 @@ impl SelfState {
                     sim.submit_local(LocalOp::Face(want));
                     aimed = frame;
                 }
+                // a jump only when facing the target (it carries the character the way it faces)
+                let moved = if horizontal(pos, moved.0) > 0.3 {
+                    (pos, frame)
+                } else {
+                    moved
+                };
+                let jump = jumped_at.is_some_and(|j| {
+                    diff < 10.0
+                        && frame >= moved.1 + JUMP_STALL_FRAMES
+                        && frame >= j + JUMP_EVERY_FRAMES
+                });
+                let jumped_at = if jump { Some(frame) } else { jumped_at };
                 self.job = Some(Job::Keys {
                     target,
                     tol,
                     aimed_at: aimed,
+                    jumped_at,
+                    moved,
                 });
-                sim.local_input(&[(input::UP | input::NEXT_SKILL_NONE) as i32]);
+                let jump_bit = if jump { input::JUMP } else { 0 };
+                sim.local_input(&[(input::UP | input::NEXT_SKILL_NONE | jump_bit) as i32]);
                 JobStatus::Walking
             }
             Job::Click {
