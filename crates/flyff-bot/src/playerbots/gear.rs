@@ -1,13 +1,18 @@
 //! What a playerbot does with its bag (`Documents/Flyff/notes/playerbots.md`, session 33): it eats when hurt (food and potions that
-//! restore HP), and it wears the better gear it picked up (a sword or axe, armour) when its level, sex and job allow it. The server
+//! restore HP), and it wears the better gear it picked up (its job's weapon, armour) when its level, sex and job allow it. The server
 //! decides as for a player: an item it refuses is remembered and not tried again.
 
 use crate::bot::Bot;
+use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
 use flyff_common::defs::itemkind::{
-    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK2_WEAPON_DIRECT, IK3_AXE, IK3_BOOTS,
-    IK3_GAUNTLET, IK3_HELMET, IK3_SUIT, IK3_SWD,
+    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK3_AXE, IK3_BOOTS, IK3_CHEERSTICK,
+    IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
+use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN};
+
+/// `PARTS_RWEAPON`.
+const PARTS_RWEAPON: u32 = 10;
 
 /// The bag items that restore HP (food, potions): `(obj_id, hp, count)`, the smallest heal first.
 pub fn heals(b: &Bot) -> Vec<(u32, i32, i64)> {
@@ -39,11 +44,36 @@ pub fn heal_for(b: &Bot, missing: i32) -> Option<u32> {
         .map(|(o, _, _)| *o)
 }
 
-/// The gear a melee bot wears: a sword or an axe, and armour (helmet, suit, gauntlets, boots).
-fn is_melee_gear(kind2: u32, kind3: u32) -> bool {
-    (kind2 == IK2_WEAPON_DIRECT && matches!(kind3, IK3_SWD | IK3_AXE))
+/// The weapons a bot of `job` fights with: a vagrant or mercenary a sword or an axe, an assist a stick or knuckles, a magician a
+/// wand, an acrobat a yoyo (bows need arrows: they come with the shops).
+fn weapon_of(job: u32, kind3: u32) -> bool {
+    match job {
+        JOB_ASSIST => matches!(kind3, IK3_CHEERSTICK | IK3_KNUCKLEHAMMER),
+        JOB_MAGICIAN => kind3 == IK3_WAND,
+        JOB_ACROBAT => kind3 == IK3_YOYO,
+        _ => matches!(kind3, IK3_SWD | IK3_AXE),
+    }
+}
+
+/// The gear a bot of `job` wears: its weapons, and armour (helmet, suit, gauntlets, boots).
+fn is_gear(job: u32, kind2: u32, kind3: u32, part: u32) -> bool {
+    (part == PARTS_RWEAPON && weapon_of(job, kind3))
         || (matches!(kind2, IK2_ARMOR | IK2_ARMORETC)
             && matches!(kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS))
+}
+
+/// How the bot attacks with what it holds: a wand shoots from 8 m, a yoyo swings from 5 m, anything else in melee.
+pub fn attack_opts(b: &Bot) -> AttackOpts {
+    let kind3 = b
+        .items
+        .equipped_at(PARTS_RWEAPON)
+        .and_then(|w| b.shared.item(w.item_id()))
+        .map(|r| r.kind3);
+    match kind3 {
+        Some(IK3_WAND) => AttackOpts::wand(0),
+        Some(IK3_YOYO) => AttackOpts::yoyo(),
+        _ => AttackOpts::melee(),
+    }
 }
 
 /// `dwItemSex` / `dwItemJob` as the bundle carries "none".
@@ -61,7 +91,7 @@ pub fn upgrades(b: &Bot, level: u32, sex: u32, job: u32, refused: &[u32]) -> Vec
         let Some(part) = row.parts else {
             continue;
         };
-        if !is_melee_gear(row.kind2, row.kind3)
+        if !is_gear(job, row.kind2, row.kind3, part)
             || refused.contains(&row.id)
             || row.limit_level.is_some_and(|l| l > level)
             || row.job.is_some_and(|j| j != 0 && j != job)
@@ -73,6 +103,8 @@ pub fn upgrades(b: &Bot, level: u32, sex: u32, job: u32, refused: &[u32]) -> Vec
             .items
             .equipped_at(part)
             .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
+            // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
+            .filter(|w| part != PARTS_RWEAPON || weapon_of(job, w.kind3))
             .map(|w| w.ability_min);
         if worn.is_some_and(|w| w >= row.ability_min) {
             continue;

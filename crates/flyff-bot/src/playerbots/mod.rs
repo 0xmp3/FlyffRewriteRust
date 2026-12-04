@@ -8,12 +8,13 @@
 pub mod brain;
 pub mod gear;
 pub mod hunting;
+pub mod jobs;
 pub mod names;
 pub mod path;
 
 use crate::bot::assets::BotShared;
 use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};
-use brain::{BrainStats, Claims, HuntingMap, Status, Wits};
+use brain::{BrainStats, Claims, GrindEnd, HuntingMap, Status, Wits};
 use hunting::{GroundUse, HuntingTable};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -291,7 +292,7 @@ async fn session_once(
             i,
             RosterEntry {
                 account: account.to_owned(),
-                name: slot.name,
+                name: slot.name.clone(),
                 level: b.fight().vitals.level,
                 online: true,
                 kind: p.kind,
@@ -301,21 +302,46 @@ async fn session_once(
         );
     }
     stats.online.fetch_add(1, Ordering::Relaxed);
-    let wits = Wits {
-        map: &stats.map,
-        claims: &stats.claims,
-        stats: &stats.brain,
-        table: &cfg.table,
-        crowd: &stats.crowd,
+    // the first job change is tried once a session: a refusal leaves the bot a vagrant until the next login
+    let mut job_tried = false;
+    let r = loop {
+        let wits = Wits {
+            map: &stats.map,
+            claims: &stats.claims,
+            stats: &stats.brain,
+            table: &cfg.table,
+            crowd: &stats.crowd,
+            job_changes: !job_tried,
+        };
+        let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
+            stats.set(i, |e| {
+                e.level = st.level;
+                e.region.clone_from(&st.region);
+                e.ground.clone_from(&st.ground);
+            });
+        })
+        .await;
+        match r {
+            Ok(GrindEnd::JobChange) => {
+                job_tried = true;
+                let job = jobs::job_for(&p);
+                match jobs::change(cfg.addr, &cfg.admin_token, slot.id_player, &slot.name, job)
+                    .await
+                {
+                    Ok(()) => {
+                        stats.brain.job_changes.fetch_add(1, Ordering::Relaxed);
+                        tracing::info!(target: "playerbots", "{account} ({}): job {job}", slot.name);
+                    }
+                    Err(e) => {
+                        tracing::warn!(target: "playerbots", "{account}: no job change: {e:#}")
+                    }
+                }
+                // the JobChanged message and the reward reach the bot while it plays on
+            }
+            Ok(GrindEnd::Stopped) => break Ok(()),
+            Err(e) => break Err(e),
+        }
     };
-    let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
-        stats.set(i, |e| {
-            e.level = st.level;
-            e.region.clone_from(&st.region);
-            e.ground.clone_from(&st.ground);
-        });
-    })
-    .await;
     stats.online.fetch_sub(1, Ordering::Relaxed);
     stats.set(i, |e| e.online = false);
     r?;

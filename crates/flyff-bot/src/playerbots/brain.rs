@@ -11,7 +11,7 @@
 
 use super::hunting::{GroundUse, HuntingTable, Want, is_boss_class, is_left_alone_class};
 use super::names::{Kind, Personality};
-use crate::bot::actions::combat::{AttackOpts, MonsterView, ReviveKind, dist, monsters_in_view};
+use crate::bot::actions::combat::{MonsterView, ReviveKind, dist, monsters_in_view};
 use crate::bot::{Bot, BotError, BotErrorKind, WalkMode};
 use flyff_proto::pb;
 use flyff_sim::num::Vec3;
@@ -67,6 +67,8 @@ pub struct Wits<'a> {
     pub table: &'a HuntingTable,
     /// How many bots hunt on each ground.
     pub crowd: &'a GroundUse,
+    /// A vagrant at the first job level hands back to the host ([`GrindEnd::JobChange`]); else it grinds on as a vagrant.
+    pub job_changes: bool,
 }
 
 /// Where a bot is and what it hunts, for the roster.
@@ -373,6 +375,8 @@ pub struct BrainStats {
     pub healed: AtomicU64,
     /// Items put on.
     pub equipped: AtomicU64,
+    /// First job changes done.
+    pub job_changes: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -457,6 +461,15 @@ fn next_stat(p: &Personality, spent: &[u32; 4]) -> i32 {
     100 + best.0 as i32 // BOUNDS: below 4
 }
 
+/// Why [`grind`] returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GrindEnd {
+    /// `stop` was set.
+    Stopped,
+    /// A vagrant reached the first job level ([`Wits::job_changes`]): the host changes the job and calls [`grind`] again.
+    JobChange,
+}
+
 /// Plays until `stop` is set or the connection fails. Only an error that ends the session is returned.
 #[allow(clippy::too_many_arguments)]
 pub async fn grind(
@@ -466,7 +479,7 @@ pub async fn grind(
     w: &Wits<'_>,
     stop: &AtomicBool,
     on_status: &(dyn Fn(&Status) + Sync),
-) -> Result<(), BotError> {
+) -> Result<GrindEnd, BotError> {
     let (map, claims, stats, table) = (w.map, w.claims, w.stats, w.table);
     let mut dice = Dice(super::names::mix(0x6121D ^ u64::from(me)));
     let mut spent = [0u32; 4];
@@ -513,6 +526,10 @@ pub async fn grind(
                     .map(|r| r.name.clone());
             }
             on_status(&status);
+        }
+        if w.job_changes && level >= super::jobs::FIRST_JOB_LEVEL && b.skills().job == 0 && !v.dead
+        {
+            return Ok(GrindEnd::JobChange);
         }
         let bosses: Vec<Vec3> = seen
             .iter()
@@ -581,7 +598,7 @@ pub async fn grind(
         // 2b. gear: what it picked up and may wear, now and then
         if b.frame() >= gear_due {
             gear_due = b.frame() + GEAR_EVERY_FRAMES;
-            let job = 0; // the playerbots are vagrants (job changes come later)
+            let job = u32::try_from(b.skills().job).unwrap_or(0);
             for obj in super::gear::upgrades(b, level, p.sex, job, &refused) {
                 let Some(item_id) = b.items.get(obj).map(|i| i.item_id()) else {
                     continue;
@@ -860,7 +877,7 @@ pub async fn grind(
         }
         b.run_frames(10 + dice.next() % 50).await?;
     }
-    Ok(())
+    Ok(GrindEnd::Stopped)
 }
 
 /// One fight; `true` when the monster died.
@@ -871,7 +888,8 @@ async fn fight(
     stats: &BrainStats,
     me: u32,
 ) -> Result<bool, BotError> {
-    let mut opts = AttackOpts::melee();
+    // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
+    let mut opts = super::gear::attack_opts(b);
     opts.within = Duration::from_secs(60);
     let hp_max = b.fight().vitals.hp_max_seen.max(1);
     // with food in the bag: eat when the HP falls low (a noob later than the others) and fight on

@@ -19,6 +19,8 @@ use std::time::Duration;
 pub const ATK1: u32 = 29;
 /// `OBJMSG_ATK_RANGE1`.
 pub const ATK_RANGE1: u32 = 35;
+/// `OBJMSG_ATK_MAGIC1`.
+pub const ATK_MAGIC1: u32 = 36;
 
 /// Horizontal distance in metres.
 pub fn dist(a: Vec3, b: Vec3) -> f32 {
@@ -32,6 +34,11 @@ pub enum AttackKind {
     Melee,
     /// `RangeAttackReq{ATK_RANGE1, item_id = power}` (a bow with an arrow in the bullet slot).
     Bow {
+        /// Charge level 0..=4.
+        power: u32,
+    },
+    /// `MagicAttackReq{ATK_MAGIC1, magic_power}`: a wand (`AR_RANGE`, 10 m; the damage comes with the server's projectile).
+    Wand {
         /// Charge level 0..=4.
         power: u32,
     },
@@ -64,6 +71,26 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+        }
+    }
+
+    /// A wand fight: from 8 m (the wand reaches 10), a shot every 1.5 s at the charge `power`.
+    pub fn wand(power: u32) -> AttackOpts {
+        AttackOpts {
+            kind: AttackKind::Wand { power },
+            reach_m: 8.0,
+            swing_every_frames: 90,
+            give_up: Duration::from_secs(10),
+            within: Duration::from_secs(150),
+            stop_at_hp: None,
+        }
+    }
+
+    /// A yoyo fight: a melee swing from 5 m (the yoyo reaches 6, `AR_HRANGE`).
+    pub fn yoyo() -> AttackOpts {
+        AttackOpts {
+            reach_m: 5.0,
+            ..AttackOpts::melee()
         }
     }
 
@@ -240,7 +267,7 @@ impl Bot {
         // the follow stops at the distance the weapon reaches (a bow shoots from afar)
         let follow_range = match opts.kind {
             AttackKind::Melee => 1.0,
-            AttackKind::Bow { .. } => (opts.reach_m - 1.5).max(1.0),
+            AttackKind::Bow { .. } | AttackKind::Wand { .. } => (opts.reach_m - 1.5).max(1.0),
         };
         self.start_follow(mon, follow_range);
         loop {
@@ -330,6 +357,13 @@ impl Bot {
                         atk_msg: ATK_RANGE1,
                         target: mon,
                         item_id: power,
+                    }),
+                    AttackKind::Wand { power } => self.send(pb::MagicAttackReq {
+                        atk_msg: ATK_MAGIC1,
+                        target: mon,
+                        param2: 0,
+                        param3: 0,
+                        magic_power: power as i32, // BOUNDS: 0..=4
                     }),
                 }
             }
