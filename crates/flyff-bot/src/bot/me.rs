@@ -488,10 +488,12 @@ impl SelfState {
                 issued_at,
             } => {
                 // "follow" keeps going: the sim ends a destination object when it is in range, so the command is
-                // issued again whenever the target has moved out of reach (at most every 15 frames)
+                // issued again whenever the target has moved out of reach (at most every 15 frames). Half a metre, not
+                // 1.5: with the melee follow (1 m) a monster that drifted to 2.3-2.5 m was beyond the swing (2.2 m) and
+                // still not "far", and the bot stood there until the fight gave up (session 30, the bots at the fence)
                 let far = sim
                     .mover(ObjId(target))
-                    .is_some_and(|t| horizontal(t.sim.pos, pos) > range + 1.5);
+                    .is_some_and(|t| horizontal(t.sim.pos, pos) > range + 0.5);
                 let idle = sim
                     .mover(ObjId(self.obj_id))
                     .is_some_and(|m| m.sim.is_empty_dest_obj());

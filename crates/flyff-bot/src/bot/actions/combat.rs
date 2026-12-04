@@ -9,7 +9,9 @@
 use crate::bot::fight::DST_HP;
 use crate::bot::mirror::EntityKind;
 use crate::bot::{Bot, BotError, BotErrorKind};
+use flyff_common::ObjId;
 use flyff_proto::pb;
+use flyff_sim::bounds::{is_range_obj, radius};
 use flyff_sim::num::Vec3;
 use std::time::Duration;
 
@@ -293,7 +295,15 @@ impl Bot {
                 out.timed_out = true;
                 break;
             }
-            if d <= opts.reach_m && self.frame() >= last_swing + opts.swing_every_frames {
+            // in reach: the fixed distance, or (melee) the original's own test with both bodies' radii, as the client's attack command
+            // does it (`IsRangeObj`, `0.8 Ra + 0.8 Rb + 2 m`): the follow stops a big monster's radius away, beyond the fixed 2.2 m,
+            // and the bot stood there without a swing until it gave up (session 30, `tests/playerbots.rs` `stuck_spots`)
+            let in_reach =
+                d <= opts.reach_m || (opts.kind == AttackKind::Melee && self.in_melee_range(mon));
+            if d > opts.reach_m && in_reach {
+                best_at = self.frame();
+            }
+            if in_reach && self.frame() >= last_swing + opts.swing_every_frames {
                 last_swing = self.frame();
                 out.swings += 1;
                 match opts.kind {
@@ -314,6 +324,21 @@ impl Bot {
         self.stop();
         out.frames = self.frame() - began;
         Ok(out)
+    }
+
+    /// `IsRangeObj(target, me, 2 m)` with both movers' radii as the sim knows them (`AR_SHORT`).
+    fn in_melee_range(&self, mon: u32) -> bool {
+        let sim = &self.world.sim;
+        let (Some(me), Some(t)) = (sim.mover(ObjId(self.obj_id())), sim.mover(ObjId(mon))) else {
+            return false;
+        };
+        is_range_obj(
+            t.sim.pos,
+            radius(&t.sim.params.bounds, t.sim.params.scale),
+            me.sim.pos,
+            radius(&me.sim.params.bounds, me.sim.params.scale),
+            2.0,
+        )
     }
 
     /// Waits until the character reaches `level` (the `SetExperience` stream), at most `within`.

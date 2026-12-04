@@ -170,6 +170,14 @@ fn fought_by_other(b: &Bot, monster: u32) -> bool {
 /// the walk stalled. The fight's follow runs straight at its target, so without this a monster behind the town fence pressed the
 /// bot against the fence (the user's third look, 2026-12-04).
 pub async fn approach(b: &mut Bot, target: Vec3) -> Result<bool, BotError> {
+    approach_logged(b, target, None).await
+}
+
+async fn approach_logged(
+    b: &mut Bot,
+    target: Vec3,
+    log: Option<(&BrainStats, u32)>,
+) -> Result<bool, BotError> {
     let Some(here) = b.pos() else {
         return Ok(false);
     };
@@ -184,7 +192,18 @@ pub async fn approach(b: &mut Bot, target: Vec3) -> Result<bool, BotError> {
         // close to the point: a metre beside it, the line to the target may be blocked again
         match b.walk_via(*wp, WalkMode::Click, 0.6).await {
             Ok(_) => {}
-            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => return Ok(false),
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
+                if let (Some((stats, me)), Some(at)) = (log, b.pos()) {
+                    stats.stuck(Stuck {
+                        bot: me,
+                        kind: StuckKind::Approach,
+                        at,
+                        goal: *wp,
+                        blocked: !super::path::line_clear(&b.world().sim, at, *wp),
+                    });
+                }
+                return Ok(false);
+            }
             Err(e) => return Err(e),
         }
         if let Some(at) = b.pos()
@@ -213,6 +232,51 @@ pub struct BrainStats {
     pub stuck_walks: AtomicU64,
     /// Goals the pathfinder found no way to.
     pub no_path: AtomicU64,
+    /// Fights given up because the bot came no closer to its target.
+    pub stuck_fights: AtomicU64,
+    /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
+    pub stuck_log: Mutex<Vec<Stuck>>,
+}
+
+/// The most stuck events kept.
+pub const STUCK_LOG: usize = 512;
+
+/// What stopped a bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StuckKind {
+    /// A walk to a hunting ground or an explore goal.
+    Walk,
+    /// A waypoint of the way around an obstacle to a monster.
+    Approach,
+    /// The fight's follow came no closer to the monster.
+    Fight,
+}
+
+/// One stuck event.
+#[derive(Clone, Copy, Debug)]
+pub struct Stuck {
+    /// The bot's index in the host.
+    pub bot: u32,
+    /// What it was doing.
+    pub kind: StuckKind,
+    /// Where the bot stopped.
+    pub at: Vec3,
+    /// Where it wanted to go.
+    pub goal: Vec3,
+    /// The straight line from `at` to `goal` is blocked (`path::line_clear`).
+    pub blocked: bool,
+}
+
+impl BrainStats {
+    fn stuck(&self, e: Stuck) {
+        tracing::debug!(target: "playerbots", "bot {} stuck ({:?}) at ({:.1}, {:.1}) going to ({:.1}, {:.1})", e.bot, e.kind, e.at.x, e.at.z, e.goal.x, e.goal.z);
+        if let Ok(mut log) = self.stuck_log.lock() {
+            if log.len() >= STUCK_LOG {
+                log.remove(0);
+            }
+            log.push(e);
+        }
+    }
 }
 
 fn bump(c: &AtomicU64) {
@@ -313,7 +377,7 @@ pub async fn grind(
         if let Some(a) = attacker
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
-            fight(b, m, &p, stats).await?;
+            fight(b, m, &p, stats, me).await?;
             continue;
         }
 
@@ -375,13 +439,13 @@ pub async fn grind(
                 continue;
             }
             // seen through a fence: around it first, or not at all
-            if !approach(b, m.pos).await? {
+            if !approach_logged(b, m.pos, Some((stats, me))).await? {
                 claims.release(m.id, me);
                 no_way.push((m.id, b.frame() + 60 * 60));
                 stats.no_path.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            let out = fight(b, m, &p, stats).await?;
+            let out = fight(b, m, &p, stats, me).await?;
             claims.release(m.id, me);
             if out {
                 unreachable.clear();
@@ -450,6 +514,15 @@ pub async fn grind(
             Ok(_) => stuck_on = None,
             Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
                 bump(&stats.stuck_walks);
+                if let Some(at) = b.pos() {
+                    stats.stuck(Stuck {
+                        bot: me,
+                        kind: StuckKind::Walk,
+                        at,
+                        goal,
+                        blocked: !super::path::line_clear(&b.world().sim, at, goal),
+                    });
+                }
                 // against a wall or fence: after three times the ground is left alone for five minutes
                 if let Some(g) = ground {
                     let n = match stuck_on {
@@ -493,6 +566,7 @@ async fn fight(
     m: &MonsterView,
     p: &Personality,
     stats: &BrainStats,
+    me: u32,
 ) -> Result<bool, BotError> {
     let mut opts = AttackOpts::melee();
     opts.within = Duration::from_secs(60);
@@ -502,6 +576,18 @@ async fn fight(
         opts.stop_at_hp = Some((hp_max as f32 * p.rest_below * 0.5) as i32);
     }
     let out = b.attack_until_dead(m.id, m.pos, opts).await?;
+    if out.stuck {
+        bump(&stats.stuck_fights);
+        if let Some(at) = b.pos() {
+            stats.stuck(Stuck {
+                bot: me,
+                kind: StuckKind::Fight,
+                at,
+                goal: out.last_pos,
+                blocked: !super::path::line_clear(&b.world().sim, at, out.last_pos),
+            });
+        }
+    }
     if out.killed {
         bump(&stats.kills); // the drop is there at once: the loot trigger of the next round takes it
     }

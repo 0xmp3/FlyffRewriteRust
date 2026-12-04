@@ -21,10 +21,14 @@ use std::time::{Duration, Instant};
 const BOTS: u32 = 6;
 
 fn host(server: &TestServer) -> Result<Host> {
+    host_of(server, BOTS)
+}
+
+fn host_of(server: &TestServer, count: u32) -> Result<Host> {
     Ok(Host::start(HostConfig {
         addr: server.local_addr(),
         admin_token: server.admin_token()?,
-        count: BOTS,
+        count,
         account_prefix: "pbot".to_owned(),
         lean: true,
         login_every: Duration::from_millis(100),
@@ -131,4 +135,67 @@ fn run(opts: TestServerOptions) -> Result<()> {
     h.stop();
     ensure!(server.shutdown() == 0, "the server stopped with an error");
     Ok(())
+}
+
+/// By hand: where the bots get stuck. `FLYFF_STUCK_BOTS` (20) bots grind on a real-time v6 server for `FLYFF_STUCK_SECS` (180) s;
+/// the stuck events are printed by 4 m spot, the most first.
+/// `cargo test --profile fasttest -p flyff-e2e --test playerbots stuck_spots -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn stuck_spots() {
+    let n: u32 = std::env::var("FLYFF_STUCK_BOTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(20);
+    let secs: u64 = std::env::var("FLYFF_STUCK_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(180);
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    let server = TestServer::start(opts).unwrap();
+    let h = host_of(&server, n).unwrap();
+    let s = &h.stats;
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(secs) {
+        std::thread::sleep(Duration::from_secs(15));
+        println!(
+            "{:5.0}s online {} kills {} stuck walks {} fights {} no path {}",
+            t.elapsed().as_secs_f64(),
+            s.online.load(Ordering::Relaxed),
+            s.brain.kills.load(Ordering::Relaxed),
+            s.brain.stuck_walks.load(Ordering::Relaxed),
+            s.brain.stuck_fights.load(Ordering::Relaxed),
+            s.brain.no_path.load(Ordering::Relaxed)
+        );
+    }
+    let log = s.brain.stuck_log.lock().unwrap().clone();
+    let mut spots: std::collections::BTreeMap<(i32, i32), Vec<_>> = Default::default();
+    for e in &log {
+        spots
+            .entry(((e.at.x / 4.0).floor() as i32, (e.at.z / 4.0).floor() as i32))
+            .or_default()
+            .push(*e);
+    }
+    let mut v: Vec<_> = spots.into_iter().collect();
+    v.sort_by_key(|(_, es)| std::cmp::Reverse(es.len()));
+    for ((x, z), es) in v.iter().take(25) {
+        let bots: std::collections::BTreeSet<u32> = es.iter().map(|e| e.bot).collect();
+        let e = es[0];
+        println!(
+            "spot ({}, {}): {} events ({} blocked), bots {bots:?}, kinds {:?}, e.g. at ({:.1}, {:.1}, y {:.2}) to ({:.1}, {:.1})",
+            x * 4,
+            z * 4,
+            es.len(),
+            es.iter().filter(|e| e.blocked).count(),
+            es.iter()
+                .map(|e| e.kind)
+                .collect::<std::collections::BTreeSet<_>>(),
+            e.at.x,
+            e.at.z,
+            e.at.y,
+            e.goal.x,
+            e.goal.z
+        );
+    }
+    h.stop();
 }
