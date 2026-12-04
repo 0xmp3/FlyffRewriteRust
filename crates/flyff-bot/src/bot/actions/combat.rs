@@ -441,6 +441,26 @@ impl Bot {
         }
     }
 
+    /// `ResurrectionMessage` offers received so far (an Assist's Resurrection on the dead bot).
+    pub fn resurrection_offers(&self) -> u32 {
+        self.resurrection_offers
+    }
+
+    /// `ResurrectionOk`: accepts the offered Resurrection and waits until the bot is alive (at most 5 s). `Ok(false)`: still dead.
+    pub async fn accept_resurrection(&mut self) -> Result<bool, BotError> {
+        self.step("accept_resurrection");
+        self.fight.on_revival_request();
+        self.send(pb::ResurrectionOk {});
+        match self
+            .wait_until(Duration::from_secs(5), |b| !b.fight.vitals.dead)
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     /// Asks for the revival of a dead character and waits until the server's answer has settled: the `RevivalNtf`, the
     /// pools and (at the lodestar) the teleport.
     pub async fn revive(&mut self, kind: ReviveKind) -> Result<ReviveReport, BotError> {

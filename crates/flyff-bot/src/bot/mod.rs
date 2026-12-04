@@ -502,6 +502,8 @@ pub struct Bot {
     pub(crate) shop: shopwin::ShopWindow,
     /// The answers to `QuestHelperReqNpcPos`: how many came, the last place (`None`: the server said it does not know).
     pub(crate) npc_pos: (u32, Option<Vec3>),
+    /// `ResurrectionMessage` offers received (a priest offers to resurrect the dead bot).
+    pub(crate) resurrection_offers: u32,
     pub(crate) buffs: buffs::BuffMirror,
     pub(crate) skills: skills::SkillMirror,
     pub(crate) dst: skills::DstLedger,
@@ -637,6 +639,7 @@ impl Bot {
             dialog: dialog::DialogLog::default(),
             shop: shopwin::ShopWindow::default(),
             npc_pos: (0, None),
+            resurrection_offers: 0,
             buffs: buffs::BuffMirror::default(),
             skills: skills::SkillMirror::default(),
             dst: skills::DstLedger::default(),

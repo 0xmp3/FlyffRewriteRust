@@ -137,6 +137,11 @@ impl PartyMind {
         invites.last().map(|i| i.leader_id)
     }
 
+    /// Where the bot saw its leader last (`None` outside a party or before the first sight).
+    pub fn last_seen(&self) -> Option<Vec3> {
+        self.last_seen.map(|(p, _)| p)
+    }
+
     /// An invitation came that the bot has not answered (no state change: for ending a rest).
     pub fn invited(&self, b: &Bot) -> bool {
         b.party().invites.len() > self.answered && !in_party(b)

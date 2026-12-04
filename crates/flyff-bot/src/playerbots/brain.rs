@@ -54,6 +54,8 @@ const GEAR_EVERY_FRAMES: u64 = 600;
 const MAX_MEALS_PER_FIGHT: u32 = 5;
 /// Out of a fight the bot eats only while it has more heals than this; the rest is kept for fights.
 const KEEP_HEALS: i64 = 10;
+/// How long a dead bot waits for a Resurrection before it revives at the lodestar (10 s, the user, 2026-12-05).
+const REVIVE_WAIT_FRAMES: u64 = 60 * 10;
 /// How often the bot asks itself whether a shop visit is due (30 s).
 const SHOP_LOOK_FRAMES: u64 = 60 * 30;
 
@@ -390,6 +392,10 @@ pub struct BrainStats {
     pub jump_walks: AtomicU64,
     /// ... of those, the ones that got there.
     pub jump_walks_through: AtomicU64,
+    /// Deaths that ended in an accepted Resurrection.
+    pub resurrected: AtomicU64,
+    /// Party members set back beside the leader after a revival at the lodestar.
+    pub back_to_party: AtomicU64,
     /// Party invitations accepted.
     pub party_joins: AtomicU64,
     /// Fights joined with the party's leader.
@@ -592,14 +598,43 @@ pub async fn grind(
             continue;
         }
 
-        // 1. dead: back to the lodestar
+        // 1. dead: it waits [`REVIVE_WAIT_FRAMES`] for an Assist's Resurrection and takes it; else back to the lodestar, and a
+        // party member is set back beside its leader (the user, 2026-12-05: "10 second delay so they accept revives", "instantly
+        // teleported back to you instead of a walk back")
         if v.dead {
             bump(&stats.deaths);
-            b.run_frames(60 * 3).await?;
+            let offers = b.resurrection_offers();
+            let lead_at = party.last_seen().filter(|_| super::party::in_party(b));
+            let world = world_id(b);
+            match b
+                .wait_until(Duration::from_secs(REVIVE_WAIT_FRAMES / 60), |b| {
+                    b.resurrection_offers() > offers || !b.fight().vitals.dead
+                })
+                .await
+            {
+                Ok(()) => {}
+                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                Err(e) => return Err(e),
+            }
+            if b.fight().vitals.dead
+                && b.resurrection_offers() > offers
+                && b.accept_resurrection().await?
+            {
+                bump(&stats.resurrected);
+                continue;
+            }
+            if !b.fight().vitals.dead {
+                continue;
+            }
             b.revive(ReviveKind::Lodestar).await?;
             b.wait_until(Duration::from_secs(60), Bot::world_ready)
                 .await?;
             unreachable.clear();
+            if let (Some(at), Some(sa)) = (lead_at, w.shops)
+                && super::shop::go(b, sa, world, Vec3::new(at.x + 1.5, at.y, at.z + 1.5)).await?
+            {
+                bump(&stats.back_to_party);
+            }
             continue;
         }
 

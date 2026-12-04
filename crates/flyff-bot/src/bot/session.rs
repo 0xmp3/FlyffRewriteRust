@@ -517,6 +517,16 @@ impl ServerHandlers for Bot {
         self.shop.on_open(obj_id, &m);
     }
 
+    fn on_resurrection_message(&mut self, _obj_id: u32, _m: pb::ResurrectionMessage) {
+        self.resurrection_offers = self.resurrection_offers.wrapping_add(1);
+    }
+
+    fn on_resurrection(&mut self, obj_id: u32, _m: pb::Resurrection) {
+        // an accepted Resurrection skill: a revival in place, as the scroll's
+        let frame = self.world.sim.frame();
+        self.fight.on_revival(obj_id, false, frame);
+    }
+
     fn on_quest_helper_npc_pos(&mut self, _obj_id: u32, m: pb::QuestHelperNpcPos) {
         let pos = m.pos.map(|p| flyff_sim::num::Vec3::new(p.x, p.y, p.z));
         self.npc_pos = (self.npc_pos.0.wrapping_add(1), pos);

@@ -67,7 +67,8 @@ impl ShopTable {
     }
 }
 
-/// What a bot needs for a trip: the admin API (the teleport) and the table.
+/// What a bot needs for a trip: the admin API (the teleport) and the table. The brain also uses it to set a dead party member back
+/// beside its leader.
 #[derive(Clone, Debug)]
 pub struct ShopAccess {
     /// The server.
@@ -294,8 +295,9 @@ async fn teleport(a: &ShopAccess, character: u32, world: u32, pos: Vec3) -> anyh
     Ok(())
 }
 
-/// Moves the bot to `pos` and waits until it stands there with its surroundings loaded.
-async fn go(b: &mut Bot, a: &ShopAccess, world: u32, pos: Vec3) -> Result<bool, BotError> {
+/// Moves the bot to `pos` (the admin teleport) and waits until it stands there with its surroundings loaded. Also the way back
+/// to the party after a death ([`super::brain`]).
+pub async fn go(b: &mut Bot, a: &ShopAccess, world: u32, pos: Vec3) -> Result<bool, BotError> {
     let character = b.me().id_player;
     // the bot plays on while the call waits: under lockstep the game thread ticks only with it (the tests)
     let call = teleport(a, character, world, pos);
