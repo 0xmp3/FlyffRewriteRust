@@ -422,6 +422,57 @@ pub fn durability(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult 
     Ok(CmdDone::default())
 }
 
+/// The tag of the [`speed`] source.
+const GM_SPEED_TAG: u32 = 0x5EED;
+
+/// `/speed <percent>` (fork tooling, no original counterpart): walk this much faster (`DST_SPEED`, as a speed scroll does; 0 or no
+/// number: back to normal). For moving about the map quickly to watch the playerbots (the user, 2026-12-04). Gone at the next login.
+pub fn speed(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
+    use crate::stats::dst::DstSource;
+    use crate::stats::source::{apply_dst, remove_source};
+    let who = me(cx)?;
+    let tok = args.token().to_owned();
+    let pct = if tok.is_empty() {
+        0
+    } else {
+        match tok.parse::<i32>() {
+            Ok(n @ 0..=1000) => n,
+            _ => {
+                return Err(CmdError::Refused(
+                    "usage: /speed <0-1000> (percent faster)".to_owned(),
+                ));
+            }
+        }
+    };
+    let core = cx.svc.stats.handle();
+    let src = DstSource::Script { tag: GM_SPEED_TAG };
+    let mut out = Out::new();
+    if let Some(m) = cx.ctx.worlds.player_mut(who.0) {
+        remove_source(m, &core, src, true, &mut out);
+        if pct > 0 {
+            apply_dst(
+                m,
+                &core,
+                src,
+                (
+                    flyff_common::defs::attribute::DST_SPEED,
+                    pct,
+                    flyff_rules::consts::NULL_CHGPARAM,
+                ),
+                true,
+                &mut out,
+            );
+        }
+    }
+    out.flush(cx.ctx, who.0);
+    cx.out.text(if pct > 0 {
+        format!("speed +{pct}%")
+    } else {
+        "speed normal".to_owned()
+    });
+    Ok(CmdDone::default())
+}
+
 /// Row 154 `/AExp (aexp) <n>` (`TextCmd_AngelExp`): with an angel buff the angel EXP grows by `n`, capped at the
 /// buff's share (`nAdjParamVal1` percent, 100 when unset or out of range) of the EXP of the angel level
 /// (`exp1 / 100 * percent`); a full angel is announced `complete`. `Angel{state 1, exp, level, complete}` to the
