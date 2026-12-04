@@ -47,6 +47,7 @@ pub mod backup;
 pub mod batches;
 pub mod batches_content;
 pub mod batches_social;
+pub mod bots;
 pub mod calendar;
 pub mod check;
 mod clock;

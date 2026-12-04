@@ -319,6 +319,7 @@ ops_tables! {
         lean: bool = true; "true"; Any; No; "The bots' lean client sim: remote movers that stand still are not stepped (the bots' largest cost)."; "60";
         login_every_ms: u32 = 200; "200"; Int(10, 60000); No; "Time between two playerbot logins at start."; "60";
         threads: u32 = 2; "2"; Int(1, 64); No; "Worker threads of the playerbots."; "60";
+        reset: bool = false; "false"; Any; No; "Remove every playerbot character (accounts account_prefix + 4 digits) before the server starts: they come back new at level 1. Works at EVERY start while true: set it back to false to keep them."; "60";
     }
     "gm" GmConfig {
         grants: Vec<toml::Table> = Vec::new(); "[]"; Note("entries {account | character | ip, level}"); No; "GM grants that override the database authority (D5, PL-036). Evaluated in order, the last matching entry wins."; "23";

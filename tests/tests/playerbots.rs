@@ -249,3 +249,63 @@ fn stuck_spots() {
     );
     h.stop();
 }
+
+/// `bots.reset` (the user's toggle, 2026-12-04): the bot characters are removed before the server starts (`flyff_db::bots`), so
+/// the host creates them again (new ids, level 1); a player's account is left alone.
+#[test]
+fn reset_removes_the_bots() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let opts = Rig::v6_options(|o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.home = Some(home.clone());
+    })
+    .unwrap();
+    let server = TestServer::start(opts.clone()).unwrap();
+    let ids = |server: &TestServer| -> Vec<u32> {
+        server
+            .persist()
+            .read_blocking(|conn| {
+                Ok(conn
+                    .prepare(
+                        "SELECT c.id FROM characters c JOIN accounts a ON a.id = c.account_id WHERE a.name LIKE 'pbot%' ORDER BY c.id",
+                    )?
+                    .query_map([], |r| r.get::<_, u32>(0))?
+                    .collect::<Result<Vec<_>, _>>()?)
+            })
+            .unwrap()
+    };
+    let h = host_of(&server, 2).unwrap();
+    wait(60, "both bots in the world", || {
+        h.stats.online.load(Ordering::Relaxed) == 2
+    })
+    .unwrap();
+    h.stop();
+    let before = ids(&server);
+    let persistence = server.effective_config().unwrap().config.persistence();
+    assert_eq!(server.shutdown(), 0);
+    let now = flyff_common::UnixTime(1_800_000_000);
+    let removed = flyff_db::bots::reset_playerbots(&persistence, &home, "pbot", now).unwrap();
+    println!("before {before:?}, removed {removed}");
+    assert_eq!(removed, 2, "two bot characters removed");
+    let server = TestServer::start(opts).unwrap();
+    assert!(
+        ids(&server).is_empty(),
+        "bot characters left after the reset"
+    );
+    let h = host_of(&server, 2).unwrap();
+    wait(60, "both bots back", || {
+        h.stats.online.load(Ordering::Relaxed) == 2
+    })
+    .unwrap();
+    let after = ids(&server);
+    println!("after {after:?}: {:?}", h.stats.roster());
+    assert_eq!(after.len(), 2);
+    assert!(
+        after.iter().all(|id| !before.contains(id)),
+        "the same characters came back: {before:?} -> {after:?}"
+    );
+    assert!(h.stats.roster().iter().all(|(_, e)| e.level == 1));
+    h.stop();
+    assert_eq!(server.shutdown(), 0);
+}

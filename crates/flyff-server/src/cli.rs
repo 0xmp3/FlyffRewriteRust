@@ -535,6 +535,7 @@ fn cmd_serve(cli: &Cli) -> ExitStatusCode {
     // Process tests of the exit codes and SIGTERM run against a fake Resource folder; this switch exists only
     // in builds with the `test-hooks` feature (never in a shipped binary).
 
+    reset_playerbots(cli, &opts.home);
     match runtime::start(opts) {
         Ok(server) => {
             // the whole stop may take `countdown + 90 s`; a stuck step must not hang it forever (10 §15.2 step 6)
@@ -664,6 +665,34 @@ fn cmd_config(cli: &Cli, c: &ConfigCmd) -> ExitStatusCode {
 pub fn report_startup_error(e: &StartupError) -> ExitStatusCode {
     eprintln!("error: {e}");
     e.exit_code()
+}
+
+/// `bots.reset`: removes the playerbot characters before the server opens the database (`flyff_db::bots`). A configuration that
+/// does not load is left to the start to report.
+fn reset_playerbots(cli: &Cli, home: &std::path::Path) {
+    let Ok(loaded) = config::load(home, &overrides_of(cli), &env_pairs(), &[]) else {
+        return;
+    };
+    let b = &loaded.config.bots;
+    if !b.reset {
+        return;
+    }
+    let now = flyff_common::UnixTime(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+    );
+    match flyff_db::bots::reset_playerbots(
+        &loaded.config.persistence(),
+        home,
+        &b.account_prefix,
+        now,
+    ) {
+        Ok(n) => eprintln!(
+            "playerbots: bots.reset is on: {n} bot characters removed, they start again at level 1 (every start while it is on)"
+        ),
+        Err(e) => eprintln!("warning: playerbots: the reset failed: {e}"),
+    }
 }
 
 /// Starts the playerbots of `bots.count` (none at 0). They reach the server over loopback and log in with accounts the admin token
