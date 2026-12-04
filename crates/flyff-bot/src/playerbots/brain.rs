@@ -831,16 +831,11 @@ pub async fn grind(
                         last_kill = Some(b.frame());
                     }
                 }
-                Order::Follow(to) => {
-                    match b
-                        .walk_to(to, WalkMode::Click, super::party::FOLLOW_M * 0.5)
-                        .await
-                    {
-                        Ok(_) => {}
-                        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
-                        Err(e) => return Err(e),
-                    }
-                }
+                Order::Follow(to) => match b.walk_to(to, WalkMode::Click, 0.8).await {
+                    Ok(_) => {}
+                    Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                    Err(e) => return Err(e),
+                },
                 Order::Wait => b.run_frames(15).await?,
             }
             continue;

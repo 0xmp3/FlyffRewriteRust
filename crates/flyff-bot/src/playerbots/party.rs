@@ -4,7 +4,7 @@
 //!
 //! * an Assist heals a member in view whose HP fell below [`HEAL_BELOW`] of the most it was seen with (before anything else);
 //! * the bot attacks what the leader attacks, or what attacks the leader;
-//! * else it follows the leader, staying within [`FOLLOW_M`];
+//! * else it follows the leader to a spot of its own around it ([`slot`]: followers do not stand on each other);
 //! * no ground of its own, no shop trips.
 //!
 //! When the leader is out of view the bot walks to where it saw the leader last; after [`LOST_FRAMES`] without a sight it plays on
@@ -29,6 +29,17 @@ const HP_FRESH_FRAMES: u64 = 1200;
 pub const LOST_FRAMES: u64 = 60 * 120;
 /// Monsters farther than this from the leader are not its fight (a stale record).
 const LEAD_RANGE_M: f32 = 30.0;
+
+/// A follower stands this far from the leader, each on its own spot ([`slot`]).
+pub const SLOT_M: f32 = 2.5;
+
+/// The spot of the follower at place `i` (1 = the first member after the leader) around the leader at `lead`: spread around a
+/// circle by the golden angle, so any number of followers stand apart (the user saw them stand on each other, 2026-12-05).
+pub fn slot(lead: Vec3, i: usize) -> Vec3 {
+    let a = i as f32 * 2.399_963; // the golden angle, radians
+    let r = SLOT_M + 0.6 * (i / 4) as f32;
+    Vec3::new(lead.x + a.cos() * r, lead.y, lead.z + a.sin() * r)
+}
 
 /// What the bot remembers about its party between rounds.
 #[derive(Debug, Default)]
@@ -177,8 +188,16 @@ impl PartyMind {
             return Some(Order::Assist(m));
         }
         let here = b.pos()?;
-        if dist(here, lead_pos) > FOLLOW_M {
-            return Some(Order::Follow(lead_pos));
+        let place = party
+            .members
+            .iter()
+            .position(|m| *m == me)
+            .unwrap_or(1)
+            .max(1);
+        let spot = slot(lead_pos, place);
+        // far from the leader, or off its own spot by more than a step
+        if dist(here, lead_pos) > FOLLOW_M || dist(here, spot) > SLOT_M {
+            return Some(Order::Follow(spot));
         }
         Some(Order::Wait)
     }
@@ -190,4 +209,25 @@ pub fn in_party(b: &Bot) -> bool {
         .party
         .as_ref()
         .is_some_and(|p| p.members.len() > 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn followers_stand_apart() {
+        let lead = Vec3::new(100.0, 0.0, 100.0);
+        let spots: Vec<Vec3> = (1..=8).map(|i| slot(lead, i)).collect();
+        for (i, a) in spots.iter().enumerate() {
+            let d = dist(*a, lead);
+            assert!(
+                (SLOT_M - 0.01..FOLLOW_M).contains(&d),
+                "spot {i} is {d} m from the leader"
+            );
+            for c in spots.iter().skip(i + 1) {
+                assert!(dist(*a, *c) > 1.4, "two spots {} m apart", dist(*a, *c));
+            }
+        }
+    }
 }
