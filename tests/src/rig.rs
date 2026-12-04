@@ -54,24 +54,7 @@ impl Rig {
         gms: usize,
         change: impl FnOnce(&mut TestServerOptions),
     ) -> Result<Rig> {
-        let home = std::env::var_os("FLYFF_V6_HOME")
-            .map(PathBuf::from)
-            .context("FLYFF_V6_HOME: the home with the converted v6 data (.dev-v6)")?;
-        let text = |p: PathBuf| toml::Value::String(p.display().to_string());
-        let mut opts = TestServerOptions::lockstep(crate::PackKind::Real);
-        opts.env = profile_env(&repo().join("profiles/v6/config.env"))?;
-        opts.config_overrides.extend([
-            (
-                "paths.overrides_dir".to_owned(),
-                text(home.join("overrides")),
-            ),
-            ("paths.npc_scripts_dir".to_owned(), text(home.join("npc"))),
-            (
-                "paths.cache_dir".to_owned(),
-                text(std::path::absolute(repo().join("target/e2e/v6-cache"))?),
-            ),
-        ]);
-        change(&mut opts);
+        let opts = Self::v6_options(change)?;
         let lock_path = repo().join("target/e2e/v6-cache.lock");
         let server = tokio::task::spawn_blocking(move || -> Result<TestServer> {
             // one start at a time, also across processes: servers that fill an empty cache together fail on each other's files
@@ -107,6 +90,29 @@ impl Rig {
             .await?;
         }
         Ok(rig)
+    }
+
+    /// The options of a v6 test server (the profile's `config.env`, the converted data of `FLYFF_V6_HOME`), changed by `change`.
+    pub fn v6_options(change: impl FnOnce(&mut TestServerOptions)) -> Result<TestServerOptions> {
+        let home = std::env::var_os("FLYFF_V6_HOME")
+            .map(PathBuf::from)
+            .context("FLYFF_V6_HOME: the home with the converted v6 data (.dev-v6)")?;
+        let text = |p: PathBuf| toml::Value::String(p.display().to_string());
+        let mut opts = TestServerOptions::lockstep(crate::PackKind::Real);
+        opts.env = profile_env(&repo().join("profiles/v6/config.env"))?;
+        opts.config_overrides.extend([
+            (
+                "paths.overrides_dir".to_owned(),
+                text(home.join("overrides")),
+            ),
+            ("paths.npc_scripts_dir".to_owned(), text(home.join("npc"))),
+            (
+                "paths.cache_dir".to_owned(),
+                text(std::path::absolute(repo().join("target/e2e/v6-cache"))?),
+            ),
+        ]);
+        change(&mut opts);
+        Ok(opts)
     }
 
     /// Stops the server (everything saved), so that another [`Rig`] can run over the same `home`. The bots must be gone.

@@ -1,0 +1,124 @@
+//! The playerbots' first strategy, grinding, on a real-time v6 server: the host creates the accounts and characters, the bots find
+//! monsters, kill them, spend their stat points; after a restart of the server over the same home they are the same characters again.
+//! Needs `FLYFF_RESOURCE` (the v6 client data) and `FLYFF_V6_HOME`. Real time: about a minute.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::indexing_slicing
+)]
+
+use anyhow::{Result, ensure};
+use flyff_bot::playerbots::{Host, HostConfig};
+use flyff_e2e::TestServer;
+use flyff_e2e::rig::Rig;
+use flyff_server::runtime::TickDriverKind;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+const BOTS: u32 = 6;
+
+fn host(server: &TestServer) -> Result<Host> {
+    Ok(Host::start(HostConfig {
+        addr: server.local_addr(),
+        admin_token: server.admin_token()?,
+        count: BOTS,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 2,
+    })?)
+}
+
+/// Waits (real time) until `ok` holds, at most `secs`.
+fn wait(secs: u64, what: &str, mut ok: impl FnMut() -> bool) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(secs);
+    while !ok() {
+        ensure!(Instant::now() < until, "not within {secs} s: {what}");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(())
+}
+
+#[test]
+fn grind_and_come_back() {
+    run().unwrap();
+}
+
+fn run() -> Result<()> {
+    let t = Instant::now();
+    let mark = |what: &str| println!("{:6.1}s  {what}", t.elapsed().as_secs_f64());
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime)?;
+    let server = TestServer::start(opts.clone())?;
+    mark("the server is up");
+
+    let h = host(&server)?;
+    let s = &h.stats;
+    wait(60, "every bot in the world", || {
+        s.online.load(Ordering::Relaxed) == u64::from(BOTS)
+    })?;
+    mark("every bot is in the world");
+    let mut last = Instant::now();
+    wait(90, "a kill per bot", || {
+        if last.elapsed() > Duration::from_secs(10) {
+            last = Instant::now();
+            println!(
+                "    kills {} stuck {} cells {} failures {} deaths {}",
+                s.brain.kills.load(Ordering::Relaxed),
+                s.brain.stuck_walks.load(Ordering::Relaxed),
+                s.map.len(),
+                s.failures.load(Ordering::Relaxed),
+                s.brain.deaths.load(Ordering::Relaxed)
+            );
+        }
+        s.brain.kills.load(Ordering::Relaxed) >= u64::from(BOTS)
+    })?;
+    mark(&format!(
+        "{} kills, {} levels, {} stat points, {} deaths, {} stuck walks, {} cells on the map",
+        s.brain.kills.load(Ordering::Relaxed),
+        s.brain.levels.load(Ordering::Relaxed),
+        s.brain.stat_points.load(Ordering::Relaxed),
+        s.brain.deaths.load(Ordering::Relaxed),
+        s.brain.stuck_walks.load(Ordering::Relaxed),
+        s.map.len()
+    ));
+    let before = s.roster();
+    for (i, e) in &before {
+        println!("  {i}: {} ({:?}, level {})", e.name, e.kind, e.level);
+    }
+    ensure!(before.len() == BOTS as usize, "roster {before:?}");
+    ensure!(
+        s.failures.load(Ordering::Relaxed) == 0,
+        "a bot session failed"
+    );
+    h.stop();
+    mark("the bots logged out");
+
+    // the same home again: the accounts and characters are kept
+    let server = server.restart(opts)?;
+    let h = host(&server)?;
+    let s = &h.stats;
+    wait(60, "every bot back in the world", || {
+        s.online.load(Ordering::Relaxed) == u64::from(BOTS)
+    })?;
+    let after = s.roster();
+    mark("every bot is back");
+    for ((i, a), (_, b)) in before.iter().zip(&after) {
+        ensure!(
+            a.name == b.name,
+            "bot {i} came back as {} instead of {}",
+            b.name,
+            a.name
+        );
+        ensure!(
+            b.level >= a.level,
+            "bot {i} lost levels: {} -> {}",
+            a.level,
+            b.level
+        );
+    }
+    h.stop();
+    ensure!(server.shutdown() == 0, "the server stopped with an error");
+    Ok(())
+}

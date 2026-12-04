@@ -1,0 +1,291 @@
+//! Playerbots: bots that play next to the player, on both profiles (`Documents/Flyff/notes/playerbots.md`).
+//!
+//! The server starts a [`Host`] when `bots.count` is above 0. Each bot is an ordinary account (`<prefix>0000`, `<prefix>0001`...) with
+//! one character; the host creates both the first time and logs them in again at every start, so levels and items persist like a
+//! player's. Name and personality follow from the bot's index ([`names`]). The bots run on their own thread pool and reach the server
+//! over loopback with the protocol of the web client: they obey every rule a player does.
+
+pub mod brain;
+pub mod names;
+
+use crate::bot::assets::BotShared;
+use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};
+use brain::{BrainStats, HuntingMap};
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+/// What the host needs.
+#[derive(Clone, Debug)]
+pub struct HostConfig {
+    /// The server's own address (loopback).
+    pub addr: SocketAddr,
+    /// The admin token (`data/admin.token`): creates the accounts.
+    pub admin_token: String,
+    /// How many bots.
+    pub count: u32,
+    /// Account names: this prefix and four digits.
+    pub account_prefix: String,
+    /// The lean client sim ([`flyff_sim::client::ClientSim::set_lean`]).
+    pub lean: bool,
+    /// The time between two logins at start.
+    pub login_every: Duration,
+    /// Worker threads of the bots' runtime.
+    pub threads: usize,
+}
+
+/// What all bots of the host have done.
+#[derive(Default)]
+pub struct HostStats {
+    /// Bots in the world now.
+    pub online: AtomicU64,
+    /// Sessions that ended in an error (each is retried).
+    pub failures: AtomicU64,
+    /// The brains' counters.
+    pub brain: BrainStats,
+    /// The shared hunting map.
+    pub map: HuntingMap,
+    /// Every bot that has had a character: by index.
+    pub roster: std::sync::Mutex<BTreeMap<u32, RosterEntry>>,
+}
+
+/// One bot as the host last saw it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RosterEntry {
+    /// The account.
+    pub account: String,
+    /// The character.
+    pub name: String,
+    /// Its level.
+    pub level: u32,
+    /// In the world now.
+    pub online: bool,
+    /// Its kind of player.
+    pub kind: names::Kind,
+}
+
+impl HostStats {
+    fn set(&self, i: u32, f: impl FnOnce(&mut RosterEntry)) {
+        if let Ok(mut r) = self.roster.lock()
+            && let Some(e) = r.get_mut(&i)
+        {
+            f(e);
+        }
+    }
+
+    /// The roster now.
+    pub fn roster(&self) -> Vec<(u32, RosterEntry)> {
+        self.roster
+            .lock()
+            .map(|r| r.iter().map(|(i, e)| (*i, e.clone())).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The running bots. Dropping it does not stop them; call [`Host::stop`].
+pub struct Host {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    /// Counters.
+    pub stats: Arc<HostStats>,
+}
+
+impl Host {
+    /// Starts the bots on a thread of their own.
+    pub fn start(cfg: HostConfig) -> std::io::Result<Host> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stats = Arc::new(HostStats::default());
+        let (stop2, stats2) = (Arc::clone(&stop), Arc::clone(&stats));
+        let thread = std::thread::Builder::new()
+            .name("playerbots".to_owned())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(cfg.threads.max(1))
+                    .thread_name("playerbot")
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        tracing::error!(target: "playerbots", "no runtime for the bots: {e}");
+                        return;
+                    }
+                };
+                rt.block_on(run(cfg, stop2, stats2));
+                rt.shutdown_timeout(Duration::from_secs(5));
+            })?;
+        Ok(Host {
+            stop,
+            thread: Some(thread),
+            stats,
+        })
+    }
+
+    /// Logs every bot out and waits for the host's thread.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+async fn run(cfg: HostConfig, stop: Arc<AtomicBool>, stats: Arc<HostStats>) {
+    let shared = loop {
+        match BotShared::load(cfg.addr).await {
+            Ok(s) => break s,
+            Err(e) => {
+                tracing::warn!(target: "playerbots", "the bots wait for the server's data: {e:#}");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+            }
+        }
+    };
+    tracing::info!(target: "playerbots", "{} playerbots log in, one every {:?}", cfg.count, cfg.login_every);
+    let cfg = Arc::new(cfg);
+    let mut tasks = Vec::new();
+    for i in 0..cfg.count {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let (c, shared, stats, stop) = (
+            Arc::clone(&cfg),
+            Arc::clone(&shared),
+            Arc::clone(&stats),
+            Arc::clone(&stop),
+        );
+        tasks.push(tokio::spawn(async move {
+            life(i, &c, &shared, &stats, &stop).await
+        }));
+        tokio::time::sleep(cfg.login_every).await;
+    }
+    while !stop.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    for t in tasks {
+        let _ = tokio::time::timeout(Duration::from_secs(10), t).await;
+    }
+}
+
+/// The password of a bot's account: derived from the admin token, so it survives restarts and is not guessable from outside.
+fn password_of(token: &str, account: &str) -> String {
+    let h = flyff_db::password::legacy_pwhash(token, account);
+    h.get(..16).unwrap_or(&h).to_owned()
+}
+
+/// One bot for the whole run: logs in, plays, and after a failure logs in again (with a growing pause).
+async fn life(
+    i: u32,
+    cfg: &HostConfig,
+    shared: &Arc<BotShared>,
+    stats: &HostStats,
+    stop: &AtomicBool,
+) {
+    let account = format!("{}{i:04}", cfg.account_prefix);
+    let password = password_of(&cfg.admin_token, &account);
+    let p = names::personality(i);
+    let mut account_ready = false;
+    let mut attempt = 0u32;
+    let mut pause = Duration::from_secs(5);
+    while !stop.load(Ordering::Relaxed) {
+        if !account_ready {
+            match session::create_account(shared, cfg.addr, &cfg.admin_token, &account, &password)
+                .await
+            {
+                Ok(_) => account_ready = true,
+                Err(e) => tracing::warn!(target: "playerbots", "{account}: no account: {e:#}"),
+            }
+        }
+        if account_ready {
+            match session_once(
+                i,
+                cfg,
+                shared,
+                stats,
+                stop,
+                &account,
+                &password,
+                p,
+                &mut attempt,
+            )
+            .await
+            {
+                Ok(()) => return, // stopped
+                Err(e) => {
+                    stats.failures.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!(target: "playerbots", "{account}: {e}");
+                }
+            }
+        }
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(Duration::from_secs(120));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn session_once(
+    i: u32,
+    cfg: &HostConfig,
+    shared: &Arc<BotShared>,
+    stats: &HostStats,
+    stop: &AtomicBool,
+    account: &str,
+    password: &str,
+    p: names::Personality,
+    attempt: &mut u32,
+) -> Result<(), crate::bot::BotError> {
+    let mut c = BotConfig::new(
+        &format!("http://{}", cfg.addr),
+        account,
+        password,
+        &names::name(i, *attempt),
+    );
+    c.shared = Some(Arc::clone(shared));
+    c.lean = cfg.lean;
+    c.seed = u64::from(i) + 1;
+    c.character.sex = p.sex;
+    let mut b = Bot::connect(c).await?;
+    loop {
+        match b.ensure_character().await {
+            Ok(_) => break,
+            // the name is refused or taken: the next one
+            Err(e) if matches!(e.kind, BotErrorKind::Lobby { .. }) && *attempt < 20 => {
+                *attempt += 1;
+                b.set_character(CharSpec {
+                    name: names::name(i, *attempt),
+                    sex: p.sex,
+                    ..CharSpec::new("")
+                });
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    let slot = b.ensure_character().await?;
+    b.enter_world().await?;
+    if let Ok(mut r) = stats.roster.lock() {
+        r.insert(
+            i,
+            RosterEntry {
+                account: account.to_owned(),
+                name: slot.name,
+                level: b.fight().vitals.level,
+                online: true,
+                kind: p.kind,
+            },
+        );
+    }
+    stats.online.fetch_add(1, Ordering::Relaxed);
+    let r = brain::grind(&mut b, i, p, &stats.map, &stats.brain, stop, &|lvl| {
+        stats.set(i, |e| e.level = lvl);
+    })
+    .await;
+    stats.online.fetch_sub(1, Ordering::Relaxed);
+    stats.set(i, |e| e.online = false);
+    r?;
+    let _ = b.leave(LeaveMode::Quit).await;
+    Ok(())
+}

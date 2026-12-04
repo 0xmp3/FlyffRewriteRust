@@ -8,4 +8,5 @@
 
 pub mod bot;
 pub mod http;
+pub mod playerbots;
 pub mod ws;

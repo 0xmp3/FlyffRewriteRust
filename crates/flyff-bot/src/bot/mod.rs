@@ -969,6 +969,11 @@ impl Bot {
         &self.cfg
     }
 
+    /// The character [`Bot::ensure_character`] creates when the account has none (a playerbot tries another name after a refusal).
+    pub fn set_character(&mut self, spec: CharSpec) {
+        self.cfg.character = spec;
+    }
+
     /// Starts (`true`) or stops recording the own position after every step.
     pub fn trace(&mut self, on: bool) {
         self.trace = on.then(Vec::new);
