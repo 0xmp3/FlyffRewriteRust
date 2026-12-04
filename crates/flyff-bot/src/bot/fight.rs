@@ -216,6 +216,9 @@ pub struct FightLog {
     pub aggressive: BTreeSet<u32>,
     /// The last hit between two others in view: defender -> (attacker, frame). The playerbots leave a monster alone that another player fights.
     pub others: BTreeMap<u32, (u32, u64)>,
+    /// The HP of others as last seen (`Damage.hp_after`, `SetPointParam{DST_HP}`): object -> (HP, the most seen, frame). The playerbots
+    /// heal their party with it; the most seen stands in for the maximum, which no message tells.
+    pub others_hp: BTreeMap<u32, (i32, i32, u64)>,
     /// `(seq, frame, object, pos, item_id, count, gold)` of every `SpawnItem`.
     pub items_spawned: Vec<(u64, u64, u32, Vec3, u32, i32, i32)>,
     /// `(seq, frame, object)` of every `DelObj`.
@@ -310,6 +313,7 @@ impl FightLog {
                 self.others.retain(|_, (_, f)| *f + 1200 > frame);
             }
             self.others.insert(obj_id, (m.attacker, frame));
+            self.note_hp(obj_id, m.hp_after, frame);
         }
         if obj_id == self.me && self.me != 0 {
             push_capped(&mut self.taken, hit);
@@ -403,10 +407,22 @@ impl FightLog {
         }
     }
 
-    /// `SetPointParam` (`obj_id` = the mover; the bot's own pools and gold).
+    /// Notes the HP of another mover.
+    fn note_hp(&mut self, obj: u32, hp: i32, frame: u64) {
+        if self.others_hp.len() > 256 {
+            self.others_hp.retain(|_, (_, _, f)| *f + 60 * 60 > frame);
+        }
+        let e = self.others_hp.entry(obj).or_insert((hp, hp, frame));
+        *e = (hp.max(0), e.1.max(hp), frame);
+    }
+
+    /// `SetPointParam` (`obj_id` = the mover; the bot's own pools and gold, the HP of others).
     pub fn on_pool(&mut self, obj_id: u32, m: &pb::SetPointParam, frame: u64) {
         let seq = self.next();
         if obj_id != self.me || self.me == 0 {
+            if m.dst == DST_HP && obj_id != 0 {
+                self.note_hp(obj_id, m.value, frame);
+            }
             return;
         }
         push_capped(&mut self.pools, (seq, frame, m.dst, m.value));

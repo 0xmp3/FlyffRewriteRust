@@ -10,6 +10,7 @@ pub mod gear;
 pub mod hunting;
 pub mod jobs;
 pub mod names;
+pub mod party;
 pub mod path;
 pub mod shop;
 pub mod skills;

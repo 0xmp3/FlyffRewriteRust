@@ -386,6 +386,12 @@ pub struct BrainStats {
     /// Per pick-up: frames from the kill to the start of the pick-up, frames the pick-up took, and whether everything was taken
     /// (the last [`STUCK_LOG`]; the user saw bots wait seconds before they took a drop, 2026-12-05).
     pub loot_log: Mutex<Vec<(u64, u64, bool)>>,
+    /// Party invitations accepted.
+    pub party_joins: AtomicU64,
+    /// Fights joined with the party's leader.
+    pub party_assists: AtomicU64,
+    /// Heals cast on party members.
+    pub party_heals: AtomicU64,
     /// Shop visits (trips that opened a shop).
     pub shop_trips: AtomicU64,
     /// Trips that ended early (no shop, no teleport).
@@ -528,6 +534,8 @@ pub async fn grind(
     // the last shop visit, and when the next is looked at
     let mut last_trip: Option<u64> = None;
     let mut shop_look = 0u64;
+    // party mode ([`super::party`])
+    let mut party = super::party::PartyMind::default();
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
     // monsters the pathfinder found no way to, and until which frame they are left alone (a kill does not clear these)
@@ -679,6 +687,7 @@ pub async fn grind(
         // 4b. the shop: sell, buy food and gear (a simulated trip, [`super::shop`])
         if let Some(sa) = w.shops
             && b.frame() >= shop_look
+            && !super::party::in_party(b)
         {
             shop_look = b.frame() + SHOP_LOOK_FRAMES;
             let me = super::shop::Me {
@@ -758,6 +767,58 @@ pub async fn grind(
             }
             let full = (hp_max as f32 * 0.9) as i32;
             b.rest_until_hp(full, Duration::from_secs(90)).await?;
+            continue;
+        }
+
+        // P. party mode: with a player it heals, fights the leader's fight and follows; no ground of its own
+        let heal = super::skills::heal_skill(b, &skill_refused);
+        if let Some(order) = party.order(b, &seen, heal) {
+            use super::party::Order;
+            match order {
+                Order::Accept(leader) => {
+                    match b.party_accept(leader).await {
+                        Ok(_) => bump(&stats.party_joins),
+                        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                    // its own monster is the leader's business now
+                    ground_at.go(None);
+                }
+                Order::Leave => match b.party_leave().await {
+                    Ok(()) => {}
+                    Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                    Err(e) => return Err(e),
+                },
+                Order::Heal { skill, target } => {
+                    let r = b.use_skill(skill, target).await?;
+                    if r.accepted() {
+                        bump(&stats.party_heals);
+                        bump(&stats.skill_casts);
+                    } else if !r.texts.is_empty() {
+                        // a told reason (the weapon, MP): left alone for a while
+                        skill_refused.note(skill, b.frame());
+                    }
+                    // a silent refusal (still in a swing): tried again next round
+                    b.run_frames(20).await?;
+                }
+                Order::Assist(m) => {
+                    bump(&stats.party_assists);
+                    if fight(b, &m, &p, stats, me, level, &mut skill_refused).await? {
+                        last_kill = Some(b.frame());
+                    }
+                }
+                Order::Follow(to) => {
+                    match b
+                        .walk_to(to, WalkMode::Click, super::party::FOLLOW_M * 0.5)
+                        .await
+                    {
+                        Ok(_) => {}
+                        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Order::Wait => b.run_frames(15).await?,
+            }
             continue;
         }
 
