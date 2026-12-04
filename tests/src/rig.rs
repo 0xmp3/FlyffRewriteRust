@@ -85,7 +85,7 @@ impl Rig {
         let token = server.admin_token()?;
         let shared = BotShared::load(server.local_addr()).await?;
         let rig = Rig {
-            group: LockstepGroup::for_server(bots, &server),
+            group: lockstep_group(bots, &server),
             realtime: server.is_realtime(),
             lean: false,
             server,
@@ -274,6 +274,17 @@ impl Rig {
             .filter_map(hit)
             .collect())
     }
+}
+
+/// The lockstep group of a manually ticked in-process server: one tick per round, bulk ticks for the fast-forward, the inbox probe.
+pub fn lockstep_group(members: usize, server: &Arc<TestServer>) -> Arc<LockstepGroup> {
+    let (one, bulk, probe) = (Arc::clone(server), Arc::clone(server), Arc::clone(server));
+    LockstepGroup::with_bulk(
+        members,
+        Arc::new(move || one.step_ticks(1)),
+        Arc::new(move |n| bulk.step_ticks(n)),
+        Arc::new(move || probe.game_inbox_len()),
+    )
 }
 
 /// A GM line, and `frames` (60 a second) of game time for its effect.

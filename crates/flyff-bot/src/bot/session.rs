@@ -34,9 +34,7 @@ pub async fn login(
     password: &str,
     force: bool,
 ) -> Result<LoginOk, BotErrorKind> {
-    let pwhash = flyff_server::lobby::auth::legacy_pwhash(&shared.salt, password)
-        .as_str()
-        .to_owned();
+    let pwhash = flyff_db::password::legacy_pwhash(&shared.salt, password).clone();
     let body =
         serde_json::json!({ "account": account, "pwhash": pwhash, "force": force }).to_string();
     let resp = http_post_json(addr, "/api/login", &body, &[])
@@ -71,9 +69,7 @@ pub async fn create_account(
     name: &str,
     password: &str,
 ) -> Result<bool> {
-    let pwhash = flyff_server::lobby::auth::legacy_pwhash(&shared.salt, password)
-        .as_str()
-        .to_owned();
+    let pwhash = flyff_db::password::legacy_pwhash(&shared.salt, password).clone();
     let body = serde_json::json!({ "name": name, "pwhash": pwhash, "by": "flyff-bot" }).to_string();
     let auth = format!("Bearer {admin_token}");
     // the admin API allows `admin.mutations_per_s` (30) changes a second per identity: a swarm that creates hundreds of accounts waits

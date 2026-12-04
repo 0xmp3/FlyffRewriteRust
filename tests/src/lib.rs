@@ -6,10 +6,10 @@
 // test code: a failed expectation is the report
 #![allow(clippy::unwrap_used)]
 
-pub mod bot;
-pub mod http;
 pub mod rig;
 pub mod server;
-pub mod ws;
+
+// the bot itself lives in `flyff-bot` (the playerbots use it too); the old paths stay
+pub use flyff_bot::{bot, http, ws};
 
 pub use server::{PackKind, TestServer, TestServerOptions};

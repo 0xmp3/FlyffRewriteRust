@@ -36,16 +36,6 @@ struct State {
     failed: Option<String>,
 }
 
-/// The ticker of a manually ticked in-process server (`TickDriverKind::Manual`).
-pub fn server_ticker(server: Arc<crate::TestServer>) -> Ticker {
-    Arc::new(move || server.step_ticks(1))
-}
-
-/// The inbox probe of a manually ticked in-process server.
-pub fn server_probe(server: Arc<crate::TestServer>) -> Probe {
-    Arc::new(move || server.game_inbox_len())
-}
-
 /// Runs `n` server ticks in one request (`TestServer::step_ticks`): the fast-forward of [`LockstepGroup::skip_ticks`].
 pub type BulkTicker = Arc<dyn Fn(u32) -> anyhow::Result<()> + Send + Sync>;
 
@@ -70,38 +60,34 @@ pub struct LockMember {
 impl LockstepGroup {
     /// A group of `members` bots over `ticker`.
     pub fn new(members: usize, ticker: Ticker) -> Arc<LockstepGroup> {
-        Self::build(members, ticker, None)
+        Self::build(members, ticker, None, None)
     }
 
     /// A group with an inbox probe (the lobby flow of an `EnterWorld` runs on the real clock; see [`Probe`]).
     pub fn with_probe(members: usize, ticker: Ticker, probe: Probe) -> Arc<LockstepGroup> {
-        Self::build(members, ticker, Some(probe))
+        Self::build(members, ticker, None, Some(probe))
     }
 
-    /// The group of a manually ticked in-process server: ticker and inbox probe.
-    pub fn for_server(members: usize, server: &Arc<crate::TestServer>) -> Arc<LockstepGroup> {
-        let bulk: BulkTicker = {
-            let server = Arc::clone(server);
-            Arc::new(move |n| server.step_ticks(n))
-        };
-        Arc::new(LockstepGroup {
-            ticker: server_ticker(Arc::clone(server)),
-            bulk: Some(bulk),
-            probe: Some(server_probe(Arc::clone(server))),
-            state: Mutex::new(State {
-                active: vec![true; members],
-                turn: 0,
-                ticks: 0,
-                failed: None,
-            }),
-            notify: Notify::new(),
-        })
+    /// A group with a bulk ticker (the fast-forward of [`LockstepGroup::skip_ticks`]) and an inbox probe: the group of a manually
+    /// ticked in-process server (`flyff_e2e::rig`).
+    pub fn with_bulk(
+        members: usize,
+        ticker: Ticker,
+        bulk: BulkTicker,
+        probe: Probe,
+    ) -> Arc<LockstepGroup> {
+        Self::build(members, ticker, Some(bulk), Some(probe))
     }
 
-    fn build(members: usize, ticker: Ticker, probe: Option<Probe>) -> Arc<LockstepGroup> {
+    fn build(
+        members: usize,
+        ticker: Ticker,
+        bulk: Option<BulkTicker>,
+        probe: Option<Probe>,
+    ) -> Arc<LockstepGroup> {
         Arc::new(LockstepGroup {
             ticker,
-            bulk: None,
+            bulk,
             probe,
             state: Mutex::new(State {
                 active: vec![true; members],

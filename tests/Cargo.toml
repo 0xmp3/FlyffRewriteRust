@@ -18,6 +18,7 @@ flyff-rules = { workspace = true, features = ["game"] }
 flyff-sim = { workspace = true }
 flyff-db = { workspace = true }
 flyff-server = { path = "../crates/flyff-server" }
+flyff-bot = { workspace = true }
 prost = { workspace = true }
 serde_json = { workspace = true }
 flume = { workspace = true }

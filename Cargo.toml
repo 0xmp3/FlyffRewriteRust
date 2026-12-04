@@ -45,6 +45,7 @@ flyff-formats = { path = "crates/flyff-formats" }
 flyff-rules   = { path = "crates/flyff-rules" }
 flyff-sim     = { path = "crates/flyff-sim" }
 flyff-proto   = { path = "crates/flyff-proto" }
+flyff-bot     = { path = "crates/flyff-bot" }
 flyff-db      = { path = "crates/flyff-db" }
 flyff-game    = { path = "crates/flyff-game" }
 flyff-lua     = { path = "crates/flyff-lua" }
