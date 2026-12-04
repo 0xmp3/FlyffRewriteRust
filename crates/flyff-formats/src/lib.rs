@@ -51,6 +51,7 @@ pub mod sfx;
 pub mod space;
 pub mod version;
 pub mod world_text;
+pub mod writer;
 
 pub use ani::{AniFile, AniOptions, KeyMode};
 pub use chr::{ChrFile, SpecialBones};
