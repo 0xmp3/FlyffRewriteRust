@@ -182,6 +182,10 @@ pub struct HuntingTable {
 
 /// Grounds closer than this to a boss's area weigh more (a giant walks about its area and is always hostile).
 pub const BOSS_NEAR_M: f32 = 40.0;
+/// What a boss near a ground adds to its score: a tie-breaker only. It was 3 levels (session 32), and as nearly every field of Flaris
+/// has its giant in it (Pukepuke, Demian, Peakyturtle, Doridoma...), no bot ever went there (the user's world, 2026-12-04). The bots
+/// run from a giant that comes close and skip monsters beside one; that is the protection.
+pub const BOSS_WEIGHT: f32 = 0.5;
 
 /// What a bot wants of a ground.
 #[derive(Clone, Copy, Debug)]
@@ -268,7 +272,7 @@ impl HuntingTable {
                 .next()
                 .is_some()
             {
-                3.0
+                BOSS_WEIGHT
             } else {
                 0.0
             };
@@ -436,7 +440,7 @@ mod tests {
     #[test]
     fn grounds_beside_a_boss_weigh_more() {
         let t = HuntingTable {
-            grounds: vec![ground(0.0, 5, 8), ground(300.0, 5, 8)],
+            grounds: vec![ground(0.0, 5, 8), ground(60.0, 5, 8)],
             bosses: vec![Boss {
                 world: MADRIGAL,
                 area: Area([10.0, 10.0, 20.0, 20.0]),

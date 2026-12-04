@@ -13,7 +13,9 @@
 use anyhow::{Result, ensure};
 use flyff_bot::bot::actions::combat::monsters_in_view;
 use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits, grind};
-use flyff_bot::playerbots::hunting::{GroundUse, HuntingTable, MADRIGAL, Want, is_boss_class};
+use flyff_bot::playerbots::hunting::{
+    BOSS_NEAR_M, GroundUse, HuntingTable, MADRIGAL, Want, is_boss_class,
+};
 use flyff_bot::playerbots::names::personality;
 use flyff_e2e::TestServer;
 use flyff_e2e::rig::{Rig, gm, run_test};
@@ -39,9 +41,12 @@ fn v6_flaris() {
 /// two below; a noob its level to two below, mostly below.
 fn check_bands(t: &HuntingTable) -> Result<()> {
     use flyff_bot::playerbots::names::Kind;
+    // levels 7-10 lead into the fields with a giant in them (Pukepuke, Peakyturtle, Demian): a pick of the three kinds must land there
+    // (the giant's weight once kept every bot out of them: the user's world, 2026-12-04)
+    let mut giant_fields = 0;
     for kind in [Kind::Noob, Kind::Casual, Kind::Pro] {
         let p = (0..100).map(personality).find(|p| p.kind == kind).unwrap();
-        for level in [3u32, 5, 8, 12, 16] {
+        for level in [3u32, 5, 7, 8, 9, 10, 12, 16] {
             let w = Want {
                 world: MADRIGAL,
                 from: FLARIS_START,
@@ -66,8 +71,19 @@ fn check_bands(t: &HuntingTable) -> Result<()> {
                 "{kind:?} level {level}: a ground of level {}",
                 g.level
             );
+            if (7..=10).contains(&level)
+                && t.bosses_near(g.world, g.area.centre(), BOSS_NEAR_M)
+                    .next()
+                    .is_some()
+            {
+                giant_fields += 1;
+            }
         }
     }
+    ensure!(
+        giant_fields >= 2,
+        "only {giant_fields} picks at levels 7-10 in a field with a giant"
+    );
     Ok(())
 }
 
