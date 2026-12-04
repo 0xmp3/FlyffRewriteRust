@@ -45,3 +45,50 @@ WorldDialog.txt	-	true taht I	true that I	spelling
 WorldDialog.txt	-	Wiil you	Will you	spelling
 WorldDialog.txt	-	lot of monters	lot of monsters	spelling
 WorldDialog.txt	-	plrease come	please come	spelling
+# ---- batch 2 (2026-12-05): UI texts (textClient, resData). Where V15 rewrote the same message, its wording ----
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000021	Messanger	Messenger	spelling (TID_APP_MESSENGER)
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000145	Resault	Result	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000145	Surviver	Survivor	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000156	LoadeStar	LodeStar	spelling (LodeLight in the same line)
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000220	Karma point has been reduced	Karma points have been reduced	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000317	refuse to duel	refused to duel	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000383	on trading	while trading	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000403	postion	position	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000405	start with number	start with a number	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000436	connect the game	connect to the game	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000444	The play is	That player is	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000450	The name is too long.  Please	That name is too long. Please	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000482	Mecernary	Mercenary	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000562	cut a existing connection.	cut the existing connection?	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000705	recive	receive	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000891	Cancell	Cancel	spelling (TID_APP_REMOVEQUEST)
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000910	Groung	Ground	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000963	before use the skill	before using the skill	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000978	be On %s quest	be on the %s quest	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001023	Only Criminal can	Only criminals can	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001146	Consumpton	Consumption	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001160	crimainal	criminal	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001232	Congratulation,	Congratulations,	V15
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001303	event arean	event arena	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001431	a application	an application	grammar
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001432	a application	an application	grammar
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002460	fasion	fashion	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002576	unkown	unknown	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002636	scholl	school	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002650	upgarding	upgrading	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002651	upgarding	upgrading	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002652	upgarding	upgrading	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002654	accordign	according	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002654	exchance	exchange	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002697	secounds	seconds	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002747	Conglatulation	Congratulations	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002752	Delicous	Delicious	spelling
+resData.txt.txt	IDS_RESDATA_INC_002552	Registrer	Register	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_000081	leadr	leader	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_000141	off-line statue, you cannot see the messenge	off-line status, you cannot see the messages	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_000472	Creat Cloak	Create Cloak	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_000986	Propoce	Propose	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_001012	Maxium	Maximum	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_001026	Maxium	Maximum	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_001247	Messager	Messenger	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_001249	Messager	Messenger	spelling
