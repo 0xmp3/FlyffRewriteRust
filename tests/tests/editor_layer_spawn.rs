@@ -1,7 +1,7 @@
 //! The editor's first full loop reaches the game (`notes/editor-tools.md`, step 3): `flyff-editor`'s `respawn_edit`
 //! moves the Small Aibatt respawn west of Flaris into the town centre, saved into a temporary editor layer; a v6
 //! server started with `paths.editor_dir` on that layer spawns them there, a server without it does not. Lockstep
-//! v6, seconds. Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME` (only read: the layer is a temporary folder).
+//! v6, seconds. `edited_npc_stands_in_game` does the same for an NPC moved with `npc_edit` (step 5). Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME` (only read: the layer is a temporary folder).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -108,6 +108,76 @@ fn edited_respawn_spawns_in_game() {
         println!("with the layer: {with}, without: {without}");
         ensure!(with >= 5, "the edited respawn did not spawn at the target");
         ensure!(without == 0, "Small Aibatts at the target without the edit");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Step 5: `npc_edit` moves Juria (Flaris) 20 m east and turns her, in a layer under `home`; returns the layer's
+/// `data/` folder, her old and her new position.
+fn move_juria(home: &Path) -> Result<(PathBuf, [f32; 3], [f32; 3])> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let f = call(&t, "find", json!({"text": "Juria"}))?;
+    let j = &f["npcs_and_ctrls"][0];
+    ensure!(j["character_key"] == "MaFl_Juria", "unexpected NPC {j}");
+    let old: [f32; 3] = serde_json::from_value(j["pos"].clone())?;
+    let new = [old[0] + 20.0, old[1], old[2]];
+    let out = call(
+        &t,
+        "npc_edit",
+        json!({"id": j["id"], "pos": new, "angle": 90, "save": true}),
+    )?;
+    println!("editor: {} -> {}", out["before"], out["after"]);
+    ensure!(out["saved"]["first_edit"] == true, "not saved: {out}");
+    Ok((layer.data_dir(), old, new))
+}
+
+#[test]
+fn edited_npc_stands_in_game() {
+    let home = tempfile::tempdir().unwrap();
+    let (data, old, new) = move_juria(home.path()).unwrap();
+    run_test(120, async move {
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(data.display().to_string()),
+            ));
+        })
+        .await?;
+        let mut b = rig.bot(0).await?;
+        b.expect_teleport();
+        gm(
+            &mut b,
+            &format!("teleport 1 {:.0} {:.0}", new[0], new[2] + 10.0),
+            60,
+        )
+        .await?;
+        b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        b.run_frames(120).await?;
+        let juria = b
+            .npcs_in_view()
+            .into_iter()
+            .find(|n| n.key == "MaFl_Juria")
+            .context("Juria is not in view")?;
+        let d_new = ((juria.pos.x - new[0]).powi(2) + (juria.pos.z - new[2]).powi(2)).sqrt();
+        let d_old = ((juria.pos.x - old[0]).powi(2) + (juria.pos.z - old[2]).powi(2)).sqrt();
+        println!(
+            "Juria at {:?}: {d_new:.2} m from the edit, {d_old:.2} m from the original",
+            juria.pos
+        );
+        ensure!(d_new < 0.5, "Juria is not where the edit put her");
         Ok(())
     })
     .unwrap();

@@ -1,7 +1,8 @@
 // The editor page (`editor.html`, step 4 of `Documents/Flyff/notes/editor-tools.md`): the game's 3D world with the
 // respawns drawn on the ground, click to select one, a properties panel, and the spawn edit with the mouse (drag a
-// corner handle to resize, drag inside the rect to move it, Shift + click to put the spawn position). Every edit is a dry
-// run first (the program answers the line before and after); Save writes it into the profile's editor layer.
+// corner handle to resize, drag inside the rect to move it, Shift + click to put the spawn position). Step 5 adds the NPCs
+// and ctrls of the `.dyo` (pink and cyan posts): click one, drag it, Shift + click to put it, its yaw in the panel. Every
+// edit is a dry run first (the program answers the before and after); Save writes it into the profile's editor layer.
 //
 // Two servers: the profile's game server (the data and the renderer's files, as for the game) and the editor program
 // (`flyff-editor --http 5390`: the queries and the edits). The page decides nothing itself: the program validates.
@@ -13,6 +14,8 @@ import './editor.css';
 import {
   EditorApi,
   EditorApiError,
+  type Npc,
+  type NpcChange,
   type Profile,
   type Region,
   type Respawn,
@@ -49,6 +52,7 @@ type Drag =
       rect: Rect;
       pos: readonly [number, number, number];
     }
+  | { kind: 'npc'; dx: number; dz: number }
   | { kind: 'pan'; lastX: number; lastY: number; moved: boolean }
   | { kind: 'turn'; lastX: number; lastY: number };
 
@@ -83,6 +87,9 @@ class EditorPage {
   private regions: Region[] = [];
   private selected: Respawn | null = null;
   private draft: Draft | null = null;
+  private npcs: Npc[] = [];
+  private selectedNpc: Npc | null = null;
+  private npcDraft: { pos: [number, number, number]; angle: number } | null = null;
   private drag: Drag | null = null;
   private dirtyOverlay = true;
   private lastDrape = 0;
@@ -94,6 +101,7 @@ class EditorPage {
   // the panels
   private readonly status = el('div', { class: 'status' });
   private readonly list = el('div', { class: 'list' });
+  private readonly npcList = el('div', { class: 'list' });
   private readonly props = el('div', { class: 'props' });
   private readonly layerBox = el('div', { class: 'layer' });
   private readonly worldSelect = el('select');
@@ -149,12 +157,15 @@ class EditorPage {
       el('label', { class: 'check' }, regions, ' show regions'),
       el('h2', {}, 'Respawns around the view'),
       this.list,
+      el('h2', {}, 'NPCs and ctrls around the view'),
+      this.npcList,
       el('h2', {}, 'Editor layer'),
       this.layerBox,
       el(
         'p',
         { class: 'help' },
-        'Click a rect to select. Drag a corner to resize, drag inside to move, Shift + click to set the position. ' +
+        'Click a rect or an NPC post to select. Drag a corner to resize, drag inside a rect or an NPC to move, ' +
+          'Shift + click to set the position. ' +
           'Left drag pans, right drag turns, wheel zooms, WASD / arrows pan, Q / E turn, Esc drops the draft.',
       ),
     );
@@ -188,14 +199,119 @@ class EditorPage {
       }),
     );
     if (items.length === 0) this.list.append(el('p', { class: 'help' }, 'none here'));
+    const npcs = [...this.npcs].sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
+    this.npcList.replaceChildren(
+      ...npcs.map((n) => {
+        const row = el(
+          'button',
+          { class: `row ${n.type}${n.id === this.selectedNpc?.id ? ' sel' : ''}` },
+          n.name,
+          el('span', { class: 'id' }, `#${String(n.id)}`),
+        );
+        row.addEventListener('click', () => {
+          this.selectNpc(n);
+          this.cam.moveTo(n.pos[0], n.pos[2]);
+        });
+        return row;
+      }),
+    );
+    if (npcs.length === 0) this.npcList.append(el('p', { class: 'help' }, 'none here'));
+  }
+
+  /** The edit buttons of the right panel: `changed` enables them. */
+  private editButtons(
+    changed: boolean,
+    submit: (save: boolean) => Promise<void>,
+    discard: () => void,
+  ): HTMLElement {
+    const check = el('button', {}, 'Check (dry run)');
+    const save = el('button', { class: 'primary' }, 'Save to layer');
+    const drop = el('button', {}, 'Discard');
+    check.addEventListener('click', () => void submit(false));
+    save.addEventListener('click', () => void submit(true));
+    drop.addEventListener('click', () => {
+      discard();
+      this.dirtyOverlay = true;
+      this.renderProps();
+    });
+    for (const b of [check, save, drop]) b.toggleAttribute('disabled', !changed);
+    return el('div', { class: 'buttons' }, check, save, drop);
+  }
+
+  private renderNpcProps(n: Npc, diff?: unknown, error?: string): void {
+    const d = this.npcDraft ?? { pos: [...n.pos], angle: n.angle };
+    const num = (
+      label: string,
+      value: number,
+      set: (v: number) => void,
+      step = '0.01',
+    ): HTMLElement => {
+      const input = el('input', { type: 'number', step, value: String(value) });
+      input.addEventListener('change', () => {
+        const v = Number(input.value);
+        if (!Number.isFinite(v)) return;
+        this.npcDraft ??= { pos: [n.pos[0], n.pos[1], n.pos[2]], angle: n.angle };
+        set(v);
+        this.dirtyOverlay = true;
+        this.renderProps();
+      });
+      return el('label', {}, el('span', {}, label), input);
+    };
+    const changes = this.npcChanges();
+    const changed = Object.keys(changes).length > 0;
+    const out: Node[] = [
+      el('h2', {}, n.name),
+      el('p', { class: 'meta' }, `${n.type} #${String(n.id)} of the world's .dyo`),
+      el('h3', {}, 'Position'),
+      el(
+        'div',
+        { class: 'grid3' },
+        ...(['x', 'y', 'z'] as const).map((label, i) =>
+          num(label, Math.round((d.pos[i] ?? 0) * 100) / 100, (v) => {
+            if (this.npcDraft) this.npcDraft.pos[i] = v;
+          }),
+        ),
+      ),
+      num(
+        'yaw (degrees)',
+        Math.round(d.angle * 100) / 100,
+        (v) => {
+          if (this.npcDraft) this.npcDraft.angle = v;
+        },
+        '1',
+      ),
+      this.editButtons(
+        changed,
+        (save) => this.submitNpc(save),
+        () => {
+          this.npcDraft = null;
+        },
+      ),
+      el(
+        'p',
+        { class: 'help' },
+        changed ? `Changed: ${Object.keys(changes).join(', ')}` : 'No changes.',
+      ),
+    ];
+    if (error) out.push(el('pre', { class: 'error' }, error));
+    if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
+    this.props.replaceChildren(...out);
   }
 
   private renderProps(diff?: unknown, error?: string): void {
+    if (this.selectedNpc) {
+      this.renderNpcProps(this.selectedNpc, diff, error);
+      return;
+    }
     const r = this.selected;
     if (!r) {
       this.props.replaceChildren(
         el('h2', {}, 'Nothing selected'),
-        el('p', { class: 'help' }, 'Click a spawn rect on the ground or a row of the list.'),
+        el(
+          'p',
+          { class: 'help' },
+          'Click a spawn rect or an NPC on the ground, or a row of a list.',
+        ),
       );
       return;
     }
@@ -218,18 +334,7 @@ class EditorPage {
       return el('label', {}, el('span', {}, label), input);
     };
     const changes = this.changes();
-    const check = el('button', {}, 'Check (dry run)');
-    const save = el('button', { class: 'primary' }, 'Save to layer');
-    const discard = el('button', {}, 'Discard');
-    check.addEventListener('click', () => void this.submit(false));
-    save.addEventListener('click', () => void this.submit(true));
-    discard.addEventListener('click', () => {
-      this.draft = null;
-      this.dirtyOverlay = true;
-      this.renderProps();
-    });
     const none = Object.keys(changes).length === 0;
-    for (const b of [check, save, discard]) b.toggleAttribute('disabled', none);
     const out: Node[] = [
       el('h2', {}, r.what),
       el(
@@ -271,7 +376,13 @@ class EditorPage {
           ),
         ),
       ),
-      el('div', { class: 'buttons' }, check, save, discard),
+      this.editButtons(
+        !none,
+        (save) => this.submit(save),
+        () => {
+          this.draft = null;
+        },
+      ),
       el(
         'p',
         { class: 'help' },
@@ -331,7 +442,7 @@ class EditorPage {
         this.cam.target[0],
         this.cam.target[2],
       ])) as Record<string, unknown> | null;
-      const hits: { label: string; x: number; z: number; respawn?: Respawn }[] = [];
+      const hits: { label: string; x: number; z: number; respawn?: Respawn; npc?: Npc }[] = [];
       const take = (list: unknown, label: (o: Record<string, unknown>) => string): void => {
         if (!Array.isArray(list)) return;
         for (const o of list as Record<string, unknown>[]) {
@@ -351,7 +462,24 @@ class EditorPage {
             typeof o['id'] === 'number' && Array.isArray(rect)
               ? (o as unknown as Respawn)
               : undefined;
-          hits.push({ label: label(o), x, z, ...(respawn ? { respawn } : {}) });
+          // an NPC or ctrl hit (`dyo_json`: type "mover" for an NPC): a click selects it
+          const npc =
+            !respawn && typeof o['id'] === 'number' && Array.isArray(p) && p.length >= 3
+              ? ({
+                  id: o['id'],
+                  name: typeof o['name'] === 'string' ? o['name'] : '?',
+                  type: o['type'] === 'mover' ? 'npc' : String(o['type']),
+                  pos: [p[0] ?? 0, p[1] ?? 0, p[2] ?? 0],
+                  angle: typeof o['angle'] === 'number' ? o['angle'] : 0,
+                } satisfies Npc)
+              : undefined;
+          hits.push({
+            label: label(o),
+            x,
+            z,
+            ...(respawn ? { respawn } : {}),
+            ...(npc ? { npc } : {}),
+          });
         }
       };
       const name = (o: Record<string, unknown>): string => {
@@ -371,6 +499,7 @@ class EditorPage {
           b.addEventListener('click', () => {
             this.cam.moveTo(h.x, h.z);
             if (h.respawn) this.select(h.respawn);
+            if (h.npc) this.selectNpc(h.npc);
           });
           return b;
         }),
@@ -398,6 +527,9 @@ class EditorPage {
     }
     this.selected = null;
     this.draft = null;
+    this.selectedNpc = null;
+    this.npcDraft = null;
+    this.npcs = [];
     this.findOut.replaceChildren();
     this.respawns = [];
     this.regions = [];
@@ -435,8 +567,52 @@ class EditorPage {
     return c;
   }
 
+  /** The placement fields of the NPC draft that differ from the selected NPC (the arguments of `npc_edit`). */
+  private npcChanges(): NpcChange {
+    const n = this.selectedNpc;
+    const d = this.npcDraft;
+    if (!n || !d) return {};
+    const c: NpcChange = {};
+    if (d.pos.some((v, i) => Math.abs(v - (n.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
+    if (Math.abs(d.angle - n.angle) > 0.005) c.angle = d.angle;
+    return c;
+  }
+
+  private selectNpc(n: Npc): void {
+    if (n.id !== this.selectedNpc?.id) this.npcDraft = null;
+    this.selectedNpc = n;
+    this.selected = null;
+    this.draft = null;
+    this.dirtyOverlay = true;
+    this.renderList();
+    this.renderProps();
+  }
+
+  private async submitNpc(save: boolean): Promise<void> {
+    const n = this.selectedNpc;
+    if (!n) return;
+    const c = this.npcChanges();
+    if (Object.keys(c).length === 0) return;
+    try {
+      const out = await this.api.npcEdit(this.worldId, n.id, c, save);
+      if (save) {
+        this.npcDraft = null;
+        this.areaCentre = null;
+        this.setStatus(
+          `saved ${n.name} (#${String(n.id)}) to the editor layer; restart the game server to see it in game`,
+        );
+        void this.refreshLayer();
+      }
+      this.renderProps(out);
+    } catch (e) {
+      this.renderProps(undefined, e instanceof EditorApiError ? e.message : errText(e));
+    }
+  }
+
   private select(r: Respawn | null): void {
     if (r?.id !== this.selected?.id) this.draft = null;
+    this.selectedNpc = null;
+    this.npcDraft = null;
     this.selected = r;
     this.dirtyOverlay = true;
     this.renderList();
@@ -484,13 +660,18 @@ class EditorPage {
       this.areaCentre = centre;
       this.respawns = out.respawns;
       this.regions = out.regions;
+      this.npcs = out.npcs;
+      if (this.selectedNpc) {
+        const id = this.selectedNpc.id;
+        this.selectedNpc = this.npcs.find((n) => n.id === id) ?? this.selectedNpc;
+      }
       if (this.selected) {
         const id = this.selected.id;
         this.selected = this.respawns.find((r) => r.id === id) ?? this.selected;
       }
       this.dirtyOverlay = true;
       this.renderList();
-      if (!this.draft) this.renderProps();
+      if (!this.draft && !this.npcDraft) this.renderProps();
     } catch (e) {
       this.setStatus(errText(e), true);
       this.areaCentre = centre; // do not hammer a program that is down
@@ -537,6 +718,26 @@ class EditorPage {
       }
       if (e.button !== 0) return;
       const g = this.groundAt(e);
+      const n = this.selectedNpc;
+      if (g && n) {
+        const at = this.npcDraft?.pos ?? n.pos;
+        if (e.shiftKey) {
+          this.npcDraft ??= { pos: [n.pos[0], n.pos[1], n.pos[2]], angle: n.angle };
+          this.npcDraft.pos = [g[0], g[1], g[2]].map((v) => Math.round(v * 100) / 100) as [
+            number,
+            number,
+            number,
+          ];
+          this.dirtyOverlay = true;
+          this.renderProps();
+          return;
+        }
+        if (Math.hypot(g[0] - at[0], g[2] - at[2]) <= this.handleSize() * 1.6) {
+          this.npcDraft ??= { pos: [n.pos[0], n.pos[1], n.pos[2]], angle: n.angle };
+          this.drag = { kind: 'npc', dx: at[0] - g[0], dz: at[2] - g[2] };
+          return;
+        }
+      }
       if (g && this.selected) {
         const rect = this.draft?.rect ?? this.selected.rect;
         if (e.shiftKey) {
@@ -589,6 +790,14 @@ class EditorPage {
         this.cam.pan(-dx * k, dy * k);
         d.lastX = e.clientX;
         d.lastY = e.clientY;
+      } else if (d.kind === 'npc') {
+        const g = this.groundAt(e);
+        if (g && this.npcDraft) {
+          const x = Math.round((g[0] + d.dx) * 100) / 100;
+          const z = Math.round((g[2] + d.dz) * 100) / 100;
+          this.npcDraft.pos = [x, Math.round(this.world.height(x, z) * 100) / 100, z];
+          this.dirtyOverlay = true;
+        }
       } else if (d.kind === 'corner') {
         const g = this.groundAt(e);
         if (g && this.draft) {
@@ -610,6 +819,10 @@ class EditorPage {
       const d = this.drag;
       this.drag = null;
       if (!d) return;
+      if (d.kind === 'npc') {
+        this.renderProps();
+        return;
+      }
       if (d.kind === 'corner' || d.kind === 'move') {
         // the corner drag keeps the handle's height: put the position's y on the ground when it moved with the rect
         if (this.draft && d.kind === 'move')
@@ -620,7 +833,20 @@ class EditorPage {
       }
       if (d.kind === 'pan' && !d.moved && e.button === 0) {
         const g = this.groundAt(e);
-        if (g) this.select(pickRect(this.respawns, g[0], g[2]));
+        if (!g) return;
+        // an NPC post near the click wins over the rect around it
+        const r = this.handleSize() * 1.2;
+        let best: Npc | null = null;
+        let bestD = r;
+        for (const n of this.npcs) {
+          const dd = Math.hypot(n.pos[0] - g[0], n.pos[2] - g[2]);
+          if (dd <= bestD) {
+            best = n;
+            bestD = dd;
+          }
+        }
+        if (best) this.selectNpc(best);
+        else this.select(pickRect(this.respawns, g[0], g[2]));
       }
     });
     c.addEventListener(
@@ -636,6 +862,7 @@ class EditorPage {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === 'Escape') {
         this.draft = null;
+        this.npcDraft = null;
         this.dirtyOverlay = true;
         this.renderProps();
         return;
@@ -706,6 +933,9 @@ class EditorPage {
           draft: this.draft,
           showRegions: this.showRegions,
           handle: this.handleSize(),
+          npcs: this.npcs,
+          selectedNpc: this.selectedNpc?.id ?? null,
+          npcDraft: this.npcDraft,
         },
         (x, z) => this.world.height(x, z),
       );

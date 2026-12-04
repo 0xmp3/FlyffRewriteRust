@@ -29,10 +29,21 @@ export interface Region {
   readonly title?: string;
 }
 
-export interface NpcShort {
-  readonly name?: string;
-  readonly pos?: readonly [number, number, number];
-  readonly [key: string]: unknown;
+/** An NPC or ctrl of the world's `.dyo` as `area` lists it (`dyo_short`); `id` is its place in the `.dyo`, the handle of `npc_edit`. */
+export interface Npc {
+  readonly id: number;
+  readonly name: string;
+  /** `npc` (a mover with a character key), `ctrl`, ... */
+  readonly type: string;
+  readonly pos: readonly [number, number, number];
+  /** Yaw in degrees. */
+  readonly angle: number;
+}
+
+/** The changed placement of an NPC or ctrl (absent = unchanged). */
+export interface NpcChange {
+  pos?: [number, number, number];
+  angle?: number;
 }
 
 /** A world folder as `worlds` lists it; `ids` are the world ids that use the folder. */
@@ -111,7 +122,7 @@ export class EditorApi {
   async area(
     world: number,
     box: readonly [number, number, number, number],
-  ): Promise<{ respawns: Respawn[]; regions: Region[]; npcs: NpcShort[] }> {
+  ): Promise<{ respawns: Respawn[]; regions: Region[]; npcs: Npc[] }> {
     const out = (await this.call('area', {
       world,
       x0: box[0],
@@ -120,7 +131,7 @@ export class EditorApi {
       z1: box[3],
       types: ['respawns', 'regions', 'npcs'],
       limit: 500,
-    })) as { respawns?: Respawn[]; regions?: Region[]; npcs_and_ctrls?: NpcShort[] } | null;
+    })) as { respawns?: Respawn[]; regions?: Region[]; npcs_and_ctrls?: Npc[] } | null;
     return {
       respawns: out?.respawns ?? [],
       regions: out?.regions ?? [],
@@ -135,6 +146,11 @@ export class EditorApi {
   /** A dry run (`save` false) or the save of a respawn edit; answers the program's diff. */
   respawnEdit(world: number, id: number, change: RespawnChange, save: boolean): Promise<unknown> {
     return this.call('respawn_edit', { world, id, ...change, save });
+  }
+
+  /** A dry run (`save` false) or the save of an NPC's / ctrl's new placement. */
+  npcEdit(world: number, id: number, change: NpcChange, save: boolean): Promise<unknown> {
+    return this.call('npc_edit', { world, id, ...change, save });
   }
 
   layerList(): Promise<unknown> {

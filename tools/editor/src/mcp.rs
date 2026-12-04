@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `npc_edit` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -109,6 +109,17 @@ pub fn tool_list() -> Value {
                 "time": {"type": "integer", "description": "Respawn time in seconds."},
                 "aggressive": {"type": "integer", "description": "How many of them attack first (m_nMaxAttackNum)."},
                 "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Spawn area [x1, z1, x2, z2] in world metres."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "npc_edit",
+            "description": "Move or turn one NPC or ctrl (door, chest, trigger) of a world's .dyo: its position and / or its yaw. `id` is the record's id from point, area or find (NPCs and ctrls carry it). Without save=true it is a dry run: the answer shows the placement before and after and writes nothing. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw and position bytes change. The game server reads the layer at start: restart it to see the edit in game.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The NPC's or ctrl's id (its place in the .dyo) from point, area or find."},
+                "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres (y: the height it stands at)."},
+                "angle": {"type": "number", "description": "Yaw in degrees (0 to 360)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -227,6 +238,20 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
             return Ok(text(edit::respawn_edit(t, profile, &world, id, &e, save)?));
+        }
+        "npc_edit" => {
+            let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
+            let e = edit::PlacementEdit {
+                pos: if a.get("pos").is_some() {
+                    Some(vec3(a, "pos")?)
+                } else {
+                    None
+                },
+                angle: opt_num(a, "angle"),
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(edit::npc_edit(t, profile, &world, id, e, save)?));
         }
         "layer" => {
             let action = a
