@@ -1,6 +1,7 @@
 //! The playerbots' first strategy, grinding, on a real-time v6 server: the host creates the accounts and characters, the bots find
 //! monsters, kill them, spend their stat points; after a restart of the server over the same home they are the same characters again.
-//! Needs `FLYFF_RESOURCE` (the v6 client data) and `FLYFF_V6_HOME`. Real time: about a minute.
+//! Needs `FLYFF_RESOURCE` (the v6 client data) and `FLYFF_V6_HOME`; the V15 run also `FLYFF_V15_RESOURCE` (`FLYFF_V15_HOME`: `.dev`).
+//! Real time: about two minutes each.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,8 +12,8 @@
 
 use anyhow::{Result, ensure};
 use flyff_bot::playerbots::{Host, HostConfig};
-use flyff_e2e::TestServer;
 use flyff_e2e::rig::Rig;
+use flyff_e2e::{TestServer, TestServerOptions};
 use flyff_server::runtime::TickDriverKind;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -42,14 +43,23 @@ fn wait(secs: u64, what: &str, mut ok: impl FnMut() -> bool) -> Result<()> {
 }
 
 #[test]
-fn grind_and_come_back() {
-    run().unwrap();
+fn v6_grind_and_come_back() {
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    run(opts).unwrap();
 }
 
-fn run() -> Result<()> {
+/// The same on V15 (one bot module for both profiles); skipped without `FLYFF_V15_RESOURCE`.
+#[test]
+fn v15_grind_and_come_back() {
+    match Rig::v15_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap() {
+        Some(opts) => run(opts).unwrap(),
+        None => println!("skipped: FLYFF_V15_RESOURCE is not set"),
+    }
+}
+
+fn run(opts: TestServerOptions) -> Result<()> {
     let t = Instant::now();
     let mark = |what: &str| println!("{:6.1}s  {what}", t.elapsed().as_secs_f64());
-    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime)?;
     let server = TestServer::start(opts.clone())?;
     mark("the server is up");
 
@@ -60,7 +70,7 @@ fn run() -> Result<()> {
     })?;
     mark("every bot is in the world");
     let mut last = Instant::now();
-    wait(90, "a kill per bot", || {
+    wait(150, "a kill per bot", || {
         if last.elapsed() > Duration::from_secs(10) {
             last = Instant::now();
             println!(

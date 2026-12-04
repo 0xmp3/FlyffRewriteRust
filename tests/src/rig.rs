@@ -115,6 +115,38 @@ impl Rig {
         Ok(opts)
     }
 
+    /// The options of a V15 test server: the data of `FLYFF_V15_RESOURCE`, the profile's `config.env`, the overrides of `FLYFF_V15_HOME`
+    /// (`.dev`, only read). `None` when `FLYFF_V15_RESOURCE` is not set (the V15 tests are then skipped).
+    pub fn v15_options(
+        change: impl FnOnce(&mut TestServerOptions),
+    ) -> Result<Option<TestServerOptions>> {
+        let Some(resource) = std::env::var_os("FLYFF_V15_RESOURCE").map(PathBuf::from) else {
+            return Ok(None);
+        };
+        let home =
+            std::env::var_os("FLYFF_V15_HOME").map_or_else(|| repo().join(".dev"), PathBuf::from);
+        let text = |p: PathBuf| toml::Value::String(p.display().to_string());
+        let mut opts = TestServerOptions::lockstep(crate::PackKind::Real);
+        opts.resource_dir = Some(resource);
+        opts.env = profile_env(&repo().join("profiles/retail-v15/config.env"))?;
+        opts.config_overrides.extend([
+            (
+                "paths.overrides_dir".to_owned(),
+                text(home.join("overrides")),
+            ),
+            (
+                "paths.npc_scripts_dir".to_owned(),
+                text(repo().join("content/npc")),
+            ),
+            (
+                "paths.cache_dir".to_owned(),
+                text(std::path::absolute(repo().join("target/e2e/v15-cache"))?),
+            ),
+        ]);
+        change(&mut opts);
+        Ok(Some(opts))
+    }
+
     /// Stops the server (everything saved), so that another [`Rig`] can run over the same `home`. The bots must be gone.
     pub fn stop(self) -> Result<()> {
         let Rig { server, group, .. } = self;
