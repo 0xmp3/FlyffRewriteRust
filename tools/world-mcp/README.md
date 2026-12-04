@@ -27,12 +27,24 @@ Coordinates are world metres: `x` east, `z` north, `y` up. `world` is an id (`1`
 | Tool | Answers |
 | --- | --- |
 | `worlds` | the loadable worlds: ids, folder, size, MPU, continents, region and respawn counts |
-| `point` | at `(x, z)` (and `y`): terrain height and attribute, water, every surface straight down (roofs, bridges, rocks, ground) with its object, slope and normal; the continent, regions and respawn areas; static objects within `radius` (model, position, scale, collision box); NPCs and ctrls nearby. With `y`: `full_height` (what a mover at y stands on), `under_height`, `over_height` |
-| `area` | a box `[x0, z0, x1, z1]` (at most 2 x 2 km): terrain min / max / mean, objects, NPCs and ctrls, respawns, regions, continents |
+| `point` | at `(x, z)` (and `y`): terrain height and attribute, the top surface (never below the terrain), water, every surface straight down with its object and slope (absolute heights); the continent, regions and respawn areas; static objects within `radius` and NPCs / ctrls nearby (short entries; `detail: "full"` for whole records). With `y`: `full_height` (the engine's: what a mover at y stands on), `under_height`, `over_height`, whether y is below the terrain or inside a collision box |
+| `area` | a box `[x0, z0, x1, z1]` (at most 2 x 2 km): terrain min / max / mean, objects summed up per model (`detail: "full"`: each, nearest the centre first), NPCs and ctrls, respawns, regions, continents. `types`, `colliding_only`, `model`, `limit` |
 | `ray` | the first terrain or static hit from `from` to `to`, with distance, normal, slope and object (doors and other ctrls are dynamic and not included) |
-| `line` | a height profile on the ground: terrain, top surface and attribute every `step` metres |
-| `find` | NPCs / ctrls, monster respawns, places and object models by name |
-| `map` | a top-down PNG (centre, `size` m, `pixels`), shaded by height, with collision boxes, blocked terrain, water, continents, regions, numbered respawns and NPCs, a grid and numbered `marks`; returns the image, a legend and the file path |
+| `line` | a height profile on the ground: terrain, top surface, attribute and the top's object every `step` metres; the largest rise and drop |
+| `find` | towns (revival keys with their lodestar point; "Flarine" finds flaris), NPCs / ctrls (with the field that matched, name hits first), monster respawns, places (continents with bounds) and object models by name; `near: [x, z]` sorts nearest first |
+| `map` | a top-down PNG (centre, `size` m, `pixels`), shaded by height, with collision boxes (`boxes`, `highlight`), blocked terrain, water and the cloud sea, continents, regions (R1...), numbered respawns and NPCs (labels that would cover others are left out), a grid with coordinates, a scale bar and lettered `marks`; returns the image, a legend and the file path |
+
+A buried object (a rock foot under the ground) makes the engine's `GetFullHeight` answer below the terrain; the tools
+show the top as the max of the two and keep the engine value under `from_y`.
+
+## The web viewer
+
+`flyff-world-mcp --http 5390` serves http://127.0.0.1:5390/ (local only): the same map with pan (drag), zoom (wheel)
+and a click that shows what `point` answers, a search box over `find` (a hit centres the map), the world list, and
+the profile, height and box switches. The state is in the URL hash. Read only; it calls the same code as the MCP
+(`POST /api/<tool>` with the tool's arguments). The page is `src/viewer.html`, compiled into the binary. Run it from a copy
+(`target/world-mcp/flyff-world-viewer.exe`, as `Documents/Flyff/.claude/launch.json` does) so a running viewer never
+locks the build.
 
 ## Build, install, register
 
@@ -41,8 +53,9 @@ cargo build --profile fasttest -p flyff-world-mcp
 cp target/fasttest/flyff-world-mcp.exe target/world-mcp/flyff-world-mcp.exe   # Claude Code runs this copy
 ```
 
-Claude Code holds the copy open while it runs the server, so a rebuild never fails on a locked file; copy again and
-restart the session (or `/mcp`) to take a new build. Registered in `Documents/Flyff/.mcp.json` as `flyff-world`.
+Claude Code holds the copy open while it runs the server, so a rebuild never fails on a locked file. To install a new
+build while a session runs it: Windows lets a running exe be renamed, so move the old copy aside
+(`flyff-world-mcp-old.exe`), copy the new one in, and start a new session (or `/mcp`). Registered in `Documents/Flyff/.mcp.json` as `flyff-world`.
 
 By hand, without MCP:
 

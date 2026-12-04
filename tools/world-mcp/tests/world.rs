@@ -125,3 +125,109 @@ fn flaris_raised_spot_is_the_rock_maflre01() {
     let bytes = std::fs::read(&file).unwrap();
     assert_eq!(&bytes[..4], b"\x89PNG");
 }
+
+/// The fixes of the live test (2026-12-05): the top surface never below the terrain, no level -1, a short `area`,
+/// `find` ranking and towns, the map's letters.
+#[test]
+fn live_test_findings_are_fixed() {
+    if !v6_present() {
+        return;
+    }
+    let t = tools();
+    // 1. a buried object no longer makes the top surface lower than the terrain (was 104.79 under 105)
+    let p = call(&t, "point", json!({"x": 6850, "z": 3330}));
+    let (terrain, top) = (
+        p["terrain_height"].as_f64().unwrap(),
+        p["top_surface_height"].as_f64().unwrap(),
+    );
+    assert!(top >= terrain, "top {top} below terrain {terrain}");
+    let l = call(
+        &t,
+        "line",
+        json!({"x0": 6820, "z0": 3330, "x1": 6880, "z1": 3330, "step": 2}),
+    );
+    for r in l["rows"].as_array().unwrap() {
+        assert!(r[4].as_f64().unwrap() >= r[3].as_f64().unwrap(), "row {r}");
+    }
+    assert!(
+        l["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r[6] == "MaFlRe01"),
+        "the rock names its rows"
+    );
+    // 2. no respawn level 4294967295
+    let a = call(
+        &t,
+        "area",
+        json!({"x0": 6900, "z0": 3200, "x1": 7000, "z1": 3300, "types": ["respawns"]}),
+    );
+    let text = a.to_string();
+    assert!(!text.contains("4294967295"), "{text}");
+    assert!(a.get("objects").is_none(), "types limits the sections");
+    // 3. a 100 m town box sums up its objects
+    let a = call(
+        &t,
+        "area",
+        json!({"x0": 6920, "z0": 3280, "x1": 7020, "z1": 3380}),
+    );
+    let len = a.to_string().len();
+    println!(
+        "area summary: {len} characters, {} objects",
+        a["objects"]["total"]
+    );
+    assert!(len < 15_000, "area answer {len} characters");
+    assert!(a["objects"]["by_model"].as_array().unwrap().len() > 3);
+    let a = call(
+        &t,
+        "area",
+        json!({"x0": 6920, "z0": 3280, "x1": 7020, "z1": 3380, "detail": "full", "colliding_only": true, "limit": 5, "types": ["objects"]}),
+    );
+    let list = a["objects"]["nearest_centre_first"].as_array().unwrap();
+    assert_eq!(list.len(), 5);
+    assert!(list.iter().all(|o| !o["collision_box"].is_null()));
+    let d: Vec<f64> = list.iter().map(|o| o["dist"].as_f64().unwrap()).collect();
+    assert!(d.windows(2).all(|w| w[0] <= w[1]), "nearest first: {d:?}");
+    // find: name hits first, the matched field, the town by its players' name
+    let f = call(&t, "find", json!({"text": "Juria"}));
+    let npcs = f["npcs_and_ctrls"].as_array().unwrap();
+    assert!(
+        npcs[0]["matched"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m == "name")
+    );
+    assert!(
+        npcs.iter().any(|n| n["matched"] == json!(["mover"])),
+        "the body-model matches stay, marked"
+    );
+    let f = call(&t, "find", json!({"text": "Flarine", "near": [6968, 3328]}));
+    assert_eq!(f["towns"][0]["town"], "flaris", "{f}");
+    assert!(
+        f["places"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["continent"]["name"] == "Flaris")
+    );
+    // the map: letters for marks, numbered regions, the cloud sea is not hatched land
+    let c = mcp::call_tool(
+        &t,
+        "map",
+        &json!({"x": 6000, "z": 2000, "size": 3000, "pixels": 256}),
+    )
+    .unwrap();
+    let legend: Value = serde_json::from_str(c[1]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        legend["share"]["cloud_sea"].as_f64().unwrap() > 0.05,
+        "{}",
+        legend["share"]
+    );
+    let c = mcp::call_tool(&t, "map", &json!({"x": 6855, "z": 3330, "size": 120, "pixels": 256, "marks": [[6855, 3330], [6840, 3320]], "highlight": "MaFlRe01"})).unwrap();
+    let legend: Value = serde_json::from_str(c[1]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(legend["marks"][1]["label"], "B");
+    assert_eq!(legend["marks"][0]["top_object"], "MaFlRe01");
+    assert!(!legend["highlighted"].as_array().unwrap().is_empty());
+}

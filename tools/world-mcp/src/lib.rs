@@ -8,6 +8,7 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod http;
 pub mod mcp;
 pub mod query;
 pub mod render;
@@ -366,6 +367,12 @@ pub fn obb_aabb(o: &Obb) -> ([f32; 3], [f32; 3]) {
         hi[k] += half;
     }
     (lo, hi)
+}
+
+/// Whether `p` lies inside an oriented box.
+pub fn obb_contains(o: &Obb, p: flyff_common::math::Vec3) -> bool {
+    let d = p - o.center;
+    (0..3).all(|i| d.dot(o.axis[i]).abs() <= o.extent[i].abs())
 }
 
 /// The four xz corners of an oriented box's footprint (the two axes that lie flattest).
