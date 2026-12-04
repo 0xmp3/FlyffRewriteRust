@@ -61,19 +61,23 @@ Coordinates are world metres: `x` east, `z` north, `y` up. `world` is an id (`1`
 | `find` | towns (revival keys with their lodestar point; "Flarine" finds flaris), NPCs / ctrls (with the field that matched, name hits first), monster respawns, places (continents with bounds) and object models by name; `near: [x, z]` sorts nearest first |
 | `map` | a top-down PNG (centre, `size` m, `pixels`), shaded by height, with collision boxes (`boxes`, `highlight`), blocked terrain, water and the cloud sea, continents, regions (R1...), numbered respawns and NPCs (labels that would cover others are left out), a grid with coordinates, a scale bar and lettered `marks`; returns the image, a legend and the file path |
 
-Each respawn in `point`, `area` and `find` carries its `id` (its place in the `.rgn`), the handle of `respawn_edit`.
+Each respawn in `point`, `area` and `find` carries its `id` (its place in the `.rgn`), the handle of `respawn_edit`;
+each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 
 ## MCP tools (world, edit)
 
 | Tool | Does |
 | --- | --- |
 | `respawn_edit` | one respawn of a world's `.rgn`: `pos`, `count`, `time` (s), `aggressive`, `rect` `[x1, z1, x2, z2]`. A dry run by default (the line before and after, the values, warnings); `save: true` writes it into the layer. Refused: a rect or position outside the world, a negative count, time 0. Warned: a monster count over the server's cap of 80, a time over a `short`, the position outside the rect |
+| `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
 | `layer` | `list` the edited files (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
 
 How an edit is written (`flyff_formats::world_text::rgn_patch`): the record's own line is patched token by token
 (only the changed numbers; V15's irregular spacing stays), the file's other bytes never change, and the result is
 parsed again: only that record may differ and it must hold the edit, else nothing is written. After a save the
-editor drops the loaded profile, so its views read the edit. **Restart the game server to see it in game.**
+editor drops the loaded profile, so its views read the edit. **Restart the game server to see it in game.** Both
+edit tools keep an axis's stored value when the new one is within 0.006 m of it (the read tools round to 0.01 m, so
+a front end that moves a thing along one axis sends the others rounded).
 
 A buried object (a rock foot under the ground) makes the engine's `GetFullHeight` answer below the terrain; the tools
 show the top as the max of the two and keep the engine value under `from_y`.
@@ -84,7 +88,9 @@ show the top as the max of the two and keep the engine value under `from_y`.
 draped over the terrain (orange monsters, yellow items, cyan ctrls; violet regions on request). Click a rect (or a row
 of the list, or a search hit) to select it; the right panel shows its values. Edit with the mouse (drag a corner
 handle to resize, drag inside the rect to move rect and position together, Shift + click to put the position) or in
-the fields; the draft is drawn green. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
+the fields; the draft is drawn green. NPCs (pink) and ctrls (cyan) of the `.dyo` stand as posts with a diamond; click
+one (it wins over a rect around it), drag it (it stays on the ground) or Shift + click to put it, set its yaw in the
+panel (step 5). **Check** runs `respawn_edit` as a dry run and shows the line before and after;
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
 wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
 
@@ -143,5 +149,8 @@ cargo test --profile fasttest -p flyff-editor -- --nocapture
 
 - `tests/rgn_edit.rs`: every respawn of both data sets (v6 852, V15 1579) written whole and patched in place parses
   back to the edit; the loop (dry run, save, reload, revert) on a temporary layer.
+- `tests/dyo_edit.rs`: every record of every `.dyo` of both data sets (v6 193, V15 274) moved and turned in place
+  parses back to exactly that with no other byte changed; the `npc_edit` loop on a temporary layer (Juria).
 - `tests/tests/editor_layer_spawn.rs` (crate `flyff-e2e`, needs `FLYFF_RESOURCE` too): the edit reaches the game. A
-  v6 server with `paths.editor_dir` on a temporary layer spawns the moved respawn; without it, nothing there.
+  v6 server with `paths.editor_dir` on a temporary layer spawns the moved respawn; without it, nothing there. Juria
+  moved 20 m with `npc_edit` stands there in game.
