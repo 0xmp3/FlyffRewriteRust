@@ -607,7 +607,14 @@ pub async fn grind(
         if b.frame() >= gear_due {
             gear_due = b.frame() + GEAR_EVERY_FRAMES;
             let job = u32::try_from(b.skills().job).unwrap_or(0);
-            for obj in super::gear::upgrades(b, level, p.sex, job, p.archetype, &refused) {
+            for obj in super::gear::upgrades(
+                b,
+                level,
+                b.config().character.sex,
+                job,
+                p.archetype,
+                &refused,
+            ) {
                 let Some(item_id) = b.items.get(obj).map(|i| i.item_id()) else {
                     continue;
                 };
@@ -622,7 +629,13 @@ pub async fn grind(
 
         // 3. stat points
         if v.gp > 0 {
-            let stat = next_stat(&p, &spent);
+            // a vagrant puts all into strength (the job change gives the points back for the build, the user, 2026-12-04); a noob
+            // spreads them by its loose build from the start
+            let stat = if b.skills().job == 0 && p.kind != Kind::Noob {
+                100
+            } else {
+                next_stat(&p, &spent)
+            };
             b.send(pb::IncStatLevel { stat_id: stat });
             if let Some(s) = spent.get_mut((stat - 100) as usize) {
                 *s += 1;

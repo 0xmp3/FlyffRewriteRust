@@ -112,6 +112,21 @@ pub async fn change(
     if !ok {
         bail!("the job change was refused: {answer}");
     }
+    // the quests' scripts reset the stats right after `ChangeJob` (`InitStat()`, v5 dialogs of Valin, Rooney, Mule, Tailer): the
+    // vagrant's points (all strength) come back for the job's build. The admin edit is the reset scroll's (`ReState`): its points
+    // come from the level table, `InitStat`'s are `(level - 1) * 2`; at 15 both are 28.
+    let reset = serde_json::json!({
+        "body": { "character": character, "edit": "restat" },
+        "reason": { "text": "playerbot: the job change resets the stats (InitStat)" },
+    });
+    admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &reset,
+        &idem("restat", character),
+    )
+    .await?;
     let (items, gold) = reward_of(job);
     let extra = extra_of(archetype);
     if items.is_empty() && extra.is_empty() && gold == 0 {

@@ -357,6 +357,11 @@ impl BotShared {
         self.items.get(&id)
     }
 
+    /// Every item prop.
+    pub fn items(&self) -> impl Iterator<Item = &ItemRow> {
+        self.items.values()
+    }
+
     /// Item props loaded.
     pub fn item_count(&self) -> usize {
         self.items.len()

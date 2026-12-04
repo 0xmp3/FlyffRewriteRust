@@ -107,6 +107,12 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
         b.items().count_of(weapon) >= 1,
         "the reward {weapon} is not in the bag"
     );
+    // the stats were reset (the quests' `InitStat`): the level's 28 points to spend again
+    ensure!(
+        b.fight().vitals.gp >= 28,
+        "no stat reset at the job change: {} points",
+        b.fight().vitals.gp
+    );
     // play: the brain puts the weapon on and fights with it
     let p = of_archetype(a);
     let table = rig.server.hunting_table();
