@@ -448,6 +448,17 @@ impl ServerHandlers for Bot {
         self.fight.on_gp(&m);
     }
 
+    // the answer of IncStatLevel (to everyone near: only the own one counts) and the full stat refresh carry the remaining stat points
+    fn on_set_stat_level(&mut self, obj_id: u32, m: pb::SetStatLevel) {
+        if obj_id == self.fight.me || obj_id == 0 {
+            self.fight.vitals.gp = m.remain_gp;
+        }
+    }
+
+    fn on_set_state(&mut self, _obj_id: u32, m: pb::SetState) {
+        self.fight.vitals.gp = m.remain_gp;
+    }
+
     fn on_damage(&mut self, obj_id: u32, m: pb::Damage) {
         let frame = self.world.sim.frame();
         self.fight.on_damage(obj_id, &m, frame);

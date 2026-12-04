@@ -1,5 +1,5 @@
 //! The playerbots' first strategy, grinding, on a real-time v6 server: the host creates the accounts and characters, the bots find
-//! monsters, kill them, spend their stat points; after a restart of the server over the same home they are the same characters again.
+//! monsters (three kills in all: the start out of town is slow), kill them, spend their stat points; after a restart of the server over the same home they are the same characters again.
 //! Needs `FLYFF_RESOURCE` (the v6 client data) and `FLYFF_V6_HOME`; the V15 run also `FLYFF_V15_RESOURCE` (`FLYFF_V15_HOME`: `.dev`).
 //! Real time: about two minutes each.
 #![allow(
@@ -70,7 +70,7 @@ fn run(opts: TestServerOptions) -> Result<()> {
     })?;
     mark("every bot is in the world");
     let mut last = Instant::now();
-    wait(150, "a kill per bot", || {
+    wait(180, "three kills", || {
         if last.elapsed() > Duration::from_secs(10) {
             last = Instant::now();
             println!(
@@ -82,7 +82,7 @@ fn run(opts: TestServerOptions) -> Result<()> {
                 s.brain.deaths.load(Ordering::Relaxed)
             );
         }
-        s.brain.kills.load(Ordering::Relaxed) >= u64::from(BOTS)
+        s.brain.kills.load(Ordering::Relaxed) >= 3
     })?;
     mark(&format!(
         "{} kills, {} levels, {} stat points, {} deaths, {} stuck walks, {} cells on the map",

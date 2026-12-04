@@ -74,10 +74,21 @@ impl Bot {
         max_items: usize,
     ) -> Result<LootReport, BotError> {
         self.step("pick_up_nearby");
+        let items: Vec<_> = self
+            .ground_items_within(radius)
+            .into_iter()
+            .take(max_items)
+            .collect();
+        self.pick_up(&items).await
+    }
+
+    /// Walks to each of `items` (`(object, position)`, as [`Bot::ground_items_within`] lists them) in order and picks it up.
+    pub async fn pick_up(&mut self, items: &[(u32, Vec3)]) -> Result<LootReport, BotError> {
+        self.step("pick_up");
         let mut report = LootReport::default();
         let creates0 = self.items.stats.creates;
         let gold0 = self.items.gold();
-        for (obj, pos) in self.ground_items_within(radius).into_iter().take(max_items) {
+        for &(obj, pos) in items {
             // gone while the bot walked to the previous one
             if !self.world.entities.contains_key(&obj) {
                 continue;

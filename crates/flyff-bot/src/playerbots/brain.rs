@@ -64,8 +64,15 @@ impl HuntingMap {
     }
 
     /// The centre of the nearest known cell of `world` whose monsters fit `level` (none above `level + margin`, the strongest at most
-    /// five below), other than the bot's own cell.
-    pub fn ground_for(&self, world: u32, from: Vec3, level: u32, margin: u32) -> Option<Vec3> {
+    /// five below), other than the bot's own cell and the cells in `avoid` (centres the bot could not reach).
+    pub fn ground_for(
+        &self,
+        world: u32,
+        from: Vec3,
+        level: u32,
+        margin: u32,
+        avoid: &[Vec3],
+    ) -> Option<Vec3> {
         let cells = self.cells.lock().ok()?;
         let here = cell_of(from);
         cells
@@ -83,6 +90,7 @@ impl HuntingMap {
                     (*cz as f32 + 0.5) * CELL_M,
                 )
             })
+            .filter(|c| !avoid.iter().any(|a| dist(*a, *c) < 1.0))
             .min_by(|a, b| dist(from, *a).total_cmp(&dist(from, *b)))
     }
 
@@ -165,6 +173,11 @@ pub async fn grind(
     on_level(level);
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
+    // drops the bot went for and did not get (another's loot rights, out of reach): never again
+    let mut skip_items: Vec<u32> = Vec::new();
+    // hunting grounds the bot ran against a wall for three times, and until which frame they are left alone
+    let mut blocked: Vec<(Vec3, u64)> = Vec::new();
+    let mut stuck_on: Option<(Vec3, u32)> = None;
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
         let seen = monsters_in_view(b);
@@ -228,8 +241,18 @@ pub async fn grind(
         }
 
         // 5. loot what lies close
-        if !b.ground_items_within(6.0).is_empty() {
-            let _ = b.pick_up_nearby(8.0, 3).await?;
+        let items: Vec<_> = b
+            .ground_items_within(6.0)
+            .into_iter()
+            .filter(|(id, _)| !skip_items.contains(id))
+            .take(3)
+            .collect();
+        if !items.is_empty() {
+            let r = b.pick_up(&items).await?;
+            skip_items.extend(r.picks.iter().filter(|p| !p.picked).map(|p| p.obj));
+            if skip_items.len() > 64 {
+                skip_items.drain(..32);
+            }
             continue;
         }
 
@@ -257,8 +280,14 @@ pub async fn grind(
             b.run_frames(30).await?;
             continue;
         };
-        let goal = match map.ground_for(world_id(b), here, level, p.level_margin) {
-            Some(g) if dist(here, g) > CELL_M * 0.5 && dice.unit() > 0.15 => {
+        let now = b.frame();
+        blocked.retain(|(_, until)| *until > now);
+        let avoid: Vec<Vec3> = blocked.iter().map(|(c, _)| *c).collect();
+        let ground = map
+            .ground_for(world_id(b), here, level, p.level_margin, &avoid)
+            .filter(|g| dist(here, *g) > CELL_M * 0.5 && dice.unit() > 0.15);
+        let goal = match ground {
+            Some(g) => {
                 // at most 60 m per walk: monsters met on the way are fought
                 let d = dist(here, g);
                 let k = (60.0 / d).min(1.0);
@@ -275,8 +304,35 @@ pub async fn grind(
             }
         };
         match b.walk_to(goal, WalkMode::Click, 2.0).await {
-            Ok(_) => {}
-            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => bump(&stats.stuck_walks),
+            Ok(_) => stuck_on = None,
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
+                bump(&stats.stuck_walks);
+                // against a wall or fence: after three times the ground is left alone for five minutes
+                if let Some(g) = ground {
+                    let n = match stuck_on {
+                        Some((s, n)) if dist(s, g) < 1.0 => n + 1,
+                        _ => 1,
+                    };
+                    stuck_on = Some((g, n));
+                    if n >= 3 {
+                        blocked.push((g, b.frame() + 5 * 60 * 60));
+                        stuck_on = None;
+                    }
+                }
+                // step aside, as a player does: to the left or right of the way, a little back
+                if let Some(at) = b.pos() {
+                    let ahead = (goal.z - at.z).atan2(goal.x - at.x);
+                    let side = if dice.next().is_multiple_of(2) { 1.0 } else { -1.0 };
+                    let a = ahead + side * (1.6 + dice.unit() * 0.8);
+                    let r = 10.0 + dice.unit() * 10.0;
+                    let aside = Vec3::new(at.x + a.cos() * r, at.y, at.z + a.sin() * r);
+                    match b.walk_to(aside, WalkMode::Click, 2.0).await {
+                        Ok(_) => {}
+                        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
             Err(e) => return Err(e),
         }
         b.run_frames(10 + dice.next() % 50).await?;
