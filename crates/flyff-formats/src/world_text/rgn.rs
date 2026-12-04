@@ -218,13 +218,44 @@ fn record_of(token: &str) -> Option<Record> {
     })
 }
 
+/// The lines of one record: 1-based, `first` holds its keyword, `last` its last token (inclusive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineSpan {
+    /// The line of the keyword (`respawn7`, `region3`).
+    pub first: u32,
+    /// The line of the record's last token.
+    pub last: u32,
+}
+
+/// Where each record of an [`RgnFile`] stands in the text (same order as its lists): the line patcher
+/// (`rgn_patch`) replaces only these lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RgnSpans {
+    /// One per [`RgnFile::regions`] entry.
+    pub regions: Vec<LineSpan>,
+    /// One per [`RgnFile::respawns`] entry.
+    pub respawns: Vec<LineSpan>,
+}
+
 /// Parses a `.rgn` (Plan/30 §9.3-§9.4). A record cut off by the end of the file is dropped with
 /// `WorldTextTruncated`.
 pub fn parse_rgn(text: &str, file: &str, ctx: &ScriptCtx, diags: &mut Diagnostics) -> RgnFile {
+    parse_rgn_with_spans(text, file, ctx, diags).0
+}
+
+/// [`parse_rgn`] plus the line span of every record (lines counted in `text` after a leading BOM).
+pub fn parse_rgn_with_spans(
+    text: &str,
+    file: &str,
+    ctx: &ScriptCtx,
+    diags: &mut Diagnostics,
+) -> (RgnFile, RgnSpans) {
     let mut out = RgnFile::default();
+    let mut spans = RgnSpans::default();
     let mut s = open_script(text, file, ctx, diags);
     s.get_token();
     while !s.finished() {
+        let first = s.line();
         match record_of(s.token()) {
             Some(Record::Region(v)) => {
                 let region = read_region(&mut s, v);
@@ -233,6 +264,10 @@ pub fn parse_rgn(text: &str, file: &str, ctx: &ScriptCtx, diags: &mut Diagnostic
                     break;
                 }
                 out.regions.push(region);
+                spans.regions.push(LineSpan {
+                    first,
+                    last: s.line(),
+                });
             }
             Some(Record::Respawn(v)) => {
                 let respawn = read_respawn(&mut s, v);
@@ -241,12 +276,16 @@ pub fn parse_rgn(text: &str, file: &str, ctx: &ScriptCtx, diags: &mut Diagnostic
                     break;
                 }
                 out.respawns.push(respawn);
+                spans.respawns.push(LineSpan {
+                    first,
+                    last: s.line(),
+                });
             }
             None => {}
         }
         s.get_token();
     }
-    out
+    (out, spans)
 }
 
 fn vec3(s: &mut Script<'_>) -> [f32; 3] {

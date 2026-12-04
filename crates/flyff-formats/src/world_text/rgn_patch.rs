@@ -1,0 +1,500 @@
+//! Writing `.rgn` respawn records by line patching (`Documents/Flyff/notes/editor-tools.md`, "The shape": text
+//! files are line-patched, unedited lines keep their bytes).
+//!
+//! - [`patch_respawn_line`] changes the tokens of the edited fields inside a record's own line and keeps every
+//!   other byte (V15's control records have irregular spacing that a rewrite would lose).
+//! - [`format_respawn`] writes a whole record as one line, in the version it was read in (for new records).
+//! - [`replace_line`] swaps one line of the raw file bytes (UTF-16LE with BOM, or a single-byte text) and keeps
+//!   the line ending and every other byte.
+//!
+//! Layout of a respawn line (`ReadRespawn`, src:_Common/WorldFile.cpp; ATools `SpawnObject.cpp:118-190`):
+//! `respawnN type index x y z count time attack rect0 rect1 rect2 rect3`, then `dayMin dayMax hourMin hourMax
+//! itemMin itemMax` (v2+), `aiState angle` (v4+), `patrolIndex` (v5+), `patrolCycle` (v6+), the control marker
+//! (v3+) and the control payload. Floats are `%.6f` as the data has them; numbers above `i32::MAX` go out
+//! signed (`-1`), which the original's `atoi` reads back to the same bits.
+
+use std::fmt::Write as _;
+
+use super::rgn::RespawnDef;
+
+/// Token positions (0 = the keyword) of the fields every respawn version has.
+const T_POS: usize = 3;
+const T_COUNT: usize = 6;
+const T_TIME: usize = 7;
+const T_ATTACK: usize = 8;
+const T_RECT: usize = 9;
+/// The tokens every version has: the keyword and fields up to the rect.
+const T_COMMON: usize = 13;
+
+/// The fields an edit may change; `None` keeps the field.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RespawnEdit {
+    /// `vPos` (world units).
+    pub pos: Option<[f32; 3]>,
+    /// `m_nMaxcb`.
+    pub max_count: Option<i32>,
+    /// `m_uTime` (seconds, raw).
+    pub time_s: Option<u32>,
+    /// `m_nMaxAttackNum`.
+    pub max_attack_num: Option<i32>,
+    /// The spawn rect `[x1, z1, x2, z2]` (world units).
+    pub rect: Option<[i32; 4]>,
+}
+
+impl RespawnEdit {
+    /// `true` when the edit changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == RespawnEdit::default()
+    }
+
+    /// `r` with this edit applied.
+    pub fn apply(&self, r: &RespawnDef) -> RespawnDef {
+        let mut o = r.clone();
+        if let Some(v) = self.pos {
+            o.pos = v;
+        }
+        if let Some(v) = self.max_count {
+            o.max_count = v;
+        }
+        if let Some(v) = self.time_s {
+            o.time_s = v;
+        }
+        if let Some(v) = self.max_attack_num {
+            o.max_attack_num = v;
+        }
+        if let Some(v) = self.rect {
+            o.rect = v;
+        }
+        o
+    }
+}
+
+/// Why a line could not be patched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatchError {
+    /// The line does not start with a `respawn` keyword or has fewer tokens than every version has.
+    NotARespawnLine(String),
+    /// A token the edit replaces is not a plain number (a define, say): the patcher does not rewrite those.
+    NotANumber {
+        /// The field.
+        field: &'static str,
+        /// The token found.
+        token: String,
+    },
+    /// The line number is past the end of the file.
+    NoSuchLine(u32),
+    /// The new line text cannot go into a single-byte file (not ASCII) or holds a line break.
+    BadLineText,
+}
+
+impl std::fmt::Display for PatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PatchError::NotARespawnLine(l) => write!(f, "not a one-line respawn record: {l:?}"),
+            PatchError::NotANumber { field, token } => {
+                write!(f, "the {field} token {token:?} is not a plain number")
+            }
+            PatchError::NoSuchLine(n) => write!(f, "the file has no line {n}"),
+            PatchError::BadLineText => write!(f, "the new line is not plain ASCII on one line"),
+        }
+    }
+}
+
+impl std::error::Error for PatchError {}
+
+/// A float as the data writes it (`%.6f`).
+pub fn fmt_float(v: f32) -> String {
+    format!("{v:.6}")
+}
+
+/// A number the way `atoi` reads it back to the same 32 bits.
+fn fmt_u32(v: u32) -> String {
+    if v > i32::MAX as u32 {
+        (v as i32).to_string()
+    } else {
+        v.to_string()
+    }
+}
+
+/// One whole respawn record as a single line (no line ending), in version `r.version`. A record without a
+/// control payload ends with a space, as every such line of both data sets does.
+pub fn format_respawn(r: &RespawnDef) -> String {
+    let mut s = String::with_capacity(160);
+    let v = r.version;
+    let kw = if v <= 1 {
+        "respawn".to_owned()
+    } else {
+        format!("respawn{v}")
+    };
+    let _ = write!(
+        s,
+        "{kw} {} {} {} {} {} {} {} {} {} {} {} {}",
+        fmt_u32(r.obj_type),
+        fmt_u32(r.index),
+        fmt_float(r.pos[0]),
+        fmt_float(r.pos[1]),
+        fmt_float(r.pos[2]),
+        r.max_count,
+        fmt_u32(r.time_s),
+        r.max_attack_num,
+        r.rect[0],
+        r.rect[1],
+        r.rect[2],
+        r.rect[3],
+    );
+    if v >= 2 {
+        for x in [r.day.0, r.day.1, r.hour.0, r.hour.1, r.item.0, r.item.1] {
+            let _ = write!(s, " {}", fmt_u32(x));
+        }
+    }
+    if v >= 4 {
+        let _ = write!(s, " {} {}", fmt_u32(r.ai_state), fmt_float(r.angle));
+    }
+    if v >= 5 {
+        let _ = write!(s, " {}", fmt_u32(r.patrol_index));
+    }
+    if v >= 6 {
+        let _ = write!(s, " {}", u8::from(r.patrol_cycle));
+    }
+    if v >= 3 {
+        match (&r.ctrl, r.ctrl_kind) {
+            (Some(c), kind @ (1 | 2)) => {
+                let extended = kind == 2;
+                let _ = write!(s, " {kind}");
+                let mut put = |x: u32| {
+                    let _ = write!(s, " {}", fmt_u32(x));
+                };
+                put(c.set);
+                put(c.set_item);
+                if extended {
+                    put(c.set_item_count);
+                }
+                put(c.set_level);
+                put(c.set_quest_num);
+                put(c.set_flag_num);
+                if extended {
+                    put(c.set_quest_num1);
+                    put(c.set_flag_num1);
+                    put(c.set_quest_num2);
+                    put(c.set_flag_num2);
+                }
+                put(c.set_gender);
+                let jobs = if v <= 6 { 16 } else { 32 };
+                for &j in c.set_job.iter().take(jobs) {
+                    put(j);
+                }
+                put(c.set_endu);
+                put(c.min_item_num);
+                put(c.max_item_num);
+                for &x in c
+                    .inside_item_kind
+                    .iter()
+                    .chain(&c.inside_item_per)
+                    .chain(&c.mon_res_kind)
+                    .chain(&c.mon_res_num)
+                    .chain(&c.mon_act_attack)
+                {
+                    put(x);
+                }
+                put(c.trap_oper_type);
+                put(c.trap_random_per);
+                put(c.trap_delay);
+                for &x in c.trap_kind.iter().chain(&c.trap_level) {
+                    put(x);
+                }
+                if extended {
+                    put(c.tele_world_id);
+                    put(c.tele_x);
+                    put(c.tele_y);
+                    put(c.tele_z);
+                }
+            }
+            _ => s.push_str(" 0 "),
+        }
+    } else {
+        s.push(' ');
+    }
+    s
+}
+
+/// `(start, end)` byte ranges of the whitespace-separated tokens of `line`.
+fn token_ranges(line: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, c) in line.char_indices() {
+        if c.is_whitespace() {
+            if let Some(s) = start.take() {
+                out.push((s, i));
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, line.len()));
+    }
+    out
+}
+
+fn is_plain_number(t: &str) -> bool {
+    let t = t.strip_prefix('-').unwrap_or(t);
+    !t.is_empty()
+        && t.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && t.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Applies `edit` to one respawn line (no line ending): only the tokens of the edited fields change, every other
+/// byte stays. A float token keeps `%.6f`; an unchanged value keeps its token even when listed in the edit.
+pub fn patch_respawn_line(line: &str, edit: &RespawnEdit) -> Result<String, PatchError> {
+    let toks = token_ranges(line);
+    let kw_ok = toks.first().is_some_and(|&(a, b)| {
+        let kw = &line[a..b];
+        kw == "respawn"
+            || (kw.starts_with("respawn")
+                && kw[7..].parse::<u8>().is_ok_and(|n| (2..=7).contains(&n)))
+    });
+    if !kw_ok || toks.len() < T_COMMON {
+        return Err(PatchError::NotARespawnLine(line.to_owned()));
+    }
+    let mut repl: Vec<(usize, &'static str, String)> = Vec::new();
+    if let Some(p) = edit.pos {
+        for (k, v) in p.iter().enumerate() {
+            repl.push((T_POS + k, "position", fmt_float(*v)));
+        }
+    }
+    if let Some(v) = edit.max_count {
+        repl.push((T_COUNT, "count", v.to_string()));
+    }
+    if let Some(v) = edit.time_s {
+        repl.push((T_TIME, "time", fmt_u32(v)));
+    }
+    if let Some(v) = edit.max_attack_num {
+        repl.push((T_ATTACK, "attack", v.to_string()));
+    }
+    if let Some(r) = edit.rect {
+        for (k, v) in r.iter().enumerate() {
+            repl.push((T_RECT + k, "rect", v.to_string()));
+        }
+    }
+    repl.sort_by_key(|r| r.0);
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut at = 0;
+    for (ti, field, new) in repl {
+        let Some(&(a, b)) = toks.get(ti) else {
+            return Err(PatchError::NotARespawnLine(line.to_owned()));
+        };
+        let old = &line[a..b];
+        if !is_plain_number(old) {
+            return Err(PatchError::NotANumber {
+                field,
+                token: old.to_owned(),
+            });
+        }
+        // Keep the old token when it already says the new value (`55` vs `55`, `80.000000` vs `80.000000`).
+        let same = if old.contains('.') || new.contains('.') {
+            old.parse::<f32>().ok() == new.parse::<f32>().ok()
+        } else {
+            old == new
+        };
+        out.push_str(&line[at..a]);
+        out.push_str(if same { old } else { &new });
+        at = b;
+    }
+    out.push_str(&line[at..]);
+    Ok(out)
+}
+
+/// How the bytes of a text file are laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Units {
+    /// UTF-16LE after a 2-byte BOM.
+    Utf16Le,
+    /// Bytes (ASCII-compatible: UTF-8, CP949, windows-1252), after a UTF-8 BOM if any.
+    Bytes,
+}
+
+fn units_of(bytes: &[u8]) -> (Units, usize) {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        (Units::Utf16Le, 2)
+    } else if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        (Units::Bytes, 3)
+    } else {
+        (Units::Bytes, 0)
+    }
+}
+
+/// The units, the bytes before a line, the line and the rest.
+type LineSplit<'a> = (Units, &'a [u8], &'a [u8], &'a [u8]);
+
+/// The bytes before line `n`, the line itself (without its ending) and the rest.
+fn split_at_line(bytes: &[u8], n: u32) -> Option<LineSplit<'_>> {
+    let (u, a, b) = line_range(bytes, n)?;
+    Some((u, bytes.get(..a)?, bytes.get(a..b)?, bytes.get(b..)?))
+}
+
+/// The byte range of line `n` (1-based) without its line ending (`\r\n` or `\n`).
+fn line_range(bytes: &[u8], n: u32) -> Option<(Units, usize, usize)> {
+    let (u, start) = units_of(bytes);
+    let w = if u == Units::Utf16Le { 2 } else { 1 };
+    let is = |i: usize, c: u8| {
+        if w == 2 {
+            bytes.get(i) == Some(&c) && bytes.get(i + 1) == Some(&0)
+        } else {
+            bytes.get(i) == Some(&c)
+        }
+    };
+    let mut line = 1u32;
+    let mut i = start;
+    let mut begin = start;
+    while line < n {
+        if i + w > bytes.len() {
+            return None;
+        }
+        if is(i, b'\n') {
+            line += 1;
+            begin = i + w;
+        }
+        i += w;
+    }
+    let mut end = begin;
+    while end + w <= bytes.len() && !is(end, b'\n') {
+        end += w;
+    }
+    if end >= w && end > begin && is(end - w, b'\r') {
+        end -= w;
+    }
+    Some((u, begin, end))
+}
+
+/// The text of line `n` (1-based) of a raw file, without its line ending.
+pub fn line_text(bytes: &[u8], n: u32) -> Option<String> {
+    let (u, _, line, _) = split_at_line(bytes, n)?;
+    Some(match u {
+        Units::Utf16Le => {
+            let cu: Vec<u16> = line
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            String::from_utf16_lossy(&cu)
+        }
+        Units::Bytes => String::from_utf8_lossy(line).into_owned(),
+    })
+}
+
+/// `bytes` with line `n` (1-based) replaced by `text`; the line ending and every other byte stay. `text` must
+/// not hold a line break, and must be ASCII in a single-byte file.
+pub fn replace_line(bytes: &[u8], n: u32, text: &str) -> Result<Vec<u8>, PatchError> {
+    if text.contains(['\r', '\n']) {
+        return Err(PatchError::BadLineText);
+    }
+    let (u, before, _, after) = split_at_line(bytes, n).ok_or(PatchError::NoSuchLine(n))?;
+    let mut out = Vec::with_capacity(bytes.len() + 64);
+    out.extend_from_slice(before);
+    match u {
+        Units::Utf16Le => {
+            for cu in text.encode_utf16() {
+                out.extend_from_slice(&cu.to_le_bytes());
+            }
+        }
+        Units::Bytes => {
+            if !text.is_ascii() {
+                return Err(PatchError::BadLineText);
+            }
+            out.extend_from_slice(text.as_bytes());
+        }
+    }
+    out.extend_from_slice(after);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINE: &str = "respawn3 5 651 3016.812256 71.095688 2479.061768 12 55 1 2964 2422 3045 2539 1 30 1 24 1 1 0 ";
+    const CTRL: &str = "respawn7 2 38 1217.367065 84.902328 789.186707 5 300 0 1206 783 1222 795 1 30 1 24 1 1 2 23.000000 -1 0 2  0 0 0";
+
+    fn utf16(s: &str) -> Vec<u8> {
+        let mut b = vec![0xFF, 0xFE];
+        for cu in s.encode_utf16() {
+            b.extend_from_slice(&cu.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn patch_changes_only_the_edited_tokens() {
+        let e = RespawnEdit {
+            max_count: Some(20),
+            time_s: Some(30),
+            ..RespawnEdit::default()
+        };
+        let out = patch_respawn_line(LINE, &e).unwrap();
+        assert_eq!(
+            out,
+            "respawn3 5 651 3016.812256 71.095688 2479.061768 20 30 1 2964 2422 3045 2539 1 30 1 24 1 1 0 "
+        );
+        let r = RespawnEdit {
+            rect: Some([1, 2, 3, 4]),
+            ..RespawnEdit::default()
+        };
+        let out = patch_respawn_line(CTRL, &r).unwrap();
+        assert_eq!(
+            &out[..60],
+            &CTRL.replace("1206 783 1222 795", "1 2 3 4")[..60]
+        );
+        assert!(
+            out.ends_with(" -1 0 2  0 0 0"),
+            "the ctrl spacing stays: {out}"
+        );
+    }
+
+    #[test]
+    fn same_value_keeps_the_token() {
+        let e = RespawnEdit {
+            pos: Some([3016.8123, 71.09569, 2479.0618]),
+            ..RespawnEdit::default()
+        };
+        assert_eq!(patch_respawn_line(LINE, &e).unwrap(), LINE);
+    }
+
+    #[test]
+    fn refuses_defines_and_other_lines() {
+        let e = RespawnEdit {
+            max_count: Some(1),
+            ..RespawnEdit::default()
+        };
+        assert!(patch_respawn_line("region3 6 10 1 2 3", &e).is_err());
+        let d = LINE.replace(" 12 55 ", " MAXC 55 ");
+        assert!(matches!(
+            patch_respawn_line(&d, &e),
+            Err(PatchError::NotANumber { .. })
+        ));
+    }
+
+    #[test]
+    fn replace_line_keeps_other_bytes() {
+        let text = "// head\r\n\r\nrespawn3 a\r\nlast";
+        for bytes in [utf16(text), text.as_bytes().to_vec()] {
+            assert_eq!(line_text(&bytes, 3).as_deref(), Some("respawn3 a"));
+            assert_eq!(line_text(&bytes, 4).as_deref(), Some("last"));
+            let out = replace_line(&bytes, 3, "respawn3 bb").unwrap();
+            let want = text.replace("respawn3 a", "respawn3 bb");
+            let want = if bytes[0] == 0xFF {
+                utf16(&want)
+            } else {
+                want.into_bytes()
+            };
+            assert_eq!(out, want);
+            // The last line has no line ending; "last" -> "x" is three units shorter.
+            let unit = if bytes[0] == 0xFF { 2 } else { 1 };
+            assert_eq!(
+                replace_line(&bytes, 4, "x").unwrap().len(),
+                bytes.len() - 3 * unit
+            );
+            assert!(replace_line(&bytes, 9, "x").is_err());
+        }
+    }
+}

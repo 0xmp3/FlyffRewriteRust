@@ -4,8 +4,10 @@
 //!
 //! Everything comes from our own crates: `flyff-data` (worlds, regions, respawns, continents, names),
 //! `flyff-formats` (`.lnd` object tables, `.dyo`), `flyff-assets` (the collision build the server uses) and
-//! `flyff-sim` (the collision queries of the client sim). Nothing here writes a file except the map PNGs.
+//! `flyff-sim` (the collision queries of the client sim). The read side writes nothing but the map PNGs; the
+//! edit operations ([`edit`]) write only through the editor layer.
 
+pub mod edit;
 pub mod query;
 pub mod render;
 
@@ -177,6 +179,14 @@ impl WorldTools {
             .map_err(|_| anyhow!("lock"))?
             .insert(name, Arc::clone(&pd));
         Ok(pd)
+    }
+
+    /// Drops the loaded data of profile `name`, so the next call reads the files again (after a save into the
+    /// editor layer: the VFS index and the game data were built before it).
+    pub fn forget(&self, name: &str) {
+        if let Ok(mut l) = self.loaded.lock() {
+            l.remove(&name.to_ascii_lowercase());
+        }
     }
 }
 

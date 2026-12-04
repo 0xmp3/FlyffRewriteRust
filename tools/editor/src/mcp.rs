@@ -1,7 +1,9 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only; every tool is read only.
+//! Protocol). Tools only: the view tools read; `respawn_edit` and `layer` change the editor layer (never the
+//! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
+use crate::world::edit;
 use crate::world::query;
 use crate::world::render::{MapRequest, map};
 use anyhow::{Result, anyhow};
@@ -96,6 +98,29 @@ pub fn tool_list() -> Value {
                 "highlight": {"type": "string", "description": "Draw the objects whose model contains this in thick white, and list them."}}},
             "annotations": {"readOnlyHint": true},
         },
+        {
+            "name": "respawn_edit",
+            "description": "Change one monster / item / ctrl respawn of a world's .rgn: position, count, respawn time, aggressive count or the spawn rect. `id` is the respawn's id from point, area or find. Without save=true it is a dry run: the answer shows the line before and after, the values and warnings, and writes nothing. With save=true the file goes to the profile's editor layer (<home>/editor/main/data; the original data never changes; the replaced version is kept under history/). Only the changed numbers of that one line change. The game server reads the layer at start: restart it to see the edit in game.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The respawn's id (its place in the .rgn) from point, area or find."},
+                "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres."},
+                "count": {"type": "integer", "description": "How many are alive at once (m_nMaxcb)."},
+                "time": {"type": "integer", "description": "Respawn time in seconds."},
+                "aggressive": {"type": "integer", "description": "How many of them attack first (m_nMaxAttackNum)."},
+                "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Spawn area [x1, z1, x2, z2] in world metres."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "layer",
+            "description": "The profile's editor layer: list the edited files (with a warning when the original below changed since the first edit), or revert one file (the game reads the original again; the dropped version is kept under history/).",
+            "inputSchema": {"type": "object", "required": ["action"], "properties": {
+                "profile": profile_prop(),
+                "action": {"type": "string", "enum": ["list", "revert"]},
+                "path": {"type": "string", "description": "For revert: the file, e.g. World/WdMadrigal/WdMadrigal.rgn."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
     ])
 }
 
@@ -140,6 +165,32 @@ fn pair(a: &Value, k: &str) -> Result<Option<[f32; 2]>> {
     Ok(Some([g(0)?, g(1)?]))
 }
 
+fn int_array<const N: usize>(a: &Value, k: &str) -> Result<Option<[i32; N]>> {
+    let Some(v) = a.get(k) else { return Ok(None) };
+    let l = v
+        .as_array()
+        .filter(|l| l.len() == N)
+        .ok_or_else(|| anyhow!("`{k}` must be {N} integers"))?;
+    let mut out = [0i32; N];
+    for (o, x) in out.iter_mut().zip(l) {
+        *o = x
+            .as_f64()
+            .filter(|f| f.fract() == 0.0 && f.abs() < 1e9)
+            .ok_or_else(|| anyhow!("`{k}`: not an integer"))? as i32;
+    }
+    Ok(Some(out))
+}
+
+fn opt_int(a: &Value, k: &str) -> Result<Option<i64>> {
+    match a.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .map(Some)
+            .ok_or_else(|| anyhow!("`{k}` must be an integer")),
+    }
+}
+
 /// Runs one tool; returns the MCP `content` array.
 pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
     let profile = a.get("profile").and_then(Value::as_str).unwrap_or("v6");
@@ -148,11 +199,51 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
         Some(Value::Number(n)) => n.to_string(),
         _ => "1".to_owned(),
     };
-    let pd = t.profile(profile)?;
-    let full = a.get("detail").and_then(Value::as_str) == Some("full");
     let text = |v: Value| -> Vec<Value> {
         vec![json!({"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()})]
     };
+    // The edit tools load the profile themselves (a save drops it).
+    match name {
+        "respawn_edit" => {
+            let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let to_i32 = |k: &str| -> Result<Option<i32>> {
+                opt_int(a, k)?
+                    .map(|v| i32::try_from(v).map_err(|_| anyhow!("`{k}` is out of range")))
+                    .transpose()
+            };
+            let e = edit::RespawnEdit {
+                pos: if a.get("pos").is_some() {
+                    Some(vec3(a, "pos")?)
+                } else {
+                    None
+                },
+                max_count: to_i32("count")?,
+                time_s: opt_int(a, "time")?
+                    .map(|v| u32::try_from(v).map_err(|_| anyhow!("`time` is out of range")))
+                    .transpose()?,
+                max_attack_num: to_i32("aggressive")?,
+                rect: int_array::<4>(a, "rect")?,
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
+            return Ok(text(edit::respawn_edit(t, profile, &world, id, &e, save)?));
+        }
+        "layer" => {
+            let action = a
+                .get("action")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`action` is required"))?;
+            return Ok(text(edit::layer_tool(
+                t,
+                profile,
+                action,
+                a.get("path").and_then(Value::as_str),
+            )?));
+        }
+        _ => {}
+    }
+    let pd = t.profile(profile)?;
+    let full = a.get("detail").and_then(Value::as_str) == Some("full");
     match name {
         "worlds" => Ok(text(query::worlds(&pd))),
         "point" => Ok(text(query::point(
@@ -290,7 +381,7 @@ pub fn handle(t: &WorldTools, msg: &Value) -> Option<Value> {
                     "protocolVersion": ver,
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "flyff-world", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": "Read-only view of a FlyffRewriteRust world (heights, static objects, NPCs, spawns, regions, collision, top-down map). Coordinates are world metres: x east, z north, y up. Profiles v6 and v15; the first call of a profile loads its data (some seconds), the first call on a world builds its collision (Madrigal: some seconds more).",
+                    "instructions": "View and edit a FlyffRewriteRust world (heights, static objects, NPCs, spawns, regions, collision, top-down map; respawn_edit changes spawns through the editor layer, dry run first). Coordinates are world metres: x east, z north, y up. Profiles v6 and v15; the first call of a profile loads its data (some seconds), the first call on a world builds its collision (Madrigal: some seconds more).",
                 }),
             )
         }
