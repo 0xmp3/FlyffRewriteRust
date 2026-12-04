@@ -36,6 +36,7 @@ export function applyTextFixes(out, rows) {
   const byFile = new Map();
   for (const r of rows) (byFile.get(r.file) ?? byFile.set(r.file, []).get(r.file)).push(r);
   const missing = [];
+  const writes = [];
   let applied = 0;
   for (const [file, fixes] of byFile) {
     const path = findCi(out, file) ?? join(out, file);
@@ -61,9 +62,23 @@ export function applyTextFixes(out, rows) {
       if (hits) applied++;
       else missing.push(`line ${r.line}: "${r.from}" not found in ${file} ${r.key}`);
     }
+    // NPC menu keys are looked up by their text (DialogKeyMap::line_of, first line wins): a fixed line that now equals
+    // another line would send its clicks to that other line's function
+    if (/^WorldDialog\.txt$/i.test(file)) {
+      const before = text.split('\n');
+      const first = new Map();
+      lines.forEach((l, i) => first.has(l) || first.set(l, i));
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i] === before[i] || !lines[i].trim()) continue;
+        const j = first.get(lines[i]);
+        if (j !== i) missing.push(`WorldDialog.txt line ${i + 1} becomes "${lines[i]}", the text of line ${j + 1}`);
+        else if (lines.indexOf(lines[i], i + 1) >= 0) missing.push(`WorldDialog.txt line ${i + 1} becomes "${lines[i]}", the text of line ${lines.indexOf(lines[i], i + 1) + 1}`);
+      }
+    }
     const fixed = lines.join('\n');
-    if (fixed !== text) write(path, fixed, bom);
+    if (fixed !== text) writes.push([path, fixed, bom]);
   }
-  if (missing.length) throw new Error(`text-fixes.tsv: ${missing.length} fixes found nothing (the data changed?):\n  ${missing.join('\n  ')}`);
+  if (missing.length) throw new Error(`text-fixes.tsv: ${missing.length} problems (the data changed?):\n  ${missing.join('\n  ')}`);
+  for (const [path, fixed, bom] of writes) write(path, fixed, bom); // nothing is written when a row failed
   return { applied, files: byFile.size };
 }

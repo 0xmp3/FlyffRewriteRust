@@ -92,3 +92,13 @@ resData.txt.txt	IDS_RESDATA_V6_INC_001012	Maxium	Maximum	spelling
 resData.txt.txt	IDS_RESDATA_V6_INC_001026	Maxium	Maximum	spelling
 resData.txt.txt	IDS_RESDATA_V6_INC_001247	Messager	Messenger	spelling
 resData.txt.txt	IDS_RESDATA_V6_INC_001249	Messager	Messenger	spelling
+# ---- run-together words (2026-12-05). A menu key line may be renamed: clicks send its text and the server looks the
+# ---- text up in this file (the converter refuses a text another line already has). The hidden key names in links
+# ---- ("[Yes][Yes_FlyingQuest]") are never shown: left alone
+WorldDialog.txt	-	Flyingquest	Flying Quest	run-together (Juria's menu entry; the user saw it)
+WorldDialog.txt	-	Statuspoint Setings	Status Point Settings	run-together, spelling
+WorldDialog.txt	-	Doncare who	Don't care who	run-together
+WorldDialog.txt	-	Afterall, the	After all, the	run-together
+WorldDialog.txt	-	But, receivethis.	But, receive this.	run-together
+WorldDialog.txt	-	What broughtyou here?	What brought you here?	run-together
+WorldDialog.txt	-	belonging to theroyal family	belonging to the royal family	run-together
