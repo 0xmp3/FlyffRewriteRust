@@ -335,3 +335,72 @@ propSkill.txt.txt	IDS_PROPSKILL_TXT_000136	HotAir	Hot Air	the name the help page
 textClient.txt.txt	IDS_TEXTCLIENT_INC_000958	%sSkill level%d is needed.	%s Skill level %d is needed.	V15 (TID_GAME_SKILLDIS: the skill tooltip)
 textClient.txt.txt	IDS_TEXTCLIENT_INC_001046	Left Tim #b%dminutes#nb	Time left #b%d minutes#nb	spelling, spacing
 textClient.txt.txt	IDS_TEXTCLIENT_INC_002944	%dhours %dminutes %dseconds	%d hours %d minutes %d seconds	spacing
+# ---- quest and help batch (2026-12-05): spelling in the quest log, request box, help, tips and FAQ. NPC names as
+# ---- the NPCs are called (Marche, Phacham). Item and place names stay (Forgestone, Clockheart, Saintholy, Helret)
+PropQuest-RequestBox.txt.txt	IDS_PROPQUEST_REQUESTBOX_INC_000530	shiled	shield	spelling
+PropQuest-RequestBox.txt.txt	IDS_PROPQUEST_REQUESTBOX_INC_000535	shiled	shield	spelling
+PropQuest-RequestBox.txt.txt	IDS_PROPQUEST_REQUESTBOX_INC_000387	Dwapet	Dwarpet	spelling (the NPC)
+PropQuest-RequestBox.txt.txt	IDS_PROPQUEST_REQUESTBOX_INC_000298	Starnge	Strange	spelling
+PropQuest-RequestBox.txt.txt	IDS_PROPQUEST_REQUESTBOX_INC_000107	startstones	starstones	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000353	Complet	Complete	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000363	Complet	Complete	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000438	If you cange mind, come back to be anytime.	If you change your mind, come back to me anytime.	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000451	lette	letter	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000553	<sould of hero>	<soul of hero>	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000408	guardin of hero	guardian of hero	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000409	<Guardin of Hero>	<Guardian of Hero>	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000415	<Room of Guarian>	<Room of Guardian>	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000416	<Room of Guarian>	<Room of Guardian>	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000528	wise choise	wise choice	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000318	makig	making	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000304	Marshe	Marche	the NPC's name
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000344	Do you lnow the heros	Do you know the heroes	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000527	come ture	come true	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000446	Have decied	Have decided	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000603	preist	priest	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000171	Grownuo	Grownup	spelling (Grownup Lawolf)
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000570	Rainger	Ranger	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000160	finily	finally	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000160	usefull	useful	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000252	durty	dirty	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000340	troble	trouble	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000331	Damm.	Damn.	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000511	entrence	entrance	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000511	wherer	where	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000503	entrence	entrance	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000351	hiden	hidden	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000189	fine meaning	find meaning	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000189	leard	learn	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000249	6 mounth	6 months	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000291	porvent	prevent	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000549	it stoled	it stole	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000298	a item	an item	grammar
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000311	a earring	an earring	grammar
+PropQuest-DungeonandPK.txt.txt	IDS_PROPQUEST_DUNGEONANDPK_INC_000489	belive	believe	spelling
+PropQuest-DungeonandPK.txt.txt	IDS_PROPQUEST_DUNGEONANDPK_INC_000460	carful	careful	spelling
+PropQuest-DungeonandPK.txt.txt	IDS_PROPQUEST_DUNGEONANDPK_INC_000048	Cardpupet	Cardpuppet	spelling (the monster)
+PropQuest-DungeonandPK.txt.txt	IDS_PROPQUEST_DUNGEONANDPK_INC_000389	30 beeds	30 beads	spelling
+PropQuest-DungeonandPK.txt.txt	IDS_PROPQUEST_DUNGEONANDPK_INC_000461	resque	rescue	spelling
+PropQuest-DungeonandPK.txt.txt	IDS_PROPQUEST_DUNGEONANDPK_INC_000388	Warf	Warp	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000066	relly	really	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000239	Troup of	Troupe of	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000190	fiffy	fifty	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000236	missio	mission	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000263	milddle	middle	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000242	succeded	succeeded	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000286	recommecdations	recommendations	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000293	recommecdations	recommendations	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000257	Phacharm	Phacham	the NPC's name
+Client/help.txt.txt	IDS_HELP_INC_000263	eneny	enemy	spelling
+Client/help.txt.txt	IDS_HELP_INC_000403	sppeed	speed	spelling
+Client/help.txt.txt	IDS_HELP_INC_000677	choatic	chaotic	spelling
+Client/help.txt.txt	IDS_HELP_INC_000664	resulf	result	spelling
+Client/help.txt.txt	IDS_HELP_INC_000386	poision	poison	spelling
+Client/help.txt.txt	IDS_HELP_INC_000425	being striken	being struck	spelling
+Client/help.txt.txt	IDS_HELP_INC_000699	Resistence	Resistance	spelling
+Client/instantHelp.txt.txt	IDS_INSTANTHELP_INC_000010	selet	select	spelling
+Client/instantHelp.txt.txt	IDS_INSTANTHELP_INC_000000	move.You	move. You	spacing
+Client/tip.txt.txt	IDS_TIP_INC_000013	fuctions	functions	spelling
+Client/tip.txt.txt	IDS_TIP_INC_000014	rund mode	run mode	spelling
+Client/faq.txt.txt	IDS_FAQ_INC_000041	infrom	inform	spelling
+Client/GameGuard.txt.txt	IDS_GAMEGUARD_INC_000007	gurad	guard	spelling
