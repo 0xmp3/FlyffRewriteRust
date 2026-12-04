@@ -107,6 +107,30 @@ fn member_to_heal(b: &Bot, members: &[u32]) -> Option<u32> {
 }
 
 impl PartyMind {
+    /// The leader of an invitation not yet answered, while the bot is in no party. The brain answers it first thing in a round
+    /// and ends a rest for it (the user waited two minutes for an accept, 2026-12-05: the bot sat resting).
+    pub fn invitation(&mut self, b: &Bot) -> Option<u32> {
+        let invites = &b.party().invites;
+        if b.party()
+            .party
+            .as_ref()
+            .is_some_and(|p| !p.members.is_empty())
+        {
+            self.answered = invites.len();
+            return None;
+        }
+        if invites.len() <= self.answered {
+            return None;
+        }
+        self.answered = invites.len();
+        invites.last().map(|i| i.leader_id)
+    }
+
+    /// An invitation came that the bot has not answered (no state change: for ending a rest).
+    pub fn invited(&self, b: &Bot) -> bool {
+        b.party().invites.len() > self.answered && !in_party(b)
+    }
+
     /// What to do now: `None` outside a party, or when the leader is lost (the solo brain plays). `heal` is the bot's heal skill, if
     /// it has one that may be cast now.
     pub fn order(&mut self, b: &Bot, seen: &[MonsterView], heal: Option<u32>) -> Option<Order> {
@@ -136,8 +160,14 @@ impl PartyMind {
             // out of view: where it was seen last, for a while
             return match self.last_seen {
                 Some((at, when)) if now < when + LOST_FRAMES => {
+                    // a moment out of sight is no reason to go hunting alone: walk there, or wait there (the user saw bots
+                    // run off for ten seconds and come back, 2026-12-05)
                     let here = b.pos()?;
-                    (dist(here, at) > FOLLOW_M).then_some(Order::Follow(at))
+                    Some(if dist(here, at) > FOLLOW_M {
+                        Order::Follow(at)
+                    } else {
+                        Order::Wait
+                    })
                 }
                 _ => None,
             };

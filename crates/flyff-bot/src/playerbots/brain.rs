@@ -575,6 +575,19 @@ pub async fn grind(
             .map(|m| m.pos)
             .collect();
 
+        // 0. a player's invitation is answered first (party mode, [`super::party`])
+        if !v.dead
+            && let Some(leader) = party.invitation(b)
+        {
+            match b.party_accept(leader).await {
+                Ok(_) => bump(&stats.party_joins),
+                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                Err(e) => return Err(e),
+            }
+            ground_at.go(None);
+            continue;
+        }
+
         // 1. dead: back to the lodestar
         if v.dead {
             bump(&stats.deaths);
@@ -766,7 +779,18 @@ pub async fn grind(
                 continue;
             }
             let full = (hp_max as f32 * 0.9) as i32;
-            b.rest_until_hp(full, Duration::from_secs(90)).await?;
+            // an invitation ends the rest
+            match b
+                .wait_until(Duration::from_secs(90), |b| {
+                    let f = &b.fight().vitals;
+                    f.dead || f.hp.is_some_and(|h| h >= full) || party.invited(b)
+                })
+                .await
+            {
+                Ok(()) => {}
+                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                Err(e) => return Err(e),
+            }
             continue;
         }
 

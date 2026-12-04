@@ -104,7 +104,14 @@ async fn run() -> Result<()> {
     let until = a.frame() + 60 * 60;
     let mut kills = 0;
     let mut lowest = i32::MAX;
+    // how far the playerbot strays while the player fights (the user saw bots run off for ten seconds, 2026-12-05)
+    let mut stray = 0.0f32;
     while a.frame() < until {
+        if let (Some(me), Some(pb)) = (a.pos(), a.player_named(&name))
+            && let Some(at) = a.world().pos_of(pb.obj)
+        {
+            stray = stray.max(dist(me, at));
+        }
         if a.fight().vitals.dead {
             break;
         }
@@ -133,6 +140,7 @@ async fn run() -> Result<()> {
         lowest = lowest.min(a.fight().vitals.hp.unwrap_or(i32::MAX));
     }
     let assists = stats.party_assists.load(Ordering::Relaxed);
+    println!("the playerbot strayed at most {stray:.1} m from the player while fighting");
     println!(
         "player: {kills} kills, lowest HP {lowest}, dead {}; playerbot: {} joins, {assists} assists, {} heals, {} kills",
         a.fight().vitals.dead,
@@ -167,6 +175,7 @@ async fn run() -> Result<()> {
         assists >= 1,
         "the playerbot never joined the player's fight"
     );
+    ensure!(stray < 20.0, "the playerbot ran off: {stray:.1} m");
     ensure!(gap < 12.0, "the playerbot did not follow: {gap:.1} m");
     ensure!(
         stats.party_heals.load(Ordering::Relaxed) >= 1,
