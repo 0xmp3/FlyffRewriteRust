@@ -36,6 +36,9 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   `textClient.inc` gets the 1736 client texts v6 lacks from V15 (English), so the V15 windows the web client shows have
   their labels (the character window's stat names were blank); `TID_TOOLTIP_DEFENCE` is taken from V15 too (V15 reused
   it as the label "DEF", v6's "Defensive Rate" overlapped the value). The profile sets `server.name = V6`.
+- **Typo fixes** (custom, off by default; the user's decision of 2026-12-05): with `V6_TEXT_FIXES=1` in `config.env`
+  the converter applies `text-fixes.tsv` (`lib/textfixes.mjs`) to the generated text as its last step; a row whose old
+  text is missing stops the run. Off, the output is the 2006 text. Details: `Documents/Flyff/notes/text-fixes.md`.
 - **NPC dialogs** (`lib/dialog.mjs`): v6 ran each NPC's `m_szDialog` file in the pre-v7 script interpreter; the files
   are not in the client. The English ones come from 0xCifra's v5 server package (`--dialogs` /
   `FLYFF_V6_DIALOGS`, default `E:\Flyff\_extracted\FV5_VS2022_0xCifra\Run\Server\Resource\Dialog\English`;

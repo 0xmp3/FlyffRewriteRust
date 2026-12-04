@@ -25,6 +25,7 @@ import { findCi, read, walk, write } from './lib/io.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { V6_ART, mergeWindows } from './lib/windows.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
+import { applyTextFixes, loadTextFixes, textFixesEnabled } from './lib/textfixes.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
@@ -467,6 +468,14 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
   report.notes.push(`Masquerade.prj: ${strings.length} string tables`);
 }
 
+// ---- 5b. typo fixes (text-fixes.tsv): a custom addition, off unless V6_TEXT_FIXES=1 (the user's decision of 2026-12-05) ----
+if (textFixesEnabled(args, join(HERE, 'config.env'))) {
+  const rows = loadTextFixes(join(HERE, 'text-fixes.tsv'));
+  report.textFixes = applyTextFixes(OUT, rows);
+} else {
+  report.textFixes = 'off';
+}
+
 // ---- 6. self-checks: known English texts landed in their tables (a wrong language column fails here) -------------
 {
   const expect = [
@@ -510,6 +519,11 @@ if (report.dialogs) {
       (d.failed.length ? `, ${d.failed.length} FAILED` : ''),
   );
 }
+console.log(
+  report.textFixes === 'off'
+    ? '  text fixes: off (V6_TEXT_FIXES=1 in profiles/v6/config.env turns them on)'
+    : `  text fixes: ${report.textFixes.applied} applied in ${report.textFixes.files} files (profiles/v6/text-fixes.tsv)`,
+);
 console.log(`  report: ${join(HOME, 'convert-report.json')}`);
 // an NPC whose dialog failed has none at all: fail the run, not only the summary line (review T2)
 if (report.dialogs.failed.length) {

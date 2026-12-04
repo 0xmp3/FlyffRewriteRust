@@ -1,0 +1,46 @@
+# Typo fixes for the v6 text: a custom addition, OFF by default (the 2006 typos are authentic). The user's decision of
+# 2026-12-05 (notes/decisions.md). On with V6_TEXT_FIXES=1 in profiles/v6/config.env (or the environment, or
+# `convert.mjs --text-fixes`); then rerun the converter and restart the server.
+#
+# One fix per line, tab-separated:  file  key  from  to  why
+#   file  a generated file under .dev-v6/overrides (a *.txt.txt string table or WorldDialog.txt)
+#   key   the IDS_ key of a table row; in WorldDialog.txt the text of the line is the key: use "-" (every line holding `from`)
+#   from  the exact text to replace inside that entry; the converter stops when it is not there (the data changed)
+#   to    the replacement
+# Only the text a player reads: never a key, an item define or a dialogue key line (WorldDialog "NO_..." keys are names).
+# Candidates come from Documents/Flyff/tools/textlint (python textlint.py scan).
+#
+# ---- broken format: a bare "% g" is a printf float in the 2006 client; V15 has %s there ----
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000233	created % guild	created %s guild	format
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000234	disorganized % guild	disorganized %s guild	format
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000239	joined % guild	joined the guild	format (v6 passes no name; V15 adds one)
+# ---- Korean left in the English quest text: the place is "Magmiunt" in IDS_PROPQUEST_INC_000392 ----
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000546	<매그미언트>	<Magmiunt>	korean
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000555	<매그미언트>	<Magmiunt>	korean
+# ---- spelling: the item name and its three quest lines together ----
+propItem.txt.txt	IDS_PROPITEM_TXT_005086	SowrdBravery	SwordBravery	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000014	SowrdBravery	SwordBravery	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000017	SowrdBravery	SwordBravery	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000020	SowrdBravery	SwordBravery	spelling
+# ---- spelling ----
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000099	somthing	something	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000120	shoud	should	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000167	neough	enough	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000259	somethig	something	spelling
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000437	someting	something	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000267	shoud	should	spelling
+propQuest-Scenario.txt.txt	IDS_PROPQUEST_SCENARIO_INC_000278	Shoould	Should	spelling
+resData.txt.txt	IDS_RESDATA_V6_INC_000070	Infomation	Information	spelling (party window title)
+resData.txt.txt	IDS_RESDATA_V6_INC_000232	Imformation	Information	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002306	beeen	been	spelling
+Client/tip.txt.txt	IDS_TIP_INC_000013	clikcing	clicking	spelling
+Client/tip.txt.txt	IDS_TIP_INC_000016	fying	flying	spelling
+Client/help.txt.txt	IDS_HELP_INC_000681	accoplishing	accomplishing	spelling
+WorldDialog.txt	-	Madirigal	Madrigal	spelling
+WorldDialog.txt	-	Saintmoring	Saintmorning	spelling
+WorldDialog.txt	-	SaintMonring	SaintMorning	spelling
+WorldDialog.txt	-	Captian Pukepuke	Captain Pukepuke	spelling
+WorldDialog.txt	-	true taht I	true that I	spelling
+WorldDialog.txt	-	Wiil you	Will you	spelling
+WorldDialog.txt	-	lot of monters	lot of monsters	spelling
+WorldDialog.txt	-	plrease come	please come	spelling
