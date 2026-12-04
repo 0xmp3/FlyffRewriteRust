@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { encodeCp1252 } from './dialog.mjs';
 import { findCi, read, write } from './io.mjs';
 
 /** On when --text-fixes, or V6_TEXT_FIXES=1 in the environment or in the profile's config.env; --no-text-fixes wins. */
@@ -61,7 +62,10 @@ export function applyTextFixes(out, rows, npcDir) {
     // string tables are UTF-16 with a BOM; WorldDialog.txt is single-byte (read and written as latin1: byte for byte)
     const { text, bom } = read(path);
     const lines = text.split('\n');
-    for (const r of fixes) {
+    // a single-byte file is read byte for byte (latin1): a row's "…" or "’" must become its windows-1252 byte too
+    const enc = bom ? (s) => s : (s) => encodeCp1252(s).toString('latin1');
+    for (const raw of fixes) {
+      const r = { ...raw, from: enc(raw.from), to: enc(raw.to) };
       let hits = 0;
       for (let i = 0; i < lines.length; i++) {
         const tab = lines[i].indexOf('\t');
