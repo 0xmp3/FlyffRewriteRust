@@ -599,7 +599,7 @@ pub async fn grind(
         if b.frame() >= gear_due {
             gear_due = b.frame() + GEAR_EVERY_FRAMES;
             let job = u32::try_from(b.skills().job).unwrap_or(0);
-            for obj in super::gear::upgrades(b, level, p.sex, job, &refused) {
+            for obj in super::gear::upgrades(b, level, p.sex, job, p.archetype, &refused) {
                 let Some(item_id) = b.items.get(obj).map(|i| i.item_id()) else {
                     continue;
                 };

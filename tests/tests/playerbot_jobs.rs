@@ -1,6 +1,6 @@
-//! The playerbots' first job change (`flyff_bot::playerbots::jobs`): four vagrants of level 15 get Mercenary, Assist, Magician and
-//! Acrobat through the admin API (the host's own path), receive the quest's reward, put the job's weapon on and kill with it (the
-//! magician with a wand from range, the acrobat with a yoyo). Lockstep v6. Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`.
+//! The playerbots' first job change (`flyff_bot::playerbots::jobs`), one test per archetype: a vagrant of level 15 gets its job
+//! through the admin API (the host's own path), receives the quest's reward and the archetype's extras, puts its archetype's weapon on
+//! (and the shield of the shield builds) and kills with it (a wand from range, a yoyo, a staff, knuckles, a stick). Lockstep v6. Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -13,44 +13,71 @@ use anyhow::{Result, ensure};
 use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits, grind};
 use flyff_bot::playerbots::hunting::GroundUse;
 use flyff_bot::playerbots::jobs;
-use flyff_bot::playerbots::names::{Kind, Personality, personality};
-use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY};
+use flyff_bot::playerbots::names::{Archetype, Kind, Personality, personality};
 use flyff_e2e::rig::{Rig, gm, run_test};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// `PARTS_RWEAPON`.
 const PARTS_RWEAPON: u32 = 10;
+/// `PARTS_SHIELD`.
+const PARTS_SHIELD: u32 = 11;
 
 #[test]
-fn mercenary() {
-    run_test(240, one(JOB_MERCENARY, 8008)).unwrap();
+fn blade() {
+    run_test(240, one(Archetype::Blade, 8008)).unwrap();
 }
 
 #[test]
-fn assist() {
-    run_test(240, one(JOB_ASSIST, 8010)).unwrap();
+fn knight() {
+    run_test(240, one(Archetype::Knight, 8008)).unwrap();
 }
 
 #[test]
-fn magician() {
-    run_test(240, one(JOB_MAGICIAN, 8011)).unwrap();
+fn ranger() {
+    run_test(240, one(Archetype::Ranger, 380)).unwrap();
 }
 
 #[test]
-fn acrobat() {
-    run_test(240, one(JOB_ACROBAT, 380)).unwrap();
+fn jester() {
+    run_test(240, one(Archetype::Jester, 380)).unwrap();
 }
 
-/// A casual whose build gives `job` (a pro hunts above its level and dies often in starter armour: the weapon is what is tested).
-fn of_job(job: u32) -> Personality {
-    (0..400)
+#[test]
+fn psykeeper() {
+    run_test(240, one(Archetype::Psykeeper, 8011)).unwrap();
+}
+
+#[test]
+fn elementor() {
+    run_test(240, one(Archetype::Elementor, 280)).unwrap();
+}
+
+#[test]
+fn billposter() {
+    run_test(240, one(Archetype::Billposter, 330)).unwrap();
+}
+
+#[test]
+fn ringmaster() {
+    run_test(240, one(Archetype::Ringmaster, 8010)).unwrap();
+}
+
+#[test]
+fn full_assist() {
+    run_test(240, one(Archetype::FullAssist, 8010)).unwrap();
+}
+
+/// A casual of archetype `a` (a pro hunts above its level and dies often in starter armour: the weapon is what is tested).
+fn of_archetype(a: Archetype) -> Personality {
+    (0..4000)
         .map(personality)
-        .find(|p| jobs::job_for(p) == job && p.kind == Kind::Casual)
+        .find(|p| p.archetype == a && p.kind == Kind::Casual)
         .unwrap()
 }
 
-async fn one(job: u32, weapon: u32) -> Result<()> {
+async fn one(a: Archetype, weapon: u32) -> Result<()> {
+    let job = a.job();
     let rig = Rig::v6(1, 1).await?;
     let mut b = rig.bot(0).await?;
     b.wait_until(Duration::from_secs(30), |b| b.world_ready())
@@ -60,7 +87,7 @@ async fn one(job: u32, weapon: u32) -> Result<()> {
     let token = rig.server.admin_token()?;
     let addr = rig.addr();
     // the admin call waits for the game thread, which ticks with the bot: run the bot meanwhile
-    let call = jobs::change(addr, &token, slot.id_player, &slot.name, job);
+    let call = jobs::change(addr, &token, slot.id_player, &slot.name, a);
     tokio::pin!(call);
     let mut answer = None;
     for _ in 0..600 {
@@ -81,7 +108,7 @@ async fn one(job: u32, weapon: u32) -> Result<()> {
         "the reward {weapon} is not in the bag"
     );
     // play: the brain puts the weapon on and fights with it
-    let p = of_job(job);
+    let p = of_archetype(a);
     let table = rig.server.hunting_table();
     let (map, claims, crowd, stats, stop) = (
         HuntingMap::default(),
@@ -109,12 +136,22 @@ async fn one(job: u32, weapon: u32) -> Result<()> {
         .map(|(_, it)| it.item_id());
     let kills = stats.kills.load(Ordering::Relaxed);
     println!(
-        "job {job} ({:?}): holds {held:?}, {kills} kills, {} levels, gold {}; {stats:?}",
+        "{a:?}, job {job} ({:?}): holds {held:?}, {kills} kills, {} levels, gold {}; {stats:?}",
         p.kind,
         stats.levels.load(Ordering::Relaxed),
         b.items().gold()
     );
     ensure!(held == Some(weapon), "holds {held:?}, not {weapon}");
+    let shield = b
+        .items()
+        .equipped()
+        .into_iter()
+        .find(|(part, _)| *part == PARTS_SHIELD)
+        .map(|(_, it)| it.item_id());
+    ensure!(
+        shield.is_some() == a.shield(),
+        "{a:?} with shield {shield:?}"
+    );
     ensure!(kills >= 3, "only {kills} kills with the job's weapon");
     Ok(())
 }

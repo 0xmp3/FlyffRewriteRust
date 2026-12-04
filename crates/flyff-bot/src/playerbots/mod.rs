@@ -325,12 +325,18 @@ async fn session_once(
             Ok(GrindEnd::JobChange) => {
                 job_tried = true;
                 let job = jobs::job_for(&p);
-                match jobs::change(cfg.addr, &cfg.admin_token, slot.id_player, &slot.name, job)
-                    .await
+                match jobs::change(
+                    cfg.addr,
+                    &cfg.admin_token,
+                    slot.id_player,
+                    &slot.name,
+                    p.archetype,
+                )
+                .await
                 {
                     Ok(()) => {
                         stats.brain.job_changes.fetch_add(1, Ordering::Relaxed);
-                        tracing::info!(target: "playerbots", "{account} ({}): job {job}", slot.name);
+                        tracing::info!(target: "playerbots", "{account} ({}): job {job}, {:?}", slot.name, p.archetype);
                     }
                     Err(e) => {
                         tracing::warn!(target: "playerbots", "{account}: no job change: {e:#}")

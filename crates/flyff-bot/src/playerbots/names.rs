@@ -67,11 +67,86 @@ pub enum Kind {
     Pro,
 }
 
+/// What a bot means to become: the second-job archetype it builds for from level 1 (the user's builds, 2026-12-04,
+/// `notes/playerbots.md`, "The user's builds"). It decides the stats, the first job and the weapon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Archetype {
+    /// Mercenary, strength: sword or axe.
+    Blade,
+    /// Mercenary, stamina: sword or axe and a shield.
+    Knight,
+    /// Acrobat, dexterity: a bow (a yoyo until the shops sell arrows).
+    Ranger,
+    /// Acrobat, strength and dexterity: a yoyo (STR drives the yoyo's damage).
+    Jester,
+    /// Magician, intelligence: a wand.
+    Psykeeper,
+    /// Magician, intelligence and stamina: a staff.
+    Elementor,
+    /// Assist, strength: knuckles and a shield ("fist and shield", the user's choice for now).
+    Billposter,
+    /// Assist, intelligence: a stick; buffs and heals later.
+    Ringmaster,
+    /// Assist, all intelligence: a stick; weak in fights, meant to be levelled by others for its buffs (needs parties).
+    FullAssist,
+}
+
+impl Archetype {
+    /// The share of the stat points (STR, STA, DEX, INT, percent), the user's numbers.
+    pub fn build(self) -> [u32; 4] {
+        match self {
+            Archetype::Blade => [60, 20, 20, 0],
+            Archetype::Knight => [30, 60, 10, 0],
+            Archetype::Ranger => [0, 20, 80, 0],
+            Archetype::Jester => [40, 20, 40, 0],
+            Archetype::Psykeeper => [0, 20, 0, 80],
+            Archetype::Elementor => [0, 40, 0, 60],
+            Archetype::Billposter => [50, 30, 20, 0],
+            Archetype::Ringmaster => [0, 30, 0, 70],
+            Archetype::FullAssist => [0, 0, 0, 100],
+        }
+    }
+
+    /// The first job (`JOB_*`).
+    pub fn job(self) -> u32 {
+        use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY};
+        match self {
+            Archetype::Blade | Archetype::Knight => JOB_MERCENARY,
+            Archetype::Ranger | Archetype::Jester => JOB_ACROBAT,
+            Archetype::Psykeeper | Archetype::Elementor => JOB_MAGICIAN,
+            Archetype::Billposter | Archetype::Ringmaster | Archetype::FullAssist => JOB_ASSIST,
+        }
+    }
+
+    /// It carries a shield beside a one-handed weapon.
+    pub fn shield(self) -> bool {
+        matches!(self, Archetype::Knight | Archetype::Billposter)
+    }
+
+    /// The archetype of a draw `0..100`: Blade 14, Knight 12, Ranger 12, Jester 12, Psykeeper 14, Elementor 12, Billposter 10,
+    /// Ringmaster 11, Full Assist 3.
+    fn of_draw(d: u64) -> Archetype {
+        match d % 100 {
+            0..=13 => Archetype::Blade,
+            14..=25 => Archetype::Knight,
+            26..=37 => Archetype::Ranger,
+            38..=49 => Archetype::Jester,
+            50..=63 => Archetype::Psykeeper,
+            64..=75 => Archetype::Elementor,
+            76..=85 => Archetype::Billposter,
+            86..=96 => Archetype::Ringmaster,
+            _ => Archetype::FullAssist,
+        }
+    }
+}
+
 /// A bot's personality.
 #[derive(Clone, Copy, Debug)]
 pub struct Personality {
     /// The kind.
     pub kind: Kind,
+    /// What it builds for.
+    pub archetype: Archetype,
     /// Stat weights STR, STA, DEX, INT (the next point goes to the stat furthest below its share).
     pub build: [u32; 4],
     /// Rest when the HP falls below this share of the maximum.
@@ -94,19 +169,14 @@ pub fn personality(index: u32) -> Personality {
         3..=7 => Kind::Casual,
         _ => Kind::Pro,
     };
-    let build = match (kind, (r >> 8) % 4) {
-        // a noob puts points anywhere
-        (Kind::Noob, _) => [
-            1 + (r >> 12) as u32 % 4,
-            1 + (r >> 16) as u32 % 4,
-            1 + (r >> 20) as u32 % 4,
-            1 + (r >> 24) as u32 % 4,
-        ],
-        (_, 0) => [3, 1, 1, 0], // melee, strength
-        (_, 1) => [2, 2, 1, 0], // melee, sturdy
-        (_, 2) => [1, 1, 3, 0], // dexterity (later a bow or yoyo)
-        _ => [0, 1, 1, 3],      // a future magician
-    };
+    let archetype = Archetype::of_draw(r >> 32);
+    let mut build = archetype.build();
+    if kind == Kind::Noob {
+        // a noob follows its archetype loosely: up to 20 points of the hundred land anywhere
+        for (i, w) in build.iter_mut().enumerate() {
+            *w += (r >> (12 + 4 * i)) as u32 % 6;
+        }
+    }
     // the bands of the user (2026-12-04, `decisions.md`): a pro hunts at its level or one or two above, never below (up to four above
     // with a healer or a party: later); a casual around its level (one above to two below, its own level best); a noob a level or two
     // below, sometimes at its level
@@ -117,6 +187,7 @@ pub fn personality(index: u32) -> Personality {
     };
     Personality {
         kind,
+        archetype,
         build,
         rest_below,
         level_margin,

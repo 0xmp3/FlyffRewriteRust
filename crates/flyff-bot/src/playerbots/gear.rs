@@ -2,17 +2,21 @@
 //! restore HP), and it wears the better gear it picked up (its job's weapon, armour) when its level, sex and job allow it. The server
 //! decides as for a player: an item it refuses is remembered and not tried again.
 
+use super::names::Archetype;
 use crate::bot::Bot;
 use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
 use flyff_common::defs::itemkind::{
     IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK3_AXE, IK3_BOOTS, IK3_CHEERSTICK,
-    IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
+    IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_SUIT, IK3_SWD,
+    IK3_WAND, IK3_YOYO,
 };
-use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN};
+use flyff_common::defs::job::JOB_VAGRANT;
 
 /// `PARTS_RWEAPON`.
 const PARTS_RWEAPON: u32 = 10;
+/// `PARTS_SHIELD`.
+const PARTS_SHIELD: u32 = 11;
 
 /// The bag items that restore HP (food, potions): `(obj_id, hp, count)`, the smallest heal first.
 pub fn heals(b: &Bot) -> Vec<(u32, i32, i64)> {
@@ -44,20 +48,27 @@ pub fn heal_for(b: &Bot, missing: i32) -> Option<u32> {
         .map(|(o, _, _)| *o)
 }
 
-/// The weapons a bot of `job` fights with: a vagrant or mercenary a sword or an axe, an assist a stick or knuckles, a magician a
-/// wand, an acrobat a yoyo (bows need arrows: they come with the shops).
-fn weapon_of(job: u32, kind3: u32) -> bool {
-    match job {
-        JOB_ASSIST => matches!(kind3, IK3_CHEERSTICK | IK3_KNUCKLEHAMMER),
-        JOB_MAGICIAN => kind3 == IK3_WAND,
-        JOB_ACROBAT => kind3 == IK3_YOYO,
-        _ => matches!(kind3, IK3_SWD | IK3_AXE),
+/// The weapons a bot fights with: a vagrant a sword or an axe; after the job change its archetype's (Blade and Knight a sword or
+/// an axe, Ranger and Jester a yoyo: bows need arrows, they come with the shops; Psykeeper a wand, Elementor a staff; Billposter
+/// knuckles, Ringmaster and Full Assist a stick).
+fn weapon_of(job: u32, a: Archetype, kind3: u32) -> bool {
+    if job == JOB_VAGRANT {
+        return matches!(kind3, IK3_SWD | IK3_AXE);
+    }
+    match a {
+        Archetype::Blade | Archetype::Knight => matches!(kind3, IK3_SWD | IK3_AXE),
+        Archetype::Ranger | Archetype::Jester => kind3 == IK3_YOYO,
+        Archetype::Psykeeper => kind3 == IK3_WAND,
+        Archetype::Elementor => kind3 == IK3_STAFF,
+        Archetype::Billposter => kind3 == IK3_KNUCKLEHAMMER,
+        Archetype::Ringmaster | Archetype::FullAssist => kind3 == IK3_CHEERSTICK,
     }
 }
 
-/// The gear a bot of `job` wears: its weapons, and armour (helmet, suit, gauntlets, boots).
-fn is_gear(job: u32, kind2: u32, kind3: u32, part: u32) -> bool {
-    (part == PARTS_RWEAPON && weapon_of(job, kind3))
+/// The gear a bot wears: its weapon, a shield for the shield builds, and armour (helmet, suit, gauntlets, boots).
+fn is_gear(job: u32, a: Archetype, kind2: u32, kind3: u32, part: u32) -> bool {
+    (part == PARTS_RWEAPON && weapon_of(job, a, kind3))
+        || (part == PARTS_SHIELD && kind3 == IK3_SHIELD && a.shield())
         || (matches!(kind2, IK2_ARMOR | IK2_ARMORETC)
             && matches!(kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS))
 }
@@ -82,7 +93,14 @@ const NONE: u32 = u32::MAX;
 /// The bag items worth wearing now, at most one per part: gear the bot may wear (`level`, `sex`, `job`: the item's job is none, the
 /// vagrant's (0, worn by all) or the bot's own) whose attack or defence minimum beats what it wears in that part (or the part is
 /// empty). `refused` are item ids the server did not put on.
-pub fn upgrades(b: &Bot, level: u32, sex: u32, job: u32, refused: &[u32]) -> Vec<u32> {
+pub fn upgrades(
+    b: &Bot,
+    level: u32,
+    sex: u32,
+    job: u32,
+    archetype: Archetype,
+    refused: &[u32],
+) -> Vec<u32> {
     let mut best: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
     for (_, it) in b.items.bag() {
         let Some(row) = b.shared.item(it.item_id()) else {
@@ -91,7 +109,7 @@ pub fn upgrades(b: &Bot, level: u32, sex: u32, job: u32, refused: &[u32]) -> Vec
         let Some(part) = row.parts else {
             continue;
         };
-        if !is_gear(job, row.kind2, row.kind3, part)
+        if !is_gear(job, archetype, row.kind2, row.kind3, part)
             || refused.contains(&row.id)
             || row.limit_level.is_some_and(|l| l > level)
             || row.job.is_some_and(|j| j != 0 && j != job)
@@ -104,7 +122,7 @@ pub fn upgrades(b: &Bot, level: u32, sex: u32, job: u32, refused: &[u32]) -> Vec
             .equipped_at(part)
             .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
             // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
-            .filter(|w| part != PARTS_RWEAPON || weapon_of(job, w.kind3))
+            .filter(|w| part != PARTS_RWEAPON || weapon_of(job, archetype, w.kind3))
             .map(|w| w.ability_min);
         if worn.is_some_and(|w| w >= row.ability_min) {
             continue;
