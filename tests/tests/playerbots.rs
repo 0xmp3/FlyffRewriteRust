@@ -33,6 +33,7 @@ fn host_of(server: &TestServer, count: u32) -> Result<Host> {
         lean: true,
         login_every: Duration::from_millis(100),
         threads: 2,
+        table: std::sync::Arc::new(server.hunting_table()),
     })?)
 }
 
@@ -78,12 +79,16 @@ fn run(opts: TestServerOptions) -> Result<()> {
         if last.elapsed() > Duration::from_secs(10) {
             last = Instant::now();
             println!(
-                "    kills {} stuck {} cells {} failures {} deaths {}",
+                "    kills {} stuck {} cells {} failures {} deaths {} fled {} grounds picked {} no path {} stuck fights {}",
                 s.brain.kills.load(Ordering::Relaxed),
                 s.brain.stuck_walks.load(Ordering::Relaxed),
                 s.map.len(),
                 s.failures.load(Ordering::Relaxed),
-                s.brain.deaths.load(Ordering::Relaxed)
+                s.brain.deaths.load(Ordering::Relaxed),
+                s.brain.fled.load(Ordering::Relaxed),
+                s.brain.grounds_picked.load(Ordering::Relaxed),
+                s.brain.no_path.load(Ordering::Relaxed),
+                s.brain.stuck_fights.load(Ordering::Relaxed)
             );
         }
         s.brain.kills.load(Ordering::Relaxed) >= 3
@@ -97,9 +102,18 @@ fn run(opts: TestServerOptions) -> Result<()> {
         s.brain.stuck_walks.load(Ordering::Relaxed),
         s.map.len()
     ));
+    for e in s.brain.stuck_log.lock().unwrap().iter().take(12) {
+        println!(
+            "    stuck {:?} bot {} at ({:.0}, {:.0}) going to ({:.0}, {:.0}), line blocked {}",
+            e.kind, e.bot, e.at.x, e.at.z, e.goal.x, e.goal.z, e.blocked
+        );
+    }
     let before = s.roster();
     for (i, e) in &before {
-        println!("  {i}: {} ({:?}, level {})", e.name, e.kind, e.level);
+        println!(
+            "  {i}: {} ({:?}, level {}) on {:?}, hunts {:?}",
+            e.name, e.kind, e.level, e.region, e.ground
+        );
     }
     ensure!(before.len() == BOTS as usize, "roster {before:?}");
     ensure!(
@@ -207,7 +221,28 @@ fn stuck_spots() {
         );
     }
     for (i, e) in &s.roster() {
-        println!("  bot {i}: {} {:?} level {}", e.name, e.kind, e.level);
+        println!(
+            "  bot {i}: {} {:?} level {} on {:?}, hunts {:?}",
+            e.name, e.kind, e.level, e.region, e.ground
+        );
     }
+    // the spread: bots per ground of the table
+    let table = server.hunting_table();
+    for (g, n) in s.crowd.busiest() {
+        let g = &table.grounds[g];
+        println!(
+            "  ground {} (level {}, {} monsters) at ({:.0}, {:.0}): {n} bots",
+            g.name,
+            g.level,
+            g.count,
+            g.area.centre().x,
+            g.area.centre().z
+        );
+    }
+    println!(
+        "fled {} times, {} grounds picked",
+        s.brain.fled.load(Ordering::Relaxed),
+        s.brain.grounds_picked.load(Ordering::Relaxed)
+    );
     h.stop();
 }

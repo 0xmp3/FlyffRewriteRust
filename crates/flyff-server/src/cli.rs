@@ -694,6 +694,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         lean: b.lean,
         login_every: std::time::Duration::from_millis(u64::from(b.login_every_ms)),
         threads: b.threads as usize,
+        table: std::sync::Arc::new(crate::playerbots::hunting_table(&server.data())),
     });
     match host {
         Ok(h) => Some(h),

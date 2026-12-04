@@ -310,6 +310,11 @@ impl TestServer {
         self.handle().persist()
     }
 
+    /// The playerbots' hunting table of the data this server loaded (as `flyff serve` builds it).
+    pub fn hunting_table(&self) -> flyff_bot::playerbots::hunting::HuntingTable {
+        flyff_server::playerbots::hunting_table(&self.handle().data())
+    }
+
     /// The programmatic config overrides the server was started with (the loopback profile plus the caller's).
     pub fn config_overrides(&self) -> &[(String, toml::Value)] {
         &self.overrides

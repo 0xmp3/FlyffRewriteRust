@@ -6,12 +6,14 @@
 //! over loopback with the protocol of the web client: they obey every rule a player does.
 
 pub mod brain;
+pub mod hunting;
 pub mod names;
 pub mod path;
 
 use crate::bot::assets::BotShared;
 use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};
-use brain::{BrainStats, Claims, HuntingMap};
+use brain::{BrainStats, Claims, HuntingMap, Status, Wits};
+use hunting::{GroundUse, HuntingTable};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -35,6 +37,8 @@ pub struct HostConfig {
     pub login_every: Duration,
     /// Worker threads of the bots' runtime.
     pub threads: usize,
+    /// Where which monsters live (`flyff_server::playerbots::hunting_table`); empty: the bots find grounds by what they see.
+    pub table: Arc<HuntingTable>,
 }
 
 /// What all bots of the host have done.
@@ -50,6 +54,8 @@ pub struct HostStats {
     pub map: HuntingMap,
     /// Which bot goes for which monster.
     pub claims: Claims,
+    /// How many bots hunt on each ground of the table.
+    pub crowd: GroundUse,
     /// Every bot that has had a character: by index.
     pub roster: std::sync::Mutex<BTreeMap<u32, RosterEntry>>,
 }
@@ -67,6 +73,10 @@ pub struct RosterEntry {
     pub online: bool,
     /// Its kind of player.
     pub kind: names::Kind,
+    /// The continent it was on when it last picked a ground.
+    pub region: Option<String>,
+    /// Its hunting ground: the monster and its level.
+    pub ground: Option<String>,
 }
 
 impl HostStats {
@@ -148,7 +158,7 @@ async fn run(cfg: HostConfig, stop: Arc<AtomicBool>, stats: Arc<HostStats>) {
             }
         }
     };
-    tracing::info!(target: "playerbots", "{} playerbots log in, one every {:?}", cfg.count, cfg.login_every);
+    tracing::info!(target: "playerbots", "{} playerbots log in, one every {:?}; {} hunting grounds, {} boss areas known", cfg.count, cfg.login_every, cfg.table.grounds.len(), cfg.table.bosses.len());
     let cfg = Arc::new(cfg);
     let mut tasks = Vec::new();
     for i in 0..cfg.count {
@@ -284,22 +294,26 @@ async fn session_once(
                 level: b.fight().vitals.level,
                 online: true,
                 kind: p.kind,
+                region: None,
+                ground: None,
             },
         );
     }
     stats.online.fetch_add(1, Ordering::Relaxed);
-    let r = brain::grind(
-        &mut b,
-        i,
-        p,
-        &stats.map,
-        &stats.claims,
-        &stats.brain,
-        stop,
-        &|lvl| {
-            stats.set(i, |e| e.level = lvl);
-        },
-    )
+    let wits = Wits {
+        map: &stats.map,
+        claims: &stats.claims,
+        stats: &stats.brain,
+        table: &cfg.table,
+        crowd: &stats.crowd,
+    };
+    let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
+        stats.set(i, |e| {
+            e.level = st.level;
+            e.region.clone_from(&st.region);
+            e.ground.clone_from(&st.ground);
+        });
+    })
     .await;
     stats.online.fetch_sub(1, Ordering::Relaxed);
     stats.set(i, |e| e.online = false);

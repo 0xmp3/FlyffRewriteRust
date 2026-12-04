@@ -23,6 +23,7 @@ pub mod http;
 pub mod lobby;
 pub mod logging;
 pub mod metrics;
+pub mod playerbots;
 pub mod runtime;
 pub mod shutdown;
 pub mod sys;

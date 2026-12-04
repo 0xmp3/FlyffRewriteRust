@@ -185,7 +185,8 @@ fn out_of_a_misread_spot() {
 }
 
 async fn misread_spot() -> Result<()> {
-    use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, grind};
+    use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Wits, grind};
+    use flyff_bot::playerbots::hunting::{GroundUse, HuntingTable};
     use flyff_bot::playerbots::names::personality;
     use flyff_e2e::rig::gm;
     use std::sync::atomic::AtomicBool;
@@ -216,16 +217,15 @@ async fn misread_spot() -> Result<()> {
         BrainStats::default(),
         AtomicBool::new(false),
     );
-    let brain = grind(
-        &mut b,
-        3,
-        personality(3),
-        &map,
-        &claims,
-        &stats,
-        &stop,
-        &|_| (),
-    );
+    let (table, crowd) = (HuntingTable::default(), GroundUse::default());
+    let wits = Wits {
+        map: &map,
+        claims: &claims,
+        stats: &stats,
+        table: &table,
+        crowd: &crowd,
+    };
+    let brain = grind(&mut b, 3, personality(3), &wits, &stop, &|_| ());
     let _ = tokio::time::timeout(Duration::from_secs(20), brain).await;
     let end = b.pos().unwrap();
     let moved = ((end.x - spot.x).powi(2) + (end.z - spot.z).powi(2)).sqrt();

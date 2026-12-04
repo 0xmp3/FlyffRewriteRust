@@ -235,6 +235,7 @@ impl Bot {
         let mut best = f32::MAX;
         let mut best_at = began;
         let mut last_swing = 0u64;
+        let mut hits_seen = 0usize;
         self.target(mon);
         // the follow stops at the distance the weapon reaches (a bow shoots from afar)
         let follow_range = match opts.kind {
@@ -284,6 +285,18 @@ impl Bot {
                 break;
             }
             let d = dist(me, out.last_pos);
+            // a hit of the bot on its target is progress as well: a long fight against a tougher monster that keeps its
+            // distance is no stuck fight (session 32: a level-10 bot gave up 672 fights it was winning, 10-36 hits landed each)
+            let landed = self
+                .fight
+                .dealt
+                .iter()
+                .filter(|h| h.defender == mon && h.seq > from_seq)
+                .count();
+            if landed > hits_seen {
+                hits_seen = landed;
+                best_at = self.frame();
+            }
             if d < best - 1.0 {
                 best = d;
                 best_at = self.frame();

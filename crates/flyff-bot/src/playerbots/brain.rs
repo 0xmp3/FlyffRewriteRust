@@ -2,8 +2,14 @@
 //!
 //! Shaped like AzerothCore's playerbots in small: each round the triggers are checked in the order of their relevance, and the action of
 //! the first that fires runs to its end (revive when dead, fight back when hit, spend stat points, rest, loot, attack a monster of a
-//! fitting level, walk to a known hunting ground, explore). The bot plays as a player does, through the protocol and without GM rights.
+//! fitting level, walk to its hunting ground, explore). The bot plays as a player does, through the protocol and without GM rights.
+//!
+//! Where it hunts comes from the server's [`HuntingTable`] (the spawn data: which monster of which level lives where): the bot takes a
+//! ground of its level on its own continent, spreads out from other bots, walks there in legs and roams inside it. Bosses (giants and
+//! the like) are left alone: never attacked, monsters beside one are skipped, and a boss that comes close or hits the bot is run from.
+//! Without a table (a test) the shared [`HuntingMap`] of what the bots have seen is the guide.
 
+use super::hunting::{GroundUse, HuntingTable, Want, is_boss_class, is_left_alone_class};
 use super::names::{Kind, Personality};
 use crate::bot::actions::combat::{AttackOpts, MonsterView, ReviveKind, dist, monsters_in_view};
 use crate::bot::{Bot, BotError, BotErrorKind, WalkMode};
@@ -21,9 +27,128 @@ const ENGAGE_M: f32 = 70.0;
 /// Monster levels above this are not real (the data's `-1` of town critters and props reads as `u32::MAX`).
 const MAX_LEVEL: u32 = 200;
 
-/// A monster a bot can hunt at all.
+/// A monster a bot can hunt at all (not a boss: their fights come later; not a collector's catcher).
 fn huntable(m: &MonsterView) -> bool {
-    m.killable && !m.flying && (1..=MAX_LEVEL).contains(&m.level)
+    m.killable
+        && !m.flying
+        && (1..=MAX_LEVEL).contains(&m.level)
+        && !is_boss_class(m.class)
+        && !is_left_alone_class(m.class)
+}
+
+/// A boss closer than this makes the bot run (a giant is always hostile, and one hit of it is more than a bot of its ground has).
+const FLEE_M: f32 = 30.0;
+/// How far the bot runs from a boss.
+const FLEE_RUN_M: f32 = 45.0;
+/// Monsters this close to a boss are not attacked (the boss joins the fight).
+const BOSS_KEEP_M: f32 = 25.0;
+/// Inside its ground (widened by this) the bot roams it instead of walking to its centre.
+const IN_GROUND_M: f32 = 8.0;
+/// On the way to its ground the bot attacks only monsters this close.
+const TRAVEL_ENGAGE_M: f32 = 20.0;
+
+/// What the brains of one host share.
+pub struct Wits<'a> {
+    /// What the bots have seen.
+    pub map: &'a HuntingMap,
+    /// Which bot goes for which monster.
+    pub claims: &'a Claims,
+    /// The counters.
+    pub stats: &'a BrainStats,
+    /// Where which monsters live (empty: the map alone guides).
+    pub table: &'a HuntingTable,
+    /// How many bots hunt on each ground.
+    pub crowd: &'a GroundUse,
+}
+
+/// Where a bot is and what it hunts, for the roster.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    /// Its level.
+    pub level: u32,
+    /// The continent it is on (none outside Madrigal or the polygons).
+    pub region: Option<String>,
+    /// Its hunting ground: the monster and its level.
+    pub ground: Option<String>,
+}
+
+/// Leaves the bot's ground in [`GroundUse`] when the brain ends, however it ends.
+struct OnGround<'a> {
+    crowd: &'a GroundUse,
+    at: Option<usize>,
+}
+
+impl OnGround<'_> {
+    fn go(&mut self, to: Option<usize>) {
+        self.crowd.moved(self.at, to);
+        self.at = to;
+    }
+}
+
+impl Drop for OnGround<'_> {
+    fn drop(&mut self) {
+        self.crowd.moved(self.at, None);
+    }
+}
+
+/// The end of a leg of `len` metres towards `to` that keeps clear of this bot's stuck walks (`stuck`: where it stopped, where it went,
+/// against something the probes miss): the bearing itself first, then turning away from it by 15 degrees at a time up to 90 either
+/// side. A line passing within [`STUCK_NEAR_M`] of such a spot is not taken, nor, standing at one, a line within 35 degrees of the walk
+/// that stopped there. The pathfinder routes the leg as any other walk. `None` when every bearing is ruled out.
+fn leg_around_stucks(from: Vec3, to: Vec3, len: f32, stuck: &[(Vec3, Vec3)]) -> Option<Vec3> {
+    let avoids = |end: Vec3| {
+        stuck.iter().all(|(at, goal)| {
+            if dist(from, *at) <= STUCK_NEAR_M + 1.0 {
+                let gone = (goal.z - at.z).atan2(goal.x - at.x);
+                let here = (end.z - from.z).atan2(end.x - from.x);
+                let mut diff = (gone - here).abs() % std::f32::consts::TAU;
+                if diff > std::f32::consts::PI {
+                    diff = std::f32::consts::TAU - diff;
+                }
+                diff > 35f32.to_radians()
+            } else {
+                seg_dist(from, end, *at) > STUCK_NEAR_M
+            }
+        })
+    };
+    let bearing = (to.z - from.z).atan2(to.x - from.x);
+    [0i32, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]
+        .into_iter()
+        .map(|k| {
+            let a = bearing + (k as f32 * 15.0).to_radians();
+            Vec3::new(from.x + a.cos() * len, from.y, from.z + a.sin() * len)
+        })
+        .find(|end| avoids(*end))
+}
+
+/// A leg passing closer than this to a spot where the bot got stuck is not taken.
+const STUCK_NEAR_M: f32 = 3.0;
+/// The stuck spots a bot remembers.
+const STUCK_MEMORY: usize = 8;
+
+/// The horizontal distance from `p` to the segment `a`-`b`.
+fn seg_dist(a: Vec3, b: Vec3, p: Vec3) -> f32 {
+    let (dx, dz) = (b.x - a.x, b.z - a.z);
+    let len2 = dx * dx + dz * dz;
+    let t = if len2 < 1e-6 {
+        0.0
+    } else {
+        (((p.x - a.x) * dx + (p.z - a.z) * dz) / len2).clamp(0.0, 1.0)
+    };
+    let (qx, qz) = (a.x + dx * t, a.z + dz * t);
+    ((p.x - qx).powi(2) + (p.z - qz).powi(2)).sqrt()
+}
+
+/// A point `m` metres from `from`, directly away from `danger`.
+fn away(from: Vec3, danger: Vec3, m: f32) -> Vec3 {
+    let (dx, dz) = (from.x - danger.x, from.z - danger.z);
+    let len = (dx * dx + dz * dz).sqrt();
+    let (ux, uz) = if len < 0.1 {
+        (1.0, 0.0)
+    } else {
+        (dx / len, dz / len)
+    };
+    Vec3::new(from.x + ux * m, from.y, from.z + uz * m)
 }
 
 /// What one cell of the map has shown.
@@ -234,6 +359,10 @@ pub struct BrainStats {
     pub no_path: AtomicU64,
     /// Fights given up because the bot came no closer to its target.
     pub stuck_fights: AtomicU64,
+    /// Runs from a boss.
+    pub fled: AtomicU64,
+    /// Hunting grounds picked from the table.
+    pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
     pub stuck_log: Mutex<Vec<Stuck>>,
 }
@@ -322,16 +451,25 @@ pub async fn grind(
     b: &mut Bot,
     me: u32,
     p: Personality,
-    map: &HuntingMap,
-    claims: &Claims,
-    stats: &BrainStats,
+    w: &Wits<'_>,
     stop: &AtomicBool,
-    on_level: &(dyn Fn(u32) + Sync),
+    on_status: &(dyn Fn(&Status) + Sync),
 ) -> Result<(), BotError> {
+    let (map, claims, stats, table) = (w.map, w.claims, w.stats, w.table);
     let mut dice = Dice(super::names::mix(0x6121D ^ u64::from(me)));
     let mut spent = [0u32; 4];
     let mut level = b.fight().vitals.level;
-    on_level(level);
+    let mut status = Status {
+        level,
+        ..Status::default()
+    };
+    on_status(&status);
+    // the ground of the table the bot hunts on, and the level it was picked for
+    let mut ground_at = OnGround {
+        crowd: w.crowd,
+        at: None,
+    };
+    let mut picked_for = 0u32;
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
     // monsters the pathfinder found no way to, and until which frame they are left alone (a kill does not clear these)
@@ -341,6 +479,8 @@ pub async fn grind(
     // hunting grounds the bot ran against a wall for three times, and until which frame they are left alone
     let mut blocked: Vec<(Vec3, u64)> = Vec::new();
     let mut stuck_on: Option<(Vec3, u32)> = None;
+    // where this bot's walks ended against something (the legs avoid those lines)
+    let mut stuck_spots: Vec<(Vec3, Vec3)> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
         let seen = monsters_in_view(b);
@@ -351,8 +491,19 @@ pub async fn grind(
                 .levels
                 .fetch_add(u64::from(v.level - level), Ordering::Relaxed);
             level = v.level;
-            on_level(level);
+            status.level = level;
+            if let Some(here) = b.pos() {
+                status.region = table
+                    .continent_of(world_id(b), here)
+                    .map(|r| r.name.clone());
+            }
+            on_status(&status);
         }
+        let bosses: Vec<Vec3> = seen
+            .iter()
+            .filter(|m| is_boss_class(m.class))
+            .map(|m| m.pos)
+            .collect();
 
         // 1. dead: back to the lodestar
         if v.dead {
@@ -374,6 +525,27 @@ pub async fn grind(
             .find(|h| h.seq > answered_hits)
             .map(|h| h.attacker);
         answered_hits = b.fight().seq();
+        let boss_hits =
+            attacker.is_some_and(|a| seen.iter().any(|m| m.id == a && is_boss_class(m.class)));
+        // a boss hits or comes close: run, away from it (their fights come later)
+        if let Some(here) = b.pos()
+            && let Some(boss) = bosses
+                .iter()
+                .copied()
+                .filter(|p| boss_hits || dist(here, *p) < FLEE_M)
+                .min_by(|a, c| dist(here, *a).total_cmp(&dist(here, *c)))
+        {
+            bump(&stats.fled);
+            match b
+                .walk_to(away(here, boss, FLEE_RUN_M), WalkMode::Click, 3.0)
+                .await
+            {
+                Ok(_) => {}
+                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                Err(e) => return Err(e),
+            }
+            continue;
+        }
         if let Some(a) = attacker
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
@@ -422,15 +594,24 @@ pub async fn grind(
         // 6. a monster that fits, close by
         let now = b.frame();
         no_way.retain(|(_, until)| *until > now);
+        // on the way to its ground (the table's), the bot fights only what is close and still gives EXP: a level-10 player does
+        // not stop for every Aibatt on the way (a noob of the test drifted off with 1197 Aibatt kills)
+        let travelling = match (ground_at.at.and_then(|i| table.grounds.get(i)), b.pos()) {
+            (Some(g), Some(here)) => !g.area.contains(here, IN_GROUND_M),
+            _ => false,
+        };
         let fits = |m: &&MonsterView| {
             huntable(m)
-                && m.dist < ENGAGE_M
+                && m.dist < if travelling { TRAVEL_ENGAGE_M } else { ENGAGE_M }
+                && (!travelling || m.level + 6 >= level)
                 && m.level <= level + p.level_margin
                 && !unreachable.contains(&m.id)
                 && !no_way.iter().any(|(id, _)| *id == m.id)
                 // one bot per monster, and not another player's fight
                 && !claims.taken_by_other(m.id, me)
                 && !fought_by_other(b, m.id)
+                // not beside a boss: it would join the fight
+                && !bosses.iter().any(|q| dist(*q, m.pos) < BOSS_KEEP_M)
                 // a noob takes anything; the others skip what gives no EXP any more
                 && (p.kind == Kind::Noob || m.level + 6 >= level)
         };
@@ -455,7 +636,7 @@ pub async fn grind(
             continue;
         }
 
-        // 7. a known hunting ground of the right level, else explore
+        // 7. the hunting ground of the bot's level (the table), else a known one (the map), else explore
         let Some(here) = b.pos() else {
             b.run_frames(30).await?;
             continue;
@@ -463,21 +644,77 @@ pub async fn grind(
         let now = b.frame();
         blocked.retain(|(_, until)| *until > now);
         let avoid: Vec<Vec3> = blocked.iter().map(|(c, _)| *c).collect();
-        let ground = map
-            .ground_for(world_id(b), here, level, p.level_margin, &avoid)
-            .filter(|g| dist(here, *g) > CELL_M * 0.5 && dice.unit() > 0.15);
-        let goal = match ground {
-            Some(g) => {
+        let world = world_id(b);
+        if !table.is_empty() {
+            let avoided: Vec<usize> = table
+                .grounds
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| avoid.iter().any(|a| dist(*a, g.area.centre()) < 1.0))
+                .map(|(i, _)| i)
+                .collect();
+            let stale = match ground_at.at.and_then(|i| table.grounds.get(i)) {
+                None => true,
+                Some(g) => {
+                    g.world != world
+                        || picked_for != level
+                        || ground_at.at.is_some_and(|i| avoided.contains(&i))
+                }
+            };
+            if stale {
+                let want = Want {
+                    world,
+                    from: here,
+                    level,
+                    margin: p.level_margin,
+                    bold: p.kind == Kind::Pro,
+                    noise: dice.unit(),
+                };
+                let pick = table.pick(&want, &avoided, w.crowd);
+                ground_at.go(pick);
+                picked_for = level;
+                bump(&stats.grounds_picked);
+                status.ground = pick
+                    .and_then(|i| table.grounds.get(i))
+                    .map(|g| format!("{} ({})", g.name, g.level));
+                status.region = table.continent_of(world, here).map(|r| r.name.clone());
+                tracing::debug!(target: "playerbots", "bot {me} (level {level}) hunts {:?} on {:?}", status.ground, status.region);
+                on_status(&status);
+            }
+        }
+        let table_ground = ground_at.at.and_then(|i| table.grounds.get(i));
+        let ground = match table_ground {
+            // in its ground: it roams it (no ground to give up on: a wall here only ends this walk)
+            Some(g) if g.area.contains(here, IN_GROUND_M) => None,
+            Some(g) => Some(g.area.centre()),
+            None => map
+                .ground_for(world, here, level, p.level_margin, &avoid)
+                .filter(|g| dist(here, *g) > CELL_M * 0.5 && dice.unit() > 0.15),
+        };
+        let goal = match (ground, table_ground) {
+            (None, Some(g)) => {
+                let q = g.area.at(0.1 + 0.8 * dice.unit(), 0.1 + 0.8 * dice.unit());
+                Vec3::new(q.x, here.y, q.z)
+            }
+            (Some(g), tg) => {
                 // at most 60 m per walk: monsters met on the way are fought
                 let d = dist(here, g);
                 let k = (60.0 / d).min(1.0);
-                Vec3::new(
+                let straight = Vec3::new(
                     here.x + (g.x - here.x) * k,
                     here.y,
                     here.z + (g.z - here.z) * k,
-                )
+                );
+                // a far ground of the table, and the bot got stuck on its way: the next legs keep clear of those walks (else it
+                // runs into the same house again and again; the pathfinder misses what stopped it)
+                match tg {
+                    Some(_) if d > 25.0 && !stuck_spots.is_empty() => {
+                        leg_around_stucks(here, g, d.min(60.0), &stuck_spots).unwrap_or(straight)
+                    }
+                    _ => straight,
+                }
             }
-            _ => {
+            (None, None) => {
                 let a = dice.unit() * std::f32::consts::TAU;
                 let r = 20.0 + dice.unit() * 30.0;
                 Vec3::new(here.x + a.cos() * r, here.y, here.z + a.sin() * r)
@@ -506,7 +743,11 @@ pub async fn grind(
             // a bot that waited for it stood there for good, at every login again. The mover decides; a wall ends the walk
             // as a stuck walk, and the step aside below takes over.
             None => {
-                if let Some(g) = ground {
+                // a ground of the table is far and walked in legs: one leg without a path says little about the ground (only
+                // three stuck walks give it up, below)
+                if let Some(g) = ground
+                    && table_ground.is_none()
+                {
                     blocked.push((g, b.frame() + 5 * 60 * 60));
                 }
                 stats.no_path.fetch_add(1, Ordering::Relaxed);
@@ -518,6 +759,10 @@ pub async fn grind(
             Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
                 bump(&stats.stuck_walks);
                 if let Some(at) = b.pos() {
+                    if stuck_spots.len() >= STUCK_MEMORY {
+                        stuck_spots.remove(0);
+                    }
+                    stuck_spots.push((at, goal));
                     stats.stuck(Stuck {
                         bot: me,
                         kind: StuckKind::Walk,
