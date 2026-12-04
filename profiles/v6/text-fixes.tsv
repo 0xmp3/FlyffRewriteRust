@@ -535,3 +535,9 @@ WorldDialog.txt	-	Helena,should	Helena, should	spacing
 WorldDialog.txt	-	monsters,Redmantis	monsters, Redmantis	spacing
 WorldDialog.txt	-	Redmantis,are	Redmantis, are	spacing
 WorldDialog.txt	-	Redmantis	Red Mantis	the monster's name (names batch: RedMantis)
+# ---- menu entries with an obvious typo (the user, 2026-12-05): the fixed line merges with the existing line of that
+# ---- text and the converter re-points the NPC scripts to it (lib/textfixes.mjs, repointScripts)
+WorldDialog.txt	-	Introdution	Introduction	spelling (menu entry; merges with the Introduction key)
+WorldDialog.txt	-	Intorduction	Introduction	spelling (menu entry; merges with the Introduction key)
+WorldDialog.txt	-	Recenct condition	Recent condition	spelling (menu entry; merges with the existing key)
+WorldDialog.txt	-	information quset	information quest	spelling (menu link and key)

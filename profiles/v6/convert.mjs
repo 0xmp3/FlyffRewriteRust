@@ -471,7 +471,7 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
 // ---- 5b. typo fixes (text-fixes.tsv): a custom addition, off unless V6_TEXT_FIXES=1 (the user's decision of 2026-12-05) ----
 if (textFixesEnabled(args, join(HERE, 'config.env'))) {
   const rows = loadTextFixes(join(HERE, 'text-fixes.tsv'));
-  report.textFixes = applyTextFixes(OUT, rows);
+  report.textFixes = applyTextFixes(OUT, rows, join(HOME, 'npc'));
 } else {
   report.textFixes = 'off';
 }
@@ -522,7 +522,8 @@ if (report.dialogs) {
 console.log(
   report.textFixes === 'off'
     ? '  text fixes: off (V6_TEXT_FIXES=1 in profiles/v6/config.env turns them on)'
-    : `  text fixes: ${report.textFixes.applied} applied in ${report.textFixes.files} files (profiles/v6/text-fixes.tsv)`,
+    : `  text fixes: ${report.textFixes.applied} applied in ${report.textFixes.files} files (profiles/v6/text-fixes.tsv)` +
+        (report.textFixes.scripts ? `, ${report.textFixes.merged.length} dialogue lines merged, ${report.textFixes.scripts} NPC scripts re-pointed` : ''),
 );
 console.log(`  report: ${join(HOME, 'convert-report.json')}`);
 // an NPC whose dialog failed has none at all: fail the run, not only the summary line (review T2)
