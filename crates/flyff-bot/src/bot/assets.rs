@@ -175,6 +175,8 @@ pub struct ItemRow {
     pub job: Option<u32>,
     /// `dwLimitLevel1` (`None`: no level limit).
     pub limit_level: Option<u32>,
+    /// `dwItemSex`: 0 male, 1 female, `u32::MAX` either.
+    pub sex: u32,
     /// `dwAbilityMin` (the attack / defence minimum of gear).
     pub ability_min: u32,
     /// `dwCost`, the base price (`u32::MAX` = `NULL_ID`: the item cannot be priced).
@@ -528,6 +530,8 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
         c("dest_param")?,
         c("adj_param_val")?,
     );
+    // older bundles may lack the column: either sex
+    let sex_col = c("item_sex").ok();
     // `NULL_ID` as the bundle carries it
     let opt = |v: u32| (v != u32::MAX).then_some(v);
     // the first element of an array cell
@@ -545,6 +549,7 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
             kind3: u32_of(g(k3)),
             job: opt(u32_of(g(job))),
             limit_level: opt(u32_of(g(lvl))),
+            sex: sex_col.map_or(u32::MAX, |i| u32_of(g(i))),
             ability_min: u32_of(g(amin)),
             cost: u32_of(g(cost)),
             hp_recovery: match (

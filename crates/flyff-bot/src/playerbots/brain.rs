@@ -46,6 +46,14 @@ const BOSS_KEEP_M: f32 = 25.0;
 const IN_GROUND_M: f32 = 8.0;
 /// On the way to its ground the bot attacks only monsters this close.
 const TRAVEL_ENGAGE_M: f32 = 20.0;
+/// A monster this many levels beyond the bot's margin that hits it makes it run (as a boss does).
+const TOO_STRONG: u32 = 4;
+/// The bag is looked at for better gear this often (10 s).
+const GEAR_EVERY_FRAMES: u64 = 600;
+/// The most heals one fight takes (a fight that needs more is lost anyway).
+const MAX_MEALS_PER_FIGHT: u32 = 5;
+/// Out of a fight the bot eats only while it has more heals than this; the rest is kept for fights.
+const KEEP_HEALS: i64 = 10;
 
 /// What the brains of one host share.
 pub struct Wits<'a> {
@@ -359,8 +367,12 @@ pub struct BrainStats {
     pub no_path: AtomicU64,
     /// Fights given up because the bot came no closer to its target.
     pub stuck_fights: AtomicU64,
-    /// Runs from a boss.
+    /// Runs from a boss or a monster far above the bot.
     pub fled: AtomicU64,
+    /// Foods and potions used.
+    pub healed: AtomicU64,
+    /// Items put on.
+    pub equipped: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -470,6 +482,9 @@ pub async fn grind(
         at: None,
     };
     let mut picked_for = 0u32;
+    // gear the server would not put on, and when the bag is looked at next
+    let mut refused: Vec<u32> = Vec::new();
+    let mut gear_due = 0u64;
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
     // monsters the pathfinder found no way to, and until which frame they are left alone (a kill does not clear these)
@@ -525,15 +540,25 @@ pub async fn grind(
             .find(|h| h.seq > answered_hits)
             .map(|h| h.attacker);
         answered_hits = b.fight().seq();
-        let boss_hits =
-            attacker.is_some_and(|a| seen.iter().any(|m| m.id == a && is_boss_class(m.class)));
-        // a boss hits or comes close: run, away from it (their fights come later)
+        // a boss, or a monster far above the bot's level (its margin and [`TOO_STRONG`] more), hits it: the bot runs
+        let danger_hit = attacker.and_then(|a| {
+            seen.iter()
+                .find(|m| {
+                    m.id == a
+                        && (is_boss_class(m.class)
+                            || m.level >= level + p.level_margin + TOO_STRONG)
+                })
+                .map(|m| m.pos)
+        });
+        // ... as from a boss that comes close (their fights come later)
         if let Some(here) = b.pos()
-            && let Some(boss) = bosses
-                .iter()
-                .copied()
-                .filter(|p| boss_hits || dist(here, *p) < FLEE_M)
-                .min_by(|a, c| dist(here, *a).total_cmp(&dist(here, *c)))
+            && let Some(boss) = danger_hit.or_else(|| {
+                bosses
+                    .iter()
+                    .copied()
+                    .filter(|p| dist(here, *p) < FLEE_M)
+                    .min_by(|a, c| dist(here, *a).total_cmp(&dist(here, *c)))
+            })
         {
             bump(&stats.fled);
             match b
@@ -553,6 +578,23 @@ pub async fn grind(
             continue;
         }
 
+        // 2b. gear: what it picked up and may wear, now and then
+        if b.frame() >= gear_due {
+            gear_due = b.frame() + GEAR_EVERY_FRAMES;
+            let job = 0; // the playerbots are vagrants (job changes come later)
+            for obj in super::gear::upgrades(b, level, p.sex, job, &refused) {
+                let Some(item_id) = b.items.get(obj).map(|i| i.item_id()) else {
+                    continue;
+                };
+                b.equip(obj).await?;
+                if b.items.part_of(obj).is_some() {
+                    bump(&stats.equipped);
+                } else {
+                    refused.push(item_id);
+                }
+            }
+        }
+
         // 3. stat points
         if v.gp > 0 {
             let stat = next_stat(&p, &spent);
@@ -565,11 +607,19 @@ pub async fn grind(
             continue;
         }
 
-        // 4. rest when hurt
+        // 4. hurt: eat while the bag has plenty, else sit and rest
         let hp_max = v.hp_max_seen.max(1);
-        if v.hp
-            .is_some_and(|h| (h as f32) < p.rest_below * hp_max as f32)
+        if let Some(h) = v.hp
+            && (h as f32) < p.rest_below * hp_max as f32
         {
+            if super::gear::heal_count(b) > KEEP_HEALS
+                && let Some(obj) = super::gear::heal_for(b, hp_max - h)
+            {
+                b.use_item(obj).await?;
+                bump(&stats.healed);
+                b.run_frames(30).await?;
+                continue;
+            }
             let full = (hp_max as f32 * 0.9) as i32;
             b.rest_until_hp(full, Duration::from_secs(90)).await?;
             continue;
@@ -591,8 +641,54 @@ pub async fn grind(
             continue;
         }
 
-        // 6. a monster that fits, close by
+        // the hunting ground of the bot's level, picked again at each level (before the fights: a bot with Aibatts all around
+        // never got to step 7 and stayed on them at level 6, the user's world, 2026-12-04)
         let now = b.frame();
+        blocked.retain(|(_, until)| *until > now);
+        let avoid: Vec<Vec3> = blocked.iter().map(|(c, _)| *c).collect();
+        let world = world_id(b);
+        if !table.is_empty()
+            && let Some(here) = b.pos()
+        {
+            let avoided: Vec<usize> = table
+                .grounds
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| avoid.iter().any(|a| dist(*a, g.area.centre()) < 1.0))
+                .map(|(i, _)| i)
+                .collect();
+            let stale = match ground_at.at.and_then(|i| table.grounds.get(i)) {
+                None => true,
+                Some(g) => {
+                    g.world != world
+                        || picked_for != level
+                        || ground_at.at.is_some_and(|i| avoided.contains(&i))
+                }
+            };
+            if stale {
+                let want = Want {
+                    world,
+                    from: here,
+                    level,
+                    margin: p.level_margin,
+                    below: p.level_below,
+                    bold: p.kind == Kind::Pro,
+                    noise: dice.unit(),
+                };
+                let pick = table.pick(&want, &avoided, w.crowd);
+                ground_at.go(pick);
+                picked_for = level;
+                bump(&stats.grounds_picked);
+                status.ground = pick
+                    .and_then(|i| table.grounds.get(i))
+                    .map(|g| format!("{} ({})", g.name, g.level));
+                status.region = table.continent_of(world, here).map(|r| r.name.clone());
+                tracing::debug!(target: "playerbots", "bot {me} (level {level}) hunts {:?} on {:?}", status.ground, status.region);
+                on_status(&status);
+            }
+        }
+
+        // 6. a monster that fits, close by
         no_way.retain(|(_, until)| *until > now);
         // on the way to its ground (the table's), the bot fights only what is close and still gives EXP: a level-10 player does
         // not stop for every Aibatt on the way (a noob of the test drifted off with 1197 Aibatt kills)
@@ -603,8 +699,9 @@ pub async fn grind(
         let fits = |m: &&MonsterView| {
             huntable(m)
                 && m.dist < if travelling { TRAVEL_ENGAGE_M } else { ENGAGE_M }
-                && (!travelling || m.level + 6 >= level)
                 && m.level <= level + p.level_margin
+                // below that the game's EXP is 40 % or less (`solo_level_factor`)
+                && m.level + p.level_below >= level
                 && !unreachable.contains(&m.id)
                 && !no_way.iter().any(|(id, _)| *id == m.id)
                 // one bot per monster, and not another player's fight
@@ -612,8 +709,6 @@ pub async fn grind(
                 && !fought_by_other(b, m.id)
                 // not beside a boss: it would join the fight
                 && !bosses.iter().any(|q| dist(*q, m.pos) < BOSS_KEEP_M)
-                // a noob takes anything; the others skip what gives no EXP any more
-                && (p.kind == Kind::Noob || m.level + 6 >= level)
         };
         if let Some(m) = seen.iter().find(fits) {
             if !claims.take(m.id, me) {
@@ -641,47 +736,6 @@ pub async fn grind(
             b.run_frames(30).await?;
             continue;
         };
-        let now = b.frame();
-        blocked.retain(|(_, until)| *until > now);
-        let avoid: Vec<Vec3> = blocked.iter().map(|(c, _)| *c).collect();
-        let world = world_id(b);
-        if !table.is_empty() {
-            let avoided: Vec<usize> = table
-                .grounds
-                .iter()
-                .enumerate()
-                .filter(|(_, g)| avoid.iter().any(|a| dist(*a, g.area.centre()) < 1.0))
-                .map(|(i, _)| i)
-                .collect();
-            let stale = match ground_at.at.and_then(|i| table.grounds.get(i)) {
-                None => true,
-                Some(g) => {
-                    g.world != world
-                        || picked_for != level
-                        || ground_at.at.is_some_and(|i| avoided.contains(&i))
-                }
-            };
-            if stale {
-                let want = Want {
-                    world,
-                    from: here,
-                    level,
-                    margin: p.level_margin,
-                    bold: p.kind == Kind::Pro,
-                    noise: dice.unit(),
-                };
-                let pick = table.pick(&want, &avoided, w.crowd);
-                ground_at.go(pick);
-                picked_for = level;
-                bump(&stats.grounds_picked);
-                status.ground = pick
-                    .and_then(|i| table.grounds.get(i))
-                    .map(|g| format!("{} ({})", g.name, g.level));
-                status.region = table.continent_of(world, here).map(|r| r.name.clone());
-                tracing::debug!(target: "playerbots", "bot {me} (level {level}) hunts {:?} on {:?}", status.ground, status.region);
-                on_status(&status);
-            }
-        }
         let table_ground = ground_at.at.and_then(|i| table.grounds.get(i));
         let ground = match table_ground {
             // in its ground: it roams it (no ground to give up on: a wall here only ends this walk)
@@ -819,11 +873,28 @@ async fn fight(
     let mut opts = AttackOpts::melee();
     opts.within = Duration::from_secs(60);
     let hp_max = b.fight().vitals.hp_max_seen.max(1);
-    // a pro breaks off a fight that goes badly; a noob fights on
-    if p.kind != Kind::Noob {
-        opts.stop_at_hp = Some((hp_max as f32 * p.rest_below * 0.5) as i32);
+    // with food in the bag: eat when the HP falls low (a noob later than the others) and fight on
+    let eat_at = (hp_max as f32 * if p.kind == Kind::Noob { 0.25 } else { 0.4 }) as i32;
+    // without: a pro or casual breaks off a fight that goes badly; a noob fights on
+    let break_at = (p.kind != Kind::Noob).then_some((hp_max as f32 * p.rest_below * 0.5) as i32);
+    let mut pos = m.pos;
+    let mut out;
+    let mut meals = 0;
+    loop {
+        let food = super::gear::heal_count(b) > 0 && meals < MAX_MEALS_PER_FIGHT;
+        opts.stop_at_hp = if food { Some(eat_at) } else { break_at };
+        out = b.attack_until_dead(m.id, pos, opts).await?;
+        if !(out.retreated && food) {
+            break;
+        }
+        let hp = b.fight().vitals.hp.unwrap_or(hp_max);
+        if let Some(obj) = super::gear::heal_for(b, hp_max - hp) {
+            b.use_item(obj).await?;
+            bump(&stats.healed);
+            meals += 1;
+        }
+        pos = out.last_pos;
     }
-    let out = b.attack_until_dead(m.id, m.pos, opts).await?;
     if out.stuck {
         bump(&stats.stuck_fights);
         if let Some(at) = b.pos() {

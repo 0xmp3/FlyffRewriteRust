@@ -194,6 +194,8 @@ pub struct Want {
     pub level: u32,
     /// How far above its level it attacks (`Personality::level_margin`).
     pub margin: u32,
+    /// How far below its level a monster may be (`Personality::level_below`).
+    pub below: u32,
     /// It fights aggressive monsters above its level as well (a pro); else such grounds are skipped.
     pub bold: bool,
     /// A small number of the bot's own (0..1) that spreads equal choices between bots.
@@ -242,7 +244,7 @@ impl HuntingTable {
     }
 
     /// The ground a bot of `w` goes to: in its world and on its continent, the monster's level fits (at most `margin` above the
-    /// bot's, at least 5 below: below that the monster gives almost no EXP), not in `avoid`. The best by a score of level
+    /// bot's, at most `below` below: the game's EXP falls fast below the own level), not in `avoid`. The best by a score of level
     /// (the bot's own level is best, above it costs more than below), distance (200 m count as a level), crowding (bots beyond a
     /// quarter of the monsters there) and bosses near. When no ground of a fitting level is on the continent, the strongest one
     /// below the level is taken (a bot that has outlevelled its island still hunts).
@@ -279,7 +281,7 @@ impl HuntingTable {
             .iter()
             .enumerate()
             .filter(|(i, g)| {
-                usable(*i, g) && g.level <= w.level + w.margin && g.level + 5 >= w.level
+                usable(*i, g) && g.level <= w.level + w.margin && g.level + w.below >= w.level
             })
             .min_by(|(i, a), (j, b)| score(*i, a).total_cmp(&score(*j, b)))
             .map(|(i, _)| i);
@@ -375,6 +377,7 @@ mod tests {
             from: Vec3::new(0.0, 0.0, 20.0),
             level,
             margin: 2,
+            below: 5,
             bold: false,
             noise: 0.0,
         }

@@ -6,6 +6,7 @@
 //! over loopback with the protocol of the web client: they obey every rule a player does.
 
 pub mod brain;
+pub mod gear;
 pub mod hunting;
 pub mod names;
 pub mod path;

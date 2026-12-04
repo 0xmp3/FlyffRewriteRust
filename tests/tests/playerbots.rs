@@ -240,9 +240,12 @@ fn stuck_spots() {
         );
     }
     println!(
-        "fled {} times, {} grounds picked",
+        "fled {} times, {} grounds picked, {} heals used, {} items put on, {} levels",
         s.brain.fled.load(Ordering::Relaxed),
-        s.brain.grounds_picked.load(Ordering::Relaxed)
+        s.brain.grounds_picked.load(Ordering::Relaxed),
+        s.brain.healed.load(Ordering::Relaxed),
+        s.brain.equipped.load(Ordering::Relaxed),
+        s.brain.levels.load(Ordering::Relaxed)
     );
     h.stop();
 }

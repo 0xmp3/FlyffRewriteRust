@@ -78,6 +78,8 @@ pub struct Personality {
     pub rest_below: f32,
     /// The highest monster level above its own that it attacks.
     pub level_margin: u32,
+    /// The most levels below its own a monster may be (the game's EXP falls to 70 % at 1-2 below, 40 % at 3-4, 10 % from 5).
+    pub level_below: u32,
     /// 0 male, 1 female.
     pub sex: u32,
 }
@@ -103,16 +105,17 @@ pub fn personality(index: u32) -> Personality {
         (_, 2) => [1, 1, 3, 0], // dexterity (later a bow or yoyo)
         _ => [0, 1, 1, 3],      // a future magician
     };
-    let (rest_below, level_margin) = match kind {
-        Kind::Noob => (0.2, 3),
-        Kind::Casual => (0.35, 1),
-        Kind::Pro => (0.5, 0),
+    let (rest_below, level_margin, level_below) = match kind {
+        Kind::Noob => (0.2, 3, 4),
+        Kind::Casual => (0.35, 1, 3),
+        Kind::Pro => (0.5, 0, 2),
     };
     Personality {
         kind,
         build,
         rest_below,
         level_margin,
+        level_below,
         sex: (r >> 28) as u32 & 1,
     }
 }

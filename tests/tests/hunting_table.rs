@@ -97,6 +97,7 @@ fn check_flaris(t: &HuntingTable) -> Result<()> {
             from: FLARIS_START,
             level,
             margin: 2,
+            below: 5,
             bold: false,
             noise: 0.0,
         };
@@ -129,6 +130,7 @@ fn check_flaris(t: &HuntingTable) -> Result<()> {
                 from: FLARIS_START,
                 level: 1,
                 margin: 2,
+                below: 5,
                 bold: false,
                 noise: 0.0,
             },
@@ -304,3 +306,116 @@ fn v15_flaris() {
     check_flaris(&t).unwrap();
     assert_eq!(server.shutdown(), 0);
 }
+
+/// A level-6 bot set down in the Aibatt field (level 1: a tenth of the EXP at level 6) picks a ground of its level and leaves, although
+/// Aibatts are all around it (the user's world, 2026-12-04: level-6 bots stayed on Aibatts; the pick came only when nothing in view fit).
+#[test]
+fn level_6_leaves_the_aibatts() {
+    run_test(180, leaves_the_aibatts()).unwrap();
+}
+
+async fn leaves_the_aibatts() -> Result<()> {
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut b, "level Vagrant 6", 30).await?;
+    gm(&mut b, "undying", 30).await?;
+    b.expect_teleport();
+    gm(&mut b, "teleport 1 7032 3420", 60).await?;
+    b.wait_until(Duration::from_secs(30), |b| {
+        b.world_ready() && !monsters_in_view(b).is_empty()
+    })
+    .await?;
+    let start = b.pos().unwrap();
+    let run = play(&rig, &mut b, 60).await?;
+    let st = run.status.lock().unwrap().clone();
+    let end = b.pos().unwrap();
+    println!("{st:?}; from {start:?} to {end:?}");
+    let ground = st.ground.clone().unwrap_or_default();
+    ensure!(
+        !ground.ends_with("(1)"),
+        "still hunting a level-1 ground: {ground}"
+    );
+    let moved = ((end.x - start.x).powi(2) + (end.z - start.z).powi(2)).sqrt();
+    ensure!(
+        moved > 60.0,
+        "the bot stayed in the Aibatt field ({moved:.0} m)"
+    );
+    Ok(())
+}
+
+/// A noob of level 1 with food in the bag among aggressive Pukepukes (level 7) that hurt it: it eats.
+#[test]
+fn eats_when_hurt() {
+    run_test(180, eats()).unwrap();
+}
+
+async fn eats() -> Result<()> {
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.config_overrides.push((
+            "rates.monster_aggressive".to_owned(),
+            toml::Value::Float(1.0),
+        ))
+    })
+    .await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+
+    gm(&mut b, "createitem 2800 30", 30).await?; // Lollipop, 70 HP
+    let food = |b: &flyff_e2e::bot::Bot| b.items().count_of(2800);
+    let before = food(&b);
+    b.expect_teleport();
+    gm(&mut b, "teleport 1 7045 3686", 60).await?; // the Pukepuke field
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let run = play(&rig, &mut b, 60).await?;
+    let after = food(&b);
+    println!(
+        "lollipops {before} -> {after}, healed {}, kills {}",
+        run.stats.healed.load(Ordering::Relaxed),
+        run.stats.kills.load(Ordering::Relaxed)
+    );
+    ensure!(before >= 30, "no food given ({before})");
+    ensure!(
+        run.stats.healed.load(Ordering::Relaxed) > 0,
+        "the bot never ate ({before} -> {after})"
+    );
+    Ok(())
+}
+
+/// A level-1 bot with a Long Sword (attack 12-14, level 1) and a Leaf Sword (25-27, level 10) in the bag puts on the Long Sword instead
+/// of its Wooden Sword (3-4): the Leaf Sword is above its level.
+#[test]
+fn wears_the_better_sword() {
+    run_test(120, better_sword()).unwrap();
+}
+
+async fn better_sword() -> Result<()> {
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut b, "createitem 23 1", 30).await?; // Long Sword
+    gm(&mut b, "createitem 26 1", 30).await?; // Leaf Sword, level 10
+    let weapon = |b: &flyff_e2e::bot::Bot| {
+        b.items()
+            .equipped()
+            .into_iter()
+            .find(|(part, _)| *part == PARTS_RWEAPON)
+            .map(|(_, it)| it.item_id())
+    };
+    println!("weapon before: {:?}", weapon(&b));
+    let run = play(&rig, &mut b, 15).await?;
+    println!(
+        "weapon after: {:?}, equipped {}",
+        weapon(&b),
+        run.stats.equipped.load(Ordering::Relaxed)
+    );
+    ensure!(weapon(&b) == Some(23), "the Long Sword is not worn");
+    Ok(())
+}
+
+/// `PARTS_RWEAPON`.
+const PARTS_RWEAPON: u32 = 10;
