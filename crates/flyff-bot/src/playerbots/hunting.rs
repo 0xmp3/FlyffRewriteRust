@@ -196,6 +196,8 @@ pub struct Want {
     pub margin: u32,
     /// How far below its level a monster may be (`Personality::level_below`).
     pub below: u32,
+    /// The monster level it likes best, relative to its own (`Personality::level_ideal`).
+    pub ideal: i32,
     /// It fights aggressive monsters above its level as well (a pro); else such grounds are skipped.
     pub bold: bool,
     /// A small number of the bot's own (0..1) that spreads equal choices between bots.
@@ -245,7 +247,7 @@ impl HuntingTable {
 
     /// The ground a bot of `w` goes to: in its world and on its continent, the monster's level fits (at most `margin` above the
     /// bot's, at most `below` below: the game's EXP falls fast below the own level), not in `avoid`. The best by a score of level
-    /// (the bot's own level is best, above it costs more than below), distance (200 m count as a level), crowding (bots beyond a
+    /// (each level away from the level the bot likes best, `ideal`, costs one), distance (200 m count as a level), crowding (bots beyond a
     /// quarter of the monsters there) and bosses near. When no ground of a fitting level is on the continent, the strongest one
     /// below the level is taken (a bot that has outlevelled its island still hunts).
     pub fn pick(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
@@ -257,11 +259,7 @@ impl HuntingTable {
                 && (w.bold || !g.aggressive || g.level <= w.level)
         };
         let score = |i: usize, g: &Ground| {
-            let lvl = if g.level > w.level {
-                (g.level - w.level) as f32 * 1.5
-            } else {
-                (w.level - g.level) as f32
-            };
+            let lvl = (i64::from(g.level) - (i64::from(w.level) + i64::from(w.ideal))).abs() as f32;
             let d = g.area.dist(w.from) / 200.0;
             let room = (g.count / 4).max(1);
             let crowd = crowd.on(i).saturating_sub(room) as f32 * 2.0;
@@ -378,6 +376,7 @@ mod tests {
             level,
             margin: 2,
             below: 5,
+            ideal: 0,
             bold: false,
             noise: 0.0,
         }

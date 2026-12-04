@@ -31,7 +31,44 @@ fn v6_flaris() {
     let t = server.hunting_table();
     print_table(&t);
     check_flaris(&t).unwrap();
+    check_bands(&t).unwrap();
     assert_eq!(server.shutdown(), 0);
+}
+
+/// Each personality picks inside its band (the user, 2026-12-04): a pro at its level to two above, never below; a casual one above to
+/// two below; a noob its level to two below, mostly below.
+fn check_bands(t: &HuntingTable) -> Result<()> {
+    use flyff_bot::playerbots::names::Kind;
+    for kind in [Kind::Noob, Kind::Casual, Kind::Pro] {
+        let p = (0..100).map(personality).find(|p| p.kind == kind).unwrap();
+        for level in [3u32, 5, 8, 12, 16] {
+            let w = Want {
+                world: MADRIGAL,
+                from: FLARIS_START,
+                level,
+                margin: p.level_margin,
+                below: p.level_below,
+                ideal: p.level_ideal,
+                bold: kind == Kind::Pro,
+                noise: 0.0,
+            };
+            let g = &t.grounds[t
+                .pick(&w, &[], &GroundUse::default())
+                .ok_or_else(|| anyhow::anyhow!("{kind:?} level {level}: no ground"))?];
+            println!(
+                "{kind:?} level {level:2}: {} (level {}), {:.0} m",
+                g.name,
+                g.level,
+                g.area.dist(FLARIS_START)
+            );
+            ensure!(
+                g.level <= level + p.level_margin && g.level + p.level_below >= level,
+                "{kind:?} level {level}: a ground of level {}",
+                g.level
+            );
+        }
+    }
+    Ok(())
 }
 
 fn print_table(t: &HuntingTable) {
@@ -98,6 +135,7 @@ fn check_flaris(t: &HuntingTable) -> Result<()> {
             level,
             margin: 2,
             below: 5,
+            ideal: 0,
             bold: false,
             noise: 0.0,
         };
@@ -131,6 +169,7 @@ fn check_flaris(t: &HuntingTable) -> Result<()> {
                 level: 1,
                 margin: 2,
                 below: 5,
+                ideal: 0,
                 bold: false,
                 noise: 0.0,
             },
@@ -304,6 +343,7 @@ fn v15_flaris() {
     let t = server.hunting_table();
     print_table(&t);
     check_flaris(&t).unwrap();
+    check_bands(&t).unwrap();
     assert_eq!(server.shutdown(), 0);
 }
 

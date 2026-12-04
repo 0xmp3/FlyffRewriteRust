@@ -80,6 +80,8 @@ pub struct Personality {
     pub level_margin: u32,
     /// The most levels below its own a monster may be (the game's EXP falls to 70 % at 1-2 below, 40 % at 3-4, 10 % from 5).
     pub level_below: u32,
+    /// The monster level it likes best, relative to its own: its grounds are picked closest to this.
+    pub level_ideal: i32,
     /// 0 male, 1 female.
     pub sex: u32,
 }
@@ -105,11 +107,13 @@ pub fn personality(index: u32) -> Personality {
         (_, 2) => [1, 1, 3, 0], // dexterity (later a bow or yoyo)
         _ => [0, 1, 1, 3],      // a future magician
     };
-    let (rest_below, level_margin, level_below) = match kind {
-        // at most 2 below (70 % EXP; 3-4 below gives 40 %, which slowed them too much: the user, 2026-12-04), a pro 1
-        Kind::Noob => (0.2, 3, 2),
-        Kind::Casual => (0.35, 1, 2),
-        Kind::Pro => (0.5, 0, 1),
+    // the bands of the user (2026-12-04, `decisions.md`): a pro hunts at its level or one or two above, never below (up to four above
+    // with a healer or a party: later); a casual around its level (one above to two below, its own level best); a noob a level or two
+    // below, sometimes at its level
+    let (rest_below, level_margin, level_below, level_ideal) = match kind {
+        Kind::Noob => (0.2, 0, 2, -1),
+        Kind::Casual => (0.35, 1, 2, 0),
+        Kind::Pro => (0.5, 2, 0, 1),
     };
     Personality {
         kind,
@@ -117,6 +121,7 @@ pub fn personality(index: u32) -> Personality {
         rest_below,
         level_margin,
         level_below,
+        level_ideal,
         sex: (r >> 28) as u32 & 1,
     }
 }

@@ -672,6 +672,7 @@ pub async fn grind(
                     level,
                     margin: p.level_margin,
                     below: p.level_below,
+                    ideal: p.level_ideal,
                     bold: p.kind == Kind::Pro,
                     noise: dice.unit(),
                 };
