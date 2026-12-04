@@ -1,7 +1,7 @@
 //! The grinding brain, the first strategy of the playerbots (`Documents/Flyff/notes/playerbots.md`).
 //!
 //! Shaped like AzerothCore's playerbots in small: each round the triggers are checked in the order of their relevance, and the action of
-//! the first that fires runs to its end (revive when dead, fight back when hit, spend stat points, rest, loot, attack a monster of a
+//! the first that fires runs to its end (revive when dead, fight back when hit, loot, put on better gear, spend stat points, heal or rest, attack a monster of a
 //! fitting level, walk to its hunting ground, explore). The bot plays as a player does, through the protocol and without GM rights.
 //!
 //! Where it hunts comes from the server's [`HuntingTable`] (the spawn data: which monster of which level lives where): the bot takes a
@@ -379,6 +379,9 @@ pub struct BrainStats {
     pub job_changes: AtomicU64,
     /// Skills cast that the server took (attacks, Heal).
     pub skill_casts: AtomicU64,
+    /// Per pick-up: frames from the kill to the start of the pick-up, frames the pick-up took, and whether everything was taken
+    /// (the last [`STUCK_LOG`]; the user saw bots wait seconds before they took a drop, 2026-12-05).
+    pub loot_log: Mutex<Vec<(u64, u64, bool)>>,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -505,6 +508,8 @@ pub async fn grind(
     let mut refused: Vec<u32> = Vec::new();
     // skills the server refused lately (a prerequisite's level, no MP or FP)
     let mut skill_refused = super::skills::Refusals::default();
+    // the frame of the last kill, until its drop is looted (the loot log)
+    let mut last_kill: Option<u64> = None;
     let mut gear_due = 0u64;
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
@@ -599,11 +604,38 @@ pub async fn grind(
         if let Some(a) = attacker
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
-            fight(b, m, &p, stats, me, level, &mut skill_refused).await?;
+            if fight(b, m, &p, stats, me, level, &mut skill_refused).await? {
+                last_kill = Some(b.frame());
+            }
             continue;
         }
 
-        // 2b. gear: what it picked up and may wear, now and then
+        // 3. loot what lies close, at once after the fight: before resting, eating, stat points and gear (a bot sat down to
+        // rest beside its drop for 23 s, the user saw them wait, 2026-12-05)
+        let items: Vec<_> = b
+            .ground_items_within(6.0)
+            .into_iter()
+            .filter(|(id, _)| !skip_items.contains(id))
+            .take(3)
+            .collect();
+        if !items.is_empty() {
+            let waited = last_kill.take().map_or(0, |k| b.frame().saturating_sub(k));
+            let t0 = b.frame();
+            let r = b.pick_up(&items).await?;
+            if let Ok(mut log) = stats.loot_log.lock() {
+                if log.len() >= STUCK_LOG {
+                    log.remove(0);
+                }
+                log.push((waited, b.frame() - t0, r.picks.iter().all(|p| p.picked)));
+            }
+            skip_items.extend(r.picks.iter().filter(|p| !p.picked).map(|p| p.obj));
+            if skip_items.len() > 64 {
+                skip_items.drain(..32);
+            }
+            continue;
+        }
+
+        // 4. gear: what it picked up and may wear, now and then
         if b.frame() >= gear_due {
             gear_due = b.frame() + GEAR_EVERY_FRAMES;
             let job = u32::try_from(b.skills().job).unwrap_or(0);
@@ -627,7 +659,7 @@ pub async fn grind(
             }
         }
 
-        // 3. stat points
+        // 5. stat points
         if v.gp > 0 {
             // a vagrant puts all into strength (the job change gives the points back for the build, the user, 2026-12-04); a noob
             // spreads them by its loose build from the start
@@ -645,7 +677,7 @@ pub async fn grind(
             continue;
         }
 
-        // 4. hurt: eat while the bag has plenty, else sit and rest
+        // 6. hurt: eat while the bag has plenty, else sit and rest
         let hp_max = v.hp_max_seen.max(1);
         if let Some(h) = v.hp
             && (h as f32) < p.rest_below * hp_max as f32
@@ -669,22 +701,6 @@ pub async fn grind(
             }
             let full = (hp_max as f32 * 0.9) as i32;
             b.rest_until_hp(full, Duration::from_secs(90)).await?;
-            continue;
-        }
-
-        // 5. loot what lies close
-        let items: Vec<_> = b
-            .ground_items_within(6.0)
-            .into_iter()
-            .filter(|(id, _)| !skip_items.contains(id))
-            .take(3)
-            .collect();
-        if !items.is_empty() {
-            let r = b.pick_up(&items).await?;
-            skip_items.extend(r.picks.iter().filter(|p| !p.picked).map(|p| p.obj));
-            if skip_items.len() > 64 {
-                skip_items.drain(..32);
-            }
             continue;
         }
 
@@ -736,7 +752,7 @@ pub async fn grind(
             }
         }
 
-        // 6. a monster that fits, close by
+        // 7. a monster that fits, close by
         no_way.retain(|(_, until)| *until > now);
         // on the way to its ground (the table's), the bot fights only what is close and still gives EXP: a level-10 player does
         // not stop for every Aibatt on the way (a noob of the test drifted off with 1197 Aibatt kills)
@@ -772,6 +788,7 @@ pub async fn grind(
             let out = fight(b, m, &p, stats, me, level, &mut skill_refused).await?;
             claims.release(m.id, me);
             if out {
+                last_kill = Some(b.frame());
                 unreachable.clear();
             } else {
                 unreachable.push(m.id);
@@ -779,7 +796,7 @@ pub async fn grind(
             continue;
         }
 
-        // 7. the hunting ground of the bot's level (the table), else a known one (the map), else explore
+        // 8. the hunting ground of the bot's level (the table), else a known one (the map), else explore
         let Some(here) = b.pos() else {
             b.run_frames(30).await?;
             continue;

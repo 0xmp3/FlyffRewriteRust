@@ -226,6 +226,36 @@ fn stuck_spots() {
             e.name, e.kind, e.level, e.region, e.ground
         );
     }
+    // the loot: frames from the kill to the pick-up, and how long the pick-up took
+    {
+        let log = s.brain.loot_log.lock().unwrap().clone();
+        let mut waits: Vec<u64> = log.iter().map(|l| l.0).collect();
+        let mut takes: Vec<u64> = log.iter().map(|l| l.1).collect();
+        waits.sort_unstable();
+        takes.sort_unstable();
+        let q = |v: &[u64], f: f64| {
+            v.get(((v.len() as f64 - 1.0) * f) as usize)
+                .copied()
+                .unwrap_or(0)
+        };
+        println!(
+            "loot: {} pick-ups, {} not all taken; kill->pick-up frames p50 {} p90 {} max {}; pick-up frames p50 {} p90 {} max {}",
+            log.len(),
+            log.iter().filter(|l| !l.2).count(),
+            q(&waits, 0.5),
+            q(&waits, 0.9),
+            q(&waits, 1.0),
+            q(&takes, 0.5),
+            q(&takes, 0.9),
+            q(&takes, 1.0)
+        );
+        let slow: Vec<_> = log
+            .iter()
+            .filter(|l| l.0 > 120 || l.1 > 240)
+            .take(15)
+            .collect();
+        println!("slow ones (wait, take, all taken): {slow:?}");
+    }
     // the spread: bots per ground of the table
     let table = server.hunting_table();
     for (g, n) in s.crowd.busiest() {

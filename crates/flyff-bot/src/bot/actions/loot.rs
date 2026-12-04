@@ -6,6 +6,7 @@
 use super::combat::dist;
 use crate::bot::mirror::EntityKind;
 use crate::bot::{Bot, BotError, BotErrorKind, WalkMode};
+use flyff_common::defs::text::{TID_GAME_LACKSPACE, TID_GAME_PRIORITYITEMPER};
 use flyff_sim::num::Vec3;
 use std::time::Duration;
 
@@ -109,12 +110,25 @@ impl Bot {
             }
             let from_seq = self.fight.seq();
             self.request_dest_obj(obj, 0.3);
+            // the pick-up follows the arrival within a few frames; a drop that is not ours (another's loot rights) or a full bag is
+            // said at once: no waiting for those (4 s a drop, the bots stood beside other players' drops, 2026-12-05)
+            let refused = |b: &Bot| {
+                b.fight.texts.iter().any(|(s, t)| {
+                    *s > from_seq
+                        && (*t == TID_GAME_PRIORITYITEMPER as i32
+                            || *t == TID_GAME_LACKSPACE as i32)
+                })
+            };
             let gone = self
                 .wait_until(Duration::from_secs(4), |b| {
                     b.fight.deleted_after(obj, from_seq).is_some()
+                        || refused(b)
+                        // taken by another while the bot walked to it
+                        || !b.world.entities.contains_key(&obj)
                 })
                 .await
-                .is_ok();
+                .is_ok()
+                && self.fight.deleted_after(obj, from_seq).is_some();
             // the CreateItem / SetPointParam of the pick-up follow the DelObj by at most the same frame
             self.run_frames(6).await?;
             let got = self.items.stats.creates > creates_before || self.items.gold() != gold_before;
