@@ -61,6 +61,7 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "find",
             "map",
             "respawn_edit",
+            "npc_edit",
             "layer"
         ]
     );

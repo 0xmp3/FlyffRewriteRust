@@ -235,6 +235,60 @@ pub fn write_dyo(d: &DyoFile) -> Result<Vec<u8>, FormatError> {
     Ok(w.into_bytes())
 }
 
+/// Offset of the yaw (`m_fAngle`) inside a `.dyo` record: after the leading type word.
+pub const DYO_ANGLE_AT: usize = 4;
+/// Offset of the stored position (`x / 4, y, z / 4`) inside a `.dyo` record: after the type word, the yaw and
+/// the axis.
+pub const DYO_POS_AT: usize = 20;
+
+/// The byte offset of each record of `d` in its file: every record has a fixed size for its type and on-disk
+/// variant, so writing them one by one gives the offsets of the original.
+pub fn dyo_record_offsets(d: &DyoFile) -> Result<Vec<usize>, FormatError> {
+    let mut w = ByteWriter::new();
+    let mut out = Vec::with_capacity(d.records.len());
+    for r in &d.records {
+        out.push(w.len());
+        write_record(&mut w, r, FormatKind::Dyo)?;
+    }
+    Ok(out)
+}
+
+/// A copy of `.dyo` bytes with the yaw and / or the stored position of the record at `offset` replaced
+/// (`pos_stored`: x and z already divided by `OLD_MPU`). Every other byte stays, the name tails after a NUL too.
+pub fn patch_dyo_placement(
+    bytes: &[u8],
+    offset: usize,
+    angle: Option<f32>,
+    pos_stored: Option<[f32; 3]>,
+) -> Result<Vec<u8>, FormatError> {
+    let end = offset.saturating_add(DYO_POS_AT + 12);
+    if end > bytes.len() {
+        return Err(FormatError::new(
+            FormatKind::Dyo,
+            offset,
+            ErrorKind::UnexpectedEof {
+                needed: (end - offset) as u64,
+                remaining: bytes.len().saturating_sub(offset) as u64,
+            },
+        ));
+    }
+    let mut out = bytes.to_vec();
+    let mut put = |at: usize, v: f32| {
+        if let Some(dst) = out.get_mut(at..at + 4) {
+            dst.copy_from_slice(&v.to_le_bytes());
+        }
+    };
+    if let Some(a) = angle {
+        put(offset + DYO_ANGLE_AT, a);
+    }
+    if let Some(p) = pos_stored {
+        for (k, v) in p.iter().enumerate() {
+            put(offset + DYO_POS_AT + 4 * k, *v);
+        }
+    }
+    Ok(out)
+}
+
 /// A `.lnd` in its own version's layout. The layers must be loaded ([`crate::lnd::LayerMode::Load`]).
 pub fn write_lnd(l: &LandFile) -> Result<Vec<u8>, FormatError> {
     let k = FormatKind::Lnd;

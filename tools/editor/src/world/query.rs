@@ -150,6 +150,7 @@ pub(crate) fn respawn_json(pd: &ProfileData, id: usize, r: &RespawnDef) -> Value
         "type": type_name(r.obj_type),
         "index": r.index,
         "rect": r.rect,
+        "pos": v3(r.pos),
         "y": r2(r.pos[1]),
         "max_count": r.max_count,
         "respawn_s": r.time_s,
@@ -252,6 +253,7 @@ fn dyo_json(pd: &ProfileData, f: &FolderView, i: usize, from: Option<(f32, f32)>
         "index": r.base.index,
         "pos": v3(pos),
         "angle": r2(r.base.angle),
+        "id": i,
         "dyo_record": i,
         "name": dyo_name(pd, f, i),
     });
@@ -275,9 +277,11 @@ fn dyo_short(pd: &ProfileData, f: &FolderView, i: usize, from: (f32, f32)) -> Va
     let r = &f.dyo.records[i];
     let pos = r.base.absolute_position(None);
     json!({
+        "id": i,
         "name": dyo_name(pd, f, i),
         "type": if r.mover().is_some() { "npc" } else { type_name(r.obj_type) },
         "pos": v3(pos),
+        "angle": r2(r.base.angle),
         "dist": r2(dist2([pos[0], pos[2]], [from.0, from.1])),
     })
 }

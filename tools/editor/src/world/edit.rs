@@ -2,14 +2,17 @@
 //! parsing it again, answer a diff; with `save`, write it through the editor layer and drop the loaded profile so
 //! the next view reads the edit. The MCP and the HTTP page call these; neither front end holds rules of its own.
 //!
-//! Today: a respawn's position, count, respawn time, aggressive count and spawn rect (`.rgn`).
+//! Today: a respawn's position, count, respawn time, aggressive count and spawn rect (`.rgn`); an NPC's or a
+//! ctrl's position and yaw (`.dyo`, a binary patch of that record's fields).
 
 use super::WorldTools;
 use anyhow::{Context, Result, anyhow, bail};
 use flyff_common::defs::define::OT_MOVER;
+use flyff_formats::objects::{OLD_MPU, ObjRecord};
 pub use flyff_formats::world_text::rgn_patch::RespawnEdit;
 use flyff_formats::world_text::rgn_patch::{line_text, patch_respawn_line, replace_line};
 use flyff_formats::world_text::{RespawnDef, RgnFile, RgnSpans, parse_rgn_with_spans};
+use flyff_formats::writer::{DYO_ANGLE_AT, DYO_POS_AT, dyo_record_offsets, patch_dyo_placement};
 use flyff_script::{Diagnostics, ScriptCtx, ScriptVariant};
 use flyff_vfs::{EncodingHint, decode_text};
 use serde_json::{Value, json};
@@ -40,6 +43,20 @@ fn respawn_summary(r: &RespawnDef) -> Value {
 
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() <= 1e-3
+}
+
+/// The read tools round positions to 0.01 m, so a front end that moves a thing along one axis sends the others
+/// rounded: an axis within this of the stored value keeps the stored value (only what was moved changes).
+const KEEP_AXIS: f32 = 0.006;
+
+fn keep_unmoved_axes(new: [f32; 3], old: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|k| {
+        if (new[k] - old[k]).abs() < KEEP_AXIS {
+            old[k]
+        } else {
+            new[k]
+        }
+    })
 }
 
 /// `want` equals `got` (positions to the `%.6f` the file holds).
@@ -162,6 +179,7 @@ pub fn respawn_edit(
     {
         bail!("position {p:?} leaves the world");
     }
+    edit.pos = edit.pos.map(|p| keep_unmoved_axes(p, old.pos));
     let want = edit.apply(old);
     let [x1, z1, x2, z2] = want.rect;
     let (px, pz) = (want.pos[0], want.pos[2]);
@@ -275,4 +293,174 @@ pub fn layer_tool(
         }
         a => bail!("unknown action {a:?}: list or revert"),
     }
+}
+
+/// What `npc_edit` changes of a `.dyo` record: the world position and / or the yaw in degrees.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlacementEdit {
+    pub pos: Option<[f32; 3]>,
+    pub angle: Option<f32>,
+}
+
+fn placement_summary(r: &ObjRecord) -> Value {
+    json!({"pos": r.base.absolute_position(None), "angle": r.base.angle})
+}
+
+/// Moves or turns record `id` (its place in the world's `.dyo`: an NPC or a ctrl, as `point` / `area` / `find`
+/// list it) of `world`. Only that record's yaw and position bytes change (`patch_dyo_placement`); the result is
+/// parsed again and must differ from the original in exactly those fields of that record, else nothing is
+/// written. Without `save` it is a dry run.
+pub fn npc_edit(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    id: usize,
+    edit: PlacementEdit,
+    save: bool,
+) -> Result<Value> {
+    if edit.pos.is_none() && edit.angle.is_none() {
+        bail!("nothing to change: give pos or angle");
+    }
+    let pd = t.profile(profile)?;
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {profile} has no editor layer"))?;
+    let (key, _) = pd.folder_key(world)?;
+    let folder = pd
+        .game
+        .worlds
+        .folders
+        .get(&key)
+        .ok_or_else(|| anyhow!("{key} is not a loadable world folder"))?;
+    let size = [
+        (folder.settings.size.0 * 128 * folder.settings.mpu) as f32,
+        (folder.settings.size.1 * 128 * folder.settings.mpu) as f32,
+    ];
+    let path = format!("World/{0}/{0}.dyo", folder.name);
+    let bytes = layer
+        .read(&pd.vfs, &path)?
+        .ok_or_else(|| anyhow!("{path} does not exist"))?;
+    let file = flyff_formats::dyo::parse(&bytes)
+        .map_err(|e| anyhow!("{path}: {e}"))?
+        .value;
+    let old = file.records.get(id).ok_or_else(|| {
+        anyhow!(
+            "no record {id} in {path} (it has {}): take the id from point, area or find",
+            file.records.len()
+        )
+    })?;
+    let offsets = dyo_record_offsets(&file).map_err(|e| anyhow!("{path}: {e}"))?;
+    let at = offsets[id];
+
+    let mut warnings = Vec::new();
+    if let Some(p) = edit.pos {
+        if p.iter().any(|v| !v.is_finite()) {
+            bail!("position {p:?} is not a number");
+        }
+        if p[0] < 0.0 || p[2] < 0.0 || p[0] > size[0] || p[2] > size[1] {
+            bail!(
+                "position {p:?} leaves the world (0, 0 to {}, {})",
+                size[0],
+                size[1]
+            );
+        }
+    }
+    let angle = match edit.angle {
+        Some(a) if !a.is_finite() => bail!("angle {a} is not a number"),
+        Some(a) => {
+            let n = a.rem_euclid(360.0);
+            if (n - a).abs() > 1e-4 {
+                warnings.push(format!("angle {a} written as {n} (0 to 360)"));
+            }
+            Some(n)
+        }
+        None => None,
+    };
+    // x 4 and / 4 are exact in f32: a kept axis gives back the stored bytes
+    let stored = edit.pos.map(|p| {
+        let p = keep_unmoved_axes(p, old.base.absolute_position(None));
+        [p[0] / OLD_MPU, p[1], p[2] / OLD_MPU]
+    });
+    let new_bytes =
+        patch_dyo_placement(&bytes, at, angle, stored).map_err(|e| anyhow!("{path}: {e}"))?;
+
+    // The check: the same records, only this one's yaw and position as asked; no byte outside those fields.
+    let after = flyff_formats::dyo::parse(&new_bytes)
+        .map_err(|e| anyhow!("internal check failed: the patched {path} does not parse: {e}"))?
+        .value;
+    let mut want = old.clone();
+    if let Some(a) = angle {
+        want.base.angle = a;
+    }
+    if let Some(s) = stored {
+        want.base.pos_stored = s;
+    }
+    let fields = [
+        at + DYO_ANGLE_AT..at + DYO_ANGLE_AT + 4,
+        at + DYO_POS_AT..at + DYO_POS_AT + 12,
+    ];
+    let outside_same = bytes.len() == new_bytes.len()
+        && bytes
+            .iter()
+            .zip(&new_bytes)
+            .enumerate()
+            .all(|(i, (a, b))| a == b || fields.iter().any(|f| f.contains(&i)));
+    let others_same = after.records.len() == file.records.len()
+        && after.terminator == file.terminator
+        && after
+            .records
+            .iter()
+            .zip(&file.records)
+            .enumerate()
+            .all(|(i, (a, b))| i == id || a == b);
+    if !outside_same || !others_same || after.records[id] != want {
+        bail!(
+            "internal check failed: the patched {path} does not parse back to the edit (nothing written)"
+        );
+    }
+
+    let name = if let Some(m) = old.mover() {
+        let key = String::from_utf8_lossy(m.character_key.as_bytes()).into_owned();
+        pd.game
+            .npc(&key)
+            .map(|n| n.name.clone())
+            .unwrap_or_else(|| pd.object_name(OT_MOVER, old.base.index))
+    } else {
+        pd.object_name(old.obj_type, old.base.index)
+    };
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": folder.name,
+        "file": path,
+        "id": id,
+        "what": name,
+        "offset": at,
+        "before": placement_summary(old),
+        "after": placement_summary(&after.records[id]),
+        "warnings": warnings,
+    });
+    if new_bytes == bytes {
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] =
+            json!("nothing written; call again with save=true to write it to the editor layer");
+        return Ok(out);
+    }
+    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let pname = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&pname);
+    out["saved"] = json!({
+        "file": rep.file.display().to_string(),
+        "snapshot": rep.snapshot.map(|p| p.display().to_string()),
+        "first_edit": rep.first_edit,
+        "base_warning": rep.base_warning,
+        "note": "restart the game server to see it in game",
+    });
+    Ok(out)
 }

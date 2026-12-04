@@ -1,0 +1,215 @@
+// The editor's marks in the 3D world: the outlines of the respawn rects and regions draped over the terrain, the selected
+// respawn brighter with its four corner handles and a post at its position, and the NPCs (pink) and ctrls (cyan) of the
+// `.dyo` as posts with a diamond on the ground. Lines in the renderer's shared scene, in the
+// translucent pass (drawn after the world, depth tested, lifted a little above the ground). The terrain streams in, so
+// the outlines are draped again now and then (`drape`), not only when the list changes.
+
+import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  Group,
+  LineBasicMaterial,
+  LineSegments,
+  type Scene,
+} from 'three';
+import { LAYER } from '../render/layers';
+import type { Npc, Region, Respawn } from './api';
+import { corners, normRect, type Rect } from './pick';
+
+/** Lift above the ground (metres), so the lines are not lost in the terrain. */
+const LIFT = 0.4;
+/** Sample step of an outline along the ground (metres). */
+const STEP = 2;
+
+const COLOURS: Record<string, number> = {
+  mover: 0xff8c1a,
+  item: 0xffe14d,
+  ctrl: 0x4dd8ff,
+  selected: 0xffffff,
+  draft: 0x7dff7d,
+  region: 0xb57dff,
+  npc: 0xff66cc,
+  npcCtrl: 0x4dd8ff,
+};
+
+/** Height of an NPC's post (metres). */
+const NPC_POST = 3;
+
+type Height = (x: number, z: number) => number;
+
+/** Pushes the segments of a rect outline draped over the ground into `out` (three.js space: z mirrored). */
+export function outline(r: Rect, h: Height, out: number[], lift = LIFT): void {
+  const c = corners(normRect(r));
+  for (let i = 0; i < 4; i += 1) {
+    const a = c[i] ?? [0, 0];
+    const b = c[(i + 1) % 4] ?? [0, 0];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(1, Math.ceil(len / STEP));
+    for (let k = 0; k < n; k += 1) {
+      const t0 = k / n;
+      const t1 = (k + 1) / n;
+      const x0 = a[0] + (b[0] - a[0]) * t0;
+      const z0 = a[1] + (b[1] - a[1]) * t0;
+      const x1 = a[0] + (b[0] - a[0]) * t1;
+      const z1 = a[1] + (b[1] - a[1]) * t1;
+      out.push(x0, h(x0, z0) + lift, -z0, x1, h(x1, z1) + lift, -z1);
+    }
+  }
+}
+
+/** A small square of side `s` around `(x, z)` and a post of height `post` (the handles). */
+function handle(x: number, z: number, s: number, h: Height, out: number[], post = 0): void {
+  const y = h(x, z) + LIFT;
+  const q: [number, number][] = [
+    [x - s, z - s],
+    [x + s, z - s],
+    [x + s, z + s],
+    [x - s, z + s],
+  ];
+  for (let i = 0; i < 4; i += 1) {
+    const a = q[i] ?? [x, z];
+    const b = q[(i + 1) % 4] ?? [x, z];
+    out.push(a[0], y, -a[1], b[0], y, -b[1]);
+  }
+  if (post > 0) out.push(x, y, -z, x, y + post, -z);
+}
+
+/** An NPC marker: a post with a diamond on the ground of half-width `s`. */
+function npcMark(x: number, z: number, s: number, h: Height, out: number[]): void {
+  const y = h(x, z) + LIFT;
+  const q: [number, number][] = [
+    [x - s, z],
+    [x, z - s],
+    [x + s, z],
+    [x, z + s],
+  ];
+  for (let i = 0; i < 4; i += 1) {
+    const a = q[i] ?? [x, z];
+    const b = q[(i + 1) % 4] ?? [x, z];
+    out.push(a[0], y, -a[1], b[0], y, -b[1]);
+  }
+  out.push(x, y, -z, x, y + NPC_POST, -z);
+}
+
+class Lines {
+  readonly geometry = new BufferGeometry();
+  readonly mesh: LineSegments;
+
+  constructor(colour: number, opacity: number) {
+    const mat = new LineBasicMaterial({
+      color: colour,
+      transparent: true,
+      opacity,
+      depthTest: true,
+      depthWrite: false,
+    });
+    this.mesh = new LineSegments(this.geometry, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.mesh.layers.set(LAYER.translucent);
+  }
+
+  set(positions: number[]): void {
+    this.geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    this.geometry.computeBoundingSphere();
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    (this.mesh.material as LineBasicMaterial).dispose();
+  }
+}
+
+export interface OverlayState {
+  readonly respawns: readonly Respawn[];
+  readonly regions: readonly Region[];
+  readonly selected: number | null;
+  /** The selected respawn's rect and position while it is being edited (not saved yet). */
+  readonly draft: { readonly rect: Rect; readonly pos: readonly [number, number, number] } | null;
+  /** Show the regions. */
+  readonly showRegions: boolean;
+  /** The NPCs and ctrls of the `.dyo`, the selected one, and its unsaved placement. */
+  readonly npcs: readonly Npc[];
+  readonly selectedNpc: number | null;
+  readonly npcDraft: { readonly pos: readonly [number, number, number] } | null;
+  /** Handle size in metres (grows with the camera distance). */
+  readonly handle: number;
+}
+
+export class EditorOverlay {
+  private readonly group = new Group();
+  private readonly byType = new Map<string, Lines>();
+  private readonly selected = new Lines(COLOURS['selected'] ?? 0xffffff, 1);
+  private readonly draft = new Lines(COLOURS['draft'] ?? 0x7dff7d, 1);
+  private readonly regions = new Lines(COLOURS['region'] ?? 0xb57dff, 0.55);
+  private readonly npcs = new Lines(COLOURS['npc'] ?? 0xff66cc, 0.95);
+  private readonly ctrls = new Lines(COLOURS['npcCtrl'] ?? 0x4dd8ff, 0.95);
+
+  constructor(private readonly scene: Scene) {
+    this.group.matrixAutoUpdate = false;
+    for (const t of ['mover', 'item', 'ctrl']) {
+      const l = new Lines(COLOURS[t] ?? 0xffffff, 0.9);
+      this.byType.set(t, l);
+      this.group.add(l.mesh);
+    }
+    this.group.add(
+      this.regions.mesh,
+      this.npcs.mesh,
+      this.ctrls.mesh,
+      this.selected.mesh,
+      this.draft.mesh,
+    );
+    this.scene.add(this.group);
+  }
+
+  /** Rebuilds every outline over the current ground (call when the state changes and now and then while lands load). */
+  drape(s: OverlayState, h: Height): void {
+    const per = new Map<string, number[]>();
+    for (const t of this.byType.keys()) per.set(t, []);
+    const sel: number[] = [];
+    for (const r of s.respawns) {
+      if (r.id === s.selected) {
+        outline(r.rect, h, sel, LIFT + 0.1);
+        for (const [cx, cz] of corners(r.rect)) handle(cx, cz, s.handle, h, sel);
+        handle(r.pos[0], r.pos[2], s.handle * 0.5, h, sel, 6);
+        continue;
+      }
+      const out = per.get(r.type) ?? per.get('mover');
+      if (out) outline(r.rect, h, out);
+    }
+    for (const [t, l] of this.byType) l.set(per.get(t) ?? []);
+    const npcs: number[] = [];
+    const ctrls: number[] = [];
+    for (const n of s.npcs) {
+      if (n.id === s.selectedNpc) {
+        npcMark(n.pos[0], n.pos[2], s.handle, h, sel);
+        continue;
+      }
+      npcMark(n.pos[0], n.pos[2], s.handle * 0.7, h, n.type === 'npc' ? npcs : ctrls);
+    }
+    this.npcs.set(npcs);
+    this.ctrls.set(ctrls);
+    this.selected.set(sel);
+    const d: number[] = [];
+    if (s.npcDraft) npcMark(s.npcDraft.pos[0], s.npcDraft.pos[2], s.handle, h, d);
+    if (s.draft) {
+      outline(s.draft.rect, h, d, LIFT + 0.2);
+      for (const [cx, cz] of corners(s.draft.rect)) handle(cx, cz, s.handle, h, d);
+      handle(s.draft.pos[0], s.draft.pos[2], s.handle * 0.5, h, d, 8);
+    }
+    this.draft.set(d);
+    const rg: number[] = [];
+    if (s.showRegions) for (const r of s.regions) outline(r.rect, h, rg, LIFT - 0.1);
+    this.regions.set(rg);
+  }
+
+  dispose(): void {
+    this.scene.remove(this.group);
+    for (const l of this.byType.values()) l.dispose();
+    this.selected.dispose();
+    this.draft.dispose();
+    this.regions.dispose();
+    this.npcs.dispose();
+    this.ctrls.dispose();
+  }
+}
