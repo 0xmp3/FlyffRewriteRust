@@ -75,7 +75,8 @@ enum Job {
     Click {
         target: Vec3,
         tol: f32,
-        started: bool,
+        /// The frame of the last click (`None`: not clicked yet).
+        clicked_at: Option<u64>,
     },
     Follow {
         target: u32,
@@ -325,7 +326,7 @@ impl SelfState {
             WalkMode::Click => Job::Click {
                 target,
                 tol,
-                started: false,
+                clicked_at: None,
             },
         });
     }
@@ -457,9 +458,18 @@ impl SelfState {
             Job::Click {
                 target,
                 tol,
-                started,
+                clicked_at,
             } => {
-                if !started {
+                if horizontal(pos, target) <= tol && clicked_at.is_some() {
+                    return JobStatus::Arrived;
+                }
+                // click again when the mover has lost its destination short of the target (a drop off an object ends it on
+                // landing), at most every 15 frames, as a player clicks again
+                let idle = sim
+                    .mover(ObjId(self.obj_id))
+                    .is_some_and(|m| m.sim.is_empty_dest());
+                let due = clicked_at.is_none_or(|f| idle && frame >= f + 15);
+                if due {
                     sim.submit_local(LocalOp::DestPos {
                         pos: target,
                         forward: true,
@@ -467,12 +477,8 @@ impl SelfState {
                     self.job = Some(Job::Click {
                         target,
                         tol,
-                        started: true,
+                        clicked_at: Some(frame),
                     });
-                    return JobStatus::Walking;
-                }
-                if horizontal(pos, target) <= tol {
-                    return JobStatus::Arrived;
                 }
                 JobStatus::Walking
             }

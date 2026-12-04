@@ -165,6 +165,39 @@ fn fought_by_other(b: &Bot, monster: u32) -> bool {
             .any(|(d, (a, at))| *a == monster && *d != me && recent(*at))
 }
 
+/// Gets the bot to where it can run at `target` in a straight line: `Ok(true)` at once when the line is clear, else after walking a
+/// path around what is in the way (a fence between the bot and a monster it sees through it); `Ok(false)` when there is no way or
+/// the walk stalled. The fight's follow runs straight at its target, so without this a monster behind the town fence pressed the
+/// bot against the fence (the user's third look, 2026-12-04).
+pub async fn approach(b: &mut Bot, target: Vec3) -> Result<bool, BotError> {
+    let Some(here) = b.pos() else {
+        return Ok(false);
+    };
+    if super::path::line_clear(&b.world().sim, here, target) {
+        return Ok(true);
+    }
+    let Some(pts) = super::path::find_path(&b.world().sim, here, target) else {
+        return Ok(false);
+    };
+    // the last point is the target itself: the follow takes over once the line is clear
+    for wp in pts.iter().take(pts.len().saturating_sub(1)) {
+        // close to the point: a metre beside it, the line to the target may be blocked again
+        match b.walk_via(*wp, WalkMode::Click, 0.6).await {
+            Ok(_) => {}
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => return Ok(false),
+            Err(e) => return Err(e),
+        }
+        if let Some(at) = b.pos()
+            && super::path::line_clear(&b.world().sim, at, target)
+        {
+            return Ok(true);
+        }
+    }
+    // the way is walked: the fight's follow takes over (a hand's breadth beside a waypoint the line can graze an obstacle; a real
+    // block is caught by the fight's own give-up)
+    Ok(true)
+}
+
 /// Counters of all bots of a host.
 #[derive(Default, Debug)]
 pub struct BrainStats {
@@ -237,6 +270,8 @@ pub async fn grind(
     on_level(level);
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
+    // monsters the pathfinder found no way to, and until which frame they are left alone (a kill does not clear these)
+    let mut no_way: Vec<(u32, u64)> = Vec::new();
     // drops the bot went for and did not get (another's loot rights, out of reach): never again
     let mut skip_items: Vec<u32> = Vec::new();
     // hunting grounds the bot ran against a wall for three times, and until which frame they are left alone
@@ -321,11 +356,14 @@ pub async fn grind(
         }
 
         // 6. a monster that fits, close by
+        let now = b.frame();
+        no_way.retain(|(_, until)| *until > now);
         let fits = |m: &&MonsterView| {
             huntable(m)
                 && m.dist < ENGAGE_M
                 && m.level <= level + p.level_margin
                 && !unreachable.contains(&m.id)
+                && !no_way.iter().any(|(id, _)| *id == m.id)
                 // one bot per monster, and not another player's fight
                 && !claims.taken_by_other(m.id, me)
                 && !fought_by_other(b, m.id)
@@ -334,6 +372,13 @@ pub async fn grind(
         };
         if let Some(m) = seen.iter().find(fits) {
             if !claims.take(m.id, me) {
+                continue;
+            }
+            // seen through a fence: around it first, or not at all
+            if !approach(b, m.pos).await? {
+                claims.release(m.id, me);
+                no_way.push((m.id, b.frame() + 60 * 60));
+                stats.no_path.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
             let out = fight(b, m, &p, stats).await?;
@@ -381,7 +426,7 @@ pub async fn grind(
                 let (last, via) = pts.split_last().map_or((goal, &[][..]), |(l, v)| (*l, v));
                 let mut r = Ok(());
                 for wp in via {
-                    if let Err(e) = b.walk_to(*wp, WalkMode::Click, 1.5).await {
+                    if let Err(e) = b.walk_via(*wp, WalkMode::Click, 1.5).await {
                         r = Err(e);
                         break;
                     }

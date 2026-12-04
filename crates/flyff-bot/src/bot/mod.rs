@@ -1912,6 +1912,27 @@ impl Bot {
         mode: WalkMode,
         tol_m: f32,
     ) -> Result<Arrival, BotError> {
+        self.walk(p, mode, tol_m, true).await
+    }
+
+    /// Walks to `p` as a waypoint of a longer way: as [`Bot::walk_to`], without waiting for the stop to settle, so the next walk
+    /// starts at once (a player clicking the next spot).
+    pub async fn walk_via(
+        &mut self,
+        p: Vec3,
+        mode: WalkMode,
+        tol_m: f32,
+    ) -> Result<Arrival, BotError> {
+        self.walk(p, mode, tol_m, false).await
+    }
+
+    async fn walk(
+        &mut self,
+        p: Vec3,
+        mode: WalkMode,
+        tol_m: f32,
+        settle: bool,
+    ) -> Result<Arrival, BotError> {
         self.step("walk_to");
         self.check()?;
         let start = self
@@ -1949,7 +1970,9 @@ impl Bot {
             }
         }
         // let the stop settle and the final state go out
-        self.run_frames(8).await?;
+        if settle {
+            self.run_frames(8).await?;
+        }
         Ok(self.me.finish(&self.world.sim, p, self.frame()))
     }
 

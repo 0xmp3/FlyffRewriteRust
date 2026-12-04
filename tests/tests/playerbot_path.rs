@@ -10,6 +10,8 @@
 )]
 
 use anyhow::{Result, ensure};
+use flyff_bot::bot::actions::combat::monsters_in_view;
+use flyff_bot::playerbots::brain::approach;
 use flyff_bot::playerbots::path::{find_path, line_clear};
 use flyff_e2e::bot::WalkMode;
 use flyff_e2e::rig::{Rig, run_test};
@@ -44,7 +46,7 @@ async fn run() -> Result<()> {
             continue;
         };
         println!(
-            "direction {k}: blocked, path of {} points ({ms} ms)",
+            "direction {k}: blocked, path of {} points ({ms} ms) from {start:?}",
             pts.len()
         );
         let mut ok = true;
@@ -78,6 +80,97 @@ async fn run() -> Result<()> {
     ensure!(
         walked * 4 >= blocked * 3,
         "only {walked} of {blocked} blocked directions walked around"
+    );
+    Ok(())
+}
+
+/// A monster seen through the town fence (the user's third look, 2026-12-04: bots pressed against the fence beside the Guardian): the
+/// brain's `approach` walks around it, after which a straight walk reaches the monster. Town critters count too (only the geometry is
+/// tested). 2026-12-04: 21 of 21 approached monsters reached, 2 of 23 without a way.
+#[test]
+fn monsters_behind_the_fence() {
+    run_test(240, behind_the_fence()).unwrap();
+}
+
+async fn behind_the_fence() -> Result<()> {
+    let rig = Rig::v6(1, 0).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let home = b.pos().unwrap();
+    let (mut tried, mut reached, mut none) = (0, 0, 0);
+    // spots around the start, 25 and 45 m out
+    for k in 0..24 {
+        let a = k as f32 / 12.0 * std::f32::consts::TAU;
+        let r = if k < 12 { 25.0 } else { 45.0 };
+        let spot = Vec3::new(home.x + a.cos() * r, home.y, home.z + a.sin() * r);
+        let Some(start) = b.pos() else { continue };
+        let Some(pts) = find_path(&b.world().sim, start, spot) else {
+            continue;
+        };
+        let mut ok = true;
+        for p in pts {
+            if b.walk_to(p, WalkMode::Click, 1.5).await.is_err() {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let here = b.pos().unwrap();
+        let behind: Vec<_> = monsters_in_view(&b)
+            .into_iter()
+            .filter(|m| !m.flying && m.dist < 70.0 && !line_clear(&b.world().sim, here, m.pos))
+            .take(2)
+            .collect();
+        for m in behind {
+            tried += 1;
+            let t = Instant::now();
+            let found = approach(&mut b, m.pos).await?;
+            let ms = t.elapsed().as_millis();
+            let Some(now) = b.world().pos_of(m.id) else {
+                println!("spot {k}: monster {} gone", m.id);
+                continue;
+            };
+            if !found {
+                none += 1;
+                println!(
+                    "spot {k}: monster {} at {:.0} m: no way ({ms} ms)",
+                    m.id, m.dist
+                );
+                continue;
+            }
+            let w = b.walk_to(now, WalkMode::Click, 3.0).await;
+            println!(
+                "spot {k}: monster {} at {:.0} m: approach {ms} ms, then straight: {}",
+                m.id,
+                m.dist,
+                if w.is_ok() { "reached" } else { "stuck" }
+            );
+            if w.is_ok() {
+                reached += 1;
+            }
+            // back home for the next spot
+            if let Some(start) = b.pos()
+                && let Some(back) = find_path(&b.world().sim, start, home)
+            {
+                for p in back {
+                    let _ = b.walk_to(p, WalkMode::Click, 1.5).await;
+                }
+            }
+            break;
+        }
+    }
+    println!("{tried} monsters behind an obstacle tried, {reached} reached, {none} without a way");
+    ensure!(
+        tried > 0,
+        "no monster behind an obstacle seen: the test proves nothing here"
+    );
+    ensure!(
+        reached * 10 >= (tried - none) * 9,
+        "only {reached} of {} approached monsters reached",
+        tried - none
     );
     Ok(())
 }

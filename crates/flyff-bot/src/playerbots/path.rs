@@ -8,8 +8,9 @@
 
 use flyff_sim::client::ClientSim;
 use flyff_sim::collision::client_query::{RAY_CTRL, RAY_STATIC};
+use flyff_sim::collision::terrain::QueryCtx;
 use flyff_sim::num::Vec3;
-use flyff_sim::types::HATTR_NOWALK;
+use flyff_sim::types::{HATTR_NOMOVE, HATTR_NOWALK};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -17,28 +18,60 @@ use std::collections::{BinaryHeap, HashMap};
 const CELL: f32 = 2.0;
 /// The most a step of one cell may climb or drop, metres.
 const MAX_RISE: f32 = 1.4;
+/// The most a step may drop, metres (the mover falls; it does not climb).
+const MAX_DROP: f32 = 3.0;
 /// The grid reaches this far beyond the box of start and goal, metres.
 const MARGIN: f32 = 30.0;
 /// The search gives up after this many expanded cells (a goal behind a wall of the whole window).
 const MAX_EXPANDED: usize = 12_000;
 /// The heights of the probe rays above the ground (knee, chest).
 const RAY_HEIGHTS: [f32; 2] = [0.5, 1.3];
+/// The height of the mover's own collision probe (`process_ground`: the knee, `pos + 0.4`).
+const KNEE: f32 = 0.4;
 /// A body's half width: the rays reach this much beyond the next point.
 const BODY: f32 = 0.5;
 
 /// The ground height a walker at `(x, z)` stands on, coming from `from_y` (it may step up onto an object up to [`MAX_RISE`]).
+///
+/// The higher of `full_height` and the mover's own landing test (`process_under_collision`, as `process_ground` lands): some objects
+/// the mover stands on are missing from `full_height` (a bot on an object 1.4 m up in Flaris, where `full_height` gave the land).
 fn ground(sim: &ClientSim, x: f32, z: f32, from_y: f32) -> f32 {
-    sim.world().full_height(Vec3::new(x, from_y + MAX_RISE, z))
+    let w = sim.world();
+    let full = w.full_height(Vec3::new(x, from_y + MAX_RISE, z));
+    let mut q = QueryCtx::new(from_y);
+    let (under, _) =
+        w.process_under_collision(sim.colliders(), Vec3::new(x, from_y + 1.0, z), &mut q);
+    full.max(under)
+}
+
+/// Whether a walker may stand at `(x, z)` near height `y`: the mover's landing test there gives no slide.
+fn standable(sim: &ClientSim, x: f32, z: f32, y: f32) -> bool {
+    let mut q = QueryCtx::new(y);
+    let (_, slide) =
+        sim.world()
+            .process_under_collision(sim.colliders(), Vec3::new(x, y + 1.0, z), &mut q);
+    slide.y == 0.0
 }
 
 /// Whether a walker can go in a straight line from `a` to `b` (both on the ground); `Some(height at b)` when it can.
-fn open(sim: &ClientSim, a: Vec3, b: Vec3) -> Option<f32> {
+///
+/// `leaving`: `a` is where the walker stands now, maybe pressed against a fence or a wall. Then the rays start at `a` itself, not half a
+/// body behind it: else every step out of that spot hits the obstacle at the walker's back, and a bot against the fence finds no way out
+/// (the cluster at the Flaris fence, the user's third look, 2026-12-04).
+fn open(sim: &ClientSim, a: Vec3, b: Vec3, leaving: bool) -> Option<f32> {
     let w = sim.world();
-    if w.height_attr(b.x, b.z) == HATTR_NOWALK {
+    // the mover stops on both (`step_attr_ground`)
+    if matches!(w.height_attr(b.x, b.z), HATTR_NOWALK | HATTR_NOMOVE) {
         return None;
     }
     let hb = ground(sim, b.x, b.z, a.y);
-    if (hb - a.y).abs() > MAX_RISE {
+    if hb - a.y > MAX_RISE || a.y - hb > MAX_DROP {
+        return None;
+    }
+    // a steep face of an object: the mover's landing test slides it back off (`process_ground`, `slide.y != 0`)
+    if !standable(sim, b.x, b.z, hb)
+        || !standable(sim, (a.x + b.x) * 0.5, (a.z + b.z) * 0.5, (a.y + hb) * 0.5)
+    {
         return None;
     }
     let (dx, dz) = (b.x - a.x, b.z - a.z);
@@ -50,19 +83,32 @@ fn open(sim: &ClientSim, a: Vec3, b: Vec3) -> Option<f32> {
     let back = Vec3::new(-dir.x, 0.0, -dir.z);
     // the body's width: the centre line and both edges; both ways, as the meshes are back-face culled (a fence seen from behind)
     let side = Vec3::new(-dir.z * BODY, 0.0, dir.x * BODY);
+    let offsets = [Vec3::ZERO, side, Vec3::new(-side.x, 0.0, -side.z)];
+    let behind = if leaving { 0.0 } else { BODY };
     for h in RAY_HEIGHTS {
-        for off in [Vec3::ZERO, side, Vec3::new(-side.x, 0.0, -side.z)] {
+        for off in offsets {
             let o = Vec3::new(
-                a.x + off.x - dir.x * BODY,
+                a.x + off.x - dir.x * behind,
                 a.y + h,
-                a.z + off.z - dir.z * BODY,
+                a.z + off.z - dir.z * behind,
             );
             let e = Vec3::new(
                 b.x + off.x + dir.x * BODY,
                 hb + h,
                 b.z + off.z + dir.z * BODY,
             );
-            let reach = len + 2.0 * BODY;
+            let reach = len + BODY + behind;
+            // first the mover's own probe at knee height (`ProcessCollision`): what it reports, the walk stops at
+            if h == RAY_HEIGHTS[0] {
+                let ko = Vec3::new(o.x, a.y + KNEE, o.z);
+                let ke = Vec3::new(e.x, hb + KNEE, e.z);
+                let dyn_ = sim.colliders();
+                if w.process_collision(dyn_, ko, dir * reach, 0).0 != 0
+                    || w.process_collision(dyn_, ke, back * reach, 0).0 != 0
+                {
+                    return None;
+                }
+            }
             if w.ray_cast(sim.colliders(), o, dir, reach, RAY_STATIC | RAY_CTRL)
                 .is_some()
                 || w.ray_cast(sim.colliders(), e, back, reach, RAY_STATIC | RAY_CTRL)
@@ -77,6 +123,10 @@ fn open(sim: &ClientSim, a: Vec3, b: Vec3) -> Option<f32> {
 
 /// Whether the straight line from `a` to `b` is open, checked in steps of one cell (slopes and obstacles on the way).
 pub fn line_clear(sim: &ClientSim, a: Vec3, b: Vec3) -> bool {
+    line_open(sim, a, b, false)
+}
+
+fn line_open(sim: &ClientSim, a: Vec3, b: Vec3, from_stand: bool) -> bool {
     let (dx, dz) = (b.x - a.x, b.z - a.z);
     let len = (dx * dx + dz * dz).sqrt();
     let steps = (len / CELL).ceil().max(1.0) as u32;
@@ -84,7 +134,7 @@ pub fn line_clear(sim: &ClientSim, a: Vec3, b: Vec3) -> bool {
     for i in 1..=steps {
         let k = i as f32 / steps as f32;
         let next = Vec3::new(a.x + dx * k, at.y, a.z + dz * k);
-        match open(sim, at, next) {
+        match open(sim, at, next, from_stand && i == 1) {
             Some(h) => at = Vec3::new(next.x, h, next.z),
             None => return false,
         }
@@ -120,10 +170,32 @@ impl PartialOrd for Node {
 }
 
 /// A way from `from` to `to` as waypoints (the first after `from`, the last at `to`), or `None` when the window holds none.
+///
+/// The search is strict first. Only when not one step out of the start is open (a walker pressed against a fence or a wall) does it
+/// search again with the first step checked from where the walker stands ([`open`]'s `leaving`); everywhere else the strict check found
+/// the ways the mover can really walk (a bot on a raised object, `tests/playerbot_path.rs` direction 7).
 pub fn find_path(sim: &ClientSim, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
     if line_clear(sim, from, to) {
         return Some(vec![to]);
     }
+    match search(sim, from, to, false) {
+        Search::Trapped => match search(sim, from, to, true) {
+            Search::Found(p) => Some(p),
+            _ => None,
+        },
+        Search::Found(p) => Some(p),
+        Search::None => None,
+    }
+}
+
+enum Search {
+    Found(Vec<Vec3>),
+    /// No step out of the start cell is open.
+    Trapped,
+    None,
+}
+
+fn search(sim: &ClientSim, from: Vec3, to: Vec3, lenient_start: bool) -> Search {
     let cell_of = |p: Vec3| {
         (
             ((p.x - from.x) / CELL).round() as i32,
@@ -161,7 +233,7 @@ pub fn find_path(sim: &ClientSim, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
         }
         expanded += 1;
         if expanded > MAX_EXPANDED {
-            return None;
+            return Search::None;
         }
         let Some(&(g, y, _)) = seen.get(&cell) else {
             continue;
@@ -191,7 +263,14 @@ pub fn find_path(sim: &ClientSim, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
                 continue;
             }
             let (nx, nz) = centre(next);
-            let Some(ny) = open(sim, Vec3::new(cx, y, cz), Vec3::new(nx, y, nz)) else {
+            // out of the start cell (the lenient search): from where the walker really stands
+            let leaving = lenient_start && cell == (0, 0);
+            let at = if leaving {
+                Vec3::new(from.x, y, from.z)
+            } else {
+                Vec3::new(cx, y, cz)
+            };
+            let Some(ny) = open(sim, at, Vec3::new(nx, y, nz), leaving) else {
                 continue;
             };
             seen.insert(next, (g2, ny, cell));
@@ -201,10 +280,19 @@ pub fn find_path(sim: &ClientSim, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
             });
         }
     }
-    let mut cell = reached?;
+    let Some(mut cell) = reached else {
+        return if expanded == 1 {
+            Search::Trapped
+        } else {
+            Search::None
+        };
+    };
     let mut cells = vec![cell];
     while cell != (0, 0) {
-        cell = seen.get(&cell)?.2;
+        let Some(s) = seen.get(&cell) else {
+            return Search::None;
+        };
+        cell = s.2;
         cells.push(cell);
     }
     cells.reverse();
@@ -220,7 +308,7 @@ pub fn find_path(sim: &ClientSim, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
     let mut i = 0;
     while i + 1 < pts.len() {
         let mut j = pts.len() - 1;
-        while j > i + 1 && !line_clear(sim, pts[i], pts[j]) {
+        while j > i + 1 && !line_open(sim, pts[i], pts[j], lenient_start && i == 0) {
             j -= 1;
         }
         out.push(pts[j]);
@@ -229,5 +317,5 @@ pub fn find_path(sim: &ClientSim, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
     if let Some(last) = out.last_mut() {
         *last = to;
     }
-    Some(out)
+    Search::Found(out)
 }
