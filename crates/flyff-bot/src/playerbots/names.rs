@@ -1,5 +1,6 @@
-//! Generated names and personalities. Both follow from the bot's index alone, so a bot is the same person after every restart without a
-//! table of its own: the name only matters at the first creation (the character keeps it), the personality is derived again each start.
+//! Generated names and personalities, drawn from the bot's index. The name only matters at the first creation (the character keeps
+//! it); the personality is drawn once and then kept in `data/playerbots.json` ([`super::store`]), so a later change of the tables
+//! below no longer gives an existing bot another archetype than the one its stats were spent for.
 
 /// A small seeded mix (SplitMix64).
 pub fn mix(mut z: u64) -> u64 {
@@ -57,7 +58,8 @@ pub fn name(index: u32, attempt: u32) -> String {
 }
 
 /// How a bot plays: the noobs and the pros of a 2006 server.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Wanders, fights what is in front of it, rests late, odd stats.
     Noob,
@@ -69,7 +71,8 @@ pub enum Kind {
 
 /// What a bot means to become: the second-job archetype it builds for from level 1 (the user's builds, 2026-12-04,
 /// `notes/playerbots.md`, "The user's builds"). It decides the stats, the first job and the weapon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Archetype {
     /// Mercenary, strength: sword or axe.
     Blade,
@@ -161,8 +164,22 @@ pub struct Personality {
     pub sex: u32,
 }
 
-/// The personality of bot `index`.
-pub fn personality(index: u32) -> Personality {
+/// What makes a bot this person: drawn once, then stored ([`super::store`]). The rest of a [`Personality`] (how it rests, which
+/// monster levels it hunts) follows from the kind by today's code, so tuning reaches the existing bots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Identity {
+    /// The kind.
+    pub kind: Kind,
+    /// What it builds for.
+    pub archetype: Archetype,
+    /// Stat weights STR, STA, DEX, INT (a noob's are its archetype's with some noise).
+    pub build: [u32; 4],
+    /// 0 male, 1 female.
+    pub sex: u32,
+}
+
+/// The identity drawn for bot `index` (only for a bot that has none stored yet).
+pub fn draw(index: u32) -> Identity {
     let r = mix(0xB07 ^ u64::from(index));
     let kind = match r % 10 {
         0..=2 => Kind::Noob,
@@ -177,24 +194,51 @@ pub fn personality(index: u32) -> Personality {
             *w += (r >> (12 + 4 * i)) as u32 % 6;
         }
     }
-    // the bands of the user (2026-12-04, `decisions.md`): a pro hunts at its level or one or two above, never below (up to four above
-    // with a healer or a party: later); a casual around its level (one above to two below, its own level best); a noob a level or two
-    // below, sometimes at its level
-    let (rest_below, level_margin, level_below, level_ideal) = match kind {
-        Kind::Noob => (0.2, 0, 2, -1),
-        Kind::Casual => (0.35, 1, 2, 0),
-        Kind::Pro => (0.5, 2, 0, 1),
-    };
-    Personality {
+    Identity {
         kind,
         archetype,
         build,
-        rest_below,
-        level_margin,
-        level_below,
-        level_ideal,
         sex: (r >> 28) as u32 & 1,
     }
+}
+
+impl Personality {
+    /// The full personality of a stored identity.
+    pub fn of(id: Identity) -> Personality {
+        // the bands of the user (2026-12-04, `decisions.md`): a pro hunts at its level or one or two above, never below (up to four
+        // above with a healer or a party: later); a casual around its level (one above to two below, its own level best); a noob a
+        // level or two below, sometimes at its level
+        let (rest_below, level_margin, level_below, level_ideal) = match id.kind {
+            Kind::Noob => (0.2, 0, 2, -1),
+            Kind::Casual => (0.35, 1, 2, 0),
+            Kind::Pro => (0.5, 2, 0, 1),
+        };
+        Personality {
+            kind: id.kind,
+            archetype: id.archetype,
+            build: id.build,
+            rest_below,
+            level_margin,
+            level_below,
+            level_ideal,
+            sex: id.sex & 1,
+        }
+    }
+
+    /// What is stored of it.
+    pub fn identity(&self) -> Identity {
+        Identity {
+            kind: self.kind,
+            archetype: self.archetype,
+            build: self.build,
+            sex: self.sex,
+        }
+    }
+}
+
+/// The personality drawn for bot `index` (tests; the host reads the stored one).
+pub fn personality(index: u32) -> Personality {
+    Personality::of(draw(index))
 }
 
 #[cfg(test)]

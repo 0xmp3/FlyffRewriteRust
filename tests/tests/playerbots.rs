@@ -34,6 +34,8 @@ fn host_of(server: &TestServer, count: u32) -> Result<Host> {
         login_every: Duration::from_millis(100),
         threads: 2,
         table: std::sync::Arc::new(server.hunting_table()),
+        personalities: Vec::new(),
+        shops: std::sync::Arc::new(server.shop_table()),
     })?)
 }
 

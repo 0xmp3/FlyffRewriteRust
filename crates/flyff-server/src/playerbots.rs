@@ -1,5 +1,5 @@
 //! What the server hands the playerbots at start: the hunting table, built from the spawn data it loaded (`notes/playerbots.md`,
-//! "Plan for session 32"). Same code for both profiles: each profile's own data gives its own table.
+//! "Plan for session 32"), and the shopkeepers. Same code for both profiles: each profile's own data gives its own tables.
 
 use flyff_bot::playerbots::hunting::{
     Area, Boss, Ground, HuntingTable, MADRIGAL, Region, is_boss_class, is_left_alone_class,
@@ -159,4 +159,30 @@ pub fn hunting_table(data: &GameData) -> HuntingTable {
     t.grounds = grounds;
     t.bosses = bosses;
     t
+}
+
+/// The shopkeepers of `data` for the bots' shop visits ([`flyff_bot::playerbots::shop`]): every NPC definition with a penya shop
+/// (vendor type 0) and a stock, in file order, with the items of all its tabs. Where they stand the bots ask the server.
+pub fn shop_table(data: &GameData) -> flyff_bot::playerbots::shop::ShopTable {
+    let vendors = data
+        .npcs
+        .by_key
+        .values()
+        .filter(|d| d.vendor.vendor_type == 0 && flyff_game::world::dyo::language_allows(d))
+        .filter_map(|d| {
+            let mut items: Vec<u32> = d
+                .vendor
+                .tabs
+                .iter()
+                .flat_map(|t| t.stock.iter().map(|e| e.item))
+                .collect();
+            items.sort_unstable();
+            items.dedup();
+            (!items.is_empty()).then(|| flyff_bot::playerbots::shop::Vendor {
+                key: d.key.clone(),
+                items,
+            })
+        })
+        .collect();
+    flyff_bot::playerbots::shop::ShopTable::new(vendors)
 }

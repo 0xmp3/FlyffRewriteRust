@@ -691,7 +691,15 @@ fn reset_playerbots(cli: &Cli, home: &std::path::Path) {
         Ok(n) => eprintln!(
             "playerbots: bots.reset is on: {n} bot characters removed, they start again at level 1 (every start while it is on)"
         ),
-        Err(e) => eprintln!("warning: playerbots: the reset failed: {e}"),
+        Err(e) => {
+            eprintln!("warning: playerbots: the reset failed: {e}");
+            return;
+        }
+    }
+    // their personalities go with them: the new bots are drawn by today's tables
+    let file = flyff_bot::playerbots::store::path_in(home);
+    if let Err(e) = flyff_bot::playerbots::store::remove(&file) {
+        eprintln!("warning: playerbots: {} not removed: {e}", file.display());
     }
 }
 
@@ -715,6 +723,15 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
             return None;
         }
     };
+    let (personalities, loaded, warning) = flyff_bot::playerbots::store::load_or_draw(
+        &flyff_bot::playerbots::store::path_in(server.home()),
+        &b.account_prefix,
+        b.count,
+    );
+    if let Some(w) = warning {
+        tracing::warn!(target: "playerbots", "{w}");
+    }
+    tracing::info!(target: "playerbots", "personalities: {} stored, {} new", loaded.kept, loaded.drawn);
     let host = flyff_bot::playerbots::Host::start(flyff_bot::playerbots::HostConfig {
         addr,
         admin_token: token,
@@ -724,6 +741,8 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         login_every: std::time::Duration::from_millis(u64::from(b.login_every_ms)),
         threads: b.threads as usize,
         table: std::sync::Arc::new(crate::playerbots::hunting_table(&server.data())),
+        personalities,
+        shops: std::sync::Arc::new(crate::playerbots::shop_table(&server.data())),
     });
     match host {
         Ok(h) => Some(h),

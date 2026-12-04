@@ -47,14 +47,14 @@ pub fn extra_of(a: Archetype) -> &'static [(u32, u16)] {
 }
 
 /// A key the admin API takes once (`Idempotency-Key`).
-fn idem(what: &str, character: u32) -> String {
+pub(super) fn idem(what: &str, character: u32) -> String {
     let t = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     format!("pbot-{what}-{character}-{t}")
 }
 
-async fn admin_post(
+pub(super) async fn admin_post(
     addr: SocketAddr,
     token: &str,
     path: &str,

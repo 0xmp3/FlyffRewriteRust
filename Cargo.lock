@@ -704,6 +704,7 @@ dependencies = [
  "flyff-sim",
  "futures-util",
  "prost",
+ "serde",
  "serde_json",
  "thiserror",
  "tokio",

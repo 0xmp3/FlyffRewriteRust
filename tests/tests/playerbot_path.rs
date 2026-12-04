@@ -225,6 +225,7 @@ async fn misread_spot() -> Result<()> {
         table: &table,
         crowd: &crowd,
         job_changes: false,
+        shops: None,
     };
     let brain = grind(&mut b, 3, personality(3), &wits, &stop, &|_| ());
     let _ = tokio::time::timeout(Duration::from_secs(20), brain).await;

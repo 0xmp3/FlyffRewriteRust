@@ -1,0 +1,435 @@
+//! The playerbots' shop visit (`Documents/Flyff/notes/playerbots.md`, "Review of the plan", items 2 and 3 of the order; the user's
+//! "bots need to hoard gear and sell at shops" and "buy food as well").
+//!
+//! **Simulated trip, real trade** (decided in session 34): the bot does not walk to town. The host moves it next to a shopkeeper
+//! (the admin API's teleport, as "return to town" does), the bot opens the shop and sells and buys **through the shop protocol of
+//! the web client** (`OpenShopWndReq`, `SellItem`, `BuyItem`), and is moved back to where it stood. So every price, tax, karma rule
+//! and the bag space are the game's own; only the walk is skipped. Later, with town life, the real walk (a Blinkwing to town, the
+//! walk to the NPC) can take the teleport's place for bots near the player.
+//!
+//! A trip is due when the bag is nearly full, when the heals run out, or when a shop sells gear the bot may wear that beats what it
+//! wears and that it can pay; at most one every [`MIN_GAP_FRAMES`]. It sells the gear it cannot use (and, if the bag is still
+//! tight, plain loot), buys food up to [`FOOD_TARGET`] for at most a third of its penya and the best gear its penya buys, weapon
+//! first. The brain's gear step puts the new gear on.
+
+use super::gear;
+use super::names::Archetype;
+use crate::bot::assets::ItemRow;
+use crate::bot::{Bot, BotError, BotErrorKind};
+use flyff_common::defs::itemkind::{
+    IK1_ARMOR, IK1_GENERAL, IK1_WEAPON, IK2_BLINKWING, IK2_CLOTH, IK2_FOOD, IK2_POTION,
+    IK2_REFRESHER, IK2_SYSTEM, IK3_EVENTMAIN, IK3_QUEST,
+};
+use flyff_sim::num::Vec3;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// Heals a bot buys up to.
+pub const FOOD_TARGET: i64 = 20;
+/// A trip for food when the bag holds fewer heals than this.
+pub const FOOD_LOW: i64 = 3;
+/// A trip to sell when fewer bag slots than this are free.
+pub const BAG_LOW: usize = 5;
+/// The least time between two trips (5 minutes).
+pub const MIN_GAP_FRAMES: u64 = 60 * 60 * 5;
+/// A shop item without a price (`dwCost == NULL_ID`).
+const NO_PRICE: u32 = u32::MAX;
+/// The parts in the order the penya goes: weapon, suit, shield, helmet, gauntlets, boots (`PARTS_*`).
+const PART_ORDER: [u32; 6] = [10, 2, 11, 6, 4, 5];
+
+/// One shopkeeper: its character key and the items it sells (penya shops only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vendor {
+    /// `character.inc` key (`MaFl_Losha`...).
+    pub key: String,
+    /// Item ids of its stock, all tabs.
+    pub items: Vec<u32>,
+}
+
+/// The shopkeepers of the server's data (`flyff_server::playerbots::shop_table`), and where the bots found them.
+#[derive(Debug, Default)]
+pub struct ShopTable {
+    /// Every penya vendor.
+    pub vendors: Vec<Vendor>,
+    /// `(world, key)` -> place, as the server answered (`QuestHelperReqNpcPos`); `None` there: not in that world.
+    places: Mutex<BTreeMap<(u32, String), Option<Vec3>>>,
+}
+
+impl ShopTable {
+    /// A table of `vendors`.
+    pub fn new(vendors: Vec<Vendor>) -> ShopTable {
+        ShopTable {
+            vendors,
+            places: Mutex::default(),
+        }
+    }
+}
+
+/// What a bot needs for a trip: the admin API (the teleport) and the table.
+#[derive(Clone, Debug)]
+pub struct ShopAccess {
+    /// The server.
+    pub addr: SocketAddr,
+    /// The admin token.
+    pub token: String,
+    /// The shopkeepers.
+    pub table: Arc<ShopTable>,
+}
+
+/// Why a trip is due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The bag is nearly full.
+    Bag,
+    /// The heals ran out.
+    Food,
+    /// A shop sells better gear it can pay.
+    Gear,
+}
+
+/// Who the bot is, for choosing.
+#[derive(Clone, Copy, Debug)]
+pub struct Me {
+    /// Its level.
+    pub level: u32,
+    /// 0 male, 1 female.
+    pub sex: u32,
+    /// Its job.
+    pub job: u32,
+    /// Its build.
+    pub archetype: Archetype,
+    /// Its maximum HP.
+    pub hp_max: i32,
+}
+
+/// The price a shop asks, before tax (`get_cost` of an item without upgrade; the shop rate is 1 on both profiles).
+fn price(row: &ItemRow) -> Option<i64> {
+    (row.cost != NO_PRICE && row.cost > 0).then_some(i64::from(row.cost))
+}
+
+/// Free bag slots.
+pub fn free_slots(b: &Bot) -> usize {
+    b.items.index_num().saturating_sub(b.items.bag().len())
+}
+
+/// The best gear the items `stock` offer that `me` may wear, beats what it wears and the bag holds in that part, and that
+/// `budget` pays, weapon first: `(item, price)`.
+pub fn gear_buys(b: &Bot, me: Me, stock: &[u32], mut budget: i64) -> Vec<(u32, i64)> {
+    // the best each part has now: worn or in the bag
+    let mut have: BTreeMap<u32, u32> = BTreeMap::new();
+    for part in PART_ORDER {
+        if let Some(a) = gear::worn_ability(b, part, me.job, me.archetype) {
+            have.insert(part, a);
+        }
+    }
+    for (_, it) in b.items.bag() {
+        if let Some(row) = b.shared.item(it.item_id())
+            && let Some(part) = gear::wearable(row, me.level, me.sex, me.job, me.archetype)
+        {
+            let e = have.entry(part).or_insert(0);
+            *e = (*e).max(row.ability_min);
+        }
+    }
+    let mut out = Vec::new();
+    for part in PART_ORDER {
+        let best = stock
+            .iter()
+            .filter_map(|id| b.shared.item(*id))
+            .filter(|row| {
+                gear::wearable(row, me.level, me.sex, me.job, me.archetype) == Some(part)
+                    && row.ability_min > have.get(&part).copied().unwrap_or(0)
+            })
+            .filter_map(|row| price(row).map(|c| (row, c)))
+            .filter(|(_, c)| *c <= budget)
+            .max_by_key(|(row, c)| (row.ability_min, -*c));
+        if let Some((row, c)) = best {
+            budget -= c;
+            out.push((row.id, c));
+        }
+    }
+    out
+}
+
+/// The food of `stock` worth buying: of the heals `me` may use that restore at least a quarter of its HP (else the biggest), the
+/// most HP per penya. `(item, price)`.
+pub fn food_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
+    let heals: Vec<(&ItemRow, i64)> = stock
+        .iter()
+        .filter_map(|id| b.shared.item(*id))
+        .filter(|r| {
+            matches!(r.kind2, IK2_FOOD | IK2_POTION)
+                && r.hp_recovery > 0
+                && !r.limit_level.is_some_and(|l| l > me.level)
+        })
+        .filter_map(|r| price(r).map(|c| (r, c)))
+        .collect();
+    let big = heals.iter().map(|(r, _)| r.hp_recovery).max()?;
+    let enough = (me.hp_max / 4).min(big);
+    heals
+        .iter()
+        .filter(|(r, _)| r.hp_recovery >= enough)
+        .max_by(|(a, ca), (b2, cb)| {
+            (a.hp_recovery as f64 / *ca as f64)
+                .total_cmp(&(b2.hp_recovery as f64 / *cb as f64))
+                .then(ca.cmp(cb).reverse())
+        })
+        .map(|(r, c)| (r.id, *c))
+}
+
+/// What the bot sells: gear it cannot wear now or that is no better than what it wears (costumes kept); when `tight`, also plain
+/// loot (not food, potions, refreshers, Blinkwings, system or quest items). `(obj_id, count)`.
+pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
+    let mut out = Vec::new();
+    for (_, it) in b.items.bag() {
+        let Some(row) = b.shared.item(it.item_id()) else {
+            continue;
+        };
+        if price(row).is_none() || matches!(row.kind3, IK3_QUEST | IK3_EVENTMAIN) {
+            continue;
+        }
+        let sell = match row.kind1 {
+            IK1_WEAPON | IK1_ARMOR if row.kind2 != IK2_CLOTH => {
+                match gear::wearable(row, me.level, me.sex, me.job, me.archetype) {
+                    // an upgrade waiting to be put on is kept
+                    Some(part) => gear::worn_ability(b, part, me.job, me.archetype)
+                        .is_some_and(|w| w >= row.ability_min),
+                    None => true,
+                }
+            }
+            IK1_GENERAL => {
+                tight
+                    && !matches!(
+                        row.kind2,
+                        IK2_FOOD | IK2_POTION | IK2_REFRESHER | IK2_BLINKWING | IK2_SYSTEM
+                    )
+            }
+            _ => false,
+        };
+        if sell {
+            out.push((it.obj_id(), it.num()));
+        }
+    }
+    out
+}
+
+/// Why a trip is due now, if it is: a nearly full bag, no heals, or better gear for sale. `last` is the frame of the last trip.
+pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why> {
+    if last.is_some_and(|l| b.frame() < l + MIN_GAP_FRAMES) || table.vendors.is_empty() {
+        return None;
+    }
+    let gold = b.items.gold();
+    if free_slots(b) < BAG_LOW && !junk(b, me, true).is_empty() {
+        return Some(Why::Bag);
+    }
+    if gear::heal_count(b) < FOOD_LOW
+        && table
+            .vendors
+            .iter()
+            .filter_map(|v| food_of(b, me, &v.items))
+            .any(|(_, c)| c * 5 <= gold)
+    {
+        return Some(Why::Food);
+    }
+    // gear: what the penya above the food money buys
+    let budget = gold - gold / 3;
+    if table
+        .vendors
+        .iter()
+        .any(|v| !gear_buys(b, me, &v.items, budget).is_empty())
+    {
+        return Some(Why::Gear);
+    }
+    None
+}
+
+/// What one trip did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Trip {
+    /// Shops opened.
+    pub shops: u32,
+    /// Stacks sold.
+    pub sold: u32,
+    /// Items bought (pieces).
+    pub bought: u32,
+    /// Penya after minus before.
+    pub gold_delta: i64,
+    /// Why it ended early, if it did.
+    pub failed: Option<String>,
+}
+
+/// Where the vendor `key` stands in the bot's world (asked once per world and key for all bots).
+async fn place_of(
+    b: &mut Bot,
+    table: &ShopTable,
+    world: u32,
+    key: &str,
+) -> Result<Option<Vec3>, BotError> {
+    let k = (world, key.to_owned());
+    if let Some(p) = table.places.lock().ok().and_then(|m| m.get(&k).copied()) {
+        return Ok(p);
+    }
+    let p = b.locate_npc(key).await?;
+    if let Ok(mut m) = table.places.lock() {
+        m.insert(k, p);
+    }
+    Ok(p)
+}
+
+/// The admin API's teleport of an online character.
+async fn teleport(a: &ShopAccess, character: u32, world: u32, pos: Vec3) -> anyhow::Result<()> {
+    let body = serde_json::json!({
+        "body": { "to": { "point": { "world": world, "layer": 0, "pos": [pos.x, pos.y, pos.z] } } },
+        "reason": { "text": "playerbot: shop visit" },
+    });
+    super::jobs::admin_post(
+        a.addr,
+        &a.token,
+        &format!("/admin/api/characters/{character}/position"),
+        &body,
+        &super::jobs::idem("shop", character),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Moves the bot to `pos` and waits until it stands there with its surroundings loaded.
+async fn go(b: &mut Bot, a: &ShopAccess, world: u32, pos: Vec3) -> Result<bool, BotError> {
+    let character = b.me().id_player;
+    // the bot plays on while the call waits: under lockstep the game thread ticks only with it (the tests)
+    let call = teleport(a, character, world, pos);
+    tokio::pin!(call);
+    let mut answer = None;
+    for _ in 0..1500 {
+        tokio::select! {
+            r = &mut call => { answer = Some(r); break; }
+            r = b.run_frames(4) => r?,
+        }
+    }
+    match answer {
+        Some(Ok(())) => {}
+        Some(Err(e)) => {
+            tracing::warn!(target: "playerbots", "{}: no teleport: {e:#}", b.me().name);
+            return Ok(false);
+        }
+        None => return Ok(false),
+    }
+    match b
+        .wait_until(Duration::from_secs(15), |b| {
+            b.world_ready()
+                && b.pos()
+                    .is_some_and(|p| (p.x - pos.x).hypot(p.z - pos.z) < 8.0)
+        })
+        .await
+    {
+        Ok(_) => Ok(true),
+        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// One trip: the nearest vendor with the gear to buy (else with food, else any), the food vendor if that is another one; sells the
+/// junk at the first; back to where the bot stood.
+pub async fn visit(b: &mut Bot, a: &ShopAccess, me: Me) -> Result<Trip, BotError> {
+    let mut trip = Trip::default();
+    let (Some(home), Some(world)) = (b.pos(), b.world().world.as_ref().map(|w| w.id)) else {
+        trip.failed = Some("no position".to_owned());
+        return Ok(trip);
+    };
+    let gold0 = b.items.gold();
+    // the vendors of this world, nearest first
+    let mut near: Vec<(f32, Vec3, &Vendor)> = Vec::new();
+    for v in &a.table.vendors {
+        if let Some(p) = place_of(b, &a.table, world, &v.key).await? {
+            near.push(((p.x - home.x).hypot(p.z - home.z), p, v));
+        }
+    }
+    near.sort_by(|x, y| x.0.total_cmp(&y.0));
+    if near.is_empty() {
+        trip.failed = Some("no shop in this world".to_owned());
+        return Ok(trip);
+    }
+    let gold = gold0;
+    let gear_at = near
+        .iter()
+        .find(|(_, _, v)| !gear_buys(b, me, &v.items, gold - gold / 3).is_empty());
+    let food_at = near
+        .iter()
+        .find(|(_, _, v)| food_of(b, me, &v.items).is_some_and(|(_, c)| c <= gold));
+    let mut stops: Vec<(Vec3, &Vendor)> = Vec::new();
+    for s in [gear_at, food_at].into_iter().flatten() {
+        if !stops.iter().any(|(_, v)| v.key == s.2.key) {
+            stops.push((s.1, s.2));
+        }
+    }
+    if stops.is_empty()
+        && let Some(s) = near.first()
+    {
+        stops.push((s.1, s.2));
+    }
+    let mut sold = false;
+    for (at, v) in &stops {
+        // beside the vendor, not in it
+        let spot = Vec3::new(at.x + 1.5, at.y, at.z + 1.5);
+        if !go(b, a, world, spot).await? {
+            trip.failed = Some(format!("not moved to {}", v.key));
+            break;
+        }
+        // the vendor's spawn comes a little after the surroundings
+        let key = v.key.clone();
+        match b
+            .wait_until(Duration::from_secs(5), |b| b.find_npc(&key).is_some())
+            .await
+        {
+            Ok(_) => {}
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+            Err(e) => return Err(e),
+        }
+        let Some(npc) = b.find_npc(&v.key) else {
+            trip.failed = Some(format!("{} not in view", v.key));
+            continue;
+        };
+        if !b.shop_try_open(npc.id).await? {
+            trip.failed = Some(format!("the shop of {} did not open", v.key));
+            continue;
+        }
+        trip.shops += 1;
+        if !sold {
+            sold = true;
+            let tight = free_slots(b) < BAG_LOW * 2;
+            for (obj, num) in junk(b, me, tight) {
+                if b.shop_sell(obj, num).await?.item_delta() < 0 {
+                    trip.sold += 1;
+                }
+            }
+        }
+        let gold = b.items.gold();
+        let mut food_money = gold / 3;
+        for (item, _) in gear_buys(b, me, &v.items, gold - food_money) {
+            if b.shop.find(item).is_some() {
+                let r = b.shop_buy_item(item, 1).await?;
+                trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
+            }
+        }
+        food_money = food_money.min(b.items.gold());
+        if let Some((item, cost)) = food_of(b, me, &v.items)
+            && b.shop.find(item).is_some()
+        {
+            let want = (FOOD_TARGET - gear::heal_count(b)).min(food_money / cost.max(1));
+            if want > 0 && free_slots(b) > 0 {
+                let r = b
+                    .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
+                    .await?;
+                trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
+            }
+        }
+        b.shop_close().await?;
+    }
+    // back where it stood
+    if !go(b, a, world, home).await? && trip.failed.is_none() {
+        trip.failed = Some("not moved back".to_owned());
+    }
+    trip.gold_delta = b.items.gold() - gold0;
+    Ok(trip)
+}

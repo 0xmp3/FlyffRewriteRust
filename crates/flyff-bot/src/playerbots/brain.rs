@@ -54,6 +54,8 @@ const GEAR_EVERY_FRAMES: u64 = 600;
 const MAX_MEALS_PER_FIGHT: u32 = 5;
 /// Out of a fight the bot eats only while it has more heals than this; the rest is kept for fights.
 const KEEP_HEALS: i64 = 10;
+/// How often the bot asks itself whether a shop visit is due (30 s).
+const SHOP_LOOK_FRAMES: u64 = 60 * 30;
 
 /// What the brains of one host share.
 pub struct Wits<'a> {
@@ -69,6 +71,8 @@ pub struct Wits<'a> {
     pub crowd: &'a GroundUse,
     /// A vagrant at the first job level hands back to the host ([`GrindEnd::JobChange`]); else it grinds on as a vagrant.
     pub job_changes: bool,
+    /// The shop visits ([`super::shop`]); `None`: the bot never shops.
+    pub shops: Option<&'a super::shop::ShopAccess>,
 }
 
 /// Where a bot is and what it hunts, for the roster.
@@ -382,6 +386,16 @@ pub struct BrainStats {
     /// Per pick-up: frames from the kill to the start of the pick-up, frames the pick-up took, and whether everything was taken
     /// (the last [`STUCK_LOG`]; the user saw bots wait seconds before they took a drop, 2026-12-05).
     pub loot_log: Mutex<Vec<(u64, u64, bool)>>,
+    /// Shop visits (trips that opened a shop).
+    pub shop_trips: AtomicU64,
+    /// Trips that ended early (no shop, no teleport).
+    pub shop_failed: AtomicU64,
+    /// Stacks sold at shops.
+    pub shop_sold: AtomicU64,
+    /// Pieces bought at shops.
+    pub shop_bought: AtomicU64,
+    /// The last trips (at most [`STUCK_LOG`]): the frame, why, and what it did.
+    pub shop_log: Mutex<Vec<(u64, super::shop::Why, super::shop::Trip)>>,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -511,6 +525,9 @@ pub async fn grind(
     // the frame of the last kill, until its drop is looted (the loot log)
     let mut last_kill: Option<u64> = None;
     let mut gear_due = 0u64;
+    // the last shop visit, and when the next is looked at
+    let mut last_trip: Option<u64> = None;
+    let mut shop_look = 0u64;
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
     // monsters the pathfinder found no way to, and until which frame they are left alone (a kill does not clear these)
@@ -656,6 +673,46 @@ pub async fn grind(
                 } else {
                     refused.push(item_id);
                 }
+            }
+        }
+
+        // 4b. the shop: sell, buy food and gear (a simulated trip, [`super::shop`])
+        if let Some(sa) = w.shops
+            && b.frame() >= shop_look
+        {
+            shop_look = b.frame() + SHOP_LOOK_FRAMES;
+            let me = super::shop::Me {
+                level,
+                sex: b.config().character.sex,
+                job: u32::try_from(b.skills().job).unwrap_or(0),
+                archetype: p.archetype,
+                hp_max: v.hp_max_seen.max(1),
+            };
+            if let Some(why) = super::shop::due(b, me, &sa.table, last_trip) {
+                last_trip = Some(b.frame());
+                let trip = super::shop::visit(b, sa, me).await?;
+                if trip.shops > 0 {
+                    bump(&stats.shop_trips);
+                }
+                if trip.failed.is_some() {
+                    bump(&stats.shop_failed);
+                }
+                stats
+                    .shop_sold
+                    .fetch_add(u64::from(trip.sold), Ordering::Relaxed);
+                stats
+                    .shop_bought
+                    .fetch_add(u64::from(trip.bought), Ordering::Relaxed);
+                tracing::debug!(target: "playerbots", "{}: shop ({why:?}): {trip:?}", b.me().name);
+                if let Ok(mut log) = stats.shop_log.lock() {
+                    if log.len() >= STUCK_LOG {
+                        log.remove(0);
+                    }
+                    log.push((b.frame(), why, trip));
+                }
+                // what it bought goes on at once
+                gear_due = 0;
+                continue;
             }
         }
 

@@ -1,0 +1,175 @@
+//! The bots' stored personalities: `data/playerbots.json` in the server's home, one [`Identity`] per bot account. Drawn once
+//! ([`names::draw`]) when a bot has none, then read back at every start, so a change of the draw tables leaves the existing bots
+//! as they are (`notes/playerbots.md`, "Review of the plan", item 3). A file beside the database, not a table: it is written only at
+//! start, before the bots log in, and needs no migration; `bots.reset` removes it with the characters.
+//!
+//! Only the identity is stored (kind, archetype, stat weights, sex); how a kind rests and which monster levels it hunts follows
+//! from today's code ([`Personality::of`]), so tuning reaches the existing bots.
+
+use super::names::{self, Identity, Personality};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The file's name, in `<home>/data`.
+pub const FILE: &str = "playerbots.json";
+
+/// The format's version.
+const VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct File {
+    version: u32,
+    /// By account name.
+    bots: BTreeMap<String, Identity>,
+}
+
+/// The file in `home`.
+pub fn path_in(home: &Path) -> PathBuf {
+    home.join("data").join(FILE)
+}
+
+/// What [`load_or_draw`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Loaded {
+    /// Bots whose personality was read from the file.
+    pub kept: usize,
+    /// Bots that got a new one (and it was saved).
+    pub drawn: usize,
+    /// The file was unreadable and set aside (`.bad`): every bot was drawn again.
+    pub set_aside: bool,
+}
+
+/// The personalities of bots `0..count` (accounts `prefix` and four digits): the stored ones, the others drawn and saved. Entries of
+/// accounts beyond `count` stay in the file (a lower count later keeps them). An unreadable file is renamed to `playerbots.json.bad`
+/// and the draw starts anew; a file that cannot be written only costs the storing (the bots play with the drawn ones).
+pub fn load_or_draw(
+    path: &Path,
+    prefix: &str,
+    count: u32,
+) -> (Vec<Personality>, Loaded, Option<String>) {
+    let mut out = Loaded::default();
+    let mut warning = None;
+    let mut file = match std::fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<File>(&text) {
+            Ok(f) if f.version == VERSION => f,
+            r => {
+                let why = match r {
+                    Ok(f) => format!("unknown version {}", f.version),
+                    Err(e) => e.to_string(),
+                };
+                let bad = path.with_extension("json.bad");
+                let _ = std::fs::rename(path, &bad);
+                out.set_aside = true;
+                warning = Some(format!(
+                    "{} unreadable ({why}): set aside as {}, personalities drawn anew",
+                    path.display(),
+                    bad.display()
+                ));
+                File::default()
+            }
+        },
+        Err(_) => File::default(),
+    };
+    file.version = VERSION;
+    let mut all = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let account = format!("{prefix}{i:04}");
+        match file.bots.get(&account) {
+            // a build of all zeros would leave the stat points nowhere to go: drawn again
+            Some(id) if id.build.iter().any(|w| *w > 0) => {
+                out.kept += 1;
+                all.push(Personality::of(*id));
+            }
+            _ => {
+                let id = names::draw(i);
+                file.bots.insert(account, id);
+                out.drawn += 1;
+                all.push(Personality::of(id));
+            }
+        }
+    }
+    if out.drawn > 0
+        && let Err(e) = save(path, &file)
+    {
+        warning = Some(format!(
+            "{}: the personalities were not saved: {e}",
+            path.display()
+        ));
+    }
+    (all, out, warning)
+}
+
+/// Writes through a temporary file, so a crash leaves the old file or the new one.
+fn save(path: &Path, file: &File) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(file).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text + "\n")?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Removes the file (`bots.reset`): the next start draws every bot again. A missing file is no error.
+pub fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::playerbots::names::{Archetype, Kind};
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("flyff-bot-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("data").join(FILE)
+    }
+
+    #[test]
+    fn drawn_once_then_kept() {
+        let p = temp("kept");
+        let (a, l, w) = load_or_draw(&p, "pbot", 5);
+        assert_eq!((l.kept, l.drawn, w), (0, 5, None));
+        assert_eq!(a[3].identity(), names::draw(3));
+        // a stored bot keeps its identity even when the draw would now give another one
+        let text = std::fs::read_to_string(&p).unwrap();
+        let mut f: File = serde_json::from_str(&text).unwrap();
+        let changed = Identity {
+            kind: Kind::Pro,
+            archetype: Archetype::FullAssist,
+            build: [0, 0, 0, 100],
+            sex: 1,
+        };
+        f.bots.insert("pbot0002".to_owned(), changed);
+        save(&p, &f).unwrap();
+        let (b, l, _) = load_or_draw(&p, "pbot", 7);
+        assert_eq!((l.kept, l.drawn), (5, 2));
+        assert_eq!(b[2].identity(), changed);
+        assert_eq!(b[2].level_ideal, 1, "the pro's tuning comes from the code");
+        assert_eq!(b[6].identity(), names::draw(6));
+        // a lower count keeps the others in the file
+        let (c, l, _) = load_or_draw(&p, "pbot", 2);
+        assert_eq!((c.len(), l.drawn), (2, 0));
+        let f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(f.bots.len(), 7);
+        remove(&p).unwrap();
+        remove(&p).unwrap();
+        assert!(!p.exists());
+    }
+
+    #[test]
+    fn unreadable_file_is_set_aside() {
+        let p = temp("bad");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "{ not json").unwrap();
+        let (a, l, w) = load_or_draw(&p, "pbot", 3);
+        assert!(l.set_aside && w.is_some());
+        assert_eq!((a.len(), l.drawn), (3, 3));
+        assert!(p.with_extension("json.bad").exists());
+        assert!(p.exists());
+    }
+}

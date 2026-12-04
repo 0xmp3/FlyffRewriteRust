@@ -500,6 +500,8 @@ pub struct Bot {
     pub(crate) fight: fight::FightLog,
     pub(crate) dialog: dialog::DialogLog,
     pub(crate) shop: shopwin::ShopWindow,
+    /// The answers to `QuestHelperReqNpcPos`: how many came, the last place (`None`: the server said it does not know).
+    pub(crate) npc_pos: (u32, Option<Vec3>),
     pub(crate) buffs: buffs::BuffMirror,
     pub(crate) skills: skills::SkillMirror,
     pub(crate) dst: skills::DstLedger,
@@ -634,6 +636,7 @@ impl Bot {
             fight: fight::FightLog::default(),
             dialog: dialog::DialogLog::default(),
             shop: shopwin::ShopWindow::default(),
+            npc_pos: (0, None),
             buffs: buffs::BuffMirror::default(),
             skills: skills::SkillMirror::default(),
             dst: skills::DstLedger::default(),

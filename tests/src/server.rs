@@ -315,6 +315,11 @@ impl TestServer {
         flyff_server::playerbots::hunting_table(&self.handle().data())
     }
 
+    /// The playerbots' shopkeepers of the data this server loaded (as `flyff serve` builds them).
+    pub fn shop_table(&self) -> flyff_bot::playerbots::shop::ShopTable {
+        flyff_server::playerbots::shop_table(&self.handle().data())
+    }
+
     /// The programmatic config overrides the server was started with (the loopback profile plus the caller's).
     pub fn config_overrides(&self) -> &[(String, toml::Value)] {
         &self.overrides

@@ -90,9 +90,35 @@ pub fn attack_opts(b: &Bot) -> AttackOpts {
 /// `dwItemSex` / `dwItemJob` as the bundle carries "none".
 const NONE: u32 = u32::MAX;
 
-/// The bag items worth wearing now, at most one per part: gear the bot may wear (`level`, `sex`, `job`: the item's job is none, the
-/// vagrant's (0, worn by all) or the bot's own) whose attack or defence minimum beats what it wears in that part (or the part is
-/// empty). `refused` are item ids the server did not put on.
+/// The part `row` goes in when the bot may wear it now (`level`, `sex`, `job`: the item's job is none, the vagrant's (0, worn by all)
+/// or the bot's own) and it is gear of its build.
+pub fn wearable(
+    row: &crate::bot::assets::ItemRow,
+    level: u32,
+    sex: u32,
+    job: u32,
+    archetype: Archetype,
+) -> Option<u32> {
+    let part = row.parts?;
+    (is_gear(job, archetype, row.kind2, row.kind3, part)
+        && !row.limit_level.is_some_and(|l| l > level)
+        && !row.job.is_some_and(|j| j != 0 && j != job)
+        && (row.sex == NONE || row.sex == sex))
+        .then_some(part)
+}
+
+/// The attack or defence minimum of what the bot wears in `part` (a weapon of another job counts as nothing).
+pub fn worn_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u32> {
+    b.items
+        .equipped_at(part)
+        .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
+        // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
+        .filter(|w| part != PARTS_RWEAPON || weapon_of(job, archetype, w.kind3))
+        .map(|w| w.ability_min)
+}
+
+/// The bag items worth wearing now, at most one per part: gear the bot may wear ([`wearable`]) whose attack or defence minimum
+/// beats what it wears in that part (or the part is empty). `refused` are item ids the server did not put on.
 pub fn upgrades(
     b: &Bot,
     level: u32,
@@ -106,25 +132,13 @@ pub fn upgrades(
         let Some(row) = b.shared.item(it.item_id()) else {
             continue;
         };
-        let Some(part) = row.parts else {
-            continue;
-        };
-        if !is_gear(job, archetype, row.kind2, row.kind3, part)
-            || refused.contains(&row.id)
-            || row.limit_level.is_some_and(|l| l > level)
-            || row.job.is_some_and(|j| j != 0 && j != job)
-            || (row.sex != NONE && row.sex != sex)
-        {
+        if refused.contains(&row.id) {
             continue;
         }
-        let worn = b
-            .items
-            .equipped_at(part)
-            .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
-            // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
-            .filter(|w| part != PARTS_RWEAPON || weapon_of(job, archetype, w.kind3))
-            .map(|w| w.ability_min);
-        if worn.is_some_and(|w| w >= row.ability_min) {
+        let Some(part) = wearable(row, level, sex, job, archetype) else {
+            continue;
+        };
+        if worn_ability(b, part, job, archetype).is_some_and(|w| w >= row.ability_min) {
             continue;
         }
         if best.get(&part).is_none_or(|(a, _)| row.ability_min > *a) {

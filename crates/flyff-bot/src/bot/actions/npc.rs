@@ -98,6 +98,32 @@ impl Bot {
         v
     }
 
+    /// Where the character `key` stands in the bot's world (`QuestHelperReqNpcPos`, the quest window's helper). `None`: in another
+    /// world, never placed, or no answer within 2 s (the server sends nothing for a key that is no character).
+    pub async fn locate_npc(&mut self, key: &str) -> Result<Option<Vec3>, BotError> {
+        self.step("locate_npc");
+        let seen = self.npc_pos.0;
+        let from_seq = self.fight.seq();
+        self.send(pb::QuestHelperReqNpcPos {
+            character_key: key.to_owned(),
+        });
+        let until = self.frame() + 120;
+        while self.npc_pos.0 == seen && self.frame() < until {
+            // the refusal is a text (`TID_GAME_QUESTINFO_FAIL`): no position message comes
+            if self.fight.texts.iter().any(|(s, t)| {
+                *s > from_seq && *t == flyff_common::defs::text::TID_GAME_QUESTINFO_FAIL as i32
+            }) {
+                break;
+            }
+            self.advance().await?;
+        }
+        Ok(if self.npc_pos.0 == seen {
+            None
+        } else {
+            self.npc_pos.1
+        })
+    }
+
     /// The NPC with the character key `key` (case-insensitive) in view.
     pub fn find_npc(&self, key: &str) -> Option<NpcView> {
         self.npcs_in_view()

@@ -2,7 +2,7 @@
 //!
 //! The server starts a [`Host`] when `bots.count` is above 0. Each bot is an ordinary account (`<prefix>0000`, `<prefix>0001`...) with
 //! one character; the host creates both the first time and logs them in again at every start, so levels and items persist like a
-//! player's. Name and personality follow from the bot's index ([`names`]). The bots run on their own thread pool and reach the server
+//! player's. The name follows from the bot's index ([`names`]); the personality is drawn once and stored ([`store`]). The bots run on their own thread pool and reach the server
 //! over loopback with the protocol of the web client: they obey every rule a player does.
 
 pub mod brain;
@@ -11,7 +11,9 @@ pub mod hunting;
 pub mod jobs;
 pub mod names;
 pub mod path;
+pub mod shop;
 pub mod skills;
+pub mod store;
 
 use crate::bot::assets::BotShared;
 use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};
@@ -42,6 +44,10 @@ pub struct HostConfig {
     pub threads: usize,
     /// Where which monsters live (`flyff_server::playerbots::hunting_table`); empty: the bots find grounds by what they see.
     pub table: Arc<HuntingTable>,
+    /// Each bot's personality, by index ([`store::load_or_draw`]); a bot beyond the list gets the drawn one.
+    pub personalities: Vec<names::Personality>,
+    /// The shopkeepers (`flyff_server::playerbots::shop_table`); empty: no shop visits.
+    pub shops: Arc<shop::ShopTable>,
 }
 
 /// What all bots of the host have done.
@@ -206,7 +212,11 @@ async fn life(
 ) {
     let account = format!("{}{i:04}", cfg.account_prefix);
     let password = password_of(&cfg.admin_token, &account);
-    let p = names::personality(i);
+    let p = cfg
+        .personalities
+        .get(i as usize)
+        .copied()
+        .unwrap_or_else(|| names::personality(i));
     let mut account_ready = false;
     let mut attempt = 0u32;
     let mut pause = Duration::from_secs(5);
@@ -303,6 +313,11 @@ async fn session_once(
         );
     }
     stats.online.fetch_add(1, Ordering::Relaxed);
+    let shops = (!cfg.shops.vendors.is_empty()).then(|| shop::ShopAccess {
+        addr: cfg.addr,
+        token: cfg.admin_token.clone(),
+        table: Arc::clone(&cfg.shops),
+    });
     // the first job change is tried once a session: a refusal leaves the bot a vagrant until the next login
     let mut job_tried = false;
     let r = loop {
@@ -313,6 +328,7 @@ async fn session_once(
             table: &cfg.table,
             crowd: &stats.crowd,
             job_changes: !job_tried,
+            shops: shops.as_ref(),
         };
         let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
             stats.set(i, |e| {

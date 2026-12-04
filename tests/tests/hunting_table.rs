@@ -227,6 +227,7 @@ async fn play(rig: &Rig, b: &mut flyff_e2e::bot::Bot, secs: u64) -> Result<Run> 
         table: &table,
         crowd: &crowd,
         job_changes: false,
+        shops: None,
     };
     let on_status = |s: &Status| {
         *run.status.lock().unwrap() = s.clone();

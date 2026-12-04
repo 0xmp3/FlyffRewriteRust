@@ -517,6 +517,11 @@ impl ServerHandlers for Bot {
         self.shop.on_open(obj_id, &m);
     }
 
+    fn on_quest_helper_npc_pos(&mut self, _obj_id: u32, m: pb::QuestHelperNpcPos) {
+        let pos = m.pos.map(|p| flyff_sim::num::Vec3::new(p.x, p.y, p.z));
+        self.npc_pos = (self.npc_pos.0.wrapping_add(1), pos);
+    }
+
     fn on_set_skill_state(&mut self, _obj_id: u32, m: pb::SetSkillState) {
         let frame = self.world.sim.frame();
         self.buffs
