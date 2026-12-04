@@ -11,6 +11,7 @@ pub mod hunting;
 pub mod jobs;
 pub mod names;
 pub mod path;
+pub mod skills;
 
 use crate::bot::assets::BotShared;
 use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};

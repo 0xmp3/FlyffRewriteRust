@@ -59,6 +59,11 @@ pub struct AttackOpts {
     pub within: Duration,
     /// Stop (without having killed) when the own HP falls to this or below.
     pub stop_at_hp: Option<i32>,
+    /// A skill cast in place of a swing every [`AttackOpts::skill_every_frames`] when the target is in reach (`UseSkillReq`, not
+    /// waited for: a refusal, for want of MP or FP, leaves the plain swings).
+    pub skill: Option<u32>,
+    /// Frames between two casts of [`AttackOpts::skill`].
+    pub skill_every_frames: u64,
 }
 
 impl AttackOpts {
@@ -71,6 +76,8 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+            skill: None,
+            skill_every_frames: 180,
         }
     }
 
@@ -83,6 +90,8 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+            skill: None,
+            skill_every_frames: 180,
         }
     }
 
@@ -103,6 +112,8 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+            skill: None,
+            skill_every_frames: 180,
         }
     }
 }
@@ -128,6 +139,8 @@ pub struct AttackOutcome {
     pub timed_out: bool,
     /// Swings sent.
     pub swings: u32,
+    /// Skill casts sent ([`AttackOpts::skill`]).
+    pub casts: u32,
     /// The last known position of the target.
     pub last_pos: Vec3,
     /// The fight record's sequence number when the fight began (messages with a higher number belong to it).
@@ -255,6 +268,7 @@ impl Bot {
             retreated: false,
             timed_out: false,
             swings: 0,
+            casts: 0,
             last_pos: first_pos,
             from_seq,
             frames: 0,
@@ -262,6 +276,7 @@ impl Bot {
         let mut best = f32::MAX;
         let mut best_at = began;
         let mut last_swing = 0u64;
+        let mut last_cast = 0u64;
         let mut hits_seen = 0usize;
         self.target(mon);
         // the follow stops at the distance the weapon reaches (a bow shoots from afar)
@@ -343,7 +358,23 @@ impl Bot {
             if d > opts.reach_m && in_reach {
                 best_at = self.frame();
             }
-            if in_reach && self.frame() >= last_swing + opts.swing_every_frames {
+            let skill_slot = opts.skill.and_then(|id| self.skills.slot_of(id));
+            if in_reach
+                && let Some(slot) = skill_slot
+                && self.frame() >= last_cast + opts.skill_every_frames
+                && self.frame() >= last_swing + opts.swing_every_frames
+            {
+                last_cast = self.frame();
+                last_swing = self.frame();
+                out.casts += 1;
+                self.send(pb::UseSkillReq {
+                    r#type: 0,
+                    slot: slot as u32, // BOUNDS: below 45
+                    target: mon,
+                    use_type: 0,
+                    control: false,
+                });
+            } else if in_reach && self.frame() >= last_swing + opts.swing_every_frames {
                 last_swing = self.frame();
                 out.swings += 1;
                 match opts.kind {

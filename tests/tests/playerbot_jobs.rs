@@ -153,5 +153,21 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
         "{a:?} with shield {shield:?}"
     );
     ensure!(kills >= 3, "only {kills} kills with the job's weapon");
+    // the skills: each archetype with an attack skill at 15 casts it, an Assist heals itself; the levels show the v6 skill EXP
+    let casts = stats.skill_casts.load(Ordering::Relaxed);
+    let levelled: Vec<(u32, u32, u32)> = b
+        .skills()
+        .slots
+        .iter()
+        .filter(|s| s.id != 0 && s.id != u32::MAX && (s.level > 1 || s.exp > 0))
+        .map(|s| (s.id, s.level, s.exp))
+        .collect();
+    println!("{a:?}: {casts} skill casts; skills used (id, level, exp): {levelled:?}");
+    // the Billposter's first fist skill comes at 20 and it has little MP for Heal (no INT): nothing to cast at 15
+    let wants = flyff_bot::playerbots::skills::attack_skills(job, a)
+        .iter()
+        .any(|(_, need)| *need <= 15)
+        || matches!(a, Archetype::Ringmaster | Archetype::FullAssist);
+    ensure!(casts > 0 || !wants, "{a:?} cast no skill in 60 s");
     Ok(())
 }

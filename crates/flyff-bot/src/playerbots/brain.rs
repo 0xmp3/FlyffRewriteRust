@@ -377,6 +377,8 @@ pub struct BrainStats {
     pub equipped: AtomicU64,
     /// First job changes done.
     pub job_changes: AtomicU64,
+    /// Skills cast that the server took (attacks, Heal).
+    pub skill_casts: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -442,6 +444,10 @@ impl Dice {
     }
 }
 
+fn me_obj(b: &Bot) -> u32 {
+    b.obj_id()
+}
+
 fn world_id(b: &Bot) -> u32 {
     b.world().world.as_ref().map_or(0, |w| w.id)
 }
@@ -497,6 +503,8 @@ pub async fn grind(
     let mut picked_for = 0u32;
     // gear the server would not put on, and when the bag is looked at next
     let mut refused: Vec<u32> = Vec::new();
+    // skills the server refused lately (a prerequisite's level, no MP or FP)
+    let mut skill_refused = super::skills::Refusals::default();
     let mut gear_due = 0u64;
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
@@ -591,7 +599,7 @@ pub async fn grind(
         if let Some(a) = attacker
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
-            fight(b, m, &p, stats, me).await?;
+            fight(b, m, &p, stats, me, level, &mut skill_refused).await?;
             continue;
         }
 
@@ -629,6 +637,15 @@ pub async fn grind(
         if let Some(h) = v.hp
             && (h as f32) < p.rest_below * hp_max as f32
         {
+            // an Assist heals itself
+            if let Some(heal) = super::skills::heal_skill(b, &skill_refused) {
+                if b.use_skill_on_self(heal).await?.accepted() {
+                    bump(&stats.skill_casts);
+                    b.run_frames(30).await?;
+                    continue;
+                }
+                skill_refused.note(heal, b.frame());
+            }
             if super::gear::heal_count(b) > KEEP_HEALS
                 && let Some(obj) = super::gear::heal_for(b, hp_max - h)
             {
@@ -739,7 +756,7 @@ pub async fn grind(
                 stats.no_path.fetch_add(1, Ordering::Relaxed);
                 continue;
             }
-            let out = fight(b, m, &p, stats, me).await?;
+            let out = fight(b, m, &p, stats, me, level, &mut skill_refused).await?;
             claims.release(m.id, me);
             if out {
                 unreachable.clear();
@@ -887,10 +904,16 @@ async fn fight(
     p: &Personality,
     stats: &BrainStats,
     me: u32,
+    level: u32,
+    refused: &mut super::skills::Refusals,
 ) -> Result<bool, BotError> {
     // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
     let mut opts = super::gear::attack_opts(b);
     opts.within = Duration::from_secs(60);
+    // and the best attack skill it has (using it is how it levels in v6)
+    opts.skill = super::skills::pick(b, level, p.archetype, refused);
+    let seq0 = b.fight().seq();
+    let heal = super::skills::heal_skill(b, refused);
     let hp_max = b.fight().vitals.hp_max_seen.max(1);
     // with food in the bag: eat when the HP falls low (a noob later than the others) and fight on
     let eat_at = (hp_max as f32 * if p.kind == Kind::Noob { 0.25 } else { 0.4 }) as i32;
@@ -899,20 +922,45 @@ async fn fight(
     let mut pos = m.pos;
     let mut out;
     let mut meals = 0;
+    let mut casts = 0;
     loop {
-        let food = super::gear::heal_count(b) > 0 && meals < MAX_MEALS_PER_FIGHT;
+        let food =
+            (heal.is_some() || super::gear::heal_count(b) > 0) && meals < MAX_MEALS_PER_FIGHT;
         opts.stop_at_hp = if food { Some(eat_at) } else { break_at };
         out = b.attack_until_dead(m.id, pos, opts).await?;
+        casts += out.casts;
         if !(out.retreated && food) {
             break;
         }
-        let hp = b.fight().vitals.hp.unwrap_or(hp_max);
-        if let Some(obj) = super::gear::heal_for(b, hp_max - hp) {
-            b.use_item(obj).await?;
-            bump(&stats.healed);
-            meals += 1;
+        meals += 1;
+        // an Assist casts Heal on itself; the others (and a refused Heal) eat
+        if let Some(h) = heal
+            && b.use_skill_on_self(h).await?.accepted()
+        {
+            bump(&stats.skill_casts);
+        } else {
+            let hp = b.fight().vitals.hp.unwrap_or(hp_max);
+            if let Some(obj) = super::gear::heal_for(b, hp_max - hp) {
+                b.use_item(obj).await?;
+                bump(&stats.healed);
+            }
         }
         pos = out.last_pos;
+    }
+    // the skill was sent and only refused: left alone for a while
+    if let Some(sk) = opts.skill
+        && casts > 0
+    {
+        let used = b
+            .skills()
+            .uses
+            .iter()
+            .filter(|u| u.seq > seq0 && u.caster == me_obj(b) && u.skill_id == sk)
+            .count();
+        stats.skill_casts.fetch_add(used as u64, Ordering::Relaxed);
+        if used == 0 && b.skills().cleared_after(seq0) > 0 {
+            refused.note(sk, b.frame());
+        }
     }
     if out.stuck {
         bump(&stats.stuck_fights);
