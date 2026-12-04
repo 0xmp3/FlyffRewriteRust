@@ -1,8 +1,9 @@
 //! The layered case-insensitive file index (Plan/14 §2.1-2.5, ref/17 §3.1).
 //!
-//! Two roots are indexed once at start-up: the original `Resource/` folder and the optional
-//! `overrides/` folder. Keys are normalised paths ([`VfsPath`]); a lookup tries `overrides/` first
-//! (whole-file shadowing) and then `Resource/`. Both roots are only ever read.
+//! Up to three roots are indexed once at start-up: the original `Resource/` folder, the optional
+//! `overrides/` folder and the optional editor layer (`flyff-editor`'s working copy,
+//! `<home>/editor/<layer>/data`). Keys are normalised paths ([`VfsPath`]); a lookup tries the editor
+//! layer first, then `overrides/` (whole-file shadowing), then `Resource/`. The VFS only ever reads them.
 
 use crate::path::{VfsPath, normalize};
 use crate::text::{DecodedText, EncodingHint, decode_text};
@@ -19,6 +20,9 @@ pub struct VfsConfig {
     pub resource_dir: PathBuf,
     /// Admin-supplied replacement and added files; a missing directory means no overrides.
     pub overrides_dir: Option<PathBuf>,
+    /// The editor layer (`paths.editor_dir`): files edited by `flyff-editor`, above `overrides/`; a
+    /// missing directory means no layer.
+    pub editor_dir: Option<PathBuf>,
 }
 
 impl VfsConfig {
@@ -27,6 +31,7 @@ impl VfsConfig {
         Self {
             resource_dir: resource_dir.into(),
             overrides_dir: None,
+            editor_dir: None,
         }
     }
 
@@ -34,6 +39,13 @@ impl VfsConfig {
     #[must_use]
     pub fn with_overrides(mut self, overrides_dir: impl Into<PathBuf>) -> Self {
         self.overrides_dir = Some(overrides_dir.into());
+        self
+    }
+
+    /// The same configuration with an editor layer directory.
+    #[must_use]
+    pub fn with_editor(mut self, editor_dir: impl Into<PathBuf>) -> Self {
+        self.editor_dir = Some(editor_dir.into());
         self
     }
 }
@@ -45,6 +57,8 @@ pub enum Layer {
     Resource,
     /// The `overrides/` folder (wins over `Resource`).
     Override,
+    /// The editor layer (wins over `overrides/`).
+    Editor,
 }
 
 /// One indexed file.
@@ -117,6 +131,9 @@ pub struct Vfs {
     cfg: VfsConfig,
     resource: FileMap,
     overrides: FileMap,
+    editor: FileMap,
+    /// `overrides` and `editor` merged, the editor winning: what shadows `resource`.
+    upper: FileMap,
     dirs: BTreeSet<VfsPath>,
     notes: Vec<VfsNote>,
     cp1252_lossy: bool,
@@ -127,8 +144,7 @@ impl Vfs {
     /// letter case), otherwise [`VfsError::MissingRoot`].
     pub fn open(cfg: &VfsConfig) -> Result<Vfs, VfsError> {
         let vfs = Self::open_lenient(cfg)?;
-        if !vfs.resource.contains_key("masquerade.prj")
-            && !vfs.overrides.contains_key("masquerade.prj")
+        if !vfs.resource.contains_key("masquerade.prj") && !vfs.upper.contains_key("masquerade.prj")
         {
             return Err(VfsError::MissingRoot(cfg.resource_dir.clone()));
         }
@@ -147,6 +163,10 @@ impl Vfs {
             Some(dir) if dir.is_dir() => index_layer(dir, Layer::Override, &mut notes, &mut dirs)?,
             _ => FileMap::new(),
         };
+        let editor = match &cfg.editor_dir {
+            Some(dir) if dir.is_dir() => index_layer(dir, Layer::Editor, &mut notes, &mut dirs)?,
+            _ => FileMap::new(),
+        };
         for e in overrides.values() {
             let what = if resource.contains_key(e.path.as_str()) {
                 "shadows the Resource file"
@@ -159,8 +179,24 @@ impl Vfs {
                 message: format!("override {} {what}", e.real.display()),
             });
         }
+        for e in editor.values() {
+            let what = if overrides.contains_key(e.path.as_str()) {
+                "shadows the override"
+            } else if resource.contains_key(e.path.as_str()) {
+                "shadows the Resource file"
+            } else {
+                "is added (no such file below)"
+            };
+            notes.push(VfsNote {
+                kind: VfsNoteKind::Override,
+                path: Some(e.path.clone()),
+                message: format!("editor layer {} {what}", e.real.display()),
+            });
+        }
+        let mut upper = overrides.clone();
+        upper.extend(editor.iter().map(|(k, e)| (k.clone(), e.clone())));
         // Directories that hold files are implied by the file keys; empty ones were collected by the walk.
-        for map in [&resource, &overrides] {
+        for map in [&resource, &upper] {
             for key in map.keys() {
                 add_ancestors(&mut dirs, key.as_str());
             }
@@ -169,6 +205,8 @@ impl Vfs {
             cfg: cfg.clone(),
             resource,
             overrides,
+            editor,
+            upper,
             dirs,
             notes,
             cp1252_lossy: false,
@@ -204,9 +242,9 @@ impl Vfs {
 
     // ---- lookups ---------------------------------------------------------------------------
 
-    /// The entry for a normalised key: `overrides/` first, then `Resource/`.
+    /// The entry for a normalised key: the editor layer first, then `overrides/`, then `Resource/`.
     pub fn resolve_key(&self, key: &str) -> Option<&VfsEntry> {
-        self.overrides.get(key).or_else(|| self.resource.get(key))
+        self.upper.get(key).or_else(|| self.resource.get(key))
     }
 
     /// Resolves any path spelling (`"World\\DuDreadfulCave\\DuDreadfulCave.wld"`); `None` when the
@@ -227,6 +265,7 @@ impl Vfs {
         match layer {
             Layer::Resource => self.resource.get(key.as_str()),
             Layer::Override => self.overrides.get(key.as_str()),
+            Layer::Editor => self.editor.get(key.as_str()),
         }
     }
 
@@ -278,11 +317,11 @@ impl Vfs {
 
     // ---- iteration -------------------------------------------------------------------------
 
-    /// All files, sorted by path, `overrides/` winning on equal keys.
+    /// All files, sorted by path, the upper layers winning on equal keys.
     pub fn iter(&self) -> impl Iterator<Item = &VfsEntry> {
         MergedIter {
             base: self.resource.values().peekable(),
-            over: self.overrides.values().peekable(),
+            over: self.upper.values().peekable(),
         }
     }
 
@@ -293,19 +332,19 @@ impl Vfs {
 
     /// `true` when no file is indexed.
     pub fn is_empty(&self) -> bool {
-        self.resource.is_empty() && self.overrides.is_empty()
+        self.resource.is_empty() && self.upper.is_empty()
     }
 
-    /// The files of `overrides/` that replace a Resource file.
+    /// The files of the upper layers (`overrides/`, the editor layer) that replace a Resource file.
     pub fn overridden(&self) -> impl Iterator<Item = &VfsEntry> {
-        self.overrides
+        self.upper
             .values()
             .filter(|e| self.resource.contains_key(e.path.as_str()))
     }
 
-    /// Every file of `overrides/` (replacing or added), sorted.
+    /// Every file of the upper layers (`overrides/`, the editor layer; replacing or added), sorted.
     pub fn override_entries(&self) -> impl Iterator<Item = &VfsEntry> {
-        self.overrides.values()
+        self.upper.values()
     }
 
     /// The files directly inside `dir` (not recursive), sorted, merged over both layers with the
@@ -315,7 +354,7 @@ impl Vfs {
             return Vec::new();
         };
         let mut merged: BTreeMap<&str, &VfsEntry> = BTreeMap::new();
-        for map in [&self.resource, &self.overrides] {
+        for map in [&self.resource, &self.upper] {
             for (key, entry) in range_of(map, &prefix) {
                 let rest = key.as_str().get(prefix.len()..).unwrap_or_default();
                 if !rest.is_empty() && !rest.contains('/') {

@@ -218,6 +218,9 @@
 ## Files that shadow Resource/.
 ## Values: not empty. Owner: doc 10. Restart required.
 # overrides_dir = "overrides"
+## The editor layer (flyff-editor's edited files), above overrides/; missing = none.
+## Values: not empty. Owner: doc 10. Restart required.
+# editor_dir = "editor/main/data"
 ## Transpiled NPC dialogs (restored from the embedded copy when missing).
 ## Values: not empty. Owner: doc 10. Restart required.
 # npc_scripts_dir = "scripts/npc"

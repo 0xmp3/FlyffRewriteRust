@@ -19,6 +19,8 @@ pub struct ResolvedPaths {
     pub resource: PathBuf,
     /// `overrides/`.
     pub overrides: PathBuf,
+    /// The editor layer's files (`paths.editor_dir`, `editor/main/data`).
+    pub editor: PathBuf,
     /// `scripts/npc/`.
     pub npc_scripts: PathBuf,
     /// `cache/`.
@@ -35,6 +37,15 @@ pub struct ResolvedPaths {
     pub audit: PathBuf,
     /// The replay directory (`debug.replay_dir`).
     pub replay: PathBuf,
+}
+
+impl ResolvedPaths {
+    /// The VFS roots (14 §2.1): `Resource/`, `overrides/` and the editor layer.
+    pub fn vfs_config(&self) -> VfsConfig {
+        VfsConfig::new(&self.resource)
+            .with_overrides(&self.overrides)
+            .with_editor(&self.editor)
+    }
 }
 
 /// The `[net]` limits the gateway needs (Plan/10 §7; WP-NET-01 consumes it).
@@ -148,6 +159,7 @@ impl Config {
             home: home.to_path_buf(),
             resource: relstr(&self.paths.resource_dir),
             overrides: relstr(&self.paths.overrides_dir),
+            editor: relstr(&self.paths.editor_dir),
             npc_scripts: relstr(&self.paths.npc_scripts_dir),
             cache: relstr(&self.paths.cache_dir),
             logs: relstr(&self.log.dir),
@@ -188,8 +200,7 @@ impl Config {
 
     /// The VFS roots (14 §2.1) for `home`.
     pub fn vfs_config(&self, home: &Path) -> VfsConfig {
-        let p = self.resolve_paths(home);
-        VfsConfig::new(p.resource).with_overrides(p.overrides)
+        self.resolve_paths(home).vfs_config()
     }
 
     /// The loading options of the data loader (14 §5.5): the rule sections plus `[data]`.

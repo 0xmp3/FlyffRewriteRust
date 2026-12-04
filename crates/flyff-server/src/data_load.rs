@@ -81,7 +81,7 @@ pub struct LoadedData {
 
 /// Opens the VFS for `paths` (the layered index of 14 §2, `cp1252_lossy` from `[data]`).
 pub fn open_vfs(cfg: &Config, paths: &ResolvedPaths, strict: bool) -> Result<Vfs, DataLoadError> {
-    let vfs_cfg = flyff_vfs::VfsConfig::new(&paths.resource).with_overrides(&paths.overrides);
+    let vfs_cfg = paths.vfs_config();
     let opened = if strict {
         Vfs::open(&vfs_cfg)
     } else {

@@ -250,6 +250,7 @@ fn source_info(r: &SourceRecord) -> SourceInfo {
             match l {
                 Layer::Resource => "resource",
                 Layer::Override => "override",
+                Layer::Editor => "editor",
             }
             .to_owned()
         }),

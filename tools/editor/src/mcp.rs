@@ -1,0 +1,333 @@
+//! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
+//! Protocol). Tools only; every tool is read only.
+
+use crate::WorldTools;
+use crate::world::query;
+use crate::world::render::{MapRequest, map};
+use anyhow::{Result, anyhow};
+use base64::Engine;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+
+const PROTOCOL: &str = "2025-06-18";
+
+fn profile_prop() -> Value {
+    json!({"type": "string", "enum": ["v6", "v15"], "description": "Data profile: v6 (January 2006 client + .dev-v6/overrides) or v15 (VS22 V15 data + .dev/overrides). Default v6."})
+}
+
+fn world_prop() -> Value {
+    json!({"type": "string", "description": "World: id (1 = Madrigal), WI_ define or folder name (WdMadrigal). Default 1."})
+}
+
+fn detail_prop() -> Value {
+    json!({"type": "string", "enum": ["short", "full"], "description": "short (default) or full records."})
+}
+
+/// The tool list for `tools/list`.
+pub fn tool_list() -> Value {
+    json!([
+        {
+            "name": "worlds",
+            "description": "List the loadable worlds of a profile: ids, folder, size in lands and metres, MPU, continents, region and respawn counts.",
+            "inputSchema": {"type": "object", "properties": {"profile": profile_prop()}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "point",
+            "description": "Everything at one world point (x east, z north, metres): terrain height and attribute, the top surface (max of terrain and objects), water, every surface straight down (roofs, bridges, rocks, ground; absolute heights) with the static object it belongs to, the continent / town, regions, monster respawn areas, the static objects within `radius` and the NPCs / ctrls nearby. With `y`: the height a mover at y stands on (the engine's full_height), the under and over heights, whether y is below the terrain or inside an object's collision box. Short object entries by default; detail=full for whole records.",
+            "inputSchema": {"type": "object", "required": ["x", "z"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"},
+                "radius": {"type": "number", "description": "Metres for the nearby object list, default 8."},
+                "detail": detail_prop()}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "area",
+            "description": "Everything inside a box [x0, z0, x1, z1] (at most 2 km x 2 km): terrain min / max / mean, the static objects (by default summed up per model; detail=full lists each, nearest the centre first), NPCs and ctrls (nearest the centre first), respawns, regions and continents that touch it. `types` picks sections, `colliding_only` and `model` filter the objects.",
+            "inputSchema": {"type": "object", "required": ["x0", "z0", "x1", "z1"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x0": {"type": "number"}, "z0": {"type": "number"}, "x1": {"type": "number"}, "z1": {"type": "number"},
+                "detail": detail_prop(),
+                "types": {"type": "array", "items": {"type": "string", "enum": ["terrain", "objects", "npcs", "respawns", "regions", "continents"]}, "description": "Sections to answer; default all."},
+                "colliding_only": {"type": "boolean", "description": "Only objects with a collision body."},
+                "model": {"type": "string", "description": "Only objects whose model name contains this."},
+                "limit": {"type": "integer", "description": "List cap, default 40 (summary rows) or 50 (detail=full)."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "ray",
+            "description": "Collision along a segment (the client sim's ray_cast over terrain and static objects): the first hit, its distance, normal, slope and the object. Doors and other ctrls are not included.",
+            "inputSchema": {"type": "object", "required": ["from", "to"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "from": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z]"},
+                "to": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z]"}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "line",
+            "description": "A height profile along a line on the ground: terrain height, top surface (objects included), attribute and the object making the top every `step` metres from (x0, z0) to (x1, z1), plus the largest rise and drop between rows. Shows walls, steps and ledges a walker meets.",
+            "inputSchema": {"type": "object", "required": ["x0", "z0", "x1", "z1"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x0": {"type": "number"}, "z0": {"type": "number"}, "x1": {"type": "number"}, "z1": {"type": "number"},
+                "step": {"type": "number", "description": "Metres, default 1."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "find",
+            "description": "Search a world by name (case-insensitive substring; spaces ignored; Flarine finds Flaris): towns (the revival keys with their lodestar point), NPCs and ctrls of the .dyo (each says which field matched: name, character key or only the shared body model; name hits first), monster respawns (monster name), places (region keys and titles, continents with bounds), static object models. `near: [x, z]` sorts each list nearest first.",
+            "inputSchema": {"type": "object", "required": ["text"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "text": {"type": "string"}, "limit": {"type": "integer", "description": "Per list, default 30."},
+                "near": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[x, z]: nearest first, with dist."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "map",
+            "description": "A top-down PNG of a square area, shaded by height (top surface with objects, or terrain only), with collision boxes, blocked terrain, water and the cloud sea, continents, numbered regions (R1...), respawns and NPCs, a grid with its coordinates on the edges, a scale bar and your marks (A, B...). Labels that would cover others are left out (the legend says which). Returns the image, a legend (what each number is, the heights at your marks) and the saved file path. Top = north (+z).",
+            "inputSchema": {"type": "object", "required": ["x", "z"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number", "description": "Centre x"}, "z": {"type": "number", "description": "Centre z"},
+                "size": {"type": "number", "description": "Side in metres, default 200 (1 to 8000)."},
+                "pixels": {"type": "integer", "description": "Side in pixels, default 512 (64 to 1024)."},
+                "heights": {"type": "string", "enum": ["top", "terrain"], "description": "Default top (only up to 1500 m)."},
+                "marks": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "Points [x, z] to mark, lettered from A."},
+                "boxes": {"type": "boolean", "description": "Draw the collision boxes of static objects (default true)."},
+                "highlight": {"type": "string", "description": "Draw the objects whose model contains this in thick white, and list them."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+    ])
+}
+
+fn num(a: &Value, k: &str) -> Result<f32> {
+    a.get(k)
+        .and_then(Value::as_f64)
+        .map(|v| v as f32)
+        .ok_or_else(|| anyhow!("`{k}` (a number) is required"))
+}
+
+fn opt_num(a: &Value, k: &str) -> Option<f32> {
+    a.get(k).and_then(Value::as_f64).map(|v| v as f32)
+}
+
+fn vec3(a: &Value, k: &str) -> Result<[f32; 3]> {
+    let v = a
+        .get(k)
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("`{k}` ([x, y, z]) is required"))?;
+    if v.len() != 3 {
+        return Err(anyhow!("`{k}` must have 3 numbers"));
+    }
+    let g = |i: usize| {
+        v[i].as_f64()
+            .map(|f| f as f32)
+            .ok_or_else(|| anyhow!("`{k}`: not a number"))
+    };
+    Ok([g(0)?, g(1)?, g(2)?])
+}
+
+fn pair(a: &Value, k: &str) -> Result<Option<[f32; 2]>> {
+    let Some(v) = a.get(k) else { return Ok(None) };
+    let l = v
+        .as_array()
+        .filter(|l| l.len() == 2)
+        .ok_or_else(|| anyhow!("`{k}` must be [x, z]"))?;
+    let g = |i: usize| {
+        l[i].as_f64()
+            .map(|f| f as f32)
+            .ok_or_else(|| anyhow!("`{k}`: not a number"))
+    };
+    Ok(Some([g(0)?, g(1)?]))
+}
+
+/// Runs one tool; returns the MCP `content` array.
+pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
+    let profile = a.get("profile").and_then(Value::as_str).unwrap_or("v6");
+    let world = match a.get("world") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => "1".to_owned(),
+    };
+    let pd = t.profile(profile)?;
+    let full = a.get("detail").and_then(Value::as_str) == Some("full");
+    let text = |v: Value| -> Vec<Value> {
+        vec![json!({"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()})]
+    };
+    match name {
+        "worlds" => Ok(text(query::worlds(&pd))),
+        "point" => Ok(text(query::point(
+            &pd,
+            &world,
+            num(a, "x")?,
+            num(a, "z")?,
+            opt_num(a, "y"),
+            opt_num(a, "radius").unwrap_or(8.0),
+            full,
+        )?)),
+        "area" => {
+            let opts = query::AreaOptions {
+                full,
+                types: a
+                    .get("types")
+                    .and_then(Value::as_array)
+                    .map(|l| {
+                        l.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_ascii_lowercase)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                colliding_only: a
+                    .get("colliding_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                model: a.get("model").and_then(Value::as_str).map(str::to_owned),
+                limit: a
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(if full { 50 } else { 40 }) as usize,
+            };
+            Ok(text(query::area(
+                &pd,
+                &world,
+                [num(a, "x0")?, num(a, "z0")?, num(a, "x1")?, num(a, "z1")?],
+                &opts,
+            )?))
+        }
+        "ray" => Ok(text(query::ray(
+            &pd,
+            &world,
+            vec3(a, "from")?,
+            vec3(a, "to")?,
+        )?)),
+        "line" => Ok(text(query::line(
+            &pd,
+            &world,
+            [num(a, "x0")?, num(a, "z0")?],
+            [num(a, "x1")?, num(a, "z1")?],
+            opt_num(a, "step").unwrap_or(1.0),
+        )?)),
+        "find" => Ok(text(query::find(
+            &pd,
+            &world,
+            a.get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`text` is required"))?,
+            a.get("limit").and_then(Value::as_u64).unwrap_or(30) as usize,
+            pair(a, "near")?,
+        )?)),
+        "map" => {
+            let marks = a
+                .get("marks")
+                .and_then(Value::as_array)
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|p| {
+                            let p = p.as_array()?;
+                            Some([p.first()?.as_f64()? as f32, p.get(1)?.as_f64()? as f32])
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let req = MapRequest {
+                world: world.clone(),
+                center: [num(a, "x")?, num(a, "z")?],
+                size_m: opt_num(a, "size").unwrap_or(200.0),
+                px: a.get("pixels").and_then(Value::as_u64).unwrap_or(512) as u32,
+                heights_top: a.get("heights").and_then(Value::as_str) != Some("terrain"),
+                marks,
+                boxes: a.get("boxes").and_then(Value::as_bool).unwrap_or(true),
+                highlight: a
+                    .get("highlight")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            };
+            let (png, mut legend) = map(&pd, &req)?;
+            std::fs::create_dir_all(&t.out_dir)?;
+            let file = t.out_dir.join(format!(
+                "{}-{}-{}-{}-{}m.png",
+                pd.paths.name,
+                world.to_ascii_lowercase(),
+                req.center[0].round(),
+                req.center[1].round(),
+                req.size_m.round()
+            ));
+            std::fs::write(&file, &png)?;
+            legend["file"] = json!(file.display().to_string());
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+            Ok(vec![
+                json!({"type": "image", "data": b64, "mimeType": "image/png"}),
+                json!({"type": "text", "text": serde_json::to_string_pretty(&legend).unwrap_or_default()}),
+            ])
+        }
+        _ => Err(anyhow!("unknown tool {name:?}")),
+    }
+}
+
+fn reply(id: &Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn error(id: &Value, code: i64, msg: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}})
+}
+
+/// Handles one JSON-RPC message; `None` for notifications.
+pub fn handle(t: &WorldTools, msg: &Value) -> Option<Value> {
+    let id = msg.get("id")?.clone();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    Some(match method {
+        "initialize" => {
+            let ver = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(PROTOCOL)
+                .to_owned();
+            reply(
+                &id,
+                json!({
+                    "protocolVersion": ver,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "flyff-world", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": "Read-only view of a FlyffRewriteRust world (heights, static objects, NPCs, spawns, regions, collision, top-down map). Coordinates are world metres: x east, z north, y up. Profiles v6 and v15; the first call of a profile loads its data (some seconds), the first call on a world builds its collision (Madrigal: some seconds more).",
+                }),
+            )
+        }
+        "ping" => reply(&id, json!({})),
+        "tools/list" => reply(&id, json!({"tools": tool_list()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            match call_tool(t, name, &args) {
+                Ok(content) => reply(&id, json!({"content": content})),
+                Err(e) => reply(
+                    &id,
+                    json!({"content": [{"type": "text", "text": format!("error: {e:#}")}], "isError": true}),
+                ),
+            }
+        }
+        _ => error(&id, -32601, &format!("method not found: {method}")),
+    })
+}
+
+/// Serves MCP on stdin / stdout until stdin closes.
+pub fn serve(t: &WorldTools) -> Result<()> {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let resp = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(t, &msg),
+            Err(e) => Some(error(&Value::Null, -32700, &format!("parse error: {e}"))),
+        };
+        if let Some(r) = resp {
+            writeln!(out, "{r}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}

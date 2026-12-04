@@ -64,6 +64,7 @@ pub fn data_fingerprint<'a>(
             None => 0,
             Some(Layer::Resource) => 1,
             Some(Layer::Override) => 2,
+            Some(Layer::Editor) => 3,
         }]);
         h.update(&r.size.to_le_bytes());
         h.update(&r.mtime_ns.to_le_bytes());

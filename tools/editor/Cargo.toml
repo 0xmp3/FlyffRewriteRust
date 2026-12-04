@@ -1,0 +1,36 @@
+[package]
+name = "flyff-editor"
+description = "The editor tools (world, later models, sfx, GUI, res): one local program with an MCP for Claude and a web page on 127.0.0.1; not shipped with the game"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "flyff_editor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flyff-editor"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+xxhash-rust = { workspace = true }
+base64 = { workspace = true }
+png = { workspace = true }
+serde_json = { workspace = true }
+flyff-common = { workspace = true }
+flyff-vfs = { workspace = true }
+flyff-formats = { workspace = true }
+flyff-data = { workspace = true, features = ["load"] }
+flyff-sim = { workspace = true }
+flyff-assets = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

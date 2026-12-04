@@ -792,6 +792,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyff-editor"
+version = "0.0.0-dev"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "chrono",
+ "flyff-assets",
+ "flyff-common",
+ "flyff-data",
+ "flyff-formats",
+ "flyff-sim",
+ "flyff-vfs",
+ "png",
+ "serde_json",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "flyff-formats"
 version = "0.0.0-dev"
 dependencies = [
@@ -953,6 +972,7 @@ version = "0.0.0-dev"
 dependencies = [
  "encoding_rs",
  "flyff-common",
+ "tempfile",
  "thiserror",
  "walkdir",
  "xxhash-rust",
