@@ -404,3 +404,134 @@ Client/tip.txt.txt	IDS_TIP_INC_000013	fuctions	functions	spelling
 Client/tip.txt.txt	IDS_TIP_INC_000014	rund mode	run mode	spelling
 Client/faq.txt.txt	IDS_FAQ_INC_000041	infrom	inform	spelling
 Client/GameGuard.txt.txt	IDS_GAMEGUARD_INC_000007	gurad	guard	spelling
+# ---- dialogue, scanner batch (2026-12-05): the lines the v6 NPCs use. Laughs (He he he, Ke ke ke), names without an NPC
+# ---- of the other spelling (Mikyel, Parrt, Herx: a joke), German left in V15's own lines and the menu keys
+# ---- Intorduction / Introdution (Introduction is another key: the converter refuses the collision) stay
+WorldDialog.txt	-	after the the clowns	after the clowns	doubled word
+WorldDialog.txt	-	Jeff tells you you will	Jeff tells you, you will	doubled word
+WorldDialog.txt	-	This is the the first gate	This is the first gate	doubled word
+WorldDialog.txt	-	this this shop	this shop	doubled word
+WorldDialog.txt	-	in SaintMoring and	in SaintMorning and	spelling
+WorldDialog.txt	-	the theif is	the thief is	spelling
+WorldDialog.txt	-	I know thet the	I know that the	spelling
+WorldDialog.txt	-	without yout?	without you?	spelling
+WorldDialog.txt	-	the map..i stood	the map.. I stood	capital I
+WorldDialog.txt	-	wandering aorund	wandering around	spelling
+WorldDialog.txt	-	We have eveything	We have everything	spelling
+WorldDialog.txt	-	In orderr to	In order to	spelling
+WorldDialog.txt	-	as soon as possilbe	as soon as possible	spelling
+WorldDialog.txt	-	go to Marce and	go to Marche and	the NPC's name
+WorldDialog.txt	-	There is comething	There is something	spelling
+WorldDialog.txt	-	SasintMorning	SaintMorning	spelling
+WorldDialog.txt	-	beatiful	beautiful	spelling
+WorldDialog.txt	-	be carefull.	be careful.	spelling
+WorldDialog.txt	-	the abiity	the ability	spelling
+WorldDialog.txt	-	accoring to	according to	spelling
+WorldDialog.txt	-	Isrule	Isruel	the NPC's name
+WorldDialog.txt	-	monsters outsied of	monsters outside of	spelling
+WorldDialog.txt	-	Vagarant	Vagrant	spelling
+WorldDialog.txt	-	I will wirte you	I will write you	spelling
+WorldDialog.txt	-	<Peppoview>	<Pepoview>	the troupe's name
+WorldDialog.txt	-	ancient lanugage	ancient language	spelling
+WorldDialog.txt	-	the reasaon why	the reason why	spelling
+WorldDialog.txt	-	is wanderig around	is wandering around	spelling
+WorldDialog.txt	-	Initailizing	Initializing	spelling
+WorldDialog.txt	-	Godd bye.	Good bye.	spelling
+WorldDialog.txt	-	not to beceuse	not to because	spelling
+WorldDialog.txt	-	a Migician.	a Magician.	spelling
+WorldDialog.txt	-	a snese for	a sense for	spelling
+WorldDialog.txt	-	You are worhty	You are worthy	spelling
+WorldDialog.txt	-	guild creaing quest	guild creating quest	spelling
+WorldDialog.txt	-	Tina of staition	Tina of the station	spelling
+WorldDialog.txt	-	Thanks for brining	Thanks for bringing	spelling
+WorldDialog.txt	-	in a crim.	in a crime.	spelling
+WorldDialog.txt	-	the most peacful	the most peaceful	spelling
+WorldDialog.txt	-	in batlle and	in battle and	spelling
+WorldDialog.txt	-	an god-forsaken	a god-forsaken	grammar
+WorldDialog.txt	-	can be a assist	can be an Assist	grammar
+WorldDialog.txt	-	than a arm..	than an arm..	grammar
+WorldDialog.txt	-	Captain Steelknights	Captain Steel Knights	the monster's name
+WorldDialog.txt	-	loathesome	loathsome	spelling
+WorldDialog.txt	-	huge toothedwheel	huge toothed wheel	run-together
+WorldDialog.txt	-	Bolrox	Bulrox	the NPC's name
+WorldDialog.txt	-	exisiting	existing	spelling
+WorldDialog.txt	-	<Elementort>	<Elementor>	spelling
+WorldDialog.txt	-	I cleary remember	I clearly remember	spelling
+WorldDialog.txt	-	ressurection	resurrection	spelling
+WorldDialog.txt	-	of Redmentis	of Redmantis	spelling (renamed below)
+WorldDialog.txt	-	by continous attack	by continuous attack	spelling
+WorldDialog.txt	-	holy behide me	holy behind me	spelling
+WorldDialog.txt	-	place.You	place. You	spacing
+WorldDialog.txt	-	However,I	However, I	spacing
+WorldDialog.txt	-	Oh,my	Oh, my	spacing
+WorldDialog.txt	-	Umm,I	Umm, I	spacing
+WorldDialog.txt	-	Well,it	Well, it	spacing
+WorldDialog.txt	-	this,Darkon	this, Darkon	spacing
+WorldDialog.txt	-	Hey,travellers	Hey, travellers	spacing
+WorldDialog.txt	-	No,I	No, I	spacing
+WorldDialog.txt	-	Yes,I	Yes, I	spacing
+WorldDialog.txt	-	Dwarpet,but	Dwarpet, but	spacing
+WorldDialog.txt	-	guidance,I	guidance, I	spacing
+WorldDialog.txt	-	Probably,the	Probably, the	spacing
+WorldDialog.txt	-	But,it	But, it	spacing
+WorldDialog.txt	-	Then,I	Then, I	spacing
+WorldDialog.txt	-	name,huh	name, huh	spacing
+WorldDialog.txt	-	However,it	However, it	spacing
+WorldDialog.txt	-	Hello,my	Hello, my	spacing
+WorldDialog.txt	-	not,but	not, but	spacing
+WorldDialog.txt	-	pain,no	pain, no	spacing
+WorldDialog.txt	-	gain,man	gain, man	spacing
+WorldDialog.txt	-	reward.How	reward. How	spacing
+WorldDialog.txt	-	us,quintuplets	us, quintuplets	spacing
+WorldDialog.txt	-	However,you	However, you	spacing
+WorldDialog.txt	-	wife,actually	wife, actually	spacing
+WorldDialog.txt	-	Ah,there	Ah, there	spacing
+WorldDialog.txt	-	Finally,my	Finally, my	spacing
+WorldDialog.txt	-	Kimberley,I	Kimberley, I	spacing
+WorldDialog.txt	-	office.If	office. If	spacing
+WorldDialog.txt	-	combat.They	combat. They	spacing
+WorldDialog.txt	-	equipment,Lodelight	equipment, Lodelight	spacing
+WorldDialog.txt	-	Lodelight,was	Lodelight, was	spacing
+WorldDialog.txt	-	Flaris,Parrt	Flaris, Parrt	spacing
+WorldDialog.txt	-	Parrt,and	Parrt, and	spacing
+WorldDialog.txt	-	Flaris,Mr	Flaris, Mr	spacing
+WorldDialog.txt	-	helpful,if	helpful, if	spacing
+WorldDialog.txt	-	Therefore,the	Therefore, the	spacing
+WorldDialog.txt	-	beautiful,I	beautiful, I	spacing
+WorldDialog.txt	-	goodness,I	goodness, I	spacing
+WorldDialog.txt	-	magician,Mul	magician, Mul	spacing
+WorldDialog.txt	-	win,you	win, you	spacing
+WorldDialog.txt	-	worse.It	worse. It	spacing
+WorldDialog.txt	-	see.Why	see. Why	spacing
+WorldDialog.txt	-	mutant,you	mutant, you	spacing
+WorldDialog.txt	-	roommate,Ismeralda	roommate, Ismeralda	spacing
+WorldDialog.txt	-	Ismeralda,took	Ismeralda, took	spacing
+WorldDialog.txt	-	place,you	place, you	spacing
+WorldDialog.txt	-	Oh,that	Oh, that	spacing
+WorldDialog.txt	-	is,Bonebowl	is, Bonebowl	spacing
+WorldDialog.txt	-	girl,even	girl, even	spacing
+WorldDialog.txt	-	Hey,listen	Hey, listen	spacing
+WorldDialog.txt	-	Maki,who	Maki, who	spacing
+WorldDialog.txt	-	So,if	So, if	spacing
+WorldDialog.txt	-	materials,I	materials, I	spacing
+WorldDialog.txt	-	accident,we	accident, we	spacing
+WorldDialog.txt	-	you,human	you, human	spacing
+WorldDialog.txt	-	normally,I	normally, I	spacing
+WorldDialog.txt	-	Nowadays,I	Nowadays, I	spacing
+WorldDialog.txt	-	first,if	first, if	spacing
+WorldDialog.txt	-	continent,Madrigal	continent, Madrigal	spacing
+WorldDialog.txt	-	fact,it	fact, it	spacing
+WorldDialog.txt	-	careful,the	careful, the	spacing
+WorldDialog.txt	-	Frankly,my	Frankly, my	spacing
+WorldDialog.txt	-	Currently,some	Currently, some	spacing
+WorldDialog.txt	-	god,it	god, it	spacing
+WorldDialog.txt	-	know,it	know, it	spacing
+WorldDialog.txt	-	Anyway,you	Anyway, you	spacing
+WorldDialog.txt	-	all,there	all, there	spacing
+WorldDialog.txt	-	is,without	is, without	spacing
+WorldDialog.txt	-	flying,there	flying, there	spacing
+WorldDialog.txt	-	Anyway,I	Anyway, I	spacing
+WorldDialog.txt	-	Helena,should	Helena, should	spacing
+WorldDialog.txt	-	monsters,Redmantis	monsters, Redmantis	spacing
+WorldDialog.txt	-	Redmantis,are	Redmantis, are	spacing
+WorldDialog.txt	-	Redmantis	Red Mantis	the monster's name (names batch: RedMantis)
