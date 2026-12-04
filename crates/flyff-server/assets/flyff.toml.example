@@ -1189,6 +1189,27 @@
 ## Owner: doc 21. Restart required.
 # create_requires_quest = false
 
+[bots]
+## Playerbots the server logs in at start (0 = none). Each is an ordinary account (account_prefix +
+## 4 digits) whose character keeps its level and items across restarts. Above 0 the per-IP limits
+## of loopback are raised to fit (net.max_conns_per_ip, net.upgrade_per_ip_*, web.max_tcp_per_ip,
+## web.api_per_ip_*).
+## Values: 0..=5000. Owner: doc 60. Restart required.
+# count = 0
+## Account names of the playerbots: this prefix and four digits.
+## Values: not empty. Owner: doc 60. Restart required.
+# account_prefix = "pbot"
+## The bots' lean client sim: remote movers that stand still are not stepped (the bots' largest
+## cost).
+## Owner: doc 60. Restart required.
+# lean = true
+## Time between two playerbot logins at start.
+## Values: 10..=60000. Owner: doc 60. Restart required.
+# login_every_ms = 200
+## Worker threads of the playerbots.
+## Values: 1..=64. Owner: doc 60. Restart required.
+# threads = 2
+
 [gm]
 ## GM grants that override the database authority (D5, PL-036). Evaluated in order, the last
 ## matching entry wins.

@@ -31,8 +31,8 @@ pub use flyff_db::config::{AuditConfig, BackupConfig, DbConfig, RetentionConfig,
 pub use load::{CliOverrides, LoadedConfig, load, load_from_str};
 pub use project::{AssetConfig, GatewayConfig, ResolvedPaths};
 pub use schema::{
-    AdminConfig, AssetsConfig, AuthConfig, DataConfig, DebugConfig, GmConfig, GuildConfig,
-    LogConfig, NetConfig, OPS_KEYS, OpsKey, PathsConfig, Range, Reload, RuntimeConfig,
+    AdminConfig, AssetsConfig, AuthConfig, BotsConfig, DataConfig, DebugConfig, GmConfig,
+    GuildConfig, LogConfig, NetConfig, OPS_KEYS, OpsKey, PathsConfig, Range, Reload, RuntimeConfig,
     ServerConfig, TlsConfig, WebConfig,
 };
 pub use template::{default_template, render_effective, render_show};
@@ -94,6 +94,8 @@ pub struct Config {
     pub guild: GuildConfig,
     /// `[gm]` (docs 12/23).
     pub gm: GmConfig,
+    /// `[bots]`: the playerbots.
+    pub bots: BotsConfig,
 }
 
 impl Config {

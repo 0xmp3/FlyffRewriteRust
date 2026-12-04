@@ -253,6 +253,26 @@ fn load_inner(
             "'auth.second_password' is reserved (F-053) and not implemented: it behaves as false",
         ));
     }
+    // the playerbots log in over loopback: the per-IP limits of a public server would refuse most of them
+    if config.bots.count > 0 {
+        let n = config.bots.count + 64;
+        let raise = |v: &mut u32, to: u32| {
+            if *v != 0 && *v < to {
+                *v = to;
+            }
+        };
+        raise(&mut config.net.max_conns_per_ip, n);
+        raise(&mut config.net.upgrade_per_ip_burst, n.max(1000));
+        raise(&mut config.net.upgrade_per_ip_per_sec, 1000);
+        raise(&mut config.web.max_tcp_per_ip, n * 2);
+        raise(&mut config.web.api_per_ip_burst, n.max(1000));
+        raise(&mut config.web.api_per_ip_per_sec, 1000);
+        raise(&mut config.web.gen_waits_per_ip, n);
+        warnings.push(ConfigWarning::general(format!(
+            "bots.count = {}: the per-IP connection and API limits are raised to fit the playerbots",
+            config.bots.count
+        )));
+    }
     if config.net.ws_permessage_deflate {
         warnings.push(ConfigWarning::for_key(
             "net.ws_permessage_deflate",

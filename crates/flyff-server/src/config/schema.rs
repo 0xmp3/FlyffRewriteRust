@@ -313,6 +313,13 @@ ops_tables! {
     "guild" GuildConfig {
         create_requires_quest: bool = false; "false"; Any; No; "Guild creation at NPC Helena needs QUEST_CREGUILD (D1, PD-06); the quest data is empty in this repack."; "21";
     }
+    "bots" BotsConfig {
+        count: u32 = 0; "0"; Int(0, 5000); No; "Playerbots the server logs in at start (0 = none). Each is an ordinary account (account_prefix + 4 digits) whose character keeps its level and items across restarts. Above 0 the per-IP limits of loopback are raised to fit (net.max_conns_per_ip, net.upgrade_per_ip_*, web.max_tcp_per_ip, web.api_per_ip_*)."; "60";
+        account_prefix: String = "pbot".to_owned(); "\"pbot\""; NonEmpty; No; "Account names of the playerbots: this prefix and four digits."; "60";
+        lean: bool = true; "true"; Any; No; "The bots' lean client sim: remote movers that stand still are not stepped (the bots' largest cost)."; "60";
+        login_every_ms: u32 = 200; "200"; Int(10, 60000); No; "Time between two playerbot logins at start."; "60";
+        threads: u32 = 2; "2"; Int(1, 64); No; "Worker threads of the playerbots."; "60";
+    }
     "gm" GmConfig {
         grants: Vec<toml::Table> = Vec::new(); "[]"; Note("entries {account | character | ip, level}"); No; "GM grants that override the database authority (D5, PL-036). Evaluated in order, the last matching entry wins."; "23";
     }

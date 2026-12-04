@@ -480,6 +480,11 @@ impl ServerHandle {
         self.local_addr
     }
 
+    /// The loaded configuration.
+    pub fn config(&self) -> Arc<Config> {
+        Arc::clone(&self.ctx.cfg)
+    }
+
     /// Shared counters.
     pub fn telemetry(&self) -> Arc<Telemetry> {
         Arc::clone(&self.telemetry)

@@ -546,7 +546,11 @@ fn cmd_serve(cli: &Cli) -> ExitStatusCode {
                     std::process::exit(exit::FAILURE);
                 },
             );
+            let bots = start_playerbots(&server);
             let code = server.wait();
+            if let Some(h) = bots {
+                h.stop();
+            }
             watchdog.finish();
             code
         }
@@ -660,4 +664,42 @@ fn cmd_config(cli: &Cli, c: &ConfigCmd) -> ExitStatusCode {
 pub fn report_startup_error(e: &StartupError) -> ExitStatusCode {
     eprintln!("error: {e}");
     e.exit_code()
+}
+
+/// Starts the playerbots of `bots.count` (none at 0). They reach the server over loopback and log in with accounts the admin token
+/// creates.
+fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerbots::Host> {
+    let cfg = server.config();
+    let b = &cfg.bots;
+    if b.count == 0 {
+        return None;
+    }
+    let mut addr = server.local_addr();
+    if addr.ip().is_unspecified() {
+        addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    let token_file = server.home().join("data").join("admin.token");
+    let token = match std::fs::read_to_string(&token_file) {
+        Ok(t) => t.trim().to_owned(),
+        Err(e) => {
+            tracing::error!(target: "playerbots", "no playerbots: {} unreadable: {e}", token_file.display());
+            return None;
+        }
+    };
+    let host = flyff_bot::playerbots::Host::start(flyff_bot::playerbots::HostConfig {
+        addr,
+        admin_token: token,
+        count: b.count,
+        account_prefix: b.account_prefix.clone(),
+        lean: b.lean,
+        login_every: std::time::Duration::from_millis(u64::from(b.login_every_ms)),
+        threads: b.threads as usize,
+    });
+    match host {
+        Ok(h) => Some(h),
+        Err(e) => {
+            tracing::error!(target: "playerbots", "no playerbots: {e}");
+            None
+        }
+    }
 }

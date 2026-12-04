@@ -890,6 +890,7 @@ dependencies = [
  "flate2",
  "flume",
  "flyff-assets",
+ "flyff-bot",
  "flyff-common",
  "flyff-data",
  "flyff-db",

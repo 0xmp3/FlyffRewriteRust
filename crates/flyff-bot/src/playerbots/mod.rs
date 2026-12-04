@@ -166,9 +166,12 @@ async fn run(cfg: HostConfig, stop: Arc<AtomicBool>, stats: Arc<HostStats>) {
     while !stop.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    for t in tasks {
-        let _ = tokio::time::timeout(Duration::from_secs(10), t).await;
-    }
+    // every bot logs out at once; one that hangs does not hold the others
+    let _ = tokio::time::timeout(
+        Duration::from_secs(15),
+        futures_util::future::join_all(tasks),
+    )
+    .await;
 }
 
 /// The password of a bot's account: derived from the admin token, so it survives restarts and is not guessable from outside.
@@ -221,7 +224,10 @@ async fn life(
                 }
             }
         }
-        tokio::time::sleep(pause).await;
+        let until = tokio::time::Instant::now() + pause;
+        while tokio::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
         pause = (pause * 2).min(Duration::from_secs(120));
     }
 }

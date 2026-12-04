@@ -121,6 +121,7 @@ pub const SECTION_ORDER: &[&str] = &[
     "features",
     "fidelity",
     "guild",
+    "bots",
     "gm",
 ];
 
