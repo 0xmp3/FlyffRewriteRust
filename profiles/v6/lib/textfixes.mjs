@@ -17,6 +17,12 @@ export function textFixesEnabled(args, configEnv) {
   return v === '1' || v === 'true';
 }
 
+/** The markup of a text, sorted: what a fix must keep. Hidden link keys count by their text ("][Key_X]"). */
+function markup(text) {
+  const tokens = text.match(/\]\[[^\]]*\]|\\n|#n?[bcus](?:[0-9a-fA-F]{8})?|[[\]<>]|%[-+0# ]*\d*(?:\.\d*)?[hlI64]*[sdiufxXc]/g) ?? [];
+  return tokens.sort().join(' ');
+}
+
 /** The rows of text-fixes.tsv: { line, file, key, from, to, why }. */
 export function loadTextFixes(path) {
   const rows = [];
@@ -26,6 +32,12 @@ export function loadTextFixes(path) {
       if (!raw.trim() || raw.startsWith('#')) return;
       const [file, key, from, to, why = ''] = raw.split('\t');
       if (!file || !key || !from || to === undefined) throw new Error(`text-fixes.tsv line ${i + 1}: needs file, key, from, to (tab-separated)`);
+      // a fix changes words, never the game's markup: links [label][Key], \n breaks, #b/#nb/#cAARRGGBB/#nc codes,
+      // <names>, %s/%d (a rewritten dialogue line that loses a link would lose a menu choice)
+      if (markup(from) !== markup(to) && !why.startsWith('format')) {
+        // a row whose reason starts with "format" repairs the markup itself (the bare "% guild")
+        throw new Error(`text-fixes.tsv line ${i + 1}: the markup changes (${markup(from) || 'none'} -> ${markup(to) || 'none'})`);
+      }
       rows.push({ line: i + 1, file, key, from, to, why });
     });
   return rows;
