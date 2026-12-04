@@ -78,7 +78,35 @@ editor drops the loaded profile, so its views read the edit. **Restart the game 
 A buried object (a rock foot under the ground) makes the engine's `GetFullHeight` answer below the terrain; the tools
 show the top as the max of the two and keep the engine value under `from_y`.
 
-## The web viewer
+## The editor page (3D, step 4)
+
+`web/editor.html` (code in `web/src/editor/`): the game client's own renderer showing a world, with the respawn rects
+draped over the terrain (orange monsters, yellow items, cyan ctrls; violet regions on request). Click a rect (or a row
+of the list, or a search hit) to select it; the right panel shows its values. Edit with the mouse (drag a corner
+handle to resize, drag inside the rect to move rect and position together, Shift + click to put the position) or in
+the fields; the draft is drawn green. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
+**Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
+wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
+
+It needs three processes (development; embedding the built page in the exe comes later):
+
+```bash
+# 1. the profile's game server (the data and the renderer's files; the page decides the profile from it)
+bash scripts/serve.sh v6 server
+# 2. the editor program (queries and edits)
+target/editor/flyff-editor-viewer.exe --http 5390 --repo .
+# 3. Vite with both proxies: /editor-api/<tool> -> the program's /api/<tool>, the rest -> the game server
+cd web && FLYFF_DEV_PORT=18089 FLYFF_EDITOR_PORT=5390 npx vite --port 5174
+```
+
+Then open http://127.0.0.1:5174/editor.html. The page is a development entry only: it is not part of the game's
+production build (`vite build` inputs), so it never ships with the game client. It boots like the game (bootstrap,
+manifests, wasm, decode workers, bundles) but opens no socket and has no sim, movers or effects
+(`web/src/editor/world.ts`). Picking marches the mouse ray over the renderer's terrain height field
+(`web/src/editor/pick.ts`); static objects are not hit. Not yet: an edit by Claude over MCP does not show on an open
+page until the view moves to a new area or the page reloads (the MCP and the page are separate processes).
+
+## The 2D viewer
 
 `flyff-editor --http 5390` serves http://127.0.0.1:5390/ (local only): the same map with pan (drag), zoom (wheel)
 and a click that shows what `point` answers, a search box over `find` (a hit centres the map), the world list, and

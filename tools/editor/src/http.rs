@@ -1,8 +1,8 @@
 //! `--http <port>`: the web viewer (step 3's first part, `notes/world-tools.md`). A small blocking HTTP server on
 //! 127.0.0.1 that serves one page (`viewer.html`) and runs the same tools as the MCP: `POST /api/<tool>` with the
 //! tool's JSON arguments answers `{"text": [...], "image": "<base64 png>"}`. The edit tools (`respawn_edit`,
-//! `layer`) answer here too, with the same dry run and validation as over MCP; the page itself does not offer
-//! them yet (step 4, `web/editor.html`).
+//! `layer`) answer here too, with the same dry run and validation as over MCP: the 3D editor page
+//! (`web/editor.html`, through Vite's `/editor-api/` proxy) uses them; this 2D page stays read only.
 
 use crate::WorldTools;
 use crate::mcp::call_tool;

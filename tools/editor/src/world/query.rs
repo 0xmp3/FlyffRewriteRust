@@ -150,6 +150,7 @@ pub(crate) fn respawn_json(pd: &ProfileData, id: usize, r: &RespawnDef) -> Value
         "type": type_name(r.obj_type),
         "index": r.index,
         "rect": r.rect,
+        "pos": v3(r.pos),
         "y": r2(r.pos[1]),
         "max_count": r.max_count,
         "respawn_s": r.time_s,

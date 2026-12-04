@@ -1,0 +1,773 @@
+// The editor page (`editor.html`, step 4 of `Documents/Flyff/notes/editor-tools.md`): the game's 3D world with the
+// respawns drawn on the ground, click to select one, a properties panel, and the spawn edit with the mouse (drag a
+// corner handle to resize, drag inside the rect to move it, Shift + click to put the spawn position). Every edit is a dry
+// run first (the program answers the line before and after); Save writes it into the profile's editor layer.
+//
+// Two servers: the profile's game server (the data and the renderer's files, as for the game) and the editor program
+// (`flyff-editor --http 5390`: the queries and the edits). The page decides nothing itself: the program validates.
+//
+// Mouse: left click selects, left drag on a handle or inside the selected rect edits, left drag elsewhere pans, right
+// drag turns, the wheel zooms. Keys: WASD / arrows pan, Q / E turn, Escape drops the draft.
+
+import './editor.css';
+import {
+  EditorApi,
+  EditorApiError,
+  type Profile,
+  type Region,
+  type Respawn,
+  type RespawnChange,
+  type WorldInfo,
+} from './api';
+import { OrbitCamera } from './orbitCamera';
+import { EditorOverlay } from './overlay';
+import {
+  moveCorner,
+  moveRect,
+  normRect,
+  pickCorner,
+  pickRect,
+  rayTerrain,
+  type Rect,
+} from './pick';
+import { startWorld, type EditorWorld } from './world';
+
+interface Draft {
+  rect: [number, number, number, number];
+  pos: [number, number, number];
+  count: number;
+  time: number;
+  aggressive: number;
+}
+
+type Drag =
+  | { kind: 'corner'; corner: number }
+  | {
+      kind: 'move';
+      startX: number;
+      startZ: number;
+      rect: Rect;
+      pos: readonly [number, number, number];
+    }
+  | { kind: 'pan'; lastX: number; lastY: number; moved: boolean }
+  | { kind: 'turn'; lastX: number; lastY: number };
+
+/** Radius of the area around the camera target whose respawns are listed and drawn (metres). */
+const AREA_HALF = 450;
+
+const el = <K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<Record<string, string>> = {},
+  ...children: (Node | string)[]
+): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined) continue;
+    if (k === 'class') e.className = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...children);
+  return e;
+};
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+class EditorPage {
+  private readonly cam: OrbitCamera;
+  private readonly overlay: EditorOverlay;
+  private worldId = 1;
+  private worldSize: [number, number] = [0, 0];
+  private respawns: Respawn[] = [];
+  private regions: Region[] = [];
+  private selected: Respawn | null = null;
+  private draft: Draft | null = null;
+  private drag: Drag | null = null;
+  private dirtyOverlay = true;
+  private lastDrape = 0;
+  private areaCentre: [number, number] | null = null;
+  private areaBusy = false;
+  private readonly keys = new Set<string>();
+  private showRegions = false;
+
+  // the panels
+  private readonly status = el('div', { class: 'status' });
+  private readonly list = el('div', { class: 'list' });
+  private readonly props = el('div', { class: 'props' });
+  private readonly layerBox = el('div', { class: 'layer' });
+  private readonly worldSelect = el('select');
+  private readonly findInput = el('input', {
+    type: 'search',
+    placeholder: 'find: monster, NPC, town...',
+  });
+  private readonly findOut = el('div', { class: 'found' });
+
+  constructor(
+    private readonly api: EditorApi,
+    private readonly world: EditorWorld,
+    private readonly canvas: HTMLCanvasElement,
+    root: HTMLElement,
+    worlds: WorldInfo[],
+    start: { world: number; x: number; z: number },
+  ) {
+    this.cam = new OrbitCamera(start.x, 0, start.z);
+    this.overlay = new EditorOverlay(world.renderer.scene);
+    this.buildPanels(root, worlds);
+    this.bindInput();
+    this.setWorld(start.world, worlds, false);
+    requestAnimationFrame(this.frame);
+  }
+
+  // ---- panels --------------------------------------------------------------------------------------------------
+
+  private buildPanels(root: HTMLElement, worlds: WorldInfo[]): void {
+    for (const w of worlds) {
+      for (const id of w.ids) {
+        const label = `${String(id.id)} ${w.folder}${id.title ? ` (${id.title})` : ''}`;
+        this.worldSelect.append(el('option', { value: String(id.id) }, label));
+      }
+    }
+    this.worldSelect.addEventListener('change', () => {
+      this.setWorld(Number(this.worldSelect.value), worlds, true);
+    });
+    this.findInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') void this.find(this.findInput.value);
+    });
+    const regions = el('input', { type: 'checkbox' });
+    regions.addEventListener('change', () => {
+      this.showRegions = regions.checked;
+      this.dirtyOverlay = true;
+    });
+    const left = el(
+      'aside',
+      { class: 'panel left' },
+      el('h1', {}, `Flyff Editor · ${this.api.profile}`),
+      el('label', {}, 'World ', this.worldSelect),
+      this.findInput,
+      this.findOut,
+      el('label', { class: 'check' }, regions, ' show regions'),
+      el('h2', {}, 'Respawns around the view'),
+      this.list,
+      el('h2', {}, 'Editor layer'),
+      this.layerBox,
+      el(
+        'p',
+        { class: 'help' },
+        'Click a rect to select. Drag a corner to resize, drag inside to move, Shift + click to set the position. ' +
+          'Left drag pans, right drag turns, wheel zooms, WASD / arrows pan, Q / E turn, Esc drops the draft.',
+      ),
+    );
+    const right = el('aside', { class: 'panel right' }, this.props);
+    root.replaceChildren(left, right, this.status);
+    this.renderProps();
+    void this.refreshLayer();
+  }
+
+  private setStatus(text: string, error = false): void {
+    this.status.textContent = text;
+    this.status.classList.toggle('error', error);
+  }
+
+  private renderList(): void {
+    const items = [...this.respawns].sort((a, b) => a.what.localeCompare(b.what) || a.id - b.id);
+    this.list.replaceChildren(
+      ...items.map((r) => {
+        const row = el(
+          'button',
+          { class: `row ${r.type}${r.id === this.selected?.id ? ' sel' : ''}` },
+          `${r.what}${r.level !== undefined ? ` (lv ${String(r.level)})` : ''} ×${String(r.max_count)}`,
+          el('span', { class: 'id' }, `#${String(r.id)}`),
+        );
+        row.addEventListener('click', () => {
+          this.select(r);
+          const n = normRect(r.rect);
+          this.cam.moveTo((n[0] + n[2]) / 2, (n[1] + n[3]) / 2);
+        });
+        return row;
+      }),
+    );
+    if (items.length === 0) this.list.append(el('p', { class: 'help' }, 'none here'));
+  }
+
+  private renderProps(diff?: unknown, error?: string): void {
+    const r = this.selected;
+    if (!r) {
+      this.props.replaceChildren(
+        el('h2', {}, 'Nothing selected'),
+        el('p', { class: 'help' }, 'Click a spawn rect on the ground or a row of the list.'),
+      );
+      return;
+    }
+    const d = this.draft ?? this.draftOf(r);
+    const num = (
+      label: string,
+      value: number,
+      set: (v: number) => void,
+      step = '1',
+    ): HTMLElement => {
+      const input = el('input', { type: 'number', step, value: String(value) });
+      input.addEventListener('change', () => {
+        const v = Number(input.value);
+        if (!Number.isFinite(v)) return;
+        this.ensureDraft();
+        if (this.draft) set(v);
+        this.dirtyOverlay = true;
+        this.renderProps();
+      });
+      return el('label', {}, el('span', {}, label), input);
+    };
+    const changes = this.changes();
+    const check = el('button', {}, 'Check (dry run)');
+    const save = el('button', { class: 'primary' }, 'Save to layer');
+    const discard = el('button', {}, 'Discard');
+    check.addEventListener('click', () => void this.submit(false));
+    save.addEventListener('click', () => void this.submit(true));
+    discard.addEventListener('click', () => {
+      this.draft = null;
+      this.dirtyOverlay = true;
+      this.renderProps();
+    });
+    const none = Object.keys(changes).length === 0;
+    for (const b of [check, save, discard]) b.toggleAttribute('disabled', none);
+    const out: Node[] = [
+      el('h2', {}, r.what),
+      el(
+        'p',
+        { class: 'meta' },
+        `respawn #${String(r.id)} · ${r.type} ${String(r.index)}${r.level !== undefined ? ` · level ${String(r.level)}` : ''}`,
+      ),
+      num('count', d.count, (v) => {
+        if (this.draft) this.draft.count = Math.round(v);
+      }),
+      num('respawn time (s)', d.time, (v) => {
+        if (this.draft) this.draft.time = Math.round(v);
+      }),
+      num('aggressive', d.aggressive, (v) => {
+        if (this.draft) this.draft.aggressive = Math.round(v);
+      }),
+      el('h3', {}, 'Spawn rect'),
+      el(
+        'div',
+        { class: 'grid4' },
+        ...(['x1', 'z1', 'x2', 'z2'] as const).map((label, i) =>
+          num(label, d.rect[i] ?? 0, (v) => {
+            if (this.draft) this.draft.rect[i] = Math.round(v);
+          }),
+        ),
+      ),
+      el('h3', {}, 'Position'),
+      el(
+        'div',
+        { class: 'grid3' },
+        ...(['x', 'y', 'z'] as const).map((label, i) =>
+          num(
+            label,
+            Math.round((d.pos[i] ?? 0) * 100) / 100,
+            (v) => {
+              if (this.draft) this.draft.pos[i] = v;
+            },
+            '0.01',
+          ),
+        ),
+      ),
+      el('div', { class: 'buttons' }, check, save, discard),
+      el(
+        'p',
+        { class: 'help' },
+        none ? 'No changes.' : `Changed: ${Object.keys(changes).join(', ')}`,
+      ),
+    ];
+    if (error) out.push(el('pre', { class: 'error' }, error));
+    if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
+    this.props.replaceChildren(...out);
+  }
+
+  private async refreshLayer(): Promise<void> {
+    try {
+      const out = (await this.api.layerList()) as {
+        files?: { path: string; base_warning?: string | null }[];
+      } | null;
+      const files = out?.files ?? [];
+      this.layerBox.replaceChildren(
+        ...files.map((f) => {
+          const revert = el('button', {}, 'revert');
+          revert.addEventListener('click', () => {
+            if (
+              !confirm(
+                `Revert ${f.path}? The game reads the original again (the dropped version stays in history/).`,
+              )
+            )
+              return;
+            void this.api
+              .layerRevert(f.path)
+              .then(() => {
+                this.areaCentre = null;
+                return this.refreshLayer();
+              })
+              .catch((e: unknown) => {
+                this.setStatus(errText(e), true);
+              });
+          });
+          return el(
+            'div',
+            { class: 'file' },
+            el('span', {}, f.path),
+            revert,
+            f.base_warning ? el('em', {}, f.base_warning) : '',
+          );
+        }),
+      );
+      if (files.length === 0) this.layerBox.append(el('p', { class: 'help' }, 'no edited files'));
+    } catch (e) {
+      this.layerBox.replaceChildren(el('p', { class: 'error' }, errText(e)));
+    }
+  }
+
+  private async find(q: string): Promise<void> {
+    if (q.trim() === '') return;
+    try {
+      const out = (await this.api.find(this.worldId, q.trim(), [
+        this.cam.target[0],
+        this.cam.target[2],
+      ])) as Record<string, unknown> | null;
+      const hits: { label: string; x: number; z: number; respawn?: Respawn }[] = [];
+      const take = (list: unknown, label: (o: Record<string, unknown>) => string): void => {
+        if (!Array.isArray(list)) return;
+        for (const o of list as Record<string, unknown>[]) {
+          const p = (o['pos'] ?? o['lodestar'] ?? o['centre']) as number[] | undefined;
+          const rect = o['rect'] as number[] | undefined;
+          let x: number | undefined;
+          let z: number | undefined;
+          if (Array.isArray(p) && p.length >= 3) [x, , z] = p;
+          else if (Array.isArray(p) && p.length === 2) [x, z] = p;
+          else if (Array.isArray(rect) && rect.length === 4) {
+            x = ((rect[0] ?? 0) + (rect[2] ?? 0)) / 2;
+            z = ((rect[1] ?? 0) + (rect[3] ?? 0)) / 2;
+          }
+          if (x === undefined || z === undefined) continue;
+          // a respawn hit carries the whole record (`respawn_json`): a click selects it
+          const respawn =
+            typeof o['id'] === 'number' && Array.isArray(rect)
+              ? (o as unknown as Respawn)
+              : undefined;
+          hits.push({ label: label(o), x, z, ...(respawn ? { respawn } : {}) });
+        }
+      };
+      const name = (o: Record<string, unknown>): string => {
+        for (const k of ['what', 'name', 'key', 'model']) {
+          const v = o[k];
+          if (typeof v === 'string' && v !== '') return v;
+        }
+        return '?';
+      };
+      take(out?.['towns'], (o) => `town ${name(o)}`);
+      take(out?.['respawns'], (o) => `${name(o)} #${String(o['id'])}`);
+      take(out?.['npcs_and_ctrls'], (o) => `NPC ${name(o)}`);
+      take(out?.['places'], (o) => `place ${name(o)}`);
+      this.findOut.replaceChildren(
+        ...hits.slice(0, 12).map((h) => {
+          const b = el('button', { class: 'row' }, h.label);
+          b.addEventListener('click', () => {
+            this.cam.moveTo(h.x, h.z);
+            if (h.respawn) this.select(h.respawn);
+          });
+          return b;
+        }),
+      );
+      if (hits.length === 0) this.findOut.textContent = 'nothing found';
+    } catch (e) {
+      this.findOut.textContent = errText(e);
+    }
+  }
+
+  // ---- state ---------------------------------------------------------------------------------------------------
+
+  private setWorld(id: number, worlds: WorldInfo[], jump: boolean): void {
+    const info = worlds.find((w) => w.ids.some((i) => i.id === id));
+    const desc = this.world.show(id);
+    if (!desc) {
+      this.setStatus(`world ${String(id)} is not in the client data`, true);
+      return;
+    }
+    this.worldId = id;
+    this.worldSelect.value = String(id);
+    this.worldSize = [desc.landsW * 128 * desc.mpu, desc.landsH * 128 * desc.mpu];
+    if (jump || this.cam.target[0] <= 0 || this.cam.target[0] >= this.worldSize[0]) {
+      this.cam.moveTo(this.worldSize[0] / 2, this.worldSize[1] / 2);
+    }
+    this.selected = null;
+    this.draft = null;
+    this.findOut.replaceChildren();
+    this.respawns = [];
+    this.regions = [];
+    this.areaCentre = null;
+    this.renderProps();
+    this.setStatus(`${info?.folder ?? desc.folder}: ${String(info?.respawns ?? '?')} respawns`);
+  }
+
+  private draftOf(r: Respawn): Draft {
+    return {
+      rect: [...normRect(r.rect)],
+      pos: [r.pos[0], r.pos[1], r.pos[2]],
+      count: r.max_count,
+      time: r.respawn_s,
+      aggressive: r.aggressive ?? 0,
+    };
+  }
+
+  private ensureDraft(): void {
+    if (this.selected && !this.draft) this.draft = this.draftOf(this.selected);
+  }
+
+  /** The fields of the draft that differ from the selected respawn (the arguments of `respawn_edit`). */
+  private changes(): RespawnChange {
+    const r = this.selected;
+    const d = this.draft;
+    if (!r || !d) return {};
+    const c: RespawnChange = {};
+    const n = normRect(r.rect);
+    if (d.rect.some((v, i) => v !== n[i])) c.rect = [...d.rect];
+    if (d.pos.some((v, i) => Math.abs(v - (r.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
+    if (d.count !== r.max_count) c.count = d.count;
+    if (d.time !== r.respawn_s) c.time = d.time;
+    if (d.aggressive !== (r.aggressive ?? 0)) c.aggressive = d.aggressive;
+    return c;
+  }
+
+  private select(r: Respawn | null): void {
+    if (r?.id !== this.selected?.id) this.draft = null;
+    this.selected = r;
+    this.dirtyOverlay = true;
+    this.renderList();
+    this.renderProps();
+  }
+
+  private async submit(save: boolean): Promise<void> {
+    const r = this.selected;
+    if (!r) return;
+    const c = this.changes();
+    if (Object.keys(c).length === 0) return;
+    try {
+      const out = await this.api.respawnEdit(this.worldId, r.id, c, save);
+      if (save) {
+        this.draft = null;
+        this.areaCentre = null; // reload the list: the program dropped its profile and reads the layer now
+        this.setStatus(
+          `saved respawn #${String(r.id)} to the editor layer; restart the game server to see it in game`,
+        );
+        void this.refreshLayer();
+      }
+      this.renderProps(out);
+    } catch (e) {
+      this.renderProps(undefined, e instanceof EditorApiError ? e.message : errText(e));
+    }
+  }
+
+  private async loadArea(): Promise<void> {
+    const [x, , z] = this.cam.target;
+    if (this.areaBusy) return;
+    if (
+      this.areaCentre &&
+      Math.hypot(this.areaCentre[0] - x, this.areaCentre[1] - z) < AREA_HALF / 3
+    )
+      return;
+    this.areaBusy = true;
+    const centre: [number, number] = [x, z];
+    try {
+      const out = await this.api.area(this.worldId, [
+        x - AREA_HALF,
+        z - AREA_HALF,
+        x + AREA_HALF,
+        z + AREA_HALF,
+      ]);
+      this.areaCentre = centre;
+      this.respawns = out.respawns;
+      this.regions = out.regions;
+      if (this.selected) {
+        const id = this.selected.id;
+        this.selected = this.respawns.find((r) => r.id === id) ?? this.selected;
+      }
+      this.dirtyOverlay = true;
+      this.renderList();
+      if (!this.draft) this.renderProps();
+    } catch (e) {
+      this.setStatus(errText(e), true);
+      this.areaCentre = centre; // do not hammer a program that is down
+    } finally {
+      this.areaBusy = false;
+    }
+  }
+
+  // ---- input ---------------------------------------------------------------------------------------------------
+
+  /** The ground point under the mouse (game coordinates) or `null`. */
+  private groundAt(e: MouseEvent): [number, number, number] | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = 1 - ((e.clientY - rect.top) / rect.height) * 2;
+    const ray = this.world.renderer.cameraRig.pickRay(ndcX, ndcY);
+    // three.js space -> game space: z mirrored
+    return rayTerrain(
+      [ray.origin[0], ray.origin[1], -ray.origin[2]],
+      [ray.dir[0], ray.dir[1], -ray.dir[2]],
+      (x, z) => this.world.height(x, z),
+      1500,
+      Math.max(0.5, this.cam.dist / 150),
+    );
+  }
+
+  private handleSize(): number {
+    return Math.max(1, this.cam.dist / 50);
+  }
+
+  private bindInput(): void {
+    const c = this.canvas;
+    c.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
+    c.addEventListener('mousedown', (e) => {
+      if (e.button === 2) {
+        this.drag = { kind: 'turn', lastX: e.clientX, lastY: e.clientY };
+        return;
+      }
+      if (e.button === 1) {
+        this.drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: true };
+        return;
+      }
+      if (e.button !== 0) return;
+      const g = this.groundAt(e);
+      if (g && this.selected) {
+        const rect = this.draft?.rect ?? this.selected.rect;
+        if (e.shiftKey) {
+          this.ensureDraft();
+          if (this.draft)
+            this.draft.pos = [
+              Math.round(g[0] * 100) / 100,
+              Math.round(g[1] * 100) / 100,
+              Math.round(g[2] * 100) / 100,
+            ];
+          this.dirtyOverlay = true;
+          this.renderProps();
+          return;
+        }
+        const corner = pickCorner(rect, g[0], g[2], this.handleSize() * 1.6);
+        if (corner >= 0) {
+          this.ensureDraft();
+          this.drag = { kind: 'corner', corner };
+          return;
+        }
+        const inside = normRect(rect);
+        if (g[0] >= inside[0] && g[0] <= inside[2] && g[2] >= inside[1] && g[2] <= inside[3]) {
+          this.ensureDraft();
+          const d = this.draft;
+          if (d)
+            this.drag = {
+              kind: 'move',
+              startX: g[0],
+              startZ: g[2],
+              rect: [...d.rect],
+              pos: [...d.pos],
+            };
+          return;
+        }
+      }
+      this.drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: false };
+    });
+    window.addEventListener('mousemove', (e) => {
+      const d = this.drag;
+      if (!d) return;
+      if (d.kind === 'turn') {
+        this.cam.rotate((e.clientX - d.lastX) * 0.3, (e.clientY - d.lastY) * 0.3);
+        d.lastX = e.clientX;
+        d.lastY = e.clientY;
+      } else if (d.kind === 'pan') {
+        const dx = e.clientX - d.lastX;
+        const dy = e.clientY - d.lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 0) d.moved = true;
+        const k = this.cam.dist / 600;
+        this.cam.pan(-dx * k, dy * k);
+        d.lastX = e.clientX;
+        d.lastY = e.clientY;
+      } else if (d.kind === 'corner') {
+        const g = this.groundAt(e);
+        if (g && this.draft) {
+          this.draft.rect = moveCorner(this.draft.rect, d.corner, g[0], g[2]);
+          this.dirtyOverlay = true;
+        }
+      } else {
+        const g = this.groundAt(e);
+        if (g && this.draft) {
+          const dx = Math.round(g[0] - d.startX);
+          const dz = Math.round(g[2] - d.startZ);
+          this.draft.rect = moveRect(d.rect, dx, dz);
+          this.draft.pos = [d.pos[0] + dx, d.pos[1], d.pos[2] + dz];
+          this.dirtyOverlay = true;
+        }
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      const d = this.drag;
+      this.drag = null;
+      if (!d) return;
+      if (d.kind === 'corner' || d.kind === 'move') {
+        // the corner drag keeps the handle's height: put the position's y on the ground when it moved with the rect
+        if (this.draft && d.kind === 'move')
+          this.draft.pos[1] =
+            Math.round(this.world.height(this.draft.pos[0], this.draft.pos[2]) * 100) / 100;
+        this.renderProps();
+        return;
+      }
+      if (d.kind === 'pan' && !d.moved && e.button === 0) {
+        const g = this.groundAt(e);
+        if (g) this.select(pickRect(this.respawns, g[0], g[2]));
+      }
+    });
+    c.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.cam.zoom(e.deltaY > 0 ? 1.15 : 1 / 1.15);
+        this.dirtyOverlay = true;
+      },
+      { passive: false },
+    );
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (e.key === 'Escape') {
+        this.draft = null;
+        this.dirtyOverlay = true;
+        this.renderProps();
+        return;
+      }
+      this.keys.add(e.key.toLowerCase());
+    });
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.key.toLowerCase());
+    });
+    window.addEventListener('blur', () => {
+      this.keys.clear();
+    });
+    window.addEventListener('resize', () => {
+      this.world.renderer.resize(this.canvas.clientWidth, this.canvas.clientHeight);
+    });
+  }
+
+  private keyMove(dt: number): void {
+    const k = this.keys;
+    const speed = this.cam.dist * 1.2 * dt;
+    let f = 0;
+    let r = 0;
+    if (k.has('w') || k.has('arrowup')) f += 1;
+    if (k.has('s') || k.has('arrowdown')) f -= 1;
+    if (k.has('d') || k.has('arrowright')) r += 1;
+    if (k.has('a') || k.has('arrowleft')) r -= 1;
+    if (f !== 0 || r !== 0) this.cam.pan(r * speed, f * speed);
+    if (k.has('q')) this.cam.rotate(-90 * dt, 0);
+    if (k.has('e')) this.cam.rotate(90 * dt, 0);
+  }
+
+  // ---- the frame -----------------------------------------------------------------------------------------------
+
+  private lastT = performance.now();
+  private hashT = 0;
+
+  private readonly frame = (t: number): void => {
+    const dt = Math.min(0.1, (t - this.lastT) / 1000);
+    this.lastT = t;
+    this.keyMove(dt);
+    const [w, h] = this.worldSize;
+    if (w > 0) {
+      this.cam.target[0] = Math.min(w, Math.max(0, this.cam.target[0]));
+      this.cam.target[2] = Math.min(h, Math.max(0, this.cam.target[2]));
+    }
+    const ground = this.world.height(this.cam.target[0], this.cam.target[2]);
+    // follow the ground smoothly; a jump (search, list, world switch) snaps
+    const dy = ground - this.cam.target[1];
+    this.cam.target[1] = Math.abs(dy) > 20 ? ground : this.cam.target[1] + dy * Math.min(1, dt * 8);
+    const r = this.world.renderer;
+    r.tick(1);
+    r.draw({
+      view: null,
+      camera: this.cam.state(),
+      gameClock: { hour: 12, min: 0, sec: 0 },
+      nowMs: t,
+      entities: null,
+      activePos: [this.cam.target[0], this.cam.target[1], this.cam.target[2]],
+    });
+    void this.loadArea();
+    // drape again when something changed, and every second while lands stream in
+    if (this.dirtyOverlay || t - this.lastDrape > 1000) {
+      this.overlay.drape(
+        {
+          respawns: this.respawns,
+          regions: this.regions,
+          selected: this.selected?.id ?? null,
+          draft: this.draft,
+          showRegions: this.showRegions,
+          handle: this.handleSize(),
+        },
+        (x, z) => this.world.height(x, z),
+      );
+      this.dirtyOverlay = false;
+      this.lastDrape = t;
+    }
+    if (t - this.hashT > 500) {
+      this.hashT = t;
+      const hash = `#${this.api.profile}/${String(this.worldId)}/${String(Math.round(this.cam.target[0]))}/${String(Math.round(this.cam.target[2]))}`;
+      if (location.hash !== hash) history.replaceState(null, '', hash);
+    }
+    requestAnimationFrame(this.frame);
+  };
+}
+
+/** `#<profile>/<world>/<x>/<z>`. */
+function readHash(): { profile?: Profile; world?: number; x?: number; z?: number } {
+  const parts = location.hash.replace(/^#/, '').split('/');
+  const out: { profile?: Profile; world?: number; x?: number; z?: number } = {};
+  if (parts[0] === 'v6' || parts[0] === 'v15') out.profile = parts[0];
+  const [world, x, z] = parts.slice(1).map((s) => (s === '' ? NaN : Number(s)));
+  if (world !== undefined && Number.isFinite(world)) out.world = world;
+  if (x !== undefined && z !== undefined && Number.isFinite(x) && Number.isFinite(z)) {
+    out.x = x;
+    out.z = z;
+  }
+  return out;
+}
+
+async function main(): Promise<void> {
+  const root = document.getElementById('editor-root');
+  if (!root) return;
+  const canvas = el('canvas', { id: 'world' });
+  document.body.prepend(canvas);
+  const boot = el('p', { class: 'boot' }, 'starting...');
+  root.replaceChildren(boot);
+  try {
+    const world = await startWorld(canvas, (text) => {
+      boot.textContent = text;
+    });
+    world.renderer.resize(canvas.clientWidth, canvas.clientHeight);
+    // the profile follows the game server the page runs against (v6 sets game_version 6)
+    const profile: Profile = world.ctx.features.gameplay.game_version === 6 ? 'v6' : 'v15';
+    const api = new EditorApi(profile);
+    const hash = readHash();
+    if (hash.profile && hash.profile !== profile) {
+      boot.textContent = `the address names ${hash.profile}, the game server runs ${profile}: showing ${profile}`;
+    }
+    boot.textContent = 'asking the editor program for the worlds...';
+    const worlds = await api.worlds();
+    // Flaris town centre by default
+    const page = new EditorPage(api, world, canvas, root, worlds, {
+      world: hash.world ?? 1,
+      x: hash.x ?? 6840,
+      z: hash.z ?? 3320,
+    });
+    // the console handle for debugging and the browser checks (`__flyffEditor.page`, `.world.renderer.stats()`)
+    Object.assign(window, { __flyffEditor: { page, world, api } });
+  } catch (e) {
+    boot.textContent = `The editor could not start: ${errText(e)}`;
+    boot.classList.add('error');
+  }
+}
+
+void main();
