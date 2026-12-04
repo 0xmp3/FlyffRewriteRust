@@ -69,9 +69,11 @@ export function applyTextFixes(out, rows, npcDir) {
       let hits = 0;
       for (let i = 0; i < lines.length; i++) {
         const tab = lines[i].indexOf('\t');
-        const isRow = r.key === '-' ? true : tab > 0 && lines[i].slice(0, tab).trim() === r.key;
+        // "-": every line holding `from`; "=": the line that is exactly `from` (a whole dialogue line, the grammar pass:
+        // a short line inside a longer one is not touched); else the table row with that key
+        const isRow = r.key === '-' ? true : r.key === '=' ? lines[i] === r.from : tab > 0 && lines[i].slice(0, tab).trim() === r.key;
         if (!isRow) continue;
-        const head = r.key === '-' ? '' : lines[i].slice(0, tab + 1);
+        const head = r.key === '-' || r.key === '=' ? '' : lines[i].slice(0, tab + 1);
         const body = lines[i].slice(head.length);
         if (!body.includes(r.from)) continue;
         lines[i] = head + body.split(r.from).join(r.to);
