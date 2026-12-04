@@ -151,6 +151,8 @@ pub struct ClientSim {
     chunk_bytes: BTreeMap<(u32, u32), usize>,
     out: EventBuffer,
     view: ViewBuffer,
+    /// Headless bots only ([`ClientSim::set_lean`]): remote movers that stand still skip their frame step.
+    lean: bool,
 }
 
 /// A ctrl as a destination object: its origin, the radius of its model box under its scale (`GetRadius()`), standing still.
@@ -251,7 +253,15 @@ impl ClientSim {
             chunk_bytes: BTreeMap::new(),
             out: EventBuffer::new(),
             view: ViewBuffer::new(),
+            lean: false,
         }
+    }
+
+    /// Lean stepping for headless bots (never the browser): a remote mover that stands (`OBJSTA_STAND` and nothing else) without a
+    /// destination skips `step_frame`, so its animation clock and gravity stand still too. The next command that moves it (applied
+    /// before the step, `drain_due`) wakes it in the same frame. The playerbots' cost was the 60 Hz step of every idle monster in view.
+    pub fn set_lean(&mut self, on: bool) {
+        self.lean = on;
     }
 
     // -------------------------------------------------------------------------------------------
@@ -1554,11 +1564,21 @@ impl ClientSim {
                 movers,
                 previews,
                 rng,
+                lean,
+                active,
                 ..
             } = self;
             let env = make_env(*flags, world, dynamic, motions, &snap, f, EventMode::Normal);
+            let (lean, active) = (*lean, *active);
             for m in movers.iter_mut() {
                 m.hist.record(f, m.sim.pos);
+                if lean
+                    && active != Some(m.sim.id)
+                    && m.sim.act.state.bits() == OBJSTA_STAND
+                    && m.sim.is_empty_dest()
+                {
+                    continue;
+                }
                 step_frame(&mut m.sim, &env, &mut NoRules, rng, &mut m.events);
             }
             for p in previews.iter_mut() {

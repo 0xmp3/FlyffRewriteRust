@@ -44,6 +44,9 @@ struct Counts {
     kills: AtomicU64,
     swings: AtomicU64,
     errors: AtomicU64,
+    /// Movers in the bots' sims and how many of them moved, summed at the end.
+    movers: AtomicU64,
+    moving: AtomicU64,
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
@@ -96,7 +99,12 @@ async fn grind(
     b.wait_until(Duration::from_secs(60), |b| b.world_ready())
         .await?;
     let mut idle = 0;
+    let stand = std::env::var_os("FLYFF_LOAD_IDLE").is_some();
     while !stop.load(Ordering::Relaxed) {
+        if stand {
+            b.run_frames(60).await?;
+            continue;
+        }
         let target = monsters_in_view(&b)
             .into_iter()
             .find(|m| m.dist < 30.0 && !m.flying && m.killable);
@@ -121,6 +129,10 @@ async fn grind(
         }
         b.run_frames(20).await?;
     }
+    n.movers
+        .fetch_add(b.world().sim.movers().len() as u64, Ordering::Relaxed);
+    n.moving
+        .fetch_add(b.world().moving_npc_count(), Ordering::Relaxed);
     Ok(())
 }
 
@@ -141,17 +153,17 @@ async fn run() -> Result<()> {
     let t = Instant::now();
     let mark = |what: &str| println!("{:7.1}s  {what}", t.elapsed().as_secs_f64());
     let (cpu0, mem0) = process_usage();
-    let rig = Arc::new(
-        Rig::v6_with(bots, bots, |o| {
-            o.tick_driver = TickDriverKind::RealTime;
-            // every bot is made a GM (level, teleport): more admin changes than the shipped 30 a second
-            o.config_overrides.push((
-                "admin.mutations_per_s".to_owned(),
-                toml::Value::Integer(10_000),
-            ));
-        })
-        .await?,
-    );
+    let mut rig = Rig::v6_with(bots, bots, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        // every bot is made a GM (level, teleport): more admin changes than the shipped 30 a second
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(10_000),
+        ));
+    })
+    .await?;
+    rig.lean = std::env::var_os("FLYFF_LOAD_LEAN").is_some();
+    let rig = Arc::new(rig);
     let (cpu1, mem1) = process_usage();
     mark(&format!(
         "server up, {bots} accounts: process {mem1:.0} MB (was {mem0:.0}), {:.1} CPU s",
@@ -219,6 +231,7 @@ async fn run() -> Result<()> {
         n.swings.load(Ordering::Relaxed),
     );
     let (cpu_a, _) = process_usage();
+    let cost0 = flyff_e2e::bot::cost::totals();
     let wall = Instant::now();
     let mut p99_max = 0u64;
     while wall.elapsed() < Duration::from_secs(measure_s) {
@@ -227,6 +240,7 @@ async fn run() -> Result<()> {
     }
     let secs = wall.elapsed().as_secs_f64();
     let (cpu_b, mem_b) = process_usage();
+    let cost1 = flyff_e2e::bot::cost::totals();
     let ticks = tel.tick.load(Ordering::Relaxed) - tick0;
     let p1: Vec<_> = all.iter().map(|p| phases(*p)).collect();
     let busy_ns: u64 = p0.iter().zip(&p1).map(|(a, b)| b.0 - a.0).sum();
@@ -251,6 +265,20 @@ async fn run() -> Result<()> {
         "process (server + bots): {:.2} cores, {mem_b:.0} MB",
         (cpu_b - cpu_a) / secs
     );
+    for (i, part) in [
+        "step (60 Hz sim)",
+        "ingest (decode, apply)",
+        "terrain chunks",
+        "  of step: the sim itself",
+    ]
+    .iter()
+    .enumerate()
+    {
+        println!(
+            "  bots' {part}: {:.2} cores",
+            (cost1[i] - cost0[i]) as f64 / 1e9 / secs
+        );
+    }
     println!(
         "bots: {} kills, {} swings in {secs:.0} s",
         n.kills.load(Ordering::Relaxed) - k0,
@@ -261,5 +289,10 @@ async fn run() -> Result<()> {
     for t in tasks {
         let _ = tokio::time::timeout(Duration::from_secs(60), t).await;
     }
+    println!(
+        "per bot at the end: {:.1} movers in its sim, {:.1} of them moving",
+        n.movers.load(Ordering::Relaxed) as f64 / bots as f64,
+        n.moving.load(Ordering::Relaxed) as f64 / bots as f64
+    );
     Ok(())
 }

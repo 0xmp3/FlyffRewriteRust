@@ -36,6 +36,7 @@ pub mod bank;
 pub mod buffs;
 pub mod chat;
 pub mod clock;
+pub mod cost;
 pub mod dialog;
 pub mod duel;
 pub mod fight;
@@ -197,6 +198,9 @@ pub struct BotConfig {
     pub label: String,
     /// `Hello.client_build` instead of the web build id of the server (tests of the reload path).
     pub client_build: Option<String>,
+    /// Lean client sim (playerbots): remote movers that stand still are not stepped ([`flyff_sim::client::ClientSim::set_lean`]).
+    /// Off for the rule tests, which compare positions with the browser's.
+    pub lean: bool,
 }
 
 impl BotConfig {
@@ -216,6 +220,7 @@ impl BotConfig {
             hub: None,
             label: account.to_owned(),
             client_build: None,
+            lean: false,
         }
     }
 }
@@ -612,8 +617,9 @@ impl Bot {
         let link = Link::connect(&format!("ws://{addr}/ws"), cfg.latency)
             .await
             .map_err(|e| fail("connect", BotErrorKind::Setup(format!("{e:#}"))))?;
-        let world = WorldMirror::new(Arc::clone(&shared), cfg.seed as u32)
+        let mut world = WorldMirror::new(Arc::clone(&shared), cfg.seed as u32)
             .map_err(|e| fail("connect", BotErrorKind::Setup(format!("{e:#}"))))?;
+        world.sim.set_lean(cfg.lean);
         let (chunk_tx, chunk_rx) = mpsc::unbounded_channel();
         let now = Instant::now();
         let mut bot = Bot {
@@ -1157,7 +1163,9 @@ impl Bot {
 
     fn ingest(&mut self, item: Inbound) {
         match item {
-            Inbound::Frame { raw, .. } => self.ingest_frame(&raw),
+            Inbound::Frame { raw, .. } => {
+                cost::timed(cost::Part::Ingest, || self.ingest_frame(&raw))
+            }
             Inbound::Closed(code) => {
                 if self.state != BotState::Closed {
                     self.state = BotState::Closed;
@@ -1317,11 +1325,15 @@ impl Bot {
     /// Runs `n` sim frames, one `step(1)` at a time like the browser's loop at 60 Hz: the walk driver's input, the
     /// observations that fall due, `step`, the reporter's messages, the per-frame bookkeeping.
     fn step_frames(&mut self, n: u64) {
+        cost::timed(cost::Part::Step, || self.step_frames_inner(n));
+    }
+
+    fn step_frames_inner(&mut self, n: u64) {
         for _ in 0..n {
             let frame = self.frame();
             self.world.resolve();
             self.last_job = self.me.drive(&mut self.world.sim, frame);
-            self.world.sim.step(1);
+            cost::timed(cost::Part::Sim, || self.world.sim.step(1));
             let report = self.world.sim.control().report;
             for m in self.me.after_step(&report, 0) {
                 self.send(m);
@@ -1620,6 +1632,10 @@ impl Bot {
     }
 
     fn on_chunk(&mut self, lx: u32, lz: u32, r: Result<Arc<Vec<u8>>, String>) {
+        cost::timed(cost::Part::Chunk, || self.on_chunk_inner(lx, lz, r));
+    }
+
+    fn on_chunk_inner(&mut self, lx: u32, lz: u32, r: Result<Arc<Vec<u8>>, String>) {
         self.chunks_inflight.remove(&(lx, lz));
         match r {
             Ok(bytes) => {

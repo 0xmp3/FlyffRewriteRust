@@ -23,6 +23,8 @@ pub struct Rig {
     token: String,
     /// The server ticks by itself (`TickDriverKind::RealTime`) and the bots run at [`Pace::RealTime`] (load runs).
     realtime: bool,
+    /// The bots run the lean client sim ([`crate::bot::BotConfig::lean`]).
+    pub lean: bool,
 }
 
 fn repo() -> PathBuf {
@@ -85,6 +87,7 @@ impl Rig {
         let rig = Rig {
             group: LockstepGroup::for_server(bots, &server),
             realtime: server.is_realtime(),
+            lean: false,
             server,
             shared,
             token,
@@ -222,6 +225,7 @@ impl Rig {
         let name = Self::name(i);
         let mut c = BotConfig::new(&self.server.base_url(), &Self::account(i), PASSWORD, &name);
         c.shared = Some(Arc::clone(&self.shared));
+        c.lean = self.lean;
         c.pace = if self.realtime {
             Pace::RealTime
         } else {
