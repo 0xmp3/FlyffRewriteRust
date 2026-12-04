@@ -329,3 +329,9 @@ propSkill.txt.txt	IDS_PROPSKILL_TXT_000290	StunGroup	Stun Group	V15 name
 propSkill.txt.txt	IDS_PROPSKILL_TXT_000294	AtkCounter	Atk. Counter	V15 name
 propSkill.txt.txt	IDS_PROPSKILL_TXT_000306	StealHP	Steal HP	V15 name
 WorldDialog.txt	-	RedMantis	Red Mantis	V15 name (the other dialogue lines)
+# ---- the user's look at the names (2026-12-05): HotAir as the help pages name it. Lighting Parm stays (unclear)
+propSkill.txt.txt	IDS_PROPSKILL_TXT_000136	HotAir	Hot Air	the name the help pages use
+# ---- a number or name glued to a word (the user saw the skill tooltip). V15 has the spaces in the first
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000958	%sSkill level%d is needed.	%s Skill level %d is needed.	V15 (TID_GAME_SKILLDIS: the skill tooltip)
+textClient.txt.txt	IDS_TEXTCLIENT_INC_001046	Left Tim #b%dminutes#nb	Time left #b%d minutes#nb	spelling, spacing
+textClient.txt.txt	IDS_TEXTCLIENT_INC_002944	%dhours %dminutes %dseconds	%d hours %d minutes %d seconds	spacing
