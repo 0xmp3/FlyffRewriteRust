@@ -1415,3 +1415,6 @@ WorldDialog.txt	=	Here is the petitions. Bring these to Helena.	Here are the pet
 WorldDialog.txt	=	Our troupe,<Pepoview>,is one of the best troupes. Excuse me but please wait for a while because we are practicing.	Our troupe, <Pepoview>, is one of the best troupes. Excuse me, but please wait a while because we are practicing.	grammar (chunk 11, line 4685)
 WorldDialog.txt	=	You!! How cannot you make up your mind yet?	You!! How can you not make up your mind yet?	grammar (chunk 11, line 4696)
 WorldDialog.txt	=	The whole world is plunged in confusion and the only thing we can hear is groaning.	The whole world is plunged into confusion and the only thing we can hear is groaning.	grammar (chunk 11, line 4701)
+WorldDialog.txt	-	Marcquerpets	Masquerpets	spelling (the user found it at Is; the item and buff texts say Masquerpet)
+WorldDialog.txt	-	Mascquerpets	Masquerpets	spelling
+propItem.txt.txt	IDS_PROPITEM_TXT_003428	Fouth Refresher	Fourth Refresher	spelling (First, Second, Third ... Refresher)
