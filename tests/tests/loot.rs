@@ -40,7 +40,11 @@ async fn run() -> Result<()> {
         let out = b
             .attack_until_dead(m.id, m.pos, AttackOpts::melee())
             .await?;
-        b.run_frames(60).await?;
+        let f0 = b.frame();
+        while b.frame() < f0 + 180 && b.ground_items_within(8.0).is_empty() {
+            b.run_frames(1).await?;
+        }
+        println!("first item after {} frames", b.frame() - f0);
         let near = b.ground_items_within(8.0);
         println!(
             "kill {kill}: killed {} at {:?}, items within 8 m: {near:?}",
@@ -49,8 +53,9 @@ async fn run() -> Result<()> {
         if near.is_empty() {
             continue;
         }
+        let f0 = b.frame();
         let r = b.pick_up_nearby(8.0, 3).await?;
-        println!("pick-up: {:?}", r.picks);
+        println!("pick-up in {} frames: {:?}", b.frame() - f0, r.picks);
         if r.picked() > 0 {
             return Ok(());
         }

@@ -13,7 +13,7 @@
 
 use flyff_proto::pb;
 use flyff_sim::num::Vec3;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// `DST_HP`, `DST_MP`, `DST_FP` of `SetPointParam`.
 pub const DST_HP: i32 = 38;
@@ -214,6 +214,8 @@ pub struct FightLog {
     pub spawned: Vec<(u64, u64, u32, u32, Vec3)>,
     /// Objects of the monsters that attack first (`NpcPart.active_attack` of their `SpawnNpc`).
     pub aggressive: BTreeSet<u32>,
+    /// The last hit between two others in view: defender -> (attacker, frame). The playerbots leave a monster alone that another player fights.
+    pub others: BTreeMap<u32, (u32, u64)>,
     /// `(seq, frame, object, pos, item_id, count, gold)` of every `SpawnItem`.
     pub items_spawned: Vec<(u64, u64, u32, Vec3, u32, i32, i32)>,
     /// `(seq, frame, object)` of every `DelObj`.
@@ -303,6 +305,11 @@ impl FightLog {
         };
         if m.attacker == self.me && self.me != 0 {
             push_capped(&mut self.dealt, hit);
+        } else if obj_id != self.me {
+            if self.others.len() > 256 {
+                self.others.retain(|_, (_, f)| *f + 1200 > frame);
+            }
+            self.others.insert(obj_id, (m.attacker, frame));
         }
         if obj_id == self.me && self.me != 0 {
             push_capped(&mut self.taken, hit);

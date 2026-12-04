@@ -7,10 +7,11 @@
 
 pub mod brain;
 pub mod names;
+pub mod path;
 
 use crate::bot::assets::BotShared;
 use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};
-use brain::{BrainStats, HuntingMap};
+use brain::{BrainStats, Claims, HuntingMap};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -47,6 +48,8 @@ pub struct HostStats {
     pub brain: BrainStats,
     /// The shared hunting map.
     pub map: HuntingMap,
+    /// Which bot goes for which monster.
+    pub claims: Claims,
     /// Every bot that has had a character: by index.
     pub roster: std::sync::Mutex<BTreeMap<u32, RosterEntry>>,
 }
@@ -285,9 +288,18 @@ async fn session_once(
         );
     }
     stats.online.fetch_add(1, Ordering::Relaxed);
-    let r = brain::grind(&mut b, i, p, &stats.map, &stats.brain, stop, &|lvl| {
-        stats.set(i, |e| e.level = lvl);
-    })
+    let r = brain::grind(
+        &mut b,
+        i,
+        p,
+        &stats.map,
+        &stats.claims,
+        &stats.brain,
+        stop,
+        &|lvl| {
+            stats.set(i, |e| e.level = lvl);
+        },
+    )
     .await;
     stats.online.fetch_sub(1, Ordering::Relaxed);
     stats.set(i, |e| e.online = false);

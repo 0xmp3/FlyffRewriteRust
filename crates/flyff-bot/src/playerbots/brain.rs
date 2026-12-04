@@ -105,6 +105,66 @@ impl HuntingMap {
     }
 }
 
+/// Which bot goes for which monster: a second bot leaves it alone (players of a server do not gang up on one Aibatt).
+#[derive(Default)]
+pub struct Claims {
+    by_monster: Mutex<HashMap<u32, (u32, std::time::Instant)>>,
+}
+
+/// A claim older than this is void (the bot died, logged out, or the fight ended without a release).
+const CLAIM_TTL: Duration = Duration::from_secs(60);
+
+impl Claims {
+    /// Claims `monster` for bot `me`; `false` when another bot has a fresh claim on it.
+    pub fn take(&self, monster: u32, me: u32) -> bool {
+        let Ok(mut m) = self.by_monster.lock() else {
+            return true;
+        };
+        if m.len() > 4096 {
+            m.retain(|_, (_, at)| at.elapsed() < CLAIM_TTL);
+        }
+        match m.get(&monster) {
+            Some((other, at)) if *other != me && at.elapsed() < CLAIM_TTL => false,
+            _ => {
+                m.insert(monster, (me, std::time::Instant::now()));
+                true
+            }
+        }
+    }
+
+    /// Another bot has a fresh claim on `monster`.
+    pub fn taken_by_other(&self, monster: u32, me: u32) -> bool {
+        self.by_monster.lock().is_ok_and(|m| {
+            m.get(&monster)
+                .is_some_and(|(o, at)| *o != me && at.elapsed() < CLAIM_TTL)
+        })
+    }
+
+    /// Ends bot `me`'s claim on `monster`.
+    pub fn release(&self, monster: u32, me: u32) {
+        if let Ok(mut m) = self.by_monster.lock()
+            && m.get(&monster).is_some_and(|(o, _)| *o == me)
+        {
+            m.remove(&monster);
+        }
+    }
+}
+
+/// Frames during which a hit between others marks a monster as somebody else's fight (10 s).
+const OTHERS_FIGHT_FRAMES: u64 = 600;
+
+/// Somebody else fights `monster`: another player hit it, or it hit another player, within the last ten seconds.
+fn fought_by_other(b: &Bot, monster: u32) -> bool {
+    let now = b.frame();
+    let me = b.obj_id();
+    let recent = |f: u64| f + OTHERS_FIGHT_FRAMES > now;
+    let f = &b.fight().others;
+    f.get(&monster)
+        .is_some_and(|(a, at)| *a != me && recent(*at))
+        || f.iter()
+            .any(|(d, (a, at))| *a == monster && *d != me && recent(*at))
+}
+
 /// Counters of all bots of a host.
 #[derive(Default, Debug)]
 pub struct BrainStats {
@@ -118,6 +178,8 @@ pub struct BrainStats {
     pub stat_points: AtomicU64,
     /// Walks that ended against an obstacle.
     pub stuck_walks: AtomicU64,
+    /// Goals the pathfinder found no way to.
+    pub no_path: AtomicU64,
 }
 
 fn bump(c: &AtomicU64) {
@@ -158,11 +220,13 @@ fn next_stat(p: &Personality, spent: &[u32; 4]) -> i32 {
 }
 
 /// Plays until `stop` is set or the connection fails. Only an error that ends the session is returned.
+#[allow(clippy::too_many_arguments)]
 pub async fn grind(
     b: &mut Bot,
     me: u32,
     p: Personality,
     map: &HuntingMap,
+    claims: &Claims,
     stats: &BrainStats,
     stop: &AtomicBool,
     on_level: &(dyn Fn(u32) + Sync),
@@ -262,11 +326,18 @@ pub async fn grind(
                 && m.dist < ENGAGE_M
                 && m.level <= level + p.level_margin
                 && !unreachable.contains(&m.id)
+                // one bot per monster, and not another player's fight
+                && !claims.taken_by_other(m.id, me)
+                && !fought_by_other(b, m.id)
                 // a noob takes anything; the others skip what gives no EXP any more
                 && (p.kind == Kind::Noob || m.level + 6 >= level)
         };
         if let Some(m) = seen.iter().find(fits) {
+            if !claims.take(m.id, me) {
+                continue;
+            }
             let out = fight(b, m, &p, stats).await?;
+            claims.release(m.id, me);
             if out {
                 unreachable.clear();
             } else {
@@ -303,7 +374,34 @@ pub async fn grind(
                 Vec3::new(here.x + a.cos() * r, here.y, here.z + a.sin() * r)
             }
         };
-        match b.walk_to(goal, WalkMode::Click, 2.0).await {
+        // a fence or a house in the way: a path around it (none: the ground is left alone for a while)
+        let route = super::path::find_path(&b.world().sim, here, goal);
+        let walked = match route {
+            Some(pts) if pts.len() > 1 => {
+                let (last, via) = pts.split_last().map_or((goal, &[][..]), |(l, v)| (*l, v));
+                let mut r = Ok(());
+                for wp in via {
+                    if let Err(e) = b.walk_to(*wp, WalkMode::Click, 1.5).await {
+                        r = Err(e);
+                        break;
+                    }
+                }
+                match r {
+                    Ok(()) => b.walk_to(last, WalkMode::Click, 2.0).await,
+                    Err(e) => Err(e),
+                }
+            }
+            Some(_) => b.walk_to(goal, WalkMode::Click, 2.0).await,
+            None => {
+                if let Some(g) = ground {
+                    blocked.push((g, b.frame() + 5 * 60 * 60));
+                }
+                stats.no_path.fetch_add(1, Ordering::Relaxed);
+                b.run_frames(10 + dice.next() % 50).await?;
+                continue;
+            }
+        };
+        match walked {
             Ok(_) => stuck_on = None,
             Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
                 bump(&stats.stuck_walks);
@@ -322,7 +420,11 @@ pub async fn grind(
                 // step aside, as a player does: to the left or right of the way, a little back
                 if let Some(at) = b.pos() {
                     let ahead = (goal.z - at.z).atan2(goal.x - at.x);
-                    let side = if dice.next().is_multiple_of(2) { 1.0 } else { -1.0 };
+                    let side = if dice.next().is_multiple_of(2) {
+                        1.0
+                    } else {
+                        -1.0
+                    };
                     let a = ahead + side * (1.6 + dice.unit() * 0.8);
                     let r = 10.0 + dice.unit() * 10.0;
                     let aside = Vec3::new(at.x + a.cos() * r, at.y, at.z + a.sin() * r);
@@ -356,9 +458,26 @@ async fn fight(
     }
     let out = b.attack_until_dead(m.id, m.pos, opts).await?;
     if out.killed {
-        bump(&stats.kills);
-        // the drop lands a moment after the death
-        b.run_frames(30).await?;
+        bump(&stats.kills); // the drop is there at once: the loot trigger of the next round takes it
     }
     Ok(out.killed || out.killed_by_other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_bot_per_monster() {
+        let c = Claims::default();
+        assert!(c.take(7, 1));
+        assert!(c.take(7, 1), "the claimer may claim again");
+        assert!(!c.take(7, 2), "a second bot is refused");
+        assert!(c.taken_by_other(7, 2));
+        assert!(!c.taken_by_other(7, 1));
+        c.release(7, 2); // not its claim
+        assert!(c.taken_by_other(7, 2));
+        c.release(7, 1);
+        assert!(c.take(7, 2));
+    }
 }
