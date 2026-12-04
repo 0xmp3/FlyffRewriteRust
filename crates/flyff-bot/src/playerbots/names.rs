@@ -106,9 +106,10 @@ pub fn personality(index: u32) -> Personality {
         _ => [0, 1, 1, 3],      // a future magician
     };
     let (rest_below, level_margin, level_below) = match kind {
-        Kind::Noob => (0.2, 3, 4),
-        Kind::Casual => (0.35, 1, 3),
-        Kind::Pro => (0.5, 0, 2),
+        // at most 2 below (70 % EXP; 3-4 below gives 40 %, which slowed them too much: the user, 2026-12-04), a pro 1
+        Kind::Noob => (0.2, 3, 2),
+        Kind::Casual => (0.35, 1, 2),
+        Kind::Pro => (0.5, 0, 1),
     };
     Personality {
         kind,
