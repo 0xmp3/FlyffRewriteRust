@@ -151,7 +151,15 @@ fn stuck_spots() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(180);
-    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    // as in the game: a fifth of the monsters attack (`rates.monster_aggressive` 0.2; a test server is peaceful without it)
+    let opts = Rig::v6_options(|o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "rates.monster_aggressive".to_owned(),
+            toml::Value::Float(0.2),
+        ));
+    })
+    .unwrap();
     let server = TestServer::start(opts).unwrap();
     let h = host_of(&server, n).unwrap();
     let s = &h.stats;
@@ -159,10 +167,11 @@ fn stuck_spots() {
     while t.elapsed() < Duration::from_secs(secs) {
         std::thread::sleep(Duration::from_secs(15));
         println!(
-            "{:5.0}s online {} kills {} stuck walks {} fights {} no path {}",
+            "{:5.0}s online {} kills {} deaths {} stuck walks {} fights {} no path {}",
             t.elapsed().as_secs_f64(),
             s.online.load(Ordering::Relaxed),
             s.brain.kills.load(Ordering::Relaxed),
+            s.brain.deaths.load(Ordering::Relaxed),
             s.brain.stuck_walks.load(Ordering::Relaxed),
             s.brain.stuck_fights.load(Ordering::Relaxed),
             s.brain.no_path.load(Ordering::Relaxed)
@@ -196,6 +205,9 @@ fn stuck_spots() {
             e.goal.x,
             e.goal.z
         );
+    }
+    for (i, e) in &s.roster() {
+        println!("  bot {i}: {} {:?} level {}", e.name, e.kind, e.level);
     }
     h.stop();
 }

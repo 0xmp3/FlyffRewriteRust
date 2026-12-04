@@ -501,13 +501,16 @@ pub async fn grind(
                 }
             }
             Some(_) => b.walk_to(goal, WalkMode::Click, 2.0).await,
+            // no way found: the ground is left alone for a while, and the bot walks straight anyway. The pathfinder only
+            // advises: on a spot it misreads (inside the footprint of an object, session 31) it finds no step at all, and
+            // a bot that waited for it stood there for good, at every login again. The mover decides; a wall ends the walk
+            // as a stuck walk, and the step aside below takes over.
             None => {
                 if let Some(g) = ground {
                     blocked.push((g, b.frame() + 5 * 60 * 60));
                 }
                 stats.no_path.fetch_add(1, Ordering::Relaxed);
-                b.run_frames(10 + dice.next() % 50).await?;
-                continue;
+                b.walk_to(goal, WalkMode::Click, 2.0).await
             }
         };
         match walked {

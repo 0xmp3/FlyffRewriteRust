@@ -174,3 +174,62 @@ async fn behind_the_fence() -> Result<()> {
     );
     Ok(())
 }
+
+/// Six of the user's bots stood at (6975, 3357) for good (session 31): there the pathfinder reads the ground of an object
+/// 1.1 m above the bot's feet and finds no step out in any direction, while the mover walks out freely. The brain waited for a
+/// path and never walked; their characters were saved there, so every login froze them again. Now a bot without a path walks
+/// straight anyway: grinding from that spot, it must leave it.
+#[test]
+fn out_of_a_misread_spot() {
+    run_test(120, misread_spot()).unwrap();
+}
+
+async fn misread_spot() -> Result<()> {
+    use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, grind};
+    use flyff_bot::playerbots::names::personality;
+    use flyff_e2e::rig::gm;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    b.expect_teleport();
+    gm(&mut b, "teleport 1 6975 3357", 60).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let spot = b.pos().unwrap();
+    // the spot as found: no path in any direction (else the test proves nothing)
+    let open = (0..8).any(|k| {
+        let a = k as f32 / 8.0 * std::f32::consts::TAU;
+        let g = Vec3::new(spot.x + a.cos() * 30.0, spot.y, spot.z + a.sin() * 30.0);
+        find_path(&b.world().sim, spot, g).is_some()
+    });
+    ensure!(
+        !open,
+        "the pathfinder now finds a way out of {spot:?}: the test proves nothing here"
+    );
+    let (map, claims, stats, stop) = (
+        HuntingMap::default(),
+        Claims::default(),
+        BrainStats::default(),
+        AtomicBool::new(false),
+    );
+    let brain = grind(
+        &mut b,
+        3,
+        personality(3),
+        &map,
+        &claims,
+        &stats,
+        &stop,
+        &|_| (),
+    );
+    let _ = tokio::time::timeout(Duration::from_secs(20), brain).await;
+    let end = b.pos().unwrap();
+    let moved = ((end.x - spot.x).powi(2) + (end.z - spot.z).powi(2)).sqrt();
+    println!("from {spot:?} to {end:?}: {moved:.1} m");
+    ensure!(moved > 10.0, "the bot stayed at {spot:?} (now {end:?})");
+    Ok(())
+}
