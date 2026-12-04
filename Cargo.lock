@@ -977,6 +977,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyff-world-mcp"
+version = "0.0.0-dev"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "flyff-assets",
+ "flyff-common",
+ "flyff-data",
+ "flyff-formats",
+ "flyff-sim",
+ "flyff-vfs",
+ "png",
+ "serde_json",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
