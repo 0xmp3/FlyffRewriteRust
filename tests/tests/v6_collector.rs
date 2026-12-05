@@ -66,6 +66,15 @@ async fn hold(rig: &Rig, c: &Crew, i: usize, item: u32) -> Result<()> {
     .await
 }
 
+/// A live MineCatcher by "Find on map": `(world, x, z)`. The name depends on the data: the v6 text fixes
+/// (`V6_TEXT_FIXES=1`) spell it "Mine Catcher" as V15 does, the 2006 data "MineCatcher".
+async fn find_catcher(rig: &Rig) -> Result<(u64, f64, f64)> {
+    match rig.find("Mine Catcher").await {
+        Ok(hit) => Ok(hit),
+        Err(_) => rig.find("MineCatcher").await,
+    }
+}
+
 async fn heard(c: &Crew, i: usize, tid: u32) -> Result<usize> {
     c.look(i, move |b| b.chat_log().defined_since(tid as i32, 0).len())
         .await
@@ -81,7 +90,7 @@ async fn run() -> Result<()> {
     let mark = |what: &str| println!("{:6.2}s  {what}", t.elapsed().as_secs_f64());
     let rig = Arc::new(Rig::v6(2, 2).await?);
     let c = rig.crew(2).await?;
-    let (world, x, z) = rig.find("MineCatcher").await?;
+    let (world, x, z) = find_catcher(&rig).await?;
     for i in [KILLER, OTHER] {
         lines(&rig, &c, i, &["level Mercenary 20", "undying"]).await?;
         c.act(i, |b: &mut Bot| {
@@ -209,7 +218,7 @@ fn not_from_v7() {
 async fn later() -> Result<()> {
     let version = ("gameplay.game_version".to_owned(), toml::Value::Integer(15));
     let rig = Arc::new(Rig::v6_with(1, 1, |o| o.config_overrides.push(version)).await?);
-    ensure!(rig.find("MineCatcher").await.is_err(), "a catcher spawned");
+    ensure!(find_catcher(&rig).await.is_err(), "a catcher spawned");
     let c = rig.crew(1).await?;
     lines(&rig, &c, KILLER, &["level Mercenary 20", "undying"]).await?;
     hold(&rig, &c, KILLER, ULTRA).await?;
