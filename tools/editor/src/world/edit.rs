@@ -9,9 +9,11 @@ use super::WorldTools;
 use anyhow::{Context, Result, anyhow, bail};
 use flyff_common::defs::define::OT_MOVER;
 use flyff_formats::objects::{OLD_MPU, ObjRecord};
-pub use flyff_formats::world_text::rgn_patch::RespawnEdit;
-use flyff_formats::world_text::rgn_patch::{line_text, patch_respawn_line, replace_line};
-use flyff_formats::world_text::{RespawnDef, RgnFile, RgnSpans, parse_rgn_with_spans};
+pub use flyff_formats::world_text::rgn_patch::{RegionEdit, RespawnEdit};
+use flyff_formats::world_text::rgn_patch::{
+    line_text, patch_region_line, patch_respawn_line, replace_line,
+};
+use flyff_formats::world_text::{RegionDef, RespawnDef, RgnFile, RgnSpans, parse_rgn_with_spans};
 use flyff_formats::writer::{DYO_ANGLE_AT, DYO_POS_AT, dyo_record_offsets, patch_dyo_placement};
 use flyff_script::{Diagnostics, ScriptCtx, ScriptVariant};
 use flyff_vfs::{EncodingHint, decode_text};
@@ -455,6 +457,180 @@ pub fn npc_edit(
     let pname = pd.paths.name.clone();
     drop(pd);
     t.forget(&pname);
+    out["saved"] = json!({
+        "file": rep.file.display().to_string(),
+        "snapshot": rep.snapshot.map(|p| p.display().to_string()),
+        "first_edit": rep.first_edit,
+        "base_warning": rep.base_warning,
+        "note": "restart the game server to see it in game",
+    });
+    Ok(out)
+}
+
+fn region_summary(r: &RegionDef) -> Value {
+    json!({
+        "pos": r.pos,
+        "rect": r.rect,
+        "attribute": format!("{:#x}", r.attribute),
+        "tele_world": r.tele_world,
+        "tele_pos": r.tele_pos,
+    })
+}
+
+/// Edits region `id` (its place among the `.rgn`'s regions, as the read tools list it) of `world`: position,
+/// rect, attribute flags, teleport target. Only the record's first line is patched (its title and description
+/// blocks stay); the file is parsed again and only that region may differ. Without `save` it is a dry run.
+pub fn region_edit(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    id: usize,
+    edit: &RegionEdit,
+    save: bool,
+) -> Result<Value> {
+    if edit.is_empty() {
+        bail!("nothing to change: give pos, rect, attribute, tele_world or tele_pos");
+    }
+    let pd = t.profile(profile)?;
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {profile} has no editor layer"))?;
+    let (key, _) = pd.folder_key(world)?;
+    let folder = pd
+        .game
+        .worlds
+        .folders
+        .get(&key)
+        .ok_or_else(|| anyhow!("{key} is not a loadable world folder"))?;
+    let size = [
+        (folder.settings.size.0 * 128 * folder.settings.mpu) as i32,
+        (folder.settings.size.1 * 128 * folder.settings.mpu) as i32,
+    ];
+    let path = format!("World/{0}/{0}.rgn", folder.name);
+    let bytes = layer
+        .read(&pd.vfs, &path)?
+        .ok_or_else(|| anyhow!("{path} does not exist"))?;
+    let (file, spans) = parse_rgn_bytes(&bytes, &path);
+    if file.regions.len() != folder.regions.len() {
+        bail!(
+            "{path} has {} regions on disk but {} were loaded: the file changed outside the editor; call again",
+            file.regions.len(),
+            folder.regions.len()
+        );
+    }
+    let old = file.regions.get(id).ok_or_else(|| {
+        anyhow!(
+            "no region {id} in {path} (it has {}): take the id from point, area or find",
+            file.regions.len()
+        )
+    })?;
+    if old.version != 3 {
+        bail!(
+            "region {id} is a region{} record: only region3 lines can be patched",
+            old.version
+        );
+    }
+    let line_no = spans.regions[id].first;
+
+    let mut edit = *edit;
+    let mut warnings = Vec::new();
+    if let Some(r) = edit.rect {
+        let n = [
+            r[0].min(r[2]),
+            r[1].min(r[3]),
+            r[0].max(r[2]),
+            r[1].max(r[3]),
+        ];
+        if n != r {
+            warnings.push(format!(
+                "rect {r:?} reordered to {n:?} ([x1, z1, x2, z2], low corner first)"
+            ));
+        }
+        if n[0] < 0 || n[1] < 0 || n[2] > size[0] || n[3] > size[1] {
+            bail!(
+                "rect {n:?} leaves the world (0, 0 to {}, {})",
+                size[0],
+                size[1]
+            );
+        }
+        edit.rect = Some(n);
+    }
+    if let Some(p) = edit.pos {
+        if p[0] < 0.0 || p[2] < 0.0 || p[0] > size[0] as f32 || p[2] > size[1] as f32 {
+            bail!("position {p:?} leaves the world");
+        }
+        edit.pos = Some(keep_unmoved_axes(p, old.pos));
+    }
+    if let Some(p) = edit.tele_pos {
+        edit.tele_pos = Some(keep_unmoved_axes(p, old.tele_pos));
+    }
+    let want = edit.apply(old);
+    if want.tele_world != 0 && want.tele_pos == [0.0; 3] {
+        warnings.push("a teleport world without a teleport position (0, 0, 0)".to_owned());
+    }
+
+    let old_line =
+        line_text(&bytes, line_no).ok_or_else(|| anyhow!("{path}: line {line_no} is missing"))?;
+    let new_line =
+        patch_region_line(&old_line, &edit).map_err(|e| anyhow!("{path}:{line_no}: {e}"))?;
+    let new_bytes = replace_line(&bytes, line_no, &new_line).map_err(|e| anyhow!("{path}: {e}"))?;
+    let (after, _) = parse_rgn_bytes(&new_bytes, &path);
+    let mut got = after.regions.get(id).cloned();
+    if let (Some(g), Some(p)) = (got.as_mut(), edit.pos)
+        && (0..3).all(|k| close(g.pos[k], p[k]))
+    {
+        g.pos = want.pos;
+    }
+    if let (Some(g), Some(p)) = (got.as_mut(), edit.tele_pos)
+        && (0..3).all(|k| close(g.tele_pos[k], p[k]))
+    {
+        g.tele_pos = want.tele_pos;
+    }
+    let others_same = after.respawns == file.respawns
+        && after.regions.len() == file.regions.len()
+        && after
+            .regions
+            .iter()
+            .zip(&file.regions)
+            .enumerate()
+            .all(|(i, (a, b))| i == id || a == b);
+    if !others_same || got.as_ref() != Some(&want) {
+        bail!(
+            "internal check failed: the patched {path} does not parse back to the edit (nothing written)"
+        );
+    }
+
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": folder.name,
+        "file": path,
+        "id": id,
+        "kind": super::query::region_kind(old.index),
+        "line": line_no,
+        "before": region_summary(old),
+        "after": region_summary(&after.regions[id]),
+        "diff": {"-": old_line, "+": new_line},
+        "warnings": warnings,
+    });
+    if !old.key.is_empty() {
+        out["key"] = json!(old.key);
+    }
+    if new_line == old_line {
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] =
+            json!("nothing written; call again with save=true to write it to the editor layer");
+        return Ok(out);
+    }
+    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let name = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&name);
     out["saved"] = json!({
         "file": rep.file.display().to_string(),
         "snapshot": rep.snapshot.map(|p| p.display().to_string()),

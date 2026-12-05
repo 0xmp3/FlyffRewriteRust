@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit`, `npc_edit` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -109,6 +109,20 @@ pub fn tool_list() -> Value {
                 "time": {"type": "integer", "description": "Respawn time in seconds."},
                 "aggressive": {"type": "integer", "description": "How many of them attack first (m_nMaxAttackNum)."},
                 "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Spawn area [x1, z1, x2, z2] in world metres."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "region_edit",
+            "description": "Change one region (town, revival point, trigger, portal ...) of a world's .rgn: its spawn position, rect, attribute flags (RA_*) or teleport target. `id` is the region's id from point, area or find. Without save=true it is a dry run: the record's line before and after, the values and warnings; nothing is written. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only the changed numbers of the record's first line change; the title and description blocks stay. Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The region's id (its place among the .rgn's regions) from point, area or find."},
+                "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres: the point a revival region puts the player."},
+                "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "[x1, z1, x2, z2] world metres."},
+                "attribute": {"description": "RA_* flags: a number or a hex string such as \"0x410\"."},
+                "tele_world": {"type": "integer", "description": "Portal destination world id (0 = not a portal)."},
+                "tele_pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Portal destination [x, y, z]."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -238,6 +252,45 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
             return Ok(text(edit::respawn_edit(t, profile, &world, id, &e, save)?));
+        }
+        "region_edit" => {
+            let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
+            let attribute = match a.get("attribute") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(t)) => {
+                    let h = t.trim();
+                    let v = match h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")) {
+                        Some(x) => u32::from_str_radix(x, 16),
+                        None => h.parse::<u32>(),
+                    };
+                    Some(v.map_err(|_| anyhow!("`attribute` {t:?} is not a number"))?)
+                }
+                Some(v) => Some(
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| anyhow!("`attribute` is not a 32-bit number"))?,
+                ),
+            };
+            let e = edit::RegionEdit {
+                pos: if a.get("pos").is_some() {
+                    Some(vec3(a, "pos")?)
+                } else {
+                    None
+                },
+                rect: int_array::<4>(a, "rect")?,
+                attribute,
+                tele_world: opt_int(a, "tele_world")?
+                    .map(|v| u32::try_from(v).map_err(|_| anyhow!("`tele_world` is out of range")))
+                    .transpose()?,
+                tele_pos: if a.get("tele_pos").is_some() {
+                    Some(vec3(a, "tele_pos")?)
+                } else {
+                    None
+                },
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(edit::region_edit(t, profile, &world, id, &e, save)?));
         }
         "npc_edit" => {
             let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;

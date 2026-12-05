@@ -15,7 +15,7 @@
 
 use std::fmt::Write as _;
 
-use super::rgn::RespawnDef;
+use super::rgn::{RegionDef, RespawnDef};
 
 /// Token positions (0 = the keyword) of the fields every respawn version has.
 const T_POS: usize = 3;
@@ -85,6 +85,8 @@ pub enum PatchError {
     NoSuchLine(u32),
     /// The new line text cannot go into a single-byte file (not ASCII) or holds a line break.
     BadLineText,
+    /// The line does not start with `region3` or lacks the fields up to the rect.
+    NotARegionLine(String),
 }
 
 impl std::fmt::Display for PatchError {
@@ -96,6 +98,7 @@ impl std::fmt::Display for PatchError {
             }
             PatchError::NoSuchLine(n) => write!(f, "the file has no line {n}"),
             PatchError::BadLineText => write!(f, "the new line is not plain ASCII on one line"),
+            PatchError::NotARegionLine(l) => write!(f, "not a region3 record line: {l:?}"),
         }
     }
 }
@@ -497,4 +500,161 @@ mod tests {
             assert!(replace_line(&bytes, 9, "x").is_err());
         }
     }
+}
+
+// ---- regions ----------------------------------------------------------------------------------------------
+
+/// Token positions (0 = `region3`) of a region line (`ReadRegion`, ATools `Region.cpp:32-80`): `type index x y z
+/// attribute music directMusic "script" "sound" teleWorld tx ty tz rect0 rect1 rect2 rect3 "key" targetKey ...`.
+const R_POS: usize = 3;
+const R_ATTR: usize = 6;
+const R_TELE_WORLD: usize = 11;
+const R_TELE_POS: usize = 12;
+const R_RECT: usize = 15;
+/// The keyword and the fields up to the rect.
+const R_COMMON: usize = 19;
+
+/// The fields a region edit may change; `None` keeps the field.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct RegionEdit {
+    /// `vPos` (world units): the spawn point of a revival region.
+    pub pos: Option<[f32; 3]>,
+    /// `m_rect` `[x1, z1, x2, z2]` (world units).
+    pub rect: Option<[i32; 4]>,
+    /// `m_dwAttribute` (`RA_*` flags), written `0x..` as the data has it.
+    pub attribute: Option<u32>,
+    /// `m_dwIdTeleWorld` (0 = not a portal).
+    pub tele_world: Option<u32>,
+    /// `m_vTeleWorld`.
+    pub tele_pos: Option<[f32; 3]>,
+}
+
+impl RegionEdit {
+    /// `true` when the edit changes nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == RegionEdit::default()
+    }
+
+    /// `r` with this edit applied.
+    pub fn apply(&self, r: &RegionDef) -> RegionDef {
+        let mut o = r.clone();
+        if let Some(v) = self.pos {
+            o.pos = v;
+        }
+        if let Some(v) = self.rect {
+            o.rect = v;
+        }
+        if let Some(v) = self.attribute {
+            o.attribute = v;
+        }
+        if let Some(v) = self.tele_world {
+            o.tele_world = v;
+        }
+        if let Some(v) = self.tele_pos {
+            o.tele_pos = v;
+        }
+        o
+    }
+}
+
+/// Token ranges like [`token_ranges`], but a token that starts with `"` runs to the next `"` (a quoted string
+/// with spaces stays one token).
+fn quoted_token_ranges(line: &str) -> Vec<(usize, usize)> {
+    let b = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if b[i] == b'"' {
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                i += 1;
+            }
+            i = (i + 1).min(b.len());
+        } else {
+            while i < b.len() && !b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+        }
+        out.push((start, i));
+    }
+    out
+}
+
+fn is_hex_number(t: &str) -> bool {
+    t.strip_prefix("0x")
+        .or_else(|| t.strip_prefix("0X"))
+        .is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Applies `edit` to the first line of a `region3` record (no line ending): only the tokens of the edited
+/// fields change, every other byte stays (the title and description blocks are on later lines).
+pub fn patch_region_line(line: &str, edit: &RegionEdit) -> Result<String, PatchError> {
+    let toks = quoted_token_ranges(line);
+    let kw_ok = toks.first().is_some_and(|&(a, b)| &line[a..b] == "region3");
+    let quotes_ok = [9usize, 10].iter().all(|&k| {
+        toks.get(k)
+            .is_some_and(|&(a, b)| line[a..b].starts_with('"') && line[a..b].ends_with('"'))
+    });
+    if !kw_ok || !quotes_ok || toks.len() < R_COMMON {
+        return Err(PatchError::NotARegionLine(line.to_owned()));
+    }
+    let mut repl: Vec<(usize, &'static str, String)> = Vec::new();
+    if let Some(p) = edit.pos {
+        for (k, v) in p.iter().enumerate() {
+            repl.push((R_POS + k, "position", fmt_float(*v)));
+        }
+    }
+    if let Some(v) = edit.attribute {
+        repl.push((R_ATTR, "attribute", format!("{v:#x}")));
+    }
+    if let Some(v) = edit.tele_world {
+        repl.push((R_TELE_WORLD, "teleport world", v.to_string()));
+    }
+    if let Some(p) = edit.tele_pos {
+        for (k, v) in p.iter().enumerate() {
+            repl.push((R_TELE_POS + k, "teleport position", fmt_float(*v)));
+        }
+    }
+    if let Some(r) = edit.rect {
+        for (k, v) in r.iter().enumerate() {
+            repl.push((R_RECT + k, "rect", v.to_string()));
+        }
+    }
+    repl.sort_by_key(|r| r.0);
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut at = 0;
+    for (ti, field, new) in repl {
+        let Some(&(a, b)) = toks.get(ti) else {
+            return Err(PatchError::NotARegionLine(line.to_owned()));
+        };
+        let old = &line[a..b];
+        let hex = ti == R_ATTR;
+        if !(if hex {
+            is_hex_number(old)
+        } else {
+            is_plain_number(old)
+        }) {
+            return Err(PatchError::NotANumber {
+                field,
+                token: old.to_owned(),
+            });
+        }
+        let same = if hex {
+            u32::from_str_radix(&old[2..], 16).ok() == u32::from_str_radix(&new[2..], 16).ok()
+        } else if old.contains('.') || new.contains('.') {
+            old.parse::<f32>().ok() == new.parse::<f32>().ok()
+        } else {
+            old == new
+        };
+        out.push_str(&line[at..a]);
+        out.push_str(if same { old } else { &new });
+        at = b;
+    }
+    out.push_str(&line[at..]);
+    Ok(out)
 }
