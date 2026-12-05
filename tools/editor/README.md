@@ -201,6 +201,11 @@ wireframe (every world material; the handles keep their look), the game hour (1 
 colour, sky and night lights), and top / front / 45° camera buttons. Fog and the editing light go through
 `WorldRenderer.envFilter` (null in the game).
 
+**Navigator** (top left, ATools' navigator): the world's land minimaps (`<folder>XX-ZZ.dds` through the program's
+`/file/` route, so the editor layer's copy wins; grey for a land without one), the continents' outlines and the camera
+(point, view direction, reach). Click or drag moves the camera; the wheel zooms 1x to 8x (zoomed, the map follows the
+camera); N or its button hides it.
+
 It needs three processes (development; embedding the built page in the exe comes later):
 
 ```bash
