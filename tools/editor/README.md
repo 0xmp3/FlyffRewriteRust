@@ -121,7 +121,10 @@ land file. The paint brush picks its texture from a tree (`texturePicker.ts`: fo
 favourites and recent ones kept per browser); Alt + click on the ground picks the texture there. A selected NPC has a Mover tab (character key, mover body,
 belligerence, start motion, AI interface, AI state; `npc_edit`) and a selected respawn a Spawn tab (the monster, day /
 hour / item ranges, AI state and yaw on respawn4+ lines; `respawn_edit`), as dropdowns of the real define names
-(`propsTabs.ts`); fields our server does not use say so (the app's browser pane suppresses `confirm()`).
+(`propsTabs.ts`); fields our server does not use say so. The NPCs and up to 4 monsters per spawn rect (200 nearest the camera) are
+drawn as their game models, animated: the page runs a local wasm sim like the character-select previews
+(`movers.ts`, `SimPreviewHost`) and hands its render view and an entity table to the renderer; a mover without a
+skeleton stands in its default pose, and if the sim cannot start the marks stay (View: "monster / NPC models") (the app's browser pane suppresses `confirm()`).
 Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
 `lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or

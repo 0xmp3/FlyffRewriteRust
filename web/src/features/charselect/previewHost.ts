@@ -370,7 +370,7 @@ export async function createRuntime(ctx: ClientContext): Promise<PreviewRuntime>
 }
 
 /** Models and skeletons through the decode pool into the renderer's `ModelCache` (a missing file answers `null`: KQ-30). */
-function createModelProvider(
+export function createModelProvider(
   ctx: ClientContext,
   renderer: WorldRenderer,
   buildSkeletonRender: typeof buildSkeletonRenderFn,
