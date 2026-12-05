@@ -5,7 +5,23 @@
 // exact yaw and scale the next click places; after each placement the random values roll again.
 
 import type { CatalogKind, EditorApi, ModelEntry } from './api';
+import { safeStorage } from '../platform/storage';
 import { el, errText } from './dom';
+
+/** At most this many recently chosen entries per kind. */
+const RECENT_MAX = 8;
+
+/** A catalog entry's lasting id: an NPC's key, else its index (`propCtrl`, `propItem`, `mdlObj` ...). */
+const entryId = (m: ModelEntry): string => m.key ?? String(m.index);
+
+function loadIds(key: string): string[] {
+  try {
+    const v: unknown = JSON.parse(safeStorage.local.get(key) ?? '[]');
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 /** English for the folder names of `mdlObj.inc` (Korean in the data). Unknown names show as they are. */
 const GLOSS: Readonly<Record<string, string>> = {
@@ -169,6 +185,12 @@ export class ObjectPlacer {
   private readonly box = el('div', { class: 'placer' });
   private readonly tree = el('div', { class: 'tree' });
   private readonly info = el('div', { class: 'placer-info' });
+  /**
+   * Favourites (ATools' "Favoris" folder on top of its add tree) and the recently chosen entries, per kind and profile.
+   * A per-browser convenience in localStorage (kept in memory when storage is blocked), as the texture picker's.
+   */
+  private readonly favs = new Map<CatalogKind, string[]>();
+  private readonly recent = new Map<CatalogKind, string[]>();
 
   constructor(
     private readonly api: EditorApi,
@@ -325,7 +347,40 @@ export class ObjectPlacer {
     if (kind === this.kind) this.renderTree();
   }
 
+  private storeKey(what: 'Fav' | 'Recent', kind: CatalogKind): string {
+    return `flyffEditor.obj${what}.${this.api.profile}.${kind}`;
+  }
+
+  private idsOf(what: 'Fav' | 'Recent', kind: CatalogKind): string[] {
+    const map = what === 'Fav' ? this.favs : this.recent;
+    let ids = map.get(kind);
+    if (!ids) {
+      ids = loadIds(this.storeKey(what, kind));
+      map.set(kind, ids);
+    }
+    return ids;
+  }
+
+  private setIds(what: 'Fav' | 'Recent', kind: CatalogKind, ids: string[]): void {
+    (what === 'Fav' ? this.favs : this.recent).set(kind, ids);
+    safeStorage.local.set(this.storeKey(what, kind), JSON.stringify(ids));
+  }
+
+  /** Stars or unstars an entry of the current kind. */
+  toggleFav(m: ModelEntry): void {
+    const id = entryId(m);
+    const ids = this.idsOf('Fav', this.kind);
+    this.setIds('Fav', this.kind, ids.includes(id) ? ids.filter((f) => f !== id) : [...ids, id]);
+    this.renderTree();
+  }
+
   private choose(m: ModelEntry): void {
+    const id = entryId(m);
+    this.setIds(
+      'Recent',
+      this.kind,
+      [id, ...this.idsOf('Recent', this.kind).filter((r) => r !== id)].slice(0, RECENT_MAX),
+    );
     this.chosen = m;
     this.reroll();
     this.renderTree();
@@ -333,10 +388,21 @@ export class ObjectPlacer {
   }
 
   private row(m: ModelEntry): HTMLElement {
+    const fav = this.idsOf('Fav', this.kind).includes(entryId(m));
+    const star = el(
+      'span',
+      { class: `star${fav ? ' on' : ''}`, title: fav ? 'unfavourite' : 'favourite' },
+      fav ? '★' : '☆',
+    );
+    star.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleFav(m);
+    });
+    const sel = this.chosen !== null && entryId(m) === entryId(this.chosen);
     const b = el(
       'button',
-      { class: `row model${m.index === this.chosen?.index ? ' sel' : ''}`, title: m.file ?? '' },
-      m.name,
+      { class: `row model${sel ? ' sel' : ''}`, title: m.file ?? '' },
+      el('span', {}, star, ` ${m.name}`),
       el(
         'span',
         { class: 'id' },
@@ -411,7 +477,29 @@ export class ObjectPlacer {
         });
       return [...folders, ...n.models.map((m) => this.row(m))];
     };
-    this.tree.replaceChildren(...draw(root, ''));
+    // favourites and the recent ones first (ATools' "Favoris" folder), open
+    const byId = new Map(list.map((m) => [entryId(m), m]));
+    const group = (label: string, ids: readonly string[]): HTMLElement[] => {
+      const ms = ids.map((i) => byId.get(i)).filter((m): m is ModelEntry => m !== undefined);
+      if (ms.length === 0) return [];
+      const d = el(
+        'details',
+        { class: 'pinned' },
+        el('summary', {}, `${label} · ${String(ms.length)}`),
+      );
+      d.open = !this.open.has(`!${label}`);
+      d.append(...ms.map((m) => this.row(m)));
+      d.addEventListener('toggle', () => {
+        if (d.open) this.open.delete(`!${label}`);
+        else this.open.add(`!${label}`);
+      });
+      return [d];
+    };
+    this.tree.replaceChildren(
+      ...group('★ favourites', this.idsOf('Fav', this.kind)),
+      ...group('recent', this.idsOf('Recent', this.kind)),
+      ...draw(root, ''),
+    );
     this.renderInfo();
   }
 

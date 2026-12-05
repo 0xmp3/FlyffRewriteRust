@@ -526,3 +526,7 @@ table.layers button {
 .navigator.collapsed .nav-map {
   display: none;
 }
+
+label.locked {
+  opacity: 0.45;
+}

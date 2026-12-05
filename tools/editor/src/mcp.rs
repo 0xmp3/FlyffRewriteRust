@@ -346,10 +346,11 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "ctrl_edit",
-            "description": "The Control tab of a ctrl (chest, door, trap, trigger) placed in a world's .dyo: without `set` its element (432 bytes, every field by name with its meaning, the UA_* bits of `set`); with `set` (field: value) the record is written again in its own on-disk layout and the file parsed back (only this record may change). Fields: set (UA_ITEM 1, UA_LEVEL 2, UA_QUEST 4, UA_CLASS 8, UA_GENDER 16, UA_TELEPORT 32, UA_QUEST_END 64, UA_PLAYER_ID 128), set_item, set_item_count, set_level, set_quest_num / set_flag_num, set_gender, set_job (32 flags), set_endu (hits to open), min / max_item_num, inside_item_kind / inside_item_per (4 each), mon_res_kind / mon_res_num / mon_act_attack (3 each), trap_oper_type / trap_random_per / trap_delay, trap_kind / trap_level (3 each), link_ctrl_key, ctrl_key, set_quest_num1 / 2, set_flag_num1 / 2, tele_world_id, tele_x / y / z. `id` is the record's id from point, area or find (npcs_and_ctrls). A dry run unless save=true.",
-            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+            "description": "The Control tab of a ctrl (chest, door, trap, trigger) placed in a world's .dyo: without `set` its element (432 bytes, every field by name with its meaning, the UA_* bits of `set`); with `set` (field: value) the record is written again in its own on-disk layout and the file parsed back (only this record may change). Fields: set (UA_ITEM 1, UA_LEVEL 2, UA_QUEST 4, UA_CLASS 8, UA_GENDER 16, UA_TELEPORT 32, UA_QUEST_END 64, UA_PLAYER_ID 128), set_item, set_item_count, set_level, set_quest_num / set_flag_num, set_gender, set_job (32 flags), set_endu (hits to open), min / max_item_num, inside_item_kind / inside_item_per (4 each), mon_res_kind / mon_res_num / mon_act_attack (3 each), trap_oper_type / trap_random_per / trap_delay, trap_kind / trap_level (3 each), link_ctrl_key, ctrl_key, set_quest_num1 / 2, set_flag_num1 / 2, tele_world_id, tele_x / y / z. `id` is the record's id from point, area or find (npcs_and_ctrls); or `respawn`, the id of a ctrl respawn of the world's .rgn (respawns): its element is on the line and only the changed numbers are rewritten; the line has no keys, 16 jobs before respawn7, and no key item count / quests advanced / teleport under marker 1 (`not_stored`). A dry run unless save=true.",
+            "inputSchema": {"type": "object", "properties": {
                 "profile": profile_prop(), "world": world_prop(),
-                "id": {"type": "integer"},
+                "id": {"type": "integer", "description": "A .dyo record id."},
+                "respawn": {"type": "integer", "description": "Or an .rgn respawn id (a ctrl respawn)."},
                 "set": {"type": "object", "description": "field: value (numbers, \"0x..\" hex, arrays for the array fields, strings for the keys)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
@@ -775,10 +776,23 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             )?));
         }
         "ctrl_edit" => {
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            if let Some(r) = opt_int(a, "respawn")? {
+                let r = usize::try_from(r).map_err(|_| anyhow!("`respawn` is negative"))?;
+                return Ok(text(crate::world::ctrl::ctrl_edit_respawn(
+                    t,
+                    profile,
+                    &world,
+                    r,
+                    a.get("set").and_then(Value::as_object),
+                    save,
+                )?));
+            }
             let id = opt_int(a, "id")?
                 .and_then(|v| usize::try_from(v).ok())
-                .ok_or_else(|| anyhow!("`id` is required"))?;
-            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+                .ok_or_else(|| {
+                    anyhow!("`id` (a .dyo record) or `respawn` (an .rgn respawn) is required")
+                })?;
             return Ok(text(crate::world::ctrl::ctrl_edit(
                 t,
                 profile,
