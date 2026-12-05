@@ -64,6 +64,7 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "region_edit",
             "object_edit",
             "models",
+            "names",
             "object_add",
             "object_delete",
             "terrain_edit",

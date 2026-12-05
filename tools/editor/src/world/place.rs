@@ -598,3 +598,43 @@ pub fn object_move_land(
     });
     Ok(out)
 }
+
+/// The AI states of `CAIMonster` (an enum in src:_AIInterface/AIMonster.cpp:30-42, not a data define): the
+/// respawn line's `aiState` and a `.dyo` mover's `dwAI2`.
+const AI_STATES: [(&str, i32); 10] = [
+    ("STATE_INIT", 1),
+    ("STATE_IDLE", 2),
+    ("STATE_WANDER", 3),
+    ("STATE_PURSUE", 4),
+    ("STATE_EVADE", 5),
+    ("STATE_RUNAWAY", 6),
+    ("STATE_RAGE", 7),
+    ("STATE_STAND", 8),
+    ("STATE_PATROL", 9),
+    ("STATE_RAGE_PATROL", 10),
+];
+
+/// `names`: the defines of the profile's headers that start with `prefix` (`AII_`, `BELLI_`, `MTI_` ...), by
+/// value; `STATE_` gives the AI states of `CAIMonster`.
+pub fn names(t: &WorldTools, profile: &str, prefix: &str) -> Result<Value> {
+    let prefix = prefix.trim();
+    if prefix.len() < 2 {
+        bail!("give a prefix of at least 2 characters (AII_, BELLI_, MTI_ ...)");
+    }
+    let mut list: Vec<(String, i32)> = if prefix.eq_ignore_ascii_case("STATE_") {
+        AI_STATES.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect()
+    } else {
+        let pd = t.profile(profile)?;
+        pd.game
+            .defines
+            .iter()
+            .filter(|(n, _)| n.starts_with(prefix))
+            .map(|(n, v)| (n.to_owned(), v))
+            .collect()
+    };
+    list.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(json!({
+        "prefix": prefix,
+        "names": list.iter().map(|(n, v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
+    }))
+}

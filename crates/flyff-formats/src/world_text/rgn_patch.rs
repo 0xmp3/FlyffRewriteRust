@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 use super::rgn::{RegionDef, RespawnDef};
 
 /// Token positions (0 = the keyword) of the fields every respawn version has.
+const T_INDEX: usize = 2;
 const T_POS: usize = 3;
 const T_COUNT: usize = 6;
 const T_TIME: usize = 7;
@@ -25,6 +26,13 @@ const T_ATTACK: usize = 8;
 const T_RECT: usize = 9;
 /// The tokens every version has: the keyword and fields up to the rect.
 const T_COMMON: usize = 13;
+/// v2+: `dayMin dayMax hourMin hourMax itemMin itemMax`.
+const T_DAY: usize = 13;
+const T_HOUR: usize = 15;
+const T_ITEM: usize = 17;
+/// v4+: `aiState angle`.
+const T_AI_STATE: usize = 19;
+const T_ANGLE: usize = 20;
 
 /// The fields an edit may change; `None` keeps the field.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -39,6 +47,18 @@ pub struct RespawnEdit {
     pub max_attack_num: Option<i32>,
     /// The spawn rect `[x1, z1, x2, z2]` (world units).
     pub rect: Option<[i32; 4]>,
+    /// The monster (item, ctrl) index (`MI_*`).
+    pub index: Option<u32>,
+    /// `m_nDayMin..m_nDayMax` (v2+).
+    pub day: Option<(u32, u32)>,
+    /// `m_nHourMin..m_nHourMax` (v2+).
+    pub hour: Option<(u32, u32)>,
+    /// `m_nItemMin..m_nItemMax` (v2+).
+    pub item: Option<(u32, u32)>,
+    /// `m_dwAiState` (v4+): the AI state a single monster starts in (`STATE_STAND` 8, `STATE_PATROL` 9 pin it).
+    pub ai_state: Option<u32>,
+    /// `m_fAngle` (v4+): the yaw of a pinned single monster.
+    pub angle: Option<f32>,
 }
 
 impl RespawnEdit {
@@ -65,6 +85,24 @@ impl RespawnEdit {
         if let Some(v) = self.rect {
             o.rect = v;
         }
+        if let Some(v) = self.index {
+            o.index = v;
+        }
+        if let Some(v) = self.day {
+            o.day = v;
+        }
+        if let Some(v) = self.hour {
+            o.hour = v;
+        }
+        if let Some(v) = self.item {
+            o.item = v;
+        }
+        if let Some(v) = self.ai_state {
+            o.ai_state = v;
+        }
+        if let Some(v) = self.angle {
+            o.angle = v;
+        }
         o
     }
 }
@@ -87,6 +125,13 @@ pub enum PatchError {
     BadLineText,
     /// The line does not start with `region3` or lacks the fields up to the rect.
     NotARegionLine(String),
+    /// The record's version has no such field (`aiState` before v4, the ranges before v2).
+    NotInVersion {
+        /// The field.
+        field: &'static str,
+        /// The record's version.
+        version: u8,
+    },
 }
 
 impl std::fmt::Display for PatchError {
@@ -99,6 +144,10 @@ impl std::fmt::Display for PatchError {
             PatchError::NoSuchLine(n) => write!(f, "the file has no line {n}"),
             PatchError::BadLineText => write!(f, "the new line is not plain ASCII on one line"),
             PatchError::NotARegionLine(l) => write!(f, "not a region3 record line: {l:?}"),
+            PatchError::NotInVersion { field, version } => write!(
+                f,
+                "a respawn{version} line has no {field} field (it came with a later version of the format)"
+            ),
         }
     }
 }
@@ -259,7 +308,40 @@ pub fn patch_respawn_line(line: &str, edit: &RespawnEdit) -> Result<String, Patc
     if !kw_ok || toks.len() < T_COMMON {
         return Err(PatchError::NotARespawnLine(line.to_owned()));
     }
+    let version = toks
+        .first()
+        .and_then(|&(a, b)| line[a..b][7..].parse::<u8>().ok())
+        .unwrap_or(1);
+    let need = |field: &'static str, min: u8| {
+        if version < min {
+            Err(PatchError::NotInVersion { field, version })
+        } else {
+            Ok(())
+        }
+    };
     let mut repl: Vec<(usize, &'static str, String)> = Vec::new();
+    if let Some(v) = edit.index {
+        repl.push((T_INDEX, "index", fmt_u32(v)));
+    }
+    for (range, at, field) in [
+        (edit.day, T_DAY, "day range"),
+        (edit.hour, T_HOUR, "hour range"),
+        (edit.item, T_ITEM, "item range"),
+    ] {
+        if let Some((lo, hi)) = range {
+            need(field, 2)?;
+            repl.push((at, field, fmt_u32(lo)));
+            repl.push((at + 1, field, fmt_u32(hi)));
+        }
+    }
+    if let Some(v) = edit.ai_state {
+        need("AI state", 4)?;
+        repl.push((T_AI_STATE, "AI state", fmt_u32(v)));
+    }
+    if let Some(v) = edit.angle {
+        need("angle", 4)?;
+        repl.push((T_ANGLE, "angle", fmt_float(v)));
+    }
     if let Some(p) = edit.pos {
         for (k, v) in p.iter().enumerate() {
             repl.push((T_POS + k, "position", fmt_float(*v)));

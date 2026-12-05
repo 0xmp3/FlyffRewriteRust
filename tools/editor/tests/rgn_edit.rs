@@ -72,6 +72,12 @@ fn every_respawn_writes_and_patches_back() {
                     time_s: Some(r.time_s + 7),
                     max_attack_num: Some(r.max_attack_num + 1),
                     rect: Some([r.rect[0] - 4, r.rect[1] - 4, r.rect[2] + 4, r.rect[3] + 4]),
+                    index: Some(r.index + 1),
+                    day: (r.version >= 2).then_some((2, 9)),
+                    hour: (r.version >= 2).then_some((3, 21)),
+                    item: (r.version >= 2).then_some((1, 4)),
+                    ai_state: (r.version >= 4).then_some(r.ai_state ^ 1),
+                    angle: (r.version >= 4).then_some(r.angle + 33.5),
                 };
                 let new_line = patch_respawn_line(&orig, &e).unwrap();
                 assert_eq!(

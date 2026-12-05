@@ -218,3 +218,69 @@ fn add_and_delete_loop_on_a_temporary_layer() {
     assert!(err("npc_add", json!({"x": x, "z": z})).contains("give `copy`"));
     assert!(err("npc_delete", json!({"id": 999999})).contains("no record"));
 }
+
+/// Round 3, the Mover tab's words: `npc_edit` changes Juria's belligerence, AI words, motion and mover in one
+/// save; the read tools show them; a key not in character.inc warns; a ctrl refuses mover fields.
+#[test]
+fn mover_fields_edit_and_read_back() {
+    let repo = repo_root(None);
+    let v6 = default_profiles(&repo).remove(0);
+    if !v6.resource.join("Masquerade.prj").is_file()
+        || v6.overrides.as_ref().is_none_or(|o| !o.is_dir())
+    {
+        eprintln!("skipped: no v6 data or overrides");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let (t, _layer) = tools_on_temp_layer(&v6, home.path());
+    let f = call(&t, "find", json!({"text": "Juria"}));
+    let j = f["npcs_and_ctrls"][0].clone();
+    let id = j["id"].as_u64().unwrap();
+    let out = call(
+        &t,
+        "npc_edit",
+        json!({"id": id, "belligerence": 3, "ai": 2, "ai_state": 2, "motion": 4, "save": true}),
+    );
+    assert_eq!(out["after"]["belligerence"], 3, "{out}");
+    assert_eq!(out["after"]["key"], "MaFl_Juria");
+    let area = call(
+        &t,
+        "area",
+        json!({"x0": 6950, "z0": 3200, "x1": 6970, "z1": 3225, "types": ["npcs"]}),
+    );
+    let m = area["npcs_and_ctrls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == id)
+        .unwrap()["mover"]
+        .clone();
+    assert_eq!(
+        m,
+        json!({"key": "MaFl_Juria", "index": j["index"], "motion": 4, "ai": 2, "ai_state": 2, "belligerence": 3})
+    );
+    let unknown = call(&t, "npc_edit", json!({"id": id, "key": "No_Such_Key"}));
+    assert!(
+        unknown["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("not in character.inc"),
+        "{unknown}"
+    );
+    // a ctrl (a record without a mover tail) refuses mover fields
+    let all = call(
+        &t,
+        "area",
+        json!({"x0": 6000, "z0": 2500, "x1": 8000, "z1": 4500, "types": ["npcs"], "limit": 500}),
+    );
+    if let Some(c) = all["npcs_and_ctrls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["type"] == "ctrl")
+    {
+        let e =
+            mcp::call_tool(&t, "npc_edit", &json!({"id": c["id"], "belligerence": 1})).unwrap_err();
+        assert!(format!("{e:#}").contains("not a mover"), "{e:#}");
+    }
+}

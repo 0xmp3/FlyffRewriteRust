@@ -30,6 +30,7 @@ import { el, errText } from './dom';
 import { OrbitCamera } from './orbitCamera';
 import { ObjectGizmo, type GizmoMode } from './gizmo';
 import { ObjectPlacer } from './placer';
+import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from './propsTabs';
 import { TexturePicker } from './texturePicker';
 import { EditorOverlay } from './overlay';
 import {
@@ -112,6 +113,11 @@ class EditorPage {
   private regionDraft: RegionDraft | null = null;
   /** The object browser and its place mode. */
   private readonly placer: ObjectPlacer;
+  /** The define lists of the Mover and Spawn tabs. */
+  private readonly names = new NameLists();
+  /** The Mover tab's draft (the selected NPC) and the Spawn tab's (the selected respawn). */
+  private moverDraft: MoverDraft = {};
+  private spawnDraft: SpawnDraft = {};
   /** Move / turn / scale handles on the selected object. */
   private readonly gizmo: ObjectGizmo;
   /** The ground point under the mouse while placing (snapped), null off the ground. */
@@ -178,6 +184,9 @@ class EditorPage {
         this.renderProps();
       },
     );
+    void this.names.load(api).then(() => {
+      this.renderProps();
+    });
     this.placer = new ObjectPlacer(api, () => {
       this.dirtyOverlay = true;
     });
@@ -374,11 +383,19 @@ class EditorPage {
         },
         '1',
       ),
+      ...(n.mover
+        ? [
+            moverTab(n.mover, this.moverDraft, this.names, () => {
+              this.renderProps();
+            }),
+          ]
+        : []),
       this.editButtons(
         changed,
         (save) => this.submitNpc(save),
         () => {
           this.npcDraft = null;
+          this.moverDraft = {};
         },
       ),
       this.deleteButton(n.type === 'ctrl' ? 'Delete ctrl' : 'Delete NPC'),
@@ -619,11 +636,15 @@ class EditorPage {
           ),
         ),
       ),
+      spawnTab(r, this.spawnDraft, this.names, () => {
+        this.renderProps();
+      }),
       this.editButtons(
         !none,
         (save) => this.submit(save),
         () => {
           this.draft = null;
+          this.spawnDraft = {};
         },
       ),
       this.deleteButton('Delete spawn'),
@@ -986,9 +1007,13 @@ class EditorPage {
   /** The fields of the draft that differ from the selected respawn (the arguments of `respawn_edit`). */
   private changes(): RespawnChange {
     const r = this.selected;
+    if (!r) return {};
+    // the Spawn tab's draft, without the fields set back to their stored value (undefined)
+    const c = Object.fromEntries(
+      Object.entries(this.spawnDraft).filter(([, v]) => v !== undefined),
+    ) as RespawnChange;
     const d = this.draft;
-    if (!r || !d) return {};
-    const c: RespawnChange = {};
+    if (!d) return c;
     const n = normRect(r.rect);
     if (d.rect.some((v, i) => v !== n[i])) c.rect = [...d.rect];
     if (d.pos.some((v, i) => Math.abs(v - (r.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
@@ -1001,9 +1026,18 @@ class EditorPage {
   /** The placement fields of the NPC draft that differ from the selected NPC (the arguments of `npc_edit`). */
   private npcChanges(): NpcChange {
     const n = this.selectedNpc;
+    if (!n) return {};
+    const m = this.moverDraft;
+    const c: NpcChange = {
+      ...(m.key !== undefined ? { key: m.key } : {}),
+      ...(m.index !== undefined ? { mover: m.index } : {}),
+      ...(m.motion !== undefined ? { motion: m.motion } : {}),
+      ...(m.ai !== undefined ? { ai: m.ai } : {}),
+      ...(m.ai_state !== undefined ? { ai_state: m.ai_state } : {}),
+      ...(m.belligerence !== undefined ? { belligerence: m.belligerence } : {}),
+    };
     const d = this.npcDraft;
-    if (!n || !d) return {};
-    const c: NpcChange = {};
+    if (!d) return c;
     if (d.pos.some((v, i) => Math.abs(v - (n.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
     if (Math.abs(d.angle - n.angle) > 0.005) c.angle = d.angle;
     return c;
@@ -1011,7 +1045,10 @@ class EditorPage {
 
   private selectNpc(n: Npc): void {
     this.deleteArmed = false;
-    if (n.id !== this.selectedNpc?.id) this.npcDraft = null;
+    if (n.id !== this.selectedNpc?.id) {
+      this.npcDraft = null;
+      this.moverDraft = {};
+    }
     this.selectedNpc = n;
     this.clearObject();
     this.selectedRegion = null;
@@ -1032,6 +1069,7 @@ class EditorPage {
       const out = await this.api.npcEdit(this.worldId, n.id, c, save);
       if (save) {
         this.npcDraft = null;
+        this.moverDraft = {};
         this.areaCentre = null;
         this.setStatus(
           `saved ${n.name} (#${String(n.id)}) to the editor layer; restart the game server to see it in game`,
@@ -1629,7 +1667,10 @@ class EditorPage {
 
   private select(r: Respawn | null): void {
     this.deleteArmed = false;
-    if (r?.id !== this.selected?.id) this.draft = null;
+    if (r?.id !== this.selected?.id) {
+      this.draft = null;
+      this.spawnDraft = {};
+    }
     this.clearObject();
     this.selectedRegion = null;
     this.regionDraft = null;
@@ -1650,6 +1691,7 @@ class EditorPage {
       const out = await this.api.respawnEdit(this.worldId, r.id, c, save);
       if (save) {
         this.draft = null;
+        this.spawnDraft = {};
         this.areaCentre = null; // reload the list: the program dropped its profile and reads the layer now
         this.setStatus(
           `saved respawn #${String(r.id)} to the editor layer; restart the game server to see it in game`,
