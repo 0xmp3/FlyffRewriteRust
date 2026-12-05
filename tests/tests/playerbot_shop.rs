@@ -66,7 +66,8 @@ async fn run() -> Result<()> {
     let home = b.pos().unwrap();
     let gold0 = b.items().gold();
     // the trip itself
-    let trip = flyff_bot::playerbots::shop::visit(&mut b, &access, me).await?;
+    let town_wing = rig.server.hunting_table().town_wing().map(|w| w.item);
+    let trip = flyff_bot::playerbots::shop::visit(&mut b, &access, me, town_wing).await?;
     let pos = b.pos().unwrap();
     let heals = flyff_bot::playerbots::gear::heal_count(&b);
     let junk_left: Vec<u32> = JUNK

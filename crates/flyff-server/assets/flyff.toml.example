@@ -1212,6 +1212,11 @@
 ## Worker threads of the playerbots.
 ## Values: 1..=64. Owner: doc 60. Restart required.
 # threads = 2
+## A testing aid: every playerbot below this level is raised to it when it logs in (0 = never).
+## Above 15 a vagrant first gets its archetype's job as at the first job change; each also gets the
+## penya of the level (level x level x 100). Set it back to 0 to let them level on their own.
+## Values: 0..=120. Owner: doc 60. Restart required.
+# min_level = 0
 ## Remove every playerbot character (accounts account_prefix + 4 digits) before the server starts:
 ## they come back new at level 1. Works at EVERY start while true: set it back to false to keep
 ## them.

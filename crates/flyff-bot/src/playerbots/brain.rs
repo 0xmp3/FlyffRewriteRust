@@ -58,6 +58,11 @@ const KEEP_HEALS: i64 = 10;
 const REVIVE_WAIT_FRAMES: u64 = 60 * 10;
 /// How often the bot asks itself whether a shop visit is due (30 s).
 const SHOP_LOOK_FRAMES: u64 = 60 * 30;
+/// After a flight to another continent that failed (no penya for the wing, no shop), the next try (10 minutes).
+const TRAVEL_RETRY_FRAMES: u64 = 60 * 60 * 10;
+
+/// One flight of the travel log: the frame, the bot's level, where to, and why not when it failed.
+pub type Flight = (u64, u32, String, Option<String>);
 
 /// What the brains of one host share.
 pub struct Wits<'a> {
@@ -412,6 +417,14 @@ pub struct BrainStats {
     pub shop_bought: AtomicU64,
     /// The last trips (at most [`STUCK_LOG`]): the frame, why, and what it did.
     pub shop_log: Mutex<Vec<(u64, super::shop::Why, super::shop::Trip)>>,
+    /// Shop trips that flew to town with a Town Blinkwing.
+    pub town_wings: AtomicU64,
+    /// Flights to another continent with its Blinkwing ([`super::travel`]).
+    pub continent_moves: AtomicU64,
+    /// Flights that did not happen (no penya for the wing, no shop, the wing refused).
+    pub travel_failed: AtomicU64,
+    /// The last flights (at most [`STUCK_LOG`]): the frame, the bot's level, where to, and why not when it failed.
+    pub travel_log: Mutex<Vec<Flight>>,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -544,6 +557,8 @@ pub async fn grind(
     // the last shop visit, and when the next is looked at
     let mut last_trip: Option<u64> = None;
     let mut shop_look = 0u64;
+    // the next look at a flight to another continent
+    let mut travel_look = 0u64;
     // party mode ([`super::party`])
     let mut party = super::party::PartyMind::default();
     let mut answered_hits = b.fight().seq();
@@ -751,9 +766,13 @@ pub async fn grind(
             };
             if let Some(why) = super::shop::due(b, me, &sa.table, last_trip) {
                 last_trip = Some(b.frame());
-                let trip = super::shop::visit(b, sa, me).await?;
+                let town_wing = table.town_wing().map(|t| t.item);
+                let trip = super::shop::visit(b, sa, me, town_wing).await?;
                 if trip.shops > 0 {
                     bump(&stats.shop_trips);
+                }
+                if trip.winged {
+                    bump(&stats.town_wings);
                 }
                 if trip.failed.is_some() {
                     bump(&stats.shop_failed);
@@ -918,6 +937,40 @@ pub async fn grind(
                     bold: p.kind == Kind::Pro,
                     noise: dice.unit(),
                 };
+                // its continent has nothing of its level left and another one has: a wing there ([`super::travel`])
+                if let Some(sa) = w.shops
+                    && now >= travel_look
+                    && !super::party::in_party(b)
+                    && let Some(far) = table.pick_far(&want, &avoided, w.crowd)
+                    && let Some(g) = table.grounds.get(far)
+                {
+                    let to = table
+                        .regions
+                        .iter()
+                        .find(|r| !r.town && r.id == g.region)
+                        .map_or_else(|| format!("continent {}", g.region), |r| r.name.clone());
+                    let r = super::travel::fly_to(b, sa, table, g.region, level).await?;
+                    match &r {
+                        Ok(()) => {
+                            bump(&stats.continent_moves);
+                            tracing::info!(target: "playerbots", "{} (level {level}) flies to {to} for {} ({})", b.me().name, g.name, g.level);
+                        }
+                        Err(why) => {
+                            bump(&stats.travel_failed);
+                            travel_look = b.frame() + TRAVEL_RETRY_FRAMES;
+                            tracing::info!(target: "playerbots", "{} (level {level}) stays: no flight to {to}: {why}", b.me().name);
+                        }
+                    }
+                    if let Ok(mut log) = stats.travel_log.lock() {
+                        if log.len() >= STUCK_LOG {
+                            log.remove(0);
+                        }
+                        log.push((b.frame(), level, to, r.err()));
+                    }
+                    // picked again where it stands now
+                    picked_for = 0;
+                    continue;
+                }
                 let pick = table.pick(&want, &avoided, w.crowd);
                 ground_at.go(pick);
                 picked_for = level;

@@ -1,11 +1,12 @@
 //! The playerbots' shop visit (`Documents/Flyff/notes/playerbots.md`, "Review of the plan", items 2 and 3 of the order; the user's
 //! "bots need to hoard gear and sell at shops" and "buy food as well").
 //!
-//! **Simulated trip, real trade** (decided in session 34): the bot does not walk to town. The host moves it next to a shopkeeper
-//! (the admin API's teleport, as "return to town" does), the bot opens the shop and sells and buys **through the shop protocol of
-//! the web client** (`OpenShopWndReq`, `SellItem`, `BuyItem`), and is moved back to where it stood. So every price, tax, karma rule
-//! and the bag space are the game's own; only the walk is skipped. Later, with town life, the real walk (a Blinkwing to town, the
-//! walk to the NPC) can take the teleport's place for bots near the player.
+//! **Simulated trip, real trade** (decided in session 34): the bot does not walk to town. Far from a shop it flies to town with a
+//! **Town Blinkwing** when it carries one (the real item, cast and all: the user's choice of 2026-12-06, so players see it leave),
+//! then the host moves it next to the shopkeeper (the admin API's teleport, as "return to town" does), the bot opens the shop and
+//! sells and buys **through the shop protocol of the web client** (`OpenShopWndReq`, `SellItem`, `BuyItem`), and is moved back to
+//! where it stood (no wing leads back to a field). So every price, tax, karma rule and the bag space are the game's own; only the
+//! walks are skipped. It keeps one stack of Town Blinkwings ([`WING_LOW`], [`WING_TARGET`]) and buys more on its trips.
 //!
 //! A trip is due when the bag is nearly full, when the heals run out, or when a shop sells gear the bot may wear that beats what it
 //! wears and that it can pay; at most one every [`MIN_GAP_FRAMES`]. It sells the gear it cannot use (and, if the bag is still
@@ -32,6 +33,12 @@ pub const FOOD_TARGET: i64 = 20;
 pub const FOOD_LOW: i64 = 3;
 /// A trip to sell when fewer bag slots than this are free.
 pub const BAG_LOW: usize = 5;
+/// Town Blinkwings a bot tops up to on a trip.
+pub const WING_TARGET: i64 = 10;
+/// A trip buys town wings when the bag holds fewer than this.
+pub const WING_LOW: i64 = 5;
+/// Farther than this from the nearest shop the bot flies to town with a Town Blinkwing (when it has one).
+pub const WING_FROM_M: f32 = 120.0;
 /// The least time between two trips (5 minutes).
 pub const MIN_GAP_FRAMES: u64 = 60 * 60 * 5;
 /// A shop item without a price (`dwCost == NULL_ID`).
@@ -256,6 +263,8 @@ pub struct Trip {
     pub bought: u32,
     /// Penya after minus before.
     pub gold_delta: i64,
+    /// It flew to town with a Town Blinkwing.
+    pub winged: bool,
     /// Why it ended early, if it did.
     pub failed: Option<String>,
 }
@@ -333,7 +342,12 @@ pub async fn go(b: &mut Bot, a: &ShopAccess, world: u32, pos: Vec3) -> Result<bo
 
 /// One trip: the nearest vendor with the gear to buy (else with food, else any), the food vendor if that is another one; sells the
 /// junk at the first; back to where the bot stood.
-pub async fn visit(b: &mut Bot, a: &ShopAccess, me: Me) -> Result<Trip, BotError> {
+pub async fn visit(
+    b: &mut Bot,
+    a: &ShopAccess,
+    me: Me,
+    town_wing: Option<u32>,
+) -> Result<Trip, BotError> {
     let mut trip = Trip::default();
     let (Some(home), Some(world)) = (b.pos(), b.world().world.as_ref().map(|w| w.id)) else {
         trip.failed = Some("no position".to_owned());
@@ -352,6 +366,17 @@ pub async fn visit(b: &mut Bot, a: &ShopAccess, me: Me) -> Result<Trip, BotError
         trip.failed = Some("no shop in this world".to_owned());
         return Ok(trip);
     }
+    // far from town: the Town Blinkwing (to the nearest revival point: the town of these shops)
+    if let Some(wing) = town_wing
+        && near.first().is_some_and(|n| n.0 > WING_FROM_M)
+        && b.items.find(wing).is_some()
+    {
+        trip.winged = super::travel::use_wing(b, wing, |b| {
+            b.pos()
+                .is_some_and(|p| (p.x - home.x).hypot(p.z - home.z) > 50.0)
+        })
+        .await?;
+    }
     let gold = gold0;
     let gear_at = near
         .iter()
@@ -360,7 +385,11 @@ pub async fn visit(b: &mut Bot, a: &ShopAccess, me: Me) -> Result<Trip, BotError
         .iter()
         .find(|(_, _, v)| food_of(b, me, &v.items).is_some_and(|(_, c)| c <= gold));
     let mut stops: Vec<(Vec3, &Vendor)> = Vec::new();
-    for s in [gear_at, food_at].into_iter().flatten() {
+    // the town wings run low: the shop that sells them too
+    let wing_at = town_wing
+        .filter(|w| b.items.count_of(*w) < WING_LOW)
+        .and_then(|w| near.iter().find(|(_, _, v)| v.items.contains(&w)));
+    for s in [gear_at, food_at, wing_at].into_iter().flatten() {
         if !stops.iter().any(|(_, v)| v.key == s.2.key) {
             stops.push((s.1, s.2));
         }
@@ -426,6 +455,20 @@ pub async fn visit(b: &mut Bot, a: &ShopAccess, me: Me) -> Result<Trip, BotError
                 trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
             }
         }
+        // the town wings, from what is left after the food (at most a fifth of the penya)
+        if let Some(wing) = town_wing
+            && let Some(cost) = b.shared.item(wing).and_then(price)
+            && b.shop.find(wing).is_some()
+        {
+            let have = b.items.count_of(wing);
+            let want = (WING_TARGET - have).min(b.items.gold() / 5 / cost.max(1));
+            if have < WING_LOW && want > 0 && (have > 0 || free_slots(b) > 0) {
+                let r = b
+                    .shop_buy_item(wing, i32::try_from(want).unwrap_or(1))
+                    .await?;
+                trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
+            }
+        }
         b.shop_close().await?;
     }
     // back where it stood
@@ -434,4 +477,52 @@ pub async fn visit(b: &mut Bot, a: &ShopAccess, me: Me) -> Result<Trip, BotError
     }
     trip.gold_delta = b.items.gold() - gold0;
     Ok(trip)
+}
+
+/// Buys `count` of `item` at the nearest shopkeeper of the bot's world that sells it and leaves the bot beside it (no way back: the
+/// caller flies on). `Ok(None)` when bought; else why not.
+pub async fn buy_at(
+    b: &mut Bot,
+    a: &ShopAccess,
+    item: u32,
+    count: i32,
+) -> Result<Option<String>, BotError> {
+    let (Some(home), Some(world)) = (b.pos(), b.world().world.as_ref().map(|w| w.id)) else {
+        return Ok(Some("no position".to_owned()));
+    };
+    let mut best: Option<(f32, Vec3, String)> = None;
+    for v in a.table.vendors.iter().filter(|v| v.items.contains(&item)) {
+        if let Some(p) = place_of(b, &a.table, world, &v.key).await? {
+            let d = (p.x - home.x).hypot(p.z - home.z);
+            if best.as_ref().is_none_or(|x| d < x.0) {
+                best = Some((d, p, v.key.clone()));
+            }
+        }
+    }
+    let Some((_, at, key)) = best else {
+        return Ok(Some(format!("no shop sells item {item} in this world")));
+    };
+    if !go(b, a, world, Vec3::new(at.x + 1.5, at.y, at.z + 1.5)).await? {
+        return Ok(Some(format!("not moved to {key}")));
+    }
+    match b
+        .wait_until(Duration::from_secs(5), |b| b.find_npc(&key).is_some())
+        .await
+    {
+        Ok(_) => {}
+        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+        Err(e) => return Err(e),
+    }
+    let Some(npc) = b.find_npc(&key) else {
+        return Ok(Some(format!("{key} not in view")));
+    };
+    if !b.shop_try_open(npc.id).await? {
+        return Ok(Some(format!("the shop of {key} did not open")));
+    }
+    let before = b.items.count_of(item);
+    if b.shop.find(item).is_some() {
+        b.shop_buy_item(item, count).await?;
+    }
+    b.shop_close().await?;
+    Ok((b.items.count_of(item) <= before).then(|| format!("{key} sold no item {item}")))
 }

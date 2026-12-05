@@ -25,6 +25,10 @@ fn host(server: &TestServer) -> Result<Host> {
 }
 
 fn host_of(server: &TestServer, count: u32) -> Result<Host> {
+    host_with(server, count, 0)
+}
+
+fn host_with(server: &TestServer, count: u32, min_level: u32) -> Result<Host> {
     Ok(Host::start(HostConfig {
         addr: server.local_addr(),
         admin_token: server.admin_token()?,
@@ -36,6 +40,7 @@ fn host_of(server: &TestServer, count: u32) -> Result<Host> {
         table: std::sync::Arc::new(server.hunting_table()),
         personalities: Vec::new(),
         shops: std::sync::Arc::new(server.shop_table()),
+        min_level,
     })?)
 }
 
@@ -341,5 +346,39 @@ fn reset_removes_the_bots() {
     );
     assert!(h.stats.roster().iter().all(|(_, e)| e.level == 1));
     h.stop();
+    assert_eq!(server.shutdown(), 0);
+}
+
+/// `bots.min_level` (session 38, a testing aid): two new bots log in raised to level 20, with their archetype's job (the first
+/// job change, as at 15) and the penya of the level; the database has them so.
+#[test]
+fn min_level_raises_the_bots() {
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    let server = TestServer::start(opts).unwrap();
+    let h = host_with(&server, 2, 20).unwrap();
+    wait(90, "both bots at level 20", || {
+        let r = h.stats.roster();
+        r.len() == 2 && r.iter().all(|(_, e)| e.level >= 20)
+    })
+    .unwrap();
+    h.stop();
+    let rows: Vec<(String, u32, u32, i64)> = server
+        .persist()
+        .read_blocking(|conn| {
+            Ok(conn
+                .prepare(
+                    "SELECT c.name, c.level, c.job, c.gold FROM characters c JOIN accounts a ON a.id = c.account_id WHERE a.name LIKE 'pbot%' ORDER BY c.id",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<Result<Vec<_>, _>>()?)
+        })
+        .unwrap();
+    println!("{rows:?}");
+    assert_eq!(rows.len(), 2);
+    for (name, level, job, gold) in &rows {
+        assert!(*level >= 20, "{name}: level {level}");
+        assert!(*job != 0, "{name}: still a vagrant");
+        assert!(*gold >= 20_000, "{name}: {gold} penya");
+    }
     assert_eq!(server.shutdown(), 0);
 }

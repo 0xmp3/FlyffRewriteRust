@@ -320,6 +320,7 @@ ops_tables! {
         lean: bool = true; "true"; Any; No; "The bots' lean client sim: remote movers that stand still are not stepped (the bots' largest cost)."; "60";
         login_every_ms: u32 = 200; "200"; Int(10, 60000); No; "Time between two playerbot logins at start."; "60";
         threads: u32 = 2; "2"; Int(1, 64); No; "Worker threads of the playerbots."; "60";
+        min_level: u32 = 0; "0"; Int(0, 120); No; "A testing aid: every playerbot below this level is raised to it when it logs in (0 = never). Above 15 a vagrant first gets its archetype's job as at the first job change; each also gets the penya of the level (level x level x 100). Set it back to 0 to let them level on their own."; "60";
         reset: bool = false; "false"; Any; No; "Remove every playerbot character (accounts account_prefix + 4 digits) before the server starts: they come back new at level 1. Works at EVERY start while true: set it back to false to keep them."; "60";
     }
     "gm" GmConfig {

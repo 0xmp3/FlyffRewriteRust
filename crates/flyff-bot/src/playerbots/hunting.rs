@@ -4,8 +4,9 @@
 //!
 //! A bot picks a **ground** (the merged spawn areas of one monster) by its level, the distance, and how many bots already hunt there;
 //! a ground of a boss (a giant, a mid boss, a super monster) is never a ground, and grounds beside one weigh more. **Regions** are the
-//! continents and towns of Madrigal (`WdMadrigal.wld.cnt`): a bot walks only to grounds of its own continent (other continents need a
-//! Blinkwing, a later step).
+//! continents and towns of Madrigal (`WdMadrigal.wld.cnt`): a bot walks only to grounds of its own continent. When its continent has
+//! nothing of its level left and another one has, it flies there with that continent's Blinkwing ([`HuntingTable::pick_far`],
+//! [`super::travel`]): only continents a shop sells a wing to are reached that way.
 
 use flyff_common::defs::attribute::{RANK_BOSS, RANK_MATERIAL, RANK_MIDBOSS, RANK_SUPER};
 use flyff_sim::num::Vec3;
@@ -169,6 +170,22 @@ pub fn point_in_poly(poly: &[(i32, i32)], x: i32, z: i32) -> bool {
     counter % 2 != 0
 }
 
+/// A Blinkwing with a price (`IK2_BLINKWING`): where it leads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wing {
+    /// The item.
+    pub item: u32,
+    /// The world and spot of a wing with a destination of its own; `None` for the town wing (`IK3_TOWNBLINKWING`: the nearest
+    /// revival point).
+    pub to: Option<(u32, Vec3)>,
+    /// The continent of the destination (0: a town wing, or none).
+    pub region: u8,
+    /// The level it may be used from (`dwLimitLevel1`; 0: any).
+    pub min_level: u32,
+    /// Its price.
+    pub cost: u32,
+}
+
 /// The hunting table of one server.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HuntingTable {
@@ -178,6 +195,8 @@ pub struct HuntingTable {
     pub bosses: Vec<Boss>,
     /// Madrigal's continents and towns.
     pub regions: Vec<Region>,
+    /// The Blinkwings with a price: the town wing and the wings to a continent.
+    pub wings: Vec<Wing>,
 }
 
 /// Grounds closer than this to a boss's area weigh more (a giant walks about its area and is always hostile).
@@ -249,57 +268,115 @@ impl HuntingTable {
             .filter(move |b| b.world == world && b.area.dist(p) <= m)
     }
 
+    /// The town wing (the cheapest), if a shop sells one.
+    pub fn town_wing(&self) -> Option<&Wing> {
+        self.wings
+            .iter()
+            .filter(|w| w.to.is_none())
+            .min_by_key(|w| w.cost)
+    }
+
+    /// The wing to the continent `region` that a bot of `level` may use (the cheapest).
+    pub fn wing_to(&self, region: u8, level: u32) -> Option<&Wing> {
+        self.wings
+            .iter()
+            .filter(|w| region != 0 && w.region == region && w.to.is_some() && w.min_level <= level)
+            .min_by_key(|w| w.cost)
+    }
+
+    /// The best ground of a fitting level among the grounds `region_ok` allows, with its score (see [`Self::pick`]).
+    fn fitting(
+        &self,
+        w: &Want,
+        avoid: &[usize],
+        crowd: &GroundUse,
+        region_ok: impl Fn(u8) -> bool,
+    ) -> Option<(usize, f32)> {
+        self.grounds
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| {
+                g.world == w.world
+                    && region_ok(g.region)
+                    && !avoid.contains(i)
+                    && (w.bold || !g.aggressive || g.level <= w.level)
+                    && g.level <= w.level + w.margin
+                    && g.level + w.below >= w.level
+            })
+            .map(|(i, g)| (i, self.score(w, crowd, i, g)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    fn score(&self, w: &Want, crowd: &GroundUse, i: usize, g: &Ground) -> f32 {
+        let lvl = (i64::from(g.level) - (i64::from(w.level) + i64::from(w.ideal))).abs() as f32;
+        let d = g.area.dist(w.from) / 200.0;
+        let room = (g.count / 4).max(1);
+        let crowd = crowd.on(i).saturating_sub(room) as f32 * 2.0;
+        let boss = if self
+            .bosses_near(g.world, g.area.centre(), BOSS_NEAR_M)
+            .next()
+            .is_some()
+        {
+            BOSS_WEIGHT
+        } else {
+            0.0
+        };
+        lvl + d + crowd + boss + w.noise * 1.5
+    }
+
     /// The ground a bot of `w` goes to: in its world and on its continent, the monster's level fits (at most `margin` above the
     /// bot's, at most `below` below: the game's EXP falls fast below the own level), not in `avoid`. The best by a score of level
     /// (each level away from the level the bot likes best, `ideal`, costs one), distance (200 m count as a level), crowding (bots beyond a
     /// quarter of the monsters there) and bosses near. When no ground of a fitting level is on the continent, the strongest one
-    /// below the level is taken (a bot that has outlevelled its island still hunts).
+    /// below the level is taken (a bot that has outlevelled its island still hunts; [`Self::pick_far`] says whether to fly on).
     pub fn pick(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
         let here = self.continent_of(w.world, w.from).map(|r| r.id);
-        let usable = |i: usize, g: &Ground| {
-            g.world == w.world
-                && here.is_none_or(|c| g.region == c)
-                && !avoid.contains(&i)
-                && (w.bold || !g.aggressive || g.level <= w.level)
-        };
-        let score = |i: usize, g: &Ground| {
-            let lvl = (i64::from(g.level) - (i64::from(w.level) + i64::from(w.ideal))).abs() as f32;
-            let d = g.area.dist(w.from) / 200.0;
-            let room = (g.count / 4).max(1);
-            let crowd = crowd.on(i).saturating_sub(room) as f32 * 2.0;
-            let boss = if self
-                .bosses_near(g.world, g.area.centre(), BOSS_NEAR_M)
-                .next()
-                .is_some()
-            {
-                BOSS_WEIGHT
-            } else {
-                0.0
-            };
-            lvl + d + crowd + boss + w.noise * 1.5
-        };
-        let best = self
-            .grounds
-            .iter()
-            .enumerate()
-            .filter(|(i, g)| {
-                usable(*i, g) && g.level <= w.level + w.margin && g.level + w.below >= w.level
+        let own = |r: u8| here.is_none_or(|c| r == c);
+        self.fitting(w, avoid, crowd, own)
+            .map(|(i, _)| i)
+            .or_else(|| {
+                // outlevelled: the strongest below, nearest first among equals
+                self.grounds
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, g)| {
+                        g.world == w.world
+                            && own(g.region)
+                            && !avoid.contains(i)
+                            && (w.bold || !g.aggressive || g.level <= w.level)
+                            && g.level <= w.level
+                    })
+                    .max_by(|(_, a), (_, b)| {
+                        a.level
+                            .cmp(&b.level)
+                            .then(b.area.dist(w.from).total_cmp(&a.area.dist(w.from)))
+                    })
+                    .map(|(i, _)| i)
             })
-            .min_by(|(i, a), (j, b)| score(*i, a).total_cmp(&score(*j, b)))
-            .map(|(i, _)| i);
-        best.or_else(|| {
-            // outlevelled: the strongest below, nearest first among equals
-            self.grounds
-                .iter()
-                .enumerate()
-                .filter(|(i, g)| usable(*i, g) && g.level <= w.level)
-                .max_by(|(_, a), (_, b)| {
-                    a.level
-                        .cmp(&b.level)
-                        .then(b.area.dist(w.from).total_cmp(&a.area.dist(w.from)))
-                })
-                .map(|(i, _)| i)
-        })
+    }
+
+    /// A ground on another continent, for a bot whose own continent has none of a fitting level left (it outlevelled Flaris):
+    /// the best one on a continent a wing leads to that the bot may use, scored as [`Self::pick`] does from where the wing lands.
+    /// `None` while the own continent still has a fitting ground, or outside a continent.
+    pub fn pick_far(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
+        let here = self.continent_of(w.world, w.from)?.id;
+        if self.fitting(w, avoid, crowd, |r| r == here).is_some() {
+            return None;
+        }
+        self.wings
+            .iter()
+            .filter(|g| g.region != here && g.region != 0 && g.min_level <= w.level)
+            .filter_map(|wing| {
+                let (world, at) = wing.to?;
+                let from = Want {
+                    world,
+                    from: at,
+                    ..*w
+                };
+                self.fitting(&from, avoid, crowd, |r| r == wing.region)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
     }
 }
 
@@ -470,6 +547,7 @@ mod tests {
             grounds: vec![near, far],
             bosses: vec![],
             regions: vec![square(1, -10), square(2, 1200)],
+            wings: vec![],
         };
         assert_eq!(
             t.continent_of(MADRIGAL, Vec3::new(0.0, 0.0, 20.0))
@@ -479,5 +557,48 @@ mod tests {
         // the level-5 ground is on the other continent: the bot stays and takes the strongest it has below its level... none (12 > 5)
         assert_eq!(t.pick(&want(5), &[], &GroundUse::default()), None);
         assert_eq!(t.pick(&want(12), &[], &GroundUse::default()), Some(0));
+    }
+
+    #[test]
+    fn a_wing_to_the_next_continent() {
+        let square = |id: u8, x: i32| Region {
+            id,
+            name: format!("c{id}"),
+            town: false,
+            poly: vec![(x, -100), (x + 1000, -100), (x + 1000, 1000), (x, 1000)],
+        };
+        let mut low = ground(0.0, 5, 8);
+        low.region = 1;
+        let mut high = ground(1500.0, 20, 8);
+        high.region = 2;
+        let wing = |min_level| Wing {
+            item: 7,
+            to: Some((MADRIGAL, Vec3::new(1300.0, 0.0, 20.0))),
+            region: 2,
+            min_level,
+            cost: 800,
+        };
+        let mut t = HuntingTable {
+            grounds: vec![low, high],
+            bosses: vec![],
+            regions: vec![square(1, -10), square(2, 1200)],
+            wings: vec![wing(0)],
+        };
+        let c = GroundUse::default();
+        assert_eq!(
+            t.pick_far(&want(5), &[], &c),
+            None,
+            "its own continent fits"
+        );
+        assert_eq!(
+            t.pick_far(&want(20), &[], &c),
+            Some(1),
+            "outlevelled: the wing"
+        );
+        assert_eq!(t.pick(&want(20), &[], &c), Some(0), "pick stays at home");
+        t.wings = vec![wing(25)];
+        assert_eq!(t.pick_far(&want(20), &[], &c), None, "the wing's level");
+        t.wings.clear();
+        assert_eq!(t.pick_far(&want(20), &[], &c), None, "no wing: it stays");
     }
 }

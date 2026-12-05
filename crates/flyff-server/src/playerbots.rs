@@ -2,10 +2,11 @@
 //! "Plan for session 32"), and the shopkeepers. Same code for both profiles: each profile's own data gives its own tables.
 
 use flyff_bot::playerbots::hunting::{
-    Area, Boss, Ground, HuntingTable, MADRIGAL, Region, is_boss_class, is_left_alone_class,
+    Area, Boss, Ground, HuntingTable, MADRIGAL, Region, Wing, is_boss_class, is_left_alone_class,
     point_in_poly,
 };
 use flyff_common::defs::define::OT_MOVER;
+use flyff_common::defs::itemkind::{IK1_CHARGED, IK2_BLINKWING, IK3_BLINKWING, IK3_TOWNBLINKWING};
 use flyff_data::GameData;
 use flyff_sim::num::Vec3;
 
@@ -158,7 +159,57 @@ pub fn hunting_table(data: &GameData) -> HuntingTable {
     });
     t.grounds = grounds;
     t.bosses = bosses;
+    t.wings = wings(data, &t);
     t
+}
+
+/// The Blinkwings with a price (a shop can sell them): the town wing and the wings with a destination of their own, with the
+/// continent they lead to. The wings without a price (v6: Darkon 1 and 3, the dungeons) are never for sale, so the bots do not use
+/// them; nor the escape wing of the cash shop.
+fn wings(data: &GameData, t: &HuntingTable) -> Vec<Wing> {
+    let mut out: Vec<Wing> = data
+        .items
+        .iter()
+        .filter_map(|(_, p)| {
+            // the escape wing (a cash item, `IK1_CHARGED`) is no shop's
+            if p.item_kind2 != IK2_BLINKWING
+                || p.item_kind1 == IK1_CHARGED
+                || p.cost == 0
+                || p.cost == u32::MAX
+            {
+                return None;
+            }
+            let min_level = if p.limit_level1 == u32::MAX {
+                0
+            } else {
+                p.limit_level1
+            };
+            if p.item_kind3 == IK3_TOWNBLINKWING {
+                return Some(Wing {
+                    item: p.id,
+                    to: None,
+                    region: 0,
+                    min_level,
+                    cost: p.cost,
+                });
+            }
+            if p.item_kind3 != IK3_BLINKWING || p.weapon_type == 0 || p.weapon_type == u32::MAX {
+                return None;
+            }
+            let [x, y, z, _] = p.item_atk_order;
+            let at = Vec3::new(x as f32, y as f32, z as f32);
+            let region = t.continent_of(p.weapon_type, at).map_or(0, |r| r.id);
+            Some(Wing {
+                item: p.id,
+                to: Some((p.weapon_type, at)),
+                region,
+                min_level,
+                cost: p.cost,
+            })
+        })
+        .collect();
+    out.sort_by_key(|w| w.item);
+    out
 }
 
 /// The shopkeepers of `data` for the bots' shop visits ([`flyff_bot::playerbots::shop`]): every NPC definition with a penya shop

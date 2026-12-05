@@ -743,6 +743,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         table: std::sync::Arc::new(crate::playerbots::hunting_table(&server.data())),
         personalities,
         shops: std::sync::Arc::new(crate::playerbots::shop_table(&server.data())),
+        min_level: b.min_level,
     });
     match host {
         Ok(h) => Some(h),

@@ -161,3 +161,56 @@ pub async fn change(
     .await?;
     Ok(())
 }
+
+/// Sets the level of `character` (its job stays; the admin edit's `init_level`, as the GM's `/level`). Above 15 it must have a job.
+pub async fn set_level(addr: SocketAddr, token: &str, character: u32, level: u32) -> Result<()> {
+    let edit = serde_json::json!({
+        "body": { "character": character, "edit": { "level": { "level": level } } },
+        "reason": { "text": "playerbot: bots.min_level" },
+    });
+    let answer = admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &edit,
+        &idem("level", character),
+    )
+    .await?;
+    let ok = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
+        == Some(1);
+    if !ok {
+        bail!("the level was refused: {answer}");
+    }
+    Ok(())
+}
+
+/// Penya for `character` (named `name`).
+pub async fn grant_gold(
+    addr: SocketAddr,
+    token: &str,
+    character: u32,
+    name: &str,
+    gold: u64,
+) -> Result<()> {
+    let grant = serde_json::json!({
+        "body": {
+            "recipients": { "characters": [character] },
+            "items": [],
+            "gold": gold,
+            "mode": "auto",
+        },
+        "reason": { "text": "playerbot: the penya of its level (bots.min_level)" },
+        "confirm": name,
+    });
+    admin_post(
+        addr,
+        token,
+        "/admin/api/grants/v2",
+        &grant,
+        &idem("gold", character),
+    )
+    .await?;
+    Ok(())
+}

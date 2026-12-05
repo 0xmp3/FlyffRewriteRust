@@ -15,6 +15,7 @@ pub mod path;
 pub mod shop;
 pub mod skills;
 pub mod store;
+pub mod travel;
 
 use crate::bot::assets::BotShared;
 use crate::bot::{Bot, BotConfig, BotErrorKind, CharSpec, LeaveMode, session};
@@ -49,6 +50,8 @@ pub struct HostConfig {
     pub personalities: Vec<names::Personality>,
     /// The shopkeepers (`flyff_server::playerbots::shop_table`); empty: no shop visits.
     pub shops: Arc<shop::ShopTable>,
+    /// `bots.min_level`: a bot below this level is raised to it when it logs in (0: never). A testing aid ([`raise`]).
+    pub min_level: u32,
 }
 
 /// What all bots of the host have done.
@@ -299,6 +302,17 @@ async fn session_once(
     }
     let slot = b.ensure_character().await?;
     b.enter_world().await?;
+    if cfg.min_level > b.fight().vitals.level {
+        let from = b.fight().vitals.level;
+        match raise(cfg, &mut b, slot.id_player, &slot.name, &p).await {
+            Ok(()) => {
+                tracing::info!(target: "playerbots", "{account} ({}): raised from level {from} to {} (bots.min_level)", slot.name, cfg.min_level)
+            }
+            Err(e) => {
+                tracing::warn!(target: "playerbots", "{account}: not raised to level {}: {e:#}", cfg.min_level)
+            }
+        }
+    }
     if let Ok(mut r) = stats.roster.lock() {
         r.insert(
             i,
@@ -370,5 +384,47 @@ async fn session_once(
     stats.set(i, |e| e.online = false);
     r?;
     let _ = b.leave(LeaveMode::Quit).await;
+    Ok(())
+}
+
+/// The penya a bot raised to `level` gets: about what a player has picked up by then (`level`² x 100: 40 000 at 20), so that it can
+/// pay its food, gear and wings.
+pub fn gold_for_level(level: u32) -> u64 {
+    u64::from(level) * u64::from(level) * 100
+}
+
+/// `bots.min_level` (a testing aid, the user, 2026-12-06): raises the bot to the level through the admin API. Above the first job
+/// level a vagrant first gets its job as at 15 (the same change, reset and reward as [`jobs::change`]); then the level, its penya
+/// ([`gold_for_level`]), and the bot spends its stat points and goes shopping for food and gear as it plays.
+async fn raise(
+    cfg: &HostConfig,
+    b: &mut Bot,
+    character: u32,
+    name: &str,
+    p: &names::Personality,
+) -> anyhow::Result<()> {
+    let target = cfg.min_level;
+    let from = b.fight().vitals.level;
+    if target > jobs::FIRST_JOB_LEVEL && b.skills().job == 0 {
+        if from < jobs::FIRST_JOB_LEVEL {
+            jobs::set_level(cfg.addr, &cfg.admin_token, character, jobs::FIRST_JOB_LEVEL).await?;
+        }
+        jobs::change(cfg.addr, &cfg.admin_token, character, name, p.archetype).await?;
+    }
+    jobs::set_level(cfg.addr, &cfg.admin_token, character, target).await?;
+    jobs::grant_gold(
+        cfg.addr,
+        &cfg.admin_token,
+        character,
+        name,
+        gold_for_level(target).saturating_sub(gold_for_level(from)),
+    )
+    .await?;
+    // the new level and the points reach the bot
+    let _ = b
+        .wait_until(Duration::from_secs(10), |b| {
+            b.fight().vitals.level >= target
+        })
+        .await;
     Ok(())
 }
