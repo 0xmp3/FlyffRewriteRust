@@ -25,6 +25,23 @@ fn kind_prop() -> Value {
     json!({"type": "string", "enum": ["object", "sfx"], "description": "object (the land's nObj table, default) or sfx (its static effects, `table: sfx` in point / area)."})
 }
 
+fn opt_u32(a: &Value, k: &str) -> Result<Option<u32>> {
+    opt_int(a, k)?
+        .map(|v| u32::try_from(v).map_err(|_| anyhow!("`{k}` is out of range")))
+        .transpose()
+}
+
+fn u32_pair(a: &Value, k: &str) -> Result<Option<(u32, u32)>> {
+    int_array::<2>(a, k)?
+        .map(|[lo, hi]| -> Result<(u32, u32)> {
+            Ok((
+                u32::try_from(lo).map_err(|_| anyhow!("`{k}` is out of range"))?,
+                u32::try_from(hi).map_err(|_| anyhow!("`{k}` is out of range"))?,
+            ))
+        })
+        .transpose()
+}
+
 fn land_ordinal(a: &Value) -> Result<((u16, u16), usize)> {
     let land = int_array::<2>(a, "land")?.ok_or_else(|| anyhow!("`land` [x, z] is required"))?;
     let land = (
@@ -115,7 +132,7 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "respawn_edit",
-            "description": "Change one monster / item / ctrl respawn of a world's .rgn: position, count, respawn time, aggressive count or the spawn rect. `id` is the respawn's id from point, area or find. Without save=true it is a dry run: the answer shows the line before and after, the values and warnings, and writes nothing. With save=true the file goes to the profile's editor layer (<home>/editor/main/data; the original data never changes; the replaced version is kept under history/). Only the changed numbers of that one line change. The game server reads the layer at start: restart it to see the edit in game.",
+            "description": "Change one monster / item / ctrl respawn of a world's .rgn: position, count, respawn time, aggressive count, the spawn rect, the monster (`index`), the day / hour / item ranges, and on respawn4+ lines (V15; every v6 line is respawn3) the starting AI state and angle. `id` is the respawn's id from point, area or find. Without save=true it is a dry run: the answer shows the line before and after, the values and warnings, and writes nothing. With save=true the file goes to the profile's editor layer (<home>/editor/main/data; the original data never changes; the replaced version is kept under history/). Only the changed numbers of that one line change. The game server reads the layer at start: restart it to see the edit in game.",
             "inputSchema": {"type": "object", "required": ["id"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "id": {"type": "integer", "description": "The respawn's id (its place in the .rgn) from point, area or find."},
@@ -124,6 +141,12 @@ pub fn tool_list() -> Value {
                 "time": {"type": "integer", "description": "Respawn time in seconds."},
                 "aggressive": {"type": "integer", "description": "How many of them attack first (m_nMaxAttackNum)."},
                 "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Spawn area [x1, z1, x2, z2] in world metres."},
+                "index": {"type": "integer", "description": "Another monster (item, ctrl) index for the line (MI_*)."},
+                "day": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[min, max] game day of the month it spawns on (1..30; respawn2+)."},
+                "hour": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[min, max] game hour it spawns in (1..24; respawn2+)."},
+                "item": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[min, max] items per spawn (item lines; respawn2+)."},
+                "ai_state": {"type": "integer", "description": "Starting AI state (respawn4+ only; AIMonster.cpp: 1 INIT, 2 IDLE, 3 WANDER, 4 PURSUE, 5 EVADE, 6 RUNAWAY, 7 RAGE, 8 STAND, 9 PATROL, 10 RAGE_PATROL; 8 and 9 pin a one-monster line to its position and angle)."},
+                "angle": {"type": "number", "description": "Yaw of a pinned one-monster line (respawn4+ only)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -223,6 +246,12 @@ pub fn tool_list() -> Value {
                 "id": {"type": "integer", "description": "The NPC's or ctrl's id (its place in the .dyo) from point, area or find."},
                 "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres (y: the height it stands at)."},
                 "angle": {"type": "number", "description": "Yaw in degrees (0 to 360)."},
+                "key": {"type": "string", "description": "Mover: the character.inc key (who the NPC is: name, dialog, shop)."},
+                "mover": {"type": "integer", "description": "Mover: the mover prop (MI_*, its body)."},
+                "motion": {"type": "integer", "description": "Mover: the start motion (MTI_*; 0xFFFFFFFF or 0 = none). Our server ignores it (the original's InitMotion)."},
+                "ai": {"type": "integer", "description": "Mover: the AI interface (AII_*: 0 NONE, 1 MOVER, 2 MONSTER, 3 HUMAN, 4 CLOCKWORKS, 5 PET ...). Our server ignores it: a .dyo mover is always an NPC."},
+                "ai_state": {"type": "integer", "description": "Mover: the AI interface's state (dwAI2). Our server ignores it."},
+                "belligerence": {"type": "integer", "description": "Mover: BELLI_* (1 PEACEFUL ... 13 RANGE). Our server uses it (a peaceful NPC cannot be attacked)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -382,6 +411,16 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                     .transpose()?,
                 max_attack_num: to_i32("aggressive")?,
                 rect: int_array::<4>(a, "rect")?,
+                index: opt_int(a, "index")?
+                    .map(|v| u32::try_from(v).map_err(|_| anyhow!("`index` is out of range")))
+                    .transpose()?,
+                day: u32_pair(a, "day")?,
+                hour: u32_pair(a, "hour")?,
+                item: u32_pair(a, "item")?,
+                ai_state: opt_int(a, "ai_state")?
+                    .map(|v| u32::try_from(v).map_err(|_| anyhow!("`ai_state` is out of range")))
+                    .transpose()?,
+                angle: opt_num(a, "angle"),
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
@@ -593,6 +632,12 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                     None
                 },
                 angle: opt_num(a, "angle"),
+                key: a.get("key").and_then(Value::as_str).map(str::to_owned),
+                mover: opt_u32(a, "mover")?,
+                motion: opt_u32(a, "motion")?,
+                ai: opt_u32(a, "ai")?,
+                ai_state: opt_u32(a, "ai_state")?,
+                belligerence: opt_u32(a, "belligerence")?,
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::npc_edit(t, profile, &world, id, e, save)?));

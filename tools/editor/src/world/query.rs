@@ -166,6 +166,17 @@ pub(crate) fn respawn_json(pd: &ProfileData, id: usize, r: &RespawnDef) -> Value
     if r.max_attack_num > 0 {
         o["aggressive"] = json!(r.max_attack_num);
     }
+    // the fields of the editor's Spawn tab
+    o["version"] = json!(r.version);
+    if r.version >= 2 {
+        o["day"] = json!([r.day.0, r.day.1]);
+        o["hour"] = json!([r.hour.0, r.hour.1]);
+        o["item"] = json!([r.item.0, r.item.1]);
+    }
+    if r.version >= 4 {
+        o["ai_state"] = json!(r.ai_state);
+        o["angle"] = json!(r2(r.angle));
+    }
     o
 }
 
@@ -280,14 +291,26 @@ fn dyo_json(pd: &ProfileData, f: &FolderView, i: usize, from: Option<(f32, f32)>
 fn dyo_short(pd: &ProfileData, f: &FolderView, i: usize, from: (f32, f32)) -> Value {
     let r = &f.dyo.records[i];
     let pos = r.base.absolute_position(None);
-    json!({
+    let mut v = json!({
         "id": i,
         "name": dyo_name(pd, f, i),
         "type": if r.mover().is_some() { "npc" } else { type_name(r.obj_type) },
         "pos": v3(pos),
         "angle": r2(r.base.angle),
         "dist": r2(dist2([pos[0], pos[2]], [from.0, from.1])),
-    })
+    });
+    // the words of the editor's Mover tab
+    if let Some(m) = r.mover() {
+        v["mover"] = json!({
+            "key": String::from_utf8_lossy(m.character_key.as_bytes()),
+            "index": r.base.index,
+            "motion": r.base.motion,
+            "ai": r.base.ai_interface,
+            "ai_state": r.base.ai2,
+            "belligerence": m.belligerence,
+        });
+    }
+    v
 }
 
 /// Describes a ray hit, with the static object it belongs to. `with_dist`: the hit's distance from the ray's

@@ -9,7 +9,7 @@ use super::WorldTools;
 use anyhow::{Context, Result, anyhow, bail};
 use flyff_common::defs::define::OT_MOVER;
 use flyff_formats::lnd::{LandOptions, LandView, LayerMode};
-use flyff_formats::objects::{OLD_MPU, ObjRecord, Placement};
+use flyff_formats::objects::{OLD_MPU, ObjExt, ObjRecord, Placement};
 pub use flyff_formats::world_text::rgn_patch::{RegionEdit, RespawnEdit};
 use flyff_formats::world_text::rgn_patch::{
     line_text, patch_region_line, patch_respawn_line, replace_line,
@@ -38,13 +38,33 @@ pub fn parse_rgn_bytes(bytes: &[u8], file: &str) -> (RgnFile, RgnSpans) {
 }
 
 fn respawn_summary(r: &RespawnDef) -> Value {
-    json!({
+    let mut v = json!({
+        "index": r.index,
         "pos": r.pos,
         "max_count": r.max_count,
         "respawn_s": r.time_s,
         "aggressive": r.max_attack_num,
         "rect": r.rect,
-    })
+    });
+    if r.version >= 2 {
+        v["day"] = json!([r.day.0, r.day.1]);
+        v["hour"] = json!([r.hour.0, r.hour.1]);
+        v["item"] = json!([r.item.0, r.item.1]);
+    }
+    if r.version >= 4 {
+        v["ai_state"] = json!(r.ai_state);
+        v["angle"] = json!(r.angle);
+    }
+    v
+}
+
+fn type_word(t: u32) -> &'static str {
+    match t {
+        OT_MOVER => "monster",
+        flyff_common::defs::define::OT_ITEM => "item",
+        flyff_common::defs::define::OT_CTRL => "ctrl",
+        _ => "object",
+    }
 }
 
 fn close(a: f32, b: f32) -> bool {
@@ -85,7 +105,9 @@ pub fn respawn_edit(
     save: bool,
 ) -> Result<Value> {
     if edit.is_empty() {
-        bail!("nothing to change: give pos, count, time, aggressive or rect");
+        bail!(
+            "nothing to change: give pos, count, time, aggressive, rect, index, day, hour, item, ai_state or angle"
+        );
     }
     let pd = t.profile(profile)?;
     let layer = pd
@@ -179,6 +201,47 @@ pub fn respawn_edit(
         && a < 0
     {
         bail!("aggressive count {a} is negative");
+    }
+    if let Some(i) = edit.index {
+        let known = match old.obj_type {
+            OT_MOVER => pd.game.movers.get(i).is_some(),
+            flyff_common::defs::define::OT_ITEM => pd.game.items.get(i).is_some(),
+            flyff_common::defs::define::OT_CTRL => pd.game.ctrls.get(i).is_some(),
+            _ => true,
+        };
+        if !known {
+            bail!(
+                "index {i} is not a known {} of this profile",
+                type_word(old.obj_type)
+            );
+        }
+    }
+    for (name, range, max) in [("day", edit.day, 30), ("hour", edit.hour, 24)] {
+        if let Some((lo, hi)) = range {
+            if lo > hi {
+                bail!("{name} range {lo}..{hi}: the first is above the second");
+            }
+            if lo < 1 || hi > max {
+                warnings.push(format!(
+                    "{name} range {lo}..{hi}: the data uses 1..{max}; outside it the line may never spawn"
+                ));
+            }
+        }
+    }
+    if let Some((lo, hi)) = edit.item
+        && lo > hi
+    {
+        bail!("item range {lo}..{hi}: the first is above the second");
+    }
+    if let Some(s) = edit.ai_state
+        && !(1..=10).contains(&s)
+    {
+        warnings.push(format!("AI state {s}: AIMonster knows 1 to 10"));
+    }
+    if let Some(a) = edit.angle
+        && !a.is_finite()
+    {
+        bail!("angle {a} is not a number");
     }
     if let Some(p) = edit.pos
         && (p[0] < 0.0 || p[2] < 0.0 || p[0] > size[0] as f32 || p[2] > size[1] as f32)
@@ -328,15 +391,69 @@ pub fn layer_tool(
     }
 }
 
-/// What `npc_edit` changes of a `.dyo` record: the world position and / or the yaw in degrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// What `npc_edit` changes of a `.dyo` record: the world position and / or the yaw in degrees, and for a mover
+/// the words the original reads into it (`CObj::Read`, `CMover::Read`; src:_Common/Obj.cpp:476-515,
+/// Mover.cpp:2906): the character key, the mover prop (`m_dwIndex`), the start motion (`m_dwMotion`,
+/// `InitMotion`), the AI interface and its state (`SetAIInterface(dwAIInterface, dwAI2)`, world server only) and
+/// the belligerence (`m_dwBelligerence`).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlacementEdit {
     pub pos: Option<[f32; 3]>,
     pub angle: Option<f32>,
+    pub key: Option<String>,
+    pub mover: Option<u32>,
+    pub motion: Option<u32>,
+    pub ai: Option<u32>,
+    pub ai_state: Option<u32>,
+    pub belligerence: Option<u32>,
+}
+
+impl PlacementEdit {
+    fn has_props(&self) -> bool {
+        self.key.is_some()
+            || self.mover.is_some()
+            || self.motion.is_some()
+            || self.ai.is_some()
+            || self.ai_state.is_some()
+            || self.belligerence.is_some()
+    }
+}
+
+/// Offsets inside a `.dyo` mover record (from its type word): `m_dwIndex`, `dwMotion`, `dwAIInterface`, `dwAI2`,
+/// the character key (`char[32]`) and `m_dwBelligerence`.
+const REC_INDEX_AT: usize = 48;
+const REC_MOTION_AT: usize = 52;
+const REC_AI_AT: usize = 56;
+const REC_AI2_AT: usize = 60;
+const MOVER_KEY_AT: usize = 160;
+const MOVER_BELLI_AT: usize = 192;
+
+/// Writes `v` at `at + off` of `buf` and records the range.
+fn put_u32(
+    buf: &mut [u8],
+    at: usize,
+    off: usize,
+    v: u32,
+    fields: &mut Vec<std::ops::Range<usize>>,
+) -> Result<()> {
+    buf.get_mut(at + off..at + off + 4)
+        .ok_or_else(|| anyhow!("the record is cut off"))?
+        .copy_from_slice(&v.to_le_bytes());
+    fields.push(at + off..at + off + 4);
+    Ok(())
 }
 
 fn placement_summary(r: &ObjRecord) -> Value {
-    json!({"pos": r.base.absolute_position(None), "angle": r.base.angle})
+    let mut v = json!({"pos": r.base.absolute_position(None), "angle": r.base.angle});
+    if let Some(m) = r.mover() {
+        v["key"] = json!(String::from_utf8_lossy(m.character_key.as_bytes()));
+        v["mover"] = json!(r.base.index);
+        v["motion"] = json!(r.base.motion);
+        v["ai"] = json!(r.base.ai_interface);
+        v["ai_state"] = json!(r.base.ai2);
+        v["belligerence"] = json!(m.belligerence);
+    }
+    v
 }
 
 /// Moves or turns record `id` (its place in the world's `.dyo`: an NPC or a ctrl, as `point` / `area` / `find`
@@ -351,8 +468,10 @@ pub fn npc_edit(
     edit: PlacementEdit,
     save: bool,
 ) -> Result<Value> {
-    if edit.pos.is_none() && edit.angle.is_none() {
-        bail!("nothing to change: give pos or angle");
+    if edit.pos.is_none() && edit.angle.is_none() && !edit.has_props() {
+        bail!(
+            "nothing to change: give pos, angle, key, mover, motion, ai, ai_state or belligerence"
+        );
     }
     let pd = t.profile(profile)?;
     let layer = pd
@@ -416,24 +535,83 @@ pub fn npc_edit(
         let p = keep_unmoved_axes(p, old.base.absolute_position(None));
         [p[0] / OLD_MPU, p[1], p[2] / OLD_MPU]
     });
-    let new_bytes =
+    let mut new_bytes =
         patch_dyo_placement(&bytes, at, angle, stored).map_err(|e| anyhow!("{path}: {e}"))?;
+    let mut prop_fields: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut want_props = old.clone();
+    if edit.has_props() {
+        if old.obj_type != OT_MOVER {
+            bail!(
+                "record {id} is not a mover: key, mover, motion, AI and belligerence are mover fields"
+            );
+        }
+        let f = &mut prop_fields;
+        if let Some(m) = edit.mover {
+            if pd.game.movers.get(m).is_none() {
+                bail!("mover {m} is not a known mover of this profile");
+            }
+            put_u32(&mut new_bytes, at, REC_INDEX_AT, m, f)?;
+            want_props.base.index = m;
+        }
+        if let Some(v) = edit.motion {
+            put_u32(&mut new_bytes, at, REC_MOTION_AT, v, f)?;
+            want_props.base.motion = v;
+        }
+        if let Some(v) = edit.ai {
+            put_u32(&mut new_bytes, at, REC_AI_AT, v, f)?;
+            want_props.base.ai_interface = v;
+        }
+        if let Some(v) = edit.ai_state {
+            put_u32(&mut new_bytes, at, REC_AI2_AT, v, f)?;
+            want_props.base.ai2 = v;
+        }
+        if let Some(v) = edit.belligerence {
+            put_u32(&mut new_bytes, at, MOVER_BELLI_AT, v, f)?;
+            if let ObjExt::Mover(m) = &mut want_props.ext {
+                m.belligerence = v;
+            }
+        }
+        if let Some(k) = &edit.key {
+            let k = k.trim();
+            if !k.is_ascii() || k.len() > 31 {
+                bail!("character key {k:?}: plain ASCII, at most 31 characters");
+            }
+            if !k.is_empty() && pd.game.npc(k).is_none() {
+                warnings.push(format!(
+                    "character key {k:?} is not in character.inc: the game places no NPC for it"
+                ));
+            }
+            // the key's own 32 bytes, zero-padded (the record's other bytes stay)
+            let mut field = [0u8; 32];
+            field[..k.len()].copy_from_slice(k.as_bytes());
+            new_bytes
+                .get_mut(at + MOVER_KEY_AT..at + MOVER_KEY_AT + 32)
+                .ok_or_else(|| anyhow!("{path}: record {id} is cut off"))?
+                .copy_from_slice(&field);
+            f.push(at + MOVER_KEY_AT..at + MOVER_KEY_AT + 32);
+            if let ObjExt::Mover(m) = &mut want_props.ext {
+                m.character_key =
+                    flyff_formats::raw::RawStr(k.as_bytes().to_vec().into_boxed_slice());
+            }
+        }
+    }
 
     // The check: the same records, only this one's yaw and position as asked; no byte outside those fields.
     let after = flyff_formats::dyo::parse(&new_bytes)
         .map_err(|e| anyhow!("internal check failed: the patched {path} does not parse: {e}"))?
         .value;
-    let mut want = old.clone();
+    let mut want = want_props;
     if let Some(a) = angle {
         want.base.angle = a;
     }
     if let Some(s) = stored {
         want.base.pos_stored = s;
     }
-    let fields = [
+    let mut fields = vec![
         at + DYO_ANGLE_AT..at + DYO_ANGLE_AT + 4,
         at + DYO_POS_AT..at + DYO_POS_AT + 12,
     ];
+    fields.extend(prop_fields);
     let outside_same = bytes.len() == new_bytes.len()
         && bytes
             .iter()
