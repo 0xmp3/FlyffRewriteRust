@@ -292,14 +292,15 @@ pub fn patch_respawn_ctrl_line(
         return Err(PatchError::NotARespawnLine(line.to_owned()));
     }
     let first = toks.len() - n;
-    let (ma, mb) = toks[first - 1];
+    let bad = || PatchError::NotARespawnLine(line.to_owned());
+    let &(ma, mb) = toks.get(first - 1).ok_or_else(bad)?;
     if &line[ma..mb] != if extended { "2" } else { "1" } {
         return Err(PatchError::NotARespawnLine(line.to_owned()));
     }
     let mut out = String::with_capacity(line.len() + 16);
     let mut at = 0;
     for (k, (&o, &w)) in before.iter().zip(&after).enumerate() {
-        let (a, b) = toks[first + k];
+        let &(a, b) = toks.get(first + k).ok_or_else(bad)?;
         let tok = &line[a..b];
         if !is_plain_number(tok) {
             return Err(PatchError::NotANumber {
