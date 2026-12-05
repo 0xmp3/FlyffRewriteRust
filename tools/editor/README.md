@@ -194,6 +194,13 @@ switch says). Hidden objects cannot be picked. **Check** runs `respawn_edit` as 
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
 wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
 
+**View switches** (the View section, ATools' View menu): collision boxes (red: the box around each static object's
+collision, the objects near the view), the land / patch / cell grids draped on the ground (land 128 cells, patch 16,
+cell = MPU metres; the cell grid only near the view), fog, sky, an editing light (bright, the same at every hour),
+wireframe (every world material; the handles keep their look), the game hour (1 to 24: the day cycle's light, fog
+colour, sky and night lights), and top / front / 45° camera buttons. Fog and the editing light go through
+`WorldRenderer.envFilter` (null in the game).
+
 It needs three processes (development; embedding the built page in the exe comes later):
 
 ```bash

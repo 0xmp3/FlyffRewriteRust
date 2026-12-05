@@ -469,3 +469,20 @@ table.layers button {
 .hiding .buttons {
   margin-top: 6px;
 }
+
+/* the view switches: the grid row and the game hour */
+.view .grids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: center;
+}
+.view .hour {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.view .hour input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}

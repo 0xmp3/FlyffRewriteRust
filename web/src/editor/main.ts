@@ -25,7 +25,7 @@ import {
   type RespawnChange,
   type WorldInfo,
 } from './api';
-import { Vector3 } from 'three';
+import { Vector3, type Object3D } from 'three';
 import { el, errText } from './dom';
 import { OrbitCamera } from './orbitCamera';
 import { ObjectGizmo, objPlacement, type GizmoMode, type GizmoPlacement } from './gizmo';
@@ -38,7 +38,8 @@ import { WorldSettingsPanel } from './worldSettings';
 import { ObjectGroup } from './multiSelect';
 import { ObjectHiding } from './hiding';
 import { ctrlTab, regionExtras } from './extraTabs';
-import { EditorOverlay } from './overlay';
+import { EditorOverlay, type GridSpec } from './overlay';
+import type { EnvLight } from '../render/gl/materials/env';
 import {
   moveCorner,
   moveRect,
@@ -167,7 +168,22 @@ class EditorPage {
     names: true,
     models: true,
     attributes: false,
+    // ATools' View menu (2026-12-06): grids, collision, fog, sky, an editing light, wireframe
+    gridLand: false,
+    gridPatch: false,
+    gridUnit: false,
+    collision: false,
+    fog: true,
+    sky: true,
+    editLight: false,
+    wireframe: false,
   };
+  /** The game hour the world is lit with (the day cycle's light, fog colour and sky; 12 = noon). */
+  private hour = 12;
+  /** The wireframe state last applied to the scene's materials, and when (lands stream in: applied again now and then). */
+  private wireApplied = { on: false, t: 0 };
+  /** Each material's own wireframe setting, kept while the switch is on. */
+  private wireOwn = new WeakMap<object, boolean>();
   /** The flagged ground vertices around the view (`attributes` tool): `[x, z, HATTR]`. */
   private attrs: [number, number, number][] = [];
   private attrCentre: [number, number] | null = null;
@@ -909,18 +925,37 @@ class EditorPage {
   }
 
   private viewSwitches(): HTMLElement {
-    const sw = (
-      label: string,
-      key: 'objects3d' | 'spawns' | 'npcs' | 'names' | 'models' | 'attributes',
-    ): HTMLElement => {
+    const sw = (label: string, key: keyof typeof this.view, title?: string): HTMLElement => {
       const box = el('input', { type: 'checkbox' });
       box.checked = this.view[key];
       box.addEventListener('change', () => {
         this.view[key] = box.checked;
         this.dirtyOverlay = true;
         this.labelsT = 0;
+        if (key === 'collision') this.objCentre = null;
       });
-      return el('label', { class: 'check' }, box, ` ${label}`);
+      return el('label', { class: 'check', ...(title ? { title } : {}) }, box, ` ${label}`);
+    };
+    const hourOut = el('span', {}, `${String(this.hour)}:00`);
+    const hour = el('input', {
+      type: 'range',
+      min: '1',
+      max: '24',
+      step: '1',
+      value: String(this.hour),
+    });
+    hour.addEventListener('input', () => {
+      this.hour = Number(hour.value);
+      hourOut.textContent = `${String(this.hour)}:00`;
+    });
+    const camBtn = (label: string, title: string, pitch: number, yaw?: number): HTMLElement => {
+      const b = el('button', { type: 'button', title }, label);
+      b.addEventListener('click', () => {
+        this.cam.pitch = pitch;
+        if (yaw !== undefined) this.cam.yaw = yaw;
+        this.dirtyOverlay = true;
+      });
+      return b;
     };
     return el(
       'div',
@@ -931,7 +966,88 @@ class EditorPage {
       sw('names', 'names'),
       sw('monster / NPC models', 'models'),
       sw('ground attributes (no walk / fly, die)', 'attributes'),
+      sw('collision boxes', 'collision', "The box around each static object's collision (red)"),
+      el(
+        'div',
+        { class: 'grids' },
+        el('span', {}, 'grid: '),
+        sw('land', 'gridLand', 'Land borders: one .lnd file each (128 cells)'),
+        sw('patch', 'gridPatch', 'Patches: 16 cells (texture layers and water are per patch)'),
+        sw('cell', 'gridUnit', 'Heightmap cells (MPU metres; drawn near the view only)'),
+      ),
+      sw('fog', 'fog'),
+      sw('sky', 'sky'),
+      sw('editing light (bright, no shading by the hour)', 'editLight'),
+      sw('wireframe', 'wireframe'),
+      el('label', { class: 'hour' }, el('span', {}, 'game hour '), hour, hourOut),
+      el(
+        'div',
+        { class: 'buttons' },
+        camBtn('top view', 'Look straight down, north up', 89, 0),
+        camBtn('front view', 'Look along the ground', 8),
+        camBtn('45°', 'The default angle', 45),
+      ),
     );
+  }
+
+  /** The grids the view switches ask for (sizes from the world's MPU; the denser ones only near the view). */
+  private grids(): GridSpec[] {
+    const m = this.mpu;
+    const out: GridSpec[] = [];
+    if (this.view.gridLand) out.push({ kind: 'gridLand', step: 128 * m, half: 1200, sample: 8 });
+    if (this.view.gridPatch) out.push({ kind: 'gridPatch', step: 16 * m, half: 320, sample: 4 });
+    if (this.view.gridUnit) out.push({ kind: 'gridUnit', step: m, half: 60, sample: m });
+    return out;
+  }
+
+  /** The light filter of the view switches (fog, editing light), or null when the game's light is drawn as is. */
+  private envFilter(): ((e: EnvLight) => EnvLight) | null {
+    const { fog, editLight } = this.view;
+    if (fog && !editLight) return null;
+    return (e) => ({
+      ...e,
+      ...(fog ? {} : { fogStart: 100000, fogEnd: 200000 }),
+      ...(editLight
+        ? {
+            dif: [0.75, 0.75, 0.75] as const,
+            amb: [0.7, 0.7, 0.7] as const,
+            dirThree: [-0.3, -0.9, 0.3] as const,
+            night: false,
+          }
+        : {}),
+    });
+  }
+
+  /**
+   * Wireframe on every material of the world (lands and models stream in: called again now and then). The handles of
+   * `gizmo.ts` (three.js TransformControls) share the scene and keep their own look; each material gets its own
+   * setting back when wireframe goes off.
+   */
+  private applyWireframe(t: number): void {
+    const on = this.view.wireframe;
+    if (on === this.wireApplied.on && (!on || t - this.wireApplied.t < 1000)) return;
+    this.wireApplied = { on, t };
+    const walk = (o: Object3D): void => {
+      if (
+        o.type.startsWith('TransformControls') ||
+        (o as { isLineSegments?: boolean }).isLineSegments
+      )
+        return;
+      const m = (o as { material?: unknown }).material;
+      for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+        const w = mat as { wireframe?: boolean };
+        if (typeof w.wireframe !== 'boolean') continue;
+        if (on) {
+          if (!this.wireOwn.has(w)) this.wireOwn.set(w, w.wireframe);
+          w.wireframe = true;
+        } else {
+          w.wireframe = this.wireOwn.get(w) ?? false;
+        }
+      }
+      for (const c of o.children) walk(c);
+    };
+    walk(this.world.renderer.scene);
+    if (!on) this.wireOwn = new WeakMap();
   }
 
   /** Undo or redo the last edit (Ctrl+Z, Ctrl+Y); the view reloads. */
@@ -1969,7 +2085,7 @@ class EditorPage {
   }
 
   private async loadObjects(): Promise<void> {
-    if (!this.showObjects || this.objBusy) return;
+    if ((!this.showObjects && !this.view.collision) || this.objBusy) return;
     const [x, , z] = this.cam.target;
     if (this.objCentre && Math.hypot(this.objCentre[0] - x, this.objCentre[1] - z) < 40) return;
     this.objBusy = true;
@@ -2934,6 +3050,10 @@ class EditorPage {
     const dy = ground - this.cam.target[1];
     this.cam.target[1] = Math.abs(dy) > 20 ? ground : this.cam.target[1] + dy * Math.min(1, dt * 8);
     const r = this.world.renderer;
+    r.envFilter = this.envFilter();
+    const sky = r.worldScene?.sky;
+    if (sky && !r.currentWorld?.indoor) sky.enabled = this.view.sky;
+    this.applyWireframe(t);
     r.tick(1);
     if (this.movers && t - this.moversT > 500) {
       this.moversT = t;
@@ -2943,7 +3063,7 @@ class EditorPage {
     r.draw({
       view: mv?.view ?? null,
       camera: this.cam.state(),
-      gameClock: { hour: 12, min: 0, sec: 0 },
+      gameClock: { hour: this.hour, min: 0, sec: 0 },
       nowMs: t,
       entities: mv?.entities ?? null,
       activePos: [this.cam.target[0], this.cam.target[1], this.cam.target[2]],
@@ -2983,6 +3103,13 @@ class EditorPage {
           attributes: this.attrs,
           polygon: this.worldPanel?.outline() ?? [],
           polygonHandles: this.worldPanel?.editing() ?? false,
+          grids: this.grids(),
+          gridCentre: [this.cam.target[0], this.cam.target[2]],
+          boxes: this.view.collision
+            ? this.objects
+                .filter((o) => o.collision_box && !this.hiding.hidesObject(o))
+                .map((o) => [o.collision_box?.min ?? [], o.collision_box?.max ?? []] as const)
+            : [],
           group: this.group.marks(),
           box:
             this.drag?.kind === 'box'

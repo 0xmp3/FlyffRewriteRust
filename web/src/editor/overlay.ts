@@ -36,7 +36,67 @@ const COLOURS: Record<string, number> = {
   nofly: 0x33d6ff,
   nomove: 0xff3b3b,
   die: 0xff33ff,
+  // the view switches: grids and collision boxes
+  gridLand: 0xffffff,
+  gridPatch: 0xffe14d,
+  gridUnit: 0x9fd0ff,
+  collision: 0xff4d4d,
 };
+
+/** A grid draped on the ground: lines every `step` metres within `half` of `centre`, sampled every `sample` metres. */
+export interface GridSpec {
+  readonly kind: 'gridLand' | 'gridPatch' | 'gridUnit';
+  readonly step: number;
+  readonly half: number;
+  readonly sample: number;
+}
+
+/** Pushes the lines of grid `g` around `(cx, cz)` (snapped to the grid, so the lines stay put as the view moves). */
+function gridLines(g: GridSpec, cx: number, cz: number, h: Height, out: number[]): void {
+  const x0 = Math.max(0, Math.floor((cx - g.half) / g.step) * g.step);
+  const z0 = Math.max(0, Math.floor((cz - g.half) / g.step) * g.step);
+  const x1 = Math.ceil((cx + g.half) / g.step) * g.step;
+  const z1 = Math.ceil((cz + g.half) / g.step) * g.step;
+  const lift = LIFT * 0.5;
+  for (let x = x0; x <= x1; x += g.step) {
+    for (let z = z0; z < z1; z += g.sample) {
+      const zb = Math.min(z1, z + g.sample);
+      out.push(x, h(x, z) + lift, -z, x, h(x, zb) + lift, -zb);
+    }
+  }
+  for (let z = z0; z <= z1; z += g.step) {
+    for (let x = x0; x < x1; x += g.sample) {
+      const xb = Math.min(x1, x + g.sample);
+      out.push(x, h(x, z) + lift, -z, xb, h(xb, z) + lift, -z);
+    }
+  }
+}
+
+/** Pushes the 12 edges of a box (game coordinates, absolute heights). */
+function boxLines(min: readonly number[], max: readonly number[], out: number[]): void {
+  const [ax = 0, ay = 0, az = 0] = min;
+  const [bx = 0, by = 0, bz = 0] = max;
+  const c = (i: number): [number, number, number] => [
+    i & 1 ? bx : ax,
+    i & 2 ? by : ay,
+    -(i & 4 ? bz : az),
+  ];
+  for (const [i, j] of [
+    [0, 1],
+    [2, 3],
+    [4, 5],
+    [6, 7],
+    [0, 2],
+    [1, 3],
+    [4, 6],
+    [5, 7],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+  ] as const)
+    out.push(...c(i), ...c(j));
+}
 
 const ATTR_KEYS = ['nowalk', 'nofly', 'nomove', 'die'] as const;
 
@@ -171,6 +231,11 @@ export interface OverlayState {
   readonly polygon?: readonly (readonly [number, number])[];
   /** Draw a grab handle on each point of `polygon` (its outline is being edited). */
   readonly polygonHandles?: boolean;
+  /** The grids to drape around `gridCentre` (the view's centre). */
+  readonly grids?: readonly GridSpec[];
+  readonly gridCentre?: readonly [number, number];
+  /** Collision boxes `[min, max]` (game coordinates): the collision view. */
+  readonly boxes?: readonly (readonly [readonly number[], readonly number[]])[];
   /** Flagged ground vertices `[x, z, HATTR 1..4]`, drawn as small crosses. */
   readonly attributes?: readonly (readonly [number, number, number])[];
 }
@@ -185,6 +250,10 @@ export class EditorOverlay {
   private readonly ctrls = new Lines(COLOURS['npcCtrl'] ?? 0x4dd8ff, 0.95);
   private readonly objects = new Lines(COLOURS['object'] ?? 0xb8ff4d, 0.8);
   private readonly attrLines = ATTR_KEYS.map((k) => new Lines(COLOURS[k] ?? 0xffffff, 0.9));
+  private readonly gridLand = new Lines(COLOURS['gridLand'] ?? 0xffffff, 0.75);
+  private readonly gridPatch = new Lines(COLOURS['gridPatch'] ?? 0xffe14d, 0.55);
+  private readonly gridUnit = new Lines(COLOURS['gridUnit'] ?? 0x9fd0ff, 0.35);
+  private readonly collision = new Lines(COLOURS['collision'] ?? 0xff4d4d, 0.85);
 
   constructor(private readonly scene: Scene) {
     this.group.matrixAutoUpdate = false;
@@ -201,6 +270,10 @@ export class EditorOverlay {
       this.selected.mesh,
       this.draft.mesh,
       ...this.attrLines.map((l) => l.mesh),
+      this.gridLand.mesh,
+      this.gridPatch.mesh,
+      this.gridUnit.mesh,
+      this.collision.mesh,
     );
     this.scene.add(this.group);
   }
@@ -291,6 +364,19 @@ export class EditorOverlay {
     this.attrLines.forEach((l, i) => {
       l.set(byAttr[i] ?? []);
     });
+    const [gcx, gcz] = s.gridCentre ?? [0, 0];
+    for (const [kind, lines] of [
+      ['gridLand', this.gridLand],
+      ['gridPatch', this.gridPatch],
+      ['gridUnit', this.gridUnit],
+    ] as const) {
+      const out: number[] = [];
+      for (const g of s.grids ?? []) if (g.kind === kind) gridLines(g, gcx, gcz, h, out);
+      lines.set(out);
+    }
+    const cb: number[] = [];
+    for (const [mn, mx] of s.boxes ?? []) boxLines(mn, mx, cb);
+    this.collision.set(cb);
   }
 
   dispose(): void {
@@ -303,5 +389,6 @@ export class EditorOverlay {
     this.ctrls.dispose();
     this.objects.dispose();
     for (const l of this.attrLines) l.dispose();
+    for (const l of [this.gridLand, this.gridPatch, this.gridUnit, this.collision]) l.dispose();
   }
 }
