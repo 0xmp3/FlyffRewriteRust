@@ -198,7 +198,7 @@ fn paint_rule() {
     assert!((126..=129).contains(&(top.light_map[10 * 128 + 10] >> 24)));
     assert_eq!(top.light_map[0] >> 24, 0);
     assert_eq!(
-        top.patch_enable[1 * 16 + 1],
+        top.patch_enable[16 + 1], // patch (1, 1)
         1,
         "the painted patch is not enabled"
     );
