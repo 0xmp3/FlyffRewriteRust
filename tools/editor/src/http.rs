@@ -13,6 +13,8 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 
 const PAGE: &str = include_str!("viewer.html");
+/// `/data`: the data editor's page (props, string tables, defines), on the same tools.
+const DATA_PAGE: &str = include_str!("data.html");
 const MAX_BODY: usize = 64 * 1024;
 
 /// Serves the viewer on `127.0.0.1:port` until the process ends.
@@ -97,6 +99,12 @@ fn handle(t: &WorldTools, mut s: TcpStream) -> Result<()> {
             "200 OK",
             "text/html; charset=utf-8",
             PAGE.as_bytes(),
+        ),
+        ("GET", "/data" | "/data.html") => respond(
+            &mut s,
+            "200 OK",
+            "text/html; charset=utf-8",
+            DATA_PAGE.as_bytes(),
         ),
         ("GET", p) if p.starts_with("/file/") => match land_file(t, p) {
             Ok(bytes) => respond(&mut s, "200 OK", "application/octet-stream", &bytes),
