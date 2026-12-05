@@ -29,6 +29,7 @@ import { Vector3 } from 'three';
 import { el, errText } from './dom';
 import { OrbitCamera } from './orbitCamera';
 import { ObjectGizmo, type GizmoMode } from './gizmo';
+import { EditorMovers, type PlacedMover } from './movers';
 import { ObjectPlacer } from './placer';
 import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from './propsTabs';
 import { TexturePicker } from './texturePicker';
@@ -144,7 +145,10 @@ class EditorPage {
   private readonly labels = el('div', { class: 'labels' });
   private labelsT = 0;
   /** The View switches. */
-  private readonly view = { objects3d: true, spawns: true, npcs: true, names: true };
+  private readonly view = { objects3d: true, spawns: true, npcs: true, names: true, models: true };
+  /** Monster and NPC models through a local sim (`movers.ts`); null until started, or when it could not start. */
+  private movers: EditorMovers | null = null;
+  private moversT = 0;
   private mpu = 4;
   private undoLabel: string | null = null;
   private redoLabel: string | null = null;
@@ -182,6 +186,15 @@ class EditorPage {
       },
       () => {
         this.renderProps();
+      },
+    );
+    EditorMovers.create(world.ctx, world.renderer).then(
+      (m) => {
+        this.movers = m;
+      },
+      (e: unknown) => {
+        // the fallback: no models, the marks stay
+        this.setStatus(`monster / NPC models are off: ${errText(e)}`, true);
       },
     );
     void this.names.load(api).then(() => {
@@ -660,7 +673,10 @@ class EditorPage {
   }
 
   private viewSwitches(): HTMLElement {
-    const sw = (label: string, key: 'objects3d' | 'spawns' | 'npcs' | 'names'): HTMLElement => {
+    const sw = (
+      label: string,
+      key: 'objects3d' | 'spawns' | 'npcs' | 'names' | 'models',
+    ): HTMLElement => {
       const box = el('input', { type: 'checkbox' });
       box.checked = this.view[key];
       box.addEventListener('change', () => {
@@ -677,6 +693,7 @@ class EditorPage {
       sw('spawn rects', 'spawns'),
       sw('NPC marks', 'npcs'),
       sw('names', 'names'),
+      sw('monster / NPC models', 'models'),
     );
   }
 
@@ -2065,6 +2082,53 @@ class EditorPage {
     if (k.has('e')) this.cam.rotate(90 * dt, 0);
   }
 
+  /**
+   * The movers the view shows: every NPC of the loaded area (its own mover and key), and for each monster spawn a few
+   * monsters at fixed spots inside its rect (up to 4 per spawn, like ATools' spawn preview), nearest the camera first,
+   * at most 200. Stable ids, so a re-sync keeps what did not change.
+   */
+  private placedMovers(): PlacedMover[] {
+    const [cx, , cz] = this.cam.target;
+    const out: (PlacedMover & { d: number })[] = [];
+    const ground = (x: number, z: number): number => this.world.height(x, z);
+    for (const n of this.npcs) {
+      if (!n.mover) continue;
+      const [x, , z] = n.pos;
+      out.push({
+        id: 1_000_000 + n.id,
+        moverIndex: n.mover.index,
+        pos: [x, n.pos[1], z],
+        angle: n.angle,
+        scale: 1,
+        key: n.mover.key,
+        d: Math.hypot(x - cx, z - cz),
+      });
+    }
+    for (const r of this.respawns) {
+      if (r.type !== 'mover') continue;
+      const [x1, z1, x2, z2] = normRect(r.rect);
+      const n = Math.min(4, Math.max(1, r.max_count));
+      for (let k = 0; k < n; k++) {
+        // fixed spots (a small hash of the id), so the models do not jump on each sync
+        const hx = Math.abs(Math.sin((r.id + 1) * 12.9898 + k * 78.233)) % 1;
+        const hz = Math.abs(Math.sin((r.id + 1) * 39.3468 + k * 11.135)) % 1;
+        const x = x1 + (x2 - x1) * hx;
+        const z = z1 + (z2 - z1) * hz;
+        out.push({
+          id: 2_000_000 + r.id * 8 + k,
+          moverIndex: r.index,
+          pos: [x, ground(x, z), z],
+          angle: (r.id * 47 + k * 91) % 360,
+          scale: 1,
+          key: '',
+          d: Math.hypot(x - cx, z - cz),
+        });
+      }
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, 200);
+  }
+
   // ---- the frame -----------------------------------------------------------------------------------------------
 
   private lastT = performance.now();
@@ -2085,12 +2149,17 @@ class EditorPage {
     this.cam.target[1] = Math.abs(dy) > 20 ? ground : this.cam.target[1] + dy * Math.min(1, dt * 8);
     const r = this.world.renderer;
     r.tick(1);
+    if (this.movers && t - this.moversT > 500) {
+      this.moversT = t;
+      this.movers.sync(this.view.models ? this.placedMovers() : []);
+    }
+    const mv = this.movers?.frame(dt * 1000) ?? null;
     r.draw({
-      view: null,
+      view: mv?.view ?? null,
       camera: this.cam.state(),
       gameClock: { hour: 12, min: 0, sec: 0 },
       nowMs: t,
-      entities: null,
+      entities: mv?.entities ?? null,
       activePos: [this.cam.target[0], this.cam.target[1], this.cam.target[2]],
     });
     void this.loadArea();
