@@ -147,7 +147,7 @@ export interface LandLayers {
 }
 
 /** What the browser places: land objects, NPCs (`.dyo`) or monster spawns (`.rgn`). */
-export type CatalogKind = ObjectKind | 'npc' | 'monster';
+export type CatalogKind = ObjectKind | 'npc' | 'monster' | 'ctrl' | 'item';
 
 /** A model of the catalog (`models`, `mdlObj.inc`). */
 export interface ModelEntry {
@@ -164,8 +164,9 @@ export interface ModelEntry {
   readonly level?: number;
 }
 
-/** A new monster spawn for `respawn_add`. */
+/** A new monster spawn (or, with kind item, an item lying on the ground) for `respawn_add`. */
 export interface SpawnPlacement {
+  kind?: 'mover' | 'item';
   what: number;
   x: number;
   z: number;
@@ -373,6 +374,11 @@ export class EditorApi {
   /** Adds an NPC by its `character.inc` key (saved at once). */
   npcAdd(world: number, key: string, x: number, z: number, angle: number): Promise<unknown> {
     return this.call('npc_add', { world, key, x, z, angle, save: true });
+  }
+
+  /** Places a new ctrl of `propCtrl` (chest, door, trigger) with an empty element (saved at once). */
+  ctrlAdd(world: number, ctrl: number, x: number, z: number, angle: number): Promise<unknown> {
+    return this.call('npc_add', { world, ctrl, x, z, angle, save: true });
   }
 
   /** Deletes an NPC or ctrl (saved at once). */

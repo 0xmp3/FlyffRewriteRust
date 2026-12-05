@@ -194,10 +194,15 @@ export class ObjectPlacer {
       el('option', { value: 'sfx' }, 'effects (sfx)'),
       el('option', { value: 'npc' }, 'NPCs'),
       el('option', { value: 'monster' }, 'monster spawns'),
+      el('option', { value: 'ctrl' }, 'ctrls (chests, doors, triggers)'),
+      el('option', { value: 'item' }, 'item spawns (on the ground)'),
     );
     kind.addEventListener('change', () => {
       const k = kind.value;
-      this.kind = k === 'sfx' || k === 'npc' || k === 'monster' ? k : 'object';
+      this.kind =
+        k === 'sfx' || k === 'npc' || k === 'monster' || k === 'ctrl' || k === 'item'
+          ? k
+          : 'object';
       this.showOpts();
       this.chosen = null;
       void this.load();
@@ -243,7 +248,8 @@ export class ObjectPlacer {
       el(
         'p',
         { class: 'help' },
-        'Pick a model, NPC or monster, then click the ground to place it (saved at once; Ctrl+Z undoes). ' +
+        'Pick a model, NPC, monster, ctrl or item, then click the ground to place it (saved at once; Ctrl+Z undoes). ' +
+          'A new ctrl is empty: fill it in its Control tab. ' +
           'Objects show as a ghost with the yaw and scale of the next one; a spawn as its rect. Esc leaves place mode.',
       ),
     );
@@ -288,7 +294,7 @@ export class ObjectPlacer {
 
   private showOpts(): void {
     this.objectOpts.hidden = this.kind !== 'object' && this.kind !== 'sfx';
-    this.spawnOpts.hidden = this.kind !== 'monster';
+    this.spawnOpts.hidden = this.kind !== 'monster' && this.kind !== 'item';
   }
 
   /** Leaves place mode (Esc). */

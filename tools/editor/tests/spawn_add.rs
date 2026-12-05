@@ -284,3 +284,127 @@ fn mover_fields_edit_and_read_back() {
         assert!(format!("{e:#}").contains("not a mover"), "{e:#}");
     }
 }
+
+/// Ctrls and items as new placements: the `ctrl` and `item` catalogs; on each data set a new ctrl (`npc_add ctrl`)
+/// saved in the element variant of the file's ctrls (v6: 16 jobs; V15: full), empty, then filled with
+/// `ctrl_edit`; an item spawn (`respawn_add kind item`) by name; undo of every step gives the base bytes back.
+#[test]
+fn new_ctrls_and_item_spawns() {
+    use flyff_formats::objects::{CTRL_VERSION_FULL, CTRL_VERSION_JOBS16, ObjExt};
+    let repo = repo_root(None);
+    for p in default_profiles(&repo) {
+        if !p.resource.join("World").is_dir() {
+            eprintln!("{}: no data, skipped", p.name);
+            continue;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let (t, layer) = tools_on_temp_layer(&p, home.path());
+        let base = json!({"profile": p.name, "world": "WdMadrigal"});
+        let with = |extra: Value| {
+            let mut v = base.clone();
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        let ctrls = call(&t, "models", with(json!({"kind": "ctrl", "limit": 1000})));
+        let items = call(
+            &t,
+            "models",
+            with(json!({"kind": "item", "query": "Remantis"})),
+        );
+        println!(
+            "{}: {} ctrls with a model, {} items match Remantis",
+            p.name, ctrls["total"], items["total"]
+        );
+        let list = ctrls["models"].as_array().unwrap();
+        let chest = list
+            .iter()
+            .find(|c| c["folder"][0] == "chests")
+            .unwrap_or(&list[0])
+            .clone();
+        assert!(items["total"].as_u64().unwrap() > 0, "{items}");
+        let dyo_path = "World/WdMadrigal/WdMadrigal.dyo";
+        let rgn_path = "World/WdMadrigal/WdMadrigal.rgn";
+        let vfs_read = |path: &str| -> Vec<u8> {
+            for dir in [p.overrides.clone(), Some(p.resource.clone())]
+                .into_iter()
+                .flatten()
+            {
+                if let Ok(b) = std::fs::read(dir.join(path)) {
+                    return b;
+                }
+            }
+            panic!("{path} not found");
+        };
+        let dyo0 = vfs_read(dyo_path);
+        let rgn0 = vfs_read(rgn_path);
+        let base_ctrl_version = flyff_formats::dyo::parse(&dyo0)
+            .unwrap()
+            .value
+            .records
+            .iter()
+            .find_map(|r| r.ctrl().map(|(v, _)| v));
+
+        let (x, z) = (6900.0, 3400.0);
+        let add = call(
+            &t,
+            "npc_add",
+            with(json!({"ctrl": chest["index"], "x": x, "z": z, "angle": 90, "save": true})),
+        );
+        assert!(add.get("saved").is_some(), "{add}");
+        let id = add["id"].as_u64().unwrap();
+        println!("  new ctrl: {add}");
+        // the record's variant and an empty element
+        let layer_dyo = std::fs::read(layer.data_dir().join(dyo_path)).unwrap();
+        let rec = flyff_formats::dyo::parse(&layer_dyo).unwrap().value.records[id as usize].clone();
+        let ObjExt::Ctrl { version, elem } = &rec.ext else {
+            panic!("not a ctrl: {rec:?}")
+        };
+        let want = match base_ctrl_version {
+            Some(CTRL_VERSION_JOBS16) => CTRL_VERSION_JOBS16,
+            _ => CTRL_VERSION_FULL,
+        };
+        assert_eq!(*version, want, "{}: the file's variant", p.name);
+        assert_eq!(**elem, flyff_formats::objects::CtrlElemDef::default());
+        assert_eq!(rec.base.index, chest["index"].as_u64().unwrap() as u32);
+        // fill it: three hits, drops 1 to 2 of an item
+        let item = items["models"][0]["index"].clone();
+        let ed = call(
+            &t,
+            "ctrl_edit",
+            with(
+                json!({"id": id, "set": {"set_endu": 3, "min_item_num": 1, "max_item_num": 2,
+                "inside_item_kind": [item, 0, 0, 0], "inside_item_per": [3_000_000_000u32, 0, 0, 0]}, "save": true}),
+            ),
+        );
+        assert!(ed.get("saved").is_some(), "{ed}");
+        let shown = call(&t, "ctrl_edit", with(json!({"id": id})));
+        assert_eq!(shown["ctrl"]["set_endu"], 3, "{shown}");
+
+        // an item lying on the ground, by name
+        let it = call(
+            &t,
+            "respawn_add",
+            with(
+                json!({"kind": "item", "what": items["models"][0]["name"], "x": x, "z": z, "count": 2, "time": 60, "half": 5, "save": true}),
+            ),
+        );
+        assert!(it.get("saved").is_some(), "{it}");
+        println!("  item spawn: {}", it["line"]);
+
+        // refusals
+        let err = |a: Value| format!("{:#}", mcp::call_tool(&t, "npc_add", &a).unwrap_err());
+        assert!(err(with(json!({"ctrl": "NoSuchCtrl", "x": x, "z": z}))).contains("no ctrl"));
+
+        // three undo steps give the original files back
+        for _ in 0..3 {
+            call(&t, "layer", json!({"profile": p.name, "action": "undo"}));
+        }
+        let now = |path: &str| {
+            std::fs::read(layer.data_dir().join(path)).unwrap_or_else(|_| vfs_read(path))
+        };
+        assert_eq!(now(dyo_path), dyo0, "{}: .dyo after undo", p.name);
+        assert_eq!(now(rgn_path), rgn0, "{}: .rgn after undo", p.name);
+    }
+}

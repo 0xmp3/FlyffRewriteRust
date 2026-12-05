@@ -192,7 +192,7 @@ pub fn tool_list() -> Value {
             "description": "The model catalog of static objects (kind object, mdlObj.inc type obj) or static effects (kind sfx): index, name, the folders it is filed under, the default scale and the model file. `query` filters by name or folder (substring). The index or name is what object_add takes.",
             "inputSchema": {"type": "object", "properties": {
                 "profile": profile_prop(),
-                "kind": {"type": "string", "enum": ["object", "sfx", "npc", "monster"], "description": "object (default) / sfx: mdlObj models for object_add; npc: character.inc keys for npc_add; monster: movers for respawn_add (filed by level when some respawn spawns them)."},
+                "kind": {"type": "string", "enum": ["object", "sfx", "npc", "monster", "ctrl", "item"], "description": "object (default) / sfx: mdlObj models for object_add; npc: character.inc keys for npc_add; monster: movers for respawn_add (filed by level when some respawn spawns them); ctrl: propCtrl ctrls with a model for npc_add's ctrl; item: propItem items for respawn_add kind item."},
                 "query": {"type": "string"},
                 "limit": {"type": "integer", "description": "List cap, default 100."}}},
             "annotations": {"readOnlyHint": true},
@@ -356,11 +356,12 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "npc_add",
-            "description": "Place a new NPC or ctrl in a world's .dyo: `copy` an existing record of this world by id (an NPC, a door, a chest ...), or name a character.inc `key` (MaFl_Juria): a copy of its first placement in any world, or for a key never placed a new record (its figure's mover, or `mover`). At (x, z), y on the ground unless given, yaw `angle`. Without save=true a dry run. The game server reads it at start.",
+            "description": "Place a new NPC or ctrl in a world's .dyo: `copy` an existing record of this world by id (an NPC, a door, a chest ...), or name a character.inc `key` (MaFl_Juria): a copy of its first placement in any world, or for a key never placed a new record (its figure's mover, or `mover`); or a new `ctrl` (a propCtrl id or name from models kind ctrl: a chest, door, trigger) with an empty element, filled afterwards with ctrl_edit. At (x, z), y on the ground unless given, yaw `angle`. Without save=true a dry run. The game server reads it at start.",
             "inputSchema": {"type": "object", "required": ["x", "z"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "copy": {"type": "integer", "description": "A record id of this world's .dyo to copy."},
                 "key": {"type": "string", "description": "A character.inc key."},
+                "ctrl": {"type": ["string", "integer"], "description": "A new ctrl: its propCtrl id or name."},
                 "mover": {"type": "integer", "description": "Mover index (MI_*) to use instead of the template's."},
                 "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"},
                 "angle": {"type": "number", "description": "Yaw in degrees."},
@@ -962,6 +963,11 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                             .map(|c| usize::try_from(c).map_err(|_| anyhow!("`copy` is negative")))
                             .transpose()?,
                         key: a.get("key").and_then(Value::as_str).map(str::to_owned),
+                        ctrl: match a.get("ctrl") {
+                            Some(Value::String(s)) => Some(s.clone()),
+                            Some(Value::Number(n)) => Some(n.to_string()),
+                            _ => None,
+                        },
                         mover: opt_int(a, "mover")?
                             .map(|m| {
                                 u32::try_from(m).map_err(|_| anyhow!("`mover` is out of range"))

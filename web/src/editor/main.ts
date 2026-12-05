@@ -2015,27 +2015,32 @@ class EditorPage {
   private async placeObject(x: number, z: number): Promise<void> {
     const n = this.placer.next();
     if (!n) return;
-    if (n.kind === 'npc' || n.kind === 'monster') {
+    if (n.kind === 'npc' || n.kind === 'monster' || n.kind === 'ctrl' || n.kind === 'item') {
       try {
         const o = this.placer.opts;
         const out = (
           n.kind === 'npc'
             ? await this.api.npcAdd(this.worldId, n.model.key ?? '', x, z, n.angle)
-            : await this.api.respawnAdd(this.worldId, {
-                what: n.model.index,
-                x,
-                z,
-                count: o.count,
-                time: o.time,
-                aggressive: o.aggressive,
-                half: o.half,
-              })
+            : n.kind === 'ctrl'
+              ? await this.api.ctrlAdd(this.worldId, n.model.index, x, z, n.angle)
+              : await this.api.respawnAdd(this.worldId, {
+                  ...(n.kind === 'item' ? { kind: 'item' as const } : {}),
+                  what: n.model.index,
+                  x,
+                  z,
+                  count: o.count,
+                  time: o.time,
+                  aggressive: n.kind === 'item' ? 0 : o.aggressive,
+                  half: o.half,
+                })
         ) as { id: number; warnings?: string[] };
         this.placer.reroll();
         this.areaCentre = null;
         const warn = out.warnings?.length ? ` (${out.warnings.join('; ')})` : '';
+        const what = { npc: 'NPC', ctrl: 'ctrl', monster: 'spawn', item: 'item spawn' }[n.kind];
+        const fill = n.kind === 'ctrl' ? ' (empty: click it and fill its Control tab)' : '';
         this.setStatus(
-          `added ${n.kind === 'npc' ? 'NPC' : 'spawn'} ${n.model.name} #${String(out.id)} at ${String(x)}, ${String(z)}${warn}; Ctrl+Z undoes`,
+          `added ${what} ${n.model.name} #${String(out.id)} at ${String(x)}, ${String(z)}${fill}${warn}; Ctrl+Z undoes`,
         );
         void this.refreshLayer();
       } catch (e) {
@@ -3156,7 +3161,9 @@ class EditorPage {
                   [
                     this.placeAt[0],
                     this.placeAt[2],
-                    this.placer.next()?.kind === 'monster' ? this.placer.opts.half : 1,
+                    this.placer.next()?.kind === 'monster' || this.placer.next()?.kind === 'item'
+                      ? this.placer.opts.half
+                      : 1,
                   ] as const,
                 ]
               : []),

@@ -494,3 +494,90 @@ fn painted_nowalk_ground_stops_the_spawn() {
     })
     .unwrap();
 }
+
+/// Ctrls and items as new placements: `npc_add ctrl` puts a new Small Treasure Chest at [`TARGET`] and
+/// `respawn_add kind item` four Remantis Laccottes on the ground 10 m west of it, in a layer under `home`; returns
+/// the layer's `data/` folder, the chest's prop and the item spot.
+fn add_chest_and_items(home: &Path) -> Result<(PathBuf, u32, [f32; 2])> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let c = call(
+        &t,
+        "npc_add",
+        json!({"ctrl": "Small Treasure Chest", "x": TARGET[0], "z": TARGET[1], "save": true}),
+    )?;
+    println!("editor: ctrl #{} {}", c["id"], c["from"]);
+    ensure!(c.get("saved").is_some(), "not saved: {c}");
+    let models = call(
+        &t,
+        "models",
+        json!({"kind": "ctrl", "query": "Small Treasure Chest"}),
+    )?;
+    let prop = models["models"][0]["index"].as_u64().context("ctrl prop")? as u32;
+    let at = [TARGET[0] - 10.0, TARGET[1]];
+    let i = call(
+        &t,
+        "respawn_add",
+        json!({"kind": "item", "what": "Remantis Laccotte", "x": at[0], "z": at[1], "count": 4, "half": 3, "save": true}),
+    )?;
+    println!("editor: {}", i["line"]);
+    ensure!(i.get("saved").is_some(), "not saved: {i}");
+    Ok((layer.data_dir(), prop, at))
+}
+
+#[test]
+fn added_chest_and_ground_items_appear_in_game() {
+    let home = tempfile::tempdir().unwrap();
+    let (data, prop, at) = add_chest_and_items(home.path()).unwrap();
+    run_test(120, async move {
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(data.display().to_string()),
+            ));
+        })
+        .await?;
+        let mut b = rig.bot(0).await?;
+        b.expect_teleport();
+        gm(
+            &mut b,
+            &format!("teleport 1 {:.0} {:.0}", TARGET[0] - 5.0, TARGET[1] + 5.0),
+            60,
+        )
+        .await?;
+        b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        b.run_frames(600).await?;
+        let chest = b.ctrls_in_view().into_iter().find(|c| {
+            c.prop == prop
+                && ((c.pos.x - TARGET[0]).powi(2) + (c.pos.z - TARGET[1]).powi(2)).sqrt() < 0.5
+        });
+        let items: Vec<_> = b
+            .ground_items_within(30.0)
+            .into_iter()
+            .filter(|(_, p)| (p.x - at[0]).abs() <= 3.5 && (p.z - at[1]).abs() <= 3.5)
+            .collect();
+        println!(
+            "the added chest: {:?}; ground items in the item rect: {}",
+            chest.as_ref().map(|c| c.pos),
+            items.len()
+        );
+        ensure!(
+            chest.is_some(),
+            "the added chest is not where npc_add put it"
+        );
+        ensure!(items.len() >= 4, "the item spawn put {} items", items.len());
+        Ok(())
+    })
+    .unwrap();
+}

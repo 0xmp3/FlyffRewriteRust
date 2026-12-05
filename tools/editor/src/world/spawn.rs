@@ -7,8 +7,10 @@
 //!   record's lines.
 //! - `npc_add` appends a record to the `.dyo` (before its terminator): a copy of an NPC or ctrl of this world
 //!   (`copy`), or of the first placement of a character key in any world, or, for a key never placed, a new mover
-//!   record as every NPC of the data has it (scale 1, `type_dup` 5, motion 0, belligerence 1); `npc_delete`
-//!   removes one.
+//!   record as every NPC of the data has it (scale 1, `type_dup` 5, motion 0, belligerence 1); or a new ctrl of a
+//!   `propCtrl` id (`ctrl`) with an empty element, as ATools' `CCtrl` starts (`memset` 0; the Control tab /
+//!   `ctrl_edit` fills it), in the element variant of the ctrls already in the file (else of the profile's
+//!   data, else the full one ATools writes); `npc_delete` removes one.
 //!
 //! Each result is parsed again: the other records must be unchanged and the new one as asked, else nothing is
 //! written.
@@ -16,7 +18,7 @@
 use super::edit::parse_rgn_bytes;
 use super::{ProfileData, WorldTools};
 use anyhow::{Result, anyhow, bail};
-use flyff_common::defs::define::{OT_ITEM, OT_MOVER};
+use flyff_common::defs::define::{OT_CTRL, OT_ITEM, OT_MOVER};
 use flyff_formats::dyo::DyoFile;
 use flyff_formats::objects::{OLD_MPU, ObjBase, ObjExt, ObjRecord};
 use flyff_formats::raw::RawStr;
@@ -389,6 +391,8 @@ pub struct NpcAdd {
     pub key: Option<String>,
     /// The mover index for a key that was never placed and has no figure.
     pub mover: Option<u32>,
+    /// Or a new ctrl: a `propCtrl` id or name (`models` kind ctrl).
+    pub ctrl: Option<String>,
     pub pos: [f32; 2],
     pub y: Option<f32>,
     pub angle: f32,
@@ -403,6 +407,36 @@ fn parse_dyo(bytes: &[u8], path: &str) -> Result<DyoFile> {
 fn key_of(r: &ObjRecord) -> Option<String> {
     r.mover()
         .map(|m| String::from_utf8_lossy(m.character_key.as_bytes()).into_owned())
+}
+
+/// The first ctrl record of any world folder of the profile (the template of a new ctrl's base words and variant).
+fn ctrl_anywhere(pd: &ProfileData) -> Option<ObjRecord> {
+    for f in pd.game.worlds.folders.values() {
+        let path = format!("World/{0}/{0}.dyo", f.name);
+        let Ok(b) = pd.vfs.read(&path) else { continue };
+        let Ok(d) = flyff_formats::dyo::parse(&b) else {
+            continue;
+        };
+        if let Some(r) = d.value.records.into_iter().find(|r| r.obj_type == OT_CTRL) {
+            return Some(r);
+        }
+    }
+    None
+}
+
+/// A ctrl of `propCtrl` by its id (`"12"`) or its name (case-insensitive).
+fn find_ctrl(pd: &ProfileData, what: &str) -> Result<(u32, String)> {
+    let w = what.trim();
+    let hit = match w.parse::<u32>() {
+        Ok(i) => pd.game.ctrls.get(i).map(|c| (i, c.name.clone())),
+        Err(_) => pd
+            .game
+            .ctrls
+            .iter()
+            .find(|(_, c)| c.name.eq_ignore_ascii_case(w))
+            .map(|(i, c)| (i, c.name.clone())),
+    };
+    hit.ok_or_else(|| anyhow!("no ctrl {w:?} in propCtrl: look it up with models kind ctrl"))
 }
 
 /// The first placement of character `key` in any world folder of the profile.
@@ -465,6 +499,63 @@ pub fn npc_add(
             )
         })?;
         (r, format!("a copy of #{id}"))
+    } else if let Some(c) = add.ctrl.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        let (index, name) = find_ctrl(&pd, c)?;
+        if pd.game.models.model_file(OT_CTRL, index).is_none() {
+            bail!("ctrl {name} ({index}) has no model in mdlDyna.inc: the game could not draw it");
+        }
+        let template = file
+            .records
+            .iter()
+            .find(|r| r.obj_type == OT_CTRL)
+            .cloned()
+            .or_else(|| ctrl_anywhere(&pd));
+        let (base, version, from) = match template {
+            Some(t) => {
+                let version = t
+                    .ctrl()
+                    .map_or(flyff_formats::objects::CTRL_VERSION_FULL, |(v, _)| v);
+                // the oldest variant's first word is the element's `set`: an empty element would read as it
+                let version = if version == flyff_formats::objects::CTRL_VERSION_JOBS16 {
+                    version
+                } else {
+                    flyff_formats::objects::CTRL_VERSION_FULL
+                };
+                (t.base, version, "the base words of a ctrl of the data")
+            }
+            None => (
+                ObjBase {
+                    angle: 0.0,
+                    axis: [0.0; 3],
+                    pos_stored: [0.0; 3],
+                    scale: [1.0; 3],
+                    type_dup: OT_CTRL,
+                    index,
+                    motion: 0,
+                    ai_interface: 0,
+                    ai2: 0,
+                },
+                flyff_formats::objects::CTRL_VERSION_FULL,
+                "ATools' defaults (no ctrl in the data)",
+            ),
+        };
+        let rec = ObjRecord {
+            obj_type: OT_CTRL,
+            base: ObjBase {
+                axis: [0.0; 3],
+                scale: [1.0; 3],
+                index,
+                ..base
+            },
+            ext: ObjExt::Ctrl {
+                version,
+                elem: Box::default(),
+            },
+        };
+        (
+            rec,
+            format!("a new {name} ({from}; an empty element: set it in the Control tab)"),
+        )
     } else if let Some(key) = add.key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         let npc = pd.game.npc(key);
         let here = file
@@ -510,7 +601,9 @@ pub fn npc_add(
             }
         }
     } else {
-        bail!("give `copy` (a record id of this world) or `key` (a character.inc key)");
+        bail!(
+            "give `copy` (a record id of this world), `key` (a character.inc key) or `ctrl` (a propCtrl id or name)"
+        );
     };
     if let Some(m) = add.mover {
         rec.base.index = m;
@@ -546,7 +639,11 @@ pub fn npc_add(
         "pos": rec.base.absolute_position(None),
         "angle": rec.base.angle,
     });
-    let label = format!("add NPC {what} #{id}");
+    let label = if rec.obj_type == OT_CTRL {
+        format!("add ctrl {what} #{id}")
+    } else {
+        format!("add NPC {what} #{id}")
+    };
     finish(t, pd, out, label, wf.path, new_bytes, save)
 }
 
