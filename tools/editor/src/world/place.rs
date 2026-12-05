@@ -38,6 +38,8 @@ pub fn models(
     match kind.trim().to_ascii_lowercase().as_str() {
         "npc" => return npc_catalog(t, profile, query, limit),
         "monster" | "mover" => return monster_catalog(t, profile, query, limit),
+        "ctrl" => return ctrl_catalog(t, profile, query, limit),
+        "item" => return item_catalog(t, profile, query, limit),
         _ => {}
     }
     let (ty, _) = kind_of(kind)?;
@@ -490,6 +492,80 @@ fn monster_catalog(
         })
         .collect();
     Ok(catalog_out(&pd.paths.name, "monster", list, limit))
+}
+
+/// `models` kind ctrl: the ctrls of `propCtrl.txt` (what `npc_add` takes as `ctrl`: chests, doors, triggers),
+/// filed under their `CK1_*` kind, with the model file of `mdlDyna.inc` (a ctrl without one is left out: the game
+/// could not draw it).
+fn ctrl_catalog(t: &WorldTools, profile: &str, query: Option<&str>, limit: usize) -> Result<Value> {
+    use flyff_common::defs::define::OT_CTRL;
+    let pd = t.profile(profile)?;
+    let q = query
+        .map(|q| q.trim().to_ascii_lowercase())
+        .filter(|q| !q.is_empty());
+    let list = pd
+        .game
+        .ctrls
+        .iter()
+        .filter(|(_, c)| hit(q.as_ref(), &[&c.name]))
+        .filter_map(|(i, c)| {
+            let file = pd.game.models.model_file(OT_CTRL, i)?;
+            let folder = match c.ctrl_kind1 {
+                0 => "chests",
+                1 => "doors",
+                2 => "triggers",
+                3 => "housing",
+                4 => "guild house",
+                _ => "other ctrls",
+            };
+            Some(json!({
+                "index": i,
+                "name": if c.name.trim().is_empty() { format!("ctrl {i}") } else { c.name.clone() },
+                "folder": [folder],
+                "scale": 1.0,
+                "file": file,
+            }))
+        })
+        .collect();
+    Ok(catalog_out(&pd.paths.name, "ctrl", list, limit))
+}
+
+/// `models` kind item: the items of `propItem.txt` (what `respawn_add` places with kind item: an item lying on
+/// the ground, respawning), filed under their `IK1_*` kind.
+fn item_catalog(t: &WorldTools, profile: &str, query: Option<&str>, limit: usize) -> Result<Value> {
+    use flyff_common::defs::define::OT_ITEM;
+    let pd = t.profile(profile)?;
+    let q = query
+        .map(|q| q.trim().to_ascii_lowercase())
+        .filter(|q| !q.is_empty());
+    let list = pd
+        .game
+        .items
+        .iter()
+        .filter(|(_, it)| !it.name.trim().is_empty())
+        .filter(|(_, it)| hit(q.as_ref(), &[&it.name]))
+        .map(|(i, it)| {
+            let folder = match it.item_kind1 {
+                0 => "gold",
+                1 => "weapons",
+                2 => "armour",
+                3 => "general",
+                4 => "rides",
+                5 => "system",
+                6 => "charged",
+                7 => "housing",
+                _ => "other items",
+            };
+            json!({
+                "index": i,
+                "name": it.name,
+                "folder": [folder],
+                "scale": 1.0,
+                "file": pd.game.models.model_file(OT_ITEM, i),
+            })
+        })
+        .collect();
+    Ok(catalog_out(&pd.paths.name, "item", list, limit))
 }
 
 /// Moves static object (or sfx) `ordinal` of `land` to the land under `pos` (`object_edit` calls it when the new
