@@ -36,6 +36,7 @@ import { SurfaceTools } from './surfaceTools';
 import { TexturePicker } from './texturePicker';
 import { WorldSettingsPanel } from './worldSettings';
 import { ObjectGroup } from './multiSelect';
+import { ctrlTab, regionExtras } from './extraTabs';
 import { EditorOverlay } from './overlay';
 import {
   moveCorner,
@@ -171,6 +172,8 @@ class EditorPage {
   private worldPanel: WorldSettingsPanel | null = null;
   /** The multi-selection of static objects (Ctrl + click, Shift + drag a box). */
   private readonly group: ObjectGroup;
+  /** The Region tab's extra form or a ctrl's Control tab, kept across redraws (`world:kind:id`) so typing survives. */
+  private extraTab: { key: string; el: HTMLElement } | null = null;
   /** The ground under the mouse (`[x, z]`): where Ctrl + V pastes. */
   private mouseGround: [number, number] | null = null;
   /** The folder of the shown world (`WdMadrigal`): its string table holds the region titles. */
@@ -462,6 +465,23 @@ class EditorPage {
         changed ? `Changed: ${Object.keys(changes).join(', ')}` : 'No changes.',
       ),
     ];
+    if (n.type === 'ctrl')
+      out.push(
+        this.cachedTab(`ctrl:${String(n.id)}`, () =>
+          ctrlTab(
+            this.api,
+            this.worldId,
+            n.id,
+            () => {
+              this.extraTab = null;
+              void this.refreshLayer();
+            },
+            (t, e) => {
+              this.setStatus(t, e);
+            },
+          ),
+        ),
+      );
     if (error) out.push(el('pre', { class: 'error' }, error));
     if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
     this.props.replaceChildren(...out);
@@ -825,6 +845,13 @@ class EditorPage {
     if (error) out.push(el('pre', { class: 'error' }, error));
     if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
     this.props.replaceChildren(...out);
+  }
+
+  /** The cached extra form for `key` in this world, built by `make` the first time. */
+  private cachedTab(key: string, make: () => HTMLElement): HTMLElement {
+    const k = `${String(this.worldId)}:${key}`;
+    if (this.extraTab?.key !== k) this.extraTab = { key: k, el: make() };
+    return this.extraTab.el;
   }
 
   /** Opens the World settings panel (the `.wld` and the continents) on the right. */
@@ -1919,6 +1946,17 @@ class EditorPage {
         'text',
       ),
       ...this.regionTexts(g),
+      this.cachedTab(`region:${String(g.id)}`, () =>
+        el(
+          'div',
+          {},
+          ...regionExtras(this.api, this.worldId, g, () => {
+            this.extraTab = null;
+            this.areaCentre = null;
+            void this.refreshLayer();
+          }),
+        ),
+      ),
       el('h3', {}, 'Teleport (portal)'),
       field('world (0 = none)', String(d.teleWorld), (v) => {
         const n = num(v);

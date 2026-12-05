@@ -39,6 +39,26 @@ export interface Region {
   readonly key?: string;
   readonly title?: string;
   readonly desc?: string;
+  /** The Region tab's other fields (`region_edit`); `req` only on `region3` records (null = no condition). */
+  readonly music?: number;
+  readonly direct_music?: boolean;
+  readonly script?: string;
+  readonly sound?: string;
+  readonly target_key?: boolean;
+  readonly version?: number;
+  readonly req?: {
+    readonly item: number | null;
+    readonly item_count: number | null;
+    readonly min_level: number | null;
+    readonly max_level: number | null;
+    readonly quest: number | null;
+    readonly quest_flag: number | null;
+    readonly job: number | null;
+    readonly gender: number | null;
+    readonly check_party: boolean;
+    readonly check_guild: boolean;
+    readonly chao_key: boolean;
+  };
   /** The string-table keys of the title and description (texts in `World/<folder>/<folder>.txt.txt`). */
   readonly title_key?: string;
   readonly desc_key?: string;

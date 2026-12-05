@@ -8,6 +8,7 @@
 //! edit operations ([`edit`]) write only through the editor layer.
 
 pub mod batch;
+pub mod ctrl;
 pub mod edit;
 pub mod place;
 pub mod query;

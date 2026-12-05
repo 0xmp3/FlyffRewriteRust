@@ -150,6 +150,16 @@ pub(crate) fn region_json(id: usize, r: &RegionDef) -> Value {
     if r.attribute != 0 {
         o["attribute"] = json!(format!("{:#x}", r.attribute));
     }
+    // the Region tab's other fields (always present: the page shows them)
+    o["music"] = json!(r.music);
+    o["direct_music"] = json!(r.direct_music);
+    o["script"] = json!(r.script);
+    o["sound"] = json!(r.sound);
+    o["target_key"] = json!(r.target_key);
+    o["version"] = json!(r.version);
+    if let Some(q) = &r.req {
+        o["req"] = super::edit::req_json_data(q);
+    }
     // a stored teleport position without a world also shows (some trigger regions keep one)
     if r.tele_world != 0 || r.tele_pos != [0.0; 3] {
         o["teleport"] = json!({"world": r.tele_world, "pos": v3(r.tele_pos)});

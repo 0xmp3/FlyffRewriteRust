@@ -132,6 +132,14 @@ pub enum PatchError {
         /// The record's version.
         version: u8,
     },
+    /// A quoted string field's new value has a quote or a line break, is not ASCII, or is longer than the
+    /// original's 31-character buffer.
+    BadString {
+        /// The field.
+        field: &'static str,
+        /// The value given.
+        value: String,
+    },
 }
 
 impl std::fmt::Display for PatchError {
@@ -147,6 +155,10 @@ impl std::fmt::Display for PatchError {
             PatchError::NotInVersion { field, version } => write!(
                 f,
                 "a respawn{version} line has no {field} field (it came with a later version of the format)"
+            ),
+            PatchError::BadString { field, value } => write!(
+                f,
+                "the {field} {value:?} must be ASCII, without quotes or line breaks, at most 31 characters"
             ),
         }
     }
@@ -695,14 +707,22 @@ mod tests {
 /// attribute music directMusic "script" "sound" teleWorld tx ty tz rect0 rect1 rect2 rect3 "key" targetKey ...`.
 const R_POS: usize = 3;
 const R_ATTR: usize = 6;
+const R_MUSIC: usize = 7;
+const R_DIRECT_MUSIC: usize = 8;
+const R_SCRIPT: usize = 9;
+const R_SOUND: usize = 10;
 const R_TELE_WORLD: usize = 11;
 const R_TELE_POS: usize = 12;
 const R_RECT: usize = 15;
 /// The keyword and the fields up to the rect.
 const R_COMMON: usize = 19;
+const R_KEY: usize = 19;
+const R_TARGET_KEY: usize = 20;
+/// The entry requirements of a `region3` line, in file order (`RegionReq`).
+const R_REQ: usize = 21;
 
 /// The fields a region edit may change; `None` keeps the field.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct RegionEdit {
     /// `vPos` (world units): the spawn point of a revival region.
     pub pos: Option<[f32; 3]>,
@@ -714,6 +734,42 @@ pub struct RegionEdit {
     pub tele_world: Option<u32>,
     /// `m_vTeleWorld`.
     pub tele_pos: Option<[f32; 3]>,
+    /// `m_dwIdMusic` (a `BGM_*` id; 0 = none).
+    pub music: Option<u32>,
+    /// `m_bDirectMusic`.
+    pub direct_music: Option<bool>,
+    /// `m_szScript` (quoted on the line; at most 31 characters, no quote).
+    pub script: Option<String>,
+    /// `m_szSound`.
+    pub sound: Option<String>,
+    /// `m_szKey`: the region's key (a revival region's name, a lodestar target).
+    pub key: Option<String>,
+    /// `m_bTargetKey`.
+    pub target_key: Option<bool>,
+    /// The entry requirements (`region3` only), each `None` keeps the field: item, item count, min / max level
+    /// (`u32::MAX` = none, written `-1` as the data has it), quest, quest flag, job, gender (-1 = none), party,
+    /// guild and chao key flags. This one: `m_uItemId`.
+    pub req_item: Option<u32>,
+    /// `m_uiItemCount`.
+    pub req_item_count: Option<u32>,
+    /// `m_uiMinLevel`.
+    pub req_min_level: Option<u32>,
+    /// `m_uiMaxLevel`.
+    pub req_max_level: Option<u32>,
+    /// `m_iQuest`.
+    pub req_quest: Option<i32>,
+    /// `m_iQuestFlag`.
+    pub req_quest_flag: Option<i32>,
+    /// `m_iJob`.
+    pub req_job: Option<i32>,
+    /// `m_iGender`.
+    pub req_gender: Option<i32>,
+    /// `m_bCheckParty`.
+    pub req_check_party: Option<bool>,
+    /// `m_bCheckGuild`.
+    pub req_check_guild: Option<bool>,
+    /// `m_bChaoKey`.
+    pub req_chao_key: Option<bool>,
 }
 
 impl RegionEdit {
@@ -740,8 +796,90 @@ impl RegionEdit {
         if let Some(v) = self.tele_pos {
             o.tele_pos = v;
         }
+        if let Some(v) = self.music {
+            o.music = v;
+        }
+        if let Some(v) = self.direct_music {
+            o.direct_music = v;
+        }
+        if let Some(v) = &self.script {
+            o.script.clone_from(v);
+        }
+        if let Some(v) = &self.sound {
+            o.sound.clone_from(v);
+        }
+        if let Some(v) = &self.key {
+            o.key.clone_from(v);
+        }
+        if let Some(v) = self.target_key {
+            o.target_key = v;
+        }
+        if let Some(q) = o.req.as_mut() {
+            if let Some(v) = self.req_item {
+                q.item = v;
+            }
+            if let Some(v) = self.req_item_count {
+                q.item_count = v;
+            }
+            if let Some(v) = self.req_min_level {
+                q.min_level = v;
+            }
+            if let Some(v) = self.req_max_level {
+                q.max_level = v;
+            }
+            if let Some(v) = self.req_quest {
+                q.quest = v;
+            }
+            if let Some(v) = self.req_quest_flag {
+                q.quest_flag = v;
+            }
+            if let Some(v) = self.req_job {
+                q.job = v;
+            }
+            if let Some(v) = self.req_gender {
+                q.gender = v;
+            }
+            if let Some(v) = self.req_check_party {
+                q.check_party = v;
+            }
+            if let Some(v) = self.req_check_guild {
+                q.check_guild = v;
+            }
+            if let Some(v) = self.req_chao_key {
+                q.chao_key = v;
+            }
+        }
         o
     }
+
+    /// Whether the edit touches the entry requirements (fields 21-31 of a `region3` line).
+    pub fn has_req(&self) -> bool {
+        self.req_item.is_some()
+            || self.req_item_count.is_some()
+            || self.req_min_level.is_some()
+            || self.req_max_level.is_some()
+            || self.req_quest.is_some()
+            || self.req_quest_flag.is_some()
+            || self.req_job.is_some()
+            || self.req_gender.is_some()
+            || self.req_check_party.is_some()
+            || self.req_check_guild.is_some()
+            || self.req_chao_key.is_some()
+    }
+}
+
+/// A quoted string field's new token; refused when it would break the line or the original's buffer.
+fn quoted(field: &'static str, v: &str) -> Result<String, PatchError> {
+    if v.contains(['"', '\r', '\n'])
+        || v.chars().count() > super::ORIGINAL_STRING_MAX
+        || !v.is_ascii()
+    {
+        return Err(PatchError::BadString {
+            field,
+            value: v.to_owned(),
+        });
+    }
+    Ok(format!("\"{v}\""))
 }
 
 /// Token ranges like [`token_ranges`], but a token that starts with `"` runs to the next `"` (a quoted string
@@ -813,10 +951,82 @@ pub fn patch_region_line(line: &str, edit: &RegionEdit) -> Result<String, PatchE
             repl.push((R_RECT + k, "rect", v.to_string()));
         }
     }
+    if let Some(v) = edit.music {
+        repl.push((R_MUSIC, "music", v.to_string()));
+    }
+    if let Some(v) = edit.direct_music {
+        repl.push((R_DIRECT_MUSIC, "direct music", u8::from(v).to_string()));
+    }
+    if let Some(v) = edit.target_key {
+        repl.push((R_TARGET_KEY, "target key", u8::from(v).to_string()));
+    }
+    let req: [(Option<String>, &'static str); 11] = [
+        (edit.req_item.map(fmt_u32), "item"),
+        (edit.req_item_count.map(fmt_u32), "item count"),
+        (edit.req_min_level.map(fmt_u32), "min level"),
+        (edit.req_max_level.map(fmt_u32), "max level"),
+        (edit.req_quest.map(|v| v.to_string()), "quest"),
+        (edit.req_quest_flag.map(|v| v.to_string()), "quest flag"),
+        (edit.req_job.map(|v| v.to_string()), "job"),
+        (edit.req_gender.map(|v| v.to_string()), "gender"),
+        (
+            edit.req_check_party.map(|v| u8::from(v).to_string()),
+            "party",
+        ),
+        (
+            edit.req_check_guild.map(|v| u8::from(v).to_string()),
+            "guild",
+        ),
+        (
+            edit.req_chao_key.map(|v| u8::from(v).to_string()),
+            "chao key",
+        ),
+    ];
+    if edit.has_req() && toks.len() < R_REQ + 11 {
+        return Err(PatchError::NotARegionLine(line.to_owned()));
+    }
+    for (k, (v, field)) in req.into_iter().enumerate() {
+        if let Some(v) = v {
+            repl.push((R_REQ + k, field, v));
+        }
+    }
+    // the quoted strings: their token is replaced whole (quotes included)
+    let mut strings: Vec<(usize, String)> = Vec::new();
+    if let Some(v) = &edit.script {
+        strings.push((R_SCRIPT, quoted("script", v)?));
+    }
+    if let Some(v) = &edit.sound {
+        strings.push((R_SOUND, quoted("sound", v)?));
+    }
+    if let Some(v) = &edit.key {
+        let Some(&(a, b)) = toks.get(R_KEY) else {
+            return Err(PatchError::NotARegionLine(line.to_owned()));
+        };
+        if !(line[a..b].starts_with('"') && line[a..b].ends_with('"') && b - a >= 2) {
+            return Err(PatchError::NotARegionLine(line.to_owned()));
+        }
+        strings.push((R_KEY, quoted("key", v)?));
+    }
     repl.sort_by_key(|r| r.0);
+    // one ordered list of (token, field, new text, quoted)
+    let mut all: Vec<(usize, &'static str, String, bool)> = repl
+        .into_iter()
+        .map(|(t, f, n)| (t, f, n, false))
+        .chain(strings.into_iter().map(|(t, n)| (t, "string", n, true)))
+        .collect();
+    all.sort_by_key(|r| r.0);
     let mut out = String::with_capacity(line.len() + 16);
     let mut at = 0;
-    for (ti, field, new) in repl {
+    for (ti, field, new, is_quoted) in all {
+        if is_quoted {
+            let Some(&(a, b)) = toks.get(ti) else {
+                return Err(PatchError::NotARegionLine(line.to_owned()));
+            };
+            out.push_str(&line[at..a]);
+            out.push_str(&new);
+            at = b;
+            continue;
+        }
         let Some(&(a, b)) = toks.get(ti) else {
             return Err(PatchError::NotARegionLine(line.to_owned()));
         };
