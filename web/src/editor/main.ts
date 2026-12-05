@@ -50,6 +50,7 @@ import {
   type Rect,
 } from './pick';
 import { startWorld, type EditorWorld } from './world';
+import { EditorNavigator } from './navigator';
 import type { LandData } from '../render/terrain/landData';
 
 interface RegionDraft {
@@ -194,6 +195,8 @@ class EditorPage {
   private readonly group: ObjectGroup;
   /** Hidden static objects (height cut, hidden by hand, the objects above): seeing into interiors from above. */
   private readonly hiding: ObjectHiding;
+  /** The map of the whole world in the top corner (ATools' navigator). */
+  private readonly navigator: EditorNavigator;
   /** Bumped by every change of `hiding`; the frame hands the filter to the renderer when it or the statics changed. */
   private hidingVersion = 0;
   private hidingApplied: { statics: unknown; version: number } = { statics: null, version: -1 };
@@ -300,6 +303,19 @@ class EditorPage {
         this.renderProps();
       },
     );
+    this.navigator = new EditorNavigator(
+      world.ctx.workers,
+      api.profile,
+      (x, z) => {
+        this.cam.moveTo(x, z);
+      },
+      async (worldId) => {
+        const out = (await api.call('world_settings', { world: worldId })) as {
+          continents?: { name: string; vertices: [number, number, number][] }[];
+        };
+        return out.continents ?? [];
+      },
+    );
     this.buildPanels(root, worlds);
     this.bindInput();
     this.setWorld(start.world, worlds, false);
@@ -369,7 +385,7 @@ class EditorPage {
       ),
     );
     const right = el('aside', { class: 'panel right' }, this.props);
-    root.replaceChildren(this.labels, left, right, this.hover, this.status);
+    root.replaceChildren(this.labels, left, right, this.navigator.root, this.hover, this.status);
     this.renderProps();
     void this.refreshLayer();
   }
@@ -1263,6 +1279,8 @@ class EditorPage {
   private async refreshLayer(): Promise<void> {
     // an edit may have changed the ground attributes: load them again
     this.attrCentre = null;
+    // and the continents (the navigator draws them)
+    this.navigator.refreshContinents(this.worldId);
     try {
       const out = (await this.api.layerList()) as {
         files?: { path: string; base_warning?: string | null }[];
@@ -1399,6 +1417,7 @@ class EditorPage {
     if (jump || this.cam.target[0] <= 0 || this.cam.target[0] >= this.worldSize[0]) {
       this.cam.moveTo(this.worldSize[0] / 2, this.worldSize[1] / 2);
     }
+    this.navigator.setWorld(id, desc, [this.cam.target[0], this.cam.target[2]]);
     this.selected = null;
     this.draft = null;
     this.selectedNpc = null;
@@ -2902,6 +2921,10 @@ class EditorPage {
         });
         return;
       }
+      if (e.key.toLowerCase() === 'n' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.navigator.setCollapsed(!this.navigator.isCollapsed);
+        return;
+      }
       if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         this.setLock(!this.selectionLocked);
         return;
@@ -3054,6 +3077,12 @@ class EditorPage {
     const sky = r.worldScene?.sky;
     if (sky && !r.currentWorld?.indoor) sky.enabled = this.view.sky;
     this.applyWireframe(t);
+    this.navigator.draw({
+      x: this.cam.target[0],
+      z: this.cam.target[2],
+      yaw: this.cam.yaw,
+      dist: this.cam.dist,
+    });
     r.tick(1);
     if (this.movers && t - this.moversT > 500) {
       this.moversT = t;
