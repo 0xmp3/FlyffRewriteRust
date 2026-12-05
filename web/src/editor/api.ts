@@ -69,6 +69,9 @@ export interface StaticObject {
 /** What a land holds: static objects (`nObj`) or static effects (`nSfx`). */
 export type ObjectKind = 'object' | 'sfx';
 
+/** What the browser places: land objects, NPCs (`.dyo`) or monster spawns (`.rgn`). */
+export type CatalogKind = ObjectKind | 'npc' | 'monster';
+
 /** A model of the catalog (`models`, `mdlObj.inc`). */
 export interface ModelEntry {
   readonly index: number;
@@ -78,6 +81,22 @@ export interface ModelEntry {
   /** Its default scale (`ModelProp.scale`). */
   readonly scale: number;
   readonly file: string | null;
+  /** NPCs: the `character.inc` key. */
+  readonly key?: string;
+  /** Monsters: the level. */
+  readonly level?: number;
+}
+
+/** A new monster spawn for `respawn_add`. */
+export interface SpawnPlacement {
+  what: number;
+  x: number;
+  z: number;
+  count: number;
+  time: number;
+  aggressive: number;
+  /** Half the side of the square spawn rect (m). */
+  half: number;
 }
 
 /** A new object for `object_add`: `y` on the ground unless given. */
@@ -243,8 +262,8 @@ export class EditorApi {
     });
   }
 
-  /** The whole model catalog of one kind. */
-  async models(kind: ObjectKind): Promise<ModelEntry[]> {
+  /** The whole catalog of one kind. */
+  async models(kind: CatalogKind): Promise<ModelEntry[]> {
     const out = (await this.call('models', { kind, limit: 100000 })) as { models: ModelEntry[] };
     return out.models;
   }
@@ -252,6 +271,26 @@ export class EditorApi {
   /** Places a new static object or effect (saved at once unless `save` is false). */
   objectAdd(world: number, p: ObjectPlacement, save = true): Promise<unknown> {
     return this.call('object_add', { world, ...p, save });
+  }
+
+  /** Adds an NPC by its `character.inc` key (saved at once). */
+  npcAdd(world: number, key: string, x: number, z: number, angle: number): Promise<unknown> {
+    return this.call('npc_add', { world, key, x, z, angle, save: true });
+  }
+
+  /** Deletes an NPC or ctrl (saved at once). */
+  npcDelete(world: number, id: number): Promise<unknown> {
+    return this.call('npc_delete', { world, id, save: true });
+  }
+
+  /** Adds a monster spawn (saved at once). */
+  respawnAdd(world: number, p: SpawnPlacement): Promise<unknown> {
+    return this.call('respawn_add', { world, ...p, save: true });
+  }
+
+  /** Deletes a respawn (saved at once). */
+  respawnDelete(world: number, id: number): Promise<unknown> {
+    return this.call('respawn_delete', { world, id, save: true });
   }
 
   /** Deletes a static object or effect. */

@@ -159,7 +159,8 @@ pub fn tool_list() -> Value {
             "name": "models",
             "description": "The model catalog of static objects (kind object, mdlObj.inc type obj) or static effects (kind sfx): index, name, the folders it is filed under, the default scale and the model file. `query` filters by name or folder (substring). The index or name is what object_add takes.",
             "inputSchema": {"type": "object", "properties": {
-                "profile": profile_prop(), "kind": kind_prop(),
+                "profile": profile_prop(),
+                "kind": {"type": "string", "enum": ["object", "sfx", "npc", "monster"], "description": "object (default) / sfx: mdlObj models for object_add; npc: character.inc keys for npc_add; monster: movers for respawn_add (filed by level when some respawn spawns them)."},
                 "query": {"type": "string"},
                 "limit": {"type": "integer", "description": "List cap, default 100."}}},
             "annotations": {"readOnlyHint": true},

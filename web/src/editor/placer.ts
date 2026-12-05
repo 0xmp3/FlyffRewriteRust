@@ -4,7 +4,7 @@
 // "on top" (stand on objects, else on the terrain). The page draws the chosen model as a ghost under the mouse with the
 // exact yaw and scale the next click places; after each placement the random values roll again.
 
-import type { EditorApi, ModelEntry, ObjectKind } from './api';
+import type { CatalogKind, EditorApi, ModelEntry } from './api';
 import { el, errText } from './dom';
 
 /** English for the folder names of `mdlObj.inc` (Korean in the data). Unknown names show as they are. */
@@ -96,6 +96,13 @@ const GLOSS: Readonly<Record<string, string>> = {
   환풍기: 'vents',
   화단: 'flower beds',
   폐광: 'old mine',
+  // NPC key prefixes (`MaFl_Juria`)
+  MaFl: 'Flaris',
+  MaFL: 'Flaris',
+  MaSa: 'Saint Morning',
+  MaDa: 'Darkon',
+  MaSC: 'event school',
+  DuDk: 'Darkon dungeon',
 };
 
 /** A folder name with its gloss: `trees (나무)`. */
@@ -107,7 +114,7 @@ export function folderLabel(name: string): string {
 /** What the next click places, apart from the position. */
 export interface NextPlacement {
   readonly model: ModelEntry;
-  readonly kind: ObjectKind;
+  readonly kind: CatalogKind;
   readonly angle: number;
   readonly scale: [number, number, number];
   readonly onTop: boolean;
@@ -124,7 +131,7 @@ const round2 = (v: number): number => Math.round(v * 100) / 100;
 export class ObjectPlacer {
   /** Place mode: a click on the ground places the chosen model. */
   active = false;
-  kind: ObjectKind = 'object';
+  kind: CatalogKind = 'object';
   chosen: ModelEntry | null = null;
   readonly opts = {
     randomYaw: true,
@@ -134,10 +141,17 @@ export class ObjectPlacer {
     /** Metres; 0 = off. */
     grid: 0,
     onTop: false,
+    /** Monster spawns: count, respawn seconds, aggressive count, half the rect side. */
+    count: 5,
+    time: 60,
+    aggressive: 0,
+    half: 15,
   };
   /** The rolled random yaw and scale factor of the next placement. */
   private roll = { angle: 0, scale: 1 };
-  private readonly catalog = new Map<ObjectKind, ModelEntry[]>();
+  private readonly catalog = new Map<CatalogKind, ModelEntry[]>();
+  private readonly objectOpts = el('div', {});
+  private readonly spawnOpts = el('div', {});
   private query = '';
   private readonly open = new Set<string>();
   private readonly box = el('div', { class: 'placer' });
@@ -166,9 +180,13 @@ export class ObjectPlacer {
       {},
       el('option', { value: 'object' }, 'objects'),
       el('option', { value: 'sfx' }, 'effects (sfx)'),
+      el('option', { value: 'npc' }, 'NPCs'),
+      el('option', { value: 'monster' }, 'monster spawns'),
     );
     kind.addEventListener('change', () => {
-      this.kind = kind.value === 'sfx' ? 'sfx' : 'object';
+      const k = kind.value;
+      this.kind = k === 'sfx' || k === 'npc' || k === 'monster' ? k : 'object';
+      this.showOpts();
       this.chosen = null;
       void this.load();
       this.changed();
@@ -207,6 +225,17 @@ export class ObjectPlacer {
       this.info,
       check('random yaw', this.opts.randomYaw, (v) => (this.opts.randomYaw = v)),
       num('yaw °', this.opts.angle, '15', (v) => (this.opts.angle = v)),
+      this.objectOpts,
+      this.spawnOpts,
+      num('grid m (0 off)', this.opts.grid, '1', (v) => (this.opts.grid = Math.max(0, v))),
+      el(
+        'p',
+        { class: 'help' },
+        'Pick a model, NPC or monster, then click the ground to place it (saved at once; Ctrl+Z undoes). ' +
+          'Objects show as a ghost with the yaw and scale of the next one; a spawn as its rect. Esc leaves place mode.',
+      ),
+    );
+    this.objectOpts.replaceChildren(
       el(
         'div',
         { class: 'row2' },
@@ -218,15 +247,24 @@ export class ObjectPlacer {
         ),
         num('to', this.opts.scaleMax, '0.05', (v) => (this.opts.scaleMax = Math.max(0.01, v))),
       ),
-      num('grid m (0 off)', this.opts.grid, '1', (v) => (this.opts.grid = Math.max(0, v))),
       check('stand on objects', this.opts.onTop, (v) => (this.opts.onTop = v)),
+    );
+    const int = (v: number, min: number) => Math.max(min, Math.round(v));
+    this.spawnOpts.replaceChildren(
       el(
-        'p',
-        { class: 'help' },
-        'Pick a model, then click the ground to place it (saved at once; Ctrl+Z undoes). ' +
-          'The ghost shows the yaw and scale of the next one. Esc leaves place mode.',
+        'div',
+        { class: 'row2' },
+        num('count', this.opts.count, '1', (v) => (this.opts.count = int(v, 0))),
+        num('time s', this.opts.time, '5', (v) => (this.opts.time = int(v, 1))),
+      ),
+      el(
+        'div',
+        { class: 'row2' },
+        num('aggressive', this.opts.aggressive, '1', (v) => (this.opts.aggressive = int(v, 0))),
+        num('size ± m', this.opts.half, '1', (v) => (this.opts.half = int(v, 1))),
       ),
     );
+    this.showOpts();
     body.hidden = true;
     this.box.replaceChildren(el('label', { class: 'check' }, toggle, ' place objects'), body);
     this.toggleBox = toggle;
@@ -235,6 +273,11 @@ export class ObjectPlacer {
   }
 
   private toggleBox: HTMLInputElement | null = null;
+
+  private showOpts(): void {
+    this.objectOpts.hidden = this.kind !== 'object' && this.kind !== 'sfx';
+    this.spawnOpts.hidden = this.kind !== 'monster';
+  }
 
   /** Leaves place mode (Esc). */
   stop(): void {
@@ -276,7 +319,11 @@ export class ObjectPlacer {
       'button',
       { class: `row model${m.index === this.chosen?.index ? ' sel' : ''}`, title: m.file ?? '' },
       m.name,
-      el('span', { class: 'id' }, `#${String(m.index)}`),
+      el(
+        'span',
+        { class: 'id' },
+        m.level !== undefined ? `lv ${String(m.level)}` : (m.key ?? `#${String(m.index)}`),
+      ),
     );
     b.addEventListener('click', () => {
       this.choose(m);
@@ -291,6 +338,7 @@ export class ObjectPlacer {
       const hits = list.filter(
         (m) =>
           m.name.toLowerCase().includes(q) ||
+          (m.key?.toLowerCase().includes(q) ?? false) ||
           m.folder.some((f) => folderLabel(f).toLowerCase().includes(q)),
       );
       this.tree.replaceChildren(
@@ -317,7 +365,9 @@ export class ObjectPlacer {
       n.models.length + [...n.children.values()].reduce((s, c) => s + count(c), 0);
     const draw = (n: TreeNode, path: string): HTMLElement[] => {
       const folders = [...n.children.values()]
-        .sort((a, b) => folderLabel(a.name).localeCompare(folderLabel(b.name)))
+        .sort((a, b) =>
+          folderLabel(a.name).localeCompare(folderLabel(b.name), undefined, { numeric: true }),
+        )
         .map((c) => {
           const p = `${path}/${c.name}`;
           const d = el(
@@ -350,7 +400,7 @@ export class ObjectPlacer {
   private renderInfo(): void {
     const m = this.chosen;
     this.info.textContent = m
-      ? `${m.name} (#${String(m.index)}, scale ${String(m.scale)}${m.folder.length ? `, ${m.folder.map(folderLabel).join(' / ')}` : ''})`
+      ? `${m.name} (${m.key ?? `#${String(m.index)}`}${m.level !== undefined ? `, lv ${String(m.level)}` : `, scale ${String(m.scale)}`}${m.folder.length ? `, ${m.folder.map(folderLabel).join(' / ')}` : ''})`
       : 'No model chosen.';
   }
 

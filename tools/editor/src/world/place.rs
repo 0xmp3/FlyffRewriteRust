@@ -35,6 +35,11 @@ pub fn models(
     query: Option<&str>,
     limit: usize,
 ) -> Result<Value> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "npc" => return npc_catalog(t, profile, query, limit),
+        "monster" | "mover" => return monster_catalog(t, profile, query, limit),
+        _ => {}
+    }
     let (ty, _) = kind_of(kind)?;
     let pd = t.profile(profile)?;
     let q = query
@@ -375,4 +380,104 @@ pub fn object_delete(
         land.1
     );
     finish(t, pd, out, label, lf.path, new_bytes, save)
+}
+
+fn catalog_out(profile: &str, kind: &str, list: Vec<Value>, limit: usize) -> Value {
+    let total = list.len();
+    let mut out = json!({
+        "profile": profile,
+        "kind": kind,
+        "total": total,
+        "models": list.into_iter().take(limit).collect::<Vec<_>>(),
+    });
+    if total > limit {
+        out["cut_at"] = json!(limit);
+    }
+    out
+}
+
+fn hit(q: Option<&String>, fields: &[&str]) -> bool {
+    q.is_none_or(|q| {
+        fields
+            .iter()
+            .any(|f| f.to_ascii_lowercase().contains(q.as_str()))
+    })
+}
+
+/// `models` kind npc: the `character.inc` NPCs (what `npc_add` takes as `key`), filed under their key's prefix
+/// (`MaFl` of `MaFl_Juria`).
+fn npc_catalog(t: &WorldTools, profile: &str, query: Option<&str>, limit: usize) -> Result<Value> {
+    let pd = t.profile(profile)?;
+    let q = query
+        .map(|q| q.trim().to_ascii_lowercase())
+        .filter(|q| !q.is_empty());
+    let list = pd
+        .game
+        .npcs
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| hit(q.as_ref(), &[&n.key, &n.name]))
+        .map(|(i, n)| {
+            let prefix = n.key.split('_').next().unwrap_or("").to_owned();
+            json!({
+                "index": i,
+                "key": n.key,
+                "name": if n.name.trim().is_empty() { n.key.clone() } else { n.name.clone() },
+                "folder": [prefix],
+                "scale": 1.0,
+                "file": n.dialog_file,
+            })
+        })
+        .collect();
+    Ok(catalog_out(&pd.paths.name, "npc", list, limit))
+}
+
+/// `models` kind monster: the movers some respawn of the profile spawns, filed by level (`lv 1-9` ...), then
+/// the other movers under `other movers`. What `respawn_add` takes as `what`.
+fn monster_catalog(
+    t: &WorldTools,
+    profile: &str,
+    query: Option<&str>,
+    limit: usize,
+) -> Result<Value> {
+    use std::collections::BTreeSet;
+    let pd = t.profile(profile)?;
+    let q = query
+        .map(|q| q.trim().to_ascii_lowercase())
+        .filter(|q| !q.is_empty());
+    let spawned: BTreeSet<u32> = pd
+        .game
+        .worlds
+        .folders
+        .values()
+        .flat_map(|f| f.respawns.iter())
+        .filter(|r| r.obj_type == flyff_common::defs::define::OT_MOVER)
+        .map(|r| r.index)
+        .collect();
+    let list = pd
+        .game
+        .movers
+        .iter()
+        .filter(|(_, m)| !m.name.trim().is_empty())
+        .filter(|(_, m)| hit(q.as_ref(), &[&m.name]))
+        .map(|(i, m)| {
+            // a few movers carry a level of -1 (u32::MAX): they go with the others
+            let level = i32::try_from(m.level).ok().filter(|l| *l >= 0);
+            let folder = if let Some(l) = level.filter(|_| spawned.contains(&i)) {
+                let lo = l / 10 * 10;
+                format!("lv {}-{}", lo.max(1), lo + 9)
+            } else {
+                "other movers".to_owned()
+            };
+            json!({
+                "index": i,
+                "name": m.name,
+                "level": level,
+                "folder": [folder],
+                "scale": 1.0,
+                "file": null,
+            })
+        })
+        .collect();
+    Ok(catalog_out(&pd.paths.name, "monster", list, limit))
 }
