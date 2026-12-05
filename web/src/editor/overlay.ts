@@ -169,6 +169,8 @@ export interface OverlayState {
   readonly box?: Rect | null;
   /** A closed outline `[x, z]...` drawn bright on the ground (the picked continent). */
   readonly polygon?: readonly (readonly [number, number])[];
+  /** Draw a grab handle on each point of `polygon` (its outline is being edited). */
+  readonly polygonHandles?: boolean;
   /** Flagged ground vertices `[x, z, HATTR 1..4]`, drawn as small crosses. */
   readonly attributes?: readonly (readonly [number, number, number])[];
 }
@@ -251,6 +253,7 @@ export class EditorOverlay {
     for (const [gx, gz] of s.group ?? []) npcMark(gx, gz, s.handle, h, sel);
     if (s.box) outline(s.box, h, d, LIFT + 0.2);
     const poly = s.polygon ?? [];
+    if (s.polygonHandles) for (const [px, pz] of poly) handle(px, pz, s.handle, h, d, 6);
     for (let i = 0; i < poly.length && poly.length > 1; i += 1) {
       const a = poly[i] ?? [0, 0];
       const b = poly[(i + 1) % poly.length] ?? [0, 0];

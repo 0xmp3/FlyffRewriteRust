@@ -2,7 +2,10 @@
 // `.wld.cnt`: name, town flag and, with "own environment", light, fog, weather and sky), ATools' World menu. The
 // panel edits through the editor program's `world_settings` and `continent_edit` (line patching, checked by the
 // game's own loader); it shows what the game reads differently before anything is saved. A continent's outline
-// is drawn on the ground while it is picked (`outline()`); the outline's points are edited by tool only for now.
+// is drawn on the ground while it is picked (`outline()`). ATools' continent dialog also makes and deletes continents
+// and moves the outline's points by mouse (2026-12-06): "Edit the outline" and "New continent" make a draft outline
+// that the page edits with the mouse (`editing()`, `vertexNear` / `moveVertex` / `removeVertex` / `addPoint`), saved
+// with `continent_edit` / `continent_add`; "Delete continent" is `continent_delete`.
 
 import type { EditorApi } from './api';
 import { el, errText } from './dom';
@@ -71,6 +74,19 @@ const hexRgb = (h: string): [number, number, number] => [
   parseInt(h.slice(5, 7), 16) / 255,
 ];
 
+/** `MAX_CONTINENT_VERTICES` of the game. */
+const MAX_POINTS = 100;
+
+/** The distance from `p` to the segment `a`-`b`. */
+function segmentDistance(p: [number, number], a: [number, number], b: [number, number]): number {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  const len = dx * dx + dz * dz;
+  const t =
+    len === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / len));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dz));
+}
+
 export class WorldSettingsPanel {
   readonly root = el('div', { class: 'world-settings' });
   private data: Answer | null = null;
@@ -80,6 +96,13 @@ export class WorldSettingsPanel {
   private cont: Continent | null = null;
   private readonly cnt: Record<string, unknown> = {};
   private readonly result = el('div');
+  /** The outline being edited (game x, z): the picked continent's, or a new continent's; null when not editing. */
+  private draft: [number, number][] | null = null;
+  /** A new continent's fields while it is drawn (id empty: the lowest free one). */
+  private newCont: { id: string; name: string; town: boolean } | null = null;
+  private deleteArmed = false;
+  /** The draft's point count and how to edit it (updated without rebuilding the form). */
+  private readonly outlineInfo = el('p', { class: 'help' });
 
   constructor(
     private readonly api: EditorApi,
@@ -90,9 +113,89 @@ export class WorldSettingsPanel {
     void this.load();
   }
 
-  /** The picked continent's outline (game x, z), or none. */
+  /** The outline to draw (game x, z): the draft while editing, else the picked continent's, or none. */
   outline(): [number, number][] {
-    return this.cont?.vertices.map((v) => [v[0], v[2]]) ?? [];
+    return this.draft ?? this.cont?.vertices.map((v) => [v[0], v[2]]) ?? [];
+  }
+
+  /** An outline is being edited: the page's mouse edits it (and selects nothing). */
+  editing(): boolean {
+    return this.draft !== null;
+  }
+
+  /** The draft point within `r` metres of `(x, z)`, nearest first, or -1. */
+  vertexNear(x: number, z: number, r: number): number {
+    let best = -1;
+    let bd = r;
+    (this.draft ?? []).forEach(([px, pz], i) => {
+      const d = Math.hypot(px - x, pz - z);
+      if (d <= bd) {
+        best = i;
+        bd = d;
+      }
+    });
+    return best;
+  }
+
+  moveVertex(i: number, x: number, z: number): void {
+    if (!this.draft || i < 0 || i >= this.draft.length) return;
+    this.draft[i] = [Math.round(x), Math.round(z)];
+    this.outlineChanged();
+  }
+
+  removeVertex(i: number): void {
+    if (!this.draft || i < 0 || i >= this.draft.length) return;
+    if (this.draft.length <= 3 && !this.newCont) {
+      this.outlineChanged('an outline keeps at least 3 points');
+      return;
+    }
+    this.draft.splice(i, 1);
+    this.outlineChanged();
+  }
+
+  /** A click on the ground: the point goes to the end while there are fewer than 3, else into the nearest side. */
+  addPoint(x: number, z: number): void {
+    const d = this.draft;
+    if (!d) return;
+    if (d.length >= MAX_POINTS) {
+      this.outlineChanged(`an outline has at most ${String(MAX_POINTS)} points`);
+      return;
+    }
+    const p: [number, number] = [Math.round(x), Math.round(z)];
+    if (d.length < 3) {
+      d.push(p);
+      this.outlineChanged();
+      return;
+    }
+    let at = d.length;
+    let best = Infinity;
+    for (let i = 0; i < d.length; i += 1) {
+      const a = d[i] ?? p;
+      const b = d[(i + 1) % d.length] ?? p;
+      const dist = segmentDistance(p, a, b);
+      if (dist < best) {
+        best = dist;
+        at = i + 1;
+      }
+    }
+    d.splice(at, 0, p);
+    this.outlineChanged();
+  }
+
+  private outlineChanged(note?: string): void {
+    const n = this.draft?.length ?? 0;
+    this.outlineInfo.textContent =
+      `${String(n)} point${n === 1 ? '' : 's'}. Click the ground to add a point (into the nearest side once there ` +
+      'are 3), drag a point to move it, Alt + click a point to remove it.' +
+      (note ? ` ${note}.` : '');
+    this.onChange(false);
+  }
+
+  private stopEditing(): void {
+    this.draft = null;
+    this.newCont = null;
+    this.deleteArmed = false;
+    this.onChange(false);
   }
 
   private async load(): Promise<void> {
@@ -218,8 +321,19 @@ export class WorldSettingsPanel {
     contSelect.addEventListener('change', () => {
       this.cont = d.continents.find((c) => String(c.id) === contSelect.value) ?? null;
       for (const k of Object.keys(this.cnt)) Reflect.deleteProperty(this.cnt, k);
+      this.draft = null;
+      this.newCont = null;
+      this.deleteArmed = false;
       this.render();
       this.onChange(false);
+    });
+    const newB = el('button', {}, 'New continent');
+    newB.addEventListener('click', () => {
+      this.cont = null;
+      this.newCont = { id: '', name: '', town: false };
+      this.draft = [];
+      this.render();
+      this.outlineChanged();
     });
 
     this.root.replaceChildren(
@@ -246,7 +360,12 @@ export class WorldSettingsPanel {
       wldButtons,
       el('h2', {}, 'Continents'),
       el('label', {}, el('span', {}, 'continent'), contSelect),
-      ...(this.cont ? this.continentFields(this.cont) : []),
+      ...(this.newCont
+        ? this.newContinentFields(this.newCont)
+        : [
+            el('div', { class: 'buttons' }, newB),
+            ...(this.cont ? this.continentFields(this.cont) : []),
+          ]),
       this.result,
     );
   }
@@ -298,12 +417,55 @@ export class WorldSettingsPanel {
       t.addEventListener('change', fire);
       return el('label', {}, el('span', {}, label), el('div', { class: 'grid2' }, on, t));
     };
+    const outline: Node[] = [];
+    if (this.draft) {
+      outline.push(
+        this.outlineInfo,
+        el(
+          'div',
+          { class: 'buttons' },
+          this.button('Check outline', () => void this.submitOutline(c, false)),
+          this.button('Save outline', () => void this.submitOutline(c, true), 'primary'),
+          this.button('Discard', () => {
+            this.draft = null;
+            this.render();
+            this.onChange(false);
+          }),
+        ),
+      );
+    } else {
+      outline.push(
+        el(
+          'p',
+          { class: 'meta' },
+          `outline: ${String(c.vertices.length)} points (drawn on the ground)`,
+        ),
+        el(
+          'div',
+          { class: 'buttons' },
+          this.button('Edit the outline', () => {
+            this.draft = c.vertices.map((v) => [v[0], v[2]]);
+            this.render();
+            this.outlineChanged();
+          }),
+          this.button(
+            this.deleteArmed ? `Really delete ${c.name}?` : 'Delete continent',
+            () => {
+              if (!this.deleteArmed) {
+                this.deleteArmed = true;
+                this.render();
+                return;
+              }
+              this.deleteArmed = false;
+              void this.submitDelete(c);
+            },
+            this.deleteArmed ? 'danger armed' : 'danger',
+          ),
+        ),
+      );
+    }
     return [
-      el(
-        'p',
-        { class: 'meta' },
-        `outline: ${String(c.vertices.length)} points (drawn on the ground; edit them with the continent_edit tool)`,
-      ),
+      ...outline,
       el('label', {}, el('span', {}, 'name (one word)'), nameI),
       box('town', 'town', c.town),
       box('own environment (the fields below)', 'use_envir', c.use_envir),
@@ -319,6 +481,127 @@ export class WorldSettingsPanel {
         (save) => this.submitContinent(save),
       ),
     ];
+  }
+
+  private button(label: string, run: () => void, cls?: string): HTMLElement {
+    const b = el('button', cls ? { class: cls } : {}, label);
+    b.addEventListener('click', run);
+    return b;
+  }
+
+  /** The form of a continent being drawn: id, name, town, the outline's help, Check / Create / Cancel. */
+  private newContinentFields(n: { id: string; name: string; town: boolean }): Node[] {
+    const id = el('input', { type: 'number', step: '1', min: '1', max: '255', value: n.id });
+    id.placeholder = 'next free';
+    id.addEventListener('change', () => {
+      n.id = id.value.trim();
+    });
+    const name = el('input', { type: 'text', value: n.name });
+    name.placeholder = 'one word';
+    name.addEventListener('change', () => {
+      n.name = name.value.trim();
+    });
+    const town = el('input', { type: 'checkbox' });
+    town.checked = n.town;
+    town.addEventListener('change', () => {
+      n.town = town.checked;
+    });
+    return [
+      el('h3', {}, 'New continent'),
+      el('label', {}, el('span', {}, 'id (1 to 255)'), id),
+      el('label', {}, el('span', {}, 'name'), name),
+      el('label', { class: 'check' }, town, ' town'),
+      this.outlineInfo,
+      el(
+        'div',
+        { class: 'buttons' },
+        this.button('Check', () => void this.submitNew(n, false)),
+        this.button('Create', () => void this.submitNew(n, true), 'primary'),
+        this.button('Cancel', () => {
+          this.stopEditing();
+          this.render();
+        }),
+      ),
+      el(
+        'p',
+        { class: 'help' },
+        'The id names the continent in the game (ContinentDef.h: 1 Flaris, 2 Saint Morning ...); empty takes the ' +
+          'lowest free one. Own environment, light and sky are set after it exists.',
+      ),
+    ];
+  }
+
+  private async submitOutline(c: Continent, save: boolean): Promise<void> {
+    if (!this.draft) return;
+    try {
+      const out = (await this.api.call('continent_edit', {
+        world: this.worldId,
+        id: c.id,
+        vertices: this.draft,
+        save,
+      })) as EditAnswer;
+      this.show(out);
+      if (out.saved) {
+        this.draft = null;
+        await this.load();
+        this.show(out);
+        this.onChange(true);
+      }
+    } catch (e) {
+      this.result.replaceChildren(el('pre', { class: 'error' }, errText(e)));
+    }
+  }
+
+  private async submitNew(
+    n: { id: string; name: string; town: boolean },
+    save: boolean,
+  ): Promise<void> {
+    if (!this.draft) return;
+    if (this.draft.length < 3) {
+      this.result.replaceChildren(
+        el('p', { class: 'error' }, 'Click at least 3 points on the ground first.'),
+      );
+      return;
+    }
+    const set: Record<string, unknown> = { town: n.town };
+    if (n.name) set['name'] = n.name;
+    const args: Record<string, unknown> = { world: this.worldId, set, vertices: this.draft, save };
+    if (n.id) args['id'] = Number(n.id);
+    try {
+      const out = (await this.api.call('continent_add', args)) as EditAnswer & {
+        continent?: number;
+      };
+      this.show(out);
+      if (out.saved) {
+        this.draft = null;
+        this.newCont = null;
+        this.cont = { id: out.continent ?? 0 } as Continent;
+        await this.load();
+        this.show(out);
+        this.onChange(true);
+      }
+    } catch (e) {
+      this.result.replaceChildren(el('pre', { class: 'error' }, errText(e)));
+    }
+  }
+
+  private async submitDelete(c: Continent): Promise<void> {
+    try {
+      const out = (await this.api.call('continent_delete', {
+        world: this.worldId,
+        id: c.id,
+        save: true,
+      })) as EditAnswer;
+      this.show(out);
+      if (out.saved) {
+        this.cont = null;
+        await this.load();
+        this.show(out);
+        this.onChange(true);
+      }
+    } catch (e) {
+      this.result.replaceChildren(el('pre', { class: 'error' }, errText(e)));
+    }
   }
 
   private buttons(changed: () => boolean, run: (save: boolean) => Promise<void>): HTMLElement {
