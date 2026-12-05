@@ -683,13 +683,54 @@ pub fn npc_edit(
 }
 
 fn region_summary(r: &RegionDef) -> Value {
-    json!({
+    let mut o = json!({
         "pos": r.pos,
         "rect": r.rect,
         "attribute": format!("{:#x}", r.attribute),
         "tele_world": r.tele_world,
         "tele_pos": r.tele_pos,
-    })
+        "music": r.music,
+        "direct_music": r.direct_music,
+        "script": r.script,
+        "sound": r.sound,
+        "key": r.key,
+        "target_key": r.target_key,
+    });
+    if let Some(q) = &r.req {
+        o["req"] = req_json(q);
+    }
+    o
+}
+
+/// A region's entry requirements for answers: `null` for "none" (`u32::MAX`, -1). For the format's `RegionReq`
+/// and the data layer's (the same fields).
+macro_rules! req_json_of {
+    ($q:expr) => {{
+        let q = $q;
+        let u = |v: u32| if v == u32::MAX { Value::Null } else { json!(v) };
+        let i = |v: i32| if v < 0 { Value::Null } else { json!(v) };
+        json!({
+            "item": u(q.item),
+            "item_count": u(q.item_count),
+            "min_level": u(q.min_level),
+            "max_level": u(q.max_level),
+            "quest": i(q.quest),
+            "quest_flag": i(q.quest_flag),
+            "job": i(q.job),
+            "gender": i(q.gender),
+            "check_party": q.check_party,
+            "check_guild": q.check_guild,
+            "chao_key": q.chao_key,
+        })
+    }};
+}
+
+pub(crate) fn req_json(q: &flyff_formats::world_text::RegionReq) -> Value {
+    req_json_of!(q)
+}
+
+pub(crate) fn req_json_data(q: &flyff_data::worlds::RegionReq) -> Value {
+    req_json_of!(q)
 }
 
 /// Edits region `id` (its place among the `.rgn`'s regions, as the read tools list it) of `world`: position,
@@ -704,7 +745,9 @@ pub fn region_edit(
     save: bool,
 ) -> Result<Value> {
     if edit.is_empty() {
-        bail!("nothing to change: give pos, rect, attribute, tele_world or tele_pos");
+        bail!(
+            "nothing to change: give pos, rect, attribute, tele_world, tele_pos, music, direct_music, script, sound, key, target_key or a req_* field"
+        );
     }
     let pd = t.profile(profile)?;
     let layer = pd
@@ -749,7 +792,7 @@ pub fn region_edit(
     }
     let line_no = spans.regions[id].first;
 
-    let mut edit = *edit;
+    let mut edit = edit.clone();
     let mut warnings = Vec::new();
     if let Some(r) = edit.rect {
         let n = [

@@ -152,7 +152,7 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "region_edit",
-            "description": "Change one region (town, revival point, trigger, portal ...) of a world's .rgn: its spawn position, rect, attribute flags (RA_*) or teleport target. `id` is the region's id from point, area or find. Without save=true it is a dry run: the record's line before and after, the values and warnings; nothing is written. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only the changed numbers of the record's first line change; the title and description blocks stay. Restart the game server to see it in game.",
+            "description": "Change one region (town, revival point, trigger, portal ...) of a world's .rgn: its spawn position, rect, attribute flags (RA_*), teleport target, music, sound, script, key and the entry conditions (req; region3 lines). `id` is the region's id from point, area or find. Without save=true it is a dry run: the record's line before and after, the values and warnings; nothing is written. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only the changed numbers of the record's first line change; the title and description blocks stay. Restart the game server to see it in game.",
             "inputSchema": {"type": "object", "required": ["id"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "id": {"type": "integer", "description": "The region's id (its place among the .rgn's regions) from point, area or find."},
@@ -161,6 +161,13 @@ pub fn tool_list() -> Value {
                 "attribute": {"description": "RA_* flags: a number or a hex string such as \"0x410\"."},
                 "tele_world": {"type": "integer", "description": "Portal destination world id (0 = not a portal)."},
                 "tele_pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Portal destination [x, y, z]."},
+                "music": {"type": "integer", "description": "BGM_* id played inside (0 = none)."},
+                "direct_music": {"type": "boolean"},
+                "script": {"type": "string", "description": "At most 31 ASCII characters, no quote."},
+                "sound": {"type": "string"},
+                "key": {"type": "string", "description": "The region's key (a revival point's name, e.g. flaris; a lodestar target)."},
+                "target_key": {"type": "boolean", "description": "The key is a lodestar target."},
+                "req": {"type": "object", "description": "Entry conditions (region3): item, item_count, min_level, max_level, quest, quest_flag, job, gender (a number, or null for none), check_party, check_guild, chao_key (booleans)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -322,6 +329,16 @@ pub fn tool_list() -> Value {
                 "ai": {"type": "integer", "description": "Mover: the AI interface (AII_*: 0 NONE, 1 MOVER, 2 MONSTER, 3 HUMAN, 4 CLOCKWORKS, 5 PET ...). Our server ignores it: a .dyo mover is always an NPC."},
                 "ai_state": {"type": "integer", "description": "Mover: the AI interface's state (dwAI2). Our server ignores it."},
                 "belligerence": {"type": "integer", "description": "Mover: BELLI_* (1 PEACEFUL ... 13 RANGE). Our server uses it (a peaceful NPC cannot be attacked)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "ctrl_edit",
+            "description": "The Control tab of a ctrl (chest, door, trap, trigger) placed in a world's .dyo: without `set` its element (432 bytes, every field by name with its meaning, the UA_* bits of `set`); with `set` (field: value) the record is written again in its own on-disk layout and the file parsed back (only this record may change). Fields: set (UA_ITEM 1, UA_LEVEL 2, UA_QUEST 4, UA_CLASS 8, UA_GENDER 16, UA_TELEPORT 32, UA_QUEST_END 64, UA_PLAYER_ID 128), set_item, set_item_count, set_level, set_quest_num / set_flag_num, set_gender, set_job (32 flags), set_endu (hits to open), min / max_item_num, inside_item_kind / inside_item_per (4 each), mon_res_kind / mon_res_num / mon_act_attack (3 each), trap_oper_type / trap_random_per / trap_delay, trap_kind / trap_level (3 each), link_ctrl_key, ctrl_key, set_quest_num1 / 2, set_flag_num1 / 2, tele_world_id, tele_x / y / z. `id` is the record's id from point, area or find (npcs_and_ctrls). A dry run unless save=true.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer"},
+                "set": {"type": "object", "description": "field: value (numbers, \"0x..\" hex, arrays for the array fields, strings for the keys)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -583,7 +600,73 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                 } else {
                     None
                 },
+                music: opt_u32(a, "music")?,
+                direct_music: a.get("direct_music").and_then(Value::as_bool),
+                script: a.get("script").and_then(Value::as_str).map(str::to_owned),
+                sound: a.get("sound").and_then(Value::as_str).map(str::to_owned),
+                key: a.get("key").and_then(Value::as_str).map(str::to_owned),
+                target_key: a.get("target_key").and_then(Value::as_bool),
+                ..Default::default()
             };
+            let mut e = e;
+            if let Some(q) = a.get("req").and_then(Value::as_object) {
+                // null (or -1) = none: u32::MAX for the unsigned fields, -1 for the signed ones
+                let u = |k: &str| -> Result<Option<u32>> {
+                    match q.get(k) {
+                        None => Ok(None),
+                        Some(Value::Null) => Ok(Some(u32::MAX)),
+                        Some(v) => match v.as_i64() {
+                            Some(-1) => Ok(Some(u32::MAX)),
+                            Some(n) => u32::try_from(n)
+                                .map(Some)
+                                .map_err(|_| anyhow!("req.{k}: {n} is out of range")),
+                            None => bail!("req.{k}: a number or null"),
+                        },
+                    }
+                };
+                let i = |k: &str| -> Result<Option<i32>> {
+                    match q.get(k) {
+                        None => Ok(None),
+                        Some(Value::Null) => Ok(Some(-1)),
+                        Some(v) => v
+                            .as_i64()
+                            .and_then(|n| i32::try_from(n).ok())
+                            .map(Some)
+                            .ok_or_else(|| anyhow!("req.{k}: a number or null")),
+                    }
+                };
+                let b = |k: &str| q.get(k).and_then(Value::as_bool);
+                for k in q.keys() {
+                    if ![
+                        "item",
+                        "item_count",
+                        "min_level",
+                        "max_level",
+                        "quest",
+                        "quest_flag",
+                        "job",
+                        "gender",
+                        "check_party",
+                        "check_guild",
+                        "chao_key",
+                    ]
+                    .contains(&k.as_str())
+                    {
+                        bail!("req.{k}: unknown field");
+                    }
+                }
+                e.req_item = u("item")?;
+                e.req_item_count = u("item_count")?;
+                e.req_min_level = u("min_level")?;
+                e.req_max_level = u("max_level")?;
+                e.req_quest = i("quest")?;
+                e.req_quest_flag = i("quest_flag")?;
+                e.req_job = i("job")?;
+                e.req_gender = i("gender")?;
+                e.req_check_party = b("check_party");
+                e.req_check_guild = b("check_guild");
+                e.req_chao_key = b("chao_key");
+            }
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::region_edit(t, profile, &world, id, &e, save)?));
         }
@@ -654,6 +737,20 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::object_edit(
                 t, profile, &world, land, ordinal, kind, e, save,
+            )?));
+        }
+        "ctrl_edit" => {
+            let id = opt_int(a, "id")?
+                .and_then(|v| usize::try_from(v).ok())
+                .ok_or_else(|| anyhow!("`id` is required"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::ctrl::ctrl_edit(
+                t,
+                profile,
+                &world,
+                id,
+                a.get("set").and_then(Value::as_object),
+                save,
             )?));
         }
         "objects_batch" => {

@@ -76,6 +76,7 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "land_layers",
             "land_layer_delete",
             "npc_edit",
+            "ctrl_edit",
             "npc_add",
             "npc_delete",
             "respawn_add",

@@ -67,6 +67,23 @@ fn every_region_patches_back() {
                     attribute: Some(r.attribute ^ 0x400),
                     tele_world: Some(r.tele_world + 1),
                     tele_pos: Some([r.tele_pos[0] + 10.0, 50.0, r.tele_pos[2] + 20.0]),
+                    music: Some(r.music + 3),
+                    direct_music: Some(!r.direct_music),
+                    script: Some(format!("scr{i}")),
+                    sound: Some(String::new()),
+                    key: Some(format!("k {i}")),
+                    target_key: Some(!r.target_key),
+                    req_item: Some(500 + i as u32),
+                    req_item_count: Some(u32::MAX),
+                    req_min_level: Some(15),
+                    req_max_level: Some(60),
+                    req_quest: Some(-1),
+                    req_quest_flag: Some(2),
+                    req_job: Some(i as i32 % 16),
+                    req_gender: Some(1),
+                    req_check_party: Some(true),
+                    req_check_guild: Some(i % 2 == 0),
+                    req_chao_key: Some(i % 3 == 0),
                 };
                 let line = line_text(&patched, s.first).unwrap();
                 let new = patch_region_line(&line, &e).unwrap();
