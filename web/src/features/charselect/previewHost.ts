@@ -41,6 +41,8 @@ interface RealHandle {
   setSubject(subject: MoverVisualState): void;
   /** The extra model yaw of the paper doll (41's `PreviewHandle.setRotation`). */
   setRotation?(degrees: number): void;
+  /** The orbit of the `modelView` preset (the editor's data page). */
+  setOrbit?(yawDeg: number, pitchDeg: number, zoom: number): void;
   invalidate(): void;
   readonly nonEmptyPixels: number;
   readonly framesPresented: number;

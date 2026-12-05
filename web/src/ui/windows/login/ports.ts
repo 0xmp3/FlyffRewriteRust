@@ -57,7 +57,9 @@ export interface PreviewRequest {
     | 'petKind4'
     | 'petKind5'
     | 'petKind6'
-    | 'buffPet';
+    | 'buffPet'
+    /** The model viewer: an item model or a mover, orbited around its bounds (the editor's data page). */
+    | 'modelView';
   /** The opaque subject of the preview (`MoverVisualState` of 41); the shell never looks inside. */
   readonly subject: unknown;
   /** The selected slot of the character list gets up and runs, the others sit (41 §21.2). */

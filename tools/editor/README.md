@@ -107,7 +107,7 @@ Resource).
 | Tool | Does |
 | --- | --- |
 | `data_files` | the editable files of the profile, with their kind and the layer each is read from |
-| `data_rows` | rows of a file: `row` (a key such as `MI_AIBATT1`, `IDS_PROPMOVER_TXT_000006`, a define name, or a line number) or `find` (part of the key or of a row's text, e.g. a monster's name), `columns`, `offset`, `limit`. A table row answers its named cells (the header comment's names when they match the row width, else `c0`, `c1` ...; `=` cells only when asked) and the text of its `IDS_` keys |
+| `data_rows` | rows of a file: `row` (a key such as `MI_AIBATT1`, `IDS_PROPMOVER_TXT_000006`, a define name, or a line number) or `find` (part of the key or of a row's text, e.g. a monster's name), `columns`, `offset`, `limit`. A table row answers its named cells (the header comment's names when they match the row width, else `c0`, `c1` ...; `=` cells only when asked), the text of its `IDS_` keys and its numeric `id` (the value of its key define) |
 | `data_edit` | one table row (`set`: column to value), one string (`text`) or one define (`value`); dry run by default, `save: true` into the layer (one undo step) |
 
 How an edit is written and checked: the file is decoded so that it encodes back byte for byte (UTF-16 with or without
@@ -120,7 +120,14 @@ edit adds or removes. An edit that adds a loader error (an unknown define, say) 
 **The page:** `flyff-editor --http 5390 --repo ../FlyffRewriteRust`, then `http://127.0.0.1:5390/data` (no game
 server or Vite needed): files, a find box, a row's cells in file order with the texts of its `IDS_` keys, Check (the
 dry run with the game's verdict), Save, and the layer's Undo / Redo (shared with the world editor: the button's
-tooltip names the step). Block comments
+tooltip names the step).
+
+**The page with 3D:** `web/editor-data.html` (`web/src/editor/data/`), the same tools plus the selected row's model:
+an item of `propItem.txt` as its item model, a mover of `propMover.txt` as its monster or NPC playing MTI_STAND, in the
+game's own preview renderer (the `modelView` preset, orbited around the model's bounds; drag turns, the wheel zooms,
+a double click resets). It boots the client like the 3D editor, so it needs the same three processes (below, "The
+editor page"); open `http://127.0.0.1:5175/editor-data.html`. Not yet: ctrls, skills' effects, NPC figures (a mover row
+has no `character.inc` key, so an NPC shows its bare mover). Block comments
 (`/* ... */`) are skipped as the game's scanner does. Not yet: adding or deleting rows, strings or defines, the
 `.inc` script files.
 

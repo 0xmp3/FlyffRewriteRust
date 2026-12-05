@@ -468,9 +468,19 @@ export class PreviewRenderer {
         }
       }
       h.visual.update({ nowMs, ...IDENTITY_FRAME_INPUT });
-      h.cam.update(presetCameraTurned(preset, h.rotation), w / hgt);
+      // the model viewer orbits a mover too, framed by its bounds (a monster of any size; the editor's data page)
+      let box: Box3 | null = null;
+      if (h.preset === 'modelView') {
+        h.scene.updateMatrixWorld(true);
+        box = new Box3().setFromObject(h.scene);
+        if (box.isEmpty()) box = null;
+      }
+      h.cam.update(
+        box ? this.orbitCamera(h, box) : presetCameraTurned(preset, h.rotation),
+        w / hgt,
+      );
     } else if (h.item && h.itemModel) {
-      h.cam.update(this.itemCamera(h, h.itemModel), w / hgt);
+      h.cam.update(this.orbitCamera(h, new Box3().copy(h.itemModel.bbox)), w / hgt);
     }
     h.scene.updateMatrixWorld(true);
     this.d.backend.render(h.target, h.scene, h.cam.camera, PREVIEW_ENV);
@@ -489,9 +499,8 @@ export class PreviewRenderer {
     );
   }
 
-  /** The camera of the item viewer: the model's bounds centred, the orbit of the window. */
-  private itemCamera(h: HandleImpl, model: ModelGeometry): CameraState {
-    const box = new Box3().copy(model.bbox);
+  /** The camera of the model viewer: the bounds (three.js space) centred, the orbit of the window. */
+  private orbitCamera(h: HandleImpl, box: Box3): CameraState {
     const centre = box.getCenter(new Vector3());
     const radius = Math.max(0.05, box.getSize(new Vector3()).length() / 2);
     const dist = (radius / Math.tan(Math.PI / 8)) * 1.15 * h.orbit.zoom;

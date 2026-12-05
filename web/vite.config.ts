@@ -19,7 +19,7 @@ const EDITOR = `http://127.0.0.1:${process.env['FLYFF_EDITOR_PORT'] ?? '5390'}`;
  * so this regex never needs to change when routes are added).
  */
 const PROXY_KEY =
-  '^/(?!$|@|src/|node_modules/|__vite|index\\.html|dev\\.html|admin\\.html|editor\\.html|editor-api/|editor-file/|dev/|favicon\\.ico).*';
+  '^/(?!$|@|src/|node_modules/|__vite|index\\.html|dev\\.html|admin\\.html|editor\\.html|editor-data\\.html|editor-api/|editor-file/|dev/|favicon\\.ico).*';
 
 /** Serve the administration entry point at /admin. */
 function rewriteAdminRoute(req: Connect.IncomingMessage, _res: unknown, next: () => void): void {
