@@ -11,6 +11,7 @@
 #![recursion_limit = "256"]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+pub mod data;
 pub mod http;
 pub mod layer;
 pub mod mcp;

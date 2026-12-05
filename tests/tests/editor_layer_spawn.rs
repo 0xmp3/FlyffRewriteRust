@@ -1,7 +1,8 @@
 //! The editor's first full loop reaches the game (`notes/editor-tools.md`, step 3): `flyff-editor`'s `respawn_edit`
 //! moves the Small Aibatt respawn west of Flaris into the town centre, saved into a temporary editor layer; a v6
 //! server started with `paths.editor_dir` on that layer spawns them there, a server without it does not. Lockstep
-//! v6, seconds. `edited_npc_stands_in_game` does the same for an NPC moved with `npc_edit` (step 5). Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME` (only read: the layer is a temporary folder).
+//! v6, seconds. `edited_npc_stands_in_game` does the same for an NPC moved with `npc_edit` (step 5);
+//! `edited_monster_hp_in_game` for a monster's HP changed in `propMover.txt` with `data_edit` (the data editor). Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME` (only read: the layer is a temporary folder).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,7 +12,7 @@
 )]
 
 use anyhow::{Context, Result, ensure};
-use flyff_e2e::bot::actions::combat::monsters_in_view;
+use flyff_e2e::bot::actions::combat::{AttackOpts, monsters_in_view};
 use flyff_e2e::rig::{Rig, gm, run_test};
 use flyff_editor::layer::EditorLayer;
 use flyff_editor::{ProfilePaths, WorldTools, mcp};
@@ -323,6 +324,90 @@ fn added_spawn_and_npc_appear_in_game() {
         ensure!(
             added.is_some(),
             "the added Juria is not where npc_add put her"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The data editor: `data_edit` sets the Small Aibatt's `dwAddHp` (171) to 5000 in `propMover.txt`, in a layer under
+/// `home`; returns the layer's `data/` folder.
+fn tough_aibatts(home: &Path) -> Result<PathBuf> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let out = call(
+        &t,
+        "data_edit",
+        json!({"file": "propMover.txt", "row": "MI_AIBATT1", "set": {"dwAddHp": 5000}, "save": true}),
+    )?;
+    println!("editor: {}", out["game"]["changes"]);
+    ensure!(out["saved"]["first_edit"] == true, "not saved: {out}");
+    Ok(layer.data_dir())
+}
+
+/// The highest HP a Small Aibatt (prop 20) shows after the bot's hits within 8 s of fighting one near the spawn
+/// west of Flaris.
+async fn aibatt_hp_after_hits(layer_data: Option<PathBuf>) -> Result<i32> {
+    let rig = Rig::v6_with(1, 1, |o| {
+        if let Some(d) = layer_data {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(d.display().to_string()),
+            ));
+        }
+    })
+    .await?;
+    let mut b = rig.bot(0).await?;
+    b.expect_teleport();
+    gm(&mut b, "teleport 1 6855 3330", 60).await?;
+    b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    b.run_frames(300).await?;
+    let mon = monsters_in_view(&b)
+        .into_iter()
+        .filter(|m| m.prop == 20)
+        .min_by(|a, c| a.dist.total_cmp(&c.dist))
+        .context("no Small Aibatt in view")?;
+    let mut opts = AttackOpts::melee();
+    opts.within = std::time::Duration::from_secs(8);
+    let o = b.attack_until_dead(mon.id, mon.pos, opts).await?;
+    let hps: Vec<i32> = b
+        .fight()
+        .dealt
+        .iter()
+        .filter(|h| h.defender == mon.id && h.damage > 0)
+        .map(|h| h.hp_after)
+        .collect();
+    println!(
+        "hits on the Small Aibatt: {} (killed {}), HP after them: {hps:?}",
+        hps.len(),
+        o.killed
+    );
+    hps.into_iter().max().context("no hit landed")
+}
+
+#[test]
+fn edited_monster_hp_in_game() {
+    let home = tempfile::tempdir().unwrap();
+    let data = tough_aibatts(home.path()).unwrap();
+    run_test(180, async move {
+        let with = aibatt_hp_after_hits(Some(data)).await?;
+        let without = aibatt_hp_after_hits(None).await?;
+        println!("highest HP after a hit: with the layer {with}, without {without}");
+        ensure!(with > 4000, "the edited HP is not in game: {with}");
+        ensure!(
+            without < 171,
+            "a Small Aibatt has more than 171 HP without the edit: {without}"
         );
         Ok(())
     })

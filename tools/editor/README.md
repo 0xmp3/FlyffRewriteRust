@@ -98,6 +98,33 @@ a front end that moves a thing along one axis sends the others rounded).
 A buried object (a rock foot under the ground) makes the engine's `GetFullHeight` answer below the terrain; the tools
 show the top as the max of the two and keep the engine value under `from_y`.
 
+## MCP tools (data: props, string tables, defines)
+
+The second editor of the order (`src/data/`): the prop tables (`prop*.txt`, `prop*.csv`), string tables
+(`*.txt.txt`) and define headers (`*.h`) the game reads, each at the top of its layers (editor layer, overrides,
+Resource).
+
+| Tool | Does |
+| --- | --- |
+| `data_files` | the editable files of the profile, with their kind and the layer each is read from |
+| `data_rows` | rows of a file: `row` (a key such as `MI_AIBATT1`, `IDS_PROPMOVER_TXT_000006`, a define name, or a line number) or `find` (part of the key or of a row's text, e.g. a monster's name), `columns`, `offset`, `limit`. A table row answers its named cells (the header comment's names when they match the row width, else `c0`, `c1` ...; `=` cells only when asked) and the text of its `IDS_` keys |
+| `data_edit` | one table row (`set`: column to value), one string (`text`) or one define (`value`); dry run by default, `save: true` into the layer (one undo step) |
+
+How an edit is written and checked: the file is decoded so that it encodes back byte for byte (UTF-16 with or without
+its mark, or a byte file read as Latin-1, so CP949 comments survive); only the edited cell's characters change, a byte
+file takes ASCII only. Then **the game's own loader** (`flyff_data::load_all`, as the server at start) loads the
+profile with the patched file on top of a copy of the layer, and the answer lists what the game reads differently
+(`game.changes`, e.g. `movers.20 (Small Aibatt).add_hp: 171 -> 500`; about 1 s), the loader warnings and errors the
+edit adds or removes. An edit that adds a loader error (an unknown define, say) is refused. Block comments
+(`/* ... */`) are skipped as the game's scanner does. Not yet: adding or deleting rows, strings or defines, the
+`.inc` script files, and a page for these tools.
+
+Checked: `tests/data_edit.rs` (every prop table, string table and define header of both data sets decoded and
+encoded back byte for byte; every row, string and define patched at once and parsed again; the strings and defines
+also read by `StringTable::load_text` and `Defines::scan_header` before and after; the `data_edit` loop on a
+temporary layer for v6 and V15); in game, `tests/tests/editor_layer_spawn.rs` `edited_monster_hp_in_game` (a Small
+Aibatt with `dwAddHp` 5000 shows 4986 HP after the bot's first hit; 157 without the layer).
+
 ## The editor page (3D, step 4)
 
 `web/editor.html` (code in `web/src/editor/`): the game client's own renderer showing a world, with the respawn rects

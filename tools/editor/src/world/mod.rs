@@ -120,6 +120,9 @@ pub struct ProfileData {
     pub vfs: Vfs,
     /// The game data (worlds, regions, respawns, continents, names, models).
     pub game: GameData,
+    /// The loader's warnings and errors of this load (`Severity::Warning` and above, as displayed): a data
+    /// edit's check compares its own load against these to name only what the edit added.
+    pub load_issues: Vec<String>,
     folders: Mutex<BTreeMap<String, Arc<FolderView>>>,
 }
 
@@ -184,10 +187,12 @@ impl WorldTools {
             "flyff-editor: profile {name} loaded in {} ms",
             t.elapsed().as_millis()
         );
+        let load_issues = crate::data::issues(&out.diags);
         let pd = Arc::new(ProfileData {
             paths,
             vfs,
             game: out.game,
+            load_issues,
             folders: Mutex::new(BTreeMap::new()),
         });
         self.loaded
