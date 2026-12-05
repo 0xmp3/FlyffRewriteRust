@@ -189,6 +189,13 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": true},
         },
         {
+            "name": "names",
+            "description": "The define names of the profile's headers that start with `prefix`, sorted by value: AII_ (AI interfaces), BELLI_ (belligerence), MTI_ (motions), MI_ (movers) ...; STATE_ gives the monster AI states (an enum of AIMonster.cpp). What npc_edit and respawn_edit take as numbers.",
+            "inputSchema": {"type": "object", "required": ["prefix"], "properties": {
+                "profile": profile_prop(), "prefix": {"type": "string"}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
             "name": "object_add",
             "description": "Place a new static object (or sfx) in a world: appended to the object table of the land under (x, z). y defaults to the terrain height there (on_top=true: the top surface, objects included), angle to 0, scale to the model's own. Without save=true it is a dry run (the new record, its land and ordinal); with save=true the land file goes to the editor layer. Restart the game server to see it in game (its collision too).",
             "inputSchema": {"type": "object", "required": ["model", "x", "z"], "properties": {
@@ -472,6 +479,10 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             return Ok(text(crate::world::place::models(
                 t, profile, kind, q, limit,
             )?));
+        }
+        "names" => {
+            let prefix = a.get("prefix").and_then(Value::as_str).unwrap_or("");
+            return Ok(text(crate::world::place::names(t, profile, prefix)?));
         }
         "object_add" => {
             let model = match a.get("model") {

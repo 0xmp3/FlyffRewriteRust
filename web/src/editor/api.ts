@@ -19,6 +19,15 @@ export interface Respawn {
   readonly respawn_s: number;
   readonly level?: number;
   readonly aggressive?: number;
+  /** The line's format version (`respawn3` = 3): the fields below depend on it. */
+  readonly version?: number;
+  /** `[min, max]` game day, hour and items per spawn (version 2+). */
+  readonly day?: readonly [number, number];
+  readonly hour?: readonly [number, number];
+  readonly item?: readonly [number, number];
+  /** The starting AI state and the pinned yaw (version 4+). */
+  readonly ai_state?: number;
+  readonly angle?: number;
 }
 
 /** A region as the read tools list it (`region_json`); `id` is its place among the `.rgn`'s regions. */
@@ -52,6 +61,24 @@ export interface Npc {
   readonly pos: readonly [number, number, number];
   /** Yaw in degrees. */
   readonly angle: number;
+  /** The mover words of the record (absent for ctrls): the Mover tab. */
+  readonly mover?: MoverWords;
+}
+
+/** The words a `.dyo` mover carries (`CObj::Read` / `CMover::Read`). */
+export interface MoverWords {
+  readonly key: string;
+  readonly index: number;
+  readonly motion: number;
+  readonly ai: number;
+  readonly ai_state: number;
+  readonly belligerence: number;
+}
+
+/** A define name and its value (`names`). */
+export interface DefineName {
+  readonly name: string;
+  readonly value: number;
 }
 
 /** A static object of a `.lnd` as `area` (detail full) lists it; `land` + `ordinal` name it for `object_edit`. */
@@ -124,6 +151,12 @@ export interface ObjectChange {
 export interface NpcChange {
   pos?: [number, number, number];
   angle?: number;
+  key?: string;
+  mover?: number;
+  motion?: number;
+  ai?: number;
+  ai_state?: number;
+  belligerence?: number;
 }
 
 /** A world folder as `worlds` lists it; `ids` are the world ids that use the folder. */
@@ -147,6 +180,12 @@ export interface RespawnChange {
   time?: number;
   aggressive?: number;
   rect?: [number, number, number, number];
+  index?: number;
+  day?: [number, number];
+  hour?: [number, number];
+  item?: [number, number];
+  ai_state?: number;
+  angle?: number;
 }
 
 export class EditorApiError extends Error {
@@ -262,6 +301,12 @@ export class EditorApi {
       ...change,
       save,
     });
+  }
+
+  /** The define names that start with `prefix` (`AII_`, `BELLI_`, `MTI_`; `STATE_`: the AI states). */
+  async names(prefix: string): Promise<DefineName[]> {
+    const out = (await this.call('names', { prefix })) as { names: DefineName[] };
+    return out.names;
   }
 
   /** The whole catalog of one kind. */
