@@ -68,6 +68,7 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "object_add",
             "object_delete",
             "objects_batch",
+            "objects_delete_all",
             "terrain_edit",
             "attributes",
             "terrain_paint",

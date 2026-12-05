@@ -579,6 +579,49 @@ pub fn lnd_remove_record(
     splice(k, bytes, span, &[], Some((t.count_at, new_count)))
 }
 
+/// A copy of `.lnd` `bytes` with only the records of `table` whose `keep[ordinal]` is true, in their order, the
+/// table's count set to how many stay (one splice: the records sit back to back). An absent sfx section stays
+/// absent; `keep` must have one entry per record. Every byte outside the table's records and count stays.
+pub fn lnd_keep_records(
+    bytes: &[u8],
+    table: LndTable,
+    keep: &[bool],
+) -> Result<Vec<u8>, FormatError> {
+    let k = FormatKind::Lnd;
+    let view = crate::lnd::LandView::parse(bytes)?;
+    let Some(t) = lnd_table_spans(&view, table)? else {
+        if keep.is_empty() {
+            return Ok(bytes.to_vec());
+        }
+        return Err(splice_bad(k, "sfx section absent", keep.len()));
+    };
+    if keep.len() != t.records.len() {
+        return Err(splice_bad(k, "keep list length", keep.len()));
+    }
+    let (Some(first), Some(last)) = (t.records.first(), t.records.last()) else {
+        return Ok(bytes.to_vec());
+    };
+    let mut kept = Vec::new();
+    let mut n = 0usize;
+    for (span, &stay) in t.records.iter().zip(keep) {
+        if stay {
+            let part = bytes
+                .get(span.clone())
+                .ok_or_else(|| splice_bad(k, "record span", span.start))?;
+            kept.extend_from_slice(part);
+            n += 1;
+        }
+    }
+    let new_count = u32::try_from(n).map_err(|_| splice_bad(k, "record count", n))?;
+    splice(
+        k,
+        bytes,
+        first.start..last.end,
+        &kept,
+        Some((t.count_at, new_count)),
+    )
+}
+
 /// A copy of `.dyo` `bytes` (records of `d`) with `rec` added after the last record, before the terminator
 /// word; returns the bytes and the new record's id (its place in the file).
 pub fn dyo_append_record(

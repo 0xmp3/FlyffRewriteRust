@@ -237,6 +237,16 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": true},
         },
         {
+            "name": "objects_delete_all",
+            "description": "Deletes every static object and / or static effect of a world's .lnd files (ATools' \"delete all objects\"), or only those whose pivot lies in `area` [x1, z1, x2, z2] (world metres), as ONE undo step. NPCs, ctrls, spawns and regions (.dyo / .rgn) stay, unlike ATools. A dry run unless save=true: the answer counts them per land and per model. Undo (layer action undo) brings them all back. Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "kind": {"type": "string", "enum": ["object", "sfx", "all"], "description": "What goes: static objects, static effects or both (default all)."},
+                "area": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x1, z1, x2, z2] world metres; absent: the whole world."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
             "name": "terrain_edit",
             "description": "A round terrain height brush at (x, z): mode raise / lower (by `amount` metres at full weight), flatten (towards the height `amount`) or smooth (towards the 3 x 3 average). `radius` metres (at most 128); `hardness` 0..1 is the part of the radius at full weight, the weight falls to 0 at the rim (default 0.5). Edge vertices shared by two or four land files get the same value in each; the walk / fly attribute of each vertex stays; heights are clamped to 0..999. Without save=true it is a dry run (vertices changed, lands, the change range, the centre before and after); with save=true each touched land file goes to the editor layer. Restart the game server to see it in game.",
             "inputSchema": {"type": "object", "required": ["x", "z", "radius", "mode"], "properties": {
@@ -765,6 +775,36 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::world::batch::objects_batch(
                 t, profile, &world, ops, save,
+            )?));
+        }
+        "objects_delete_all" => {
+            let kind = a.get("kind").and_then(Value::as_str).unwrap_or("all");
+            let (objects, sfx) = match kind {
+                "object" => (true, false),
+                "sfx" => (false, true),
+                "all" => (true, true),
+                k => bail!("kind {k:?}: object, sfx or all"),
+            };
+            let area = match a.get("area") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let n: Vec<f32> = v
+                        .as_array()
+                        .ok_or_else(|| anyhow!("`area` is [x1, z1, x2, z2]"))?
+                        .iter()
+                        .map(|x| x.as_f64().map(|f| f as f32))
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| anyhow!("`area` holds numbers"))?;
+                    let arr: [f32; 4] = n
+                        .try_into()
+                        .map_err(|_| anyhow!("`area` is [x1, z1, x2, z2]"))?;
+                    Some(arr)
+                }
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            let what = crate::world::clear::DeleteAll { objects, sfx, area };
+            return Ok(text(crate::world::clear::objects_delete_all(
+                t, profile, &world, what, save,
             )?));
         }
         "terrain_edit" => {
