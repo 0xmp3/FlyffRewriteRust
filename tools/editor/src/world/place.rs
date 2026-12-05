@@ -481,3 +481,120 @@ fn monster_catalog(
         .collect();
     Ok(catalog_out(&pd.paths.name, "monster", list, limit))
 }
+
+/// Moves static object (or sfx) `ordinal` of `land` to the land under `pos` (`object_edit` calls it when the new
+/// position leaves the object's land): the record leaves its old land's table and is appended to the new land's,
+/// with the new position (stored relative to the new land), and the asked yaw and scale. Both land files are
+/// spliced and checked like `object_delete` and `object_add`, and saved as one undo step. The objects after it on
+/// the old land move down one ordinal.
+#[allow(clippy::too_many_arguments)] // the record's address, its new placement and the save flag
+pub fn object_move_land(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    land: (u16, u16),
+    ordinal: usize,
+    kind: &str,
+    pos: [f32; 3],
+    angle: Option<f32>,
+    scale: Option<[f32; 3]>,
+    save: bool,
+) -> Result<Value> {
+    let (_, table) = kind_of(kind)?;
+    let pd = t.profile(profile)?;
+    let (key, _) = pd.folder_key(world)?;
+    let old_land = load_land(&pd, &key, land)?;
+    let span = 128.0 * old_land.pl.mpu as f32;
+    if pos[0] < 0.0 || pos[2] < 0.0 {
+        bail!("position {pos:?} is outside the world");
+    }
+    let to = (
+        (pos[0] / span).floor() as u16,
+        (pos[2] / span).floor() as u16,
+    );
+    let new_land = load_land(&pd, &key, to)?;
+    let mut old_want = table_of(&old_land.file, table);
+    if ordinal >= old_want.len() {
+        bail!(
+            "no {kind} {ordinal} on land {land:?} (it has {}): take it from point or area",
+            old_want.len()
+        );
+    }
+    let mut rec = old_want.remove(ordinal);
+    let before = record_json(&pd, &rec, &old_land.pl);
+    let origin = [f32::from(to.0) * span, f32::from(to.1) * span];
+    rec.base.pos_stored = [
+        (pos[0] - origin[0]) / OLD_MPU,
+        pos[1],
+        (pos[2] - origin[1]) / OLD_MPU,
+    ];
+    if let Some(a) = angle {
+        if !a.is_finite() {
+            bail!("angle {a} is not a number");
+        }
+        rec.base.angle = a.rem_euclid(360.0);
+    }
+    if let Some(s) = scale {
+        if s.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            bail!("scale {s:?}: every axis must be above 0");
+        }
+        rec.base.scale = s;
+    }
+    let removed = lnd_remove_record(&old_land.bytes, table, ordinal)
+        .map_err(|e| anyhow!("{}: {e}", old_land.path))?;
+    check_splice(&old_land.file, &removed, table, &old_want)?;
+    let (added, new_ordinal) = lnd_append_record(&new_land.bytes, table, &rec)
+        .map_err(|e| anyhow!("{}: {e}", new_land.path))?;
+    let mut new_want = table_of(&new_land.file, table);
+    new_want.push(rec.clone());
+    check_splice(&new_land.file, &added, table, &new_want)?;
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": key,
+        "kind": if table == LndTable::Sfx { "sfx" } else { "object" },
+        "moved_land": {"from": [land.0, land.1], "to": [to.0, to.1]},
+        "land": [to.0, to.1],
+        "ordinal": new_ordinal,
+        "model": pd.object_name(rec.obj_type, rec.base.index),
+        "before": before,
+        "after": record_json(&pd, &rec, &new_land.pl),
+        "files": [old_land.path, new_land.path],
+        "note_ordinals": "the objects after it on its old land move down by one ordinal",
+    });
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] = json!(
+            "nothing written; call again with save=true to write both land files to the editor layer"
+        );
+        return Ok(out);
+    }
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("no editor layer"))?;
+    let label = format!(
+        "move {} from land {}-{} to {}-{}",
+        out["model"].as_str().unwrap_or(""),
+        land.0,
+        land.1,
+        to.0,
+        to.1
+    );
+    let reps = layer.save_group(
+        &pd.vfs,
+        &label,
+        &[
+            (old_land.path.clone(), removed),
+            (new_land.path.clone(), added),
+        ],
+    )?;
+    let pname = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&pname);
+    out["saved"] = json!({
+        "files": reps.iter().map(|r| r.file.display().to_string()).collect::<Vec<_>>(),
+        "note": "restart the game server to see it in game (collision included)",
+    });
+    Ok(out)
+}

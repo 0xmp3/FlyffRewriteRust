@@ -780,12 +780,9 @@ pub fn object_edit(
             let p = keep_unmoved_axes(p, old_abs);
             let land_of = |x: f32, z: f32| ((x / span).floor(), (z / span).floor());
             if land_of(p[0], p[2]) != land_of(old_abs[0], old_abs[2]) {
-                bail!(
-                    "position {p:?} leaves the object's land {land:?} (x {} to {}, z {} to {}): moving an object to another land is not supported yet",
-                    origin[0],
-                    origin[0] + span,
-                    origin[1],
-                    origin[1] + span
+                // another land: the record moves from one land file's table to the other's
+                return super::place::object_move_land(
+                    t, profile, world, land, ordinal, kind, p, edit.angle, edit.scale, save,
                 );
             }
             Some([

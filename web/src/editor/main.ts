@@ -1072,6 +1072,11 @@ class EditorPage {
     if (Object.keys(c).length === 0) return;
     try {
       const out = await this.api.objectEdit(this.worldId, o, c, save);
+      const moved = out as { moved_land?: unknown; land?: [number, number]; ordinal?: number };
+      if (save && moved.moved_land && moved.land && moved.ordinal !== undefined) {
+        // it now lives on another land: follow it there (the list reload finds it by land and ordinal)
+        this.selectedObj = { ...o, land: moved.land, ordinal: moved.ordinal };
+      }
       if (save) {
         this.objDraft = null;
         this.objCentre = null;
@@ -1173,7 +1178,7 @@ class EditorPage {
       el(
         'p',
         { class: 'help' },
-        'The object stays on its land (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart. Delete key: delete (click twice).',
+        'Moved onto another land, it moves to that land file (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart. Delete key: delete (click twice).',
       ),
     ];
     if (error) out.push(el('pre', { class: 'error' }, error));
