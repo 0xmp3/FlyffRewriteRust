@@ -660,6 +660,16 @@ impl<'a> LandView<'a> {
         self.sfx.map(|(n, _)| n)
     }
 
+    /// Byte offset of the first static sfx record (after the `nSfx` count); `None` when the count is absent.
+    pub fn sfx_offset(&self) -> Option<usize> {
+        self.sfx.map(|(_, off)| off)
+    }
+
+    /// Byte offset just after the last record (where trailing bytes, if any, start).
+    pub fn records_end(&self) -> usize {
+        self.end
+    }
+
     /// Iterates the static sfx records (empty when the section is absent).
     pub fn sfx(&self) -> RecordIter<'a> {
         let (n, off) = self.sfx.unwrap_or((0, 0));

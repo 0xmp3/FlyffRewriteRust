@@ -62,6 +62,34 @@ export interface StaticObject {
   readonly scale: readonly [number, number, number];
   readonly land: readonly [number, number];
   readonly ordinal: number;
+  /** `sfx` for a record of the land's sfx table (an effect, `ordinal` counts there); absent for objects. */
+  readonly table?: 'sfx';
+}
+
+/** What a land holds: static objects (`nObj`) or static effects (`nSfx`). */
+export type ObjectKind = 'object' | 'sfx';
+
+/** A model of the catalog (`models`, `mdlObj.inc`). */
+export interface ModelEntry {
+  readonly index: number;
+  readonly name: string;
+  /** The folders it is filed under in `mdlObj.inc` (Korean in the data). */
+  readonly folder: readonly string[];
+  /** Its default scale (`ModelProp.scale`). */
+  readonly scale: number;
+  readonly file: string | null;
+}
+
+/** A new object for `object_add`: `y` on the ground unless given. */
+export interface ObjectPlacement {
+  kind: ObjectKind;
+  model: number;
+  x: number;
+  z: number;
+  y?: number;
+  on_top?: boolean;
+  angle: number;
+  scale: [number, number, number];
 }
 
 /** The changed placement of a static object (absent = unchanged). */
@@ -205,7 +233,36 @@ export class EditorApi {
     change: ObjectChange,
     save: boolean,
   ): Promise<unknown> {
-    return this.call('object_edit', { world, land: o.land, ordinal: o.ordinal, ...change, save });
+    return this.call('object_edit', {
+      world,
+      land: o.land,
+      ordinal: o.ordinal,
+      kind: o.table ?? 'object',
+      ...change,
+      save,
+    });
+  }
+
+  /** The whole model catalog of one kind. */
+  async models(kind: ObjectKind): Promise<ModelEntry[]> {
+    const out = (await this.call('models', { kind, limit: 100000 })) as { models: ModelEntry[] };
+    return out.models;
+  }
+
+  /** Places a new static object or effect (saved at once unless `save` is false). */
+  objectAdd(world: number, p: ObjectPlacement, save = true): Promise<unknown> {
+    return this.call('object_add', { world, ...p, save });
+  }
+
+  /** Deletes a static object or effect. */
+  objectDelete(world: number, o: StaticObject, save = true): Promise<unknown> {
+    return this.call('object_delete', {
+      world,
+      land: o.land,
+      ordinal: o.ordinal,
+      kind: o.table ?? 'object',
+      save,
+    });
   }
 
   /** One texture paint stroke: a dry run (`save` false) or the save. */

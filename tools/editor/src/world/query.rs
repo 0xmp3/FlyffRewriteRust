@@ -206,7 +206,10 @@ fn land_object_json(pd: &ProfileData, f: &FolderView, i: usize, from: Option<(f3
         "land": [o.land.0, o.land.1],
         "ordinal": o.ordinal,
     });
-    if let Some(obb) = f.colliding.get(&(o.land.0, o.land.1, o.ordinal)) {
+    if o.sfx {
+        v["table"] = json!("sfx");
+    }
+    if let Some(obb) = f.collider(o) {
         let (lo, hi) = obb_aabb(obb);
         v["collision_box"] = json!({"min": v3(lo), "max": v3(hi)});
     } else {
@@ -221,10 +224,7 @@ fn land_object_json(pd: &ProfileData, f: &FolderView, i: usize, from: Option<(f3
 /// The short form of a `.lnd` object: model, distance, position, the top of its collision box (null: none).
 fn land_object_short(pd: &ProfileData, f: &FolderView, i: usize, from: (f32, f32)) -> Value {
     let o = &f.objects[i];
-    let top = f
-        .colliding
-        .get(&(o.land.0, o.land.1, o.ordinal))
-        .map(|b| r2(obb_aabb(b).1[1]));
+    let top = f.collider(o).map(|b| r2(obb_aabb(b).1[1]));
     json!({
         "model": pd.object_name(o.rec.obj_type, o.rec.base.index),
         "dist": r2(dist2([o.pos[0], o.pos[2]], [from.0, from.1])),
@@ -332,7 +332,7 @@ fn static_of_hit(f: &FolderView, id: u32) -> Option<usize> {
     let key = (i.src_land_x, i.src_land_z, i.src_ordinal);
     f.objects
         .iter()
-        .position(|o| (o.land.0, o.land.1, o.ordinal) == key)
+        .position(|o| !o.sfx && (o.land.0, o.land.1, o.ordinal) == key)
 }
 
 /// The model of the static object whose surface is the top at `(x, z)`, if one is above the terrain.
@@ -423,11 +423,7 @@ pub fn point(
         let inside: Vec<String> = f
             .objects
             .iter()
-            .filter(|o| {
-                f.colliding
-                    .get(&(o.land.0, o.land.1, o.ordinal))
-                    .is_some_and(|b| obb_contains(b, p))
-            })
+            .filter(|o| f.collider(o).is_some_and(|b| obb_contains(b, p)))
             .map(|o| pd.object_name(o.rec.obj_type, o.rec.base.index))
             .collect();
         let mut fy = json!({
@@ -474,13 +470,10 @@ pub fn point(
         .enumerate()
         .filter_map(|(i, o)| {
             let d = dist2([o.pos[0], o.pos[2]], [x, z]);
-            let boxed = f
-                .colliding
-                .get(&(o.land.0, o.land.1, o.ordinal))
-                .is_some_and(|b| {
-                    let (lo, hi) = obb_aabb(b);
-                    x >= lo[0] && x <= hi[0] && z >= lo[2] && z <= hi[2]
-                });
+            let boxed = f.collider(o).is_some_and(|b| {
+                let (lo, hi) = obb_aabb(b);
+                x >= lo[0] && x <= hi[0] && z >= lo[2] && z <= hi[2]
+            });
             (d <= radius || boxed).then_some((d, i))
         })
         .collect();
@@ -611,11 +604,7 @@ pub fn area(pd: &ProfileData, world: &str, b: [f32; 4], o: &AreaOptions) -> Resu
             .iter()
             .enumerate()
             .filter(|(_, ob)| inside(ob.pos))
-            .filter(|(_, ob)| {
-                !o.colliding_only
-                    || f.colliding
-                        .contains_key(&(ob.land.0, ob.land.1, ob.ordinal))
-            })
+            .filter(|(_, ob)| !o.colliding_only || f.collider(ob).is_some())
             .filter(|(_, ob)| {
                 model.as_deref().is_none_or(|m| {
                     pd.object_name(ob.rec.obj_type, ob.rec.base.index)
@@ -630,8 +619,7 @@ pub fn area(pd: &ProfileData, world: &str, b: [f32; 4], o: &AreaOptions) -> Resu
             .iter()
             .filter(|&&(_, i)| {
                 let ob = &f.objects[i];
-                f.colliding
-                    .contains_key(&(ob.land.0, ob.land.1, ob.ordinal))
+                f.collider(ob).is_some()
             })
             .count();
         if o.full {
@@ -649,10 +637,7 @@ pub fn area(pd: &ProfileData, world: &str, b: [f32; 4], o: &AreaOptions) -> Resu
             for &(d, i) in &objs {
                 let ob = &f.objects[i];
                 let name = pd.object_name(ob.rec.obj_type, ob.rec.base.index);
-                let col = usize::from(
-                    f.colliding
-                        .contains_key(&(ob.land.0, ob.land.1, ob.ordinal)),
-                );
+                let col = usize::from(f.collider(ob).is_some());
                 let e = per.entry(name).or_insert((0, 0, f32::MAX, ob.pos));
                 e.0 += 1;
                 e.1 += col;
