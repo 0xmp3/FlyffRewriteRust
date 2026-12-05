@@ -763,6 +763,45 @@ class EditorPage {
     this.labels.replaceChildren(...out);
   }
 
+  /**
+   * A button that asks on the page itself (no browser dialog: the Claude app's browser pane answers `confirm()` with
+   * "no"): the first click turns it into `ask` for 4 s, a second click runs `act`, then the view reloads.
+   */
+  private confirmButton(label: string, ask: string, act: () => Promise<void>): HTMLButtonElement {
+    const b = el('button', {}, label);
+    let armed: number | null = null;
+    b.addEventListener('click', () => {
+      if (armed === null) {
+        b.textContent = ask;
+        b.classList.add('danger');
+        armed = window.setTimeout(() => {
+          armed = null;
+          b.textContent = label;
+          b.classList.remove('danger');
+        }, 4000);
+        return;
+      }
+      window.clearTimeout(armed);
+      armed = null;
+      b.disabled = true;
+      void act()
+        .then(() => {
+          this.areaCentre = null;
+          this.objCentre = null;
+          this.world.reload();
+          this.setStatus(
+            `${label}: done; the game reads the originals again after a server restart`,
+          );
+          return this.refreshLayer();
+        })
+        .catch((e: unknown) => {
+          this.setStatus(errText(e), true);
+          b.disabled = false;
+        });
+    });
+    return b;
+  }
+
   private async refreshLayer(): Promise<void> {
     try {
       const out = (await this.api.layerList()) as {
@@ -781,25 +820,8 @@ class EditorPage {
       redo.addEventListener('click', () => void this.stepEdit('redo'));
       this.layerBox.replaceChildren(
         ...files.map((f) => {
-          const revert = el('button', {}, 'revert');
-          revert.addEventListener('click', () => {
-            if (
-              !confirm(
-                `Revert ${f.path}? The game reads the original again (the dropped version stays in history/).`,
-              )
-            )
-              return;
-            void this.api
-              .layerRevert(f.path)
-              .then(() => {
-                this.areaCentre = null;
-                this.objCentre = null;
-                this.world.reload();
-                return this.refreshLayer();
-              })
-              .catch((e: unknown) => {
-                this.setStatus(errText(e), true);
-              });
+          const revert = this.confirmButton('revert', 'confirm revert?', async () => {
+            await this.api.layerRevert(f.path);
           });
           return el(
             'div',
@@ -811,7 +833,15 @@ class EditorPage {
         }),
       );
       if (files.length === 0) this.layerBox.append(el('p', { class: 'help' }, 'no edited files'));
-      this.layerBox.prepend(el('div', { class: 'buttons undo' }, undo, redo));
+      const all = this.confirmButton(
+        'Revert all',
+        `confirm: revert all ${String(files.length)}?`,
+        async () => {
+          for (const f of files) await this.api.layerRevert(f.path);
+        },
+      );
+      all.toggleAttribute('disabled', files.length === 0);
+      this.layerBox.prepend(el('div', { class: 'buttons undo' }, undo, redo, all));
     } catch (e) {
       this.layerBox.replaceChildren(el('p', { class: 'error' }, errText(e)));
     }

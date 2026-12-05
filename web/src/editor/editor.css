@@ -292,3 +292,8 @@ pre {
 .buttons.undo {
   margin: 0 0 6px;
 }
+
+button.danger {
+  border-color: var(--error);
+  color: var(--error);
+}
