@@ -162,13 +162,18 @@ interface CtrlAnswer {
   };
   set_bits: { bit: number; means: string }[];
   fields: { field: string; means: string }[];
+  /** An `.rgn` respawn's line: the fields it cannot hold (`set_job 16 to 31` for the jobs past 15). */
+  not_stored?: string[];
 }
 
-/** The Control tab of `.dyo` record `id` (a ctrl): loads its element and shows every field. */
+/** Which ctrl the Control tab edits: a `.dyo` record or an `.rgn` ctrl respawn. */
+export type CtrlTarget = { readonly id: number } | { readonly respawn: number };
+
+/** The Control tab of a ctrl (a `.dyo` record or an `.rgn` ctrl respawn): loads its element and shows every field. */
 export function ctrlTab(
   api: EditorApi,
   world: number,
-  id: number,
+  target: CtrlTarget,
   saved: () => void,
   status: Status,
 ): HTMLElement {
@@ -176,7 +181,7 @@ export function ctrlTab(
   void (async () => {
     let d: CtrlAnswer;
     try {
-      d = (await api.call('ctrl_edit', { world, id })) as CtrlAnswer;
+      d = (await api.call('ctrl_edit', { world, ...target })) as CtrlAnswer;
     } catch (e) {
       box.replaceChildren(el('h3', {}, 'Control'), el('pre', { class: 'error' }, errText(e)));
       return;
@@ -184,6 +189,15 @@ export function ctrlTab(
     const set: Record<string, unknown> = {};
     const c = d.ctrl;
     const means = new Map(d.fields.map((f) => [f.field, f.means]));
+    // what this record cannot hold: shown, but locked (an .rgn line has no keys, and less under marker 1)
+    const locked = new Set(d.not_stored ?? []);
+    const lock = (l: HTMLElement, k: string): HTMLElement => {
+      if (!locked.has(k)) return l;
+      l.querySelector('input')?.setAttribute('disabled', '');
+      l.title = `${l.title ? `${l.title}. ` : ''}Not stored in this record's layout.`;
+      l.classList.add('locked');
+      return l;
+    };
     let bits = Number(c['set'] ?? 0);
     const bitBoxes = d.set_bits.map((b) =>
       checkbox(b.means, (bits & b.bit) !== 0, (v) => {
@@ -198,7 +212,7 @@ export function ctrlTab(
       });
       const l = field(`${k}${note ? ` (${note})` : ''}`, i);
       l.title = means.get(k) ?? '';
-      return l;
+      return lock(l, k);
     };
     const list = (k: string, names?: (string | null)[]): HTMLElement => {
       const v = (c[k] as number[] | undefined) ?? [];
@@ -222,13 +236,19 @@ export function ctrlTab(
       });
       const l = field(k, i);
       l.title = means.get(k) ?? '';
-      return l;
+      return lock(l, k);
     };
     const jobs = ((c['set_job'] as number[] | undefined) ?? [])
       .map((v, j) => (v ? String(j) : ''))
       .filter((x) => x)
       .join(', ');
-    const jobInput = el('input', { type: 'text', value: jobs, placeholder: 'job ids, e.g. 1, 4' });
+    const jobInput = el('input', {
+      type: 'text',
+      value: jobs,
+      placeholder: locked.has('set_job 16 to 31')
+        ? 'job ids 0 to 15, e.g. 1, 4'
+        : 'job ids, e.g. 1, 4',
+    });
     jobInput.addEventListener('change', () => {
       const on = new Set(
         jobInput.value
@@ -241,7 +261,13 @@ export function ctrlTab(
     const result = el('div');
     box.replaceChildren(
       el('h3', {}, 'Control (chest, door, trap, trigger)'),
-      el('p', { class: 'meta' }, `${d.what} · .dyo record ${String(id)} · ${d.variant} layout`),
+      el(
+        'p',
+        { class: 'meta' },
+        'id' in target
+          ? `${d.what} · .dyo record ${String(target.id)} · ${d.variant} layout`
+          : `${d.what} · .rgn respawn ${String(target.respawn)} · ${d.variant}`,
+      ),
       el('h3', {}, 'Opens when (set)'),
       ...bitBoxes,
       scalar('set_item', d.names.set_item),
@@ -283,7 +309,7 @@ export function ctrlTab(
             status('Control: nothing changed');
             return Promise.resolve({ note: 'nothing changed' });
           }
-          return api.call('ctrl_edit', { world, id, set, save });
+          return api.call('ctrl_edit', { world, ...target, set, save });
         },
         result,
         saved,

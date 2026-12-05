@@ -159,3 +159,138 @@ fn ctrl_edit_save_and_undo_v6() {
         "undo did not restore the .dyo"
     );
 }
+
+/// Every `.rgn` file the profile reads: folder name to bytes.
+fn rgn_files(p: &ProfilePaths) -> BTreeMap<String, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    for dir in [Some(p.resource.clone()), p.overrides.clone()]
+        .into_iter()
+        .flatten()
+    {
+        let Ok(rd) = std::fs::read_dir(dir.join("World")) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if let Ok(b) = std::fs::read(e.path().join(format!("{name}.rgn"))) {
+                out.insert(name, b);
+            }
+        }
+    }
+    out
+}
+
+/// The `.rgn` ctrl respawns (`ctrl_edit respawn`): every one of both data sets takes an edit of its payload (a dry
+/// run; the tool patches the line's tokens and parses the file back), and what its line cannot hold is refused; a
+/// save on DuDaDk changes only the edited tokens, reads back, and undo restores the file byte for byte.
+#[test]
+fn every_ctrl_respawn_takes_an_edit() {
+    let repo = repo_root(None);
+    for p in default_profiles(&repo) {
+        if !p.resource.join("Masquerade.prj").is_file()
+            || (p.name == "v6" && p.overrides.as_ref().is_none_or(|o| !o.is_dir()))
+        {
+            eprintln!("{}: skipped (no data)", p.name);
+            continue;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let (t, layer) = on_temp_layer(&p, home.path());
+        let mut seen = 0usize;
+        let mut first: Option<(String, usize, u8, u8)> = None;
+        for (folder, bytes) in rgn_files(&p) {
+            let (file, _) = flyff_editor::world::edit::parse_rgn_bytes(&bytes, &folder);
+            for (id, r) in file.respawns.iter().enumerate() {
+                if r.obj_type != 2 {
+                    continue;
+                }
+                let Some(elem) = r.ctrl.as_deref() else {
+                    continue;
+                };
+                let base = json!({"profile": p.name, "world": folder, "respawn": id});
+                let with = |set: Value| {
+                    let mut a = base.clone();
+                    a["set"] = set;
+                    a
+                };
+                let out = call(
+                    &t,
+                    "ctrl_edit",
+                    &with(json!({"set_endu": elem.set_endu + 1, "mon_res_num": [9, 8, 7], "set": elem.set | 2})),
+                )
+                .unwrap_or_else(|e| panic!("{} {folder} respawn {id}: {e}", p.name));
+                assert_eq!(out["dry_run"], true, "{folder} {id}: {out}");
+                assert_eq!(out["after"]["mon_res_num"], json!([9, 8, 7]));
+                // the keys never; 32 jobs only in respawn7; the teleport only under marker 2
+                assert!(call(&t, "ctrl_edit", &with(json!({"ctrl_key": "k"}))).is_err());
+                if r.version <= 6 {
+                    let jobs: Vec<u32> = (0..32).map(|j| u32::from(j == 20)).collect();
+                    assert!(call(&t, "ctrl_edit", &with(json!({"set_job": jobs}))).is_err());
+                }
+                if r.ctrl_kind == 1 {
+                    assert!(call(&t, "ctrl_edit", &with(json!({"tele_world_id": 7}))).is_err());
+                }
+                first.get_or_insert((folder.clone(), id, r.version, r.ctrl_kind));
+                seen += 1;
+            }
+        }
+        println!("{}: {seen} ctrl respawns, first {first:?}", p.name);
+        assert!(seen > 0, "{}: no ctrl respawn found", p.name);
+        assert!(!layer.data_dir().exists(), "a dry run wrote something");
+
+        // save, read back, undo
+        let (folder, id, _, _) = first.unwrap();
+        let path = format!("World/{folder}/{folder}.rgn");
+        let base_bytes = rgn_files(&p).remove(&folder).unwrap();
+        let saved = call(
+            &t,
+            "ctrl_edit",
+            &json!({"profile": p.name, "world": folder, "respawn": id, "set": {"set_endu": 77, "min_item_num": 2}, "save": true}),
+        )
+        .unwrap();
+        assert!(saved["saved"].is_object(), "{saved}");
+        println!("  {}", saved["diff"]);
+        let again = call(
+            &t,
+            "ctrl_edit",
+            &json!({"profile": p.name, "world": folder, "respawn": id}),
+        )
+        .unwrap();
+        assert_eq!(again["ctrl"]["set_endu"], 77);
+        assert_eq!(again["ctrl"]["min_item_num"], 2);
+        let (minus, plus) = (
+            saved["diff"]["-"].as_str().unwrap(),
+            saved["diff"]["+"].as_str().unwrap(),
+        );
+        let toks = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let changed = toks(minus)
+            .iter()
+            .zip(toks(plus))
+            .filter(|(a, b)| *a != b)
+            .count();
+        assert!(changed <= 2, "{changed} tokens changed for two fields");
+        // the spacing between the other tokens is kept
+        assert_eq!(
+            minus.len() - minus.split_whitespace().map(str::len).sum::<usize>(),
+            plus.len() - plus.split_whitespace().map(str::len).sum::<usize>()
+        );
+        call(&t, "layer", &json!({"profile": p.name, "action": "undo"})).unwrap();
+        let p2 = layer.data_dir().join(&path);
+        assert!(
+            !p2.exists() || std::fs::read(&p2).unwrap() == base_bytes,
+            "undo did not restore the .rgn"
+        );
+        // a monster respawn is refused
+        let (file, _) = flyff_editor::world::edit::parse_rgn_bytes(&base_bytes, &folder);
+        let monster = file.respawns.iter().position(|r| r.obj_type == 5);
+        if let Some(m) = monster {
+            assert!(
+                call(
+                    &t,
+                    "ctrl_edit",
+                    &json!({"profile": p.name, "world": folder, "respawn": m})
+                )
+                .is_err()
+            );
+        }
+    }
+}

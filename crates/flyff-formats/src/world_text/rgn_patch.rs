@@ -16,6 +16,7 @@
 use std::fmt::Write as _;
 
 use super::rgn::{RegionDef, RespawnDef};
+use crate::objects::CtrlElemDef;
 
 /// Token positions (0 = the keyword) of the fields every respawn version has.
 const T_INDEX: usize = 2;
@@ -223,54 +224,9 @@ pub fn format_respawn(r: &RespawnDef) -> String {
     if v >= 3 {
         match (&r.ctrl, r.ctrl_kind) {
             (Some(c), kind @ (1 | 2)) => {
-                let extended = kind == 2;
                 let _ = write!(s, " {kind}");
-                let mut put = |x: u32| {
+                for x in ctrl_values(c, kind == 2, v) {
                     let _ = write!(s, " {}", fmt_u32(x));
-                };
-                put(c.set);
-                put(c.set_item);
-                if extended {
-                    put(c.set_item_count);
-                }
-                put(c.set_level);
-                put(c.set_quest_num);
-                put(c.set_flag_num);
-                if extended {
-                    put(c.set_quest_num1);
-                    put(c.set_flag_num1);
-                    put(c.set_quest_num2);
-                    put(c.set_flag_num2);
-                }
-                put(c.set_gender);
-                let jobs = if v <= 6 { 16 } else { 32 };
-                for &j in c.set_job.iter().take(jobs) {
-                    put(j);
-                }
-                put(c.set_endu);
-                put(c.min_item_num);
-                put(c.max_item_num);
-                for &x in c
-                    .inside_item_kind
-                    .iter()
-                    .chain(&c.inside_item_per)
-                    .chain(&c.mon_res_kind)
-                    .chain(&c.mon_res_num)
-                    .chain(&c.mon_act_attack)
-                {
-                    put(x);
-                }
-                put(c.trap_oper_type);
-                put(c.trap_random_per);
-                put(c.trap_delay);
-                for &x in c.trap_kind.iter().chain(&c.trap_level) {
-                    put(x);
-                }
-                if extended {
-                    put(c.tele_world_id);
-                    put(c.tele_x);
-                    put(c.tele_y);
-                    put(c.tele_z);
                 }
             }
             _ => s.push_str(" 0 "),
@@ -279,6 +235,87 @@ pub fn format_respawn(r: &RespawnDef) -> String {
         s.push(' ');
     }
     s
+}
+
+/// The control payload of a respawn line in file order (`ReadRespawn`): what follows the marker. `extended` is
+/// marker 2 (the key item count, the two quests it advances and the teleport); `version` 7 has 32 jobs, older 16.
+/// The element's two keys (`ctrl_key`, `link_ctrl_key`) are not in the text format.
+pub fn ctrl_values(c: &CtrlElemDef, extended: bool, version: u8) -> Vec<u32> {
+    let mut v = vec![c.set, c.set_item];
+    if extended {
+        v.push(c.set_item_count);
+    }
+    v.extend([c.set_level, c.set_quest_num, c.set_flag_num]);
+    if extended {
+        v.extend([
+            c.set_quest_num1,
+            c.set_flag_num1,
+            c.set_quest_num2,
+            c.set_flag_num2,
+        ]);
+    }
+    v.push(c.set_gender);
+    let jobs = if version <= 6 { 16 } else { 32 };
+    v.extend(c.set_job.iter().take(jobs));
+    v.extend([c.set_endu, c.min_item_num, c.max_item_num]);
+    v.extend(
+        c.inside_item_kind
+            .iter()
+            .chain(&c.inside_item_per)
+            .chain(&c.mon_res_kind)
+            .chain(&c.mon_res_num)
+            .chain(&c.mon_act_attack),
+    );
+    v.extend([c.trap_oper_type, c.trap_random_per, c.trap_delay]);
+    v.extend(c.trap_kind.iter().chain(&c.trap_level));
+    if extended {
+        v.extend([c.tele_world_id, c.tele_x, c.tele_y, c.tele_z]);
+    }
+    v
+}
+
+/// Changes the control payload of a respawn line from `old` to `new`: the payload is the line's last tokens (the
+/// marker, then [`ctrl_values`]), and only the tokens whose value changed are rewritten; every other byte, the
+/// data's irregular spacing included, stays. `old` must be what the line says.
+pub fn patch_respawn_ctrl_line(
+    line: &str,
+    version: u8,
+    extended: bool,
+    old: &CtrlElemDef,
+    new: &CtrlElemDef,
+) -> Result<String, PatchError> {
+    let toks = token_ranges(line);
+    let before = ctrl_values(old, extended, version);
+    let after = ctrl_values(new, extended, version);
+    let n = before.len();
+    if toks.len() < T_COMMON + n + 1 {
+        return Err(PatchError::NotARespawnLine(line.to_owned()));
+    }
+    let first = toks.len() - n;
+    let (ma, mb) = toks[first - 1];
+    if &line[ma..mb] != if extended { "2" } else { "1" } {
+        return Err(PatchError::NotARespawnLine(line.to_owned()));
+    }
+    let mut out = String::with_capacity(line.len() + 16);
+    let mut at = 0;
+    for (k, (&o, &w)) in before.iter().zip(&after).enumerate() {
+        let (a, b) = toks[first + k];
+        let tok = &line[a..b];
+        if !is_plain_number(tok) {
+            return Err(PatchError::NotANumber {
+                field: "control payload",
+                token: tok.to_owned(),
+            });
+        }
+        if o == w {
+            continue;
+        }
+        out.push_str(&line[at..a]);
+        out.push_str(&fmt_u32(w));
+        at = b;
+    }
+    out.push_str(&line[at..]);
+    Ok(out)
 }
 
 /// `(start, end)` byte ranges of the whitespace-separated tokens of `line`.

@@ -540,7 +540,7 @@ class EditorPage {
           ctrlTab(
             this.api,
             this.worldId,
-            n.id,
+            { id: n.id },
             () => {
               this.extraTab = null;
               void this.refreshLayer();
@@ -911,6 +911,24 @@ class EditorPage {
         none ? 'No changes.' : `Changed: ${Object.keys(changes).join(', ')}`,
       ),
     ];
+    // a ctrl spawned by this line: its element is on the line (ATools' Control tab for a respawn)
+    if (r.type === 'ctrl')
+      out.push(
+        this.cachedTab(`ctrl-respawn:${String(r.id)}`, () =>
+          ctrlTab(
+            this.api,
+            this.worldId,
+            { respawn: r.id },
+            () => {
+              this.extraTab = null;
+              void this.refreshLayer();
+            },
+            (t, e) => {
+              this.setStatus(t, e);
+            },
+          ),
+        ),
+      );
     if (error) out.push(el('pre', { class: 'error' }, error));
     if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
     this.props.replaceChildren(...out);
