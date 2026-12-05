@@ -561,22 +561,23 @@ impl RegionEdit {
 /// with spaces stays one token).
 fn quoted_token_ranges(line: &str) -> Vec<(usize, usize)> {
     let b = line.as_bytes();
+    let at = |i: usize| b.get(i).copied();
     let mut out = Vec::new();
     let mut i = 0;
-    while i < b.len() {
-        if b[i].is_ascii_whitespace() {
+    while let Some(c) = at(i) {
+        if c.is_ascii_whitespace() {
             i += 1;
             continue;
         }
         let start = i;
-        if b[i] == b'"' {
+        if c == b'"' {
             i += 1;
-            while i < b.len() && b[i] != b'"' {
+            while at(i).is_some_and(|c| c != b'"') {
                 i += 1;
             }
             i = (i + 1).min(b.len());
         } else {
-            while i < b.len() && !b[i].is_ascii_whitespace() {
+            while at(i).is_some_and(|c| !c.is_ascii_whitespace()) {
                 i += 1;
             }
         }
