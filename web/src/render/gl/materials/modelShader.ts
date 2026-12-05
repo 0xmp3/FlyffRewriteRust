@@ -27,6 +27,13 @@ export interface ShaderSource {
   readonly defines: Readonly<Record<string, string | number | boolean>>;
 }
 
+/**
+ * The editor page's height cut (seeing into interiors from above): with `on` set before the first material is made,
+ * every model shader gets `EDITOR_CUT` and drops the fragments whose world height (three.js y = the game's y) is above
+ * `y.value`; 1e9 cuts nothing. The game never sets it, so its shaders carry none of this.
+ */
+export const editorCut = { on: false, y: { value: 1e9 } };
+
 const VERTEX = /* glsl */ `
 precision highp float;
 precision highp int;
@@ -76,6 +83,9 @@ out float vFog;
 #ifdef REFLECT
 out vec2 vReflectUv;
 #endif
+#ifdef EDITOR_CUT
+out float vCutY;
+#endif
 
 void main() {
 #ifdef NIGHT_ONLY
@@ -97,6 +107,10 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mv;
   vUv = uv;
+#ifdef EDITOR_CUT
+  // world = transpose(R) * view + camera: the y row of transpose(R) is column 1 of the view rotation
+  vCutY = dot(mat3(viewMatrix)[1], mv.xyz) + cameraPosition.y;
+#endif
 #ifdef SHADOW_RECV
   vShadow = (uShadowMatrix * (modelMatrix * vec4(pos, 1.0))).xyz;
 #endif
@@ -192,10 +206,17 @@ in float vFog;
 #ifdef REFLECT
 in vec2 vReflectUv;
 #endif
+#ifdef EDITOR_CUT
+uniform float uCutY;
+in float vCutY;
+#endif
 
 layout(location = 0) out highp vec4 fragColor;
 
 void main() {
+#ifdef EDITOR_CUT
+  if (vCutY > uCutY) discard;
+#endif
 #ifdef MERGED_SLOTS
   // explicit gradients: the derivatives are taken in uniform control flow, the branches only sample
   vec2 dUvX = dFdx(vUv);
@@ -390,6 +411,7 @@ export function modelShader(key: MaterialKey, options: ModelShaderOptions = {}):
   if (key.geo === Geo.Skinned) defines['GEO_SKINNED'] = 1;
   if (key.unlit) defines['UNLIT'] = 1;
   if (key.nightOnly) defines['NIGHT_ONLY'] = 1;
+  if (editorCut.on) defines['EDITOR_CUT'] = 1;
   if (key.reflect) defines['REFLECT'] = 1;
   if (key.hair && key.geo === Geo.Skinned) defines['HAIR'] = 1;
   if (key.alphaTest) {

@@ -20,6 +20,7 @@ import type { WorldRenderer } from '../render';
 import type { WorldRenderDesc } from '../render/types';
 import { ensureWasm } from '../wasm/loader';
 import { landDecodeOptions } from '../render/assetTypes';
+import { editorCut } from '../render/gl/materials/modelShader';
 import type { LandSource } from '../render/world/ports';
 import { Prio } from '../workers/priority';
 import { WorkerPool } from '../workers/pool';
@@ -151,6 +152,8 @@ export async function startWorld(
     },
   });
   const dpr = window.devicePixelRatio;
+  // the page's height cut (`hiding.ts`): every model material made from here on carries it
+  editorCut.on = true;
   // high: the editor wants to see far; blob shadows only (no projected map) and no weather
   await renderer.init(
     canvas,

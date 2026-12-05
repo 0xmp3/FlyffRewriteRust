@@ -30,7 +30,7 @@ import {
 import { LAYER } from '../../layers';
 import { createEnvUniforms, DEFAULT_ENV, type EnvLight, type EnvUniforms, applyEnv } from './env';
 import { Geo, keyString, type MaterialKey } from './key';
-import { modelShader } from './modelShader';
+import { editorCut, modelShader } from './modelShader';
 
 export interface MaterialFactoryDeps {
   /** The texture of untextured blocks and failed textures (the shared white). */
@@ -198,6 +198,7 @@ export class MaterialFactory {
       ...this.env,
       uAlpha: { value: options.alpha ?? 1 },
     };
+    if (editorCut.on) uniforms['uCutY'] = editorCut.y;
     if (merged && options.slots) {
       options.slots.forEach((u, i) => {
         uniforms[`uMap${String(i)}`] = u;

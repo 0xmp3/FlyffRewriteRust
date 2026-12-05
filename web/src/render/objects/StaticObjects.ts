@@ -105,6 +105,10 @@ interface ObjRec {
   readonly px: number;
   readonly py: number;
   readonly pz: number;
+  /** The pivot in the game's coordinates (left-handed), for the editor's hide filter. */
+  readonly gx: number;
+  readonly gy: number;
+  readonly gz: number;
   /** Bounding sphere (three.js space). */
   readonly cx: number;
   readonly cy: number;
@@ -232,6 +236,8 @@ export class StaticObjects {
   private frustumCulling = true;
   /** The editor page's "3D objects" switch (`setHidden`): every static is hidden. The game never sets it. */
   private hidden = false;
+  /** The editor page's hide filter (`setEditorFilter`): `true` hides the object at that game-space pivot. */
+  private editorFilter: ((x: number, y: number, z: number) => boolean) | null = null;
   private ownLand: { x: number; z: number } | null = null;
   private activePos: Vec3LH | null = null;
   private disposed = false;
@@ -295,6 +301,9 @@ export class StaticObjects {
         px: e[12],
         py: e[13],
         pz: e[14],
+        gx: p.pos[0],
+        gy: p.pos[1],
+        gz: p.pos[2],
         cx: e[12],
         cy: e[13],
         cz: e[14],
@@ -895,7 +904,13 @@ export class StaticObjects {
       if (rec.state !== 'ready' || !rec.geometry || !rec.resident) continue;
       const limit = cullDistance(opts.objectDistant, rec.info.distant);
       const perLod: ObjRec[][] = [[], [], []];
+      const filter = this.editorFilter;
       for (const o of rec.objects) {
+        // the editor's hidden objects (never the ghost, whose land key is negative)
+        if (filter && o.landKey >= 0 && filter(o.gx, o.gy, o.gz)) {
+          this.hideInstance(o);
+          continue;
+        }
         // safety net of the sphere race: an object that never got its sphere gets it before the test
         if (!o.sphereFilled) this.fillSphere(o, rec.geometry);
         const dx = o.px - pos.x;
@@ -1013,6 +1028,16 @@ export class StaticObjects {
   setHidden(on: boolean): void {
     if (on === this.hidden) return;
     this.hidden = on;
+    this.dirty = true;
+  }
+
+  /**
+   * The editor page's hide filter (a height cut, hidden objects, the objects above a selection): objects whose pivot
+   * (game coordinates) it answers `true` for are not drawn; `null` draws all again. Call again after the filter's
+   * state changed (it marks the set dirty). The game never sets it.
+   */
+  setEditorFilter(f: ((x: number, y: number, z: number) => boolean) | null): void {
+    this.editorFilter = f;
     this.dirty = true;
   }
 
