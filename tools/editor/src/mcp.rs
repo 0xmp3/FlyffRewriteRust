@@ -219,6 +219,15 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": true},
         },
         {
+            "name": "objects_batch",
+            "description": "Many static object edits as ONE undo step (multi-select, copy / paste, duplicate, building a place): `ops` is a list of {op: edit, land: [x, z], ordinal, kind?, pos?: [x, y, z], angle?, scale?: [x, y, z]} (a pos on another land moves the record there), {op: delete, land, ordinal, kind?} and {op: add, kind?, model, x, z, y?, on_top?, angle?, scale?}. Every land / ordinal names the object as it is BEFORE the batch (no ordinal shifting to follow). At most 500 ops. A dry run unless save=true; the answer lists the counts, the files and the new records' land and ordinal.",
+            "inputSchema": {"type": "object", "required": ["ops"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "ops": {"type": "array", "items": {"type": "object"}},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
             "name": "terrain_edit",
             "description": "A round terrain height brush at (x, z): mode raise / lower (by `amount` metres at full weight), flatten (towards the height `amount`) or smooth (towards the 3 x 3 average). `radius` metres (at most 128); `hardness` 0..1 is the part of the radius at full weight, the weight falls to 0 at the rim (default 0.5). Edge vertices shared by two or four land files get the same value in each; the walk / fly attribute of each vertex stays; heights are clamped to 0..999. Without save=true it is a dry run (vertices changed, lands, the change range, the centre before and after); with save=true each touched land file goes to the editor layer. Restart the game server to see it in game.",
             "inputSchema": {"type": "object", "required": ["x", "z", "radius", "mode"], "properties": {
@@ -645,6 +654,16 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::object_edit(
                 t, profile, &world, land, ordinal, kind, e, save,
+            )?));
+        }
+        "objects_batch" => {
+            let ops = a
+                .get("ops")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("`ops` (a list) is required"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::batch::objects_batch(
+                t, profile, &world, ops, save,
             )?));
         }
         "terrain_edit" => {

@@ -35,6 +35,7 @@ import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from 
 import { SurfaceTools } from './surfaceTools';
 import { TexturePicker } from './texturePicker';
 import { WorldSettingsPanel } from './worldSettings';
+import { ObjectGroup } from './multiSelect';
 import { EditorOverlay } from './overlay';
 import {
   moveCorner,
@@ -75,6 +76,8 @@ type Drag =
     }
   | { kind: 'npc'; dx: number; dz: number }
   | { kind: 'obj'; dx: number; dz: number; above: number }
+  | { kind: 'box'; x0: number; z0: number; x1: number; z1: number }
+  | { kind: 'group'; startX: number; startZ: number; base: [number, number, number] }
   | { kind: 'pan'; lastX: number; lastY: number; moved: boolean }
   | { kind: 'turn'; lastX: number; lastY: number };
 
@@ -166,6 +169,10 @@ class EditorPage {
   private attrBusy = false;
   /** The open World settings panel (the right panel shows it while nothing is selected). */
   private worldPanel: WorldSettingsPanel | null = null;
+  /** The multi-selection of static objects (Ctrl + click, Shift + drag a box). */
+  private readonly group: ObjectGroup;
+  /** The ground under the mouse (`[x, z]`): where Ctrl + V pastes. */
+  private mouseGround: [number, number] | null = null;
   /** The folder of the shown world (`WdMadrigal`): its string table holds the region titles. */
   private worldFolder = '';
   /** Monster and NPC models through a local sim (`movers.ts`); null until started, or when it could not start. */
@@ -225,6 +232,20 @@ class EditorPage {
     this.placer = new ObjectPlacer(api, () => {
       this.dirtyOverlay = true;
     });
+    this.group = new ObjectGroup(
+      api,
+      () => this.worldId,
+      (summary) => {
+        this.setStatus(`${summary} (one undo step; the game shows it after a server restart)`);
+        this.objCentre = null;
+        void this.refreshLayer();
+        this.world.reload();
+      },
+      () => {
+        this.dirtyOverlay = true;
+        this.renderProps();
+      },
+    );
     this.buildPanels(root, worlds);
     this.bindInput();
     this.setWorld(start.world, worlds, false);
@@ -676,6 +697,14 @@ class EditorPage {
       if (this.props.firstChild !== this.worldPanel.root)
         this.props.replaceChildren(this.worldPanel.root);
       return;
+    }
+    if (this.group.size > 0) {
+      if (this.selectedObj || this.selectedNpc || this.selectedRegion || this.selected)
+        this.group.clear();
+      else if (!(this.brushOn && !this.brushPending)) {
+        this.props.replaceChildren(this.group.panel());
+        return;
+      }
     }
     if (this.brushOn && !this.brushPending) {
       this.props.replaceChildren(
@@ -1686,6 +1715,7 @@ class EditorPage {
         600,
       );
       this.objCentre = centre;
+      this.group.refresh(this.objects);
       if (this.selectedObj) {
         const k = this.objKey(this.selectedObj);
         this.selectedObj = this.objects.find((o) => this.objKey(o) === k) ?? this.selectedObj;
@@ -2100,6 +2130,28 @@ class EditorPage {
         if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
+      // the group: a drag on one of its marks moves it; Shift + drag on empty ground selects a box
+      if (
+        g &&
+        this.group.size > 0 &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        this.group.near(g[0], g[2], this.handleSize() * 1.6)
+      ) {
+        this.drag = { kind: 'group', startX: g[0], startZ: g[2], base: [...this.group.offset] };
+        return;
+      }
+      if (
+        g &&
+        this.showObjects &&
+        e.shiftKey &&
+        !this.selectedObj &&
+        !this.selectedNpc &&
+        !this.selectedRect()
+      ) {
+        this.drag = { kind: 'box', x0: g[0], z0: g[2], x1: g[0], z1: g[2] };
+        return;
+      }
       const so = this.selectedObj;
       if (g && so) {
         const at = this.objDraft?.pos ?? so.pos;
@@ -2180,7 +2232,11 @@ class EditorPage {
     window.addEventListener('mousemove', (e) => {
       const d = this.drag;
       if (!d) {
-        if (e.target === this.canvas) this.hoverAt(e);
+        if (e.target === this.canvas) {
+          this.hoverAt(e);
+          const mg = this.groundAt(e);
+          this.mouseGround = mg ? [mg[0], mg[2]] : null;
+        }
         if (this.placer.next() && e.target === this.canvas) {
           const g = this.groundAt(e);
           if (g) {
@@ -2224,6 +2280,23 @@ class EditorPage {
           this.npcDraft.pos = [x, Math.round(this.world.height(x, z) * 100) / 100, z];
           this.dirtyOverlay = true;
         }
+      } else if (d.kind === 'box') {
+        const g = this.groundAt(e);
+        if (g) {
+          d.x1 = g[0];
+          d.z1 = g[2];
+          this.dirtyOverlay = true;
+        }
+      } else if (d.kind === 'group') {
+        const g = this.groundAt(e);
+        if (g) {
+          this.group.offset = [
+            Math.round((d.base[0] + g[0] - d.startX) * 100) / 100,
+            d.base[1],
+            Math.round((d.base[2] + g[2] - d.startZ) * 100) / 100,
+          ];
+          this.dirtyOverlay = true;
+        }
       } else if (d.kind === 'corner') {
         const g = this.groundAt(e);
         const rd = this.rectDraft(false);
@@ -2247,7 +2320,20 @@ class EditorPage {
       const d = this.drag;
       this.drag = null;
       if (!d) return;
-      if (d.kind === 'npc' || d.kind === 'obj') {
+      if (d.kind === 'npc' || d.kind === 'obj' || d.kind === 'group') {
+        this.renderProps();
+        return;
+      }
+      if (d.kind === 'box') {
+        const [x0, x1] = [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)];
+        const [z0, z1] = [Math.min(d.z0, d.z1), Math.max(d.z0, d.z1)];
+        this.group.set(
+          this.objects.filter(
+            (o) => o.pos[0] >= x0 && o.pos[0] <= x1 && o.pos[2] >= z0 && o.pos[2] <= z1,
+          ),
+        );
+        this.setStatus(`${String(this.group.size)} objects in the box`);
+        this.dirtyOverlay = true;
         this.renderProps();
         return;
       }
@@ -2289,7 +2375,20 @@ class EditorPage {
             }
           }
         }
+        if (obj && (e.ctrlKey || e.metaKey)) {
+          // Ctrl + click: into or out of the group (the single selection joins it first)
+          if (this.selectedObj) {
+            const first = this.selectedObj;
+            this.clearObject();
+            if (this.group.size === 0) this.group.toggle(first);
+          }
+          this.group.toggle(obj);
+          this.dirtyOverlay = true;
+          this.renderProps();
+          return;
+        }
         if (obj) {
+          this.group.clear();
           this.selectObject(obj);
           return;
         }
@@ -2316,6 +2415,32 @@ class EditorPage {
         void this.stepEdit(e.key === 'y' || e.shiftKey ? 'redo' : 'undo');
         return;
       }
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        const list = this.group.size ? null : this.selectedObj ? [this.selectedObj] : null;
+        if (k === 'c' && (this.group.size || list)) {
+          e.preventDefault();
+          const n = list ? this.group.copy(list) : this.group.copy();
+          this.setStatus(`copied ${String(n)} object(s): Ctrl + V pastes at the mouse`);
+          return;
+        }
+        if (k === 'v' && this.group.clipboard && this.mouseGround) {
+          e.preventDefault();
+          void this.group.paste(this.mouseGround[0], this.mouseGround[1]);
+          return;
+        }
+        if (k === 'd' && (this.group.size || list)) {
+          e.preventDefault();
+          if (list) this.group.set(list);
+          this.clearObject();
+          void this.group.duplicate(5, 5);
+          return;
+        }
+      }
+      if (e.key === 'Delete' && this.group.size > 0) {
+        void this.group.remove();
+        return;
+      }
       if (this.selectedObj && !e.ctrlKey && !e.metaKey) {
         const m = ({ g: 'move', r: 'turn', t: 'scale' } as const)[e.key.toLowerCase()] as
           GizmoMode | undefined;
@@ -2329,6 +2454,7 @@ class EditorPage {
         return;
       }
       if (e.key === 'Escape') {
+        this.group.clear();
         this.placer.stop();
         this.placeAt = null;
         this.draft = null;
@@ -2472,6 +2598,11 @@ class EditorPage {
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
           attributes: this.attrs,
           polygon: this.worldPanel?.outline() ?? [],
+          group: this.group.marks(),
+          box:
+            this.drag?.kind === 'box'
+              ? [this.drag.x0, this.drag.z0, this.drag.x1, this.drag.z1]
+              : null,
           rings: [
             ...(this.brushOn && this.brushAt && this.brush.mode !== 'layers'
               ? [[...this.brushAt, this.brush.radius, this.brushSquare()] as const]

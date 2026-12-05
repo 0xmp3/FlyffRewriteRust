@@ -163,6 +163,10 @@ export interface OverlayState {
   readonly rings: readonly (readonly [number, number, number, number?])[];
   /** Handle size in metres (grows with the camera distance). */
   readonly handle: number;
+  /** The multi-selection's marks `[x, z]` (with the pending group move). */
+  readonly group?: readonly (readonly [number, number])[];
+  /** The box being dragged `[x0, z0, x1, z1]` (Shift + drag). */
+  readonly box?: Rect | null;
   /** A closed outline `[x, z]...` drawn bright on the ground (the picked continent). */
   readonly polygon?: readonly (readonly [number, number])[];
   /** Flagged ground vertices `[x, z, HATTR 1..4]`, drawn as small crosses. */
@@ -244,6 +248,8 @@ export class EditorOverlay {
       if (sq === 1) outline([x - r, z - r, x + r, z + r], h, d, LIFT);
       else ring(x, z, r, h, d);
     }
+    for (const [gx, gz] of s.group ?? []) npcMark(gx, gz, s.handle, h, sel);
+    if (s.box) outline(s.box, h, d, LIFT + 0.2);
     const poly = s.polygon ?? [];
     for (let i = 0; i < poly.length && poly.length > 1; i += 1) {
       const a = poly[i] ?? [0, 0];

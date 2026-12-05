@@ -83,7 +83,11 @@ pub fn models(
 }
 
 /// A model of type `ty` named by its index (`"123"`) or its name (case-insensitive).
-fn find_model(pd: &super::ProfileData, ty: u32, model: &str) -> Result<(u32, String, f32)> {
+pub(super) fn find_model(
+    pd: &super::ProfileData,
+    ty: u32,
+    model: &str,
+) -> Result<(u32, String, f32)> {
     let m = model.trim();
     let table = pd
         .game
@@ -121,14 +125,18 @@ pub struct ObjectAdd {
     pub scale: Option<[f32; 3]>,
 }
 
-struct LandFileAt {
-    path: String,
-    bytes: Vec<u8>,
-    file: LandFile,
-    pl: Placement,
+pub(super) struct LandFileAt {
+    pub(super) path: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) file: LandFile,
+    pub(super) pl: Placement,
 }
 
-fn load_land(pd: &super::ProfileData, key: &str, land: (u16, u16)) -> Result<LandFileAt> {
+pub(super) fn load_land(
+    pd: &super::ProfileData,
+    key: &str,
+    land: (u16, u16),
+) -> Result<LandFileAt> {
     use flyff_assets::build::collision as coll;
     let layer = pd
         .paths
@@ -160,7 +168,7 @@ fn load_land(pd: &super::ProfileData, key: &str, land: (u16, u16)) -> Result<Lan
     })
 }
 
-fn parse_land(bytes: &[u8]) -> Result<LandFile> {
+pub(super) fn parse_land(bytes: &[u8]) -> Result<LandFile> {
     let view = LandView::parse(bytes).map_err(|e| anyhow!("{e}"))?;
     view.to_owned_with(&LandOptions {
         layers: LayerMode::Skip,
@@ -168,7 +176,7 @@ fn parse_land(bytes: &[u8]) -> Result<LandFile> {
     .map_err(|e| anyhow!("{e}"))
 }
 
-fn table_of(f: &LandFile, table: LndTable) -> Vec<ObjRecord> {
+pub(super) fn table_of(f: &LandFile, table: LndTable) -> Vec<ObjRecord> {
     match table {
         LndTable::Objects => f.objects.clone(),
         LndTable::Sfx => f.sfx.clone().unwrap_or_default(),
@@ -208,7 +216,7 @@ fn check_splice(
     Ok(())
 }
 
-fn record_json(pd: &super::ProfileData, r: &ObjRecord, pl: &Placement) -> Value {
+pub(super) fn record_json(pd: &super::ProfileData, r: &ObjRecord, pl: &Placement) -> Value {
     json!({
         "model": pd.object_name(r.obj_type, r.base.index),
         "index": r.base.index,
@@ -622,7 +630,10 @@ pub fn names(t: &WorldTools, profile: &str, prefix: &str) -> Result<Value> {
         bail!("give a prefix of at least 2 characters (AII_, BELLI_, MTI_ ...)");
     }
     let mut list: Vec<(String, i32)> = if prefix.eq_ignore_ascii_case("STATE_") {
-        AI_STATES.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect()
+        AI_STATES
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), *v))
+            .collect()
     } else {
         let pd = t.profile(profile)?;
         pd.game
