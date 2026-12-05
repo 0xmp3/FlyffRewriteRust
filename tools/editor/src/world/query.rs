@@ -199,6 +199,7 @@ fn land_object_json(pd: &ProfileData, f: &FolderView, i: usize, from: Option<(f3
     let b = &o.rec.base;
     let mut v = json!({
         "model": pd.object_name(o.rec.obj_type, b.index),
+        "index": b.index,
         "type": type_name(o.rec.obj_type),
         "pos": v3(o.pos),
         "angle": r2(b.angle),

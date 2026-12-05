@@ -70,7 +70,7 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | --- | --- |
 | `respawn_edit` | one respawn of a world's `.rgn`: `pos`, `count`, `time` (s), `aggressive`, `rect` `[x1, z1, x2, z2]`. A dry run by default (the line before and after, the values, warnings); `save: true` writes it into the layer. Refused: a rect or position outside the world, a negative count, time 0. Warned: a monster count over the server's cap of 80, a time over a `short`, the position outside the rect |
 | `region_edit` | one region (town, revival point, trigger, portal) of a world's `.rgn`: `pos`, `rect`, `attribute` (`RA_*`, a number or `"0x410"`), `tele_world`, `tele_pos`. Dry run by default; only the changed numbers of the record's first line change (title and description blocks stay). Older `region` / `region2` records (three in v6 WdEvent01) are refused |
-| `object_edit` | one static object of a `.lnd`, named by `land` `[x, z]` and `ordinal` (as `point` / `area detail=full` list them): `pos`, `angle`, `scale`; `kind: "sfx"` for a record of the land's sfx table (listed with `table: "sfx"`). Only that record's yaw, position and scale bytes change; the object must stay on its land (moving between land files is not done) |
+| `object_edit` | one static object of a `.lnd`, named by `land` `[x, z]` and `ordinal` (as `point` / `area detail=full` list them): `pos`, `angle`, `scale`; `kind: "sfx"` for a record of the land's sfx table (listed with `table: "sfx"`). Only that record's yaw, position and scale bytes change. A position on another land moves the record between the two land files' tables (`moved_land`, the new `land` and `ordinal`; one undo step) |
 | `models` | the catalog for `kind` object (754 `mdlObj.inc` models in v6) or sfx (464): index, name, folders, default scale, model file; `npc`: the `character.inc` keys (188), by key prefix; `monster`: the movers, by level when some respawn spawns them. `query` filters |
 | `object_add` | places a new object (or sfx) at `x`, `z`: appended to the table of the land under it; `y` on the terrain (or `on_top`: the top surface) unless given; `angle`; `scale` defaults to the model's own. The base words as every record of the data has them (pitch / roll 0, `type_dup` = type, motion `0xFFFFFFFF`, AI 0; ATools' `CObjectCreateCommand`) |
 | `object_delete` | removes object (or sfx) `ordinal` of `land`; the later ordinals of that land move down by one |
@@ -113,7 +113,11 @@ search, random or fixed yaw, a random scale range, a grid snap and "stand on obj
 mouse as a ghost with the yaw and scale the next click places, and a click saves it (`object_add`). A selected object
 is deleted with its Delete button or the Delete key, twice. The browser's kinds "NPCs" and "monster spawns" place an
 NPC by its key (`npc_add`) or a spawn with count, time, aggressive count and a square rect (`respawn_add`); a selected
-NPC or spawn is deleted the same way (the app's browser pane suppresses `confirm()`).
+NPC or spawn is deleted the same way. A selected object gets handles (`gizmo.ts`, three.js TransformControls): move
+(G), turn (R, the yaw ring only), scale (T), with axis locks, uniform scale and a snap; the draft shows as a ghost of
+the model where it will go, and Save writes it like the fields. Dragged onto another land, the object moves to that
+land file. The paint brush picks its texture from a tree (`texturePicker.ts`: folders with English glosses, a search,
+favourites and recent ones kept per browser); Alt + click on the ground picks the texture there (the app's browser pane suppresses `confirm()`).
 Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
 `lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or

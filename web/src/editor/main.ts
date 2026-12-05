@@ -28,7 +28,9 @@ import {
 import { Vector3 } from 'three';
 import { el, errText } from './dom';
 import { OrbitCamera } from './orbitCamera';
+import { ObjectGizmo, type GizmoMode } from './gizmo';
 import { ObjectPlacer } from './placer';
+import { TexturePicker } from './texturePicker';
 import { EditorOverlay } from './overlay';
 import {
   moveCorner,
@@ -93,6 +95,8 @@ class EditorPage {
   private brushLive = true;
   /** The texture the paint mode paints (a `Terrain.inc` id). */
   private paintTexture = 0;
+  /** The texture tree of the paint brush (built with the brush panel). */
+  private texPicker: TexturePicker | null = null;
   private brushAt: [number, number] | null = null;
   private brushPending: [number, number] | null = null;
   private showObjects = false;
@@ -108,6 +112,8 @@ class EditorPage {
   private regionDraft: RegionDraft | null = null;
   /** The object browser and its place mode. */
   private readonly placer: ObjectPlacer;
+  /** Move / turn / scale handles on the selected object. */
+  private readonly gizmo: ObjectGizmo;
   /** The ground point under the mouse while placing (snapped), null off the ground. */
   private placeAt: [number, number, number] | null = null;
   /** What the ghost shows now (a key of model, place and roll), and on which statics object. */
@@ -158,6 +164,20 @@ class EditorPage {
   ) {
     this.cam = new OrbitCamera(start.x, 0, start.z);
     this.overlay = new EditorOverlay(world.renderer.scene);
+    this.gizmo = new ObjectGizmo(
+      world.renderer.scene,
+      world.renderer.cameraRig.camera,
+      canvas,
+      (p) => {
+        const o = this.selectedObj;
+        if (!o) return;
+        this.objDraft = { pos: p.pos, angle: p.angle, scale: p.scale };
+        this.dirtyOverlay = true;
+      },
+      () => {
+        this.renderProps();
+      },
+    );
     this.placer = new ObjectPlacer(api, () => {
       this.dirtyOverlay = true;
     });
@@ -396,22 +416,11 @@ class EditorPage {
           m === 'paint' ? 'paint texture' : m === 'erase' ? 'erase texture' : m,
         ),
       );
-    const tex = el('select');
-    for (const t of this.world.textures) {
-      const name = t.file.replace(/\.(dds|tga|bmp|png)$/i, '');
-      tex.append(
-        el(
-          'option',
-          { value: String(t.id) },
-          `${String(t.id)} ${name}${t.folder ? ` (${t.folder})` : ''}`,
-        ),
-      );
-    }
-    this.paintTexture = this.world.textures[0]?.id ?? 0;
-    tex.addEventListener('change', () => {
-      this.paintTexture = Number(tex.value);
+    this.texPicker = new TexturePicker(this.world.textures, this.api.profile, (id) => {
+      this.paintTexture = id;
     });
-    const texRow = el('label', {}, el('span', {}, 'texture'), tex);
+    this.paintTexture = this.texPicker.current;
+    const texRow = this.texPicker.panel();
     texRow.style.display = 'none';
     mode.addEventListener('change', () => {
       this.brush.mode = mode.value;
@@ -672,11 +681,19 @@ class EditorPage {
 
   /** The texture on top at `(x, z)` (the last enabled layer with alpha there) as `id file`, or ''. */
   private textureAt(x: number, z: number): string {
+    const id = this.textureIdAt(x, z);
+    if (id === null) return '';
+    const t = this.world.textures.find((r) => r.id === id);
+    return `${String(id)} ${t?.file ?? '?'}`;
+  }
+
+  /** The id of the texture on top at (x, z) (the eyedropper), null where no land is loaded. */
+  private textureIdAt(x: number, z: number): number | null {
     const span = 128 * this.mpu;
     const lx = Math.floor(x / span);
     const lz = Math.floor(z / span);
     const ld = this.world.renderer.worldScene?.terrain.landData(lx, lz);
-    if (!ld) return '';
+    if (!ld) return null;
     const tx = Math.min(112, Math.max(0, Math.round(((x - lx * span) / span) * 112)));
     const tz = Math.min(112, Math.max(0, Math.round(((z - lz * span) / span) * 112)));
     const patch = Math.min(15, Math.floor(tz / 7)) * 16 + Math.min(15, Math.floor(tx / 7));
@@ -685,12 +702,9 @@ class EditorPage {
       if (!l) continue;
       const enabled = (((l.patchMask[patch >> 5] ?? 0) >>> (patch & 31)) & 1) === 1;
       const a = k === 0 ? 255 : (ld.alpha[k * 16384 + tz * 128 + tx] ?? 0);
-      if (enabled && a > 0) {
-        const t = this.world.textures.find((r) => r.id === l.textureId);
-        return `${String(l.textureId)} ${t?.file ?? '?'}`;
-      }
+      if (enabled && a > 0) return l.textureId;
     }
-    return '';
+    return null;
   }
 
   private hoverAt(e: MouseEvent): void {
@@ -1034,6 +1048,71 @@ class EditorPage {
     return `${String(o.land[0])}-${String(o.land[1])}:${String(o.ordinal)}`;
   }
 
+  /** The handles follow the selected object's draft (or its stored placement). */
+  private syncGizmo(): void {
+    const o = this.selectedObj;
+    this.gizmo.attach(
+      o
+        ? (this.objDraft ?? {
+            pos: [...o.pos] as [number, number, number],
+            angle: o.angle,
+            scale: [...o.scale] as [number, number, number],
+          })
+        : null,
+    );
+  }
+
+  private gizmoBar(): HTMLElement {
+    const g = this.gizmo;
+    const modes: [GizmoMode, string][] = [
+      ['off', 'off'],
+      ['move', 'move (G)'],
+      ['turn', 'turn (R)'],
+      ['scale', 'scale (T)'],
+    ];
+    const buttons = modes.map(([m, label]) => {
+      const b = el('button', { class: g.mode === m ? 'primary' : '' }, label);
+      b.addEventListener('click', () => {
+        this.setGizmo(m);
+      });
+      return b;
+    });
+    const check = (label: string, value: boolean, set: (v: boolean) => void): HTMLElement => {
+      const i = el('input', { type: 'checkbox' });
+      i.checked = value;
+      i.addEventListener('change', () => {
+        set(i.checked);
+        g.apply();
+      });
+      return el('label', { class: 'check' }, i, ` ${label}`);
+    };
+    return el(
+      'div',
+      {},
+      el('h3', {}, 'Handles'),
+      el('div', { class: 'buttons undo' }, ...buttons),
+      el(
+        'div',
+        { class: 'buttons undo' },
+        check('lock x', g.locks.x, (v) => (g.locks.x = v)),
+        check('lock y', g.locks.y, (v) => (g.locks.y = v)),
+        check('lock z', g.locks.z, (v) => (g.locks.z = v)),
+      ),
+      el(
+        'div',
+        { class: 'buttons undo' },
+        check('uniform scale', g.uniform, (v) => (g.uniform = v)),
+        check('snap (1 m, 15°, 0.1)', g.snap, (v) => (g.snap = v)),
+      ),
+    );
+  }
+
+  private setGizmo(m: GizmoMode): void {
+    this.gizmo.setMode(m);
+    this.syncGizmo();
+    this.renderProps();
+  }
+
   private clearObject(): void {
     this.selectedObj = null;
     this.objDraft = null;
@@ -1072,6 +1151,11 @@ class EditorPage {
     if (Object.keys(c).length === 0) return;
     try {
       const out = await this.api.objectEdit(this.worldId, o, c, save);
+      const moved = out as { moved_land?: unknown; land?: [number, number]; ordinal?: number };
+      if (save && moved.moved_land && moved.land && moved.ordinal !== undefined) {
+        // it now lives on another land: follow it there (the list reload finds it by land and ordinal)
+        this.selectedObj = { ...o, land: moved.land, ordinal: moved.ordinal };
+      }
       if (save) {
         this.objDraft = null;
         this.objCentre = null;
@@ -1124,6 +1208,7 @@ class EditorPage {
         { class: 'meta' },
         `${o.table === 'sfx' ? 'static effect' : 'static object'} · land ${o.land.join('-')} · #${String(o.ordinal)}`,
       ),
+      this.gizmoBar(),
       el('h3', {}, 'Position'),
       el(
         'div',
@@ -1173,7 +1258,7 @@ class EditorPage {
       el(
         'p',
         { class: 'help' },
-        'The object stays on its land (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart. Delete key: delete (click twice).',
+        'Moved onto another land, it moves to that land file (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart. Delete key: delete (click twice).',
       ),
     ];
     if (error) out.push(el('pre', { class: 'error' }, error));
@@ -1297,14 +1382,30 @@ class EditorPage {
     }
   }
 
-  /** Draws the placer's next model as a ghost under the mouse (objects only: the renderer draws no land sfx). */
+  /**
+   * The ghost: the placer's next model under the mouse, or else the selected object's draft (handles or fields) where
+   * it will go. Objects only: the renderer draws no land sfx.
+   */
   private updateGhost(t: number): void {
     const statics = this.world.renderer.worldScene?.statics ?? null;
     const n = this.placer.next();
     const at = this.placeAt;
-    const show = n?.kind === 'object' && at ? { n, at } : null;
-    const key = show
-      ? `${String(show.n.model.index)}|${show.at.join(',')}|${String(show.n.angle)}|${show.n.scale.join(',')}`
+    const o = this.selectedObj;
+    const d = this.objDraft;
+    interface Ghost {
+      index: number;
+      pos: [number, number, number];
+      angle: number;
+      scale: [number, number, number];
+    }
+    let g: Ghost | null = null;
+    if (n?.kind === 'object' && at) {
+      g = { index: n.model.index, pos: at, angle: n.angle, scale: n.scale };
+    } else if (o && d && o.index !== undefined && o.table !== 'sfx') {
+      g = { index: o.index, pos: d.pos, angle: d.angle, scale: d.scale };
+    }
+    const key = g
+      ? `${String(g.index)}|${g.pos.join(',')}|${String(g.angle)}|${g.scale.join(',')}`
       : '';
     if (statics !== this.ghostOn) {
       this.ghostOn = statics;
@@ -1313,16 +1414,7 @@ class EditorPage {
     if (!statics || key === this.ghostKey || (key !== '' && t - this.ghostT < 40)) return;
     this.ghostKey = key;
     this.ghostT = t;
-    statics.setGhost(
-      show
-        ? {
-            index: show.n.model.index,
-            pos: show.at,
-            angle: show.n.angle,
-            scale: show.n.scale,
-          }
-        : null,
-    );
+    statics.setGhost(g);
   }
 
   private async loadObjects(): Promise<void> {
@@ -1642,6 +1734,7 @@ class EditorPage {
       e.preventDefault();
     });
     c.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && this.gizmo.busy) return;
       if (e.button === 2) {
         this.drag = { kind: 'turn', lastX: e.clientX, lastY: e.clientY };
         return;
@@ -1653,6 +1746,14 @@ class EditorPage {
       if (e.button !== 0) return;
       const g = this.groundAt(e);
       if (this.brushOn) {
+        if (g && e.altKey && (this.brush.mode === 'paint' || this.brush.mode === 'erase')) {
+          const id = this.textureIdAt(g[0], g[2]);
+          if (id !== null) {
+            this.texPicker?.pick(id);
+            this.setStatus(`picked texture ${String(id)}`);
+          }
+          return;
+        }
         if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
@@ -1872,6 +1973,14 @@ class EditorPage {
         void this.stepEdit(e.key === 'y' || e.shiftKey ? 'redo' : 'undo');
         return;
       }
+      if (this.selectedObj && !e.ctrlKey && !e.metaKey) {
+        const m = ({ g: 'move', r: 'turn', t: 'scale' } as const)[e.key.toLowerCase()] as
+          GizmoMode | undefined;
+        if (m) {
+          this.setGizmo(this.gizmo.mode === m ? 'off' : m);
+          return;
+        }
+      }
       if (e.key === 'Delete' && (this.selectedObj ?? this.selectedNpc ?? this.selected)) {
         void this.deleteSelected();
         return;
@@ -1946,6 +2055,8 @@ class EditorPage {
     void this.loadObjects();
     this.world.renderer.worldScene?.statics.setHidden(!this.view.objects3d);
     this.updateGhost(t);
+    this.syncGizmo();
+    this.gizmo.update();
     this.placeLabels(t);
     // drape again when something changed, and every second while lands stream in
     if (this.dirtyOverlay || t - this.lastDrape > 1000) {

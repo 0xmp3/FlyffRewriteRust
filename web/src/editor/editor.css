@@ -345,3 +345,22 @@ button.danger.armed {
   margin: 4px 0;
   font-size: 12px;
 }
+
+.texpick .tree {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 4px 0;
+}
+
+.row.tex {
+  border-left-color: #c9a46b;
+}
+
+.star {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.star.on {
+  color: #ffd54d;
+}

@@ -263,6 +263,50 @@ fn object_add_and_delete_loop_on_a_temporary_layer() {
         assert_eq!(moved["after"]["angle"], 90.0, "{moved}");
     }
 
+    // moving an object across a land edge (13-6 ends at x 7168): one undo step for both land files
+    let edge = call(
+        &t,
+        "object_add",
+        json!({"model": tree["index"], "x": 7160, "z": z, "save": true}),
+    );
+    assert_eq!(edge["land"], json!([13, 6]), "{edge}");
+    let across = call(
+        &t,
+        "object_edit",
+        json!({"land": [13, 6], "ordinal": edge["ordinal"], "pos": [7180, edge["added"]["pos"][1], z], "angle": 45, "save": true}),
+    );
+    assert_eq!(across["moved_land"]["to"], json!([14, 6]), "{across}");
+    let on_new = call(
+        &t,
+        "area",
+        json!({"x0": 7178, "z0": z - 2.0, "x1": 7182, "z1": z + 2.0, "types": ["objects"], "detail": "full"}),
+    );
+    let moved = on_new["objects"]["nearest_centre_first"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["land"] == json!([14, 6]) && o["ordinal"] == across["ordinal"])
+        .unwrap_or_else(|| panic!("not on land 14-6: {on_new}"))
+        .clone();
+    assert_eq!(moved["model"], tree_name);
+    assert_eq!(moved["angle"], 45.0);
+    let n_files = layer.edited().unwrap().len();
+    call(&t, "layer", json!({"action": "undo"}));
+    let back = call(
+        &t,
+        "area",
+        json!({"x0": 7158, "z0": z - 2.0, "x1": 7162, "z1": z + 2.0, "types": ["objects"], "detail": "full"}),
+    );
+    assert!(
+        back["objects"]["nearest_centre_first"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["land"] == json!([13, 6]) && o["ordinal"] == edge["ordinal"]),
+        "one undo did not bring it back to 13-6: {back}"
+    );
+    assert!(n_files >= 2, "the move wrote {n_files} files");
+
     // refusals
     assert!(
         call_err(

@@ -143,7 +143,7 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "object_edit",
-            "description": "Move, turn or scale one static object (tree, rock, house, fence ...) of a world's .lnd land files. The object is named by its `land` [x, z] and `ordinal`, as point and area (detail=full) list them. Without save=true it is a dry run (the placement before and after); with save=true the land file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw, position and scale bytes change. The object must stay on its land. Restart the game server to see it in game (its collision moves with it).",
+            "description": "Move, turn or scale one static object (tree, rock, house, fence ...) of a world's .lnd land files. The object is named by its `land` [x, z] and `ordinal`, as point and area (detail=full) list them. Without save=true it is a dry run (the placement before and after); with save=true the land file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw, position and scale bytes change. A position on another land moves the record from its land file's table to the other land's (both files, one undo step; the answer gives its new land and ordinal). Restart the game server to see it in game (its collision moves with it).",
             "inputSchema": {"type": "object", "required": ["land", "ordinal"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "land": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[land_x, land_z] from point or area."},
