@@ -465,6 +465,20 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
         {
+            "name": "world_new",
+            "description": "Make a brand-new world in the editor layer (ATools' New world): `width` x `length` flat lands (1 to 16 each, default 2 x 2) at `height` (default 100) with one texture layer (`texture`, a Terrain.inc id; default the template land's first), the `template` world's .wld (light, fog, sky, MPU; new size, no revival line), and one line in World.inc with the id (`id`, default one above the highest). No NPCs, spawns, continents or title: add them with the other tools. One undo step; the game's loader reads it back; the game server sees it at its next start (GM teleport to the id).",
+            "inputSchema": {"type": "object", "required": ["folder"], "properties": {
+                "profile": profile_prop(),
+                "folder": {"type": "string", "description": "The new folder name, e.g. WdSandbox (letters and digits)."},
+                "id": {"type": "integer"},
+                "width": {"type": "integer"}, "length": {"type": "integer"},
+                "height": {"type": "number"},
+                "texture": {"type": "integer"},
+                "template": {"type": "string", "description": "The world to copy the .wld and land format from (default the `world` argument / default world)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
             "name": "continent_delete",
             "description": "Delete a continent from a world's .wld.cnt (ATools' continent dialog, delete): its block and the blank line before it, every other byte kept. Checked by the game's loader; a dry run unless save=true; undo brings it back.",
             "inputSchema": {"type": "object", "required": ["id"], "properties": {
@@ -1142,6 +1156,30 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                 a.get("set").and_then(Value::as_object),
                 vs,
                 save,
+            )?));
+        }
+        "world_new" => {
+            let folder = a
+                .get("folder")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`folder` (the new world's folder name) is required"))?;
+            let size = |k: &str| -> Result<u32> { Ok(opt_u32(a, k)?.unwrap_or(2)) };
+            let w = crate::world::new_world::WorldNew {
+                folder: folder.to_owned(),
+                id: opt_u32(a, "id")?,
+                size: (size("width")?, size("length")?),
+                template: a
+                    .get("template")
+                    .and_then(Value::as_str)
+                    .map_or_else(|| world.clone(), str::to_owned),
+                height: opt_num(a, "height").unwrap_or(100.0),
+                texture: opt_u32(a, "texture")?
+                    .map(|v| u16::try_from(v).map_err(|_| anyhow!("`texture` is too big")))
+                    .transpose()?,
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::new_world::world_new(
+                t, profile, &w, save,
             )?));
         }
         "continent_delete" => {

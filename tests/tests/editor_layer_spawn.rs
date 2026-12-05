@@ -12,10 +12,12 @@
 )]
 
 use anyhow::{Context, Result, ensure};
+use flyff_e2e::bot::WalkMode;
 use flyff_e2e::bot::actions::combat::{AttackOpts, monsters_in_view};
 use flyff_e2e::rig::{Rig, gm, run_test};
 use flyff_editor::layer::EditorLayer;
 use flyff_editor::{ProfilePaths, WorldTools, mcp};
+use flyff_sim::num::Vec3;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -577,6 +579,82 @@ fn added_chest_and_ground_items_appear_in_game() {
             "the added chest is not where npc_add put it"
         );
         ensure!(items.len() >= 4, "the item spawn put {} items", items.len());
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `world_new` ("can it actually do this", 2026-12-06): a brand-new 2 x 2 world `WdSandbox`, flat at y 120, made in a
+/// layer under `home`; returns the layer's `data/` folder and the new world's id.
+fn new_world(home: &Path) -> Result<(PathBuf, u32)> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let w = call(
+        &t,
+        "world_new",
+        json!({"folder": "WdSandbox", "width": 2, "length": 2, "height": 120, "template": "WdMadrigal", "save": true}),
+    )?;
+    println!("editor: world {} {}", w["id"], w["world_inc_line"]);
+    ensure!(
+        w["saved"]["loaded_by_the_game_loader"] == true,
+        "not loaded: {w}"
+    );
+    Ok((layer.data_dir(), w["id"].as_u64().context("id")? as u32))
+}
+
+#[test]
+fn a_new_world_can_be_entered() {
+    let home = tempfile::tempdir().unwrap();
+    let (data, id) = new_world(home.path()).unwrap();
+    run_test(120, async move {
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(data.display().to_string()),
+            ));
+        })
+        .await?;
+        let mut b = rig.bot(0).await?;
+        b.expect_teleport();
+        gm(&mut b, &format!("teleport {id} 500 520"), 60).await?;
+        b.wait_until(std::time::Duration::from_secs(30), |b| {
+            b.world_ready() && b.world().world.as_ref().is_some_and(|w| w.id == id)
+        })
+        .await?;
+        b.run_frames(180).await?;
+        let w = b.world().world.clone().context("no world")?;
+        let pos = b.pos().context("no position")?;
+        println!(
+            "in world {} ({}, {:?} lands): standing at {pos:?}",
+            w.id, w.folder, w.lands
+        );
+        ensure!(w.folder == "wdsandbox", "entered {}", w.folder);
+        ensure!(
+            (pos.y - 120.0).abs() < 0.5,
+            "not on the new ground (y 120): {pos:?}"
+        );
+        // and it walks on it
+        let start = pos;
+        b.walk_to(
+            Vec3::new(start.x + 20.0, start.y, start.z),
+            WalkMode::Click,
+            1.5,
+        )
+        .await?;
+        let end = b.pos().context("no position")?;
+        println!("walked to {end:?}");
+        ensure!((end.x - start.x).abs() > 15.0, "did not walk: {end:?}");
+        ensure!((end.y - 120.0).abs() < 0.5, "left the ground: {end:?}");
         Ok(())
     })
     .unwrap();
