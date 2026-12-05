@@ -79,6 +79,7 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
 | `respawn_add` | a new respawn line after the file's last one, in the file's own layout (version and tail fields of a respawn of the same file): `what` (monster or, `kind: item`, item; index or name), `x`, `z` (y on the ground), `rect` or a square of `half` m, `count`, `time`, `aggressive` |
 | `respawn_delete` | removes respawn `id` (its lines); later ids move down by one |
+| `names` | the define names of a prefix from the profile's headers, by value (`AII_`, `BELLI_`, `MTI_`, `MI_` ...); `STATE_` gives the monster AI states of `AIMonster.cpp` |
 | `npc_add` | a new `.dyo` record before the terminator: a `copy` of a record of this world (NPC, door, chest ...), or a character `key` (a copy of its first placement in any world, else a new mover record from its figure or `mover`); `x`, `z`, `angle` |
 | `npc_delete` | removes record `id`; later ids move down by one |
 | `layer` | `undo` / `redo` the last edit (one step per edit, all its files; `layer/undo/`, 100 kept, a revert clears them); `list` the edited files and the undo / redo labels (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
@@ -117,7 +118,10 @@ NPC or spawn is deleted the same way. A selected object gets handles (`gizmo.ts`
 (G), turn (R, the yaw ring only), scale (T), with axis locks, uniform scale and a snap; the draft shows as a ghost of
 the model where it will go, and Save writes it like the fields. Dragged onto another land, the object moves to that
 land file. The paint brush picks its texture from a tree (`texturePicker.ts`: folders with English glosses, a search,
-favourites and recent ones kept per browser); Alt + click on the ground picks the texture there (the app's browser pane suppresses `confirm()`).
+favourites and recent ones kept per browser); Alt + click on the ground picks the texture there. A selected NPC has a Mover tab (character key, mover body,
+belligerence, start motion, AI interface, AI state; `npc_edit`) and a selected respawn a Spawn tab (the monster, day /
+hour / item ranges, AI state and yaw on respawn4+ lines; `respawn_edit`), as dropdowns of the real define names
+(`propsTabs.ts`); fields our server does not use say so (the app's browser pane suppresses `confirm()`).
 Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
 `lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or
