@@ -212,3 +212,71 @@ fn region_edit_loop_on_a_temporary_layer() {
         );
     }
 }
+
+/// A region's title through its string-table key: `area` answers `title_key`, `data_edit` on the world's
+/// `.txt.txt` sets the text, and the game's loader reads it as the region's title (Flaris' trigger region 24).
+#[test]
+fn region_title_through_its_key() {
+    let repo = repo_root(None);
+    let v6 = default_profiles(&repo).remove(0);
+    if !v6.resource.join("Masquerade.prj").is_file() {
+        eprintln!("skipped: no v6 data at {}", v6.resource.display());
+        return;
+    }
+    let Some(overrides) = v6.overrides.clone().filter(|o| o.is_dir()) else {
+        eprintln!("skipped: no v6 overrides (set FLYFF_V6_HOME)");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let layer = EditorLayer::new(home.path(), "main").unwrap();
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource: v6.resource.clone(),
+            overrides: Some(overrides),
+            layer: Some(layer.clone()),
+        }],
+        home.path().join("maps"),
+    );
+    let a = call(
+        &t,
+        "area",
+        json!({"x0": 6800, "z0": 3200, "x1": 7100, "z1": 3500, "types": ["regions"]}),
+    );
+    let r = a["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["title_key"].is_string())
+        .expect("a region with a title key near Flaris")
+        .clone();
+    let key = r["title_key"].as_str().unwrap();
+    let out = call(
+        &t,
+        "data_edit",
+        json!({"file": "World/WdMadrigal/WdMadrigal.txt.txt", "row": key, "text": "Flaris Gate", "save": true}),
+    );
+    assert!(out["saved"].is_object(), "{out}");
+    assert!(
+        out["game"]["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |c| c["path"].as_str().unwrap().ends_with("].title") && c["after"] == "Flaris Gate"
+            ),
+        "{out}"
+    );
+    let again = call(
+        &t,
+        "area",
+        json!({"x0": 6800, "z0": 3200, "x1": 7100, "z1": 3500, "types": ["regions"]}),
+    );
+    let same = again["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == r["id"])
+        .unwrap();
+    assert_eq!(same["title"], "Flaris Gate");
+}

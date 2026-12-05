@@ -166,6 +166,8 @@ class EditorPage {
   private attrBusy = false;
   /** The open World settings panel (the right panel shows it while nothing is selected). */
   private worldPanel: WorldSettingsPanel | null = null;
+  /** The folder of the shown world (`WdMadrigal`): its string table holds the region titles. */
+  private worldFolder = '';
   /** Monster and NPC models through a local sim (`movers.ts`); null until started, or when it could not start. */
   private movers: EditorMovers | null = null;
   private moversT = 0;
@@ -1181,6 +1183,7 @@ class EditorPage {
       return;
     }
     this.worldId = id;
+    this.worldFolder = info?.folder ?? '';
     this.worldSelect.value = String(id);
     this.worldSize = [desc.landsW * 128 * desc.mpu, desc.landsH * 128 * desc.mpu];
     this.mpu = desc.mpu;
@@ -1775,6 +1778,50 @@ class EditorPage {
     }
   }
 
+  /**
+   * The region's title and description: their texts in the world's string table (`World/<folder>/<folder>.txt.txt`),
+   * saved through `data_edit` (line patched, checked by the game's loader). A region without a key has no text line.
+   */
+  private regionTexts(g: Region): Node[] {
+    const file = `World/${this.worldFolder}/${this.worldFolder}.txt.txt`;
+    const rows: Node[] = [el('h3', {}, 'Title and description')];
+    for (const [label, key, value] of [
+      ['title', g.title_key, g.title],
+      ['description', g.desc_key, g.desc],
+    ] as const) {
+      if (!key) continue;
+      const input = el('input', { type: 'text', value: value ?? '' });
+      const save = el('button', {}, 'Save text');
+      save.addEventListener('click', () => {
+        void (async () => {
+          try {
+            const out = (await this.api.call('data_edit', {
+              file,
+              row: key,
+              text: input.value.trim(),
+              save: true,
+            })) as { saved?: unknown; unchanged?: boolean; refused?: string } | null;
+            this.setStatus(
+              out?.refused
+                ? `${label}: refused (${out.refused})`
+                : out?.unchanged
+                  ? `${label}: no change`
+                  : `${label} saved to the editor layer (${key}); the game shows it after a server restart`,
+            );
+            this.areaCentre = null;
+            void this.refreshLayer();
+          } catch (e) {
+            this.setStatus(`${label}: ${errText(e)}`, true);
+          }
+        })();
+      });
+      rows.push(el('label', {}, el('span', {}, `${label} (${key})`), input), save);
+    }
+    if (rows.length === 1)
+      rows.push(el('p', { class: 'help' }, 'This region has no title or description lines.'));
+    return rows;
+  }
+
   private renderRegionProps(g: Region, diff?: unknown, error?: string): void {
     const d = this.regionDraft ?? this.regionDraftOf(g);
     const field = (
@@ -1841,6 +1888,7 @@ class EditorPage {
         },
         'text',
       ),
+      ...this.regionTexts(g),
       el('h3', {}, 'Teleport (portal)'),
       field('world (0 = none)', String(d.teleWorld), (v) => {
         const n = num(v);
