@@ -11,6 +11,7 @@ pub mod batch;
 pub mod clear;
 pub mod ctrl;
 pub mod edit;
+pub mod new_world;
 pub mod place;
 pub mod query;
 pub mod render;
