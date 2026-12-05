@@ -105,6 +105,10 @@ class EditorPage {
   private selectedRegion: Region | null = null;
   private brushOn = false;
   private readonly brush = { mode: 'raise', radius: 12, amount: 2, hardness: 0.5 };
+  /** Each brush click saves at once (else a dry run first). */
+  private brushLive = true;
+  /** The texture the paint mode paints (a `Terrain.inc` id). */
+  private paintTexture = 0;
   private brushAt: [number, number] | null = null;
   private brushPending: [number, number] | null = null;
   private showObjects = false;
@@ -367,11 +371,34 @@ class EditorPage {
       this.dirtyOverlay = true;
       this.renderProps();
     });
+    const live = el('input', { type: 'checkbox' });
+    live.checked = this.brushLive;
+    live.addEventListener('change', () => {
+      this.brushLive = live.checked;
+    });
     const mode = el('select');
-    for (const m of ['raise', 'lower', 'flatten', 'smooth'])
-      mode.append(el('option', { value: m }, m));
+    for (const m of ['raise', 'lower', 'flatten', 'smooth', 'paint'])
+      mode.append(el('option', { value: m }, m === 'paint' ? 'paint texture' : m));
+    const tex = el('select');
+    for (const t of this.world.textures) {
+      const name = t.file.replace(/\.(dds|tga|bmp|png)$/i, '');
+      tex.append(
+        el(
+          'option',
+          { value: String(t.id) },
+          `${String(t.id)} ${name}${t.folder ? ` (${t.folder})` : ''}`,
+        ),
+      );
+    }
+    this.paintTexture = this.world.textures[0]?.id ?? 0;
+    tex.addEventListener('change', () => {
+      this.paintTexture = Number(tex.value);
+    });
+    const texRow = el('label', {}, el('span', {}, 'texture'), tex);
+    texRow.style.display = 'none';
     mode.addEventListener('change', () => {
       this.brush.mode = mode.value;
+      texRow.style.display = mode.value === 'paint' ? '' : 'none';
     });
     const num = (
       label: string,
@@ -389,10 +416,12 @@ class EditorPage {
     return el(
       'div',
       { class: 'brush' },
-      el('label', { class: 'check' }, on, ' terrain brush (click to try a stroke)'),
+      el('label', { class: 'check' }, on, ' terrain brush'),
+      el('label', { class: 'check' }, live, ' save each click at once'),
       el('label', {}, el('span', {}, 'mode'), mode),
+      texRow,
       num('radius (m)', 'radius', '1'),
-      num('amount (m; flatten: height)', 'amount', '0.5'),
+      num('amount (m; flatten: height; paint: strength 0..1)', 'amount', '0.5'),
       num('hardness (0..1)', 'hardness', '0.1'),
     );
   }
@@ -414,13 +443,29 @@ class EditorPage {
     let out: unknown;
     let error: string | undefined;
     try {
-      out = await this.api.terrainEdit(this.worldId, this.brushArgs(at), save);
+      const b = this.brushArgs(at);
+      out =
+        b.mode === 'paint'
+          ? await this.api.terrainPaint(
+              this.worldId,
+              {
+                x: b.x,
+                z: b.z,
+                radius: b.radius,
+                hardness: b.hardness,
+                strength: Math.min(1, Math.max(0.01, b.amount)),
+                texture: this.paintTexture,
+              },
+              save,
+            )
+          : await this.api.terrainEdit(this.worldId, b, save);
       if (save) {
         this.brushPending = null;
         this.setStatus(
-          'saved the stroke to the editor layer; the 3D ground changes after a game server restart',
+          'saved the stroke to the editor layer (the game shows it after a server restart)',
         );
         void this.refreshLayer();
+        this.world.reload();
       }
     } catch (e) {
       error = e instanceof EditorApiError ? e.message : errText(e);
@@ -455,9 +500,9 @@ class EditorPage {
         el(
           'p',
           { class: 'help' },
-          'Click the ground: a dry run of one stroke shows here, then Save writes it to the layer. ' +
-            'Edge vertices of neighbouring lands change together; walk / fly flags stay. The 3D ground ' +
-            'changes after a game server restart.',
+          'Click the ground. With "save each click at once" every click is saved and the view reloads ' +
+            '(the layer list reverts); without it a dry run shows first. Edge vertices of neighbouring lands ' +
+            'change together; walk / fly flags stay. The game itself shows it after a server restart.',
         ),
       );
       return;
@@ -585,6 +630,8 @@ class EditorPage {
               .layerRevert(f.path)
               .then(() => {
                 this.areaCentre = null;
+                this.objCentre = null;
+                this.world.reload();
                 return this.refreshLayer();
               })
               .catch((e: unknown) => {
@@ -834,9 +881,10 @@ class EditorPage {
         this.objCentre = null;
         this.setStatus(
           `saved ${o.model} (land ${o.land.join('-')}, #${String(o.ordinal)}) to the editor layer; ` +
-            'the 3D view shows the old place until the game server restarts',
+            'the game shows it after a server restart',
         );
         void this.refreshLayer();
+        this.world.reload();
       }
       this.renderProps(out);
     } catch (e) {
@@ -928,7 +976,7 @@ class EditorPage {
       el(
         'p',
         { class: 'help' },
-        'The object stays on its land (a land is 512 m on Madrigal). The 3D model moves after a restart of the game server; the green mark shows the new place.',
+        'The object stays on its land (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart.',
       ),
     ];
     if (error) out.push(el('pre', { class: 'error' }, error));
@@ -1263,7 +1311,7 @@ class EditorPage {
       if (e.button !== 0) return;
       const g = this.groundAt(e);
       if (this.brushOn) {
-        if (g) void this.brushStroke([g[0], g[2]], false);
+        if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
       const so = this.selectedObj;

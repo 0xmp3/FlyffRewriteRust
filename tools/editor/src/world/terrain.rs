@@ -335,3 +335,257 @@ pub fn terrain_edit(
     out["saved"] = json!({"files": saved, "note": "restart the game server to see it in game (collision included)"});
     Ok(out)
 }
+
+// ---- texture painting ------------------------------------------------------------------------------------
+
+/// Alpha texels per land side that map onto the land (the 129 vertices map to texel centres 0..112 of the
+/// 128 x 128 maps; texels 113..127 are filler: `render/terrain/splatMaterial.ts`).
+pub const PAINT_TEXELS: usize = 112;
+/// The renderer keeps the enabled layers of a patch in 64 bits.
+pub const MAX_LAYERS: usize = 64;
+
+/// One paint stroke: `texture` (a `Terrain.inc` id) painted at `(x, z)`.
+#[derive(Clone, Copy, Debug)]
+pub struct Paint {
+    pub x: f32,
+    pub z: f32,
+    pub radius: f32,
+    pub hardness: f32,
+    /// 0..1: how far a texel at full weight goes towards the texture.
+    pub strength: f32,
+    pub texture: u16,
+}
+
+fn alpha(t: u32) -> u32 {
+    t >> 24
+}
+
+fn with_alpha(t: u32, a: u32) -> u32 {
+    (t & 0x00FF_FFFF) | (a.min(255) << 24)
+}
+
+/// Paints `p` into one land's layers (`origin` its world corner, `span` its side in metres): the texture's layer
+/// goes up by the weight, every layer above it down by the same factor (the layers composite "over" in file order),
+/// a missing layer is added on top with the land's colour map; the touched patches are enabled for the painted
+/// layer. Answers the number of texels changed and whether a layer was added.
+pub fn paint_land(
+    layers: &mut Vec<flyff_formats::lnd::LandLayer>,
+    origin: [f32; 2],
+    span: f32,
+    p: &Paint,
+) -> Result<(usize, bool)> {
+    use flyff_formats::lnd::LandLayer;
+    let texel_m = span / PAINT_TEXELS as f32;
+    let mut touched = Vec::new();
+    for tz in 0..=PAINT_TEXELS {
+        for tx in 0..=PAINT_TEXELS {
+            let wx = origin[0] + tx as f32 * texel_m;
+            let wz = origin[1] + tz as f32 * texel_m;
+            let d = ((wx - p.x).powi(2) + (wz - p.z).powi(2)).sqrt();
+            let w = weight(d, p.radius, p.hardness) * p.strength.clamp(0.0, 1.0);
+            if w > 0.0 {
+                touched.push((tx, tz, w));
+            }
+        }
+    }
+    if touched.is_empty() {
+        return Ok((0, false));
+    }
+    let mut added = false;
+    let k = match layers.iter().position(|l| l.texture_id == p.texture) {
+        Some(k) => k,
+        None => {
+            if layers.len() >= MAX_LAYERS {
+                bail!(
+                    "the land has {} layers already: no room for another texture",
+                    layers.len()
+                );
+            }
+            let base = layers
+                .first()
+                .map(|l| l.light_map.clone())
+                .unwrap_or_else(|| vec![0x007F_7F7F; 128 * 128]);
+            layers.push(LandLayer {
+                texture_id: p.texture,
+                patch_enable: vec![0; 256],
+                light_map: base.into_iter().map(|t| with_alpha(t, 0)).collect(),
+            });
+            added = true;
+            layers.len() - 1
+        }
+    };
+    let mut changed = 0usize;
+    for &(tx, tz, w) in &touched {
+        let i = tz * 128 + tx;
+        let mut any = false;
+        for (j, l) in layers.iter_mut().enumerate().skip(k) {
+            let Some(t) = l.light_map.get_mut(i) else {
+                continue;
+            };
+            let a = alpha(*t) as f32;
+            let n = if j == k {
+                a + (255.0 - a) * w
+            } else {
+                a * (1.0 - w)
+            };
+            let n = n.round().clamp(0.0, 255.0) as u32;
+            if n != alpha(*t) {
+                *t = with_alpha(*t, n);
+                any = true;
+            }
+        }
+        if any {
+            changed += 1;
+        }
+    }
+    // Patch p covers texels p*7 ..= p*7+7: enable the painted layer where it now has alpha.
+    if let Some(l) = layers.get_mut(k) {
+        for pz in 0..16 {
+            for px in 0..16 {
+                let on = (pz * 7..=pz * 7 + 7).any(|tz| {
+                    (px * 7..=px * 7 + 7).any(|tx| {
+                        l.light_map
+                            .get(tz * 128 + tx)
+                            .is_some_and(|t| alpha(*t) > 0)
+                    })
+                });
+                if on && let Some(e) = l.patch_enable.get_mut(pz * 16 + px) {
+                    *e = 1;
+                }
+            }
+        }
+    }
+    if added && changed == 0 {
+        layers.pop();
+        added = false;
+    }
+    Ok((changed, added))
+}
+
+/// Paints `p` into `world` (a dry run unless `save`): every land within the radius, each re-written with the
+/// round-trip writer; only its layers may change.
+pub fn terrain_paint(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    p: &Paint,
+    save: bool,
+) -> Result<Value> {
+    use flyff_assets::build::collision as coll;
+    use flyff_formats::lnd::{LandOptions, LayerMode, Layers};
+    use flyff_formats::writer::write_lnd;
+    if !(p.radius > 0.0 && p.radius <= MAX_RADIUS) {
+        bail!(
+            "radius {} m: use more than 0 and at most {MAX_RADIUS}",
+            p.radius
+        );
+    }
+    if !(p.strength > 0.0 && p.strength <= 1.0) {
+        bail!("strength {}: use more than 0 and at most 1", p.strength);
+    }
+    let pd = t.profile(profile)?;
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {profile} has no editor layer"))?;
+    let (key, _) = pd.folder_key(world)?;
+    let dims = coll::world_dims(&pd.game, &key).map_err(|e| anyhow!("{e}"))?;
+    let span = 128.0 * f32::from(dims.mpu);
+    if p.x < 0.0
+        || p.z < 0.0
+        || p.x > f32::from(dims.lands_w) * span
+        || p.z > f32::from(dims.lands_h) * span
+    {
+        bail!("({}, {}) is outside the world", p.x, p.z);
+    }
+    let opts = LandOptions {
+        layers: LayerMode::Load,
+    };
+    let lx0 = ((p.x - p.radius) / span).floor().max(0.0) as u16;
+    let lz0 = ((p.z - p.radius) / span).floor().max(0.0) as u16;
+    let lx1 = (((p.x + p.radius) / span).floor() as u16).min(dims.lands_w - 1);
+    let lz1 = (((p.z + p.radius) / span).floor() as u16).min(dims.lands_h - 1);
+    let mut out_lands = Vec::new();
+    let mut writes = Vec::new();
+    let mut texels = 0usize;
+    for lz in lz0..=lz1 {
+        for lx in lx0..=lx1 {
+            let path = coll::lnd_path(&key, lx, lz);
+            let Some(bytes) = layer.read(&pd.vfs, &path)? else {
+                continue;
+            };
+            let mut file = flyff_formats::lnd::parse(&bytes, &opts)
+                .map_err(|e| anyhow!("{path}: {e}"))?
+                .value;
+            if write_lnd(&file).map_err(|e| anyhow!("{path}: {e}"))? != bytes {
+                bail!(
+                    "{path} does not write back byte for byte: painting it would change more than its layers"
+                );
+            }
+            let Layers::Loaded(layers) = &mut file.layers else {
+                bail!("{path}: the layers were not loaded");
+            };
+            let before = layers.clone();
+            let origin = [f32::from(lx) * span, f32::from(lz) * span];
+            let (changed, added) = paint_land(layers, origin, span, p)?;
+            if changed == 0 {
+                continue;
+            }
+            let count = layers.len();
+            let new_bytes = write_lnd(&file).map_err(|e| anyhow!("{path}: {e}"))?;
+            // The check: the same land but its layers.
+            let back = flyff_formats::lnd::parse(&new_bytes, &opts)
+                .map_err(|e| {
+                    anyhow!("internal check failed: the painted {path} does not parse: {e}")
+                })?
+                .value;
+            let orig = flyff_formats::lnd::parse(&bytes, &opts)
+                .map_err(|e| anyhow!("{path}: {e}"))?
+                .value;
+            let same_rest = back.heights == orig.heights
+                && back.water == orig.water
+                && back.objects == orig.objects
+                && back.sfx == orig.sfx
+                && back.version == orig.version
+                && back.layers == file.layers;
+            if !same_rest || before.len() + usize::from(added) != count {
+                bail!(
+                    "internal check failed: {path} does not parse back to the paint (nothing written)"
+                );
+            }
+            texels += changed;
+            out_lands.push(
+                json!({"land": [lx, lz], "texels": changed, "layer_added": added, "layers": count}),
+            );
+            writes.push((path, new_bytes));
+        }
+    }
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": key,
+        "paint": {"x": p.x, "z": p.z, "radius": p.radius, "hardness": p.hardness, "strength": p.strength, "texture": p.texture},
+        "texels_changed": texels,
+        "lands": out_lands,
+    });
+    if writes.is_empty() {
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] =
+            json!("nothing written; call again with save=true to write it to the editor layer");
+        return Ok(out);
+    }
+    let mut saved = Vec::new();
+    for (path, b) in &writes {
+        let rep = layer.save(&pd.vfs, path, b)?;
+        saved.push(json!({"file": rep.file.display().to_string(), "first_edit": rep.first_edit}));
+    }
+    let pname = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&pname);
+    out["saved"] = json!({"files": saved, "note": "restart the game server to see it in game"});
+    Ok(out)
+}

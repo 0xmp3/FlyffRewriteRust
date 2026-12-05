@@ -19,7 +19,7 @@ const EDITOR = `http://127.0.0.1:${process.env['FLYFF_EDITOR_PORT'] ?? '5390'}`;
  * so this regex never needs to change when routes are added).
  */
 const PROXY_KEY =
-  '^/(?!$|@|src/|node_modules/|__vite|index\\.html|dev\\.html|admin\\.html|editor\\.html|editor-api/|dev/|favicon\\.ico).*';
+  '^/(?!$|@|src/|node_modules/|__vite|index\\.html|dev\\.html|admin\\.html|editor\\.html|editor-api/|editor-file/|dev/|favicon\\.ico).*';
 
 /** Serve the administration entry point at /admin. */
 function rewriteAdminRoute(req: Connect.IncomingMessage, _res: unknown, next: () => void): void {
@@ -80,6 +80,11 @@ export default defineConfig({
     strictPort: true,
     hmr: { path: '/@vite-hmr' }, // never collides with the server's WebSocket path /ws
     proxy: {
+      '^/editor-file/': {
+        target: EDITOR,
+        changeOrigin: false,
+        rewrite: (path) => path.replace(/^\/editor-file\//, '/file/'),
+      },
       '^/editor-api/': {
         target: EDITOR,
         changeOrigin: false,

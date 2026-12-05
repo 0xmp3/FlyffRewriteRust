@@ -149,3 +149,143 @@ fn terrain_edit_loop_on_a_land_corner() {
         );
     }
 }
+
+/// The paint rule on two synthetic layers: the painted texture goes up, the layer above it down by the same factor,
+/// a missing texture gets a layer on top with the colour map of layer 0, the touched patch is enabled for it.
+#[test]
+fn paint_rule() {
+    use flyff_editor::world::terrain::{Paint, paint_land};
+    use flyff_formats::lnd::LandLayer;
+    let layer = |tex: u16, a: u32| LandLayer {
+        texture_id: tex,
+        patch_enable: vec![1; 256],
+        light_map: vec![(a << 24) | 0x0040_5060; 128 * 128],
+    };
+    let mut layers = vec![layer(10, 255), layer(20, 200)];
+    // land at the origin, 512 m; paint texture 10 (the base) at full strength around texel (10, 10)
+    let at = 10.0 * 512.0 / 112.0;
+    let p = Paint {
+        x: at,
+        z: at,
+        radius: 3.0,
+        hardness: 1.0,
+        strength: 1.0,
+        texture: 10,
+    };
+    let (n, added) = paint_land(&mut layers, [0.0, 0.0], 512.0, &p).unwrap();
+    assert!(n >= 1 && !added);
+    assert_eq!(
+        layers[1].light_map[10 * 128 + 10] >> 24,
+        0,
+        "the layer above was not cleared"
+    );
+    assert_eq!(
+        layers[1].light_map[0] >> 24,
+        200,
+        "a texel outside the brush changed"
+    );
+    // a new texture: a layer on top, with the colour of layer 0 and alpha only under the brush
+    let p2 = Paint {
+        texture: 30,
+        strength: 0.5,
+        ..p
+    };
+    let (n2, added2) = paint_land(&mut layers, [0.0, 0.0], 512.0, &p2).unwrap();
+    assert!(n2 >= 1 && added2);
+    let top = &layers[2];
+    assert_eq!(top.texture_id, 30);
+    assert_eq!(top.light_map[10 * 128 + 10] & 0x00FF_FFFF, 0x0040_5060);
+    assert!((126..=129).contains(&(top.light_map[10 * 128 + 10] >> 24)));
+    assert_eq!(top.light_map[0] >> 24, 0);
+    assert_eq!(
+        top.patch_enable[1 * 16 + 1],
+        1,
+        "the painted patch is not enabled"
+    );
+    assert_eq!(top.patch_enable[15 * 16 + 15], 0);
+}
+
+#[test]
+fn terrain_paint_loop_only_layers_change() {
+    use flyff_formats::lnd::{LandOptions, LayerMode};
+    let repo = repo_root(None);
+    let v6 = default_profiles(&repo).remove(0);
+    if !v6.resource.join("Masquerade.prj").is_file() {
+        eprintln!("skipped: no v6 data at {}", v6.resource.display());
+        return;
+    }
+    let Some(overrides) = v6.overrides.clone().filter(|o| o.is_dir()) else {
+        eprintln!("skipped: no v6 overrides (set FLYFF_V6_HOME)");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let layer = EditorLayer::new(home.path(), "main").unwrap();
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource: v6.resource.clone(),
+            overrides: Some(overrides.clone()),
+            layer: Some(layer.clone()),
+        }],
+        home.path().join("maps"),
+    );
+    let args =
+        json!({"x": 6656, "z": 3072, "radius": 15, "texture": 1, "strength": 0.8, "save": true});
+    let out = call(&t, "terrain_paint", args);
+    println!("{}", serde_json::to_string_pretty(&out["lands"]).unwrap());
+    assert_eq!(out["saved"]["files"].as_array().unwrap().len(), 4);
+    let opts = LandOptions {
+        layers: LayerMode::Load,
+    };
+    for (lx, lz) in [(12usize, 5usize), (13, 5), (12, 6), (13, 6)] {
+        let rel = format!("world/wdmadrigal/wdmadrigal{lx:02}-{lz:02}.lnd");
+        let rec = layer.record(&rel).unwrap().unwrap();
+        let root = if rec.from == "override" {
+            overrides.clone()
+        } else {
+            v6.resource.clone()
+        };
+        let a = flyff_formats::lnd::parse(&std::fs::read(root.join(&rec.rel)).unwrap(), &opts)
+            .unwrap()
+            .value;
+        let b = flyff_formats::lnd::parse(
+            &std::fs::read(layer.data_dir().join(&rec.rel)).unwrap(),
+            &opts,
+        )
+        .unwrap()
+        .value;
+        assert!(
+            a.heights == b.heights
+                && a.water == b.water
+                && a.objects == b.objects
+                && a.sfx == b.sfx,
+            "{rel}"
+        );
+        assert_ne!(a.layers, b.layers, "{rel}: the layers did not change");
+    }
+    let list = call(&t, "layer", json!({"action": "list"}));
+    for f in list["files"].as_array().unwrap() {
+        call(
+            &t,
+            "layer",
+            json!({"action": "revert", "path": f["path"].as_str().unwrap()}),
+        );
+    }
+    assert!(
+        call(&t, "layer", json!({"action": "list"}))["files"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    for bad in [
+        json!({"x": 6656, "z": 3072, "radius": 0, "texture": 1}),
+        json!({"x": 6656, "z": 3072, "radius": 10, "texture": 1, "strength": 2}),
+        json!({"x": 6656, "z": 3072, "radius": 10, "texture": 70000}),
+        json!({"x": -5, "z": 3072, "radius": 10, "texture": 1}),
+    ] {
+        assert!(
+            mcp::call_tool(&t, "terrain_paint", &bad).is_err(),
+            "accepted {bad}"
+        );
+    }
+}

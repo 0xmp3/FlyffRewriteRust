@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit`, `terrain_edit` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit`, `terrain_edit`, `terrain_paint` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -148,6 +148,19 @@ pub fn tool_list() -> Value {
                 "radius": {"type": "number", "description": "Metres, at most 128."},
                 "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth"]},
                 "amount": {"type": "number", "description": "Metres for raise / lower (0 to 100), the target height for flatten."},
+                "hardness": {"type": "number", "description": "0..1, default 0.5."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "terrain_paint",
+            "description": "Paint a terrain texture (a Terrain.inc id; the client's `terrain` bundle lists them) with a round brush at (x, z): the texture's splat layer of each land goes up by the weight, the layers above it down by the same factor (they composite over each other in file order); a land without that texture gets a new layer on top (at most 64). `radius` metres (at most 128), `hardness` 0..1 (default 0.5), `strength` 0..1 (default 0.5). Each land is re-written with the byte-exact writer and only its layers change. Without save=true it is a dry run; with save=true each touched land goes to the editor layer. Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "required": ["x", "z", "radius", "texture"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number"}, "z": {"type": "number"},
+                "radius": {"type": "number", "description": "Metres, at most 128."},
+                "texture": {"type": "integer", "description": "The terrain texture id (Terrain.inc)."},
+                "strength": {"type": "number", "description": "0..1, default 0.5."},
                 "hardness": {"type": "number", "description": "0..1, default 0.5."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
@@ -361,6 +374,21 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::world::terrain::terrain_edit(
                 t, profile, &world, &b, save,
+            )?));
+        }
+        "terrain_paint" => {
+            let tex = opt_int(a, "texture")?.ok_or_else(|| anyhow!("`texture` is required"))?;
+            let p = crate::world::terrain::Paint {
+                x: num(a, "x")?,
+                z: num(a, "z")?,
+                radius: num(a, "radius")?,
+                hardness: opt_num(a, "hardness").unwrap_or(0.5),
+                strength: opt_num(a, "strength").unwrap_or(0.5),
+                texture: u16::try_from(tex).map_err(|_| anyhow!("`texture` is out of range"))?,
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::terrain::terrain_paint(
+                t, profile, &world, &p, save,
             )?));
         }
         "npc_edit" => {
