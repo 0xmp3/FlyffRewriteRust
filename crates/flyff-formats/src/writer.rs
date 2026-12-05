@@ -253,6 +253,24 @@ pub fn dyo_record_offsets(d: &DyoFile) -> Result<Vec<usize>, FormatError> {
     Ok(out)
 }
 
+/// Offset of the scale inside an object record (`.dyo` or `.lnd`): after the type word, yaw, axis and position.
+pub const REC_SCALE_AT: usize = 32;
+
+/// The byte offset of each static object record of a `.lnd`, from the start of its object table
+/// (`LandView::objects_offset`): the records have fixed sizes, so writing them gives the offsets.
+pub fn lnd_object_offsets(
+    objects: &[ObjRecord],
+    table_at: usize,
+) -> Result<Vec<usize>, FormatError> {
+    let mut w = ByteWriter::new();
+    let mut out = Vec::with_capacity(objects.len());
+    for r in objects {
+        out.push(table_at + w.len());
+        write_record(&mut w, r, FormatKind::Lnd)?;
+    }
+    Ok(out)
+}
+
 /// A copy of `.dyo` bytes with the yaw and / or the stored position of the record at `offset` replaced
 /// (`pos_stored`: x and z already divided by `OLD_MPU`). Every other byte stays, the name tails after a NUL too.
 pub fn patch_dyo_placement(
@@ -261,7 +279,19 @@ pub fn patch_dyo_placement(
     angle: Option<f32>,
     pos_stored: Option<[f32; 3]>,
 ) -> Result<Vec<u8>, FormatError> {
-    let end = offset.saturating_add(DYO_POS_AT + 12);
+    patch_record_placement(bytes, offset, angle, pos_stored, None)
+}
+
+/// A copy of `bytes` (a `.dyo` or `.lnd`) with the yaw, the stored position and / or the scale of the object
+/// record at `offset` (its type word) replaced. Every other byte stays.
+pub fn patch_record_placement(
+    bytes: &[u8],
+    offset: usize,
+    angle: Option<f32>,
+    pos_stored: Option<[f32; 3]>,
+    scale: Option<[f32; 3]>,
+) -> Result<Vec<u8>, FormatError> {
+    let end = offset.saturating_add(REC_SCALE_AT + 12);
     if end > bytes.len() {
         return Err(FormatError::new(
             FormatKind::Dyo,
@@ -284,6 +314,11 @@ pub fn patch_dyo_placement(
     if let Some(p) = pos_stored {
         for (k, v) in p.iter().enumerate() {
             put(offset + DYO_POS_AT + 4 * k, *v);
+        }
+    }
+    if let Some(sc) = scale {
+        for (k, v) in sc.iter().enumerate() {
+            put(offset + REC_SCALE_AT + 4 * k, *v);
         }
     }
     Ok(out)

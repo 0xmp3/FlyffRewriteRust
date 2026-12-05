@@ -466,6 +466,16 @@ impl<'a> LandView<'a> {
         })
     }
 
+    /// Byte offset of the first height (`h[0]`, 16,641 `f32` follow).
+    pub fn heights_offset(&self) -> usize {
+        self.heights_off
+    }
+
+    /// Byte offset of the first static object record (after the `nObj` count).
+    pub fn objects_offset(&self) -> usize {
+        self.objects_off
+    }
+
     /// The `version` word.
     pub fn version(&self) -> u32 {
         self.version

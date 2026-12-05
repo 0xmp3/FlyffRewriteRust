@@ -62,6 +62,7 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "map",
             "respawn_edit",
             "region_edit",
+            "object_edit",
             "npc_edit",
             "layer"
         ]

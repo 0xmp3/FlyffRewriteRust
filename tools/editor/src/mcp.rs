@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -123,6 +123,19 @@ pub fn tool_list() -> Value {
                 "attribute": {"description": "RA_* flags: a number or a hex string such as \"0x410\"."},
                 "tele_world": {"type": "integer", "description": "Portal destination world id (0 = not a portal)."},
                 "tele_pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Portal destination [x, y, z]."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "object_edit",
+            "description": "Move, turn or scale one static object (tree, rock, house, fence ...) of a world's .lnd land files. The object is named by its `land` [x, z] and `ordinal`, as point and area (detail=full) list them. Without save=true it is a dry run (the placement before and after); with save=true the land file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw, position and scale bytes change. The object must stay on its land. Restart the game server to see it in game (its collision moves with it).",
+            "inputSchema": {"type": "object", "required": ["land", "ordinal"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "land": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[land_x, land_z] from point or area."},
+                "ordinal": {"type": "integer", "description": "The object's place in its land's object table, from point or area."},
+                "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres."},
+                "angle": {"type": "number", "description": "Yaw in degrees."},
+                "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] scale factors (above 0)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -291,6 +304,33 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::region_edit(t, profile, &world, id, &e, save)?));
+        }
+        "object_edit" => {
+            let land =
+                int_array::<2>(a, "land")?.ok_or_else(|| anyhow!("`land` [x, z] is required"))?;
+            let land = (
+                u16::try_from(land[0]).map_err(|_| anyhow!("`land` is out of range"))?,
+                u16::try_from(land[1]).map_err(|_| anyhow!("`land` is out of range"))?,
+            );
+            let ordinal = opt_int(a, "ordinal")?.ok_or_else(|| anyhow!("`ordinal` is required"))?;
+            let ordinal = usize::try_from(ordinal).map_err(|_| anyhow!("`ordinal` is negative"))?;
+            let e = edit::ObjectEdit {
+                pos: if a.get("pos").is_some() {
+                    Some(vec3(a, "pos")?)
+                } else {
+                    None
+                },
+                angle: opt_num(a, "angle"),
+                scale: if a.get("scale").is_some() {
+                    Some(vec3(a, "scale")?)
+                } else {
+                    None
+                },
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(edit::object_edit(
+                t, profile, &world, land, ordinal, e, save,
+            )?));
         }
         "npc_edit" => {
             let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
