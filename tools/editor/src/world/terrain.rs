@@ -325,8 +325,13 @@ pub fn terrain_edit(
         return Ok(out);
     }
     let mut saved = Vec::new();
-    for (k, b) in &patched {
-        let rep = layer.save(&pd.vfs, &lands[k].path, b)?;
+    let files: Vec<(String, Vec<u8>)> = patched
+        .iter()
+        .map(|(k, b)| (lands[k].path.clone(), b.clone()))
+        .collect();
+    let label =
+        format!("terrain {:?} at {:.0}, {:.0}", brush.mode, brush.x, brush.z).to_lowercase();
+    for rep in layer.save_group(&pd.vfs, &label, &files)? {
         saved.push(json!({"file": rep.file.display().to_string(), "first_edit": rep.first_edit, "base_warning": rep.base_warning}));
     }
     let pname = pd.paths.name.clone();
@@ -354,6 +359,8 @@ pub struct Paint {
     /// 0..1: how far a texel at full weight goes towards the texture.
     pub strength: f32,
     pub texture: u16,
+    /// Erase: the texture's layer goes down by the weight (nothing is added; the layers under it show again).
+    pub erase: bool,
 }
 
 fn alpha(t: u32) -> u32 {
@@ -394,6 +401,7 @@ pub fn paint_land(
     let mut added = false;
     let k = match layers.iter().position(|l| l.texture_id == p.texture) {
         Some(k) => k,
+        None if p.erase => return Ok((0, false)),
         None => {
             if layers.len() >= MAX_LAYERS {
                 bail!(
@@ -423,7 +431,9 @@ pub fn paint_land(
                 continue;
             };
             let a = alpha(*t) as f32;
-            let n = if j == k {
+            let n = if p.erase {
+                if j == k { a * (1.0 - w) } else { a }
+            } else if j == k {
                 a + (255.0 - a) * w
             } else {
                 a * (1.0 - w)
@@ -564,7 +574,7 @@ pub fn terrain_paint(
     let mut out = json!({
         "profile": pd.paths.name,
         "world": key,
-        "paint": {"x": p.x, "z": p.z, "radius": p.radius, "hardness": p.hardness, "strength": p.strength, "texture": p.texture},
+        "paint": {"x": p.x, "z": p.z, "radius": p.radius, "hardness": p.hardness, "strength": p.strength, "texture": p.texture, "erase": p.erase},
         "texels_changed": texels,
         "lands": out_lands,
     });
@@ -579,8 +589,14 @@ pub fn terrain_paint(
         return Ok(out);
     }
     let mut saved = Vec::new();
-    for (path, b) in &writes {
-        let rep = layer.save(&pd.vfs, path, b)?;
+    let label = format!(
+        "{} texture {} at {:.0}, {:.0}",
+        if p.erase { "erase" } else { "paint" },
+        p.texture,
+        p.x,
+        p.z
+    );
+    for rep in layer.save_group(&pd.vfs, &label, &writes)? {
         saved.push(json!({"file": rep.file.display().to_string(), "first_edit": rep.first_edit}));
     }
     let pname = pd.paths.name.clone();

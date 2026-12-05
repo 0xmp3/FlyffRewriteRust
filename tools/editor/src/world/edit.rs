@@ -240,7 +240,13 @@ pub fn respawn_edit(
             json!("nothing written; call again with save=true to write it to the editor layer");
         return Ok(out);
     }
-    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let rep = layer
+        .save_group(
+            &pd.vfs,
+            &format!("respawn #{id} {}", out["what"].as_str().unwrap_or("")),
+            &[(path.clone(), new_bytes.clone())],
+        )?
+        .remove(0);
     let name = pd.paths.name.clone();
     drop(pd);
     t.forget(&name);
@@ -278,15 +284,36 @@ pub fn layer_tool(
                     json!({"path": rec.rel, "from": rec.from, "base_warning": warning})
                 })
                 .collect();
+            let (undo, redo) = layer.steps()?;
             Ok(json!({
                 "profile": pd.paths.name,
                 "layer": layer.root().display().to_string(),
                 "files": files,
+                "undo": undo,
+                "redo": redo,
             }))
+        }
+        "undo" | "redo" => {
+            let done = if action == "undo" {
+                layer.undo(&pd.vfs)?
+            } else {
+                layer.redo(&pd.vfs)?
+            };
+            let name = pd.paths.name.clone();
+            drop(pd);
+            t.forget(&name);
+            Ok(match done {
+                Some(label) => {
+                    json!({action: label, "note": "restart the game server to see it in game"})
+                }
+                None => json!({action: null, "note": format!("nothing to {action}")}),
+            })
         }
         "revert" => {
             let p = path.context("`path` is required for revert")?;
             let snap = layer.revert(p)?;
+            // the undo steps assume the files as they were: a whole-file revert ends them
+            layer.clear_steps()?;
             let name = pd.paths.name.clone();
             drop(pd);
             t.forget(&name);
@@ -297,7 +324,7 @@ pub fn layer_tool(
                 None => json!({"reverted": null, "note": format!("{p} was not in the layer")}),
             })
         }
-        a => bail!("unknown action {a:?}: list or revert"),
+        a => bail!("unknown action {a:?}: list, revert, undo or redo"),
     }
 }
 
@@ -457,7 +484,13 @@ pub fn npc_edit(
             json!("nothing written; call again with save=true to write it to the editor layer");
         return Ok(out);
     }
-    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let rep = layer
+        .save_group(
+            &pd.vfs,
+            &format!("NPC #{id} {}", out["what"].as_str().unwrap_or("")),
+            &[(path.clone(), new_bytes.clone())],
+        )?
+        .remove(0);
     let pname = pd.paths.name.clone();
     drop(pd);
     t.forget(&pname);
@@ -631,7 +664,13 @@ pub fn region_edit(
             json!("nothing written; call again with save=true to write it to the editor layer");
         return Ok(out);
     }
-    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let rep = layer
+        .save_group(
+            &pd.vfs,
+            &format!("region #{id} {}", out["kind"].as_str().unwrap_or("")),
+            &[(path.clone(), new_bytes.clone())],
+        )?
+        .remove(0);
     let name = pd.paths.name.clone();
     drop(pd);
     t.forget(&name);
@@ -830,7 +869,18 @@ pub fn object_edit(
             json!("nothing written; call again with save=true to write it to the editor layer");
         return Ok(out);
     }
-    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let rep = layer
+        .save_group(
+            &pd.vfs,
+            &format!(
+                "object {} (land {}-{} #{ordinal})",
+                out["model"].as_str().unwrap_or(""),
+                land.0,
+                land.1
+            ),
+            &[(path.clone(), new_bytes.clone())],
+        )?
+        .remove(0);
     let pname = pd.paths.name.clone();
     drop(pd);
     t.forget(&pname);

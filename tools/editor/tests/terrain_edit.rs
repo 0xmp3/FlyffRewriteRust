@@ -171,6 +171,7 @@ fn paint_rule() {
         hardness: 1.0,
         strength: 1.0,
         texture: 10,
+        erase: false,
     };
     let (n, added) = paint_land(&mut layers, [0.0, 0.0], 512.0, &p).unwrap();
     assert!(n >= 1 && !added);
@@ -203,6 +204,21 @@ fn paint_rule() {
         "the painted patch is not enabled"
     );
     assert_eq!(top.patch_enable[15 * 16 + 15], 0);
+    // the eraser takes texture 30 off again and adds nothing for a texture the land does not have
+    let e = Paint {
+        erase: true,
+        strength: 1.0,
+        ..p2
+    };
+    let (n3, added3) = paint_land(&mut layers, [0.0, 0.0], 512.0, &e).unwrap();
+    assert!(n3 >= 1 && !added3);
+    assert_eq!(layers[2].light_map[10 * 128 + 10] >> 24, 0);
+    let none = Paint { texture: 99, ..e };
+    assert_eq!(
+        paint_land(&mut layers, [0.0, 0.0], 512.0, &none).unwrap(),
+        (0, false)
+    );
+    assert_eq!(layers.len(), 3);
 }
 
 #[test]
