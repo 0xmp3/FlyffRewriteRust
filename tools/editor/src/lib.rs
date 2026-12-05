@@ -8,7 +8,7 @@
 //! - **[`http`]**: the page and its API on 127.0.0.1, for the user. It runs the same tools as the MCP.
 //!
 //! The front ends never hold rules of their own, so validation, undo and the snapshots cover both.
-
+#![recursion_limit = "256"]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod http;

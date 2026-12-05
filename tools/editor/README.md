@@ -76,6 +76,10 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | `object_delete` | removes object (or sfx) `ordinal` of `land`; the later ordinals of that land move down by one |
 | `terrain_edit` | a round height brush at `x`, `z`: `radius` (at most 128 m), `mode` raise / lower (`amount` m) / flatten (towards the height `amount`) / smooth, `hardness` 0..1. A vertex on a land edge is written into every land file holding it; each land keeps its own walk / fly flag of the vertex; heights clamped to 0..999; only height bytes change |
 | `terrain_paint` | paints a `Terrain.inc` texture (`texture` id) with a round brush (`radius`, `hardness`, `strength` 0..1): the texture's splat layer up, the layers above it down; a land without it gets a layer on top (at most 64). Only the land's layers change |
+| `terrain_colour` | paints the land colour (`rgb` `#rrggbb`; the RGB of the lands' light maps, x2 over the textures, so `#7f7f7f` is neutral) with the same round brush (`radius`, `hardness`, `strength`); every layer of a land gets the same RGB, the alphas stay. Only the layers' light maps change |
+| `water_edit` | the water of the 32 m patches (8 x 8 cells, 16 x 16 per land) whose centre is within `radius` of `x`, `z`, and of the patch under the point: `kind` water (`height` the surface's world y 0..255, `set` 0 river / 1 Harmonin), cloud (the cloud sea, drawn at y 40 and 80) or none; none and cloud keep the stored height byte. Only the water section changes |
+| `land_layers` | the texture layers of `land` `[x, z]` in file order: texture, patches enabled, texels covered, texels and share where it is the one on top, mean alpha |
+| `land_layer_delete` | deletes layer `index` of `land`; refused for the only layer and when a patch would keep no enabled layer (a hole in the ground) |
 | `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
 | `respawn_add` | a new respawn line after the file's last one, in the file's own layout (version and tail fields of a respawn of the same file): `what` (monster or, `kind: item`, item; index or name), `x`, `z` (y on the ground), `rect` or a square of `half` m, `count`, `time`, `aggressive` |
 | `respawn_delete` | removes respawn `id` (its lines); later ids move down by one |
@@ -125,6 +129,13 @@ hour / item ranges, AI state and yaw on respawn4+ lines; `respawn_edit`), as dro
 drawn as their game models, animated: the page runs a local wasm sim like the character-select previews
 (`movers.ts`, `SimPreviewHost`) and hands its render view and an entity table to the renderer; a mover without a
 skeleton stands in its default pose, and if the sim cannot start the marks stay (View: "monster / NPC models") (the app's browser pane suppresses `confirm()`).
+The brush has three more modes (`surfaceTools.ts`, round 4): "land colour" (a colour input and "neutral"; Alt + click
+picks the colour there; `terrain_colour`), "water / cloud sea" (kind, surface height, animation set; Alt + click picks
+the patch there, or the ground height on dry land; `water_edit`) and "land layers": a click opens the Layers panel of
+that land (top of the draw order first, the share where each is on top; "paint with" hands its texture to the paint
+brush; delete, twice; `land_layers`, `land_layer_delete`).
+The three land brushes and the layer delete share one rewrite (`world::surface::rewrite_lands`): the land is written
+with the byte-exact writer, parsed back, and must equal the original except in its layers or its water.
 Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
 `lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or

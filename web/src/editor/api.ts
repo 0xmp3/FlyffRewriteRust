@@ -98,6 +98,25 @@ export interface StaticObject {
 /** What a land holds: static objects (`nObj`) or static effects (`nSfx`). */
 export type ObjectKind = 'object' | 'sfx';
 
+/** What a water stroke makes of its patches. */
+export type WaterKind = 'water' | 'cloud' | 'none';
+
+/** One texture layer of a land (`land_layers`). */
+export interface LandLayerInfo {
+  readonly index: number;
+  readonly texture: number;
+  readonly patches: number;
+  readonly covers: number;
+  readonly on_top: number;
+  readonly on_top_pct: number;
+  readonly mean_alpha: number;
+}
+
+export interface LandLayers {
+  readonly land: [number, number];
+  readonly layers: readonly LandLayerInfo[];
+}
+
 /** What the browser places: land objects, NPCs (`.dyo`) or monster spawns (`.rgn`). */
 export type CatalogKind = ObjectKind | 'npc' | 'monster';
 
@@ -366,6 +385,39 @@ export class EditorApi {
     save: boolean,
   ): Promise<unknown> {
     return this.call('terrain_paint', { world, ...p, save });
+  }
+
+  /** One land colour stroke (`rgb` as `#rrggbb`): a dry run (`save` false) or the save. */
+  terrainColour(
+    world: number,
+    c: { x: number; z: number; radius: number; hardness: number; strength: number; rgb: string },
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('terrain_colour', { world, ...c, save });
+  }
+
+  /** One water stroke over the patches near (x, z): a dry run (`save` false) or the save. */
+  waterEdit(
+    world: number,
+    w: { x: number; z: number; radius: number; kind: WaterKind; height: number; set: number },
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('water_edit', { world, ...w, save });
+  }
+
+  /** The texture layers of one land. */
+  async landLayers(world: number, land: readonly [number, number]): Promise<LandLayers> {
+    return (await this.call('land_layers', { world, land })) as LandLayers;
+  }
+
+  /** Deletes layer `index` of a land: a dry run (`save` false) or the save. */
+  landLayerDelete(
+    world: number,
+    land: readonly [number, number],
+    index: number,
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('land_layer_delete', { world, land, index, save });
   }
 
   /** One terrain brush stroke: a dry run (`save` false) or the save. */
