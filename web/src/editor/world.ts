@@ -55,11 +55,13 @@ async function json(url: string): Promise<unknown> {
   return res.json();
 }
 
-/** Boots the client data and the renderer on `canvas`; `status` reports the steps. */
-export async function startWorld(
-  canvas: HTMLCanvasElement,
+/**
+ * The client without a session: bootstrap, manifests, wasm, the decode workers and the bundles (`app/boot.ts` B1-B5),
+ * from the running game server of the profile. The 3D editor and the data page start from it.
+ */
+export async function bootClient(
   status: (text: string) => void,
-): Promise<EditorWorld> {
+): Promise<{ ctx: ClientContext; pool: WorkerPool; caps: ReturnType<typeof probeCapabilities> }> {
   const caps = probeCapabilities();
   const ctx = createContext({
     build: { id: __FLYFF_BUILD_ID__, protoHash: PROTO_HASH, dev: import.meta.env.DEV },
@@ -98,12 +100,21 @@ export async function startWorld(
   await ctx.bundles.loadPreLogin();
   await ctx.bundles.onLoggedIn();
   ctx.data = new ClientDataIndex(ctx.bundles);
+  ctx.assets.startSweeper();
+  return { ctx, pool, caps };
+}
+
+/** Boots the client data and the renderer on `canvas`; `status` reports the steps. */
+export async function startWorld(
+  canvas: HTMLCanvasElement,
+  status: (text: string) => void,
+): Promise<EditorWorld> {
+  const { ctx, pool } = await bootClient(status);
   const [terrain, models] = await Promise.all([
     ctx.bundles.ensure('terrain', Prio.Critical),
     ctx.bundles.ensure('models', Prio.Critical),
     ctx.bundles.ensure('worlds', Prio.Critical),
   ]);
-  ctx.assets.startSweeper();
 
   status('starting the renderer...');
   const [render, quality, managerPorts, ports, textures] = await Promise.all([

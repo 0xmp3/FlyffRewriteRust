@@ -210,6 +210,10 @@ pub fn data_rows(
                     }
                 }
                 let mut o = json!({"line": r.line.number, "key": key, "cells": cells});
+                // the row's numeric id (its define's value): what the client's bundles and models are keyed by
+                if let Some(id) = pd.game.defines.get(key) {
+                    o["id"] = json!(id);
+                }
                 if !names.is_empty() {
                     o["texts"] = Value::Object(names);
                 }
