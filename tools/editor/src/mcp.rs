@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit`, `terrain_edit` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -136,6 +136,19 @@ pub fn tool_list() -> Value {
                 "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres."},
                 "angle": {"type": "number", "description": "Yaw in degrees."},
                 "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] scale factors (above 0)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "terrain_edit",
+            "description": "A round terrain height brush at (x, z): mode raise / lower (by `amount` metres at full weight), flatten (towards the height `amount`) or smooth (towards the 3 x 3 average). `radius` metres (at most 128); `hardness` 0..1 is the part of the radius at full weight, the weight falls to 0 at the rim (default 0.5). Edge vertices shared by two or four land files get the same value in each; the walk / fly attribute of each vertex stays; heights are clamped to 0..999. Without save=true it is a dry run (vertices changed, lands, the change range, the centre before and after); with save=true each touched land file goes to the editor layer. Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "required": ["x", "z", "radius", "mode"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number"}, "z": {"type": "number"},
+                "radius": {"type": "number", "description": "Metres, at most 128."},
+                "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth"]},
+                "amount": {"type": "number", "description": "Metres for raise / lower (0 to 100), the target height for flatten."},
+                "hardness": {"type": "number", "description": "0..1, default 0.5."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -330,6 +343,24 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::object_edit(
                 t, profile, &world, land, ordinal, e, save,
+            )?));
+        }
+        "terrain_edit" => {
+            let mode = a
+                .get("mode")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`mode` is required"))?;
+            let b = crate::world::terrain::Brush {
+                x: num(a, "x")?,
+                z: num(a, "z")?,
+                radius: num(a, "radius")?,
+                mode: crate::world::terrain::BrushMode::parse(mode)?,
+                amount: opt_num(a, "amount").unwrap_or(0.0),
+                hardness: opt_num(a, "hardness").unwrap_or(0.5),
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::terrain::terrain_edit(
+                t, profile, &world, &b, save,
             )?));
         }
         "npc_edit" => {

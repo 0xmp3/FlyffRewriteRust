@@ -149,6 +149,14 @@ fn object_edit_loop_on_a_temporary_layer() {
             .clone()
     };
     let r = rock(&t);
+    // The collision (the server's own builder over the same files) holds the rock at its spot.
+    let top = |t: &WorldTools| {
+        call(t, "point", json!({"x": 6855, "z": 3330}))["top_surface_height"]
+            .as_f64()
+            .unwrap()
+    };
+    let top0 = top(&t);
+    assert!(top0 > 108.0, "the rock's top {top0}");
     assert_eq!(r["land"], json!([13, 6]));
     let ordinal = r["ordinal"].as_u64().unwrap();
     let args = json!({"land": [13, 6], "ordinal": ordinal, "pos": [6862.5, 105.0, 3325.0], "angle": 45, "scale": [1.5, 1.5, 1.5]});
@@ -163,6 +171,12 @@ fn object_edit_loop_on_a_temporary_layer() {
     assert_eq!(saved["saved"]["first_edit"], true);
     let file = PathBuf::from(saved["saved"]["file"].as_str().unwrap());
     assert!(file.starts_with(layer.data_dir()));
+    let top1 = top(&t);
+    println!("top surface at the rock's old spot: {top0} -> {top1}");
+    assert!(
+        (top1 - 105.0).abs() < 0.1,
+        "the collision did not move with the rock: {top1}"
+    );
     let r2 = rock(&t);
     assert_eq!(r2["pos"], json!([6862.5, 105.0, 3325.0]));
     assert_eq!(r2["angle"], 45.0);
