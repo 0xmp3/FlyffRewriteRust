@@ -2,12 +2,15 @@
 // `notes/editor-tools.md`): three.js's TransformControls on a proxy object at the object's placement. The page maps
 // the proxy back to a draft placement on every change; Save sends it like the fields do (`object_edit`).
 //
-// Space: three.js position (x, y, -z) of the game's (x, y, z), and the yaw `angle` (degrees) is the proxy's
-// rotation about Y in radians (`worldMatrixThree`: yawPitchRoll(-angle) in LH, mirrored in z, is RotationY(+angle)).
-// Turning shows only the Y ring: the tools edit the yaw only (pitch and roll stay as stored). The renderer draws only
-// its pass layers, so every handle mesh also gets `LAYER.translucent` (layer 0 stays for the handles' own picking).
+// Space: three.js position (x, y, -z) of the game's (x, y, z). The rotation: `worldMatrixThree` is
+// yawPitchRoll(-angle, -pitch, +roll) in LH (row vectors: Rz(roll) * Rx(pitch) * Ry(yaw)), mirrored in z. As column
+// matrices that is Ry(-angle) * Rx(-pitch) * Rz(roll) in LH numbers, and the mirror flips the turns about x and y:
+// Ry(angle) * Rx(pitch) * Rz(roll), i.e. three.js's Euler (pitch, angle, roll) in order 'YXZ'. So the proxy carries
+// the record's three angles as they are, and turning shows all three rings (yaw, pitch, roll; 2026-12-06). The
+// renderer draws only its pass layers, so every handle mesh also gets `LAYER.translucent` (layer 0 stays for the
+// handles' own picking).
 
-import { Object3D, type PerspectiveCamera, type Scene } from 'three';
+import { Euler, Object3D, type PerspectiveCamera, type Scene } from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { LAYER } from '../render/layers';
 
@@ -15,12 +18,33 @@ export type GizmoMode = 'off' | 'move' | 'turn' | 'scale';
 
 export interface GizmoPlacement {
   pos: [number, number, number];
+  /** Yaw, pitch and roll in degrees, as the record stores them. */
   angle: number;
+  pitch: number;
+  roll: number;
   scale: [number, number, number];
+}
+
+/** A fresh placement of a stored object (a draft to edit). */
+export function objPlacement(o: {
+  readonly pos: readonly [number, number, number];
+  readonly angle: number;
+  readonly pitch?: number;
+  readonly roll?: number;
+  readonly scale: readonly [number, number, number];
+}): GizmoPlacement {
+  return {
+    pos: [...o.pos],
+    angle: o.angle,
+    pitch: o.pitch ?? 0,
+    roll: o.roll ?? 0,
+    scale: [...o.scale],
+  };
 }
 
 const RAD = Math.PI / 180;
 const r2 = (v: number): number => Math.round(v * 100) / 100;
+const EULER = new Euler(0, 0, 0, 'YXZ');
 
 export class ObjectGizmo {
   mode: GizmoMode = 'off';
@@ -75,7 +99,7 @@ export class ObjectGizmo {
     }
     if (this.controls.dragging) return;
     this.proxy.position.set(p.pos[0], p.pos[1], -p.pos[2]);
-    this.proxy.rotation.set(0, p.angle * RAD, 0);
+    this.proxy.rotation.set(p.pitch * RAD, p.angle * RAD, p.roll * RAD, 'YXZ');
     this.proxy.scale.set(p.scale[0], p.scale[1], p.scale[2]);
     this.proxy.updateMatrixWorld();
     this.lastScale = [...p.scale];
@@ -93,10 +117,11 @@ export class ObjectGizmo {
     const c = this.controls;
     if (this.mode !== 'off')
       c.setMode(this.mode === 'move' ? 'translate' : this.mode === 'turn' ? 'rotate' : 'scale');
+    // turning: all three rings (the locks are for moving and scaling)
     const turn = this.mode === 'turn';
-    c.showX = !turn && !this.locks.x;
+    c.showX = turn || !this.locks.x;
     c.showY = turn || !this.locks.y;
-    c.showZ = !turn && !this.locks.z;
+    c.showZ = turn || !this.locks.z;
     c.setTranslationSnap(this.snap ? 1 : null);
     c.setRotationSnap(this.snap ? 15 * RAD : null);
     c.setScaleSnap(this.snap ? 0.1 : null);
@@ -119,12 +144,19 @@ export class ObjectGizmo {
     }
     scale = scale.map((v) => Math.max(0.01, r2(v))) as [number, number, number];
     this.lastScale = scale;
-    // a pure Y turn: read it from the quaternion (the Euler y folds back past 90 degrees)
-    const yaw = (2 * Math.atan2(p.quaternion.y, p.quaternion.w)) / RAD;
-    const angle = ((yaw % 360) + 360) % 360;
+    // the three angles from the quaternion in the record's order (YXZ: the yaw keeps its full circle; the
+    // pitch comes back within -90..90, the same turn written the other way)
+    EULER.setFromQuaternion(p.quaternion, 'YXZ');
+    const angle = (((EULER.y / RAD) % 360) + 360) % 360;
+    const tidy = (v: number): number => {
+      const d = r2(v);
+      return Object.is(d, -0) ? 0 : d;
+    };
     this.changed({
       pos: [r2(p.position.x), r2(p.position.y), r2(-p.position.z)],
-      angle: r2(angle),
+      angle: r2(angle) % 360,
+      pitch: tidy(EULER.x / RAD),
+      roll: tidy(EULER.z / RAD),
       scale,
     });
   }

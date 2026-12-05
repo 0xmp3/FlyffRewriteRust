@@ -110,6 +110,9 @@ export interface StaticObject {
   readonly model: string;
   readonly pos: readonly [number, number, number];
   readonly angle: number;
+  /** Pitch and roll in degrees (the record's `vAxis.x` / `.z`); absent when 0 (most objects stand upright). */
+  readonly pitch?: number;
+  readonly roll?: number;
   readonly scale: readonly [number, number, number];
   readonly land: readonly [number, number];
   readonly ordinal: number;
@@ -187,6 +190,8 @@ export interface ObjectPlacement {
 export interface ObjectChange {
   pos?: [number, number, number];
   angle?: number;
+  pitch?: number;
+  roll?: number;
   scale?: [number, number, number];
 }
 
