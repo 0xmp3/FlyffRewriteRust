@@ -218,6 +218,7 @@ export class EditorApi {
       hardness: number;
       strength: number;
       texture: number;
+      erase?: boolean;
     },
     save: boolean,
   ): Promise<unknown> {
@@ -241,6 +242,11 @@ export class EditorApi {
   /** A dry run (`save` false) or the save of an NPC's / ctrl's new placement. */
   npcEdit(world: number, id: number, change: NpcChange, save: boolean): Promise<unknown> {
     return this.call('npc_edit', { world, id, ...change, save });
+  }
+
+  /** Undoes (`undo`) or redoes (`redo`) the last edit of the layer. */
+  step(action: 'undo' | 'redo'): Promise<unknown> {
+    return this.call('layer', { action });
   }
 
   layerList(): Promise<unknown> {

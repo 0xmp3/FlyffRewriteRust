@@ -245,3 +245,50 @@ pre {
   padding-top: 4px;
   border-top: 1px solid var(--line);
 }
+
+.hover {
+  position: fixed;
+  left: 310px;
+  right: 310px;
+  bottom: 40px;
+  padding: 3px 10px;
+  background: var(--panel);
+  border-radius: 6px;
+  text-align: center;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.hover:empty {
+  display: none;
+}
+
+.labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.label {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  font-size: 11px;
+  white-space: nowrap;
+  color: #ffe9c4;
+  text-shadow:
+    0 0 3px #000,
+    0 0 2px #000;
+}
+
+.label.npc {
+  color: #ffc4ee;
+}
+
+.label.ctrl {
+  color: #c4f2ff;
+}
+
+.buttons.undo {
+  margin: 0 0 6px;
+}

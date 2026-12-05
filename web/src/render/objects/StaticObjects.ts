@@ -230,6 +230,8 @@ export class StaticObjects {
   /** The casters were switched on at the last compaction (option 0 or 1). */
   private castingNow = false;
   private frustumCulling = true;
+  /** The editor page's "3D objects" switch (`setHidden`): every static is hidden. The game never sets it. */
+  private hidden = false;
   private ownLand: { x: number; z: number } | null = null;
   private activePos: Vec3LH | null = null;
   private disposed = false;
@@ -877,6 +879,11 @@ export class StaticObjects {
     this.lastOptions = optKey;
     this.dirty = false;
     this.compactions++;
+    if (this.hidden) {
+      for (const rec of this.models.values()) for (const o of rec.objects) this.hideInstance(o);
+      this.visibleInstances = 0;
+      return 0;
+    }
     const frustum = camera.frustum;
     const planes = frustum.planes;
     let drawn = 0;
@@ -977,6 +984,13 @@ export class StaticObjects {
   setFrustumCulling(on: boolean): void {
     if (on === this.frustumCulling) return;
     this.frustumCulling = on;
+    this.dirty = true;
+  }
+
+  /** Hides (or shows again) every static object: the editor page's visibility switch. */
+  setHidden(on: boolean): void {
+    if (on === this.hidden) return;
+    this.hidden = on;
     this.dirty = true;
   }
 

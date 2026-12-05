@@ -25,6 +25,7 @@ import {
   type RespawnChange,
   type WorldInfo,
 } from './api';
+import { Vector3 } from 'three';
 import { OrbitCamera } from './orbitCamera';
 import { EditorOverlay } from './overlay';
 import {
@@ -132,6 +133,16 @@ class EditorPage {
 
   // the panels
   private readonly status = el('div', { class: 'status' });
+  /** What is under the mouse: position, land, walk / fly flag, the texture on top, the thing there. */
+  private readonly hover = el('div', { class: 'hover' });
+  /** Names over the spawns and NPCs (DOM labels placed by the projection of the 3D camera). */
+  private readonly labels = el('div', { class: 'labels' });
+  private labelsT = 0;
+  /** The View switches. */
+  private readonly view = { objects3d: true, spawns: true, npcs: true, names: true };
+  private mpu = 4;
+  private undoLabel: string | null = null;
+  private redoLabel: string | null = null;
   private readonly list = el('div', { class: 'list' });
   private readonly npcList = el('div', { class: 'list' });
   private readonly regionList = el('div', { class: 'list' });
@@ -206,6 +217,8 @@ class EditorPage {
       this.npcList,
       el('h2', {}, 'Regions around the view'),
       this.regionList,
+      el('h2', {}, 'View'),
+      this.viewSwitches(),
       el('h2', {}, 'Editor layer'),
       this.layerBox,
       el(
@@ -217,7 +230,7 @@ class EditorPage {
       ),
     );
     const right = el('aside', { class: 'panel right' }, this.props);
-    root.replaceChildren(left, right, this.status);
+    root.replaceChildren(this.labels, left, right, this.hover, this.status);
     this.renderProps();
     void this.refreshLayer();
   }
@@ -377,8 +390,14 @@ class EditorPage {
       this.brushLive = live.checked;
     });
     const mode = el('select');
-    for (const m of ['raise', 'lower', 'flatten', 'smooth', 'paint'])
-      mode.append(el('option', { value: m }, m === 'paint' ? 'paint texture' : m));
+    for (const m of ['raise', 'lower', 'flatten', 'smooth', 'paint', 'erase'])
+      mode.append(
+        el(
+          'option',
+          { value: m },
+          m === 'paint' ? 'paint texture' : m === 'erase' ? 'erase texture' : m,
+        ),
+      );
     const tex = el('select');
     for (const t of this.world.textures) {
       const name = t.file.replace(/\.(dds|tga|bmp|png)$/i, '');
@@ -398,7 +417,7 @@ class EditorPage {
     texRow.style.display = 'none';
     mode.addEventListener('change', () => {
       this.brush.mode = mode.value;
-      texRow.style.display = mode.value === 'paint' ? '' : 'none';
+      texRow.style.display = mode.value === 'paint' || mode.value === 'erase' ? '' : 'none';
     });
     const num = (
       label: string,
@@ -445,7 +464,7 @@ class EditorPage {
     try {
       const b = this.brushArgs(at);
       out =
-        b.mode === 'paint'
+        b.mode === 'paint' || b.mode === 'erase'
           ? await this.api.terrainPaint(
               this.worldId,
               {
@@ -455,6 +474,7 @@ class EditorPage {
                 hardness: b.hardness,
                 strength: Math.min(1, Math.max(0.01, b.amount)),
                 texture: this.paintTexture,
+                erase: b.mode === 'erase',
               },
               save,
             )
@@ -610,12 +630,155 @@ class EditorPage {
     this.props.replaceChildren(...out);
   }
 
+  private viewSwitches(): HTMLElement {
+    const sw = (label: string, key: 'objects3d' | 'spawns' | 'npcs' | 'names'): HTMLElement => {
+      const box = el('input', { type: 'checkbox' });
+      box.checked = this.view[key];
+      box.addEventListener('change', () => {
+        this.view[key] = box.checked;
+        this.dirtyOverlay = true;
+        this.labelsT = 0;
+      });
+      return el('label', { class: 'check' }, box, ` ${label}`);
+    };
+    return el(
+      'div',
+      { class: 'view' },
+      sw('3D objects', 'objects3d'),
+      sw('spawn rects', 'spawns'),
+      sw('NPC marks', 'npcs'),
+      sw('names', 'names'),
+    );
+  }
+
+  /** Undo or redo the last edit (Ctrl+Z, Ctrl+Y); the view reloads. */
+  private async stepEdit(action: 'undo' | 'redo'): Promise<void> {
+    try {
+      const out = (await this.api.step(action)) as Record<string, unknown> | null;
+      const label = out?.[action];
+      this.setStatus(typeof label === 'string' ? `${action}: ${label}` : `nothing to ${action}`);
+      this.draft = null;
+      this.npcDraft = null;
+      this.regionDraft = null;
+      this.objDraft = null;
+      this.areaCentre = null;
+      this.objCentre = null;
+      this.world.reload();
+      await this.refreshLayer();
+      this.renderProps();
+    } catch (e) {
+      this.setStatus(errText(e), true);
+    }
+  }
+
+  /** The texture on top at `(x, z)` (the last enabled layer with alpha there) as `id file`, or ''. */
+  private textureAt(x: number, z: number): string {
+    const span = 128 * this.mpu;
+    const lx = Math.floor(x / span);
+    const lz = Math.floor(z / span);
+    const ld = this.world.renderer.worldScene?.terrain.landData(lx, lz);
+    if (!ld) return '';
+    const tx = Math.min(112, Math.max(0, Math.round(((x - lx * span) / span) * 112)));
+    const tz = Math.min(112, Math.max(0, Math.round(((z - lz * span) / span) * 112)));
+    const patch = Math.min(15, Math.floor(tz / 7)) * 16 + Math.min(15, Math.floor(tx / 7));
+    for (let k = ld.layers.length - 1; k >= 0; k -= 1) {
+      const l = ld.layers[k];
+      if (!l) continue;
+      const enabled = (((l.patchMask[patch >> 5] ?? 0) >>> (patch & 31)) & 1) === 1;
+      const a = k === 0 ? 255 : (ld.alpha[k * 16384 + tz * 128 + tx] ?? 0);
+      if (enabled && a > 0) {
+        const t = this.world.textures.find((r) => r.id === l.textureId);
+        return `${String(l.textureId)} ${t?.file ?? '?'}`;
+      }
+    }
+    return '';
+  }
+
+  private hoverAt(e: MouseEvent): void {
+    const g = this.groundAt(e);
+    if (!g) {
+      this.hover.textContent = '';
+      return;
+    }
+    const span = 128 * this.mpu;
+    const [x, y, z] = g;
+    const lx = Math.floor(x / span);
+    const lz = Math.floor(z / span);
+    const ld = this.world.renderer.worldScene?.terrain.landData(lx, lz);
+    const vx = Math.round((x - lx * span) / this.mpu);
+    const vz = Math.round((z - lz * span) / this.mpu);
+    const attr = ld?.attrs[vz * 129 + vx] ?? 0;
+    const flags = ['', 'no walk', 'no fly', 'no move', 'die'][attr] ?? `attr ${String(attr)}`;
+    const npc = this.npcs.find(
+      (n) => Math.hypot(n.pos[0] - x, n.pos[2] - z) < this.handleSize() * 1.2,
+    );
+    const sp = pickRect(this.respawns, x, z);
+    const over = npc ? npc.name : sp ? `${sp.what} #${String(sp.id)}` : '';
+    const tex = this.textureAt(x, z);
+    this.hover.textContent = [
+      `x ${x.toFixed(1)}  y ${y.toFixed(2)}  z ${z.toFixed(1)}`,
+      `land ${String(lx)}-${String(lz)}`,
+      flags,
+      tex ? `texture ${tex}` : '',
+      over,
+    ]
+      .filter((t) => t !== '')
+      .join('  ·  ');
+  }
+
+  /** Places the name labels of the spawns and NPCs near the view (every 150 ms). */
+  private placeLabels(t: number): void {
+    if (t - this.labelsT < 150) return;
+    this.labelsT = t;
+    if (!this.view.names) {
+      this.labels.replaceChildren();
+      return;
+    }
+    const cam = this.world.renderer.cameraRig.camera;
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    const [cx, , cz] = this.cam.target;
+    const reach = this.cam.dist * 2.5;
+    const items: { text: string; x: number; z: number; cls: string }[] = [];
+    if (this.view.spawns)
+      for (const r of this.respawns) {
+        const n = normRect(r.rect);
+        items.push({ text: r.what, x: (n[0] + n[2]) / 2, z: (n[1] + n[3]) / 2, cls: r.type });
+      }
+    if (this.view.npcs)
+      for (const n of this.npcs)
+        items.push({ text: n.name, x: n.pos[0], z: n.pos[2], cls: n.type });
+    const v = new Vector3();
+    const out: HTMLElement[] = [];
+    for (const it of items) {
+      if (Math.hypot(it.x - cx, it.z - cz) > reach) continue;
+      v.set(it.x, this.world.height(it.x, it.z) + 2, -it.z).project(cam);
+      if (v.z > 1 || v.x < -1 || v.x > 1 || v.y < -1 || v.y > 1) continue;
+      const label = el('span', { class: `label ${it.cls}` }, it.text);
+      label.style.left = `${String(((v.x + 1) / 2) * w)}px`;
+      label.style.top = `${String(((1 - v.y) / 2) * h)}px`;
+      out.push(label);
+      if (out.length >= 80) break;
+    }
+    this.labels.replaceChildren(...out);
+  }
+
   private async refreshLayer(): Promise<void> {
     try {
       const out = (await this.api.layerList()) as {
         files?: { path: string; base_warning?: string | null }[];
+        undo?: string[];
+        redo?: string[];
       } | null;
       const files = out?.files ?? [];
+      this.undoLabel = out?.undo?.[0] ?? null;
+      this.redoLabel = out?.redo?.[0] ?? null;
+      const undo = el('button', {}, this.undoLabel ? `Undo: ${this.undoLabel}` : 'Undo');
+      const redo = el('button', {}, this.redoLabel ? `Redo: ${this.redoLabel}` : 'Redo');
+      undo.toggleAttribute('disabled', !this.undoLabel);
+      redo.toggleAttribute('disabled', !this.redoLabel);
+      undo.addEventListener('click', () => void this.stepEdit('undo'));
+      redo.addEventListener('click', () => void this.stepEdit('redo'));
       this.layerBox.replaceChildren(
         ...files.map((f) => {
           const revert = el('button', {}, 'revert');
@@ -648,6 +811,7 @@ class EditorPage {
         }),
       );
       if (files.length === 0) this.layerBox.append(el('p', { class: 'help' }, 'no edited files'));
+      this.layerBox.prepend(el('div', { class: 'buttons undo' }, undo, redo));
     } catch (e) {
       this.layerBox.replaceChildren(el('p', { class: 'error' }, errText(e)));
     }
@@ -740,6 +904,7 @@ class EditorPage {
     this.worldId = id;
     this.worldSelect.value = String(id);
     this.worldSize = [desc.landsW * 128 * desc.mpu, desc.landsH * 128 * desc.mpu];
+    this.mpu = desc.mpu;
     if (jump || this.cam.target[0] <= 0 || this.cam.target[0] >= this.worldSize[0]) {
       this.cam.moveTo(this.worldSize[0] / 2, this.worldSize[1] / 2);
     }
@@ -1394,6 +1559,7 @@ class EditorPage {
     window.addEventListener('mousemove', (e) => {
       const d = this.drag;
       if (!d) {
+        if (e.target === this.canvas) this.hoverAt(e);
         if (this.brushOn && e.target === this.canvas) {
           const g = this.groundAt(e);
           this.brushAt = g ? [g[0], g[2]] : null;
@@ -1511,6 +1677,11 @@ class EditorPage {
     );
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z' || e.key === 'y')) {
+        e.preventDefault();
+        void this.stepEdit(e.key === 'y' || e.shiftKey ? 'redo' : 'undo');
+        return;
+      }
       if (e.key === 'Escape') {
         this.draft = null;
         this.npcDraft = null;
@@ -1577,18 +1748,20 @@ class EditorPage {
     });
     void this.loadArea();
     void this.loadObjects();
+    this.world.renderer.worldScene?.statics.setHidden(!this.view.objects3d);
+    this.placeLabels(t);
     // drape again when something changed, and every second while lands stream in
     if (this.dirtyOverlay || t - this.lastDrape > 1000) {
       this.overlay.drape(
         {
-          respawns: this.respawns,
+          respawns: this.view.spawns ? this.respawns : [],
           regions: this.regions,
           selected: this.selected?.id ?? null,
           draft: this.regionDraft ?? this.draft,
           selectedRegion: this.selectedRegion?.id ?? null,
           showRegions: this.showRegions,
           handle: this.handleSize(),
-          npcs: this.npcs,
+          npcs: this.view.npcs ? this.npcs : [],
           selectedNpc: this.selectedNpc?.id ?? null,
           npcDraft: this.objDraft ?? this.npcDraft,
           objects: this.showObjects ? this.objects : [],

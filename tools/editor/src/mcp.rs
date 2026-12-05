@@ -161,6 +161,7 @@ pub fn tool_list() -> Value {
                 "radius": {"type": "number", "description": "Metres, at most 128."},
                 "texture": {"type": "integer", "description": "The terrain texture id (Terrain.inc)."},
                 "strength": {"type": "number", "description": "0..1, default 0.5."},
+                "erase": {"type": "boolean", "description": "Erase the texture instead: its layer goes down by the weight, the layers under it show again (default false)."},
                 "hardness": {"type": "number", "description": "0..1, default 0.5."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
@@ -178,10 +179,10 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "layer",
-            "description": "The profile's editor layer: list the edited files (with a warning when the original below changed since the first edit), or revert one file (the game reads the original again; the dropped version is kept under history/).",
+            "description": "The profile's editor layer: list the edited files (with a warning when the original below changed since the first edit) and the undo / redo steps, undo or redo the last edit (one step per edit, all its files), or revert one file (this also clears the undo steps) (the game reads the original again; the dropped version is kept under history/).",
             "inputSchema": {"type": "object", "required": ["action"], "properties": {
                 "profile": profile_prop(),
-                "action": {"type": "string", "enum": ["list", "revert"]},
+                "action": {"type": "string", "enum": ["list", "revert", "undo", "redo"]},
                 "path": {"type": "string", "description": "For revert: the file, e.g. World/WdMadrigal/WdMadrigal.rgn."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": true},
         },
@@ -385,6 +386,7 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                 hardness: opt_num(a, "hardness").unwrap_or(0.5),
                 strength: opt_num(a, "strength").unwrap_or(0.5),
                 texture: u16::try_from(tex).map_err(|_| anyhow!("`texture` is out of range"))?,
+                erase: a.get("erase").and_then(Value::as_bool).unwrap_or(false),
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::world::terrain::terrain_paint(

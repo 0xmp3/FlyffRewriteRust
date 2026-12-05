@@ -15,6 +15,8 @@
 //! - **The base can change underneath** (the v6 converter rewrites `overrides/`): `bases.json` keeps the base's
 //!   size and `xxh3` content hash from the first edit, and [`EditorLayer::base_status`] says when it moved.
 //! - [`EditorLayer::revert`] drops one file from the layer (its last version goes to the history first).
+//! - **Undo / redo:** [`EditorLayer::save_group`] saves the files of one edit as one step in `undo/` (the versions
+//!   before and after); [`EditorLayer::undo`] and [`EditorLayer::redo`] walk the steps. A revert clears them.
 //!
 //! The base of a file is looked up in a [`Vfs`] by layer ([`Vfs::resolve_in`]): `overrides/` first, then
 //! `Resource/`. The VFS index is built at load, so an override file added since is not seen until a reload.
@@ -27,6 +29,9 @@ use xxhash_rust::xxh3::xxh3_64;
 
 /// The default layer's name.
 pub const DEFAULT_LAYER: &str = "main";
+
+/// The undo steps kept (ATools keeps 100).
+pub const UNDO_LIMIT: usize = 100;
 
 /// Where an edited file came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,6 +303,174 @@ impl EditorLayer {
         bases.remove(key.as_str());
         self.store_bases(&bases)?;
         Ok(snap)
+    }
+
+    // ---- undo / redo ------------------------------------------------------------------------------------------
+    //
+    // `undo/journal.json` = `{"next": n, "undo": [id...], "redo": [id...]}`; step `undo/<id>/` holds `step.json`
+    // (`{"label", "files": [{"key", "rel", "was_in_layer"}]}`) and the versions `before/<rel>` (when the file was in
+    // the layer) and `after/<rel>`. One step per edit, whatever number of files it saved.
+
+    fn undo_dir(&self) -> PathBuf {
+        self.root().join("undo")
+    }
+
+    fn load_journal(&self) -> Result<Value> {
+        let f = self.undo_dir().join("journal.json");
+        if !f.exists() {
+            return Ok(json!({"next": 1, "undo": [], "redo": []}));
+        }
+        let t = io(std::fs::read_to_string(&f), "read", &f)?;
+        serde_json::from_str(&t).with_context(|| format!("{}", f.display()))
+    }
+
+    fn store_journal(&self, j: &Value) -> Result<()> {
+        let f = self.undo_dir().join("journal.json");
+        write_atomic(&f, serde_json::to_string_pretty(j)?.as_bytes())
+    }
+
+    fn drop_steps(&self, ids: &[Value]) {
+        for id in ids {
+            if let Some(n) = id.as_u64() {
+                let _ = std::fs::remove_dir_all(self.undo_dir().join(n.to_string()));
+            }
+        }
+    }
+
+    /// Saves several files as ONE undo step called `label` (an edit that touches four land files is undone at
+    /// once). Clears the redo list; keeps the last [`UNDO_LIMIT`] steps.
+    pub fn save_group(
+        &self,
+        vfs: &Vfs,
+        label: &str,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<Vec<SaveReport>> {
+        let mut j = self.load_journal()?;
+        let id = j["next"].as_u64().unwrap_or(1);
+        let dir = self.undo_dir().join(id.to_string());
+        let mut entries = Vec::new();
+        let mut reports = Vec::new();
+        for (path, bytes) in files {
+            let key = normalize(path)?;
+            let before = self.record(key.as_str())?;
+            if let Some(rec) = &before {
+                let f = self.data_dir().join(&rec.rel);
+                if f.exists() {
+                    let b = io(std::fs::read(&f), "read", &f)?;
+                    write_atomic(&dir.join("before").join(&rec.rel), &b)?;
+                }
+            }
+            let rep = self.save(vfs, path, bytes)?;
+            let rec = self
+                .record(key.as_str())?
+                .context("the saved file has no record")?;
+            write_atomic(&dir.join("after").join(&rec.rel), bytes)?;
+            entries.push(json!({"key": key.as_str(), "path": path, "rel": rec.rel, "was_in_layer": before.is_some()}));
+            reports.push(rep);
+        }
+        write_atomic(
+            &dir.join("step.json"),
+            serde_json::to_string_pretty(&json!({"label": label, "files": entries}))?.as_bytes(),
+        )?;
+        let redo = j["redo"].as_array().cloned().unwrap_or_default();
+        self.drop_steps(&redo);
+        let mut undo = j["undo"].as_array().cloned().unwrap_or_default();
+        undo.push(json!(id));
+        while undo.len() > UNDO_LIMIT {
+            let old = undo.remove(0);
+            self.drop_steps(&[old]);
+        }
+        j["undo"] = json!(undo);
+        j["redo"] = json!([]);
+        j["next"] = json!(id + 1);
+        self.store_journal(&j)?;
+        Ok(reports)
+    }
+
+    /// The labels of the undo and redo lists (last first).
+    pub fn steps(&self) -> Result<(Vec<String>, Vec<String>)> {
+        let j = self.load_journal()?;
+        let labels = |k: &str| -> Vec<String> {
+            j[k].as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter_map(|id| id.as_u64())
+                .map(|id| {
+                    std::fs::read_to_string(self.undo_dir().join(id.to_string()).join("step.json"))
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                        .and_then(|v| v["label"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| format!("step {id}"))
+                })
+                .collect()
+        };
+        Ok((labels("undo"), labels("redo")))
+    }
+
+    /// Undoes the last step: each of its files goes back to its version before (or leaves the layer when the step
+    /// added it). Answers the step's label, `None` when there is nothing to undo.
+    pub fn undo(&self, vfs: &Vfs) -> Result<Option<String>> {
+        self.step_back_or_forth(vfs, true)
+    }
+
+    /// Redoes the last undone step.
+    pub fn redo(&self, vfs: &Vfs) -> Result<Option<String>> {
+        self.step_back_or_forth(vfs, false)
+    }
+
+    fn step_back_or_forth(&self, vfs: &Vfs, back: bool) -> Result<Option<String>> {
+        let (from, to) = if back {
+            ("undo", "redo")
+        } else {
+            ("redo", "undo")
+        };
+        let mut j = self.load_journal()?;
+        let mut list = j[from].as_array().cloned().unwrap_or_default();
+        let Some(id) = list.pop() else {
+            return Ok(None);
+        };
+        let n = id.as_u64().context("a bad step id")?;
+        let dir = self.undo_dir().join(n.to_string());
+        let step: Value = serde_json::from_str(&io(
+            std::fs::read_to_string(dir.join("step.json")),
+            "read",
+            &dir.join("step.json"),
+        )?)?;
+        for f in step["files"].as_array().into_iter().flatten() {
+            let (Some(path), Some(rel)) = (f["path"].as_str(), f["rel"].as_str()) else {
+                bail!("step {n}: a bad file entry");
+            };
+            if back {
+                if f["was_in_layer"].as_bool() == Some(true) {
+                    let b = dir.join("before").join(rel);
+                    let bytes = io(std::fs::read(&b), "read", &b)?;
+                    self.save(vfs, path, &bytes)?;
+                } else {
+                    self.revert(path)?;
+                }
+            } else {
+                let a = dir.join("after").join(rel);
+                let bytes = io(std::fs::read(&a), "read", &a)?;
+                self.save(vfs, path, &bytes)?;
+            }
+        }
+        j[from] = json!(list);
+        let mut other = j[to].as_array().cloned().unwrap_or_default();
+        other.push(id);
+        j[to] = json!(other);
+        self.store_journal(&j)?;
+        Ok(Some(step["label"].as_str().unwrap_or("").to_owned()))
+    }
+
+    /// Forgets every undo and redo step (a whole-file revert makes them meaningless).
+    pub fn clear_steps(&self) -> Result<()> {
+        let j = self.load_journal()?;
+        let mut all = j["undo"].as_array().cloned().unwrap_or_default();
+        all.extend(j["redo"].as_array().cloned().unwrap_or_default());
+        self.drop_steps(&all);
+        let next = j["next"].as_u64().unwrap_or(1);
+        self.store_journal(&json!({"next": next, "undo": [], "redo": []}))
     }
 
     /// Copies `bytes` to `history/<stamp>/<rel>` (a fresh folder name if that file is already there).

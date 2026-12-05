@@ -74,7 +74,7 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | `terrain_edit` | a round height brush at `x`, `z`: `radius` (at most 128 m), `mode` raise / lower (`amount` m) / flatten (towards the height `amount`) / smooth, `hardness` 0..1. A vertex on a land edge is written into every land file holding it; each land keeps its own walk / fly flag of the vertex; heights clamped to 0..999; only height bytes change |
 | `terrain_paint` | paints a `Terrain.inc` texture (`texture` id) with a round brush (`radius`, `hardness`, `strength` 0..1): the texture's splat layer up, the layers above it down; a land without it gets a layer on top (at most 64). Only the land's layers change |
 | `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
-| `layer` | `list` the edited files (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
+| `layer` | `undo` / `redo` the last edit (one step per edit, all its files; `layer/undo/`, 100 kept, a revert clears them); `list` the edited files and the undo / redo labels (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
 
 How an edit is written (`flyff_formats::world_text::rgn_patch`): the record's own line is patched token by token
 (only the changed numbers; V15's irregular spacing stays), the file's other bytes never change, and the result is
@@ -100,7 +100,9 @@ their height above the ground), yaw and scale. "terrain brush": a ring follows t
 stroke (or, with "save each click at once", a saved stroke), and "paint texture" paints one of the client's
 `Terrain.inc` textures. The page loads its lands from the editor program (`GET /file/<path>?profile=`, `.lnd`
 only; Vite's `/editor-file/` proxy), so after a save or revert the view reloads with the new ground, textures and
-object places at once; the game shows them after a server restart. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
+object places at once; the game shows them after a server restart. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
+The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or
+NPC there; the View switches hide the 3D objects, spawn rects, NPC marks and names. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
 wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
 
