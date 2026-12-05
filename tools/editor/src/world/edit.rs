@@ -16,8 +16,8 @@ use flyff_formats::world_text::rgn_patch::{
 };
 use flyff_formats::world_text::{RegionDef, RespawnDef, RgnFile, RgnSpans, parse_rgn_with_spans};
 use flyff_formats::writer::{
-    DYO_ANGLE_AT, DYO_POS_AT, REC_SCALE_AT, dyo_record_offsets, lnd_object_offsets,
-    patch_dyo_placement, patch_record_placement,
+    DYO_ANGLE_AT, DYO_POS_AT, REC_PITCH_AT, REC_ROLL_AT, REC_SCALE_AT, dyo_record_offsets,
+    lnd_object_offsets, patch_dyo_placement, patch_record_placement, patch_record_tilt,
 };
 use flyff_script::{Diagnostics, ScriptCtx, ScriptVariant};
 use flyff_vfs::{EncodingHint, decode_text};
@@ -905,16 +905,40 @@ pub fn region_edit(
     Ok(out)
 }
 
-/// What `object_edit` changes of a static object (`.lnd`): the world position, the yaw in degrees, the scale.
+/// What `object_edit` changes of a static object (`.lnd`): the world position, the yaw, pitch and roll in degrees,
+/// the scale.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ObjectEdit {
     pub pos: Option<[f32; 3]>,
     pub angle: Option<f32>,
+    /// Pitch in degrees as stored (`vAxis.x`; the renderer turns by `-pitch` about x, `ObjBase::yaw_pitch_roll_deg`).
+    pub pitch: Option<f32>,
+    /// Roll in degrees as stored (`vAxis.z`).
+    pub roll: Option<f32>,
     pub scale: Option<[f32; 3]>,
 }
 
+/// A pitch or roll as written: wrapped into -180..180 (the data holds small tilts either side of 0); a warning when
+/// the value changed by it.
+pub(crate) fn tilt_value(name: &str, v: f32, warnings: &mut Vec<String>) -> Result<f32> {
+    if !v.is_finite() {
+        bail!("{name} {v} is not a number");
+    }
+    let n = (v + 180.0).rem_euclid(360.0) - 180.0;
+    if (n - v).abs() > 1e-4 {
+        warnings.push(format!("{name} {v} written as {n} (-180 to 180)"));
+    }
+    Ok(n)
+}
+
 fn object_summary(r: &ObjRecord, pl: &Placement) -> Value {
-    json!({"pos": r.base.absolute_position(Some(pl)), "angle": r.base.angle, "scale": r.base.scale})
+    json!({
+        "pos": r.base.absolute_position(Some(pl)),
+        "angle": r.base.angle,
+        "pitch": r.base.axis[0],
+        "roll": r.base.axis[2],
+        "scale": r.base.scale,
+    })
 }
 
 /// Moves, turns or scales static object `ordinal` of land `(land_x, land_z)` of `world` (the `land` and
@@ -937,7 +961,7 @@ pub fn object_edit(
     use flyff_formats::writer::LndTable;
     let (_, table) = super::place::kind_of(kind)?;
     if edit == ObjectEdit::default() {
-        bail!("nothing to change: give pos, angle or scale");
+        bail!("nothing to change: give pos, angle, pitch, roll or scale");
     }
     let pd = t.profile(profile)?;
     let layer = pd
@@ -1003,7 +1027,7 @@ pub fn object_edit(
             if land_of(p[0], p[2]) != land_of(old_abs[0], old_abs[2]) {
                 // another land: the record moves from one land file's table to the other's
                 return super::place::object_move_land(
-                    t, profile, world, land, ordinal, kind, p, edit.angle, edit.scale, save,
+                    t, profile, world, land, ordinal, kind, p, edit, save,
                 );
             }
             Some([
@@ -1032,10 +1056,19 @@ pub fn object_edit(
             warnings.push(format!("scale {s:?}: more than 20 times its size"));
         }
     }
+    let pitch = edit
+        .pitch
+        .map(|v| tilt_value("pitch", v, &mut warnings))
+        .transpose()?;
+    let roll = edit
+        .roll
+        .map(|v| tilt_value("roll", v, &mut warnings))
+        .transpose()?;
     let new_bytes = patch_record_placement(&bytes, at, angle, stored, edit.scale)
+        .and_then(|b| patch_record_tilt(&b, at, pitch, roll))
         .map_err(|e| anyhow!("{path}: {e}"))?;
 
-    // The check: same objects and sfx, this one as asked; no byte outside its three fields.
+    // The check: same objects and sfx, this one as asked; no byte outside its placement fields.
     let after_view = LandView::parse(&new_bytes)
         .map_err(|e| anyhow!("internal check failed: the patched {path} does not parse: {e}"))?;
     let after = after_view
@@ -1051,8 +1084,16 @@ pub fn object_edit(
     if let Some(s) = edit.scale {
         want.base.scale = s;
     }
+    if let Some(v) = pitch {
+        want.base.axis[0] = v;
+    }
+    if let Some(v) = roll {
+        want.base.axis[2] = v;
+    }
     let fields = [
         at + DYO_ANGLE_AT..at + DYO_ANGLE_AT + 4,
+        at + REC_PITCH_AT..at + REC_PITCH_AT + 4,
+        at + REC_ROLL_AT..at + REC_ROLL_AT + 4,
         at + DYO_POS_AT..at + DYO_POS_AT + 12,
         at + REC_SCALE_AT..at + REC_SCALE_AT + 12,
     ];

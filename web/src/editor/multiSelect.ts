@@ -15,6 +15,8 @@ interface ClipItem {
   readonly dy: number;
   readonly dz: number;
   readonly angle: number;
+  readonly pitch: number;
+  readonly roll: number;
   readonly scale: readonly [number, number, number];
 }
 
@@ -111,6 +113,8 @@ export class ObjectGroup {
         dy: o.pos[1] - c[1],
         dz: o.pos[2] - c[2],
         angle: o.angle,
+        pitch: o.pitch ?? 0,
+        roll: o.roll ?? 0,
         scale: o.scale,
       }));
     return this.clip.length;
@@ -158,6 +162,8 @@ export class ObjectGroup {
       x: Math.round((x + c.dx) * 100) / 100,
       z: Math.round((z + c.dz) * 100) / 100,
       angle: c.angle,
+      pitch: c.pitch,
+      roll: c.roll,
       scale: c.scale,
     }));
     if (await this.run(ops, true, `pasted ${String(ops.length)}`)) this.clear();
@@ -175,6 +181,8 @@ export class ObjectGroup {
         z: o.pos[2] + dz,
         y: o.pos[1],
         angle: o.angle,
+        pitch: o.pitch ?? 0,
+        roll: o.roll ?? 0,
         scale: o.scale,
       }));
     if (await this.run(ops, true, `duplicated ${String(ops.length)}`)) this.clear();

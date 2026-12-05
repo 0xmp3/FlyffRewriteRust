@@ -28,7 +28,7 @@ import {
 import { Vector3 } from 'three';
 import { el, errText } from './dom';
 import { OrbitCamera } from './orbitCamera';
-import { ObjectGizmo, type GizmoMode } from './gizmo';
+import { ObjectGizmo, objPlacement, type GizmoMode, type GizmoPlacement } from './gizmo';
 import { EditorMovers, type PlacedMover } from './movers';
 import { ObjectPlacer } from './placer';
 import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from './propsTabs';
@@ -118,11 +118,7 @@ class EditorPage {
   private objCentre: [number, number] | null = null;
   private objBusy = false;
   private selectedObj: StaticObject | null = null;
-  private objDraft: {
-    pos: [number, number, number];
-    angle: number;
-    scale: [number, number, number];
-  } | null = null;
+  private objDraft: GizmoPlacement | null = null;
   private regionDraft: RegionDraft | null = null;
   /** The object browser and its place mode. */
   private readonly placer: ObjectPlacer;
@@ -219,7 +215,7 @@ class EditorPage {
       (p) => {
         const o = this.selectedObj;
         if (!o) return;
-        this.objDraft = { pos: p.pos, angle: p.angle, scale: p.scale };
+        this.objDraft = p;
         this.dirtyOverlay = true;
       },
       () => {
@@ -1396,15 +1392,7 @@ class EditorPage {
   /** The handles follow the selected object's draft (or its stored placement). */
   private syncGizmo(): void {
     const o = this.selectedObj;
-    this.gizmo.attach(
-      o
-        ? (this.objDraft ?? {
-            pos: [...o.pos] as [number, number, number],
-            angle: o.angle,
-            scale: [...o.scale] as [number, number, number],
-          })
-        : null,
-    );
+    this.gizmo.attach(o ? (this.objDraft ?? objPlacement(o)) : null);
   }
 
   private gizmoBar(): HTMLElement {
@@ -1470,6 +1458,8 @@ class EditorPage {
     const c: ObjectChange = {};
     if (d.pos.some((v, i) => Math.abs(v - (o.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
     if (Math.abs(d.angle - o.angle) > 0.005) c.angle = d.angle;
+    if (Math.abs(d.pitch - (o.pitch ?? 0)) > 0.005) c.pitch = d.pitch;
+    if (Math.abs(d.roll - (o.roll ?? 0)) > 0.005) c.roll = d.roll;
     if (d.scale.some((v, i) => Math.abs(v - (o.scale[i] ?? 0)) > 0.0005)) c.scale = [...d.scale];
     return c;
   }
@@ -1518,11 +1508,7 @@ class EditorPage {
   }
 
   private renderObjectProps(o: StaticObject, diff?: unknown, error?: string): void {
-    const d = this.objDraft ?? {
-      pos: [...o.pos] as [number, number, number],
-      angle: o.angle,
-      scale: [...o.scale] as [number, number, number],
-    };
+    const d = this.objDraft ?? objPlacement(o);
     const num = (
       label: string,
       value: number,
@@ -1537,7 +1523,7 @@ class EditorPage {
       input.addEventListener('change', () => {
         const v = Number(input.value);
         if (!Number.isFinite(v)) return;
-        this.objDraft ??= { pos: [...o.pos], angle: o.angle, scale: [...o.scale] };
+        this.objDraft ??= objPlacement(o);
         set(v);
         this.dirtyOverlay = true;
         this.renderProps();
@@ -1564,13 +1550,34 @@ class EditorPage {
           }),
         ),
       ),
-      num(
-        'yaw (degrees)',
-        d.angle,
-        (v) => {
-          if (this.objDraft) this.objDraft.angle = v;
-        },
-        '1',
+      el('h3', {}, 'Rotation (degrees)'),
+      el(
+        'div',
+        { class: 'grid3' },
+        num(
+          'yaw',
+          d.angle,
+          (v) => {
+            if (this.objDraft) this.objDraft.angle = v;
+          },
+          '1',
+        ),
+        num(
+          'pitch',
+          d.pitch,
+          (v) => {
+            if (this.objDraft) this.objDraft.pitch = v;
+          },
+          '1',
+        ),
+        num(
+          'roll',
+          d.roll,
+          (v) => {
+            if (this.objDraft) this.objDraft.roll = v;
+          },
+          '1',
+        ),
       ),
       el('h3', {}, 'Scale'),
       el(
@@ -1741,16 +1748,18 @@ class EditorPage {
       index: number;
       pos: [number, number, number];
       angle: number;
+      pitch: number;
+      roll: number;
       scale: [number, number, number];
     }
     let g: Ghost | null = null;
     if (n?.kind === 'object' && at) {
-      g = { index: n.model.index, pos: at, angle: n.angle, scale: n.scale };
+      g = { index: n.model.index, pos: at, angle: n.angle, pitch: 0, roll: 0, scale: n.scale };
     } else if (o && d && o.index !== undefined && o.table !== 'sfx') {
-      g = { index: o.index, pos: d.pos, angle: d.angle, scale: d.scale };
+      g = { index: o.index, ...d };
     }
     const key = g
-      ? `${String(g.index)}|${g.pos.join(',')}|${String(g.angle)}|${g.scale.join(',')}`
+      ? `${String(g.index)}|${g.pos.join(',')}|${[g.angle, g.pitch, g.roll].join(',')}|${g.scale.join(',')}`
       : '';
     if (statics !== this.ghostOn) {
       this.ghostOn = statics;
@@ -2226,7 +2235,7 @@ class EditorPage {
       const so = this.selectedObj;
       if (g && so) {
         const at = this.objDraft?.pos ?? so.pos;
-        this.objDraft ??= { pos: [...so.pos], angle: so.angle, scale: [...so.scale] };
+        this.objDraft ??= objPlacement(so);
         const above = at[1] - this.world.height(at[0], at[2]);
         if (e.shiftKey) {
           this.objDraft.pos = [g[0], g[1] + above, g[2]].map((v) => Math.round(v * 100) / 100) as [

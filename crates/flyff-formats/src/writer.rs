@@ -255,6 +255,10 @@ pub fn dyo_record_offsets(d: &DyoFile) -> Result<Vec<usize>, FormatError> {
 
 /// Offset of the scale inside an object record (`.dyo` or `.lnd`): after the type word, yaw, axis and position.
 pub const REC_SCALE_AT: usize = 32;
+/// Offset of the pitch (`vAxis.x`, `m_fAngX`) inside an object record: after the type word and the yaw.
+pub const REC_PITCH_AT: usize = 8;
+/// Offset of the roll (`vAxis.z`, `m_fAngZ`) inside an object record: after the pitch and the unused `vAxis.y`.
+pub const REC_ROLL_AT: usize = 16;
 
 /// The byte offset of each static object record of a `.lnd`, from the start of its object table
 /// (`LandView::objects_offset`): the records have fixed sizes, so writing them gives the offsets.
@@ -319,6 +323,37 @@ pub fn patch_record_placement(
     if let Some(sc) = scale {
         for (k, v) in sc.iter().enumerate() {
             put(offset + REC_SCALE_AT + 4 * k, *v);
+        }
+    }
+    Ok(out)
+}
+
+/// A copy of `bytes` (a `.dyo` or `.lnd`) with the pitch and / or the roll of the object record at `offset` (its
+/// type word) replaced, in degrees as stored (`vAxis.x`, `vAxis.z`; the unused `vAxis.y` stays). Every other byte
+/// stays.
+pub fn patch_record_tilt(
+    bytes: &[u8],
+    offset: usize,
+    pitch: Option<f32>,
+    roll: Option<f32>,
+) -> Result<Vec<u8>, FormatError> {
+    let end = offset.saturating_add(REC_ROLL_AT + 4);
+    if end > bytes.len() {
+        return Err(FormatError::new(
+            FormatKind::Lnd,
+            offset,
+            ErrorKind::UnexpectedEof {
+                needed: (end - offset) as u64,
+                remaining: bytes.len().saturating_sub(offset) as u64,
+            },
+        ));
+    }
+    let mut out = bytes.to_vec();
+    for (at, v) in [(REC_PITCH_AT, pitch), (REC_ROLL_AT, roll)] {
+        if let Some(v) = v
+            && let Some(dst) = out.get_mut(offset + at..offset + at + 4)
+        {
+            dst.copy_from_slice(&v.to_le_bytes());
         }
     }
     Ok(out)

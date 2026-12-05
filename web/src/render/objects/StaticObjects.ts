@@ -1010,12 +1010,21 @@ export class StaticObjects {
    * real land has); `null` removes it. The new one is added before the old goes, so its model is never released
    * while it follows the mouse. The game never calls it.
    */
-  setGhost(g: { index: number; pos: Vec3LH; angle: number; scale: Vec3LH } | null): void {
+  setGhost(
+    g: {
+      index: number;
+      pos: Vec3LH;
+      angle: number;
+      pitch?: number;
+      roll?: number;
+      scale: Vec3LH;
+    } | null,
+  ): void {
     const old = this.ghostKey;
     if (g) {
       const key = old === -1 ? -2 : -1;
       const ids = new Uint32Array([OT_OBJ, g.index, 0xffffffff, 0]);
-      const xf = new Float32Array([...g.pos, g.angle, 0, 0, ...g.scale, 0]);
+      const xf = new Float32Array([...g.pos, g.angle, g.pitch ?? 0, g.roll ?? 0, ...g.scale, 0]);
       this.addLand(key, 0, { count: 1, ids, xf }, 1, { prio: Prio.Visible, distance: 0 });
       this.ghostKey = key;
     } else {

@@ -173,7 +173,7 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "object_edit",
-            "description": "Move, turn or scale one static object (tree, rock, house, fence ...) of a world's .lnd land files. The object is named by its `land` [x, z] and `ordinal`, as point and area (detail=full) list them. Without save=true it is a dry run (the placement before and after); with save=true the land file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw, position and scale bytes change. A position on another land moves the record from its land file's table to the other land's (both files, one undo step; the answer gives its new land and ordinal). Restart the game server to see it in game (its collision moves with it).",
+            "description": "Move, turn or scale one static object (tree, rock, house, fence ...) of a world's .lnd land files. The object is named by its `land` [x, z] and `ordinal`, as point and area (detail=full) list them. Without save=true it is a dry run (the placement before and after); with save=true the land file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw, pitch, roll, position and scale bytes change. A position on another land moves the record from its land file's table to the other land's (both files, one undo step; the answer gives its new land and ordinal). Restart the game server to see it in game (its collision moves with it).",
             "inputSchema": {"type": "object", "required": ["land", "ordinal"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "land": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[land_x, land_z] from point or area."},
@@ -181,6 +181,8 @@ pub fn tool_list() -> Value {
                 "kind": kind_prop(),
                 "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres."},
                 "angle": {"type": "number", "description": "Yaw in degrees."},
+                "pitch": {"type": "number", "description": "Pitch in degrees, -180 to 180 (the record's vAxis.x: a tilt about the world x axis, applied before the yaw)."},
+                "roll": {"type": "number", "description": "Roll in degrees, -180 to 180 (the record's vAxis.z: a tilt about the world z axis, applied first)."},
                 "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] scale factors (above 0)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
@@ -227,7 +229,7 @@ pub fn tool_list() -> Value {
         },
         {
             "name": "objects_batch",
-            "description": "Many static object edits as ONE undo step (multi-select, copy / paste, duplicate, building a place): `ops` is a list of {op: edit, land: [x, z], ordinal, kind?, pos?: [x, y, z], angle?, scale?: [x, y, z]} (a pos on another land moves the record there), {op: delete, land, ordinal, kind?} and {op: add, kind?, model, x, z, y?, on_top?, angle?, scale?}. Every land / ordinal names the object as it is BEFORE the batch (no ordinal shifting to follow). At most 500 ops. A dry run unless save=true; the answer lists the counts, the files and the new records' land and ordinal.",
+            "description": "Many static object edits as ONE undo step (multi-select, copy / paste, duplicate, building a place): `ops` is a list of {op: edit, land: [x, z], ordinal, kind?, pos?: [x, y, z], angle?, pitch?, roll?, scale?: [x, y, z]} (a pos on another land moves the record there), {op: delete, land, ordinal, kind?} and {op: add, kind?, model, x, z, y?, on_top?, angle?, pitch?, roll?, scale?}; angles in degrees (pitch and roll -180 to 180, as object_edit). Every land / ordinal names the object as it is BEFORE the batch (no ordinal shifting to follow). At most 500 ops. A dry run unless save=true; the answer lists the counts, the files and the new records' land and ordinal.",
             "inputSchema": {"type": "object", "required": ["ops"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "ops": {"type": "array", "items": {"type": "object"}},
@@ -728,6 +730,8 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                     None
                 },
                 angle: opt_num(a, "angle"),
+                pitch: opt_num(a, "pitch"),
+                roll: opt_num(a, "roll"),
                 scale: if a.get("scale").is_some() {
                     Some(vec3(a, "scale")?)
                 } else {

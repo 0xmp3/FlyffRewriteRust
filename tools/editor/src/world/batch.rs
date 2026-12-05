@@ -8,6 +8,7 @@
 //! table, its other table, heights, water and layers unchanged. All files are saved as one undo step.
 
 use super::WorldTools;
+use super::edit::tilt_value;
 use super::place::{LandFileAt, find_model, kind_of, load_land, parse_land, record_json, table_of};
 use super::query::top_height;
 use anyhow::{Result, anyhow, bail};
@@ -16,6 +17,7 @@ use flyff_formats::lnd::LandView;
 use flyff_formats::objects::{OLD_MPU, ObjBase, ObjExt, ObjRecord};
 use flyff_formats::writer::{
     LndTable, lnd_append_record, lnd_object_offsets, lnd_remove_record, patch_record_placement,
+    patch_record_tilt,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,8 +71,9 @@ struct Table {
 }
 
 /// Applies `ops` to `world` (a dry run unless `save`). Each op: `{"op": "edit", "land": [x, z], "ordinal": n,
-/// "kind"?, "pos"?: [x, y, z], "angle"?, "scale"?: [x, y, z]}`, `{"op": "delete", "land", "ordinal", "kind"?}` or
-/// `{"op": "add", "kind"?, "model", "x", "z", "y"?, "on_top"?, "angle"?, "scale"?}`.
+/// "kind"?, "pos"?: [x, y, z], "angle"?, "pitch"?, "roll"?, "scale"?: [x, y, z]}`, `{"op": "delete", "land",
+/// "ordinal", "kind"?}` or `{"op": "add", "kind"?, "model", "x", "z", "y"?, "on_top"?, "angle"?, "pitch"?, "roll"?,
+/// "scale"?}`.
 pub fn objects_batch(
     t: &WorldTools,
     profile: &str,
@@ -152,11 +155,24 @@ pub fn objects_batch(
                 }
                 let pos = f32s::<3>(op.get("pos"), "pos").map_err(ctx)?;
                 let angle = op.get("angle").and_then(Value::as_f64).map(|a| a as f32);
+                let pitch = op.get("pitch").and_then(Value::as_f64).map(|a| a as f32);
+                let roll = op.get("roll").and_then(Value::as_f64).map(|a| a as f32);
                 let scale = f32s::<3>(op.get("scale"), "scale").map_err(ctx)?;
-                if pos.is_none() && angle.is_none() && scale.is_none() {
-                    bail!("op {i}: nothing to change: give pos, angle or scale");
+                if pos.is_none()
+                    && angle.is_none()
+                    && pitch.is_none()
+                    && roll.is_none()
+                    && scale.is_none()
+                {
+                    bail!("op {i}: nothing to change: give pos, angle, pitch, roll or scale");
                 }
                 let mut rec = old.clone();
+                if let Some(v) = pitch {
+                    rec.base.axis[0] = tilt_value("pitch", v, &mut warnings).map_err(ctx)?;
+                }
+                if let Some(v) = roll {
+                    rec.base.axis[2] = tilt_value("roll", v, &mut warnings).map_err(ctx)?;
+                }
                 if let Some(a) = angle {
                     if !a.is_finite() {
                         bail!("op {i}: angle {a} is not a number");
@@ -217,6 +233,13 @@ pub fn objects_batch(
                     None => c.land_height(x, z),
                 };
                 let angle = op.get("angle").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                let mut axis = [0.0f32; 3];
+                if let Some(v) = op.get("pitch").and_then(Value::as_f64) {
+                    axis[0] = tilt_value("pitch", v as f32, &mut warnings).map_err(ctx)?;
+                }
+                if let Some(v) = op.get("roll").and_then(Value::as_f64) {
+                    axis[2] = tilt_value("roll", v as f32, &mut warnings).map_err(ctx)?;
+                }
                 let scale = f32s::<3>(op.get("scale"), "scale")
                     .map_err(ctx)?
                     .unwrap_or([model_scale; 3]);
@@ -228,7 +251,7 @@ pub fn objects_batch(
                     obj_type: ty,
                     base: ObjBase {
                         angle: angle.rem_euclid(360.0),
-                        axis: [0.0; 3],
+                        axis,
                         pos_stored: [(x - origin[0]) / OLD_MPU, y, (z - origin[1]) / OLD_MPU],
                         scale,
                         type_dup: ty,
@@ -284,6 +307,14 @@ pub fn objects_batch(
                 (rec.base.pos_stored != old.base.pos_stored).then_some(rec.base.pos_stored),
                 (rec.base.scale != old.base.scale).then_some(rec.base.scale),
             )
+            .and_then(|b| {
+                patch_record_tilt(
+                    &b,
+                    offsets[ord],
+                    (rec.base.axis[0] != old.base.axis[0]).then_some(rec.base.axis[0]),
+                    (rec.base.axis[2] != old.base.axis[2]).then_some(rec.base.axis[2]),
+                )
+            })
             .map_err(|e| anyhow!("{}: {e}", tb.lf.path))?;
         }
         for &ord in tb.removed.iter().rev() {

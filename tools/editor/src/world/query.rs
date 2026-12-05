@@ -243,6 +243,13 @@ fn land_object_json(pd: &ProfileData, f: &FolderView, i: usize, from: Option<(f3
     if o.sfx {
         v["table"] = json!("sfx");
     }
+    // pitch and roll only when set (most records are upright)
+    if b.axis[0] != 0.0 {
+        v["pitch"] = json!(r2(b.axis[0]));
+    }
+    if b.axis[2] != 0.0 {
+        v["roll"] = json!(r2(b.axis[2]));
+    }
     if let Some(obb) = f.collider(o) {
         let (lo, hi) = obb_aabb(obb);
         v["collision_box"] = json!({"min": v3(lo), "max": v3(hi)});

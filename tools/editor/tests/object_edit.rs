@@ -9,7 +9,8 @@ use flyff_editor::layer::EditorLayer;
 use flyff_editor::{ProfilePaths, WorldTools, default_profiles, mcp, repo_root};
 use flyff_formats::lnd::{LandOptions, LandView, LayerMode};
 use flyff_formats::writer::{
-    DYO_ANGLE_AT, DYO_POS_AT, REC_SCALE_AT, lnd_object_offsets, patch_record_placement,
+    DYO_ANGLE_AT, DYO_POS_AT, REC_PITCH_AT, REC_ROLL_AT, REC_SCALE_AT, lnd_object_offsets,
+    patch_record_placement, patch_record_tilt,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -32,9 +33,9 @@ fn lnd_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every static object of every `.lnd` of both data sets: the offsets point at the record, and turning, moving
-/// and scaling every object of a land at once parses back to exactly that, with the heights, the sfx and every
-/// byte outside the three fields unchanged.
+/// Every static object of every `.lnd` of both data sets: the offsets point at the record, and turning (yaw, pitch,
+/// roll), moving and scaling every object of a land at once parses back to exactly that, with the heights, the sfx
+/// and every byte outside those fields unchanged.
 #[test]
 fn every_land_object_patches_back() {
     let repo = repo_root(None);
@@ -68,12 +69,18 @@ fn every_land_object_patches_back() {
                 let scale = r.base.scale.map(|v| v * 1.25);
                 patched = patch_record_placement(&patched, at, Some(angle), Some(pos), Some(scale))
                     .unwrap();
+                let (pitch, roll) = (r.base.axis[0] + 5.0, r.base.axis[2] - 7.0);
+                patched = patch_record_tilt(&patched, at, Some(pitch), Some(roll)).unwrap();
+                want[i].base.axis[0] = pitch;
+                want[i].base.axis[2] = roll;
                 want[i].base.angle = angle;
                 want[i].base.pos_stored = pos;
                 want[i].base.scale = scale;
                 for k in (at + DYO_ANGLE_AT..at + DYO_ANGLE_AT + 4)
                     .chain(at + DYO_POS_AT..at + DYO_POS_AT + 12)
                     .chain(at + REC_SCALE_AT..at + REC_SCALE_AT + 12)
+                    .chain(at + REC_PITCH_AT..at + REC_PITCH_AT + 4)
+                    .chain(at + REC_ROLL_AT..at + REC_ROLL_AT + 4)
                 {
                     fields[k] = true;
                 }
@@ -159,10 +166,21 @@ fn object_edit_loop_on_a_temporary_layer() {
     assert!(top0 > 108.0, "the rock's top {top0}");
     assert_eq!(r["land"], json!([13, 6]));
     let ordinal = r["ordinal"].as_u64().unwrap();
-    let args = json!({"land": [13, 6], "ordinal": ordinal, "pos": [6862.5, 105.0, 3325.0], "angle": 45, "scale": [1.5, 1.5, 1.5]});
+    assert!(r.get("pitch").is_none() && r.get("roll").is_none(), "{r}");
+    let args = json!({"land": [13, 6], "ordinal": ordinal, "pos": [6862.5, 105.0, 3325.0], "angle": 45, "pitch": 10, "roll": -200, "scale": [1.5, 1.5, 1.5]});
     let dry = call(&t, "object_edit", args.clone());
     println!("{}", serde_json::to_string_pretty(&dry).unwrap());
     assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["after"]["pitch"], 10.0);
+    assert_eq!(dry["after"]["roll"], 160.0, "the roll wraps into -180..180");
+    assert!(
+        dry["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().starts_with("roll -200")),
+        "{dry}"
+    );
     assert!(!layer.data_dir().exists(), "a dry run wrote something");
 
     let mut save = args.clone();
@@ -180,6 +198,8 @@ fn object_edit_loop_on_a_temporary_layer() {
     let r2 = rock(&t);
     assert_eq!(r2["pos"], json!([6862.5, 105.0, 3325.0]));
     assert_eq!(r2["angle"], 45.0);
+    assert_eq!(r2["pitch"], 10.0);
+    assert_eq!(r2["roll"], 160.0);
     assert_eq!(r2["scale"], json!([1.5, 1.5, 1.5]));
 
     let list = call(&t, "layer", json!({"action": "list"}));
@@ -187,6 +207,41 @@ fn object_edit_loop_on_a_temporary_layer() {
     call(&t, "layer", json!({"action": "revert", "path": rel}));
     assert!(!file.exists());
     assert_eq!(rock(&t)["pos"], r["pos"]);
+
+    // the batch (multi-select, paste) carries pitch and roll too: an edit, and an added copy
+    let b = call(
+        &t,
+        "objects_batch",
+        json!({"save": true, "ops": [
+            {"op": "edit", "land": [13, 6], "ordinal": ordinal, "pitch": -12.5},
+            {"op": "add", "model": "MaFlRe01", "x": 6830, "z": 3330, "angle": 30, "pitch": 4, "roll": 6},
+        ]}),
+    );
+    println!("{b}");
+    let rb = rock(&t);
+    assert_eq!(rb["pitch"], -12.5);
+    assert!(rb.get("roll").is_none(), "{rb}");
+    assert_eq!(rb["angle"], r["angle"]);
+    let near = call(
+        &t,
+        "point",
+        json!({"x": 6830, "z": 3330, "radius": 2, "detail": "full"}),
+    );
+    let copy = near["objects_near"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["model"] == "MaFlRe01")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (copy["pitch"].clone(), copy["roll"].clone()),
+        (json!(4.0), json!(6.0))
+    );
+    let list = call(&t, "layer", json!({"action": "list"}));
+    let rel = list["files"][0]["path"].as_str().unwrap().to_owned();
+    call(&t, "layer", json!({"action": "revert", "path": rel}));
+    assert!(rock(&t).get("pitch").is_none());
 
     // another land is a move between the two land files now (round 2): a dry run says so
     let across = call(

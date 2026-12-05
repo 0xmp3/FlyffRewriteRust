@@ -222,6 +222,8 @@ pub(super) fn record_json(pd: &super::ProfileData, r: &ObjRecord, pl: &Placement
         "index": r.base.index,
         "pos": r.base.absolute_position(Some(pl)),
         "angle": r.base.angle,
+        "pitch": r.base.axis[0],
+        "roll": r.base.axis[2],
         "scale": r.base.scale,
     })
 }
@@ -504,10 +506,16 @@ pub fn object_move_land(
     ordinal: usize,
     kind: &str,
     pos: [f32; 3],
-    angle: Option<f32>,
-    scale: Option<[f32; 3]>,
+    edit: super::edit::ObjectEdit,
     save: bool,
 ) -> Result<Value> {
+    let super::edit::ObjectEdit {
+        angle,
+        pitch,
+        roll,
+        scale,
+        ..
+    } = edit;
     let (_, table) = kind_of(kind)?;
     let pd = t.profile(profile)?;
     let (key, _) = pd.folder_key(world)?;
@@ -548,6 +556,13 @@ pub fn object_move_land(
         }
         rec.base.scale = s;
     }
+    let mut tilt_warnings = Vec::new();
+    if let Some(v) = pitch {
+        rec.base.axis[0] = super::edit::tilt_value("pitch", v, &mut tilt_warnings)?;
+    }
+    if let Some(v) = roll {
+        rec.base.axis[2] = super::edit::tilt_value("roll", v, &mut tilt_warnings)?;
+    }
     let removed = lnd_remove_record(&old_land.bytes, table, ordinal)
         .map_err(|e| anyhow!("{}: {e}", old_land.path))?;
     check_splice(&old_land.file, &removed, table, &old_want)?;
@@ -568,6 +583,7 @@ pub fn object_move_land(
         "after": record_json(&pd, &rec, &new_land.pl),
         "files": [old_land.path, new_land.path],
         "note_ordinals": "the objects after it on its old land move down by one ordinal",
+        "warnings": tilt_warnings,
     });
     if !save {
         out["dry_run"] = json!(true);
