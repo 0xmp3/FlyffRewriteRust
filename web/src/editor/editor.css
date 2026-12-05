@@ -400,3 +400,40 @@ button.danger.armed {
 .tabrow .pair input {
   width: 4.5em;
 }
+
+/* round 4: the colour and water rows, the Layers panel */
+.surface-row input[type='color'] {
+  width: 3em;
+  height: 1.8em;
+  padding: 0;
+}
+
+table.layers {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+table.layers th,
+table.layers td {
+  padding: 2px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--line, #333);
+  white-space: nowrap;
+}
+
+table.layers td {
+  vertical-align: top;
+}
+
+table.layers .name {
+  max-width: 13em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+table.layers button {
+  font-size: 11px;
+  padding: 1px 4px;
+  margin: 2px 2px 0 0;
+}

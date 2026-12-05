@@ -32,6 +32,7 @@ import { ObjectGizmo, type GizmoMode } from './gizmo';
 import { EditorMovers, type PlacedMover } from './movers';
 import { ObjectPlacer } from './placer';
 import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from './propsTabs';
+import { SurfaceTools } from './surfaceTools';
 import { TexturePicker } from './texturePicker';
 import { EditorOverlay } from './overlay';
 import {
@@ -44,6 +45,7 @@ import {
   type Rect,
 } from './pick';
 import { startWorld, type EditorWorld } from './world';
+import type { LandData } from '../render/terrain/landData';
 
 interface RegionDraft {
   rect: [number, number, number, number];
@@ -93,6 +95,8 @@ class EditorPage {
   private selectedRegion: Region | null = null;
   private brushOn = false;
   private readonly brush = { mode: 'raise', radius: 12, amount: 2, hardness: 0.5 };
+  /** The colour and water modes' values and the land layers panel (round 4). */
+  private readonly surface = new SurfaceTools();
   /** Each brush click saves at once (else a dry run first). */
   private brushLive = true;
   /** The texture the paint mode paints (a `Terrain.inc` id). */
@@ -438,23 +442,44 @@ class EditorPage {
       this.brushLive = live.checked;
     });
     const mode = el('select');
-    for (const m of ['raise', 'lower', 'flatten', 'smooth', 'paint', 'erase'])
-      mode.append(
-        el(
-          'option',
-          { value: m },
-          m === 'paint' ? 'paint texture' : m === 'erase' ? 'erase texture' : m,
-        ),
-      );
+    const modeLabel: Record<string, string> = {
+      paint: 'paint texture',
+      erase: 'erase texture',
+      colour: 'land colour',
+      water: 'water / cloud sea',
+      layers: 'land layers (click a land)',
+    };
+    for (const m of [
+      'raise',
+      'lower',
+      'flatten',
+      'smooth',
+      'paint',
+      'erase',
+      'colour',
+      'water',
+      'layers',
+    ])
+      mode.append(el('option', { value: m }, modeLabel[m] ?? m));
     this.texPicker = new TexturePicker(this.world.textures, this.api.profile, (id) => {
       this.paintTexture = id;
     });
     this.paintTexture = this.texPicker.current;
     const texRow = this.texPicker.panel();
-    texRow.style.display = 'none';
+    const colourRow = this.surface.colourRow();
+    const waterRow = this.surface.waterRow();
+    const showRows = (): void => {
+      const m = this.brush.mode;
+      texRow.style.display = m === 'paint' || m === 'erase' ? '' : 'none';
+      colourRow.style.display = m === 'colour' ? '' : 'none';
+      waterRow.style.display = m === 'water' ? '' : 'none';
+    };
+    showRows();
     mode.addEventListener('change', () => {
       this.brush.mode = mode.value;
-      texRow.style.display = mode.value === 'paint' || mode.value === 'erase' ? '' : 'none';
+      showRows();
+      this.dirtyOverlay = true;
+      this.renderProps();
     });
     const num = (
       label: string,
@@ -476,8 +501,10 @@ class EditorPage {
       el('label', { class: 'check' }, live, ' save each click at once'),
       el('label', {}, el('span', {}, 'mode'), mode),
       texRow,
+      colourRow,
+      waterRow,
       num('radius (m)', 'radius', '1'),
-      num('amount (m; flatten: height; paint: strength 0..1)', 'amount', '0.5'),
+      num('amount (m; flatten: height; paint / colour: strength 0..1)', 'amount', '0.5'),
       num('hardness (0..1)', 'hardness', '0.1'),
     );
   }
@@ -500,22 +527,42 @@ class EditorPage {
     let error: string | undefined;
     try {
       const b = this.brushArgs(at);
+      const strength = Math.min(1, Math.max(0.01, b.amount));
       out =
-        b.mode === 'paint' || b.mode === 'erase'
-          ? await this.api.terrainPaint(
+        b.mode === 'colour'
+          ? await this.api.terrainColour(
               this.worldId,
               {
                 x: b.x,
                 z: b.z,
                 radius: b.radius,
                 hardness: b.hardness,
-                strength: Math.min(1, Math.max(0.01, b.amount)),
-                texture: this.paintTexture,
-                erase: b.mode === 'erase',
+                strength,
+                rgb: this.surface.colour,
               },
               save,
             )
-          : await this.api.terrainEdit(this.worldId, b, save);
+          : b.mode === 'water'
+            ? await this.api.waterEdit(
+                this.worldId,
+                { x: b.x, z: b.z, radius: b.radius, ...this.surface.water },
+                save,
+              )
+            : b.mode === 'paint' || b.mode === 'erase'
+              ? await this.api.terrainPaint(
+                  this.worldId,
+                  {
+                    x: b.x,
+                    z: b.z,
+                    radius: b.radius,
+                    hardness: b.hardness,
+                    strength,
+                    texture: this.paintTexture,
+                    erase: b.mode === 'erase',
+                  },
+                  save,
+                )
+              : await this.api.terrainEdit(this.worldId, b, save);
       if (save) {
         this.brushPending = null;
         this.setStatus(
@@ -743,6 +790,60 @@ class EditorPage {
       if (enabled && a > 0) return l.textureId;
     }
     return null;
+  }
+
+  /** The land under world (x, z) and the fractions 0..1 of the point in it. */
+  private landAt(
+    x: number,
+    z: number,
+  ): { ld: LandData; fx: number; fz: number; land: [number, number] } | null {
+    const span = 128 * this.mpu;
+    const lx = Math.floor(x / span);
+    const lz = Math.floor(z / span);
+    const ld = this.world.renderer.worldScene?.terrain.landData(lx, lz);
+    if (!ld) return null;
+    return { ld, fx: (x - lx * span) / span, fz: (z - lz * span) / span, land: [lx, lz] };
+  }
+
+  /** Alt + click in the colour or water mode: takes the value under the mouse. */
+  private pickSurface(g: readonly [number, number, number]): void {
+    const at = this.landAt(g[0], g[2]);
+    if (!at) return;
+    if (this.brush.mode === 'colour') {
+      const c = this.surface.pickColour(at.ld, at.fx, at.fz);
+      if (c) this.setStatus(`picked colour ${c}`);
+    } else {
+      this.setStatus(`picked ${this.surface.pickWater(at.ld, at.fx, at.fz, g[1])}`);
+    }
+  }
+
+  /** The layers mode: the Layers panel of the land under (x, z). */
+  private async showLayers(x: number, z: number): Promise<void> {
+    const at = this.landAt(x, z);
+    if (!at) return;
+    const name = (id: number): string => {
+      const t = this.world.textures.find((r) => r.id === id);
+      return t ? `${t.file} (${String(id)})` : String(id);
+    };
+    this.props.replaceChildren(
+      el('h2', {}, `Layers of land ${String(at.land[0])}, ${String(at.land[1])}`),
+      el('p', { class: 'meta' }, 'loading…'),
+    );
+    const panel = await this.surface.layersPanel(
+      this.api,
+      this.worldId,
+      at.land,
+      name,
+      (id) => {
+        this.texPicker?.pick(id);
+        this.setStatus(`the paint brush now paints ${name(id)}`);
+      },
+      () => {
+        void this.refreshLayer();
+        this.world.reload();
+      },
+    );
+    this.props.replaceChildren(panel);
   }
 
   private hoverAt(e: MouseEvent): void {
@@ -1813,6 +1914,14 @@ class EditorPage {
           }
           return;
         }
+        if (g && e.altKey && (this.brush.mode === 'colour' || this.brush.mode === 'water')) {
+          this.pickSurface(g);
+          return;
+        }
+        if (g && this.brush.mode === 'layers') {
+          void this.showLayers(g[0], g[2]);
+          return;
+        }
         if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
@@ -2186,7 +2295,7 @@ class EditorPage {
           objects: this.showObjects ? this.objects : [],
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
           rings: [
-            ...(this.brushOn && this.brushAt
+            ...(this.brushOn && this.brushAt && this.brush.mode !== 'layers'
               ? [[...this.brushAt, this.brush.radius] as const]
               : []),
             ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
