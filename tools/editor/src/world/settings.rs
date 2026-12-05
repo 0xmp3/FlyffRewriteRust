@@ -367,33 +367,8 @@ pub fn continent_edit(
         .ok_or_else(|| anyhow!("{path} does not exist: this world has no continents"))?;
     let f = TextFile::decode(&bytes).map_err(|e| anyhow!("{path}: {e}"))?;
     let lines = f.lines();
-    let first = |l: &crate::data::text::Line| -> String {
-        f.line_text(*l)
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_owned()
-    };
-    // The blocks: (begin line index, end line index, id).
-    let mut blocks = Vec::new();
-    let mut open: Option<usize> = None;
-    for (i, l) in lines.iter().enumerate() {
-        let s = f.line_text(*l);
-        let w: Vec<&str> = s.split_whitespace().collect();
-        if w.first() == Some(&"Continent") && w.get(1) == Some(&"BEGIN") {
-            open = Some(i);
-        } else if w.first() == Some(&"Continent")
-            && w.get(1) == Some(&"END")
-            && let Some(b) = open.take()
-        {
-            let cid = lines[b..i]
-                .iter()
-                .find(|l| first(l) == "C_id")
-                .and_then(|l| f.line_text(*l).split_whitespace().nth(1))
-                .and_then(|v| v.parse::<u32>().ok());
-            blocks.push((b, i, cid));
-        }
-    }
+    let first = |l: &crate::data::text::Line| first_word(&f, l);
+    let blocks = cnt_blocks(&f);
     let (b, e, _) = *blocks
         .iter()
         .find(|(_, _, c)| *c == Some(id))
@@ -403,11 +378,7 @@ pub fn continent_edit(
                 blocks.iter().filter_map(|x| x.2).collect::<Vec<_>>()
             )
         })?;
-    let nl = if f.text.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
+    let nl = newline_of(&f);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut diff = Vec::new();
     let first_vertex = (b..e).find(|&i| first(&lines[i]) == "VERTEX").unwrap_or(e);
@@ -435,29 +406,7 @@ pub fn continent_edit(
         edits.push((at, at, inserted));
     }
     if let Some(vs) = vertices {
-        if vs.len() < 3 || vs.len() > MAX_CONTINENT_VERTICES {
-            bail!("an outline has 3 to {MAX_CONTINENT_VERTICES} vertices");
-        }
-        let (w, h) = (
-            (folder.settings.size.0 * 128 * folder.settings.mpu) as f64,
-            (folder.settings.size.1 * 128 * folder.settings.mpu) as f64,
-        );
-        let mut text = String::new();
-        for v in vs {
-            let a: Vec<f64> = v
-                .as_array()
-                .map(|a| a.iter().filter_map(Value::as_f64).collect())
-                .unwrap_or_default();
-            let (x, y, z) = match a.as_slice() {
-                [x, z] => (*x, 0.0, *z),
-                [x, y, z] => (*x, *y, *z),
-                _ => bail!("a vertex is [x, z] or [x, y, z]: {v}"),
-            };
-            if !(0.0..=w).contains(&x) || !(0.0..=h).contains(&z) {
-                bail!("vertex ({x}, {z}) leaves the world");
-            }
-            text.push_str(&format!("VERTEX {x:.6} {y:.6} {z:.6}{nl}"));
-        }
+        let text = vertex_text(folder, vs, nl)?;
         let old: Vec<usize> = (b + 1..e)
             .filter(|&i| first(&lines[i]) == "VERTEX")
             .collect();
@@ -480,12 +429,104 @@ pub fn continent_edit(
     }
     let nf = f.with_edits(&edits)?;
     let new_bytes = nf.encode()?;
-    let mut out = json!({"profile": pd.paths.name, "world": folder.name, "file": path, "continent": id, "diff": diff});
+    let out = json!({"profile": pd.paths.name, "world": folder.name, "file": path, "continent": id, "diff": diff});
     if new_bytes == bytes {
+        let mut out = out;
         out["unchanged"] = json!(true);
         return Ok(out);
     }
-    let checked = check::load_with(&pd, &[(path.clone(), new_bytes.clone())])?;
+    let label = format!("{path} continent {id}");
+    check_and_save(t, pd, &layer, &path, new_bytes, &label, out, save)
+}
+
+/// The first word of a line.
+fn first_word(f: &TextFile, l: &crate::data::text::Line) -> String {
+    f.line_text(*l)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// The line end the file uses (`\r\n` in the data, and for a new file).
+fn newline_of(f: &TextFile) -> &'static str {
+    if f.text.contains("\r\n") || !f.text.contains('\n') {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// The continent blocks of a `.wld.cnt`: (`Continent BEGIN` line index, `Continent END` line index, its `C_id`).
+fn cnt_blocks(f: &TextFile) -> Vec<(usize, usize, Option<u32>)> {
+    let lines = f.lines();
+    let mut blocks = Vec::new();
+    let mut open: Option<usize> = None;
+    for (i, l) in lines.iter().enumerate() {
+        let s = f.line_text(*l);
+        let w: Vec<&str> = s.split_whitespace().collect();
+        if w.first() == Some(&"Continent") && w.get(1) == Some(&"BEGIN") {
+            open = Some(i);
+        } else if w.first() == Some(&"Continent")
+            && w.get(1) == Some(&"END")
+            && let Some(b) = open.take()
+        {
+            let cid = lines[b..i]
+                .iter()
+                .find(|l| first_word(f, l) == "C_id")
+                .and_then(|l| f.line_text(*l).split_whitespace().nth(1))
+                .and_then(|v| v.parse::<u32>().ok());
+            blocks.push((b, i, cid));
+        }
+    }
+    blocks
+}
+
+/// The `VERTEX` lines of an outline (`[x, z]` or `[x, y, z]` each, 3 to 100, inside the world).
+fn vertex_text(
+    folder: &flyff_data::worlds::WorldFolderData,
+    vs: &[Value],
+    nl: &str,
+) -> Result<String> {
+    if vs.len() < 3 || vs.len() > MAX_CONTINENT_VERTICES {
+        bail!("an outline has 3 to {MAX_CONTINENT_VERTICES} vertices");
+    }
+    let (w, h) = (
+        (folder.settings.size.0 * 128 * folder.settings.mpu) as f64,
+        (folder.settings.size.1 * 128 * folder.settings.mpu) as f64,
+    );
+    let mut text = String::new();
+    for v in vs {
+        let a: Vec<f64> = v
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        let (x, y, z) = match a.as_slice() {
+            [x, z] => (*x, 0.0, *z),
+            [x, y, z] => (*x, *y, *z),
+            _ => bail!("a vertex is [x, z] or [x, y, z]: {v}"),
+        };
+        if !(0.0..=w).contains(&x) || !(0.0..=h).contains(&z) {
+            bail!("vertex ({x}, {z}) leaves the world");
+        }
+        text.push_str(&format!("VERTEX {x:.6} {y:.6} {z:.6}{nl}"));
+    }
+    Ok(text)
+}
+
+/// The game's loader over the new `.wld.cnt` (refused on a new error), then the dry run answer or the save.
+#[allow(clippy::too_many_arguments)]
+fn check_and_save(
+    t: &WorldTools,
+    pd: std::sync::Arc<super::ProfileData>,
+    layer: &crate::layer::EditorLayer,
+    path: &str,
+    new_bytes: Vec<u8>,
+    label: &str,
+    mut out: Value,
+    save: bool,
+) -> Result<Value> {
+    let checked = check::load_with(&pd, &[(path.to_owned(), new_bytes.clone())])?;
     let (changes, more) = check::game_diff(&pd.game, &checked.game, 40)?;
     let mut game = json!({"changes": changes});
     if more > 0 {
@@ -507,11 +548,7 @@ pub fn continent_edit(
         return Ok(out);
     }
     let rep = layer
-        .save_group(
-            &pd.vfs,
-            &format!("{path} continent {id}"),
-            &[(path.clone(), new_bytes)],
-        )?
+        .save_group(&pd.vfs, label, &[(path.to_owned(), new_bytes)])?
         .remove(0);
     let name = pd.paths.name.clone();
     drop(pd);
@@ -523,4 +560,156 @@ pub fn continent_edit(
         "note": "restart the game server and reload the client to see it",
     });
     Ok(out)
+}
+
+/// The world folder and the `.wld.cnt` of `world` as the layer holds it (`None`: the world has none yet).
+fn cnt_file(
+    pd: &super::ProfileData,
+    world: &str,
+) -> Result<(
+    flyff_data::worlds::WorldFolderData,
+    String,
+    crate::layer::EditorLayer,
+    Option<Vec<u8>>,
+)> {
+    let (key, _) = pd.folder_key(world)?;
+    let folder = pd
+        .game
+        .worlds
+        .folders
+        .get(&key)
+        .ok_or_else(|| anyhow!("{key} is not a loadable world folder"))?
+        .clone();
+    let path = format!("World/{0}/{0}.wld.cnt", folder.name);
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {} has no editor layer", pd.paths.name))?;
+    let bytes = layer.read(&pd.vfs, &path)?;
+    Ok((folder, path, layer, bytes))
+}
+
+/// Adds a continent to a world's `.wld.cnt` (ATools' continent dialog, "new"): a block at the end of the file (the
+/// file is made when the world has none: `WORLD <folder>.wld`). `id` (the `C_id`, 1 to 255; the game names some in
+/// `ContinentDef.h`, `CONT_FLARIS` = 1 ...) defaults to the lowest free one; `set` takes the keys of
+/// `continent_edit` (name defaults to `Continent<id>`, town 0, own environment 0, real data 1 as every block of the
+/// data has); `vertices` is the outline (3 to 100 points). A dry run unless `save`; checked by the game's loader.
+#[allow(clippy::too_many_arguments)]
+pub fn continent_add(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    id: Option<u32>,
+    set: Option<&Map<String, Value>>,
+    vertices: &[Value],
+    save: bool,
+) -> Result<Value> {
+    let pd = t.profile(profile)?;
+    let (folder, path, layer, bytes) = cnt_file(&pd, world)?;
+    let new_file = bytes.is_none();
+    let f = match &bytes {
+        Some(b) => TextFile::decode(b).map_err(|e| anyhow!("{path}: {e}"))?,
+        None => TextFile::decode(format!("WORLD {}.wld\r\n", folder.name).as_bytes())?,
+    };
+    let used: Vec<u32> = cnt_blocks(&f).iter().filter_map(|b| b.2).collect();
+    let id = match id {
+        Some(i) if !(1..=255).contains(&i) => {
+            bail!("id {i}: 1 to 255 (the game keeps it in a byte)")
+        }
+        Some(i) if used.contains(&i) => bail!("continent {i} exists already (ids: {used:?})"),
+        Some(i) => i,
+        None => (1..=255)
+            .find(|i| !used.contains(i))
+            .ok_or_else(|| anyhow!("every id 1 to 255 is taken"))?,
+    };
+    let nl = newline_of(&f);
+    // the keys in the order of the data's blocks; the environment keys only when given
+    let mut vals: Vec<(&str, String)> = vec![
+        ("TOWN", "0".into()),
+        ("C_useEnvir", "0".into()),
+        ("C_useRealData", "1".into()),
+        ("C_name", format!("Continent{id}")),
+    ];
+    let mut extra = Vec::new();
+    for (k, v) in set.into_iter().flatten() {
+        let (word, values) = format_continent(k, v)?;
+        f.check_value(&values)?;
+        match vals.iter_mut().find(|(w, _)| *w == word) {
+            Some(slot) => slot.1 = values,
+            None => extra.push((word, values)),
+        }
+    }
+    let mut block = String::from("Continent BEGIN");
+    block.push_str(nl);
+    for (w, v) in vals.iter().chain(&[("C_id", id.to_string())]).chain(&extra) {
+        block.push_str(&format!("{w} {v}{nl}"));
+    }
+    block.push_str(&vertex_text(&folder, vertices, nl)?);
+    block.push_str("Continent END");
+    block.push_str(nl);
+    let mut add = String::new();
+    if !f.text.is_empty() && !f.text.ends_with('\n') {
+        add.push_str(nl);
+    }
+    add.push_str(nl);
+    add.push_str(&block);
+    let end = f.text.len();
+    let new_bytes = f.with_edits(&[(end, end, add)])?.encode()?;
+    let out = json!({
+        "profile": pd.paths.name, "world": folder.name, "file": path, "continent": id,
+        "new_file": new_file, "block": block.lines().collect::<Vec<_>>(),
+    });
+    let label = format!("{path} new continent {id}");
+    check_and_save(t, pd, &layer, &path, new_bytes, &label, out, save)
+}
+
+/// Deletes continent `id` from a world's `.wld.cnt` (ATools' continent dialog, "delete"): its block and the blank
+/// line before it; every other byte stays. A dry run unless `save`; checked by the game's loader.
+pub fn continent_delete(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    id: u32,
+    save: bool,
+) -> Result<Value> {
+    let pd = t.profile(profile)?;
+    let (folder, path, layer, bytes) = cnt_file(&pd, world)?;
+    let bytes =
+        bytes.ok_or_else(|| anyhow!("{path} does not exist: this world has no continents"))?;
+    let f = TextFile::decode(&bytes).map_err(|e| anyhow!("{path}: {e}"))?;
+    let lines = f.lines();
+    let blocks = cnt_blocks(&f);
+    let (b, e, _) = *blocks
+        .iter()
+        .find(|(_, _, c)| *c == Some(id))
+        .ok_or_else(|| {
+            anyhow!(
+                "{path} has no continent {id} (ids: {:?})",
+                blocks.iter().filter_map(|x| x.2).collect::<Vec<_>>()
+            )
+        })?;
+    let name = (b..e)
+        .find(|&i| first_word(&f, &lines[i]) == "C_name")
+        .and_then(|i| {
+            f.line_text(lines[i])
+                .split_whitespace()
+                .nth(1)
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    // from the blank line before the block (when there is one) to the start of the line after END
+    let from = if b > 0 && f.line_text(lines[b - 1]).trim().is_empty() {
+        lines[b - 1].start
+    } else {
+        lines[b].start
+    };
+    let to = lines.get(e + 1).map_or(f.text.len(), |l| l.start);
+    let new_bytes = f.with_edits(&[(from, to, String::new())])?.encode()?;
+    let out = json!({
+        "profile": pd.paths.name, "world": folder.name, "file": path, "continent": id, "name": name,
+        "removed_lines": [lines[b].number, lines[e].number],
+    });
+    let label = format!("{path} delete continent {id}");
+    check_and_save(t, pd, &layer, &path, new_bytes, &label, out, save)
 }

@@ -87,6 +87,8 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "data_edit",
             "world_settings",
             "continent_edit",
+            "continent_add",
+            "continent_delete",
             "layer"
         ]
     );

@@ -78,6 +78,7 @@ type Drag =
     }
   | { kind: 'npc'; dx: number; dz: number }
   | { kind: 'obj'; dx: number; dz: number; above: number }
+  | { kind: 'vertex'; index: number }
   | { kind: 'box'; x0: number; z0: number; x1: number; z1: number }
   | { kind: 'group'; startX: number; startZ: number; base: [number, number, number] }
   | { kind: 'pan'; lastX: number; lastY: number; moved: boolean }
@@ -2406,6 +2407,23 @@ class EditorPage {
         if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
+      // the continent outline being edited (World settings): grab a point, Alt + click removes it; a click on the
+      // ground adds one (on mouse up, when the press did not pan)
+      const wp = this.worldPanel;
+      if (g && wp?.editing()) {
+        const i = wp.vertexNear(g[0], g[2], this.handleSize() * 1.6);
+        if (i >= 0) {
+          if (e.altKey) {
+            wp.removeVertex(i);
+            this.dirtyOverlay = true;
+            return;
+          }
+          this.drag = { kind: 'vertex', index: i };
+          return;
+        }
+        this.drag = { kind: 'pan', lastX: e.clientX, lastY: e.clientY, moved: false };
+        return;
+      }
       // a locked selection: a drag anywhere moves it (Shift + click still puts a single object or NPC)
       if (g && this.locked() && !(e.shiftKey && (this.selectedObj || this.selectedNpc))) {
         if (this.group.size > 0) {
@@ -2562,6 +2580,12 @@ class EditorPage {
         this.cam.pan(-dx * k, dy * k);
         d.lastX = e.clientX;
         d.lastY = e.clientY;
+      } else if (d.kind === 'vertex') {
+        const g = this.groundAt(e);
+        if (g) {
+          this.worldPanel?.moveVertex(d.index, g[0], g[2]);
+          this.dirtyOverlay = true;
+        }
       } else if (d.kind === 'obj') {
         const g = this.groundAt(e);
         if (g && this.objDraft) {
@@ -2654,6 +2678,11 @@ class EditorPage {
         if (this.placer.next()) {
           const [x, z] = this.placer.snap(g[0], g[2]);
           void this.placeObject(x, z);
+          return;
+        }
+        if (this.worldPanel?.editing()) {
+          this.worldPanel.addPoint(g[0], g[2]);
+          this.dirtyOverlay = true;
           return;
         }
         if (this.locked()) {
@@ -2953,6 +2982,7 @@ class EditorPage {
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
           attributes: this.attrs,
           polygon: this.worldPanel?.outline() ?? [],
+          polygonHandles: this.worldPanel?.editing() ?? false,
           group: this.group.marks(),
           box:
             this.drag?.kind === 'box'

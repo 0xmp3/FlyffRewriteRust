@@ -452,6 +452,26 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
         {
+            "name": "continent_add",
+            "description": "Add a continent to a world's .wld.cnt (ATools' continent dialog, new): a block at the end of the file (made when the world has none). `id` (C_id, 1 to 255; the game gives some a meaning in ContinentDef.h, CONT_FLARIS = 1 ...) defaults to the lowest free one; `set` takes continent_edit's keys (name defaults to Continent<id>; town 0, use_envir 0, use_real_data 1 as the data's blocks); `vertices` is the outline, 3 to 100 points [x, z] or [x, y, z]. Checked by the game's loader; a dry run unless save=true.",
+            "inputSchema": {"type": "object", "required": ["vertices"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "C_id, 1 to 255; default the lowest free one."},
+                "set": {"type": "object"},
+                "vertices": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "continent_delete",
+            "description": "Delete a continent from a world's .wld.cnt (ATools' continent dialog, delete): its block and the blank line before it, every other byte kept. Checked by the game's loader; a dry run unless save=true; undo brings it back.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The continent's C_id."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
             "name": "layer",
             "description": "The profile's editor layer: list the edited files (with a warning when the original below changed since the first edit) and the undo / redo steps, undo or redo the last edit (one step per edit, all its files), or revert one file (this also clears the undo steps) (the game reads the original again; the dropped version is kept under history/).",
             "inputSchema": {"type": "object", "required": ["action"], "properties": {
@@ -1086,6 +1106,29 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                     .and_then(Value::as_array)
                     .map(Vec::as_slice),
                 save,
+            )?));
+        }
+        "continent_add" => {
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            let vs = a
+                .get("vertices")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("`vertices` (the outline) is required"))?;
+            return Ok(text(crate::world::settings::continent_add(
+                t,
+                profile,
+                &world,
+                opt_u32(a, "id")?,
+                a.get("set").and_then(Value::as_object),
+                vs,
+                save,
+            )?));
+        }
+        "continent_delete" => {
+            let id = opt_u32(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::settings::continent_delete(
+                t, profile, &world, id, save,
             )?));
         }
         "world_settings" => {
