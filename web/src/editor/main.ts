@@ -34,6 +34,7 @@ import { ObjectPlacer } from './placer';
 import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from './propsTabs';
 import { SurfaceTools } from './surfaceTools';
 import { TexturePicker } from './texturePicker';
+import { WorldSettingsPanel } from './worldSettings';
 import { EditorOverlay } from './overlay';
 import {
   moveCorner,
@@ -163,6 +164,8 @@ class EditorPage {
   private attrs: [number, number, number][] = [];
   private attrCentre: [number, number] | null = null;
   private attrBusy = false;
+  /** The open World settings panel (the right panel shows it while nothing is selected). */
+  private worldPanel: WorldSettingsPanel | null = null;
   /** Monster and NPC models through a local sim (`movers.ts`); null until started, or when it could not start. */
   private movers: EditorMovers | null = null;
   private moversT = 0;
@@ -261,6 +264,7 @@ class EditorPage {
       { class: 'panel left' },
       el('h1', {}, `Flyff Editor · ${this.api.profile}`),
       el('label', {}, 'World ', this.worldSelect),
+      this.worldSettingsButton(),
       this.findInput,
       this.findOut,
       el('label', { class: 'check' }, regions, ' show regions'),
@@ -654,6 +658,23 @@ class EditorPage {
   }
 
   private renderProps(diff?: unknown, error?: string): void {
+    // a selection or the brush closes the World settings panel
+    if (
+      this.worldPanel &&
+      (this.selectedObj ||
+        this.selectedRegion ||
+        this.selectedNpc ||
+        this.selected ||
+        (this.brushOn && !this.brushPending))
+    ) {
+      this.worldPanel = null;
+      this.dirtyOverlay = true;
+    }
+    if (this.worldPanel) {
+      if (this.props.firstChild !== this.worldPanel.root)
+        this.props.replaceChildren(this.worldPanel.root);
+      return;
+    }
     if (this.brushOn && !this.brushPending) {
       this.props.replaceChildren(
         el('h2', {}, 'Terrain brush'),
@@ -773,6 +794,23 @@ class EditorPage {
     if (error) out.push(el('pre', { class: 'error' }, error));
     if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
     this.props.replaceChildren(...out);
+  }
+
+  /** Opens the World settings panel (the `.wld` and the continents) on the right. */
+  private worldSettingsButton(): HTMLElement {
+    const b = el('button', {}, 'World settings and continents');
+    b.addEventListener('click', () => {
+      this.select(null);
+      this.clearObject();
+      this.selectedRegion = null;
+      this.selectedNpc = null;
+      this.worldPanel = new WorldSettingsPanel(this.api, this.worldId, (saved) => {
+        this.dirtyOverlay = true;
+        if (saved) void this.refreshLayer();
+      });
+      this.renderProps();
+    });
+    return b;
   }
 
   private viewSwitches(): HTMLElement {
@@ -2385,6 +2423,7 @@ class EditorPage {
           objects: this.showObjects ? this.objects : [],
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
           attributes: this.attrs,
+          polygon: this.worldPanel?.outline() ?? [],
           rings: [
             ...(this.brushOn && this.brushAt && this.brush.mode !== 'layers'
               ? [[...this.brushAt, this.brush.radius, this.brushSquare()] as const]

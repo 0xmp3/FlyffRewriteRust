@@ -394,6 +394,26 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
         {
+            "name": "world_settings",
+            "description": "A world's own settings (its .wld, ATools' World menu): without `set` the settings as the game reads them and the editable keys; with `set` (key: value) a line-patched edit checked by the game's loader (the answer lists what the game reads differently), a dry run unless save=true. Keys: indoor, fly (true / false), ambient and diffuse (0xAARRGGBB or #rrggbb), lightDir [x, y, z], fogSetting [start, end, density], bgm, pkmode (numbers), revival [world id, \"key\"], sky and cloud [day, evening, night] texture names, sun, moon. size and MPU are refused.",
+            "inputSchema": {"type": "object", "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "set": {"type": "object", "description": "key: value, e.g. {\"fogSetting\": [40, 250, 0], \"ambient\": \"#a0a0b0\"}."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "continent_edit",
+            "description": "Change one continent of a world's .wld.cnt (the areas with their own name, town flag and, with use_envir, light, fog, weather and sky; `worlds` and `area` list them): `set` (town, name, use_envir, use_real_data, weather, ambient [r, g, b], diffuse [r, g, b], fog [start, end], sky / cloud [on, texture]) and / or `vertices` (the new outline, 3 to 100 points [x, z] or [x, y, z]). Line-patched in its block, checked by the game's loader; a dry run unless save=true.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The continent's C_id."},
+                "set": {"type": "object"},
+                "vertices": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
             "name": "layer",
             "description": "The profile's editor layer: list the edited files (with a warning when the original below changed since the first edit) and the undo / redo steps, undo or redo the last edit (one step per edit, all its files), or revert one file (this also clears the undo steps) (the game reads the original again; the dropped version is kept under history/).",
             "inputSchema": {"type": "object", "required": ["action"], "properties": {
@@ -891,6 +911,31 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::data::data_edit(
                 t, profile, file, row, &change, save,
+            )?));
+        }
+        "continent_edit" => {
+            let id = opt_u32(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::settings::continent_edit(
+                t,
+                profile,
+                &world,
+                id,
+                a.get("set").and_then(Value::as_object),
+                a.get("vertices")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice),
+                save,
+            )?));
+        }
+        "world_settings" => {
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::settings::world_settings(
+                t,
+                profile,
+                &world,
+                a.get("set").and_then(Value::as_object),
+                save,
             )?));
         }
         "layer" => {

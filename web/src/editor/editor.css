@@ -135,15 +135,25 @@ button.primary {
 }
 
 .grid4,
-.grid3 {
+.grid3,
+.grid2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 8px;
 }
 
 .grid4 input,
-.grid3 input {
+.grid3 input,
+.grid2 input {
   width: 70px;
+}
+
+.world-settings .grid3 {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.world-settings .grid3 input {
+  width: 100%;
 }
 
 .buttons {

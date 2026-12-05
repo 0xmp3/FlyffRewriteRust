@@ -11,6 +11,7 @@ pub mod edit;
 pub mod place;
 pub mod query;
 pub mod render;
+pub mod settings;
 pub mod spawn;
 pub mod surface;
 pub mod terrain;
