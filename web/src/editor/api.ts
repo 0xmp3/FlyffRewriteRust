@@ -62,6 +62,8 @@ export interface StaticObject {
   readonly scale: readonly [number, number, number];
   readonly land: readonly [number, number];
   readonly ordinal: number;
+  /** The model index (`mdlObj`): the draft ghost draws it. */
+  readonly index?: number;
   /** `sfx` for a record of the land's sfx table (an effect, `ordinal` counts there); absent for objects. */
   readonly table?: 'sfx';
 }

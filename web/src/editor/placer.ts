@@ -96,6 +96,18 @@ const GLOSS: Readonly<Record<string, string>> = {
   환풍기: 'vents',
   화단: 'flower beds',
   폐광: 'old mine',
+  // Terrain.inc texture folders
+  보도블럭: 'paving',
+  흙: 'soil',
+  n흙: 'soil (n)',
+  잔디: 'grass',
+  기타: 'other',
+  물: 'water',
+  물1: 'water 1',
+  록: 'rock',
+  다콘: 'Darkon',
+  밭: 'fields',
+  플라리스던젼: 'Flaris dungeon',
   // NPC key prefixes (`MaFl_Juria`)
   MaFl: 'Flaris',
   MaFL: 'Flaris',
