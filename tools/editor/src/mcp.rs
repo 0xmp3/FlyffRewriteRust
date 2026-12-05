@@ -246,6 +246,50 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
         {
+            "name": "terrain_colour",
+            "description": "Paint the land colour (the RGB of the lands' light maps, multiplied x2 over the textures: #7f7f7f is neutral, darker shades, lighter brightens or tints) with a round brush at (x, z): each texel goes towards `rgb` by the weight. Every layer of a land gets the same RGB. Only the layers' light maps change; each land is re-written with the byte-exact writer. Without save=true it is a dry run. The game client shows it after a game server restart (the server itself does not use it).",
+            "inputSchema": {"type": "object", "required": ["x", "z", "radius", "rgb"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number"}, "z": {"type": "number"},
+                "radius": {"type": "number", "description": "Metres, at most 128."},
+                "rgb": {"type": "string", "description": "#rrggbb; #7f7f7f is neutral."},
+                "strength": {"type": "number", "description": "0..1, default 0.5."},
+                "hardness": {"type": "number", "description": "0..1, default 0.5."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "water_edit",
+            "description": "Set the water of the 8 x 8-cell patches (16 x 16 per land) whose centre is within `radius` of (x, z), and of the patch under the point: `kind` water (a flat animated surface at world y `height`, animation `set` 0 river or 1 Harmonin), cloud (the cloud sea: two cloud layers at y 40 and 80) or none. None and cloud keep the stored height byte. Only the land's water section changes. Without save=true it is a dry run. The game client shows it after a game server restart.",
+            "inputSchema": {"type": "object", "required": ["x", "z", "kind"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number"}, "z": {"type": "number"},
+                "radius": {"type": "number", "description": "Metres, 0 to 128 (default 0: the one patch under the point)."},
+                "kind": {"type": "string", "enum": ["water", "cloud", "none"]},
+                "height": {"type": "integer", "description": "Water: the surface's world y, 0 to 255."},
+                "set": {"type": "integer", "description": "Water: the animation set (default 0, river; 1 Harmonin)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "land_layers",
+            "description": "The texture layers of one land in file order (later ones draw over earlier ones): texture id, patches enabled, texels covered, texels where the layer is the one on top (and its share), the mean alpha where it covers.",
+            "inputSchema": {"type": "object", "required": ["land"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "land": {"type": "array", "items": {"type": "integer"}, "description": "[x, z] land index."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "land_layer_delete",
+            "description": "Delete one texture layer of a land (`index` from land_layers): the layers under it show where it was. Refused for the land's only layer and when a patch would be left with no layer (a hole in the ground). Without save=true it is a dry run.",
+            "inputSchema": {"type": "object", "required": ["land", "index"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "land": {"type": "array", "items": {"type": "integer"}, "description": "[x, z] land index."},
+                "index": {"type": "integer"},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
             "name": "npc_edit",
             "description": "Move or turn one NPC or ctrl (door, chest, trigger) of a world's .dyo: its position and / or its yaw. `id` is the record's id from point, area or find (NPCs and ctrls carry it). Without save=true it is a dry run: the answer shows the placement before and after and writes nothing. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw and position bytes change. The game server reads the layer at start: restart it to see the edit in game.",
             "inputSchema": {"type": "object", "required": ["id"], "properties": {
@@ -573,6 +617,65 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::world::terrain::terrain_paint(
                 t, profile, &world, &p, save,
+            )?));
+        }
+        "terrain_colour" => {
+            use crate::world::surface;
+            let rgb = a
+                .get("rgb")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`rgb` (#rrggbb) is required"))?;
+            let c = surface::Colour {
+                x: num(a, "x")?,
+                z: num(a, "z")?,
+                radius: num(a, "radius")?,
+                hardness: opt_num(a, "hardness").unwrap_or(0.5),
+                strength: opt_num(a, "strength").unwrap_or(0.5),
+                rgb: surface::parse_rgb(rgb)?,
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(surface::terrain_colour(t, profile, &world, &c, save)?));
+        }
+        "water_edit" => {
+            use crate::world::surface;
+            let kind = a
+                .get("kind")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`kind` is required"))?;
+            let kind = surface::WaterKind::parse(kind)?;
+            let height = opt_int(a, "height")?;
+            if kind == surface::WaterKind::Water && height.is_none() {
+                bail!("`height` (the surface's world y) is required for water");
+            }
+            let w = surface::WaterStroke {
+                x: num(a, "x")?,
+                z: num(a, "z")?,
+                radius: opt_num(a, "radius").unwrap_or(0.0),
+                kind,
+                height: u8::try_from(height.unwrap_or(0))
+                    .map_err(|_| anyhow!("`height` must be 0 to 255"))?,
+                set: u8::try_from(opt_int(a, "set")?.unwrap_or(0))
+                    .map_err(|_| anyhow!("`set` must be 0 to 63"))?,
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(surface::water_edit(t, profile, &world, &w, save)?));
+        }
+        "land_layers" | "land_layer_delete" => {
+            use crate::world::surface;
+            let land =
+                int_array::<2>(a, "land")?.ok_or_else(|| anyhow!("`land` [x, z] is required"))?;
+            let land = (
+                u16::try_from(land[0]).map_err(|_| anyhow!("`land` is out of range"))?,
+                u16::try_from(land[1]).map_err(|_| anyhow!("`land` is out of range"))?,
+            );
+            if name == "land_layers" {
+                return Ok(text(surface::land_layers(t, profile, &world, land)?));
+            }
+            let index = opt_int(a, "index")?.ok_or_else(|| anyhow!("`index` is required"))?;
+            let index = usize::try_from(index).map_err(|_| anyhow!("`index` is negative"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(surface::land_layer_delete(
+                t, profile, &world, land, index, save,
             )?));
         }
         "npc_add" | "npc_delete" | "respawn_add" | "respawn_delete" => {
