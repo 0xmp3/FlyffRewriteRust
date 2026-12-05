@@ -95,6 +95,8 @@ class EditorPage {
   private selectedRegion: Region | null = null;
   private brushOn = false;
   private readonly brush = { mode: 'raise', radius: 12, amount: 2, hardness: 0.5 };
+  /** The height brush's shape and, in mode `attribute`, the attribute it paints (`terrain_edit`). */
+  private readonly brushExtra = { shape: 'round', attribute: 'nowalk' };
   /** The colour and water modes' values and the land layers panel (round 4). */
   private readonly surface = new SurfaceTools();
   /** Each brush click saves at once (else a dry run first). */
@@ -149,7 +151,18 @@ class EditorPage {
   private readonly labels = el('div', { class: 'labels' });
   private labelsT = 0;
   /** The View switches. */
-  private readonly view = { objects3d: true, spawns: true, npcs: true, names: true, models: true };
+  private readonly view = {
+    objects3d: true,
+    spawns: true,
+    npcs: true,
+    names: true,
+    models: true,
+    attributes: false,
+  };
+  /** The flagged ground vertices around the view (`attributes` tool): `[x, z, HATTR]`. */
+  private attrs: [number, number, number][] = [];
+  private attrCentre: [number, number] | null = null;
+  private attrBusy = false;
   /** Monster and NPC models through a local sim (`movers.ts`); null until started, or when it could not start. */
   private movers: EditorMovers | null = null;
   private moversT = 0;
@@ -448,12 +461,16 @@ class EditorPage {
       colour: 'land colour',
       water: 'water / cloud sea',
       layers: 'land layers (click a land)',
+      noise: 'noise (random up / down)',
+      attribute: 'ground attribute (no walk / fly, die)',
     };
     for (const m of [
       'raise',
       'lower',
       'flatten',
       'smooth',
+      'noise',
+      'attribute',
       'paint',
       'erase',
       'colour',
@@ -468,8 +485,39 @@ class EditorPage {
     const texRow = this.texPicker.panel();
     const colourRow = this.surface.colourRow();
     const waterRow = this.surface.waterRow();
+    const shape = el('select');
+    for (const s of ['round', 'square']) shape.append(el('option', { value: s }, s));
+    shape.addEventListener('change', () => {
+      this.brushExtra.shape = shape.value;
+    });
+    const shapeRow = el('label', {}, el('span', {}, 'shape'), shape);
+    const attr = el('select');
+    const attrLabel: Record<string, string> = {
+      none: 'none (clear)',
+      nowalk: 'no walk (flying allowed; no monster spawns)',
+      nofly: 'no fly',
+      nomove: 'no walk, no fly',
+      die: 'die (entering kills)',
+    };
+    for (const a of ['nowalk', 'nofly', 'nomove', 'die', 'none'])
+      attr.append(el('option', { value: a }, attrLabel[a] ?? a));
+    attr.addEventListener('change', () => {
+      this.brushExtra.attribute = attr.value;
+    });
+    const attrRow = el('label', {}, el('span', {}, 'attribute'), attr);
     const showRows = (): void => {
       const m = this.brush.mode;
+      shapeRow.style.display = [
+        'raise',
+        'lower',
+        'flatten',
+        'smooth',
+        'noise',
+        'attribute',
+      ].includes(m)
+        ? ''
+        : 'none';
+      attrRow.style.display = m === 'attribute' ? '' : 'none';
       texRow.style.display = m === 'paint' || m === 'erase' ? '' : 'none';
       colourRow.style.display = m === 'colour' ? '' : 'none';
       waterRow.style.display = m === 'water' ? '' : 'none';
@@ -500,6 +548,8 @@ class EditorPage {
       el('label', { class: 'check' }, on, ' terrain brush'),
       el('label', { class: 'check' }, live, ' save each click at once'),
       el('label', {}, el('span', {}, 'mode'), mode),
+      shapeRow,
+      attrRow,
       texRow,
       colourRow,
       waterRow,
@@ -507,6 +557,12 @@ class EditorPage {
       num('amount (m; flatten: height; paint / colour: strength 0..1)', 'amount', '0.5'),
       num('hardness (0..1)', 'hardness', '0.1'),
     );
+  }
+
+  /** 1 when the brush draws as a square (the height modes with shape square). */
+  private brushSquare(): number {
+    const heightModes = ['raise', 'lower', 'flatten', 'smooth', 'noise', 'attribute'];
+    return this.brushExtra.shape === 'square' && heightModes.includes(this.brush.mode) ? 1 : 0;
   }
 
   private brushArgs(at: [number, number]): {
@@ -562,7 +618,7 @@ class EditorPage {
                   },
                   save,
                 )
-              : await this.api.terrainEdit(this.worldId, b, save);
+              : await this.api.terrainEdit(this.worldId, { ...b, ...this.brushExtra }, save);
       if (save) {
         this.brushPending = null;
         this.setStatus(
@@ -722,7 +778,7 @@ class EditorPage {
   private viewSwitches(): HTMLElement {
     const sw = (
       label: string,
-      key: 'objects3d' | 'spawns' | 'npcs' | 'names' | 'models',
+      key: 'objects3d' | 'spawns' | 'npcs' | 'names' | 'models' | 'attributes',
     ): HTMLElement => {
       const box = el('input', { type: 'checkbox' });
       box.checked = this.view[key];
@@ -741,6 +797,7 @@ class EditorPage {
       sw('NPC marks', 'npcs'),
       sw('names', 'names'),
       sw('monster / NPC models', 'models'),
+      sw('ground attributes (no walk / fly, die)', 'attributes'),
     );
   }
 
@@ -955,6 +1012,8 @@ class EditorPage {
   }
 
   private async refreshLayer(): Promise<void> {
+    // an edit may have changed the ground attributes: load them again
+    this.attrCentre = null;
     try {
       const out = (await this.api.layerList()) as {
         files?: { path: string; base_warning?: string | null }[];
@@ -1822,6 +1881,36 @@ class EditorPage {
     }
   }
 
+  /** The ground attributes around the view, while the View switch is on (1 km box, again after 150 m). */
+  private async loadAttributes(): Promise<void> {
+    if (!this.view.attributes) {
+      if (this.attrs.length) {
+        this.attrs = [];
+        this.attrCentre = null;
+        this.dirtyOverlay = true;
+      }
+      return;
+    }
+    const [x, , z] = this.cam.target;
+    if (this.attrBusy) return;
+    if (this.attrCentre && Math.hypot(this.attrCentre[0] - x, this.attrCentre[1] - z) < 150) return;
+    this.attrBusy = true;
+    try {
+      const out = (await this.api.call('attributes', {
+        world: this.worldId,
+        box: [x - 500, z - 500, x + 500, z + 500],
+      })) as { vertices?: [number, number, number][] } | null;
+      this.attrs = out?.vertices ?? [];
+      this.attrCentre = [x, z];
+      this.dirtyOverlay = true;
+    } catch (e) {
+      this.setStatus(`ground attributes: ${errText(e)}`);
+      this.attrCentre = [x, z];
+    } finally {
+      this.attrBusy = false;
+    }
+  }
+
   private async loadArea(): Promise<void> {
     const [x, , z] = this.cam.target;
     if (this.areaBusy) return;
@@ -2273,6 +2362,7 @@ class EditorPage {
     });
     void this.loadArea();
     void this.loadObjects();
+    void this.loadAttributes();
     this.world.renderer.worldScene?.statics.setHidden(!this.view.objects3d);
     this.updateGhost(t);
     this.syncGizmo();
@@ -2294,11 +2384,14 @@ class EditorPage {
           npcDraft: this.objDraft ?? this.npcDraft,
           objects: this.showObjects ? this.objects : [],
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
+          attributes: this.attrs,
           rings: [
             ...(this.brushOn && this.brushAt && this.brush.mode !== 'layers'
-              ? [[...this.brushAt, this.brush.radius] as const]
+              ? [[...this.brushAt, this.brush.radius, this.brushSquare()] as const]
               : []),
-            ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
+            ...(this.brushPending
+              ? [[...this.brushPending, this.brush.radius, this.brushSquare()] as const]
+              : []),
             ...(this.placer.next() && this.placeAt
               ? [
                   [

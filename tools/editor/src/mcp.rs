@@ -225,11 +225,21 @@ pub fn tool_list() -> Value {
                 "profile": profile_prop(), "world": world_prop(),
                 "x": {"type": "number"}, "z": {"type": "number"},
                 "radius": {"type": "number", "description": "Metres, at most 128."},
-                "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth"]},
+                "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth", "noise", "attribute"], "description": "noise: a random offset of up to `amount` m; attribute: paints `attribute` on every vertex inside the brush (heights stay)."},
+                "shape": {"type": "string", "enum": ["round", "square"], "description": "Default round."},
+                "attribute": {"type": "string", "enum": ["none", "nowalk", "nofly", "nomove", "die"], "description": "Mode attribute: what the ground becomes. nowalk: no walking (flying allowed; no monster spawns there); nofly: no flying; nomove: neither; die: entering kills; none clears it."},
                 "amount": {"type": "number", "description": "Metres for raise / lower (0 to 100), the target height for flatten."},
                 "hardness": {"type": "number", "description": "0..1, default 0.5."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "attributes",
+            "description": "The ground attributes inside a box [x0, z0, x1, z1] (at most 1024 m a side): every height vertex that is nowalk (1), nofly (2), nomove (3) or die (4), as [x, z, attribute], and the counts. As the game reads them (the editor layer on top). Paint them with terrain_edit mode attribute.",
+            "inputSchema": {"type": "object", "required": ["box"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}},
+            "annotations": {"readOnlyHint": true},
         },
         {
             "name": "terrain_paint",
@@ -629,10 +639,36 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                 mode: crate::world::terrain::BrushMode::parse(mode)?,
                 amount: opt_num(a, "amount").unwrap_or(0.0),
                 hardness: opt_num(a, "hardness").unwrap_or(0.5),
+                square: a.get("shape").and_then(Value::as_str) == Some("square"),
+                attribute: match a.get("attribute") {
+                    Some(Value::String(s)) => crate::world::terrain::attribute_offset(s)?,
+                    Some(Value::Number(n)) => {
+                        crate::world::terrain::attribute_offset(&n.to_string())?
+                    }
+                    _ => 0.0,
+                },
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::world::terrain::terrain_edit(
                 t, profile, &world, &b, save,
+            )?));
+        }
+        "attributes" => {
+            let v: Vec<f32> = a
+                .get("box")
+                .and_then(Value::as_array)
+                .map(|b| {
+                    b.iter()
+                        .filter_map(Value::as_f64)
+                        .map(|x| x as f32)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let b: [f32; 4] = v
+                .try_into()
+                .map_err(|_| anyhow!("`box` is [x0, z0, x1, z1]"))?;
+            return Ok(text(crate::world::terrain::ground_attributes(
+                t, profile, &world, b,
             )?));
         }
         "terrain_paint" => {

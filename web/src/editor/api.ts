@@ -423,7 +423,18 @@ export class EditorApi {
   /** One terrain brush stroke: a dry run (`save` false) or the save. */
   terrainEdit(
     world: number,
-    b: { x: number; z: number; radius: number; mode: string; amount: number; hardness: number },
+    b: {
+      x: number;
+      z: number;
+      radius: number;
+      mode: string;
+      amount: number;
+      hardness: number;
+      /** `round` (default) or `square`. */
+      shape?: string;
+      /** Mode `attribute`: none, nowalk, nofly, nomove or die. */
+      attribute?: string;
+    },
     save: boolean,
   ): Promise<unknown> {
     return this.call('terrain_edit', { world, ...b, save });

@@ -6,6 +6,10 @@
 //!   writes the same value into every land that holds it (no cracks).
 //! - The stored float is `height + attribute` (`HGT_NOWALK` 1000, `NOFLY` 2000, `NOMOVE` 3000, `DIE` 4000): the
 //!   brush changes the height part, clamps it to 0..999 as ATools does, and adds the attribute back.
+//! - Mode `attribute` paints the attribute part instead (ATools' mode 4): every vertex inside the brush gets the
+//!   chosen attribute in every land that holds it, its height unchanged. Mode `noise` adds a random offset (ATools'
+//!   mode 3), seeded by the vertex and the stroke, so a dry run and its save write the same heights.
+//! - The brush is round or square (`shape`); a square measures the larger of the two axis distances.
 //! - Only height bytes change (`f32` at `heights_offset + 4 * (z * 129 + x)`); each land file is parsed again and
 //!   every other byte must be the same.
 
@@ -26,6 +30,10 @@ pub enum BrushMode {
     Flatten,
     /// Towards the average of the 3 x 3 neighbours, by the weight.
     Smooth,
+    /// A random offset of up to `amount` metres up or down, by the weight.
+    Noise,
+    /// The attribute part (`Brush::attribute`) on every vertex inside the brush; the height stays.
+    Attribute,
 }
 
 impl BrushMode {
@@ -35,8 +43,33 @@ impl BrushMode {
             "lower" => BrushMode::Lower,
             "flatten" => BrushMode::Flatten,
             "smooth" => BrushMode::Smooth,
-            m => bail!("unknown mode {m:?}: raise, lower, flatten or smooth"),
+            "noise" => BrushMode::Noise,
+            "attribute" => BrushMode::Attribute,
+            m => bail!("unknown mode {m:?}: raise, lower, flatten, smooth, noise or attribute"),
         })
+    }
+}
+
+/// The attribute (`HATTR_*`) by name, as its height offset: none 0, nowalk 1000, nofly 2000, nomove 3000, die 4000.
+pub fn attribute_offset(name: &str) -> Result<f32> {
+    Ok(match name.to_ascii_lowercase().as_str() {
+        "none" | "0" => 0.0,
+        "nowalk" | "no_walk" | "1" => 1000.0,
+        "nofly" | "no_fly" | "2" => 2000.0,
+        "nomove" | "no_move" | "3" => 3000.0,
+        "die" | "4" => 4000.0,
+        a => bail!("unknown attribute {a:?}: none, nowalk, nofly, nomove or die"),
+    })
+}
+
+/// The attribute's name for answers.
+pub fn attribute_name(offset: f32) -> &'static str {
+    match offset as u32 {
+        1000 => "nowalk",
+        2000 => "nofly",
+        3000 => "nomove",
+        4000 => "die",
+        _ => "none",
     }
 }
 
@@ -52,6 +85,22 @@ pub struct Brush {
     pub amount: f32,
     /// 0..1: the part of the radius at full weight; the weight falls linearly to 0 at the rim.
     pub hardness: f32,
+    /// A square brush (the larger axis distance) instead of a round one.
+    pub square: bool,
+    /// Mode `attribute`: the offset to paint (0, 1000, 2000, 3000, 4000; [`attribute_offset`]).
+    pub attribute: f32,
+}
+
+/// A deterministic value in -1..1 for vertex `(gx, gz)` of a stroke at `(x, z)` (the noise mode).
+fn noise(gx: usize, gz: usize, x: f32, z: f32) -> f32 {
+    let mut h = (gx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (gz as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ u64::from(x.to_bits()).rotate_left(17)
+        ^ u64::from(z.to_bits()).rotate_left(41);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    h ^= h >> 33;
+    (h >> 11) as f32 / (1u64 << 53) as f32 * 2.0 - 1.0
 }
 
 /// The largest brush radius (metres).
@@ -115,14 +164,24 @@ pub fn terrain_edit(
         bail!("x, z and amount must be numbers");
     }
     match brush.mode {
-        BrushMode::Raise | BrushMode::Lower if !(0.0..=100.0).contains(&brush.amount) => {
+        BrushMode::Raise | BrushMode::Lower | BrushMode::Noise
+            if !(0.0..=100.0).contains(&brush.amount) =>
+        {
             bail!(
-                "amount {} m: use 0 to 100 for raise and lower",
+                "amount {} m: use 0 to 100 for raise, lower and noise",
                 brush.amount
             )
         }
         BrushMode::Flatten if !(0.0..=HEIGHT_MAX).contains(&brush.amount) => {
             bail!("flatten height {}: use 0 to {HEIGHT_MAX}", brush.amount)
+        }
+        BrushMode::Attribute
+            if ![0.0, 1000.0, 2000.0, 3000.0, 4000.0].contains(&brush.attribute) =>
+        {
+            bail!(
+                "attribute {}: use 0, 1000, 2000, 3000 or 4000",
+                brush.attribute
+            )
         }
         _ => {}
     }
@@ -191,18 +250,36 @@ pub fn terrain_edit(
     };
     let real = |raw: f32| raw - attribute_of(raw);
 
-    // New heights (the attribute left out) per global vertex: (before, after).
+    // New heights (the attribute left out) per global vertex: (before, after). The attribute mode keeps the heights
+    // and lists the vertices whose attribute changes in any holding land.
     let mut new: BTreeMap<(usize, usize), (f32, f32)> = BTreeMap::new();
+    let mut attr_changes = 0usize;
     for gz in gz0..=gz1.min(vh) {
         for gx in gx0..=gx1.min(vw) {
-            let d =
-                ((gx as f32 * mpu - brush.x).powi(2) + (gz as f32 * mpu - brush.z).powi(2)).sqrt();
+            let (dx, dz) = (gx as f32 * mpu - brush.x, gz as f32 * mpu - brush.z);
+            let d = if brush.square {
+                dx.abs().max(dz.abs())
+            } else {
+                (dx * dx + dz * dz).sqrt()
+            };
             let w = weight(d, brush.radius, brush.hardness);
             if w <= 0.0 {
                 continue;
             }
             let Some(raw) = raw_at(gx, gz) else { continue };
             let h = real(raw);
+            if brush.mode == BrushMode::Attribute {
+                let differs = holders(gx, gz).into_iter().any(|(lx, lz, ox, oz)| {
+                    lands
+                        .get(&(lx, lz))
+                        .is_some_and(|l| attribute_of(l.raw(ox, oz)) != brush.attribute)
+                });
+                if differs {
+                    attr_changes += 1;
+                    new.insert((gx, gz), (h, h));
+                }
+                continue;
+            }
             let target = match brush.mode {
                 BrushMode::Raise => h + brush.amount * w,
                 BrushMode::Lower => h - brush.amount * w,
@@ -223,6 +300,8 @@ pub fn terrain_edit(
                     }
                     h + (sum / n - h) * w
                 }
+                BrushMode::Noise => h + brush.amount * w * noise(gx, gz, brush.x, brush.z),
+                BrushMode::Attribute => h,
             };
             let v = target.clamp(0.0, HEIGHT_MAX);
             if v != h {
@@ -234,6 +313,15 @@ pub fn terrain_edit(
     // Write each changed vertex into every land holding it, then check every touched land. Each land keeps its own
     // attribute of the vertex: the data has edge vertices flagged in one land and not in its neighbour (Madrigal
     // 13-5), and copying one raw value would move the flag across.
+    // The stored value of a changed vertex in one land: the new height with that land's attribute, or in the
+    // attribute mode the height with the painted attribute.
+    let stored = |h: f32, land: &Land, ox: usize, oz: usize| -> f32 {
+        if brush.mode == BrushMode::Attribute {
+            real(land.raw(ox, oz)) + brush.attribute
+        } else {
+            h + attribute_of(land.raw(ox, oz))
+        }
+    };
     let mut patched: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
     let mut fields: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
     for (&(gx, gz), &(_, h)) in &new {
@@ -241,7 +329,7 @@ pub fn terrain_edit(
             let Some(land) = lands.get(&(lx, lz)) else {
                 continue;
             };
-            let v = h + attribute_of(land.raw(ox, oz));
+            let v = stored(h, land, ox, oz);
             let b = patched
                 .entry((lx, lz))
                 .or_insert_with(|| land.bytes.clone());
@@ -278,7 +366,7 @@ pub fn terrain_edit(
     for (&(gx, gz), &(_, h)) in &new {
         for (lx, lz, ox, oz) in holders(gx, gz) {
             let land = &lands[&(lx, lz)];
-            let v = h + attribute_of(land.raw(ox, oz));
+            let v = stored(h, land, ox, oz);
             let got = patched.get(&(lx, lz)).map(|b| {
                 let at = land.heights_at + 4 * (oz * HEIGHT_DIM + ox);
                 b.get(at..at + 4)
@@ -308,12 +396,20 @@ pub fn terrain_edit(
     let mut out = json!({
         "profile": pd.paths.name,
         "world": key,
-        "brush": {"x": brush.x, "z": brush.z, "radius": brush.radius, "mode": format!("{:?}", brush.mode).to_lowercase(), "amount": brush.amount, "hardness": brush.hardness},
+        "brush": {"x": brush.x, "z": brush.z, "radius": brush.radius, "mode": format!("{:?}", brush.mode).to_lowercase(), "amount": brush.amount, "hardness": brush.hardness, "shape": if brush.square { "square" } else { "round" }},
         "vertices_changed": new.len(),
         "lands": patched.keys().map(|(x, z)| json!([x, z])).collect::<Vec<_>>(),
         "change_m": if new.is_empty() { Value::Null } else { json!({"min": lo, "max": hi}) },
         "centre_height": {"before": at_centre, "after": after_centre},
     });
+    if brush.mode == BrushMode::Attribute {
+        out["attribute"] = json!(attribute_name(brush.attribute));
+        out["vertices_changed"] = json!(attr_changes);
+        out["change_m"] = Value::Null;
+        out["note_attribute"] = json!(
+            "the attribute is per vertex: the server reads it for spawns (no monster on nowalk / nomove), flying (nofly), and death (die); the heights stay"
+        );
+    }
     if new.is_empty() {
         out["unchanged"] = json!(true);
         return Ok(out);
@@ -329,8 +425,16 @@ pub fn terrain_edit(
         .iter()
         .map(|(k, b)| (lands[k].path.clone(), b.clone()))
         .collect();
-    let label =
-        format!("terrain {:?} at {:.0}, {:.0}", brush.mode, brush.x, brush.z).to_lowercase();
+    let label = if brush.mode == BrushMode::Attribute {
+        format!(
+            "terrain attribute {} at {:.0}, {:.0}",
+            attribute_name(brush.attribute),
+            brush.x,
+            brush.z
+        )
+    } else {
+        format!("terrain {:?} at {:.0}, {:.0}", brush.mode, brush.x, brush.z).to_lowercase()
+    };
     for rep in layer.save_group(&pd.vfs, &label, &files)? {
         saved.push(json!({"file": rep.file.display().to_string(), "first_edit": rep.first_edit, "base_warning": rep.base_warning}));
     }
@@ -338,6 +442,63 @@ pub fn terrain_edit(
     drop(pd);
     t.forget(&pname);
     out["saved"] = json!({"files": saved, "note": "restart the game server to see it in game (collision included)"});
+    Ok(out)
+}
+
+/// The largest side of an `attributes` box (metres).
+pub const ATTR_BOX_MAX: f32 = 1024.0;
+/// At most this many vertices are listed.
+const ATTR_CAP: usize = 40_000;
+
+/// The height vertices inside `b` (`[x0, z0, x1, z1]`) that carry an attribute, as the game reads them (the editor
+/// layer on top): `[x, z, a]` with `a` the `HATTR_*` number (1 nowalk, 2 nofly, 3 nomove, 4 die).
+pub fn ground_attributes(t: &WorldTools, profile: &str, world: &str, b: [f32; 4]) -> Result<Value> {
+    let [x0, z0, x1, z1] = [
+        b[0].min(b[2]),
+        b[1].min(b[3]),
+        b[0].max(b[2]),
+        b[1].max(b[3]),
+    ];
+    if !(x1 - x0 <= ATTR_BOX_MAX && z1 - z0 <= ATTR_BOX_MAX) {
+        bail!("the box is larger than {ATTR_BOX_MAX} m on a side");
+    }
+    let pd = t.profile(profile)?;
+    let f = pd.folder(world)?;
+    let c = &f.collision;
+    let mpu = c.mpu.max(1) as f32;
+    let (gx0, gz0) = (
+        (x0.max(0.0) / mpu).ceil() as i64,
+        (z0.max(0.0) / mpu).ceil() as i64,
+    );
+    let (gx1, gz1) = ((x1 / mpu).floor() as i64, (z1 / mpu).floor() as i64);
+    let mut cells = Vec::new();
+    let mut counts = [0usize; 5];
+    let mut truncated = false;
+    for gz in gz0..=gz1 {
+        for gx in gx0..=gx1 {
+            let (x, z) = (gx as f32 * mpu, gz as f32 * mpu);
+            let a = c.height_attr(x, z);
+            if (1..=4).contains(&a) {
+                counts[a as usize] += 1;
+                if cells.len() < ATTR_CAP {
+                    cells.push(json!([x, z, a]));
+                } else {
+                    truncated = true;
+                }
+            }
+        }
+    }
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": f.name,
+        "box": [x0, z0, x1, z1],
+        "mpu": mpu,
+        "counts": {"nowalk": counts[1], "nofly": counts[2], "nomove": counts[3], "die": counts[4]},
+        "vertices": cells,
+    });
+    if truncated {
+        out["truncated"] = json!(format!("only the first {ATTR_CAP} are listed"));
+    }
     Ok(out)
 }
 
