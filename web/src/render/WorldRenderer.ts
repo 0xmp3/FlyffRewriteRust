@@ -295,6 +295,11 @@ export class WorldRenderer implements WorldRendererApi {
   private texturesRef: TextureCache | null = null;
   private materialsRef: MaterialFactory | null = null;
   private envState: EnvLight = DEFAULT_ENV;
+  /**
+   * The editor page's light switches (fog off, a flat editing light): applied to each frame's light after the world
+   * computed it. The game never sets it.
+   */
+  envFilter: ((env: EnvLight) => EnvLight) | null = null;
   private optionsState: RenderOptions = { ...DEFAULT_RENDER_OPTIONS };
   private world: WorldRenderDesc | null = null;
   private cosmeticSteps = 0;
@@ -676,6 +681,7 @@ export class WorldRenderer implements WorldRendererApi {
     // `setEnvironment` stays in force (dev pages)
     const worldEnv = this.worldSceneRef?.update(frame) ?? null;
     if (worldEnv) this.envState = worldEnv;
+    if (this.envFilter) this.envState = this.envFilter(this.envState);
     this.materials.setEnvironment(this.envState);
     if (this.envState.night !== this.night) {
       this.night = this.envState.night;

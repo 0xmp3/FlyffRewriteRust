@@ -120,6 +120,8 @@ export interface StaticObject {
   readonly index?: number;
   /** `sfx` for a record of the land's sfx table (an effect, `ordinal` counts there); absent for objects. */
   readonly table?: 'sfx';
+  /** The axis-aligned box around its collision box (game coordinates), or null when it has none. */
+  readonly collision_box?: { readonly min: number[]; readonly max: number[] } | null;
 }
 
 /** What a land holds: static objects (`nObj`) or static effects (`nSfx`). */
