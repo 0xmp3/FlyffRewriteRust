@@ -113,7 +113,11 @@ search, random or fixed yaw, a random scale range, a grid snap and "stand on obj
 mouse as a ghost with the yaw and scale the next click places, and a click saves it (`object_add`). A selected object
 is deleted with its Delete button or the Delete key, twice. The browser's kinds "NPCs" and "monster spawns" place an
 NPC by its key (`npc_add`) or a spawn with count, time, aggressive count and a square rect (`respawn_add`); a selected
-NPC or spawn is deleted the same way (the app's browser pane suppresses `confirm()`).
+NPC or spawn is deleted the same way. A selected object gets handles (`gizmo.ts`, three.js TransformControls): move
+(G), turn (R, the yaw ring only), scale (T), with axis locks, uniform scale and a snap; the draft shows as a ghost of
+the model where it will go, and Save writes it like the fields. Dragged onto another land, the object moves to that
+land file. The paint brush picks its texture from a tree (`texturePicker.ts`: folders with English glosses, a search,
+favourites and recent ones kept per browser); Alt + click on the ground picks the texture there (the app's browser pane suppresses `confirm()`).
 Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
 `lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or
