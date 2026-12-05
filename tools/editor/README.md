@@ -70,7 +70,10 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | --- | --- |
 | `respawn_edit` | one respawn of a world's `.rgn`: `pos`, `count`, `time` (s), `aggressive`, `rect` `[x1, z1, x2, z2]`. A dry run by default (the line before and after, the values, warnings); `save: true` writes it into the layer. Refused: a rect or position outside the world, a negative count, time 0. Warned: a monster count over the server's cap of 80, a time over a `short`, the position outside the rect |
 | `region_edit` | one region (town, revival point, trigger, portal) of a world's `.rgn`: `pos`, `rect`, `attribute` (`RA_*`, a number or `"0x410"`), `tele_world`, `tele_pos`. Dry run by default; only the changed numbers of the record's first line change (title and description blocks stay). Older `region` / `region2` records (three in v6 WdEvent01) are refused |
-| `object_edit` | one static object of a `.lnd`, named by `land` `[x, z]` and `ordinal` (as `point` / `area detail=full` list them): `pos`, `angle`, `scale`. Only that record's yaw, position and scale bytes change; the object must stay on its land (moving between land files is not done) |
+| `object_edit` | one static object of a `.lnd`, named by `land` `[x, z]` and `ordinal` (as `point` / `area detail=full` list them): `pos`, `angle`, `scale`; `kind: "sfx"` for a record of the land's sfx table (listed with `table: "sfx"`). Only that record's yaw, position and scale bytes change; the object must stay on its land (moving between land files is not done) |
+| `models` | the catalog of `mdlObj.inc` for `kind` object (754 in v6) or sfx (464): index, name, folders, default scale, model file; `query` filters by name or folder |
+| `object_add` | places a new object (or sfx) at `x`, `z`: appended to the table of the land under it; `y` on the terrain (or `on_top`: the top surface) unless given; `angle`; `scale` defaults to the model's own. The base words as every record of the data has them (pitch / roll 0, `type_dup` = type, motion `0xFFFFFFFF`, AI 0; ATools' `CObjectCreateCommand`) |
+| `object_delete` | removes object (or sfx) `ordinal` of `land`; the later ordinals of that land move down by one |
 | `terrain_edit` | a round height brush at `x`, `z`: `radius` (at most 128 m), `mode` raise / lower (`amount` m) / flatten (towards the height `amount`) / smooth, `hardness` 0..1. A vertex on a land edge is written into every land file holding it; each land keeps its own walk / fly flag of the vertex; heights clamped to 0..999; only height bytes change |
 | `terrain_paint` | paints a `Terrain.inc` texture (`texture` id) with a round brush (`radius`, `hardness`, `strength` 0..1): the texture's splat layer up, the layers above it down; a land without it gets a layer on top (at most 64). Only the land's layers change |
 | `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
@@ -100,7 +103,13 @@ their height above the ground), yaw and scale. "terrain brush": a ring follows t
 stroke (or, with "save each click at once", a saved stroke), and "paint texture" paints one of the client's
 `Terrain.inc` textures. The page loads its lands from the editor program (`GET /file/<path>?profile=`, `.lnd`
 only; Vite's `/editor-file/` proxy), so after a save or revert the view reloads with the new ground, textures and
-object places at once; the game shows them after a server restart. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
+object places at once; the game shows them after a server restart. "place objects" opens the object browser
+(`placer.ts`): the catalog as a tree by its `mdlObj.inc` folders (English glosses beside the Korean names) with a
+search, random or fixed yaw, a random scale range, a grid snap and "stand on objects"; the chosen model follows the
+mouse as a ghost with the yaw and scale the next click places, and a click saves it (`object_add`). A selected object
+is deleted with its Delete button or the Delete key, twice (the app's browser pane suppresses `confirm()`).
+Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
+`lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or
 NPC there; the View switches hide the 3D objects, spawn rects, NPC marks and names. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
