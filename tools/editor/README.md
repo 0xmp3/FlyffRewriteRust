@@ -183,7 +183,12 @@ with the byte-exact writer, parsed back, and must equal the original except in i
 Placing and deleting splice one record into or out of the land's table (`lnd_append_record` /
 `lnd_remove_record`): every other byte stays, and the result must parse back to exactly the edit. Undo / redo: the buttons in the layer box or Ctrl+Z / Ctrl+Y.
 The status line under the mouse shows x, y, z, the land, the walk / fly flag, the texture on top and the spawn or
-NPC there; the View switches hide the 3D objects, spawn rects, NPC marks and names. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
+NPC there; the View switches hide the 3D objects, spawn rects, NPC marks and names. **Seeing into interiors**
+(View section, `web/src/editor/hiding.ts`, nothing written): "cut away all above y" cuts every model at a height
+(through the geometry: a dungeon tunnel carries its ceiling in the same model as its floor), with a slider and "to the
+selection"; **H** hides the selected objects, **Shift + H** the objects above the selection (ATools' "objects above":
+pivots higher than the selection's centre within 100 m), **Alt + H** shows them all again (the cut stays as its
+switch says). Hidden objects cannot be picked. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
 wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
 

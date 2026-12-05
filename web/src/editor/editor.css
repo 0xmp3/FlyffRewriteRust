@@ -447,3 +447,25 @@ table.layers button {
   padding: 1px 4px;
   margin: 2px 2px 0 0;
 }
+
+.hiding {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.hiding .cutline {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.hiding .cutline input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+.hiding .buttons {
+  margin-top: 6px;
+}

@@ -36,6 +36,7 @@ import { SurfaceTools } from './surfaceTools';
 import { TexturePicker } from './texturePicker';
 import { WorldSettingsPanel } from './worldSettings';
 import { ObjectGroup } from './multiSelect';
+import { ObjectHiding } from './hiding';
 import { ctrlTab, regionExtras } from './extraTabs';
 import { EditorOverlay } from './overlay';
 import {
@@ -172,6 +173,11 @@ class EditorPage {
   private worldPanel: WorldSettingsPanel | null = null;
   /** The multi-selection of static objects (Ctrl + click, Shift + drag a box). */
   private readonly group: ObjectGroup;
+  /** Hidden static objects (height cut, hidden by hand, the objects above): seeing into interiors from above. */
+  private readonly hiding: ObjectHiding;
+  /** Bumped by every change of `hiding`; the frame hands the filter to the renderer when it or the statics changed. */
+  private hidingVersion = 0;
+  private hidingApplied: { statics: unknown; version: number } = { statics: null, version: -1 };
   /** The Region tab's extra form or a ctrl's Control tab, kept across redraws (`world:kind:id`) so typing survives. */
   private extraTab: { key: string; el: HTMLElement } | null = null;
   /** The ground under the mouse (`[x, z]`): where Ctrl + V pastes. */
@@ -235,6 +241,32 @@ class EditorPage {
     this.placer = new ObjectPlacer(api, () => {
       this.dirtyOverlay = true;
     });
+    this.hiding = new ObjectHiding(
+      () => {
+        this.hidingVersion++;
+        this.dirtyOverlay = true;
+        // a hidden object leaves the selection (as in ATools)
+        let dropped = false;
+        if (this.selectedObj && this.hiding.hidesObject(this.selectedObj)) {
+          this.clearObject();
+          dropped = true;
+        }
+        for (const o of [...this.group.items.values()]) {
+          if (this.hiding.hidesObject(o)) {
+            this.group.toggle(o);
+            dropped = true;
+          }
+        }
+        if (dropped) this.renderProps();
+      },
+      () =>
+        this.group.size > 0
+          ? [...this.group.items.values()]
+          : this.selectedObj
+            ? [this.selectedObj]
+            : [],
+      () => this.cam.target[1],
+    );
     this.group = new ObjectGroup(
       api,
       () => this.worldId,
@@ -305,6 +337,7 @@ class EditorPage {
       this.regionList,
       el('h2', {}, 'View'),
       this.viewSwitches(),
+      this.hiding.panel(),
       el('h2', {}, 'Editor layer'),
       this.layerBox,
       el(
@@ -2367,7 +2400,12 @@ class EditorPage {
         const [z0, z1] = [Math.min(d.z0, d.z1), Math.max(d.z0, d.z1)];
         this.group.set(
           this.objects.filter(
-            (o) => o.pos[0] >= x0 && o.pos[0] <= x1 && o.pos[2] >= z0 && o.pos[2] <= z1,
+            (o) =>
+              o.pos[0] >= x0 &&
+              o.pos[0] <= x1 &&
+              o.pos[2] >= z0 &&
+              o.pos[2] <= z1 &&
+              !this.hiding.hidesObject(o),
           ),
         );
         this.setStatus(`${String(this.group.size)} objects in the box`);
@@ -2406,6 +2444,7 @@ class EditorPage {
         if (!best && this.showObjects) {
           let od = this.handleSize() * 1.2;
           for (const o of this.objects) {
+            if (this.hiding.hidesObject(o)) continue;
             const dd = Math.hypot(o.pos[0] - g[0], o.pos[2] - g[2]);
             if (dd <= od) {
               obj = o;
@@ -2477,6 +2516,33 @@ class EditorPage {
       }
       if (e.key === 'Delete' && this.group.size > 0) {
         void this.group.remove();
+        return;
+      }
+      if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) {
+        // H hides the selection, Shift + H what stands above it, Alt + H shows all (ATools' hide commands)
+        e.preventDefault();
+        if (e.altKey) {
+          this.hiding.showAll();
+          this.setStatus('every object shown again');
+          return;
+        }
+        const sel =
+          this.group.size > 0
+            ? [...this.group.items.values()]
+            : this.selectedObj
+              ? [this.selectedObj]
+              : [];
+        if (sel.length === 0) {
+          this.setStatus('select an object first (H hides it, Shift + H hides what is above it)');
+          return;
+        }
+        if (e.shiftKey) {
+          this.hiding.hideAbove(sel);
+          this.setStatus('objects above the selection hidden (within 100 m); Alt + H shows all');
+        } else {
+          this.hiding.hideObjects(sel);
+          this.setStatus(`${String(sel.length)} object(s) hidden; Alt + H shows all`);
+        }
         return;
       }
       if (this.selectedObj && !e.ctrlKey && !e.metaKey) {
@@ -2613,7 +2679,15 @@ class EditorPage {
     void this.loadArea();
     void this.loadObjects();
     void this.loadAttributes();
-    this.world.renderer.worldScene?.statics.setHidden(!this.view.objects3d);
+    const statics = this.world.renderer.worldScene?.statics ?? null;
+    statics?.setHidden(!this.view.objects3d);
+    if (
+      statics &&
+      (statics !== this.hidingApplied.statics || this.hidingVersion !== this.hidingApplied.version)
+    ) {
+      statics.setEditorFilter(this.hiding.filter());
+      this.hidingApplied = { statics, version: this.hidingVersion };
+    }
     this.updateGhost(t);
     this.syncGizmo();
     this.gizmo.update();
@@ -2632,7 +2706,7 @@ class EditorPage {
           npcs: this.view.npcs ? this.npcs : [],
           selectedNpc: this.selectedNpc?.id ?? null,
           npcDraft: this.objDraft ?? this.npcDraft,
-          objects: this.showObjects ? this.objects : [],
+          objects: this.showObjects ? this.objects.filter((o) => !this.hiding.hidesObject(o)) : [],
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
           attributes: this.attrs,
           polygon: this.worldPanel?.outline() ?? [],
