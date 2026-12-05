@@ -34,6 +34,8 @@ import { ObjectPlacer } from './placer';
 import { moverTab, NameLists, spawnTab, type MoverDraft, type SpawnDraft } from './propsTabs';
 import { SurfaceTools } from './surfaceTools';
 import { TexturePicker } from './texturePicker';
+import { WorldSettingsPanel } from './worldSettings';
+import { ObjectGroup } from './multiSelect';
 import { EditorOverlay } from './overlay';
 import {
   moveCorner,
@@ -74,6 +76,8 @@ type Drag =
     }
   | { kind: 'npc'; dx: number; dz: number }
   | { kind: 'obj'; dx: number; dz: number; above: number }
+  | { kind: 'box'; x0: number; z0: number; x1: number; z1: number }
+  | { kind: 'group'; startX: number; startZ: number; base: [number, number, number] }
   | { kind: 'pan'; lastX: number; lastY: number; moved: boolean }
   | { kind: 'turn'; lastX: number; lastY: number };
 
@@ -95,6 +99,8 @@ class EditorPage {
   private selectedRegion: Region | null = null;
   private brushOn = false;
   private readonly brush = { mode: 'raise', radius: 12, amount: 2, hardness: 0.5 };
+  /** The height brush's shape and, in mode `attribute`, the attribute it paints (`terrain_edit`). */
+  private readonly brushExtra = { shape: 'round', attribute: 'nowalk' };
   /** The colour and water modes' values and the land layers panel (round 4). */
   private readonly surface = new SurfaceTools();
   /** Each brush click saves at once (else a dry run first). */
@@ -149,7 +155,26 @@ class EditorPage {
   private readonly labels = el('div', { class: 'labels' });
   private labelsT = 0;
   /** The View switches. */
-  private readonly view = { objects3d: true, spawns: true, npcs: true, names: true, models: true };
+  private readonly view = {
+    objects3d: true,
+    spawns: true,
+    npcs: true,
+    names: true,
+    models: true,
+    attributes: false,
+  };
+  /** The flagged ground vertices around the view (`attributes` tool): `[x, z, HATTR]`. */
+  private attrs: [number, number, number][] = [];
+  private attrCentre: [number, number] | null = null;
+  private attrBusy = false;
+  /** The open World settings panel (the right panel shows it while nothing is selected). */
+  private worldPanel: WorldSettingsPanel | null = null;
+  /** The multi-selection of static objects (Ctrl + click, Shift + drag a box). */
+  private readonly group: ObjectGroup;
+  /** The ground under the mouse (`[x, z]`): where Ctrl + V pastes. */
+  private mouseGround: [number, number] | null = null;
+  /** The folder of the shown world (`WdMadrigal`): its string table holds the region titles. */
+  private worldFolder = '';
   /** Monster and NPC models through a local sim (`movers.ts`); null until started, or when it could not start. */
   private movers: EditorMovers | null = null;
   private moversT = 0;
@@ -207,6 +232,20 @@ class EditorPage {
     this.placer = new ObjectPlacer(api, () => {
       this.dirtyOverlay = true;
     });
+    this.group = new ObjectGroup(
+      api,
+      () => this.worldId,
+      (summary) => {
+        this.setStatus(`${summary} (one undo step; the game shows it after a server restart)`);
+        this.objCentre = null;
+        void this.refreshLayer();
+        this.world.reload();
+      },
+      () => {
+        this.dirtyOverlay = true;
+        this.renderProps();
+      },
+    );
     this.buildPanels(root, worlds);
     this.bindInput();
     this.setWorld(start.world, worlds, false);
@@ -248,6 +287,7 @@ class EditorPage {
       { class: 'panel left' },
       el('h1', {}, `Flyff Editor · ${this.api.profile}`),
       el('label', {}, 'World ', this.worldSelect),
+      this.worldSettingsButton(),
       this.findInput,
       this.findOut,
       el('label', { class: 'check' }, regions, ' show regions'),
@@ -448,12 +488,16 @@ class EditorPage {
       colour: 'land colour',
       water: 'water / cloud sea',
       layers: 'land layers (click a land)',
+      noise: 'noise (random up / down)',
+      attribute: 'ground attribute (no walk / fly, die)',
     };
     for (const m of [
       'raise',
       'lower',
       'flatten',
       'smooth',
+      'noise',
+      'attribute',
       'paint',
       'erase',
       'colour',
@@ -468,8 +512,39 @@ class EditorPage {
     const texRow = this.texPicker.panel();
     const colourRow = this.surface.colourRow();
     const waterRow = this.surface.waterRow();
+    const shape = el('select');
+    for (const s of ['round', 'square']) shape.append(el('option', { value: s }, s));
+    shape.addEventListener('change', () => {
+      this.brushExtra.shape = shape.value;
+    });
+    const shapeRow = el('label', {}, el('span', {}, 'shape'), shape);
+    const attr = el('select');
+    const attrLabel: Record<string, string> = {
+      none: 'none (clear)',
+      nowalk: 'no walk (flying allowed; no monster spawns)',
+      nofly: 'no fly',
+      nomove: 'no walk, no fly',
+      die: 'die (entering kills)',
+    };
+    for (const a of ['nowalk', 'nofly', 'nomove', 'die', 'none'])
+      attr.append(el('option', { value: a }, attrLabel[a] ?? a));
+    attr.addEventListener('change', () => {
+      this.brushExtra.attribute = attr.value;
+    });
+    const attrRow = el('label', {}, el('span', {}, 'attribute'), attr);
     const showRows = (): void => {
       const m = this.brush.mode;
+      shapeRow.style.display = [
+        'raise',
+        'lower',
+        'flatten',
+        'smooth',
+        'noise',
+        'attribute',
+      ].includes(m)
+        ? ''
+        : 'none';
+      attrRow.style.display = m === 'attribute' ? '' : 'none';
       texRow.style.display = m === 'paint' || m === 'erase' ? '' : 'none';
       colourRow.style.display = m === 'colour' ? '' : 'none';
       waterRow.style.display = m === 'water' ? '' : 'none';
@@ -500,6 +575,8 @@ class EditorPage {
       el('label', { class: 'check' }, on, ' terrain brush'),
       el('label', { class: 'check' }, live, ' save each click at once'),
       el('label', {}, el('span', {}, 'mode'), mode),
+      shapeRow,
+      attrRow,
       texRow,
       colourRow,
       waterRow,
@@ -507,6 +584,12 @@ class EditorPage {
       num('amount (m; flatten: height; paint / colour: strength 0..1)', 'amount', '0.5'),
       num('hardness (0..1)', 'hardness', '0.1'),
     );
+  }
+
+  /** 1 when the brush draws as a square (the height modes with shape square). */
+  private brushSquare(): number {
+    const heightModes = ['raise', 'lower', 'flatten', 'smooth', 'noise', 'attribute'];
+    return this.brushExtra.shape === 'square' && heightModes.includes(this.brush.mode) ? 1 : 0;
   }
 
   private brushArgs(at: [number, number]): {
@@ -562,7 +645,7 @@ class EditorPage {
                   },
                   save,
                 )
-              : await this.api.terrainEdit(this.worldId, b, save);
+              : await this.api.terrainEdit(this.worldId, { ...b, ...this.brushExtra }, save);
       if (save) {
         this.brushPending = null;
         this.setStatus(
@@ -598,6 +681,31 @@ class EditorPage {
   }
 
   private renderProps(diff?: unknown, error?: string): void {
+    // a selection or the brush closes the World settings panel
+    if (
+      this.worldPanel &&
+      (this.selectedObj ||
+        this.selectedRegion ||
+        this.selectedNpc ||
+        this.selected ||
+        (this.brushOn && !this.brushPending))
+    ) {
+      this.worldPanel = null;
+      this.dirtyOverlay = true;
+    }
+    if (this.worldPanel) {
+      if (this.props.firstChild !== this.worldPanel.root)
+        this.props.replaceChildren(this.worldPanel.root);
+      return;
+    }
+    if (this.group.size > 0) {
+      if (this.selectedObj || this.selectedNpc || this.selectedRegion || this.selected)
+        this.group.clear();
+      else if (!(this.brushOn && !this.brushPending)) {
+        this.props.replaceChildren(this.group.panel());
+        return;
+      }
+    }
     if (this.brushOn && !this.brushPending) {
       this.props.replaceChildren(
         el('h2', {}, 'Terrain brush'),
@@ -719,10 +827,27 @@ class EditorPage {
     this.props.replaceChildren(...out);
   }
 
+  /** Opens the World settings panel (the `.wld` and the continents) on the right. */
+  private worldSettingsButton(): HTMLElement {
+    const b = el('button', {}, 'World settings and continents');
+    b.addEventListener('click', () => {
+      this.select(null);
+      this.clearObject();
+      this.selectedRegion = null;
+      this.selectedNpc = null;
+      this.worldPanel = new WorldSettingsPanel(this.api, this.worldId, (saved) => {
+        this.dirtyOverlay = true;
+        if (saved) void this.refreshLayer();
+      });
+      this.renderProps();
+    });
+    return b;
+  }
+
   private viewSwitches(): HTMLElement {
     const sw = (
       label: string,
-      key: 'objects3d' | 'spawns' | 'npcs' | 'names' | 'models',
+      key: 'objects3d' | 'spawns' | 'npcs' | 'names' | 'models' | 'attributes',
     ): HTMLElement => {
       const box = el('input', { type: 'checkbox' });
       box.checked = this.view[key];
@@ -741,6 +866,7 @@ class EditorPage {
       sw('NPC marks', 'npcs'),
       sw('names', 'names'),
       sw('monster / NPC models', 'models'),
+      sw('ground attributes (no walk / fly, die)', 'attributes'),
     );
   }
 
@@ -955,6 +1081,8 @@ class EditorPage {
   }
 
   private async refreshLayer(): Promise<void> {
+    // an edit may have changed the ground attributes: load them again
+    this.attrCentre = null;
     try {
       const out = (await this.api.layerList()) as {
         files?: { path: string; base_warning?: string | null }[];
@@ -1084,6 +1212,7 @@ class EditorPage {
       return;
     }
     this.worldId = id;
+    this.worldFolder = info?.folder ?? '';
     this.worldSelect.value = String(id);
     this.worldSize = [desc.landsW * 128 * desc.mpu, desc.landsH * 128 * desc.mpu];
     this.mpu = desc.mpu;
@@ -1586,6 +1715,7 @@ class EditorPage {
         600,
       );
       this.objCentre = centre;
+      this.group.refresh(this.objects);
       if (this.selectedObj) {
         const k = this.objKey(this.selectedObj);
         this.selectedObj = this.objects.find((o) => this.objKey(o) === k) ?? this.selectedObj;
@@ -1678,6 +1808,50 @@ class EditorPage {
     }
   }
 
+  /**
+   * The region's title and description: their texts in the world's string table (`World/<folder>/<folder>.txt.txt`),
+   * saved through `data_edit` (line patched, checked by the game's loader). A region without a key has no text line.
+   */
+  private regionTexts(g: Region): Node[] {
+    const file = `World/${this.worldFolder}/${this.worldFolder}.txt.txt`;
+    const rows: Node[] = [el('h3', {}, 'Title and description')];
+    for (const [label, key, value] of [
+      ['title', g.title_key, g.title],
+      ['description', g.desc_key, g.desc],
+    ] as const) {
+      if (!key) continue;
+      const input = el('input', { type: 'text', value: value ?? '' });
+      const save = el('button', {}, 'Save text');
+      save.addEventListener('click', () => {
+        void (async () => {
+          try {
+            const out = (await this.api.call('data_edit', {
+              file,
+              row: key,
+              text: input.value.trim(),
+              save: true,
+            })) as { saved?: unknown; unchanged?: boolean; refused?: string } | null;
+            this.setStatus(
+              out?.refused
+                ? `${label}: refused (${out.refused})`
+                : out?.unchanged
+                  ? `${label}: no change`
+                  : `${label} saved to the editor layer (${key}); the game shows it after a server restart`,
+            );
+            this.areaCentre = null;
+            void this.refreshLayer();
+          } catch (e) {
+            this.setStatus(`${label}: ${errText(e)}`, true);
+          }
+        })();
+      });
+      rows.push(el('label', {}, el('span', {}, `${label} (${key})`), input), save);
+    }
+    if (rows.length === 1)
+      rows.push(el('p', { class: 'help' }, 'This region has no title or description lines.'));
+    return rows;
+  }
+
   private renderRegionProps(g: Region, diff?: unknown, error?: string): void {
     const d = this.regionDraft ?? this.regionDraftOf(g);
     const field = (
@@ -1744,6 +1918,7 @@ class EditorPage {
         },
         'text',
       ),
+      ...this.regionTexts(g),
       el('h3', {}, 'Teleport (portal)'),
       field('world (0 = none)', String(d.teleWorld), (v) => {
         const n = num(v);
@@ -1819,6 +1994,36 @@ class EditorPage {
       this.renderProps(out);
     } catch (e) {
       this.renderProps(undefined, e instanceof EditorApiError ? e.message : errText(e));
+    }
+  }
+
+  /** The ground attributes around the view, while the View switch is on (1 km box, again after 150 m). */
+  private async loadAttributes(): Promise<void> {
+    if (!this.view.attributes) {
+      if (this.attrs.length) {
+        this.attrs = [];
+        this.attrCentre = null;
+        this.dirtyOverlay = true;
+      }
+      return;
+    }
+    const [x, , z] = this.cam.target;
+    if (this.attrBusy) return;
+    if (this.attrCentre && Math.hypot(this.attrCentre[0] - x, this.attrCentre[1] - z) < 150) return;
+    this.attrBusy = true;
+    try {
+      const out = (await this.api.call('attributes', {
+        world: this.worldId,
+        box: [x - 500, z - 500, x + 500, z + 500],
+      })) as { vertices?: [number, number, number][] } | null;
+      this.attrs = out?.vertices ?? [];
+      this.attrCentre = [x, z];
+      this.dirtyOverlay = true;
+    } catch (e) {
+      this.setStatus(`ground attributes: ${errText(e)}`);
+      this.attrCentre = [x, z];
+    } finally {
+      this.attrBusy = false;
     }
   }
 
@@ -1925,6 +2130,28 @@ class EditorPage {
         if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
+      // the group: a drag on one of its marks moves it; Shift + drag on empty ground selects a box
+      if (
+        g &&
+        this.group.size > 0 &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        this.group.near(g[0], g[2], this.handleSize() * 1.6)
+      ) {
+        this.drag = { kind: 'group', startX: g[0], startZ: g[2], base: [...this.group.offset] };
+        return;
+      }
+      if (
+        g &&
+        this.showObjects &&
+        e.shiftKey &&
+        !this.selectedObj &&
+        !this.selectedNpc &&
+        !this.selectedRect()
+      ) {
+        this.drag = { kind: 'box', x0: g[0], z0: g[2], x1: g[0], z1: g[2] };
+        return;
+      }
       const so = this.selectedObj;
       if (g && so) {
         const at = this.objDraft?.pos ?? so.pos;
@@ -2005,7 +2232,11 @@ class EditorPage {
     window.addEventListener('mousemove', (e) => {
       const d = this.drag;
       if (!d) {
-        if (e.target === this.canvas) this.hoverAt(e);
+        if (e.target === this.canvas) {
+          this.hoverAt(e);
+          const mg = this.groundAt(e);
+          this.mouseGround = mg ? [mg[0], mg[2]] : null;
+        }
         if (this.placer.next() && e.target === this.canvas) {
           const g = this.groundAt(e);
           if (g) {
@@ -2049,6 +2280,23 @@ class EditorPage {
           this.npcDraft.pos = [x, Math.round(this.world.height(x, z) * 100) / 100, z];
           this.dirtyOverlay = true;
         }
+      } else if (d.kind === 'box') {
+        const g = this.groundAt(e);
+        if (g) {
+          d.x1 = g[0];
+          d.z1 = g[2];
+          this.dirtyOverlay = true;
+        }
+      } else if (d.kind === 'group') {
+        const g = this.groundAt(e);
+        if (g) {
+          this.group.offset = [
+            Math.round((d.base[0] + g[0] - d.startX) * 100) / 100,
+            d.base[1],
+            Math.round((d.base[2] + g[2] - d.startZ) * 100) / 100,
+          ];
+          this.dirtyOverlay = true;
+        }
       } else if (d.kind === 'corner') {
         const g = this.groundAt(e);
         const rd = this.rectDraft(false);
@@ -2072,7 +2320,20 @@ class EditorPage {
       const d = this.drag;
       this.drag = null;
       if (!d) return;
-      if (d.kind === 'npc' || d.kind === 'obj') {
+      if (d.kind === 'npc' || d.kind === 'obj' || d.kind === 'group') {
+        this.renderProps();
+        return;
+      }
+      if (d.kind === 'box') {
+        const [x0, x1] = [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)];
+        const [z0, z1] = [Math.min(d.z0, d.z1), Math.max(d.z0, d.z1)];
+        this.group.set(
+          this.objects.filter(
+            (o) => o.pos[0] >= x0 && o.pos[0] <= x1 && o.pos[2] >= z0 && o.pos[2] <= z1,
+          ),
+        );
+        this.setStatus(`${String(this.group.size)} objects in the box`);
+        this.dirtyOverlay = true;
         this.renderProps();
         return;
       }
@@ -2114,7 +2375,20 @@ class EditorPage {
             }
           }
         }
+        if (obj && (e.ctrlKey || e.metaKey)) {
+          // Ctrl + click: into or out of the group (the single selection joins it first)
+          if (this.selectedObj) {
+            const first = this.selectedObj;
+            this.clearObject();
+            if (this.group.size === 0) this.group.toggle(first);
+          }
+          this.group.toggle(obj);
+          this.dirtyOverlay = true;
+          this.renderProps();
+          return;
+        }
         if (obj) {
+          this.group.clear();
           this.selectObject(obj);
           return;
         }
@@ -2141,6 +2415,32 @@ class EditorPage {
         void this.stepEdit(e.key === 'y' || e.shiftKey ? 'redo' : 'undo');
         return;
       }
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        const list = this.group.size ? null : this.selectedObj ? [this.selectedObj] : null;
+        if (k === 'c' && (this.group.size || list)) {
+          e.preventDefault();
+          const n = list ? this.group.copy(list) : this.group.copy();
+          this.setStatus(`copied ${String(n)} object(s): Ctrl + V pastes at the mouse`);
+          return;
+        }
+        if (k === 'v' && this.group.clipboard && this.mouseGround) {
+          e.preventDefault();
+          void this.group.paste(this.mouseGround[0], this.mouseGround[1]);
+          return;
+        }
+        if (k === 'd' && (this.group.size || list)) {
+          e.preventDefault();
+          if (list) this.group.set(list);
+          this.clearObject();
+          void this.group.duplicate(5, 5);
+          return;
+        }
+      }
+      if (e.key === 'Delete' && this.group.size > 0) {
+        void this.group.remove();
+        return;
+      }
       if (this.selectedObj && !e.ctrlKey && !e.metaKey) {
         const m = ({ g: 'move', r: 'turn', t: 'scale' } as const)[e.key.toLowerCase()] as
           GizmoMode | undefined;
@@ -2154,6 +2454,7 @@ class EditorPage {
         return;
       }
       if (e.key === 'Escape') {
+        this.group.clear();
         this.placer.stop();
         this.placeAt = null;
         this.draft = null;
@@ -2273,6 +2574,7 @@ class EditorPage {
     });
     void this.loadArea();
     void this.loadObjects();
+    void this.loadAttributes();
     this.world.renderer.worldScene?.statics.setHidden(!this.view.objects3d);
     this.updateGhost(t);
     this.syncGizmo();
@@ -2294,11 +2596,20 @@ class EditorPage {
           npcDraft: this.objDraft ?? this.npcDraft,
           objects: this.showObjects ? this.objects : [],
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
+          attributes: this.attrs,
+          polygon: this.worldPanel?.outline() ?? [],
+          group: this.group.marks(),
+          box:
+            this.drag?.kind === 'box'
+              ? [this.drag.x0, this.drag.z0, this.drag.x1, this.drag.z1]
+              : null,
           rings: [
             ...(this.brushOn && this.brushAt && this.brush.mode !== 'layers'
-              ? [[...this.brushAt, this.brush.radius] as const]
+              ? [[...this.brushAt, this.brush.radius, this.brushSquare()] as const]
               : []),
-            ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
+            ...(this.brushPending
+              ? [[...this.brushPending, this.brush.radius, this.brushSquare()] as const]
+              : []),
             ...(this.placer.next() && this.placeAt
               ? [
                   [

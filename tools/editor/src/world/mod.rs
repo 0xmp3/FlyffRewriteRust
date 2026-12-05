@@ -7,10 +7,12 @@
 //! `flyff-sim` (the collision queries of the client sim). The read side writes nothing but the map PNGs; the
 //! edit operations ([`edit`]) write only through the editor layer.
 
+pub mod batch;
 pub mod edit;
 pub mod place;
 pub mod query;
 pub mod render;
+pub mod settings;
 pub mod spawn;
 pub mod surface;
 pub mod terrain;

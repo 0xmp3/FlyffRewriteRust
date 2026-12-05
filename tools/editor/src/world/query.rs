@@ -135,6 +135,18 @@ pub(crate) fn region_json(id: usize, r: &RegionDef) -> Value {
     {
         o["title"] = json!(t);
     }
+    // the string-table keys of the title and description (their texts are in the world's `.txt.txt`; `data_edit`)
+    if let Some(k) = &r.title_key {
+        o["title_key"] = json!(k);
+    }
+    if let Some(k) = &r.desc_key {
+        o["desc_key"] = json!(k);
+    }
+    if let Some(d) = r.desc.as_deref().map(str::trim)
+        && !d.is_empty()
+    {
+        o["desc"] = json!(d);
+    }
     if r.attribute != 0 {
         o["attribute"] = json!(format!("{:#x}", r.attribute));
     }

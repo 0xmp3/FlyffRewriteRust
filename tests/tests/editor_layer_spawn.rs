@@ -413,3 +413,84 @@ fn edited_monster_hp_in_game() {
     })
     .unwrap();
 }
+
+/// Attribute painting: `terrain_edit` mode `attribute` makes the ground under the Small Aibatt spawn west of Flaris
+/// (rect 6812..6860 x 3304..3352) no-walk, in a layer under `home`; returns the layer's `data/` folder.
+fn nowalk_spawn(home: &Path) -> Result<PathBuf> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let out = call(
+        &t,
+        "terrain_edit",
+        json!({"x": 6836, "z": 3328, "radius": 40, "mode": "attribute", "attribute": "nowalk", "shape": "square", "save": true}),
+    )?;
+    println!(
+        "editor: {} vertices made {}",
+        out["vertices_changed"], out["attribute"]
+    );
+    ensure!(
+        out["saved"]["files"]
+            .as_array()
+            .is_some_and(|f| !f.is_empty()),
+        "not saved: {out}"
+    );
+    let p = call(&t, "point", json!({"x": 6836, "z": 3328}))?;
+    println!("point after the edit: attribute {}", p["height_attribute"]);
+    ensure!(
+        p["height_attribute"] != "none",
+        "point still reads no attribute: {}",
+        p["height_attribute"]
+    );
+    Ok(layer.data_dir())
+}
+
+/// Small Aibatts (prop 20) within 40 m of the spawn's centre after some seconds there.
+async fn aibatts_at_spawn(layer_data: Option<PathBuf>) -> Result<usize> {
+    let rig = Rig::v6_with(1, 1, |o| {
+        if let Some(d) = layer_data {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(d.display().to_string()),
+            ));
+        }
+    })
+    .await?;
+    let mut b = rig.bot(0).await?;
+    b.expect_teleport();
+    gm(&mut b, "teleport 1 6836 3328", 60).await?;
+    b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    b.run_frames(600).await?;
+    Ok(monsters_in_view(&b)
+        .into_iter()
+        .filter(|m| m.prop == 20 && m.dist < 40.0)
+        .count())
+}
+
+#[test]
+fn painted_nowalk_ground_stops_the_spawn() {
+    let home = tempfile::tempdir().unwrap();
+    let data = nowalk_spawn(home.path()).unwrap();
+    run_test(180, async move {
+        let with = aibatts_at_spawn(Some(data)).await?;
+        let without = aibatts_at_spawn(None).await?;
+        println!("Small Aibatts at the spawn: with the no-walk paint {with}, without {without}");
+        ensure!(
+            without >= 3,
+            "no Small Aibatts at their spawn without the edit: {without}"
+        );
+        ensure!(with == 0, "Small Aibatts spawned on no-walk ground: {with}");
+        Ok(())
+    })
+    .unwrap();
+}

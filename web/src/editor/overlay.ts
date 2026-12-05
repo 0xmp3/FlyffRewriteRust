@@ -31,7 +31,14 @@ const COLOURS: Record<string, number> = {
   npc: 0xff66cc,
   npcCtrl: 0x4dd8ff,
   object: 0xb8ff4d,
+  // ground attributes (HATTR 1..4)
+  nowalk: 0xff9f1a,
+  nofly: 0x33d6ff,
+  nomove: 0xff3b3b,
+  die: 0xff33ff,
 };
+
+const ATTR_KEYS = ['nowalk', 'nofly', 'nomove', 'die'] as const;
 
 /** Height of an NPC's post (metres). */
 const NPC_POST = 3;
@@ -152,10 +159,18 @@ export interface OverlayState {
   /** The static objects near the view (when shown) and the selected one (`land:ordinal`). */
   readonly objects: readonly StaticObject[];
   readonly selectedObject: string | null;
-  /** Brush rings `[x, z, radius]`: the one under the mouse and the pending stroke. */
-  readonly rings: readonly (readonly [number, number, number])[];
+  /** Brush rings `[x, z, radius, square?]`: the one under the mouse and the pending stroke (`square` 1: a square). */
+  readonly rings: readonly (readonly [number, number, number, number?])[];
   /** Handle size in metres (grows with the camera distance). */
   readonly handle: number;
+  /** The multi-selection's marks `[x, z]` (with the pending group move). */
+  readonly group?: readonly (readonly [number, number])[];
+  /** The box being dragged `[x0, z0, x1, z1]` (Shift + drag). */
+  readonly box?: Rect | null;
+  /** A closed outline `[x, z]...` drawn bright on the ground (the picked continent). */
+  readonly polygon?: readonly (readonly [number, number])[];
+  /** Flagged ground vertices `[x, z, HATTR 1..4]`, drawn as small crosses. */
+  readonly attributes?: readonly (readonly [number, number, number])[];
 }
 
 export class EditorOverlay {
@@ -167,6 +182,7 @@ export class EditorOverlay {
   private readonly npcs = new Lines(COLOURS['npc'] ?? 0xff66cc, 0.95);
   private readonly ctrls = new Lines(COLOURS['npcCtrl'] ?? 0x4dd8ff, 0.95);
   private readonly objects = new Lines(COLOURS['object'] ?? 0xb8ff4d, 0.8);
+  private readonly attrLines = ATTR_KEYS.map((k) => new Lines(COLOURS[k] ?? 0xffffff, 0.9));
 
   constructor(private readonly scene: Scene) {
     this.group.matrixAutoUpdate = false;
@@ -182,6 +198,7 @@ export class EditorOverlay {
       this.objects.mesh,
       this.selected.mesh,
       this.draft.mesh,
+      ...this.attrLines.map((l) => l.mesh),
     );
     this.scene.add(this.group);
   }
@@ -227,7 +244,25 @@ export class EditorOverlay {
       for (const [cx, cz] of corners(s.draft.rect)) handle(cx, cz, s.handle, h, d);
       handle(s.draft.pos[0], s.draft.pos[2], s.handle * 0.5, h, d, 8);
     }
-    for (const [x, z, r] of s.rings) ring(x, z, r, h, d);
+    for (const [x, z, r, sq] of s.rings) {
+      if (sq === 1) outline([x - r, z - r, x + r, z + r], h, d, LIFT);
+      else ring(x, z, r, h, d);
+    }
+    for (const [gx, gz] of s.group ?? []) npcMark(gx, gz, s.handle, h, sel);
+    if (s.box) outline(s.box, h, d, LIFT + 0.2);
+    const poly = s.polygon ?? [];
+    for (let i = 0; i < poly.length && poly.length > 1; i += 1) {
+      const a = poly[i] ?? [0, 0];
+      const b = poly[(i + 1) % poly.length] ?? [0, 0];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (STEP * 4)));
+      for (let k = 0; k < n; k += 1) {
+        const x0 = a[0] + ((b[0] - a[0]) * k) / n;
+        const z0 = a[1] + ((b[1] - a[1]) * k) / n;
+        const x1 = a[0] + ((b[0] - a[0]) * (k + 1)) / n;
+        const z1 = a[1] + ((b[1] - a[1]) * (k + 1)) / n;
+        d.push(x0, h(x0, z0) + LIFT * 3, -z0, x1, h(x1, z1) + LIFT * 3, -z1);
+      }
+    }
     this.draft.set(d);
     const rg: number[] = [];
     for (const r of s.regions) {
@@ -239,6 +274,20 @@ export class EditorOverlay {
     }
     this.selected.set(sel);
     this.regions.set(rg);
+    const byAttr: number[][] = ATTR_KEYS.map(() => []);
+    for (const [x, z, a] of s.attributes ?? []) {
+      const out = byAttr[a - 1];
+      if (!out) continue;
+      // the arms' ends on the ground (flagged vertices sit on steep cliffs), and a short post that shows from afar
+      const q = 0.9;
+      const at = (px: number, pz: number): [number, number, number] => [px, h(px, pz) + LIFT, -pz];
+      out.push(...at(x - q, z - q), ...at(x + q, z + q), ...at(x - q, z + q), ...at(x + q, z - q));
+      const y = h(x, z) + LIFT;
+      out.push(x, y, -z, x, y + 1.2, -z);
+    }
+    this.attrLines.forEach((l, i) => {
+      l.set(byAttr[i] ?? []);
+    });
   }
 
   dispose(): void {
@@ -250,5 +299,6 @@ export class EditorOverlay {
     this.npcs.dispose();
     this.ctrls.dispose();
     this.objects.dispose();
+    for (const l of this.attrLines) l.dispose();
   }
 }

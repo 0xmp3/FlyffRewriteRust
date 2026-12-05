@@ -305,3 +305,114 @@ fn terrain_paint_loop_only_layers_change() {
         );
     }
 }
+
+/// The attribute mode on a land corner (four lands): every vertex inside the square brush gets the attribute in
+/// every land holding it, no height part moves by more than the f32 step, no byte outside the height table changes;
+/// painting `none` clears it, undo gives the original bytes back. The noise mode: a dry run and its save agree.
+#[test]
+fn attribute_and_noise_on_a_land_corner() {
+    let repo = repo_root(None);
+    let v6 = default_profiles(&repo).remove(0);
+    if !v6.resource.join("Masquerade.prj").is_file() {
+        eprintln!("skipped: no v6 data at {}", v6.resource.display());
+        return;
+    }
+    let Some(overrides) = v6.overrides.clone().filter(|o| o.is_dir()) else {
+        eprintln!("skipped: no v6 overrides (set FLYFF_V6_HOME)");
+        return;
+    };
+    let home = tempfile::tempdir().unwrap();
+    let layer = EditorLayer::new(home.path(), "main").unwrap();
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource: v6.resource.clone(),
+            overrides: Some(overrides.clone()),
+            layer: Some(layer.clone()),
+        }],
+        home.path().join("maps"),
+    );
+    let (x, z) = (6656.0, 3072.0);
+    let lands = ["12-05", "13-05", "12-06", "13-06"];
+    let path = |l: &str| format!("World/WdMadrigal/WdMadrigal{l}.lnd");
+    let base: Vec<Vec<u8>> = lands
+        .iter()
+        .map(|l| {
+            std::fs::read(overrides.join(path(l)))
+                .or_else(|_| std::fs::read(v6.resource.join(path(l))))
+                .unwrap()
+        })
+        .collect();
+
+    let out = call(
+        &t,
+        "terrain_edit",
+        json!({"x": x, "z": z, "radius": 12, "mode": "attribute", "attribute": "die", "shape": "square", "save": true}),
+    );
+    assert_eq!(out["saved"]["files"].as_array().unwrap().len(), 4, "{out}");
+    assert_eq!(out["attribute"], "die");
+    // a 4 m grid, the rim (12 m) outside: -8..8 m on each axis, 5 x 5
+    assert_eq!(out["vertices_changed"], 25, "{out}");
+    let p = call(&t, "point", json!({"x": x, "z": z}));
+    assert_eq!(p["height_attribute"], "DIE", "{p}");
+    for (l, b) in lands.iter().zip(&base) {
+        let now = std::fs::read(layer.data_dir().join(path(l))).unwrap();
+        let (h0, h1) = (heights(b), heights(&now));
+        let off = LandView::parse(b).unwrap().heights_offset();
+        let mut die = 0;
+        for (i, (a, c)) in h0.iter().zip(&h1).enumerate() {
+            // the file stores height + 4000 in one f32: about 0.5 mm steps there (the original's format too)
+            let (ha, hc) = (a - attribute_of(*a), c - attribute_of(*c));
+            assert!(
+                (ha - hc).abs() < 0.001,
+                "{l}: height {i} moved: {ha} -> {hc}"
+            );
+            if attribute_of(*c) == 4000.0 {
+                die += 1;
+            }
+        }
+        assert!(die > 0, "{l}: no vertex got the attribute");
+        let table = off..off + 4 * HEIGHT_DIM * HEIGHT_DIM;
+        assert!(
+            b.iter()
+                .zip(&now)
+                .enumerate()
+                .all(|(i, (p, q))| p == q || table.contains(&i)),
+            "{l}: a byte outside the heights changed"
+        );
+    }
+    // none over it clears the attribute (the data has none at this corner); painting it back cannot give the exact
+    // bytes (the f32 step above), undo does: undo twice, the original files
+    let back = call(
+        &t,
+        "terrain_edit",
+        json!({"x": x, "z": z, "radius": 12, "mode": "attribute", "attribute": "none", "shape": "square", "save": true}),
+    );
+    assert!(back["saved"].is_object(), "{back}");
+    let p = call(&t, "point", json!({"x": x, "z": z}));
+    assert_eq!(p["height_attribute"], "none", "{p}");
+    call(&t, "layer", json!({"action": "undo"}));
+    call(&t, "layer", json!({"action": "undo"}));
+    for (l, b) in lands.iter().zip(&base) {
+        let p = layer.data_dir().join(path(l));
+        let now = std::fs::read(&p).unwrap_or_else(|_| b.clone());
+        assert!(&now == b, "{l}: undo did not restore it");
+    }
+
+    // noise: the dry run and the save give the same change
+    let args = json!({"x": x + 40.0, "z": z + 40.0, "radius": 16, "mode": "noise", "amount": 3});
+    let dry = call(&t, "terrain_edit", args.clone());
+    let mut s = args.clone();
+    s["save"] = json!(true);
+    let saved = call(&t, "terrain_edit", s);
+    assert_eq!(dry["change_m"], saved["change_m"]);
+    assert_eq!(
+        dry["centre_height"]["after"],
+        saved["centre_height"]["after"]
+    );
+    assert!(dry["vertices_changed"].as_u64().unwrap() > 10);
+    println!(
+        "noise: {} vertices, change {}",
+        dry["vertices_changed"], dry["change_m"]
+    );
+}

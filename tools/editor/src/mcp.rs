@@ -219,17 +219,36 @@ pub fn tool_list() -> Value {
             "annotations": {"readOnlyHint": false, "destructiveHint": true},
         },
         {
+            "name": "objects_batch",
+            "description": "Many static object edits as ONE undo step (multi-select, copy / paste, duplicate, building a place): `ops` is a list of {op: edit, land: [x, z], ordinal, kind?, pos?: [x, y, z], angle?, scale?: [x, y, z]} (a pos on another land moves the record there), {op: delete, land, ordinal, kind?} and {op: add, kind?, model, x, z, y?, on_top?, angle?, scale?}. Every land / ordinal names the object as it is BEFORE the batch (no ordinal shifting to follow). At most 500 ops. A dry run unless save=true; the answer lists the counts, the files and the new records' land and ordinal.",
+            "inputSchema": {"type": "object", "required": ["ops"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "ops": {"type": "array", "items": {"type": "object"}},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
             "name": "terrain_edit",
             "description": "A round terrain height brush at (x, z): mode raise / lower (by `amount` metres at full weight), flatten (towards the height `amount`) or smooth (towards the 3 x 3 average). `radius` metres (at most 128); `hardness` 0..1 is the part of the radius at full weight, the weight falls to 0 at the rim (default 0.5). Edge vertices shared by two or four land files get the same value in each; the walk / fly attribute of each vertex stays; heights are clamped to 0..999. Without save=true it is a dry run (vertices changed, lands, the change range, the centre before and after); with save=true each touched land file goes to the editor layer. Restart the game server to see it in game.",
             "inputSchema": {"type": "object", "required": ["x", "z", "radius", "mode"], "properties": {
                 "profile": profile_prop(), "world": world_prop(),
                 "x": {"type": "number"}, "z": {"type": "number"},
                 "radius": {"type": "number", "description": "Metres, at most 128."},
-                "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth"]},
+                "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth", "noise", "attribute"], "description": "noise: a random offset of up to `amount` m; attribute: paints `attribute` on every vertex inside the brush (heights stay)."},
+                "shape": {"type": "string", "enum": ["round", "square"], "description": "Default round."},
+                "attribute": {"type": "string", "enum": ["none", "nowalk", "nofly", "nomove", "die"], "description": "Mode attribute: what the ground becomes. nowalk: no walking (flying allowed; no monster spawns there); nofly: no flying; nomove: neither; die: entering kills; none clears it."},
                 "amount": {"type": "number", "description": "Metres for raise / lower (0 to 100), the target height for flatten."},
                 "hardness": {"type": "number", "description": "0..1, default 0.5."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "attributes",
+            "description": "The ground attributes inside a box [x0, z0, x1, z1] (at most 1024 m a side): every height vertex that is nowalk (1), nofly (2), nomove (3) or die (4), as [x, z, attribute], and the counts. As the game reads them (the editor layer on top). Paint them with terrain_edit mode attribute.",
+            "inputSchema": {"type": "object", "required": ["box"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}},
+            "annotations": {"readOnlyHint": true},
         },
         {
             "name": "terrain_paint",
@@ -380,6 +399,26 @@ pub fn tool_list() -> Value {
                 "set": {"type": "object", "description": "Table only: column (header name or c<i>) to new value; numbers or define names; `=` for no value."},
                 "text": {"type": "string", "description": "String table only: the new text."},
                 "value": {"type": "string", "description": "Define header only: the new value (decimal or 0x hex)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "world_settings",
+            "description": "A world's own settings (its .wld, ATools' World menu): without `set` the settings as the game reads them and the editable keys; with `set` (key: value) a line-patched edit checked by the game's loader (the answer lists what the game reads differently), a dry run unless save=true. Keys: indoor, fly (true / false), ambient and diffuse (0xAARRGGBB or #rrggbb), lightDir [x, y, z], fogSetting [start, end, density], bgm, pkmode (numbers), revival [world id, \"key\"], sky and cloud [day, evening, night] texture names, sun, moon. size and MPU are refused.",
+            "inputSchema": {"type": "object", "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "set": {"type": "object", "description": "key: value, e.g. {\"fogSetting\": [40, 250, 0], \"ambient\": \"#a0a0b0\"}."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "continent_edit",
+            "description": "Change one continent of a world's .wld.cnt (the areas with their own name, town flag and, with use_envir, light, fog, weather and sky; `worlds` and `area` list them): `set` (town, name, use_envir, use_real_data, weather, ambient [r, g, b], diffuse [r, g, b], fog [start, end], sky / cloud [on, texture]) and / or `vertices` (the new outline, 3 to 100 points [x, z] or [x, y, z]). Line-patched in its block, checked by the game's loader; a dry run unless save=true.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The continent's C_id."},
+                "set": {"type": "object"},
+                "vertices": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -617,6 +656,16 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                 t, profile, &world, land, ordinal, kind, e, save,
             )?));
         }
+        "objects_batch" => {
+            let ops = a
+                .get("ops")
+                .and_then(Value::as_array)
+                .ok_or_else(|| anyhow!("`ops` (a list) is required"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::batch::objects_batch(
+                t, profile, &world, ops, save,
+            )?));
+        }
         "terrain_edit" => {
             let mode = a
                 .get("mode")
@@ -629,10 +678,36 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
                 mode: crate::world::terrain::BrushMode::parse(mode)?,
                 amount: opt_num(a, "amount").unwrap_or(0.0),
                 hardness: opt_num(a, "hardness").unwrap_or(0.5),
+                square: a.get("shape").and_then(Value::as_str) == Some("square"),
+                attribute: match a.get("attribute") {
+                    Some(Value::String(s)) => crate::world::terrain::attribute_offset(s)?,
+                    Some(Value::Number(n)) => {
+                        crate::world::terrain::attribute_offset(&n.to_string())?
+                    }
+                    _ => 0.0,
+                },
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::world::terrain::terrain_edit(
                 t, profile, &world, &b, save,
+            )?));
+        }
+        "attributes" => {
+            let v: Vec<f32> = a
+                .get("box")
+                .and_then(Value::as_array)
+                .map(|b| {
+                    b.iter()
+                        .filter_map(Value::as_f64)
+                        .map(|x| x as f32)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let b: [f32; 4] = v
+                .try_into()
+                .map_err(|_| anyhow!("`box` is [x0, z0, x1, z1]"))?;
+            return Ok(text(crate::world::terrain::ground_attributes(
+                t, profile, &world, b,
             )?));
         }
         "terrain_paint" => {
@@ -855,6 +930,31 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(crate::data::data_edit(
                 t, profile, file, row, &change, save,
+            )?));
+        }
+        "continent_edit" => {
+            let id = opt_u32(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::settings::continent_edit(
+                t,
+                profile,
+                &world,
+                id,
+                a.get("set").and_then(Value::as_object),
+                a.get("vertices")
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice),
+                save,
+            )?));
+        }
+        "world_settings" => {
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::settings::world_settings(
+                t,
+                profile,
+                &world,
+                a.get("set").and_then(Value::as_object),
+                save,
             )?));
         }
         "layer" => {

@@ -38,6 +38,10 @@ export interface Region {
   readonly pos: readonly [number, number, number];
   readonly key?: string;
   readonly title?: string;
+  readonly desc?: string;
+  /** The string-table keys of the title and description (texts in `World/<folder>/<folder>.txt.txt`). */
+  readonly title_key?: string;
+  readonly desc_key?: string;
   /** `RA_*` flags as `0x..` (absent when 0). */
   readonly attribute?: string;
   readonly teleport?: { readonly world: number; readonly pos: readonly [number, number, number] };
@@ -423,7 +427,18 @@ export class EditorApi {
   /** One terrain brush stroke: a dry run (`save` false) or the save. */
   terrainEdit(
     world: number,
-    b: { x: number; z: number; radius: number; mode: string; amount: number; hardness: number },
+    b: {
+      x: number;
+      z: number;
+      radius: number;
+      mode: string;
+      amount: number;
+      hardness: number;
+      /** `round` (default) or `square`. */
+      shape?: string;
+      /** Mode `attribute`: none, nowalk, nofly, nomove or die. */
+      attribute?: string;
+    },
     save: boolean,
   ): Promise<unknown> {
     return this.call('terrain_edit', { world, ...b, save });
