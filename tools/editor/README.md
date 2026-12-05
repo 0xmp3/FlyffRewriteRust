@@ -72,6 +72,7 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | `region_edit` | one region (town, revival point, trigger, portal) of a world's `.rgn`: `pos`, `rect`, `attribute` (`RA_*`, a number or `"0x410"`), `tele_world`, `tele_pos`. Dry run by default; only the changed numbers of the record's first line change (title and description blocks stay). Older `region` / `region2` records (three in v6 WdEvent01) are refused |
 | `object_edit` | one static object of a `.lnd`, named by `land` `[x, z]` and `ordinal` (as `point` / `area detail=full` list them): `pos`, `angle`, `scale`. Only that record's yaw, position and scale bytes change; the object must stay on its land (moving between land files is not done) |
 | `terrain_edit` | a round height brush at `x`, `z`: `radius` (at most 128 m), `mode` raise / lower (`amount` m) / flatten (towards the height `amount`) / smooth, `hardness` 0..1. A vertex on a land edge is written into every land file holding it; each land keeps its own walk / fly flag of the vertex; heights clamped to 0..999; only height bytes change |
+| `terrain_paint` | paints a `Terrain.inc` texture (`texture` id) with a round brush (`radius`, `hardness`, `strength` 0..1): the texture's splat layer up, the layers above it down; a land without it gets a layer on top (at most 64). Only the land's layers change |
 | `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
 | `layer` | `list` the edited files (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
 
@@ -96,8 +97,10 @@ one (it wins over a rect around it), drag it (it stays on the ground) or Shift +
 panel (step 5). Regions: the list, or on the ground with "show regions"; the same drags as spawns, fields for the
 flags and the teleport. "show static objects": the objects of a 240 m box as small marks; click, drag (they keep
 their height above the ground), yaw and scale. "terrain brush": a ring follows the mouse, a click is a dry run of one
-stroke, then Save. Objects and terrain show their new state in 3D only after a game server restart (the renderer
-reads the files from the game server); the marks and rings show the edit before that. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
+stroke (or, with "save each click at once", a saved stroke), and "paint texture" paints one of the client's
+`Terrain.inc` textures. The page loads its lands from the editor program (`GET /file/<path>?profile=`, `.lnd`
+only; Vite's `/editor-file/` proxy), so after a save or revert the view reloads with the new ground, textures and
+object places at once; the game shows them after a server restart. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
 wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
 

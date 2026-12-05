@@ -43,6 +43,31 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> Result<
     Ok(())
 }
 
+/// `GET /file/<vfs path>?profile=v6`: a land file as the game would read it with the editor layer on top (the
+/// layer's copy, else the base). The editor page loads its lands from here, so an edit shows without a game
+/// server restart. Only `.lnd` files.
+fn land_file(t: &WorldTools, uri: &str) -> Result<Vec<u8>> {
+    let (path, query) = uri
+        .trim_start_matches("/file/")
+        .split_once('?')
+        .unwrap_or((uri.trim_start_matches("/file/"), ""));
+    let profile = query
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("profile="))
+        .unwrap_or("v6");
+    let path = path.replace("%20", " ");
+    if !path.to_ascii_lowercase().ends_with(".lnd") || path.contains("..") {
+        anyhow::bail!("only .lnd files are served");
+    }
+    let pd = t.profile(profile)?;
+    match &pd.paths.layer {
+        Some(layer) => layer
+            .read(&pd.vfs, &path)?
+            .with_context(|| format!("{path} does not exist")),
+        None => Ok(pd.vfs.read(&path)?),
+    }
+}
+
 fn handle(t: &WorldTools, mut s: TcpStream) -> Result<()> {
     let mut r = BufReader::new(s.try_clone()?);
     let mut first = String::new();
@@ -73,6 +98,15 @@ fn handle(t: &WorldTools, mut s: TcpStream) -> Result<()> {
             "text/html; charset=utf-8",
             PAGE.as_bytes(),
         ),
+        ("GET", p) if p.starts_with("/file/") => match land_file(t, p) {
+            Ok(bytes) => respond(&mut s, "200 OK", "application/octet-stream", &bytes),
+            Err(e) => respond(
+                &mut s,
+                "404 Not Found",
+                "text/plain",
+                format!("{e:#}").as_bytes(),
+            ),
+        },
         ("POST", p) if p.starts_with("/api/") => {
             let tool = &p[5..];
             let args: Value = if body.is_empty() {

@@ -19,16 +19,34 @@ import { log } from '../platform/log';
 import type { WorldRenderer } from '../render';
 import type { WorldRenderDesc } from '../render/types';
 import { ensureWasm } from '../wasm/loader';
+import { landDecodeOptions } from '../render/assetTypes';
+import type { LandSource } from '../render/world/ports';
 import { Prio } from '../workers/priority';
 import { WorkerPool } from '../workers/pool';
 
 export interface EditorWorld {
   readonly ctx: ClientContext;
   readonly renderer: WorldRenderer;
+  /** The terrain textures of `Terrain.inc` (the client's `terrain` bundle): what the paint brush can use. */
+  readonly textures: readonly {
+    readonly id: number;
+    readonly file: string;
+    readonly folder: string;
+  }[];
   /** Shows world `worldId` (an id of the `worlds` bundle); `null` when the client data does not know it. */
   show(worldId: number): WorldRenderDesc | null;
+  /**
+   * Loads the world again from the editor program's files (the lands: terrain, layers and static objects), so a
+   * saved edit shows without a game server restart.
+   */
+  reload(): void;
   /** The bilinear terrain height of the resident lands (0 where no land is loaded yet). */
   height(x: number, z: number): number;
+}
+
+/** `v6` or `v15`: the profile of the game server the page runs against (v6 sets game_version 6). */
+function profileOf(ctx: ClientContext): string {
+  return ctx.features.gameplay.game_version === 6 ? 'v6' : 'v15';
 }
 
 async function json(url: string): Promise<unknown> {
@@ -129,19 +147,54 @@ export async function startWorld(
     ctx.features,
   );
   const mp = managerPorts.createManagerPorts(ctx.assets);
+  // The lands come from the editor program (`/editor-file/<path>`: the editor layer over the data), never from a
+  // cache, so a saved edit is what the next load reads; decoded on the same worker pool as the game's.
+  const lands: LandSource = {
+    async load(req) {
+      const path = ports.landPath(req.folder, req.x, req.z);
+      const res = await fetch(`/editor-file/${path}?profile=${profileOf(ctx)}`, {
+        cache: 'no-store',
+        ...(req.signal ? { signal: req.signal } : {}),
+      });
+      if (res.status === 404) throw new ports.AssetNotFoundError(path);
+      if (!res.ok) throw new Error(`${path}: HTTP ${String(res.status)}`);
+      const opts = landDecodeOptions(path, req.mpu);
+      if (!opts) throw new Error(`${path}: not a land file name`);
+      const out = await pool.run({
+        kind: 'lnd',
+        bytes: await res.arrayBuffer(),
+        opts,
+        prio: req.prio,
+        distance: req.distance,
+      });
+      if (!out.blob) throw new Error(`${path}: the lnd decoder returned no data`);
+      return { meta: out.meta, blob: new Uint8Array(out.blob) };
+    },
+  };
   renderer.setWorldAssets({
-    lands: mp.lands,
+    lands,
     models: mp.models,
     registry: ports.createWorldRegistry(terrain, models),
   });
+  let shown: WorldRenderDesc | null = null;
   return {
     ctx,
     renderer,
+    textures: terrain.textures
+      .filter((t) => t.file !== '')
+      .map((t) => ({ id: t.id, file: t.file, folder: t.folder }))
+      .sort((a, b) => a.id - b.id),
     show(worldId) {
       const d = describeWorld(ctx, worldId);
       if (!d) return null;
+      shown = d.render;
       renderer.setWorld(d.render);
       return d.render;
+    },
+    reload() {
+      if (!shown) return;
+      renderer.setWorld(null);
+      renderer.setWorld(shown);
     },
     height(x, z) {
       return renderer.worldScene?.terrain.field.heightAt(x, z) ?? 0;

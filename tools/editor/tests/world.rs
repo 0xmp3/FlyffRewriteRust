@@ -64,6 +64,7 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "region_edit",
             "object_edit",
             "terrain_edit",
+            "terrain_paint",
             "npc_edit",
             "layer"
         ]

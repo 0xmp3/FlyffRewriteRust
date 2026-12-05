@@ -208,6 +208,22 @@ export class EditorApi {
     return this.call('object_edit', { world, land: o.land, ordinal: o.ordinal, ...change, save });
   }
 
+  /** One texture paint stroke: a dry run (`save` false) or the save. */
+  terrainPaint(
+    world: number,
+    p: {
+      x: number;
+      z: number;
+      radius: number;
+      hardness: number;
+      strength: number;
+      texture: number;
+    },
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('terrain_paint', { world, ...p, save });
+  }
+
   /** One terrain brush stroke: a dry run (`save` false) or the save. */
   terrainEdit(
     world: number,
