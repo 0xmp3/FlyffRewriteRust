@@ -188,6 +188,20 @@ export class ObjectGroup {
     if (await this.run(ops, true, `duplicated ${String(ops.length)}`)) this.clear();
   }
 
+  /** Copy, then delete (ATools' cut): answers how many went to the clipboard, 0 when the delete failed. */
+  async cut(): Promise<number> {
+    const n = this.copy();
+    const ops = [...this.items.values()].map((o) => ({
+      op: 'delete',
+      kind: o.table === 'sfx' ? 'sfx' : 'object',
+      land: o.land,
+      ordinal: o.ordinal,
+    }));
+    if (!(await this.run(ops, true, `cut ${String(ops.length)}`))) return 0;
+    this.clear();
+    return n;
+  }
+
   async remove(): Promise<void> {
     const ops = [...this.items.values()].map((o) => ({
       op: 'delete',
@@ -248,8 +262,8 @@ export class ObjectGroup {
         'p',
         { class: 'help' },
         'Ctrl + click adds or removes one, Shift + drag on empty ground selects a box. Drag any white mark to move ' +
-          'the group. Ctrl + C copies, Ctrl + V pastes at the mouse, Ctrl + D duplicates, Delete deletes, Esc ' +
-          'clears. Every change is one undo step.',
+          'the group. Ctrl + C copies, Ctrl + X cuts, Ctrl + V pastes at the mouse, Ctrl + D duplicates, Delete ' +
+          'deletes, L locks the selection, Esc clears. Every change is one undo step.',
       ),
       el('h3', {}, 'Move and turn'),
       el(
@@ -291,7 +305,18 @@ export class ObjectGroup {
           );
           this.redraw();
         }),
-        button(this.deleteArmed ? `Really delete ${String(this.size)}?` : 'Delete all', () => {
+        button(`Cut (${String(this.size)})`, () => {
+          void this.cut().then((n) => {
+            if (n > 0)
+              this.out = el(
+                'p',
+                { class: 'help' },
+                `cut ${String(n)}: Ctrl + V pastes at the mouse`,
+              );
+            this.redraw();
+          });
+        }),
+        button(this.deleteArmed ? `Really delete ${String(this.size)}?` : 'Delete', () => {
           if (!this.deleteArmed) {
             this.deleteArmed = true;
             this.redraw();

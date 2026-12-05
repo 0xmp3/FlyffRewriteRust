@@ -137,6 +137,12 @@ class EditorPage {
   private ghostT = 0;
   /** The second click of Delete (the pane allows no confirm()). */
   private deleteArmed = false;
+  /**
+   * ATools' "lock the selection" (`IsSelectionLocked`, `WorldEditor.cpp`): while on, clicks and boxes leave the
+   * selection as it is and a left drag anywhere moves it (no need to grab its mark). L or the switch; it goes off by
+   * itself when nothing is selected.
+   */
+  private selectionLocked = false;
   private drag: Drag | null = null;
   private dirtyOverlay = true;
   private lastDrape = 0;
@@ -334,6 +340,7 @@ class EditorPage {
       el('h2', {}, 'View'),
       this.viewSwitches(),
       this.hiding.panel(),
+      this.deleteAllPanel(),
       el('h2', {}, 'Editor layer'),
       this.layerBox,
       el(
@@ -751,7 +758,7 @@ class EditorPage {
       if (this.selectedObj || this.selectedNpc || this.selectedRegion || this.selected)
         this.group.clear();
       else if (!(this.brushOn && !this.brushPending)) {
-        this.props.replaceChildren(this.group.panel());
+        this.props.replaceChildren(this.group.panel(), this.lockSwitch());
         return;
       }
     }
@@ -1424,6 +1431,7 @@ class EditorPage {
       {},
       el('h3', {}, 'Handles'),
       el('div', { class: 'buttons undo' }, ...buttons),
+      this.lockSwitch(),
       el(
         'div',
         { class: 'buttons undo' },
@@ -1438,6 +1446,194 @@ class EditorPage {
         check('snap (1 m, 15°, 0.1)', g.snap, (v) => (g.snap = v)),
       ),
     );
+  }
+
+  /**
+   * ATools' "delete all objects" (`CObjectDeleteCommand::DeleteAll`): every static object and / or effect of the world,
+   * or of a square around the view's centre, as one undo step (`objects_delete_all`). Check first (the counts), then
+   * the red button saves. NPCs, ctrls, spawns and regions stay.
+   */
+  private deleteAllPanel(): HTMLElement {
+    const box = el('div', { class: 'delete-all' });
+    const st = {
+      scope: 'view',
+      size: 100,
+      kind: 'all',
+      ready: null as null | { args: Record<string, unknown>; text: string },
+    };
+    const args = (): Record<string, unknown> => {
+      const a: Record<string, unknown> = { world: this.worldId, kind: st.kind };
+      if (st.scope === 'view') {
+        const [x, , z] = this.cam.target;
+        const h = st.size / 2;
+        a['area'] = [x - h, z - h, x + h, z + h].map((v) => Math.round(v * 100) / 100);
+      }
+      return a;
+    };
+    const draw = (msg?: Node): void => {
+      const scope = el('select', {});
+      for (const [v, t] of [
+        ['view', 'a square around the view'],
+        ['world', 'the whole world'],
+      ] as const) {
+        const o = el('option', { value: v }, t);
+        o.selected = st.scope === v;
+        scope.append(o);
+      }
+      scope.addEventListener('change', () => {
+        st.scope = scope.value;
+        st.ready = null;
+        draw();
+      });
+      const kind = el('select', {});
+      for (const [v, t] of [
+        ['all', 'objects and effects'],
+        ['object', 'objects'],
+        ['sfx', 'effects'],
+      ] as const) {
+        const o = el('option', { value: v }, t);
+        o.selected = st.kind === v;
+        kind.append(o);
+      }
+      kind.addEventListener('change', () => {
+        st.kind = kind.value;
+        st.ready = null;
+        draw();
+      });
+      const size = el('input', { type: 'number', step: '10', min: '1', value: String(st.size) });
+      size.addEventListener('change', () => {
+        const v = Number(size.value);
+        if (Number.isFinite(v) && v > 0) st.size = v;
+        st.ready = null;
+        draw();
+      });
+      const check = el('button', { type: 'button' }, 'Check');
+      check.addEventListener('click', () => {
+        const a = args();
+        void this.api
+          .call('objects_delete_all', a)
+          .then((out) => {
+            const o = out as { deleted_objects?: number; deleted_sfx?: number; files?: unknown[] };
+            const n = (o.deleted_objects ?? 0) + (o.deleted_sfx ?? 0);
+            if (n === 0) {
+              st.ready = null;
+              draw(el('p', { class: 'help' }, 'Nothing to delete there.'));
+              return;
+            }
+            st.ready = {
+              args: a,
+              text: `${String(o.deleted_objects ?? 0)} objects, ${String(o.deleted_sfx ?? 0)} effects in ${String(o.files?.length ?? 0)} land file(s)`,
+            };
+            draw();
+          })
+          .catch((e: unknown) => {
+            draw(el('pre', { class: 'error' }, errText(e)));
+          });
+      });
+      const parts: Node[] = [
+        el('h3', {}, 'Delete all objects'),
+        el('label', {}, el('span', {}, 'where'), scope),
+        ...(st.scope === 'view' ? [el('label', {}, el('span', {}, 'side (m)'), size)] : []),
+        el('label', {}, el('span', {}, 'what'), kind),
+        el('div', { class: 'buttons' }, check),
+      ];
+      const ready = st.ready;
+      if (ready) {
+        const go = el('button', { type: 'button', class: 'danger armed' }, `Delete ${ready.text}`);
+        go.addEventListener('click', () => {
+          st.ready = null;
+          if (ready.args['world'] !== this.worldId) {
+            draw(el('p', { class: 'help' }, 'The world changed since the check: check again.'));
+            return;
+          }
+          void this.api
+            .call('objects_delete_all', { ...ready.args, save: true })
+            .then(() => {
+              this.setStatus(`deleted ${ready.text} (one undo step: Ctrl + Z brings them back)`);
+              this.group.clear();
+              this.clearObject();
+              this.objCentre = null;
+              this.world.reload();
+              void this.refreshLayer();
+              draw(el('p', { class: 'help' }, `Deleted ${ready.text}.`));
+            })
+            .catch((e: unknown) => {
+              draw(el('pre', { class: 'error' }, errText(e)));
+            });
+        });
+        parts.push(el('p', { class: 'help' }, `Will delete ${ready.text}:`), go);
+      }
+      parts.push(
+        el(
+          'p',
+          { class: 'help' },
+          'NPCs, ctrls, spawns and regions stay. One undo step. The square is centred on the view; Check counts first.',
+        ),
+      );
+      if (msg) parts.push(msg);
+      box.replaceChildren(...parts);
+    };
+    draw();
+    return box;
+  }
+
+  /** Something is selected that the lock can hold: a static object, the group or an NPC / ctrl. */
+  private hasSelection(): boolean {
+    return this.group.size > 0 || this.selectedObj !== null || this.selectedNpc !== null;
+  }
+
+  /** The lock is on and holds something. */
+  private locked(): boolean {
+    if (this.selectionLocked && !this.hasSelection()) this.selectionLocked = false;
+    return this.selectionLocked;
+  }
+
+  private setLock(on: boolean): void {
+    if (on && !this.hasSelection()) {
+      this.setStatus('select an object (or a group, an NPC) first; L locks it');
+      return;
+    }
+    this.selectionLocked = on;
+    this.setStatus(
+      on
+        ? 'selection locked: clicks keep it, a left drag anywhere moves it (L unlocks)'
+        : 'selection unlocked',
+    );
+    this.renderProps();
+  }
+
+  /** The lock switch of the object, group and NPC panels. */
+  private lockSwitch(): HTMLElement {
+    const i = el('input', { type: 'checkbox' });
+    i.checked = this.locked();
+    i.addEventListener('change', () => {
+      this.setLock(i.checked);
+    });
+    return el(
+      'label',
+      { class: 'check', title: 'Clicks keep the selection; a left drag anywhere moves it (L)' },
+      i,
+      ' lock the selection (L)',
+    );
+  }
+
+  /** Ctrl + X: copy the object or the group, then delete it (one undo step), as ATools' cut. */
+  private async cutSelection(): Promise<void> {
+    const list = this.group.size
+      ? [...this.group.items.values()]
+      : this.selectedObj
+        ? [this.selectedObj]
+        : [];
+    if (list.length === 0) return;
+    this.selectionLocked = false;
+    if (!this.group.size) {
+      this.group.set(list);
+      this.clearObject();
+    }
+    const n = await this.group.cut();
+    if (n > 0) this.setStatus(`cut ${String(n)} object(s): Ctrl + V pastes at the mouse`);
+    this.dirtyOverlay = true;
+    this.renderProps();
   }
 
   private setGizmo(m: GizmoMode): void {
@@ -2210,6 +2406,28 @@ class EditorPage {
         if (g) void this.brushStroke([g[0], g[2]], this.brushLive);
         return;
       }
+      // a locked selection: a drag anywhere moves it (Shift + click still puts a single object or NPC)
+      if (g && this.locked() && !(e.shiftKey && (this.selectedObj || this.selectedNpc))) {
+        if (this.group.size > 0) {
+          this.drag = { kind: 'group', startX: g[0], startZ: g[2], base: [...this.group.offset] };
+          return;
+        }
+        const lo = this.selectedObj;
+        if (lo) {
+          const at = this.objDraft?.pos ?? lo.pos;
+          this.objDraft ??= objPlacement(lo);
+          const above = at[1] - this.world.height(at[0], at[2]);
+          this.drag = { kind: 'obj', dx: at[0] - g[0], dz: at[2] - g[2], above };
+          return;
+        }
+        const ln = this.selectedNpc;
+        if (ln) {
+          const at = this.npcDraft?.pos ?? ln.pos;
+          this.npcDraft ??= { pos: [ln.pos[0], ln.pos[1], ln.pos[2]], angle: ln.angle };
+          this.drag = { kind: 'npc', dx: at[0] - g[0], dz: at[2] - g[2] };
+          return;
+        }
+      }
       // the group: a drag on one of its marks moves it; Shift + drag on empty ground selects a box
       if (
         g &&
@@ -2438,6 +2656,10 @@ class EditorPage {
           void this.placeObject(x, z);
           return;
         }
+        if (this.locked()) {
+          this.setStatus('the selection is locked (L unlocks it)');
+          return;
+        }
         // an NPC post near the click wins over the rect around it
         const r = this.handleSize() * 1.2;
         let best: Npc | null = null;
@@ -2510,6 +2732,11 @@ class EditorPage {
           this.setStatus(`copied ${String(n)} object(s): Ctrl + V pastes at the mouse`);
           return;
         }
+        if (k === 'x' && (this.group.size || list)) {
+          e.preventDefault();
+          void this.cutSelection();
+          return;
+        }
         if (k === 'v' && this.group.clipboard && this.mouseGround) {
           e.preventDefault();
           void this.group.paste(this.mouseGround[0], this.mouseGround[1]);
@@ -2524,7 +2751,14 @@ class EditorPage {
         }
       }
       if (e.key === 'Delete' && this.group.size > 0) {
-        void this.group.remove();
+        void this.group.remove().then(() => {
+          this.dirtyOverlay = true;
+          this.renderProps();
+        });
+        return;
+      }
+      if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        this.setLock(!this.selectionLocked);
         return;
       }
       if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) {
@@ -2567,7 +2801,7 @@ class EditorPage {
         return;
       }
       if (e.key === 'Escape') {
-        this.group.clear();
+        if (!this.locked()) this.group.clear();
         this.placer.stop();
         this.placeAt = null;
         this.draft = null;
