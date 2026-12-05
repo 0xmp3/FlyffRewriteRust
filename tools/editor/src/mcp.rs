@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit`, `terrain_edit`, `terrain_paint` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit`, `terrain_edit`, `terrain_paint`, `data_edit` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -350,6 +350,38 @@ pub fn tool_list() -> Value {
                 "id": {"type": "integer"},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
+            "name": "data_files",
+            "description": "The editable data files of a profile: prop tables (propItem.txt, propMover.txt, propSkill.txt, propSkillAdd.csv ...), string tables (*.txt.txt) and define headers (*.h), with the layer each is read from (editor / overrides / resource).",
+            "inputSchema": {"type": "object", "properties": {"profile": profile_prop()}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "data_rows",
+            "description": "Rows of a data file as the game reads it (the editor layer, else overrides, else Resource). A prop table answers each row's line, key (its dwID) and named cells (the `=` cells left out unless `columns` names them; IDS_ keys with their text); a string table its keys and texts; a define header its names and values. Pick rows by `row` (a key such as MI_AIBATT1 / IDS_PROPMOVER_TXT_000006 / II_WEA_SWO_WOODEN, or a line number) or by `find` (a part of the key or of a row's text, e.g. a monster's name).",
+            "inputSchema": {"type": "object", "required": ["file"], "properties": {
+                "profile": profile_prop(),
+                "file": {"type": "string", "description": "e.g. propMover.txt, propItem.txt, propMover.txt.txt, defineItem.h."},
+                "row": {"description": "A row's key (string) or line number (integer)."},
+                "find": {"type": "string", "description": "Case-insensitive part of the key or of a text of the row."},
+                "columns": {"type": "array", "items": {"type": "string"}, "description": "Only these columns (header names such as dwAddHp, or c<i>)."},
+                "offset": {"type": "integer"},
+                "limit": {"type": "integer", "description": "Default 20."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "data_edit",
+            "description": "Change one row of a prop table (`set`: column: value), one text of a string table (`text`) or one define (`value`), by line patching: only the edited cell's characters change, the file keeps its encoding and every other byte. The result is loaded by the game's own loader before anything is shown or written: the answer lists what the game reads differently (game.changes, e.g. movers.20 (Aibatt).hp), the loader warnings or errors it adds, and refuses an edit that adds an error. Without save=true it is a dry run. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/; one undo step). Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "required": ["file", "row"], "properties": {
+                "profile": profile_prop(),
+                "file": {"type": "string", "description": "e.g. propMover.txt, propItem.txt, propMover.txt.txt, defineItem.h."},
+                "row": {"description": "Table: the row's key (dwID, e.g. MI_AIBATT1) or line number. Strings: the IDS key. Defines: the define's name."},
+                "set": {"type": "object", "description": "Table only: column (header name or c<i>) to new value; numbers or define names; `=` for no value."},
+                "text": {"type": "string", "description": "String table only: the new text."},
+                "value": {"type": "string", "description": "Define header only: the new value (decimal or 0x hex)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
         {
             "name": "layer",
@@ -755,6 +787,75 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::npc_edit(t, profile, &world, id, e, save)?));
+        }
+        "data_files" => return Ok(text(crate::data::data_files(t, profile)?)),
+        "data_rows" => {
+            let file = a
+                .get("file")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`file` is required"))?;
+            let columns = match a.get("columns") {
+                Some(Value::Array(c)) => Some(
+                    c.iter()
+                        .map(|v| match v {
+                            Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            };
+            let to_usize = |k: &str, d: usize| -> Result<usize> {
+                Ok(opt_int(a, k)?
+                    .map(|v| usize::try_from(v).map_err(|_| anyhow!("`{k}` is out of range")))
+                    .transpose()?
+                    .unwrap_or(d))
+            };
+            return Ok(text(crate::data::data_rows(
+                t,
+                profile,
+                file,
+                a.get("row"),
+                a.get("find").and_then(Value::as_str),
+                columns,
+                to_usize("offset", 0)?,
+                to_usize("limit", 20)?,
+            )?));
+        }
+        "data_edit" => {
+            let file = a
+                .get("file")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`file` is required"))?;
+            let row = a.get("row").ok_or_else(|| anyhow!("`row` is required"))?;
+            let change = if let Some(Value::Object(set)) = a.get("set") {
+                crate::data::DataChange::Cells(
+                    set.iter()
+                        .map(|(k, v)| {
+                            (
+                                k.clone(),
+                                match v {
+                                    Value::String(s) => s.clone(),
+                                    other => other.to_string(),
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            } else if let Some(s) = a.get("text").and_then(Value::as_str) {
+                crate::data::DataChange::Text(s.to_owned())
+            } else if let Some(v) = a.get("value") {
+                crate::data::DataChange::Value(match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+            } else {
+                bail!("give `set` (a table), `text` (a string table) or `value` (a define)");
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::data::data_edit(
+                t, profile, file, row, &change, save,
+            )?));
         }
         "layer" => {
             let action = a

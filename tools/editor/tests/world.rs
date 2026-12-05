@@ -78,6 +78,9 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "npc_delete",
             "respawn_add",
             "respawn_delete",
+            "data_files",
+            "data_rows",
+            "data_edit",
             "layer"
         ]
     );
