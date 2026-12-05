@@ -47,7 +47,7 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) -> Result<
 
 /// `GET /file/<vfs path>?profile=v6`: a land file as the game would read it with the editor layer on top (the
 /// layer's copy, else the base). The editor page loads its lands from here, so an edit shows without a game
-/// server restart. Only `.lnd` files.
+/// server restart. Only `.lnd` files and the lands' minimaps (`.dds` in a world folder, for the navigator).
 fn land_file(t: &WorldTools, uri: &str) -> Result<Vec<u8>> {
     let (path, query) = uri
         .trim_start_matches("/file/")
@@ -58,8 +58,10 @@ fn land_file(t: &WorldTools, uri: &str) -> Result<Vec<u8>> {
         .find_map(|kv| kv.strip_prefix("profile="))
         .unwrap_or("v6");
     let path = path.replace("%20", " ");
-    if !path.to_ascii_lowercase().ends_with(".lnd") || path.contains("..") {
-        anyhow::bail!("only .lnd files are served");
+    let lower = path.to_ascii_lowercase();
+    let minimap = lower.starts_with("world/") && lower.ends_with(".dds");
+    if !(lower.ends_with(".lnd") || minimap) || path.contains("..") {
+        anyhow::bail!("only .lnd files and world minimaps are served");
     }
     let pd = t.profile(profile)?;
     match &pd.paths.layer {
@@ -108,6 +110,16 @@ fn handle(t: &WorldTools, mut s: TcpStream) -> Result<()> {
         ),
         ("GET", p) if p.starts_with("/file/") => match land_file(t, p) {
             Ok(bytes) => respond(&mut s, "200 OK", "application/octet-stream", &bytes),
+            // most lands have no minimap (the sea): an empty answer, not an error in the page's console
+            Err(_)
+                if p.split('?')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .ends_with(".dds") =>
+            {
+                respond(&mut s, "204 No Content", "text/plain", b"")
+            }
             Err(e) => respond(
                 &mut s,
                 "404 Not Found",
