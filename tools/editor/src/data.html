@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flyff data editor</title>
+<style>
+  :root { --bg:#16181d; --panel:#1f2229; --line:#2e323c; --text:#e3e6ec; --dim:#8b92a1; --accent:#6aa6ff; --ok:#5fd08a; --bad:#ff7b72; --warn:#e3b341; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 system-ui, sans-serif; height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; gap:10px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:14px; margin:0 8px 0 0; font-weight:600; }
+  select, input, button { font:inherit; color:var(--text); background:#2a2e37; border:1px solid var(--line); border-radius:4px; padding:4px 8px; }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  button.primary { background:#244a7d; border-color:#3569ad; }
+  button:disabled { opacity:.5; cursor:default; }
+  main { flex:1; display:flex; min-height:0; }
+  #files { width:230px; border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  #files input { margin:8px; }
+  #fileList, #rowList { overflow:auto; flex:1; }
+  .item { padding:3px 10px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item:hover { background:#262a33; } .item.sel { background:#244a7d; }
+  .tag { font-size:10px; color:var(--dim); margin-left:4px; }
+  .tag.editor { color:var(--warn); }
+  #rows { width:360px; border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  #rows .bar { display:flex; gap:6px; padding:8px; } #rows .bar input { flex:1; }
+  #rowInfo { padding:0 10px 6px; color:var(--dim); font-size:12px; }
+  .row .k { color:var(--accent); } .row .t { color:var(--dim); margin-left:6px; }
+  #detail { flex:1; overflow:auto; padding:12px 16px; }
+  #detail h2 { font-size:15px; margin:0 0 2px; } .sub { color:var(--dim); margin-bottom:10px; }
+  table.cells { border-collapse:collapse; width:100%; max-width:760px; }
+  table.cells td { padding:2px 6px; border-bottom:1px solid #262a33; vertical-align:middle; }
+  table.cells td.n { color:var(--dim); width:200px; font-family:ui-monospace, monospace; font-size:12px; }
+  table.cells input { width:100%; font-family:ui-monospace, monospace; font-size:12px; padding:2px 6px; }
+  table.cells input.changed { border-color:var(--warn); background:#3a3420; }
+  table.cells td.x { color:var(--dim); font-size:12px; }
+  .actions { display:flex; gap:8px; margin:12px 0; align-items:center; position:sticky; top:0; background:var(--bg); padding:6px 0; }
+  #result { max-width:760px; }
+  .box { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin:8px 0; background:var(--panel); }
+  .box.bad { border-color:var(--bad); } .box.ok { border-color:var(--ok); }
+  .mono { font-family:ui-monospace, monospace; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  .chg { font-family:ui-monospace, monospace; font-size:12px; }
+  .chg .b { color:var(--bad); } .chg .a { color:var(--ok); }
+  .dim { color:var(--dim); } label.hide { color:var(--dim); font-size:12px; }
+  #status { margin-left:auto; color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Flyff data editor</h1>
+  <select id="profile"><option>v6</option><option>v15</option></select>
+  <button id="undo" title="Undo the last edit of the editor layer (any editor)">Undo</button>
+  <button id="redo">Redo</button>
+  <span id="status"></span>
+</header>
+<main>
+  <section id="files"><input id="fileFilter" placeholder="filter files"><div id="fileList"></div></section>
+  <section id="rows">
+    <div class="bar"><input id="find" placeholder="find: key or name (e.g. aibatt)"><button id="go">Find</button></div>
+    <div id="rowInfo"></div>
+    <div id="rowList"></div>
+  </section>
+  <section id="detail"><p class="dim">Pick a file, then a row.</p></section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+let files = [], file = null, kind = null, columns = [], current = null;
+
+async function api(tool, args) {
+  const r = await fetch('/api/' + tool, { method: 'POST', body: JSON.stringify({ profile: $('profile').value, ...args }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error);
+  return j.text[0];
+}
+function status(s) { $('status').textContent = s; }
+
+async function loadFiles() {
+  status('loading files...');
+  const d = await api('data_files', {});
+  files = d.files; drawFiles(); status('');
+  await refreshLayer();
+}
+function drawFiles() {
+  const f = $('fileFilter').value.toLowerCase();
+  $('fileList').innerHTML = files.filter((x) => x.file.toLowerCase().includes(f)).map((x) =>
+    `<div class="item${x.file === file ? ' sel' : ''}" data-f="${esc(x.file)}">${esc(x.file)}<span class="tag">${x.kind}</span>${x.from === 'editor' ? '<span class="tag editor">edited</span>' : ''}</div>`).join('');
+}
+$('fileList').onclick = (e) => { const el = e.target.closest('[data-f]'); if (el) { file = el.dataset.f; drawFiles(); $('find').value = ''; findRows(); } };
+$('fileFilter').oninput = drawFiles;
+
+async function findRows(offset = 0) {
+  if (!file) return;
+  status('reading...');
+  try {
+    const args = { file, limit: 200, offset };
+    const q = $('find').value.trim();
+    if (q) args.find = q;
+    const d = await api('data_rows', args);
+    kind = d.kind; columns = d.columns || [];
+    $('rowInfo').textContent = `${d.kind}, ${d.encoding}: ${d.matches} rows` + (d.more ? ` (first ${offset + d.rows.length})` : '') + (d.header_note ? ' - no column names' : '');
+    $('rowList').innerHTML = d.rows.map((r, i) => {
+      const key = r.key ?? r.name;
+      const text = r.text ?? r.value ?? (r.texts ? Object.values(r.texts)[0] : '');
+      return `<div class="item row" data-i="${i}"><span class="k">${esc(key)}</span><span class="t">${esc(text)}</span></div>`;
+    }).join('');
+    $('rowList').rows = d.rows;
+    status('');
+  } catch (e) { status(e.message); }
+}
+$('go').onclick = () => findRows();
+$('find').onkeydown = (e) => { if (e.key === 'Enter') findRows(); };
+$('rowList').onclick = (e) => {
+  const el = e.target.closest('[data-i]'); if (!el) return;
+  [...$('rowList').children].forEach((c) => c.classList.toggle('sel', c === el));
+  openRow($('rowList').rows[+el.dataset.i]);
+};
+
+async function openRow(r) {
+  if (kind === 'table') {
+    // all cells of the row, the `=` ones too
+    const d = await api('data_rows', { file, row: r.line, columns });
+    current = d.rows[0];
+  } else current = r;
+  drawDetail();
+}
+
+function drawDetail() {
+  const r = current; let html = '';
+  if (kind === 'table') {
+    const texts = r.texts || {};
+    const name = Object.values(texts)[0] || '';
+    html += `<h2>${esc(r.key)} <span class="dim">${esc(name)}</span></h2><div class="sub">${esc(file)} line ${r.line}</div>`;
+    html += `<div class="actions"><button id="check">Check</button><button id="save" class="primary" disabled>Save</button><label class="hide"><input type="checkbox" id="hideEq" ${window.hideEq ? 'checked' : ''}> hide = cells</label></div><div id="result"></div>`;
+    // in the file's column order (the answer's object is sorted by name)
+    const order = columns.filter((c) => c in r.cells);
+    html += '<table class="cells">' + order.map((k) => [k, r.cells[k]]).map(([k, v]) =>
+      `<tr${window.hideEq && v === '=' ? ' hidden' : ''}><td class="n">${esc(k)}</td><td><input data-col="${esc(k)}" data-old="${esc(v)}" value="${esc(v)}"></td><td class="x">${esc(texts[v] || '')}</td></tr>`).join('') + '</table>';
+  } else if (kind === 'strings') {
+    html += `<h2>${esc(r.key)}</h2><div class="sub">${esc(file)} line ${r.line}</div>`;
+    html += `<table class="cells"><tr><td class="n">text</td><td><input data-col="text" data-old="${esc(r.text)}" value="${esc(r.text)}"></td></tr></table>`;
+    html += `<div class="actions"><button id="check">Check</button><button id="save" class="primary" disabled>Save</button></div><div id="result"></div>`;
+  } else {
+    html += `<h2>${esc(r.name)}</h2><div class="sub">${esc(file)} line ${r.line}, read by the game as ${esc(r.read_as)}</div>`;
+    html += `<table class="cells"><tr><td class="n">value</td><td><input data-col="value" data-old="${esc(r.value)}" value="${esc(r.value)}"></td></tr></table>`;
+    html += `<div class="actions"><button id="check">Check</button><button id="save" class="primary" disabled>Save</button></div><div id="result"></div>`;
+  }
+  $('detail').innerHTML = html;
+  $('detail').oninput = (e) => {
+    if (e.target.dataset.col) { e.target.classList.toggle('changed', e.target.value !== e.target.dataset.old); $('save').disabled = true; }
+  };
+  if ($('hideEq')) $('hideEq').onchange = (e) => { window.hideEq = e.target.checked; drawDetail(); };
+  $('check').onclick = () => edit(false);
+  $('save').onclick = () => edit(true);
+}
+
+function editArgs() {
+  const changed = [...$('detail').querySelectorAll('input[data-col]')].filter((i) => i.value !== i.dataset.old);
+  if (!changed.length) return null;
+  if (kind === 'table') return { file, row: current.line, set: Object.fromEntries(changed.map((i) => [i.dataset.col, i.value])) };
+  if (kind === 'strings') return { file, row: current.key, text: changed[0].value };
+  return { file, row: current.name, value: changed[0].value };
+}
+
+async function edit(save) {
+  const args = editArgs();
+  if (!args) { $('result').innerHTML = '<div class="box">Nothing changed.</div>'; return; }
+  status(save ? 'saving...' : 'checking with the game loader...');
+  try {
+    const d = await api('data_edit', { ...args, save });
+    const g = d.game || {};
+    let h = '';
+    if (d.refused) h += `<div class="box bad"><b>Refused:</b> ${esc(d.refused)}</div>`;
+    else if (d.saved) h += `<div class="box ok"><b>Saved</b> into the editor layer: ${esc(d.saved.file)}. ${esc(d.saved.note)}.${d.saved.base_warning ? '<br>' + esc(d.saved.base_warning) : ''}</div>`;
+    else if (d.unchanged) h += '<div class="box">No change.</div>';
+    else h += '<div class="box ok"><b>Check passed</b> (dry run, nothing written). Save writes it.</div>';
+    if (d.warnings?.length) h += `<div class="box">${d.warnings.map(esc).join('<br>')}</div>`;
+    const ch = g.changes || [];
+    h += `<div class="box"><b>What the game reads differently</b> ${ch.length ? '' : '<span class="dim">' + esc(g.note || 'nothing') + '</span>'}<div class="chg">` +
+      ch.map((c) => `${esc(c.path)}: <span class="b">${esc(JSON.stringify(c.before))}</span> &rarr; <span class="a">${esc(JSON.stringify(c.after))}</span>`).join('<br>') +
+      (g.more_changes ? `<br><span class="dim">... ${g.more_changes} more</span>` : '') + '</div></div>';
+    if (g.new_issues?.length) h += `<div class="box bad"><b>New loader issues</b><div class="mono">${g.new_issues.map(esc).join('\n')}</div></div>`;
+    if (g.fixed_issues?.length) h += `<div class="box ok"><b>Loader issues gone</b><div class="mono">${g.fixed_issues.map(esc).join('\n')}</div></div>`;
+    if (d.diff) h += `<div class="box"><b>Line ${d.line}</b><div class="mono"><span class="chg"><span class="b">- ${esc(d.diff['-'])}</span><br><span class="a">+ ${esc(d.diff['+'])}</span></span></div></div>`;
+    $('result').innerHTML = h;
+    $('save').disabled = !!(d.refused || d.unchanged || d.saved);
+    status('');
+    if (d.saved) {
+      $('detail').querySelectorAll('input[data-col]').forEach((i) => { i.dataset.old = i.value; i.classList.remove('changed'); });
+      await loadFiles();
+    }
+  } catch (e) { $('result').innerHTML = `<div class="box bad">${esc(e.message)}</div>`; status(''); }
+}
+
+async function refreshLayer() {
+  try {
+    const d = await api('layer', { action: 'list' });
+    $('undo').disabled = !d.undo.length; $('redo').disabled = !d.redo.length;
+    $('undo').title = d.undo.length ? 'Undo: ' + d.undo[d.undo.length - 1] : 'nothing to undo';
+    $('redo').title = d.redo.length ? 'Redo: ' + d.redo[d.redo.length - 1] : 'nothing to redo';
+  } catch (e) { status(e.message); }
+}
+async function step(action) {
+  const d = await api('layer', { action });
+  status(d[action] ? `${action}: ${d[action]}` : d.note);
+  await loadFiles();
+  if (current) { await findRows(); }
+}
+$('undo').onclick = () => step('undo');
+$('redo').onclick = () => step('redo');
+$('profile').onchange = () => { file = null; current = null; $('rowList').innerHTML = ''; $('rowInfo').textContent = ''; $('detail').innerHTML = '<p class="dim">Pick a file, then a row.</p>'; loadFiles(); };
+loadFiles();
+</script>
+</body>
+</html>

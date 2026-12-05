@@ -115,9 +115,14 @@ its mark, or a byte file read as Latin-1, so CP949 comments survive); only the e
 file takes ASCII only. Then **the game's own loader** (`flyff_data::load_all`, as the server at start) loads the
 profile with the patched file on top of a copy of the layer, and the answer lists what the game reads differently
 (`game.changes`, e.g. `movers.20 (Small Aibatt).add_hp: 171 -> 500`; about 1 s), the loader warnings and errors the
-edit adds or removes. An edit that adds a loader error (an unknown define, say) is refused. Block comments
+edit adds or removes. An edit that adds a loader error (an unknown define, say) is refused.
+
+**The page:** `flyff-editor --http 5390 --repo ../FlyffRewriteRust`, then `http://127.0.0.1:5390/data` (no game
+server or Vite needed): files, a find box, a row's cells in file order with the texts of its `IDS_` keys, Check (the
+dry run with the game's verdict), Save, and the layer's Undo / Redo (shared with the world editor: the button's
+tooltip names the step). Block comments
 (`/* ... */`) are skipped as the game's scanner does. Not yet: adding or deleting rows, strings or defines, the
-`.inc` script files, and a page for these tools.
+`.inc` script files.
 
 Checked: `tests/data_edit.rs` (every prop table, string table and define header of both data sets decoded and
 encoded back byte for byte; every row, string and define patched at once and parsed again; the strings and defines
