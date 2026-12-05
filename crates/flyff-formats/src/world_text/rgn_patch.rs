@@ -412,6 +412,88 @@ pub fn replace_line(bytes: &[u8], n: u32, text: &str) -> Result<Vec<u8>, PatchEr
     Ok(out)
 }
 
+/// The line ending right after a line's content at `end`: `(length in bytes, is CRLF)`; `(0, true)` for the
+/// last line without one.
+fn ending_at(bytes: &[u8], u: Units, end: usize) -> (usize, bool) {
+    let w = if u == Units::Utf16Le { 2 } else { 1 };
+    let is = |i: usize, c: u8| {
+        if w == 2 {
+            bytes.get(i) == Some(&c) && bytes.get(i + 1) == Some(&0)
+        } else {
+            bytes.get(i) == Some(&c)
+        }
+    };
+    if is(end, b'\r') && is(end + w, b'\n') {
+        (2 * w, true)
+    } else if is(end, b'\n') {
+        (w, false)
+    } else {
+        (0, true)
+    }
+}
+
+/// `text` in the file's units (UTF-16 LE or single bytes; ASCII only in a single-byte file).
+fn encode_units(u: Units, text: &str, out: &mut Vec<u8>) -> Result<(), PatchError> {
+    match u {
+        Units::Utf16Le => {
+            for cu in text.encode_utf16() {
+                out.extend_from_slice(&cu.to_le_bytes());
+            }
+        }
+        Units::Bytes => {
+            if !text.is_ascii() {
+                return Err(PatchError::BadLineText);
+            }
+            out.extend_from_slice(text.as_bytes());
+        }
+    }
+    Ok(())
+}
+
+/// `bytes` with `text` as a new line after line `n` (1-based), ended like line `n`. When line `n` is the last
+/// line and has no ending, a CRLF goes before the new line and the file still ends without one. Every other byte
+/// stays.
+pub fn insert_line_after(bytes: &[u8], n: u32, text: &str) -> Result<Vec<u8>, PatchError> {
+    if text.contains(['\r', '\n']) {
+        return Err(PatchError::BadLineText);
+    }
+    let (u, _, end) = line_range(bytes, n).ok_or(PatchError::NoSuchLine(n))?;
+    let (len, crlf) = ending_at(bytes, u, end);
+    let mut eol = Vec::new();
+    encode_units(u, if crlf { "\r\n" } else { "\n" }, &mut eol)?;
+    let mut line = Vec::new();
+    encode_units(u, text, &mut line)?;
+    let cut = end + len;
+    let mut out = Vec::with_capacity(bytes.len() + line.len() + eol.len());
+    out.extend_from_slice(bytes.get(..cut).ok_or(PatchError::NoSuchLine(n))?);
+    if len == 0 {
+        out.extend_from_slice(&eol);
+        out.extend_from_slice(&line);
+    } else {
+        out.extend_from_slice(&line);
+        out.extend_from_slice(&eol);
+    }
+    out.extend_from_slice(bytes.get(cut..).ok_or(PatchError::NoSuchLine(n))?);
+    Ok(out)
+}
+
+/// `bytes` without line `n` (1-based) and its line ending (for a last line without one, the ending before it).
+/// Every other byte stays.
+pub fn remove_line(bytes: &[u8], n: u32) -> Result<Vec<u8>, PatchError> {
+    let (u, begin, end) = line_range(bytes, n).ok_or(PatchError::NoSuchLine(n))?;
+    let (len, _) = ending_at(bytes, u, end);
+    let (from, to) = if len > 0 || n == 1 {
+        (begin, end + len)
+    } else {
+        let (_, _, prev_end) = line_range(bytes, n - 1).ok_or(PatchError::NoSuchLine(n))?;
+        (prev_end, end)
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    out.extend_from_slice(bytes.get(..from).ok_or(PatchError::NoSuchLine(n))?);
+    out.extend_from_slice(bytes.get(to..).ok_or(PatchError::NoSuchLine(n))?);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,6 +557,29 @@ mod tests {
             patch_respawn_line(&d, &e),
             Err(PatchError::NotANumber { .. })
         ));
+    }
+
+    #[test]
+    fn insert_and_remove_lines() {
+        for text in ["// head\r\nrespawn3 a\r\nlast", "a\nb\n", "only"] {
+            for bytes in [utf16(text), text.as_bytes().to_vec()] {
+                let lines = text.split('\n').count() as u32;
+                for n in 1..=lines {
+                    let ins = insert_line_after(&bytes, n, "new").unwrap();
+                    assert_eq!(
+                        line_text(&ins, n + 1).as_deref(),
+                        Some("new"),
+                        "{text:?} after {n}"
+                    );
+                    assert_eq!(remove_line(&ins, n + 1).unwrap(), bytes, "{text:?} at {n}");
+                }
+            }
+        }
+        let t = "a\r\nb\r\nc";
+        assert_eq!(remove_line(t.as_bytes(), 2).unwrap(), b"a\r\nc");
+        assert_eq!(remove_line(t.as_bytes(), 3).unwrap(), b"a\r\nb");
+        assert_eq!(remove_line(t.as_bytes(), 1).unwrap(), b"b\r\nc");
+        assert!(insert_line_after(t.as_bytes(), 1, "x\ny").is_err());
     }
 
     #[test]

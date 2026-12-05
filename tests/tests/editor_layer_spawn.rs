@@ -247,3 +247,84 @@ fn raised_terrain_stands_in_game() {
     })
     .unwrap();
 }
+
+/// Round 2: `respawn_add` writes a new Small Aibatt spawn at [`TARGET`] and `npc_add` a second Juria 8 m east of
+/// it, in a layer under `home`; returns the layer's `data/` folder, the monster's prop id and the new NPC's place.
+fn add_spawn_and_npc(home: &Path) -> Result<(PathBuf, u32, [f32; 2])> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let r = call(
+        &t,
+        "respawn_add",
+        json!({"what": "Small Aibatt", "x": TARGET[0], "z": TARGET[1], "count": 8, "half": 10, "save": true}),
+    )?;
+    println!("editor: {}", r["line"]);
+    ensure!(r["saved"]["first_edit"] == true, "not saved: {r}");
+    let prop = r["added"]["index"].as_u64().context("prop")? as u32;
+    let at = [TARGET[0] + 8.0, TARGET[1]];
+    let n = call(
+        &t,
+        "npc_add",
+        json!({"key": "MaFl_Juria", "x": at[0], "z": at[1], "angle": 270, "save": true}),
+    )?;
+    println!("editor: NPC #{} {}", n["id"], n["from"]);
+    ensure!(n.get("saved").is_some(), "not saved: {n}");
+    Ok((layer.data_dir(), prop, at))
+}
+
+#[test]
+fn added_spawn_and_npc_appear_in_game() {
+    let home = tempfile::tempdir().unwrap();
+    let (data, prop, at) = add_spawn_and_npc(home.path()).unwrap();
+    run_test(120, async move {
+        let aibatts = aibatts_at_target(Some(data.clone()), prop).await?;
+        ensure!(aibatts >= 5, "the added respawn did not spawn: {aibatts}");
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(data.display().to_string()),
+            ));
+        })
+        .await?;
+        let mut b = rig.bot(0).await?;
+        b.expect_teleport();
+        gm(
+            &mut b,
+            &format!("teleport 1 {:.0} {:.0}", at[0], at[1] + 10.0),
+            60,
+        )
+        .await?;
+        b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        b.run_frames(120).await?;
+        let jurias: Vec<_> = b
+            .npcs_in_view()
+            .into_iter()
+            .filter(|n| n.key == "MaFl_Juria")
+            .collect();
+        let added = jurias
+            .iter()
+            .find(|n| ((n.pos.x - at[0]).powi(2) + (n.pos.z - at[1]).powi(2)).sqrt() < 0.5);
+        println!(
+            "Jurias in view: {}, the added one: {:?}",
+            jurias.len(),
+            added.map(|n| n.pos)
+        );
+        ensure!(
+            added.is_some(),
+            "the added Juria is not where npc_add put her"
+        );
+        Ok(())
+    })
+    .unwrap();
+}

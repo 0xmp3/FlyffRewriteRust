@@ -159,7 +159,8 @@ pub fn tool_list() -> Value {
             "name": "models",
             "description": "The model catalog of static objects (kind object, mdlObj.inc type obj) or static effects (kind sfx): index, name, the folders it is filed under, the default scale and the model file. `query` filters by name or folder (substring). The index or name is what object_add takes.",
             "inputSchema": {"type": "object", "properties": {
-                "profile": profile_prop(), "kind": kind_prop(),
+                "profile": profile_prop(),
+                "kind": {"type": "string", "enum": ["object", "sfx", "npc", "monster"], "description": "object (default) / sfx: mdlObj models for object_add; npc: character.inc keys for npc_add; monster: movers for respawn_add (filed by level when some respawn spawns them)."},
                 "query": {"type": "string"},
                 "limit": {"type": "integer", "description": "List cap, default 100."}}},
             "annotations": {"readOnlyHint": true},
@@ -224,6 +225,51 @@ pub fn tool_list() -> Value {
                 "angle": {"type": "number", "description": "Yaw in degrees (0 to 360)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "npc_add",
+            "description": "Place a new NPC or ctrl in a world's .dyo: `copy` an existing record of this world by id (an NPC, a door, a chest ...), or name a character.inc `key` (MaFl_Juria): a copy of its first placement in any world, or for a key never placed a new record (its figure's mover, or `mover`). At (x, z), y on the ground unless given, yaw `angle`. Without save=true a dry run. The game server reads it at start.",
+            "inputSchema": {"type": "object", "required": ["x", "z"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "copy": {"type": "integer", "description": "A record id of this world's .dyo to copy."},
+                "key": {"type": "string", "description": "A character.inc key."},
+                "mover": {"type": "integer", "description": "Mover index (MI_*) to use instead of the template's."},
+                "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"},
+                "angle": {"type": "number", "description": "Yaw in degrees."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "npc_delete",
+            "description": "Delete one NPC or ctrl of a world's .dyo by its id (from point, area or find). The later ids move down by one. Without save=true a dry run.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer"},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
+        },
+        {
+            "name": "respawn_add",
+            "description": "Add a respawn (a monster, or kind item) to a world's .rgn: a new line after the last respawn, in the file's own layout (version and tail fields of a respawn of the same file). `what` is the monster's (item's) index or name. Spawn point (x, z), y on the ground unless given; `rect` [x1, z1, x2, z2], or a square of `half` metres around the point (default 20). `count` (default 5), `time` seconds (default 60), `aggressive` (default 0). Without save=true a dry run.",
+            "inputSchema": {"type": "object", "required": ["what", "x", "z"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "kind": {"type": "string", "enum": ["mover", "item"]},
+                "what": {"type": ["string", "integer"]},
+                "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"},
+                "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
+                "half": {"type": "integer"},
+                "count": {"type": "integer"}, "time": {"type": "integer"}, "aggressive": {"type": "integer"},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "respawn_delete",
+            "description": "Delete one respawn of a world's .rgn by its id (from point, area or find). The later ids move down by one. Without save=true a dry run.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer"},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
         },
         {
             "name": "layer",
@@ -478,6 +524,64 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             return Ok(text(crate::world::terrain::terrain_paint(
                 t, profile, &world, &p, save,
             )?));
+        }
+        "npc_add" | "npc_delete" | "respawn_add" | "respawn_delete" => {
+            use crate::world::spawn;
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            let id = || -> Result<usize> {
+                let i = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+                usize::try_from(i).map_err(|_| anyhow!("`id` is negative"))
+            };
+            let out = match name {
+                "npc_delete" => spawn::npc_delete(t, profile, &world, id()?, save)?,
+                "respawn_delete" => spawn::respawn_delete(t, profile, &world, id()?, save)?,
+                "npc_add" => {
+                    let add = spawn::NpcAdd {
+                        copy: opt_int(a, "copy")?
+                            .map(|c| usize::try_from(c).map_err(|_| anyhow!("`copy` is negative")))
+                            .transpose()?,
+                        key: a.get("key").and_then(Value::as_str).map(str::to_owned),
+                        mover: opt_int(a, "mover")?
+                            .map(|m| {
+                                u32::try_from(m).map_err(|_| anyhow!("`mover` is out of range"))
+                            })
+                            .transpose()?,
+                        pos: [num(a, "x")?, num(a, "z")?],
+                        y: opt_num(a, "y"),
+                        angle: opt_num(a, "angle").unwrap_or(0.0),
+                    };
+                    spawn::npc_add(t, profile, &world, &add, save)?
+                }
+                _ => {
+                    let what = match a.get("what") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Number(n)) => n.to_string(),
+                        _ => bail!("`what` (index or name) is required"),
+                    };
+                    let int = |k: &str, d: i64| -> Result<i64> { Ok(opt_int(a, k)?.unwrap_or(d)) };
+                    let add = spawn::RespawnAdd {
+                        kind: a
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("mover")
+                            .to_owned(),
+                        what,
+                        pos: [num(a, "x")?, num(a, "z")?],
+                        y: opt_num(a, "y"),
+                        count: i32::try_from(int("count", 5)?)
+                            .map_err(|_| anyhow!("`count` is out of range"))?,
+                        time_s: u32::try_from(int("time", 60)?)
+                            .map_err(|_| anyhow!("`time` is out of range"))?,
+                        aggressive: i32::try_from(int("aggressive", 0)?)
+                            .map_err(|_| anyhow!("`aggressive` is out of range"))?,
+                        rect: int_array::<4>(a, "rect")?,
+                        half: i32::try_from(int("half", 20)?)
+                            .map_err(|_| anyhow!("`half` is out of range"))?,
+                    };
+                    spawn::respawn_add(t, profile, &world, &add, save)?
+                }
+            };
+            return Ok(text(out));
         }
         "npc_edit" => {
             let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;

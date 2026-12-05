@@ -361,6 +361,7 @@ class EditorPage {
           this.npcDraft = null;
         },
       ),
+      this.deleteButton(n.type === 'ctrl' ? 'Delete ctrl' : 'Delete NPC'),
       el(
         'p',
         { class: 'help' },
@@ -616,6 +617,7 @@ class EditorPage {
           this.draft = null;
         },
       ),
+      this.deleteButton('Delete spawn'),
       el(
         'p',
         { class: 'help' },
@@ -994,6 +996,7 @@ class EditorPage {
   }
 
   private selectNpc(n: Npc): void {
+    this.deleteArmed = false;
     if (n.id !== this.selectedNpc?.id) this.npcDraft = null;
     this.selectedNpc = n;
     this.clearObject();
@@ -1166,7 +1169,7 @@ class EditorPage {
         { class: 'help' },
         changed ? `Changed: ${Object.keys(changes).join(', ')}` : 'No changes.',
       ),
-      this.deleteButton(),
+      this.deleteButton('Delete object'),
       el(
         'p',
         { class: 'help' },
@@ -1178,38 +1181,60 @@ class EditorPage {
     this.props.replaceChildren(...out);
   }
 
-  private deleteButton(): HTMLElement {
+  private deleteButton(label: string): HTMLElement {
     const b = el(
       'button',
       { class: `danger${this.deleteArmed ? ' armed' : ''}` },
-      this.deleteArmed ? 'Click again to delete' : 'Delete object',
+      this.deleteArmed ? 'Click again to delete' : label,
     );
     b.addEventListener('click', () => {
-      void this.deleteObject();
+      void this.deleteSelected();
     });
     return b;
   }
 
-  /** Deletes the selected object: the first call arms, the second deletes (saved at once; undo brings it back). */
-  private async deleteObject(): Promise<void> {
+  /**
+   * Deletes the selected object, NPC / ctrl or spawn: the first call arms, the second deletes (saved at once;
+   * Ctrl+Z brings it back). The app's browser pane allows no confirm().
+   */
+  private async deleteSelected(): Promise<void> {
     const o = this.selectedObj;
-    if (!o) return;
+    const n = this.selectedNpc;
+    const r = this.selected;
+    const what = o
+      ? o.model
+      : n
+        ? `${n.name} (#${String(n.id)})`
+        : r
+          ? `the ${r.what} spawn (#${String(r.id)})`
+          : null;
+    if (!what) return;
     if (!this.deleteArmed) {
       this.deleteArmed = true;
-      this.setStatus(`delete ${o.model}? Press Delete or click the button again`);
+      this.setStatus(`delete ${what}? Press Delete or click the button again`);
       this.renderProps();
       return;
     }
     this.deleteArmed = false;
     try {
-      await this.api.objectDelete(this.worldId, o);
-      this.clearObject();
-      this.objCentre = null;
-      this.setStatus(
-        `deleted ${o.model} (land ${o.land.join('-')}, #${String(o.ordinal)}); Ctrl+Z brings it back`,
-      );
+      if (o) {
+        await this.api.objectDelete(this.worldId, o);
+        this.clearObject();
+        this.objCentre = null;
+        this.world.reload();
+      } else if (n) {
+        await this.api.npcDelete(this.worldId, n.id);
+        this.selectedNpc = null;
+        this.npcDraft = null;
+      } else if (r) {
+        await this.api.respawnDelete(this.worldId, r.id);
+        this.selected = null;
+        this.draft = null;
+      }
+      this.areaCentre = null;
+      this.dirtyOverlay = true;
+      this.setStatus(`deleted ${what}; Ctrl+Z brings it back`);
       void this.refreshLayer();
-      this.world.reload();
       this.renderProps();
     } catch (e) {
       this.setStatus(e instanceof EditorApiError ? e.message : errText(e), true);
@@ -1217,13 +1242,41 @@ class EditorPage {
     }
   }
 
-  /** Places the placer's next model at (x, z), saved at once. */
+  /** Places the placer's next model, NPC or spawn at (x, z), saved at once. */
   private async placeObject(x: number, z: number): Promise<void> {
     const n = this.placer.next();
     if (!n) return;
+    if (n.kind === 'npc' || n.kind === 'monster') {
+      try {
+        const o = this.placer.opts;
+        const out = (
+          n.kind === 'npc'
+            ? await this.api.npcAdd(this.worldId, n.model.key ?? '', x, z, n.angle)
+            : await this.api.respawnAdd(this.worldId, {
+                what: n.model.index,
+                x,
+                z,
+                count: o.count,
+                time: o.time,
+                aggressive: o.aggressive,
+                half: o.half,
+              })
+        ) as { id: number; warnings?: string[] };
+        this.placer.reroll();
+        this.areaCentre = null;
+        const warn = out.warnings?.length ? ` (${out.warnings.join('; ')})` : '';
+        this.setStatus(
+          `added ${n.kind === 'npc' ? 'NPC' : 'spawn'} ${n.model.name} #${String(out.id)} at ${String(x)}, ${String(z)}${warn}; Ctrl+Z undoes`,
+        );
+        void this.refreshLayer();
+      } catch (e) {
+        this.setStatus(e instanceof EditorApiError ? e.message : errText(e), true);
+      }
+      return;
+    }
     try {
       const out = (await this.api.objectAdd(this.worldId, {
-        kind: n.kind,
+        kind: n.kind === 'sfx' ? 'sfx' : 'object',
         model: n.model.index,
         x,
         z,
@@ -1483,6 +1536,7 @@ class EditorPage {
   }
 
   private select(r: Respawn | null): void {
+    this.deleteArmed = false;
     if (r?.id !== this.selected?.id) this.draft = null;
     this.clearObject();
     this.selectedRegion = null;
@@ -1818,8 +1872,8 @@ class EditorPage {
         void this.stepEdit(e.key === 'y' || e.shiftKey ? 'redo' : 'undo');
         return;
       }
-      if (e.key === 'Delete' && this.selectedObj) {
-        void this.deleteObject();
+      if (e.key === 'Delete' && (this.selectedObj ?? this.selectedNpc ?? this.selected)) {
+        void this.deleteSelected();
         return;
       }
       if (e.key === 'Escape') {
@@ -1915,7 +1969,13 @@ class EditorPage {
               : []),
             ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
             ...(this.placer.next() && this.placeAt
-              ? [[this.placeAt[0], this.placeAt[2], 1] as const]
+              ? [
+                  [
+                    this.placeAt[0],
+                    this.placeAt[2],
+                    this.placer.next()?.kind === 'monster' ? this.placer.opts.half : 1,
+                  ] as const,
+                ]
               : []),
           ],
         },
