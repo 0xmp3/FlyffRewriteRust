@@ -11,6 +11,7 @@ pub mod edit;
 pub mod place;
 pub mod query;
 pub mod render;
+pub mod spawn;
 pub mod terrain;
 
 use crate::layer::{DEFAULT_LAYER, EditorLayer};

@@ -69,6 +69,10 @@ fn protocol_answers_initialize_and_lists_the_tools() {
             "terrain_edit",
             "terrain_paint",
             "npc_edit",
+            "npc_add",
+            "npc_delete",
+            "respawn_add",
+            "respawn_delete",
             "layer"
         ]
     );
