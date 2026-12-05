@@ -69,6 +69,9 @@ each NPC and ctrl its `id` (its place in the `.dyo`), the handle of `npc_edit`.
 | Tool | Does |
 | --- | --- |
 | `respawn_edit` | one respawn of a world's `.rgn`: `pos`, `count`, `time` (s), `aggressive`, `rect` `[x1, z1, x2, z2]`. A dry run by default (the line before and after, the values, warnings); `save: true` writes it into the layer. Refused: a rect or position outside the world, a negative count, time 0. Warned: a monster count over the server's cap of 80, a time over a `short`, the position outside the rect |
+| `region_edit` | one region (town, revival point, trigger, portal) of a world's `.rgn`: `pos`, `rect`, `attribute` (`RA_*`, a number or `"0x410"`), `tele_world`, `tele_pos`. Dry run by default; only the changed numbers of the record's first line change (title and description blocks stay). Older `region` / `region2` records (three in v6 WdEvent01) are refused |
+| `object_edit` | one static object of a `.lnd`, named by `land` `[x, z]` and `ordinal` (as `point` / `area detail=full` list them): `pos`, `angle`, `scale`. Only that record's yaw, position and scale bytes change; the object must stay on its land (moving between land files is not done) |
+| `terrain_edit` | a round height brush at `x`, `z`: `radius` (at most 128 m), `mode` raise / lower (`amount` m) / flatten (towards the height `amount`) / smooth, `hardness` 0..1. A vertex on a land edge is written into every land file holding it; each land keeps its own walk / fly flag of the vertex; heights clamped to 0..999; only height bytes change |
 | `npc_edit` | one NPC or ctrl (door, chest, trigger) of a world's `.dyo`: `pos` `[x, y, z]` and / or `angle` (yaw, degrees). Dry run by default (the placement before and after), `save: true` writes it into the layer. Refused: a position outside the world, an unknown id. Only that record's yaw and position bytes change (`flyff_formats::writer::patch_dyo_placement`); the result is parsed again and must differ in exactly those fields |
 | `layer` | `list` the edited files (with the changed-base warning), `revert` one (`path`, e.g. `World/WdMadrigal/WdMadrigal.rgn`) |
 
@@ -90,7 +93,11 @@ of the list, or a search hit) to select it; the right panel shows its values. Ed
 handle to resize, drag inside the rect to move rect and position together, Shift + click to put the position) or in
 the fields; the draft is drawn green. NPCs (pink) and ctrls (cyan) of the `.dyo` stand as posts with a diamond; click
 one (it wins over a rect around it), drag it (it stays on the ground) or Shift + click to put it, set its yaw in the
-panel (step 5). **Check** runs `respawn_edit` as a dry run and shows the line before and after;
+panel (step 5). Regions: the list, or on the ground with "show regions"; the same drags as spawns, fields for the
+flags and the teleport. "show static objects": the objects of a 240 m box as small marks; click, drag (they keep
+their height above the ground), yaw and scale. "terrain brush": a ring follows the mouse, a click is a dry run of one
+stroke, then Save. Objects and terrain show their new state in 3D only after a game server restart (the renderer
+reads the files from the game server); the marks and rings show the edit before that. **Check** runs `respawn_edit` as a dry run and shows the line before and after;
 **Save to layer** writes it; the layer list on the left reverts a file. Camera: left drag pans, right drag turns,
 wheel zooms, WASD / arrows, Q / E. The address keeps `#<profile>/<world>/<x>/<z>`.
 
@@ -149,8 +156,14 @@ cargo test --profile fasttest -p flyff-editor -- --nocapture
 
 - `tests/rgn_edit.rs`: every respawn of both data sets (v6 852, V15 1579) written whole and patched in place parses
   back to the edit; the loop (dry run, save, reload, revert) on a temporary layer.
+- `tests/region_edit.rs`: every region3 record of both data sets (v6 78, V15 190) patched in five fields parses back
+  to the edit; the loop on a temporary layer.
+- `tests/object_edit.rs`: every static object of both data sets (v6 31 698, V15 68 987) turned, moved and scaled
+  parses back with no other byte changed; the loop (the Flaris rock; its collision moves along).
+- `tests/terrain_edit.rs`: the brush rules; a raise on a corner of four lands (same height in all four, flags kept,
+  only height bytes), revert.
 - `tests/dyo_edit.rs`: every record of every `.dyo` of both data sets (v6 193, V15 274) moved and turned in place
   parses back to exactly that with no other byte changed; the `npc_edit` loop on a temporary layer (Juria).
 - `tests/tests/editor_layer_spawn.rs` (crate `flyff-e2e`, needs `FLYFF_RESOURCE` too): the edit reaches the game. A
   v6 server with `paths.editor_dir` on a temporary layer spawns the moved respawn; without it, nothing there. Juria
-  moved 20 m with `npc_edit` stands there in game.
+  moved 20 m with `npc_edit` stands there in game; a bot stands 5 m higher on a corner raised with `terrain_edit`.

@@ -1,5 +1,5 @@
 //! The MCP side: JSON-RPC 2.0 over stdio, one message per line (the `stdio` transport of the Model Context
-//! Protocol). Tools only: the view tools read; `respawn_edit`, `npc_edit` and `layer` change the editor layer (never the
+//! Protocol). Tools only: the view tools read; `respawn_edit`, `region_edit`, `npc_edit`, `object_edit`, `terrain_edit` and `layer` change the editor layer (never the
 //! original data), each edit first as a dry run with a diff.
 
 use crate::WorldTools;
@@ -109,6 +109,46 @@ pub fn tool_list() -> Value {
                 "time": {"type": "integer", "description": "Respawn time in seconds."},
                 "aggressive": {"type": "integer", "description": "How many of them attack first (m_nMaxAttackNum)."},
                 "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "Spawn area [x1, z1, x2, z2] in world metres."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "region_edit",
+            "description": "Change one region (town, revival point, trigger, portal ...) of a world's .rgn: its spawn position, rect, attribute flags (RA_*) or teleport target. `id` is the region's id from point, area or find. Without save=true it is a dry run: the record's line before and after, the values and warnings; nothing is written. With save=true the file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only the changed numbers of the record's first line change; the title and description blocks stay. Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "required": ["id"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "id": {"type": "integer", "description": "The region's id (its place among the .rgn's regions) from point, area or find."},
+                "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres: the point a revival region puts the player."},
+                "rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4, "description": "[x1, z1, x2, z2] world metres."},
+                "attribute": {"description": "RA_* flags: a number or a hex string such as \"0x410\"."},
+                "tele_world": {"type": "integer", "description": "Portal destination world id (0 = not a portal)."},
+                "tele_pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "Portal destination [x, y, z]."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "object_edit",
+            "description": "Move, turn or scale one static object (tree, rock, house, fence ...) of a world's .lnd land files. The object is named by its `land` [x, z] and `ordinal`, as point and area (detail=full) list them. Without save=true it is a dry run (the placement before and after); with save=true the land file goes to the profile's editor layer (the original data never changes; the replaced version is kept under history/). Only that record's yaw, position and scale bytes change. The object must stay on its land. Restart the game server to see it in game (its collision moves with it).",
+            "inputSchema": {"type": "object", "required": ["land", "ordinal"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "land": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[land_x, land_z] from point or area."},
+                "ordinal": {"type": "integer", "description": "The object's place in its land's object table, from point or area."},
+                "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres."},
+                "angle": {"type": "number", "description": "Yaw in degrees."},
+                "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] scale factors (above 0)."},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "terrain_edit",
+            "description": "A round terrain height brush at (x, z): mode raise / lower (by `amount` metres at full weight), flatten (towards the height `amount`) or smooth (towards the 3 x 3 average). `radius` metres (at most 128); `hardness` 0..1 is the part of the radius at full weight, the weight falls to 0 at the rim (default 0.5). Edge vertices shared by two or four land files get the same value in each; the walk / fly attribute of each vertex stays; heights are clamped to 0..999. Without save=true it is a dry run (vertices changed, lands, the change range, the centre before and after); with save=true each touched land file goes to the editor layer. Restart the game server to see it in game.",
+            "inputSchema": {"type": "object", "required": ["x", "z", "radius", "mode"], "properties": {
+                "profile": profile_prop(), "world": world_prop(),
+                "x": {"type": "number"}, "z": {"type": "number"},
+                "radius": {"type": "number", "description": "Metres, at most 128."},
+                "mode": {"type": "string", "enum": ["raise", "lower", "flatten", "smooth"]},
+                "amount": {"type": "number", "description": "Metres for raise / lower (0 to 100), the target height for flatten."},
+                "hardness": {"type": "number", "description": "0..1, default 0.5."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
         },
@@ -238,6 +278,90 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
             return Ok(text(edit::respawn_edit(t, profile, &world, id, &e, save)?));
+        }
+        "region_edit" => {
+            let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;
+            let id = usize::try_from(id).map_err(|_| anyhow!("`id` is negative"))?;
+            let attribute = match a.get("attribute") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(t)) => {
+                    let h = t.trim();
+                    let v = match h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")) {
+                        Some(x) => u32::from_str_radix(x, 16),
+                        None => h.parse::<u32>(),
+                    };
+                    Some(v.map_err(|_| anyhow!("`attribute` {t:?} is not a number"))?)
+                }
+                Some(v) => Some(
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| anyhow!("`attribute` is not a 32-bit number"))?,
+                ),
+            };
+            let e = edit::RegionEdit {
+                pos: if a.get("pos").is_some() {
+                    Some(vec3(a, "pos")?)
+                } else {
+                    None
+                },
+                rect: int_array::<4>(a, "rect")?,
+                attribute,
+                tele_world: opt_int(a, "tele_world")?
+                    .map(|v| u32::try_from(v).map_err(|_| anyhow!("`tele_world` is out of range")))
+                    .transpose()?,
+                tele_pos: if a.get("tele_pos").is_some() {
+                    Some(vec3(a, "tele_pos")?)
+                } else {
+                    None
+                },
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(edit::region_edit(t, profile, &world, id, &e, save)?));
+        }
+        "object_edit" => {
+            let land =
+                int_array::<2>(a, "land")?.ok_or_else(|| anyhow!("`land` [x, z] is required"))?;
+            let land = (
+                u16::try_from(land[0]).map_err(|_| anyhow!("`land` is out of range"))?,
+                u16::try_from(land[1]).map_err(|_| anyhow!("`land` is out of range"))?,
+            );
+            let ordinal = opt_int(a, "ordinal")?.ok_or_else(|| anyhow!("`ordinal` is required"))?;
+            let ordinal = usize::try_from(ordinal).map_err(|_| anyhow!("`ordinal` is negative"))?;
+            let e = edit::ObjectEdit {
+                pos: if a.get("pos").is_some() {
+                    Some(vec3(a, "pos")?)
+                } else {
+                    None
+                },
+                angle: opt_num(a, "angle"),
+                scale: if a.get("scale").is_some() {
+                    Some(vec3(a, "scale")?)
+                } else {
+                    None
+                },
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(edit::object_edit(
+                t, profile, &world, land, ordinal, e, save,
+            )?));
+        }
+        "terrain_edit" => {
+            let mode = a
+                .get("mode")
+                .and_then(Value::as_str)
+                .ok_or_else(|| anyhow!("`mode` is required"))?;
+            let b = crate::world::terrain::Brush {
+                x: num(a, "x")?,
+                z: num(a, "z")?,
+                radius: num(a, "radius")?,
+                mode: crate::world::terrain::BrushMode::parse(mode)?,
+                amount: opt_num(a, "amount").unwrap_or(0.0),
+                hardness: opt_num(a, "hardness").unwrap_or(0.5),
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::terrain::terrain_edit(
+                t, profile, &world, &b, save,
+            )?));
         }
         "npc_edit" => {
             let id = opt_int(a, "id")?.ok_or_else(|| anyhow!("`id` is required"))?;

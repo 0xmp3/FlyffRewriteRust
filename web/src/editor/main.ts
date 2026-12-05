@@ -16,7 +16,10 @@ import {
   EditorApiError,
   type Npc,
   type NpcChange,
+  type ObjectChange,
+  type StaticObject,
   type Profile,
+  type RegionChange,
   type Region,
   type Respawn,
   type RespawnChange,
@@ -34,6 +37,14 @@ import {
   type Rect,
 } from './pick';
 import { startWorld, type EditorWorld } from './world';
+
+interface RegionDraft {
+  rect: [number, number, number, number];
+  pos: [number, number, number];
+  attribute: string;
+  teleWorld: number;
+  telePos: [number, number, number];
+}
 
 interface Draft {
   rect: [number, number, number, number];
@@ -53,6 +64,7 @@ type Drag =
       pos: readonly [number, number, number];
     }
   | { kind: 'npc'; dx: number; dz: number }
+  | { kind: 'obj'; dx: number; dz: number; above: number }
   | { kind: 'pan'; lastX: number; lastY: number; moved: boolean }
   | { kind: 'turn'; lastX: number; lastY: number };
 
@@ -90,6 +102,22 @@ class EditorPage {
   private npcs: Npc[] = [];
   private selectedNpc: Npc | null = null;
   private npcDraft: { pos: [number, number, number]; angle: number } | null = null;
+  private selectedRegion: Region | null = null;
+  private brushOn = false;
+  private readonly brush = { mode: 'raise', radius: 12, amount: 2, hardness: 0.5 };
+  private brushAt: [number, number] | null = null;
+  private brushPending: [number, number] | null = null;
+  private showObjects = false;
+  private objects: StaticObject[] = [];
+  private objCentre: [number, number] | null = null;
+  private objBusy = false;
+  private selectedObj: StaticObject | null = null;
+  private objDraft: {
+    pos: [number, number, number];
+    angle: number;
+    scale: [number, number, number];
+  } | null = null;
+  private regionDraft: RegionDraft | null = null;
   private drag: Drag | null = null;
   private dirtyOverlay = true;
   private lastDrape = 0;
@@ -102,6 +130,7 @@ class EditorPage {
   private readonly status = el('div', { class: 'status' });
   private readonly list = el('div', { class: 'list' });
   private readonly npcList = el('div', { class: 'list' });
+  private readonly regionList = el('div', { class: 'list' });
   private readonly props = el('div', { class: 'props' });
   private readonly layerBox = el('div', { class: 'layer' });
   private readonly worldSelect = el('select');
@@ -142,6 +171,16 @@ class EditorPage {
     this.findInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') void this.find(this.findInput.value);
     });
+    const objectsBox = el('input', { type: 'checkbox' });
+    objectsBox.addEventListener('change', () => {
+      this.showObjects = objectsBox.checked;
+      this.objCentre = null;
+      if (!this.showObjects) {
+        this.objects = [];
+        this.clearObject();
+      }
+      this.dirtyOverlay = true;
+    });
     const regions = el('input', { type: 'checkbox' });
     regions.addEventListener('change', () => {
       this.showRegions = regions.checked;
@@ -155,10 +194,14 @@ class EditorPage {
       this.findInput,
       this.findOut,
       el('label', { class: 'check' }, regions, ' show regions'),
+      el('label', { class: 'check' }, objectsBox, ' show static objects (edit them)'),
+      this.brushPanel(),
       el('h2', {}, 'Respawns around the view'),
       this.list,
       el('h2', {}, 'NPCs and ctrls around the view'),
       this.npcList,
+      el('h2', {}, 'Regions around the view'),
+      this.regionList,
       el('h2', {}, 'Editor layer'),
       this.layerBox,
       el(
@@ -216,6 +259,23 @@ class EditorPage {
       }),
     );
     if (npcs.length === 0) this.npcList.append(el('p', { class: 'help' }, 'none here'));
+    this.regionList.replaceChildren(
+      ...this.regions.map((g) => {
+        const row = el(
+          'button',
+          { class: `row region${g.id === this.selectedRegion?.id ? ' sel' : ''}` },
+          `${g.kind}${g.title ? ` ${g.title}` : g.key ? ` ${g.key}` : ''}`,
+          el('span', { class: 'id' }, `#${String(g.id)}`),
+        );
+        row.addEventListener('click', () => {
+          this.selectRegion(g);
+          const n = normRect(g.rect);
+          this.cam.moveTo((n[0] + n[2]) / 2, (n[1] + n[3]) / 2);
+        });
+        return row;
+      }),
+    );
+    if (this.regions.length === 0) this.regionList.append(el('p', { class: 'help' }, 'none here'));
   }
 
   /** The edit buttons of the right panel: `changed` enables them. */
@@ -298,7 +358,118 @@ class EditorPage {
     this.props.replaceChildren(...out);
   }
 
+  private brushPanel(): HTMLElement {
+    const on = el('input', { type: 'checkbox' });
+    on.addEventListener('change', () => {
+      this.brushOn = on.checked;
+      this.brushAt = null;
+      this.brushPending = null;
+      this.dirtyOverlay = true;
+      this.renderProps();
+    });
+    const mode = el('select');
+    for (const m of ['raise', 'lower', 'flatten', 'smooth'])
+      mode.append(el('option', { value: m }, m));
+    mode.addEventListener('change', () => {
+      this.brush.mode = mode.value;
+    });
+    const num = (
+      label: string,
+      key: 'radius' | 'amount' | 'hardness',
+      step: string,
+    ): HTMLElement => {
+      const i = el('input', { type: 'number', step, value: String(this.brush[key]) });
+      i.addEventListener('change', () => {
+        const v = Number(i.value);
+        if (Number.isFinite(v)) this.brush[key] = v;
+        this.dirtyOverlay = true;
+      });
+      return el('label', {}, el('span', {}, label), i);
+    };
+    return el(
+      'div',
+      { class: 'brush' },
+      el('label', { class: 'check' }, on, ' terrain brush (click to try a stroke)'),
+      el('label', {}, el('span', {}, 'mode'), mode),
+      num('radius (m)', 'radius', '1'),
+      num('amount (m; flatten: height)', 'amount', '0.5'),
+      num('hardness (0..1)', 'hardness', '0.1'),
+    );
+  }
+
+  private brushArgs(at: [number, number]): {
+    x: number;
+    z: number;
+    radius: number;
+    mode: string;
+    amount: number;
+    hardness: number;
+  } {
+    return { x: Math.round(at[0] * 10) / 10, z: Math.round(at[1] * 10) / 10, ...this.brush };
+  }
+
+  private async brushStroke(at: [number, number], save: boolean): Promise<void> {
+    this.brushPending = at;
+    this.dirtyOverlay = true;
+    let out: unknown;
+    let error: string | undefined;
+    try {
+      out = await this.api.terrainEdit(this.worldId, this.brushArgs(at), save);
+      if (save) {
+        this.brushPending = null;
+        this.setStatus(
+          'saved the stroke to the editor layer; the 3D ground changes after a game server restart',
+        );
+        void this.refreshLayer();
+      }
+    } catch (e) {
+      error = e instanceof EditorApiError ? e.message : errText(e);
+    }
+    const save2 = el('button', { class: 'primary' }, 'Save this stroke');
+    save2.addEventListener('click', () => void this.brushStroke(at, true));
+    const drop = el('button', {}, 'Discard');
+    drop.addEventListener('click', () => {
+      this.brushPending = null;
+      this.dirtyOverlay = true;
+      this.renderProps();
+    });
+    save2.toggleAttribute('disabled', save || error !== undefined);
+    const nodes: Node[] = [
+      el('h2', {}, `Terrain ${this.brush.mode}`),
+      el(
+        'p',
+        { class: 'meta' },
+        `at ${String(this.brushArgs(at).x)}, ${String(this.brushArgs(at).z)} · radius ${String(this.brush.radius)} m`,
+      ),
+      el('div', { class: 'buttons' }, save2, drop),
+    ];
+    if (error) nodes.push(el('pre', { class: 'error' }, error));
+    if (out !== undefined) nodes.push(el('pre', { class: 'diff' }, JSON.stringify(out, null, 2)));
+    this.props.replaceChildren(...nodes);
+  }
+
   private renderProps(diff?: unknown, error?: string): void {
+    if (this.brushOn && !this.brushPending) {
+      this.props.replaceChildren(
+        el('h2', {}, 'Terrain brush'),
+        el(
+          'p',
+          { class: 'help' },
+          'Click the ground: a dry run of one stroke shows here, then Save writes it to the layer. ' +
+            'Edge vertices of neighbouring lands change together; walk / fly flags stay. The 3D ground ' +
+            'changes after a game server restart.',
+        ),
+      );
+      return;
+    }
+    if (this.selectedObj) {
+      this.renderObjectProps(this.selectedObj, diff, error);
+      return;
+    }
+    if (this.selectedRegion) {
+      this.renderRegionProps(this.selectedRegion, diff, error);
+      return;
+    }
     if (this.selectedNpc) {
       this.renderNpcProps(this.selectedNpc, diff, error);
       return;
@@ -529,6 +700,11 @@ class EditorPage {
     this.draft = null;
     this.selectedNpc = null;
     this.npcDraft = null;
+    this.selectedRegion = null;
+    this.regionDraft = null;
+    this.clearObject();
+    this.objects = [];
+    this.objCentre = null;
     this.npcs = [];
     this.findOut.replaceChildren();
     this.respawns = [];
@@ -581,6 +757,9 @@ class EditorPage {
   private selectNpc(n: Npc): void {
     if (n.id !== this.selectedNpc?.id) this.npcDraft = null;
     this.selectedNpc = n;
+    this.clearObject();
+    this.selectedRegion = null;
+    this.regionDraft = null;
     this.selected = null;
     this.draft = null;
     this.dirtyOverlay = true;
@@ -609,8 +788,369 @@ class EditorPage {
     }
   }
 
+  private objKey(o: StaticObject): string {
+    return `${String(o.land[0])}-${String(o.land[1])}:${String(o.ordinal)}`;
+  }
+
+  private clearObject(): void {
+    this.selectedObj = null;
+    this.objDraft = null;
+  }
+
+  private objChanges(): ObjectChange {
+    const o = this.selectedObj;
+    const d = this.objDraft;
+    if (!o || !d) return {};
+    const c: ObjectChange = {};
+    if (d.pos.some((v, i) => Math.abs(v - (o.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
+    if (Math.abs(d.angle - o.angle) > 0.005) c.angle = d.angle;
+    if (d.scale.some((v, i) => Math.abs(v - (o.scale[i] ?? 0)) > 0.0005)) c.scale = [...d.scale];
+    return c;
+  }
+
+  private selectObject(o: StaticObject): void {
+    if (this.selectedObj && this.objKey(o) !== this.objKey(this.selectedObj)) this.objDraft = null;
+    this.selectedObj = o;
+    this.selected = null;
+    this.draft = null;
+    this.selectedNpc = null;
+    this.npcDraft = null;
+    this.selectedRegion = null;
+    this.regionDraft = null;
+    this.dirtyOverlay = true;
+    this.renderList();
+    this.renderProps();
+  }
+
+  private async submitObject(save: boolean): Promise<void> {
+    const o = this.selectedObj;
+    if (!o) return;
+    const c = this.objChanges();
+    if (Object.keys(c).length === 0) return;
+    try {
+      const out = await this.api.objectEdit(this.worldId, o, c, save);
+      if (save) {
+        this.objDraft = null;
+        this.objCentre = null;
+        this.setStatus(
+          `saved ${o.model} (land ${o.land.join('-')}, #${String(o.ordinal)}) to the editor layer; ` +
+            'the 3D view shows the old place until the game server restarts',
+        );
+        void this.refreshLayer();
+      }
+      this.renderProps(out);
+    } catch (e) {
+      this.renderProps(undefined, e instanceof EditorApiError ? e.message : errText(e));
+    }
+  }
+
+  private renderObjectProps(o: StaticObject, diff?: unknown, error?: string): void {
+    const d = this.objDraft ?? {
+      pos: [...o.pos] as [number, number, number],
+      angle: o.angle,
+      scale: [...o.scale] as [number, number, number],
+    };
+    const num = (
+      label: string,
+      value: number,
+      set: (v: number) => void,
+      step = '0.01',
+    ): HTMLElement => {
+      const input = el('input', {
+        type: 'number',
+        step,
+        value: String(Math.round(value * 1000) / 1000),
+      });
+      input.addEventListener('change', () => {
+        const v = Number(input.value);
+        if (!Number.isFinite(v)) return;
+        this.objDraft ??= { pos: [...o.pos], angle: o.angle, scale: [...o.scale] };
+        set(v);
+        this.dirtyOverlay = true;
+        this.renderProps();
+      });
+      return el('label', {}, el('span', {}, label), input);
+    };
+    const changes = this.objChanges();
+    const changed = Object.keys(changes).length > 0;
+    const out: Node[] = [
+      el('h2', {}, o.model),
+      el(
+        'p',
+        { class: 'meta' },
+        `static object · land ${o.land.join('-')} · #${String(o.ordinal)}`,
+      ),
+      el('h3', {}, 'Position'),
+      el(
+        'div',
+        { class: 'grid3' },
+        ...(['x', 'y', 'z'] as const).map((label, i) =>
+          num(label, d.pos[i] ?? 0, (v) => {
+            if (this.objDraft) this.objDraft.pos[i] = v;
+          }),
+        ),
+      ),
+      num(
+        'yaw (degrees)',
+        d.angle,
+        (v) => {
+          if (this.objDraft) this.objDraft.angle = v;
+        },
+        '1',
+      ),
+      el('h3', {}, 'Scale'),
+      el(
+        'div',
+        { class: 'grid3' },
+        ...(['x', 'y', 'z'] as const).map((label, i) =>
+          num(
+            label,
+            d.scale[i] ?? 1,
+            (v) => {
+              if (this.objDraft) this.objDraft.scale[i] = v;
+            },
+            '0.05',
+          ),
+        ),
+      ),
+      this.editButtons(
+        changed,
+        (save) => this.submitObject(save),
+        () => {
+          this.objDraft = null;
+        },
+      ),
+      el(
+        'p',
+        { class: 'help' },
+        changed ? `Changed: ${Object.keys(changes).join(', ')}` : 'No changes.',
+      ),
+      el(
+        'p',
+        { class: 'help' },
+        'The object stays on its land (a land is 512 m on Madrigal). The 3D model moves after a restart of the game server; the green mark shows the new place.',
+      ),
+    ];
+    if (error) out.push(el('pre', { class: 'error' }, error));
+    if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
+    this.props.replaceChildren(...out);
+  }
+
+  private async loadObjects(): Promise<void> {
+    if (!this.showObjects || this.objBusy) return;
+    const [x, , z] = this.cam.target;
+    if (this.objCentre && Math.hypot(this.objCentre[0] - x, this.objCentre[1] - z) < 40) return;
+    this.objBusy = true;
+    const centre: [number, number] = [x, z];
+    try {
+      this.objects = await this.api.objects(
+        this.worldId,
+        [x - 120, z - 120, x + 120, z + 120],
+        600,
+      );
+      this.objCentre = centre;
+      if (this.selectedObj) {
+        const k = this.objKey(this.selectedObj);
+        this.selectedObj = this.objects.find((o) => this.objKey(o) === k) ?? this.selectedObj;
+      }
+      this.dirtyOverlay = true;
+      if (!this.objDraft && this.selectedObj) this.renderProps();
+    } catch (e) {
+      this.setStatus(errText(e), true);
+      this.objCentre = centre;
+    } finally {
+      this.objBusy = false;
+    }
+  }
+
+  private regionDraftOf(g: Region): RegionDraft {
+    return {
+      rect: [...normRect(g.rect)],
+      pos: [g.pos[0], g.pos[1], g.pos[2]],
+      attribute: g.attribute ?? '0x0',
+      teleWorld: g.teleport?.world ?? 0,
+      telePos: g.teleport ? [g.teleport.pos[0], g.teleport.pos[1], g.teleport.pos[2]] : [0, 0, 0],
+    };
+  }
+
+  /** The rect of the selected respawn or region (its draft's when edited), or `null`. */
+  private selectedRect(): Rect | null {
+    if (this.selectedRegion) return this.regionDraft?.rect ?? this.selectedRegion.rect;
+    if (this.selected) return this.draft?.rect ?? this.selected.rect;
+    return null;
+  }
+
+  /** The draft of the selected respawn or region (with `create`, made on first use). */
+  private rectDraft(
+    create: boolean,
+  ): { rect: [number, number, number, number]; pos: [number, number, number] } | null {
+    if (this.selectedRegion) {
+      if (create) this.regionDraft ??= this.regionDraftOf(this.selectedRegion);
+      return this.regionDraft;
+    }
+    if (create) this.ensureDraft();
+    return this.draft;
+  }
+
+  private regionChanges(): RegionChange {
+    const g = this.selectedRegion;
+    const d = this.regionDraft;
+    if (!g || !d) return {};
+    const o = this.regionDraftOf(g);
+    const c: RegionChange = {};
+    if (d.rect.some((v, i) => v !== o.rect[i])) c.rect = [...d.rect];
+    if (d.pos.some((v, i) => Math.abs(v - (o.pos[i] ?? 0)) > 0.005)) c.pos = [...d.pos];
+    if (parseInt(d.attribute, 16) !== parseInt(o.attribute, 16)) c.attribute = d.attribute;
+    if (d.teleWorld !== o.teleWorld) c.tele_world = d.teleWorld;
+    if (d.telePos.some((v, i) => Math.abs(v - (o.telePos[i] ?? 0)) > 0.005))
+      c.tele_pos = [...d.telePos];
+    return c;
+  }
+
+  private selectRegion(g: Region): void {
+    if (g.id !== this.selectedRegion?.id) this.regionDraft = null;
+    this.selectedRegion = g;
+    this.clearObject();
+    this.selected = null;
+    this.draft = null;
+    this.selectedNpc = null;
+    this.npcDraft = null;
+    this.dirtyOverlay = true;
+    this.renderList();
+    this.renderProps();
+  }
+
+  private async submitRegion(save: boolean): Promise<void> {
+    const g = this.selectedRegion;
+    if (!g) return;
+    const c = this.regionChanges();
+    if (Object.keys(c).length === 0) return;
+    try {
+      const out = await this.api.regionEdit(this.worldId, g.id, c, save);
+      if (save) {
+        this.regionDraft = null;
+        this.areaCentre = null;
+        this.setStatus(
+          `saved region #${String(g.id)} to the editor layer; restart the game server to see it in game`,
+        );
+        void this.refreshLayer();
+      }
+      this.renderProps(out);
+    } catch (e) {
+      this.renderProps(undefined, e instanceof EditorApiError ? e.message : errText(e));
+    }
+  }
+
+  private renderRegionProps(g: Region, diff?: unknown, error?: string): void {
+    const d = this.regionDraft ?? this.regionDraftOf(g);
+    const field = (
+      label: string,
+      value: string,
+      set: (v: string) => void,
+      type = 'number',
+      step = '1',
+    ): HTMLElement => {
+      const input = el('input', { type, step, value });
+      input.addEventListener('change', () => {
+        this.regionDraft ??= this.regionDraftOf(g);
+        set(input.value);
+        this.dirtyOverlay = true;
+        this.renderProps();
+      });
+      return el('label', {}, el('span', {}, label), input);
+    };
+    const num = (v: string): number | null =>
+      Number.isFinite(Number(v)) && v.trim() !== '' ? Number(v) : null;
+    const changes = this.regionChanges();
+    const changed = Object.keys(changes).length > 0;
+    const out: Node[] = [
+      el('h2', {}, g.title ?? g.key ?? g.kind),
+      el(
+        'p',
+        { class: 'meta' },
+        `region #${String(g.id)} · ${g.kind}${g.key ? ` · key ${g.key}` : ''}`,
+      ),
+      el('h3', {}, 'Rect'),
+      el(
+        'div',
+        { class: 'grid4' },
+        ...(['x1', 'z1', 'x2', 'z2'] as const).map((label, i) =>
+          field(label, String(d.rect[i] ?? 0), (v) => {
+            const n = num(v);
+            if (this.regionDraft && n !== null) this.regionDraft.rect[i] = Math.round(n);
+          }),
+        ),
+      ),
+      el('h3', {}, 'Position (revival point)'),
+      el(
+        'div',
+        { class: 'grid3' },
+        ...(['x', 'y', 'z'] as const).map((label, i) =>
+          field(
+            label,
+            String(Math.round((d.pos[i] ?? 0) * 100) / 100),
+            (v) => {
+              const n = num(v);
+              if (this.regionDraft && n !== null) this.regionDraft.pos[i] = n;
+            },
+            'number',
+            '0.01',
+          ),
+        ),
+      ),
+      field(
+        'attribute (RA_*, hex)',
+        d.attribute,
+        (v) => {
+          if (this.regionDraft && /^0x[0-9a-f]+$/i.test(v.trim()))
+            this.regionDraft.attribute = v.trim();
+        },
+        'text',
+      ),
+      el('h3', {}, 'Teleport (portal)'),
+      field('world (0 = none)', String(d.teleWorld), (v) => {
+        const n = num(v);
+        if (this.regionDraft && n !== null) this.regionDraft.teleWorld = Math.round(n);
+      }),
+      el(
+        'div',
+        { class: 'grid3' },
+        ...(['x', 'y', 'z'] as const).map((label, i) =>
+          field(
+            label,
+            String(Math.round((d.telePos[i] ?? 0) * 100) / 100),
+            (v) => {
+              const n = num(v);
+              if (this.regionDraft && n !== null) this.regionDraft.telePos[i] = n;
+            },
+            'number',
+            '0.01',
+          ),
+        ),
+      ),
+      this.editButtons(
+        changed,
+        (save) => this.submitRegion(save),
+        () => {
+          this.regionDraft = null;
+        },
+      ),
+      el(
+        'p',
+        { class: 'help' },
+        changed ? `Changed: ${Object.keys(changes).join(', ')}` : 'No changes.',
+      ),
+    ];
+    if (error) out.push(el('pre', { class: 'error' }, error));
+    if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
+    this.props.replaceChildren(...out);
+  }
+
   private select(r: Respawn | null): void {
     if (r?.id !== this.selected?.id) this.draft = null;
+    this.clearObject();
+    this.selectedRegion = null;
+    this.regionDraft = null;
     this.selectedNpc = null;
     this.npcDraft = null;
     this.selected = r;
@@ -661,6 +1201,10 @@ class EditorPage {
       this.respawns = out.respawns;
       this.regions = out.regions;
       this.npcs = out.npcs;
+      if (this.selectedRegion) {
+        const id = this.selectedRegion.id;
+        this.selectedRegion = this.regions.find((g) => g.id === id) ?? this.selectedRegion;
+      }
       if (this.selectedNpc) {
         const id = this.selectedNpc.id;
         this.selectedNpc = this.npcs.find((n) => n.id === id) ?? this.selectedNpc;
@@ -671,7 +1215,7 @@ class EditorPage {
       }
       this.dirtyOverlay = true;
       this.renderList();
-      if (!this.draft && !this.npcDraft) this.renderProps();
+      if (!this.draft && !this.npcDraft && !this.regionDraft) this.renderProps();
     } catch (e) {
       this.setStatus(errText(e), true);
       this.areaCentre = centre; // do not hammer a program that is down
@@ -718,6 +1262,31 @@ class EditorPage {
       }
       if (e.button !== 0) return;
       const g = this.groundAt(e);
+      if (this.brushOn) {
+        if (g) void this.brushStroke([g[0], g[2]], false);
+        return;
+      }
+      const so = this.selectedObj;
+      if (g && so) {
+        const at = this.objDraft?.pos ?? so.pos;
+        this.objDraft ??= { pos: [...so.pos], angle: so.angle, scale: [...so.scale] };
+        const above = at[1] - this.world.height(at[0], at[2]);
+        if (e.shiftKey) {
+          this.objDraft.pos = [g[0], g[1] + above, g[2]].map((v) => Math.round(v * 100) / 100) as [
+            number,
+            number,
+            number,
+          ];
+          this.dirtyOverlay = true;
+          this.renderProps();
+          return;
+        }
+        if (Math.hypot(g[0] - at[0], g[2] - at[2]) <= this.handleSize() * 1.6) {
+          this.drag = { kind: 'obj', dx: at[0] - g[0], dz: at[2] - g[2], above };
+          return;
+        }
+        if (Object.keys(this.objChanges()).length === 0) this.objDraft = null;
+      }
       const n = this.selectedNpc;
       if (g && n) {
         const at = this.npcDraft?.pos ?? n.pos;
@@ -738,15 +1307,15 @@ class EditorPage {
           return;
         }
       }
-      if (g && this.selected) {
-        const rect = this.draft?.rect ?? this.selected.rect;
+      const rect = this.selectedRect();
+      if (g && rect) {
         if (e.shiftKey) {
-          this.ensureDraft();
-          if (this.draft)
-            this.draft.pos = [
-              Math.round(g[0] * 100) / 100,
-              Math.round(g[1] * 100) / 100,
-              Math.round(g[2] * 100) / 100,
+          const d = this.rectDraft(true);
+          if (d)
+            d.pos = [g[0], g[1], g[2]].map((v) => Math.round(v * 100) / 100) as [
+              number,
+              number,
+              number,
             ];
           this.dirtyOverlay = true;
           this.renderProps();
@@ -754,14 +1323,13 @@ class EditorPage {
         }
         const corner = pickCorner(rect, g[0], g[2], this.handleSize() * 1.6);
         if (corner >= 0) {
-          this.ensureDraft();
+          this.rectDraft(true);
           this.drag = { kind: 'corner', corner };
           return;
         }
         const inside = normRect(rect);
         if (g[0] >= inside[0] && g[0] <= inside[2] && g[2] >= inside[1] && g[2] <= inside[3]) {
-          this.ensureDraft();
-          const d = this.draft;
+          const d = this.rectDraft(true);
           if (d)
             this.drag = {
               kind: 'move',
@@ -777,7 +1345,14 @@ class EditorPage {
     });
     window.addEventListener('mousemove', (e) => {
       const d = this.drag;
-      if (!d) return;
+      if (!d) {
+        if (this.brushOn && e.target === this.canvas) {
+          const g = this.groundAt(e);
+          this.brushAt = g ? [g[0], g[2]] : null;
+          this.dirtyOverlay = true;
+        }
+        return;
+      }
       if (d.kind === 'turn') {
         this.cam.rotate((e.clientX - d.lastX) * 0.3, (e.clientY - d.lastY) * 0.3);
         d.lastX = e.clientX;
@@ -790,6 +1365,14 @@ class EditorPage {
         this.cam.pan(-dx * k, dy * k);
         d.lastX = e.clientX;
         d.lastY = e.clientY;
+      } else if (d.kind === 'obj') {
+        const g = this.groundAt(e);
+        if (g && this.objDraft) {
+          const x = Math.round((g[0] + d.dx) * 100) / 100;
+          const z = Math.round((g[2] + d.dz) * 100) / 100;
+          this.objDraft.pos = [x, Math.round((this.world.height(x, z) + d.above) * 100) / 100, z];
+          this.dirtyOverlay = true;
+        }
       } else if (d.kind === 'npc') {
         const g = this.groundAt(e);
         if (g && this.npcDraft) {
@@ -800,17 +1383,19 @@ class EditorPage {
         }
       } else if (d.kind === 'corner') {
         const g = this.groundAt(e);
-        if (g && this.draft) {
-          this.draft.rect = moveCorner(this.draft.rect, d.corner, g[0], g[2]);
+        const rd = this.rectDraft(false);
+        if (g && rd) {
+          rd.rect = moveCorner(rd.rect, d.corner, g[0], g[2]);
           this.dirtyOverlay = true;
         }
       } else {
         const g = this.groundAt(e);
-        if (g && this.draft) {
+        const rd = this.rectDraft(false);
+        if (g && rd) {
           const dx = Math.round(g[0] - d.startX);
           const dz = Math.round(g[2] - d.startZ);
-          this.draft.rect = moveRect(d.rect, dx, dz);
-          this.draft.pos = [d.pos[0] + dx, d.pos[1], d.pos[2] + dz];
+          rd.rect = moveRect(d.rect, dx, dz);
+          rd.pos = [d.pos[0] + dx, d.pos[1], d.pos[2] + dz];
           this.dirtyOverlay = true;
         }
       }
@@ -819,15 +1404,15 @@ class EditorPage {
       const d = this.drag;
       this.drag = null;
       if (!d) return;
-      if (d.kind === 'npc') {
+      if (d.kind === 'npc' || d.kind === 'obj') {
         this.renderProps();
         return;
       }
       if (d.kind === 'corner' || d.kind === 'move') {
         // the corner drag keeps the handle's height: put the position's y on the ground when it moved with the rect
-        if (this.draft && d.kind === 'move')
-          this.draft.pos[1] =
-            Math.round(this.world.height(this.draft.pos[0], this.draft.pos[2]) * 100) / 100;
+        const rd = this.rectDraft(false);
+        if (rd && d.kind === 'move')
+          rd.pos[1] = Math.round(this.world.height(rd.pos[0], rd.pos[2]) * 100) / 100;
         this.renderProps();
         return;
       }
@@ -845,8 +1430,26 @@ class EditorPage {
             bestD = dd;
           }
         }
+        let obj: StaticObject | null = null;
+        if (!best && this.showObjects) {
+          let od = this.handleSize() * 1.2;
+          for (const o of this.objects) {
+            const dd = Math.hypot(o.pos[0] - g[0], o.pos[2] - g[2]);
+            if (dd <= od) {
+              obj = o;
+              od = dd;
+            }
+          }
+        }
+        if (obj) {
+          this.selectObject(obj);
+          return;
+        }
+        const sp = best ? null : pickRect(this.respawns, g[0], g[2]);
+        const rg = best || sp || !this.showRegions ? null : pickRect(this.regions, g[0], g[2]);
         if (best) this.selectNpc(best);
-        else this.select(pickRect(this.respawns, g[0], g[2]));
+        else if (rg) this.selectRegion(rg);
+        else this.select(sp);
       }
     });
     c.addEventListener(
@@ -863,6 +1466,8 @@ class EditorPage {
       if (e.key === 'Escape') {
         this.draft = null;
         this.npcDraft = null;
+        this.regionDraft = null;
+        this.objDraft = null;
         this.dirtyOverlay = true;
         this.renderProps();
         return;
@@ -923,6 +1528,7 @@ class EditorPage {
       activePos: [this.cam.target[0], this.cam.target[1], this.cam.target[2]],
     });
     void this.loadArea();
+    void this.loadObjects();
     // drape again when something changed, and every second while lands stream in
     if (this.dirtyOverlay || t - this.lastDrape > 1000) {
       this.overlay.drape(
@@ -930,12 +1536,21 @@ class EditorPage {
           respawns: this.respawns,
           regions: this.regions,
           selected: this.selected?.id ?? null,
-          draft: this.draft,
+          draft: this.regionDraft ?? this.draft,
+          selectedRegion: this.selectedRegion?.id ?? null,
           showRegions: this.showRegions,
           handle: this.handleSize(),
           npcs: this.npcs,
           selectedNpc: this.selectedNpc?.id ?? null,
-          npcDraft: this.npcDraft,
+          npcDraft: this.objDraft ?? this.npcDraft,
+          objects: this.showObjects ? this.objects : [],
+          selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
+          rings: [
+            ...(this.brushOn && this.brushAt
+              ? [[...this.brushAt, this.brush.radius] as const]
+              : []),
+            ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
+          ],
         },
         (x, z) => this.world.height(x, z),
       );

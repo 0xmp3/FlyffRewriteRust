@@ -21,12 +21,26 @@ export interface Respawn {
   readonly aggressive?: number;
 }
 
+/** A region as the read tools list it (`region_json`); `id` is its place among the `.rgn`'s regions. */
 export interface Region {
+  readonly id: number;
   readonly kind: string;
   readonly rect: readonly [number, number, number, number];
   readonly pos: readonly [number, number, number];
   readonly key?: string;
   readonly title?: string;
+  /** `RA_*` flags as `0x..` (absent when 0). */
+  readonly attribute?: string;
+  readonly teleport?: { readonly world: number; readonly pos: readonly [number, number, number] };
+}
+
+/** The changed fields of a region edit (absent = unchanged). */
+export interface RegionChange {
+  pos?: [number, number, number];
+  rect?: [number, number, number, number];
+  attribute?: string;
+  tele_world?: number;
+  tele_pos?: [number, number, number];
 }
 
 /** An NPC or ctrl of the world's `.dyo` as `area` lists it (`dyo_short`); `id` is its place in the `.dyo`, the handle of `npc_edit`. */
@@ -38,6 +52,23 @@ export interface Npc {
   readonly pos: readonly [number, number, number];
   /** Yaw in degrees. */
   readonly angle: number;
+}
+
+/** A static object of a `.lnd` as `area` (detail full) lists it; `land` + `ordinal` name it for `object_edit`. */
+export interface StaticObject {
+  readonly model: string;
+  readonly pos: readonly [number, number, number];
+  readonly angle: number;
+  readonly scale: readonly [number, number, number];
+  readonly land: readonly [number, number];
+  readonly ordinal: number;
+}
+
+/** The changed placement of a static object (absent = unchanged). */
+export interface ObjectChange {
+  pos?: [number, number, number];
+  angle?: number;
+  scale?: [number, number, number];
 }
 
 /** The changed placement of an NPC or ctrl (absent = unchanged). */
@@ -146,6 +177,49 @@ export class EditorApi {
   /** A dry run (`save` false) or the save of a respawn edit; answers the program's diff. */
   respawnEdit(world: number, id: number, change: RespawnChange, save: boolean): Promise<unknown> {
     return this.call('respawn_edit', { world, id, ...change, save });
+  }
+
+  /** The static objects inside a box (each, nearest the centre first, at most `limit`). */
+  async objects(
+    world: number,
+    box: readonly [number, number, number, number],
+    limit: number,
+  ): Promise<StaticObject[]> {
+    const out = (await this.call('area', {
+      world,
+      x0: box[0],
+      z0: box[1],
+      x1: box[2],
+      z1: box[3],
+      types: ['objects'],
+      detail: 'full',
+      limit,
+    })) as { objects?: { nearest_centre_first?: StaticObject[] } } | null;
+    return out?.objects?.nearest_centre_first ?? [];
+  }
+
+  /** A dry run (`save` false) or the save of a static object's new placement. */
+  objectEdit(
+    world: number,
+    o: StaticObject,
+    change: ObjectChange,
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('object_edit', { world, land: o.land, ordinal: o.ordinal, ...change, save });
+  }
+
+  /** One terrain brush stroke: a dry run (`save` false) or the save. */
+  terrainEdit(
+    world: number,
+    b: { x: number; z: number; radius: number; mode: string; amount: number; hardness: number },
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('terrain_edit', { world, ...b, save });
+  }
+
+  /** A dry run (`save` false) or the save of a region edit. */
+  regionEdit(world: number, id: number, change: RegionChange, save: boolean): Promise<unknown> {
+    return this.call('region_edit', { world, id, ...change, save });
   }
 
   /** A dry run (`save` false) or the save of an NPC's / ctrl's new placement. */

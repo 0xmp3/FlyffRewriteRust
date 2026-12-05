@@ -116,8 +116,10 @@ pub fn continent_bounds(c: &ContinentDef) -> [f32; 4] {
     b
 }
 
-pub(crate) fn region_json(r: &RegionDef) -> Value {
+/// A region record; `id` is its place among the `.rgn`'s regions (file order), the handle of `region_edit`.
+pub(crate) fn region_json(id: usize, r: &RegionDef) -> Value {
     let mut o = json!({
+        "id": id,
         "kind": region_kind(r.index),
         "rect": r.rect,
         "pos": v3(r.pos),
@@ -136,7 +138,8 @@ pub(crate) fn region_json(r: &RegionDef) -> Value {
     if r.attribute != 0 {
         o["attribute"] = json!(format!("{:#x}", r.attribute));
     }
-    if r.tele_world != 0 {
+    // a stored teleport position without a world also shows (some trigger regions keep one)
+    if r.tele_world != 0 || r.tele_pos != [0.0; 3] {
         o["teleport"] = json!({"world": r.tele_world, "pos": v3(r.tele_pos)});
     }
     o
@@ -451,8 +454,9 @@ pub fn point(
         let regs: Vec<Value> = folder
             .regions
             .iter()
-            .filter(|r| rect_contains(r.rect, x, z))
-            .map(region_json)
+            .enumerate()
+            .filter(|(_, r)| rect_contains(r.rect, x, z))
+            .map(|(i, r)| region_json(i, r))
             .collect();
         v["regions"] = json!(regs);
         let resp: Vec<Value> = folder
@@ -713,8 +717,9 @@ pub fn area(pd: &ProfileData, world: &str, b: [f32; 4], o: &AreaOptions) -> Resu
                 folder
                     .regions
                     .iter()
-                    .filter(|r| rect_overlaps(r.rect, b))
-                    .map(region_json)
+                    .enumerate()
+                    .filter(|(_, r)| rect_overlaps(r.rect, b))
+                    .map(|(i, r)| region_json(i, r))
                     .collect::<Vec<_>>()
             );
         }
@@ -971,9 +976,9 @@ pub fn find(
                 town_list.push(t);
             }
         }
-        for r in &folder.regions {
+        for (i, r) in folder.regions.iter().enumerate() {
             if has(&r.key) || r.title.as_deref().is_some_and(has) {
-                let mut j = region_json(r);
+                let mut j = region_json(i, r);
                 let d = d_of(rect_centre(r.rect));
                 if let Some(d) = d {
                     j["dist"] = json!(r2(d));

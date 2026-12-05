@@ -1,0 +1,337 @@
+//! The terrain height brush (step 5 of `notes/editor-tools.md`; ATools' `CEditTerrainHeightCommand`, read for its
+//! logic in `notes/world-tools-atools.md`, "Editing logic"): a round brush on the world's height vertices.
+//!
+//! - A height vertex `(gx, gz)` stands at `(gx * mpu, gz * mpu)`. A land holds vertices `0..=128` on each axis, so
+//!   a vertex on a land edge lives in two land files (four at a corner); the brush computes each vertex once and
+//!   writes the same value into every land that holds it (no cracks).
+//! - The stored float is `height + attribute` (`HGT_NOWALK` 1000, `NOFLY` 2000, `NOMOVE` 3000, `DIE` 4000): the
+//!   brush changes the height part, clamps it to 0..999 as ATools does, and adds the attribute back.
+//! - Only height bytes change (`f32` at `heights_offset + 4 * (z * 129 + x)`); each land file is parsed again and
+//!   every other byte must be the same.
+
+use super::WorldTools;
+use anyhow::{Result, anyhow, bail};
+use flyff_formats::lnd::{HEIGHT_DIM, LandView};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// The brush modes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrushMode {
+    /// Up by `amount` metres at full weight.
+    Raise,
+    /// Down by `amount` metres at full weight.
+    Lower,
+    /// Towards the height `amount` (metres), by the weight.
+    Flatten,
+    /// Towards the average of the 3 x 3 neighbours, by the weight.
+    Smooth,
+}
+
+impl BrushMode {
+    pub fn parse(s: &str) -> Result<BrushMode> {
+        Ok(match s {
+            "raise" => BrushMode::Raise,
+            "lower" => BrushMode::Lower,
+            "flatten" => BrushMode::Flatten,
+            "smooth" => BrushMode::Smooth,
+            m => bail!("unknown mode {m:?}: raise, lower, flatten or smooth"),
+        })
+    }
+}
+
+/// One brush stroke.
+#[derive(Clone, Copy, Debug)]
+pub struct Brush {
+    pub x: f32,
+    pub z: f32,
+    /// Metres.
+    pub radius: f32,
+    pub mode: BrushMode,
+    /// Metres (raise / lower), the target height (flatten); unused by smooth.
+    pub amount: f32,
+    /// 0..1: the part of the radius at full weight; the weight falls linearly to 0 at the rim.
+    pub hardness: f32,
+}
+
+/// The largest brush radius (metres).
+pub const MAX_RADIUS: f32 = 128.0;
+const HEIGHT_MAX: f32 = 999.0;
+
+/// The attribute part of a raw height (0, 1000, 2000, 3000 or 4000).
+pub fn attribute_of(raw: f32) -> f32 {
+    if raw >= 1000.0 {
+        ((raw / 1000.0).floor() * 1000.0).min(4000.0)
+    } else {
+        0.0
+    }
+}
+
+/// The weight of a vertex `d` metres from the centre.
+pub fn weight(d: f32, radius: f32, hardness: f32) -> f32 {
+    let hard = radius * hardness.clamp(0.0, 1.0);
+    if d >= radius {
+        0.0
+    } else if d <= hard {
+        1.0
+    } else {
+        1.0 - (d - hard) / (radius - hard)
+    }
+}
+
+struct Land {
+    path: String,
+    bytes: Vec<u8>,
+    heights_at: usize,
+}
+
+impl Land {
+    fn raw(&self, lx: usize, lz: usize) -> f32 {
+        let at = self.heights_at + 4 * (lz * HEIGHT_DIM + lx);
+        self.bytes
+            .get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(f32::from_le_bytes)
+            .unwrap_or(0.0)
+    }
+}
+
+/// Applies `brush` to `world` (a dry run unless `save`): the changed vertices, lands and the centre before / after.
+pub fn terrain_edit(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    brush: &Brush,
+    save: bool,
+) -> Result<Value> {
+    use flyff_assets::build::collision as coll;
+    if !(brush.radius > 0.0 && brush.radius <= MAX_RADIUS) {
+        bail!(
+            "radius {} m: use more than 0 and at most {MAX_RADIUS}",
+            brush.radius
+        );
+    }
+    if !brush.amount.is_finite() || !brush.x.is_finite() || !brush.z.is_finite() {
+        bail!("x, z and amount must be numbers");
+    }
+    match brush.mode {
+        BrushMode::Raise | BrushMode::Lower if !(0.0..=100.0).contains(&brush.amount) => {
+            bail!(
+                "amount {} m: use 0 to 100 for raise and lower",
+                brush.amount
+            )
+        }
+        BrushMode::Flatten if !(0.0..=HEIGHT_MAX).contains(&brush.amount) => {
+            bail!("flatten height {}: use 0 to {HEIGHT_MAX}", brush.amount)
+        }
+        _ => {}
+    }
+    let pd = t.profile(profile)?;
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {profile} has no editor layer"))?;
+    let (key, _) = pd.folder_key(world)?;
+    let dims = coll::world_dims(&pd.game, &key).map_err(|e| anyhow!("{e}"))?;
+    let mpu = f32::from(dims.mpu);
+    let (lw, lh) = (usize::from(dims.lands_w), usize::from(dims.lands_h));
+    let (vw, vh) = (lw * 128, lh * 128);
+    if brush.x < 0.0 || brush.z < 0.0 || brush.x > vw as f32 * mpu || brush.z > vh as f32 * mpu {
+        bail!("({}, {}) is outside the world", brush.x, brush.z);
+    }
+
+    // The lands the brush touches (with one vertex of margin for the smooth's neighbours).
+    let cell = |v: f32| (v / mpu).floor() as i64;
+    let r_cells = (brush.radius / mpu).ceil() as i64 + 1;
+    let (cx, cz) = (cell(brush.x), cell(brush.z));
+    let gx0 = (cx - r_cells).max(0) as usize;
+    let gz0 = (cz - r_cells).max(0) as usize;
+    let gx1 = ((cx + r_cells + 1) as usize).min(vw);
+    let gz1 = ((cz + r_cells + 1) as usize).min(vh);
+    let mut lands: BTreeMap<(usize, usize), Land> = BTreeMap::new();
+    for lz in (gz0 / 128).saturating_sub(1)..=(gz1 / 128).min(lh - 1) {
+        for lx in (gx0 / 128).saturating_sub(1)..=(gx1 / 128).min(lw - 1) {
+            let path = coll::lnd_path(&key, lx as u16, lz as u16);
+            let Some(bytes) = layer.read(&pd.vfs, &path)? else {
+                continue;
+            };
+            let view = LandView::parse(&bytes).map_err(|e| anyhow!("{path}: {e}"))?;
+            let heights_at = view.heights_offset();
+            lands.insert(
+                (lx, lz),
+                Land {
+                    path,
+                    bytes,
+                    heights_at,
+                },
+            );
+        }
+    }
+    // A global vertex's raw height: from the first land that holds it.
+    let holders = |gx: usize, gz: usize| -> Vec<(usize, usize, usize, usize)> {
+        let mut out = Vec::new();
+        for lx in [gx / 128, (gx / 128).wrapping_sub(1)] {
+            for lz in [gz / 128, (gz / 128).wrapping_sub(1)] {
+                if lx >= lw || lz >= lh {
+                    continue;
+                }
+                let (ox, oz) = (gx.wrapping_sub(lx * 128), gz.wrapping_sub(lz * 128));
+                if ox <= 128 && oz <= 128 && lands.contains_key(&(lx, lz)) {
+                    out.push((lx, lz, ox, oz));
+                }
+            }
+        }
+        out
+    };
+    let raw_at = |gx: usize, gz: usize| -> Option<f32> {
+        holders(gx, gz)
+            .first()
+            .and_then(|&(lx, lz, ox, oz)| lands.get(&(lx, lz)).map(|l| l.raw(ox, oz)))
+    };
+    let real = |raw: f32| raw - attribute_of(raw);
+
+    // New heights (the attribute left out) per global vertex: (before, after).
+    let mut new: BTreeMap<(usize, usize), (f32, f32)> = BTreeMap::new();
+    for gz in gz0..=gz1.min(vh) {
+        for gx in gx0..=gx1.min(vw) {
+            let d =
+                ((gx as f32 * mpu - brush.x).powi(2) + (gz as f32 * mpu - brush.z).powi(2)).sqrt();
+            let w = weight(d, brush.radius, brush.hardness);
+            if w <= 0.0 {
+                continue;
+            }
+            let Some(raw) = raw_at(gx, gz) else { continue };
+            let h = real(raw);
+            let target = match brush.mode {
+                BrushMode::Raise => h + brush.amount * w,
+                BrushMode::Lower => h - brush.amount * w,
+                BrushMode::Flatten => h + (brush.amount - h) * w,
+                BrushMode::Smooth => {
+                    let (mut sum, mut n) = (0.0, 0.0);
+                    for dz in -1i64..=1 {
+                        for dx in -1i64..=1 {
+                            let (nx, nz) = (gx as i64 + dx, gz as i64 + dz);
+                            if nx < 0 || nz < 0 {
+                                continue;
+                            }
+                            if let Some(r) = raw_at(nx as usize, nz as usize) {
+                                sum += real(r);
+                                n += 1.0;
+                            }
+                        }
+                    }
+                    h + (sum / n - h) * w
+                }
+            };
+            let v = target.clamp(0.0, HEIGHT_MAX);
+            if v != h {
+                new.insert((gx, gz), (h, v));
+            }
+        }
+    }
+
+    // Write each changed vertex into every land holding it, then check every touched land. Each land keeps its own
+    // attribute of the vertex: the data has edge vertices flagged in one land and not in its neighbour (Madrigal
+    // 13-5), and copying one raw value would move the flag across.
+    let mut patched: BTreeMap<(usize, usize), Vec<u8>> = BTreeMap::new();
+    let mut fields: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (&(gx, gz), &(_, h)) in &new {
+        for (lx, lz, ox, oz) in holders(gx, gz) {
+            let Some(land) = lands.get(&(lx, lz)) else {
+                continue;
+            };
+            let v = h + attribute_of(land.raw(ox, oz));
+            let b = patched
+                .entry((lx, lz))
+                .or_insert_with(|| land.bytes.clone());
+            let at = land.heights_at + 4 * (oz * HEIGHT_DIM + ox);
+            let dst = b
+                .get_mut(at..at + 4)
+                .ok_or_else(|| anyhow!("{}: height {ox},{oz} beyond the end", land.path))?;
+            dst.copy_from_slice(&v.to_le_bytes());
+            fields.entry((lx, lz)).or_default().push(at);
+        }
+    }
+    for (k, b) in &patched {
+        let land = &lands[k];
+        let ok_view = LandView::parse(b).is_ok_and(|v| v.heights_offset() == land.heights_at);
+        let mut allowed = vec![false; b.len()];
+        for &at in &fields[k] {
+            for f in allowed.iter_mut().skip(at).take(4) {
+                *f = true;
+            }
+        }
+        let outside_same = b.len() == land.bytes.len()
+            && b.iter()
+                .zip(&land.bytes)
+                .zip(&allowed)
+                .all(|((x, y), a)| x == y || *a);
+        if !ok_view || !outside_same {
+            bail!(
+                "internal check failed: {} does not parse back to the edit (nothing written)",
+                land.path
+            );
+        }
+    }
+    // Every holder of a changed vertex has the new height, with its own attribute.
+    for (&(gx, gz), &(_, h)) in &new {
+        for (lx, lz, ox, oz) in holders(gx, gz) {
+            let land = &lands[&(lx, lz)];
+            let v = h + attribute_of(land.raw(ox, oz));
+            let got = patched.get(&(lx, lz)).map(|b| {
+                let at = land.heights_at + 4 * (oz * HEIGHT_DIM + ox);
+                b.get(at..at + 4)
+                    .and_then(|s| s.try_into().ok())
+                    .map(f32::from_le_bytes)
+            });
+            if got != Some(Some(v)) {
+                bail!(
+                    "internal check failed: land {lx}-{lz} disagrees at vertex {gx},{gz} (nothing written)"
+                );
+            }
+        }
+    }
+
+    let centre = (
+        cell(brush.x + mpu / 2.0).max(0) as usize,
+        cell(brush.z + mpu / 2.0).max(0) as usize,
+    );
+    let at_centre = raw_at(centre.0, centre.1).map(real);
+    let after_centre = new.get(&centre).map(|&(_, v)| v).or(at_centre);
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &(a, b) in new.values() {
+        let d = b - a;
+        lo = lo.min(d);
+        hi = hi.max(d);
+    }
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": key,
+        "brush": {"x": brush.x, "z": brush.z, "radius": brush.radius, "mode": format!("{:?}", brush.mode).to_lowercase(), "amount": brush.amount, "hardness": brush.hardness},
+        "vertices_changed": new.len(),
+        "lands": patched.keys().map(|(x, z)| json!([x, z])).collect::<Vec<_>>(),
+        "change_m": if new.is_empty() { Value::Null } else { json!({"min": lo, "max": hi}) },
+        "centre_height": {"before": at_centre, "after": after_centre},
+    });
+    if new.is_empty() {
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] =
+            json!("nothing written; call again with save=true to write it to the editor layer");
+        return Ok(out);
+    }
+    let mut saved = Vec::new();
+    for (k, b) in &patched {
+        let rep = layer.save(&pd.vfs, &lands[k].path, b)?;
+        saved.push(json!({"file": rep.file.display().to_string(), "first_edit": rep.first_edit, "base_warning": rep.base_warning}));
+    }
+    let pname = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&pname);
+    out["saved"] = json!({"files": saved, "note": "restart the game server to see it in game (collision included)"});
+    Ok(out)
+}

@@ -10,6 +10,7 @@
 pub mod edit;
 pub mod query;
 pub mod render;
+pub mod terrain;
 
 use crate::layer::{DEFAULT_LAYER, EditorLayer};
 use anyhow::{Context, Result, anyhow, bail};

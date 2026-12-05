@@ -182,3 +182,68 @@ fn edited_npc_stands_in_game() {
     })
     .unwrap();
 }
+
+/// Step 5: `terrain_edit` raises the corner of Madrigal's lands 12-5 / 13-6 (6656, 3072) by 5 m in a layer under
+/// `home`; returns the layer's `data/` folder and the height before.
+fn raise_corner(home: &Path) -> Result<(PathBuf, f64)> {
+    let v6_home = PathBuf::from(std::env::var_os("FLYFF_V6_HOME").context("FLYFF_V6_HOME")?);
+    let resource = PathBuf::from(std::env::var_os("FLYFF_RESOURCE").context("FLYFF_RESOURCE")?);
+    let layer = EditorLayer::new(home, "main")?;
+    let t = WorldTools::new(
+        vec![ProfilePaths {
+            name: "v6".into(),
+            resource,
+            overrides: Some(v6_home.join("overrides")),
+            layer: Some(layer.clone()),
+        }],
+        home.join("maps"),
+    );
+    let before = call(&t, "point", json!({"x": 6656, "z": 3072}))?["terrain_height"]
+        .as_f64()
+        .context("terrain_height")?;
+    let out = call(
+        &t,
+        "terrain_edit",
+        json!({"x": 6656, "z": 3072, "radius": 20, "mode": "raise", "amount": 5, "hardness": 0.5, "save": true}),
+    )?;
+    println!(
+        "editor: {} vertices, lands {}",
+        out["vertices_changed"], out["lands"]
+    );
+    ensure!(
+        out["saved"]["files"]
+            .as_array()
+            .is_some_and(|f| f.len() == 4),
+        "not saved: {out}"
+    );
+    Ok((layer.data_dir(), before))
+}
+
+#[test]
+fn raised_terrain_stands_in_game() {
+    let home = tempfile::tempdir().unwrap();
+    let (data, before) = raise_corner(home.path()).unwrap();
+    run_test(120, async move {
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.push((
+                "paths.editor_dir".to_owned(),
+                toml::Value::String(data.display().to_string()),
+            ));
+        })
+        .await?;
+        let mut b = rig.bot(0).await?;
+        b.expect_teleport();
+        gm(&mut b, "teleport 1 6656 3072", 60).await?;
+        b.wait_until(std::time::Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        b.run_frames(120).await?;
+        let y = f64::from(b.pos().context("no position")?.y);
+        println!("the bot stands at y {y:.2} on the corner (the data's height {before:.2})");
+        ensure!(
+            (y - before - 5.0).abs() < 0.3,
+            "the bot does not stand on the raised ground"
+        );
+        Ok(())
+    })
+    .unwrap();
+}

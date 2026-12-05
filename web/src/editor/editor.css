@@ -235,3 +235,13 @@ pre {
 .status:empty {
   display: none;
 }
+
+.row.region {
+  border-left-color: #b57dff;
+}
+
+.brush {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}

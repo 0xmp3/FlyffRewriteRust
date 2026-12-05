@@ -8,11 +8,17 @@
 use super::WorldTools;
 use anyhow::{Context, Result, anyhow, bail};
 use flyff_common::defs::define::OT_MOVER;
-use flyff_formats::objects::{OLD_MPU, ObjRecord};
-pub use flyff_formats::world_text::rgn_patch::RespawnEdit;
-use flyff_formats::world_text::rgn_patch::{line_text, patch_respawn_line, replace_line};
-use flyff_formats::world_text::{RespawnDef, RgnFile, RgnSpans, parse_rgn_with_spans};
-use flyff_formats::writer::{DYO_ANGLE_AT, DYO_POS_AT, dyo_record_offsets, patch_dyo_placement};
+use flyff_formats::lnd::{LandOptions, LandView, LayerMode};
+use flyff_formats::objects::{OLD_MPU, ObjRecord, Placement};
+pub use flyff_formats::world_text::rgn_patch::{RegionEdit, RespawnEdit};
+use flyff_formats::world_text::rgn_patch::{
+    line_text, patch_region_line, patch_respawn_line, replace_line,
+};
+use flyff_formats::world_text::{RegionDef, RespawnDef, RgnFile, RgnSpans, parse_rgn_with_spans};
+use flyff_formats::writer::{
+    DYO_ANGLE_AT, DYO_POS_AT, REC_SCALE_AT, dyo_record_offsets, lnd_object_offsets,
+    patch_dyo_placement, patch_record_placement,
+};
 use flyff_script::{Diagnostics, ScriptCtx, ScriptVariant};
 use flyff_vfs::{EncodingHint, decode_text};
 use serde_json::{Value, json};
@@ -461,6 +467,379 @@ pub fn npc_edit(
         "first_edit": rep.first_edit,
         "base_warning": rep.base_warning,
         "note": "restart the game server to see it in game",
+    });
+    Ok(out)
+}
+
+fn region_summary(r: &RegionDef) -> Value {
+    json!({
+        "pos": r.pos,
+        "rect": r.rect,
+        "attribute": format!("{:#x}", r.attribute),
+        "tele_world": r.tele_world,
+        "tele_pos": r.tele_pos,
+    })
+}
+
+/// Edits region `id` (its place among the `.rgn`'s regions, as the read tools list it) of `world`: position,
+/// rect, attribute flags, teleport target. Only the record's first line is patched (its title and description
+/// blocks stay); the file is parsed again and only that region may differ. Without `save` it is a dry run.
+pub fn region_edit(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    id: usize,
+    edit: &RegionEdit,
+    save: bool,
+) -> Result<Value> {
+    if edit.is_empty() {
+        bail!("nothing to change: give pos, rect, attribute, tele_world or tele_pos");
+    }
+    let pd = t.profile(profile)?;
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {profile} has no editor layer"))?;
+    let (key, _) = pd.folder_key(world)?;
+    let folder = pd
+        .game
+        .worlds
+        .folders
+        .get(&key)
+        .ok_or_else(|| anyhow!("{key} is not a loadable world folder"))?;
+    let size = [
+        (folder.settings.size.0 * 128 * folder.settings.mpu) as i32,
+        (folder.settings.size.1 * 128 * folder.settings.mpu) as i32,
+    ];
+    let path = format!("World/{0}/{0}.rgn", folder.name);
+    let bytes = layer
+        .read(&pd.vfs, &path)?
+        .ok_or_else(|| anyhow!("{path} does not exist"))?;
+    let (file, spans) = parse_rgn_bytes(&bytes, &path);
+    if file.regions.len() != folder.regions.len() {
+        bail!(
+            "{path} has {} regions on disk but {} were loaded: the file changed outside the editor; call again",
+            file.regions.len(),
+            folder.regions.len()
+        );
+    }
+    let old = file.regions.get(id).ok_or_else(|| {
+        anyhow!(
+            "no region {id} in {path} (it has {}): take the id from point, area or find",
+            file.regions.len()
+        )
+    })?;
+    if old.version != 3 {
+        bail!(
+            "region {id} is a region{} record: only region3 lines can be patched",
+            old.version
+        );
+    }
+    let line_no = spans.regions[id].first;
+
+    let mut edit = *edit;
+    let mut warnings = Vec::new();
+    if let Some(r) = edit.rect {
+        let n = [
+            r[0].min(r[2]),
+            r[1].min(r[3]),
+            r[0].max(r[2]),
+            r[1].max(r[3]),
+        ];
+        if n != r {
+            warnings.push(format!(
+                "rect {r:?} reordered to {n:?} ([x1, z1, x2, z2], low corner first)"
+            ));
+        }
+        if n[0] < 0 || n[1] < 0 || n[2] > size[0] || n[3] > size[1] {
+            bail!(
+                "rect {n:?} leaves the world (0, 0 to {}, {})",
+                size[0],
+                size[1]
+            );
+        }
+        edit.rect = Some(n);
+    }
+    if let Some(p) = edit.pos {
+        if p[0] < 0.0 || p[2] < 0.0 || p[0] > size[0] as f32 || p[2] > size[1] as f32 {
+            bail!("position {p:?} leaves the world");
+        }
+        edit.pos = Some(keep_unmoved_axes(p, old.pos));
+    }
+    if let Some(p) = edit.tele_pos {
+        edit.tele_pos = Some(keep_unmoved_axes(p, old.tele_pos));
+    }
+    let want = edit.apply(old);
+    if want.tele_world != 0 && want.tele_pos == [0.0; 3] {
+        warnings.push("a teleport world without a teleport position (0, 0, 0)".to_owned());
+    }
+
+    let old_line =
+        line_text(&bytes, line_no).ok_or_else(|| anyhow!("{path}: line {line_no} is missing"))?;
+    let new_line =
+        patch_region_line(&old_line, &edit).map_err(|e| anyhow!("{path}:{line_no}: {e}"))?;
+    let new_bytes = replace_line(&bytes, line_no, &new_line).map_err(|e| anyhow!("{path}: {e}"))?;
+    let (after, _) = parse_rgn_bytes(&new_bytes, &path);
+    let mut got = after.regions.get(id).cloned();
+    if let (Some(g), Some(p)) = (got.as_mut(), edit.pos)
+        && (0..3).all(|k| close(g.pos[k], p[k]))
+    {
+        g.pos = want.pos;
+    }
+    if let (Some(g), Some(p)) = (got.as_mut(), edit.tele_pos)
+        && (0..3).all(|k| close(g.tele_pos[k], p[k]))
+    {
+        g.tele_pos = want.tele_pos;
+    }
+    let others_same = after.respawns == file.respawns
+        && after.regions.len() == file.regions.len()
+        && after
+            .regions
+            .iter()
+            .zip(&file.regions)
+            .enumerate()
+            .all(|(i, (a, b))| i == id || a == b);
+    if !others_same || got.as_ref() != Some(&want) {
+        bail!(
+            "internal check failed: the patched {path} does not parse back to the edit (nothing written)"
+        );
+    }
+
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": folder.name,
+        "file": path,
+        "id": id,
+        "kind": super::query::region_kind(old.index),
+        "line": line_no,
+        "before": region_summary(old),
+        "after": region_summary(&after.regions[id]),
+        "diff": {"-": old_line, "+": new_line},
+        "warnings": warnings,
+    });
+    if !old.key.is_empty() {
+        out["key"] = json!(old.key);
+    }
+    if new_line == old_line {
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] =
+            json!("nothing written; call again with save=true to write it to the editor layer");
+        return Ok(out);
+    }
+    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let name = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&name);
+    out["saved"] = json!({
+        "file": rep.file.display().to_string(),
+        "snapshot": rep.snapshot.map(|p| p.display().to_string()),
+        "first_edit": rep.first_edit,
+        "base_warning": rep.base_warning,
+        "note": "restart the game server to see it in game",
+    });
+    Ok(out)
+}
+
+/// What `object_edit` changes of a static object (`.lnd`): the world position, the yaw in degrees, the scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ObjectEdit {
+    pub pos: Option<[f32; 3]>,
+    pub angle: Option<f32>,
+    pub scale: Option<[f32; 3]>,
+}
+
+fn object_summary(r: &ObjRecord, pl: &Placement) -> Value {
+    json!({"pos": r.base.absolute_position(Some(pl)), "angle": r.base.angle, "scale": r.base.scale})
+}
+
+/// Moves, turns or scales static object `ordinal` of land `(land_x, land_z)` of `world` (the `land` and
+/// `ordinal` that `point` / `area` list). Only that record's yaw, position and scale bytes change; the object
+/// must stay on its land (moving it to another land would change two files' object tables: not done yet). The
+/// land file is parsed again and must differ in exactly the asked fields of that record. Without `save` it is a
+/// dry run.
+pub fn object_edit(
+    t: &WorldTools,
+    profile: &str,
+    world: &str,
+    land: (u16, u16),
+    ordinal: usize,
+    edit: ObjectEdit,
+    save: bool,
+) -> Result<Value> {
+    use flyff_assets::build::collision as coll;
+    if edit == ObjectEdit::default() {
+        bail!("nothing to change: give pos, angle or scale");
+    }
+    let pd = t.profile(profile)?;
+    let layer = pd
+        .paths
+        .layer
+        .clone()
+        .ok_or_else(|| anyhow!("profile {profile} has no editor layer"))?;
+    let (key, _) = pd.folder_key(world)?;
+    let dims = coll::world_dims(&pd.game, &key).map_err(|e| anyhow!("{e}"))?;
+    if land.0 >= dims.lands_w || land.1 >= dims.lands_h {
+        bail!(
+            "land {land:?} is outside the world ({} x {} lands)",
+            dims.lands_w,
+            dims.lands_h
+        );
+    }
+    let path = coll::lnd_path(&key, land.0, land.1);
+    let bytes = layer
+        .read(&pd.vfs, &path)?
+        .ok_or_else(|| anyhow!("{path} does not exist"))?;
+    let opts = LandOptions {
+        layers: LayerMode::Skip,
+    };
+    let view = LandView::parse(&bytes).map_err(|e| anyhow!("{path}: {e}"))?;
+    let file = view
+        .to_owned_with(&opts)
+        .map_err(|e| anyhow!("{path}: {e}"))?;
+    let old = file.objects.get(ordinal).ok_or_else(|| {
+        anyhow!(
+            "no object {ordinal} on land {land:?} (it has {}): take it from point or area",
+            file.objects.len()
+        )
+    })?;
+    let offsets = lnd_object_offsets(&file.objects, view.objects_offset())
+        .map_err(|e| anyhow!("{path}: {e}"))?;
+    let at = offsets[ordinal];
+    let pl = Placement {
+        land_x: i32::from(land.0),
+        land_z: i32::from(land.1),
+        mpu: u32::from(dims.mpu),
+    };
+    let span = 128.0 * f32::from(dims.mpu);
+    let origin = [f32::from(land.0) * span, f32::from(land.1) * span];
+    let old_abs = old.base.absolute_position(Some(&pl));
+
+    let mut warnings = Vec::new();
+    let stored = match edit.pos {
+        None => None,
+        Some(p) => {
+            if p.iter().any(|v| !v.is_finite()) {
+                bail!("position {p:?} is not a number");
+            }
+            let p = keep_unmoved_axes(p, old_abs);
+            let land_of = |x: f32, z: f32| ((x / span).floor(), (z / span).floor());
+            if land_of(p[0], p[2]) != land_of(old_abs[0], old_abs[2]) {
+                bail!(
+                    "position {p:?} leaves the object's land {land:?} (x {} to {}, z {} to {}): moving an object to another land is not supported yet",
+                    origin[0],
+                    origin[0] + span,
+                    origin[1],
+                    origin[1] + span
+                );
+            }
+            Some([
+                (p[0] - origin[0]) / OLD_MPU,
+                p[1],
+                (p[2] - origin[1]) / OLD_MPU,
+            ])
+        }
+    };
+    let angle = match edit.angle {
+        Some(a) if !a.is_finite() => bail!("angle {a} is not a number"),
+        Some(a) => {
+            let n = a.rem_euclid(360.0);
+            if (n - a).abs() > 1e-4 {
+                warnings.push(format!("angle {a} written as {n} (0 to 360)"));
+            }
+            Some(n)
+        }
+        None => None,
+    };
+    if let Some(s) = edit.scale {
+        if s.iter().any(|v| !v.is_finite() || *v <= 0.0) {
+            bail!("scale {s:?}: every axis must be above 0");
+        }
+        if s.iter().any(|v| *v > 20.0) {
+            warnings.push(format!("scale {s:?}: more than 20 times its size"));
+        }
+    }
+    let new_bytes = patch_record_placement(&bytes, at, angle, stored, edit.scale)
+        .map_err(|e| anyhow!("{path}: {e}"))?;
+
+    // The check: same objects and sfx, this one as asked; no byte outside its three fields.
+    let after_view = LandView::parse(&new_bytes)
+        .map_err(|e| anyhow!("internal check failed: the patched {path} does not parse: {e}"))?;
+    let after = after_view
+        .to_owned_with(&opts)
+        .map_err(|e| anyhow!("internal check failed: {e}"))?;
+    let mut want = old.clone();
+    if let Some(a) = angle {
+        want.base.angle = a;
+    }
+    if let Some(s) = stored {
+        want.base.pos_stored = s;
+    }
+    if let Some(s) = edit.scale {
+        want.base.scale = s;
+    }
+    let fields = [
+        at + DYO_ANGLE_AT..at + DYO_ANGLE_AT + 4,
+        at + DYO_POS_AT..at + DYO_POS_AT + 12,
+        at + REC_SCALE_AT..at + REC_SCALE_AT + 12,
+    ];
+    let outside_same = bytes.len() == new_bytes.len()
+        && bytes
+            .iter()
+            .zip(&new_bytes)
+            .enumerate()
+            .all(|(i, (a, b))| a == b || fields.iter().any(|f| f.contains(&i)));
+    let others_same = after.sfx == file.sfx
+        && after.heights == file.heights
+        && after.objects.len() == file.objects.len()
+        && after
+            .objects
+            .iter()
+            .zip(&file.objects)
+            .enumerate()
+            .all(|(i, (a, b))| i == ordinal || a == b);
+    if !outside_same || !others_same || after.objects[ordinal] != want {
+        bail!(
+            "internal check failed: the patched {path} does not parse back to the edit (nothing written)"
+        );
+    }
+
+    let mut out = json!({
+        "profile": pd.paths.name,
+        "world": key,
+        "file": path,
+        "land": [land.0, land.1],
+        "ordinal": ordinal,
+        "model": pd.object_name(old.obj_type, old.base.index),
+        "offset": at,
+        "before": object_summary(old, &pl),
+        "after": object_summary(&after.objects[ordinal], &pl),
+        "warnings": warnings,
+    });
+    if new_bytes == bytes {
+        out["unchanged"] = json!(true);
+        return Ok(out);
+    }
+    if !save {
+        out["dry_run"] = json!(true);
+        out["note"] =
+            json!("nothing written; call again with save=true to write it to the editor layer");
+        return Ok(out);
+    }
+    let rep = layer.save(&pd.vfs, &path, &new_bytes)?;
+    let pname = pd.paths.name.clone();
+    drop(pd);
+    t.forget(&pname);
+    out["saved"] = json!({
+        "file": rep.file.display().to_string(),
+        "snapshot": rep.snapshot.map(|p| p.display().to_string()),
+        "first_edit": rep.first_edit,
+        "base_warning": rep.base_warning,
+        "note": "restart the game server to see it in game (collision included)",
     });
     Ok(out)
 }
