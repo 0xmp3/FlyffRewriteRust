@@ -235,3 +235,7 @@ pre {
 .status:empty {
   display: none;
 }
+
+.row.region {
+  border-left-color: #b57dff;
+}

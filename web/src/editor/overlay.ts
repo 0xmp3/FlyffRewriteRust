@@ -13,7 +13,7 @@ import {
   type Scene,
 } from 'three';
 import { LAYER } from '../render/layers';
-import type { Npc, Region, Respawn } from './api';
+import type { Npc, Region, Respawn, StaticObject } from './api';
 import { corners, normRect, type Rect } from './pick';
 
 /** Lift above the ground (metres), so the lines are not lost in the terrain. */
@@ -30,6 +30,7 @@ const COLOURS: Record<string, number> = {
   region: 0xb57dff,
   npc: 0xff66cc,
   npcCtrl: 0x4dd8ff,
+  object: 0xb8ff4d,
 };
 
 /** Height of an NPC's post (metres). */
@@ -128,10 +129,15 @@ export interface OverlayState {
   readonly draft: { readonly rect: Rect; readonly pos: readonly [number, number, number] } | null;
   /** Show the regions. */
   readonly showRegions: boolean;
+  /** The selected region (drawn white with handles even when the regions are hidden). */
+  readonly selectedRegion: number | null;
   /** The NPCs and ctrls of the `.dyo`, the selected one, and its unsaved placement. */
   readonly npcs: readonly Npc[];
   readonly selectedNpc: number | null;
   readonly npcDraft: { readonly pos: readonly [number, number, number] } | null;
+  /** The static objects near the view (when shown) and the selected one (`land:ordinal`). */
+  readonly objects: readonly StaticObject[];
+  readonly selectedObject: string | null;
   /** Handle size in metres (grows with the camera distance). */
   readonly handle: number;
 }
@@ -144,6 +150,7 @@ export class EditorOverlay {
   private readonly regions = new Lines(COLOURS['region'] ?? 0xb57dff, 0.55);
   private readonly npcs = new Lines(COLOURS['npc'] ?? 0xff66cc, 0.95);
   private readonly ctrls = new Lines(COLOURS['npcCtrl'] ?? 0x4dd8ff, 0.95);
+  private readonly objects = new Lines(COLOURS['object'] ?? 0xb8ff4d, 0.8);
 
   constructor(private readonly scene: Scene) {
     this.group.matrixAutoUpdate = false;
@@ -156,6 +163,7 @@ export class EditorOverlay {
       this.regions.mesh,
       this.npcs.mesh,
       this.ctrls.mesh,
+      this.objects.mesh,
       this.selected.mesh,
       this.draft.mesh,
     );
@@ -189,7 +197,13 @@ export class EditorOverlay {
     }
     this.npcs.set(npcs);
     this.ctrls.set(ctrls);
-    this.selected.set(sel);
+    const objs: number[] = [];
+    for (const o of s.objects) {
+      const key = `${String(o.land[0])}-${String(o.land[1])}:${String(o.ordinal)}`;
+      if (key === s.selectedObject) npcMark(o.pos[0], o.pos[2], s.handle, h, sel);
+      else npcMark(o.pos[0], o.pos[2], s.handle * 0.45, h, objs);
+    }
+    this.objects.set(objs);
     const d: number[] = [];
     if (s.npcDraft) npcMark(s.npcDraft.pos[0], s.npcDraft.pos[2], s.handle, h, d);
     if (s.draft) {
@@ -199,7 +213,14 @@ export class EditorOverlay {
     }
     this.draft.set(d);
     const rg: number[] = [];
-    if (s.showRegions) for (const r of s.regions) outline(r.rect, h, rg, LIFT - 0.1);
+    for (const r of s.regions) {
+      if (r.id === s.selectedRegion) {
+        outline(r.rect, h, sel, LIFT + 0.1);
+        for (const [cx, cz] of corners(r.rect)) handle(cx, cz, s.handle, h, sel);
+        handle(r.pos[0], r.pos[2], s.handle * 0.5, h, sel, 6);
+      } else if (s.showRegions) outline(r.rect, h, rg, LIFT - 0.1);
+    }
+    this.selected.set(sel);
     this.regions.set(rg);
   }
 
@@ -211,5 +232,6 @@ export class EditorOverlay {
     this.regions.dispose();
     this.npcs.dispose();
     this.ctrls.dispose();
+    this.objects.dispose();
   }
 }

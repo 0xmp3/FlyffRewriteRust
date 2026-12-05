@@ -138,7 +138,8 @@ pub(crate) fn region_json(id: usize, r: &RegionDef) -> Value {
     if r.attribute != 0 {
         o["attribute"] = json!(format!("{:#x}", r.attribute));
     }
-    if r.tele_world != 0 {
+    // a stored teleport position without a world also shows (some trigger regions keep one)
+    if r.tele_world != 0 || r.tele_pos != [0.0; 3] {
         o["teleport"] = json!({"world": r.tele_world, "pos": v3(r.tele_pos)});
     }
     o
