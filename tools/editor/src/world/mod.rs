@@ -8,13 +8,14 @@
 //! edit operations ([`edit`]) write only through the editor layer.
 
 pub mod edit;
+pub mod place;
 pub mod query;
 pub mod render;
 pub mod terrain;
 
 use crate::layer::{DEFAULT_LAYER, EditorLayer};
 use anyhow::{Context, Result, anyhow, bail};
-use flyff_common::defs::define::{OT_CTRL, OT_ITEM, OT_MOVER, OT_OBJ};
+use flyff_common::defs::define::{OT_CTRL, OT_ITEM, OT_MOVER, OT_OBJ, OT_SFX};
 use flyff_data::{DataOptions, GameData};
 use flyff_formats::dyo::DyoFile;
 use flyff_formats::lnd::{LandOptions, LayerMode};
@@ -77,6 +78,8 @@ pub struct LandObject {
     pub rec: ObjRecord,
     /// World position.
     pub pos: [f32; 3],
+    /// `true` for a record of the land's sfx table (`OT_SFX`, `ordinal` counts in that table).
+    pub sfx: bool,
 }
 
 /// A world folder, loaded on first use.
@@ -95,6 +98,16 @@ pub struct FolderView {
     pub dyo: DyoFile,
     /// Load notes (missing files, rejected chunks).
     pub notes: Vec<String>,
+}
+
+impl FolderView {
+    /// The collision box of a land object (`None` for one without a body, and for every sfx).
+    pub fn collider(&self, o: &LandObject) -> Option<&Obb> {
+        if o.sfx {
+            return None;
+        }
+        self.colliding.get(&(o.land.0, o.land.1, o.ordinal))
+    }
 }
 
 /// The loaded data of one profile.
@@ -295,14 +308,18 @@ impl ProfileData {
                     land_z: i32::from(z),
                     mpu: u32::from(dims.mpu),
                 };
-                for (i, rec) in land.objects.into_iter().enumerate() {
-                    let pos = rec.base.absolute_position(Some(&pl));
-                    objects.push(LandObject {
-                        land: (x, z),
-                        ordinal: i as u32,
-                        rec,
-                        pos,
-                    });
+                let tables = [(land.objects, false), (land.sfx.unwrap_or_default(), true)];
+                for (records, sfx) in tables {
+                    for (i, rec) in records.into_iter().enumerate() {
+                        let pos = rec.base.absolute_position(Some(&pl));
+                        objects.push(LandObject {
+                            land: (x, z),
+                            ordinal: i as u32,
+                            rec,
+                            pos,
+                            sfx,
+                        });
+                    }
                 }
             }
         }
@@ -363,6 +380,9 @@ impl ProfileData {
             OT_OBJ => self
                 .model_name(OT_OBJ, index)
                 .unwrap_or_else(|| format!("obj {index}")),
+            OT_SFX => self
+                .model_name(OT_SFX, index)
+                .unwrap_or_else(|| format!("sfx {index}")),
             t => format!("type {t} index {index}"),
         }
     }

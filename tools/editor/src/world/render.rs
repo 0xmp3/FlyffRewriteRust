@@ -470,7 +470,7 @@ pub fn map(pd: &ProfileData, req: &MapRequest) -> Result<(Vec<u8>, Value)> {
         if !is_hl && (!req.boxes || mpp > 3.0) {
             continue;
         }
-        if let Some(obb) = f.colliding.get(&(o.land.0, o.land.1, o.ordinal)) {
+        if let Some(obb) = f.collider(o) {
             let fp = obb_footprint(obb);
             let pts: Vec<(i32, i32)> = fp.iter().map(|p| to_px(p[0], p[1])).collect();
             let colr = if is_hl { [255, 255, 255] } else { [20, 20, 20] };
@@ -495,7 +495,7 @@ pub fn map(pd: &ProfileData, req: &MapRequest) -> Result<(Vec<u8>, Value)> {
             highlighted.push(json!({
                 "model": pd.object_name(o.rec.obj_type, o.rec.base.index),
                 "pos": [o.pos[0].round(), o.pos[1].round(), o.pos[2].round()],
-                "colliding": f.colliding.contains_key(&(o.land.0, o.land.1, o.ordinal)),
+                "colliding": f.collider(o).is_some(),
             }));
         }
     }

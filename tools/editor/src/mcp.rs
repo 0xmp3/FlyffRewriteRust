@@ -6,7 +6,7 @@ use crate::WorldTools;
 use crate::world::edit;
 use crate::world::query;
 use crate::world::render::{MapRequest, map};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use base64::Engine;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
@@ -19,6 +19,21 @@ fn profile_prop() -> Value {
 
 fn world_prop() -> Value {
     json!({"type": "string", "description": "World: id (1 = Madrigal), WI_ define or folder name (WdMadrigal). Default 1."})
+}
+
+fn kind_prop() -> Value {
+    json!({"type": "string", "enum": ["object", "sfx"], "description": "object (the land's nObj table, default) or sfx (its static effects, `table: sfx` in point / area)."})
+}
+
+fn land_ordinal(a: &Value) -> Result<((u16, u16), usize)> {
+    let land = int_array::<2>(a, "land")?.ok_or_else(|| anyhow!("`land` [x, z] is required"))?;
+    let land = (
+        u16::try_from(land[0]).map_err(|_| anyhow!("`land` is out of range"))?,
+        u16::try_from(land[1]).map_err(|_| anyhow!("`land` is out of range"))?,
+    );
+    let ordinal = opt_int(a, "ordinal")?.ok_or_else(|| anyhow!("`ordinal` is required"))?;
+    let ordinal = usize::try_from(ordinal).map_err(|_| anyhow!("`ordinal` is negative"))?;
+    Ok((land, ordinal))
 }
 
 fn detail_prop() -> Value {
@@ -133,11 +148,44 @@ pub fn tool_list() -> Value {
                 "profile": profile_prop(), "world": world_prop(),
                 "land": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2, "description": "[land_x, land_z] from point or area."},
                 "ordinal": {"type": "integer", "description": "The object's place in its land's object table, from point or area."},
+                "kind": kind_prop(),
                 "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] world metres."},
                 "angle": {"type": "number", "description": "Yaw in degrees."},
                 "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "[x, y, z] scale factors (above 0)."},
                 "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
             "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "models",
+            "description": "The model catalog of static objects (kind object, mdlObj.inc type obj) or static effects (kind sfx): index, name, the folders it is filed under, the default scale and the model file. `query` filters by name or folder (substring). The index or name is what object_add takes.",
+            "inputSchema": {"type": "object", "properties": {
+                "profile": profile_prop(), "kind": kind_prop(),
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "description": "List cap, default 100."}}},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "object_add",
+            "description": "Place a new static object (or sfx) in a world: appended to the object table of the land under (x, z). y defaults to the terrain height there (on_top=true: the top surface, objects included), angle to 0, scale to the model's own. Without save=true it is a dry run (the new record, its land and ordinal); with save=true the land file goes to the editor layer. Restart the game server to see it in game (its collision too).",
+            "inputSchema": {"type": "object", "required": ["model", "x", "z"], "properties": {
+                "profile": profile_prop(), "world": world_prop(), "kind": kind_prop(),
+                "model": {"type": ["string", "integer"], "description": "Model index or name (from models)."},
+                "x": {"type": "number"}, "z": {"type": "number"}, "y": {"type": "number"},
+                "on_top": {"type": "boolean"},
+                "angle": {"type": "number", "description": "Yaw in degrees."},
+                "scale": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": false},
+        },
+        {
+            "name": "object_delete",
+            "description": "Delete one static object (or sfx) of a land, named by `land` [x, z] and `ordinal` as point / area (detail=full) list them. The objects after it on that land move down one ordinal. Without save=true it is a dry run; with save=true the land file goes to the editor layer (undo with layer undo).",
+            "inputSchema": {"type": "object", "required": ["land", "ordinal"], "properties": {
+                "profile": profile_prop(), "world": world_prop(), "kind": kind_prop(),
+                "land": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                "ordinal": {"type": "integer"},
+                "save": {"type": "boolean", "description": "Write it (default false: dry run)."}}},
+            "annotations": {"readOnlyHint": false, "destructiveHint": true},
         },
         {
             "name": "terrain_edit",
@@ -332,15 +380,53 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::region_edit(t, profile, &world, id, &e, save)?));
         }
+        "models" => {
+            let kind = a.get("kind").and_then(Value::as_str).unwrap_or("object");
+            let limit = a.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+            let q = a.get("query").and_then(Value::as_str);
+            return Ok(text(crate::world::place::models(
+                t, profile, kind, q, limit,
+            )?));
+        }
+        "object_add" => {
+            let model = match a.get("model") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => bail!("`model` (index or name) is required"),
+            };
+            let add = crate::world::place::ObjectAdd {
+                kind: a
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("object")
+                    .to_owned(),
+                model,
+                pos: [num(a, "x")?, num(a, "z")?],
+                y: opt_num(a, "y"),
+                on_top: a.get("on_top").and_then(Value::as_bool).unwrap_or(false),
+                angle: opt_num(a, "angle").unwrap_or(0.0),
+                scale: if a.get("scale").is_some() {
+                    Some(vec3(a, "scale")?)
+                } else {
+                    None
+                },
+            };
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::place::object_add(
+                t, profile, &world, &add, save,
+            )?));
+        }
+        "object_delete" => {
+            let (land, ordinal) = land_ordinal(a)?;
+            let kind = a.get("kind").and_then(Value::as_str).unwrap_or("object");
+            let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
+            return Ok(text(crate::world::place::object_delete(
+                t, profile, &world, land, ordinal, kind, save,
+            )?));
+        }
         "object_edit" => {
-            let land =
-                int_array::<2>(a, "land")?.ok_or_else(|| anyhow!("`land` [x, z] is required"))?;
-            let land = (
-                u16::try_from(land[0]).map_err(|_| anyhow!("`land` is out of range"))?,
-                u16::try_from(land[1]).map_err(|_| anyhow!("`land` is out of range"))?,
-            );
-            let ordinal = opt_int(a, "ordinal")?.ok_or_else(|| anyhow!("`ordinal` is required"))?;
-            let ordinal = usize::try_from(ordinal).map_err(|_| anyhow!("`ordinal` is negative"))?;
+            let (land, ordinal) = land_ordinal(a)?;
+            let kind = a.get("kind").and_then(Value::as_str).unwrap_or("object");
             let e = edit::ObjectEdit {
                 pos: if a.get("pos").is_some() {
                     Some(vec3(a, "pos")?)
@@ -356,7 +442,7 @@ pub fn call_tool(t: &WorldTools, name: &str, a: &Value) -> Result<Vec<Value>> {
             };
             let save = a.get("save").and_then(Value::as_bool).unwrap_or(false);
             return Ok(text(edit::object_edit(
-                t, profile, &world, land, ordinal, e, save,
+                t, profile, &world, land, ordinal, kind, e, save,
             )?));
         }
         "terrain_edit" => {

@@ -701,16 +701,20 @@ fn object_summary(r: &ObjRecord, pl: &Placement) -> Value {
 /// must stay on its land (moving it to another land would change two files' object tables: not done yet). The
 /// land file is parsed again and must differ in exactly the asked fields of that record. Without `save` it is a
 /// dry run.
+#[allow(clippy::too_many_arguments)] // the record's address is land + ordinal + kind
 pub fn object_edit(
     t: &WorldTools,
     profile: &str,
     world: &str,
     land: (u16, u16),
     ordinal: usize,
+    kind: &str,
     edit: ObjectEdit,
     save: bool,
 ) -> Result<Value> {
     use flyff_assets::build::collision as coll;
+    use flyff_formats::writer::LndTable;
+    let (_, table) = super::place::kind_of(kind)?;
     if edit == ObjectEdit::default() {
         bail!("nothing to change: give pos, angle or scale");
     }
@@ -740,14 +744,22 @@ pub fn object_edit(
     let file = view
         .to_owned_with(&opts)
         .map_err(|e| anyhow!("{path}: {e}"))?;
-    let old = file.objects.get(ordinal).ok_or_else(|| {
+    let records_of = |f: &flyff_formats::lnd::LandFile| match table {
+        LndTable::Objects => f.objects.clone(),
+        LndTable::Sfx => f.sfx.clone().unwrap_or_default(),
+    };
+    let records = records_of(&file);
+    let old = records.get(ordinal).ok_or_else(|| {
         anyhow!(
-            "no object {ordinal} on land {land:?} (it has {}): take it from point or area",
-            file.objects.len()
+            "no {kind} {ordinal} on land {land:?} (it has {}): take it from point or area",
+            records.len()
         )
     })?;
-    let offsets = lnd_object_offsets(&file.objects, view.objects_offset())
-        .map_err(|e| anyhow!("{path}: {e}"))?;
+    let table_at = match table {
+        LndTable::Objects => view.objects_offset(),
+        LndTable::Sfx => view.sfx_offset().unwrap_or(0),
+    };
+    let offsets = lnd_object_offsets(&records, table_at).map_err(|e| anyhow!("{path}: {e}"))?;
     let at = offsets[ordinal];
     let pl = Placement {
         land_x: i32::from(land.0),
@@ -832,16 +844,20 @@ pub fn object_edit(
             .zip(&new_bytes)
             .enumerate()
             .all(|(i, (a, b))| a == b || fields.iter().any(|f| f.contains(&i)));
-    let others_same = after.sfx == file.sfx
+    let after_records = records_of(&after);
+    let other_same = match table {
+        LndTable::Objects => after.sfx == file.sfx,
+        LndTable::Sfx => after.objects == file.objects,
+    };
+    let others_same = other_same
         && after.heights == file.heights
-        && after.objects.len() == file.objects.len()
-        && after
-            .objects
+        && after_records.len() == records.len()
+        && after_records
             .iter()
-            .zip(&file.objects)
+            .zip(&records)
             .enumerate()
             .all(|(i, (a, b))| i == ordinal || a == b);
-    if !outside_same || !others_same || after.objects[ordinal] != want {
+    if !outside_same || !others_same || after_records[ordinal] != want {
         bail!(
             "internal check failed: the patched {path} does not parse back to the edit (nothing written)"
         );
@@ -856,7 +872,7 @@ pub fn object_edit(
         "model": pd.object_name(old.obj_type, old.base.index),
         "offset": at,
         "before": object_summary(old, &pl),
-        "after": object_summary(&after.objects[ordinal], &pl),
+        "after": object_summary(&after_records[ordinal], &pl),
         "warnings": warnings,
     });
     if new_bytes == bytes {

@@ -395,3 +395,183 @@ pub fn write_lnd(l: &LandFile) -> Result<Vec<u8>, FormatError> {
     }
     Ok(w.into_bytes())
 }
+
+/// A record table of a `.lnd`: the static objects (`nObj`) or the static sfx (`nSfx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LndTable {
+    /// `nObj` and its records (`OT_OBJ`).
+    Objects,
+    /// The optional `nSfx` and its records (`OT_SFX`).
+    Sfx,
+}
+
+/// Where a table sits in its file: the count word's offset and each record's byte range.
+struct TableSpans {
+    count_at: usize,
+    records: Vec<std::ops::Range<usize>>,
+}
+
+/// The spans of a table of `view`; `None` for an absent sfx section.
+fn lnd_table_spans(
+    view: &crate::lnd::LandView<'_>,
+    table: LndTable,
+) -> Result<Option<TableSpans>, FormatError> {
+    let (at, records) = match table {
+        LndTable::Objects => (
+            view.objects_offset(),
+            view.objects().collect::<Result<Vec<_>, _>>()?,
+        ),
+        LndTable::Sfx => match view.sfx_offset() {
+            Some(at) => (at, view.sfx().collect::<Result<Vec<_>, _>>()?),
+            None => return Ok(None),
+        },
+    };
+    let mut w = ByteWriter::new();
+    let mut spans = Vec::with_capacity(records.len());
+    for r in &records {
+        let start = at + w.len();
+        write_record(&mut w, r, FormatKind::Lnd)?;
+        spans.push(start..at + w.len());
+    }
+    Ok(Some(TableSpans {
+        count_at: at.saturating_sub(4),
+        records: spans,
+    }))
+}
+
+fn splice_bad(kind: FormatKind, field: &'static str, value: usize) -> FormatError {
+    FormatError::new(
+        kind,
+        0,
+        ErrorKind::InvalidValue {
+            field,
+            value: value as i64,
+        },
+    )
+}
+
+/// `bytes` with `cut` replaced by `insert`, and (when given) the `u32` at `count` set: the one splice of the
+/// table edits below, with checked ranges.
+fn splice(
+    kind: FormatKind,
+    bytes: &[u8],
+    cut: std::ops::Range<usize>,
+    insert: &[u8],
+    count: Option<(usize, u32)>,
+) -> Result<Vec<u8>, FormatError> {
+    let head = bytes
+        .get(..cut.start)
+        .ok_or_else(|| splice_bad(kind, "splice start", cut.start))?;
+    let tail = bytes
+        .get(cut.end..)
+        .ok_or_else(|| splice_bad(kind, "splice end", cut.end))?;
+    let mut out = Vec::with_capacity(head.len() + insert.len() + tail.len());
+    out.extend_from_slice(head);
+    out.extend_from_slice(insert);
+    out.extend_from_slice(tail);
+    if let Some((at, n)) = count {
+        out.get_mut(at..at + 4)
+            .ok_or_else(|| splice_bad(kind, "count offset", at))?
+            .copy_from_slice(&n.to_le_bytes());
+    }
+    Ok(out)
+}
+
+fn record_bytes(rec: &ObjRecord, kind: FormatKind) -> Result<Vec<u8>, FormatError> {
+    let mut w = ByteWriter::new();
+    write_record(&mut w, rec, kind)?;
+    Ok(w.into_bytes())
+}
+
+/// A copy of `.lnd` `bytes` with `rec` appended to `table` and the table's count raised by one; returns the
+/// bytes and the new record's ordinal. A land without the optional sfx section gets one (count 1) at the
+/// end. Every other byte stays (the records after the insert point only move).
+pub fn lnd_append_record(
+    bytes: &[u8],
+    table: LndTable,
+    rec: &ObjRecord,
+) -> Result<(Vec<u8>, usize), FormatError> {
+    let k = FormatKind::Lnd;
+    let view = crate::lnd::LandView::parse(bytes)?;
+    let rec_bytes = record_bytes(rec, k)?;
+    match lnd_table_spans(&view, table)? {
+        Some(t) => {
+            let end = t.records.last().map_or(t.count_at + 4, |s| s.end);
+            let n = t.records.len();
+            let new_count = u32::try_from(n + 1).map_err(|_| splice_bad(k, "record count", n))?;
+            let out = splice(
+                k,
+                bytes,
+                end..end,
+                &rec_bytes,
+                Some((t.count_at, new_count)),
+            )?;
+            Ok((out, n))
+        }
+        None => {
+            if view.trailing_bytes() != 0 {
+                return Err(splice_bad(
+                    k,
+                    "trailing bytes before a new sfx section",
+                    view.trailing_bytes(),
+                ));
+            }
+            let mut insert = 1u32.to_le_bytes().to_vec();
+            insert.extend_from_slice(&rec_bytes);
+            let end = bytes.len();
+            Ok((splice(k, bytes, end..end, &insert, None)?, 0))
+        }
+    }
+}
+
+/// A copy of `.lnd` `bytes` without record `ordinal` of `table`, the table's count lowered by one. Every other
+/// byte stays.
+pub fn lnd_remove_record(
+    bytes: &[u8],
+    table: LndTable,
+    ordinal: usize,
+) -> Result<Vec<u8>, FormatError> {
+    let k = FormatKind::Lnd;
+    let view = crate::lnd::LandView::parse(bytes)?;
+    let t = lnd_table_spans(&view, table)?.ok_or_else(|| splice_bad(k, "sfx section absent", 0))?;
+    let span = t
+        .records
+        .get(ordinal)
+        .cloned()
+        .ok_or_else(|| splice_bad(k, "record ordinal", ordinal))?;
+    let n = t.records.len().saturating_sub(1);
+    let new_count = u32::try_from(n).map_err(|_| splice_bad(k, "record count", n))?;
+    splice(k, bytes, span, &[], Some((t.count_at, new_count)))
+}
+
+/// A copy of `.dyo` `bytes` (records of `d`) with `rec` added after the last record, before the terminator
+/// word; returns the bytes and the new record's id (its place in the file).
+pub fn dyo_append_record(
+    bytes: &[u8],
+    d: &DyoFile,
+    rec: &ObjRecord,
+) -> Result<(Vec<u8>, usize), FormatError> {
+    let k = FormatKind::Dyo;
+    let mut w = ByteWriter::new();
+    for r in &d.records {
+        write_record(&mut w, r, k)?;
+    }
+    let end = w.len();
+    let out = splice(k, bytes, end..end, &record_bytes(rec, k)?, None)?;
+    Ok((out, d.records.len()))
+}
+
+/// A copy of `.dyo` `bytes` (records of `d`) without record `id`. Every other byte stays.
+pub fn dyo_remove_record(bytes: &[u8], d: &DyoFile, id: usize) -> Result<Vec<u8>, FormatError> {
+    let k = FormatKind::Dyo;
+    let offsets = dyo_record_offsets(d)?;
+    let start = *offsets
+        .get(id)
+        .ok_or_else(|| splice_bad(k, "dyo record id", id))?;
+    let rec = d
+        .records
+        .get(id)
+        .ok_or_else(|| splice_bad(k, "dyo record id", id))?;
+    let len = record_bytes(rec, k)?.len();
+    splice(k, bytes, start..start + len, &[], None)
+}
