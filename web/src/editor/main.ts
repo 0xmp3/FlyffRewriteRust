@@ -103,6 +103,10 @@ class EditorPage {
   private selectedNpc: Npc | null = null;
   private npcDraft: { pos: [number, number, number]; angle: number } | null = null;
   private selectedRegion: Region | null = null;
+  private brushOn = false;
+  private readonly brush = { mode: 'raise', radius: 12, amount: 2, hardness: 0.5 };
+  private brushAt: [number, number] | null = null;
+  private brushPending: [number, number] | null = null;
   private showObjects = false;
   private objects: StaticObject[] = [];
   private objCentre: [number, number] | null = null;
@@ -191,6 +195,7 @@ class EditorPage {
       this.findOut,
       el('label', { class: 'check' }, regions, ' show regions'),
       el('label', { class: 'check' }, objectsBox, ' show static objects (edit them)'),
+      this.brushPanel(),
       el('h2', {}, 'Respawns around the view'),
       this.list,
       el('h2', {}, 'NPCs and ctrls around the view'),
@@ -353,7 +358,110 @@ class EditorPage {
     this.props.replaceChildren(...out);
   }
 
+  private brushPanel(): HTMLElement {
+    const on = el('input', { type: 'checkbox' });
+    on.addEventListener('change', () => {
+      this.brushOn = on.checked;
+      this.brushAt = null;
+      this.brushPending = null;
+      this.dirtyOverlay = true;
+      this.renderProps();
+    });
+    const mode = el('select');
+    for (const m of ['raise', 'lower', 'flatten', 'smooth'])
+      mode.append(el('option', { value: m }, m));
+    mode.addEventListener('change', () => {
+      this.brush.mode = mode.value;
+    });
+    const num = (
+      label: string,
+      key: 'radius' | 'amount' | 'hardness',
+      step: string,
+    ): HTMLElement => {
+      const i = el('input', { type: 'number', step, value: String(this.brush[key]) });
+      i.addEventListener('change', () => {
+        const v = Number(i.value);
+        if (Number.isFinite(v)) this.brush[key] = v;
+        this.dirtyOverlay = true;
+      });
+      return el('label', {}, el('span', {}, label), i);
+    };
+    return el(
+      'div',
+      { class: 'brush' },
+      el('label', { class: 'check' }, on, ' terrain brush (click to try a stroke)'),
+      el('label', {}, el('span', {}, 'mode'), mode),
+      num('radius (m)', 'radius', '1'),
+      num('amount (m; flatten: height)', 'amount', '0.5'),
+      num('hardness (0..1)', 'hardness', '0.1'),
+    );
+  }
+
+  private brushArgs(at: [number, number]): {
+    x: number;
+    z: number;
+    radius: number;
+    mode: string;
+    amount: number;
+    hardness: number;
+  } {
+    return { x: Math.round(at[0] * 10) / 10, z: Math.round(at[1] * 10) / 10, ...this.brush };
+  }
+
+  private async brushStroke(at: [number, number], save: boolean): Promise<void> {
+    this.brushPending = at;
+    this.dirtyOverlay = true;
+    let out: unknown;
+    let error: string | undefined;
+    try {
+      out = await this.api.terrainEdit(this.worldId, this.brushArgs(at), save);
+      if (save) {
+        this.brushPending = null;
+        this.setStatus(
+          'saved the stroke to the editor layer; the 3D ground changes after a game server restart',
+        );
+        void this.refreshLayer();
+      }
+    } catch (e) {
+      error = e instanceof EditorApiError ? e.message : errText(e);
+    }
+    const save2 = el('button', { class: 'primary' }, 'Save this stroke');
+    save2.addEventListener('click', () => void this.brushStroke(at, true));
+    const drop = el('button', {}, 'Discard');
+    drop.addEventListener('click', () => {
+      this.brushPending = null;
+      this.dirtyOverlay = true;
+      this.renderProps();
+    });
+    save2.toggleAttribute('disabled', save || error !== undefined);
+    const nodes: Node[] = [
+      el('h2', {}, `Terrain ${this.brush.mode}`),
+      el(
+        'p',
+        { class: 'meta' },
+        `at ${String(this.brushArgs(at).x)}, ${String(this.brushArgs(at).z)} · radius ${String(this.brush.radius)} m`,
+      ),
+      el('div', { class: 'buttons' }, save2, drop),
+    ];
+    if (error) nodes.push(el('pre', { class: 'error' }, error));
+    if (out !== undefined) nodes.push(el('pre', { class: 'diff' }, JSON.stringify(out, null, 2)));
+    this.props.replaceChildren(...nodes);
+  }
+
   private renderProps(diff?: unknown, error?: string): void {
+    if (this.brushOn && !this.brushPending) {
+      this.props.replaceChildren(
+        el('h2', {}, 'Terrain brush'),
+        el(
+          'p',
+          { class: 'help' },
+          'Click the ground: a dry run of one stroke shows here, then Save writes it to the layer. ' +
+            'Edge vertices of neighbouring lands change together; walk / fly flags stay. The 3D ground ' +
+            'changes after a game server restart.',
+        ),
+      );
+      return;
+    }
     if (this.selectedObj) {
       this.renderObjectProps(this.selectedObj, diff, error);
       return;
@@ -1154,6 +1262,10 @@ class EditorPage {
       }
       if (e.button !== 0) return;
       const g = this.groundAt(e);
+      if (this.brushOn) {
+        if (g) void this.brushStroke([g[0], g[2]], false);
+        return;
+      }
       const so = this.selectedObj;
       if (g && so) {
         const at = this.objDraft?.pos ?? so.pos;
@@ -1233,7 +1345,14 @@ class EditorPage {
     });
     window.addEventListener('mousemove', (e) => {
       const d = this.drag;
-      if (!d) return;
+      if (!d) {
+        if (this.brushOn && e.target === this.canvas) {
+          const g = this.groundAt(e);
+          this.brushAt = g ? [g[0], g[2]] : null;
+          this.dirtyOverlay = true;
+        }
+        return;
+      }
       if (d.kind === 'turn') {
         this.cam.rotate((e.clientX - d.lastX) * 0.3, (e.clientY - d.lastY) * 0.3);
         d.lastX = e.clientX;
@@ -1426,6 +1545,12 @@ class EditorPage {
           npcDraft: this.objDraft ?? this.npcDraft,
           objects: this.showObjects ? this.objects : [],
           selectedObject: this.selectedObj ? this.objKey(this.selectedObj) : null,
+          rings: [
+            ...(this.brushOn && this.brushAt
+              ? [[...this.brushAt, this.brush.radius] as const]
+              : []),
+            ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
+          ],
         },
         (x, z) => this.world.height(x, z),
       );

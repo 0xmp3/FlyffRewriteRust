@@ -208,6 +208,15 @@ export class EditorApi {
     return this.call('object_edit', { world, land: o.land, ordinal: o.ordinal, ...change, save });
   }
 
+  /** One terrain brush stroke: a dry run (`save` false) or the save. */
+  terrainEdit(
+    world: number,
+    b: { x: number; z: number; radius: number; mode: string; amount: number; hardness: number },
+    save: boolean,
+  ): Promise<unknown> {
+    return this.call('terrain_edit', { world, ...b, save });
+  }
+
   /** A dry run (`save` false) or the save of a region edit. */
   regionEdit(world: number, id: number, change: RegionChange, save: boolean): Promise<unknown> {
     return this.call('region_edit', { world, id, ...change, save });

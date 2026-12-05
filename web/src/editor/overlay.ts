@@ -92,6 +92,20 @@ function npcMark(x: number, z: number, s: number, h: Height, out: number[]): voi
   out.push(x, y, -z, x, y + NPC_POST, -z);
 }
 
+/** A circle of radius `r` around `(x, z)` draped over the ground. */
+function ring(x: number, z: number, r: number, h: Height, out: number[]): void {
+  const n = Math.max(24, Math.ceil((2 * Math.PI * r) / STEP));
+  for (let i = 0; i < n; i += 1) {
+    const a0 = (i / n) * 2 * Math.PI;
+    const a1 = ((i + 1) / n) * 2 * Math.PI;
+    const x0 = x + Math.cos(a0) * r;
+    const z0 = z + Math.sin(a0) * r;
+    const x1 = x + Math.cos(a1) * r;
+    const z1 = z + Math.sin(a1) * r;
+    out.push(x0, h(x0, z0) + LIFT, -z0, x1, h(x1, z1) + LIFT, -z1);
+  }
+}
+
 class Lines {
   readonly geometry = new BufferGeometry();
   readonly mesh: LineSegments;
@@ -138,6 +152,8 @@ export interface OverlayState {
   /** The static objects near the view (when shown) and the selected one (`land:ordinal`). */
   readonly objects: readonly StaticObject[];
   readonly selectedObject: string | null;
+  /** Brush rings `[x, z, radius]`: the one under the mouse and the pending stroke. */
+  readonly rings: readonly (readonly [number, number, number])[];
   /** Handle size in metres (grows with the camera distance). */
   readonly handle: number;
 }
@@ -211,6 +227,7 @@ export class EditorOverlay {
       for (const [cx, cz] of corners(s.draft.rect)) handle(cx, cz, s.handle, h, d);
       handle(s.draft.pos[0], s.draft.pos[2], s.handle * 0.5, h, d, 8);
     }
+    for (const [x, z, r] of s.rings) ring(x, z, r, h, d);
     this.draft.set(d);
     const rg: number[] = [];
     for (const r of s.regions) {
