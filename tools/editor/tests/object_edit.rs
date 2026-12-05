@@ -188,8 +188,16 @@ fn object_edit_loop_on_a_temporary_layer() {
     assert!(!file.exists());
     assert_eq!(rock(&t)["pos"], r["pos"]);
 
-    for bad in [
+    // another land is a move between the two land files now (round 2): a dry run says so
+    let across = call(
+        &t,
+        "object_edit",
         json!({"land": [13, 6], "ordinal": ordinal, "pos": [7200, 105, 3329]}),
+    );
+    assert_eq!(across["moved_land"]["to"], json!([14, 6]), "{across}");
+    assert_eq!(across["dry_run"], true);
+
+    for bad in [
         json!({"land": [13, 6], "ordinal": ordinal, "scale": [0, 1, 1]}),
         json!({"land": [13, 6], "ordinal": 999_999, "angle": 10}),
         json!({"land": [99, 6], "ordinal": 0, "angle": 10}),
