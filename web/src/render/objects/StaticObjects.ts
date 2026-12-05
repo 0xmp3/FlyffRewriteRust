@@ -987,6 +987,28 @@ export class StaticObjects {
     this.dirty = true;
   }
 
+  /** The key of the editor ghost's land (-1 or -2: they alternate, so the model stays loaded while it moves). */
+  private ghostKey = 0;
+
+  /**
+   * The editor page's placement preview: one object drawn like a land's, in a land of its own (a negative key no
+   * real land has); `null` removes it. The new one is added before the old goes, so its model is never released
+   * while it follows the mouse. The game never calls it.
+   */
+  setGhost(g: { index: number; pos: Vec3LH; angle: number; scale: Vec3LH } | null): void {
+    const old = this.ghostKey;
+    if (g) {
+      const key = old === -1 ? -2 : -1;
+      const ids = new Uint32Array([OT_OBJ, g.index, 0xffffffff, 0]);
+      const xf = new Float32Array([...g.pos, g.angle, 0, 0, ...g.scale, 0]);
+      this.addLand(key, 0, { count: 1, ids, xf }, 1, { prio: Prio.Visible, distance: 0 });
+      this.ghostKey = key;
+    } else {
+      this.ghostKey = 0;
+    }
+    if (old !== 0) this.removeLand(old, 0, 1);
+  }
+
   /** Hides (or shows again) every static object: the editor page's visibility switch. */
   setHidden(on: boolean): void {
     if (on === this.hidden) return;

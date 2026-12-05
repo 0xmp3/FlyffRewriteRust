@@ -297,3 +297,51 @@ button.danger {
   border-color: var(--error);
   color: var(--error);
 }
+
+button.danger.armed {
+  background: var(--error);
+  color: #fff;
+}
+
+.placer {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.placer .row2 {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0;
+}
+
+.placer .row2 > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.placer .tree {
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 4px 0;
+  padding-right: 2px;
+}
+
+.placer details {
+  margin-left: 6px;
+}
+
+.placer summary {
+  cursor: pointer;
+  color: var(--muted);
+  padding: 1px 0;
+}
+
+.row.model {
+  border-left-color: #8fd18f;
+}
+
+.placer-info {
+  margin: 4px 0;
+  font-size: 12px;
+}

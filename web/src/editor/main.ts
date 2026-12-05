@@ -26,7 +26,9 @@ import {
   type WorldInfo,
 } from './api';
 import { Vector3 } from 'three';
+import { el, errText } from './dom';
 import { OrbitCamera } from './orbitCamera';
+import { ObjectPlacer } from './placer';
 import { EditorOverlay } from './overlay';
 import {
   moveCorner,
@@ -72,25 +74,6 @@ type Drag =
 /** Radius of the area around the camera target whose respawns are listed and drawn (metres). */
 const AREA_HALF = 450;
 
-const el = <K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  props: Partial<Record<string, string>> = {},
-  ...children: (Node | string)[]
-): HTMLElementTagNameMap[K] => {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined) continue;
-    if (k === 'class') e.className = v;
-    else e.setAttribute(k, v);
-  }
-  e.append(...children);
-  return e;
-};
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 class EditorPage {
   private readonly cam: OrbitCamera;
   private readonly overlay: EditorOverlay;
@@ -123,6 +106,16 @@ class EditorPage {
     scale: [number, number, number];
   } | null = null;
   private regionDraft: RegionDraft | null = null;
+  /** The object browser and its place mode. */
+  private readonly placer: ObjectPlacer;
+  /** The ground point under the mouse while placing (snapped), null off the ground. */
+  private placeAt: [number, number, number] | null = null;
+  /** What the ghost shows now (a key of model, place and roll), and on which statics object. */
+  private ghostKey = '';
+  private ghostOn: unknown = null;
+  private ghostT = 0;
+  /** The second click of Delete (the pane allows no confirm()). */
+  private deleteArmed = false;
   private drag: Drag | null = null;
   private dirtyOverlay = true;
   private lastDrape = 0;
@@ -165,6 +158,9 @@ class EditorPage {
   ) {
     this.cam = new OrbitCamera(start.x, 0, start.z);
     this.overlay = new EditorOverlay(world.renderer.scene);
+    this.placer = new ObjectPlacer(api, () => {
+      this.dirtyOverlay = true;
+    });
     this.buildPanels(root, worlds);
     this.bindInput();
     this.setWorld(start.world, worlds, false);
@@ -210,6 +206,7 @@ class EditorPage {
       this.findOut,
       el('label', { class: 'check' }, regions, ' show regions'),
       el('label', { class: 'check' }, objectsBox, ' show static objects (edit them)'),
+      this.placer.panel(),
       this.brushPanel(),
       el('h2', {}, 'Respawns around the view'),
       this.list,
@@ -1051,6 +1048,7 @@ class EditorPage {
   }
 
   private selectObject(o: StaticObject): void {
+    this.deleteArmed = false;
     if (this.selectedObj && this.objKey(o) !== this.objKey(this.selectedObj)) this.objDraft = null;
     this.selectedObj = o;
     this.selected = null;
@@ -1121,7 +1119,7 @@ class EditorPage {
       el(
         'p',
         { class: 'meta' },
-        `static object · land ${o.land.join('-')} · #${String(o.ordinal)}`,
+        `${o.table === 'sfx' ? 'static effect' : 'static object'} · land ${o.land.join('-')} · #${String(o.ordinal)}`,
       ),
       el('h3', {}, 'Position'),
       el(
@@ -1168,15 +1166,110 @@ class EditorPage {
         { class: 'help' },
         changed ? `Changed: ${Object.keys(changes).join(', ')}` : 'No changes.',
       ),
+      this.deleteButton(),
       el(
         'p',
         { class: 'help' },
-        'The object stays on its land (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart.',
+        'The object stays on its land (a land is 512 m on Madrigal). After Save the view reloads with it in its new place; the game shows it after a server restart. Delete key: delete (click twice).',
       ),
     ];
     if (error) out.push(el('pre', { class: 'error' }, error));
     if (diff !== undefined) out.push(el('pre', { class: 'diff' }, JSON.stringify(diff, null, 2)));
     this.props.replaceChildren(...out);
+  }
+
+  private deleteButton(): HTMLElement {
+    const b = el(
+      'button',
+      { class: `danger${this.deleteArmed ? ' armed' : ''}` },
+      this.deleteArmed ? 'Click again to delete' : 'Delete object',
+    );
+    b.addEventListener('click', () => {
+      void this.deleteObject();
+    });
+    return b;
+  }
+
+  /** Deletes the selected object: the first call arms, the second deletes (saved at once; undo brings it back). */
+  private async deleteObject(): Promise<void> {
+    const o = this.selectedObj;
+    if (!o) return;
+    if (!this.deleteArmed) {
+      this.deleteArmed = true;
+      this.setStatus(`delete ${o.model}? Press Delete or click the button again`);
+      this.renderProps();
+      return;
+    }
+    this.deleteArmed = false;
+    try {
+      await this.api.objectDelete(this.worldId, o);
+      this.clearObject();
+      this.objCentre = null;
+      this.setStatus(
+        `deleted ${o.model} (land ${o.land.join('-')}, #${String(o.ordinal)}); Ctrl+Z brings it back`,
+      );
+      void this.refreshLayer();
+      this.world.reload();
+      this.renderProps();
+    } catch (e) {
+      this.setStatus(e instanceof EditorApiError ? e.message : errText(e), true);
+      this.renderProps();
+    }
+  }
+
+  /** Places the placer's next model at (x, z), saved at once. */
+  private async placeObject(x: number, z: number): Promise<void> {
+    const n = this.placer.next();
+    if (!n) return;
+    try {
+      const out = (await this.api.objectAdd(this.worldId, {
+        kind: n.kind,
+        model: n.model.index,
+        x,
+        z,
+        ...(n.onTop ? { on_top: true } : {}),
+        angle: n.angle,
+        scale: n.scale,
+      })) as { land: [number, number]; ordinal: number; warnings?: string[] };
+      this.placer.reroll();
+      this.objCentre = null;
+      const warn = out.warnings?.length ? ` (${out.warnings.join('; ')})` : '';
+      this.setStatus(
+        `placed ${n.model.name} at ${String(x)}, ${String(z)} (land ${out.land.join('-')}, #${String(out.ordinal)})${warn}; Ctrl+Z undoes`,
+      );
+      void this.refreshLayer();
+      this.world.reload();
+    } catch (e) {
+      this.setStatus(e instanceof EditorApiError ? e.message : errText(e), true);
+    }
+  }
+
+  /** Draws the placer's next model as a ghost under the mouse (objects only: the renderer draws no land sfx). */
+  private updateGhost(t: number): void {
+    const statics = this.world.renderer.worldScene?.statics ?? null;
+    const n = this.placer.next();
+    const at = this.placeAt;
+    const show = n?.kind === 'object' && at ? { n, at } : null;
+    const key = show
+      ? `${String(show.n.model.index)}|${show.at.join(',')}|${String(show.n.angle)}|${show.n.scale.join(',')}`
+      : '';
+    if (statics !== this.ghostOn) {
+      this.ghostOn = statics;
+      this.ghostKey = '';
+    }
+    if (!statics || key === this.ghostKey || (key !== '' && t - this.ghostT < 40)) return;
+    this.ghostKey = key;
+    this.ghostT = t;
+    statics.setGhost(
+      show
+        ? {
+            index: show.n.model.index,
+            pos: show.at,
+            angle: show.n.angle,
+            scale: show.n.scale,
+          }
+        : null,
+    );
   }
 
   private async loadObjects(): Promise<void> {
@@ -1590,6 +1683,14 @@ class EditorPage {
       const d = this.drag;
       if (!d) {
         if (e.target === this.canvas) this.hoverAt(e);
+        if (this.placer.next() && e.target === this.canvas) {
+          const g = this.groundAt(e);
+          if (g) {
+            const [x, z] = this.placer.snap(g[0], g[2]);
+            this.placeAt = [x, this.world.height(x, z), z];
+          } else this.placeAt = null;
+          this.dirtyOverlay = true;
+        }
         if (this.brushOn && e.target === this.canvas) {
           const g = this.groundAt(e);
           this.brushAt = g ? [g[0], g[2]] : null;
@@ -1663,6 +1764,11 @@ class EditorPage {
       if (d.kind === 'pan' && !d.moved && e.button === 0) {
         const g = this.groundAt(e);
         if (!g) return;
+        if (this.placer.next()) {
+          const [x, z] = this.placer.snap(g[0], g[2]);
+          void this.placeObject(x, z);
+          return;
+        }
         // an NPC post near the click wins over the rect around it
         const r = this.handleSize() * 1.2;
         let best: Npc | null = null;
@@ -1712,7 +1818,13 @@ class EditorPage {
         void this.stepEdit(e.key === 'y' || e.shiftKey ? 'redo' : 'undo');
         return;
       }
+      if (e.key === 'Delete' && this.selectedObj) {
+        void this.deleteObject();
+        return;
+      }
       if (e.key === 'Escape') {
+        this.placer.stop();
+        this.placeAt = null;
         this.draft = null;
         this.npcDraft = null;
         this.regionDraft = null;
@@ -1779,6 +1891,7 @@ class EditorPage {
     void this.loadArea();
     void this.loadObjects();
     this.world.renderer.worldScene?.statics.setHidden(!this.view.objects3d);
+    this.updateGhost(t);
     this.placeLabels(t);
     // drape again when something changed, and every second while lands stream in
     if (this.dirtyOverlay || t - this.lastDrape > 1000) {
@@ -1801,6 +1914,9 @@ class EditorPage {
               ? [[...this.brushAt, this.brush.radius] as const]
               : []),
             ...(this.brushPending ? [[...this.brushPending, this.brush.radius] as const] : []),
+            ...(this.placer.next() && this.placeAt
+              ? [[this.placeAt[0], this.placeAt[2], 1] as const]
+              : []),
           ],
         },
         (x, z) => this.world.height(x, z),
