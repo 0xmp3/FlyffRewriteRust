@@ -6,8 +6,10 @@
 //! ([`change_second`], the user 2026-12-07): the archetype's job and what the guardians give, no stat reset.
 
 use super::names::{Archetype, Personality};
+use crate::bot::assets::BotShared;
 use crate::bot::transport::http_post_json;
 use anyhow::{Result, bail};
+use flyff_common::defs::itemkind::{IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_YOYO};
 use flyff_common::defs::job::{
     JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY, MAX_EXPERT, MAX_PROFESSIONAL,
 };
@@ -68,16 +70,46 @@ pub fn reward_of(job: u32) -> (&'static [(u32, u16)], u64) {
 }
 
 /// Ours, on top of the quest's reward: the weapon of the archetype where the quest gives another one (or none), and the shield of
-/// the shield builds. All of level 15, the plainest of their kind: Iron Yoyo (380), Cron Staff (280), Cram Knuckle (330), Guard
-/// Shield (2004).
-pub fn extra_of(a: Archetype) -> &'static [(u32, u16)] {
+/// the shield builds, as item kinds (`dwItemKind3`): a yoyo, a staff, knuckles, a shield. [`extra_for`] finds them in the data.
+pub fn extra_kinds_of(a: Archetype) -> &'static [u32] {
     match a {
-        Archetype::Ranger | Archetype::Jester => &[(380, 1)],
-        Archetype::Elementor => &[(280, 1)],
-        Archetype::Billposter => &[(330, 1), (2004, 1)],
-        Archetype::Knight => &[(2004, 1)],
+        Archetype::Ranger | Archetype::Jester => &[IK3_YOYO],
+        Archetype::Elementor => &[IK3_STAFF],
+        Archetype::Billposter => &[IK3_KNUCKLEHAMMER, IK3_SHIELD],
+        Archetype::Knight => &[IK3_SHIELD],
         _ => &[],
     }
+}
+
+/// The extras of [`extra_kinds_of`] in the server's item data: of each kind the plainest one the first job may use at
+/// [`FIRST_JOB_LEVEL`] (the highest level limit up to 15, then the cheapest). On v6 that is Iron Yoyo (380), Cron Staff (280), Cram
+/// Knuckle (330) and Guard Shield (2004), the ids this list held until session 40; V15 has none of these four (its low-level gear
+/// was redone), so the ids are looked up instead of fixed (`tests/playerbot_jobs.rs` `extras_of_both_profiles`).
+pub fn extra_for(shared: &BotShared, a: Archetype) -> Vec<(u32, u16)> {
+    let job = a.job();
+    extra_kinds_of(a)
+        .iter()
+        .filter_map(|&kind3| {
+            shared
+                .items()
+                .filter(|r| {
+                    r.kind3 == kind3
+                        && r.limit_level.is_some_and(|l| l <= FIRST_JOB_LEVEL)
+                        && r.cost > 0
+                        && r.cost != u32::MAX
+                        && r.sex == u32::MAX
+                        && r.job.is_none_or(|j| j == job || j == 0)
+                })
+                .max_by_key(|r| {
+                    (
+                        r.limit_level,
+                        std::cmp::Reverse(r.cost),
+                        std::cmp::Reverse(r.id),
+                    )
+                })
+                .map(|r| (r.id, 1))
+        })
+        .collect()
 }
 
 /// A key the admin API takes once (`Idempotency-Key`).
@@ -117,13 +149,15 @@ pub(super) async fn admin_post(
     }
 }
 
-/// Changes the job of `character` (named `name`) to its archetype's job and grants the job's reward and the archetype's extras.
+/// Changes the job of `character` (named `name`) to its archetype's job and grants the job's reward and the archetype's extras
+/// (`extra`, from [`extra_for`]).
 pub async fn change(
     addr: SocketAddr,
     token: &str,
     character: u32,
     name: &str,
     archetype: Archetype,
+    extra: &[(u32, u16)],
 ) -> Result<()> {
     let job = archetype.job();
     set_job(
@@ -150,7 +184,6 @@ pub async fn change(
     )
     .await?;
     let (items, gold) = reward_of(job);
-    let extra = extra_of(archetype);
     let items: Vec<(u32, u16)> = items.iter().chain(extra).copied().collect();
     grant(
         addr,

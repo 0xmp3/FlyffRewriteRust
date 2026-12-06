@@ -1,6 +1,6 @@
 //! The playerbots' first job change (`flyff_bot::playerbots::jobs`), one test per archetype: a vagrant of level 15 gets its job
 //! through the admin API (the host's own path), receives the quest's reward and the archetype's extras, puts its archetype's weapon on
-//! (and the shield of the shield builds) and kills with it (a wand from range, a yoyo, a staff, knuckles, a stick). Lockstep v6. Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`.
+//! (and the shield of the shield builds) and kills with it (a wand from range, a yoyo, a staff, knuckles, a stick). Lockstep v6 (V15 with `FLYFF_BOT_PROFILE=v15`). Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -25,47 +25,47 @@ const PARTS_SHIELD: u32 = 11;
 
 #[test]
 fn blade() {
-    run_test(240, one(Archetype::Blade, 8008)).unwrap();
+    run_test(240, one(Archetype::Blade, Some(8008))).unwrap();
 }
 
 #[test]
 fn knight() {
-    run_test(240, one(Archetype::Knight, 8008)).unwrap();
+    run_test(240, one(Archetype::Knight, Some(8008))).unwrap();
 }
 
 #[test]
 fn ranger() {
-    run_test(240, one(Archetype::Ranger, 380)).unwrap();
+    run_test(240, one(Archetype::Ranger, None)).unwrap();
 }
 
 #[test]
 fn jester() {
-    run_test(240, one(Archetype::Jester, 380)).unwrap();
+    run_test(240, one(Archetype::Jester, None)).unwrap();
 }
 
 #[test]
 fn psykeeper() {
-    run_test(240, one(Archetype::Psykeeper, 8011)).unwrap();
+    run_test(240, one(Archetype::Psykeeper, Some(8011))).unwrap();
 }
 
 #[test]
 fn elementor() {
-    run_test(240, one(Archetype::Elementor, 280)).unwrap();
+    run_test(240, one(Archetype::Elementor, None)).unwrap();
 }
 
 #[test]
 fn billposter() {
-    run_test(240, one(Archetype::Billposter, 330)).unwrap();
+    run_test(240, one(Archetype::Billposter, None)).unwrap();
 }
 
 #[test]
 fn ringmaster() {
-    run_test(240, one(Archetype::Ringmaster, 8010)).unwrap();
+    run_test(240, one(Archetype::Ringmaster, Some(8010))).unwrap();
 }
 
 #[test]
 fn full_assist() {
-    run_test(240, one(Archetype::FullAssist, 8010)).unwrap();
+    run_test(240, one(Archetype::FullAssist, Some(8010))).unwrap();
 }
 
 /// A casual of archetype `a` (a pro hunts above its level and dies often in starter armour: the weapon is what is tested).
@@ -76,7 +76,9 @@ fn of_archetype(a: Archetype) -> Personality {
         .unwrap()
 }
 
-async fn one(a: Archetype, weapon: u32) -> Result<()> {
+/// `weapon`: the quest's weapon, or `None` for the first of the archetype's extras ([`jobs::extra_for`]: the plainest yoyo, staff or
+/// knuckles of the profile's data).
+async fn one(a: Archetype, weapon: Option<u32>) -> Result<()> {
     let job = a.job();
     let rig = Rig::v6(1, 1).await?;
     let mut b = rig.bot(0).await?;
@@ -87,7 +89,9 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
     let token = rig.server.admin_token()?;
     let addr = rig.addr();
     // the admin call waits for the game thread, which ticks with the bot: run the bot meanwhile
-    let call = jobs::change(addr, &token, slot.id_player, &slot.name, a);
+    let extra = jobs::extra_for(&b.shared, a);
+    let weapon = weapon.or(extra.first().map(|(id, _)| *id)).unwrap();
+    let call = jobs::change(addr, &token, slot.id_player, &slot.name, a, &extra);
     tokio::pin!(call);
     let mut answer = None;
     for _ in 0..600 {

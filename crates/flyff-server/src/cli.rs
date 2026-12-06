@@ -731,7 +731,18 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
     if let Some(w) = warning {
         tracing::warn!(target: "playerbots", "{w}");
     }
-    tracing::info!(target: "playerbots", "personalities: {} stored, {} new", loaded.kept, loaded.drawn);
+    let mut classes = [0u32; 9];
+    for p in &personalities {
+        classes[p.archetype.slot()] += 1;
+    }
+    let classes = flyff_bot::playerbots::names::Archetype::ALL
+        .iter()
+        .zip(classes)
+        .filter(|(_, n)| *n > 0)
+        .map(|(a, n)| format!("{a:?} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    tracing::info!(target: "playerbots", "personalities: {} stored, {} new; classes: {classes}", loaded.kept, loaded.drawn);
     let host = flyff_bot::playerbots::Host::start(flyff_bot::playerbots::HostConfig {
         addr,
         admin_token: token,

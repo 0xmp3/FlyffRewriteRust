@@ -23,9 +23,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// The yoyo an Acrobat gets at its job change (`playerbots::jobs`).
-const JOB_YOYO: u32 = 380;
-
 #[test]
 fn a_ranger_buys_its_bow_and_shoots() {
     run_test(240, run()).unwrap();
@@ -41,12 +38,16 @@ async fn run() -> Result<()> {
     // the real job change (the yoyo and the stat reset come with it); the admin call waits for the game thread: run the bot meanwhile
     let slot = b.ensure_character().await?;
     let token = rig.server.admin_token()?;
+    // the yoyo an Acrobat gets at its job change (`jobs::extra_for`: Iron Yoyo, 380, on v6)
+    let extra = jobs::extra_for(&b.shared, Archetype::Ranger);
+    let job_yoyo = extra.first().map(|(id, _)| *id).unwrap();
     let call = jobs::change(
         rig.addr(),
         &token,
         slot.id_player,
         &slot.name,
         Archetype::Ranger,
+        &extra,
     );
     tokio::pin!(call);
     let mut answer = None;
@@ -59,7 +60,7 @@ async fn run() -> Result<()> {
     answer.ok_or_else(|| anyhow::anyhow!("the admin calls did not end"))??;
     b.run_frames(60).await?;
     ensure!(
-        b.items().count_of(JOB_YOYO) >= 1,
+        b.items().count_of(job_yoyo) >= 1,
         "no yoyo from the job change"
     );
     let p = (0..4000)

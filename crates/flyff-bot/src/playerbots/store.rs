@@ -1,5 +1,5 @@
 //! The bots' stored personalities: `data/playerbots.json` in the server's home, one [`Identity`] per bot account. Drawn once
-//! ([`names::draw`]) when a bot has none, then read back at every start, so a change of the draw tables leaves the existing bots
+//! ([`names::deal`], [`names::draw_as`]) when a bot has none, then read back at every start, so a change of the draw tables leaves the existing bots
 //! as they are (`notes/playerbots.md`, "Review of the plan", item 3). A file beside the database, not a table: it is written only at
 //! start, before the bots log in, and needs no migration; `bots.reset` removes it with the characters.
 //!
@@ -71,22 +71,38 @@ pub fn load_or_draw(
         Err(_) => File::default(),
     };
     file.version = VERSION;
+    // the kept ones first, so the new ones are dealt around them (the classes keep their shares after a raised count too)
+    let accounts: Vec<String> = (0..count).map(|i| format!("{prefix}{i:04}")).collect();
+    // a build of all zeros would leave the stat points nowhere to go: drawn again
+    let kept: Vec<Option<Identity>> = accounts
+        .iter()
+        .map(|a| {
+            file.bots
+                .get(a)
+                .copied()
+                .filter(|id| id.build.iter().any(|w| *w > 0))
+        })
+        .collect();
+    let mut counts = [0u32; 9];
+    for id in kept.iter().flatten() {
+        counts[id.archetype.slot()] += 1;
+    }
     let mut all = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let account = format!("{prefix}{i:04}");
-        match file.bots.get(&account) {
-            // a build of all zeros would leave the stat points nowhere to go: drawn again
-            Some(id) if id.build.iter().any(|w| *w > 0) => {
+    for (i, (account, id)) in (0..count).zip(accounts.into_iter().zip(kept)) {
+        let id = match id {
+            Some(id) => {
                 out.kept += 1;
-                all.push(Personality::of(*id));
+                id
             }
-            _ => {
-                let id = names::draw(i);
+            None => {
+                let id = names::draw_as(i, names::deal(i, &counts));
+                counts[id.archetype.slot()] += 1;
                 file.bots.insert(account, id);
                 out.drawn += 1;
-                all.push(Personality::of(id));
+                id
             }
-        }
+        };
+        all.push(Personality::of(id));
     }
     if out.drawn > 0
         && let Err(e) = save(path, &file)
@@ -150,7 +166,8 @@ mod tests {
         assert_eq!((l.kept, l.drawn), (5, 2));
         assert_eq!(b[2].identity(), changed);
         assert_eq!(b[2].level_ideal, 1, "the pro's tuning comes from the code");
-        assert_eq!(b[6].identity(), names::draw(6));
+        // the new ones are dealt around the kept ones: bot 2 took the Full Assist's place, so the two new ones are second jobs
+        assert!(b[5..].iter().all(|p| p.archetype != Archetype::FullAssist));
         // a lower count keeps the others in the file
         let (c, l, _) = load_or_draw(&p, "pbot", 2);
         assert_eq!((c.len(), l.drawn), (2, 0));

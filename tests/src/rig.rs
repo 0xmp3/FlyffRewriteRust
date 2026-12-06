@@ -54,8 +54,18 @@ impl Rig {
         gms: usize,
         change: impl FnOnce(&mut TestServerOptions),
     ) -> Result<Rig> {
-        let opts = Self::v6_options(change)?;
-        let lock_path = repo().join("target/e2e/v6-cache.lock");
+        // `FLYFF_BOT_PROFILE=v15`: the same test on a V15 server (the playerbots run on both profiles; session 40)
+        let (opts, lock_path) = if Self::on_v15() {
+            let opts = Self::v15_options(change)?.context(
+                "FLYFF_BOT_PROFILE=v15 needs FLYFF_V15_RESOURCE (the V15 Resource folder)",
+            )?;
+            (opts, repo().join("target/e2e/v15-cache.lock"))
+        } else {
+            (
+                Self::v6_options(change)?,
+                repo().join("target/e2e/v6-cache.lock"),
+            )
+        };
         let server = tokio::task::spawn_blocking(move || -> Result<TestServer> {
             // one start at a time, also across processes: servers that fill an empty cache together fail on each other's files
             std::fs::create_dir_all(repo().join("target/e2e"))?;
@@ -113,6 +123,11 @@ impl Rig {
         ]);
         change(&mut opts);
         Ok(opts)
+    }
+
+    /// `FLYFF_BOT_PROFILE=v15`: [`Rig::v6`] and [`Rig::v6_with`] start a V15 server instead (to run the playerbot tests on V15).
+    pub fn on_v15() -> bool {
+        std::env::var("FLYFF_BOT_PROFILE").is_ok_and(|v| v.eq_ignore_ascii_case("v15"))
     }
 
     /// The options of a V15 test server: the data of `FLYFF_V15_RESOURCE`, the profile's `config.env`, the overrides of `FLYFF_V15_HOME`

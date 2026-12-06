@@ -396,12 +396,14 @@ async fn session_once(
                     };
                     (p.archetype.second_job(), r)
                 } else {
+                    let extra = jobs::extra_for(&b.shared, p.archetype);
                     let r = jobs::change(
                         cfg.addr,
                         &cfg.admin_token,
                         slot.id_player,
                         &slot.name,
                         p.archetype,
+                        &extra,
                     )
                     .await;
                     (jobs::job_for(&p), r)
@@ -452,7 +454,16 @@ async fn raise(
         if from < jobs::FIRST_JOB_LEVEL {
             jobs::set_level(cfg.addr, &cfg.admin_token, character, jobs::FIRST_JOB_LEVEL).await?;
         }
-        jobs::change(cfg.addr, &cfg.admin_token, character, name, p.archetype).await?;
+        let extra = jobs::extra_for(&b.shared, p.archetype);
+        jobs::change(
+            cfg.addr,
+            &cfg.admin_token,
+            character,
+            name,
+            p.archetype,
+            &extra,
+        )
+        .await?;
         job = p.archetype.job();
     }
     // above 60 the second job first: an expert's levels end there (the level edit refuses 61 for it)

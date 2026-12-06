@@ -145,21 +145,54 @@ impl Archetype {
         matches!(self, Archetype::Knight | Archetype::Billposter)
     }
 
-    /// The archetype of a draw `0..100`: Blade 14, Knight 12, Ranger 12, Jester 12, Psykeeper 14, Elementor 12, Billposter 10,
-    /// Ringmaster 11, Full Assist 3.
-    fn of_draw(d: u64) -> Archetype {
-        match d % 100 {
-            0..=13 => Archetype::Blade,
-            14..=25 => Archetype::Knight,
-            26..=37 => Archetype::Ranger,
-            38..=49 => Archetype::Jester,
-            50..=63 => Archetype::Psykeeper,
-            64..=75 => Archetype::Elementor,
-            76..=85 => Archetype::Billposter,
-            86..=96 => Archetype::Ringmaster,
-            _ => Archetype::FullAssist,
+    /// Every archetype, in the order of [`deal`]'s counts.
+    pub const ALL: [Archetype; 9] = [
+        Archetype::Blade,
+        Archetype::Knight,
+        Archetype::Ranger,
+        Archetype::Jester,
+        Archetype::Psykeeper,
+        Archetype::Elementor,
+        Archetype::Billposter,
+        Archetype::Ringmaster,
+        Archetype::FullAssist,
+    ];
+
+    /// Its share of the bots in percent: the eight second jobs 12 each, the Full Assist 4 (the user, 2026-12-07: small while
+    /// it needs parties to level; to be looked at again with hundreds of bots).
+    pub fn share(self) -> u32 {
+        match self {
+            Archetype::FullAssist => 4,
+            _ => 12,
         }
     }
+
+    /// Its place in [`Archetype::ALL`].
+    pub fn slot(self) -> usize {
+        Archetype::ALL.iter().position(|a| *a == self).unwrap_or(0)
+    }
+}
+
+/// The archetype for a new bot `index`, dealt so that the classes keep their shares: the one furthest below its share of the
+/// bots so far (`counts`, by [`Archetype::slot`]) plus this one. Ties fall by a draw from the index, so a world does not always
+/// start Blade, Knight, Ranger... (session 40: a free draw per bot gave 20 bots Blade 5, Knight 4 and one Ranger).
+pub fn deal(index: u32, counts: &[u32; 9]) -> Archetype {
+    let n = u64::from(counts.iter().sum::<u32>()) + 1;
+    let mut best = Archetype::Blade;
+    let mut key = (i64::MIN, 0u64);
+    for a in Archetype::ALL {
+        // how far below its share, in hundredths of a bot
+        let behind = (u64::from(a.share()) * n) as i64 - 100 * i64::from(counts[a.slot()]);
+        let k = (
+            behind,
+            mix(0xDEA1 ^ u64::from(index) << 8 ^ a.slot() as u64),
+        );
+        if k > key {
+            key = k;
+            best = a;
+        }
+    }
+    best
 }
 
 /// A bot's personality.
@@ -197,15 +230,15 @@ pub struct Identity {
     pub sex: u32,
 }
 
-/// The identity drawn for bot `index` (only for a bot that has none stored yet).
-pub fn draw(index: u32) -> Identity {
+/// The identity of bot `index` with the archetype dealt to it ([`deal`]); the kind, the sex and a noob's noise are drawn from the
+/// index.
+pub fn draw_as(index: u32, archetype: Archetype) -> Identity {
     let r = mix(0xB07 ^ u64::from(index));
     let kind = match r % 10 {
         0..=2 => Kind::Noob,
         3..=7 => Kind::Casual,
         _ => Kind::Pro,
     };
-    let archetype = Archetype::of_draw(r >> 32);
     let mut build = archetype.build();
     if kind == Kind::Noob {
         // a noob follows its archetype loosely: up to 20 points of the hundred land anywhere
@@ -255,7 +288,16 @@ impl Personality {
     }
 }
 
-/// The personality drawn for bot `index` (tests; the host reads the stored one).
+/// The identity bot `index` gets in a new world (bots `0..index` dealt before it; the store deals around the bots it keeps).
+pub fn draw(index: u32) -> Identity {
+    let mut counts = [0u32; 9];
+    for i in 0..index {
+        counts[deal(i, &counts).slot()] += 1;
+    }
+    draw_as(index, deal(index, &counts))
+}
+
+/// The personality of bot `index` in a new world (tests; the host reads the stored one).
 pub fn personality(index: u32) -> Personality {
     Personality::of(draw(index))
 }
@@ -274,5 +316,32 @@ mod tests {
             assert!(!n.as_bytes()[0].is_ascii_digit(), "{n}");
             assert_ne!(n, name(i, 1));
         }
+    }
+
+    /// Every class gets its share in any first `n` bots (the Full Assist rounds to its 4 %).
+    #[test]
+    fn classes_are_dealt_evenly() {
+        let mut counts = [0u32; 9];
+        for i in 0..1000u32 {
+            let a = draw(i).archetype;
+            assert_eq!(a, deal(i, &counts));
+            counts[a.slot()] += 1;
+            let n = f64::from(i + 1);
+            for b in Archetype::ALL {
+                let want = n * f64::from(b.share()) / 100.0;
+                let have = f64::from(counts[b.slot()]);
+                assert!(
+                    (have - want).abs() < 1.0,
+                    "{b:?} {have} of {n}, want {want}"
+                );
+            }
+        }
+        // 20 bots: two or three of each second job, one Full Assist
+        let mut c = [0u32; 9];
+        for i in 0..20 {
+            c[draw(i).archetype.slot()] += 1;
+        }
+        assert!(c[..8].iter().all(|k| (2..=3).contains(k)), "{c:?}");
+        assert_eq!(c[8], 1, "{c:?}");
     }
 }
