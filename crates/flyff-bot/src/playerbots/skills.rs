@@ -5,13 +5,15 @@
 
 use super::names::Archetype;
 use crate::bot::Bot;
+use flyff_common::defs::itemkind::IK3_BOW;
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::skill::{
-    SI_ACR_SUP_SLOWSTEP, SI_ACR_YOYO_CROSSLINE, SI_ASS_HEAL_HEALING, SI_ASS_KNU_BURSTCRACK,
-    SI_ASS_KNU_TAMPINGHOLE, SI_MAG_EARTH_SPIKESTONE, SI_MAG_ELECTRICITY_LIGHTINGBALL,
-    SI_MAG_FIRE_BOOMERANG, SI_MAG_MAG_MENTALSTRIKE, SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND,
-    SI_MER_ONE_BLINDSIDE, SI_MER_ONE_BLOODYSTRIKE, SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH,
-    SI_VAG_ONE_BRANDISH, SI_VAG_ONE_CLEANHIT, SI_VAG_ONE_OVERCUTTER,
+    SI_ACR_BOW_AIMEDSHOT, SI_ACR_BOW_JUNKBOW, SI_ACR_BOW_SILENTSHOT, SI_ACR_SUP_SLOWSTEP,
+    SI_ACR_YOYO_CROSSLINE, SI_ASS_HEAL_HEALING, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE,
+    SI_MAG_EARTH_SPIKESTONE, SI_MAG_ELECTRICITY_LIGHTINGBALL, SI_MAG_FIRE_BOOMERANG,
+    SI_MAG_MAG_MENTALSTRIKE, SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND, SI_MER_ONE_BLINDSIDE,
+    SI_MER_ONE_BLOODYSTRIKE, SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH, SI_VAG_ONE_BRANDISH,
+    SI_VAG_ONE_CLEANHIT, SI_VAG_ONE_OVERCUTTER,
 };
 
 /// The vagrant's sword skills (Clean Hit 3, Brandish 5, Over Cutter 10).
@@ -30,8 +32,14 @@ const MERCENARY: &[(u32, u32)] = &[
     (SI_VAG_ONE_BRANDISH, 5),
     (SI_VAG_ONE_CLEANHIT, 3),
 ];
-/// The yoyo (Slow Step 15, Cross Line 30). The bow's come with the bows.
+/// The yoyo (Slow Step 15, Cross Line 30).
 const YOYO: &[(u32, u32)] = &[(SI_ACR_YOYO_CROSSLINE, 30), (SI_ACR_SUP_SLOWSTEP, 15)];
+/// The bow (Junk Arrow 15, Silent Shot 30, Aimed Shot 35; v6 `propSkill.txt`). Arrow Rain (50, an area) and Auto Shot (45) later.
+const BOW: &[(u32, u32)] = &[
+    (SI_ACR_BOW_AIMEDSHOT, 35),
+    (SI_ACR_BOW_SILENTSHOT, 30),
+    (SI_ACR_BOW_JUNKBOW, 15),
+];
 /// The magician's bolts (Mental Strike 15; the elements at 18 and 20).
 const MAGICIAN: &[(u32, u32)] = &[
     (SI_MAG_WATER_ICEMISSILE, 20),
@@ -44,7 +52,19 @@ const MAGICIAN: &[(u32, u32)] = &[
 /// The fist (Tamping Hole 20, Burst Crack 28).
 const FIST: &[(u32, u32)] = &[(SI_ASS_KNU_BURSTCRACK, 28), (SI_ASS_KNU_TAMPINGHOLE, 20)];
 
-/// The attack skills of a bot of `job` and archetype `a`, best first, with the level each needs.
+/// The attack skills for the weapon in hand: a Ranger's bow has its own, else those of [`attack_skills`].
+pub fn attack_skills_with(
+    job: u32,
+    a: Archetype,
+    held_kind3: Option<u32>,
+) -> &'static [(u32, u32)] {
+    if job != JOB_VAGRANT && a == Archetype::Ranger && held_kind3 == Some(IK3_BOW) {
+        return BOW;
+    }
+    attack_skills(job, a)
+}
+
+/// The attack skills of a bot of `job` and archetype `a`, best first, with the level each needs (a Ranger's before its bow).
 pub fn attack_skills(job: u32, a: Archetype) -> &'static [(u32, u32)] {
     if job == JOB_VAGRANT {
         return VAGRANT;
@@ -82,7 +102,7 @@ impl Refusals {
 pub fn pick(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Option<u32> {
     let job = u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT);
     let now = b.frame();
-    attack_skills(job, a)
+    attack_skills_with(job, a, super::gear::held_kind3(b))
         .iter()
         .find(|(id, need)| {
             *need <= level && b.skills().slot_of(*id).is_some() && !refused.refused(*id, now)

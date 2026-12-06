@@ -19,7 +19,7 @@ use crate::bot::assets::ItemRow;
 use crate::bot::{Bot, BotError, BotErrorKind};
 use flyff_common::defs::itemkind::{
     IK1_ARMOR, IK1_GENERAL, IK1_WEAPON, IK2_BLINKWING, IK2_CLOTH, IK2_FOOD, IK2_POTION,
-    IK2_REFRESHER, IK2_SYSTEM, IK3_EVENTMAIN, IK3_QUEST,
+    IK2_REFRESHER, IK2_SYSTEM, IK3_ARROW, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST,
 };
 use flyff_sim::num::Vec3;
 use std::collections::BTreeMap;
@@ -37,6 +37,10 @@ pub const BAG_LOW: usize = 5;
 pub const WING_TARGET: i64 = 10;
 /// A trip buys town wings when the bag holds fewer than this.
 pub const WING_LOW: i64 = 5;
+/// Arrows a Ranger with a bow buys up to (an Arrow Box is 1 penya; a stack holds 3,000).
+pub const ARROW_TARGET: i64 = 1000;
+/// A trip for arrows when a Ranger with a bow has fewer than this.
+pub const ARROW_LOW: i64 = 150;
 /// Farther than this from the nearest shop the bot flies to town with a Town Blinkwing (when it has one).
 pub const WING_FROM_M: f32 = 120.0;
 /// The least time between two trips (5 minutes).
@@ -95,6 +99,8 @@ pub enum Why {
     Food,
     /// A shop sells better gear it can pay.
     Gear,
+    /// A Ranger's bow runs out of arrows.
+    Arrows,
 }
 
 /// Who the bot is, for choosing.
@@ -126,7 +132,7 @@ pub fn free_slots(b: &Bot) -> usize {
 /// `budget` pays, weapon first: `(item, price)`.
 pub fn gear_buys(b: &Bot, me: Me, stock: &[u32], mut budget: i64) -> Vec<(u32, i64)> {
     // the best each part has now: worn or in the bag
-    let mut have: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut have: BTreeMap<u32, u64> = BTreeMap::new();
     for part in PART_ORDER {
         if let Some(a) = gear::worn_ability(b, part, me.job, me.archetype) {
             have.insert(part, a);
@@ -137,7 +143,7 @@ pub fn gear_buys(b: &Bot, me: Me, stock: &[u32], mut budget: i64) -> Vec<(u32, i
             && let Some(part) = gear::wearable(row, me.level, me.sex, me.job, me.archetype)
         {
             let e = have.entry(part).or_insert(0);
-            *e = (*e).max(row.ability_min);
+            *e = (*e).max(gear::score(row, me.archetype));
         }
     }
     let mut out = Vec::new();
@@ -147,11 +153,11 @@ pub fn gear_buys(b: &Bot, me: Me, stock: &[u32], mut budget: i64) -> Vec<(u32, i
             .filter_map(|id| b.shared.item(*id))
             .filter(|row| {
                 gear::wearable(row, me.level, me.sex, me.job, me.archetype) == Some(part)
-                    && row.ability_min > have.get(&part).copied().unwrap_or(0)
+                    && gear::score(row, me.archetype) > have.get(&part).copied().unwrap_or(0)
             })
             .filter_map(|row| price(row).map(|c| (row, c)))
             .filter(|(_, c)| *c <= budget)
-            .max_by_key(|(row, c)| (row.ability_min, -*c));
+            .max_by_key(|(row, c)| (gear::score(row, me.archetype), -*c));
         if let Some((row, c)) = best {
             budget -= c;
             out.push((row.id, c));
@@ -186,6 +192,30 @@ pub fn food_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
         .map(|(r, c)| (r.id, *c))
 }
 
+/// The arrows of `stock` a Ranger buys: the cheapest it may use. `(item, price)`; `None` for a bot that does not shoot a bow (it
+/// holds one, has one in the bag, or is a Ranger).
+pub fn arrows_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
+    if me.archetype != Archetype::Ranger {
+        return None;
+    }
+    stock
+        .iter()
+        .filter_map(|id| b.shared.item(*id))
+        .filter(|r| r.kind3 == IK3_ARROW && !r.limit_level.is_some_and(|l| l > me.level))
+        .filter_map(|r| price(r).map(|c| (r.id, c)))
+        .min_by_key(|(_, c)| *c)
+}
+
+/// A Ranger that holds a bow or has one in the bag (and so needs arrows).
+pub fn has_bow(b: &Bot) -> bool {
+    gear::held_kind3(b) == Some(IK3_BOW)
+        || b.items.bag().into_iter().any(|(_, it)| {
+            b.shared
+                .item(it.item_id())
+                .is_some_and(|r| r.kind3 == IK3_BOW)
+        })
+}
+
 /// What the bot sells: gear it cannot wear now or that is no better than what it wears (costumes kept); when `tight`, also plain
 /// loot (not food, potions, refreshers, Blinkwings, system or quest items). `(obj_id, count)`.
 pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
@@ -197,12 +227,16 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
         if price(row).is_none() || matches!(row.kind3, IK3_QUEST | IK3_EVENTMAIN) {
             continue;
         }
+        // a Ranger's arrows are ammunition, not loot
+        if row.kind3 == IK3_ARROW && me.archetype == Archetype::Ranger {
+            continue;
+        }
         let sell = match row.kind1 {
             IK1_WEAPON | IK1_ARMOR if row.kind2 != IK2_CLOTH => {
                 match gear::wearable(row, me.level, me.sex, me.job, me.archetype) {
                     // an upgrade waiting to be put on is kept
                     Some(part) => gear::worn_ability(b, part, me.job, me.archetype)
-                        .is_some_and(|w| w >= row.ability_min),
+                        .is_some_and(|w| w >= gear::score(row, me.archetype)),
                     None => true,
                 }
             }
@@ -224,10 +258,28 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
 
 /// Why a trip is due now, if it is: a nearly full bag, no heals, or better gear for sale. `last` is the frame of the last trip.
 pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why> {
-    if last.is_some_and(|l| b.frame() < l + MIN_GAP_FRAMES) || table.vendors.is_empty() {
+    if table.vendors.is_empty() {
         return None;
     }
     let gold = b.items.gold();
+    // a bow without arrows does not shoot: at once, whenever the last trip was
+    let arrows = gear::arrows(b);
+    let arrows_sold = || {
+        table
+            .vendors
+            .iter()
+            .filter_map(|v| arrows_of(b, me, &v.items))
+            .any(|(_, c)| c * ARROW_LOW <= gold)
+    };
+    if arrows == 0 && has_bow(b) && arrows_sold() {
+        return Some(Why::Arrows);
+    }
+    if last.is_some_and(|l| b.frame() < l + MIN_GAP_FRAMES) {
+        return None;
+    }
+    if arrows < ARROW_LOW && has_bow(b) && arrows_sold() {
+        return Some(Why::Arrows);
+    }
     if free_slots(b) < BAG_LOW && !junk(b, me, true).is_empty() {
         return Some(Why::Bag);
     }
@@ -378,18 +430,48 @@ pub async fn visit(
         .await?;
     }
     let gold = gold0;
-    let gear_at = near
-        .iter()
-        .find(|(_, _, v)| !gear_buys(b, me, &v.items, gold - gold / 3).is_empty());
+    // the gear: the shop with a better weapon first (the Ranger's bow before the armour that would take its penya), then the nearest
+    // other one with something
+    let gear_shops: Vec<&(f32, Vec3, &Vendor)> = {
+        let mut v: Vec<(bool, &(f32, Vec3, &Vendor))> = near
+            .iter()
+            .filter_map(|n| {
+                let buys = gear_buys(b, me, &n.2.items, gold - gold / 3);
+                let weapon = buys
+                    .iter()
+                    .any(|(id, _)| b.shared.item(*id).and_then(|r| r.parts) == Some(PART_ORDER[0]));
+                (!buys.is_empty()).then_some((weapon, n))
+            })
+            .collect();
+        v.sort_by_key(|(weapon, _)| !*weapon);
+        v.into_iter().map(|(_, n)| n).take(2).collect()
+    };
+    let gear_at = gear_shops.first().copied();
+    let gear_more = gear_shops.get(1).copied();
     let food_at = near
         .iter()
         .find(|(_, _, v)| food_of(b, me, &v.items).is_some_and(|(_, c)| c <= gold));
+    // a Ranger that has or buys a bow: the arrows
+    let buys_bow = gear_at.is_some_and(|(_, _, v)| {
+        gear_buys(b, me, &v.items, gold - gold / 3)
+            .iter()
+            .any(|(id, _)| b.shared.item(*id).is_some_and(|r| r.kind3 == IK3_BOW))
+    });
+    let arrows_at = ((has_bow(b) || buys_bow) && gear::arrows(b) < ARROW_LOW)
+        .then(|| {
+            near.iter()
+                .find(|(_, _, v)| arrows_of(b, me, &v.items).is_some())
+        })
+        .flatten();
     let mut stops: Vec<(Vec3, &Vendor)> = Vec::new();
     // the town wings run low: the shop that sells them too
     let wing_at = town_wing
         .filter(|w| b.items.count_of(*w) < WING_LOW)
         .and_then(|w| near.iter().find(|(_, _, v)| v.items.contains(&w)));
-    for s in [gear_at, food_at, wing_at].into_iter().flatten() {
+    for s in [gear_at, gear_more, food_at, arrows_at, wing_at]
+        .into_iter()
+        .flatten()
+    {
         if !stops.iter().any(|(_, v)| v.key == s.2.key) {
             stops.push((s.1, s.2));
         }
@@ -449,6 +531,20 @@ pub async fn visit(
         {
             let want = (FOOD_TARGET - gear::heal_count(b)).min(food_money / cost.max(1));
             if want > 0 && free_slots(b) > 0 {
+                let r = b
+                    .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
+                    .await?;
+                trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
+            }
+        }
+        // the arrows, after the gear (at most half of what is left)
+        if let Some((item, cost)) = arrows_of(b, me, &v.items)
+            && has_bow(b)
+            && b.shop.find(item).is_some()
+        {
+            let have = gear::arrows(b);
+            let want = (ARROW_TARGET - have).min(b.items.gold() / 2 / cost.max(1));
+            if have < ARROW_LOW && want > 0 && free_slots(b) > 0 {
                 let r = b
                     .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
                     .await?;

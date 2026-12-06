@@ -7,9 +7,9 @@ use crate::bot::Bot;
 use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
 use flyff_common::defs::itemkind::{
-    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK3_AXE, IK3_BOOTS, IK3_CHEERSTICK,
-    IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_SUIT, IK3_SWD,
-    IK3_WAND, IK3_YOYO,
+    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK3_ARROW, IK3_AXE, IK3_BOOTS, IK3_BOW,
+    IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_SUIT,
+    IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 
@@ -17,6 +17,8 @@ use flyff_common::defs::job::JOB_VAGRANT;
 const PARTS_RWEAPON: u32 = 10;
 /// `PARTS_SHIELD`.
 const PARTS_SHIELD: u32 = 11;
+/// `PARTS_BULLET`: the arrows of a bow.
+pub const PARTS_BULLET: u32 = 25;
 
 /// The bag items that restore HP (food, potions): `(obj_id, hp, count)`, the smallest heal first.
 pub fn heals(b: &Bot) -> Vec<(u32, i32, i64)> {
@@ -49,15 +51,17 @@ pub fn heal_for(b: &Bot, missing: i32) -> Option<u32> {
 }
 
 /// The weapons a bot fights with: a vagrant a sword or an axe; after the job change its archetype's (Blade and Knight a sword or
-/// an axe, Ranger and Jester a yoyo: bows need arrows, they come with the shops; Psykeeper a wand, Elementor a staff; Billposter
-/// knuckles, Ringmaster and Full Assist a stick).
+/// an axe; Ranger a bow (the Wooden Bow from 15, Flaris's weapon shop; the arrows from a general store, the user 2026-12-06), the
+/// yoyo of its job change until it has one; Jester a yoyo; Psykeeper a wand, Elementor a staff; Billposter knuckles, Ringmaster and
+/// Full Assist a stick).
 fn weapon_of(job: u32, a: Archetype, kind3: u32) -> bool {
     if job == JOB_VAGRANT {
         return matches!(kind3, IK3_SWD | IK3_AXE);
     }
     match a {
         Archetype::Blade | Archetype::Knight => matches!(kind3, IK3_SWD | IK3_AXE),
-        Archetype::Ranger | Archetype::Jester => kind3 == IK3_YOYO,
+        Archetype::Ranger => matches!(kind3, IK3_BOW | IK3_YOYO),
+        Archetype::Jester => kind3 == IK3_YOYO,
         Archetype::Psykeeper => kind3 == IK3_WAND,
         Archetype::Elementor => kind3 == IK3_STAFF,
         Archetype::Billposter => kind3 == IK3_KNUCKLEHAMMER,
@@ -69,22 +73,59 @@ fn weapon_of(job: u32, a: Archetype, kind3: u32) -> bool {
 fn is_gear(job: u32, a: Archetype, kind2: u32, kind3: u32, part: u32) -> bool {
     (part == PARTS_RWEAPON && weapon_of(job, a, kind3))
         || (part == PARTS_SHIELD && kind3 == IK3_SHIELD && a.shield())
+        || (part == PARTS_BULLET && kind3 == IK3_ARROW && a == Archetype::Ranger)
         || (matches!(kind2, IK2_ARMOR | IK2_ARMORETC)
             && matches!(kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS))
 }
 
-/// How the bot attacks with what it holds: a wand shoots from 8 m, a yoyo swings from 5 m, anything else in melee.
-pub fn attack_opts(b: &Bot) -> AttackOpts {
-    let kind3 = b
-        .items
+/// The `dwItemKind3` of the weapon the bot holds.
+pub fn held_kind3(b: &Bot) -> Option<u32> {
+    b.items
         .equipped_at(PARTS_RWEAPON)
         .and_then(|w| b.shared.item(w.item_id()))
-        .map(|r| r.kind3);
-    match kind3 {
+        .map(|r| r.kind3)
+}
+
+/// Arrows the bot has: worn and in the bag.
+pub fn arrows(b: &Bot) -> i64 {
+    let worn = b
+        .items
+        .equipped_at(PARTS_BULLET)
+        .filter(|it| {
+            b.shared
+                .item(it.item_id())
+                .is_some_and(|r| r.kind3 == IK3_ARROW)
+        })
+        .map_or(0, |it| i64::from(it.num()));
+    let bag: i64 = b
+        .items
+        .bag()
+        .into_iter()
+        .filter(|(_, it)| {
+            b.shared
+                .item(it.item_id())
+                .is_some_and(|r| r.kind3 == IK3_ARROW)
+        })
+        .map(|(_, it)| i64::from(it.num()))
+        .sum();
+    worn + bag
+}
+
+/// How the bot attacks with what it holds: a wand shoots from 8 m, a bow from 7 m, a yoyo swings from 5 m, anything else in melee.
+pub fn attack_opts(b: &Bot) -> AttackOpts {
+    match held_kind3(b) {
         Some(IK3_WAND) => AttackOpts::wand(0),
+        Some(IK3_BOW) => AttackOpts::bow(0),
         Some(IK3_YOYO) => AttackOpts::yoyo(),
         _ => AttackOpts::melee(),
     }
+}
+
+/// How good gear is, to compare: its attack or defence minimum, with a Ranger's bow above any yoyo (the yoyo is only the stand-in
+/// until the bow).
+pub fn score(row: &crate::bot::assets::ItemRow, archetype: Archetype) -> u64 {
+    let rank = u64::from(archetype == Archetype::Ranger && row.kind3 == IK3_BOW);
+    (rank << 32) | u64::from(row.ability_min)
 }
 
 /// `dwItemSex` / `dwItemJob` as the bundle carries "none".
@@ -107,14 +148,14 @@ pub fn wearable(
         .then_some(part)
 }
 
-/// The attack or defence minimum of what the bot wears in `part` (a weapon of another job counts as nothing).
-pub fn worn_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u32> {
+/// The [`score`] of what the bot wears in `part` (a weapon of another job counts as nothing).
+pub fn worn_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u64> {
     b.items
         .equipped_at(part)
         .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
         // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
         .filter(|w| part != PARTS_RWEAPON || weapon_of(job, archetype, w.kind3))
-        .map(|w| w.ability_min)
+        .map(|w| score(w, archetype))
 }
 
 /// The bag items worth wearing now, at most one per part: gear the bot may wear ([`wearable`]) whose attack or defence minimum
@@ -127,7 +168,7 @@ pub fn upgrades(
     archetype: Archetype,
     refused: &[u32],
 ) -> Vec<u32> {
-    let mut best: std::collections::BTreeMap<u32, (u32, u32)> = Default::default();
+    let mut best: std::collections::BTreeMap<u32, (u64, u32)> = Default::default();
     for (_, it) in b.items.bag() {
         let Some(row) = b.shared.item(it.item_id()) else {
             continue;
@@ -138,11 +179,16 @@ pub fn upgrades(
         let Some(part) = wearable(row, level, sex, job, archetype) else {
             continue;
         };
-        if worn_ability(b, part, job, archetype).is_some_and(|w| w >= row.ability_min) {
+        let s = score(row, archetype);
+        if worn_ability(b, part, job, archetype).is_some_and(|w| w >= s) {
             continue;
         }
-        if best.get(&part).is_none_or(|(a, _)| row.ability_min > *a) {
-            best.insert(part, (row.ability_min, it.obj_id()));
+        // a bow is put on only with arrows to shoot
+        if row.kind3 == IK3_BOW && arrows(b) == 0 {
+            continue;
+        }
+        if best.get(&part).is_none_or(|(a, _)| s > *a) {
+            best.insert(part, (s, it.obj_id()));
         }
     }
     best.into_values().map(|(_, o)| o).collect()
