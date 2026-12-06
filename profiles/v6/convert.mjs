@@ -105,6 +105,28 @@ report.defines = {
 const isDefined = (name) => defined.has(name);
 
 // ---- 2. prop tables -----------------------------------------------------------------------------------------------
+// PATCHES "shop boots" (the user, 2026-12-07): in the January 2006 data these 38 boots are the only piece of their set that no
+// shop sells (`dwShopAble` empty; helmet, suit and gauntlets are 1): Daisy, Beast, Saturn, Props and the 0101-0401 sets of
+// every job. V15 sells all of them. Shops stock by rule (`AddVendorItem`: kind, job, level range, shop flag), so the boots
+// were missing from every vendor and those sets could only be completed by drops. A FIX, the user's decision.
+const SHOP_BOOTS = [
+  'II_ARM_F_ACR_BOOTS0101', 'II_ARM_F_ACR_BOOTS0201', 'II_ARM_F_ACR_BOOTS0301',
+  'II_ARM_F_ACR_BOOTS0401', 'II_ARM_F_ASS_BOOTS0101', 'II_ARM_F_ASS_BOOTS0201',
+  'II_ARM_F_ASS_BOOTS0301', 'II_ARM_F_ASS_BOOTS0401', 'II_ARM_F_ASS_BOOTS06',
+  'II_ARM_F_MAG_BOOTS0101', 'II_ARM_F_MAG_BOOTS0201', 'II_ARM_F_MAG_BOOTS0301',
+  'II_ARM_F_MAG_BOOTS0401', 'II_ARM_F_MAG_BOOTS06', 'II_ARM_F_MER_BOOTS0101',
+  'II_ARM_F_MER_BOOTS0201', 'II_ARM_F_MER_BOOTS0301', 'II_ARM_F_MER_BOOTS0401',
+  'II_ARM_F_MER_BOOTS06', 'II_ARM_M_ACR_BOOTS0101', 'II_ARM_M_ACR_BOOTS0201',
+  'II_ARM_M_ACR_BOOTS0301', 'II_ARM_M_ACR_BOOTS0401', 'II_ARM_M_ASS_BOOTS0101',
+  'II_ARM_M_ASS_BOOTS0201', 'II_ARM_M_ASS_BOOTS0301', 'II_ARM_M_ASS_BOOTS0401',
+  'II_ARM_M_ASS_BOOTS06', 'II_ARM_M_MAG_BOOTS0101', 'II_ARM_M_MAG_BOOTS0201',
+  'II_ARM_M_MAG_BOOTS0301', 'II_ARM_M_MAG_BOOTS0401', 'II_ARM_M_MAG_BOOTS06',
+  'II_ARM_M_MER_BOOTS0101', 'II_ARM_M_MER_BOOTS0201', 'II_ARM_M_MER_BOOTS0301',
+  'II_ARM_M_MER_BOOTS0401', 'II_ARM_M_MER_BOOTS06',
+];
+const ITEM_PATCHES = Object.fromEntries(
+  SHOP_BOOTS.map((id) => [id, { dwshopable: ['=', '1', "shop boots: the set's other three pieces are sold (V15 sells all four)"] }]),
+);
 for (const [file, stem, idRe] of [
   ['propItem.txt', 'PROPITEM_TXT', /^II_/],
   ['propSkill.txt', 'PROPSKILL_TXT', /^SI_/],
@@ -115,8 +137,9 @@ for (const [file, stem, idRe] of [
   const undefinedValue = (v) => /^DST_[A-Z0-9_]+$/.test(v) && !isDefined(v);
   // V15 put the repair limit (`nMaxRepair`) where the hardness was; the durability rules before v7 read the hardness there
   const aliases = file === 'propItem.txt' ? { nmaxrepair: 'nhardness' } : undefined;
+  const values = file === 'propItem.txt' ? ITEM_PATCHES : undefined;
   tables.push(
-    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, aliases, textCols: ['szname', 'szcomment'] }, report.tables),
+    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, aliases, values, textCols: ['szname', 'szcomment'] }, report.tables),
   );
 }
 // propMover: V15 reads its `dwVerticalRate` column as `fFrame` (`ProjectCmn.cpp:195`, `__AI_0509`), the factor of the

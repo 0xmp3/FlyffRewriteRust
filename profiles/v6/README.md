@@ -67,6 +67,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
 
   Leily still describes the Training Centers (not patched). Verified with `scenario jobchange-v6-first
   mercenary|assist|magician` and `quest-run 53`..`56` for the Acrobat.
+- **Shop boots (a FIX, the user's decision of 2026-12-07):** in the January 2006 data 38 boots are the only piece of their
+  set no shop sells (`dwShopAble` empty: Daisy, Beast, Saturn, Props and the 0101-0401 sets of every job). V15 sells all of
+  them. `convert.mjs` `SHOP_BOOTS` sets the flag (value patches of `lib/props.mjs`: the 2006 value must match, the report lists
+  them as `valuePatches`). Checked: Phacham and Rocbin stock Daisy Boots.
 - **Second job changes:** no patches needed. All eight verified through the real dialogs:
   - Jester and Ranger: the "Successor of Hero" quest chains, `jobchange-second 57` / `62`.
   - The other six: "Path of Heroes" (quests 41-45), `jobchange-v6-second <job>`.

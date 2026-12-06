@@ -25,7 +25,9 @@ function header(text, sep = '\t') {
 
 /**
  * A 173-column table (propItem, propSkill, propTroupeSkill) into the V15 layout.
- * opts: { file, stem, idRe, isDefined(name), textCols: ['szname','szcomment'], aliases: {v15name: v6name} }
+ * opts: { file, stem, idRe, isDefined(name), textCols: ['szname','szcomment'], aliases: {v15name: v6name},
+ *   values: { id: { column: [v6Value, newValue, why] } } }: marked data patches; the v6 value must match (else the
+ *   conversion fails), every patch must apply, and the report lists them (`valuePatches`).
  */
 export function convertWide(v6dir, v15dir, outdir, opts, report) {
   const src = read(findCi(v6dir, opts.file));
@@ -56,6 +58,7 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
   let rows = 0;
   let skipped = [];
   const deadValues = []; // values naming a define that exists in neither version (the stat was dead in v6 too)
+  const valuePatches = [];
   for (const line of stripBlockComments(src.text).split('\n')) {
     const c = line.split('\t');
     if (!opts.idRe.test(c[0]?.trim() ?? '')) continue;
@@ -72,7 +75,15 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
           if (p.kind === 'empty') return '';
           if (p.kind === 'missing') return '=';
           if (p.kind === 'text') return table.add(unq(c[p.at]));
-          const v = (c[p.at] ?? '=').trim();
+          let v = (c[p.at] ?? '=').trim();
+          const col = h15[plan.indexOf(p)];
+          const vp = opts.values?.[id]?.[col];
+          if (vp) {
+            const [from, to, why] = vp;
+            if (v !== from) throw new Error(`${opts.file} ${id} ${col}: the value patch expects "${from}", the v6 data has "${v}"`);
+            valuePatches.push({ id, column: col, from, to, why });
+            v = to;
+          }
           if (opts.undefinedValue?.(v)) {
             deadValues.push(`${id} ${h15[plan.indexOf(p)]}=${v}`);
             return '=';
@@ -88,6 +99,9 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
     }
     if (Object.keys(ex).length) side[id] = ex;
   }
+  const want = Object.entries(opts.values ?? {}).flatMap(([id, cols]) => Object.keys(cols).map((col) => `${id} ${col}`));
+  const unusedValues = want.filter((k) => !valuePatches.some((x) => `${x.id} ${x.column}` === k));
+  if (unusedValues.length) throw new Error(`${opts.file}: value patches never applied: ${unusedValues.join(', ')}`);
   const headLine = ref.text.split('\n').find((l) => /^\/\/.*dwID/i.test(l));
   write(`${outdir}/${opts.file}`, `${headLine}\n${out.join('\n')}\n`, ref.bom);
   table.save(outdir);
@@ -99,6 +113,7 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
     v15ColumnsWithoutV6Source: plan.filter((p) => p.kind === 'missing').map((p) => p.h),
     v6OnlyColumnsKept: extra.map(([h]) => h),
     undefinedValuesBlanked: deadValues,
+    ...(valuePatches.length ? { valuePatches } : {}),
     missingEnglish: table.missingEnglish,
   });
   return table;
