@@ -508,24 +508,45 @@ pub async fn visit(
         .await?;
     }
     let gold = gold0;
-    // the gear: the shop with a better weapon first (the Ranger's bow before the armour that would take its penya), then the nearest
-    // other one with something
+    // the gear: for each part the shop with the best piece in reach (the nearest on a tie), the weapon's shop first (the Ranger's
+    // bow before the armour that would take its penya), at most three shops. Not "weapon shops first, two": the vendors of every
+    // town are in the list, two weapon shops took both places and no bot bought armour (the user, 2026-12-06)
     let gear_shops: Vec<&(f32, Vec3, &Vendor)> = {
-        let mut v: Vec<(bool, &(f32, Vec3, &Vendor))> = near
-            .iter()
-            .filter_map(|n| {
-                let buys = gear_buys(b, me, &n.2.items, gold - gold / 3);
-                let weapon = buys
-                    .iter()
-                    .any(|(id, _)| b.shared.item(*id).and_then(|r| r.parts) == Some(PART_ORDER[0]));
-                (!buys.is_empty()).then_some((weapon, n))
-            })
-            .collect();
-        v.sort_by_key(|(weapon, _)| !*weapon);
-        v.into_iter().map(|(_, n)| n).take(2).collect()
+        let mut best: Vec<(u32, u64, usize)> = Vec::new(); // (part, score, index in `near`)
+        for (i, n) in near.iter().enumerate() {
+            for (id, _) in gear_buys(b, me, &n.2.items, gold - gold / 3) {
+                let Some(row) = b.shared.item(id) else {
+                    continue;
+                };
+                let Some(part) = row.parts else { continue };
+                let score = gear::score(row, me.archetype);
+                match best.iter_mut().find(|(p, _, _)| *p == part) {
+                    Some(e) if e.1 < score => *e = (part, score, i),
+                    Some(_) => {}
+                    None => best.push((part, score, i)),
+                }
+            }
+        }
+        best.sort_by_key(|(part, _, _)| {
+            PART_ORDER
+                .iter()
+                .position(|p| p == part)
+                .unwrap_or(PART_ORDER.len())
+        });
+        let mut shops: Vec<&(f32, Vec3, &Vendor)> = Vec::new();
+        for (_, _, i) in best {
+            if let Some(n) = near.get(i)
+                && !shops.iter().any(|s| s.2.key == n.2.key)
+            {
+                shops.push(n);
+            }
+        }
+        shops.truncate(3);
+        shops
     };
     let gear_at = gear_shops.first().copied();
     let gear_more = gear_shops.get(1).copied();
+    let gear_last = gear_shops.get(2).copied();
     let food_at = near
         .iter()
         .find(|(_, _, v)| food_of(b, me, &v.items).is_some_and(|(_, c)| c <= gold));
