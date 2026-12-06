@@ -183,7 +183,8 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     versions do nothing before their version (`has_packet_since`, V15 `DPSrvr.cpp:275-291`): the safe upgrade (v14), element
     removal (v10), element change (v13), socket removal (v11). Bot test `v6_upgrade_gates`.
   - *`config.env`*: the repack's extras (`features.*`) and the later events. Checked against v5 where in doubt: the block formula
-    without `improved_block_calculation` and `dmgcorrect` is v5's, arrows are consumed, potions stop at their cap, a collision
+    without `improved_block_calculation` and `dmgcorrect` is v5's, arrows are consumed (only since `629da31`, 2026-12-06: the switch was set but the server's `ArrowDown` was an
+    empty seam; bot test `playerbot_bow`), potions stop at their cap, a collision
     ends the walk. The list of what stays on, and why, is in the file. `events.drop_item_remove` is off (v5 has no such event):
     dropped items and penya lie on the ground. `all_cs_price` / `all_pet_price` = 0 keep the prices of the data (new meaning of 0).
   - The 2006 `resdata.inc` has mail (`APP_POST`), so mail stays. The guards in the towns came with v7 too; they belong to the
