@@ -7,9 +7,9 @@ use crate::bot::Bot;
 use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
 use flyff_common::defs::itemkind::{
-    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK3_ARROW, IK3_AXE, IK3_BOOTS, IK3_BOW,
-    IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_SUIT,
-    IK3_SWD, IK3_WAND, IK3_YOYO,
+    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_ARROW, IK3_AXE, IK3_BOOTS,
+    IK3_BOW, IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF,
+    IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 
@@ -47,6 +47,56 @@ pub fn heal_for(b: &Bot, missing: i32) -> Option<u32> {
     h.iter()
         .find(|(_, hp, _)| *hp >= missing)
         .or_else(|| h.last())
+        .map(|(o, _, _)| *o)
+}
+
+/// MP or FP: what a drink restores (the user, 2026-12-06: "bots need refreshers (mp and fp consumables) otherwise they will just
+/// use their default attack").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pool {
+    /// Refreshers (`DST_MP`).
+    Mp,
+    /// Vital drinks (`DST_FP`).
+    Fp,
+}
+
+impl Pool {
+    /// What `row` restores of this pool.
+    pub fn of(self, row: &crate::bot::assets::ItemRow) -> i32 {
+        match self {
+            Pool::Mp => row.mp_recovery,
+            Pool::Fp => row.fp_recovery,
+        }
+    }
+}
+
+/// The bag items that restore `pool`: `(obj_id, points, count)`, the smallest first.
+pub fn drinks(b: &Bot, pool: Pool) -> Vec<(u32, i32, i64)> {
+    let mut v: Vec<(u32, i32, i64)> = b
+        .items
+        .bag()
+        .into_iter()
+        .filter_map(|(_, it)| {
+            let row = b.shared.item(it.item_id())?;
+            (matches!(row.kind2, IK2_REFRESHER | IK2_POTION | IK2_FOOD) && pool.of(row) > 0)
+                .then(|| (it.obj_id(), pool.of(row), i64::from(it.num())))
+        })
+        .collect();
+    v.sort_by_key(|(_, n, _)| *n);
+    v
+}
+
+/// How many drinks of `pool` the bag holds.
+pub fn drink_count(b: &Bot, pool: Pool) -> i64 {
+    drinks(b, pool).iter().map(|(_, _, n)| n).sum()
+}
+
+/// The drink for `missing` points of `pool`: the smallest that restores all of it, else the biggest.
+pub fn drink_for(b: &Bot, pool: Pool, missing: i32) -> Option<u32> {
+    let d = drinks(b, pool);
+    d.iter()
+        .find(|(_, n, _)| *n >= missing)
+        .or_else(|| d.last())
         .map(|(o, _, _)| *o)
 }
 

@@ -40,6 +40,10 @@ pub const WING_TARGET: i64 = 10;
 pub const WING_LOW: i64 = 5;
 /// Arrows a Ranger with a bow buys up to (an Arrow Box is 1 penya; a stack holds 3,000).
 pub const ARROW_TARGET: i64 = 1000;
+/// Refreshers (MP) and vital drinks (FP) a bot with a job buys up to, each.
+pub const DRINK_TARGET: i64 = 40;
+/// Below this many of either, a trip is due.
+pub const DRINK_LOW: i64 = 5;
 /// A trip for arrows when a Ranger with a bow has fewer than this.
 pub const ARROW_LOW: i64 = 150;
 /// Farther than this from the nearest shop the bot flies to town with a Town Blinkwing (when it has one).
@@ -104,6 +108,8 @@ pub enum Why {
     Arrows,
     /// It may fly and has no ride.
     Ride,
+    /// The refreshers or vital drinks ran out.
+    Drinks,
 }
 
 /// Who the bot is, for choosing.
@@ -193,6 +199,29 @@ pub fn food_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
                 .then(ca.cmp(cb).reverse())
         })
         .map(|(r, c)| (r.id, *c))
+}
+
+/// The drink of `stock` for `pool` worth buying for a bot with a job: of those `me` may use, the most points per penya (the
+/// bigger on a tie). `(item, price)`; `None` for a vagrant (its skills cost little; it buys none).
+pub fn drink_of(b: &Bot, me: Me, stock: &[u32], pool: gear::Pool) -> Option<(u32, i64)> {
+    if me.job == flyff_common::defs::job::JOB_VAGRANT {
+        return None;
+    }
+    stock
+        .iter()
+        .filter_map(|id| b.shared.item(*id))
+        .filter(|r| {
+            matches!(r.kind2, IK2_REFRESHER | IK2_POTION | IK2_FOOD)
+                && pool.of(r) > 0
+                && !r.limit_level.is_some_and(|l| l > me.level)
+        })
+        .filter_map(|r| price(r).map(|c| (r, c)))
+        .max_by(|(a, ca), (b2, cb)| {
+            (f64::from(pool.of(a)) / *ca as f64)
+                .total_cmp(&(f64::from(pool.of(b2)) / *cb as f64))
+                .then(pool.of(a).cmp(&pool.of(b2)))
+        })
+        .map(|(r, c)| (r.id, c))
 }
 
 /// The arrows of `stock` a Ranger buys: the cheapest it may use. `(item, price)`; `None` for a bot that does not shoot a bow (it
@@ -339,6 +368,16 @@ pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why>
         .any(|v| !gear_buys(b, me, &v.items, budget).is_empty())
     {
         return Some(Why::Gear);
+    }
+    if [gear::Pool::Mp, gear::Pool::Fp].into_iter().any(|pool| {
+        gear::drink_count(b, pool) < DRINK_LOW
+            && table
+                .vendors
+                .iter()
+                .filter_map(|v| drink_of(b, me, &v.items, pool))
+                .any(|(_, c)| c * 10 <= gold)
+    }) {
+        return Some(Why::Drinks);
     }
     None
 }
@@ -505,14 +544,23 @@ pub async fn visit(
     let ride_at = near
         .iter()
         .find(|(_, _, v)| ride_of(b, me, &v.items).is_some_and(|(_, c)| c * 2 <= gold));
+    let drinks_at = [gear::Pool::Mp, gear::Pool::Fp]
+        .into_iter()
+        .filter(|pool| gear::drink_count(b, *pool) < DRINK_TARGET / 2)
+        .find_map(|pool| {
+            near.iter()
+                .find(|(_, _, v)| drink_of(b, me, &v.items, pool).is_some())
+        });
     let mut stops: Vec<(Vec3, &Vendor)> = Vec::new();
     // the town wings run low: the shop that sells them too
     let wing_at = town_wing
         .filter(|w| b.items.count_of(*w) < WING_LOW)
         .and_then(|w| near.iter().find(|(_, _, v)| v.items.contains(&w)));
-    for s in [ride_at, gear_at, gear_more, food_at, arrows_at, wing_at]
-        .into_iter()
-        .flatten()
+    for s in [
+        ride_at, gear_at, gear_more, food_at, drinks_at, arrows_at, wing_at,
+    ]
+    .into_iter()
+    .flatten()
     {
         if !stops.iter().any(|(_, v)| v.key == s.2.key) {
             stops.push((s.1, s.2));
@@ -577,6 +625,21 @@ pub async fn visit(
                     .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
                     .await?;
                 trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
+            }
+        }
+        // refreshers and vital drinks, from the food money that is left
+        for pool in [gear::Pool::Mp, gear::Pool::Fp] {
+            if let Some((item, cost)) = drink_of(b, me, &v.items, pool)
+                && b.shop.find(item).is_some()
+            {
+                let have = gear::drink_count(b, pool);
+                let want = (DRINK_TARGET - have).min(b.items.gold() / 6 / cost.max(1));
+                if have < DRINK_TARGET / 2 && want > 0 && free_slots(b) > 0 {
+                    let r = b
+                        .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
+                        .await?;
+                    trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
+                }
             }
         }
         // a ride, before the gear (it needs at most half of the penya: the cheapest)

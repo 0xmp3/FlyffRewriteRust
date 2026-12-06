@@ -134,6 +134,10 @@ pub struct Vitals {
     pub fp: Option<i32>,
     /// The highest HP the server said (a floor for the maximum).
     pub hp_max_seen: i32,
+    /// The highest MP the server said (a floor for the maximum).
+    pub mp_max_seen: i32,
+    /// The highest FP the server said.
+    pub fp_max_seen: i32,
     /// EXP of the level.
     pub exp: i64,
     /// Level.
@@ -284,6 +288,8 @@ impl FightLog {
         if let Some(s) = m.self_.as_ref() {
             v.mp = Some(s.mp);
             v.fp = Some(s.fp);
+            v.mp_max_seen = v.mp_max_seen.max(s.mp);
+            v.fp_max_seen = v.fp_max_seen.max(s.fp);
             v.exp = s.exp;
             v.skill_points = s.skill_point;
             v.gp = s.remain_gp;
@@ -440,8 +446,14 @@ impl FightLog {
                 }
                 v.set_hp(m.value.max(0), frame);
             }
-            DST_MP => v.mp = Some(m.value),
-            DST_FP => v.fp = Some(m.value),
+            DST_MP => {
+                v.mp = Some(m.value);
+                v.mp_max_seen = v.mp_max_seen.max(m.value);
+            }
+            DST_FP => {
+                v.fp = Some(m.value);
+                v.fp_max_seen = v.fp_max_seen.max(m.value);
+            }
             _ => {}
         }
     }

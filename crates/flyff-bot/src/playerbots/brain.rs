@@ -421,6 +421,10 @@ pub struct BrainStats {
     pub town_wings: AtomicU64,
     /// Flights to another continent with its Blinkwing ([`super::travel`]).
     pub continent_moves: AtomicU64,
+    /// Attack skills left alone for a while after a fight in which each cast was refused.
+    pub skills_parked: AtomicU64,
+    /// Refreshers and vital drinks drunk before a fight.
+    pub drinks: AtomicU64,
     /// Flights that did not happen (no penya for the wing, no shop, the wing refused).
     pub travel_failed: AtomicU64,
     /// The last flights (at most [`STUCK_LOG`]): the frame, the bot's level, where to, and why not when it failed.
@@ -1273,6 +1277,28 @@ async fn unlock_skills(b: &mut Bot, sa: &super::shop::ShopAccess) -> Result<(), 
     Ok(())
 }
 
+/// Drinks a refresher when the MP is below 40 % of the most it has seen, and a vital drink for the FP; `true` when it drank.
+async fn drink_up(b: &mut Bot) -> Result<bool, BotError> {
+    use super::gear::Pool;
+    let mut drank = false;
+    for pool in [Pool::Mp, Pool::Fp] {
+        let v = &b.fight().vitals;
+        let (now, max) = match pool {
+            Pool::Mp => (v.mp, v.mp_max_seen),
+            Pool::Fp => (v.fp, v.fp_max_seen),
+        };
+        let Some(now) = now else { continue };
+        if max <= 0 || now * 10 >= max * 4 {
+            continue;
+        }
+        if let Some(obj) = super::gear::drink_for(b, pool, max - now) {
+            b.use_item(obj).await?;
+            drank = true;
+        }
+    }
+    Ok(drank)
+}
+
 async fn fight(
     b: &mut Bot,
     m: &MonsterView,
@@ -1282,6 +1308,12 @@ async fn fight(
     level: u32,
     refused: &mut super::skills::Refusals,
 ) -> Result<bool, BotError> {
+    // MP and FP for the skills: a drink below 40 % (the user, 2026-12-06: the mages cast, then "stop all of a sudden" and hit
+    // with the staff); the skills refused for want of them are tried again
+    if drink_up(b).await? {
+        bump(&stats.drinks);
+        refused.clear();
+    }
     // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
     let mut opts = super::gear::attack_opts(b);
     opts.within = Duration::from_secs(60);
@@ -1335,6 +1367,7 @@ async fn fight(
         stats.skill_casts.fetch_add(used as u64, Ordering::Relaxed);
         if used == 0 && b.skills().cleared_after(seq0) > 0 {
             refused.note(sk, b.frame());
+            bump(&stats.skills_parked);
         }
     }
     if out.stuck {

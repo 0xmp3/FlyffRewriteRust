@@ -94,6 +94,11 @@ impl Refusals {
         self.0.push((skill, now + REFUSED_FRAMES));
     }
 
+    /// Every skill is tried again (MP or FP came back: the refusals were most likely for them).
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
     fn refused(&self, skill: u32, now: u64) -> bool {
         self.0.iter().any(|(s, until)| *s == skill && *until > now)
     }

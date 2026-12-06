@@ -366,19 +366,35 @@ fn min_level_raises_the_bots() {
     // the brain unlocks the skills when it starts
     std::thread::sleep(Duration::from_secs(10));
     h.stop();
-    let rows: Vec<(String, u32, u32, i64, String)> = server
+    let rows: Vec<(String, u32, u32, i64, String, String)> = server
         .persist()
         .read_blocking(|conn| {
             Ok(conn
                 .prepare(
-                    "SELECT c.name, c.level, c.job, c.gold, d.skills FROM characters c JOIN accounts a ON a.id = c.account_id JOIN character_docs d ON d.character_id = c.id WHERE a.name LIKE 'pbot%' ORDER BY c.id",
+                    "SELECT c.name, c.level, c.job, c.gold, d.skills, d.inventory FROM characters c JOIN accounts a ON a.id = c.account_id JOIN character_docs d ON d.character_id = c.id WHERE a.name LIKE 'pbot%' ORDER BY c.id",
                 )?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?)
         })
         .unwrap();
     assert_eq!(rows.len(), 2);
-    for (name, level, job, gold, skills) in &rows {
+    for (name, level, job, gold, skills, inventory) in &rows {
+        // refreshers (2530..=2539) and vital drinks (2544..=2552) from the first shop trip
+        let inv: serde_json::Value = serde_json::from_str(inventory).unwrap();
+        let count = |ids: std::ops::RangeInclusive<u64>| -> u64 {
+            inv["container"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|it| it["item_id"].as_u64().is_some_and(|id| ids.contains(&id)))
+                .filter_map(|it| it["count"].as_u64())
+                .sum()
+        };
+        let (mp, fp) = (count(2530..=2539), count(2544..=2552));
+        println!("{name}: {mp} refreshers, {fp} vital drinks");
+        assert!(mp > 0 && fp > 0, "{name}: no drinks bought");
         let doc: serde_json::Value = serde_json::from_str(skills).unwrap();
         let levels: Vec<(u64, u64)> = doc["slots"]
             .as_array()

@@ -183,6 +183,10 @@ pub struct ItemRow {
     pub cost: u32,
     /// The HP a food or potion restores (`adj_param_val[0]` when `dest_param[0]` is `DST_HP`), else 0.
     pub hp_recovery: i32,
+    /// MP restored on use (the first `dest_param` is `DST_MP`: refreshers); 0 for the rest.
+    pub mp_recovery: i32,
+    /// FP restored on use (`DST_FP`: vital drinks); 0 for the rest.
+    pub fp_recovery: i32,
     /// `fFlightSpeed` (a ride).
     pub flight_speed: f32,
     /// `fFlightLRAngle`.
@@ -544,6 +548,14 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
     let mut out = BTreeMap::new();
     for r in table.rows() {
         let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
+        // what the first `dest_param` restores, when it is `dst`
+        let restores = |dst: u32| match (
+            first(g(dest)).and_then(|v| v.as_u64()),
+            first(g(adj)).and_then(|v| v.as_i64()),
+        ) {
+            (Some(d), Some(v)) if d == u64::from(dst) => i32::try_from(v).unwrap_or(0),
+            _ => 0,
+        };
         let row = ItemRow {
             id: u32_of(g(id)),
             name: g(name).as_str().unwrap_or_default().to_owned(),
@@ -557,15 +569,9 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
             sex: sex_col.map_or(u32::MAX, |i| u32_of(g(i))),
             ability_min: u32_of(g(amin)),
             cost: u32_of(g(cost)),
-            hp_recovery: match (
-                first(g(dest)).and_then(|v| v.as_u64()),
-                first(g(adj)).and_then(|v| v.as_i64()),
-            ) {
-                (Some(d), Some(v)) if d == u64::from(flyff_common::defs::attribute::DST_HP) => {
-                    i32::try_from(v).unwrap_or(0)
-                }
-                _ => 0,
-            },
+            hp_recovery: restores(flyff_common::defs::attribute::DST_HP),
+            mp_recovery: restores(flyff_common::defs::attribute::DST_MP),
+            fp_recovery: restores(flyff_common::defs::attribute::DST_FP),
             flight_speed: f32_of(g(fspeed)),
             flight_lr_angle: f32_of(g(flr)),
             flight_tb_angle: f32_of(g(ftb)),
