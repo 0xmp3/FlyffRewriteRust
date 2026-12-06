@@ -16,7 +16,7 @@
 //
 // The data stays out of the repo (it is the user's game data); only this converter is versioned.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareHeaders, family, parseHeader } from './lib/defines.mjs';
@@ -124,6 +124,22 @@ const SHOP_BOOTS = [
   'II_ARM_M_MER_BOOTS0101', 'II_ARM_M_MER_BOOTS0201', 'II_ARM_M_MER_BOOTS0301',
   'II_ARM_M_MER_BOOTS0401', 'II_ARM_M_MER_BOOTS06',
 ];
+// Custom: the price of equipment (the user, 2026-12-07: "we are going to lower prices", a single-player world; "they need
+// toggles"). V6_EQUIP_PRICE=<factor> (environment or config.env; unset or 1 = the 2006 prices) scales `dwCost` of weapons,
+// shields and armour (`IK1_WEAPON` / `IK1_ARMOR` with `IK2_WEAPON_DIRECT`, `_MAGIC`, `IK2_ARMOR`, `IK2_ARMORETC`); not
+// costumes, jewellery, arrows, posters, boards or consumables. In the data, so the server, the shop window, the sell price
+// and the bots all see the same price.
+const EQUIP_PRICE = (() => {
+  let v = process.env.V6_EQUIP_PRICE;
+  const env = join(HERE, 'config.env');
+  if (v === undefined && existsSync(env)) v = /^\s*V6_EQUIP_PRICE\s*=\s*(\S*)/m.exec(readFileSync(env, 'utf8'))?.[1];
+  const f = v === undefined || v === '' ? 1 : Number(v);
+  if (!(f > 0 && f <= 10)) throw new Error(`V6_EQUIP_PRICE=${v}: a factor above 0 and at most 10`);
+  return f;
+})();
+const isEquipment = (get) =>
+  ['IK1_WEAPON', 'IK1_ARMOR'].includes(get('dwitemkind1')) &&
+  ['IK2_WEAPON_DIRECT', 'IK2_WEAPON_MAGIC', 'IK2_ARMOR', 'IK2_ARMORETC'].includes(get('dwitemkind2'));
 const ITEM_PATCHES = Object.fromEntries(
   SHOP_BOOTS.map((id) => [id, { dwshopable: ['=', '1', "shop boots: the set's other three pieces are sold (V15 sells all four)"] }]),
 );
@@ -138,8 +154,9 @@ for (const [file, stem, idRe] of [
   // V15 put the repair limit (`nMaxRepair`) where the hardness was; the durability rules before v7 read the hardness there
   const aliases = file === 'propItem.txt' ? { nmaxrepair: 'nhardness' } : undefined;
   const values = file === 'propItem.txt' ? ITEM_PATCHES : undefined;
+  const costScale = file === 'propItem.txt' && EQUIP_PRICE !== 1 ? { factor: EQUIP_PRICE, applies: isEquipment } : undefined;
   tables.push(
-    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, aliases, values, textCols: ['szname', 'szcomment'] }, report.tables),
+    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, aliases, values, costScale, textCols: ['szname', 'szcomment'] }, report.tables),
   );
 }
 // propMover: V15 reads its `dwVerticalRate` column as `fFrame` (`ProjectCmn.cpp:195`, `__AI_0509`), the factor of the

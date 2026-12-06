@@ -71,6 +71,10 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   set no shop sells (`dwShopAble` empty: Daisy, Beast, Saturn, Props and the 0101-0401 sets of every job). V15 sells all of
   them. `convert.mjs` `SHOP_BOOTS` sets the flag (value patches of `lib/props.mjs`: the 2006 value must match, the report lists
   them as `valuePatches`). Checked: Phacham and Rocbin stock Daisy Boots.
+- **Single-player balance (custom, off by default; `notes/decisions.md`, 2026-12-07):** `FLYFF__RATES__MONSTER_EXP`,
+  `ITEM_DROP`, `GOLD_DROP` (the original's rate knobs) and `V6_EQUIP_PRICE=<factor>` (`convert.mjs` scales `dwCost` of weapons,
+  shields and armour; the report counts them as `costScaled`). The block in `config.env` lists the user's first values (10, 5, 10,
+  0.5). At x1 level 120 takes about 1,200 h of solo killing.
 - **Second job changes:** no patches needed. All eight verified through the real dialogs:
   - Jester and Ranger: the "Successor of Hero" quest chains, `jobchange-second 57` / `62`.
   - The other six: "Path of Heroes" (quests 41-45), `jobchange-v6-second <job>`.

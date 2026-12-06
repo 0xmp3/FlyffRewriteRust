@@ -28,6 +28,8 @@ function header(text, sep = '\t') {
  * opts: { file, stem, idRe, isDefined(name), textCols: ['szname','szcomment'], aliases: {v15name: v6name},
  *   values: { id: { column: [v6Value, newValue, why] } } }: marked data patches; the v6 value must match (else the
  *   conversion fails), every patch must apply, and the report lists them (`valuePatches`).
+ *   costScale: { factor, applies(get) }: `dwCost` times `factor` (rounded, at least 1) for the rows where `applies` (given
+ *   `get(v15column)`, the row's v6 value) is true; the report counts them (`costScaled`).
  */
 export function convertWide(v6dir, v15dir, outdir, opts, report) {
   const src = read(findCi(v6dir, opts.file));
@@ -59,6 +61,7 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
   let skipped = [];
   const deadValues = []; // values naming a define that exists in neither version (the stat was dead in v6 too)
   const valuePatches = [];
+  let costScaled = 0;
   for (const line of stripBlockComments(src.text).split('\n')) {
     const c = line.split('\t');
     if (!opts.idRe.test(c[0]?.trim() ?? '')) continue;
@@ -83,6 +86,13 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
             if (v !== from) throw new Error(`${opts.file} ${id} ${col}: the value patch expects "${from}", the v6 data has "${v}"`);
             valuePatches.push({ id, column: col, from, to, why });
             v = to;
+          }
+          if (col === 'dwcost' && opts.costScale && /^\d+$/.test(v) && Number(v) > 0) {
+            const get = (name) => (c[plan[h15.indexOf(name)]?.at] ?? '').trim();
+            if (opts.costScale.applies(get)) {
+              v = String(Math.max(1, Math.round(Number(v) * opts.costScale.factor)));
+              costScaled++;
+            }
           }
           if (opts.undefinedValue?.(v)) {
             deadValues.push(`${id} ${h15[plan.indexOf(p)]}=${v}`);
@@ -114,6 +124,7 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
     v6OnlyColumnsKept: extra.map(([h]) => h),
     undefinedValuesBlanked: deadValues,
     ...(valuePatches.length ? { valuePatches } : {}),
+    ...(opts.costScale ? { costScaled, costFactor: opts.costScale.factor } : {}),
     missingEnglish: table.missingEnglish,
   });
   return table;
