@@ -32,9 +32,12 @@ import {
   PARTS_HAND,
   PARTS_HAT,
   PARTS_HEAD,
+  PARTS_BULLET,
+  PARTS_LOWER2,
   PARTS_LOWER_BODY,
   PARTS_LWEAPON,
   PARTS_MASK,
+  PARTS_RIDE,
   PARTS_RWEAPON,
   PARTS_SHIELD,
   PARTS_UPPER_BODY,
@@ -149,6 +152,9 @@ export function assembleParts(input: AssemblyInput, reg: PartRegistry): Assembly
   const loaded = new Map<number, PartElement>();
   const order: number[] = [];
   const load = (el: PartElement): void => {
+    // `CModelObject::LoadElement` refuses the ride slot and LOWER2..BULLET (V15 ModelObject.cpp:638-642; v5 refuses every
+    // slot from its MAX_ELEMENT 16): rings, earrings, necklace and the worn arrows have no model on the body
+    if (el.slot === PARTS_RIDE || (el.slot >= PARTS_LOWER2 && el.slot <= PARTS_BULLET)) return;
     if (!loaded.has(el.slot)) order.push(el.slot);
     loaded.set(el.slot, el);
   };
