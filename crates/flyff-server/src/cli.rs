@@ -744,6 +744,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         personalities,
         shops: std::sync::Arc::new(crate::playerbots::shop_table(&server.data())),
         min_level: b.min_level,
+        start_gold: b.start_gold,
     });
     match host {
         Ok(h) => Some(h),

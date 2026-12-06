@@ -114,3 +114,60 @@ fn gain(m: &mut Mover, c: &StatsCore, skill: u32, out: &mut Out) {
         level_up,
     });
 }
+
+/// The playerbots' skills (a fork addition; the user, 2026-12-06: "they should unlock skills automatically ... we just grant them
+/// the skills on level"): every skill of the character's jobs that its level allows (`req_dis_lv`) gets its prerequisites
+/// (`re_skill1/2` at `re_skill_level1/2`, capped at their `expert_max`) raised to the level they need, so nothing is locked behind a
+/// skill a bot would have to level by hand. Nothing else rises; use still levels them from there. Each change answers
+/// `SetSkillExp` (EXP 0, no level-up text). Returns how many skills rose. Only the admin edit `unlock_skills` calls it.
+pub fn unlock_for_level(m: &mut Mover, c: &StatsCore, out: &mut Out) -> u32 {
+    use flyff_rules::consts::NULL_ID;
+    let char_level = u32::try_from(m.mv.level).unwrap_or(0);
+    let Some(p) = m.player() else { return 0 };
+    let mut need: Vec<(u32, u32)> = Vec::new();
+    for s in p.progression.job_skills.iter().filter(|s| !s.is_empty()) {
+        let Some(prop) = c.data.skill(s.skill_id) else {
+            continue;
+        };
+        if prop.req_dis_lv != NULL_ID && prop.req_dis_lv > char_level {
+            continue;
+        }
+        for (pre, lv) in [
+            (prop.re_skill1, prop.re_skill_level1),
+            (prop.re_skill2, prop.re_skill_level2),
+        ] {
+            if pre != NULL_ID && lv != NULL_ID && lv > 0 {
+                need.push((pre, lv));
+            }
+        }
+    }
+    let pxp = p.progression.pxp;
+    let mut rose = 0;
+    for (pre, lv) in need {
+        let max = c.data.skill(pre).map_or(lv, |pp| pp.expert_max.max(1));
+        let Some(slot) = super::use_skill::slot_of(m, pre) else {
+            continue;
+        };
+        let Some(s) = m
+            .player_mut()
+            .and_then(|p| p.progression.job_skills.get_mut(slot))
+        else {
+            continue;
+        };
+        let to = lv.min(max);
+        if s.level >= to {
+            continue;
+        }
+        s.level = to;
+        s.exp = 0;
+        rose += 1;
+        out.to_self(pb::SetSkillExp {
+            skill_id: pre,
+            level: to,
+            exp: 0,
+            pxp,
+            level_up: false,
+        });
+    }
+    rose
+}

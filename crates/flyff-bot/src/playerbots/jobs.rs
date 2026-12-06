@@ -214,3 +214,28 @@ pub async fn grant_gold(
     .await?;
     Ok(())
 }
+
+/// Unlocks the skills of `character`'s level (the admin edit `unlock_skills`: every prerequisite of a skill the level allows is
+/// raised to what it needs; the user, 2026-12-06: bots get their skills on level instead of levelling each by use first).
+pub async fn unlock_skills(addr: SocketAddr, token: &str, character: u32) -> Result<()> {
+    let edit = serde_json::json!({
+        "body": { "character": character, "edit": "unlock_skills" },
+        "reason": { "text": "playerbot: skills of its level" },
+    });
+    let answer = admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &edit,
+        &idem("skills", character),
+    )
+    .await?;
+    let ok = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
+        == Some(1);
+    if !ok {
+        bail!("the skills were refused: {answer}");
+    }
+    Ok(())
+}

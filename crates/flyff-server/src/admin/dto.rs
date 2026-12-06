@@ -763,6 +763,8 @@ pub enum CharacterEdit {
     SkillPoints(i32),
     /// Reset the skills.
     ResetSkills,
+    /// Raise the prerequisites of every skill the level allows (the playerbots).
+    UnlockSkills,
     /// Rename.
     Rename(String),
     /// A quest operation.

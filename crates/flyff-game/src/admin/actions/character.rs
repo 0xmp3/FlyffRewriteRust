@@ -66,6 +66,9 @@ pub enum CharacterEdit {
     SkillPoints(i32),
     /// Forget all skills and refund the points (`/InitSkillExp`).
     ResetSkills,
+    /// Raise the prerequisites of every skill the level allows to what it needs (the playerbots, a fork addition:
+    /// [`crate::skill::exp::unlock_for_level`]).
+    UnlockSkills,
     /// Rename (WP-ADMIN-16).
     Rename(String),
     /// A quest edit (Phase C).
@@ -87,6 +90,7 @@ impl CharacterEdit {
             CharacterEdit::Restat => "restat",
             CharacterEdit::SkillPoints(_) => "skill_points",
             CharacterEdit::ResetSkills => "skills",
+            CharacterEdit::UnlockSkills => "unlock_skills",
             CharacterEdit::Rename(_) => "name",
             CharacterEdit::Quest { .. } => "quest",
         }
@@ -261,6 +265,15 @@ fn apply(
             }
             out.flush(ctx, who.0);
             Ok(&["skill_points"])
+        }
+        CharacterEdit::UnlockSkills => {
+            let core = svc.stats.handle();
+            let mut out = Out::new();
+            if let Some(m) = ctx.worlds.player_mut(who.0) {
+                crate::skill::exp::unlock_for_level(m, &core, &mut out);
+            }
+            out.flush(ctx, who.0);
+            Ok(&[])
         }
         CharacterEdit::Rename(_) | CharacterEdit::Quest { .. } => {
             Err(fail(AdminErrorCode::NotImplemented, "not implemented yet"))

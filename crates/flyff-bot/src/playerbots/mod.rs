@@ -52,6 +52,9 @@ pub struct HostConfig {
     pub shops: Arc<shop::ShopTable>,
     /// `bots.min_level`: a bot below this level is raised to it when it logs in (0: never). A testing aid ([`raise`]).
     pub min_level: u32,
+    /// `bots.start_gold`: a bot with less penya at login is topped up to it (0: never; the user, 2026-12-06: "spawn with like a mill
+    /// in penya, just so they can get all their gear").
+    pub start_gold: u64,
 }
 
 /// What all bots of the host have done.
@@ -311,6 +314,23 @@ async fn session_once(
             Err(e) => {
                 tracing::warn!(target: "playerbots", "{account}: not raised to level {}: {e:#}", cfg.min_level)
             }
+        }
+    }
+    let gold = u64::try_from(b.items().gold()).unwrap_or(0);
+    if cfg.start_gold > gold {
+        match jobs::grant_gold(
+            cfg.addr,
+            &cfg.admin_token,
+            slot.id_player,
+            &slot.name,
+            cfg.start_gold - gold,
+        )
+        .await
+        {
+            Ok(()) => {
+                tracing::info!(target: "playerbots", "{account} ({}): penya topped up to {} (bots.start_gold)", slot.name, cfg.start_gold)
+            }
+            Err(e) => tracing::warn!(target: "playerbots", "{account}: no penya: {e:#}"),
         }
     }
     if let Ok(mut r) = stats.roster.lock() {

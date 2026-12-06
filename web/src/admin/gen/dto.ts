@@ -484,7 +484,7 @@ dex: number,
 /**
  * Intelligence.
  */
-int: number, } } | "restat" | { "skill_points": number } | "reset_skills" | { "rename": string } | { "quest": { 
+int: number, } } | "restat" | { "skill_points": number } | "reset_skills" | "unlock_skills" | { "rename": string } | { "quest": { 
 /**
  * What to do.
  */

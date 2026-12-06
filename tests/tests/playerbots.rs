@@ -25,10 +25,10 @@ fn host(server: &TestServer) -> Result<Host> {
 }
 
 fn host_of(server: &TestServer, count: u32) -> Result<Host> {
-    host_with(server, count, 0)
+    host_with(server, count, 0, 0)
 }
 
-fn host_with(server: &TestServer, count: u32, min_level: u32) -> Result<Host> {
+fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -> Result<Host> {
     Ok(Host::start(HostConfig {
         addr: server.local_addr(),
         admin_token: server.admin_token()?,
@@ -41,6 +41,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32) -> Result<Host> {
         personalities: Vec::new(),
         shops: std::sync::Arc::new(server.shop_table()),
         min_level,
+        start_gold,
     })?)
 }
 
@@ -355,30 +356,43 @@ fn reset_removes_the_bots() {
 fn min_level_raises_the_bots() {
     let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
     let server = TestServer::start(opts).unwrap();
-    let h = host_with(&server, 2, 20).unwrap();
+    // and the start purse (`bots.start_gold`) and the skills of the level (`unlock_skills`, the user, 2026-12-06)
+    let h = host_with(&server, 2, 20, 1_000_000).unwrap();
     wait(90, "both bots at level 20", || {
         let r = h.stats.roster();
         r.len() == 2 && r.iter().all(|(_, e)| e.level >= 20)
     })
     .unwrap();
+    // the brain unlocks the skills when it starts
+    std::thread::sleep(Duration::from_secs(10));
     h.stop();
-    let rows: Vec<(String, u32, u32, i64)> = server
+    let rows: Vec<(String, u32, u32, i64, String)> = server
         .persist()
         .read_blocking(|conn| {
             Ok(conn
                 .prepare(
-                    "SELECT c.name, c.level, c.job, c.gold FROM characters c JOIN accounts a ON a.id = c.account_id WHERE a.name LIKE 'pbot%' ORDER BY c.id",
+                    "SELECT c.name, c.level, c.job, c.gold, d.skills FROM characters c JOIN accounts a ON a.id = c.account_id JOIN character_docs d ON d.character_id = c.id WHERE a.name LIKE 'pbot%' ORDER BY c.id",
                 )?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
                 .collect::<Result<Vec<_>, _>>()?)
         })
         .unwrap();
-    println!("{rows:?}");
     assert_eq!(rows.len(), 2);
-    for (name, level, job, gold) in &rows {
+    for (name, level, job, gold, skills) in &rows {
+        let doc: serde_json::Value = serde_json::from_str(skills).unwrap();
+        let levels: Vec<(u64, u64)> = doc["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|s| Some((s.get("skill_id")?.as_u64()?, s.get("level")?.as_u64()?)))
+            .filter(|(_, l)| *l > 1)
+            .collect();
+        println!("{name}: level {level}, job {job}, {gold} penya, skills above 1: {levels:?}");
         assert!(*level >= 20, "{name}: level {level}");
         assert!(*job != 0, "{name}: still a vagrant");
-        assert!(*gold >= 20_000, "{name}: {gold} penya");
+        // a million at login; the shop trips spend some of it
+        assert!(*gold >= 500_000, "{name}: {gold} penya");
+        assert!(!levels.is_empty(), "{name}: no skill unlocked");
     }
     assert_eq!(server.shutdown(), 0);
 }

@@ -584,6 +584,10 @@ pub async fn grind(
     if b.flying() {
         let _ = b.land().await;
     }
+    // the skills of its level (the prerequisites raised): at the start and at each level-up
+    if let Some(sa) = w.shops {
+        unlock_skills(b, sa).await?;
+    }
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
         let seen = monsters_in_view(b);
@@ -595,6 +599,11 @@ pub async fn grind(
                 .fetch_add(u64::from(v.level - level), Ordering::Relaxed);
             level = v.level;
             status.level = level;
+            if let Some(sa) = w.shops
+                && !v.dead
+            {
+                unlock_skills(b, sa).await?;
+            }
             if let Some(here) = b.pos() {
                 status.region = table
                     .continent_of(world_id(b), here)
@@ -1244,6 +1253,26 @@ async fn over_it(
 }
 
 /// One fight; `true` when the monster died.
+/// [`super::jobs::unlock_skills`] for the bot, which plays on while the call waits (under lockstep the game thread ticks only with
+/// it). A refusal (dead, or offline) is only logged: the next level tries again.
+async fn unlock_skills(b: &mut Bot, sa: &super::shop::ShopAccess) -> Result<(), BotError> {
+    let character = b.me().id_player;
+    let call = super::jobs::unlock_skills(sa.addr, &sa.token, character);
+    tokio::pin!(call);
+    for _ in 0..1500 {
+        tokio::select! {
+            r = &mut call => {
+                if let Err(e) = r {
+                    tracing::debug!(target: "playerbots", "{}: skills not unlocked: {e:#}", b.me().name);
+                }
+                return Ok(());
+            }
+            r = b.run_frames(4) => r?,
+        }
+    }
+    Ok(())
+}
+
 async fn fight(
     b: &mut Bot,
     m: &MonsterView,
