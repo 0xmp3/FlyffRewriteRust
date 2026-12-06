@@ -18,6 +18,7 @@
 //! The equipment rule engine is `stats::equip` (doc 16, WP-MOVER-11); the pure rules are in `flyff-rules`
 //! (`item`, `equip_rules`).
 
+pub mod arrows;
 pub mod buffitems;
 mod cloak;
 pub mod collect;

@@ -91,6 +91,11 @@ pub enum SkillJob {
     },
     /// A proc: `DoActiveSkill(skill, level, target, ignore_prob)` of `caster` ([`super::procs::run_active`]).
     Active(crate::combat::ActiveSkill),
+    /// `ArrowDown(1)` of a player's bow shot or bow skill ([`crate::item::arrows::arrow_down`]).
+    ArrowDown {
+        /// The shooter.
+        player: ObjId,
+    },
     /// The counter-attack skill of a victim (`SI_GEN_ATK_COUNTER`, [`super::procs::run_counter`]).
     Counter {
         /// The victim that counters.
@@ -420,6 +425,7 @@ fn run_job(s: &mut Services, ctx: &mut GameCtx<'_>, job: SkillJob) {
             victim,
             left,
         } => crate::item::durability::on_hit(s, ctx, attacker, victim, left),
+        SkillJob::ArrowDown { player } => crate::item::arrows::arrow_down(s, ctx, player, 1),
         SkillJob::RemoveChrState { mover, bits } => {
             crate::buff::api::remove_flags(s, ctx, mover, crate::buff::RemoveFlags::CHRSTATE, bits);
         }
