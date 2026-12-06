@@ -61,12 +61,25 @@ pub struct AttackOpts {
     pub within: Duration,
     /// Stop (without having killed) when the own HP falls to this or below.
     pub stop_at_hp: Option<i32>,
+    /// Stop (to drink) when the own MP falls to this or below while casting ([`AttackOpts::caster`]).
+    pub stop_at_mp: Option<i32>,
     /// A skill cast in place of a swing every [`AttackOpts::skill_every_frames`] when the target is in reach (`UseSkillReq`, not
     /// waited for: a refusal, for want of MP or FP, leaves the plain swings).
     pub skill: Option<u32>,
     /// Frames between two casts of [`AttackOpts::skill`].
     pub skill_every_frames: u64,
+    /// A caster (the Magicians: their damage is the skill): with [`AttackOpts::skill`] it casts from [`CAST_REACH_M`] every
+    /// [`CAST_EVERY_FRAMES`] and swings no weapon in between; after [`CAST_GIVE_UP`] casts in a row that the server did not take
+    /// (no MP), it closes in and fights with its weapon for the rest of the fight.
+    pub caster: bool,
 }
+
+/// How far a caster casts from (the bolts reach about 10 m).
+pub const CAST_REACH_M: f32 = 8.0;
+/// Frames between two casts of a caster (a cast sent during the last one's motion is dropped by the server, silently).
+pub const CAST_EVERY_FRAMES: u64 = 40;
+/// Casts in a row without a `UseSkillNtf` before a caster takes up its weapon.
+pub const CAST_GIVE_UP: u32 = 6;
 
 impl AttackOpts {
     /// A melee fight: reach 2.2 m, a swing every 1.1 s, 10 s to get close, 150 s in all.
@@ -78,8 +91,10 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+            stop_at_mp: None,
             skill: None,
             skill_every_frames: 180,
+            caster: false,
         }
     }
 
@@ -92,8 +107,10 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+            stop_at_mp: None,
             skill: None,
             skill_every_frames: 180,
+            caster: false,
         }
     }
 
@@ -114,8 +131,10 @@ impl AttackOpts {
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
             stop_at_hp: None,
+            stop_at_mp: None,
             skill: None,
             skill_every_frames: 180,
+            caster: false,
         }
     }
 }
@@ -135,6 +154,8 @@ pub struct AttackOutcome {
     pub stuck: bool,
     /// The target vanished without a `MoverDeath`.
     pub vanished: bool,
+    /// The fight was stopped by `stop_at_mp` (a caster low on MP).
+    pub low_mp: bool,
     /// The fight was stopped by `stop_at_hp`.
     pub retreated: bool,
     /// The time ran out.
@@ -268,6 +289,7 @@ impl Bot {
             stuck: false,
             vanished: false,
             retreated: false,
+            low_mp: false,
             timed_out: false,
             swings: 0,
             casts: 0,
@@ -286,7 +308,20 @@ impl Bot {
             AttackKind::Melee => 1.0,
             AttackKind::Bow { .. } | AttackKind::Wand { .. } => (opts.reach_m - 1.5).max(1.0),
         };
-        self.start_follow(mon, follow_range);
+        // a caster with its skill: from afar, until the casts stop being taken
+        let me_obj = self.obj_id();
+        let mut casting =
+            opts.caster && opts.skill.and_then(|id| self.skills.slot_of(id)).is_some();
+        let mut unanswered = 0u32;
+        let mut uses_seen = from_seq;
+        self.start_follow(
+            mon,
+            if casting {
+                CAST_REACH_M - 1.5
+            } else {
+                follow_range
+            },
+        );
         loop {
             self.run_frames(12).await?;
             // a player revives: only a death of this fight counts
@@ -361,6 +396,52 @@ impl Bot {
                 best_at = self.frame();
             }
             let skill_slot = opts.skill.and_then(|id| self.skills.slot_of(id));
+            if casting
+                && let Some(mp) = opts.stop_at_mp
+                && self.fight.vitals.mp.is_some_and(|m| m <= mp)
+            {
+                out.low_mp = true;
+                break;
+            }
+            if casting {
+                // a cast the server took (its `UseSkillNtf`): the run of unanswered ones starts over
+                if let Some(s) = self
+                    .skills
+                    .uses
+                    .iter()
+                    .rev()
+                    .find(|u| u.caster == me_obj && u.seq > uses_seen)
+                    .map(|u| u.seq)
+                {
+                    uses_seen = s;
+                    unanswered = 0;
+                }
+                if unanswered >= CAST_GIVE_UP {
+                    // out of MP (or refused): the weapon, close up
+                    casting = false;
+                    self.start_follow(mon, follow_range);
+                } else {
+                    if d <= CAST_REACH_M {
+                        best_at = self.frame();
+                    }
+                    if d <= CAST_REACH_M
+                        && let Some(slot) = skill_slot
+                        && self.frame() >= last_cast + CAST_EVERY_FRAMES
+                    {
+                        last_cast = self.frame();
+                        out.casts += 1;
+                        unanswered += 1;
+                        self.send(pb::UseSkillReq {
+                            r#type: 0,
+                            slot: slot as u32, // BOUNDS: below 45
+                            target: mon,
+                            use_type: 0,
+                            control: false,
+                        });
+                    }
+                    continue;
+                }
+            }
             // a melee combo in progress (ATK1..ATK4): the sim chains the next step at the end of each motion and the bot sends it
             // ([`Bot::step_frames`], `LocalAttack`), as the browser does; nothing new starts until the chain is over
             let in_combo = opts.kind == AttackKind::Melee && self.own_attack_state() != 0;

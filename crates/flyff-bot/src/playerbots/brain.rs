@@ -10,7 +10,7 @@
 //! Without a table (a test) the shared [`HuntingMap`] of what the bots have seen is the guide.
 
 use super::hunting::{GroundUse, HuntingTable, Want, is_boss_class, is_left_alone_class};
-use super::names::{Kind, Personality};
+use super::names::{Archetype, Kind, Personality};
 use crate::bot::actions::combat::{MonsterView, ReviveKind, dist, monsters_in_view};
 use crate::bot::{Bot, BotError, BotErrorKind, WalkMode};
 use flyff_proto::pb;
@@ -1277,6 +1277,9 @@ async fn unlock_skills(b: &mut Bot, sa: &super::shop::ShopAccess) -> Result<(), 
     Ok(())
 }
 
+/// Refreshers a caster drinks in one fight at most.
+const MAX_SIPS_PER_FIGHT: u32 = 10;
+
 /// Drinks a refresher when the MP is below 40 % of the most it has seen, and a vital drink for the FP; `true` when it drank.
 async fn drink_up(b: &mut Bot) -> Result<bool, BotError> {
     use super::gear::Pool;
@@ -1319,6 +1322,8 @@ async fn fight(
     opts.within = Duration::from_secs(60);
     // and the best attack skill it has (using it is how it levels in v6)
     opts.skill = super::skills::pick(b, level, p.archetype, refused);
+    // a Magician's damage is its bolts (the user, 2026-12-06: they cast once, then fought "like a mercenary" with the staff)
+    opts.caster = matches!(p.archetype, Archetype::Psykeeper | Archetype::Elementor);
     let seq0 = b.fight().seq();
     let heal = super::skills::heal_skill(b, refused);
     let hp_max = b.fight().vitals.hp_max_seen.max(1);
@@ -1330,12 +1335,29 @@ async fn fight(
     let mut out;
     let mut meals = 0;
     let mut casts = 0;
+    let mut sips = 0;
     loop {
         let food =
             (heal.is_some() || super::gear::heal_count(b) > 0) && meals < MAX_MEALS_PER_FIGHT;
         opts.stop_at_hp = if food { Some(eat_at) } else { break_at };
+        // a caster drinks in the fight too: one fight of bolts empties the bar (measured: 113 drinks between fights and still dry)
+        let mp_max = b.fight().vitals.mp_max_seen;
+        opts.stop_at_mp = (opts.caster
+            && sips < MAX_SIPS_PER_FIGHT
+            && super::gear::drink_count(b, super::gear::Pool::Mp) > 0)
+            .then_some(mp_max / 4);
         out = b.attack_until_dead(m.id, pos, opts).await?;
         casts += out.casts;
+        if out.low_mp {
+            sips += 1;
+            let mp = b.fight().vitals.mp.unwrap_or(0);
+            if let Some(obj) = super::gear::drink_for(b, super::gear::Pool::Mp, mp_max - mp) {
+                b.use_item(obj).await?;
+                bump(&stats.drinks);
+            }
+            pos = out.last_pos;
+            continue;
+        }
         if !(out.retreated && food) {
             break;
         }

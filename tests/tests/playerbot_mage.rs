@@ -105,11 +105,12 @@ async fn run(drinks: bool) -> anyhow::Result<()> {
             .filter(|s| (**s - s0) * 3 > (end - s0) * 2)
             .count();
         println!(
-            "drinks {drinks}: kills {}, casts {} ({late} in the last third), drunk {}, parked {}, deaths {}, mp {:?} of {}, uses by skill {uses:?}",
+            "drinks {drinks}: kills {}, casts {} ({late} in the last third), drunk {}, parked {}, staff combo steps {}, deaths {}, mp {:?} of {}, uses by skill {uses:?}",
             stats.kills.load(Ordering::Relaxed),
             stats.skill_casts.load(Ordering::Relaxed),
             stats.drinks.load(Ordering::Relaxed),
             stats.skills_parked.load(Ordering::Relaxed),
+            b.combo_steps,
             stats.deaths.load(Ordering::Relaxed),
             b.fight().vitals.mp,
             b.fight().vitals.mp_max_seen,
