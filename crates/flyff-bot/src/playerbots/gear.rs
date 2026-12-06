@@ -126,6 +126,12 @@ fn weapon_of(job: u32, a: Archetype, kind3: u32, handed: Option<u32>) -> bool {
     }
 }
 
+/// `kind3` is a kind of weapon the bot fights with (in either hand count): a buff for another one (the Billposter's cheers, a
+/// stick) is cast with it swapped in for a moment, a buff for one of these only with it in hand.
+pub fn fights_with(job: u32, a: Archetype, kind3: u32) -> bool {
+    weapon_of(job, a, kind3, Some(HD_ONE)) || weapon_of(job, a, kind3, Some(HD_TWO))
+}
+
 /// A shield beside the weapon: the shield builds ([`Archetype::shield`]), a Knight only until its second job (two hands then).
 fn wears_shield(job: u32, a: Archetype) -> bool {
     a.shield() && !(a == Archetype::Knight && super::jobs::is_pro(job))

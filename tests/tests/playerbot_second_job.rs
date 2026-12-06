@@ -291,6 +291,24 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
                 r.name
             );
             ensure!(shield.is_none(), "the Knight keeps its shield {shield:?}");
+            // with the other kind of two-hander in the bag (BastardSword 128, TwoHandedAxe 137) it wants no buff of that weapon: a
+            // swap for it would drop the mastery of the one in hand, and back (the user, 2026-12-07)
+            let held = r.kind3;
+            let other = if held == IK3_SWD { 137 } else { 128 };
+            gm(&mut b, &format!("createitem {other} 1"), 20).await?;
+            let swaps: Vec<(u32, Option<u32>)> = flyff_bot::playerbots::skills::missing_buffs(
+                &b,
+                60,
+                a,
+                &flyff_bot::playerbots::skills::Refusals::default(),
+            )
+            .into_iter()
+            .filter(|(_, w)| w.is_some_and(|w| w != held))
+            .collect();
+            ensure!(
+                swaps.is_empty(),
+                "the Knight would swap weapons for buffs {swaps:?}"
+            );
         }
         Archetype::Blade => {
             ensure!(left.is_some(), "the Blade's left hand is empty");

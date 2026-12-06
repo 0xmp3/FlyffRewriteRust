@@ -380,13 +380,21 @@ pub fn missing_buffs(
         return Vec::new();
     }
     let held = super::gear::held_kind3(b);
+    let job = u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT);
     let now = b.frame();
     buffs_of(a)
         .iter()
         .filter(|(id, need, weapon)| {
             *need <= level
                 && b.skills().slot_of(*id).is_some()
-                && weapon.is_none_or(|w| held == Some(w) || super::gear::bag_weapon(b, w).is_some())
+                // a buff of the weapon in hand; one of another weapon only when the bot does not fight with that kind (the
+                // Billposter's stick): a mastery goes when its weapon is put away, so a Knight with a sword and an axe swapped back
+                // and forth and kept neither (the user, 2026-12-07)
+                && weapon.is_none_or(|w| {
+                    held == Some(w)
+                        || (!super::gear::fights_with(job, a, w)
+                            && super::gear::bag_weapon(b, w).is_some())
+                })
                 && !b.buffs().has(crate::bot::buffs::BUFF_SKILL, *id)
                 && !refused.refused(*id, now)
         })

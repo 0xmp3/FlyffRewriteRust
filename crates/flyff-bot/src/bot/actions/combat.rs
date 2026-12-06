@@ -523,16 +523,27 @@ impl Bot {
     fn local_melee(&mut self, mon: u32) -> Option<i32> {
         // the weapon in hand, as the browser keeps it in the sim: without it every weapon chained the sword's ATK2..ATK4 (the user,
         // 2026-12-06: a Jester "attacks once with the proper animation, then like a mercenary")
-        let kind3 = self
+        let right = self
             .items
             .equipped_at(flyff_common::defs::neuz::PARTS_RWEAPON)
-            .and_then(|w| self.shared.item(w.item_id()))
-            .map_or(flyff_common::defs::itemkind::IK3_HAND, |r| r.kind3);
+            .and_then(|w| self.shared.item(w.item_id()));
+        let kind3 = right.map_or(flyff_common::defs::itemkind::IK3_HAND, |r| r.kind3);
+        // two-handed and dual (`IsDualWeapon()`: both hands hold a weapon) pick other motions too (the user, 2026-12-07: a Blade
+        // with two swords swung like a Mercenary)
+        let two_handed =
+            right.is_some_and(|r| r.handed == Some(flyff_common::defs::attribute::HD_TWO));
+        let dual = right.is_some()
+            && self
+                .items
+                .equipped_at(flyff_common::defs::neuz::PARTS_LWEAPON)
+                .is_some();
         let me = self.obj_id();
         self.world.set_stance(
             me,
             flyff_sim::mover::WeaponStance {
                 kind3,
+                two_handed,
+                dual,
                 ..Default::default()
             },
         );

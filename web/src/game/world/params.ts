@@ -12,7 +12,7 @@ import type { ClientDataIndex } from '../../data/clientData';
 import type { DrainRow } from '../../rules';
 import { HD_TWO } from '../../gen/defs/attribute';
 import { OT_MOVER } from '../../gen/defs/define';
-import { PARTS_RIDE, PARTS_RWEAPON } from '../../gen/defs/neuz';
+import { PARTS_LWEAPON, PARTS_RIDE, PARTS_RWEAPON } from '../../gen/defs/neuz';
 import {
   JOB_PSYCHIKEEPER,
   JOB_PSYCHIKEEPER_HERO,
@@ -109,7 +109,9 @@ function stanceOf(
   return {
     kind3: prop.item_kind3,
     twoHanded: prop.handed === HD_TWO,
-    dual: false,
+    // `IsDualWeapon()`: a weapon in both hands (a Blade's), whatever the weapons: the dual motions (+900); before, always false and a
+    // Blade swung like a Mercenary (the user, 2026-12-07)
+    dual: visual.equip.has(PARTS_LWEAPON),
     ...flags,
   };
 }
@@ -305,7 +307,12 @@ export class MoverParamsManager {
         this.dirty.delete(id);
         continue;
       }
-      const params = buildMoverParams(rec, data, this.derived.get(id), this.deps.gameVersion?.() ?? 15);
+      const params = buildMoverParams(
+        rec,
+        data,
+        this.derived.get(id),
+        this.deps.gameVersion?.() ?? 15,
+      );
       const entries = boundsEntriesFor(index, boundsFilesOf(rec, data, parts));
       if (!entries) continue;
       params.boundsEntries = entries;
