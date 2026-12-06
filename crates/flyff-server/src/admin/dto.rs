@@ -765,6 +765,8 @@ pub enum CharacterEdit {
     ResetSkills,
     /// Raise the prerequisites of every skill the level allows (the playerbots).
     UnlockSkills,
+    /// Skills cost no MP and FP until the next login (the playerbots).
+    FreeCasting,
     /// Rename.
     Rename(String),
     /// A quest operation.

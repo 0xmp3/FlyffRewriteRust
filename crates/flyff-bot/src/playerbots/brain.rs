@@ -588,9 +588,10 @@ pub async fn grind(
     if b.flying() {
         let _ = b.land().await;
     }
-    // the skills of its level (the prerequisites raised): at the start and at each level-up
+    // the skills of its level (the prerequisites raised): at the start and at each level-up; and skills cost it no MP or FP
     if let Some(sa) = w.shops {
-        unlock_skills(b, sa).await?;
+        bot_edit(b, sa, "unlock_skills").await?;
+        bot_edit(b, sa, "free_casting").await?;
     }
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
@@ -606,7 +607,7 @@ pub async fn grind(
             if let Some(sa) = w.shops
                 && !v.dead
             {
-                unlock_skills(b, sa).await?;
+                bot_edit(b, sa, "unlock_skills").await?;
             }
             if let Some(here) = b.pos() {
                 status.region = table
@@ -1257,17 +1258,18 @@ async fn over_it(
 }
 
 /// One fight; `true` when the monster died.
-/// [`super::jobs::unlock_skills`] for the bot, which plays on while the call waits (under lockstep the game thread ticks only with
-/// it). A refusal (dead, or offline) is only logged: the next level tries again.
-async fn unlock_skills(b: &mut Bot, sa: &super::shop::ShopAccess) -> Result<(), BotError> {
+/// One of the bot's own character edits ([`super::jobs::bot_edit`]: `unlock_skills`, `free_casting`), the bot playing on while the
+/// call waits (under lockstep the game thread ticks only with it). A refusal (dead, or offline) is only logged: it is asked again
+/// at the next level or start.
+async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Result<(), BotError> {
     let character = b.me().id_player;
-    let call = super::jobs::unlock_skills(sa.addr, &sa.token, character);
+    let call = super::jobs::bot_edit(sa.addr, &sa.token, character, what);
     tokio::pin!(call);
     for _ in 0..1500 {
         tokio::select! {
             r = &mut call => {
                 if let Err(e) = r {
-                    tracing::debug!(target: "playerbots", "{}: skills not unlocked: {e:#}", b.me().name);
+                    tracing::debug!(target: "playerbots", "{}: no {what}: {e:#}", b.me().name);
                 }
                 return Ok(());
             }

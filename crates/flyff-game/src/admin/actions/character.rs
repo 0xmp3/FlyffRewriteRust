@@ -69,6 +69,10 @@ pub enum CharacterEdit {
     /// Raise the prerequisites of every skill the level allows to what it needs (the playerbots, a fork addition:
     /// [`crate::skill::exp::unlock_for_level`]).
     UnlockSkills,
+    /// Skills cost no MP and no FP until the next login (`DST_MP_DEC_RATE` and `DST_FP_DEC_RATE` at 100, a script source like
+    /// `/speed`): the playerbots, a fork addition (the user, 2026-12-06: the mages' bolts empty the bar faster than 60 refreshers
+    /// fill it; "spawn them with a lot of mp and fp").
+    FreeCasting,
     /// Rename (WP-ADMIN-16).
     Rename(String),
     /// A quest edit (Phase C).
@@ -91,6 +95,7 @@ impl CharacterEdit {
             CharacterEdit::SkillPoints(_) => "skill_points",
             CharacterEdit::ResetSkills => "skills",
             CharacterEdit::UnlockSkills => "unlock_skills",
+            CharacterEdit::FreeCasting => "free_casting",
             CharacterEdit::Rename(_) => "name",
             CharacterEdit::Quest { .. } => "quest",
         }
@@ -139,6 +144,9 @@ fn changed(before: &Value, after: &Value, keys: &[&str]) -> (Value, Value) {
     };
     (pick(before), pick(after))
 }
+
+/// The script-source tags of [`CharacterEdit::FreeCasting`] (MP, and + 1 for FP).
+const FREE_CASTING_TAG: u32 = 0xB07C_0000;
 
 /// `EditCharacter`: see the module documentation.
 pub(super) fn edit_character(
@@ -271,6 +279,32 @@ fn apply(
             let mut out = Out::new();
             if let Some(m) = ctx.worlds.player_mut(who.0) {
                 crate::skill::exp::unlock_for_level(m, &core, &mut out);
+            }
+            out.flush(ctx, who.0);
+            Ok(&[])
+        }
+        CharacterEdit::FreeCasting => {
+            use crate::stats::dst::DstSource;
+            use crate::stats::source::{apply_dst, remove_source};
+            use flyff_common::defs::attribute::{DST_FP_DEC_RATE, DST_MP_DEC_RATE};
+            let core = svc.stats.handle();
+            let mut out = Out::new();
+            if let Some(m) = ctx.worlds.player_mut(who.0) {
+                for (tag, dst) in [
+                    (FREE_CASTING_TAG, DST_MP_DEC_RATE),
+                    (FREE_CASTING_TAG + 1, DST_FP_DEC_RATE),
+                ] {
+                    let src = DstSource::Script { tag };
+                    remove_source(m, &core, src, true, &mut out);
+                    apply_dst(
+                        m,
+                        &core,
+                        src,
+                        (dst, 100, flyff_rules::consts::NULL_CHGPARAM),
+                        true,
+                        &mut out,
+                    );
+                }
             }
             out.flush(ctx, who.0);
             Ok(&[])

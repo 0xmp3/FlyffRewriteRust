@@ -218,8 +218,18 @@ pub async fn grant_gold(
 /// Unlocks the skills of `character`'s level (the admin edit `unlock_skills`: every prerequisite of a skill the level allows is
 /// raised to what it needs; the user, 2026-12-06: bots get their skills on level instead of levelling each by use first).
 pub async fn unlock_skills(addr: SocketAddr, token: &str, character: u32) -> Result<()> {
+    bot_edit(addr, token, character, "unlock_skills").await
+}
+
+/// Skills cost `character` no MP and FP until its next login (the admin edit `free_casting`; the user, 2026-12-06).
+pub async fn free_casting(addr: SocketAddr, token: &str, character: u32) -> Result<()> {
+    bot_edit(addr, token, character, "free_casting").await
+}
+
+/// One of the playerbots' own character edits (`unlock_skills`, `free_casting`).
+pub async fn bot_edit(addr: SocketAddr, token: &str, character: u32, what: &str) -> Result<()> {
     let edit = serde_json::json!({
-        "body": { "character": character, "edit": "unlock_skills" },
+        "body": { "character": character, "edit": what },
         "reason": { "text": "playerbot: skills of its level" },
     });
     let answer = admin_post(
@@ -227,7 +237,7 @@ pub async fn unlock_skills(addr: SocketAddr, token: &str, character: u32) -> Res
         token,
         "/admin/api/actions/edit-character",
         &edit,
-        &idem("skills", character),
+        &idem(what, character),
     )
     .await?;
     let ok = serde_json::from_str::<serde_json::Value>(&answer)
@@ -235,7 +245,7 @@ pub async fn unlock_skills(addr: SocketAddr, token: &str, character: u32) -> Res
         .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
         == Some(1);
     if !ok {
-        bail!("the skills were refused: {answer}");
+        bail!("{what} was refused: {answer}");
     }
     Ok(())
 }

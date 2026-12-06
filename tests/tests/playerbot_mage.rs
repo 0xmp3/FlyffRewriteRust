@@ -1,8 +1,9 @@
 //! A Magician playerbot casts (the user, 2026-12-06: a level-25 Elementor swung its staff and cast nothing). Its best bolts need Mental
 //! Strike at 2 to 5 first and every skill was at 1: the brain picked Ice Missile, the server refused it fight after fight. The pick
 //! now checks the prerequisite (`playerbots::skills`), so it casts Mental Strike, which levels by use. Lockstep v6.
-//! Then (the user, 2026-12-06: the mages "stop all of a sudden" and hit with the staff): the MP runs out; a bot with refreshers
-//! drinks below 40 % and casts on (`brain::drink_up`).
+//! Then (the user, 2026-12-06): a mage cast once and fought on with its staff; then the MP ran out. Now a Magician casts back to
+//! back (`AttackOpts::caster`) and, as every host bot, casts free (the admin edit `free_casting`, the user's idea); without that
+//! (no admin access) it drinks refreshers below 40 % and in the fight.
 //! Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`; `-- --nocapture` prints the casts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::print_stdout)]
 use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits, grind};
@@ -68,8 +69,9 @@ async fn run(drinks: bool) -> anyhow::Result<()> {
             table: &table,
             crowd: &crowd,
             job_changes: false,
-            // the admin access (no penya: no shop trip): the skills of the level are unlocked, as for the host's bots
-            shops: Some(&access),
+            // the admin access (no penya: no shop trip): the skills of the level unlocked and free casting, as for the host's
+            // bots; the drinking bot has neither
+            shops: (!drinks).then_some(&access),
         };
         let none = |_: &Status| ();
         let mut uses = std::collections::BTreeMap::new();
@@ -117,12 +119,15 @@ async fn run(drinks: bool) -> anyhow::Result<()> {
         );
         // Mental Strike, or (unlocked at the level) the element bolts
         anyhow::ensure!(!uses.is_empty(), "no bolt cast");
+        anyhow::ensure!(late > 0, "no cast in the last third");
         if drinks {
             anyhow::ensure!(
                 stats.drinks.load(Ordering::Relaxed) > 0,
                 "no refresher drunk"
             );
-            anyhow::ensure!(late > 0, "no cast in the last third");
+        } else {
+            // free casting: the bolts all the way, never the staff
+            anyhow::ensure!(b.combo_steps == 0, "{} staff combo steps", b.combo_steps);
         }
         Ok(())
     }
