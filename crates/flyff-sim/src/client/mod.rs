@@ -735,7 +735,16 @@ impl ClientSim {
     /// The start-of-frame lookup: every world mover plus the ctrls (a ctrl can be the destination object of `CMD_SetUseItem`;
     /// without it the walk to a chest or a gate ends at once with `DestObjLost`).
     fn capture_snapshot(&self) -> FrameSnapshot {
-        FrameSnapshot::capture(self.movers.iter().map(|m| &m.sim), &self.flags)
+        // lean: the players a bot leaves alone are not in its frame snapshot either (session 40: with 60 bots on one ground the
+        // per-frame lists over every mover were the cost left)
+        let (lean, keep, active) = (self.lean, self.lean_keep.as_slice(), self.active);
+        FrameSnapshot::capture(
+            self.movers
+                .iter()
+                .map(|m| &m.sim)
+                .filter(|m| !Self::lean_skips_player(lean, keep, active, m)),
+            &self.flags,
+        )
             .with_statics(self.dynamic.iter().map(ctrl_target))
     }
 
@@ -1593,15 +1602,15 @@ impl ClientSim {
             let env = make_env(*flags, world, dynamic, motions, &snap, f, EventMode::Normal);
             let (lean, active) = (*lean, *active);
             for m in movers.iter_mut() {
+                if Self::lean_skips_player(lean, lean_keep, active, &m.sim) {
+                    continue;
+                }
                 m.hist.record(f, m.sim.pos);
                 if lean
                     && active != Some(m.sim.id)
                     && m.sim.act.state.bits() == OBJSTA_STAND
                     && m.sim.is_empty_dest()
                 {
-                    continue;
-                }
-                if Self::lean_skips_player(lean, lean_keep, active, &m.sim) {
                     continue;
                 }
                 step_frame(&mut m.sim, &env, &mut NoRules, rng, &mut m.events);
