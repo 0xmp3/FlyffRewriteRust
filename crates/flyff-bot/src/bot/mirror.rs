@@ -15,7 +15,7 @@ use flyff_proto::pb;
 use flyff_sim::anim::motion_table::ModelKey;
 use flyff_sim::client::commands::{AddMover, Cmd};
 use flyff_sim::client::{ClientConfig, ClientSim};
-use flyff_sim::mover::{RideParams, SimMoverParams};
+use flyff_sim::mover::{RideParams, SimMoverParams, WeaponStance};
 use flyff_sim::num::Vec3;
 use flyff_sim::sync::{IntentOp, IntentStampData, StateUpdate};
 use flyff_sim::types::{MoverKind, ObjState, StateFlags};
@@ -467,6 +467,30 @@ impl WorldMirror {
             return false;
         };
         params.ride = ride;
+        let Ok(words) = wire::params_to_words(&params, &entries) else {
+            return false;
+        };
+        self.submit(Cmd::SetParams {
+            id: ObjId(id),
+            words: words.to_vec(),
+        });
+        true
+    }
+
+    /// Rewrites the weapon stance of mover `id` (the browser's `stanceOf`: the kind of the weapon in hand, which decides the motions
+    /// and the melee combo: a yoyo chains ATK1 -> ATK2 only). Unchanged: nothing is sent. `false` when the mover or its model
+    /// entries are unknown.
+    pub fn set_stance(&mut self, id: u32, stance: WeaponStance) -> bool {
+        let Some(entries) = self.entries.get(&id).cloned() else {
+            return false;
+        };
+        let Some(mut params) = self.sim.mover(ObjId(id)).map(|m| m.sim.params.clone()) else {
+            return false;
+        };
+        if params.stance == Some(stance) {
+            return true;
+        }
+        params.stance = Some(stance);
         let Ok(words) = wire::params_to_words(&params, &entries) else {
             return false;
         };

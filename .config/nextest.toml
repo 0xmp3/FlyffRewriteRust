@@ -4,10 +4,10 @@
 #   cargo nextest run --cargo-profile fasttest -p flyff-e2e --profile full   # before a push: everything (~270 s)
 #
 # The long measurements play 60-90 s of game time each (the nine archetypes at level 30, the nine job changes, the hunting-table
-# walks): they prove the bots' numbers, not a rule, and run in `full` only. Plain `cargo test` still runs everything.
+# walks, the two 150-kill mage grinds): they prove the bots' numbers, not a rule, and run in `full` only. Plain `cargo test` still runs everything.
 
 [profile.default]
-default-filter = "not (binary(playerbot_level30) | binary(playerbot_jobs) | binary(hunting_table))"
+default-filter = "not (binary(playerbot_level30) | binary(playerbot_jobs) | binary(hunting_table) | binary(playerbot_mage))"
 slow-timeout = { period = "60s" }
 
 [profile.full]

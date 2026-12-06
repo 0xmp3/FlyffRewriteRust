@@ -521,6 +521,21 @@ impl Bot {
     /// 12), `STOP`, then `ATK1` against `mon`. `Some(flags)` when the swing started (the request is the caller's), `None` when the
     /// sim refused it.
     fn local_melee(&mut self, mon: u32) -> Option<i32> {
+        // the weapon in hand, as the browser keeps it in the sim: without it every weapon chained the sword's ATK2..ATK4 (the user,
+        // 2026-12-06: a Jester "attacks once with the proper animation, then like a mercenary")
+        let kind3 = self
+            .items
+            .equipped_at(flyff_common::defs::neuz::PARTS_RWEAPON)
+            .and_then(|w| self.shared.item(w.item_id()))
+            .map_or(flyff_common::defs::itemkind::IK3_HAND, |r| r.kind3);
+        let me = self.obj_id();
+        self.world.set_stance(
+            me,
+            flyff_sim::mover::WeaponStance {
+                kind3,
+                ..Default::default()
+            },
+        );
         let level = i32::try_from(self.fight.vitals.level).unwrap_or(0);
         let sim = &mut self.world.sim;
         sim.local_input(&[

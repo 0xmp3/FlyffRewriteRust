@@ -150,3 +150,55 @@ async fn casts() -> Result<()> {
     ensure!(used > 0, "no Mental Strike landed");
     Ok(())
 }
+
+/// A yoyo chains ATK1 -> ATK2 only (`CActionMover::ProcessState`: an `IK3_YOYO` stops after ATK2); the user, 2026-12-06: a Jester
+/// "attacks once with the proper animation, then like a mercenary" (the bot's sim did not know the weapon: the sword's ATK2..ATK4).
+#[test]
+fn a_yoyo_chains_one_step() {
+    run_test(150, yoyo()).unwrap();
+}
+
+/// The Acrobat's yoyo of the job change (`playerbots::jobs`).
+const YOYO: u32 = 380;
+
+async fn yoyo() -> Result<()> {
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    gm(&mut b, "level Acrobat 25", 30).await?;
+    gm(&mut b, &format!("createitem {YOYO} 1"), 20).await?;
+    let yoyo = b.items().find(YOYO).map(|it| it.obj_id()).unwrap();
+    b.equip(yoyo).await?;
+    let (w, x, z) = rig.find("Bad Demian").await?;
+    b.expect_teleport();
+    gm(&mut b, &format!("teleport {w} {x:.0} {z:.0}"), 60).await?;
+    b.wait_until(Duration::from_secs(30), |b| {
+        b.world_ready() && !monsters_in_view(b).is_empty()
+    })
+    .await?;
+    let combo0 = b.combo_steps;
+    let (mut swings, mut kills) = (0u32, 0u32);
+    for _ in 0..20 {
+        if kills >= 3 || b.fight().vitals.dead {
+            break;
+        }
+        let Some(m) = monsters_in_view(&b)
+            .into_iter()
+            .find(|m| m.killable && !m.flying && m.dist < 40.0)
+        else {
+            b.run_frames(120).await?;
+            continue;
+        };
+        let out = b.attack_until_dead(m.id, m.pos, AttackOpts::yoyo()).await?;
+        swings += out.swings;
+        kills += u32::from(out.killed);
+    }
+    let combo = b.combo_steps - combo0;
+    println!("yoyo: {kills} kills, {swings} ATK1, {combo} combo steps");
+    ensure!(swings > 0, "no swing");
+    ensure!(combo > 0, "no ATK2");
+    ensure!(
+        combo <= u64::from(swings),
+        "{combo} combo steps for {swings} ATK1: the sword's chain"
+    );
+    Ok(())
+}

@@ -578,7 +578,7 @@ pub async fn visit(
         .filter(|w| b.items.count_of(*w) < WING_LOW)
         .and_then(|w| near.iter().find(|(_, _, v)| v.items.contains(&w)));
     for s in [
-        ride_at, gear_at, gear_more, food_at, drinks_at, arrows_at, wing_at,
+        ride_at, gear_at, gear_more, gear_last, food_at, drinks_at, arrows_at, wing_at,
     ]
     .into_iter()
     .flatten()
