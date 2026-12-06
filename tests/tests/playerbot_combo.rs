@@ -82,3 +82,71 @@ async fn run() -> Result<()> {
     );
     Ok(())
 }
+
+/// A melee weapon and an attack skill (the user, 2026-12-06: a level-25 Magician with a staff swung it and cast nothing, after the
+/// combo came in): the casts still come between the combos.
+#[test]
+fn casts_between_combos() {
+    run_test(150, casts()).unwrap();
+}
+
+/// `II_WEA_STA_*` of level 15 (the playerbots' Elementor buys it); `SI_MAG_MAG_MENTALSTRIKE` (`IK3_MAGICBOTH`: staff or wand).
+const STAFF: u32 = 284;
+const MENTAL_STRIKE: u32 = 121;
+
+async fn casts() -> Result<()> {
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    gm(&mut b, "level Magician 25", 30).await?;
+    gm(&mut b, &format!("createitem {STAFF} 1"), 20).await?;
+    let staff = b.items().find(STAFF).map(|it| it.obj_id()).unwrap();
+    b.equip(staff).await?;
+    ensure!(
+        b.skills().slot_of(MENTAL_STRIKE).is_some(),
+        "no Mental Strike"
+    );
+    let (w, x, z) = rig.find("Bad Demian").await?;
+    b.expect_teleport();
+    gm(&mut b, &format!("teleport {w} {x:.0} {z:.0}"), 60).await?;
+    b.wait_until(Duration::from_secs(30), |b| {
+        b.world_ready() && !monsters_in_view(b).is_empty()
+    })
+    .await?;
+    let me = b.obj_id();
+    let seq0 = b.fight().seq();
+    let mut opts = AttackOpts::melee();
+    opts.skill = Some(MENTAL_STRIKE);
+    let (mut sent, mut fights) = (0u32, 0u32);
+    for _ in 0..20 {
+        if fights >= 3 || b.fight().vitals.dead {
+            break;
+        }
+        let Some(m) = monsters_in_view(&b)
+            .into_iter()
+            .find(|m| m.killable && !m.flying && m.dist < 40.0)
+        else {
+            b.run_frames(120).await?;
+            continue;
+        };
+        let out = b.attack_until_dead(m.id, m.pos, opts).await?;
+        fights += 1;
+        sent += out.casts;
+        println!(
+            "fight: killed {}, {} ATK1, {} casts sent, {} frames",
+            out.killed, out.swings, out.casts, out.frames
+        );
+    }
+    let used = b
+        .skills()
+        .uses
+        .iter()
+        .filter(|u| u.seq > seq0 && u.caster == me && u.skill_id == MENTAL_STRIKE)
+        .count();
+    println!(
+        "{fights} fights: {sent} casts sent, {used} Mental Strikes seen, combo steps {}",
+        b.combo_steps
+    );
+    ensure!(sent > 0, "no cast was sent");
+    ensure!(used > 0, "no Mental Strike landed");
+    Ok(())
+}

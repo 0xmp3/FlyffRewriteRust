@@ -8,12 +8,13 @@ use crate::bot::Bot;
 use flyff_common::defs::itemkind::IK3_BOW;
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::skill::{
-    SI_ACR_BOW_AIMEDSHOT, SI_ACR_BOW_JUNKBOW, SI_ACR_BOW_SILENTSHOT, SI_ACR_SUP_SLOWSTEP,
-    SI_ACR_YOYO_CROSSLINE, SI_ASS_HEAL_HEALING, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE,
-    SI_MAG_EARTH_SPIKESTONE, SI_MAG_ELECTRICITY_LIGHTINGBALL, SI_MAG_FIRE_BOOMERANG,
-    SI_MAG_MAG_MENTALSTRIKE, SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND, SI_MER_ONE_BLINDSIDE,
-    SI_MER_ONE_BLOODYSTRIKE, SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH, SI_VAG_ONE_BRANDISH,
-    SI_VAG_ONE_CLEANHIT, SI_VAG_ONE_OVERCUTTER,
+    SI_ACR_BOW_AIMEDSHOT, SI_ACR_BOW_JUNKBOW, SI_ACR_BOW_SILENTSHOT, SI_ACR_SUP_BOWMASTER,
+    SI_ACR_SUP_SLOWSTEP, SI_ACR_SUP_YOYOMASTER, SI_ACR_YOYO_CROSSLINE, SI_ASS_CHEER_STONEHAND,
+    SI_ASS_HEAL_HEALING, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE, SI_MAG_EARTH_SPIKESTONE,
+    SI_MAG_ELECTRICITY_LIGHTINGBALL, SI_MAG_FIRE_BOOMERANG, SI_MAG_MAG_MENTALSTRIKE,
+    SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND, SI_MER_ONE_BLINDSIDE, SI_MER_ONE_BLOODYSTRIKE,
+    SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH, SI_VAG_ONE_BRANDISH, SI_VAG_ONE_CLEANHIT,
+    SI_VAG_ONE_OVERCUTTER,
 };
 
 /// The vagrant's sword skills (Clean Hit 3, Brandish 5, Over Cutter 10).
@@ -105,9 +106,36 @@ pub fn pick(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Option<u32
     attack_skills_with(job, a, super::gear::held_kind3(b))
         .iter()
         .find(|(id, need)| {
-            *need <= level && b.skills().slot_of(*id).is_some() && !refused.refused(*id, now)
+            *need <= level
+                && b.skills().slot_of(*id).is_some()
+                && prerequisite(*id).is_none_or(|(pre, lv)| b.skills().level_of(pre) >= lv)
+                && !refused.refused(*id, now)
         })
         .map(|(id, _)| *id)
+}
+
+/// The skill (and its level) that `id` needs first (v6 `propSkill.txt` `dwReSkill1` / `dwReSkillLevel1`; none of these has a second).
+/// Skills level by use, so the bot casts the one below until this opens; before (the user, 2026-12-06), a level-25 Magician picked
+/// Ice Missile (Mental Strike 3) with every skill at 1, was refused fight after fight and only swung its staff.
+fn prerequisite(id: u32) -> Option<(u32, u32)> {
+    Some(match id {
+        SI_VAG_ONE_BRANDISH => (SI_VAG_ONE_CLEANHIT, 3),
+        SI_VAG_ONE_OVERCUTTER => (SI_VAG_ONE_BRANDISH, 3),
+        SI_MER_ONE_KEENWHEEL => (SI_MER_ONE_SPLMASH, 4),
+        SI_MER_ONE_BLOODYSTRIKE => (SI_MER_ONE_SPLMASH, 3),
+        SI_MER_ONE_BLINDSIDE => (SI_MER_ONE_KEENWHEEL, 6),
+        SI_ACR_YOYO_CROSSLINE => (SI_ACR_SUP_YOYOMASTER, 4),
+        SI_ACR_BOW_SILENTSHOT => (SI_ACR_SUP_BOWMASTER, 4),
+        SI_ACR_BOW_AIMEDSHOT => (SI_ACR_SUP_BOWMASTER, 5),
+        SI_ASS_KNU_TAMPINGHOLE => (SI_ASS_HEAL_HEALING, 3),
+        SI_ASS_KNU_BURSTCRACK => (SI_ASS_CHEER_STONEHAND, 4),
+        SI_MAG_FIRE_BOOMERANG => (SI_MAG_MAG_MENTALSTRIKE, 3),
+        SI_MAG_WIND_SWORDWIND => (SI_MAG_MAG_MENTALSTRIKE, 5),
+        SI_MAG_WATER_ICEMISSILE => (SI_MAG_MAG_MENTALSTRIKE, 3),
+        SI_MAG_ELECTRICITY_LIGHTINGBALL => (SI_MAG_MAG_MENTALSTRIKE, 5),
+        SI_MAG_EARTH_SPIKESTONE => (SI_MAG_MAG_MENTALSTRIKE, 2),
+        _ => return None,
+    })
 }
 
 /// An Assist heals itself with Heal (level 15) when it has the skill and it was not refused lately.
