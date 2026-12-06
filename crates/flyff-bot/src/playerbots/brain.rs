@@ -423,6 +423,8 @@ pub struct BrainStats {
     pub continent_moves: AtomicU64,
     /// Attack skills left alone for a while after a fight in which each cast was refused.
     pub skills_parked: AtomicU64,
+    /// Buffs a bot cast on itself.
+    pub buffs_cast: AtomicU64,
     /// Refreshers and vital drinks drunk before a fight.
     pub drinks: AtomicU64,
     /// Flights that did not happen (no penya for the wing, no shop, the wing refused).
@@ -1279,6 +1281,10 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
     Ok(())
 }
 
+/// Frames between two buffs a bot casts on itself (the casting motion; the probe of 2026-12-06 cast ten cheers 200 frames apart, all
+/// taken).
+const BUFF_GAP_FRAMES: u64 = 90;
+
 /// Refreshers a caster drinks in one fight at most.
 const MAX_SIPS_PER_FIGHT: u32 = 10;
 
@@ -1318,6 +1324,18 @@ async fn fight(
     if drink_up(b).await? {
         bump(&stats.drinks);
         refused.clear();
+    }
+    // its own buffs (the masteries, the Assists' cheers), again when one ran out (the user, 2026-12-06)
+    for buff in super::skills::missing_buffs(b, level, p.archetype, refused) {
+        let r = b.use_skill_on_self(buff).await?;
+        if r.accepted() {
+            bump(&stats.buffs_cast);
+            // the cast's motion: a cast sent during it is refused without a word
+            b.run_frames(BUFF_GAP_FRAMES).await?;
+        } else if !r.texts.is_empty() {
+            // a told reason (the weapon, MP): left alone for a while; a silent refusal is tried again next fight
+            refused.note(buff, b.frame());
+        }
     }
     // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
     let mut opts = super::gear::attack_opts(b);

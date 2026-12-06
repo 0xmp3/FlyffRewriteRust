@@ -5,15 +5,25 @@
 
 use super::names::Archetype;
 use crate::bot::Bot;
-use flyff_common::defs::itemkind::IK3_BOW;
+use flyff_common::defs::itemkind::{
+    IK3_AXE, IK3_BOW, IK3_KNUCKLEHAMMER, IK3_SWD, IK3_WAND, IK3_YOYO,
+};
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::skill::{
     SI_ACR_BOW_AIMEDSHOT, SI_ACR_BOW_JUNKBOW, SI_ACR_BOW_SILENTSHOT, SI_ACR_SUP_BOWMASTER,
-    SI_ACR_SUP_SLOWSTEP, SI_ACR_SUP_YOYOMASTER, SI_ACR_YOYO_CROSSLINE, SI_ASS_CHEER_STONEHAND,
-    SI_ASS_HEAL_HEALING, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE, SI_MAG_EARTH_SPIKESTONE,
-    SI_MAG_ELECTRICITY_LIGHTINGBALL, SI_MAG_FIRE_BOOMERANG, SI_MAG_MAG_MENTALSTRIKE,
-    SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND, SI_MER_ONE_BLINDSIDE, SI_MER_ONE_BLOODYSTRIKE,
-    SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH, SI_VAG_ONE_BRANDISH, SI_VAG_ONE_CLEANHIT,
+    SI_ACR_SUP_SLOWSTEP, SI_ACR_SUP_YOYOMASTER, SI_ACR_YOYO_CROSSLINE, SI_ASS_CHEER_ACCURACY,
+    SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL, SI_ASS_CHEER_CATSREFLEX, SI_ASS_CHEER_HASTE,
+    SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN, SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND,
+    SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE,
+    SI_BIL_PST_ASMODEUS, SI_BLD_SUP_BERSERK, SI_ELE_EARTH_EARTHMASTER,
+    SI_ELE_ELECTRICITY_LIGHTINGMASTER, SI_ELE_FIRE_FIREMASTER, SI_ELE_WATER_WATERMASTER,
+    SI_ELE_WIND_WINDMASTER, SI_JST_SUP_POISON, SI_KNT_SUP_GUARD, SI_KNT_SUP_PAINREFLECTION,
+    SI_KNT_SUP_RAGE, SI_MAG_EARTH_SPIKESTONE, SI_MAG_ELECTRICITY_LIGHTINGBALL,
+    SI_MAG_FIRE_BOOMERANG, SI_MAG_MAG_MENTALSTRIKE, SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND,
+    SI_MER_ONE_BLINDSIDE, SI_MER_ONE_BLOODYSTRIKE, SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH,
+    SI_MER_SUP_AXEMASTER, SI_MER_SUP_BLAZINGSWORD, SI_MER_SUP_SMITEAXE, SI_MER_SUP_SWORDMASTER,
+    SI_PSY_NLG_CRUCIOSPELL, SI_RAG_SUP_FASTATTACK, SI_RAG_SUP_NATURE, SI_RIN_SUP_HOLYGUARD,
+    SI_RIN_SUP_PROTECT, SI_RIN_SUP_SPIRITUREFORTUNE, SI_VAG_ONE_BRANDISH, SI_VAG_ONE_CLEANHIT,
     SI_VAG_ONE_OVERCUTTER,
 };
 
@@ -99,7 +109,8 @@ impl Refusals {
         self.0.clear();
     }
 
-    fn refused(&self, skill: u32, now: u64) -> bool {
+    /// `skill` was refused lately.
+    pub fn refused(&self, skill: u32, now: u64) -> bool {
         self.0.iter().any(|(s, until)| *s == skill && *until > now)
     }
 }
@@ -141,6 +152,91 @@ fn prerequisite(id: u32) -> Option<(u32, u32)> {
         SI_MAG_EARTH_SPIKESTONE => (SI_MAG_MAG_MENTALSTRIKE, 2),
         _ => return None,
     })
+}
+
+/// A buff a bot keeps on itself: the skill, the level the v6 data asks for (`dwReqDisLV`), and the weapon kind it needs
+/// (`dwLinkKind`), if any.
+type Buff = (u32, u32, Option<u32>);
+
+/// The Mercenary line (Blade, Knight): the weapon's own (Blazing Sword / Smite Axe 25, the masteries 30); Knight Guard 62, Rage
+/// 65, Pain Reflection 70; Blade Berserk 65. Impower Weapon is left out (it needs an element-enchanted weapon).
+const MERCENARY_BUFFS: &[Buff] = &[
+    (SI_MER_SUP_BLAZINGSWORD, 25, Some(IK3_SWD)),
+    (SI_MER_SUP_SMITEAXE, 25, Some(IK3_AXE)),
+    (SI_MER_SUP_SWORDMASTER, 30, Some(IK3_SWD)),
+    (SI_MER_SUP_AXEMASTER, 30, Some(IK3_AXE)),
+    (SI_KNT_SUP_GUARD, 62, None),
+    (SI_KNT_SUP_RAGE, 65, None),
+    (SI_KNT_SUP_PAINREFLECTION, 70, None),
+    (SI_BLD_SUP_BERSERK, 65, None),
+];
+/// The Acrobat line (Ranger, Jester): the weapon's mastery 20 (not Fast Walker: a 15 s sprint, measured 2026-12-06, recast before
+/// every fight); Jester Enchant Poison 60 (one enchant: they
+/// replace each other); Ranger Fast Shot 65, Nature 70.
+const ACROBAT_BUFFS: &[Buff] = &[
+    (SI_ACR_SUP_YOYOMASTER, 20, Some(IK3_YOYO)),
+    (SI_ACR_SUP_BOWMASTER, 20, Some(IK3_BOW)),
+    (SI_JST_SUP_POISON, 60, Some(IK3_YOYO)),
+    (SI_RAG_SUP_FASTATTACK, 65, Some(IK3_BOW)),
+    (SI_RAG_SUP_NATURE, 70, None),
+];
+/// The Magician line: none at the first job; Psykeeper Crucio Spell 60 (wand); Elementor the five element masters 70.
+const MAGICIAN_BUFFS: &[Buff] = &[
+    (SI_PSY_NLG_CRUCIOSPELL, 60, Some(IK3_WAND)),
+    (SI_ELE_FIRE_FIREMASTER, 70, None),
+    (SI_ELE_WATER_WATERMASTER, 70, None),
+    (SI_ELE_WIND_WINDMASTER, 70, None),
+    (SI_ELE_EARTH_EARTHMASTER, 70, None),
+    (SI_ELE_ELECTRICITY_LIGHTINGMASTER, 70, None),
+];
+/// The Assist line (Ringmaster, Billposter, full Assist; the user, 2026-12-06: every Assist buffs itself, and again when a buff
+/// runs out): the cheers 18-35; Ringmaster Protect 60, Holyguard and Spiriture Fortune 65; Billposter Asmodeus 60 (knuckles).
+const ASSIST_BUFFS: &[Buff] = &[
+    (SI_ASS_HEAL_PATIENCE, 18, None),
+    (SI_ASS_CHEER_MENTALSIGN, 18, None),
+    (SI_ASS_CHEER_HEAPUP, 20, None),
+    (SI_ASS_CHEER_QUICKSTEP, 20, None),
+    (SI_ASS_CHEER_BEEFUP, 25, None),
+    (SI_ASS_CHEER_HASTE, 25, None),
+    (SI_ASS_CHEER_STONEHAND, 25, None),
+    (SI_ASS_CHEER_CATSREFLEX, 28, None),
+    (SI_ASS_CHEER_ACCURACY, 30, None),
+    (SI_ASS_CHEER_CANNONBALL, 35, None),
+    (SI_RIN_SUP_PROTECT, 60, None),
+    (SI_RIN_SUP_HOLYGUARD, 65, None),
+    (SI_RIN_SUP_SPIRITUREFORTUNE, 65, None),
+    (SI_BIL_PST_ASMODEUS, 60, Some(IK3_KNUCKLEHAMMER)),
+];
+
+/// The buffs archetype `a` keeps on itself (the second job's included: a bot without that job has none of its skills).
+pub fn buffs_of(a: Archetype) -> &'static [Buff] {
+    match a {
+        Archetype::Blade | Archetype::Knight => MERCENARY_BUFFS,
+        Archetype::Ranger | Archetype::Jester => ACROBAT_BUFFS,
+        Archetype::Psykeeper | Archetype::Elementor => MAGICIAN_BUFFS,
+        Archetype::Billposter | Archetype::Ringmaster | Archetype::FullAssist => ASSIST_BUFFS,
+    }
+}
+
+/// The buffs the bot should cast on itself now: of its archetype's, those it has the level, the skill and the weapon for, that
+/// are not on it and were not refused lately. A vagrant has none.
+pub fn missing_buffs(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Vec<u32> {
+    if u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT) == JOB_VAGRANT {
+        return Vec::new();
+    }
+    let held = super::gear::held_kind3(b);
+    let now = b.frame();
+    buffs_of(a)
+        .iter()
+        .filter(|(id, need, weapon)| {
+            *need <= level
+                && b.skills().slot_of(*id).is_some()
+                && weapon.is_none_or(|w| held == Some(w))
+                && !b.buffs().has(crate::bot::buffs::BUFF_SKILL, *id)
+                && !refused.refused(*id, now)
+        })
+        .map(|(id, _, _)| *id)
+        .collect()
 }
 
 /// An Assist heals itself with Heal (level 15) when it has the skill and it was not refused lately.
