@@ -1285,6 +1285,9 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
 /// taken).
 const BUFF_GAP_FRAMES: u64 = 90;
 
+/// Tries of one buff in a row when the server refuses it without a reason.
+const BUFF_TRIES: u32 = 3;
+
 /// Refreshers a caster drinks in one fight at most.
 const MAX_SIPS_PER_FIGHT: u32 = 10;
 
@@ -1326,16 +1329,47 @@ async fn fight(
         refused.clear();
     }
     // its own buffs (the masteries, the Assists' cheers), again when one ran out (the user, 2026-12-06)
-    for buff in super::skills::missing_buffs(b, level, p.archetype, refused) {
-        let r = b.use_skill_on_self(buff).await?;
-        if r.accepted() {
-            bump(&stats.buffs_cast);
-            // the cast's motion: a cast sent during it is refused without a word
-            b.run_frames(BUFF_GAP_FRAMES).await?;
-        } else if !r.texts.is_empty() {
-            // a told reason (the weapon, MP): left alone for a while; a silent refusal is tried again next fight
-            refused.note(buff, b.frame());
+    // a buff that needs another weapon (the Billposter's cheers: a stick) is cast with that one put on, and the weapon of the fight
+    // goes back on after
+    let main = b.items.equip_id(super::gear::PARTS_RWEAPON);
+    let mut swapped = false;
+    for (buff, weapon) in super::skills::missing_buffs(b, level, p.archetype, refused) {
+        if let Some(w) = weapon
+            && super::gear::held_kind3(b) != Some(w)
+        {
+            let Some(obj) = super::gear::bag_weapon(b, w) else {
+                continue;
+            };
+            b.equip(obj).await?;
+            swapped = true;
+            if super::gear::held_kind3(b) != Some(w) {
+                continue;
+            }
         }
+        // a silent refusal (a motion still running, a hit taken) is tried again at once, after a pause: before, it waited for the next
+        // fight and the full set took minutes (the user, 2026-12-06)
+        for _ in 0..BUFF_TRIES {
+            let r = b.use_skill_on_self(buff).await?;
+            if r.accepted() {
+                bump(&stats.buffs_cast);
+                // the cast's motion: a cast sent during it is refused without a word
+                b.run_frames(BUFF_GAP_FRAMES).await?;
+                break;
+            }
+            if !r.texts.is_empty() {
+                // a told reason (the weapon, MP): left alone for a while
+                refused.note(buff, b.frame());
+                break;
+            }
+            b.run_frames(BUFF_GAP_FRAMES).await?;
+        }
+    }
+    if swapped
+        && let Some(main) = main
+        && b.items.equip_id(super::gear::PARTS_RWEAPON) != Some(main)
+        && b.items.get(main).is_some()
+    {
+        b.equip(main).await?;
     }
     // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
     let mut opts = super::gear::attack_opts(b);

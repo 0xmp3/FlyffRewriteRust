@@ -14,7 +14,7 @@ use flyff_common::defs::itemkind::{
 use flyff_common::defs::job::JOB_VAGRANT;
 
 /// `PARTS_RWEAPON`.
-const PARTS_RWEAPON: u32 = 10;
+pub const PARTS_RWEAPON: u32 = 10;
 /// `PARTS_SHIELD`.
 const PARTS_SHIELD: u32 = 11;
 /// `PARTS_BULLET`: the arrows of a bow.
@@ -134,6 +134,19 @@ pub fn held_kind3(b: &Bot) -> Option<u32> {
         .equipped_at(PARTS_RWEAPON)
         .and_then(|w| b.shared.item(w.item_id()))
         .map(|r| r.kind3)
+}
+
+/// A weapon of kind `kind3` in the bag (`obj_id`): the Billposter's cheer stick, put on for its cheers.
+pub fn bag_weapon(b: &Bot, kind3: u32) -> Option<u32> {
+    b.items
+        .bag()
+        .into_iter()
+        .find(|(_, it)| {
+            b.shared.item(it.item_id()).is_some_and(|r| {
+                r.kind3 == kind3 && r.kind1 == flyff_common::defs::itemkind::IK1_WEAPON
+            })
+        })
+        .map(|(_, it)| it.obj_id())
 }
 
 /// Arrows the bot has: worn and in the bag.

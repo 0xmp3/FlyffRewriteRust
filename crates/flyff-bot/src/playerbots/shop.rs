@@ -19,8 +19,8 @@ use crate::bot::assets::ItemRow;
 use crate::bot::{Bot, BotError, BotErrorKind};
 use flyff_common::defs::itemkind::{
     IK1_ARMOR, IK1_GENERAL, IK1_WEAPON, IK2_BLINKWING, IK2_CLOTH, IK2_FOOD, IK2_POTION,
-    IK2_REFRESHER, IK2_RIDING, IK2_SYSTEM, IK3_ARROW, IK3_BOARD, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST,
-    IK3_STICK,
+    IK2_REFRESHER, IK2_RIDING, IK2_SYSTEM, IK3_ARROW, IK3_BOARD, IK3_BOW, IK3_CHEERSTICK,
+    IK3_EVENTMAIN, IK3_QUEST, IK3_STICK,
 };
 use flyff_sim::num::Vec3;
 use std::collections::BTreeMap;
@@ -289,6 +289,10 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
         }
         // a Ranger's arrows are ammunition, not loot
         if row.kind3 == IK3_ARROW && me.archetype == Archetype::Ranger {
+            continue;
+        }
+        // a Billposter's cheer stick: its cheers need one in hand (`skills::buffs_of`)
+        if row.kind3 == IK3_CHEERSTICK && me.archetype == Archetype::Billposter {
             continue;
         }
         let sell = match row.kind1 {

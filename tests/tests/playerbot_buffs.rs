@@ -17,7 +17,7 @@ use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits,
 use flyff_bot::playerbots::hunting::GroundUse;
 use flyff_bot::playerbots::names::{Archetype, Kind, personality};
 use flyff_bot::playerbots::shop::ShopAccess;
-use flyff_common::defs::itemkind::{IK3_AXE, IK3_CHEERSTICK, IK3_YOYO};
+use flyff_common::defs::itemkind::{IK3_AXE, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_YOYO};
 use flyff_common::defs::skill::{
     SI_ACR_SUP_YOYOMASTER, SI_ASS_CHEER_ACCURACY, SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL,
     SI_ASS_CHEER_CATSREFLEX, SI_ASS_CHEER_HASTE, SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN,
@@ -52,7 +52,6 @@ const ASSIST_35: &[u32] = &[
     SI_ASS_CHEER_QUICKSTEP,
     SI_ASS_CHEER_BEEFUP,
     SI_ASS_CHEER_HASTE,
-    SI_ASS_CHEER_STONEHAND,
     SI_ASS_CHEER_CATSREFLEX,
     SI_ASS_CHEER_ACCURACY,
     SI_ASS_CHEER_CANNONBALL,
@@ -77,6 +76,26 @@ fn an_assist_buffs_itself() {
     .unwrap();
 }
 
+/// The Assist quest's cheer stick (Devotion, `playerbots::jobs::reward_of`).
+const STICK: u32 = 8010;
+
+/// A Billposter swaps to its stick for the cheers (all need one in v6) and Stonehand, and back to its knuckles; a Ringmaster casts
+/// no Stonehand (the user, 2026-12-06: for knuckle and shield users).
+#[test]
+fn a_billposter_adds_stonehand() {
+    run_test(
+        150,
+        run(
+            "Assist",
+            35,
+            Archetype::Billposter,
+            IK3_KNUCKLEHAMMER,
+            &[SI_ASS_CHEER_STONEHAND, SI_ASS_CHEER_HEAPUP],
+        ),
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_jester_keeps_its_yoyo_buffs() {
     run_test(
@@ -94,6 +113,18 @@ fn a_jester_keeps_its_yoyo_buffs() {
 
 /// A `job` bot of `level` holding the best `weapon` kind it may use: after a grind it wears each buff of `want`.
 async fn run(job: &str, level: u32, a: Archetype, weapon: u32, want: &[u32]) -> Result<()> {
+    run_at(job, level, a, weapon, want, "Small Mia").await
+}
+
+/// [`run`] at the monsters named `ground`.
+async fn run_at(
+    job: &str,
+    level: u32,
+    a: Archetype,
+    weapon: u32,
+    want: &[u32],
+    ground: &str,
+) -> Result<()> {
     let rig = Rig::v6(1, 1).await?;
     let mut b = rig.bot(0).await?;
     b.wait_until(Duration::from_secs(30), |b| b.world_ready())
@@ -109,9 +140,13 @@ async fn run(job: &str, level: u32, a: Archetype, weapon: u32, want: &[u32]) -> 
     gm(&mut b, &format!("createitem {item} 1"), 20).await?;
     let obj = b.items().find(item).map(|it| it.obj_id()).unwrap();
     b.equip(obj).await?;
+    // a Billposter keeps the Assist quest's cheer stick in its bag for its cheers
+    if a == Archetype::Billposter {
+        gm(&mut b, &format!("createitem {STICK} 1"), 20).await?;
+    }
     // a geared bot lives (a bare one dies over and over, and a death takes the buffs)
     gm(&mut b, "stat sta 200", 20).await?;
-    let (w, x, z) = rig.find("Small Mia").await?;
+    let (w, x, z) = rig.find(ground).await?;
     b.expect_teleport();
     gm(&mut b, &format!("teleport {w} {x:.0} {z:.0}"), 60).await?;
     b.run_frames(120).await?;
@@ -169,6 +204,12 @@ async fn run(job: &str, level: u32, a: Archetype, weapon: u32, want: &[u32]) -> 
     );
     for id in want {
         ensure!(on.contains(id), "buff {id} not on the bot: {on:?}");
+    }
+    if weapon == IK3_CHEERSTICK {
+        ensure!(
+            !on.contains(&SI_ASS_CHEER_STONEHAND),
+            "Stonehand with a stick"
+        );
     }
     Ok(())
 }

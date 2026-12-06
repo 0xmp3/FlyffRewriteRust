@@ -6,7 +6,7 @@
 use super::names::Archetype;
 use crate::bot::Bot;
 use flyff_common::defs::itemkind::{
-    IK3_AXE, IK3_BOW, IK3_KNUCKLEHAMMER, IK3_SWD, IK3_WAND, IK3_YOYO,
+    IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::skill::{
@@ -189,22 +189,36 @@ const MAGICIAN_BUFFS: &[Buff] = &[
     (SI_ELE_EARTH_EARTHMASTER, 70, None),
     (SI_ELE_ELECTRICITY_LIGHTINGMASTER, 70, None),
 ];
-/// The Assist line (Ringmaster, Billposter, full Assist; the user, 2026-12-06: every Assist buffs itself, and again when a buff
-/// runs out): the cheers 18-35; Ringmaster Protect 60, Holyguard and Spiriture Fortune 65; Billposter Asmodeus 60 (knuckles).
+/// The Assist line (Ringmaster, full Assist; the user, 2026-12-06: every Assist buffs itself, and again when a buff runs out): the
+/// cheers 18-35, each with a cheer stick in hand (v6 `dwLinkKind`); Ringmaster Protect 60, Holyguard and Spiriture Fortune 65.
 const ASSIST_BUFFS: &[Buff] = &[
-    (SI_ASS_HEAL_PATIENCE, 18, None),
-    (SI_ASS_CHEER_MENTALSIGN, 18, None),
-    (SI_ASS_CHEER_HEAPUP, 20, None),
-    (SI_ASS_CHEER_QUICKSTEP, 20, None),
-    (SI_ASS_CHEER_BEEFUP, 25, None),
-    (SI_ASS_CHEER_HASTE, 25, None),
-    (SI_ASS_CHEER_STONEHAND, 25, None),
-    (SI_ASS_CHEER_CATSREFLEX, 28, None),
-    (SI_ASS_CHEER_ACCURACY, 30, None),
-    (SI_ASS_CHEER_CANNONBALL, 35, None),
-    (SI_RIN_SUP_PROTECT, 60, None),
-    (SI_RIN_SUP_HOLYGUARD, 65, None),
-    (SI_RIN_SUP_SPIRITUREFORTUNE, 65, None),
+    (SI_ASS_HEAL_PATIENCE, 18, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_MENTALSIGN, 18, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_HEAPUP, 20, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_QUICKSTEP, 20, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_BEEFUP, 25, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_HASTE, 25, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_CATSREFLEX, 28, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_ACCURACY, 30, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_CANNONBALL, 35, Some(IK3_CHEERSTICK)),
+    (SI_RIN_SUP_PROTECT, 60, Some(IK3_CHEERSTICK)),
+    (SI_RIN_SUP_HOLYGUARD, 65, Some(IK3_CHEERSTICK)),
+    (SI_RIN_SUP_SPIRITUREFORTUNE, 65, Some(IK3_CHEERSTICK)),
+];
+/// The Billposter: the same cheers, cast with the stick it keeps in its bag (it fights with knuckles: the brain swaps and swaps
+/// back), and Stonehand, a cheer for knuckle fighters (the user, 2026-12-06: not for a stick's Assist); Asmodeus 60 with the
+/// knuckles.
+const BILLPOSTER_BUFFS: &[Buff] = &[
+    (SI_ASS_HEAL_PATIENCE, 18, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_MENTALSIGN, 18, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_HEAPUP, 20, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_QUICKSTEP, 20, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_BEEFUP, 25, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_HASTE, 25, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_STONEHAND, 25, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_CATSREFLEX, 28, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_ACCURACY, 30, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_CANNONBALL, 35, Some(IK3_CHEERSTICK)),
     (SI_BIL_PST_ASMODEUS, 60, Some(IK3_KNUCKLEHAMMER)),
 ];
 
@@ -214,13 +228,19 @@ pub fn buffs_of(a: Archetype) -> &'static [Buff] {
         Archetype::Blade | Archetype::Knight => MERCENARY_BUFFS,
         Archetype::Ranger | Archetype::Jester => ACROBAT_BUFFS,
         Archetype::Psykeeper | Archetype::Elementor => MAGICIAN_BUFFS,
-        Archetype::Billposter | Archetype::Ringmaster | Archetype::FullAssist => ASSIST_BUFFS,
+        Archetype::Ringmaster | Archetype::FullAssist => ASSIST_BUFFS,
+        Archetype::Billposter => BILLPOSTER_BUFFS,
     }
 }
 
-/// The buffs the bot should cast on itself now: of its archetype's, those it has the level, the skill and the weapon for, that
-/// are not on it and were not refused lately. A vagrant has none.
-pub fn missing_buffs(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Vec<u32> {
+/// The buffs the bot should cast on itself now, with the weapon kind each needs: of its archetype's, those it has the level and
+/// the skill for, whose weapon it holds or has in its bag, that are not on it and were not refused lately. A vagrant has none.
+pub fn missing_buffs(
+    b: &Bot,
+    level: u32,
+    a: Archetype,
+    refused: &Refusals,
+) -> Vec<(u32, Option<u32>)> {
     if u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT) == JOB_VAGRANT {
         return Vec::new();
     }
@@ -231,11 +251,11 @@ pub fn missing_buffs(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> V
         .filter(|(id, need, weapon)| {
             *need <= level
                 && b.skills().slot_of(*id).is_some()
-                && weapon.is_none_or(|w| held == Some(w))
+                && weapon.is_none_or(|w| held == Some(w) || super::gear::bag_weapon(b, w).is_some())
                 && !b.buffs().has(crate::bot::buffs::BUFF_SKILL, *id)
                 && !refused.refused(*id, now)
         })
-        .map(|(id, _, _)| *id)
+        .map(|(id, _, weapon)| (*id, *weapon))
         .collect()
 }
 
