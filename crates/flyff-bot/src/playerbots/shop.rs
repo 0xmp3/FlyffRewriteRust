@@ -46,6 +46,10 @@ pub const DRINK_TARGET: i64 = 40;
 pub const DRINK_LOW: i64 = 5;
 /// A trip for arrows when a Ranger with a bow has fewer than this.
 pub const ARROW_LOW: i64 = 150;
+/// Posters a Billposter or Ringmaster buys up to (one stack: the v6 data stacks them to 99, 50 penya each).
+pub const POSTER_TARGET: i64 = 99;
+/// A trip for posters below this many.
+pub const POSTER_LOW: i64 = 20;
 /// Farther than this from the nearest shop the bot flies to town with a Town Blinkwing (when it has one).
 pub const WING_FROM_M: f32 = 120.0;
 /// The least time between two trips (5 minutes).
@@ -104,8 +108,8 @@ pub enum Why {
     Food,
     /// A shop sells better gear it can pay.
     Gear,
-    /// A Ranger's bow runs out of arrows.
-    Arrows,
+    /// A Ranger's bow runs out of arrows, a Billposter or Ringmaster out of posters.
+    Ammo,
     /// It may fly and has no ride.
     Ride,
     /// The refreshers or vital drinks ran out.
@@ -224,18 +228,30 @@ pub fn drink_of(b: &Bot, me: Me, stock: &[u32], pool: gear::Pool) -> Option<(u32
         .map(|(r, c)| (r.id, c))
 }
 
-/// The arrows of `stock` a Ranger buys: the cheapest it may use. `(item, price)`; `None` for a bot that does not shoot a bow (it
-/// holds one, has one in the bag, or is a Ranger).
-pub fn arrows_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
-    if me.archetype != Archetype::Ranger {
-        return None;
-    }
+/// The ammunition of `stock` the bot buys ([`gear::ammo_kind`]: arrows, Skill or Bless Posters): the cheapest it may use.
+/// `(item, price)`; `None` for a bot without ammunition.
+pub fn ammo_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
+    let kind = gear::ammo_kind(me.job, me.archetype)?;
     stock
         .iter()
         .filter_map(|id| b.shared.item(*id))
-        .filter(|r| r.kind3 == IK3_ARROW && !r.limit_level.is_some_and(|l| l > me.level))
+        .filter(|r| {
+            r.kind3 == kind
+                && !r.limit_level.is_some_and(|l| l > me.level)
+                && gear::wearable(r, me.level, me.sex, me.job, me.archetype).is_some()
+        })
         .filter_map(|r| price(r).map(|c| (r.id, c)))
         .min_by_key(|(_, c)| *c)
+}
+
+/// The ammunition the bot has, and the amounts that make a trip due and that it buys up to: `(have, low, target)`; `None` when
+/// it needs none now (a Ranger without a bow, a bot without ammunition).
+pub fn ammo_need(b: &Bot, me: Me) -> Option<(i64, i64, i64)> {
+    let kind = gear::ammo_kind(me.job, me.archetype)?;
+    if kind == IK3_ARROW {
+        return has_bow(b).then(|| (gear::ammo(b, kind), ARROW_LOW, ARROW_TARGET));
+    }
+    Some((gear::ammo(b, kind), POSTER_LOW, POSTER_TARGET))
 }
 
 /// The ride of `stock` a bot buys when it may fly ([`super::travel::FLIGHT_LEVEL`]) and has none: the cheapest it may use, a broom
@@ -287,8 +303,8 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
         if price(row).is_none() || matches!(row.kind3, IK3_QUEST | IK3_EVENTMAIN) {
             continue;
         }
-        // a Ranger's arrows are ammunition, not loot
-        if row.kind3 == IK3_ARROW && me.archetype == Archetype::Ranger {
+        // ammunition (a Ranger's arrows, the posters) is not loot
+        if gear::ammo_kind(me.job, me.archetype) == Some(row.kind3) {
             continue;
         }
         // a Billposter's cheer stick: its cheers need one in hand (`skills::buffs_of`)
@@ -326,23 +342,28 @@ pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why>
         return None;
     }
     let gold = b.items.gold();
-    // a bow without arrows does not shoot: at once, whenever the last trip was
-    let arrows = gear::arrows(b);
-    let arrows_sold = || {
+    // a bow without arrows does not shoot, a poster skill without a poster is refused: at once, whenever the last trip was
+    let need = ammo_need(b, me);
+    let ammo_sold = |low: i64| {
         table
             .vendors
             .iter()
-            .filter_map(|v| arrows_of(b, me, &v.items))
-            .any(|(_, c)| c * ARROW_LOW <= gold)
+            .filter_map(|v| ammo_of(b, me, &v.items))
+            .any(|(_, c)| c * low <= gold)
     };
-    if arrows == 0 && has_bow(b) && arrows_sold() {
-        return Some(Why::Arrows);
+    if let Some((0, low, _)) = need
+        && ammo_sold(low)
+    {
+        return Some(Why::Ammo);
     }
     if last.is_some_and(|l| b.frame() < l + MIN_GAP_FRAMES) {
         return None;
     }
-    if arrows < ARROW_LOW && has_bow(b) && arrows_sold() {
-        return Some(Why::Arrows);
+    if let Some((have, low, _)) = need
+        && have < low
+        && ammo_sold(low)
+    {
+        return Some(Why::Ammo);
     }
     if table
         .vendors
@@ -560,10 +581,12 @@ pub async fn visit(
             .iter()
             .any(|(id, _)| b.shared.item(*id).is_some_and(|r| r.kind3 == IK3_BOW))
     });
-    let arrows_at = ((has_bow(b) || buys_bow) && gear::arrows(b) < ARROW_LOW)
+    let low_ammo = ammo_need(b, me).is_some_and(|(have, low, _)| have < low)
+        || (buys_bow && gear::arrows(b) < ARROW_LOW);
+    let arrows_at = low_ammo
         .then(|| {
             near.iter()
-                .find(|(_, _, v)| arrows_of(b, me, &v.items).is_some())
+                .find(|(_, _, v)| ammo_of(b, me, &v.items).is_some())
         })
         .flatten();
     let ride_at = near
@@ -676,14 +699,13 @@ pub async fn visit(
             let r = b.shop_buy_item(item, 1).await?;
             trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
         }
-        // the arrows, after the gear (at most half of what is left)
-        if let Some((item, cost)) = arrows_of(b, me, &v.items)
-            && has_bow(b)
+        // the ammunition, after the gear (at most half of what is left)
+        if let Some((item, cost)) = ammo_of(b, me, &v.items)
+            && let Some((have, low, target)) = ammo_need(b, me)
             && b.shop.find(item).is_some()
         {
-            let have = gear::arrows(b);
-            let want = (ARROW_TARGET - have).min(b.items.gold() / 2 / cost.max(1));
-            if have < ARROW_LOW && want > 0 && free_slots(b) > 0 {
+            let want = (target - have).min(b.items.gold() / 2 / cost.max(1));
+            if have < low && want > 0 && free_slots(b) > 0 {
                 let r = b
                     .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
                     .await?;

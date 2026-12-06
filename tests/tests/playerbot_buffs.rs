@@ -21,8 +21,8 @@ use flyff_common::defs::itemkind::{IK3_AXE, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, I
 use flyff_common::defs::skill::{
     SI_ACR_SUP_YOYOMASTER, SI_ASS_CHEER_ACCURACY, SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL,
     SI_ASS_CHEER_CATSREFLEX, SI_ASS_CHEER_HASTE, SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN,
-    SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND, SI_ASS_HEAL_PATIENCE, SI_MER_SUP_AXEMASTER,
-    SI_MER_SUP_SMITEAXE,
+    SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND, SI_ASS_HEAL_PATIENCE, SI_ASS_HEAL_PREVENTION,
+    SI_MER_SUP_AXEMASTER, SI_MER_SUP_SMITEAXE,
 };
 use flyff_e2e::rig::{Rig, gm, run_test};
 use std::sync::Arc;
@@ -70,6 +70,7 @@ fn an_assist_buffs_itself() {
                 SI_ASS_HEAL_PATIENCE,
                 SI_ASS_CHEER_MENTALSIGN,
                 SI_ASS_CHEER_HEAPUP,
+                SI_ASS_HEAL_PREVENTION,
             ],
         ),
     )
@@ -90,7 +91,11 @@ fn a_billposter_adds_stonehand() {
             35,
             Archetype::Billposter,
             IK3_KNUCKLEHAMMER,
-            &[SI_ASS_CHEER_STONEHAND, SI_ASS_CHEER_HEAPUP],
+            &[
+                SI_ASS_CHEER_STONEHAND,
+                SI_ASS_CHEER_HEAPUP,
+                SI_ASS_HEAL_PREVENTION,
+            ],
         ),
     )
     .unwrap();

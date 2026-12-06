@@ -13,6 +13,7 @@
 
 use anyhow::{Result, ensure};
 use flyff_bot::bot::Bot;
+use flyff_bot::bot::buffs::BUFF_SKILL;
 use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits, grind};
 use flyff_bot::playerbots::hunting::GroundUse;
 use flyff_bot::playerbots::jobs;
@@ -32,6 +33,7 @@ use std::time::Duration;
 const PARTS_LWEAPON: u32 = 9;
 const PARTS_RWEAPON: u32 = 10;
 const PARTS_SHIELD: u32 = 11;
+const PARTS_BULLET: u32 = 25;
 
 #[test]
 fn knight() {
@@ -139,8 +141,9 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
             .unwrap();
         give_and_wear(&mut b, arrow, 99).await?;
     }
-    // a geared bot lives (a bare one dies over and over)
+    // a geared bot lives (a bare one dies over and over); the host's bots log in with a purse (`bots.start_gold`, 1,000,000)
     gm(&mut b, "stat sta 300", 20).await?;
+    gm(&mut b, "getgold 1000000", 20).await?;
     let slot = b.ensure_character().await?;
     let token = rig.server.admin_token()?;
     let addr = rig.addr();
@@ -227,6 +230,15 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
         v.dedup();
         v
     };
+    // the poster buff of a Billposter (Asmodeus) or Ringmaster (Spiriture Fortune): it needs a poster worn, bought on a trip
+    // (a Ringmaster's poster buff, Spiriture Fortune, needs 65: at 60 only its poster is checked)
+    // (the Billposter's, Asmodeus, is left out of the bots' list for now: `skills::BILLPOSTER_BUFFS`)
+    let poster_buff: Option<u32> = None;
+    let wants_poster = matches!(a, Archetype::Billposter | Archetype::Ringmaster);
+    let poster_on = |b: &Bot| {
+        poster_buff.is_none_or(|id| b.buffs().has(BUFF_SKILL, id))
+            && (!wants_poster || b.items().equip_id(PARTS_BULLET).is_some())
+    };
     let none = |_: &Status| ();
     let mut before: Option<Vec<(u32, u32, u32)>> = None;
     let _ = tokio::time::timeout(Duration::from_secs(90), async {
@@ -239,12 +251,12 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
             // the marks after the first round (the unlock has raised the levels by then)
             let ids = new_skills(&b);
             // nothing to cast at 60 (Jester, Ringmaster): a few kills with the new gear are enough
-            if ids.is_empty() && stats.kills.load(Ordering::Relaxed) >= 5 {
+            if ids.is_empty() && stats.kills.load(Ordering::Relaxed) >= 5 && poster_on(&b) {
                 break;
             }
             match &before {
                 None => before = Some(skill_marks(&b, &ids)),
-                Some(m) if *m != skill_marks(&b, &ids) => break,
+                Some(m) if *m != skill_marks(&b, &ids) && poster_on(&b) => break,
                 Some(_) => {}
             }
         }
@@ -258,6 +270,7 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
             .map(|(_, it)| it.item_id())
     };
     let (right, left, shield) = (worn(PARTS_RWEAPON), worn(PARTS_LWEAPON), worn(PARTS_SHIELD));
+    let bullet = worn(PARTS_BULLET);
     let ids = new_skills(&b);
     let after = skill_marks(&b, &ids);
     println!(
@@ -317,6 +330,21 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
             ensure!(shield.is_some(), "the Billposter lost its shield");
         }
         _ => {}
+    }
+    // the posters: bought, worn in the bullet part, and the poster buff on
+    if wants_poster {
+        let kind = flyff_bot::playerbots::gear::ammo_kind(second, a).unwrap();
+        let worn = bullet.and_then(|i| b.shared.item(i)).map(|r| r.kind3);
+        ensure!(
+            worn == Some(kind),
+            "{a:?} wears {worn:?} in the bullet part, not its posters ({kind})"
+        );
+        if let Some(id) = poster_buff {
+            ensure!(
+                b.buffs().has(BUFF_SKILL, id),
+                "{a:?}: the poster buff {id} is not on"
+            );
+        }
     }
     // the reward is worn, or something better that a shop trip bought meanwhile
     let ability = |id: Option<u32>| {

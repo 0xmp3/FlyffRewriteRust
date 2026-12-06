@@ -5,18 +5,17 @@
 
 use super::names::Archetype;
 use crate::bot::Bot;
-use flyff_common::defs::itemkind::{
-    IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SWD, IK3_WAND, IK3_YOYO,
-};
+use flyff_common::defs::itemkind::{IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_SWD, IK3_WAND, IK3_YOYO};
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::skill::{
     SI_ACR_BOW_AIMEDSHOT, SI_ACR_BOW_JUNKBOW, SI_ACR_BOW_SILENTSHOT, SI_ACR_SUP_BOWMASTER,
     SI_ACR_SUP_SLOWSTEP, SI_ACR_SUP_YOYOMASTER, SI_ACR_YOYO_CROSSLINE, SI_ASS_CHEER_ACCURACY,
     SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL, SI_ASS_CHEER_CATSREFLEX, SI_ASS_CHEER_HASTE,
     SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN, SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND,
-    SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE,
-    SI_BIL_KNU_BELIALSMESHING, SI_BIL_KNU_BLOODFIST, SI_BIL_KNU_PIERCINGSERPENT,
-    SI_BIL_KNU_SONICHAND, SI_BIL_PST_ASMODEUS, SI_BLD_DOUBLE_ARMORPENETRATE,
+    SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE, SI_ASS_HEAL_PREVENTION, SI_ASS_KNU_BURSTCRACK,
+    SI_ASS_KNU_TAMPINGHOLE, SI_BIL_KNU_BELIALSMESHING, SI_BIL_KNU_BLOODFIST,
+    SI_BIL_KNU_PIERCINGSERPENT, SI_BIL_KNU_SONICHAND, SI_BIL_PST_ASALRAALAIKUM,
+    SI_BIL_PST_BARAQIJALESNA, SI_BIL_PST_BGVURTIALBOLD, SI_BLD_DOUBLE_ARMORPENETRATE,
     SI_BLD_DOUBLE_CROSSSTRIKE, SI_BLD_DOUBLE_SONICBLADE, SI_BLD_DOUBLEAX_HAWKATTACK,
     SI_BLD_DOUBLEAX_SPRINGATTACK, SI_BLD_DOUBLESW_BLADEDANCE, SI_BLD_DOUBLESW_SILENTSTRIKE,
     SI_BLD_SUP_BERSERK, SI_ELE_EARTH_EARTHMASTER, SI_ELE_EARTH_STONESPEAR,
@@ -164,10 +163,14 @@ const ELEMENTOR: &[(u32, u32)] = &[
     (SI_MAG_EARTH_SPIKESTONE, 18),
     (SI_MAG_MAG_MENTALSTRIKE, 15),
 ];
-/// Billposter (knuckles): Sonichand 75, Piercing Serpent 70, Blood Fist 65, Belial Smeshing 60 (the poster skills: with the posters).
+/// Billposter (knuckles): Asalraalaikum 80, Sonichand 75, Bgvur Tialbold 70, Piercing Serpent 70, Baraqijal Esna 65, Blood Fist
+/// 65, Belial Smeshing 60. The three poster skills (`SI_BIL_PST_*`) need a Skill Poster worn ([`super::gear::ammo_kind`]).
 const BILLPOSTER: &[(u32, u32)] = &[
+    (SI_BIL_PST_ASALRAALAIKUM, 80),
     (SI_BIL_KNU_SONICHAND, 75),
+    (SI_BIL_PST_BGVURTIALBOLD, 70),
     (SI_BIL_KNU_PIERCINGSERPENT, 70),
+    (SI_BIL_PST_BARAQIJALESNA, 65),
     (SI_BIL_KNU_BLOODFIST, 65),
     (SI_BIL_KNU_BELIALSMESHING, 60),
     (SI_ASS_KNU_BURSTCRACK, 28),
@@ -325,7 +328,8 @@ const MAGICIAN_BUFFS: &[Buff] = &[
     (SI_ELE_ELECTRICITY_LIGHTINGMASTER, 70, None),
 ];
 /// The Assist line (Ringmaster, full Assist; the user, 2026-12-06: every Assist buffs itself, and again when a buff runs out): the
-/// cheers 18-35, each with a cheer stick in hand (v6 `dwLinkKind`); Ringmaster Protect 60, Holyguard and Spiriture Fortune 65.
+/// cheers 18-35, each with a cheer stick in hand (v6 `dwLinkKind`); Prevention 30 (a self buff in v6 that heals before a death;
+/// the user, 2026-12-07); Ringmaster Protect 60, Holyguard and Spiriture Fortune 65 (with a Bless Poster worn).
 const ASSIST_BUFFS: &[Buff] = &[
     (SI_ASS_HEAL_PATIENCE, 18, Some(IK3_CHEERSTICK)),
     (SI_ASS_CHEER_MENTALSIGN, 18, Some(IK3_CHEERSTICK)),
@@ -336,13 +340,13 @@ const ASSIST_BUFFS: &[Buff] = &[
     (SI_ASS_CHEER_CATSREFLEX, 28, Some(IK3_CHEERSTICK)),
     (SI_ASS_CHEER_ACCURACY, 30, Some(IK3_CHEERSTICK)),
     (SI_ASS_CHEER_CANNONBALL, 35, Some(IK3_CHEERSTICK)),
+    (SI_ASS_HEAL_PREVENTION, 30, Some(IK3_CHEERSTICK)),
     (SI_RIN_SUP_PROTECT, 60, Some(IK3_CHEERSTICK)),
     (SI_RIN_SUP_HOLYGUARD, 65, Some(IK3_CHEERSTICK)),
     (SI_RIN_SUP_SPIRITUREFORTUNE, 65, Some(IK3_CHEERSTICK)),
 ];
 /// The Billposter: the same cheers, cast with the stick it keeps in its bag (it fights with knuckles: the brain swaps and swaps
-/// back), and Stonehand, a cheer for knuckle fighters (the user, 2026-12-06: not for a stick's Assist); Asmodeus 60 with the
-/// knuckles.
+/// back), and Stonehand, a cheer for knuckle fighters (the user, 2026-12-06: not for a stick's Assist); Asmodeus: see below.
 const BILLPOSTER_BUFFS: &[Buff] = &[
     (SI_ASS_HEAL_PATIENCE, 18, Some(IK3_CHEERSTICK)),
     (SI_ASS_CHEER_MENTALSIGN, 18, Some(IK3_CHEERSTICK)),
@@ -354,7 +358,11 @@ const BILLPOSTER_BUFFS: &[Buff] = &[
     (SI_ASS_CHEER_CATSREFLEX, 28, Some(IK3_CHEERSTICK)),
     (SI_ASS_CHEER_ACCURACY, 30, Some(IK3_CHEERSTICK)),
     (SI_ASS_CHEER_CANNONBALL, 35, Some(IK3_CHEERSTICK)),
-    (SI_BIL_PST_ASMODEUS, 60, Some(IK3_KNUCKLEHAMMER)),
+    (SI_ASS_HEAL_PREVENTION, 30, Some(IK3_CHEERSTICK)),
+    // Asmodeus 60 (knuckles and a Skill Poster) is left out for now: in a grind, after one cast the server dropped every
+    // later action of the bot (`ACT_DROP`, step 20 of the skill start) for the rest of the run, 0 kills; without it the same
+    // Billposter with its poster made 754 (2026-12-07, `notes/known-issues.md`). Back in once that is understood.
+    // (SI_BIL_PST_ASMODEUS, 60, Some(IK3_KNUCKLEHAMMER)),
 ];
 
 /// The buffs archetype `a` keeps on itself (the second job's included: a bot without that job has none of its skills).

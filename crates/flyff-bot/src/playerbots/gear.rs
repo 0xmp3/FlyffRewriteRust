@@ -8,9 +8,9 @@ use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
 use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
 use flyff_common::defs::itemkind::{
-    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_ARROW, IK3_AXE, IK3_BOOTS,
-    IK3_BOW, IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF,
-    IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
+    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_ARROW, IK3_AXE, IK3_BCHARM,
+    IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_RCHARM,
+    IK3_SHIELD, IK3_STAFF, IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 
@@ -142,7 +142,7 @@ fn is_gear(job: u32, a: Archetype, row: &crate::bot::assets::ItemRow, part: u32)
     let (kind2, kind3) = (row.kind2, row.kind3);
     (part == PARTS_RWEAPON && weapon_of(job, a, kind3, row.handed))
         || (part == PARTS_SHIELD && kind3 == IK3_SHIELD && wears_shield(job, a))
-        || (part == PARTS_BULLET && kind3 == IK3_ARROW && a == Archetype::Ranger)
+        || (part == PARTS_BULLET && ammo_kind(job, a) == Some(kind3))
         || (matches!(kind2, IK2_ARMOR | IK2_ARMORETC)
             && matches!(kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS))
 }
@@ -168,15 +168,28 @@ pub fn bag_weapon(b: &Bot, kind3: u32) -> Option<u32> {
         .map(|(_, it)| it.obj_id())
 }
 
-/// Arrows the bot has: worn and in the bag.
-pub fn arrows(b: &Bot) -> i64 {
+/// The ammunition a bot wears in `PARTS_BULLET` (v6 `dwLinkKindBullet`): a Ranger's arrows (for its bow), and after the second
+/// job a Billposter's Skill Posters and a Ringmaster's Bless Posters (the user, 2026-12-07: "billposters need the posters too";
+/// without one the server refuses Asmodeus, Spiriture Fortune and the other poster skills).
+pub fn ammo_kind(job: u32, a: Archetype) -> Option<u32> {
+    let pro = super::jobs::is_pro(job);
+    match a {
+        Archetype::Ranger if job != JOB_VAGRANT => Some(IK3_ARROW),
+        Archetype::Billposter if pro => Some(IK3_BCHARM),
+        Archetype::Ringmaster | Archetype::FullAssist if pro => Some(IK3_RCHARM),
+        _ => None,
+    }
+}
+
+/// How many of ammunition `kind3` the bot has: worn and in the bag.
+pub fn ammo(b: &Bot, kind3: u32) -> i64 {
     let worn = b
         .items
         .equipped_at(PARTS_BULLET)
         .filter(|it| {
             b.shared
                 .item(it.item_id())
-                .is_some_and(|r| r.kind3 == IK3_ARROW)
+                .is_some_and(|r| r.kind3 == kind3)
         })
         .map_or(0, |it| i64::from(it.num()));
     let bag: i64 = b
@@ -186,11 +199,16 @@ pub fn arrows(b: &Bot) -> i64 {
         .filter(|(_, it)| {
             b.shared
                 .item(it.item_id())
-                .is_some_and(|r| r.kind3 == IK3_ARROW)
+                .is_some_and(|r| r.kind3 == kind3)
         })
         .map(|(_, it)| i64::from(it.num()))
         .sum();
     worn + bag
+}
+
+/// Arrows the bot has: worn and in the bag.
+pub fn arrows(b: &Bot) -> i64 {
+    ammo(b, IK3_ARROW)
 }
 
 /// How the bot attacks with what it holds: a wand shoots from 8 m, a bow from 7 m, a yoyo swings from 5 m, anything else in melee.
