@@ -153,6 +153,8 @@ pub struct ClientSim {
     view: ViewBuffer,
     /// Headless bots only ([`ClientSim::set_lean`]): remote movers that stand still skip their frame step.
     lean: bool,
+    /// Headless bots only ([`ClientSim::set_lean_keep`]): with `lean`, remote players are not stepped at all except these.
+    lean_keep: Vec<ObjId>,
 }
 
 /// A ctrl as a destination object: its origin, the radius of its model box under its scale (`GetRadius()`), standing still.
@@ -254,6 +256,7 @@ impl ClientSim {
             out: EventBuffer::new(),
             view: ViewBuffer::new(),
             lean: false,
+            lean_keep: Vec::new(),
         }
     }
 
@@ -262,6 +265,24 @@ impl ClientSim {
     /// before the step, `drain_due`) wakes it in the same frame. The playerbots' cost was the 60 Hz step of every idle monster in view.
     pub fn set_lean(&mut self, on: bool) {
         self.lean = on;
+    }
+
+    /// With [`ClientSim::set_lean`] on, **remote players** skip `step_frame` and the render smoothing too, moving or not, except the
+    /// ones in `keep` (a bot's party: it follows and heals them by their sim position). Their position then stays where the
+    /// server's last message put it. Session 40 (2026-12-07): 100 bots on one ground spent 1.40 of 2.07 cores stepping each
+    /// other at 60 Hz; a bot needs the monsters' movement (fights), not the other bots'.
+    pub fn set_lean_keep(&mut self, keep: Vec<ObjId>) {
+        self.lean_keep = keep;
+    }
+
+    /// The players [`ClientSim::set_lean_keep`] keeps stepping.
+    pub fn lean_keep(&self) -> &[ObjId] {
+        &self.lean_keep
+    }
+
+    /// A remote player that lean stepping leaves alone.
+    fn lean_skips_player(lean: bool, keep: &[ObjId], active: Option<ObjId>, m: &SimMover) -> bool {
+        lean && active != Some(m.id) && m.is_player() && !keep.contains(&m.id)
     }
 
     // -------------------------------------------------------------------------------------------
@@ -1565,6 +1586,7 @@ impl ClientSim {
                 previews,
                 rng,
                 lean,
+                lean_keep,
                 active,
                 ..
             } = self;
@@ -1579,6 +1601,9 @@ impl ClientSim {
                 {
                     continue;
                 }
+                if Self::lean_skips_player(lean, lean_keep, active, &m.sim) {
+                    continue;
+                }
                 step_frame(&mut m.sim, &env, &mut NoRules, rng, &mut m.events);
             }
             for p in previews.iter_mut() {
@@ -1589,6 +1614,9 @@ impl ClientSim {
         self.barrier(f, &snap, own_events);
         // 6. render smoothing
         for m in &mut self.movers {
+            if Self::lean_skips_player(self.lean, &self.lean_keep, self.active, &m.sim) {
+                continue;
+            }
             remote::smooth(&mut m.sim);
         }
         // 7. projectiles (against the end-of-frame positions), the decor clocks and the ctrl colliders, then

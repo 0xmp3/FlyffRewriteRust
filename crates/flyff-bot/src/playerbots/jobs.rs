@@ -139,8 +139,8 @@ pub(super) async fn admin_post(
         .await?;
         match r.status {
             200..=299 => return Ok(r.text()),
-            // the admin API's rate limit: wait for the bucket
-            429 if waited < 60 => {
+            // the admin API's rate limit: wait for the bucket (up to a minute: hundreds of bots log in at once)
+            429 if waited < 240 => {
                 waited += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }

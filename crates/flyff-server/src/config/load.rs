@@ -268,8 +268,11 @@ fn load_inner(
         raise(&mut config.web.api_per_ip_burst, n.max(1000));
         raise(&mut config.web.api_per_ip_per_sec, 1000);
         raise(&mut config.web.gen_waits_per_ip, n);
+        // every bot sets itself up through the admin API with one token, so all share one bucket: 100 bots at 30 changes a
+        // second lost 37 setups (job, level, penya) on 2026-12-07 (session 40)
+        raise(&mut config.admin.mutations_per_s, 1000);
         warnings.push(ConfigWarning::general(format!(
-            "bots.count = {}: the per-IP connection and API limits are raised to fit the playerbots",
+            "bots.count = {}: the per-IP connection and API limits and the admin change rate are raised to fit the playerbots",
             config.bots.count
         )));
     }

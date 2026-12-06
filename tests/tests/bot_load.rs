@@ -183,8 +183,13 @@ async fn run() -> Result<()> {
     let n = Arc::new(Counts::default());
     let mut tasks = Vec::new();
     for i in 0..bots {
-        // spread: every bot on its own spawn while there are enough
-        let spot = spots[(i * spots.len() / bots.max(1)) % spots.len()];
+        // spread: every bot on its own spawn while there are enough; `FLYFF_LOAD_CROWD=N`: all on N spawns (the user's world of
+        // 2026-12-07: 100 bots of level 60 on one ground, the O(n²) case)
+        let spread = std::env::var("FLYFF_LOAD_CROWD")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map_or(spots.len(), |n| n.clamp(1, spots.len()));
+        let spot = spots[(i * spread / bots.max(1)) % spread];
         let (rig, stop, n) = (Arc::clone(&rig), Arc::clone(&stop), Arc::clone(&n));
         tasks.push(tokio::spawn(async move {
             if let Err(e) = grind(rig, i, spot, stop, Arc::clone(&n)).await {

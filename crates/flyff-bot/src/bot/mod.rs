@@ -325,6 +325,31 @@ pub struct BotErrorData {
     pub last_messages: Vec<String>,
 }
 
+/// One message of a bot's log ([`Bot::message_log`]): the message itself, rendered to its JSON line only when read.
+#[derive(Clone, Debug)]
+struct LogEntry {
+    frame: u64,
+    obj: u32,
+    body: pb::server_msg::Msg,
+}
+
+impl LogEntry {
+    /// The JSON line `{"f", "obj", "msg", "d"}` (the debug text cut at 360 bytes).
+    fn render(&self) -> String {
+        let mut t = format!("{:?}", self.body);
+        if t.len() > 360 {
+            let mut cut = 360;
+            while !t.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            t.truncate(cut);
+            t.push_str("...");
+        }
+        serde_json::json!({ "f": self.frame, "obj": self.obj, "msg": self.body.case().name(), "d": t })
+            .to_string()
+    }
+}
+
 impl std::fmt::Display for BotErrorData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -547,7 +572,7 @@ pub struct Bot {
     pub(crate) state: BotState,
     t0: Instant,
     pub(crate) inbox: VecDeque<(u32, pb::server_msg::Msg)>,
-    log: VecDeque<String>,
+    log: VecDeque<LogEntry>,
     /// What was sent and received, by case.
     pub tally: Tally,
     fatal: Option<BotErrorKind>,
@@ -1063,7 +1088,7 @@ impl Bot {
 
     /// The last decoded messages as JSON lines (at most `log_capacity`).
     pub fn message_log(&self) -> Vec<String> {
-        self.log.iter().cloned().collect()
+        self.log.iter().map(LogEntry::render).collect()
     }
 
     /// `true` once the collision window around the own position is loaded in the sim.
@@ -1103,7 +1128,7 @@ impl Bot {
             &self.step,
             &self.cfg.label,
             kind,
-            self.log.iter().cloned().collect(),
+            self.log.iter().map(LogEntry::render).collect(),
         )
     }
 
@@ -1223,8 +1248,33 @@ impl Bot {
             self.inbox.push_back((m.obj_id, body.clone()));
             dispatch_server(self, m.obj_id, body);
         }
+        if self.cfg.lean {
+            self.sync_lean_keep();
+        }
         if has_spawn_self {
             self.join_batch = names;
+        }
+    }
+
+    /// Lean sim: the remote players it keeps stepping are the party's members in view (a bot follows and heals them by their sim
+    /// position); every other player is left where the server's messages put it ([`flyff_sim::client::ClientSim::set_lean_keep`]).
+    fn sync_lean_keep(&mut self) {
+        let members: &[u32] = self
+            .party
+            .party
+            .as_ref()
+            .map_or(&[], |p| p.members.as_slice());
+        let keep: Vec<flyff_common::ObjId> = if members.is_empty() {
+            Vec::new()
+        } else {
+            self.world
+                .players()
+                .filter(|e| members.contains(&e.id_player))
+                .map(|e| flyff_common::ObjId(e.id))
+                .collect()
+        };
+        if keep.as_slice() != self.world.sim.lean_keep() {
+            self.world.sim.set_lean_keep(keep);
         }
     }
 
@@ -1233,15 +1283,6 @@ impl Bot {
         if self.cfg.log_capacity == 0 || name == "ServerTime" {
             return;
         }
-        let mut t = format!("{body:?}");
-        if t.len() > 360 {
-            let mut cut = 360;
-            while !t.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            t.truncate(cut);
-            t.push_str("...");
-        }
         // The lobby replies come when the database write is done, on the real clock: their frame is not part of the
         // tick-exact record (a lockstep replay compares everything else of them).
         let frame = if matches!(name, "CharList" | "LobbyError" | "HelloAck") {
@@ -1249,8 +1290,13 @@ impl Bot {
         } else {
             self.last_batch_frame
         };
-        let line =
-            serde_json::json!({ "f": frame, "obj": obj_id, "msg": name, "d": t }).to_string();
+        // kept as the message, formatted only when read ([`LogEntry::render`]): formatting every message of every bot cost the
+        // playerbots a good part of their ingest (session 40)
+        let line = LogEntry {
+            frame,
+            obj: obj_id,
+            body: body.clone(),
+        };
         if self.log.len() >= self.cfg.log_capacity {
             self.log.pop_front();
         }
