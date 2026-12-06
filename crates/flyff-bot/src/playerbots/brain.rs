@@ -425,6 +425,12 @@ pub struct BrainStats {
     pub travel_failed: AtomicU64,
     /// The last flights (at most [`STUCK_LOG`]): the frame, the bot's level, where to, and why not when it failed.
     pub travel_log: Mutex<Vec<Flight>>,
+    /// Trips to a far hunting ground flown on a ride ([`super::travel::fly_over`]).
+    pub ground_flights: AtomicU64,
+    /// Flights to a ground that did not get there (the bot landed where it was; the teleport may follow).
+    pub ground_flights_failed: AtomicU64,
+    /// Trips to a far hunting ground by the admin teleport (no ride, below the flight level after stuck walks, a failed flight).
+    pub ground_teleports: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
@@ -572,6 +578,12 @@ pub async fn grind(
     let mut stuck_on: Option<(Vec3, u32)> = None;
     // where this bot's walks ended against something (the legs avoid those lines)
     let mut stuck_spots: Vec<(Vec3, Vec3)> = Vec::new();
+    // the next look at a flight or teleport to a far ground (after one that failed)
+    let mut far_look = 0u64;
+    // a bot that logged out in the air (or whose flight broke off) comes down first
+    if b.flying() {
+        let _ = b.land().await;
+    }
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
         let seen = monsters_in_view(b);
@@ -1042,6 +1054,51 @@ pub async fn grind(
                 .ground_for(world, here, level, p.level_margin, &avoid)
                 .filter(|g| dist(here, *g) > CELL_M * 0.5 && dice.unit() > 0.15),
         };
+        // a far ground of the table: flown to from the flight level, else (or when the flight fails) the admin teleport; below the
+        // flight level the bot walks, and the teleport takes over after two stuck walks (the user, 2026-12-06: "fly, teleport
+        // fallback"; the walks climbed the cliffs on the way to the Feferns)
+        let walks_failed =
+            ground.is_some_and(|g| stuck_on.is_some_and(|(s, n)| dist(s, g) < 1.0 && n >= 2));
+        if let (Some(g), Some(tg)) = (ground, table_ground)
+            && dist(here, g) > super::travel::FLY_FROM_M
+            && (level >= super::travel::FLIGHT_LEVEL || walks_failed)
+            && b.frame() >= far_look
+            && !super::party::in_party(b)
+        {
+            let mut there = false;
+            if level >= super::travel::FLIGHT_LEVEL
+                && let Some(ride) = super::travel::ride_in_bag(b, level)
+            {
+                match super::travel::fly_over(b, ride, g).await? {
+                    Ok(()) => {
+                        bump(&stats.ground_flights);
+                        there = true;
+                    }
+                    Err(why) => {
+                        bump(&stats.ground_flights_failed);
+                        tracing::info!(target: "playerbots", "{} (level {level}): no flight to {}: {why}", b.me().name, tg.name);
+                    }
+                }
+            }
+            if !there && let Some(sa) = w.shops {
+                // high above the middle: the character drops onto whatever is there (the admin teleport keeps the height it is given)
+                let to = Vec3::new(
+                    g.x,
+                    here.y.max(b.world().sim.land_height(g.x, g.z)) + 60.0,
+                    g.z,
+                );
+                if super::shop::go(b, sa, world_id(b), to).await? {
+                    bump(&stats.ground_teleports);
+                    there = true;
+                    stuck_on = None;
+                }
+            }
+            if there {
+                continue;
+            }
+            // nothing took it there: it walks, and the next try is in a minute
+            far_look = b.frame() + 60 * 60;
+        }
         let goal = match (ground, table_ground) {
             (None, Some(g)) => {
                 let q = g.area.at(0.1 + 0.8 * dice.unit(), 0.1 + 0.8 * dice.unit());

@@ -19,7 +19,8 @@ use crate::bot::assets::ItemRow;
 use crate::bot::{Bot, BotError, BotErrorKind};
 use flyff_common::defs::itemkind::{
     IK1_ARMOR, IK1_GENERAL, IK1_WEAPON, IK2_BLINKWING, IK2_CLOTH, IK2_FOOD, IK2_POTION,
-    IK2_REFRESHER, IK2_SYSTEM, IK3_ARROW, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST,
+    IK2_REFRESHER, IK2_RIDING, IK2_SYSTEM, IK3_ARROW, IK3_BOARD, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST,
+    IK3_STICK,
 };
 use flyff_sim::num::Vec3;
 use std::collections::BTreeMap;
@@ -101,6 +102,8 @@ pub enum Why {
     Gear,
     /// A Ranger's bow runs out of arrows.
     Arrows,
+    /// It may fly and has no ride.
+    Ride,
 }
 
 /// Who the bot is, for choosing.
@@ -206,6 +209,34 @@ pub fn arrows_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
         .min_by_key(|(_, c)| *c)
 }
 
+/// The ride of `stock` a bot buys when it may fly ([`super::travel::FLIGHT_LEVEL`]) and has none: the cheapest it may use, a broom
+/// for the magicians and assists, a board for the rest (a habit, not a rule: both fly alike). `(item, price)`.
+pub fn ride_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {
+    if me.level < super::travel::FLIGHT_LEVEL
+        || super::travel::ride_in_bag(b, me.level).is_some()
+        || b.flying()
+    {
+        return None;
+    }
+    let broom = matches!(
+        me.archetype,
+        Archetype::Psykeeper | Archetype::Elementor | Archetype::Ringmaster | Archetype::FullAssist
+    );
+    let rides: Vec<(&ItemRow, i64)> = stock
+        .iter()
+        .filter_map(|id| b.shared.item(*id))
+        .filter(|r| r.kind2 == IK2_RIDING && !r.limit_level.is_some_and(|l| l > me.level))
+        .filter_map(|r| price(r).map(|c| (r, c)))
+        .collect();
+    let liked = if broom { IK3_STICK } else { IK3_BOARD };
+    rides
+        .iter()
+        .filter(|(r, _)| r.kind3 == liked)
+        .min_by_key(|(_, c)| *c)
+        .or_else(|| rides.iter().min_by_key(|(_, c)| *c))
+        .map(|(r, c)| (r.id, *c))
+}
+
 /// A Ranger that holds a bow or has one in the bag (and so needs arrows).
 pub fn has_bow(b: &Bot) -> bool {
     gear::held_kind3(b) == Some(IK3_BOW)
@@ -279,6 +310,14 @@ pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why>
     }
     if arrows < ARROW_LOW && has_bow(b) && arrows_sold() {
         return Some(Why::Arrows);
+    }
+    if table
+        .vendors
+        .iter()
+        .filter_map(|v| ride_of(b, me, &v.items))
+        .any(|(_, c)| c * 2 <= gold)
+    {
+        return Some(Why::Ride);
     }
     if free_slots(b) < BAG_LOW && !junk(b, me, true).is_empty() {
         return Some(Why::Bag);
@@ -463,12 +502,15 @@ pub async fn visit(
                 .find(|(_, _, v)| arrows_of(b, me, &v.items).is_some())
         })
         .flatten();
+    let ride_at = near
+        .iter()
+        .find(|(_, _, v)| ride_of(b, me, &v.items).is_some_and(|(_, c)| c * 2 <= gold));
     let mut stops: Vec<(Vec3, &Vendor)> = Vec::new();
     // the town wings run low: the shop that sells them too
     let wing_at = town_wing
         .filter(|w| b.items.count_of(*w) < WING_LOW)
         .and_then(|w| near.iter().find(|(_, _, v)| v.items.contains(&w)));
-    for s in [gear_at, gear_more, food_at, arrows_at, wing_at]
+    for s in [ride_at, gear_at, gear_more, food_at, arrows_at, wing_at]
         .into_iter()
         .flatten()
     {
@@ -536,6 +578,15 @@ pub async fn visit(
                     .await?;
                 trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
             }
+        }
+        // a ride, before the gear (it needs at most half of the penya: the cheapest)
+        if let Some((item, cost)) = ride_of(b, me, &v.items)
+            && cost * 2 <= b.items.gold()
+            && b.shop.find(item).is_some()
+            && free_slots(b) > 0
+        {
+            let r = b.shop_buy_item(item, 1).await?;
+            trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
         }
         // the arrows, after the gear (at most half of what is left)
         if let Some((item, cost)) = arrows_of(b, me, &v.items)
