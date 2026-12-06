@@ -578,6 +578,8 @@ pub struct Bot {
     pub(crate) joined_at: Option<(u64, u64)>,
     pub(crate) join_pos: Option<Vec3>,
     last_job: JobStatus,
+    /// Melee combo steps (ATK2..ATK4) the own sim chained and the bot sent ([`Bot::step_frames`]).
+    pub combo_steps: u64,
     // lockstep
     lock_started: bool,
     /// The game inbox length before `EnterWorld` was sent (lockstep: wait until the join is in the inbox).
@@ -700,6 +702,7 @@ impl Bot {
             joined_at: None,
             join_pos: None,
             last_job: JobStatus::Idle,
+            combo_steps: 0,
             lock_started: false,
             enter_base: None,
             lock_frame: None,
@@ -1354,8 +1357,18 @@ impl Bot {
                 let moving = self.world.moving_npc_count();
                 self.world.kpi.moving_npcs(moving);
             }
-            // the cosmetic event buffer of the sim is not read by the bot
-            let _ = self.world.sim.take_events();
+            // of the sim's events the bot reads one: `LocalAttack`, the next step of a melee combo started at the end of the last
+            // one (the auto-attack of [`Bot::attack_until_dead`]); the browser sends it as `MeleeAttackReq` in the same frame
+            for (msg, target, flags) in local_attacks(self.world.sim.take_events(), self.me.obj_id)
+            {
+                self.combo_steps += 1;
+                self.send(pb::MeleeAttackReq {
+                    atk_msg: msg,
+                    target,
+                    param2: 0,
+                    param3: flags << 16,
+                });
+            }
             self.publish_step();
         }
         self.maintain_window();
@@ -2116,4 +2129,20 @@ impl std::fmt::Debug for Bot {
             .field("frame", &self.frame())
             .finish()
     }
+}
+
+/// The `LocalAttack` records of a sim event buffer (`[count, dropped, (kind, obj, frame, a..e)...]`) raised by the mover `me`:
+/// `(msg, target, flags)`.
+fn local_attacks(words: &[u32], me: u32) -> Vec<(u32, u32, i32)> {
+    use flyff_sim::wire::{EVENT_HEADER_WORDS, EVENT_WORDS, event_kind};
+    let Some(kind) = event_kind("LocalAttack") else {
+        return Vec::new();
+    };
+    words
+        .get(EVENT_HEADER_WORDS..)
+        .unwrap_or_default()
+        .chunks_exact(EVENT_WORDS)
+        .filter(|r| r.first() == Some(&kind) && r.get(1) == Some(&me))
+        .filter_map(|r| Some((*r.get(3)?, *r.get(4)?, *r.get(5)? as i32))) // BOUNDS: bit pattern
+        .collect()
 }

@@ -13,6 +13,8 @@ use flyff_common::ObjId;
 use flyff_proto::pb;
 use flyff_sim::bounds::{is_range_obj, radius};
 use flyff_sim::num::Vec3;
+use flyff_sim::wire::input;
+use flyff_sim::{OBJMSG_STOP, OBJSTA_ATK_ALL};
 use std::time::Duration;
 
 /// `OBJMSG_ATK1` (the first step of the combo).
@@ -359,6 +361,12 @@ impl Bot {
                 best_at = self.frame();
             }
             let skill_slot = opts.skill.and_then(|id| self.skills.slot_of(id));
+            // a melee combo in progress (ATK1..ATK4): the sim chains the next step at the end of each motion and the bot sends it
+            // ([`Bot::step_frames`], `LocalAttack`), as the browser does; nothing new starts until the chain is over
+            let in_combo = opts.kind == AttackKind::Melee && self.own_attack_state() != 0;
+            if in_combo {
+                continue;
+            }
             if in_reach
                 && let Some(slot) = skill_slot
                 && self.frame() >= last_cast + opts.skill_every_frames
@@ -374,10 +382,24 @@ impl Bot {
                     use_type: 0,
                     control: false,
                 });
+            } else if in_reach
+                && opts.kind == AttackKind::Melee
+                && let Some(r) = self.local_melee(mon)
+            {
+                // the combo's first step started in the own sim (`doAttackMelee`: STOP, then ATK1); the rest follows by itself
+                last_swing = self.frame();
+                out.swings += 1;
+                self.send(pb::MeleeAttackReq {
+                    atk_msg: ATK1,
+                    target: mon,
+                    param2: 0,
+                    param3: r << 16,
+                });
             } else if in_reach && self.frame() >= last_swing + opts.swing_every_frames {
                 last_swing = self.frame();
                 out.swings += 1;
                 match opts.kind {
+                    // the own sim refused the swing (it does not know the target yet): the bare request, as before
                     AttackKind::Melee => self.send(pb::MeleeAttackReq {
                         atk_msg: ATK1,
                         target: mon,
@@ -399,9 +421,36 @@ impl Bot {
                 }
             }
         }
+        // the auto-attack is let go: no further combo step
+        self.world.sim.local_input(&[input::NEXT_SKILL_NONE as i32]);
         self.stop();
         out.frames = self.frame() - began;
         Ok(out)
+    }
+
+    /// The `OBJSTA_ATK_ALL` bits of the own mover in the sim (0: not attacking).
+    fn own_attack_state(&self) -> u32 {
+        self.world
+            .sim
+            .mover(ObjId(self.obj_id()))
+            .map_or(0, |m| m.sim.act.state.bits() & OBJSTA_ATK_ALL)
+    }
+
+    /// The browser's `doAttackMelee` on the own sim: the auto-attack held (with the level, which gates ATK2 at 2, ATK3 at 8, ATK4 at
+    /// 12), `STOP`, then `ATK1` against `mon`. `Some(flags)` when the swing started (the request is the caller's), `None` when the
+    /// sim refused it.
+    fn local_melee(&mut self, mon: u32) -> Option<i32> {
+        let level = i32::try_from(self.fight.vitals.level).unwrap_or(0);
+        let sim = &mut self.world.sim;
+        sim.local_input(&[
+            (input::AUTO_ATTACK | input::NEXT_SKILL_NONE) as i32,
+            0,
+            0,
+            level,
+        ]);
+        sim.local_act(OBJMSG_STOP, [0; 5]);
+        let r = sim.local_act(ATK1, [mon as i32, 0, 0, 0, 0]); // BOUNDS: id bit pattern
+        (r > 0).then_some(r)
     }
 
     /// `IsRangeObj(target, me, 2 m)` with both movers' radii as the sim knows them (`AR_SHORT`).

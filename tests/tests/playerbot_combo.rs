@@ -1,0 +1,84 @@
+//! The melee combo of a bot (`Bot::attack_until_dead`): the swing starts in the bot's own sim like the browser's `doAttackMelee`, the
+//! auto-attack is held, and the sim chains ATK2..ATK4 at the end of each motion (`LocalAttack`), which the bot sends at once. Before
+//! (the user, 2026-12-06): one ATK1 every 1.1 s, "hit once, stand for half a second, hit again", never the full combo. Lockstep v6.
+//! Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`; `-- --nocapture` prints each fight.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::indexing_slicing
+)]
+
+use anyhow::{Result, ensure};
+use flyff_e2e::bot::actions::combat::{AttackOpts, monsters_in_view};
+use flyff_e2e::rig::{Rig, gm, run_test};
+use std::time::Duration;
+
+#[test]
+fn the_full_combo() {
+    run_test(150, run()).unwrap();
+}
+
+async fn run() -> Result<()> {
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    // level 25 (no gear, no stats spent; 15 died to a Demian): ATK2 from 2, ATK3 from 8, ATK4 from 12
+    gm(&mut b, "level Mercenary 25", 30).await?;
+    let (w, x, z) = rig.find("Bad Demian").await?;
+    b.expect_teleport();
+    gm(&mut b, &format!("teleport {w} {x:.0} {z:.0}"), 60).await?;
+    b.wait_until(Duration::from_secs(30), |b| {
+        b.world_ready() && !monsters_in_view(b).is_empty()
+    })
+    .await?;
+    let (mut kills, mut swings, mut frames) = (0u32, 0u32, 0u64);
+    let combo0 = b.combo_steps;
+    let hits0 = b.fight().dealt.len();
+    for _ in 0..30 {
+        if kills >= 4 {
+            break;
+        }
+        if b.fight().vitals.dead {
+            break;
+        }
+        let Some(m) = monsters_in_view(&b)
+            .into_iter()
+            .find(|m| m.killable && !m.flying && m.dist < 40.0)
+        else {
+            b.run_frames(120).await?;
+            continue;
+        };
+        let out = b
+            .attack_until_dead(m.id, m.pos, AttackOpts::melee())
+            .await?;
+        println!(
+            "level {} monster: killed {}, {} ATK1 sent, {} frames, combo {} hits {} died {}",
+            m.level,
+            out.killed,
+            out.swings,
+            out.frames,
+            b.combo_steps,
+            b.fight().dealt.len(),
+            out.died
+        );
+        if out.killed {
+            kills += 1;
+            swings += out.swings;
+            frames += out.frames;
+        }
+    }
+    let combo = b.combo_steps - combo0;
+    let hits = b.fight().dealt.len() - hits0;
+    println!(
+        "{kills} kills: {swings} ATK1, {combo} combo steps sent, {hits} hits landed, {:.1} s per kill",
+        frames as f64 / 60.0 / f64::from(kills.max(1))
+    );
+    ensure!(kills >= 3, "only {kills} kills");
+    ensure!(combo > 0, "no combo step was sent");
+    ensure!(
+        hits > swings as usize,
+        "the combo steps did not land: {hits} hits for {swings} ATK1"
+    );
+    Ok(())
+}
