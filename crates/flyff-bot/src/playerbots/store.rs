@@ -6,6 +6,7 @@
 //! Only the identity is stored (kind, archetype, stat weights, sex); how a kind rests and which monster levels it hunts follows
 //! from today's code ([`Personality::of`]), so tuning reaches the existing bots.
 
+use super::gate::Spot;
 use super::names::{self, Identity, Personality};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,52 @@ struct File {
     version: u32,
     /// By account name.
     bots: BTreeMap<String, Identity>,
+    /// Each bot's character and last place, by account name (activity gating, [`super::gate`]): a bot's place decides when it logs
+    /// in. Absent in files of before session 40 (no new version: a missing map is an empty one).
+    #[serde(default)]
+    spots: BTreeMap<String, StoredSpot>,
+}
+
+/// A bot's character and last place.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+struct StoredSpot {
+    character: u32,
+    #[serde(flatten)]
+    spot: Spot,
+}
+
+/// The stored character and last place of bots `0..count` (`None` for a bot never seen, or when the file cannot be read).
+pub fn load_spots(path: &Path, prefix: &str, count: u32) -> Vec<Option<(u32, Spot)>> {
+    let file = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<File>(&t).ok())
+        .unwrap_or_default();
+    (0..count)
+        .map(|i| {
+            file.spots
+                .get(&format!("{prefix}{i:04}"))
+                .map(|s| (s.character, s.spot))
+        })
+        .collect()
+}
+
+/// Writes the places of `spots` (by index) into the file, keeping everything else in it. Only a readable file is written: an
+/// unreadable one is [`load_or_draw`]'s to set aside.
+pub fn save_spots(path: &Path, prefix: &str, spots: &[Option<(u32, Spot)>]) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let mut file: File = serde_json::from_str(&text).map_err(std::io::Error::other)?;
+    for (i, s) in spots.iter().enumerate() {
+        if let Some((character, spot)) = s {
+            file.spots.insert(
+                format!("{prefix}{i:04}"),
+                StoredSpot {
+                    character: *character,
+                    spot: *spot,
+                },
+            );
+        }
+    }
+    save(path, &file)
 }
 
 /// The file in `home`.
@@ -176,6 +223,24 @@ mod tests {
         remove(&p).unwrap();
         remove(&p).unwrap();
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn spots_are_kept_beside_the_personalities() {
+        let p = temp("spots");
+        let _ = load_or_draw(&p, "pbot", 3);
+        assert_eq!(load_spots(&p, "pbot", 3), vec![None, None, None]);
+        let s = Spot {
+            world: 1,
+            x: 6900.0,
+            z: 3300.5,
+        };
+        save_spots(&p, "pbot", &[None, Some((42, s))]).unwrap();
+        assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some((42, s)), None]);
+        // the personalities are untouched and a later draw keeps the places
+        let (a, l, _) = load_or_draw(&p, "pbot", 4);
+        assert_eq!((a.len(), l.kept, l.drawn), (4, 3, 1));
+        assert_eq!(load_spots(&p, "pbot", 2)[1], Some((42, s)));
     }
 
     #[test]

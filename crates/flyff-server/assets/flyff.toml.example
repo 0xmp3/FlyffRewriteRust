@@ -1226,6 +1226,17 @@
 ## them.
 ## Owner: doc 60. Restart required.
 # reset = false
+## Activity gating (the playerbots at scale, notes/playerbots-scale.md): a bot is online only while
+## a real player is within this many metres of it (same world; a bot in your party follows you, so
+## it stays in); out of sight it is logged out and costs nothing, and at its next login it catches
+## up the EXP of the time it was away (bots.start_gold tops up its penya). 0 = every bot always
+## online.
+## Values: 0..=5000. Owner: doc 60. Restart required.
+# active_radius = 300
+## Activity gating: a bot logs out after this many seconds with no real player within 1.5 x
+## active_radius (the wider ring keeps bots at the edge from flickering).
+## Values: 5..=3600. Owner: doc 60. Restart required.
+# logout_after_s = 60
 
 [gm]
 ## GM grants that override the database authority (D5, PL-036). Evaluated in order, the last

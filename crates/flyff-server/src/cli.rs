@@ -743,6 +743,10 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         .collect::<Vec<_>>()
         .join(", ");
     tracing::info!(target: "playerbots", "personalities: {} stored, {} new; classes: {classes}", loaded.kept, loaded.drawn);
+    let store_path = flyff_bot::playerbots::store::path_in(server.home());
+    let spots = flyff_bot::playerbots::store::load_spots(&store_path, &b.account_prefix, b.count);
+    let table = std::sync::Arc::new(crate::playerbots::hunting_table(&server.data()));
+    let catch_up = crate::playerbots::catch_up_exp(&server.data(), &table);
     let host = flyff_bot::playerbots::Host::start(flyff_bot::playerbots::HostConfig {
         addr,
         admin_token: token,
@@ -751,11 +755,20 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         lean: b.lean,
         login_every: std::time::Duration::from_millis(u64::from(b.login_every_ms)),
         threads: b.threads as usize,
-        table: std::sync::Arc::new(crate::playerbots::hunting_table(&server.data())),
+        table,
         personalities,
         shops: std::sync::Arc::new(crate::playerbots::shop_table(&server.data())),
         min_level: b.min_level,
         start_gold: b.start_gold,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: b.active_radius as f32,
+            logout_after: std::time::Duration::from_secs(u64::from(b.logout_after_s)),
+        },
+        watch: Some(crate::playerbots::watch(server.admin_ops())),
+        catch_up: std::sync::Arc::new(catch_up),
+        exp_rate: cfg.rates.monster_exp.unwrap_or(1.0),
+        spots,
+        store_path: Some(store_path),
     });
     match host {
         Ok(h) => Some(h),

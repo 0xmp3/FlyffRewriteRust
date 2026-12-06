@@ -237,3 +237,68 @@ pub fn shop_table(data: &GameData) -> flyff_bot::playerbots::shop::ShopTable {
         .collect();
     flyff_bot::playerbots::shop::ShopTable::new(vendors)
 }
+
+/// A kill every this many seconds while a bot grinds (`tests/bot_load.rs`, session 40: 600 bots spread over their grounds made
+/// 1,900 kills in 30 s, about one a bot every 10 s).
+const CATCH_UP_KILL_S: f64 = 10.0;
+/// The share of its time a bot grinds (the rest: resting, eating, shop trips, deaths, walking to a ground).
+const CATCH_UP_BUSY: f64 = 0.6;
+
+/// The activity gating's catch-up (`notes/playerbots-scale.md`): the EXP an hour of grinding is worth at each level (index = level,
+/// `0..=MAX_LEVEL`), before the server's EXP rate. The monsters are those of the hunting table's grounds one level below to one
+/// above (the nearest lower level that has grounds when none), each worth its `exp_value`. A first model: no level-difference
+/// factor, no party bonus.
+pub fn catch_up_exp(data: &GameData, t: &HuntingTable) -> Vec<u64> {
+    let exp_of = |level: u32| -> Option<f64> {
+        let near: Vec<f64> = t
+            .grounds
+            .iter()
+            .filter(|g| g.level + 1 >= level && g.level <= level + 1)
+            .filter_map(|g| data.mover(g.prop))
+            .map(|m| m.exp_value.max(0) as f64)
+            .collect();
+        (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64)
+    };
+    let per_hour = 3600.0 / CATCH_UP_KILL_S * CATCH_UP_BUSY;
+    let mut last = 0.0;
+    (0..=MAX_LEVEL)
+        .map(|level| {
+            if let Some(e) = exp_of(level) {
+                last = e;
+            }
+            (last * per_hour) as u64
+        })
+        .collect()
+}
+
+/// Where every online character is, for the playerbots' activity gating (`flyff_bot::playerbots::gate`): the game thread's
+/// `ListOnline`, bots included (the host tells its own from the players by character id); lingering avatars (no socket) left out.
+pub fn watch(
+    ops: std::sync::Arc<crate::admin::ops::AdminOps>,
+) -> flyff_bot::playerbots::gate::Watch {
+    flyff_bot::playerbots::gate::Watch(std::sync::Arc::new(move || {
+        let ops = std::sync::Arc::clone(&ops);
+        Box::pin(async move {
+            use flyff_bot::playerbots::gate::{Seen, Spot};
+            use flyff_game::input::{AdminActor, AdminCmd, AdminOutput};
+            match ops
+                .game(AdminCmd::ListOnline { limit: None }, AdminActor::Console)
+                .await
+            {
+                Ok(AdminOutput::Online(rows)) => rows
+                    .iter()
+                    .filter(|r| !r.lingering)
+                    .map(|r| Seen {
+                        character: r.character_id.0,
+                        spot: Spot {
+                            world: r.world,
+                            x: r.pos[0],
+                            z: r.pos[2],
+                        },
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        })
+    }))
+}

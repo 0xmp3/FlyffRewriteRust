@@ -437,6 +437,8 @@ pub struct BrainStats {
     pub ground_flights_failed: AtomicU64,
     /// Trips to a far hunting ground by the admin teleport (no ride, below the flight level after stuck walks, a failed flight).
     pub ground_teleports: AtomicU64,
+    /// Catch-ups after being gated out (`gate`, the EXP of the time out of sight).
+    pub catch_ups: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).

@@ -15,6 +15,7 @@ use flyff_bot::playerbots::{Host, HostConfig};
 use flyff_e2e::rig::Rig;
 use flyff_e2e::{TestServer, TestServerOptions};
 use flyff_server::runtime::TickDriverKind;
+use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -42,6 +43,15 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         shops: std::sync::Arc::new(server.shop_table()),
         min_level,
         start_gold,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 0.0,
+            logout_after: Duration::from_secs(60),
+        },
+        watch: None,
+        catch_up: std::sync::Arc::new(Vec::new()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
     })?)
 }
 
@@ -202,7 +212,7 @@ fn stuck_spots() {
         );
     }
     let log = s.brain.stuck_log.lock().unwrap().clone();
-    let mut spots: std::collections::BTreeMap<(i32, i32), Vec<_>> = Default::default();
+    let mut spots: BTreeMap<(i32, i32), Vec<_>> = Default::default();
     for e in &log {
         spots
             .entry(((e.at.x / 4.0).floor() as i32, (e.at.z / 4.0).floor() as i32))
@@ -411,4 +421,259 @@ fn min_level_raises_the_bots() {
         assert!(!levels.is_empty(), "{name}: no skill unlocked");
     }
     assert_eq!(server.shutdown(), 0);
+}
+
+/// Activity gating (`flyff_bot::playerbots::gate`, session 40) on a real-time v6 server: three new bots log in once to learn their
+/// place, log out with no player near, log in again when a player comes near (a fake one, added to the server's real list of who is
+/// online), catch up EXP for the time they were away, and log out again when the player leaves.
+#[test]
+fn v6_activity_gating() {
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    flyff_e2e::rig::run_test(300, gating(opts)).unwrap();
+}
+
+async fn gating(opts: TestServerOptions) -> Result<()> {
+    use flyff_bot::playerbots::gate::{Gating, Seen, Spot, Watch};
+    use std::sync::{Arc, Mutex};
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let t = Instant::now();
+        let mark = |what: &str| println!("{:6.1}s  {what}", t.elapsed().as_secs_f64());
+        let server = TestServer::start(opts)?;
+        let real = flyff_server::playerbots::watch(server.admin_ops());
+        let player: Arc<Mutex<Option<Spot>>> = Arc::new(Mutex::new(None));
+        let p2 = Arc::clone(&player);
+        let watch = Watch(Arc::new(move || {
+            let (real, fake) = (Arc::clone(&real.0), *p2.lock().unwrap());
+            Box::pin(async move {
+                let mut seen = (real)().await;
+                if let Some(spot) = fake {
+                    seen.push(Seen {
+                        character: u32::MAX,
+                        spot,
+                    });
+                }
+                seen
+            })
+        }));
+        let h = Host::start(HostConfig {
+            addr: server.local_addr(),
+            admin_token: server.admin_token()?,
+            count: 3,
+            account_prefix: "pbot".to_owned(),
+            lean: true,
+            login_every: Duration::from_millis(100),
+            threads: 2,
+            table: Arc::new(server.hunting_table()),
+            personalities: Vec::new(),
+            shops: Arc::new(server.shop_table()),
+            min_level: 0,
+            start_gold: 0,
+            gating: Gating {
+                radius: 300.0,
+                logout_after: Duration::from_secs(5),
+            },
+            watch: Some(watch),
+            // a big hour, so that seconds away are worth levels to a level-1 bot
+            catch_up: Arc::new(vec![50_000_000; 201]),
+            exp_rate: 1.0,
+            spots: Vec::new(),
+            store_path: None,
+        })?;
+        let s = &h.stats;
+        // never seen: each logs in once to learn its place
+        wait(60, "the three bots log in once", || {
+            s.online.load(Ordering::Relaxed) == 3
+        })?;
+        mark("the bots are in the world (places unknown)");
+        wait(60, "their places are known", || {
+            (0..3).all(|i| h.spot(i).is_some())
+        })?;
+        // nobody near: they log out after `logout_after`
+        wait(60, "every bot gated out", || {
+            s.online.load(Ordering::Relaxed) == 0
+        })?;
+        mark("no player near: every bot logged out");
+        std::thread::sleep(Duration::from_secs(3));
+        // a player comes near bot 0
+        let at = h.spot(0).unwrap();
+        *player.lock().unwrap() = Some(Spot {
+            x: at.x + 50.0,
+            ..at
+        });
+        wait(60, "a bot back near the player", || {
+            s.online.load(Ordering::Relaxed) >= 1
+        })?;
+        wait(30, "its catch-up", || {
+            s.brain.catch_ups.load(Ordering::Relaxed) >= 1
+        })?;
+        mark(&format!(
+            "the player came near: {} online, {} catch-ups",
+            s.online.load(Ordering::Relaxed),
+            s.brain.catch_ups.load(Ordering::Relaxed)
+        ));
+        wait(30, "a level from the catch-up", || {
+            s.roster().iter().any(|(_, e)| e.online && e.level > 1)
+        })?;
+        // the player leaves (another world): they log out again
+        *player.lock().unwrap() = Some(Spot { world: 9999, ..at });
+        wait(60, "every bot gated out again", || {
+            s.online.load(Ordering::Relaxed) == 0
+        })?;
+        mark("the player left: every bot logged out again");
+        ensure!(
+            s.failures.load(Ordering::Relaxed) == 0,
+            "a bot session failed: {:?}",
+            s.failure_log.lock().unwrap()
+        );
+        h.stop();
+        ensure!(server.shutdown() == 0, "the server stopped with an error");
+        Ok(())
+    })
+    .await?
+}
+
+/// The process's CPU seconds and working set in MB (as `bot_load`).
+fn process_usage() -> (f64, f64) {
+    let pid = std::process::id();
+    let Ok(out) = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("$p = Get-Process -Id {pid}; \"$($p.TotalProcessorTime.TotalSeconds) $($p.WorkingSet64)\""),
+        ])
+        .output()
+    else {
+        return (f64::NAN, f64::NAN);
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut it = text.split_whitespace();
+    let cpu = it
+        .next()
+        .and_then(|v| v.replace(',', ".").parse().ok())
+        .unwrap_or(f64::NAN);
+    let ws: f64 = it.next().and_then(|v| v.parse().ok()).unwrap_or(f64::NAN);
+    (cpu, ws / 1_048_576.0)
+}
+
+/// By hand: what activity gating costs at scale. `FLYFF_GATE_BOTS` (1000) gated bots on a real-time v6 server: the first start
+/// (every bot logs in once to learn its place), the idle host with nobody near, then a player where they spawned.
+/// `FLYFF_GATE_BOTS=1000 cargo test --profile fasttest -p flyff-e2e --test playerbots gating_scale -- --ignored --nocapture`
+#[test]
+#[ignore = "a load measurement, run by hand"]
+fn gating_scale() {
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    flyff_e2e::rig::run_test(1800, gating_load(opts)).unwrap();
+}
+
+async fn gating_load(opts: TestServerOptions) -> Result<()> {
+    use flyff_bot::playerbots::gate::{Gating, Seen, Spot, Watch};
+    use std::sync::{Arc, Mutex};
+    let n: u32 = std::env::var("FLYFF_GATE_BOTS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1000);
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let t = Instant::now();
+        let mark = |what: &str| println!("{:6.1}s  {what}", t.elapsed().as_secs_f64());
+        let mut opts = opts;
+        opts.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+        let server = TestServer::start(opts)?;
+        let real = flyff_server::playerbots::watch(server.admin_ops());
+        let player: Arc<Mutex<Option<Spot>>> = Arc::new(Mutex::new(None));
+        let p2 = Arc::clone(&player);
+        let watch = Watch(Arc::new(move || {
+            let (real, fake) = (Arc::clone(&real.0), *p2.lock().unwrap());
+            Box::pin(async move {
+                let mut seen = (real)().await;
+                if let Some(spot) = fake {
+                    seen.push(Seen {
+                        character: u32::MAX,
+                        spot,
+                    });
+                }
+                seen
+            })
+        }));
+        let h = Host::start(HostConfig {
+            addr: server.local_addr(),
+            admin_token: server.admin_token()?,
+            count: n,
+            account_prefix: "pbot".to_owned(),
+            lean: true,
+            login_every: Duration::from_millis(50),
+            threads: 4,
+            table: Arc::new(server.hunting_table()),
+            personalities: Vec::new(),
+            shops: Arc::new(server.shop_table()),
+            min_level: 0,
+            start_gold: 0,
+            gating: Gating {
+                radius: 300.0,
+                logout_after: Duration::from_secs(10),
+            },
+            watch: Some(watch),
+            catch_up: Arc::new(Vec::new()),
+            exp_rate: 1.0,
+            spots: Vec::new(),
+            store_path: None,
+        })?;
+        let s = &h.stats;
+        let window = |secs: u64| -> (f64, f64, u64) {
+            let (c0, _) = process_usage();
+            let mut peak = 0;
+            let until = Instant::now() + Duration::from_secs(secs);
+            while Instant::now() < until {
+                peak = peak.max(s.online.load(Ordering::Relaxed));
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            let (c1, mem) = process_usage();
+            ((c1 - c0) / secs as f64, mem, peak)
+        };
+        // 1. the first start: every bot logs in once to learn its place, then logs out (nobody near)
+        let (cpu, mem, peak) = window(u64::from(n) / 20 + 30);
+        mark(&format!(
+            "first start: peak {peak} online, {cpu:.2} cores, {mem:.0} MB; known places {}",
+            (0..n).filter(|i| h.spot(*i).is_some()).count()
+        ));
+        wait(300, "every bot gated out", || {
+            s.online.load(Ordering::Relaxed) == 0
+        })?;
+        mark("every bot gated out");
+        // 2. nobody near
+        let (cpu, mem, _) = window(20);
+        mark(&format!("{n} bots, nobody near: {cpu:.2} cores, {mem:.0} MB"));
+        // 3. a player where the most bots were last seen (the start town: new characters spawn there)
+        let mut cells: BTreeMap<(u32, i32, i32), u32> = BTreeMap::new();
+        for i in 0..n {
+            if let Some(p) = h.spot(i) {
+                *cells
+                    .entry((p.world, (p.x / 100.0) as i32, (p.z / 100.0) as i32))
+                    .or_default() += 1;
+            }
+        }
+        let ((w, cx, cz), _) = cells.iter().max_by_key(|(_, c)| **c).unwrap();
+        *player.lock().unwrap() = Some(Spot {
+            world: *w,
+            x: *cx as f32 * 100.0 + 50.0,
+            z: *cz as f32 * 100.0 + 50.0,
+        });
+        std::thread::sleep(Duration::from_secs(30));
+        let (cpu, mem, peak) = window(30);
+        mark(&format!(
+            "a player at the busiest spot: {} online (peak {peak}), {cpu:.2} cores, {mem:.0} MB, {} kills, failures {}",
+            s.online.load(Ordering::Relaxed),
+            s.brain.kills.load(Ordering::Relaxed),
+            s.failures.load(Ordering::Relaxed)
+        ));
+        for f in s.failure_log.lock().unwrap().iter().take(5) {
+            println!("    {f}");
+        }
+        h.stop();
+        let _ = server.shutdown();
+        Ok(())
+    })
+    .await?
 }

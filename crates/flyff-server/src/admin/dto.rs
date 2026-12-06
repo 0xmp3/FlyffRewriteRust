@@ -767,6 +767,8 @@ pub enum CharacterEdit {
     UnlockSkills,
     /// Skills cost no MP and FP until the next login (the playerbots).
     FreeCasting,
+    /// Add EXP through the normal grant (level-ups included): the playerbots' catch-up after being out of sight.
+    AddExp(i64),
     /// Rename.
     Rename(String),
     /// A quest operation.

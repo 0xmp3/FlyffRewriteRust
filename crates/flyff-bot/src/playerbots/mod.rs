@@ -6,6 +6,7 @@
 //! over loopback with the protocol of the web client: they obey every rule a player does.
 
 pub mod brain;
+pub mod gate;
 pub mod gear;
 pub mod hunting;
 pub mod jobs;
@@ -55,6 +56,18 @@ pub struct HostConfig {
     /// `bots.start_gold`: a bot with less penya at login is topped up to it (0: never; the user, 2026-12-06: "spawn with like a mill
     /// in penya, just so they can get all their gear").
     pub start_gold: u64,
+    /// Activity gating (`bots.active_radius`, `bots.logout_after_s`; [`gate`]): off with a radius of 0 or without [`HostConfig::watch`].
+    pub gating: gate::Gating,
+    /// Where every online character is (the server's `ListOnline`); `None`: no gating.
+    pub watch: Option<gate::Watch>,
+    /// The catch-up's EXP an hour by level, before the EXP rate (`flyff_server::playerbots::catch_up_exp`); empty: no catch-up.
+    pub catch_up: Arc<Vec<u64>>,
+    /// The server's EXP rate (`rates.monster_exp`, 1 when unset).
+    pub exp_rate: f32,
+    /// Each bot's character and last place, by index, as stored ([`store::load_spots`]).
+    pub spots: Vec<Option<(u32, gate::Spot)>>,
+    /// The store to write the places back to (`None`: not kept).
+    pub store_path: Option<std::path::PathBuf>,
 }
 
 /// What all bots of the host have done.
@@ -64,6 +77,8 @@ pub struct HostStats {
     pub online: AtomicU64,
     /// Sessions that ended in an error (each is retried).
     pub failures: AtomicU64,
+    /// The last failures' messages (at most 20; the tests print them).
+    pub failure_log: std::sync::Mutex<Vec<String>>,
     /// The brains' counters.
     pub brain: BrainStats,
     /// The shared hunting map.
@@ -119,6 +134,7 @@ pub struct Host {
     thread: Option<std::thread::JoinHandle<()>>,
     /// Counters.
     pub stats: Arc<HostStats>,
+    gates: Arc<Vec<gate::Gate>>,
 }
 
 impl Host {
@@ -126,7 +142,8 @@ impl Host {
     pub fn start(cfg: HostConfig) -> std::io::Result<Host> {
         let stop = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(HostStats::default());
-        let (stop2, stats2) = (Arc::clone(&stop), Arc::clone(&stats));
+        let gates = Arc::new(gates_of(&cfg));
+        let (stop2, stats2, gates2) = (Arc::clone(&stop), Arc::clone(&stats), Arc::clone(&gates));
         let thread = std::thread::Builder::new()
             .name("playerbots".to_owned())
             .spawn(move || {
@@ -142,14 +159,20 @@ impl Host {
                         return;
                     }
                 };
-                rt.block_on(run(cfg, stop2, stats2));
+                rt.block_on(run(cfg, stop2, stats2, gates2));
                 rt.shutdown_timeout(Duration::from_secs(5));
             })?;
         Ok(Host {
             stop,
             thread: Some(thread),
             stats,
+            gates,
         })
+    }
+
+    /// Bot `i`'s last known place (activity gating; `None` before it was seen).
+    pub fn spot(&self, i: u32) -> Option<gate::Spot> {
+        self.gates.get(i as usize).and_then(gate::Gate::spot)
     }
 
     /// Logs every bot out and waits for the host's thread.
@@ -161,7 +184,28 @@ impl Host {
     }
 }
 
-async fn run(cfg: HostConfig, stop: Arc<AtomicBool>, stats: Arc<HostStats>) {
+/// Each bot's gate: its stored character and place; wanted online at once when gating is off.
+fn gates_of(cfg: &HostConfig) -> Vec<gate::Gate> {
+    let gating = cfg.gating.on() && cfg.watch.is_some();
+    (0..cfg.count)
+        .map(|i| {
+            let g = gate::Gate::default();
+            if let Some(Some((character, spot))) = cfg.spots.get(i as usize) {
+                g.character.store(*character, Ordering::Relaxed);
+                g.set_spot(*spot);
+            }
+            g.want.store(!gating, Ordering::Relaxed);
+            g
+        })
+        .collect()
+}
+
+async fn run(
+    cfg: HostConfig,
+    stop: Arc<AtomicBool>,
+    stats: Arc<HostStats>,
+    gates: Arc<Vec<gate::Gate>>,
+) {
     let shared = loop {
         match BotShared::load(cfg.addr).await {
             Ok(s) => break s,
@@ -175,25 +219,46 @@ async fn run(cfg: HostConfig, stop: Arc<AtomicBool>, stats: Arc<HostStats>) {
         }
     };
     tracing::info!(target: "playerbots", "{} playerbots log in, one every {:?}; {} hunting grounds, {} boss areas known", cfg.count, cfg.login_every, cfg.table.grounds.len(), cfg.table.bosses.len());
+    let gating = cfg.gating.on() && cfg.watch.is_some();
+    if gating {
+        tracing::info!(target: "playerbots", "activity gating: a bot is online only within {:.0} m of a player (bots.active_radius); {} places known", cfg.gating.radius, gates.iter().filter(|g| g.spot().is_some()).count());
+    }
     let cfg = Arc::new(cfg);
+    let pacer = Arc::new(gate::Pacer::new(cfg.login_every));
     let mut tasks = Vec::new();
     for i in 0..cfg.count {
-        if stop.load(Ordering::Relaxed) {
-            break;
-        }
-        let (c, shared, stats, stop) = (
+        let (c, shared, stats, stop, gates, pacer) = (
             Arc::clone(&cfg),
             Arc::clone(&shared),
             Arc::clone(&stats),
             Arc::clone(&stop),
+            Arc::clone(&gates),
+            Arc::clone(&pacer),
         );
         tasks.push(tokio::spawn(async move {
-            life(i, &c, &shared, &stats, &stop).await
+            if let Some(g) = gates.get(i as usize) {
+                life(i, &c, &shared, &stats, &stop, g, &pacer).await;
+            }
         }));
-        tokio::time::sleep(cfg.login_every).await;
     }
+    let mut saved = tokio::time::Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        if gating {
+            direct(&cfg, &gates).await;
+            if saved.elapsed() > Duration::from_secs(60) {
+                save_spots(&cfg, &gates);
+                saved = tokio::time::Instant::now();
+            }
+            sleep_unless(Duration::from_secs(2), &stop).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }
+    for g in gates.iter() {
+        g.stop.store(true, Ordering::Relaxed);
+    }
+    if gating {
+        save_spots(&cfg, &gates);
     }
     // every bot logs out at once; one that hangs does not hold the others
     let _ = tokio::time::timeout(
@@ -203,19 +268,70 @@ async fn run(cfg: HostConfig, stop: Arc<AtomicBool>, stats: Arc<HostStats>) {
     .await;
 }
 
+/// Sleeps `d`, waking early when the host stops.
+async fn sleep_unless(d: Duration, stop: &AtomicBool) {
+    let until = tokio::time::Instant::now() + d;
+    while tokio::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// One round of the gating director ([`gate`]): where everyone is, the online bots' places, each bot's switch.
+async fn direct(cfg: &HostConfig, gates: &[gate::Gate]) {
+    let Some(watch) = &cfg.watch else { return };
+    let seen = (watch.0)().await;
+    let mine: BTreeMap<u32, usize> = gates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| {
+            let c = g.character.load(Ordering::Relaxed);
+            (c != 0).then_some((c, i))
+        })
+        .collect();
+    let mut players = Vec::new();
+    for s in &seen {
+        match mine.get(&s.character).and_then(|i| gates.get(*i)) {
+            Some(g) => g.set_spot(s.spot),
+            None => players.push(s.spot),
+        }
+    }
+    let now = std::time::Instant::now();
+    for g in gates {
+        g.update(&cfg.gating, &players, now);
+    }
+}
+
+/// Writes every known place to the store (a failure only costs the places: the bots log in once to learn them again).
+fn save_spots(cfg: &HostConfig, gates: &[gate::Gate]) {
+    let Some(path) = &cfg.store_path else { return };
+    let spots: Vec<Option<(u32, gate::Spot)>> = gates
+        .iter()
+        .map(|g| {
+            let c = g.character.load(Ordering::Relaxed);
+            g.spot().filter(|_| c != 0).map(|s| (c, s))
+        })
+        .collect();
+    if let Err(e) = store::save_spots(path, &cfg.account_prefix, &spots) {
+        tracing::warn!(target: "playerbots", "the bots' places were not saved: {e}");
+    }
+}
+
 /// The password of a bot's account: derived from the admin token, so it survives restarts and is not guessable from outside.
 fn password_of(token: &str, account: &str) -> String {
     let h = flyff_db::password::legacy_pwhash(token, account);
     h.get(..16).unwrap_or(&h).to_owned()
 }
 
-/// One bot for the whole run: logs in, plays, and after a failure logs in again (with a growing pause).
+/// One bot for the whole run: waits until the director wants it online ([`gate`]), logs in, plays until it is gated out or the host
+/// stops, and after a failure logs in again (with a growing pause).
 async fn life(
     i: u32,
     cfg: &HostConfig,
     shared: &Arc<BotShared>,
     stats: &HostStats,
     stop: &AtomicBool,
+    g: &gate::Gate,
+    pacer: &gate::Pacer,
 ) {
     let account = format!("{}{i:04}", cfg.account_prefix);
     let password = password_of(&cfg.admin_token, &account);
@@ -228,6 +344,12 @@ async fn life(
     let mut attempt = 0u32;
     let mut pause = Duration::from_secs(5);
     while !stop.load(Ordering::Relaxed) {
+        if !g.want.load(Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
+        }
+        g.stop.store(false, Ordering::Relaxed);
+        pacer.turn().await;
         if !account_ready {
             match session::create_account(shared, cfg.addr, &cfg.admin_token, &account, &password)
                 .await
@@ -242,7 +364,7 @@ async fn life(
                 cfg,
                 shared,
                 stats,
-                stop,
+                g,
                 &account,
                 &password,
                 p,
@@ -250,17 +372,28 @@ async fn life(
             )
             .await
             {
-                Ok(()) => return, // stopped
+                Ok(()) => {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    // gated out: it is away from now on (its catch-up counts from here)
+                    g.mark_away();
+                    pause = Duration::from_secs(5);
+                    continue;
+                }
                 Err(e) => {
                     stats.failures.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(target: "playerbots", "{account}: {e}");
+                    if let Ok(mut l) = stats.failure_log.lock() {
+                        if l.len() >= 20 {
+                            l.remove(0);
+                        }
+                        l.push(format!("{account}: {e}"));
+                    }
                 }
             }
         }
-        let until = tokio::time::Instant::now() + pause;
-        while tokio::time::Instant::now() < until && !stop.load(Ordering::Relaxed) {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
+        sleep_unless(pause, stop).await;
         pause = (pause * 2).min(Duration::from_secs(120));
     }
 }
@@ -271,12 +404,13 @@ async fn session_once(
     cfg: &HostConfig,
     shared: &Arc<BotShared>,
     stats: &HostStats,
-    stop: &AtomicBool,
+    g: &gate::Gate,
     account: &str,
     password: &str,
     p: names::Personality,
     attempt: &mut u32,
 ) -> Result<(), crate::bot::BotError> {
+    let stop = &g.stop;
     let mut c = BotConfig::new(
         &format!("http://{}", cfg.addr),
         account,
@@ -285,6 +419,9 @@ async fn session_once(
     );
     c.shared = Some(Arc::clone(shared));
     c.lean = cfg.lean;
+    // a bot gated out a moment ago may still count as connected in the lobby (409, code 103): the bot cuts its own old session,
+    // as a player answers the client's "cut the connection?" (one task per bot, so nothing else is ever cut)
+    c.force_login = true;
     c.seed = u64::from(i) + 1;
     c.character.sex = p.sex;
     let mut b = Bot::connect(c).await?;
@@ -304,7 +441,21 @@ async fn session_once(
         }
     }
     let slot = b.ensure_character().await?;
+    g.character.store(slot.id_player, Ordering::Relaxed);
     b.enter_world().await?;
+    // the catch-up of the time it was gated out ([`gate::catch_up_exp`]); the time the server was down does not count
+    if let Some(away) = g.take_away() {
+        let exp = gate::catch_up_exp(&cfg.catch_up, cfg.exp_rate, b.fight().vitals.level, away);
+        if exp > 0 {
+            match jobs::add_exp(cfg.addr, &cfg.admin_token, slot.id_player, exp).await {
+                Ok(()) => stats.brain.catch_ups.fetch_add(1, Ordering::Relaxed),
+                Err(e) => {
+                    tracing::warn!(target: "playerbots", "{account}: no catch-up: {e:#}");
+                    0
+                }
+            };
+        }
+    }
     if cfg.min_level > b.fight().vitals.level {
         let from = b.fight().vitals.level;
         match raise(cfg, &mut b, slot.id_player, &slot.name, &p).await {

@@ -381,3 +381,28 @@ pub async fn bot_edit(addr: SocketAddr, token: &str, character: u32, what: &str)
     }
     Ok(())
 }
+
+/// Adds `exp` to `character` through the game's normal grant (level-ups included; the admin edit `add_exp`, as `/addexp`): the
+/// activity gating's catch-up for the time a bot was out of every player's sight ([`super::gate`]).
+pub async fn add_exp(addr: SocketAddr, token: &str, character: u32, exp: i64) -> Result<()> {
+    let edit = serde_json::json!({
+        "body": { "character": character, "edit": { "add_exp": exp } },
+        "reason": { "text": "playerbot: catch-up for the time out of sight" },
+    });
+    let answer = admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &edit,
+        &idem("add_exp", character),
+    )
+    .await?;
+    let ok = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
+        == Some(1);
+    if !ok {
+        bail!("the EXP was refused: {answer}");
+    }
+    Ok(())
+}

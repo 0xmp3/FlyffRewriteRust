@@ -73,6 +73,9 @@ pub enum CharacterEdit {
     /// `/speed`): the playerbots, a fork addition (the user, 2026-12-06: the mages' bolts empty the bar faster than 60 refreshers
     /// fill it; "spawn them with a lot of mp and fp").
     FreeCasting,
+    /// Add EXP as `/addexp` does (`AddExperience(n, TRUE, FALSE)`: level-ups, their messages and hooks): the playerbots' catch-up
+    /// for the time they were out of every player's sight (a fork addition, session 40; `notes/playerbots-scale.md`).
+    AddExp(i64),
     /// Rename (WP-ADMIN-16).
     Rename(String),
     /// A quest edit (Phase C).
@@ -96,6 +99,7 @@ impl CharacterEdit {
             CharacterEdit::ResetSkills => "skills",
             CharacterEdit::UnlockSkills => "unlock_skills",
             CharacterEdit::FreeCasting => "free_casting",
+            CharacterEdit::AddExp(_) => "exp",
             CharacterEdit::Rename(_) => "name",
             CharacterEdit::Quest { .. } => "quest",
         }
@@ -282,6 +286,16 @@ fn apply(
             }
             out.flush(ctx, who.0);
             Ok(&[])
+        }
+        CharacterEdit::AddExp(n) => {
+            crate::stats::progression::grant_experience(
+                svc,
+                ctx,
+                who,
+                crate::stats::progression::ExpGrant::reward(*n, false),
+                Out::new(),
+            );
+            Ok(&["exp"])
         }
         CharacterEdit::FreeCasting => {
             use crate::stats::dst::DstSource;

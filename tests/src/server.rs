@@ -285,6 +285,11 @@ impl TestServer {
         format!("ws://{}/ws", self.local_addr())
     }
 
+    /// The admin surface of the server (the playerbots' activity gating asks it where everyone is).
+    pub fn admin_ops(&self) -> Arc<flyff_server::admin::ops::AdminOps> {
+        self.handle().admin_ops()
+    }
+
     /// Shared counters.
     pub fn telemetry(&self) -> Arc<Telemetry> {
         self.handle().telemetry()
