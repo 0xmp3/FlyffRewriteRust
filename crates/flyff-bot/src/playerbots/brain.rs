@@ -618,7 +618,12 @@ pub async fn grind(
             }
             on_status(&status);
         }
-        if w.job_changes && level >= super::jobs::FIRST_JOB_LEVEL && b.skills().job == 0 && !v.dead
+        // the first job at 15, the second at 60
+        let job = u32::try_from(b.skills().job).unwrap_or(0);
+        if w.job_changes
+            && !v.dead
+            && ((job == 0 && level >= super::jobs::FIRST_JOB_LEVEL)
+                || (super::jobs::is_expert(job) && level >= super::jobs::SECOND_JOB_LEVEL))
         {
             return Ok(GrindEnd::JobChange);
         }
@@ -770,6 +775,12 @@ pub async fn grind(
                 let Some(item_id) = b.items.get(obj).map(|i| i.item_id()) else {
                     continue;
                 };
+                // a Blade's weaker right-hand weapon comes off first ([`super::gear::blade_right_first`])
+                if b.shared.item(item_id).and_then(|r| r.parts) == Some(super::gear::PARTS_RWEAPON)
+                    && super::gear::blade_right_first(b, job, p.archetype)
+                {
+                    b.unequip(super::gear::PARTS_RWEAPON).await?;
+                }
                 b.equip(obj).await?;
                 if b.items.part_of(obj).is_some() {
                     bump(&stats.equipped);

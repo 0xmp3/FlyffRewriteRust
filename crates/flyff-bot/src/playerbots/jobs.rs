@@ -2,16 +2,50 @@
 //! Mercenary, Assist, Acrobat or Magician by its stat build, **automatically for now** (the user, 2026-12-04; by the quests once the
 //! bots are quest aware). The host does it through the admin API: `edit-character` calls the same `change_job` as the quest script's
 //! `ChangeJob`, and a grant hands out what the v6 quests give at their end. Only the yoyo of the Acrobat is ours: its quests give no
-//! weapon, and a bot needs one (a bow needs arrows: later, with the shops).
+//! weapon, and a bot needs one (a bow needs arrows: later, with the shops). The second job comes at 60 the same way
+//! ([`change_second`], the user 2026-12-07): the archetype's job and what the guardians give, no stat reset.
 
 use super::names::{Archetype, Personality};
 use crate::bot::transport::http_post_json;
 use anyhow::{Result, bail};
-use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY};
+use flyff_common::defs::job::{
+    JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY, MAX_EXPERT, MAX_PROFESSIONAL,
+};
 use std::net::SocketAddr;
 
 /// The level of the first job change.
 pub const FIRST_JOB_LEVEL: u32 = 15;
+/// The level of the second job change: an expert's levels end at 60 (`MAX_EXP_LEVEL`), the guardians change it there.
+pub const SECOND_JOB_LEVEL: u32 = 60;
+
+/// `job` is a first job (an expert: Mercenary, Acrobat, Assist, Magician).
+pub fn is_expert(job: u32) -> bool {
+    (JOB_MERCENARY..=JOB_MAGICIAN).contains(&job)
+}
+
+/// `job` is a second job (a pro: Knight .. Elementor).
+pub fn is_pro(job: u32) -> bool {
+    (MAX_EXPERT..MAX_PROFESSIONAL).contains(&job)
+}
+
+/// What the second job's NPCs give (`.dev-v6/npc/mada_guardian0*.lua`, `mada_heingard.lua`, `mada_kailreard.lua`, quests
+/// 41-45, 57-66): the guardians of "Path of Heroes" the job's level-60 weapon (`CreateItem` before `ChangeJob`); the Jester and
+/// Ranger chains no weapon but 500 000 (quest 57 / 62) and 3 500 000 penya (61 / 66). No stat reset: the guardians call no
+/// `InitStat`. The chains' own quest items (Traces of Hero, the Nominated of Master, ...) are left out.
+pub fn second_reward_of(a: Archetype) -> (&'static [(u32, u16)], u64) {
+    match a {
+        // PreBastardSword (two-handed), PreShyer Sword
+        Archetype::Knight => (&[(10255, 1)], 0),
+        Archetype::Blade => (&[(10256, 1)], 0),
+        // PreNecrynzi Knuckle, PreShabere Stick
+        Archetype::Billposter => (&[(10257, 1)], 0),
+        Archetype::Ringmaster | Archetype::FullAssist => (&[(10258, 1)], 0),
+        // PreNeplus Wand, PreBirdin Staff
+        Archetype::Psykeeper => (&[(10259, 1)], 0),
+        Archetype::Elementor => (&[(10260, 1)], 0),
+        Archetype::Jester | Archetype::Ranger => (&[], 4_000_000),
+    }
+}
 
 /// The job of a bot: its archetype's.
 pub fn job_for(p: &Personality) -> u32 {
@@ -92,26 +126,14 @@ pub async fn change(
     archetype: Archetype,
 ) -> Result<()> {
     let job = archetype.job();
-    let edit = serde_json::json!({
-        "body": { "character": character, "edit": { "job": job } },
-        "reason": { "text": "playerbot: first job change at level 15" },
-    });
-    let answer = admin_post(
+    set_job(
         addr,
         token,
-        "/admin/api/actions/edit-character",
-        &edit,
-        &idem("job", character),
+        character,
+        job,
+        "playerbot: first job change at level 15",
     )
     .await?;
-    // `{"ok": n, "failed": n, "results": [...]}`: the one target must be ok
-    let ok = serde_json::from_str::<serde_json::Value>(&answer)
-        .ok()
-        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
-        == Some(1);
-    if !ok {
-        bail!("the job change was refused: {answer}");
-    }
     // the quests' scripts reset the stats right after `ChangeJob` (`InitStat()`, v5 dialogs of Valin, Rooney, Mule, Tailer): the
     // vagrant's points (all strength) come back for the job's build. The admin edit is the reset scroll's (`ReState`): its points
     // come from the level table, `InitStat`'s are `(level - 1) * 2`; at 15 both are 28.
@@ -129,12 +151,89 @@ pub async fn change(
     .await?;
     let (items, gold) = reward_of(job);
     let extra = extra_of(archetype);
-    if items.is_empty() && extra.is_empty() && gold == 0 {
+    let items: Vec<(u32, u16)> = items.iter().chain(extra).copied().collect();
+    grant(
+        addr,
+        token,
+        character,
+        name,
+        &items,
+        gold,
+        "playerbot: the job change's quest reward",
+    )
+    .await
+}
+
+/// The second job change at level 60 (the user, 2026-12-07; automatic like the first): the archetype's second job
+/// ([`Archetype::second_job`]) and what its NPCs give ([`second_reward_of`]); the stats stay.
+pub async fn change_second(
+    addr: SocketAddr,
+    token: &str,
+    character: u32,
+    name: &str,
+    archetype: Archetype,
+) -> Result<()> {
+    set_job(
+        addr,
+        token,
+        character,
+        archetype.second_job(),
+        "playerbot: second job change at level 60",
+    )
+    .await?;
+    let (items, gold) = second_reward_of(archetype);
+    grant(
+        addr,
+        token,
+        character,
+        name,
+        items,
+        gold,
+        "playerbot: the second job change's reward",
+    )
+    .await
+}
+
+/// The admin edit of the job (`change_job`, the quest script's `ChangeJob`).
+async fn set_job(addr: SocketAddr, token: &str, character: u32, job: u32, why: &str) -> Result<()> {
+    let edit = serde_json::json!({
+        "body": { "character": character, "edit": { "job": job } },
+        "reason": { "text": why },
+    });
+    let answer = admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &edit,
+        &idem("job", character),
+    )
+    .await?;
+    // `{"ok": n, "failed": n, "results": [...]}`: the one target must be ok
+    let ok = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
+        == Some(1);
+    if !ok {
+        bail!("the job change was refused: {answer}");
+    }
+    Ok(())
+}
+
+/// Items and penya for `character` (named `name`); nothing is sent when both are empty.
+async fn grant(
+    addr: SocketAddr,
+    token: &str,
+    character: u32,
+    name: &str,
+    items: &[(u32, u16)],
+    gold: u64,
+    why: &str,
+) -> Result<()> {
+    if items.is_empty() && gold == 0 {
         return Ok(());
     }
     let items: Vec<serde_json::Value> = items
         .iter()
-        .chain(extra)
         .map(|(id, n)| {
             serde_json::json!({
                 "item_id": id, "count": n, "upgrade": 0, "element_level": 0, "keep_until": "item",
@@ -148,7 +247,7 @@ pub async fn change(
             "gold": gold,
             "mode": "auto",
         },
-        "reason": { "text": "playerbot: the job change's quest reward" },
+        "reason": { "text": why },
         "confirm": name,
     });
     admin_post(

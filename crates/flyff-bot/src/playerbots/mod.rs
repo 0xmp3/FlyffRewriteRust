@@ -353,8 +353,8 @@ async fn session_once(
         token: cfg.admin_token.clone(),
         table: Arc::clone(&cfg.shops),
     });
-    // the first job change is tried once a session: a refusal leaves the bot a vagrant until the next login
-    let mut job_tried = false;
+    // each job change is tried once a session: a refusal leaves the bot in its job until the next login (the job it was tried from)
+    let mut job_tried: Option<i32> = None;
     let r = loop {
         let wits = Wits {
             map: &stats.map,
@@ -362,7 +362,7 @@ async fn session_once(
             stats: &stats.brain,
             table: &cfg.table,
             crowd: &stats.crowd,
-            job_changes: !job_tried,
+            job_changes: job_tried != Some(b.skills().job),
             shops: shops.as_ref(),
         };
         let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
@@ -375,17 +375,38 @@ async fn session_once(
         .await;
         match r {
             Ok(GrindEnd::JobChange) => {
-                job_tried = true;
-                let job = jobs::job_for(&p);
-                match jobs::change(
-                    cfg.addr,
-                    &cfg.admin_token,
-                    slot.id_player,
-                    &slot.name,
-                    p.archetype,
-                )
-                .await
-                {
+                let from = b.skills().job;
+                job_tried = Some(from);
+                let second = jobs::is_expert(u32::try_from(from).unwrap_or(0));
+                let (job, r) = if second {
+                    let r = jobs::change_second(
+                        cfg.addr,
+                        &cfg.admin_token,
+                        slot.id_player,
+                        &slot.name,
+                        p.archetype,
+                    )
+                    .await;
+                    // the new job's skills on its level (else only at the next level up)
+                    let r = match r {
+                        Ok(()) => {
+                            jobs::unlock_skills(cfg.addr, &cfg.admin_token, slot.id_player).await
+                        }
+                        e => e,
+                    };
+                    (p.archetype.second_job(), r)
+                } else {
+                    let r = jobs::change(
+                        cfg.addr,
+                        &cfg.admin_token,
+                        slot.id_player,
+                        &slot.name,
+                        p.archetype,
+                    )
+                    .await;
+                    (jobs::job_for(&p), r)
+                };
+                match r {
                     Ok(()) => {
                         stats.brain.job_changes.fetch_add(1, Ordering::Relaxed);
                         tracing::info!(target: "playerbots", "{account} ({}): job {job}, {:?}", slot.name, p.archetype);
@@ -414,7 +435,8 @@ pub fn gold_for_level(level: u32) -> u64 {
 }
 
 /// `bots.min_level` (a testing aid, the user, 2026-12-06): raises the bot to the level through the admin API. Above the first job
-/// level a vagrant first gets its job as at 15 (the same change, reset and reward as [`jobs::change`]); then the level, its penya
+/// level a vagrant first gets its job as at 15 (the same change, reset and reward as [`jobs::change`]), above 60 an expert its
+/// second job as at 60 ([`jobs::change_second`]); then the level, its penya
 /// ([`gold_for_level`]), and the bot spends its stat points and goes shopping for food and gear as it plays.
 async fn raise(
     cfg: &HostConfig,
@@ -425,11 +447,26 @@ async fn raise(
 ) -> anyhow::Result<()> {
     let target = cfg.min_level;
     let from = b.fight().vitals.level;
-    if target > jobs::FIRST_JOB_LEVEL && b.skills().job == 0 {
+    let mut job = u32::try_from(b.skills().job).unwrap_or(0);
+    if target > jobs::FIRST_JOB_LEVEL && job == 0 {
         if from < jobs::FIRST_JOB_LEVEL {
             jobs::set_level(cfg.addr, &cfg.admin_token, character, jobs::FIRST_JOB_LEVEL).await?;
         }
         jobs::change(cfg.addr, &cfg.admin_token, character, name, p.archetype).await?;
+        job = p.archetype.job();
+    }
+    // above 60 the second job first: an expert's levels end there (the level edit refuses 61 for it)
+    if target > jobs::SECOND_JOB_LEVEL && jobs::is_expert(job) {
+        if from < jobs::SECOND_JOB_LEVEL {
+            jobs::set_level(
+                cfg.addr,
+                &cfg.admin_token,
+                character,
+                jobs::SECOND_JOB_LEVEL,
+            )
+            .await?;
+        }
+        jobs::change_second(cfg.addr, &cfg.admin_token, character, name, p.archetype).await?;
     }
     jobs::set_level(cfg.addr, &cfg.admin_token, character, target).await?;
     jobs::grant_gold(

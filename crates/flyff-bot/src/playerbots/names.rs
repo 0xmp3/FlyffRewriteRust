@@ -121,7 +121,26 @@ impl Archetype {
         }
     }
 
-    /// It carries a shield beside a one-handed weapon.
+    /// The second job (`JOB_*`, at level 60); a Full Assist becomes a Ringmaster.
+    pub fn second_job(self) -> u32 {
+        use flyff_common::defs::job::{
+            JOB_BILLPOSTER, JOB_BLADE, JOB_ELEMENTOR, JOB_JESTER, JOB_KNIGHT, JOB_PSYCHIKEEPER,
+            JOB_RANGER, JOB_RINGMASTER,
+        };
+        match self {
+            Archetype::Blade => JOB_BLADE,
+            Archetype::Knight => JOB_KNIGHT,
+            Archetype::Ranger => JOB_RANGER,
+            Archetype::Jester => JOB_JESTER,
+            Archetype::Psykeeper => JOB_PSYCHIKEEPER,
+            Archetype::Elementor => JOB_ELEMENTOR,
+            Archetype::Billposter => JOB_BILLPOSTER,
+            Archetype::Ringmaster | Archetype::FullAssist => JOB_RINGMASTER,
+        }
+    }
+
+    /// It carries a shield beside a one-handed weapon: the Billposter always, the Knight until its second job (a Knight's
+    /// skills all need a two-handed weapon, v6 `propSkill.txt` `dwHanded`).
     pub fn shield(self) -> bool {
         matches!(self, Archetype::Knight | Archetype::Billposter)
     }

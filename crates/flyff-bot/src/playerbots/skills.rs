@@ -15,14 +15,23 @@ use flyff_common::defs::skill::{
     SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL, SI_ASS_CHEER_CATSREFLEX, SI_ASS_CHEER_HASTE,
     SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN, SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND,
     SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE, SI_ASS_KNU_BURSTCRACK, SI_ASS_KNU_TAMPINGHOLE,
-    SI_BIL_PST_ASMODEUS, SI_BLD_SUP_BERSERK, SI_ELE_EARTH_EARTHMASTER,
-    SI_ELE_ELECTRICITY_LIGHTINGMASTER, SI_ELE_FIRE_FIREMASTER, SI_ELE_WATER_WATERMASTER,
-    SI_ELE_WIND_WINDMASTER, SI_JST_SUP_POISON, SI_KNT_SUP_GUARD, SI_KNT_SUP_PAINREFLECTION,
-    SI_KNT_SUP_RAGE, SI_MAG_EARTH_SPIKESTONE, SI_MAG_ELECTRICITY_LIGHTINGBALL,
-    SI_MAG_FIRE_BOOMERANG, SI_MAG_MAG_MENTALSTRIKE, SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND,
-    SI_MER_ONE_BLINDSIDE, SI_MER_ONE_BLOODYSTRIKE, SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH,
-    SI_MER_SUP_AXEMASTER, SI_MER_SUP_BLAZINGSWORD, SI_MER_SUP_SMITEAXE, SI_MER_SUP_SWORDMASTER,
-    SI_PSY_NLG_CRUCIOSPELL, SI_RAG_SUP_FASTATTACK, SI_RAG_SUP_NATURE, SI_RIN_SUP_HOLYGUARD,
+    SI_BIL_KNU_BELIALSMESHING, SI_BIL_KNU_BLOODFIST, SI_BIL_KNU_PIERCINGSERPENT,
+    SI_BIL_KNU_SONICHAND, SI_BIL_PST_ASMODEUS, SI_BLD_DOUBLE_ARMORPENETRATE,
+    SI_BLD_DOUBLE_CROSSSTRIKE, SI_BLD_DOUBLE_SONICBLADE, SI_BLD_DOUBLEAX_HAWKATTACK,
+    SI_BLD_DOUBLEAX_SPRINGATTACK, SI_BLD_DOUBLESW_BLADEDANCE, SI_BLD_DOUBLESW_SILENTSTRIKE,
+    SI_BLD_SUP_BERSERK, SI_ELE_EARTH_EARTHMASTER, SI_ELE_EARTH_STONESPEAR,
+    SI_ELE_ELECTRICITY_LIGHTINGMASTER, SI_ELE_FIRE_FIREBIRD, SI_ELE_FIRE_FIREMASTER,
+    SI_ELE_WATER_ICESHARK, SI_ELE_WATER_WATERMASTER, SI_ELE_WIND_WINDMASTER, SI_JST_SUP_POISON,
+    SI_JST_YOYO_BACKSTAB, SI_JST_YOYO_CRITICALSWING, SI_JST_YOYO_VATALSTAB, SI_KNT_SUP_GUARD,
+    SI_KNT_SUP_PAINREFLECTION, SI_KNT_SUP_RAGE, SI_KNT_TWO_POWERSWING, SI_KNT_TWOAX_PAINDEALER,
+    SI_KNT_TWOAX_POWERSTUMP, SI_KNT_TWOSW_CHARGE, SI_KNT_TWOSW_EARTHDIVIDER,
+    SI_MAG_EARTH_SPIKESTONE, SI_MAG_ELECTRICITY_LIGHTINGBALL, SI_MAG_FIRE_BOOMERANG,
+    SI_MAG_MAG_MENTALSTRIKE, SI_MAG_WATER_ICEMISSILE, SI_MAG_WIND_SWORDWIND, SI_MER_ONE_BLINDSIDE,
+    SI_MER_ONE_BLOODYSTRIKE, SI_MER_ONE_KEENWHEEL, SI_MER_ONE_SPLMASH, SI_MER_SUP_AXEMASTER,
+    SI_MER_SUP_BLAZINGSWORD, SI_MER_SUP_SMITEAXE, SI_MER_SUP_SWORDMASTER, SI_PSY_NLG_CRUCIOSPELL,
+    SI_PSY_NLG_DEMONOLGY, SI_PSY_PSY_PSYCHICBOMB, SI_PSY_PSY_SPRITBOMB, SI_RAG_BOW_FLAMEARROW,
+    SI_RAG_BOW_ICEARROW, SI_RAG_BOW_PIRCINGARROW, SI_RAG_BOW_POISONARROW, SI_RAG_BOW_SILENTARROW,
+    SI_RAG_BOW_TRIPLESHOT, SI_RAG_SUP_FASTATTACK, SI_RAG_SUP_NATURE, SI_RIN_SUP_HOLYGUARD,
     SI_RIN_SUP_PROTECT, SI_RIN_SUP_SPIRITUREFORTUNE, SI_VAG_ONE_BRANDISH, SI_VAG_ONE_CLEANHIT,
     SI_VAG_ONE_OVERCUTTER,
 };
@@ -63,22 +72,147 @@ const MAGICIAN: &[(u32, u32)] = &[
 /// The fist (Tamping Hole 20, Burst Crack 28).
 const FIST: &[(u32, u32)] = &[(SI_ASS_KNU_BURSTCRACK, 28), (SI_ASS_KNU_TAMPINGHOLE, 20)];
 
-/// The attack skills for the weapon in hand: a Ranger's bow has its own, else those of [`attack_skills`].
+// The second jobs (level 60, v6 `propSkill.txt`: `dwReqDisLV`, `dwHanded`, `dwLinkKind`). Single-target attacks only (`dwExeTarget`
+// 17 melee, 14 at range); the areas (Psychic Wall, Thunder Strike, Meteo Shower, ...) and the debuffs (Holy Cross, Satanolgy)
+// later. Each ends with its first job's list: those work on (none of them asks for a hand count).
+
+/// Knight with a two-handed sword (every Knight skill needs two hands): Power Swing 75, Earth Divider 65, Charge 60.
+const KNIGHT_SWORD: &[(u32, u32)] = &[
+    (SI_KNT_TWO_POWERSWING, 75),
+    (SI_KNT_TWOSW_EARTHDIVIDER, 65),
+    (SI_KNT_TWOSW_CHARGE, 60),
+    (SI_MER_ONE_BLINDSIDE, 24),
+    (SI_MER_ONE_BLOODYSTRIKE, 20),
+    (SI_MER_ONE_KEENWHEEL, 18),
+    (SI_MER_ONE_SPLMASH, 15),
+];
+/// Knight with a two-handed axe: Power Swing 75, Power Stump 65, Pain Dealer 60.
+const KNIGHT_AXE: &[(u32, u32)] = &[
+    (SI_KNT_TWO_POWERSWING, 75),
+    (SI_KNT_TWOAX_POWERSTUMP, 65),
+    (SI_KNT_TWOAX_PAINDEALER, 60),
+    (SI_MER_ONE_BLINDSIDE, 24),
+    (SI_MER_ONE_BLOODYSTRIKE, 20),
+    (SI_MER_ONE_KEENWHEEL, 18),
+    (SI_MER_ONE_SPLMASH, 15),
+];
+/// Blade with two swords (every Blade skill needs both hands full): Cross Strike 75, Sonic Blade 70, Blade Dance 65, Armor
+/// Penetrate 62, Silent Strike 60.
+const BLADE_SWORD: &[(u32, u32)] = &[
+    (SI_BLD_DOUBLE_CROSSSTRIKE, 75),
+    (SI_BLD_DOUBLE_SONICBLADE, 70),
+    (SI_BLD_DOUBLESW_BLADEDANCE, 65),
+    (SI_BLD_DOUBLE_ARMORPENETRATE, 62),
+    (SI_BLD_DOUBLESW_SILENTSTRIKE, 60),
+    (SI_MER_ONE_BLINDSIDE, 24),
+    (SI_MER_ONE_BLOODYSTRIKE, 20),
+    (SI_MER_ONE_KEENWHEEL, 18),
+    (SI_MER_ONE_SPLMASH, 15),
+];
+/// Blade with an axe in the right hand: Cross Strike 75, Sonic Blade 70, Hawk Attack 65, Armor Penetrate 62, Spring Attack 60.
+const BLADE_AXE: &[(u32, u32)] = &[
+    (SI_BLD_DOUBLE_CROSSSTRIKE, 75),
+    (SI_BLD_DOUBLE_SONICBLADE, 70),
+    (SI_BLD_DOUBLEAX_HAWKATTACK, 65),
+    (SI_BLD_DOUBLE_ARMORPENETRATE, 62),
+    (SI_BLD_DOUBLEAX_SPRINGATTACK, 60),
+    (SI_MER_ONE_BLINDSIDE, 24),
+    (SI_MER_ONE_BLOODYSTRIKE, 20),
+    (SI_MER_ONE_KEENWHEEL, 18),
+    (SI_MER_ONE_SPLMASH, 15),
+];
+/// Jester (yoyo): Vatal Stab 80, Back Step 70 (Hit of Penya 75 is left out: it pays with penya).
+const JESTER: &[(u32, u32)] = &[
+    (SI_JST_YOYO_VATALSTAB, 80),
+    (SI_JST_YOYO_BACKSTAB, 70),
+    (SI_ACR_YOYO_CROSSLINE, 30),
+    (SI_ACR_SUP_SLOWSTEP, 15),
+];
+/// Ranger (bow, arrows): Triple Shot 80, Silent Arrow 75, Piercing Arrow 70, Flame / Ice / Poison Arrow 60.
+const RANGER_BOW: &[(u32, u32)] = &[
+    (SI_RAG_BOW_TRIPLESHOT, 80),
+    (SI_RAG_BOW_SILENTARROW, 75),
+    (SI_RAG_BOW_PIRCINGARROW, 70),
+    (SI_RAG_BOW_FLAMEARROW, 60),
+    (SI_RAG_BOW_ICEARROW, 60),
+    (SI_RAG_BOW_POISONARROW, 60),
+    (SI_ACR_BOW_AIMEDSHOT, 35),
+    (SI_ACR_BOW_SILENTSHOT, 30),
+    (SI_ACR_BOW_JUNKBOW, 15),
+];
+/// Psykeeper (wand): Spirit Bomb 65, Psychic Bomb 60, Demonolgy 60.
+const PSYKEEPER: &[(u32, u32)] = &[
+    (SI_PSY_PSY_SPRITBOMB, 65),
+    (SI_PSY_PSY_PSYCHICBOMB, 60),
+    (SI_PSY_NLG_DEMONOLGY, 60),
+    (SI_MAG_WATER_ICEMISSILE, 20),
+    (SI_MAG_WIND_SWORDWIND, 20),
+    (SI_MAG_FIRE_BOOMERANG, 18),
+    (SI_MAG_ELECTRICITY_LIGHTINGBALL, 18),
+    (SI_MAG_EARTH_SPIKESTONE, 18),
+    (SI_MAG_MAG_MENTALSTRIKE, 15),
+];
+/// Elementor (staff): Iceshark, Firebird, Stone Spear 60.
+const ELEMENTOR: &[(u32, u32)] = &[
+    (SI_ELE_WATER_ICESHARK, 60),
+    (SI_ELE_FIRE_FIREBIRD, 60),
+    (SI_ELE_EARTH_STONESPEAR, 60),
+    (SI_MAG_WATER_ICEMISSILE, 20),
+    (SI_MAG_WIND_SWORDWIND, 20),
+    (SI_MAG_FIRE_BOOMERANG, 18),
+    (SI_MAG_ELECTRICITY_LIGHTINGBALL, 18),
+    (SI_MAG_EARTH_SPIKESTONE, 18),
+    (SI_MAG_MAG_MENTALSTRIKE, 15),
+];
+/// Billposter (knuckles): Sonichand 75, Piercing Serpent 70, Blood Fist 65, Belial Smeshing 60 (the poster skills: with the posters).
+const BILLPOSTER: &[(u32, u32)] = &[
+    (SI_BIL_KNU_SONICHAND, 75),
+    (SI_BIL_KNU_PIERCINGSERPENT, 70),
+    (SI_BIL_KNU_BLOODFIST, 65),
+    (SI_BIL_KNU_BELIALSMESHING, 60),
+    (SI_ASS_KNU_BURSTCRACK, 28),
+    (SI_ASS_KNU_TAMPINGHOLE, 20),
+];
+
+/// The attack skills for the weapon in hand: a Ranger's bow has its own, a Knight's and a Blade's sword or axe theirs, else those
+/// of [`attack_skills`].
 pub fn attack_skills_with(
     job: u32,
     a: Archetype,
     held_kind3: Option<u32>,
 ) -> &'static [(u32, u32)] {
-    if job != JOB_VAGRANT && a == Archetype::Ranger && held_kind3 == Some(IK3_BOW) {
-        return BOW;
+    let pro = super::jobs::is_pro(job);
+    match (a, held_kind3) {
+        (Archetype::Ranger, Some(IK3_BOW)) if job != JOB_VAGRANT => {
+            if pro {
+                RANGER_BOW
+            } else {
+                BOW
+            }
+        }
+        (Archetype::Knight, Some(IK3_AXE)) if pro => KNIGHT_AXE,
+        (Archetype::Blade, Some(IK3_AXE)) if pro => BLADE_AXE,
+        _ => attack_skills(job, a),
     }
-    attack_skills(job, a)
 }
 
-/// The attack skills of a bot of `job` and archetype `a`, best first, with the level each needs (a Ranger's before its bow).
+/// The attack skills of a bot of `job` and archetype `a`, best first, with the level each needs (a Ranger's before its bow; a
+/// Knight's and a Blade's with a sword).
 pub fn attack_skills(job: u32, a: Archetype) -> &'static [(u32, u32)] {
     if job == JOB_VAGRANT {
         return VAGRANT;
+    }
+    if super::jobs::is_pro(job) {
+        return match a {
+            Archetype::Knight => KNIGHT_SWORD,
+            Archetype::Blade => BLADE_SWORD,
+            Archetype::Jester => JESTER,
+            Archetype::Ranger => YOYO,
+            Archetype::Psykeeper => PSYKEEPER,
+            Archetype::Elementor => ELEMENTOR,
+            Archetype::Billposter => BILLPOSTER,
+            Archetype::Ringmaster | Archetype::FullAssist => &[],
+        };
     }
     match a {
         Archetype::Blade | Archetype::Knight => MERCENARY,
@@ -172,11 +306,12 @@ const MERCENARY_BUFFS: &[Buff] = &[
 ];
 /// The Acrobat line (Ranger, Jester): the weapon's mastery 20 (not Fast Walker: a 15 s sprint, measured 2026-12-06, recast before
 /// every fight); Jester Enchant Poison 60 (one enchant: they
-/// replace each other); Ranger Fast Shot 65, Nature 70.
+/// replace each other), Critical Swing 65 (a self buff, `dwExeTarget` 1); Ranger Fast Shot 65, Nature 70.
 const ACROBAT_BUFFS: &[Buff] = &[
     (SI_ACR_SUP_YOYOMASTER, 20, Some(IK3_YOYO)),
     (SI_ACR_SUP_BOWMASTER, 20, Some(IK3_BOW)),
     (SI_JST_SUP_POISON, 60, Some(IK3_YOYO)),
+    (SI_JST_YOYO_CRITICALSWING, 65, Some(IK3_YOYO)),
     (SI_RAG_SUP_FASTATTACK, 65, Some(IK3_BOW)),
     (SI_RAG_SUP_NATURE, 70, None),
 ];

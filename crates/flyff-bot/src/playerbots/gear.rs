@@ -6,6 +6,7 @@ use super::names::Archetype;
 use crate::bot::Bot;
 use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
+use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
 use flyff_common::defs::itemkind::{
     IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_ARROW, IK3_AXE, IK3_BOOTS,
     IK3_BOW, IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF,
@@ -13,6 +14,8 @@ use flyff_common::defs::itemkind::{
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 
+/// `PARTS_LWEAPON`: a Blade's second weapon.
+pub const PARTS_LWEAPON: u32 = 9;
 /// `PARTS_RWEAPON`.
 pub const PARTS_RWEAPON: u32 = 10;
 /// `PARTS_SHIELD`.
@@ -103,12 +106,16 @@ pub fn drink_for(b: &Bot, pool: Pool, missing: i32) -> Option<u32> {
 /// The weapons a bot fights with: a vagrant a sword or an axe; after the job change its archetype's (Blade and Knight a sword or
 /// an axe; Ranger a bow (the Wooden Bow from 15, Flaris's weapon shop; the arrows from a general store, the user 2026-12-06), the
 /// yoyo of its job change until it has one; Jester a yoyo; Psykeeper a wand, Elementor a staff; Billposter knuckles, Ringmaster and
-/// Full Assist a stick).
-fn weapon_of(job: u32, a: Archetype, kind3: u32) -> bool {
+/// Full Assist a stick). After the second job (the user, 2026-12-07) a Knight's sword or axe is two-handed (every Knight skill
+/// needs two hands) and a Blade's one-handed, one in each hand (every Blade skill needs both: [`blade_hands`]).
+fn weapon_of(job: u32, a: Archetype, kind3: u32, handed: Option<u32>) -> bool {
     if job == JOB_VAGRANT {
         return matches!(kind3, IK3_SWD | IK3_AXE);
     }
+    let pro = super::jobs::is_pro(job);
     match a {
+        Archetype::Knight if pro => matches!(kind3, IK3_SWD | IK3_AXE) && handed == Some(HD_TWO),
+        Archetype::Blade if pro => matches!(kind3, IK3_SWD | IK3_AXE) && handed == Some(HD_ONE),
         Archetype::Blade | Archetype::Knight => matches!(kind3, IK3_SWD | IK3_AXE),
         Archetype::Ranger => matches!(kind3, IK3_BOW | IK3_YOYO),
         Archetype::Jester => kind3 == IK3_YOYO,
@@ -119,10 +126,16 @@ fn weapon_of(job: u32, a: Archetype, kind3: u32) -> bool {
     }
 }
 
+/// A shield beside the weapon: the shield builds ([`Archetype::shield`]), a Knight only until its second job (two hands then).
+fn wears_shield(job: u32, a: Archetype) -> bool {
+    a.shield() && !(a == Archetype::Knight && super::jobs::is_pro(job))
+}
+
 /// The gear a bot wears: its weapon, a shield for the shield builds, and armour (helmet, suit, gauntlets, boots).
-fn is_gear(job: u32, a: Archetype, kind2: u32, kind3: u32, part: u32) -> bool {
-    (part == PARTS_RWEAPON && weapon_of(job, a, kind3))
-        || (part == PARTS_SHIELD && kind3 == IK3_SHIELD && a.shield())
+fn is_gear(job: u32, a: Archetype, row: &crate::bot::assets::ItemRow, part: u32) -> bool {
+    let (kind2, kind3) = (row.kind2, row.kind3);
+    (part == PARTS_RWEAPON && weapon_of(job, a, kind3, row.handed))
+        || (part == PARTS_SHIELD && kind3 == IK3_SHIELD && wears_shield(job, a))
         || (part == PARTS_BULLET && kind3 == IK3_ARROW && a == Archetype::Ranger)
         || (matches!(kind2, IK2_ARMOR | IK2_ARMORETC)
             && matches!(kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS))
@@ -204,21 +217,58 @@ pub fn wearable(
     archetype: Archetype,
 ) -> Option<u32> {
     let part = row.parts?;
-    (is_gear(job, archetype, row.kind2, row.kind3, part)
+    // a second job also wears its first job's items (`IsInteriorityJob`)
+    let expert = flyff_rules::jobs::expert_of(i32::try_from(job).unwrap_or(-1))
+        .and_then(|e| u32::try_from(e).ok());
+    (is_gear(job, archetype, row, part)
         && !row.limit_level.is_some_and(|l| l > level)
-        && !row.job.is_some_and(|j| j != 0 && j != job)
+        && !row
+            .job
+            .is_some_and(|j| j != 0 && j != job && Some(j) != expert)
         && (row.sex == NONE || row.sex == sex))
         .then_some(part)
 }
 
-/// The [`score`] of what the bot wears in `part` (a weapon of another job counts as nothing).
-pub fn worn_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u64> {
+/// A Blade after its second job fights with a weapon in each hand.
+pub fn blade_hands(job: u32, a: Archetype) -> bool {
+    a == Archetype::Blade && super::jobs::is_pro(job)
+}
+
+/// The [`score`] of the weapon worn in `part` (`PARTS_RWEAPON` or `PARTS_LWEAPON`; one of another job counts as nothing).
+fn hand_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u64> {
     b.items
         .equipped_at(part)
         .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
         // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
-        .filter(|w| part != PARTS_RWEAPON || weapon_of(job, archetype, w.kind3))
+        .filter(|w| weapon_of(job, archetype, w.kind3, w.handed))
         .map(|w| score(w, archetype))
+}
+
+/// The [`score`] of what the bot wears in `part` (a weapon of another job counts as nothing). A Blade's weapon is the weaker of
+/// its two hands, nothing while one is empty: a new sword replaces that one ([`blade_right_first`]).
+pub fn worn_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u64> {
+    if part == PARTS_RWEAPON {
+        let right = hand_ability(b, PARTS_RWEAPON, job, archetype);
+        if blade_hands(job, archetype) {
+            return right
+                .zip(hand_ability(b, PARTS_LWEAPON, job, archetype))
+                .map(|(r, l)| r.min(l));
+        }
+        return right;
+    }
+    b.items
+        .equipped_at(part)
+        .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
+        .map(|w| score(w, archetype))
+}
+
+/// A Blade's new weapon goes to its left hand while the right holds a one-handed one (the server's `equip_target`); when the right
+/// one is the weaker, it comes off first: the left one moves over and the new one takes the left hand.
+pub fn blade_right_first(b: &Bot, job: u32, archetype: Archetype) -> bool {
+    blade_hands(job, archetype)
+        && hand_ability(b, PARTS_RWEAPON, job, archetype)
+            .zip(hand_ability(b, PARTS_LWEAPON, job, archetype))
+            .is_some_and(|(r, l)| r < l)
 }
 
 /// The bag items worth wearing now, at most one per part: gear the bot may wear ([`wearable`]) whose attack or defence minimum

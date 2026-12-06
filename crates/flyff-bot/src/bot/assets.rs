@@ -179,6 +179,8 @@ pub struct ItemRow {
     pub sex: u32,
     /// `dwAbilityMin` (the attack / defence minimum of gear).
     pub ability_min: u32,
+    /// `dwHanded` of a weapon (`HD_ONE`, `HD_TWO`; `None`: not given).
+    pub handed: Option<u32>,
     /// `dwCost`, the base price (`u32::MAX` = `NULL_ID`: the item cannot be priced).
     pub cost: u32,
     /// The HP a food or potion restores (`adj_param_val[0]` when `dest_param[0]` is `DST_HP`), else 0.
@@ -541,6 +543,7 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
     );
     // older bundles may lack the column: either sex
     let sex_col = c("item_sex").ok();
+    let handed_col = c("handed").ok();
     // `NULL_ID` as the bundle carries it
     let opt = |v: u32| (v != u32::MAX).then_some(v);
     // the first element of an array cell
@@ -568,6 +571,7 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
             limit_level: opt(u32_of(g(lvl))),
             sex: sex_col.map_or(u32::MAX, |i| u32_of(g(i))),
             ability_min: u32_of(g(amin)),
+            handed: handed_col.and_then(|i| opt(u32_of(g(i)))),
             cost: u32_of(g(cost)),
             hp_recovery: restores(flyff_common::defs::attribute::DST_HP),
             mp_recovery: restores(flyff_common::defs::attribute::DST_MP),
