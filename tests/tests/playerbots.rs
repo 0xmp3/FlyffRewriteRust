@@ -45,6 +45,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         level_spread: 0,
         band: 0,
         start_gold,
+        kit_level: 0,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),
@@ -522,6 +523,7 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             level_spread: 0,
             band: 0,
             start_gold: 0,
+            kit_level: 0,
             gating: Gating {
                 radius: 300.0,
                 logout_after: Duration::from_secs(5),
@@ -725,6 +727,7 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
             start_gold: 0,
+            kit_level: 0,
             gating: Gating {
                 radius: 300.0,
                 logout_after: Duration::from_secs(10),
@@ -817,6 +820,8 @@ fn level_sweep() {
         env("FLYFF_SWEEP_SECS", 600),
     );
     let band = env("FLYFF_SWEEP_BAND", 3) as u32;
+    // session 44: the high-level kit from this level (0: off, the baseline of 2026-12-08)
+    let kit = env("FLYFF_SWEEP_KIT", 70) as u32;
     let exp_rate: f64 = std::env::var("FLYFF_SWEEP_EXP")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -870,6 +875,7 @@ fn level_sweep() {
         level_spread: top,
         band,
         start_gold: 1_000_000,
+        kit_level: kit,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),
@@ -882,7 +888,9 @@ fn level_sweep() {
         store_path: None,
     })
     .unwrap();
-    println!("level sweep: {n} bots spread to {top}, EXP x{exp_rate}, band {band}, {secs} s");
+    println!(
+        "level sweep: {n} bots spread to {top}, EXP x{exp_rate}, band {band}, kit from {kit}, {secs} s"
+    );
     let s = std::sync::Arc::clone(&h.stats);
     let b = &s.brain;
     let c = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
@@ -1033,17 +1041,43 @@ fn level_sweep() {
     }
     println!("failed fights by monster (all, of those swung at with no hit): {by_monster:?}");
     // by archetype, levels 70 and up: the damage a second of fighting
-    let mut by: BTreeMap<String, (u32, f64)> = BTreeMap::new();
+    // (bots, damage a second summed, kills, deaths, failed fights)
+    let mut by: BTreeMap<String, (u32, f64, u64, u64, u64)> = BTreeMap::new();
     for (_, t) in tally.iter().filter(|(_, t)| t.level >= 70 && t.frames > 0) {
         let e = by
             .entry(t.archetype.map_or_else(String::new, |a| format!("{a:?}")))
             .or_default();
         e.0 += 1;
         e.1 += per_s(t);
+        e.2 += t.kills;
+        e.3 += t.deaths;
+        e.4 += t.failed;
     }
-    println!("damage a second of fighting at 70+, by archetype (bots, mean):");
-    for (k, (n, sum)) in &by {
-        println!("  {k:24} {n:2} {:7.1}", sum / f64::from(*n));
+    println!(
+        "damage a second of fighting at 70+, by archetype (bots, mean dmg/s, kills, deaths, failed fights):"
+    );
+    for (k, (n, sum, kills, deaths, failed)) in &by {
+        println!(
+            "  {k:24} {n:2} {:7.1} {kills:5} {deaths:4} {failed:4}",
+            sum / f64::from(*n)
+        );
+    }
+    // the same by band of 10 levels (70-79 .. 110-120)
+    let mut bands: BTreeMap<u32, (u32, f64, u64, u64)> = BTreeMap::new();
+    for (_, t) in tally.iter().filter(|(_, t)| t.level >= 70 && t.frames > 0) {
+        let e = bands.entry((t.level.min(119) / 10) * 10).or_default();
+        e.0 += 1;
+        e.1 += per_s(t);
+        e.2 += t.kills;
+        e.3 += t.deaths;
+    }
+    println!("kits granted {}, pieces {}", c(&b.kits), c(&b.kit_pieces));
+    println!("at 70+ by ten of levels (bots, mean dmg/s, kills, deaths):");
+    for (l, (n, sum, kills, deaths)) in &bands {
+        println!(
+            "  {l:3} {n:2} {:7.1} {kills:5} {deaths:4}",
+            sum / f64::from(*n)
+        );
     }
     let no_ground: Vec<_> = roster
         .iter()
@@ -1196,6 +1230,7 @@ async fn town(opts: TestServerOptions) -> Result<()> {
             level_spread: 0,
             band: 0,
             start_gold: 0,
+            kit_level: 0,
             gating: Gating {
                 radius: 300.0,
                 logout_after: Duration::from_secs(5),

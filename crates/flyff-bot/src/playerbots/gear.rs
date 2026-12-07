@@ -8,9 +8,10 @@ use crate::bot::actions::combat::AttackOpts;
 use crate::bot::items::MirrorItem;
 use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
 use flyff_common::defs::itemkind::{
-    IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_ARROW, IK3_AXE, IK3_BCHARM,
-    IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_GAUNTLET, IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_RCHARM,
-    IK3_SHIELD, IK3_STAFF, IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
+    IK1_WEAPON, IK2_ARMOR, IK2_ARMORETC, IK2_FOOD, IK2_JEWELRY, IK2_POTION, IK2_REFRESHER,
+    IK3_ARROW, IK3_AXE, IK3_BCHARM, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_EARRING, IK3_GAUNTLET,
+    IK3_HELMET, IK3_KNUCKLEHAMMER, IK3_NECKLACE, IK3_RCHARM, IK3_RING, IK3_SHIELD, IK3_STAFF,
+    IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 
@@ -22,6 +23,12 @@ pub const PARTS_RWEAPON: u32 = 10;
 const PARTS_SHIELD: u32 = 11;
 /// `PARTS_BULLET`: the arrows of a bow.
 pub const PARTS_BULLET: u32 = 25;
+/// `PARTS_RING1` (the second ring is `+ 1`).
+pub const PARTS_RING1: u32 = 20;
+/// `PARTS_EARRING1` (the second earring is `+ 1`).
+pub const PARTS_EARRING1: u32 = 22;
+/// `PARTS_NECKLACE1`.
+pub const PARTS_NECKLACE1: u32 = 19;
 
 /// The bag items that restore HP (food, potions): `(obj_id, hp, count)`, the smallest heal first.
 pub fn heals(b: &Bot) -> Vec<(u32, i32, i64)> {
@@ -145,6 +152,33 @@ fn is_gear(job: u32, a: Archetype, row: &crate::bot::assets::ItemRow, part: u32)
         || (part == PARTS_BULLET && ammo_kind(job, a) == Some(kind3))
         || (matches!(kind2, IK2_ARMOR | IK2_ARMORETC)
             && matches!(kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS))
+        || is_jewel(row)
+}
+
+/// A ring, earring or necklace (the playerbots' kit, session 44: worn like armour).
+pub fn is_jewel(row: &crate::bot::assets::ItemRow) -> bool {
+    row.kind2 == IK2_JEWELRY && matches!(row.kind3, IK3_RING | IK3_EARRING | IK3_NECKLACE)
+}
+
+/// An armour piece of the `+N` set bonus (`IsSetItemPart`: helmet, suit, gauntlets, boots).
+pub fn is_set_part(row: &crate::bot::assets::ItemRow) -> bool {
+    matches!(row.kind3, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS)
+}
+
+/// The `+N` set bonus level of what the bot wears (`GetSetItem`): the lowest upgrade of the four set parts when all four are
+/// worn, else 0 (`expTable.inc` `Setitem`: +3 and up give hit rate, block, HP and magic).
+pub fn armor_set_level(b: &Bot) -> i32 {
+    let ups: Vec<i32> = b
+        .items
+        .equipped()
+        .into_iter()
+        .filter(|(_, it)| b.shared.item(it.item_id()).is_some_and(is_set_part))
+        .map(|(_, it)| it.elem.ability_option)
+        .collect();
+    if ups.len() < 4 {
+        return 0;
+    }
+    ups.into_iter().min().unwrap_or(0)
 }
 
 /// The `dwItemKind3` of the weapon the bot holds.
@@ -171,7 +205,7 @@ pub fn fight_weapon(b: &Bot, a: Archetype) -> Option<u32> {
         .into_iter()
         .filter_map(|(_, it)| {
             let r = b.shared.item(it.item_id())?;
-            (r.kind1 == flyff_common::defs::itemkind::IK1_WEAPON
+            (r.kind1 == IK1_WEAPON
                 && fights_with(job, a, r.kind3)
                 && r.limit_level.is_none_or(|l| l <= b.fight().vitals.level))
             .then_some((r.limit_level.unwrap_or(0), it.obj_id()))
@@ -186,9 +220,9 @@ pub fn bag_weapon(b: &Bot, kind3: u32) -> Option<u32> {
         .bag()
         .into_iter()
         .find(|(_, it)| {
-            b.shared.item(it.item_id()).is_some_and(|r| {
-                r.kind3 == kind3 && r.kind1 == flyff_common::defs::itemkind::IK1_WEAPON
-            })
+            b.shared
+                .item(it.item_id())
+                .is_some_and(|r| r.kind3 == kind3 && r.kind1 == IK1_WEAPON)
         })
         .map(|(_, it)| it.obj_id())
 }
@@ -249,8 +283,40 @@ pub fn attack_opts(b: &Bot) -> AttackOpts {
 /// How good gear is, to compare: its attack or defence minimum, with a Ranger's bow above any yoyo (the yoyo is only the stand-in
 /// until the bow).
 pub fn score(row: &crate::bot::assets::ItemRow, archetype: Archetype) -> u64 {
+    score_up(row, 0, archetype)
+}
+
+/// The percent an upgrade adds to a weapon (`expTable.inc` `expUpitem`, January 2006, the `IK1_WEAPON` column).
+const UP_WEAPON: [u64; 11] = [0, 2, 4, 6, 8, 10, 13, 16, 19, 21, 24];
+/// ... and to armour (helmet, suit, gauntlets, boots and shield are the same).
+const UP_ARMOR: [u64; 11] = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
+
+/// [`score`] of an item upgraded to `+upgrade` (session 44: a granted +6 suit is not given up for a +0 one of a few levels more):
+/// the minimum times the upgrade's percent plus its flat bonus (`GetItemMultiplier`, `pow(opt, 1.5)`). A jewel scores by its
+/// level and then its value (v6 jewels carry their "+N" in the item).
+pub fn score_up(row: &crate::bot::assets::ItemRow, upgrade: i32, archetype: Archetype) -> u64 {
+    if is_jewel(row) {
+        return u64::from(row.limit_level.unwrap_or(0)) * 10_000
+            + u64::try_from(row.dst1.1.max(0)).unwrap_or(0);
+    }
     let rank = u64::from(archetype == Archetype::Ranger && row.kind3 == IK3_BOW);
-    (rank << 32) | u64::from(row.ability_min)
+    let opt = usize::try_from(upgrade.clamp(0, 10)).unwrap_or(0);
+    let pct = if row.kind1 == IK1_WEAPON {
+        UP_WEAPON[opt]
+    } else {
+        UP_ARMOR[opt]
+    };
+    let flat = u64::try_from(flyff_rules::stats::upgrade_flat(upgrade.clamp(0, 10))).unwrap_or(0);
+    let v =
+        u64::from(row.ability_min) * (100 + pct) / 100 + if row.ability_min > 0 { flat } else { 0 };
+    (rank << 32) | v
+}
+
+/// [`score_up`] of an item the bot has.
+pub fn item_score(b: &Bot, it: &MirrorItem, archetype: Archetype) -> Option<u64> {
+    b.shared
+        .item(it.item_id())
+        .map(|r| score_up(r, it.elem.ability_option, archetype))
 }
 
 /// `dwItemSex` / `dwItemJob` as the bundle carries "none".
@@ -285,12 +351,11 @@ pub fn blade_hands(job: u32, a: Archetype) -> bool {
 
 /// The [`score`] of the weapon worn in `part` (`PARTS_RWEAPON` or `PARTS_LWEAPON`; one of another job counts as nothing).
 fn hand_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Option<u64> {
-    b.items
-        .equipped_at(part)
-        .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
-        // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
-        .filter(|w| weapon_of(job, archetype, w.kind3, w.handed))
-        .map(|w| score(w, archetype))
+    let w: &MirrorItem = b.items.equipped_at(part)?;
+    let row = b.shared.item(w.item_id())?;
+    // a weapon of another job (the vagrant's sword in a magician's hand) counts as nothing
+    weapon_of(job, archetype, row.kind3, row.handed)
+        .then(|| score_up(row, w.elem.ability_option, archetype))
 }
 
 /// The [`score`] of what the bot wears in `part` (a weapon of another job counts as nothing). A Blade's weapon is the weaker of
@@ -305,10 +370,16 @@ pub fn worn_ability(b: &Bot, part: u32, job: u32, archetype: Archetype) -> Optio
         }
         return right;
     }
-    b.items
-        .equipped_at(part)
-        .and_then(|w: &MirrorItem| b.shared.item(w.item_id()))
-        .map(|w| score(w, archetype))
+    let worn = |part: u32| {
+        b.items
+            .equipped_at(part)
+            .and_then(|w: &MirrorItem| item_score(b, w, archetype))
+    };
+    // two rings, two earrings: the weaker one, nothing while one slot is free
+    if part == PARTS_RING1 || part == PARTS_EARRING1 {
+        return worn(part).zip(worn(part + 1)).map(|(a, b)| a.min(b));
+    }
+    worn(part)
 }
 
 /// A Blade's new weapon goes to its left hand while the right holds a one-handed one (the server's `equip_target`); when the right
@@ -341,8 +412,13 @@ pub fn upgrades(
         let Some(part) = wearable(row, level, sex, job, archetype) else {
             continue;
         };
-        let s = score(row, archetype);
+        let s = score_up(row, it.elem.ability_option, archetype);
         if worn_ability(b, part, job, archetype).is_some_and(|w| w >= s) {
+            continue;
+        }
+        // a piece below the worn set's `+N` would break its bonus: not better (session 44)
+        let set_n = armor_set_level(b);
+        if is_set_part(row) && set_n >= 3 && it.elem.ability_option < set_n {
             continue;
         }
         // a bow is put on only with arrows to shoot

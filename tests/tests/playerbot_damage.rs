@@ -131,6 +131,7 @@ async fn play(a: Archetype, job: &str, level: u32) -> Result<f64> {
         AtomicBool::new(false),
     );
     let wits = Wits {
+        kit_level: 0,
         map: &map,
         claims: &claims,
         stats: &stats,

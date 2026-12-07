@@ -340,9 +340,20 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
             IK1_WEAPON | IK1_ARMOR if row.kind2 != IK2_CLOTH => {
                 match gear::wearable(row, me.level, me.sex, me.job, me.archetype) {
                     // an upgrade waiting to be put on is kept
+                    Some(part) => {
+                        gear::worn_ability(b, part, me.job, me.archetype).is_some_and(|w| {
+                            w >= gear::score_up(row, it.elem.ability_option, me.archetype)
+                        })
+                    }
+                    None => true,
+                }
+            }
+            // a jewel waiting to be put on is kept (the kit, session 44)
+            IK1_GENERAL if gear::is_jewel(row) => {
+                match gear::wearable(row, me.level, me.sex, me.job, me.archetype) {
                     Some(part) => gear::worn_ability(b, part, me.job, me.archetype)
                         .is_some_and(|w| w >= gear::score(row, me.archetype)),
-                    None => true,
+                    None => tight,
                 }
             }
             IK1_GENERAL => {

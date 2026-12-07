@@ -104,6 +104,7 @@ async fn look() -> Result<()> {
         Arc::new(AtomicBool::new(false)),
     );
     let wits = Wits {
+        kit_level: 0,
         map: &map,
         claims: &claims,
         stats: &stats,
@@ -242,6 +243,7 @@ async fn stranded() -> Result<()> {
         Arc::new(AtomicBool::new(false)),
     );
     let wits = Wits {
+        kit_level: 0,
         map: &map,
         claims: &claims,
         stats: &stats,

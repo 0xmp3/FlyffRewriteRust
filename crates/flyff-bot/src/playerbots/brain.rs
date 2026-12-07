@@ -84,6 +84,8 @@ pub struct Wits<'a> {
     pub shops: Option<&'a super::shop::ShopAccess>,
     /// The invite rules of the level bands ([`super::band::answer`]); `None`: every invitation is accepted as it comes.
     pub party_rules: Option<super::band::PartyRules<'a>>,
+    /// `bots.kit_level`: from this level the bot is granted its kit ([`super::kit`]; 0: never). Needs [`Wits::shops`] (the admin).
+    pub kit_level: u32,
 }
 
 /// What one bot's fights sent and what landed ([`BrainStats::tally`]).
@@ -113,6 +115,8 @@ pub struct Tally {
     pub damage: u64,
     /// Frames its fights took.
     pub frames: u64,
+    /// Its deaths (the level-sweep's deaths by class; session 44).
+    pub deaths: u64,
 }
 
 /// A fight that ended stuck or timed out ([`BrainStats::failed_fights`]).
@@ -459,6 +463,10 @@ pub struct BrainStats {
     pub kills: AtomicU64,
     /// Deaths.
     pub deaths: AtomicU64,
+    /// Kit grants with pieces ([`super::kit`]; a top-up of penya alone is not counted) and the pieces they gave.
+    pub kits: AtomicU64,
+    /// ...
+    pub kit_pieces: AtomicU64,
     /// Levels gained.
     pub levels: AtomicU64,
     /// Stat points spent.
@@ -802,6 +810,8 @@ pub async fn grind(
         bot_edit(b, sa, "unlock_skills").await?;
         bot_edit(b, sa, "free_casting").await?;
     }
+    // the kit of its level ([`super::kit`]): looked at once at the start and at each level-up
+    let mut kit_due = true;
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
         let seen = monsters_in_view(b);
@@ -813,6 +823,7 @@ pub async fn grind(
                 .fetch_add(u64::from(v.level - level), Ordering::Relaxed);
             level = v.level;
             status.level = level;
+            kit_due = true;
             if let Some(sa) = w.shops
                 && !v.dead
             {
@@ -833,6 +844,15 @@ pub async fn grind(
                 || (super::jobs::is_expert(job) && level >= super::jobs::SECOND_JOB_LEVEL))
         {
             return Ok(GrindEnd::JobChange);
+        }
+        if kit_due && !v.dead {
+            kit_due = false;
+            if let Some(sa) = w.shops
+                && w.kit_level > 0
+                && level >= w.kit_level
+            {
+                grant_kit(b, sa, &p, job, level, w.kit_level, stats).await?;
+            }
         }
         let bosses: Vec<Vec3> = seen
             .iter()
@@ -871,6 +891,12 @@ pub async fn grind(
         // teleported back to you instead of a walk back")
         if v.dead {
             bump(&stats.deaths);
+            if let Ok(mut t) = stats.tally.lock() {
+                let e = t.entry(me).or_default();
+                e.archetype = Some(p.archetype);
+                e.level = level;
+                e.deaths += 1;
+            }
             let offers = b.resurrection_offers();
             let lead_at = party.last_seen().filter(|_| super::party::in_party(b));
             let world = world_id(b);
@@ -1548,6 +1574,59 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
             r = &mut call => {
                 if let Err(e) = r {
                     tracing::debug!(target: "playerbots", "{}: no {what}: {e:#}", b.me().name);
+                }
+                return Ok(());
+            }
+            r = b.run_frames(4) => r?,
+        }
+    }
+    Ok(())
+}
+
+/// Grants the pieces of the bot's kit it has not got ([`super::kit::missing`]) and tops up its penya, the bot playing on while the
+/// call waits. Not when the bag has no room for them all (the next level-up asks again; the shop trips sell the old gear).
+async fn grant_kit(
+    b: &mut Bot,
+    sa: &super::shop::ShopAccess,
+    p: &Personality,
+    job: u32,
+    level: u32,
+    from: u32,
+    stats: &BrainStats,
+) -> Result<(), BotError> {
+    let me = b.me().id_player;
+    let kit = {
+        let rows: Vec<&crate::bot::assets::ItemRow> = b.shared.items().collect();
+        // the character's own sex (a stored personality's may differ from an older character's)
+        let p = Personality {
+            sex: b.config().character.sex,
+            ..*p
+        };
+        super::kit::kit(&rows, &p, job, level, u64::from(me), from)
+    };
+    let missing = super::kit::missing(b, &kit, job, p.archetype);
+    let gold = u64::try_from(b.items.gold()).unwrap_or(0);
+    let top_up = kit.gold.saturating_sub(gold);
+    if missing.is_empty() && top_up == 0 {
+        return Ok(());
+    }
+    if b.items.empty_slots() < missing.len() {
+        tracing::debug!(target: "playerbots", "{}: no room for its kit ({} pieces)", b.me().name, missing.len());
+        return Ok(());
+    }
+    let name = b.me().name.clone();
+    let call = super::kit::grant(sa.addr, &sa.token, me, &name, &missing, top_up);
+    tokio::pin!(call);
+    for _ in 0..1500 {
+        tokio::select! {
+            r = &mut call => {
+                match r {
+                    Ok(()) => {
+                        stats.kits.fetch_add(u64::from(!missing.is_empty()), Ordering::Relaxed);
+                        stats.kit_pieces.fetch_add(missing.len() as u64, Ordering::Relaxed);
+                        tracing::debug!(target: "playerbots", "{name}: kit of level {level}: {} pieces, {top_up} penya", missing.len());
+                    }
+                    Err(e) => tracing::warn!(target: "playerbots", "{name}: no kit: {e:#}"),
                 }
                 return Ok(());
             }

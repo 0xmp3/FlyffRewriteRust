@@ -209,6 +209,7 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
         AtomicBool::new(false),
     );
     let wits = Wits {
+        kit_level: 0,
         map: &map,
         claims: &claims,
         stats: &stats,

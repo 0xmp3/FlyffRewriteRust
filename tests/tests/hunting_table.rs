@@ -266,6 +266,7 @@ async fn play(rig: &Rig, b: &mut flyff_e2e::bot::Bot, secs: u64) -> Result<Run> 
         stats: BrainStats::default(),
     };
     let wits = Wits {
+        kit_level: 0,
         map: &map,
         claims: &claims,
         stats: &run.stats,

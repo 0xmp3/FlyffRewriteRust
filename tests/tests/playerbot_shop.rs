@@ -104,6 +104,7 @@ async fn run() -> Result<()> {
         AtomicBool::new(false),
     );
     let wits = Wits {
+        kit_level: 0,
         map: &map,
         claims: &claims,
         stats: &stats,

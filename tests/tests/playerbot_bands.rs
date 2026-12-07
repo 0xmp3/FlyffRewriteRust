@@ -80,6 +80,7 @@ async fn run() -> Result<()> {
         band: 3,
         // as the user's world (the jumped bot buys the armour of its new level)
         start_gold: 1_000_000,
+        kit_level: 0,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),

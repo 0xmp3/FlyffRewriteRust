@@ -197,6 +197,8 @@ pub struct ItemRow {
     pub handed: Option<u32>,
     /// `dwCost`, the base price (`u32::MAX` = `NULL_ID`: the item cannot be priced).
     pub cost: u32,
+    /// The first `dwDestParam` and its `nAdjParamVal` (`u32::MAX`, 0: none): a jewel's stat (the playerbots' kit, session 44).
+    pub dst1: (u32, i32),
     /// The HP a food or potion restores (`adj_param_val[0]` when `dest_param[0]` is `DST_HP`), else 0.
     pub hp_recovery: i32,
     /// MP restored on use (the first `dest_param` is `DST_MP`: refreshers); 0 for the rest.
@@ -650,6 +652,16 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
             ability_min: u32_of(g(amin)),
             handed: handed_col.and_then(|i| opt(u32_of(g(i)))),
             cost: u32_of(g(cost)),
+            dst1: (
+                first(g(dest))
+                    .and_then(|v| v.as_u64())
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(u32::MAX),
+                first(g(adj))
+                    .and_then(|v| v.as_i64())
+                    .and_then(|v| i32::try_from(v).ok())
+                    .unwrap_or(0),
+            ),
             hp_recovery: restores(flyff_common::defs::attribute::DST_HP),
             mp_recovery: restores(flyff_common::defs::attribute::DST_MP),
             fp_recovery: restores(flyff_common::defs::attribute::DST_FP),

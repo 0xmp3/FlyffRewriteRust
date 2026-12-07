@@ -52,6 +52,7 @@ async fn run() -> Result<()> {
             GroundUse::default(),
         );
         let wits = Wits {
+            kit_level: 0,
             map: &map,
             claims: &claims,
             stats: &s2,
