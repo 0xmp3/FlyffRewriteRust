@@ -199,6 +199,8 @@ pub struct ItemRow {
     pub cost: u32,
     /// The first `dwDestParam` and its `nAdjParamVal` (`u32::MAX`, 0: none): a jewel's stat (the playerbots' kit, session 44).
     pub dst1: (u32, i32),
+    /// `dwItemRare` (200: a rare with bonus lines, the set items and the Guardian .. Legendary Golden weapons; else mostly the level).
+    pub rare: u32,
     /// The HP a food or potion restores (`adj_param_val[0]` when `dest_param[0]` is `DST_HP`), else 0.
     pub hp_recovery: i32,
     /// MP restored on use (the first `dest_param` is `DST_MP`: refreshers); 0 for the rest.
@@ -623,6 +625,7 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
     // older bundles may lack the column: either sex
     let sex_col = c("item_sex").ok();
     let handed_col = c("handed").ok();
+    let rare_col = c("item_rare").ok();
     // `NULL_ID` as the bundle carries it
     let opt = |v: u32| (v != u32::MAX).then_some(v);
     // the first element of an array cell
@@ -662,6 +665,7 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
                     .and_then(|v| i32::try_from(v).ok())
                     .unwrap_or(0),
             ),
+            rare: rare_col.map_or(0, |i| u32_of(g(i))),
             hp_recovery: restores(flyff_common::defs::attribute::DST_HP),
             mp_recovery: restores(flyff_common::defs::attribute::DST_MP),
             fp_recovery: restores(flyff_common::defs::attribute::DST_FP),

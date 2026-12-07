@@ -1,6 +1,7 @@
 //! The high-level kit of the playerbots (session 44, `Documents/Flyff/notes/high-level-gear.md`; the user's "gear by grant",
 //! 2026-12-08: granted from 70, a better drop still worn). From the January 2006 data: every class's kit at 70, 86, 100 and 120 (its
-//! drop-only armour, a weapon, jewels, +6 below 100 and +7..+10 from 100, the suit pierced); a Knight of 75 granted and wearing its
+//! drop-only armour, the rare weapon line of its level (Guardian .. Legendary Golden, taken from V15 by the converter), jewels,
+//! +6 below 100 and +7..+10 from 100, the suit pierced); a Knight of 75 granted and wearing its
 //! kit through the brain (the set bonus at +6, no second grant); a worse drop not worn, a better one worn. Needs `FLYFF_RESOURCE`
 //! and `FLYFF_V6_HOME`; `-- --nocapture` prints the kits.
 #![allow(
@@ -88,6 +89,16 @@ fn every_class_has_a_kit_from_the_2006_data() {
                     }
                     let want_hands = if a == Archetype::Blade { 2 } else { 1 };
                     ensure!(weapons.len() == want_hands, "{a:?} {level}: weapons {weapons:?}");
+                    // the rare line of its level (the user's decision of 2026-12-08, imported from V15 by the converter):
+                    // Guardian 60, Historic 75, Angel 90, Legendary Golden 105
+                    let line = match level {
+                        ..75 => "Guardian",
+                        75..90 => "Historic",
+                        90..105 => "Angel",
+                        _ => "Legendary",
+                    };
+                    let wname = name(weapons[0].item);
+                    ensure!(wname.starts_with(line), "{a:?} {level}: {wname}, not a {line} weapon");
                     ensure!(armour.len() == 4, "{a:?} {sex} {level}: armour {armour:?}");
                     ensure!(count(PARTS_RING1) == 2 && count(PARTS_EARRING1) == 2 && count(PARTS_NECKLACE1) == 1, "{a:?} {level}: jewels");
                     for pc in &k.pieces {

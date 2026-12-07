@@ -307,10 +307,18 @@ pub fn score_up(row: &crate::bot::assets::ItemRow, upgrade: i32, archetype: Arch
         UP_ARMOR[opt]
     };
     let flat = u64::try_from(flyff_rules::stats::upgrade_flat(upgrade.clamp(0, 10))).unwrap_or(0);
-    let v =
+    let mut v =
         u64::from(row.ability_min) * (100 + pct) / 100 + if row.ability_min > 0 { flat } else { 0 };
+    // a rare weapon's two bonus lines (Legendary Golden: attack speed +300 and hit rate +10, ...) count as a fifth more attack
+    // (Claude's call, session 44: the attack minimum alone put a plain 120 drop above Legendary Golden)
+    if row.kind1 == IK1_WEAPON && row.rare == RARE {
+        v = v * 120 / 100;
+    }
     (rank << 32) | v
 }
+
+/// `dwItemRare` of the rares with bonus lines.
+pub const RARE: u32 = 200;
 
 /// [`score_up`] of an item the bot has.
 pub fn item_score(b: &Bot, it: &MirrorItem, archetype: Archetype) -> Option<u64> {

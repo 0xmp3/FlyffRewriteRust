@@ -21,7 +21,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareHeaders, family, parseHeader } from './lib/defines.mjs';
 import { DialogLines, encodeCp1252, loadHelpers, transpile } from './lib/dialog.mjs';
-import { findCi, read, walk, write } from './lib/io.mjs';
+import { findCi, read, stripBlockComments, walk, write } from './lib/io.mjs';
 import { converterSetting } from './lib/settings.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { V6_ART, mergeWindows } from './lib/windows.mjs';
@@ -143,6 +143,14 @@ const EQUIP_PRICE = (() => {
 const isEquipment = (get) =>
   ['IK1_WEAPON', 'IK1_ARMOR'].includes(get('dwitemkind1')) &&
   ['IK2_WEAPON_DIRECT', 'IK2_WEAPON_MAGIC', 'IK2_ARMOR', 'IK2_ARMORETC'].includes(get('dwitemkind2'));
+// The rare weapons of v6 (the user's decision, 2026-12-08: "they were 100% in the game"; their still of an Assist with an Angel
+// Stick, `Documents/Flyff/v6-research/screens/assist-angel-stick-user.png`): Guardian (60), Historic (75), Angel (90) and
+// Legendary Golden (105) for every weapon kind. The January 2006 data lacks them (no row, icon or model: a later 2006 patch
+// brought them), so their rows, model rows, models, textures and icons are V15's. `dwReferTarget1` (the link to their
+// ultimate form, a v12 system) is left out.
+const V15_RARE_WEAPONS = ['SUHO', 'USU', 'ANGEL', 'LEAGENDG'].flatMap((line) =>
+  ['SWO', 'SWT', 'AXE', 'AXT', 'KNU', 'CHE', 'WAN', 'STA', 'BOW', 'YOY'].map((kind) => `II_WEA_${kind}_${line}`),
+);
 const ITEM_PATCHES = Object.fromEntries(
   SHOP_BOOTS.map((id) => [id, { dwshopable: ['=', '1', "shop boots: the set's other three pieces are sold (V15 sells all four)"] }]),
 );
@@ -158,8 +166,16 @@ for (const [file, stem, idRe] of [
   const aliases = file === 'propItem.txt' ? { nmaxrepair: 'nhardness' } : undefined;
   const values = file === 'propItem.txt' ? ITEM_PATCHES : undefined;
   const costScale = file === 'propItem.txt' && EQUIP_PRICE !== 1 ? { factor: EQUIP_PRICE, applies: isEquipment } : undefined;
+  const v15Rows = file === 'propItem.txt' ? V15_RARE_WEAPONS : undefined;
+  const v15Blank = ['dwrefertarget1'];
   tables.push(
-    convertWide(V6, V15, OUT, { file, stem, idRe, isDefined, undefinedValue, aliases, values, costScale, textCols: ['szname', 'szcomment'] }, report.tables),
+    convertWide(
+      V6,
+      V15,
+      OUT,
+      { file, stem, idRe, isDefined, undefinedValue, aliases, values, costScale, v15Rows, v15Blank, textCols: ['szname', 'szcomment'] },
+      report.tables,
+    ),
   );
 }
 // propMover: V15 reads its `dwVerticalRate` column as `fFrame` (`ProjectCmn.cpp:195`, `__AI_0509`), the factor of the
@@ -396,10 +412,51 @@ report.notes.push(`Theme/ taken from V15, with ${V6_ART.length} files of the 200
   const row = read(findCi(V15, 'mdlDyna.inc')).text.split('\n').find((l) => /\bCI_EXPBOX\b/.test(l));
   const last = text.match(/^.*\bCI_DUDKWARP4\b.*$/m)?.[0];
   if (!row || !last || /\bCI_EXPBOX\b/.test(text)) throw new Error('mdlDyna.inc: the EXP box row does not fit');
-  write(join(OUT, 'mdlDyna.inc'), text.replace(last, () => `${last}\n${row}`), bom);
+  let body = text.replace(last, () => `${last}\n${row}`);
   for (const f of ['Model/Ctrl_GenGhost.o3d', 'Model/Texture/Ctrl_GenGhost.dds'])
     cpSync(findCi(V15, f), join(OUT, f), { recursive: true });
   report.notes.push('the EXP box (CI_EXPBOX) taken from V15: propCtrl.txt and mdlDyna.inc rows, Ctrl_GenGhost.o3d, .dds');
+
+  // the rare weapons (V15_RARE_WEAPONS): their model rows after the last v6 weapon set row, the model, its textures (every
+  // quality) and the icon of their propItem row
+  const v15Dyna = read(findCi(V15, 'mdlDyna.inc')).text.split('\n').map((l) => l.replace(/\r$/, ''));
+  const v15Items = stripBlockComments(read(findCi(V15, 'propItem.txt')).text).split('\n');
+  const anchor = body.match(/^.*\bII_WEA_SWO_SET01\b.*$/m)?.[0];
+  if (!anchor) throw new Error('mdlDyna.inc: no II_WEA_SWO_SET01 row to put the rare weapons after');
+  const rows = [];
+  const files = new Set();
+  for (const id of V15_RARE_WEAPONS) {
+    const r = v15Dyna.find((l) => new RegExp(`\\b${id}\\b`).test(l));
+    const model = r && /^\s*"([^"]+)"/.exec(r)?.[1];
+    if (!model) throw new Error(`mdlDyna.inc: V15 has no model row for ${id}`);
+    if (new RegExp(`\\b${id}\\b`).test(body)) throw new Error(`mdlDyna.inc: v6 already has ${id}`);
+    rows.push(r);
+    const o3d = findCi(V15, `Model/Item_${model}.o3d`);
+    if (!o3d) throw new Error(`V15 has no Model/Item_${model}.o3d (${id})`);
+    files.add(`Model/${o3d.split(/[\\/]/).pop()}`);
+    let textures = 0;
+    for (const dir of ['Texture', 'TextureMid', 'TextureLow']) {
+      const d = findCi(V15, `Model/${dir}`);
+      if (!d) continue;
+      for (const f of readdirSync(d)) {
+        const l = f.toLowerCase();
+        const stem = `item_${model.toLowerCase()}`;
+        if (l.startsWith(`${stem}.`) || l.startsWith(`${stem}-`)) {
+          files.add(`Model/${dir}/${f}`);
+          textures++;
+        }
+      }
+    }
+    if (!textures) throw new Error(`V15 has no texture for Item_${model} (${id})`);
+    const icon = v15Items.find((l) => l.split('\t')[1]?.trim() === id)?.match(/"+([^"]+\.dds)"+/i)?.[1];
+    const iconPath = icon && findCi(V15, `Item/${icon}`);
+    if (!iconPath) throw new Error(`V15 has no icon for ${id} (${icon})`);
+    files.add(`Item/${iconPath.split(/[\\/]/).pop()}`);
+  }
+  body = body.replace(anchor, () => `${anchor}\n${rows.join('\n')}`);
+  for (const f of files) cpSync(join(V15, f), join(OUT, f), { recursive: true });
+  write(join(OUT, 'mdlDyna.inc'), body, bom);
+  report.notes.push(`the rare weapons (Guardian, Historic, Angel, Legendary Golden) taken from V15: ${V15_RARE_WEAPONS.length} propItem and mdlDyna rows, ${files.size} model, texture and icon files`);
 }
 
 // ---- 4. worlds: .rgn text and numeric ids ---------------------------------------------------------------------------

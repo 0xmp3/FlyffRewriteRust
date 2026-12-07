@@ -30,6 +30,8 @@ function header(text, sep = '\t') {
  *   conversion fails), every patch must apply, and the report lists them (`valuePatches`).
  *   costScale: { factor, applies(get) }: `dwCost` times `factor` (rounded, at least 1) for the rows where `applies` (given
  *   `get(v15column)`, the row's v6 value) is true; the report counts them (`costScaled`).
+ *   v15Rows: ids of rows the v6 file lacks, taken whole from V15 (their texts from V15's string table); v15Blank: V15 columns
+ *   written as `=` in those rows (a later system's link). The report lists them (`v15RowsAdded`).
  */
 export function convertWide(v6dir, v15dir, outdir, opts, report) {
   const src = read(findCi(v6dir, opts.file));
@@ -109,6 +111,29 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
     }
     if (Object.keys(ex).length) side[id] = ex;
   }
+  // rows the v6 file lacks, taken from V15 (the V15 row has the `ver` column first, as the plan writes it)
+  const v15RowsAdded = [];
+  if (opts.v15Rows?.length) {
+    const strings = new Map(read(findCi(v15dir, `${opts.file}.txt`)).text.split('\n').map((l) => l.replace(/\r$/, '').split('\t')));
+    const lines = stripBlockComments(ref.text).split('\n');
+    for (const id of opts.v15Rows) {
+      const line = lines.find((l) => l.split('\t')[1]?.trim() === id);
+      if (!line) throw new Error(`${opts.file}: V15 has no row ${id}`);
+      out.push(
+        line
+          .replace(/\r$/, '')
+          .split('\t')
+          .map((v, i) => {
+            const t = v.trim();
+            if (opts.v15Blank?.includes(h15[i])) return '=';
+            return /^IDS_/.test(t) ? table.add(strings.get(t) ?? '') : t;
+          })
+          .join('\t'),
+      );
+      v15RowsAdded.push(id);
+      rows++;
+    }
+  }
   const want = Object.entries(opts.values ?? {}).flatMap(([id, cols]) => Object.keys(cols).map((col) => `${id} ${col}`));
   const unusedValues = want.filter((k) => !valuePatches.some((x) => `${x.id} ${x.column}` === k));
   if (unusedValues.length) throw new Error(`${opts.file}: value patches never applied: ${unusedValues.join(', ')}`);
@@ -125,6 +150,7 @@ export function convertWide(v6dir, v15dir, outdir, opts, report) {
     undefinedValuesBlanked: deadValues,
     ...(valuePatches.length ? { valuePatches } : {}),
     ...(opts.costScale ? { costScaled, costFactor: opts.costScale.factor } : {}),
+    ...(v15RowsAdded.length ? { v15RowsAdded } : {}),
     missingEnglish: table.missingEnglish,
   });
   return table;

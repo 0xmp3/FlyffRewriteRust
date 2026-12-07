@@ -220,6 +220,13 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   remembers it and a video of about 2006 shows it in the Saint Morning arena. Data from V15 (converter): the `propCtrl.txt` and
   `mdlDyna.inc` rows, `Ctrl_GenGhost.o3d` and its texture. One difference: the owner and the time come with `SpawnCtrl`
   (fields 100, 101), not by a request; and the last steps to the box do not count as a movement (the server's character arrives first).
+- **The rare weapons** Guardian (60), Historic (75), Angel (90) and Legendary Golden (105), one of each for all ten weapon kinds
+  (40 items, ids 22026..): **era by witness**, the user's decision of 2026-12-08 ("they were 100% in the game"; their still of an
+  Assist holding an Angel Stick, `Documents/Flyff/v6-research/screens/assist-angel-stick-user.png`). The January 2006 data has no row,
+  icon or model of them (a later 2006 patch). Data from V15 (converter `V15_RARE_WEAPONS`): the `propItem.txt` rows with their two
+  bonus lines and texts, the `mdlDyna.inc` rows, models, textures and icons; `dwReferTarget1` (their ultimate form, v12) left out.
+  Not in any 2006 drop list yet (only the playerbots' kit hands them out; a GM `/createitem 22048` makes an Angel Stick). Seen in
+  the browser: icons in the bag, the Angel Stick in hand, its HP bonus applied.
   Logging out gives a running opening up (the original's server let it run on and paid at the next login; bot test `v6_leaving`).
   **Verified** with `scenario exp-box-v6` (two players, 2160 EXP lost, 648 back); a PK death's box seen in the audit log only.
 - **The world map (key M)**: V15's, as a convenience (the user's **developer decision**, 2026-12-02; the M-key map came with v7,
