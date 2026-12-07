@@ -327,6 +327,20 @@ export function registerCombatHandlers(ctx: ClientContext, rt: CombatRuntime): v
     if (isSelf(id)) rt.emitOwnRevived();
   });
 
+  // ---- stun --------------------------------------------------------------------------------------------------------------------
+
+  // `SetStun{ms}` (`CMover::SetStun(TRUE)`): the groggy action on the mover's copy (`OBJMSG_STUN`: the stun state, no action, the
+  // groggy motion), the own one too: before session 43 neither client handled it, a stunned player walked on its screen and was
+  // pulled back when the stun ended. The end (`SetStun{0}`) clears `CHS_STUN` (rules runtime) and the sim leaves the state itself
+  registry.on('setStun', Phase.Sim, OWNER, (objId, m, mctx) => {
+    if (m.durationMs <= 0) return;
+    const id = objId === 0 ? (ctx.entities.self()?.objId ?? 0) : objId;
+    if (id === 0) return;
+    // `m_wStunCnt`: the stun's frames (60 a second)
+    const frames = Math.min(0x7fff, Math.round((m.durationMs / 1000) * 60));
+    ctx.sim.cmd.act(id, mctx.serverFrame, OBJMSG.STUN, [frames, 0, 0, 0, 0], !isSelf(id));
+  });
+
   // ---- targets ----------------------------------------------------------------------------------------------------------------
 
   registry.on('setTargetNtf', Phase.Feature, OWNER, (_objId, m) => {

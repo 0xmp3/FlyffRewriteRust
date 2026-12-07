@@ -10,6 +10,10 @@ import type { SpawnNpc, SpawnPlayer, SpawnSelf } from '../../gen/proto/flyff/v1/
 import type { DrainRow, DstTriple, ParamRowIn, RulesCfgJs, RulesFacade } from '../../rules';
 import { createRulesContext } from '../../rules';
 import { Phase } from '../../net/registry';
+import { CHS_STUN, DST_CHRSTATE } from '../../gen/defs/attribute';
+
+/** `NULL_CHGPARAM`: a `SetDestParam` without a change value. */
+const NULL_CHGPARAM = 0x7fff_ffff;
 import type { ResettableScope } from '../../stores/registry';
 import { EntityKind, type EntityRecord } from '../entities';
 import type { RulesItem, SimBridge } from '../ports';
@@ -364,6 +368,18 @@ export const rulesModule = {
     registry.on('resetDestParamSync', Phase.Sim, OWNER, (objId, m) => {
       rt.sync.addOp(objId, 2, m.dst, m.adj, m.total);
       touched(objId);
+    });
+    // `SetStun` (`CDPClient::OnSetStun` -> `CMover::SetStun`): the server sets `CHS_STUN` without a `SetDestParam`, the client sets
+    // it on its copy itself (and takes it off at the end only while it is on, as the original's guard). The sim keeps a mover in
+    // its stun state while the bit is on (`state_ground`, `OBJSTA_STUN`); the action is started by the combat handlers
+    registry.on('setStun', Phase.Sim, OWNER, (objId, m) => {
+      const id = objId === 0 ? selfId() : objId;
+      if (m.durationMs > 0) {
+        rt.sync.addOp(id, 0, DST_CHRSTATE, CHS_STUN, NULL_CHGPARAM);
+      } else if (((worldRuntime(ctx).params.derivedOf(id)?.chrState ?? 0) & CHS_STUN) !== 0) {
+        rt.sync.addOp(id, 1, DST_CHRSTATE, CHS_STUN, 0);
+      }
+      touched(id);
     });
 
     // equipment changed (the visual state is updated by the item handlers of the Feature phase, so look afterwards): the weapon
