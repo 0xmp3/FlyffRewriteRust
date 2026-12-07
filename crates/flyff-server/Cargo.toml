@@ -89,3 +89,12 @@ rustls = { workspace = true, optional = true }
 rustls-pemfile = { workspace = true, optional = true }
 ts-rs = { workspace = true, optional = true }
 
+
+[target.'cfg(windows)'.dependencies]
+# the admin dashboard's process memory and free disk space on Windows (`src/sys.rs`; Linux reads /proc and statvfs)
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

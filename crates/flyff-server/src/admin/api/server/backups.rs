@@ -74,7 +74,7 @@ async fn list(State(st): State<ApiState>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "dir": dir.display().to_string(),
         "files": list.iter().map(|f| row(&st, f)).collect::<Vec<_>>(),
-        "free_bytes": flyff_db::backup::free_bytes(&dir),
+        "free_bytes": crate::sys::free_bytes(&dir),
         "newest_age_s": newest,
         "running": stats.running,
         "last_ok_unix": (stats.last_ok_unix > 0).then_some(stats.last_ok_unix),

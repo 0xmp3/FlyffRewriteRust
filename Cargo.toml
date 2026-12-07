@@ -124,6 +124,7 @@ png           = "0.18"          # flyff-assets only: deterministic PNG encoding 
 mimalloc      = { version = "0.1", default-features = false }
 rustix        = { version = "1", features = ["process"] }   # thread nice level for the asset pool (safe wrapper)
 libc          = "0.2"           # flyff-assets only: ioprio_set(2) for the asset pool (Plan/24 §7.4, §23); already transitive
+windows-sys   = "0.61"          # flyff-server on Windows only: process memory and free disk space for the admin dashboard (sys.rs); already transitive (clap)
 
 # ---- wasm (exact pin of wasm-bindgen is mandatory, D8: the installed wasm-bindgen-cli is 0.2.129) ----
 wasm-bindgen  = "=0.2.129"

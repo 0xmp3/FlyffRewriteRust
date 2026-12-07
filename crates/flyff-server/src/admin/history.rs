@@ -615,7 +615,7 @@ pub async fn sample_once(ops: &super::ops::AdminOps, prev: &mut Prev, now_s: i64
     }
     let backups = flyff_db::backup::list_backups(&paths.backups).unwrap_or_default();
     let last_backup = backups.iter().map(|b| b.at.0).max();
-    let disk_free = flyff_db::backup::free_bytes(&paths.data);
+    let disk_free = crate::sys::free_bytes(&paths.data);
     let db = ops.persist.stats();
     let started_unix = now_s - uptime_s;
     shared.dash.set_current(Current {

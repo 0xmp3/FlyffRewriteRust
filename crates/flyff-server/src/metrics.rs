@@ -1200,6 +1200,14 @@ impl ProcStats {
             }
         }
         s.open_fds = std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count() as u64);
+        // Windows has no /proc: the working set, the CPU time and the open handles from the system (`crate::sys`)
+        #[cfg(windows)]
+        {
+            let (rss, cpu, handles) = crate::sys::process_figures();
+            s.rss_bytes = rss;
+            s.cpu_seconds = cpu;
+            s.open_fds = handles;
+        }
         s
     }
 }
