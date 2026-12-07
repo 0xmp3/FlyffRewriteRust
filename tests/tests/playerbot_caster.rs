@@ -178,7 +178,9 @@ async fn play(a: Archetype, job: &str, level: u32, kind3: u32) -> Result<()> {
     // no fight that ends with the bot at its reach having sent nothing
     let stalled = failed
         .iter()
-        .filter(|f| f.sent == 0 && f.dist < 12.0)
+        // the old stall stood just beyond the plain 8 m (8.4-8.6 m); a fight given up for a blocked line of sight (session 43,
+        // `Bot::los_blocked`) ends close in and is not this
+        .filter(|f| f.sent == 0 && (8.0..10.0).contains(&f.dist))
         .count();
     ensure!(
         stalled == 0,

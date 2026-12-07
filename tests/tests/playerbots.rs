@@ -172,8 +172,8 @@ fn run(opts: TestServerOptions) -> Result<()> {
     Ok(())
 }
 
-/// By hand: where the bots get stuck. `FLYFF_STUCK_BOTS` (20) bots grind on a real-time v6 server for `FLYFF_STUCK_SECS` (180) s;
-/// the stuck events are printed by 4 m spot, the most first.
+/// By hand: where the bots get stuck. `FLYFF_STUCK_BOTS` (20) bots grind on a real-time v6 server for `FLYFF_STUCK_SECS` (180) s,
+/// from `FLYFF_STUCK_MIN_LEVEL` (0: new characters); the stuck events are printed by 4 m spot, the most first.
 /// `cargo test --profile fasttest -p flyff-e2e --test playerbots stuck_spots -- --ignored --nocapture`
 #[test]
 #[ignore]
@@ -196,7 +196,35 @@ fn stuck_spots() {
     })
     .unwrap();
     let server = TestServer::start(opts).unwrap();
-    let h = host_of(&server, n).unwrap();
+    // `FLYFF_STUCK_MIN_LEVEL`: all bots start at that level (homes on its grounds, with the start purse of the host: their gear),
+    // 0 = the new-character start (session 43: the cramped Hoppre grounds of Darkon at 75)
+    let min_level: u32 = std::env::var("FLYFF_STUCK_MIN_LEVEL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    // `FLYFF_STUCK_LOG`: the playerbots log (DEBUG) to that file
+    if let Ok(path) = std::env::var("FLYFF_STUCK_LOG") {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let file = std::fs::File::create(path).unwrap();
+        let _ = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(std::sync::Mutex::new(file)),
+            )
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_default(tracing::Level::WARN)
+                    .with_target("playerbots", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    let h = if min_level > 0 {
+        host_with(&server, n, min_level, 1_000_000).unwrap()
+    } else {
+        host_of(&server, n).unwrap()
+    };
     let s = &h.stats;
     let t = Instant::now();
     while t.elapsed() < Duration::from_secs(secs) {
@@ -242,6 +270,24 @@ fn stuck_spots() {
             e.goal.x,
             e.goal.z
         );
+    }
+    // the events of the three worst spots: what and how high (a goal above or below the bot: a ledge, a monster under a rock)
+    for ((x, z), es) in v.iter().take(3) {
+        for e in es.iter().take(8) {
+            println!(
+                "   at spot ({}, {}): bot {} {:?} blocked {} from y {:.1} to ({:.1}, {:.1}, {:.1}), dy {:+.1}",
+                x * 4,
+                z * 4,
+                e.bot,
+                e.kind,
+                e.blocked,
+                e.at.y,
+                e.goal.x,
+                e.goal.y,
+                e.goal.z,
+                e.goal.y - e.at.y
+            );
+        }
     }
     for (i, e) in &s.roster() {
         println!(

@@ -141,6 +141,31 @@ pub fn free_slots(b: &Bot) -> usize {
     b.items.index_num().saturating_sub(b.items.bag().len())
 }
 
+/// Bag slots a shop trip leaves free: taking a ride off needs one (the server refuses an unequip into a full bag, `TID_GAME_LACKSPACE`)
+/// and so does a weapon swap (the Billposter's stick). Session 43: bots that bought until the bag was full could not land after a
+/// flight (24 of 24 in a run of 30 bots of 78) and the brain then teleported them still on their rides.
+pub const BAG_RESERVE: usize = 2;
+
+/// Free bag slots beyond [`BAG_RESERVE`].
+pub fn room(b: &Bot) -> usize {
+    free_slots(b).saturating_sub(BAG_RESERVE)
+}
+
+/// `want` of `item`, cut to what the room beyond the reserve holds (a stack of `pack_max` a slot; what tops up a stack in the bag
+/// needs no new slot, so the cut only bounds the worst case).
+fn fit(b: &Bot, item: u32, want: i64) -> i64 {
+    let pack = i64::from(b.shared.item(item).map_or(1, |r| r.pack_max.max(1)));
+    let topped = b
+        .items
+        .bag()
+        .into_iter()
+        .filter(|(_, it)| it.item_id() == item)
+        .map(|(_, it)| pack - i64::from(it.num()))
+        .filter(|f| *f > 0)
+        .sum::<i64>();
+    want.min(topped + pack * i64::try_from(room(b)).unwrap_or(0))
+}
+
 /// The best gear the items `stock` offer that `me` may wear, beats what it wears and the bag holds in that part, and that
 /// `budget` pays, weapon first: `(item, price)`.
 pub fn gear_buys(b: &Bot, me: Me, stock: &[u32], mut budget: i64) -> Vec<(u32, i64)> {
@@ -665,7 +690,7 @@ pub async fn visit(
         let gold = b.items.gold();
         let mut food_money = gold / 3;
         for (item, _) in gear_buys(b, me, &v.items, gold - food_money) {
-            if b.shop.find(item).is_some() {
+            if b.shop.find(item).is_some() && room(b) > 0 {
                 let r = b.shop_buy_item(item, 1).await?;
                 trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
             }
@@ -674,8 +699,12 @@ pub async fn visit(
         if let Some((item, cost)) = food_of(b, me, &v.items)
             && b.shop.find(item).is_some()
         {
-            let want = (FOOD_TARGET - gear::heal_count(b)).min(food_money / cost.max(1));
-            if want > 0 && free_slots(b) > 0 {
+            let want = fit(
+                b,
+                item,
+                (FOOD_TARGET - gear::heal_count(b)).min(food_money / cost.max(1)),
+            );
+            if want > 0 {
                 let r = b
                     .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
                     .await?;
@@ -688,8 +717,12 @@ pub async fn visit(
                 && b.shop.find(item).is_some()
             {
                 let have = gear::drink_count(b, pool);
-                let want = (DRINK_TARGET - have).min(b.items.gold() / 6 / cost.max(1));
-                if have < DRINK_TARGET / 2 && want > 0 && free_slots(b) > 0 {
+                let want = fit(
+                    b,
+                    item,
+                    (DRINK_TARGET - have).min(b.items.gold() / 6 / cost.max(1)),
+                );
+                if have < DRINK_TARGET / 2 && want > 0 {
                     let r = b
                         .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
                         .await?;
@@ -701,7 +734,7 @@ pub async fn visit(
         if let Some((item, cost)) = ride_of(b, me, &v.items)
             && cost * 2 <= b.items.gold()
             && b.shop.find(item).is_some()
-            && free_slots(b) > 0
+            && room(b) > 0
         {
             let r = b.shop_buy_item(item, 1).await?;
             trip.bought += u32::try_from(r.item_delta().max(0)).unwrap_or(0);
@@ -711,8 +744,12 @@ pub async fn visit(
             && let Some((have, low, target)) = ammo_need(b, me)
             && b.shop.find(item).is_some()
         {
-            let want = (target - have).min(b.items.gold() / 2 / cost.max(1));
-            if have < low && want > 0 && free_slots(b) > 0 {
+            let want = fit(
+                b,
+                item,
+                (target - have).min(b.items.gold() / 2 / cost.max(1)),
+            );
+            if have < low && want > 0 {
                 let r = b
                     .shop_buy_item(item, i32::try_from(want).unwrap_or(1))
                     .await?;
@@ -725,8 +762,12 @@ pub async fn visit(
             && b.shop.find(wing).is_some()
         {
             let have = b.items.count_of(wing);
-            let want = (WING_TARGET - have).min(b.items.gold() / 5 / cost.max(1));
-            if have < WING_LOW && want > 0 && (have > 0 || free_slots(b) > 0) {
+            let want = fit(
+                b,
+                wing,
+                (WING_TARGET - have).min(b.items.gold() / 5 / cost.max(1)),
+            );
+            if have < WING_LOW && want > 0 {
                 let r = b
                     .shop_buy_item(wing, i32::try_from(want).unwrap_or(1))
                     .await?;

@@ -263,3 +263,96 @@ async fn roof_shots() -> Result<()> {
     );
     Ok(())
 }
+
+/// The way to the Small Mushpoie grounds of Darkon 3 (session 43, the user: bots get stuck a lot in the cramped Darkon 3; 30 host
+/// bots of 78 stuck at three fixed points beside these grounds, 4-5 m up on ledges, still on their rides): `reach_ground` as the
+/// brain runs it, from 150 m off with a ride. Each arrival ends off the ride, on the floor near the drop point (where the server
+/// spawns a monster of the line), standing on the land.
+#[test]
+fn a_bot_reaches_the_small_mushpoies() {
+    run_test(300, reach_mushpoies()).unwrap();
+}
+
+async fn reach_mushpoies() -> Result<()> {
+    use std::sync::atomic::AtomicBool;
+    const HOVER_BOARD: u32 = 5101;
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut b, "level JOB_KNIGHT 78", 30).await?;
+    gm(&mut b, &format!("createitem {HOVER_BOARD} 1"), 20).await?;
+    let board = b.items().find(HOVER_BOARD).map(|it| it.obj_id()).unwrap();
+    let table = rig.server.hunting_table();
+    let access = ShopAccess {
+        addr: rig.addr(),
+        token: rig.server.admin_token()?,
+        table: Arc::new(rig.server.shop_table()),
+    };
+    let mut bad = Vec::new();
+    for g in table
+        .grounds
+        .iter()
+        .filter(|g| g.world == 1 && g.name == "Small Mushpoie")
+    {
+        let d = g.drop.unwrap();
+        // 150 m off the drop point, on a cell a ride can take off from
+        let mut start = false;
+        for k in 0..24 {
+            let a = k as f32 * std::f32::consts::TAU / 24.0;
+            ensure!(
+                go(
+                    &mut b,
+                    &access,
+                    1,
+                    Vec3::new(d.x + 150.0 * a.cos(), 300.0, d.z + 150.0 * a.sin())
+                )
+                .await?,
+                "no teleport"
+            );
+            settle(&mut b).await?;
+            if b.height_attr(b.pos().unwrap()) == 0 {
+                start = true;
+                break;
+            }
+        }
+        ensure!(start, "no start cell around ({:.0}, {:.0})", d.x, d.z);
+        let r = flyff_bot::playerbots::travel::reach_ground(
+            &mut b,
+            Some(board),
+            g,
+            g.area.centre(),
+            Some(&access),
+            &AtomicBool::new(false),
+        )
+        .await?;
+        let y = settle(&mut b).await?;
+        let at = b.pos().unwrap();
+        let floor = b
+            .world()
+            .sim
+            .world()
+            .under_height(Vec3::new(d.x, d.y + 1.0, d.z));
+        let off = (at.x - d.x).hypot(at.z - d.z);
+        println!(
+            "Small Mushpoie at ({:.0}, {:.0}): {r:?}; at ({:.1}, {y:.1}, {:.1}), {off:.1} m off, floor {floor:.1}, flying {}",
+            d.x,
+            d.z,
+            at.x,
+            at.z,
+            b.flying()
+        );
+        // off the ride, near the drop point (the ride's drift: up to 15 m), standing on the land (not on a ledge or rock over it)
+        let land = b.world().sim.land_height(at.x, at.z);
+        if b.flying() || off > 15.0 || y > land + 2.5 {
+            bad.push(format!(
+                "({:.0}, {:.0}): {r:?}, {off:.1} m off at y {y:.1} (floor {floor:.1}), flying {}",
+                d.x,
+                d.z,
+                b.flying()
+            ));
+        }
+    }
+    ensure!(bad.is_empty(), "{bad:#?}");
+    Ok(())
+}
