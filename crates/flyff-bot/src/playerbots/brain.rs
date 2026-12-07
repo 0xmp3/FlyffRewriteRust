@@ -1627,8 +1627,9 @@ async fn fight(
     // its own buffs (the masteries, the Assists' cheers), again when one ran out (the user, 2026-12-06)
     // a buff that needs another weapon (the Billposter's cheers: a stick) is cast with that one put on, and the weapon of the fight
     // goes back on after
-    let main = b.items.equip_id(super::gear::PARTS_RWEAPON);
-    let mut swapped = false;
+    let main = super::gear::fight_weapon(b, p.archetype);
+    // a stick still in hand from an earlier swap goes back to the fighting weapon too
+    let mut swapped = main.is_some() && b.items.equip_id(super::gear::PARTS_RWEAPON) != main;
     for (buff, weapon) in super::skills::missing_buffs(b, level, p.archetype, refused) {
         if let Some(w) = weapon
             && super::gear::held_kind3(b) != Some(w)
@@ -1660,12 +1661,19 @@ async fn fight(
             b.run_frames(BUFF_GAP_FRAMES).await?;
         }
     }
-    if swapped
-        && let Some(main) = main
-        && b.items.equip_id(super::gear::PARTS_RWEAPON) != Some(main)
-        && b.items.get(main).is_some()
-    {
-        b.equip(main).await?;
+    // back to the fighting weapon, until it is in hand: an equip sent while the last cast's motion runs is ignored without a word
+    if swapped && let Some(main) = main {
+        for _ in 0..BUFF_TRIES {
+            if b.items.equip_id(super::gear::PARTS_RWEAPON) == Some(main)
+                || b.items.get(main).is_none()
+            {
+                break;
+            }
+            b.equip(main).await?;
+            if b.items.equip_id(super::gear::PARTS_RWEAPON) != Some(main) {
+                b.run_frames(BUFF_GAP_FRAMES).await?;
+            }
+        }
     }
     // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
     let mut opts = super::gear::attack_opts(b);

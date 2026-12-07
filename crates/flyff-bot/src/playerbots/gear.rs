@@ -155,6 +155,31 @@ pub fn held_kind3(b: &Bot) -> Option<u32> {
         .map(|r| r.kind3)
 }
 
+/// The weapon the bot fights with (`obj_id`): the one in its right hand when it is of a kind it fights with, else the best such one
+/// in its bag (highest level). A swap for a buff (the Billposter's cheer stick) that was not undone left the stick in hand, and
+/// the swap after the next buffs then went "back" to the stick: Billposters fought with it for good (session 43: the stick in hand
+/// at every look, 411 damage a second against a Knight's 1,035).
+pub fn fight_weapon(b: &Bot, a: Archetype) -> Option<u32> {
+    let job = u32::try_from(b.skills().job).unwrap_or(0);
+    if let Some(k) = held_kind3(b)
+        && fights_with(job, a, k)
+    {
+        return b.items.equip_id(PARTS_RWEAPON);
+    }
+    b.items
+        .bag()
+        .into_iter()
+        .filter_map(|(_, it)| {
+            let r = b.shared.item(it.item_id())?;
+            (r.kind1 == flyff_common::defs::itemkind::IK1_WEAPON
+                && fights_with(job, a, r.kind3)
+                && r.limit_level.is_none_or(|l| l <= b.fight().vitals.level))
+            .then_some((r.limit_level.unwrap_or(0), it.obj_id()))
+        })
+        .max()
+        .map(|(_, obj)| obj)
+}
+
 /// A weapon of kind `kind3` in the bag (`obj_id`): the Billposter's cheer stick, put on for its cheers.
 pub fn bag_weapon(b: &Bot, kind3: u32) -> Option<u32> {
     b.items
