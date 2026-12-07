@@ -134,3 +134,132 @@ async fn hoppres() -> Result<()> {
     ensure!(bad.is_empty(), "bots off the spawn floor: {bad:#?}");
     Ok(())
 }
+
+/// The line of sight (the user's call, 2026-12-08: the 2006 client's check in the bot, none on the server): a Psykeeper with a wand
+/// on the rock right over a Small Hoppre. The bot's own fight sends nothing while the rock is in the way and gives up as stuck.
+#[test]
+fn no_shots_through_the_hoppres_roof() {
+    run_test(300, roof_shots()).unwrap();
+}
+
+async fn roof_shots() -> Result<()> {
+    use flyff_bot::bot::actions::combat::{AttackOpts, dist};
+    use flyff_proto::pb;
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut b, "level Psykeeper 72", 30).await?;
+    gm(&mut b, "createitem 257 1", 20).await?;
+    let wand = b.items().find(257).map(|it| it.obj_id()).unwrap();
+    b.equip(wand).await?;
+    let access = ShopAccess {
+        addr: rig.addr(),
+        token: rig.server.admin_token()?,
+        table: Arc::new(rig.server.shop_table()),
+    };
+    // a Small Hoppre with rock 6+ m over it: the bot is dropped onto the rock right above it
+    let g = rig
+        .server
+        .hunting_table()
+        .grounds
+        .into_iter()
+        .find(|g| g.name == "Small Hoppre" && g.area.0[0] > 2950.0)
+        .unwrap();
+    let c = g.drop.unwrap();
+    ensure!(
+        go(&mut b, &access, 1, Vec3::new(c.x, c.y + 1.0, c.z)).await?,
+        "no teleport"
+    );
+    settle(&mut b).await?;
+    // a monster with rock over it; the bot dropped onto the rock above it; again until one is still within the wand's reach and
+    // behind the rock once the bot stands (they walk on while it falls)
+    let mut found = None;
+    for _ in 0..40 {
+        let under_rock = monsters_in_view(&b)
+            .into_iter()
+            .filter(|m| m.prop == g.prop)
+            .find_map(|m| {
+                let r = b
+                    .world()
+                    .sim
+                    .ray_cast(&[m.pos.x, 600.0, m.pos.z, 0.0, -1.0, 0.0, 600.0, 2.0]);
+                (r[0] != 0.0 && r[2] > m.pos.y + 6.0).then_some((m, r[2]))
+            });
+        let Some((m, rock)) = under_rock else {
+            b.run_frames(60).await?;
+            continue;
+        };
+        ensure!(
+            go(&mut b, &access, 1, Vec3::new(m.pos.x, rock + 3.0, m.pos.z)).await?,
+            "no teleport"
+        );
+        let y = settle(&mut b).await?;
+        if let Some(t) = monsters_in_view(&b)
+            .into_iter()
+            .find(|o| o.prop == g.prop && o.dist < 6.0 && o.pos.y < y - 5.0 && b.los_blocked(o.id))
+        {
+            found = Some((t, y));
+            break;
+        }
+    }
+    let (m, y) =
+        found.ok_or_else(|| anyhow::anyhow!("no Small Hoppre within 6 m under the rock"))?;
+    println!(
+        "on the rock at {y:.1}: a monster at ({:.0}, {:.1}, {:.0}) below, the line blocked",
+        m.pos.x, m.pos.y, m.pos.z
+    );
+    // the server (2006 has no line-of-sight check there)
+    gm(&mut b, "undying", 10).await?;
+    let seq = b.fight().seq();
+    b.send(pb::MagicAttackReq {
+        atk_msg: 36,
+        target: m.id,
+        param2: 0,
+        param3: 0,
+        magic_power: 0,
+    });
+    b.run_frames(60 * 3).await?;
+    let through = b
+        .fight()
+        .dealt
+        .iter()
+        .filter(|h| h.defender == m.id && h.seq > seq)
+        .count();
+    // printed only: the server's own range test may refuse it from this high anyway
+    println!("a bare MagicAttackReq through the rock: {through} hits");
+    // the bot: no shot while the rock is in the way
+    let mut opts = AttackOpts::wand(0);
+    opts.give_up = Duration::from_secs(8);
+    opts.within = Duration::from_secs(30);
+    let seq = b.fight().seq();
+    let out = b.attack_until_dead(m.id, m.pos, opts).await?;
+    let me = b.pos().unwrap();
+    println!(
+        "the bot's fight: {out:?}; it ends at ({:.0}, {:.1}, {:.0}), {:.1} m from the monster",
+        me.x,
+        me.y,
+        me.z,
+        dist(me, out.last_pos)
+    );
+    ensure!(out.los_blocked > 0, "the bot never saw the rock in the way");
+    ensure!(
+        me.y < y - 5.0 || out.swings + out.casts == 0,
+        "{} shots and {} casts sent from the rock",
+        out.swings,
+        out.casts
+    );
+    // any hit of the bot came from where it could see the monster: off the rock (it found a way round) or none at all
+    let hits = b
+        .fight()
+        .dealt
+        .iter()
+        .filter(|h| h.defender == m.id && h.seq > seq)
+        .count();
+    ensure!(
+        hits == 0 || me.y < y - 5.0,
+        "{hits} hits from the rock at {:.1}",
+        me.y
+    );
+    Ok(())
+}

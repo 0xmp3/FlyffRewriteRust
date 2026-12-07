@@ -188,6 +188,24 @@ impl Bot {
         let seq0 = self.fight.seq();
         let sent_at = self.frame();
         let (mp0, fp0) = (self.fight.vitals.mp, self.fight.vitals.fp);
+        // the client's line of sight for a skill on another mover (`ProcessMoveArrival`, `OBJACT_USESKILL`): blocked, nothing is
+        // sent and the client says `TID_GAME_BLOCKTARGETING` (`Bot::los_blocked`)
+        if target != crate::bot::skills::NULL_ID
+            && target != self.me.obj_id
+            && self.los_blocked(target)
+        {
+            return Ok(UseReport {
+                skill_id,
+                slot,
+                seq0,
+                sent_at,
+                ntf: None,
+                refused: true,
+                texts: vec![flyff_common::defs::text::TID_GAME_BLOCKTARGETING as i32],
+                mp: (mp0, None),
+                fp: (fp0, None),
+            });
+        }
         self.send(pb::UseSkillReq {
             r#type: 0,
             slot: slot as u32, // BOUNDS: below 45

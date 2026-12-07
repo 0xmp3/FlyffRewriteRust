@@ -80,6 +80,11 @@ pub const CAST_REACH_M: f32 = 8.0;
 pub const CAST_EVERY_FRAMES: u64 = 40;
 /// Casts in a row without a `UseSkillNtf` before a caster takes up its weapon.
 pub const CAST_GIVE_UP: u32 = 6;
+/// The client's line-of-sight ray: static meshes and ctrl colliders, never the terrain (`IntersectObjLine(.., bWithTerrain FALSE)`;
+/// the browser's `LOS_MASK`, `web/src/input/attack.ts`).
+const LOS_MASK: f32 = 6.0;
+/// The ray runs this far above both feet (`vStart.y += 0.5f`).
+const LOS_LIFT: f32 = 0.5;
 
 impl AttackOpts {
     /// A melee fight: reach 2.2 m, a swing every 1.1 s, 10 s to get close, 150 s in all.
@@ -164,6 +169,8 @@ pub struct AttackOutcome {
     pub swings: u32,
     /// Skill casts sent ([`AttackOpts::skill`]).
     pub casts: u32,
+    /// Checks (one every 12 frames) that found the line of sight to the target blocked ([`Bot::los_blocked`]): nothing was sent.
+    pub los_blocked: u32,
     /// The last known position of the target.
     pub last_pos: Vec3,
     /// The fight record's sequence number when the fight began (messages with a higher number belong to it).
@@ -293,6 +300,7 @@ impl Bot {
             timed_out: false,
             swings: 0,
             casts: 0,
+            los_blocked: 0,
             last_pos: first_pos,
             from_seq,
             frames: 0,
@@ -314,6 +322,9 @@ impl Bot {
             opts.caster && opts.skill.and_then(|id| self.skills.slot_of(id)).is_some();
         let mut unanswered = 0u32;
         let mut uses_seen = from_seq;
+        // the line of sight is blocked and the bot walks closer
+        let mut closing_in = false;
+        let mut blocked_since = began;
         self.start_follow(
             mon,
             if casting {
@@ -392,6 +403,39 @@ impl Bot {
             // and the bot stood there without a swing until it gave up (session 30, `tests/playerbots.rs` `stuck_spots`)
             let in_reach =
                 d <= opts.reach_m || (opts.kind == AttackKind::Melee && self.in_melee_range(mon));
+            // the client's line of sight (wand, bow, yoyo, every skill; a plain melee swing has none): blocked, the bot sends
+            // nothing, closes in to go round what is in the way, and being in reach is no progress (a wall or roof it cannot
+            // get past ends the fight as stuck)
+            let checks_los = !matches!(opts.kind, AttackKind::Melee)
+                || casting
+                || opts.skill.is_some()
+                || self.holds_yoyo();
+            // tested when it would act (in reach, as the client tests on arrival) and all along its walk round
+            let acts_here = in_reach || (casting && d <= CAST_REACH_M);
+            let blocked = checks_los && (acts_here || closing_in) && self.los_blocked(mon);
+            if blocked {
+                out.los_blocked += 1;
+                if !closing_in {
+                    closing_in = true;
+                    blocked_since = self.frame();
+                    self.start_follow(mon, 1.0);
+                } else if self.frame() > blocked_since + give_up_frames {
+                    // no way round in the give-up time (on a roof over it, behind a wall): a stuck fight
+                    out.stuck = true;
+                    break;
+                }
+                continue;
+            } else if closing_in {
+                closing_in = false;
+                self.start_follow(
+                    mon,
+                    if casting {
+                        CAST_REACH_M - 1.5
+                    } else {
+                        follow_range
+                    },
+                );
+            }
             if d > opts.reach_m && in_reach {
                 best_at = self.frame();
             }
@@ -507,6 +551,39 @@ impl Bot {
         self.stop();
         out.frames = self.frame() - began;
         Ok(out)
+    }
+
+    /// The 2006 client's line-of-sight test (v5 `MoverSkill.cpp` `DoAttackMagic` and `DoAttackRange`, `movermove.cpp`
+    /// `ProcessMoveArrival` for skills and the yoyo; the same in V15): a static model between the bot and `target` (0.5 m above
+    /// both) refuses the act with `TID_GAME_BLOCKTARGETING`. The 2006 server never checked; the bot skipped the client's test and
+    /// so hit through walls and roofs like a modified client (session 43: Psykeepers on the rock over the Hoppre grounds; the
+    /// user's call, 2026-12-08: the check in the bot, none on the server). `false` when either position is unknown.
+    pub fn los_blocked(&self, target: u32) -> bool {
+        let (Some(me), Some(to)) = (self.pos(), self.world.pos_of(target)) else {
+            return false;
+        };
+        let (a, b) = (
+            Vec3::new(me.x, me.y + LOS_LIFT, me.z),
+            Vec3::new(to.x, to.y + LOS_LIFT, to.z),
+        );
+        let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+        let len = (dx * dx + dy * dy + dz * dz).sqrt();
+        if len < 1e-6 {
+            return false;
+        }
+        let r =
+            self.world
+                .sim
+                .ray_cast(&[a.x, a.y, a.z, dx / len, dy / len, dz / len, len, LOS_MASK]);
+        r[0] != 0.0
+    }
+
+    /// The weapon in the right hand is a yoyo (the only melee weapon the client's line-of-sight test covers).
+    fn holds_yoyo(&self) -> bool {
+        self.items
+            .equipped_at(flyff_common::defs::neuz::PARTS_RWEAPON)
+            .and_then(|w| self.shared.item(w.item_id()))
+            .is_some_and(|r| r.kind3 == flyff_common::defs::itemkind::IK3_YOYO)
     }
 
     /// The `OBJSTA_ATK_ALL` bits of the own mover in the sim (0: not attacking).
