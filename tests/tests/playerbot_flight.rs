@@ -71,6 +71,7 @@ async fn brain(gold: u32) -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let none = |_: &Status| ();
     let start = b.pos().unwrap();

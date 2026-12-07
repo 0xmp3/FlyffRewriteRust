@@ -98,6 +98,10 @@ pub struct Progression {
     /// `m_nExp2`: the PXP pool of the skill EXP versions (before v7, `flyff_rules::skill_exp`); stored in the
     /// `skills` document.
     pub pxp: i64,
+    /// The playerbots' level bands (a fork addition, the user, 2026-12-07; `Documents/Flyff/notes/playerbots-town.md`, step 0):
+    /// EXP stops at this level ([`crate::stats::progression::add_experience`]). Set by the admin edit `exp_ceiling`, never
+    /// stored (gone at the next login); `None` for every player. Works on every profile: v6 has no `MODE_EXPUP_STOP`.
+    pub exp_ceiling: Option<u16>,
 }
 
 impl Default for Progression {
@@ -117,6 +121,7 @@ impl Default for Progression {
             angel_exp: 0,
             angel_level: 0,
             pxp: 0,
+            exp_ceiling: None,
         }
     }
 }

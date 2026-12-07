@@ -111,6 +111,7 @@ async fn run() -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let none = |_: &Status| ();
     let f0 = b.frame();

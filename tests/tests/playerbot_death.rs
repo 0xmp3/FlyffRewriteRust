@@ -85,6 +85,7 @@ async fn run() -> Result<()> {
             crowd: &crowd,
             job_changes: false,
             shops: Some(&access),
+            party_rules: None,
         };
         let report = |_: &Status| ();
         grind(&mut b, 1, p, &wits, &stop2, &report).await?;

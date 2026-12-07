@@ -769,6 +769,8 @@ pub enum CharacterEdit {
     FreeCasting,
     /// Add EXP through the normal grant (level-ups included): the playerbots' catch-up after being out of sight.
     AddExp(i64),
+    /// The level at which the EXP stops until the next login, 0 for none (the playerbots' level bands).
+    ExpCeiling(u16),
     /// Rename.
     Rename(String),
     /// A quest operation.

@@ -5,6 +5,7 @@
 //! player's. The name follows from the bot's index ([`names`]); the personality is drawn once and stored ([`store`]). The bots run on their own thread pool and reach the server
 //! over loopback with the protocol of the web client: they obey every rule a player does.
 
+pub mod band;
 pub mod brain;
 pub mod gate;
 pub mod gear;
@@ -56,6 +57,9 @@ pub struct HostConfig {
     /// `bots.level_spread`: each bot's own start level, spread from 1 to this ([`spread_level`]; 0: off); the higher of it and
     /// `min_level` is the bot's [`HostConfig::start_level`].
     pub level_spread: u32,
+    /// `bots.level_band`: a bot gains no EXP beyond this many levels above its home level ([`band`]; 0: no bands, the bots level
+    /// freely).
+    pub band: u32,
     /// `bots.start_gold`: a bot with less penya at login is topped up to it (0: never; the user, 2026-12-06: "spawn with like a mill
     /// in penya, just so they can get all their gear").
     pub start_gold: u64,
@@ -114,6 +118,8 @@ pub struct HostStats {
     pub crowd: GroundUse,
     /// Every bot that has had a character: by index.
     pub roster: std::sync::Mutex<BTreeMap<u32, RosterEntry>>,
+    /// The one bot above the player's level in each party ([`band`], rule 2).
+    pub helpers: band::Helpers,
 }
 
 /// One bot as the host last saw it.
@@ -200,6 +206,20 @@ impl Host {
         self.gates.get(i as usize).and_then(gate::Gate::spot)
     }
 
+    /// Bot `i`'s home level ([`band`]; 0 before its first login).
+    pub fn home_level(&self, i: u32) -> u32 {
+        self.gates
+            .get(i as usize)
+            .map_or(0, |g| g.home_level.load(Ordering::Relaxed))
+    }
+
+    /// Bot `i`'s EXP ceiling as last set (0: none).
+    pub fn ceiling(&self, i: u32) -> u32 {
+        self.gates
+            .get(i as usize)
+            .map_or(0, |g| g.ceiling.load(Ordering::Relaxed))
+    }
+
     /// Bot `i`'s character id (0 before its first login).
     pub fn character(&self, i: u32) -> u32 {
         self.gates
@@ -236,6 +256,7 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
                 g.character.store(k.character, Ordering::Relaxed);
                 g.set_spot(k.spot);
                 g.level.store(k.level, Ordering::Relaxed);
+                g.home_level.store(k.home, Ordering::Relaxed);
                 if let Some(at) = cfg.table.ground_at(k.spot.world, k.spot.x, k.spot.z) {
                     crowd.claim(at);
                 }
@@ -504,6 +525,7 @@ fn save_spots(cfg: &HostConfig, gates: &[gate::Gate]) {
                 character: c,
                 spot,
                 level: g.level.load(Ordering::Relaxed),
+                home: g.home_level.load(Ordering::Relaxed),
             })
         })
         .collect();
@@ -616,7 +638,17 @@ fn outgrown(cfg: &HostConfig, crowd: &GroundUse, g: &gate::Gate, i: u32) -> bool
         level,
         exp: g.exp.load(Ordering::Relaxed),
     };
-    let (to, _) = gate::catch_up_progress(&cfg.catch_up, &cfg.exp_next, cfg.exp_rate, from, away);
+    let cap = band::ceiling(
+        band::home_level(
+            g.home_level.load(Ordering::Relaxed),
+            cfg.start_level(i),
+            level,
+            cfg.band,
+        ),
+        cfg.band,
+    );
+    let (to, _) =
+        gate::catch_up_progress(&cfg.catch_up, &cfg.exp_next, cfg.exp_rate, from, away, cap);
     if to.level <= level || gate::home_fits(&cfg.table, at, to.level) {
         return false;
     }
@@ -672,6 +704,17 @@ async fn session_once(
     let slot = b.ensure_character().await?;
     g.character.store(slot.id_player, Ordering::Relaxed);
     b.enter_world().await?;
+    // its level band ([`band`]): the home level, and the ceiling its EXP stops at (the catch-up stops there too)
+    g.party_leader.store(0, Ordering::Relaxed);
+    let start = cfg.start_level(i);
+    let home = band::home_level(
+        g.home_level.load(Ordering::Relaxed),
+        start,
+        b.fight().vitals.level,
+        cfg.band,
+    );
+    g.home_level.store(home, Ordering::Relaxed);
+    let cap = band::ceiling(home, cfg.band);
     // the catch-up of the time it was gated out ([`gate::catch_up_progress`]); the time the server was down does not count
     if let Some(away) = g.take_away() {
         let from = gate::Progress {
@@ -679,7 +722,7 @@ async fn session_once(
             exp: b.fight().vitals.exp,
         };
         let (to, gained) =
-            gate::catch_up_progress(&cfg.catch_up, &cfg.exp_next, cfg.exp_rate, from, away);
+            gate::catch_up_progress(&cfg.catch_up, &cfg.exp_next, cfg.exp_rate, from, away, cap);
         if gained > 0 {
             match catch_up(cfg, &mut b, slot.id_player, &slot.name, &p, to, gained).await {
                 Ok(()) => stats.brain.catch_ups.fetch_add(1, Ordering::Relaxed),
@@ -690,7 +733,6 @@ async fn session_once(
             };
         }
     }
-    let start = cfg.start_level(i);
     if start > b.fight().vitals.level {
         let from = b.fight().vitals.level;
         match raise(cfg, &mut b, slot.id_player, &slot.name, &p, start).await {
@@ -702,6 +744,13 @@ async fn session_once(
                 stats.brain.raise_failed.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!(target: "playerbots", "{account}: not raised to level {start}: {e:#}")
             }
+        }
+    }
+    g.ceiling.store(0, Ordering::Relaxed);
+    if let Some(c) = cap {
+        match jobs::set_exp_ceiling(cfg.addr, &cfg.admin_token, slot.id_player, c).await {
+            Ok(()) => g.ceiling.store(c, Ordering::Relaxed),
+            Err(e) => tracing::warn!(target: "playerbots", "{account}: no level band: {e:#}"),
         }
     }
     let gold = u64::try_from(b.items().gold()).unwrap_or(0);
@@ -802,11 +851,16 @@ async fn session_once(
             crowd: &stats.crowd,
             job_changes: job_tried != Some(b.skills().job),
             shops: shops.as_ref(),
+            party_rules: (cfg.band > 0).then_some(band::PartyRules {
+                helpers: &stats.helpers,
+                index: i,
+            }),
         };
         let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
             g.level.store(st.level, Ordering::Relaxed);
             g.set_ground(st.ground_index);
             g.following.store(st.following, Ordering::Relaxed);
+            follow_band(cfg, stats, g, i, slot.id_player, st);
             stats.set(i, |e| {
                 e.level = st.level;
                 e.region.clone_from(&st.region);
@@ -860,11 +914,24 @@ async fn session_once(
                 }
                 // the JobChanged message and the reward reach the bot while it plays on
             }
+            Ok(GrindEnd::Jump(to)) => {
+                let from = b.fight().vitals.level;
+                match raise(cfg, &mut b, slot.id_player, &slot.name, &p, to).await {
+                    Ok(()) => {
+                        stats.brain.party_jumps.fetch_add(1, Ordering::Relaxed);
+                        tracing::info!(target: "playerbots", "{account} ({}): joined a party of level {to}, raised from {from}", slot.name);
+                    }
+                    Err(e) => {
+                        tracing::warn!(target: "playerbots", "{account}: not raised to its party's level {to}: {e:#}")
+                    }
+                }
+            }
             Ok(GrindEnd::Stopped) => break Ok(()),
             Err(e) => break Err(e),
         }
     };
     stats.online.fetch_sub(1, Ordering::Relaxed);
+    stats.helpers.release(i);
     stats.set(i, |e| e.online = false);
     g.online.store(false, Ordering::Relaxed);
     g.level.store(b.fight().vitals.level, Ordering::Relaxed);
@@ -872,6 +939,45 @@ async fn session_once(
     r?;
     let _ = b.leave(LeaveMode::Quit).await;
     Ok(())
+}
+
+/// The level band of bot `i` follows its party ([`band`]): while a player leads it, its ceiling is one above the player's level (a
+/// helper's 5 above); when it leaves, the level it reached is its new home and its ceiling lies the band above it. The admin edit runs on
+/// its own task (the brain does not wait for it); nothing is sent while the ceiling stays the same.
+fn follow_band(
+    cfg: &HostConfig,
+    stats: &HostStats,
+    g: &gate::Gate,
+    i: u32,
+    character: u32,
+    st: &Status,
+) {
+    if cfg.band == 0 {
+        return;
+    }
+    let lead = st.leader.unwrap_or(0);
+    let was = g.party_leader.swap(lead, Ordering::Relaxed);
+    if was != 0 && lead == 0 {
+        g.home_level.store(st.level.max(1), Ordering::Relaxed);
+        stats.helpers.release(i);
+        tracing::info!(target: "playerbots", "bot {i} left its party at level {}: its new home level", st.level);
+    }
+    let want = if lead != 0 {
+        st.leader_level
+            .map(|l| band::party_ceiling(l, stats.helpers.is_helper(i)))
+    } else {
+        band::ceiling(g.home_level.load(Ordering::Relaxed), cfg.band)
+    };
+    let Some(c) = want else { return };
+    if g.ceiling.swap(c, Ordering::Relaxed) == c {
+        return;
+    }
+    let (addr, token) = (cfg.addr, cfg.admin_token.clone());
+    tokio::spawn(async move {
+        if let Err(e) = jobs::set_exp_ceiling(addr, &token, character, c).await {
+            tracing::warn!(target: "playerbots", "bot {i}: its level band was not moved to {c}: {e:#}");
+        }
+    });
 }
 
 /// The penya a bot raised to `level` gets: about what a player has picked up by then (`level`² x 100: 40 000 at 20), so that it can

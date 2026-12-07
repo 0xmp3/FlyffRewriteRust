@@ -763,6 +763,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         shops: std::sync::Arc::new(crate::playerbots::shop_table(&server.data())),
         min_level: b.min_level,
         level_spread: b.level_spread,
+        band: b.level_band,
         start_gold: b.start_gold,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: b.active_radius as f32,

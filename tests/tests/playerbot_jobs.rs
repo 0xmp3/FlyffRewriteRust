@@ -135,6 +135,7 @@ async fn one(a: Archetype, weapon: Option<u32>) -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: None,
+        party_rules: None,
     };
     let none = |_: &Status| ();
     let brain = grind(&mut b, 1, p, &wits, &stop, &none);

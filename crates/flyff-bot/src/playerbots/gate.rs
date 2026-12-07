@@ -211,6 +211,12 @@ pub struct Gate {
     pub ground: Mutex<Option<usize>>,
     /// It follows a party's leader: its place is where it stands.
     pub following: AtomicBool,
+    /// Its home level ([`super::band`]; 0: not known yet).
+    pub home_level: AtomicU32,
+    /// The EXP ceiling the server has for it this session (0: none).
+    pub ceiling: AtomicU32,
+    /// The leader of the party it is in (0: none).
+    pub party_leader: AtomicU32,
 }
 
 impl Gate {
@@ -305,7 +311,8 @@ pub struct Progress {
 
 /// Where a bot at `from` gets to in `away` (at most [`CATCH_UP_MAX`]): level by level, each at the table's EXP an hour of that level
 /// ([`HostConfig::catch_up`]) times `exp_rate`, `exp_next[level]` the EXP from `level` to the next (`GetMaxExp1`; a level beyond
-/// it is the last). No job caps: the host changes the job on the way ([`super::catch_up`]). Returns the end and the EXP gained.
+/// it is the last). No job caps: the host changes the job on the way ([`super::catch_up`]). `cap`: the level band's ceiling
+/// ([`super::band`]): the catch-up ends on reaching it, as the game's EXP does. Returns the end and the EXP gained.
 ///
 /// [`HostConfig::catch_up`]: super::HostConfig::catch_up
 pub fn catch_up_progress(
@@ -314,11 +321,12 @@ pub fn catch_up_progress(
     exp_rate: f32,
     from: Progress,
     away: Duration,
+    cap: Option<u32>,
 ) -> (Progress, i64) {
     let mut at = from;
     let mut gained = 0i64;
     let mut hours = away.min(CATCH_UP_MAX).as_secs_f64() / 3600.0;
-    while hours > 0.0 {
+    while hours > 0.0 && cap.is_none_or(|c| at.level < c) {
         let per_hour = table.get(at.level as usize).copied().unwrap_or(0) as f64
             * f64::from(exp_rate.max(0.0));
         if per_hour <= 0.0 {
@@ -492,34 +500,105 @@ mod tests {
         let next = vec![0, 1000, 10_000];
         let at = |level, exp| Progress { level, exp };
         // an hour at level 1 (3,600 an hour): 1,000 to level 2, then 2,600 / 3,600 of an hour at 7,200 an hour
-        let (to, gained) =
-            catch_up_progress(&table, &next, 1.0, at(1, 0), Duration::from_secs(3600));
+        let (to, gained) = catch_up_progress(
+            &table,
+            &next,
+            1.0,
+            at(1, 0),
+            Duration::from_secs(3600),
+            None,
+        );
         assert_eq!(to.level, 2);
         assert!((5199..=5201).contains(&to.exp), "{to:?}");
         assert_eq!(gained, 1000 + to.exp);
         // the EXP already in the level counts
-        let (to, _) = catch_up_progress(&table, &next, 1.0, at(1, 900), Duration::from_secs(100));
+        let (to, _) = catch_up_progress(
+            &table,
+            &next,
+            1.0,
+            at(1, 900),
+            Duration::from_secs(100),
+            None,
+        );
         assert_eq!(to.level, 2);
         // the rate
-        let (to, gained) =
-            catch_up_progress(&table, &next, 10.0, at(2, 0), Duration::from_secs(360));
+        let (to, gained) = catch_up_progress(
+            &table,
+            &next,
+            10.0,
+            at(2, 0),
+            Duration::from_secs(360),
+            None,
+        );
         assert_eq!((to.level, gained), (2, 7200));
         // past the last level of the table: the rest stays in that level
-        let (to, gained) =
-            catch_up_progress(&table, &next, 10.0, at(2, 0), Duration::from_secs(600));
+        let (to, gained) = catch_up_progress(
+            &table,
+            &next,
+            10.0,
+            at(2, 0),
+            Duration::from_secs(600),
+            None,
+        );
         assert!(
             to.level == 3 && (11_999..=12_000).contains(&gained),
             "{to:?} {gained}"
         );
         // the cap: at most two hours
-        let (_, a) = catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(2 * 3600));
-        let (_, b) = catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(24 * 3600));
+        let (_, a) = catch_up_progress(
+            &table,
+            &[],
+            1.0,
+            at(1, 0),
+            Duration::from_secs(2 * 3600),
+            None,
+        );
+        let (_, b) = catch_up_progress(
+            &table,
+            &[],
+            1.0,
+            at(1, 0),
+            Duration::from_secs(24 * 3600),
+            None,
+        );
         assert_eq!((a, b), (7200, 7200));
         // no EXP table: one sum within the level; a level without a rate: nothing
-        let (to, _) = catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(1800));
+        let (to, _) =
+            catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(1800), None);
         assert_eq!(to, at(1, 1800));
         assert_eq!(
-            catch_up_progress(&table, &next, 1.0, at(99, 0), Duration::from_secs(3600)).1,
+            catch_up_progress(
+                &table,
+                &next,
+                1.0,
+                at(99, 0),
+                Duration::from_secs(3600),
+                None
+            )
+            .1,
+            0
+        );
+        // the level band's ceiling: the hour that took it to level 2 and on stops on reaching 2 (EXP stops there in the game)
+        let (to, gained) = catch_up_progress(
+            &table,
+            &next,
+            1.0,
+            at(1, 0),
+            Duration::from_secs(3600),
+            Some(2),
+        );
+        assert_eq!((to, gained), (at(2, 0), 1000));
+        // a bot at its ceiling gains nothing
+        assert_eq!(
+            catch_up_progress(
+                &table,
+                &next,
+                1.0,
+                at(2, 0),
+                Duration::from_secs(3600),
+                Some(2)
+            )
+            .1,
             0
         );
     }

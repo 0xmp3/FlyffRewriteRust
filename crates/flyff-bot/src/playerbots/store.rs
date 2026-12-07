@@ -40,6 +40,9 @@ pub struct Known {
     /// ([`super::gate::home_for`]).
     #[serde(default)]
     pub level: u32,
+    /// Its home level ([`super::band`]; 0: not known, files of before session 42).
+    #[serde(default)]
+    pub home: u32,
 }
 
 /// The stored character, last place and level of bots `0..count` (`None` for a bot never seen, or when the file cannot be read).
@@ -235,6 +238,7 @@ mod tests {
             character: 42,
             spot: s,
             level: 61,
+            home: 58,
         };
         save_spots(&p, "pbot", &[None, Some(k)]).unwrap();
         assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some(k), None]);

@@ -71,6 +71,8 @@ pub struct Invite {
     pub leader_id: u32,
     /// The leader's name.
     pub leader_name: String,
+    /// The leader's level.
+    pub leader_level: u32,
     /// The invited character (the bot).
     pub member_id: u32,
     /// An invitation to an advanced party.
@@ -180,6 +182,7 @@ impl PartyMirror {
                 frame,
                 leader_id: m.leader_id,
                 leader_name: m.leader_name.clone(),
+                leader_level: u32::try_from(m.leader_level).unwrap_or(0),
                 member_id: m.member_id,
                 troupe: m.troupe,
             },

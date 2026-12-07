@@ -81,6 +81,8 @@ pub struct Entity {
     pub relays: u64,
     /// The mover exists in the sim.
     pub in_sim: bool,
+    /// Its level (players: from the spawn and every `SetLevel`; 0 for the rest).
+    pub level: u32,
 }
 
 /// What happened to the world, in message order (bounded).
@@ -577,6 +579,7 @@ impl WorldMirror {
                 last_relay: None,
                 relays: 0,
                 in_sim: true,
+                level: player.level,
             },
         );
         self.add_mover(id, wire::KIND_PLAYER, true, obj, mover, params, &files);
@@ -621,6 +624,7 @@ impl WorldMirror {
                 last_relay: relay,
                 relays: 0,
                 in_sim: true,
+                level: player.level,
             },
         );
         // a re-appearing object keeps its sim mover (ref/09a 6.1)
@@ -707,6 +711,7 @@ impl WorldMirror {
                 last_relay: relay,
                 relays: 0,
                 in_sim: true,
+                level: 0,
             },
         );
         if !known {
@@ -748,6 +753,7 @@ impl WorldMirror {
                 last_relay: None,
                 relays: 0,
                 in_sim: false,
+                level: 0,
             },
         );
         self.log(WorldEventKind::Spawn(kind), id, at);
@@ -1086,6 +1092,13 @@ impl WorldMirror {
         self.entities
             .values()
             .filter(|e| e.kind == EntityKind::Player && self.self_id != Some(e.id))
+    }
+
+    /// A player's level changed (`SetLevel` to the near set).
+    pub fn set_level(&mut self, id: u32, level: u32) {
+        if let Some(e) = self.entities.get_mut(&id) {
+            e.level = level;
+        }
     }
 
     /// The entity of a player by name.

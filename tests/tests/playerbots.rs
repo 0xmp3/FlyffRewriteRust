@@ -43,6 +43,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         shops: std::sync::Arc::new(server.shop_table()),
         min_level,
         level_spread: 0,
+        band: 0,
         start_gold,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
@@ -473,6 +474,7 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             shops: Arc::new(server.shop_table()),
             min_level: 0,
             level_spread: 0,
+            band: 0,
             start_gold: 0,
             gating: Gating {
                 radius: 300.0,
@@ -672,6 +674,10 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
+            band: std::env::var("FLYFF_GATE_BAND")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
             start_gold: 0,
             gating: Gating {
                 radius: 300.0,
@@ -746,6 +752,9 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
 /// each starting on a ground of its level, play `FLYFF_SWEEP_SECS` (600) s on a real-time v6 server with a fifth of the monsters
 /// aggressive. Prints the counters every 30 s, then per bot (from the database) its start level, level and job, the bots' warnings
 /// grouped (the playerbots log goes to `FLYFF_SWEEP_LOG`, default `target/level_sweep.log`), stuck spots, flights and failures.
+/// Session 42, the level bands: `FLYFF_SWEEP_EXP` (1) is the EXP rate and `FLYFF_SWEEP_BAND` (3; 0: off) the band; it prints the
+/// levels by tens at the start and at the end and fails when a bot ends above its ceiling (start + band) or a ten that had bots at
+/// the start has none at the end (the user's x10 world emptied levels 1-9 within minutes).
 /// `cargo test --profile fasttest -p flyff-e2e --test playerbots level_sweep -- --ignored --nocapture`
 #[test]
 #[ignore = "a review run, by hand"]
@@ -761,6 +770,11 @@ fn level_sweep() {
         env("FLYFF_SWEEP_TOP", 120) as u32,
         env("FLYFF_SWEEP_SECS", 600),
     );
+    let band = env("FLYFF_SWEEP_BAND", 3) as u32;
+    let exp_rate: f64 = std::env::var("FLYFF_SWEEP_EXP")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.0);
     let log_path =
         std::env::var("FLYFF_SWEEP_LOG").unwrap_or_else(|_| "target/level_sweep.log".to_owned());
     let file = std::fs::File::create(&log_path).unwrap();
@@ -789,6 +803,8 @@ fn level_sweep() {
             "admin.mutations_per_s".to_owned(),
             toml::Value::Integer(1000),
         ));
+        o.config_overrides
+            .push(("rates.monster_exp".to_owned(), toml::Value::Float(exp_rate)));
     })
     .unwrap();
     let server = TestServer::start(opts).unwrap();
@@ -805,6 +821,7 @@ fn level_sweep() {
         shops: std::sync::Arc::new(server.shop_table()),
         min_level: 0,
         level_spread: top,
+        band,
         start_gold: 1_000_000,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
@@ -813,11 +830,12 @@ fn level_sweep() {
         watch: None,
         catch_up: std::sync::Arc::new(Vec::new()),
         exp_next: std::sync::Arc::new(server.exp_next()),
-        exp_rate: 1.0,
+        exp_rate: exp_rate as f32,
         spots: Vec::new(),
         store_path: None,
     })
     .unwrap();
+    println!("level sweep: {n} bots spread to {top}, EXP x{exp_rate}, band {band}, {secs} s");
     let s = std::sync::Arc::clone(&h.stats);
     let b = &s.brain;
     let c = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
@@ -882,6 +900,31 @@ fn level_sweep() {
         .map(|(i, e)| (*i, e.level))
         .collect();
     println!("bots without a ground (index, level): {no_ground:?}");
+    // the levels by tens, at the start (the spread) and at the end (the database)
+    let tens = |levels: &mut dyn Iterator<Item = u32>| {
+        let mut t = [0u32; 13];
+        for l in levels {
+            t[(l / 10).min(12) as usize] += 1;
+        }
+        t
+    };
+    let starts: Vec<(u32, u32)> = rows
+        .iter()
+        .map(|(a, level, _)| {
+            let i: u32 = a.trim_start_matches("pbot").parse().unwrap_or(0);
+            (flyff_bot::playerbots::spread_level(i, top), *level)
+        })
+        .collect();
+    let before = tens(&mut starts.iter().map(|(s, _)| *s));
+    let after = tens(&mut starts.iter().map(|(_, l)| *l));
+    println!("levels by tens (0-9, 10-19, ...): start {before:?}");
+    println!("                                    end   {after:?}");
+    let low = |v: &mut dyn Iterator<Item = u32>| v.filter(|l| *l < 10).count();
+    println!(
+        "levels 1-9: {} at the start, {} at the end",
+        low(&mut starts.iter().map(|(s, _)| *s)),
+        low(&mut starts.iter().map(|(_, l)| *l))
+    );
     println!("never in the world: {}", n as usize - roster.len());
     for f in s.failure_log.lock().unwrap().iter() {
         println!("  failure: {f}");
@@ -924,6 +967,23 @@ fn level_sweep() {
     println!("warnings ({} kinds), e.g.:", groups.len());
     for (k, (n, eg)) in groups.iter().take(40) {
         println!("  {n:4} x {k}\n         {eg}");
+    }
+    if band > 0 {
+        let over: Vec<_> = starts
+            .iter()
+            .zip(&rows)
+            .filter(|((start, level), _)| *level > start + band)
+            .map(|((start, level), (a, _, _))| format!("{a}: {start} -> {level}"))
+            .collect();
+        assert!(over.is_empty(), "bots above their ceiling: {over:?}");
+        for (i, (b0, b1)) in before.iter().zip(&after).enumerate() {
+            assert!(
+                *b0 == 0 || *b1 > 0,
+                "levels {}-{} emptied: {before:?} -> {after:?}",
+                i * 10,
+                i * 10 + 9
+            );
+        }
     }
     assert_eq!(server.shutdown(), 0);
 }
@@ -983,6 +1043,7 @@ async fn town(opts: TestServerOptions) -> Result<()> {
             shops: Arc::new(server.shop_table()),
             min_level: 20,
             level_spread: 0,
+            band: 0,
             start_gold: 0,
             gating: Gating {
                 radius: 300.0,

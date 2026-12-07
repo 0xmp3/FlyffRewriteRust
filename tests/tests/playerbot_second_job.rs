@@ -216,6 +216,7 @@ async fn one(a: Archetype, weapon: u32) -> Result<()> {
         crowd: &crowd,
         job_changes: true,
         shops: Some(&access),
+        party_rules: None,
     };
     // the second job's own attack skills open at 60, for any weapon it may end up with (a Knight buys an axe, a Ranger has a bow);
     // a Jester's start at 70

@@ -382,6 +382,36 @@ pub async fn bot_edit(addr: SocketAddr, token: &str, character: u32, what: &str)
     Ok(())
 }
 
+/// Sets the level at which `character`'s EXP stops until its next login (the admin edit `exp_ceiling`, 0: none): the level bands
+/// ([`super::band`]).
+pub async fn set_exp_ceiling(
+    addr: SocketAddr,
+    token: &str,
+    character: u32,
+    level: u32,
+) -> Result<()> {
+    let edit = serde_json::json!({
+        "body": { "character": character, "edit": { "exp_ceiling": level } },
+        "reason": { "text": "playerbot: level band" },
+    });
+    let answer = admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &edit,
+        &idem("exp_ceiling", character),
+    )
+    .await?;
+    let ok = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
+        == Some(1);
+    if !ok {
+        bail!("the EXP ceiling was refused: {answer}");
+    }
+    Ok(())
+}
+
 /// Adds `exp` to `character` through the game's normal grant (level-ups included; the admin edit `add_exp`, as `/addexp`): the
 /// activity gating's catch-up for the time a bot was out of every player's sight ([`super::gate`]).
 pub async fn add_exp(addr: SocketAddr, token: &str, character: u32, exp: i64) -> Result<()> {

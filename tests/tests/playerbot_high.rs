@@ -111,6 +111,7 @@ async fn look() -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let start = b.frame();
     let on_status = |st: &Status| println!("   status {st:?}");
@@ -248,6 +249,7 @@ async fn stranded() -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let grounds = std::sync::Mutex::new(Vec::<String>::new());
     let on_status = |st: &Status| {

@@ -82,6 +82,8 @@ pub struct Wits<'a> {
     pub job_changes: bool,
     /// The shop visits ([`super::shop`]); `None`: the bot never shops.
     pub shops: Option<&'a super::shop::ShopAccess>,
+    /// The invite rules of the level bands ([`super::band::answer`]); `None`: every invitation is accepted as it comes.
+    pub party_rules: Option<super::band::PartyRules<'a>>,
 }
 
 /// Where a bot is and what it hunts, for the roster.
@@ -98,6 +100,10 @@ pub struct Status {
     pub ground_index: Option<usize>,
     /// It follows a party's leader (party mode): its place is where it stands.
     pub following: bool,
+    /// The leader of the party it is in (a real player; `None`: no party).
+    pub leader: Option<u32>,
+    /// That leader's level as last seen (the invitation, then its `SetLevel`s while in view).
+    pub leader_level: Option<u32>,
 }
 
 /// Leaves the bot's ground in [`GroundUse`] when the brain ends, however it ends.
@@ -410,6 +416,10 @@ pub struct BrainStats {
     pub back_to_party: AtomicU64,
     /// Party invitations accepted.
     pub party_joins: AtomicU64,
+    /// Party invitations declined by the level bands' rules ([`super::band::answer`]).
+    pub party_declines: AtomicU64,
+    /// Bots raised to the player's level as they joined its party (rule 1 of the bands).
+    pub party_jumps: AtomicU64,
     /// Fights joined with the party's leader.
     pub party_assists: AtomicU64,
     /// Heals cast on party members.
@@ -549,6 +559,99 @@ pub enum GrindEnd {
     Stopped,
     /// A vagrant reached the first job level ([`Wits::job_changes`]): the host changes the job and calls [`grind`] again.
     JobChange,
+    /// It joined a player's party below the player's level (rule 1 of [`super::band`]): the host raises it to this level and calls
+    /// [`grind`] again.
+    Jump(u32),
+}
+
+/// How the bot answered an invitation.
+enum Joined {
+    /// It declined, or the accept went nowhere.
+    No,
+    /// It is in the party; `jump`: the level it is to be raised to; `lead_level`: the player's level.
+    Yes {
+        jump: Option<u32>,
+        lead_level: Option<u32>,
+    },
+}
+
+/// The leader of the bot's party and its level as known (`None` outside a party, or when the bot leads it).
+fn party_lead(b: &Bot, known: &Status) -> (Option<u32>, Option<u32>) {
+    let me = b.character_id();
+    let lead = b
+        .party()
+        .party
+        .as_ref()
+        .filter(|p| p.members.len() > 1)
+        .and_then(|p| p.leader())
+        .filter(|l| *l != me);
+    let level = lead.and_then(|l| {
+        b.player_level(l).or_else(|| {
+            (known.leader == Some(l))
+                .then_some(known.leader_level)
+                .flatten()
+        })
+    });
+    (lead, level)
+}
+
+/// Answers `leader`'s invitation by the level bands' rules ([`super::band::answer`]; without [`Wits::party_rules`] it accepts): a
+/// decline says why in an era-style line and refuses the invitation.
+async fn answer_invite(b: &mut Bot, leader: u32, w: &Wits<'_>) -> Result<Joined, BotError> {
+    use super::band::{Answer, Why, answer, decline_line};
+    let stats = w.stats;
+    let lead_level = b
+        .party()
+        .invites
+        .iter()
+        .rev()
+        .find(|i| i.leader_id == leader)
+        .map(|i| i.leader_level)
+        .filter(|l| *l > 0)
+        .or_else(|| b.player_level(leader));
+    let mut jump = None;
+    let mut helper_of = None;
+    if let (Some(rules), Some(player)) = (w.party_rules, lead_level) {
+        let mine = b.fight().vitals.level;
+        let decided = match answer(mine, player, true) {
+            Answer::Join { helper: true, .. } if !rules.helpers.claim(leader, rules.index) => {
+                Answer::Decline(Why::HelperTaken)
+            }
+            a => a,
+        };
+        match decided {
+            Answer::Join { jump_to, helper } => {
+                jump = jump_to;
+                if helper {
+                    helper_of = Some(rules);
+                }
+            }
+            Answer::Decline(why) => {
+                tracing::info!(target: "playerbots", "{} (level {mine}) declines a party of level {player}: {why:?}", b.me().name);
+                let _ = b.say_line(decline_line(why, rules.index)).await;
+                match b.party_decline(leader, 0).await {
+                    Ok(()) => {}
+                    Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                    Err(e) => return Err(e),
+                }
+                bump(&stats.party_declines);
+                return Ok(Joined::No);
+            }
+        }
+    }
+    match b.party_accept(leader).await {
+        Ok(_) => {
+            bump(&stats.party_joins);
+            Ok(Joined::Yes { jump, lead_level })
+        }
+        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
+            if let Some(r) = helper_of {
+                r.helpers.release(r.index);
+            }
+            Ok(Joined::No)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Plays until `stop` is set or the connection fails. Only an error that ends the session is returned.
@@ -569,6 +672,9 @@ pub async fn grind(
         level,
         ..Status::default()
     };
+    // a bot called again in a party (after its jump to the player's level) is still in it: the host must not take it as gone
+    (status.leader, status.leader_level) = party_lead(b, &status);
+    status.following = status.leader.is_some();
     on_status(&status);
     // the ground of the table the bot hunts on, and the level it was picked for
     let mut ground_at = OnGround {
@@ -651,20 +757,29 @@ pub async fn grind(
             .map(|m| m.pos)
             .collect();
 
-        // 0. a player's invitation is answered first (party mode, [`super::party`])
+        // the party's leader and its level (the host's ceiling follows the player's level, [`super::band`])
+        let lead = party_lead(b, &status);
+        if lead != (status.leader, status.leader_level) {
+            (status.leader, status.leader_level) = lead;
+            on_status(&status);
+        }
+
+        // 0. a player's invitation is answered first (party mode, [`super::party`]; the level bands' rules, [`super::band`])
         if !v.dead
             && let Some(leader) = party.invitation(b)
         {
-            match b.party_accept(leader).await {
-                Ok(_) => bump(&stats.party_joins),
-                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
-                Err(e) => return Err(e),
+            if let Joined::Yes { jump, lead_level } = answer_invite(b, leader, w).await? {
+                ground_at.go(None);
+                status.ground = None;
+                status.ground_index = None;
+                status.following = true;
+                status.leader = Some(leader);
+                status.leader_level = lead_level;
+                on_status(&status);
+                if let Some(to) = jump {
+                    return Ok(GrindEnd::Jump(to));
+                }
             }
-            ground_at.go(None);
-            status.ground = None;
-            status.ground_index = None;
-            status.following = true;
-            on_status(&status);
             continue;
         }
 
@@ -919,17 +1034,19 @@ pub async fn grind(
             use super::party::Order;
             match order {
                 Order::Accept(leader) => {
-                    match b.party_accept(leader).await {
-                        Ok(_) => bump(&stats.party_joins),
-                        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
-                        Err(e) => return Err(e),
+                    if let Joined::Yes { jump, lead_level } = answer_invite(b, leader, w).await? {
+                        // its own monster is the leader's business now
+                        ground_at.go(None);
+                        status.ground = None;
+                        status.ground_index = None;
+                        status.following = true;
+                        status.leader = Some(leader);
+                        status.leader_level = lead_level;
+                        on_status(&status);
+                        if let Some(to) = jump {
+                            return Ok(GrindEnd::Jump(to));
+                        }
                     }
-                    // its own monster is the leader's business now
-                    ground_at.go(None);
-                    status.ground = None;
-                    status.ground_index = None;
-                    status.following = true;
-                    on_status(&status);
                 }
                 Order::Leave => match b.party_leave().await {
                     Ok(()) => {}

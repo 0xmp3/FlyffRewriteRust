@@ -62,6 +62,12 @@ const GROUPS: readonly Group[] = [
         kind: 'int',
         hint: 'each bot its own start level from 1 to this; 0 = off; reset once to spread old bots',
       },
+      {
+        key: 'bots.level_band',
+        label: 'Level band',
+        kind: 'int',
+        hint: 'bots gain no EXP this many levels above their home level; in your party they follow your level; 0 = off',
+      },
       { key: 'bots.start_gold', label: 'Start penya', kind: 'int' },
       {
         key: 'bots.reset',

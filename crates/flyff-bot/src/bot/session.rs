@@ -779,6 +779,7 @@ impl ServerHandlers for Bot {
     }
 
     fn on_set_level(&mut self, obj_id: u32, m: pb::SetLevel) {
+        self.world.set_level(obj_id, m.level);
         if obj_id == self.me.obj_id && self.me.obj_id != 0 {
             let (seq, frame) = (self.fight.stamp(), self.world.sim.frame());
             self.skills.levels.push((seq, frame, m.level));

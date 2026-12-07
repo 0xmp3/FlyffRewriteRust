@@ -287,8 +287,8 @@ pub fn add_skill_points(m: &mut Mover, c: &StatsCore, n: i32) -> i32 {
 /// `CMover::AddExperience(n, first_call, multiply, from_monster)` (`MoverParam.cpp:1057-1481`, 16 §8.2) on a
 /// player: returns what happened; the mover is changed, nothing is sent.
 ///
-/// A no-op (`changed == false`) for: `MODE_EXPUP_STOP` (with `features.exp_stop`), `n <= 0`, a dead mover and a
-/// non-player. After the pure core ([`level_up_math`]) the function applies, per real level-up, the
+/// A no-op (`changed == false`) for: `MODE_EXPUP_STOP` (with `features.exp_stop`), `n <= 0`, a dead mover, a
+/// non-player and a playerbot at its EXP ceiling ([`ceiling_clamp`]). After the pure core ([`level_up_math`]) the function applies, per real level-up, the
 /// consequences that need the mover: HP/MP/FP are set to the new maxima silently (the messages are the
 /// sequence's, PL-083), the skill points `(level - 1) / 20 + 2` of a level that is not regained
 /// (`death_level < level`), the master/hero rules (masters note the level for `SetMasterSkillPointUp`, heroes get
@@ -323,6 +323,14 @@ pub fn add_experience(
         exp_factor_of(m, env.events, env.monster_exp_rate)
     } else {
         1.0
+    };
+    // the playerbots' level bands (a fork addition): nothing at the ceiling, and a grant below it stops there
+    let n = match p.progression.exp_ceiling {
+        Some(cap) => match ceiling_clamp(&c.rules, st.level, st.exp, i32::from(cap), n, factor) {
+            Some(n) => n,
+            None => return ExpResult::none(level0),
+        },
+        None => n,
     };
     let angel = if first_call { angel_buff(m, c) } else { None };
     let hooks = &mut *env.hooks;
@@ -389,6 +397,35 @@ pub fn add_experience(
         master_skill_levels,
         angel: o.angel,
     }
+}
+
+/// The playerbots' EXP ceiling ([`crate::player::Progression::exp_ceiling`]): `None` at or above the level `cap` (no EXP), else
+/// `n` cut to what takes a character at `level` with `exp` within it exactly to `cap` once `factor` is applied (rounded up: it
+/// lands on `cap` with at most a few points of EXP). The skill EXP pool of the early versions takes its share first, so a cut
+/// grant may stop short of `cap`: the next one goes on from there.
+pub fn ceiling_clamp(
+    d: &flyff_rules::data::RulesData,
+    level: i32,
+    exp: i64,
+    cap: i32,
+    n: i64,
+    factor: f32,
+) -> Option<i64> {
+    if level >= cap {
+        return None;
+    }
+    let need = ((level + 1)..=cap)
+        .map(|l| d.exp_row(l).map_or(i64::MAX / 4, |r| r.exp1))
+        .fold(0_i64, i64::saturating_add)
+        .saturating_sub(exp)
+        .max(1);
+    let f = f64::from(factor);
+    let most = if f > 0.0 {
+        (need as f64 / f).ceil() as i64
+    } else {
+        need
+    };
+    Some(n.min(most.max(1)))
 }
 
 /// `AddSetExperience(exp1, level, skill point, skill level, death exp, death level)` to self: the message that
@@ -654,4 +691,39 @@ pub fn toggle_exp_stop(m: &mut Mover, c: &StatsCore, out: &mut Out) -> Option<bo
         set_mode_bits(m, c, EXPUP_STOP_MODE, out);
     }
     Some(!was_on)
+}
+
+#[cfg(test)]
+mod ceiling_tests {
+    use super::ceiling_clamp;
+    use flyff_data::exp_table::ExpCharacterRow;
+    use flyff_rules::data::RulesData;
+
+    #[test]
+    fn the_ceiling_stops_the_exp_at_its_level_and_cuts_a_grant_below_it() {
+        // level 1 -> 2 costs 100, 2 -> 3 costs 200, 3 -> 4 costs 400
+        let row = |exp1| ExpCharacterRow {
+            exp1,
+            exp2: 0,
+            lp_point: 0,
+            limit_exp: 0,
+        };
+        let d = RulesData {
+            exp_character: vec![row(0), row(0), row(100), row(200), row(400)],
+            ..RulesData::default()
+        };
+        // at or above the ceiling: nothing
+        assert_eq!(ceiling_clamp(&d, 3, 0, 3, 50, 1.0), None);
+        assert_eq!(ceiling_clamp(&d, 4, 0, 3, 50, 1.0), None);
+        // below it: a small grant passes whole
+        assert_eq!(ceiling_clamp(&d, 1, 0, 3, 50, 1.0), Some(50));
+        // a big one is cut to the 300 that reach level 3 (less the EXP already in the level)
+        assert_eq!(ceiling_clamp(&d, 1, 0, 3, 10_000, 1.0), Some(300));
+        assert_eq!(ceiling_clamp(&d, 1, 40, 3, 10_000, 1.0), Some(260));
+        // the factor (EXP x10) is applied after the cut: 300 / 10, rounded up
+        assert_eq!(ceiling_clamp(&d, 1, 0, 3, 10_000, 10.0), Some(30));
+        assert_eq!(ceiling_clamp(&d, 2, 5, 3, 10_000, 10.0), Some(20));
+        // a ceiling beyond the table: the missing rows count as out of reach, the grant passes whole
+        assert!(ceiling_clamp(&d, 1, 0, 9, 10_000, 1.0) == Some(10_000));
+    }
 }

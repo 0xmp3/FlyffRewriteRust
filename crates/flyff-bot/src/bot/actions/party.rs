@@ -37,6 +37,15 @@ impl Bot {
         self.me.id_player
     }
 
+    /// The level of the player `id_player` in view (`None`: not in view, or its level not known).
+    pub fn player_level(&self, id_player: u32) -> Option<u32> {
+        self.world
+            .players()
+            .find(|e| e.id_player == id_player)
+            .map(|e| e.level)
+            .filter(|l| *l > 0)
+    }
+
     /// The players in view (not the bot), nearest first is not promised.
     pub fn players_in_view(&self) -> Vec<PlayerView> {
         self.world

@@ -180,6 +180,7 @@ async fn run_at(
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let none = |_: &Status| ();
     let _ = tokio::time::timeout(Duration::from_secs(40), async {

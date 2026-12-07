@@ -72,6 +72,7 @@ async fn run(drinks: bool) -> anyhow::Result<()> {
             // the admin access (no penya: no shop trip): the skills of the level unlocked and free casting, as for the host's
             // bots; the drinking bot has neither
             shops: (!drinks).then_some(&access),
+            party_rules: None,
         };
         let none = |_: &Status| ();
         let mut uses = std::collections::BTreeMap::new();

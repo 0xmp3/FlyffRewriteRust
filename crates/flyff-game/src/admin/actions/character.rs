@@ -76,6 +76,9 @@ pub enum CharacterEdit {
     /// Add EXP as `/addexp` does (`AddExperience(n, TRUE, FALSE)`: level-ups, their messages and hooks): the playerbots' catch-up
     /// for the time they were out of every player's sight (a fork addition, session 40; `notes/playerbots-scale.md`).
     AddExp(i64),
+    /// The level at which the character's EXP stops (`None`: no ceiling), until its next login: the playerbots' level bands, a
+    /// fork addition (the user, 2026-12-07; [`crate::player::Progression::exp_ceiling`]).
+    ExpCeiling(Option<u16>),
     /// Rename (WP-ADMIN-16).
     Rename(String),
     /// A quest edit (Phase C).
@@ -100,6 +103,7 @@ impl CharacterEdit {
             CharacterEdit::UnlockSkills => "unlock_skills",
             CharacterEdit::FreeCasting => "free_casting",
             CharacterEdit::AddExp(_) => "exp",
+            CharacterEdit::ExpCeiling(_) => "exp_ceiling",
             CharacterEdit::Rename(_) => "name",
             CharacterEdit::Quest { .. } => "quest",
         }
@@ -296,6 +300,12 @@ fn apply(
                 Out::new(),
             );
             Ok(&["exp"])
+        }
+        CharacterEdit::ExpCeiling(cap) => {
+            if let Some(p) = ctx.worlds.player_mut(who.0).and_then(|m| m.player_mut()) {
+                p.progression.exp_ceiling = *cap;
+            }
+            Ok(&[])
         }
         CharacterEdit::FreeCasting => {
             use crate::stats::dst::DstSource;

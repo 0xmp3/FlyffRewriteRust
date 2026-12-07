@@ -513,6 +513,7 @@ impl Mover {
             angel_exp: row.angel_exp,
             angel_level: row.angel_level,
             pxp: docs.skills.pxp,
+            exp_ceiling: None,
         };
         progression.max_level = progression.max_level.max(u16::try_from(level).unwrap_or(1));
 

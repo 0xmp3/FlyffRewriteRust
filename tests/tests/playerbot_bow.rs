@@ -104,6 +104,7 @@ async fn run() -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let none = |_: &Status| ();
     let mut arrows_after_trip = None;

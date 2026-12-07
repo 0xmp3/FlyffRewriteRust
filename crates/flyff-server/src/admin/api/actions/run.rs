@@ -795,6 +795,7 @@ async fn plan<G: GameLink>(env: &Env<'_, G>, action: &str, body: Value) -> ApiRe
                 WireEdit::UnlockSkills => edit::CharacterEdit::UnlockSkills,
                 WireEdit::FreeCasting => edit::CharacterEdit::FreeCasting,
                 WireEdit::AddExp(n) => edit::CharacterEdit::AddExp(*n),
+                WireEdit::ExpCeiling(c) => edit::CharacterEdit::ExpCeiling((*c > 0).then_some(*c)),
                 WireEdit::Rename(name) => {
                     // the identity edits belong to `act.accounts` (25 §1.6), not to the stats editor's capability
                     env.who.require(env.caps, Cap::ActAccounts)?;

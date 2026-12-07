@@ -119,6 +119,7 @@ async fn saint_morning() -> Result<()> {
         crowd: &crowd,
         job_changes: false,
         shops: Some(&access),
+        party_rules: None,
     };
     let none = |_: &Status| ();
     let start = b.pos().unwrap();
