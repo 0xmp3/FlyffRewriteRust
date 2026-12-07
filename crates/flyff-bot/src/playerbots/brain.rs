@@ -86,6 +86,35 @@ pub struct Wits<'a> {
     pub party_rules: Option<super::band::PartyRules<'a>>,
 }
 
+/// What one bot's fights sent and what landed ([`BrainStats::tally`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Its archetype.
+    pub archetype: Option<Archetype>,
+    /// Its job and level at its last fight.
+    pub job: u32,
+    /// Its level at its last fight.
+    pub level: u32,
+    /// Fights begun.
+    pub fights: u64,
+    /// Fights that ended in its kill.
+    pub kills: u64,
+    /// Fights that ended stuck or timed out.
+    pub failed: u64,
+    /// Swings sent.
+    pub swings: u64,
+    /// Skill casts sent.
+    pub casts: u64,
+    /// Hits it dealt that the server resolved (`Damage` with the bot as the attacker), misses included.
+    pub hits: u64,
+    /// ... of those, misses (damage 0).
+    pub misses: u64,
+    /// The damage of all its hits.
+    pub damage: u64,
+    /// Frames its fights took.
+    pub frames: u64,
+}
+
 /// Where a bot is and what it hunts, for the roster.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -414,6 +443,9 @@ pub struct BrainStats {
     pub resurrected: AtomicU64,
     /// Party members set back beside the leader after a revival at the lodestar.
     pub back_to_party: AtomicU64,
+    /// Per bot (by index): what its fights sent and what landed (the measurement of the user's "some bots' attacks do not
+    /// register", 2026-12-07, and of the damage by class at high levels).
+    pub tally: Mutex<std::collections::BTreeMap<u32, Tally>>,
     /// Party invitations accepted.
     pub party_joins: AtomicU64,
     /// Party invitations declined by the level bands' rules ([`super::band::answer`]).
@@ -1588,6 +1620,8 @@ async fn fight(
     let mut out;
     let mut meals = 0;
     let mut casts = 0;
+    let mut swings = 0u64;
+    let mut frames = 0u64;
     let mut sips = 0;
     loop {
         let food =
@@ -1601,6 +1635,8 @@ async fn fight(
             .then_some(mp_max / 4);
         out = b.attack_until_dead(m.id, pos, opts).await?;
         casts += out.casts;
+        swings += u64::from(out.swings);
+        frames += out.frames;
         if out.low_mp {
             sips += 1;
             let mp = b.fight().vitals.mp.unwrap_or(0);
@@ -1643,6 +1679,38 @@ async fn fight(
         if used == 0 && b.skills().cleared_after(seq0) > 0 {
             refused.note(sk, b.frame());
             bump(&stats.skills_parked);
+        }
+    }
+    // the measurement: what it sent, what the server resolved
+    {
+        let me_o = me_obj(b);
+        let (mut hits, mut misses, mut damage) = (0u64, 0u64, 0u64);
+        for h in b
+            .fight()
+            .dealt
+            .iter()
+            .filter(|h| h.seq > seq0 && h.attacker == me_o)
+        {
+            hits += 1;
+            if h.damage == 0 {
+                misses += 1;
+            }
+            damage += u64::from(h.damage);
+        }
+        if let Ok(mut t) = stats.tally.lock() {
+            let e = t.entry(me).or_default();
+            e.archetype = Some(p.archetype);
+            e.job = u32::try_from(b.skills().job).unwrap_or(0);
+            e.level = level;
+            e.fights += 1;
+            e.kills += u64::from(out.killed);
+            e.failed += u64::from(out.stuck || out.timed_out);
+            e.swings += swings;
+            e.casts += u64::from(casts);
+            e.hits += hits;
+            e.misses += misses;
+            e.damage += damage;
+            e.frames += frames;
         }
     }
     if out.stuck {

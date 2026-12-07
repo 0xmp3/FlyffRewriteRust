@@ -894,6 +894,61 @@ fn level_sweep() {
             seen.and_then(|e| e.region.clone()),
         );
     }
+    // the fights, per bot (the user's "some bots' attacks do not register" and "too little damage at 70+", 2026-12-07): what
+    // it sent (swings, casts), what the server resolved (hits; misses are hits of 0), the damage a second of fighting
+    let tally: Vec<(u32, flyff_bot::playerbots::brain::Tally)> = b
+        .tally
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(i, t)| (*i, t.clone()))
+        .collect();
+    println!(
+        "fights per bot: index archetype job level | fights kills failed | swings casts -> hits misses | damage, per hit, per s"
+    );
+    let per_s =
+        |t: &flyff_bot::playerbots::brain::Tally| t.damage as f64 / (t.frames.max(1) as f64 / 60.0);
+    let mut silent = Vec::new();
+    for (i, t) in &tally {
+        let sent = t.swings + t.casts;
+        let landed = t.hits.saturating_sub(t.misses);
+        let flag = if sent >= 20 && landed * 3 < sent {
+            silent.push(*i);
+            "  <-- little lands"
+        } else {
+            ""
+        };
+        println!(
+            "  {i:3} {:22} {:2} {:3} | {:4} {:4} {:3} | {:5} {:4} -> {:5} {:4} | {:8} {:6.0} {:6.1}{flag}",
+            t.archetype.map_or_else(String::new, |a| format!("{a:?}")),
+            t.job,
+            t.level,
+            t.fights,
+            t.kills,
+            t.failed,
+            t.swings,
+            t.casts,
+            t.hits,
+            t.misses,
+            t.damage,
+            t.damage as f64 / landed.max(1) as f64,
+            per_s(t),
+        );
+    }
+    println!("bots where less than a third of what they sent landed: {silent:?}");
+    // by archetype, levels 70 and up: the damage a second of fighting
+    let mut by: BTreeMap<String, (u32, f64)> = BTreeMap::new();
+    for (_, t) in tally.iter().filter(|(_, t)| t.level >= 70 && t.frames > 0) {
+        let e = by
+            .entry(t.archetype.map_or_else(String::new, |a| format!("{a:?}")))
+            .or_default();
+        e.0 += 1;
+        e.1 += per_s(t);
+    }
+    println!("damage a second of fighting at 70+, by archetype (bots, mean):");
+    for (k, (n, sum)) in &by {
+        println!("  {k:24} {n:2} {:7.1}", sum / f64::from(*n));
+    }
     let no_ground: Vec<_> = roster
         .iter()
         .filter(|(_, e)| e.ground.is_none())
