@@ -34,7 +34,7 @@ export interface SessionsResponse {
 }
 
 export type ConfigClass = 'live' | 'reload' | 'restart';
-export type ConfigSource = 'default' | 'file' | 'env' | 'cli' | 'options' | 'override';
+export type ConfigSource = 'default' | 'file' | 'settings' | 'env' | 'cli' | 'options' | 'override';
 export type ConfigKind = 'bool' | 'int' | 'float' | 'str' | 'str_array' | 'table_array' | 'table';
 
 /** One row of `GET /admin/api/config`. */

@@ -35,8 +35,15 @@ pub struct LoadedConfig {
     pub warnings: Vec<ConfigWarning>,
 }
 
-/// Loads `<home>/flyff.toml` (if present) and applies env, CLI and programmatic overrides. `env` is the
-/// list of `(name, value)` pairs to consider (the caller passes the process environment).
+/// The play settings file in the home (the admin console's "Play settings" page writes it; a fork addition, session 40): read
+/// after `flyff.toml` and before the environment. Its `[converter]` table belongs to the v6 converter, not to the server.
+pub const SETTINGS_FILE: &str = "settings.toml";
+
+/// The table of [`SETTINGS_FILE`] the server leaves to the v6 converter (`profiles/v6/convert.mjs`).
+pub const CONVERTER_TABLE: &str = "converter";
+
+/// Loads `<home>/flyff.toml` and `<home>/settings.toml` (each if present) and applies env, CLI and programmatic overrides. `env`
+/// is the list of `(name, value)` pairs to consider (the caller passes the process environment).
 pub fn load(
     home: &Path,
     cli: &CliOverrides,
@@ -55,7 +62,26 @@ pub fn load(
             )]);
         }
     };
-    load_inner(Some(home), text.as_deref(), cli, env, overrides)
+    let settings_path = home.join(SETTINGS_FILE);
+    let settings = match std::fs::read_to_string(&settings_path) {
+        Ok(t) => Some(t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(vec![ConfigError::new(
+                "",
+                ValueSource::Settings { line: None },
+                format!("cannot read {}: {e}", settings_path.display()),
+            )]);
+        }
+    };
+    load_inner(
+        Some(home),
+        text.as_deref(),
+        settings.as_deref(),
+        cli,
+        env,
+        overrides,
+    )
 }
 
 /// [`load`] on the file text (unit tests; the TLS files are not checked without a home).
@@ -65,12 +91,24 @@ pub fn load_from_str(
     env: &[(String, String)],
     overrides: &[(String, toml::Value)],
 ) -> Result<LoadedConfig, Vec<ConfigError>> {
-    load_inner(None, file_text, cli, env, overrides)
+    load_inner(None, file_text, None, cli, env, overrides)
+}
+
+/// [`load`] on the texts of both files (unit tests of the settings layer).
+pub fn load_from_strs(
+    file_text: Option<&str>,
+    settings_text: Option<&str>,
+    cli: &CliOverrides,
+    env: &[(String, String)],
+    overrides: &[(String, toml::Value)],
+) -> Result<LoadedConfig, Vec<ConfigError>> {
+    load_inner(None, file_text, settings_text, cli, env, overrides)
 }
 
 fn load_inner(
     home: Option<&Path>,
     file_text: Option<&str>,
+    settings_text: Option<&str>,
     cli: &CliOverrides,
     env: &[(String, String)],
     overrides: &[(String, toml::Value)],
@@ -104,6 +142,33 @@ fn load_inner(
             sources
                 .entry(leaf)
                 .or_insert(ValueSource::File { line: None });
+        }
+    }
+
+    // ---- rank 2b: the play settings (`settings.toml`, the admin page's file): every leaf replaces the file's ----
+    if let Some(text) = settings_text {
+        match text.parse::<toml::Table>() {
+            Ok(mut t) => {
+                t.remove(CONVERTER_TABLE);
+                let lines: BTreeMap<String, u32> = key_lines(text).into_iter().collect();
+                let mut leaves = Vec::new();
+                collect_leaf_values(&t, &mut Vec::new(), &mut leaves);
+                for (parts, value) in leaves {
+                    let dotted = parts.join(".");
+                    let line = lines.get(&dotted).copied();
+                    set_path(&mut table, &parts, value);
+                    sources.insert(dotted, ValueSource::Settings { line });
+                }
+            }
+            Err(e) => {
+                return Err(vec![ConfigError::new(
+                    "",
+                    ValueSource::Settings {
+                        line: e.span().map(|s| line_of(text, s.start)),
+                    },
+                    format!("settings.toml is not valid TOML: {e}"),
+                )]);
+            }
         }
     }
 
@@ -387,6 +452,22 @@ fn remove_path(table: &mut toml::Table, dotted: &str) -> bool {
     go(table, &parts, "")
 }
 
+/// Every leaf of `table` with its path (a table inside is walked; an array is one leaf).
+fn collect_leaf_values(
+    table: &toml::Table,
+    prefix: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, toml::Value)>,
+) {
+    for (k, v) in table {
+        prefix.push(k.clone());
+        match v {
+            toml::Value::Table(t) => collect_leaf_values(t, prefix, out),
+            other => out.push((prefix.clone(), other.clone())),
+        }
+        prefix.pop();
+    }
+}
+
 fn collect_leaves(table: &toml::Table, prefix: &str, out: &mut Vec<String>) {
     for (k, v) in table {
         let dotted = if prefix.is_empty() {
@@ -459,4 +540,70 @@ fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev.get(b.len()).copied().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod settings_tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    use super::*;
+
+    fn load(file: Option<&str>, settings: Option<&str>, env: &[(&str, &str)]) -> LoadedConfig {
+        let env: Vec<(String, String)> = env
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect();
+        load_from_strs(file, settings, &CliOverrides::default(), &env, &[]).unwrap()
+    }
+
+    #[test]
+    fn settings_beat_the_file_and_the_environment_beats_both() {
+        let file = "[bots]\ncount = 5\nmin_level = 10\n";
+        let settings = "[bots]\ncount = 100\n\n[converter]\nequip_price = 0.5\n";
+        let c = load(Some(file), Some(settings), &[]);
+        assert_eq!(c.config.bots.count, 100);
+        assert_eq!(
+            c.config.bots.min_level, 10,
+            "a key settings.toml leaves alone keeps the file's value"
+        );
+        assert_eq!(
+            c.sources.get("bots.count"),
+            Some(&ValueSource::Settings { line: Some(2) })
+        );
+        assert!(
+            !c.sources.contains_key("converter.equip_price"),
+            "the converter's table is not the server's"
+        );
+        let c = load(Some(file), Some(settings), &[("FLYFF__BOTS__COUNT", "7")]);
+        assert_eq!(c.config.bots.count, 7);
+        assert!(matches!(
+            c.sources.get("bots.count"),
+            Some(ValueSource::Env { .. })
+        ));
+    }
+
+    #[test]
+    fn a_broken_settings_file_is_an_error_that_names_it() {
+        let e = load_from_strs(
+            None,
+            Some("[bots\ncount = 1"),
+            &CliOverrides::default(),
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert!(e[0].message.contains("settings.toml"), "{e:?}");
+    }
+
+    #[test]
+    fn an_unknown_key_in_settings_is_refused_like_one_in_the_file() {
+        let e = load_from_strs(
+            None,
+            Some("[bots]\ncuont = 1\n"),
+            &CliOverrides::default(),
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert!(e.iter().any(|e| e.key == "bots.cuont"), "{e:?}");
+    }
 }

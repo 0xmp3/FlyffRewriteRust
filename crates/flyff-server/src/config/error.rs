@@ -12,6 +12,11 @@ pub enum ValueSource {
         /// 1-based line number of the key, best effort.
         line: Option<u32>,
     },
+    /// `settings.toml` in the home: the play settings page's file (a fork addition, session 40), read after `flyff.toml`.
+    Settings {
+        /// 1-based line number of the key, best effort.
+        line: Option<u32>,
+    },
     /// Environment variable `FLYFF__SECTION__KEY`.
     Env {
         /// Variable name.
@@ -37,6 +42,8 @@ impl ValueSource {
             ValueSource::Default => String::new(),
             ValueSource::File { line: Some(l) } => format!("# flyff.toml:{l}"),
             ValueSource::File { line: None } => "# flyff.toml".to_owned(),
+            ValueSource::Settings { line: Some(l) } => format!("# settings.toml:{l}"),
+            ValueSource::Settings { line: None } => "# settings.toml".to_owned(),
             ValueSource::Env { var } => format!("# env {var}"),
             ValueSource::Cli { flag } => format!("# flag {flag}"),
             ValueSource::Override { set_by } => format!("# override ({set_by})"),
@@ -72,6 +79,8 @@ impl fmt::Display for ConfigError {
             ValueSource::Default => String::new(),
             ValueSource::File { line: Some(l) } => format!(" (flyff.toml line {l})"),
             ValueSource::File { line: None } => " (flyff.toml)".to_owned(),
+            ValueSource::Settings { line: Some(l) } => format!(" (settings.toml line {l})"),
+            ValueSource::Settings { line: None } => " (settings.toml)".to_owned(),
             ValueSource::Env { var } => format!(" (env {var})"),
             ValueSource::Cli { flag } => format!(" (flag {flag})"),
             ValueSource::Override { set_by } => format!(" (override: {set_by})"),

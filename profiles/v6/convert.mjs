@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { compareHeaders, family, parseHeader } from './lib/defines.mjs';
 import { DialogLines, encodeCp1252, loadHelpers, transpile } from './lib/dialog.mjs';
 import { findCi, read, walk, write } from './lib/io.mjs';
+import { converterSetting } from './lib/settings.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { V6_ART, mergeWindows } from './lib/windows.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
@@ -125,12 +126,14 @@ const SHOP_BOOTS = [
   'II_ARM_M_MER_BOOTS0401', 'II_ARM_M_MER_BOOTS06',
 ];
 // Custom: the price of equipment (the user, 2026-12-07: "we are going to lower prices", a single-player world; "they need
-// toggles"). V6_EQUIP_PRICE=<factor> (environment or config.env; unset or 1 = the 2006 prices) scales `dwCost` of weapons,
+// toggles"). V6_EQUIP_PRICE=<factor> (environment; else `equip_price` under `[converter]` of the home's settings.toml, the admin
+// console's Play settings; else config.env; unset or 1 = the 2006 prices) scales `dwCost` of weapons,
 // shields and armour (`IK1_WEAPON` / `IK1_ARMOR` with `IK2_WEAPON_DIRECT`, `_MAGIC`, `IK2_ARMOR`, `IK2_ARMORETC`); not
 // costumes, jewellery, arrows, posters, boards or consumables. In the data, so the server, the shop window, the sell price
 // and the bots all see the same price.
 const EQUIP_PRICE = (() => {
   let v = process.env.V6_EQUIP_PRICE;
+  if (v === undefined) v = converterSetting(HOME, 'equip_price');
   const env = join(HERE, 'config.env');
   if (v === undefined && existsSync(env)) v = /^\s*V6_EQUIP_PRICE\s*=\s*(\S*)/m.exec(readFileSync(env, 'utf8'))?.[1];
   const f = v === undefined || v === '' ? 1 : Number(v);
@@ -509,7 +512,7 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
 }
 
 // ---- 5b. typo fixes (text-fixes.tsv): a custom addition, off unless V6_TEXT_FIXES=1 (the user's decision of 2026-12-05) ----
-if (textFixesEnabled(args, join(HERE, 'config.env'))) {
+if (textFixesEnabled(args, join(HERE, 'config.env'), HOME)) {
   const rows = loadTextFixes(join(HERE, 'text-fixes.tsv'));
   report.textFixes = applyTextFixes(OUT, rows, join(HOME, 'npc'));
 } else {
@@ -561,7 +564,7 @@ if (report.dialogs) {
 }
 console.log(
   report.textFixes === 'off'
-    ? '  text fixes: off (V6_TEXT_FIXES=1 in profiles/v6/config.env turns them on)'
+    ? '  text fixes: off (the Play settings page of the admin console, or V6_TEXT_FIXES=1, turn them on)'
     : `  text fixes: ${report.textFixes.applied} applied in ${report.textFixes.files} files (profiles/v6/text-fixes.tsv)` +
         (report.textFixes.scripts ? `, ${report.textFixes.merged.length} dialogue lines merged, ${report.textFixes.scripts} NPC scripts re-pointed` : ''),
 );

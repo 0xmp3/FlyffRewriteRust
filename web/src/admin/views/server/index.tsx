@@ -7,6 +7,7 @@ import { BackupsAndMaintenance } from './Backups';
 import { Config } from './Config';
 import { Console } from './Console';
 import { Logs } from './Logs';
+import { PlaySettings } from './PlaySettings';
 import { Scheduler } from './Scheduler';
 import { Sessions } from './Sessions';
 import { StaffAccess } from './StaffAccess';
@@ -15,6 +16,7 @@ const category: CategoryModule = {
   tabs: {
     sessions: Sessions,
     staff: StaffAccess,
+    play: PlaySettings,
     config: Config,
     scheduler: Scheduler,
     backups: BackupsAndMaintenance,

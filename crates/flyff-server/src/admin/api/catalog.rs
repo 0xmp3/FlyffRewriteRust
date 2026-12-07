@@ -267,6 +267,14 @@ pub static CATALOG: &[RouteSpec] = &[
     get("/admin/api/config", ActServer, "WP-ADMIN-26"),
     put("/admin/api/config/{key}", ActServer, "WP-ADMIN-26"),
     delete("/admin/api/config/{key}", ActServer, "WP-ADMIN-26"),
+    // ---- play settings (a fork addition, session 40) ----
+    get("/admin/api/play-settings", ActServer, "fork:play-settings"),
+    put("/admin/api/play-settings", ActServer, "fork:play-settings"),
+    post(
+        "/admin/api/play-settings/restart",
+        ActServer,
+        "fork:play-settings",
+    ),
     get("/admin/api/jobs", ActServer, "WP-ADMIN-26"),
     post("/admin/api/jobs/{name}/run", ActServer, "WP-ADMIN-26"),
     get("/admin/api/backups", ActServer, "WP-ADMIN-26"),

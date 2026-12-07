@@ -1,0 +1,398 @@
+// Server -> Play settings (a fork addition, session 40; `Documents/Flyff/notes/play-settings.md`): the settings a person changes
+// between play sessions (bots, rates, the v6 converter's switches) in one place. Saved to `settings.toml` in the server's home
+// (`PUT /admin/api/play-settings`), which the server reads after `flyff.toml`; the rates apply at once, the rest at the next start.
+// Each row shows the running value and where it comes from (`GET /admin/api/config`): when a profile's config.env line or a GM
+// `/rates` override wins over this page, the row says so (the override can be cleared here).
+import { useState } from 'react';
+import { mutation, rest } from '../../api/rest';
+import { Badge, Button, Checkbox, ErrorState, NumberInput, Skeleton } from '../../components';
+import { toast } from '../../stores/toasts';
+import { useSnapshot } from '../dashboard/useSnapshot';
+import type { ConfigResponse, ConfigRow } from './api';
+
+/** `GET /admin/api/play-settings`. */
+interface PlayResponse {
+  readonly file: string;
+  readonly settings: Readonly<Record<string, unknown>>;
+  readonly restart: boolean;
+  readonly converter: readonly {
+    readonly key: string;
+    readonly kind: string;
+    readonly doc: string;
+  }[];
+}
+
+type Kind = 'int' | 'float' | 'bool';
+
+interface Setting {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: Kind;
+  readonly hint?: string;
+}
+
+interface Group {
+  readonly title: string;
+  readonly settings: readonly Setting[];
+  /** Only for the v6 profile (`gameplay.game_version` 6). */
+  readonly v6Only?: boolean;
+}
+
+const GROUPS: readonly Group[] = [
+  {
+    title: 'Playerbots',
+    settings: [
+      { key: 'bots.count', label: 'Number of bots', kind: 'int', hint: '0 = no bots' },
+      {
+        key: 'bots.active_radius',
+        label: 'Active radius (m)',
+        kind: 'int',
+        hint: 'bots further away are logged out; 0 = all online',
+      },
+      { key: 'bots.logout_after_s', label: 'Log out after (s)', kind: 'int' },
+      {
+        key: 'bots.min_level',
+        label: 'Start level',
+        kind: 'int',
+        hint: 'bots below are raised to it; 0 = they level themselves',
+      },
+      { key: 'bots.start_gold', label: 'Start penya', kind: 'int' },
+      {
+        key: 'bots.reset',
+        label: 'Reset the bots at every start',
+        kind: 'bool',
+        hint: 'deletes them; turn it off again after one start',
+      },
+    ],
+  },
+  {
+    title: 'Rates',
+    settings: [
+      { key: 'rates.monster_exp', label: 'Monster EXP', kind: 'float', hint: '1 = the original' },
+      { key: 'rates.item_drop', label: 'Item drops', kind: 'float' },
+      { key: 'rates.gold_drop', label: 'Penya drops', kind: 'float' },
+    ],
+  },
+  {
+    title: 'v6 data (applied when the launcher converts at start)',
+    v6Only: true,
+    settings: [
+      {
+        key: 'converter.equip_price',
+        label: 'Equipment price factor',
+        kind: 'float',
+        hint: '0.5 = half the 2006 price',
+      },
+      { key: 'converter.text_fixes', label: 'Typo fixes of the 2006 text', kind: 'bool' },
+    ],
+  },
+];
+
+function show(v: unknown): string {
+  if (v === null || v === undefined) return 'unset';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (typeof v === 'number' || typeof v === 'string') return String(v);
+  return JSON.stringify(v);
+}
+
+function same(a: unknown, b: unknown): boolean {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
+  return show(a) === show(b);
+}
+
+/** What wins over this page for a key, in words, or null. */
+/** A runtime override (a GM `/rates`, or an old one): this page's own saves of a live key leave one equal to the saved value. */
+function isOverride(row: ConfigRow | undefined): boolean {
+  return row?.class === 'live' && (row.source === 'override' || row.source === 'options');
+}
+
+/** Where the running value comes from, as the page names it: its own live save counts as "settings". */
+function sourceOf(row: ConfigRow | undefined, saved: unknown): string {
+  if (row === undefined) return '?';
+  if (isOverride(row) && saved !== undefined && same(saved, row.value)) return 'settings';
+  return row.source;
+}
+
+function overruledBy(row: ConfigRow | undefined, saved: unknown): string | null {
+  if (!row) return null;
+  if (row.source === 'env')
+    return `${row.source_detail ?? 'an environment variable'} (the profile's config.env) wins over this page: remove that line`;
+  if (row.source === 'cli')
+    return `the command line (${row.source_detail ?? ''}) wins over this page`;
+  if (isOverride(row) && (saved === undefined || !same(saved, row.value)))
+    return 'a runtime override (a GM /rates) wins over this page';
+  return null;
+}
+
+function SettingRow({
+  s,
+  saved,
+  row,
+  onChanged,
+}: {
+  readonly s: Setting;
+  readonly saved: unknown;
+  readonly row: ConfigRow | undefined;
+  readonly onChanged: () => void;
+}) {
+  const initial = saved ?? row?.value ?? null;
+  const [text, setText] = useState(initial === null ? '' : show(initial));
+  const [on, setOn] = useState(initial === true);
+  const [busy, setBusy] = useState(false);
+  const value: unknown = s.kind === 'bool' ? on : text.trim() === '' ? null : Number(text);
+  const valid =
+    s.kind === 'bool' ||
+    (value !== null && Number.isFinite(value) && (s.kind === 'float' || Number.isInteger(value)));
+  // changed from what the field showed (the saved value, else the running one)
+  const dirty = valid && !same(value, initial);
+  const converter = s.key.startsWith('converter.');
+  const live = row?.class === 'live';
+  const pending =
+    !converter && saved !== undefined && row !== undefined && !same(saved, row.value) && !live;
+  const over = overruledBy(row, saved);
+  const source = sourceOf(row, saved);
+
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await rest.put('/admin/api/play-settings', mutation({ set: { [s.key]: value } }));
+      toast.success(
+        `${s.label}: saved${live ? ', in force now' : converter ? ', at the next start' : ', at the next restart'}`,
+      );
+      onChanged();
+    } catch (e) {
+      toast.error(e, `${s.label} was not saved`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const unset = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await rest.put('/admin/api/play-settings', mutation({ unset: [s.key] }));
+      toast.success(`${s.label}: back to the default`);
+      onChanged();
+    } catch (e) {
+      toast.error(e, `${s.label} was not reset`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const clearOverride = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await rest.delete(`/admin/api/config/${encodeURIComponent(s.key)}`, mutation({}));
+      toast.success(`${s.label}: the runtime override is gone`);
+      onChanged();
+    } catch (e) {
+      toast.error(e, 'The override was not cleared');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="adm-play__row">
+      <div className="adm-play__label">
+        <span>{s.label}</span>
+        <code className="adm-play__key">{s.key}</code>
+        {s.hint !== undefined && <span className="adm-play__hint">{s.hint}</span>}
+      </div>
+      <div className="adm-play__input">
+        {s.kind === 'bool' ? (
+          <Checkbox
+            label={on ? 'on' : 'off'}
+            checked={on}
+            onChange={(e) => {
+              setOn(e.target.checked);
+            }}
+            disabled={busy}
+          />
+        ) : (
+          <NumberInput
+            value={text}
+            step={s.kind === 'float' ? 0.1 : 1}
+            onChange={(e) => {
+              setText(e.target.value);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && dirty) void save();
+            }}
+            disabled={busy}
+            aria-label={s.label}
+          />
+        )}
+        <Button onClick={() => void save()} disabled={!dirty || busy}>
+          Save
+        </Button>
+        <Button variant="ghost" onClick={() => void unset()} disabled={saved === undefined || busy}>
+          Default
+        </Button>
+      </div>
+      <div className="adm-play__state">
+        {converter ? (
+          <span className="adm-play__hint">
+            {saved === undefined ? 'not set (the 2006 data)' : `saved: ${show(saved)}`}
+          </span>
+        ) : (
+          <>
+            <span>running: {show(row?.value)}</span>{' '}
+            <Badge
+              tone={source === 'settings' ? 'accent' : source === 'default' ? 'neutral' : 'warn'}
+            >
+              {source}
+            </Badge>
+            {live && <Badge tone="accent">live</Badge>}
+            {pending && <Badge tone="warn">at the next restart</Badge>}
+          </>
+        )}
+        {over !== null && (
+          <div className="adm-play__warn">
+            {over}
+            {isOverride(row) && (
+              <Button variant="ghost" onClick={() => void clearOverride()} disabled={busy}>
+                Clear override
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Waits until the server has gone down and answers again (at most 5 minutes), then reloads the page: the console's session
+ * belongs to the old server. */
+async function reloadWhenBack(): Promise<void> {
+  const answers = async (): Promise<boolean> => {
+    try {
+      // the health probe needs no session (the old one ends with the old server)
+      const r = await fetch('/healthz', { cache: 'no-store' });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  };
+  const sleep = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  const until = Date.now() + 5 * 60_000;
+  let wentDown = false;
+  while (Date.now() < until) {
+    await sleep(1500);
+    const up = await answers();
+    if (!up) wentDown = true;
+    else if (wentDown) {
+      window.location.reload();
+      return;
+    }
+  }
+}
+
+function RestartBar({
+  restart,
+  pending,
+}: {
+  readonly restart: boolean;
+  readonly pending: boolean;
+}) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!restart) {
+    return (
+      <p className="adm-play__hint">
+        Changes marked "at the next restart" take effect when you stop the server and start the
+        launcher again (this server was not started by a launcher that restarts it).
+      </p>
+    );
+  }
+  const go = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      await rest.post('/admin/api/play-settings/restart');
+      toast.success(
+        'The server restarts: the launcher converts and starts it again. This page reloads when it is back.',
+      );
+      await reloadWhenBack();
+    } catch (e) {
+      toast.error(e, 'No restart');
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="adm-play__restart">
+      <Button
+        variant={armed ? 'danger' : 'primary'}
+        onClick={() => {
+          if (armed) void go();
+          else setArmed(true);
+        }}
+        onBlur={() => {
+          setArmed(false);
+        }}
+        disabled={busy}
+      >
+        {armed ? 'Click again: everyone is logged out' : 'Restart the server'}
+      </Button>
+      <span className="adm-play__hint">
+        {pending ? 'Some changes wait for a restart.' : 'Everything saved is in force.'} The
+        launcher converts the v6 data again and starts the server; the web client stays open.
+      </span>
+    </div>
+  );
+}
+
+export function PlaySettings() {
+  const snap = useSnapshot(
+    async (signal) => {
+      const [config, play] = await Promise.all([
+        rest.get<ConfigResponse>('/admin/api/config', { signal }),
+        rest.get<PlayResponse>('/admin/api/play-settings', { signal }),
+      ]);
+      return { config, play };
+    },
+    'play-settings',
+    30_000,
+  );
+  if (snap.error !== null && snap.data === null)
+    return <ErrorState error={snap.error} onRetry={snap.reload} />;
+  if (snap.data === null) return <Skeleton lines={8} />;
+  const { config, play } = snap.data;
+  const rows = new Map(config.keys.map((r) => [r.key, r]));
+  const v6 = rows.get('gameplay.game_version')?.value === 6;
+  const pending = GROUPS.flatMap((g) => g.settings).some((s) => {
+    const saved = play.settings[s.key];
+    const row = rows.get(s.key);
+    return (
+      !s.key.startsWith('converter.') &&
+      saved !== undefined &&
+      row !== undefined &&
+      row.class !== 'live' &&
+      !same(saved, row.value)
+    );
+  });
+  return (
+    <div className="adm-play">
+      <p className="adm-play__hint">
+        Saved to <code>{play.file}</code> (yours, not in git; read after flyff.toml). Rates apply at
+        once; the rest at the next start.
+      </p>
+      <RestartBar restart={play.restart} pending={pending} />
+      {GROUPS.filter((g) => v6 || g.v6Only !== true).map((g) => (
+        <section key={g.title} className="adm-play__group">
+          <h3>{g.title}</h3>
+          {g.settings.map((s) => (
+            <SettingRow
+              key={`${s.key}|${show(play.settings[s.key])}|${show(rows.get(s.key)?.value)}|${rows.get(s.key)?.source ?? ''}`}
+              s={s}
+              saved={play.settings[s.key]}
+              row={rows.get(s.key)}
+              onChanged={snap.reload}
+            />
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}

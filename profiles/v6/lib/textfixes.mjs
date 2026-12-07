@@ -6,12 +6,17 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodeCp1252 } from './dialog.mjs';
 import { findCi, read, write } from './io.mjs';
+import { converterSetting } from './settings.mjs';
 
-/** On when --text-fixes, or V6_TEXT_FIXES=1 in the environment or in the profile's config.env; --no-text-fixes wins. */
-export function textFixesEnabled(args, configEnv) {
+/**
+ * On when --text-fixes, or V6_TEXT_FIXES=1 in the environment, or `text_fixes = true` under `[converter]` of the home's
+ * settings.toml (the admin console's Play settings), or V6_TEXT_FIXES=1 in the profile's config.env; --no-text-fixes wins.
+ */
+export function textFixesEnabled(args, configEnv, home) {
   if (args.includes('--no-text-fixes')) return false;
   if (args.includes('--text-fixes')) return true;
   let v = process.env.V6_TEXT_FIXES;
+  if (v === undefined && home) v = converterSetting(home, 'text_fixes');
   if (v === undefined && existsSync(configEnv)) {
     const m = /^\s*V6_TEXT_FIXES\s*=\s*(\S*)/m.exec(readFileSync(configEnv, 'utf8'));
     v = m?.[1];

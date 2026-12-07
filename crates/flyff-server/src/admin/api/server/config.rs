@@ -136,6 +136,13 @@ fn source_of(sources: &BTreeMap<String, ValueSource>, key: &str) -> (&'static st
             "file",
             Some(line.map_or_else(|| "flyff.toml".to_owned(), |l| format!("flyff.toml:{l}"))),
         ),
+        Some(ValueSource::Settings { line }) => (
+            "settings",
+            Some(line.map_or_else(
+                || "settings.toml".to_owned(),
+                |l| format!("settings.toml:{l}"),
+            )),
+        ),
         Some(ValueSource::Env { var }) => ("env", Some(var.clone())),
         Some(ValueSource::Cli { flag }) => ("cli", Some((*flag).to_owned())),
         Some(ValueSource::Override { set_by }) => ("options", Some(set_by.clone())),

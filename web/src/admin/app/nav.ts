@@ -139,6 +139,7 @@ export const CATEGORIES: readonly CategoryDef[] = [
     tabs: [
       tab('sessions', 'Sessions & network', 'view.players', 'WP-ADMIN-26'),
       tab('staff', 'Staff & access', 'view.staff', 'WP-ADMIN-18'),
+      tab('play', 'Play settings', 'act.server', 'fork:play-settings'),
       tab('config', 'Configuration', 'act.server', 'WP-ADMIN-26'),
       tab('scheduler', 'Scheduler', 'act.server', 'WP-ADMIN-26'),
       tab('backups', 'Backups & maintenance', 'act.server', 'WP-ADMIN-26'),

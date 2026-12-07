@@ -20,6 +20,7 @@ pub mod config;
 pub mod dash;
 pub mod jobs;
 pub mod maintenance;
+pub mod play;
 
 use super::{ApiState, Routes};
 use crate::admin::error::{ApiError, ApiResult};
@@ -35,6 +36,7 @@ use std::time::Duration;
 pub fn mount(r: Routes<ApiState>) -> Routes<ApiState> {
     let r = dash::mount(r);
     let r = config::mount(r);
+    let r = play::mount(r);
     let r = jobs::mount(r);
     let r = backups::mount(r);
     maintenance::mount(r)
