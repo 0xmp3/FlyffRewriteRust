@@ -200,6 +200,13 @@ impl Host {
         self.gates.get(i as usize).and_then(gate::Gate::spot)
     }
 
+    /// Bot `i`'s character id (0 before its first login).
+    pub fn character(&self, i: u32) -> u32 {
+        self.gates
+            .get(i as usize)
+            .map_or(0, |g| g.character.load(Ordering::Relaxed))
+    }
+
     /// The bots out of sight for want of a ground with room ([`gate::home_for`]).
     pub fn homeless(&self) -> usize {
         self.gates
@@ -360,6 +367,9 @@ async fn sleep_unless(d: Duration, stop: &AtomicBool) {
     }
 }
 
+/// A gated bot that logs in farther than this from its place is moved there first ([`session_once`]).
+const PLACE_M: f32 = 100.0;
+
 /// The homeless bots look for a home every this many rounds of the director (30 s).
 const HOMELESS_EVERY: u64 = 15;
 
@@ -381,7 +391,17 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round
         match mine.get(&s.character).and_then(|i| gates.get(*i)) {
             // a bot on its way to its home ground keeps the home as its place (it stands in the start town until it is put there)
             Some(g) if g.home_pending.load(Ordering::Relaxed) => {}
-            Some(g) => g.set_spot(s.spot),
+            // where a bot lives: where it stands while it follows a party; else its hunting ground, wherever its errands take
+            // it (a shop trip moves it to a shopkeeper, often in another town: the user's test of 2026-12-07); before its first
+            // pick the place it woke for; where it stands only when it has none
+            Some(g) => {
+                let ground = g.ground().and_then(|i| gate::spot_of(&cfg.table, i));
+                if g.following.load(Ordering::Relaxed) || (ground.is_none() && g.spot().is_none()) {
+                    g.set_spot(s.spot);
+                } else if let Some(home) = ground {
+                    g.set_spot(home);
+                }
+            }
             None => players.push(s.spot),
         }
     }
@@ -419,11 +439,22 @@ fn house(
         if g.online.load(Ordering::Relaxed) {
             continue;
         }
-        if let Some(s) = g.spot()
-            && let Some(at) = t.ground_at(s.world, s.x, s.z)
-        {
-            *outside.entry(at).or_default() += 1;
-            residents.entry(at).or_default().push(i);
+        let Some(s) = g.spot() else { continue };
+        match t.ground_at(s.world, s.x, s.z) {
+            Some(at) => {
+                *outside.entry(at).or_default() += 1;
+                residents.entry(at).or_default().push(i);
+            }
+            // out of sight in a town (saved on a shop trip, before the ground was its place): a home of its level, so that it
+            // wakes where it hunts and the towns stay for the players (and, later, the shop bots)
+            None if !g.want.load(Ordering::Relaxed) => {
+                let level = match g.level.load(Ordering::Relaxed) {
+                    0 => cfg.start_level(i as u32).max(1),
+                    l => l,
+                };
+                rehome(t, crowd, g, i as u32, level);
+            }
+            None => {}
         }
     }
     for p in players {
@@ -607,6 +638,8 @@ async fn session_once(
     attempt: &mut u32,
 ) -> Result<(), crate::bot::BotError> {
     let stop = &g.stop;
+    // its place as the director knew it before this login (the director may take its real place once it is in)
+    let place = g.spot();
     let mut c = BotConfig::new(
         &format!("http://{}", cfg.addr),
         account,
@@ -688,9 +721,26 @@ async fn session_once(
             Err(e) => tracing::warn!(target: "playerbots", "{account}: no penya: {e:#}"),
         }
     }
-    // a bot given a home ground ([`gate::home_for`]) starts there: dropped from high above, as the brain's teleports to grounds
-    if g.home_pending.load(Ordering::Relaxed)
-        && let Some(home) = g.spot()
+    // a bot given a home ground ([`gate::home_for`]) starts there, and so does a gated bot whose character was saved away from its
+    // place (on a shop trip in town: the user's test of 2026-12-07): dropped from high above, as the brain's teleports to grounds
+    let gating = cfg.gating.on() && cfg.watch.is_some();
+    let away_from_place = gating
+        && place.is_some_and(|p| {
+            b.pos().is_none_or(|here| {
+                p.dist(&gate::Spot {
+                    world: b.world().world.as_ref().map_or(0, |w| w.id),
+                    x: here.x,
+                    z: here.z,
+                })
+                .is_none_or(|d| d > PLACE_M)
+            })
+        });
+    if (g.home_pending.load(Ordering::Relaxed) || away_from_place)
+        && let Some(home) = if g.home_pending.load(Ordering::Relaxed) {
+            g.spot()
+        } else {
+            place
+        }
     {
         let access = shop::ShopAccess {
             addr: cfg.addr,
@@ -755,6 +805,8 @@ async fn session_once(
         };
         let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
             g.level.store(st.level, Ordering::Relaxed);
+            g.set_ground(st.ground_index);
+            g.following.store(st.following, Ordering::Relaxed);
             stats.set(i, |e| {
                 e.level = st.level;
                 e.region.clone_from(&st.region);

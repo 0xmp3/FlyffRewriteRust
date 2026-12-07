@@ -93,6 +93,11 @@ pub struct Status {
     pub region: Option<String>,
     /// Its hunting ground: the monster and its level.
     pub ground: Option<String>,
+    /// That ground's index in the hunting table (`None`: none, or following a party): the gating host keeps it as the bot's
+    /// place ([`super::gate`]), not the town it may stand in on an errand.
+    pub ground_index: Option<usize>,
+    /// It follows a party's leader (party mode): its place is where it stands.
+    pub following: bool,
 }
 
 /// Leaves the bot's ground in [`GroundUse`] when the brain ends, however it ends.
@@ -656,6 +661,10 @@ pub async fn grind(
                 Err(e) => return Err(e),
             }
             ground_at.go(None);
+            status.ground = None;
+            status.ground_index = None;
+            status.following = true;
+            on_status(&status);
             continue;
         }
 
@@ -917,6 +926,10 @@ pub async fn grind(
                     }
                     // its own monster is the leader's business now
                     ground_at.go(None);
+                    status.ground = None;
+                    status.ground_index = None;
+                    status.following = true;
+                    on_status(&status);
                 }
                 Order::Leave => match b.party_leave().await {
                     Ok(()) => {}
@@ -1001,8 +1014,15 @@ pub async fn grind(
                     noise: dice.unit(),
                     at: ground_at.at,
                 };
+                // a ground it stands on that suits it is kept (it logged in on its home, or came back to it): a player who logs
+                // in on a good ground hunts there (the user's test of 2026-12-07: bots woken beside the player flew off to
+                // grounds of their own picking)
+                let standing = table
+                    .ground_at(world, here.x, here.z)
+                    .filter(|i| !avoided.contains(i) && table.suits(&want, *i, w.crowd));
                 // its continent has nothing of its level left and another one has: a wing there ([`super::travel`])
                 if let Some(sa) = w.shops
+                    && standing.is_none()
                     && now >= travel_look
                     && !super::party::in_party(b)
                     && let Some(far) = table.pick_far(&want, &avoided, w.crowd)
@@ -1022,6 +1042,8 @@ pub async fn grind(
                         bump(&stats.grounds_picked);
                         bump(&stats.continent_moves);
                         status.ground = Some(format!("{} ({})", g.name, g.level));
+                        status.ground_index = Some(far);
+                        status.following = false;
                         status.region = Some(to.clone());
                         tracing::info!(target: "playerbots", "{} (level {level}) goes to {to} for {} ({}): no wing sold there", b.me().name, g.name, g.level);
                         on_status(&status);
@@ -1049,13 +1071,15 @@ pub async fn grind(
                     picked_for = 0;
                     continue;
                 }
-                let pick = table.pick(&want, &avoided, w.crowd);
+                let pick = standing.or_else(|| table.pick(&want, &avoided, w.crowd));
                 ground_at.go(pick);
                 picked_for = level;
                 bump(&stats.grounds_picked);
                 status.ground = pick
                     .and_then(|i| table.grounds.get(i))
                     .map(|g| format!("{} ({})", g.name, g.level));
+                status.ground_index = pick;
+                status.following = false;
                 status.region = table.continent_of(world, here).map(|r| r.name.clone());
                 tracing::debug!(target: "playerbots", "bot {me} (level {level}) hunts {:?} on {:?}", status.ground, status.region);
                 on_status(&status);
@@ -1143,7 +1167,7 @@ pub async fn grind(
             if level >= super::travel::FLIGHT_LEVEL
                 && let Some(ride) = super::travel::ride_in_bag(b, level)
             {
-                match super::travel::fly_over(b, ride, g).await? {
+                match super::travel::fly_over(b, ride, g, stop).await? {
                     Ok(()) => {
                         bump(&stats.ground_flights);
                         there = true;

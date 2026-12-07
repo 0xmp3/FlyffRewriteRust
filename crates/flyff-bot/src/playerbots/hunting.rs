@@ -334,6 +334,18 @@ impl HuntingTable {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// Ground `i` suits the bot of `w` as [`Self::pick`] judges grounds (its world, the level window of its personality, aggressive
+    /// monsters only for the bold above its level) and has room for it.
+    pub fn suits(&self, w: &Want, i: usize, crowd: &GroundUse) -> bool {
+        self.grounds.get(i).is_some_and(|g| {
+            g.world == w.world
+                && (w.bold || !g.aggressive || g.level <= w.level)
+                && g.level <= w.level + w.margin
+                && g.level + w.below >= w.level
+                && !crowd.full(i, g, w.at)
+        })
+    }
+
     /// The ground `world`'s point `(x, z)` lies on (within [`ON_GROUND_M`] of its area; the nearest of several).
     pub fn ground_at(&self, world: u32, x: f32, z: f32) -> Option<usize> {
         let p = Vec3::new(x, 0.0, z);

@@ -109,8 +109,14 @@ fn highest_land(b: &Bot, from: Vec3, to: Vec3) -> f32 {
 
 /// Flies the bot to `to` on the ride `ride` (from its bag): takes off, flies in legs of [`FLY_LEG_M`] at [`CRUISE_ABOVE_M`] above the
 /// highest ground it sees ahead, comes down over `to` and lands. `Ok(Err(why))` when the flight did not get there; the bot is on the
-/// ground again either way (it lands where it is).
-pub async fn fly_over(b: &mut Bot, ride: u32, to: Vec3) -> Result<Result<(), String>, BotError> {
+/// ground again either way (it lands where it is). `stop` (the brain's: gated out, the host stops) ends the flight between legs: it
+/// lands where it is.
+pub async fn fly_over(
+    b: &mut Bot,
+    ride: u32,
+    to: Vec3,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Result<(), String>, BotError> {
     if !b.flying() {
         match b.take_off(ride).await {
             Ok(()) => {}
@@ -127,6 +133,9 @@ pub async fn fly_over(b: &mut Bot, ride: u32, to: Vec3) -> Result<Result<(), Str
         let d = (to.x - here.x).hypot(to.z - here.z);
         if d < 6.0 {
             break None;
+        }
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            break Some("stopped".to_owned());
         }
         let k = (FLY_LEG_M / d).min(1.0);
         let next = Vec3::new(

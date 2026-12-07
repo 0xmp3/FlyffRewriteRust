@@ -927,3 +927,180 @@ fn level_sweep() {
     }
     assert_eq!(server.shutdown(), 0);
 }
+
+/// The user's test of 2026-12-07: bots logged out in Flaris on a shop trip all woke at the general store when the player came to
+/// town, then flew off to their grounds. A bot's place is its hunting ground, not the town of its errand: bot 0 is sent to town
+/// ("return to town", as a shop trip takes it there) and gated out there; its place stays its ground, a player in town does not
+/// wake it, a player at its ground does, and it logs in on its ground.
+#[test]
+fn v6_a_bot_gated_out_in_town_wakes_on_its_ground() {
+    let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
+    flyff_e2e::rig::run_test(300, town(opts)).unwrap();
+}
+
+async fn town(opts: TestServerOptions) -> Result<()> {
+    use flyff_bot::playerbots::gate::{Gating, Seen, Spot, Watch};
+    use std::sync::{Arc, Mutex};
+    if std::env::var("FLYFF_TOWN_LOG").is_ok() {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_ansi(false))
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let server = TestServer::start(opts)?;
+        let real = flyff_server::playerbots::watch(server.admin_ops());
+        let player: Arc<Mutex<Option<Spot>>> = Arc::new(Mutex::new(None));
+        let p2 = Arc::clone(&player);
+        let watch = Watch(Arc::new(move || {
+            let (real, fake) = (Arc::clone(&real.0), *p2.lock().unwrap());
+            Box::pin(async move {
+                let mut seen = (real)().await;
+                if let Some(spot) = fake {
+                    seen.push(Seen {
+                        character: u32::MAX,
+                        spot,
+                    });
+                }
+                seen
+            })
+        }));
+        let h = Host::start(HostConfig {
+            addr: server.local_addr(),
+            admin_token: server.admin_token()?,
+            count: 1,
+            account_prefix: "pbot".to_owned(),
+            lean: true,
+            login_every: Duration::from_millis(100),
+            threads: 2,
+            table: Arc::new(server.hunting_table()),
+            personalities: Vec::new(),
+            shops: Arc::new(server.shop_table()),
+            min_level: 20,
+            level_spread: 0,
+            start_gold: 0,
+            gating: Gating {
+                radius: 300.0,
+                logout_after: Duration::from_secs(5),
+            },
+            watch: Some(watch),
+            catch_up: Arc::new(Vec::new()),
+            exp_next: Arc::new(Vec::new()),
+            exp_rate: 1.0,
+            spots: Vec::new(),
+            store_path: None,
+        })?;
+        let s = &h.stats;
+        wait(10, "a home", || h.spot(0).is_some())?;
+        let home = h.spot(0).unwrap();
+        // the player at its home: it wakes, is put there and picks its ground
+        *player.lock().unwrap() = Some(Spot {
+            x: home.x + 20.0,
+            ..home
+        });
+        wait(90, "on its home ground", || {
+            s.brain.homes_placed.load(Ordering::Relaxed) >= 1
+                && s.roster().iter().any(|(_, e)| e.ground.is_some())
+        })
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "{e}: online {}, placed {}, roster {:?}, home {home:?}, place {:?}, failures {:?}",
+                s.online.load(Ordering::Relaxed),
+                s.brain.homes_placed.load(Ordering::Relaxed),
+                s.roster(),
+                h.spot(0),
+                s.failure_log.lock().unwrap()
+            )
+        })?;
+        // an errand in town ("return to town", where a shop trip takes it); the player leaves at once: gated out in town
+        let character = h.character(0);
+        let out = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(server.admin_ops().game(
+                flyff_game::input::AdminCmd::TeleportCharacter(
+                    flyff_game::admin::actions::world::TeleportCharacter {
+                        characters: vec![flyff_common::CharacterId(character)],
+                        world: flyff_common::WorldId(1),
+                        layer: flyff_common::LayerId(0),
+                        pos: flyff_common::math::Vec3::ZERO,
+                        mode: flyff_game::admin::actions::world::TeleportMode::Unstuck,
+                    },
+                ),
+                flyff_game::input::AdminActor::Console,
+            ));
+        ensure!(out.is_ok(), "the teleport to town: {out:?}");
+        std::thread::sleep(Duration::from_secs(3));
+        let probe = flyff_server::playerbots::watch(server.admin_ops());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let in_town = rt
+            .block_on((probe.0)())
+            .into_iter()
+            .find(|x| x.character == character)
+            .map(|x| x.spot);
+        println!("after the errand it stands at {in_town:?}, home {home:?}");
+        ensure!(
+            in_town.is_some_and(|p| p.dist(&home).is_none_or(|d| d > 300.0)),
+            "the errand did not take it to town: {in_town:?}"
+        );
+        *player.lock().unwrap() = Some(Spot {
+            world: 9999,
+            ..home
+        });
+        wait(60, "gated out", || s.online.load(Ordering::Relaxed) == 0)?;
+        let place = h.spot(0).unwrap();
+        ensure!(
+            place.dist(&home).is_some_and(|d| d < 200.0),
+            "its place moved to town: {place:?}, home {home:?}"
+        );
+        // the player in town (Flaris, where "return to town" leads): it stays out
+        let flaris = Spot {
+            world: 1,
+            x: 6968.0,
+            z: 3328.0,
+        };
+        *player.lock().unwrap() = Some(flaris);
+        std::thread::sleep(Duration::from_secs(10));
+        ensure!(
+            s.online.load(Ordering::Relaxed) == 0 || flaris.dist(&home).is_some_and(|d| d < 300.0),
+            "it woke in town"
+        );
+        // the player at its ground: it wakes and is put on its ground again
+        let placed = s.brain.homes_placed.load(Ordering::Relaxed);
+        *player.lock().unwrap() = Some(Spot {
+            x: home.x + 20.0,
+            ..home
+        });
+        // where it really stands (the server's list of who is online), not its place
+        let mut last = None;
+        wait(90, "back on its ground", || {
+            last = rt
+                .block_on((probe.0)())
+                .into_iter()
+                .find(|x| x.character == character)
+                .map(|x| x.spot);
+            last.is_some_and(|p| p.dist(&home).is_some_and(|d| d < 150.0))
+        })
+        .map_err(|e| anyhow::anyhow!("{e}: it stands at {last:?}, home {home:?}"))?;
+        println!(
+            "woke on its ground at {last:?} (placed again: {})",
+            s.brain.homes_placed.load(Ordering::Relaxed) > placed
+        );
+        ensure!(
+            s.failures.load(Ordering::Relaxed) == 0,
+            "a bot session failed: {:?}",
+            s.failure_log.lock().unwrap()
+        );
+        h.stop();
+        ensure!(server.shutdown() == 0, "the server stopped with an error");
+        Ok(())
+    })
+    .await?
+}

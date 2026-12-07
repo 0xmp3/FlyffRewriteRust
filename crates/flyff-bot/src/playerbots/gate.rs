@@ -205,6 +205,12 @@ pub struct Gate {
     pub level: AtomicU32,
     /// Its EXP within the level at its last logout (this run only; the catch-up's start).
     pub exp: AtomicI64,
+    /// The hunting ground it hunts on (index in the table; `None`: none, or following a party): while it has one, that ground is
+    /// its place, not the town it stands in on a shop trip (the user's test of 2026-12-07: bots logged out at the general store
+    /// all woke there when the player came to Flaris).
+    pub ground: Mutex<Option<usize>>,
+    /// It follows a party's leader: its place is where it stands.
+    pub following: AtomicBool,
 }
 
 impl Gate {
@@ -233,6 +239,18 @@ impl Gate {
     pub fn mark_away(&self) {
         if let Ok(mut a) = self.away_since.lock() {
             *a = Some(Instant::now());
+        }
+    }
+
+    /// The ground it hunts on.
+    pub fn ground(&self) -> Option<usize> {
+        self.ground.lock().ok().and_then(|g| *g)
+    }
+
+    /// Sets the ground it hunts on.
+    pub fn set_ground(&self, i: Option<usize>) {
+        if let Ok(mut g) = self.ground.lock() {
+            *g = i;
         }
     }
 

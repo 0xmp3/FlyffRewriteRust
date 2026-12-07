@@ -151,7 +151,8 @@ async fn run() -> Result<()> {
     let from = b.pos().unwrap();
     let to = Vec3::new(FEFERNS.0, 0.0, FEFERNS.1);
     let f0 = b.frame();
-    let r = flyff_bot::playerbots::travel::fly_over(&mut b, board, to).await?;
+    let r =
+        flyff_bot::playerbots::travel::fly_over(&mut b, board, to, &AtomicBool::new(false)).await?;
     let at = b.pos().unwrap();
     let off = (at.x - FEFERNS.0).hypot(at.z - FEFERNS.1);
     let land = b.world().sim.land_height(at.x, at.z);
