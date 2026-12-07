@@ -53,6 +53,9 @@ pub struct HostConfig {
     pub shops: Arc<shop::ShopTable>,
     /// `bots.min_level`: a bot below this level is raised to it when it logs in (0: never). A testing aid ([`raise`]).
     pub min_level: u32,
+    /// `bots.level_spread`: each bot's own start level, spread from 1 to this ([`spread_level`]; 0: off); the higher of it and
+    /// `min_level` is the bot's [`HostConfig::start_level`].
+    pub level_spread: u32,
     /// `bots.start_gold`: a bot with less penya at login is topped up to it (0: never; the user, 2026-12-06: "spawn with like a mill
     /// in penya, just so they can get all their gear").
     pub start_gold: u64,
@@ -71,6 +74,25 @@ pub struct HostConfig {
     pub spots: Vec<Option<store::Known>>,
     /// The store to write the places back to (`None`: not kept).
     pub store_path: Option<std::path::PathBuf>,
+}
+
+/// Bot `i`'s level in a spread over `1..=top` ("Next round" item 7, the user's bots at every level at once, as AzerothCore
+/// does it): the golden-ratio sequence of the index, so any first `n` bots cover the levels evenly and the levels do not follow
+/// the classes (dealt by index too, [`names::deal`]). 0 when `top` is 0.
+pub fn spread_level(i: u32, top: u32) -> u32 {
+    if top == 0 {
+        return 0;
+    }
+    const PHI: f64 = 0.618_033_988_749_894_8;
+    let f = (f64::from(i) * PHI + 0.5).fract();
+    1 + ((f * f64::from(top)) as u32).min(top - 1)
+}
+
+impl HostConfig {
+    /// The level bot `i` starts at: the higher of `min_level` and its [`spread_level`] (0: none, it levels itself).
+    pub fn start_level(&self, i: u32) -> u32 {
+        self.min_level.max(spread_level(i, self.level_spread))
+    }
 }
 
 /// What all bots of the host have done.
@@ -215,11 +237,25 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
             g
         })
         .collect();
-    if gating && !cfg.table.is_empty() {
-        for (i, g) in gates.iter().enumerate() {
-            if g.spot().is_none() {
-                rehome(&cfg.table, crowd, g, i as u32, cfg.min_level.max(1));
-            }
+    if cfg.table.is_empty() {
+        return gates;
+    }
+    for (i, g) in gates.iter().enumerate() {
+        if g.spot().is_some() {
+            continue;
+        }
+        let level = cfg.start_level(i as u32).max(1);
+        if gating {
+            rehome(&cfg.table, crowd, g, i as u32, level);
+        } else if cfg.level_spread > 0
+            && let Some(h) = gate::home_for(&cfg.table, crowd, level, i as u32)
+            && let Some(home) = gate::spot_of(&cfg.table, h)
+        {
+            // all online, but spread: a level-90 bot starts on a ground of its level, not on a trip from Flaris
+            crowd.claim(h);
+            g.set_spot(home);
+            g.level.store(level, Ordering::Relaxed);
+            g.home_pending.store(true, Ordering::Relaxed);
         }
     }
     gates
@@ -350,7 +386,13 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round
         }
     }
     if !cfg.table.is_empty() {
-        house(cfg, gates, crowd, &players, round.is_multiple_of(HOMELESS_EVERY));
+        house(
+            cfg,
+            gates,
+            crowd,
+            &players,
+            round.is_multiple_of(HOMELESS_EVERY),
+        );
     }
     let now = std::time::Instant::now();
     for g in gates {
@@ -615,14 +657,17 @@ async fn session_once(
             };
         }
     }
-    if cfg.min_level > b.fight().vitals.level {
+    let start = cfg.start_level(i);
+    if start > b.fight().vitals.level {
         let from = b.fight().vitals.level;
-        match raise(cfg, &mut b, slot.id_player, &slot.name, &p).await {
+        match raise(cfg, &mut b, slot.id_player, &slot.name, &p, start).await {
             Ok(()) => {
-                tracing::info!(target: "playerbots", "{account} ({}): raised from level {from} to {} (bots.min_level)", slot.name, cfg.min_level)
+                stats.brain.raised.fetch_add(1, Ordering::Relaxed);
+                tracing::info!(target: "playerbots", "{account} ({}): raised from level {from} to {start} (bots.min_level / level_spread)", slot.name)
             }
             Err(e) => {
-                tracing::warn!(target: "playerbots", "{account}: not raised to level {}: {e:#}", cfg.min_level)
+                stats.brain.raise_failed.fetch_add(1, Ordering::Relaxed);
+                tracing::warn!(target: "playerbots", "{account}: not raised to level {start}: {e:#}")
             }
         }
     }
@@ -783,7 +828,7 @@ pub fn gold_for_level(level: u32) -> u64 {
     u64::from(level) * u64::from(level) * 100
 }
 
-/// `bots.min_level` (a testing aid, the user, 2026-12-06): raises the bot to the level through the admin API. Above the first job
+/// `bots.min_level` (a testing aid, the user, 2026-12-06) and `bots.level_spread`: raises the bot to `target` through the admin API. Above the first job
 /// level a vagrant first gets its job as at 15 (the same change, reset and reward as [`jobs::change`]), above 60 an expert its
 /// second job as at 60 ([`jobs::change_second`]); then the level, its penya
 /// ([`gold_for_level`]), and the bot spends its stat points and goes shopping for food and gear as it plays.
@@ -793,8 +838,8 @@ async fn raise(
     character: u32,
     name: &str,
     p: &names::Personality,
+    target: u32,
 ) -> anyhow::Result<()> {
-    let target = cfg.min_level;
     let from = b.fight().vitals.level;
     climb(cfg, b, character, name, p, target).await?;
     jobs::grant_gold(
@@ -899,4 +944,29 @@ async fn climb(
     }
     jobs::set_level(cfg.addr, &cfg.admin_token, character, target).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_spread_covers_every_level_evenly() {
+        assert_eq!(spread_level(5, 0), 0);
+        let mut seen = [0u32; 121];
+        for i in 0..1200 {
+            let l = spread_level(i, 120);
+            assert!((1..=120).contains(&l), "{l}");
+            seen[l as usize] += 1;
+        }
+        // 1,200 bots over 120 levels: about 10 each, none empty
+        assert!(seen[1..].iter().all(|n| (8..=12).contains(n)), "{seen:?}");
+        // the first 120 already cover most levels
+        let first: std::collections::BTreeSet<u32> =
+            (0..120).map(|i| spread_level(i, 120)).collect();
+        assert!(first.len() >= 100, "{}", first.len());
+        // the classes are dealt by index (one in nine): each class gets low and high levels
+        let knights: Vec<u32> = (0..900).step_by(9).map(|i| spread_level(i, 120)).collect();
+        assert!(knights.iter().any(|l| *l < 20) && knights.iter().any(|l| *l > 100));
+    }
 }

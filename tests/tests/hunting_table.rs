@@ -59,6 +59,16 @@ fn check_capacity(t: &HuntingTable) -> Result<()> {
     for (lvl, (n, cap)) in &bands {
         println!("levels {lvl:3}-{:3}: {n:3} grounds, {cap:4} bots", lvl + 9);
     }
+    for g in t.grounds.iter().filter(|g| g.world != MADRIGAL) {
+        println!(
+            "world {} lvl {} {} cap {} at {:?}",
+            g.world,
+            g.level,
+            g.name,
+            g.capacity,
+            g.area.centre()
+        );
+    }
     println!(
         "all worlds: {} grounds hold {} bots",
         t.grounds.len(),

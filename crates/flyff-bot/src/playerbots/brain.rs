@@ -447,6 +447,10 @@ pub struct BrainStats {
     pub grounds_picked: AtomicU64,
     /// Bots that left a ground over its capacity ([`HuntingTable::make_room`]).
     pub made_room: AtomicU64,
+    /// Bots raised to their start level (`bots.min_level`, `bots.level_spread`).
+    pub raised: AtomicU64,
+    /// Raises that failed (the warning in the log says why).
+    pub raise_failed: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
     pub stuck_log: Mutex<Vec<Stuck>>,
 }
@@ -1009,6 +1013,20 @@ pub async fn grind(
                         .iter()
                         .find(|r| !r.town && r.id == g.region)
                         .map_or_else(|| format!("continent {}", g.region), |r| r.name.clone());
+                    // no shop sells a wing there (v6: Darkon 3): the ground itself, reached as any far ground is (flown from the
+                    // flight level, else the admin teleport; step 8). The level sweep (session 41): bots of 100+ revived in
+                    // Flaris hunted Bangs for good.
+                    if table.wing_to(g.region, level).is_none() {
+                        ground_at.go(Some(far));
+                        picked_for = level;
+                        bump(&stats.grounds_picked);
+                        bump(&stats.continent_moves);
+                        status.ground = Some(format!("{} ({})", g.name, g.level));
+                        status.region = Some(to.clone());
+                        tracing::info!(target: "playerbots", "{} (level {level}) goes to {to} for {} ({}): no wing sold there", b.me().name, g.name, g.level);
+                        on_status(&status);
+                        continue;
+                    }
                     let r = super::travel::fly_to(b, sa, table, g.region, level).await?;
                     match &r {
                         Ok(()) => {
@@ -1052,12 +1070,20 @@ pub async fn grind(
             (Some(g), Some(here)) => !g.area.contains(here, IN_GROUND_M),
             _ => false,
         };
+        // a ground below the bot's band (the outlevelled pick: nothing of its level on the continent, or anywhere: v6's monsters end
+        // at 104) is fought down to its own level, else the bot refuses everything there (the level sweep, session 41: bots of
+        // 100+ killed nothing for hours)
+        let floor = ground_at
+            .at
+            .and_then(|i| table.grounds.get(i))
+            .filter(|g| g.level + p.level_below < level)
+            .map(|g| g.level.saturating_sub(1));
         let fits = |m: &&MonsterView| {
             huntable(m)
                 && m.dist < if travelling { TRAVEL_ENGAGE_M } else { ENGAGE_M }
                 && m.level <= level + p.level_margin
                 // below that the game's EXP is 40 % or less (`solo_level_factor`)
-                && m.level + p.level_below >= level
+                && (m.level + p.level_below >= level || floor.is_some_and(|f| m.level >= f))
                 && !unreachable.contains(&m.id)
                 && !no_way.iter().any(|(id, _)| *id == m.id)
                 // one bot per monster, and not another player's fight

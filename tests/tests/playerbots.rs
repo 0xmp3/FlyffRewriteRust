@@ -42,6 +42,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         personalities: Vec::new(),
         shops: std::sync::Arc::new(server.shop_table()),
         min_level,
+        level_spread: 0,
         start_gold,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
@@ -471,6 +472,7 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             personalities: Vec::new(),
             shops: Arc::new(server.shop_table()),
             min_level: 0,
+            level_spread: 0,
             start_gold: 0,
             gating: Gating {
                 radius: 300.0,
@@ -666,6 +668,10 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
+            level_spread: std::env::var("FLYFF_GATE_SPREAD")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
             start_gold: 0,
             gating: Gating {
                 radius: 300.0,
@@ -733,4 +739,191 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
         Ok(())
     })
     .await?
+}
+
+/// By hand, "Next round" item 7 (the user's AzerothCore-style review: bots at every level at once find the bugs of every level in
+/// one pass): `FLYFF_SWEEP_BOTS` (120) bots spread over levels 1..=`FLYFF_SWEEP_TOP` (120) by `bots.level_spread`, all online,
+/// each starting on a ground of its level, play `FLYFF_SWEEP_SECS` (600) s on a real-time v6 server with a fifth of the monsters
+/// aggressive. Prints the counters every 30 s, then per bot (from the database) its start level, level and job, the bots' warnings
+/// grouped (the playerbots log goes to `FLYFF_SWEEP_LOG`, default `target/level_sweep.log`), stuck spots, flights and failures.
+/// `cargo test --profile fasttest -p flyff-e2e --test playerbots level_sweep -- --ignored --nocapture`
+#[test]
+#[ignore = "a review run, by hand"]
+fn level_sweep() {
+    let env = |k: &str, d: u64| -> u64 {
+        std::env::var(k)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(d)
+    };
+    let (n, top, secs) = (
+        env("FLYFF_SWEEP_BOTS", 120) as u32,
+        env("FLYFF_SWEEP_TOP", 120) as u32,
+        env("FLYFF_SWEEP_SECS", 600),
+    );
+    let log_path =
+        std::env::var("FLYFF_SWEEP_LOG").unwrap_or_else(|_| "target/level_sweep.log".to_owned());
+    let file = std::fs::File::create(&log_path).unwrap();
+    let filter = tracing_subscriber::filter::Targets::new()
+        .with_default(tracing::Level::WARN)
+        .with_target("playerbots", tracing::Level::INFO);
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(std::sync::Mutex::new(file)),
+            )
+            .with(filter)
+            .init();
+    }
+    let opts = Rig::v6_options(|o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "rates.monster_aggressive".to_owned(),
+            toml::Value::Float(0.2),
+        ));
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+    })
+    .unwrap();
+    let server = TestServer::start(opts).unwrap();
+    let h = Host::start(HostConfig {
+        addr: server.local_addr(),
+        admin_token: server.admin_token().unwrap(),
+        count: n,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 4,
+        table: std::sync::Arc::new(server.hunting_table()),
+        personalities: Vec::new(),
+        shops: std::sync::Arc::new(server.shop_table()),
+        min_level: 0,
+        level_spread: top,
+        start_gold: 1_000_000,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 0.0,
+            logout_after: Duration::from_secs(60),
+        },
+        watch: None,
+        catch_up: std::sync::Arc::new(Vec::new()),
+        exp_next: std::sync::Arc::new(server.exp_next()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
+    })
+    .unwrap();
+    let s = std::sync::Arc::clone(&h.stats);
+    let b = &s.brain;
+    let c = |a: &std::sync::atomic::AtomicU64| a.load(Ordering::Relaxed);
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(secs) {
+        std::thread::sleep(Duration::from_secs(30));
+        println!(
+            "{:5.0}s online {} raised {} (failed {}) placed {} kills {} deaths {} levels {} jobs {} fled {} stuck walks {} fights {} no path {} flights {} (failed {}) trips {} failures {}",
+            t.elapsed().as_secs_f64(),
+            s.online.load(Ordering::Relaxed),
+            c(&b.raised),
+            c(&b.raise_failed),
+            c(&b.homes_placed),
+            c(&b.kills),
+            c(&b.deaths),
+            c(&b.levels),
+            c(&b.job_changes),
+            c(&b.fled),
+            c(&b.stuck_walks),
+            c(&b.stuck_fights),
+            c(&b.no_path),
+            c(&b.continent_moves),
+            c(&b.travel_failed),
+            c(&b.shop_trips),
+            s.failures.load(Ordering::Relaxed)
+        );
+    }
+    let roster = s.roster();
+    h.stop();
+    // per bot: start level, level now, job (the database after the logout)
+    let rows: Vec<(String, u32, u32)> = server
+        .persist()
+        .read_blocking(|conn| {
+            Ok(conn
+                .prepare(
+                    "SELECT a.name, c.level, c.job FROM characters c JOIN accounts a ON a.id = c.account_id WHERE a.name LIKE 'pbot%' ORDER BY a.name",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<Vec<_>, _>>()?)
+        })
+        .unwrap();
+    println!("bot: start level -> level, job; kind, hunts (as last seen)");
+    for (account, level, job) in &rows {
+        let i: u32 = account.trim_start_matches("pbot").parse().unwrap_or(0);
+        let start = flyff_bot::playerbots::spread_level(i, top);
+        let seen = roster.iter().find(|(j, _)| *j == i).map(|(_, e)| e);
+        let flag = if *level < start {
+            "  <-- below its start"
+        } else {
+            ""
+        };
+        println!(
+            "  {account}: {start:3} -> {level:3}, job {job:2}; {:?} {:?} on {:?}{flag}",
+            seen.map(|e| e.kind),
+            seen.and_then(|e| e.ground.clone()),
+            seen.and_then(|e| e.region.clone()),
+        );
+    }
+    let no_ground: Vec<_> = roster
+        .iter()
+        .filter(|(_, e)| e.ground.is_none())
+        .map(|(i, e)| (*i, e.level))
+        .collect();
+    println!("bots without a ground (index, level): {no_ground:?}");
+    println!("never in the world: {}", n as usize - roster.len());
+    for f in s.failure_log.lock().unwrap().iter() {
+        println!("  failure: {f}");
+    }
+    for (frame, level, to, why) in b.travel_log.lock().unwrap().iter() {
+        println!("  flight at frame {frame}, level {level}, to {to}: {why:?}");
+    }
+    let mut stuck: BTreeMap<(i32, i32), u32> = BTreeMap::new();
+    for e in b.stuck_log.lock().unwrap().iter() {
+        *stuck
+            .entry(((e.at.x / 8.0) as i32 * 8, (e.at.z / 8.0) as i32 * 8))
+            .or_default() += 1;
+    }
+    let mut stuck: Vec<_> = stuck.into_iter().collect();
+    stuck.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    println!("stuck spots (8 m): {:?}", &stuck[..stuck.len().min(15)]);
+    // the warnings, grouped: names and numbers out
+    let text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let mut groups: BTreeMap<String, (u32, String)> = BTreeMap::new();
+    for line in text
+        .lines()
+        .filter(|l| l.contains("WARN") || l.contains("ERROR"))
+    {
+        let msg = line.split_once(": ").map_or(line, |(_, m)| m);
+        let msg = msg
+            .split_once(": ")
+            .map_or(msg, |(a, m)| if a.starts_with("pbot") { m } else { msg });
+        let key: String = msg
+            .chars()
+            .map(|ch| if ch.is_ascii_digit() { '#' } else { ch })
+            .collect::<String>()
+            .chars()
+            .take(110)
+            .collect();
+        let e = groups.entry(key).or_insert((0, line.to_owned()));
+        e.0 += 1;
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+    println!("warnings ({} kinds), e.g.:", groups.len());
+    for (k, (n, eg)) in groups.iter().take(40) {
+        println!("  {n:4} x {k}\n         {eg}");
+    }
+    assert_eq!(server.shutdown(), 0);
 }

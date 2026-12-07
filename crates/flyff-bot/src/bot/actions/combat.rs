@@ -625,6 +625,7 @@ impl Bot {
         let at_death = self.fight.vitals.exp_at_death;
         let before = self.fight.revivals.len();
         let teleports = self.teleports();
+        let entries = self.world.world_entries;
         self.fight.on_revival_request();
         match kind {
             ReviveKind::Lodestar => {
@@ -633,11 +634,31 @@ impl Bot {
             }
             ReviveKind::InPlace => self.send(pb::RevivalReq {}),
         }
-        self.wait_until(Duration::from_secs(30), |b| {
-            b.fight.revivals.len() > before
-                && (kind == ReviveKind::InPlace || b.teleports() > teleports)
-        })
-        .await?;
+        let from_pos = self.pos();
+        if let Err(e) = self
+            .wait_until(Duration::from_secs(30), |b| {
+                // the lodestar of another world comes as a world change (the level sweep, session 41: bots dying on
+                // world 2's Criminal Glaphans revive in Flaris), the same world's as a `SetPos`
+                b.fight.revivals.len() > before
+                    && (kind == ReviveKind::InPlace
+                        || b.teleports() > teleports
+                        || b.world.world_entries > entries)
+            })
+            .await
+        {
+            // what it saw instead (the level sweep's high-level revive timeouts, session 41)
+            tracing::warn!(target: "playerbots",
+                "{}: no revival ({kind:?}): revivals {before} -> {}, teleports {teleports} -> {} ({} expected), dead {}, at {:?} (was {:?})",
+                self.me().name,
+                self.fight.revivals.len(),
+                self.teleports(),
+                self.world.requested_teleports,
+                self.fight.vitals.dead,
+                self.pos(),
+                from_pos
+            );
+            return Err(e);
+        }
         // the pools and the experience follow in the same frame; give the last of them a moment
         self.run_frames(30).await?;
         let hp = self

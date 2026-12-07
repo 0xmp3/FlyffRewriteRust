@@ -56,6 +56,12 @@ const GROUPS: readonly Group[] = [
         kind: 'int',
         hint: 'bots below are raised to it; 0 = they level themselves',
       },
+      {
+        key: 'bots.level_spread',
+        label: 'Spread levels up to',
+        kind: 'int',
+        hint: 'each bot its own start level from 1 to this; 0 = off; reset once to spread old bots',
+      },
       { key: 'bots.start_gold', label: 'Start penya', kind: 'int' },
       {
         key: 'bots.reset',

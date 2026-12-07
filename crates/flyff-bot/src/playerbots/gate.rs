@@ -120,14 +120,23 @@ pub fn home_for(
     level: u32,
     index: u32,
 ) -> Option<usize> {
+    // Madrigal only: the brain knows its continents and wings, and a bot homed in another world (v6: world 2's Criminal Glaphans)
+    // revived in Flaris and stayed outlevelled there (the level sweep, session 41); dungeon grounds are a later step
+    let madrigal = |g: &&super::hunting::Ground| g.world == super::hunting::MADRIGAL;
     let grounds = &table.grounds;
-    let nearest = grounds.iter().map(|g| g.level.abs_diff(level)).min()?;
+    let nearest = grounds
+        .iter()
+        .filter(madrigal)
+        .map(|g| g.level.abs_diff(level))
+        .min()?;
     let first = nearest.max(1);
     (first..first + HOME_RINGS).find_map(|reach| {
         grounds
             .iter()
             .enumerate()
-            .filter(|(_, g)| g.level.abs_diff(level) <= reach)
+            .filter(|(_, g)| {
+                g.world == super::hunting::MADRIGAL && g.level.abs_diff(level) <= reach
+            })
             .filter_map(|(i, g)| {
                 let room = g.capacity.saturating_sub(crowd.load(i));
                 (room > 0).then_some((i, room))
@@ -155,7 +164,13 @@ pub fn spot_of(table: &super::hunting::HuntingTable, i: usize) -> Option<Spot> {
 
 /// Ground `i` still fits a bot of `level`: it lies in the widest ring [`home_for`] looks in.
 pub fn home_fits(table: &super::hunting::HuntingTable, i: usize, level: u32) -> bool {
-    let Some(nearest) = table.grounds.iter().map(|g| g.level.abs_diff(level)).min() else {
+    let Some(nearest) = table
+        .grounds
+        .iter()
+        .filter(|g| g.world == super::hunting::MADRIGAL)
+        .map(|g| g.level.abs_diff(level))
+        .min()
+    else {
         return false;
     };
     table

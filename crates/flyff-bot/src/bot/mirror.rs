@@ -175,6 +175,8 @@ pub struct WorldMirror {
     pub requested_teleports: u32,
     /// `SetPos` messages of the own mover that answered a requested teleport.
     pub teleports: u32,
+    /// Worlds entered (`WorldReadInfo`, `Replace`): a teleport to another world or layer arrives as one, not as a `SetPos`.
+    pub world_entries: u32,
     /// Keyframes and NPC intents stamped with a frame the bot has not reached yet: the sim holds the command until
     /// its frame, so the K1/K2/K6 error is taken just before the step that applies it ([`WorldMirror::resolve`]).
     pending: Vec<Pending>,
@@ -282,6 +284,7 @@ impl WorldMirror {
             kpi: KpiCollector::new(),
             requested_teleports: 0,
             teleports: 0,
+            world_entries: 0,
             pending: Vec::new(),
             entries: BTreeMap::new(),
         }
@@ -332,6 +335,7 @@ impl WorldMirror {
         self.entries.clear();
         self.self_id = None;
         self.world = Some(world.clone());
+        self.world_entries += 1;
         Ok(())
     }
 

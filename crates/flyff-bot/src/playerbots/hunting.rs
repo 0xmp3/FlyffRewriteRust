@@ -373,31 +373,41 @@ impl HuntingTable {
     pub fn pick(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
         let here = self.continent_of(w.world, w.from).map(|r| r.id);
         let own = |r: u8| here.is_none_or(|c| r == c);
-        let below = |open: bool| {
-            // outlevelled: the strongest below, nearest first among equals
-            self.grounds
-                .iter()
-                .enumerate()
-                .filter(|(i, g)| {
-                    g.world == w.world
-                        && own(g.region)
-                        && !avoid.contains(i)
-                        && (w.bold || !g.aggressive || g.level <= w.level)
-                        && g.level <= w.level
-                        && !(open && crowd.full(*i, g, w.at))
-                })
-                .max_by(|(_, a), (_, b)| {
-                    a.level
-                        .cmp(&b.level)
-                        .then(b.area.dist(w.from).total_cmp(&a.area.dist(w.from)))
-                })
-                .map(|(i, _)| i)
-        };
+        let below = |open: bool| self.strongest_below(w, avoid, crowd, open, own);
         self.fitting(w, avoid, crowd, true, own)
             .map(|(i, _)| i)
             .or_else(|| below(true))
             .or_else(|| self.fitting(w, avoid, crowd, false, own).map(|(i, _)| i))
             .or_else(|| below(false))
+    }
+
+    /// Outlevelled: the strongest ground at or below the bot's level among those `region_ok` allows, nearest first among equals
+    /// (with `open` only grounds with room).
+    fn strongest_below(
+        &self,
+        w: &Want,
+        avoid: &[usize],
+        crowd: &GroundUse,
+        open: bool,
+        region_ok: impl Fn(u8) -> bool,
+    ) -> Option<usize> {
+        self.grounds
+            .iter()
+            .enumerate()
+            .filter(|(i, g)| {
+                g.world == w.world
+                    && region_ok(g.region)
+                    && !avoid.contains(i)
+                    && (w.bold || !g.aggressive || g.level <= w.level)
+                    && g.level <= w.level
+                    && !(open && crowd.full(*i, g, w.at))
+            })
+            .max_by(|(_, a), (_, b)| {
+                a.level
+                    .cmp(&b.level)
+                    .then(b.area.dist(w.from).total_cmp(&a.area.dist(w.from)))
+            })
+            .map(|(i, _)| i)
     }
 
     /// The bot hunts on ground `at`, which holds `over` more than its capacity: whether it should make room (the newest arrivals
@@ -413,8 +423,11 @@ impl HuntingTable {
     }
 
     /// A ground on another continent, for a bot whose own continent has none of a fitting level left (it outlevelled Flaris):
-    /// the best one on a continent a wing leads to that the bot may use, scored as [`Self::pick`] does from where the wing lands.
-    /// `None` while the own continent still has a fitting ground, or outside a continent.
+    /// the best one on a continent a wing leads to that the bot may use, scored as [`Self::pick`] does from where the wing lands;
+    /// else, when no wing leads anywhere that fits, the best one on a continent no wing leads to at all (v6 sells none to Darkon 3;
+    /// a continent whose wing needs a higher level waits for that level), scored from
+    /// where the bot stands (the brain goes there as to any far ground). `None` while the own continent still has a fitting
+    /// ground, or outside a continent.
     pub fn pick_far(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
         let here = self.continent_of(w.world, w.from)?.id;
         // (full grounds at home count as fitting: a crowd at home is no reason to fly to another continent)
@@ -438,6 +451,34 @@ impl HuntingTable {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
+            .or_else(|| {
+                let wingless = |r: u8| !self.wings.iter().any(|wing| wing.region == r);
+                self.fitting(w, avoid, crowd, true, |r| {
+                    r != here && r != 0 && wingless(r)
+                })
+                .map(|(i, _)| i)
+            })
+            .or_else(|| {
+                // nothing of its level anywhere (v6's monsters end at 104): the strongest below on another continent, when it is
+                // more than its band above the strongest at home (the level sweep, session 41: bots of 110 revived in Flaris
+                // stayed on the Bangs)
+                if self
+                    .fitting(w, avoid, crowd, false, |r| r != here && r != 0)
+                    .is_some()
+                {
+                    return None;
+                }
+                let home = self
+                    .strongest_below(w, avoid, crowd, false, |r| r == here)
+                    .and_then(|i| self.grounds.get(i))
+                    .map_or(0, |g| g.level);
+                self.strongest_below(w, avoid, crowd, true, |r| r != here && r != 0)
+                    .filter(|i| {
+                        self.grounds
+                            .get(*i)
+                            .is_some_and(|g| g.level > home + w.below)
+                    })
+            })
     }
 }
 
@@ -763,7 +804,18 @@ mod tests {
         assert_eq!(t.pick(&want(20), &[], &c), Some(0), "pick stays at home");
         t.wings = vec![wing(25)];
         assert_eq!(t.pick_far(&want(20), &[], &c), None, "the wing's level");
+        // outlevelled everywhere: the continent with the stronger monsters below
+        assert_eq!(
+            t.pick_far(&want(40), &[], &c),
+            Some(1),
+            "20 there beats 5 here"
+        );
+        assert_eq!(t.pick_far(&want(9), &[], &c), None, "nothing better there");
         t.wings.clear();
-        assert_eq!(t.pick_far(&want(20), &[], &c), None, "no wing: it stays");
+        assert_eq!(
+            t.pick_far(&want(20), &[], &c),
+            Some(1),
+            "no wing sold there at all: the ground itself (the brain teleports)"
+        );
     }
 }

@@ -33,3 +33,5 @@ tempfile = { workspace = true }
 
 [dev-dependencies]
 flyff-editor = { path = "../tools/editor" }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
