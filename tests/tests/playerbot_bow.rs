@@ -82,10 +82,10 @@ async fn run() -> Result<()> {
     println!(
         "job {}, due: {:?}",
         me.job,
-        due(&b, me, &access.table, None)
+        due(&b, me, &access.table, None, false)
     );
     ensure!(
-        due(&b, me, &access.table, None) == Some(Why::Gear),
+        due(&b, me, &access.table, None, false) == Some(Why::Gear),
         "no trip for the bow"
     );
     let table = rig.server.hunting_table();

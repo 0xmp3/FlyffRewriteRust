@@ -927,11 +927,11 @@ pub async fn grind(
             }
         }
 
-        // 4b. the shop: sell, buy food and gear (a simulated trip, [`super::shop`])
+        // 4b. the shop: sell, buy food and gear (a simulated trip, [`super::shop`]); in a party only for what it needs to keep up
         if let Some(sa) = w.shops
             && b.frame() >= shop_look
-            && !super::party::in_party(b)
         {
+            let in_party = super::party::in_party(b);
             shop_look = b.frame() + SHOP_LOOK_FRAMES;
             let me = super::shop::Me {
                 level,
@@ -940,7 +940,7 @@ pub async fn grind(
                 archetype: p.archetype,
                 hp_max: v.hp_max_seen.max(1),
             };
-            if let Some(why) = super::shop::due(b, me, &sa.table, last_trip) {
+            if let Some(why) = super::shop::due(b, me, &sa.table, last_trip, in_party) {
                 last_trip = Some(b.frame());
                 let town_wing = table.town_wing().map(|t| t.item);
                 let trip = super::shop::visit(b, sa, me, town_wing).await?;

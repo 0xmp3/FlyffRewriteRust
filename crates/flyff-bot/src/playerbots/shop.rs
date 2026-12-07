@@ -337,7 +337,10 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
 }
 
 /// Why a trip is due now, if it is: a nearly full bag, no heals, or better gear for sale. `last` is the frame of the last trip.
-pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why> {
+/// `in_party`: only what it needs to keep up with the player (gear of its level, food, arrows and posters), not a ride, a full
+/// bag or drinks: a bot raised to the player's level as it joined (the level bands) came in a vagrant's clothes (the user's test
+/// of 2026-12-07), and the trip takes seconds (it comes back to where it stood).
+pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>, in_party: bool) -> Option<Why> {
     if table.vendors.is_empty() {
         return None;
     }
@@ -365,15 +368,16 @@ pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why>
     {
         return Some(Why::Ammo);
     }
-    if table
-        .vendors
-        .iter()
-        .filter_map(|v| ride_of(b, me, &v.items))
-        .any(|(_, c)| c * 2 <= gold)
+    if !in_party
+        && table
+            .vendors
+            .iter()
+            .filter_map(|v| ride_of(b, me, &v.items))
+            .any(|(_, c)| c * 2 <= gold)
     {
         return Some(Why::Ride);
     }
-    if free_slots(b) < BAG_LOW && !junk(b, me, true).is_empty() {
+    if !in_party && free_slots(b) < BAG_LOW && !junk(b, me, true).is_empty() {
         return Some(Why::Bag);
     }
     if gear::heal_count(b) < FOOD_LOW
@@ -393,6 +397,9 @@ pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>) -> Option<Why>
         .any(|v| !gear_buys(b, me, &v.items, budget).is_empty())
     {
         return Some(Why::Gear);
+    }
+    if in_party {
+        return None;
     }
     if [gear::Pool::Mp, gear::Pool::Fp].into_iter().any(|pool| {
         gear::drink_count(b, pool) < DRINK_LOW

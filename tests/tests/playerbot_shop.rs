@@ -57,7 +57,7 @@ async fn run() -> Result<()> {
         archetype: p.archetype,
         hp_max: b.fight().vitals.hp_max_seen.max(1),
     };
-    let why = due(&b, me, &table, None);
+    let why = due(&b, me, &table, None, false);
     println!("due: {why:?}");
     ensure!(
         matches!(why, Some(Why::Food | Why::Gear)),
@@ -91,7 +91,7 @@ async fn run() -> Result<()> {
     );
     // the trip is not due again at once
     ensure!(
-        due(&b, me, &table, Some(b.frame())).is_none(),
+        due(&b, me, &table, Some(b.frame()), false).is_none(),
         "due again at once"
     );
     // the brain puts the bought gear on

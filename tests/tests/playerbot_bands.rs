@@ -3,7 +3,8 @@
 //! 1. two bots start at level 8 (`bots.min_level`: home 8, ceiling 11); they reach 11 and stay there while they keep killing;
 //! 2. a level-1 player invites bot 1 (7 levels above): it declines (rule 3);
 //! 3. the player, now level 20 on a ground of its level, invites bot 0: it jumps to 20 (rule 1), its ceiling follows the player
-//!    (21), it fights along and gains EXP;
+//!    (21), it fights along and gains EXP, and it buys the gear of its new level while in the party (the user's test of
+//!    2026-12-07: jumped bots kept a vagrant's clothes);
 //! 4. the player leaves the party: the bot's home is the level it reached, its ceiling 3 above, and it picks a ground of its level.
 //!
 //! Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`; about three minutes; `-- --nocapture` prints the numbers.
@@ -77,7 +78,8 @@ async fn run() -> Result<()> {
         min_level: 8,
         level_spread: 0,
         band: 3,
-        start_gold: 0,
+        // as the user's world (the jumped bot buys the armour of its new level)
+        start_gold: 1_000_000,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),
@@ -254,8 +256,9 @@ async fn run() -> Result<()> {
         level_of(0),
         h.ceiling(0)
     ));
-    // fights for 60 s; the bot fights along (its share of each kill)
+    // fights for 60 s; the bot fights along (its share of each kill) and buys its armour
     let assists = c(&b.party_assists);
+    let bought = c(&b.shop_bought);
     let until = Instant::now() + Duration::from_secs(60);
     let mut player_kills = 0;
     while Instant::now() < until {
@@ -283,6 +286,13 @@ async fn run() -> Result<()> {
         c(&b.party_assists) - assists,
         level_of(0)
     ));
+
+    let bought = c(&b.shop_bought) - bought;
+    println!("bot 0 bought {bought} pieces while in the party");
+    ensure!(
+        bought > 0,
+        "the jumped bot bought nothing while in the party (a vagrant's clothes at level 20)"
+    );
 
     // 4. the player leaves: the bot lives at its new level
     a.party_leave().await?;
