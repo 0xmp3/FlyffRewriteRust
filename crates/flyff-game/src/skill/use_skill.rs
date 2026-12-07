@@ -244,6 +244,18 @@ pub fn on_use_skill_req(
     let started = crate::combat::with_action(svc, ctx, me, |cx| {
         do_use_skill(cx, me, slot, target, sut, req.control)
     });
+    if tracing::enabled!(target: "skill_refused", tracing::Level::DEBUG) {
+        let state = ctx.worlds.player(me).map(|m| m.sim.act.state.bits());
+        match &started {
+            Some(Ok(Started::NotStarted)) => {
+                tracing::debug!(target: "skill_refused", "skill of {me:?} slot {slot} on {target:?}: not started by the sim (state {state:x?})")
+            }
+            Some(Err(r)) => {
+                tracing::debug!(target: "skill_refused", "skill of {me:?} slot {slot} on {target:?}: refused at step {} (state {state:x?})", r.step)
+            }
+            _ => {}
+        }
+    }
     match started {
         Some(Ok(_)) => {
             if sut == SkillUseType::QueueStart

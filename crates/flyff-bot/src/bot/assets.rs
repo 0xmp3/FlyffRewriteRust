@@ -153,6 +153,20 @@ pub struct MoverRow {
     pub file: Option<String>,
 }
 
+/// The columns of a skill prop the bot needs (`skills` bundle, `propSkill`): what the own cast plays (`UseSkillNtf`, as the
+/// browser's `features/skills` does).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkillRow {
+    /// `SI_*`.
+    pub id: u32,
+    /// `dwSkillType` (`KT_MAGIC`, `KT_SKILL`).
+    pub skill_type: u32,
+    /// `dwUseMotion`.
+    pub use_motion: u32,
+    /// `dwSubDefine`: the first `propSkillAdd` row.
+    pub sub_define: u32,
+}
+
 /// The columns of an item prop the bot needs (`items` bundle): the stack cap and the equipment part for the
 /// [`crate::bot::items::ItemMirror`], the kinds and the requirements for choosing what to equip.
 #[derive(Clone, Debug, PartialEq)]
@@ -231,6 +245,9 @@ pub struct BotShared {
     worlds: BTreeMap<u32, WorldInfo>,
     movers: BTreeMap<u32, MoverRow>,
     items: BTreeMap<u32, ItemRow>,
+    skills: BTreeMap<u32, SkillRow>,
+    /// `propSkillAdd` (`skills.levels`): `nSkillCount` by row id.
+    skill_counts: BTreeMap<u32, i32>,
     /// The motion table (`FLMT`).
     pub motion_table: Arc<Vec<u8>>,
     /// The decoded motion table (clip lengths and hit frames).
@@ -300,18 +317,21 @@ impl BotShared {
                 .with_context(|| format!("no bundle {name:?}"))?
                 .to_owned())
         };
-        let (worlds_url, movers_url, models_url, items_url) = (
+        let (worlds_url, movers_url, models_url, items_url, skills_url) = (
             bundle("worlds")?,
             bundle("movers")?,
             bundle("models")?,
             bundle("items")?,
+            bundle("skills")?,
         );
-        let (worlds_doc, movers_doc, models_doc, items_doc) = tokio::try_join!(
+        let (worlds_doc, movers_doc, models_doc, items_doc, skills_doc) = tokio::try_join!(
             get_json(addr, &worlds_url),
             get_json(addr, &movers_url),
             get_json(addr, &models_url),
             get_json(addr, &items_url),
+            get_json(addr, &skills_url),
         )?;
+        let (skills, skill_counts) = parse_skills(&skills_doc["data"])?;
         let worlds = parse_worlds(&worlds_doc["data"], &manifest)?;
         let movers = parse_movers(&movers_doc["data"], &models_doc["data"])?;
         let items = parse_items(&items_doc["data"])?;
@@ -339,6 +359,8 @@ impl BotShared {
             worlds,
             movers,
             items,
+            skills,
+            skill_counts,
             motion_table: Arc::new(motion_table),
             motions: Arc::new(motions),
             bounds_bytes: Arc::new(bounds_bytes),
@@ -361,6 +383,24 @@ impl BotShared {
     /// The item prop `id`.
     pub fn item(&self, id: u32) -> Option<&ItemRow> {
         self.items.get(&id)
+    }
+
+    /// The skill prop `id`.
+    pub fn skill(&self, id: u32) -> Option<&SkillRow> {
+        self.skills.get(&id)
+    }
+
+    /// `nSkillCount` of skill `id` at `level` (`prj.GetAddSkillProp(sub_define, level)`; the row index rule of the browser's
+    /// `addSkillIndex`: `sub_define + max(level, 1) - 1`, raised by 5 below 5, a KEEP-QUIRK); 0 when unknown.
+    pub fn skill_count(&self, id: u32, level: u32) -> i32 {
+        let Some(s) = self.skills.get(&id) else {
+            return 0;
+        };
+        let mut idx = s.sub_define.saturating_add(level.max(1)) - 1;
+        if idx < 5 {
+            idx += 5;
+        }
+        self.skill_counts.get(&idx).copied().unwrap_or(0)
     }
 
     /// Every item prop.
@@ -514,6 +554,43 @@ fn parse_movers(movers: &Value, models: &Value) -> Result<BTreeMap<u32, MoverRow
         out.insert(row.id, row);
     }
     Ok(out)
+}
+
+/// The `skills` bundle: the skill props and the `nSkillCount` of each `propSkillAdd` row.
+fn parse_skills(doc: &Value) -> Result<(BTreeMap<u32, SkillRow>, BTreeMap<u32, i32>)> {
+    let table = Table::parse(&doc["skills"])?;
+    let c = |n: &str| table.col(n);
+    let (id, kind, motion, sub) = (
+        c("id")?,
+        c("skill_type")?,
+        c("use_motion")?,
+        c("sub_define")?,
+    );
+    let mut skills = BTreeMap::new();
+    for r in table.rows() {
+        let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
+        let row = SkillRow {
+            id: u32_of(g(id)),
+            skill_type: u32_of(g(kind)),
+            use_motion: u32_of(g(motion)),
+            sub_define: u32_of(g(sub)),
+        };
+        skills.insert(row.id, row);
+    }
+    let levels = Table::parse(&doc["levels"])?;
+    let (lid, count) = (levels.col("id")?, levels.col("skill_count")?);
+    let mut counts = BTreeMap::new();
+    for r in levels.rows() {
+        let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
+        counts.insert(
+            u32_of(g(lid)),
+            g(count)
+                .as_i64()
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(0),
+        );
+    }
+    Ok((skills, counts))
 }
 
 fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {

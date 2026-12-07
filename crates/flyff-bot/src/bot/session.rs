@@ -745,6 +745,9 @@ impl ServerHandlers for Bot {
     fn on_use_skill_ntf(&mut self, obj_id: u32, m: pb::UseSkillNtf) {
         let (seq, frame) = (self.fight.stamp(), self.world.sim.frame());
         self.skills.on_use(obj_id, &m, seq, frame);
+        if obj_id == 0 || obj_id == self.me.obj_id {
+            self.start_own_cast(&m);
+        }
     }
 
     fn on_clear_use_skill(&mut self, _obj_id: u32, _m: pb::ClearUseSkill) {

@@ -118,6 +118,67 @@ pub struct KillReport {
 }
 
 impl Bot {
+    /// The own cast starts on the own sim when the server took it (its `UseSkillNtf`), as the browser does
+    /// (`web/src/game/combat/skills.ts`, `useSkillNtf`; `DoUseSkill` steps 17-19): `SET_SKILL`, then the motion message through
+    /// `local_act`. Before session 43 the bot skipped it: its sim never knew a cast was running, it sent the next one during the
+    /// motion and the server dropped it at step 20 (an Elementor's server took 532 of 1,450 casts). Now [`Bot::attack_until_dead`]
+    /// waits for the motion's end, as a player's client would.
+    pub(crate) fn start_own_cast(&mut self, m: &pb::UseSkillNtf) {
+        use flyff_common::defs::attribute::{KT_MAGIC, KT_SKILL};
+        use flyff_common::defs::skill::SI_GEN_ATK_COUNTER;
+        use flyff_sim::{
+            OBJACT_USESKILL, OBJMSG_MAGICCASTING, OBJMSG_MAGICSKILL, OBJMSG_MELEESKILL,
+        };
+        /// `SUT_QUEUEING`.
+        const QUEUEING: i32 = 2;
+        let Some(prop) = self.shared.skill(m.skill_id).cloned() else {
+            return;
+        };
+        let cast_ticks = m.casting_time.max(0);
+        let mut motion = prop.use_motion;
+        let msg = if prop.skill_type == KT_MAGIC {
+            if m.use_type == QUEUEING {
+                motion += 2;
+                OBJMSG_MAGICSKILL
+            } else {
+                OBJMSG_MAGICCASTING
+            }
+        } else if prop.skill_type == KT_SKILL {
+            OBJMSG_MELEESKILL
+        } else {
+            return;
+        };
+        // no cast animation
+        if m.use_type != QUEUEING && cast_ticks == 0 && m.skill_id != SI_GEN_ATK_COUNTER {
+            motion += 2;
+        }
+        let me = flyff_common::ObjId(self.me.obj_id);
+        let skill_count = self.shared.skill_count(m.skill_id, m.level);
+        let _ = self
+            .world
+            .sim
+            .submit(flyff_sim::client::commands::Cmd::SetSkill {
+                id: me,
+                skill: m.skill_id,
+                level: m.level,
+                target: flyff_common::ObjId(m.target),
+                skill_count,
+                act: OBJACT_USESKILL,
+            });
+        // BOUNDS: ids and motions as the sim's i32 parameters (bit patterns, as the browser passes them)
+        let r = self.world.sim.local_act(
+            msg,
+            [
+                motion as i32,
+                m.target as i32,
+                cast_ticks,
+                m.skill_id as i32,
+                0,
+            ],
+        );
+        tracing::trace!(target: "flyff_bot", "own cast {} started on the sim: {r}", m.skill_id);
+    }
+
     /// Asks for the whole table `want` (45 entries, positional): `DoUseSkillPointReq`. The server validates it (VR-086), spends the points
     /// and answers with `DoUseSkillPointNtf`, or with `TID_RESKILLPOINT_ERROR`.
     pub async fn learn_table(&mut self, want: Vec<SkillSlot>) -> Result<LearnReport, BotError> {

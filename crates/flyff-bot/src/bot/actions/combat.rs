@@ -78,6 +78,8 @@ pub struct AttackOpts {
 pub const CAST_REACH_M: f32 = 8.0;
 /// Frames between two casts of a caster (a cast sent during the last one's motion is dropped by the server, silently).
 pub const CAST_EVERY_FRAMES: u64 = 40;
+/// Frames at least between a cast the server took and the next (its `UseSkillNtf` and the motion's state reach the own sim).
+const CAST_MIN_GAP_FRAMES: u64 = 6;
 /// Casts in a row without a `UseSkillNtf` before a caster takes up its weapon.
 pub const CAST_GIVE_UP: u32 = 6;
 /// The client's line-of-sight ray: static meshes and ctrl colliders, never the terrain (`IntersectObjLine(.., bWithTerrain FALSE)`;
@@ -401,8 +403,19 @@ impl Bot {
             // in reach: the fixed distance, or (melee) the original's own test with both bodies' radii, as the client's attack command
             // does it (`IsRangeObj`, `0.8 Ra + 0.8 Rb + 2 m`): the follow stops a big monster's radius away, beyond the fixed 2.2 m,
             // and the bot stood there without a swing until it gave up (session 30, `tests/playerbots.rs` `stuck_spots`)
-            let in_reach =
-                d <= opts.reach_m || (opts.kind == AttackKind::Melee && self.in_melee_range(mon));
+            // ranged weapons and casts the same way with their reach (session 43: the follow stops by that test too, so a big
+            // monster left a caster standing 8.4-8.6 m off, "out of reach" by the plain distance, and it sent nothing until the fight
+            // gave up: 204 of 561 fights of an Elementor at 72, `tests/playerbot_caster.rs`)
+            let in_reach = d <= opts.reach_m
+                || self.in_range_of(
+                    mon,
+                    if opts.kind == AttackKind::Melee {
+                        2.0
+                    } else {
+                        opts.reach_m
+                    },
+                );
+            let cast_reach = d <= CAST_REACH_M || self.in_range_of(mon, CAST_REACH_M);
             // the client's line of sight (wand, bow, yoyo, every skill; a plain melee swing has none): blocked, the bot sends
             // nothing, closes in to go round what is in the way, and being in reach is no progress (a wall or roof it cannot
             // get past ends the fight as stuck)
@@ -411,7 +424,7 @@ impl Bot {
                 || opts.skill.is_some()
                 || self.holds_yoyo();
             // tested when it would act (in reach, as the client tests on arrival) and all along its walk round
-            let acts_here = in_reach || (casting && d <= CAST_REACH_M);
+            let acts_here = in_reach || (casting && cast_reach);
             let blocked = checks_los && (acts_here || closing_in) && self.los_blocked(mon);
             if blocked {
                 out.los_blocked += 1;
@@ -465,12 +478,23 @@ impl Bot {
                     casting = false;
                     self.start_follow(mon, follow_range);
                 } else {
-                    if d <= CAST_REACH_M {
+                    if cast_reach {
                         best_at = self.frame();
                     }
-                    if d <= CAST_REACH_M
+                    // the next cast once the last one's motion is over: a cast sent during it is dropped without a word (session 43:
+                    // an Elementor's server took 532 of 1,450 casts sent every 40 frames). A taken cast (its `UseSkillNtf`) is
+                    // followed when the own mover leaves its attack state; one without an answer is sent again after
+                    // `CAST_EVERY_FRAMES`, as before
+                    let answered = unanswered == 0;
+                    let ready = if answered {
+                        self.frame() >= last_cast + CAST_MIN_GAP_FRAMES
+                            && self.own_attack_state() == 0
+                    } else {
+                        self.frame() >= last_cast + CAST_EVERY_FRAMES
+                    };
+                    if cast_reach
                         && let Some(slot) = skill_slot
-                        && self.frame() >= last_cast + CAST_EVERY_FRAMES
+                        && ready
                     {
                         last_cast = self.frame();
                         out.casts += 1;
@@ -637,8 +661,9 @@ impl Bot {
         (r > 0).then_some(r)
     }
 
-    /// `IsRangeObj(target, me, 2 m)` with both movers' radii as the sim knows them (`AR_SHORT`).
-    fn in_melee_range(&self, mon: u32) -> bool {
+    /// `IsRangeObj(target, me, range)` with both movers' radii as the sim knows them (the client's own reach test, and the one its
+    /// follow stops by; 2 m: `AR_SHORT`).
+    fn in_range_of(&self, mon: u32, range: f32) -> bool {
         let sim = &self.world.sim;
         let (Some(me), Some(t)) = (sim.mover(ObjId(self.obj_id())), sim.mover(ObjId(mon))) else {
             return false;
@@ -648,7 +673,7 @@ impl Bot {
             radius(&t.sim.params.bounds, t.sim.params.scale),
             me.sim.pos,
             radius(&me.sim.params.bounds, me.sim.params.scale),
-            2.0,
+            range,
         )
     }
 
