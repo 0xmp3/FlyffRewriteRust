@@ -423,9 +423,10 @@ fn min_level_raises_the_bots() {
     assert_eq!(server.shutdown(), 0);
 }
 
-/// Activity gating (`flyff_bot::playerbots::gate`, session 40) on a real-time v6 server: three new bots log in once to learn their
-/// place, log out with no player near, log in again when a player comes near (a fake one, added to the server's real list of who is
-/// online), catch up EXP for the time they were away, and log out again when the player leaves.
+/// Activity gating (`flyff_bot::playerbots::gate`, session 40) on a real-time v6 server: three new bots get home grounds and stay
+/// offline (no login wave after a reset); a player coming near (a fake one, added to the server's real list of who is online) wakes
+/// bot 0, which is put on its home ground; it logs out when the player leaves, comes back with a catch-up of EXP for the time away,
+/// and logs out again.
 #[test]
 fn v6_activity_gating() {
     let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
@@ -480,42 +481,64 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             store_path: None,
         })?;
         let s = &h.stats;
-        // never seen: each logs in once to learn its place
-        wait(60, "the three bots log in once", || {
-            s.online.load(Ordering::Relaxed) == 3
+        // never seen: each gets a home ground of its start level and stays offline (no login wave after a reset)
+        wait(10, "the homes", || (0..3).all(|i| h.spot(i).is_some()))?;
+        std::thread::sleep(Duration::from_secs(8));
+        ensure!(
+            s.online.load(Ordering::Relaxed) == 0,
+            "{} bots logged in with nobody near",
+            s.online.load(Ordering::Relaxed)
+        );
+        mark("three new bots, homes given, nobody logged in");
+        // a player comes near bot 0's home: it logs in and is put there
+        let home = h.spot(0).unwrap();
+        *player.lock().unwrap() = Some(Spot {
+            x: home.x + 20.0,
+            ..home
+        });
+        wait(90, "bot 0 on its home ground", || {
+            s.brain.homes_placed.load(Ordering::Relaxed) >= 1
         })?;
-        mark("the bots are in the world (places unknown)");
-        wait(60, "their places are known", || {
-            (0..3).all(|i| h.spot(i).is_some())
-        })?;
-        // nobody near: they log out after `logout_after`
+        mark(&format!(
+            "the player came near: {} online, {} placed",
+            s.online.load(Ordering::Relaxed),
+            s.brain.homes_placed.load(Ordering::Relaxed)
+        ));
+        let placed = h.spot(0).unwrap();
+        // the watch reports where it really stands: on its home ground now
+        wait(20, "its place is the home ground", || {
+            h.spot(0)
+                .is_some_and(|p| p.dist(&home).is_some_and(|d| d < 120.0))
+        })
+        .map_err(|e| anyhow::anyhow!("{e}: home {home:?}, last seen {placed:?}"))?;
+        // the player leaves: out; back: in again, with a catch-up for the time away
+        *player.lock().unwrap() = Some(Spot {
+            world: 9999,
+            ..home
+        });
         wait(60, "every bot gated out", || {
             s.online.load(Ordering::Relaxed) == 0
         })?;
-        mark("no player near: every bot logged out");
         std::thread::sleep(Duration::from_secs(3));
-        // a player comes near bot 0
-        let at = h.spot(0).unwrap();
         *player.lock().unwrap() = Some(Spot {
-            x: at.x + 50.0,
-            ..at
+            x: home.x + 20.0,
+            ..home
         });
-        wait(60, "a bot back near the player", || {
+        wait(60, "back near the player", || {
             s.online.load(Ordering::Relaxed) >= 1
         })?;
         wait(30, "its catch-up", || {
             s.brain.catch_ups.load(Ordering::Relaxed) >= 1
         })?;
-        mark(&format!(
-            "the player came near: {} online, {} catch-ups",
-            s.online.load(Ordering::Relaxed),
-            s.brain.catch_ups.load(Ordering::Relaxed)
-        ));
         wait(30, "a level from the catch-up", || {
             s.roster().iter().any(|(_, e)| e.online && e.level > 1)
         })?;
+        mark("back with a catch-up");
         // the player leaves (another world): they log out again
-        *player.lock().unwrap() = Some(Spot { world: 9999, ..at });
+        *player.lock().unwrap() = Some(Spot {
+            world: 9999,
+            ..home
+        });
         wait(60, "every bot gated out again", || {
             s.online.load(Ordering::Relaxed) == 0
         })?;
@@ -555,9 +578,10 @@ fn process_usage() -> (f64, f64) {
     (cpu, ws / 1_048_576.0)
 }
 
-/// By hand: what activity gating costs at scale. `FLYFF_GATE_BOTS` (1000) gated bots on a real-time v6 server: the first start
-/// (every bot logs in once to learn its place), the idle host with nobody near, then a player where they spawned.
-/// `FLYFF_GATE_BOTS=1000 cargo test --profile fasttest -p flyff-e2e --test playerbots gating_scale -- --ignored --nocapture`
+/// By hand: what activity gating costs at scale. `FLYFF_GATE_BOTS` (1000) gated bots of start level `FLYFF_GATE_LEVEL` (0) on a
+/// real-time v6 server, a new world as after a reset: every bot gets a home ground and nobody logs in while nobody is near; then a
+/// player at the busiest home ground.
+/// `FLYFF_GATE_BOTS=1000 FLYFF_GATE_LEVEL=60 cargo test --profile fasttest -p flyff-e2e --test playerbots gating_scale -- --ignored --nocapture`
 #[test]
 #[ignore = "a load measurement, run by hand"]
 fn gating_scale() {
@@ -608,7 +632,10 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
             table: Arc::new(server.hunting_table()),
             personalities: Vec::new(),
             shops: Arc::new(server.shop_table()),
-            min_level: 0,
+            min_level: std::env::var("FLYFF_GATE_LEVEL")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
             start_gold: 0,
             gating: Gating {
                 radius: 300.0,
@@ -632,20 +659,13 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
             let (c1, mem) = process_usage();
             ((c1 - c0) / secs as f64, mem, peak)
         };
-        // 1. the first start: every bot logs in once to learn its place, then logs out (nobody near)
-        let (cpu, mem, peak) = window(u64::from(n) / 20 + 30);
+        // 1. a new world (as after a reset): every bot gets a home ground of its start level; nobody near, nobody logs in
+        let (cpu, mem, peak) = window(30);
         mark(&format!(
-            "first start: peak {peak} online, {cpu:.2} cores, {mem:.0} MB; known places {}",
+            "new world, nobody near: peak {peak} online, {cpu:.2} cores, {mem:.0} MB; places known {}",
             (0..n).filter(|i| h.spot(*i).is_some()).count()
         ));
-        wait(300, "every bot gated out", || {
-            s.online.load(Ordering::Relaxed) == 0
-        })?;
-        mark("every bot gated out");
-        // 2. nobody near
-        let (cpu, mem, _) = window(20);
-        mark(&format!("{n} bots, nobody near: {cpu:.2} cores, {mem:.0} MB"));
-        // 3. a player where the most bots were last seen (the start town: new characters spawn there)
+        // 2. a player at the busiest home ground
         let mut cells: BTreeMap<(u32, i32, i32), u32> = BTreeMap::new();
         for i in 0..n {
             if let Some(p) = h.spot(i) {
@@ -654,17 +674,22 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
                     .or_default() += 1;
             }
         }
-        let ((w, cx, cz), _) = cells.iter().max_by_key(|(_, c)| **c).unwrap();
+        let ((w, cx, cz), most) = cells.iter().max_by_key(|(_, c)| **c).unwrap();
+        mark(&format!(
+            "{} home cells; the busiest holds {most} bots",
+            cells.len()
+        ));
         *player.lock().unwrap() = Some(Spot {
             world: *w,
             x: *cx as f32 * 100.0 + 50.0,
             z: *cz as f32 * 100.0 + 50.0,
         });
-        std::thread::sleep(Duration::from_secs(30));
+        std::thread::sleep(Duration::from_secs(45));
         let (cpu, mem, peak) = window(30);
         mark(&format!(
-            "a player at the busiest spot: {} online (peak {peak}), {cpu:.2} cores, {mem:.0} MB, {} kills, failures {}",
+            "a player at the busiest home: {} online (peak {peak}), {cpu:.2} cores, {mem:.0} MB, {} placed, {} kills, failures {}",
             s.online.load(Ordering::Relaxed),
+            s.brain.homes_placed.load(Ordering::Relaxed),
             s.brain.kills.load(Ordering::Relaxed),
             s.failures.load(Ordering::Relaxed)
         ));

@@ -439,6 +439,8 @@ pub struct BrainStats {
     pub ground_teleports: AtomicU64,
     /// Catch-ups after being gated out (`gate`, the EXP of the time out of sight).
     pub catch_ups: AtomicU64,
+    /// New bots put on their home ground at their first login (`gate::home_spot`).
+    pub homes_placed: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).

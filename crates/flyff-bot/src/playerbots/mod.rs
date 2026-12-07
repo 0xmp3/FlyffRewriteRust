@@ -193,6 +193,12 @@ fn gates_of(cfg: &HostConfig) -> Vec<gate::Gate> {
             if let Some(Some((character, spot))) = cfg.spots.get(i as usize) {
                 g.character.store(*character, Ordering::Relaxed);
                 g.set_spot(*spot);
+            } else if gating
+                && let Some(home) = gate::home_spot(&cfg.table, cfg.min_level.max(1), i)
+            {
+                // never seen: a home ground of its start level instead of a login to learn its place
+                g.set_spot(home);
+                g.home_pending.store(true, Ordering::Relaxed);
             }
             g.want.store(!gating, Ordering::Relaxed);
             g
@@ -291,6 +297,8 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate]) {
     let mut players = Vec::new();
     for s in &seen {
         match mine.get(&s.character).and_then(|i| gates.get(*i)) {
+            // a bot on its way to its home ground keeps the home as its place (it stands in the start town until it is put there)
+            Some(g) if g.home_pending.load(Ordering::Relaxed) => {}
             Some(g) => g.set_spot(s.spot),
             None => players.push(s.spot),
         }
@@ -482,6 +490,30 @@ async fn session_once(
                 tracing::info!(target: "playerbots", "{account} ({}): penya topped up to {} (bots.start_gold)", slot.name, cfg.start_gold)
             }
             Err(e) => tracing::warn!(target: "playerbots", "{account}: no penya: {e:#}"),
+        }
+    }
+    // a bot given a home ground ([`gate::home_spot`]) starts there: dropped from high above, as the brain's teleports to grounds
+    if g.home_pending.load(Ordering::Relaxed)
+        && let Some(home) = g.spot()
+    {
+        let access = shop::ShopAccess {
+            addr: cfg.addr,
+            token: cfg.admin_token.clone(),
+            table: Arc::clone(&cfg.shops),
+        };
+        let here = b
+            .pos()
+            .unwrap_or(flyff_sim::num::Vec3::new(home.x, 0.0, home.z));
+        let to = flyff_sim::num::Vec3::new(home.x, here.y.max(0.0) + 150.0, home.z);
+        match shop::go(&mut b, &access, home.world, to).await {
+            Ok(true) => {
+                g.home_pending.store(false, Ordering::Relaxed);
+                stats.brain.homes_placed.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(false) => {
+                tracing::warn!(target: "playerbots", "{account}: not placed on its home ground")
+            }
+            Err(e) => return Err(e),
         }
     }
     if let Ok(mut r) = stats.roster.lock() {

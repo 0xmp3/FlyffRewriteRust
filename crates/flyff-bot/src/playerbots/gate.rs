@@ -97,6 +97,35 @@ pub fn decide(
     (was && fresh, last_near)
 }
 
+/// A home for a bot that was never seen (a new world, or after `bots.reset`): a hunting ground for its start `level`, so that it
+/// needs no login to learn its place (session 40: 600 bots after a reset all logged in at once and lagged the server). The grounds
+/// within one level of it (else those of the nearest level that has any), picked by a draw from the bot's index weighted by the
+/// ground's monster count, so the bots spread like the crowd logic spreads them. `None` without grounds (an empty table).
+pub fn home_spot(table: &super::hunting::HuntingTable, level: u32, index: u32) -> Option<Spot> {
+    let grounds = &table.grounds;
+    let nearest = grounds.iter().map(|g| g.level.abs_diff(level)).min()?;
+    let reach = nearest.max(1);
+    let near: Vec<&super::hunting::Ground> = grounds
+        .iter()
+        .filter(|g| g.level.abs_diff(level) <= reach)
+        .collect();
+    let total: u64 = near.iter().map(|g| u64::from(g.count.max(1))).sum();
+    let mut draw = super::names::mix(0x40AE ^ u64::from(index)) % total.max(1);
+    for g in near {
+        let w = u64::from(g.count.max(1));
+        if draw < w {
+            let c = g.area.centre();
+            return Some(Spot {
+                world: g.world,
+                x: c.x,
+                z: c.z,
+            });
+        }
+        draw -= w;
+    }
+    None
+}
+
 /// One bot's switch, shared by the director and the bot's task.
 #[derive(Debug, Default)]
 pub struct Gate {
@@ -112,6 +141,9 @@ pub struct Gate {
     pub last_near: Mutex<Option<Instant>>,
     /// Since when it is gated out in this run (`None` at start: the time the server was down does not count).
     pub away_since: Mutex<Option<Instant>>,
+    /// Its place is a home given by [`home_spot`], not seen: at its first login the host puts it there (a new character stands in
+    /// the start town, and the director would log it out again before it walked to the player).
+    pub home_pending: AtomicBool,
 }
 
 impl Gate {
@@ -238,6 +270,42 @@ mod tests {
         assert!(decide(&g, None, &[], false, None, t0).0);
         // the ring keeps an off bot off (only the radius wakes it)
         assert!(!decide(&g, bot, &[s(1, 1400.0, 1000.0)], false, None, t0).0);
+    }
+
+    #[test]
+    fn new_bots_get_homes_spread_over_the_grounds_of_their_level() {
+        use crate::playerbots::hunting::{Area, Ground, HuntingTable};
+        let g = |x: f32, level: u32, count: u32| Ground {
+            world: 1,
+            area: Area([x, 0.0, x + 10.0, 10.0]),
+            prop: 1,
+            name: format!("g{x}"),
+            level,
+            count,
+            aggressive: false,
+            region: 0,
+        };
+        let table = HuntingTable {
+            grounds: vec![
+                g(0.0, 59, 10),
+                g(100.0, 60, 30),
+                g(200.0, 61, 10),
+                g(300.0, 20, 50),
+            ],
+            ..HuntingTable::default()
+        };
+        let mut seen = std::collections::BTreeMap::new();
+        for i in 0..1000 {
+            let s = home_spot(&table, 60, i).unwrap();
+            *seen.entry(s.x as i32).or_insert(0) += 1;
+        }
+        // only the grounds within one level, each used, the bigger one most
+        assert!(!seen.contains_key(&305), "{seen:?}");
+        assert_eq!(seen.len(), 3, "{seen:?}");
+        assert!(seen[&105] > seen[&5] && seen[&105] > seen[&205], "{seen:?}");
+        // a level with no grounds near takes the nearest level that has some
+        assert_eq!(home_spot(&table, 25, 0).unwrap().x, 305.0);
+        assert!(home_spot(&HuntingTable::default(), 60, 0).is_none());
     }
 
     #[test]
