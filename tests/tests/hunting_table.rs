@@ -32,9 +32,39 @@ fn v6_flaris() {
     let server = TestServer::start(opts).unwrap();
     let t = server.hunting_table();
     print_table(&t);
+    check_capacity(&t).unwrap();
     check_flaris(&t).unwrap();
     check_bands(&t).unwrap();
     assert_eq!(server.shutdown(), 0);
+}
+
+/// Ground capacity (`notes/playerbots-scale.md`, "Plan for session 41"): every ground feeds a few bots by its respawn, the big fast
+/// fields more; printed: the bots all grounds hold, by band of ten levels.
+fn check_capacity(t: &HuntingTable) -> Result<()> {
+    use flyff_bot::playerbots::hunting::{CAPACITY_MAX, CAPACITY_MIN};
+    let mut bands = std::collections::BTreeMap::<u32, (u32, u32)>::new();
+    for g in &t.grounds {
+        ensure!(
+            (CAPACITY_MIN..=CAPACITY_MAX).contains(&g.capacity) && g.supply > 0.0,
+            "{} ({}): capacity {} of {:.1}/min",
+            g.name,
+            g.level,
+            g.capacity,
+            g.supply
+        );
+        let b = bands.entry(g.level / 10 * 10).or_default();
+        b.0 += 1;
+        b.1 += g.capacity;
+    }
+    for (lvl, (n, cap)) in &bands {
+        println!("levels {lvl:3}-{:3}: {n:3} grounds, {cap:4} bots", lvl + 9);
+    }
+    println!(
+        "all worlds: {} grounds hold {} bots",
+        t.grounds.len(),
+        t.grounds.iter().map(|g| g.capacity).sum::<u32>()
+    );
+    Ok(())
 }
 
 /// Each personality picks inside its band (the user, 2026-12-04): a pro at its level to two above, never below; a casual one above to
@@ -56,6 +86,7 @@ fn check_bands(t: &HuntingTable) -> Result<()> {
                 ideal: p.level_ideal,
                 bold: kind == Kind::Pro,
                 noise: 0.0,
+                at: None,
             };
             let g = &t.grounds[t
                 .pick(&w, &[], &GroundUse::default())
@@ -101,10 +132,12 @@ fn print_table(t: &HuntingTable) {
     for g in t.grounds.iter().filter(|g| g.world == MADRIGAL) {
         let c = g.area.centre();
         println!(
-            "lvl {:3} {:24} x{:<3} at ({:6.0}, {:6.0}) {:4.0} x {:4.0} m cont {:3}{}",
+            "lvl {:3} {:24} x{:<3} {:5.1}/min cap {:2} at ({:6.0}, {:6.0}) {:4.0} x {:4.0} m cont {:3}{}",
             g.level,
             g.name,
             g.count,
+            g.supply,
+            g.capacity,
             c.x,
             c.z,
             g.area.0[2] - g.area.0[0],
@@ -154,6 +187,7 @@ fn check_flaris(t: &HuntingTable) -> Result<()> {
             ideal: 0,
             bold: false,
             noise: 0.0,
+            at: None,
         };
         let i = t
             .pick(&w, &[], &crowd)
@@ -188,6 +222,7 @@ fn check_flaris(t: &HuntingTable) -> Result<()> {
                 ideal: 0,
                 bold: false,
                 noise: 0.0,
+                at: None,
             },
             &[],
             &crowd,
@@ -360,6 +395,7 @@ fn v15_flaris() {
     let server = TestServer::start(opts).unwrap();
     let t = server.hunting_table();
     print_table(&t);
+    check_capacity(&t).unwrap();
     check_flaris(&t).unwrap();
     check_bands(&t).unwrap();
     assert_eq!(server.shutdown(), 0);

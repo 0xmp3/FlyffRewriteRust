@@ -49,6 +49,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         },
         watch: None,
         catch_up: std::sync::Arc::new(Vec::new()),
+        exp_next: std::sync::Arc::new(Vec::new()),
         exp_rate: 1.0,
         spots: Vec::new(),
         store_path: None,
@@ -425,8 +426,10 @@ fn min_level_raises_the_bots() {
 
 /// Activity gating (`flyff_bot::playerbots::gate`, session 40) on a real-time v6 server: three new bots get home grounds and stay
 /// offline (no login wave after a reset); a player coming near (a fake one, added to the server's real list of who is online) wakes
-/// bot 0, which is put on its home ground; it logs out when the player leaves, comes back with a catch-up of EXP for the time away,
-/// and logs out again.
+/// bot 0, which is put on its home ground; it logs out when the player leaves. Session 41: while away it outgrows its level-1 home (a
+/// huge catch-up rate), so when the player comes back it is moved to a home of its new level **before** it logs in (it does not wake
+/// beside the player); there, its catch-up takes it past level 15 with its job changed on the way (the vagrant's cap would have
+/// dropped the EXP); then it logs out again.
 #[test]
 fn v6_activity_gating() {
     let opts = Rig::v6_options(|o| o.tick_driver = TickDriverKind::RealTime).unwrap();
@@ -474,8 +477,9 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
                 logout_after: Duration::from_secs(5),
             },
             watch: Some(watch),
-            // a big hour, so that seconds away are worth levels to a level-1 bot
-            catch_up: Arc::new(vec![50_000_000; 201]),
+            // a big hour, so that seconds away are worth tens of levels to a level-1 bot
+            catch_up: Arc::new(vec![500_000_000; 201]),
+            exp_next: Arc::new(server.exp_next()),
             exp_rate: 1.0,
             spots: Vec::new(),
             store_path: None,
@@ -524,20 +528,46 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             x: home.x + 20.0,
             ..home
         });
-        wait(60, "back near the player", || {
-            s.online.load(Ordering::Relaxed) >= 1
+        // it would wake, but it has outgrown the Aibatts: a new home of its level, far away, and it stays out of sight
+        wait(30, "a new home for its new level", || {
+            h.spot(0)
+                .is_some_and(|p| p.dist(&home).is_none_or(|d| d > 300.0))
+        })?;
+        let new_home = h.spot(0).unwrap();
+        ensure!(
+            s.roster().iter().all(|(i, e)| *i != 0 || !e.online),
+            "bot 0 woke beside the player at its old home"
+        );
+        mark(&format!(
+            "outgrown while away: moved from {home:?} to {new_home:?} before it woke"
+        ));
+        // the player goes there: it wakes, is put on the new home and catches up past the vagrant's level 15
+        *player.lock().unwrap() = Some(Spot {
+            x: new_home.x + 20.0,
+            ..new_home
+        });
+        wait(90, "back near the player", || {
+            s.roster().iter().any(|(i, e)| *i == 0 && e.online)
         })?;
         wait(30, "its catch-up", || {
             s.brain.catch_ups.load(Ordering::Relaxed) >= 1
         })?;
-        wait(30, "a level from the catch-up", || {
-            s.roster().iter().any(|(_, e)| e.online && e.level > 1)
+        wait(30, "past level 15 (a job on the way)", || {
+            s.roster()
+                .iter()
+                .any(|(i, e)| *i == 0 && e.online && e.level > 15)
         })?;
-        mark("back with a catch-up");
+        mark(&format!(
+            "back with a catch-up: level {}",
+            s.roster()
+                .iter()
+                .find(|(i, _)| *i == 0)
+                .map_or(0, |(_, e)| e.level)
+        ));
         // the player leaves (another world): they log out again
         *player.lock().unwrap() = Some(Spot {
             world: 9999,
-            ..home
+            ..new_home
         });
         wait(60, "every bot gated out again", || {
             s.online.load(Ordering::Relaxed) == 0
@@ -643,6 +673,7 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
             },
             watch: Some(watch),
             catch_up: Arc::new(Vec::new()),
+            exp_next: Arc::new(Vec::new()),
             exp_rate: 1.0,
             spots: Vec::new(),
             store_path: None,
@@ -662,8 +693,9 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
         // 1. a new world (as after a reset): every bot gets a home ground of its start level; nobody near, nobody logs in
         let (cpu, mem, peak) = window(30);
         mark(&format!(
-            "new world, nobody near: peak {peak} online, {cpu:.2} cores, {mem:.0} MB; places known {}",
-            (0..n).filter(|i| h.spot(*i).is_some()).count()
+            "new world, nobody near: peak {peak} online, {cpu:.2} cores, {mem:.0} MB; places known {}, homeless {}",
+            (0..n).filter(|i| h.spot(*i).is_some()).count(),
+            h.homeless()
         ));
         // 2. a player at the busiest home ground
         let mut cells: BTreeMap<(u32, i32, i32), u32> = BTreeMap::new();

@@ -25,46 +25,42 @@ struct File {
     /// Each bot's character and last place, by account name (activity gating, [`super::gate`]): a bot's place decides when it logs
     /// in. Absent in files of before session 40 (no new version: a missing map is an empty one).
     #[serde(default)]
-    spots: BTreeMap<String, StoredSpot>,
+    spots: BTreeMap<String, Known>,
 }
 
-/// A bot's character and last place.
+/// A bot's character, last place and level as the host last knew them.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-struct StoredSpot {
-    character: u32,
+pub struct Known {
+    /// The character id.
+    pub character: u32,
+    /// Its last place.
     #[serde(flatten)]
-    spot: Spot,
+    pub spot: Spot,
+    /// Its level (0: not known, files of before session 41): the gating director re-homes a bot out of sight by it
+    /// ([`super::gate::home_for`]).
+    #[serde(default)]
+    pub level: u32,
 }
 
-/// The stored character and last place of bots `0..count` (`None` for a bot never seen, or when the file cannot be read).
-pub fn load_spots(path: &Path, prefix: &str, count: u32) -> Vec<Option<(u32, Spot)>> {
+/// The stored character, last place and level of bots `0..count` (`None` for a bot never seen, or when the file cannot be read).
+pub fn load_spots(path: &Path, prefix: &str, count: u32) -> Vec<Option<Known>> {
     let file = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<File>(&t).ok())
         .unwrap_or_default();
     (0..count)
-        .map(|i| {
-            file.spots
-                .get(&format!("{prefix}{i:04}"))
-                .map(|s| (s.character, s.spot))
-        })
+        .map(|i| file.spots.get(&format!("{prefix}{i:04}")).copied())
         .collect()
 }
 
 /// Writes the places of `spots` (by index) into the file, keeping everything else in it. Only a readable file is written: an
 /// unreadable one is [`load_or_draw`]'s to set aside.
-pub fn save_spots(path: &Path, prefix: &str, spots: &[Option<(u32, Spot)>]) -> std::io::Result<()> {
+pub fn save_spots(path: &Path, prefix: &str, spots: &[Option<Known>]) -> std::io::Result<()> {
     let text = std::fs::read_to_string(path)?;
     let mut file: File = serde_json::from_str(&text).map_err(std::io::Error::other)?;
     for (i, s) in spots.iter().enumerate() {
-        if let Some((character, spot)) = s {
-            file.spots.insert(
-                format!("{prefix}{i:04}"),
-                StoredSpot {
-                    character: *character,
-                    spot: *spot,
-                },
-            );
+        if let Some(k) = s {
+            file.spots.insert(format!("{prefix}{i:04}"), *k);
         }
     }
     save(path, &file)
@@ -235,12 +231,26 @@ mod tests {
             x: 6900.0,
             z: 3300.5,
         };
-        save_spots(&p, "pbot", &[None, Some((42, s))]).unwrap();
-        assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some((42, s)), None]);
+        let k = Known {
+            character: 42,
+            spot: s,
+            level: 61,
+        };
+        save_spots(&p, "pbot", &[None, Some(k)]).unwrap();
+        assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some(k), None]);
         // the personalities are untouched and a later draw keeps the places
         let (a, l, _) = load_or_draw(&p, "pbot", 4);
         assert_eq!((a.len(), l.kept, l.drawn), (4, 3, 1));
-        assert_eq!(load_spots(&p, "pbot", 2)[1], Some((42, s)));
+        assert_eq!(load_spots(&p, "pbot", 2)[1], Some(k));
+        // a place of before session 41 (no level) reads as level 0
+        let text = std::fs::read_to_string(&p).unwrap().replace(
+            ",
+      \"level\": 61",
+            "",
+        );
+        assert!(!text.contains("level"), "{text}");
+        std::fs::write(&p, text).unwrap();
+        assert_eq!(load_spots(&p, "pbot", 2)[1].unwrap().level, 0);
     }
 
     #[test]

@@ -2,12 +2,13 @@
 //! "Plan for session 32"), and the shopkeepers. Same code for both profiles: each profile's own data gives its own tables.
 
 use flyff_bot::playerbots::hunting::{
-    Area, Boss, Ground, HuntingTable, MADRIGAL, Region, Wing, is_boss_class, is_left_alone_class,
-    point_in_poly,
+    Area, Boss, Ground, HuntingTable, MADRIGAL, Region, Wing, capacity_of, is_boss_class,
+    is_left_alone_class, point_in_poly,
 };
 use flyff_common::defs::define::OT_MOVER;
 use flyff_common::defs::itemkind::{IK1_CHARGED, IK2_BLINKWING, IK3_BLINKWING, IK3_TOWNBLINKWING};
 use flyff_data::GameData;
+use flyff_game::world::respawn::{effective_mover_count, mover_base_time};
 use flyff_sim::num::Vec3;
 
 /// Areas of one monster closer than this are one ground.
@@ -28,10 +29,22 @@ const MAX_LEVEL: u32 = 200;
 /// Madrigal's monsters attack first from this level (`flyff_game::world::respawn::AGGRESSIVE_MIN_LEVEL`).
 const AGGRESSIVE_MIN_LEVEL: u32 = 7;
 
+/// The share of a spawn line's maximum one due check brings back when the ground is hunted bare: the checks alternate between a
+/// refill to the maximum and one to half (`flyff_game::world::respawn::plan_refill`), so 1 and 1/2 by turns.
+const REFILL_SHARE: f32 = 0.75;
+
+/// The monsters a minute spawn line of `max_count` (after `gameplay.increased_spawn`) and `base_time` gives when it is hunted
+/// bare: [`REFILL_SHARE`] of the maximum at each due check, one about every `base_time + 1` seconds (the respawn's countdown
+/// rolls `base * [50, 149] / 100` and counts down once a second, `flyff_game::world::respawn`).
+pub fn line_supply(max_count: i32, base_time: u16) -> f32 {
+    REFILL_SHARE * max_count.max(0) as f32 * 60.0 / (f32::from(base_time) + 1.0)
+}
+
 /// The hunting table of `data`: every monster spawn line of every loaded world, as grounds (merged per monster where the areas
 /// touch) and boss areas; Madrigal's continents and towns. Monsters that cannot be fought (not killable, flying, level -1, no
-/// monster at all), the collectors' catchers and lone quest monsters are left out.
-pub fn hunting_table(data: &GameData) -> HuntingTable {
+/// monster at all), the collectors' catchers and lone quest monsters are left out. Each ground's supply and capacity follow from
+/// its lines' respawn ([`line_supply`]) at `increased_spawn` (`gameplay.increased_spawn`).
+pub fn hunting_table(data: &GameData, increased_spawn: f32) -> HuntingTable {
     let mut t = HuntingTable::default();
     if let Some(f) = data.worlds.folders.get("wdmadrigal") {
         for c in &f.continents {
@@ -101,12 +114,17 @@ pub fn hunting_table(data: &GameData) -> HuntingTable {
                     r.max_attack_num > 0
                 };
                 let count = u32::try_from(r.max_count).unwrap_or(0);
+                let supply = line_supply(
+                    effective_mover_count(r.max_count, m, increased_spawn),
+                    mover_base_time(r.time_s, m),
+                );
                 if let Some(g) = grounds
                     .iter_mut()
                     .find(|g| g.world == world && g.prop == m.id && joins(&g.area, &area))
                 {
                     g.area = g.area.union(&area);
                     g.count = g.count.saturating_add(count);
+                    g.supply += supply;
                     g.aggressive |= aggressive;
                     continue;
                 }
@@ -119,6 +137,8 @@ pub fn hunting_table(data: &GameData) -> HuntingTable {
                     count,
                     aggressive,
                     region: 0,
+                    supply,
+                    capacity: 0,
                 });
             }
         }
@@ -136,6 +156,7 @@ pub fn hunting_table(data: &GameData) -> HuntingTable {
                     let a = &mut grounds[i]; // BOUNDS: i < j <= len after the removal
                     a.area = a.area.union(&b.area);
                     a.count = a.count.saturating_add(b.count);
+                    a.supply += b.supply;
                     a.aggressive |= b.aggressive;
                     merged = true;
                 } else {
@@ -151,6 +172,7 @@ pub fn hunting_table(data: &GameData) -> HuntingTable {
     grounds.retain(|g| g.count >= MIN_COUNT);
     for g in &mut grounds {
         g.region = continent(g.world, g.area.centre());
+        g.capacity = capacity_of(g.supply);
     }
     grounds.sort_by(|a, b| {
         (a.world, a.level, a.prop)
@@ -267,6 +289,20 @@ pub fn catch_up_exp(data: &GameData, t: &HuntingTable) -> Vec<u64> {
                 last = e;
             }
             (last * per_hour) as u64
+        })
+        .collect()
+}
+
+/// The EXP from each level to the next (index = level, `0..=MAX_LEVEL`; `GetMaxExp1`, `flyff_rules::progression::next_exp`: the
+/// `EXP` column of row `level + 1`): the catch-up counts the levels a bot gains while away (`flyff_bot::playerbots::gate`).
+/// `i64::MAX` where the table ends.
+pub fn exp_next(data: &GameData) -> Vec<i64> {
+    (0..=MAX_LEVEL as usize)
+        .map(|level| {
+            data.exp
+                .character
+                .get(level + 1)
+                .map_or(i64::MAX, |r| r.exp1)
         })
         .collect()
 }

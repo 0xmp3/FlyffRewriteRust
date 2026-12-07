@@ -317,7 +317,15 @@ impl TestServer {
 
     /// The playerbots' hunting table of the data this server loaded (as `flyff serve` builds it).
     pub fn hunting_table(&self) -> flyff_bot::playerbots::hunting::HuntingTable {
-        flyff_server::playerbots::hunting_table(&self.handle().data())
+        flyff_server::playerbots::hunting_table(
+            &self.handle().data(),
+            self.handle().config().rules().gameplay.increased_spawn,
+        )
+    }
+
+    /// The EXP from each level to the next of the data this server loaded (the playerbots' catch-up, as `flyff serve` builds it).
+    pub fn exp_next(&self) -> Vec<i64> {
+        flyff_server::playerbots::exp_next(&self.handle().data())
     }
 
     /// The playerbots' shopkeepers of the data this server loaded (as `flyff serve` builds them).

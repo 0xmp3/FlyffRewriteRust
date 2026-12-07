@@ -1,6 +1,6 @@
 //! Activity gating (`Documents/Flyff/notes/playerbots-scale.md`, the user's "coarse bots OK" of 2026-12-07): a bot is online only
 //! while a real player is near it. Out of sight it is logged out and costs nothing; at its next login it catches up the EXP of the
-//! time it was away ([`catch_up_exp`]). AzerothCore keeps such bots logged in and throttles them; logging them out is cheaper still,
+//! time it was away ([`catch_up_progress`]). AzerothCore keeps such bots logged in and throttles them; logging them out is cheaper still,
 //! and the login, play and save paths stay the ones every bot already uses.
 //!
 //! The director ([`super::run`]) asks the server where everyone is ([`Watch`]: every online character, bots included, so one call
@@ -11,7 +11,7 @@
 //!   from flickering).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// A place: the world and the ground position.
@@ -97,33 +97,71 @@ pub fn decide(
     (was && fresh, last_near)
 }
 
-/// A home for a bot that was never seen (a new world, or after `bots.reset`): a hunting ground for its start `level`, so that it
-/// needs no login to learn its place (session 40: 600 bots after a reset all logged in at once and lagged the server). The grounds
-/// within one level of it (else those of the nearest level that has any), picked by a draw from the bot's index weighted by the
-/// ground's monster count, so the bots spread like the crowd logic spreads them. `None` without grounds (an empty table).
-pub fn home_spot(table: &super::hunting::HuntingTable, level: u32, index: u32) -> Option<Spot> {
+/// How far a home may lie from the bot's level beyond the first ring: grounds one, two, three levels away
+/// (`notes/playerbots-scale.md`, "Plan for session 41", step 3).
+pub const HOME_RINGS: u32 = 3;
+
+/// A home for a bot of `level` (number `index`): a hunting ground with room ([`GroundUse::load`] below its
+/// [`Ground::capacity`]: the bots hunting there, those living there out of sight, the players). First the grounds within one
+/// level (else those of the nearest level that has any), then one, two levels further out ([`HOME_RINGS`] in all); within a ring
+/// the one with the most room, the bot's index breaking ties, so the bots fill the grounds evenly. `None` when no ground of those
+/// levels has room (the bot stays out of sight; the director tries again) or without grounds. The caller claims the home
+/// ([`GroundUse::claim`]).
+///
+/// The user's thinner grounds (2026-12-07, `decisions.md`): about ten bots a ground instead of every bot of a level on the same
+/// few (a player at the busiest level-60 home woke 555 bots, session 40).
+///
+/// [`GroundUse::load`]: super::hunting::GroundUse::load
+/// [`GroundUse::claim`]: super::hunting::GroundUse::claim
+/// [`Ground::capacity`]: super::hunting::Ground::capacity
+pub fn home_for(
+    table: &super::hunting::HuntingTable,
+    crowd: &super::hunting::GroundUse,
+    level: u32,
+    index: u32,
+) -> Option<usize> {
     let grounds = &table.grounds;
     let nearest = grounds.iter().map(|g| g.level.abs_diff(level)).min()?;
-    let reach = nearest.max(1);
-    let near: Vec<&super::hunting::Ground> = grounds
-        .iter()
-        .filter(|g| g.level.abs_diff(level) <= reach)
-        .collect();
-    let total: u64 = near.iter().map(|g| u64::from(g.count.max(1))).sum();
-    let mut draw = super::names::mix(0x40AE ^ u64::from(index)) % total.max(1);
-    for g in near {
-        let w = u64::from(g.count.max(1));
-        if draw < w {
-            let c = g.area.centre();
-            return Some(Spot {
-                world: g.world,
-                x: c.x,
-                z: c.z,
-            });
-        }
-        draw -= w;
-    }
-    None
+    let first = nearest.max(1);
+    (first..first + HOME_RINGS).find_map(|reach| {
+        grounds
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.level.abs_diff(level) <= reach)
+            .filter_map(|(i, g)| {
+                let room = g.capacity.saturating_sub(crowd.load(i));
+                (room > 0).then_some((i, room))
+            })
+            .max_by_key(|(i, room)| {
+                (
+                    *room,
+                    super::names::mix(0x40AE ^ u64::from(index) ^ ((*i as u64) << 32)),
+                )
+            })
+            .map(|(i, _)| i)
+    })
+}
+
+/// The middle of ground `i`, as a place.
+pub fn spot_of(table: &super::hunting::HuntingTable, i: usize) -> Option<Spot> {
+    let g = table.grounds.get(i)?;
+    let c = g.area.centre();
+    Some(Spot {
+        world: g.world,
+        x: c.x,
+        z: c.z,
+    })
+}
+
+/// Ground `i` still fits a bot of `level`: it lies in the widest ring [`home_for`] looks in.
+pub fn home_fits(table: &super::hunting::HuntingTable, i: usize, level: u32) -> bool {
+    let Some(nearest) = table.grounds.iter().map(|g| g.level.abs_diff(level)).min() else {
+        return false;
+    };
+    table
+        .grounds
+        .get(i)
+        .is_some_and(|g| g.level.abs_diff(level) < nearest.max(1) + HOME_RINGS)
 }
 
 /// One bot's switch, shared by the director and the bot's task.
@@ -141,9 +179,17 @@ pub struct Gate {
     pub last_near: Mutex<Option<Instant>>,
     /// Since when it is gated out in this run (`None` at start: the time the server was down does not count).
     pub away_since: Mutex<Option<Instant>>,
-    /// Its place is a home given by [`home_spot`], not seen: at its first login the host puts it there (a new character stands in
+    /// Its place is a home given by [`home_for`], not seen: at its next login the host puts it there (a new character stands in
     /// the start town, and the director would log it out again before it walked to the player).
     pub home_pending: AtomicBool,
+    /// No ground of its level has room ([`home_for`]): it stays out of sight, with no place, until the director finds it one.
+    pub homeless: AtomicBool,
+    /// In the world now (logged in and past its setup).
+    pub online: AtomicBool,
+    /// Its level as last known (stored, seen at its last session, or the level its home was given for).
+    pub level: AtomicU32,
+    /// Its EXP within the level at its last logout (this run only; the catch-up's start).
+    pub exp: AtomicI64,
 }
 
 impl Gate {
@@ -175,11 +221,31 @@ impl Gate {
         }
     }
 
+    /// Forgets its place: no ground has room for it ([`Self::homeless`]).
+    pub fn clear_spot(&self) {
+        if let Ok(mut g) = self.spot.lock() {
+            *g = None;
+        }
+    }
+
+    /// The time it is away so far, without taking it (`None`: not away in this run).
+    pub fn away(&self) -> Option<Duration> {
+        self.away_since
+            .lock()
+            .ok()
+            .and_then(|a| *a)
+            .map(|t| t.elapsed())
+    }
+
     /// The director's step for this bot; returns `true` when it was just gated out.
     pub fn update(&self, g: &Gating, players: &[Spot], now: Instant) -> bool {
         let was = self.want.load(Ordering::Relaxed);
         let last = self.last_near.lock().ok().and_then(|l| *l);
-        let (want, last) = decide(g, self.spot(), players, was, last, now);
+        let (want, last) = if self.homeless.load(Ordering::Relaxed) {
+            (false, last)
+        } else {
+            decide(g, self.spot(), players, was, last, now)
+        };
         if let Ok(mut l) = self.last_near.lock() {
             *l = last;
         }
@@ -195,14 +261,62 @@ impl Gate {
 /// The longest time a catch-up counts (a bot away for a day is not handed a day of EXP at once; it catches up again next time).
 pub const CATCH_UP_MAX: Duration = Duration::from_secs(2 * 3600);
 
-/// The EXP a bot of `level` earned while away for `away`: the table's hour at its level ([`HostConfig::catch_up`]) times the
-/// server's EXP rate, for at most [`CATCH_UP_MAX`].
+/// A level and the EXP within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// The level.
+    pub level: u32,
+    /// The EXP within the level.
+    pub exp: i64,
+}
+
+/// Where a bot at `from` gets to in `away` (at most [`CATCH_UP_MAX`]): level by level, each at the table's EXP an hour of that level
+/// ([`HostConfig::catch_up`]) times `exp_rate`, `exp_next[level]` the EXP from `level` to the next (`GetMaxExp1`; a level beyond
+/// it is the last). No job caps: the host changes the job on the way ([`super::catch_up`]). Returns the end and the EXP gained.
 ///
 /// [`HostConfig::catch_up`]: super::HostConfig::catch_up
-pub fn catch_up_exp(table: &[u64], exp_rate: f32, level: u32, away: Duration) -> i64 {
-    let hour = table.get(level as usize).copied().unwrap_or(0) as f64;
-    let hours = away.min(CATCH_UP_MAX).as_secs_f64() / 3600.0;
-    (hour * f64::from(exp_rate.max(0.0)) * hours) as i64
+pub fn catch_up_progress(
+    table: &[u64],
+    exp_next: &[i64],
+    exp_rate: f32,
+    from: Progress,
+    away: Duration,
+) -> (Progress, i64) {
+    let mut at = from;
+    let mut gained = 0i64;
+    let mut hours = away.min(CATCH_UP_MAX).as_secs_f64() / 3600.0;
+    while hours > 0.0 {
+        let per_hour = table.get(at.level as usize).copied().unwrap_or(0) as f64
+            * f64::from(exp_rate.max(0.0));
+        if per_hour <= 0.0 {
+            break;
+        }
+        let Some(need) = exp_next
+            .get(at.level as usize)
+            .filter(|n| **n > 0 && **n < i64::MAX)
+            .map(|n| (*n - at.exp).max(0) as f64)
+        else {
+            // no next level known (the last level, or no table): the rest within this level, as the game's grant adds it
+            let add = (per_hour * hours) as i64;
+            gained += add;
+            at.exp += add;
+            break;
+        };
+        if need <= per_hour * hours {
+            hours -= need / per_hour;
+            gained += need as i64;
+            at = Progress {
+                level: at.level + 1,
+                exp: 0,
+            };
+        } else {
+            let add = (per_hour * hours) as i64;
+            gained += add;
+            at.exp += add;
+            hours = 0.0;
+        }
+    }
+    (at, gained)
 }
 
 /// Spaces the logins: a player arriving at a crowded ground would otherwise log dozens of bots in at the same moment.
@@ -272,57 +386,108 @@ mod tests {
         assert!(!decide(&g, bot, &[s(1, 1400.0, 1000.0)], false, None, t0).0);
     }
 
-    #[test]
-    fn new_bots_get_homes_spread_over_the_grounds_of_their_level() {
-        use crate::playerbots::hunting::{Area, Ground, HuntingTable};
-        let g = |x: f32, level: u32, count: u32| Ground {
+    fn ground(x: f32, level: u32, capacity: u32) -> crate::playerbots::hunting::Ground {
+        crate::playerbots::hunting::Ground {
             world: 1,
-            area: Area([x, 0.0, x + 10.0, 10.0]),
+            area: crate::playerbots::hunting::Area([x, 0.0, x + 10.0, 10.0]),
             prop: 1,
             name: format!("g{x}"),
             level,
-            count,
+            count: 8,
             aggressive: false,
             region: 0,
-        };
-        let table = HuntingTable {
-            grounds: vec![
-                g(0.0, 59, 10),
-                g(100.0, 60, 30),
-                g(200.0, 61, 10),
-                g(300.0, 20, 50),
-            ],
-            ..HuntingTable::default()
-        };
-        let mut seen = std::collections::BTreeMap::new();
-        for i in 0..1000 {
-            let s = home_spot(&table, 60, i).unwrap();
-            *seen.entry(s.x as i32).or_insert(0) += 1;
+            supply: 6.0 * capacity as f32,
+            capacity,
         }
-        // only the grounds within one level, each used, the bigger one most
-        assert!(!seen.contains_key(&305), "{seen:?}");
-        assert_eq!(seen.len(), 3, "{seen:?}");
-        assert!(seen[&105] > seen[&5] && seen[&105] > seen[&205], "{seen:?}");
-        // a level with no grounds near takes the nearest level that has some
-        assert_eq!(home_spot(&table, 25, 0).unwrap().x, 305.0);
-        assert!(home_spot(&HuntingTable::default(), 60, 0).is_none());
     }
 
     #[test]
-    fn catch_up_scales_with_time_and_rate_and_stops_at_the_cap() {
-        let table = vec![0, 3600, 7200];
-        assert_eq!(
-            catch_up_exp(&table, 1.0, 1, Duration::from_secs(1800)),
-            1800
+    fn homes_fill_the_grounds_up_to_their_capacity_then_the_next_levels() {
+        use crate::playerbots::hunting::{GroundUse, HuntingTable};
+        let table = HuntingTable {
+            grounds: vec![
+                ground(0.0, 59, 3),
+                ground(100.0, 60, 10),
+                ground(200.0, 61, 3),
+                ground(300.0, 62, 4),
+                ground(400.0, 64, 5),
+                ground(500.0, 20, 50),
+            ],
+            ..HuntingTable::default()
+        };
+        let crowd = GroundUse::default();
+        let mut homes = std::collections::BTreeMap::<usize, u32>::new();
+        let mut none = 0;
+        for i in 0..40 {
+            match home_for(&table, &crowd, 60, i) {
+                Some(h) => {
+                    crowd.claim(h);
+                    *homes.entry(h).or_default() += 1;
+                }
+                None => none += 1,
+            }
+        }
+        // within one level first (16 places), then two (62: 4), then three (none at 63; 64 is four away: never)
+        assert_eq!(homes.get(&0), Some(&3), "{homes:?}");
+        assert_eq!(homes.get(&1), Some(&10), "{homes:?}");
+        assert_eq!(homes.get(&2), Some(&3), "{homes:?}");
+        assert_eq!(homes.get(&3), Some(&4), "{homes:?}");
+        assert_eq!(homes.get(&4), None, "{homes:?}");
+        assert_eq!(none, 20);
+        // the big ground fills evenly with the others, not first: after 6 homes each ground of the first ring has some
+        let crowd = GroundUse::default();
+        for i in 0..6 {
+            crowd.claim(home_for(&table, &crowd, 60, i).unwrap());
+        }
+        assert!(crowd.load(0) + crowd.load(2) <= 1 && crowd.load(1) >= 5);
+        // what is out there counts (bots out of sight, players): the last place of the first ring, then the next ring
+        let crowd = GroundUse::default();
+        crowd.set_outside(std::collections::HashMap::from([(0, 3), (1, 9), (2, 3)]));
+        assert_eq!(home_for(&table, &crowd, 60, 0), Some(1));
+        crowd.claim(1);
+        assert_eq!(home_for(&table, &crowd, 60, 0), Some(3));
+        // a level with no grounds near takes the nearest level that has some
+        assert_eq!(home_for(&table, &GroundUse::default(), 25, 0), Some(5));
+        assert!(home_for(&HuntingTable::default(), &GroundUse::default(), 60, 0).is_none());
+        // fits: within the rings of its level
+        assert!(home_fits(&table, 3, 60) && !home_fits(&table, 4, 60) && home_fits(&table, 4, 63));
+    }
+
+    #[test]
+    fn catch_up_climbs_the_levels_and_stops_at_the_cap() {
+        let table = vec![0, 3600, 7200, 7200];
+        let next = vec![0, 1000, 10_000];
+        let at = |level, exp| Progress { level, exp };
+        // an hour at level 1 (3,600 an hour): 1,000 to level 2, then 2,600 / 3,600 of an hour at 7,200 an hour
+        let (to, gained) =
+            catch_up_progress(&table, &next, 1.0, at(1, 0), Duration::from_secs(3600));
+        assert_eq!(to.level, 2);
+        assert!((5199..=5201).contains(&to.exp), "{to:?}");
+        assert_eq!(gained, 1000 + to.exp);
+        // the EXP already in the level counts
+        let (to, _) = catch_up_progress(&table, &next, 1.0, at(1, 900), Duration::from_secs(100));
+        assert_eq!(to.level, 2);
+        // the rate
+        let (to, gained) =
+            catch_up_progress(&table, &next, 10.0, at(2, 0), Duration::from_secs(360));
+        assert_eq!((to.level, gained), (2, 7200));
+        // past the last level of the table: the rest stays in that level
+        let (to, gained) =
+            catch_up_progress(&table, &next, 10.0, at(2, 0), Duration::from_secs(600));
+        assert!(
+            to.level == 3 && (11_999..=12_000).contains(&gained),
+            "{to:?} {gained}"
         );
+        // the cap: at most two hours
+        let (_, a) = catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(2 * 3600));
+        let (_, b) = catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(24 * 3600));
+        assert_eq!((a, b), (7200, 7200));
+        // no EXP table: one sum within the level; a level without a rate: nothing
+        let (to, _) = catch_up_progress(&table, &[], 1.0, at(1, 0), Duration::from_secs(1800));
+        assert_eq!(to, at(1, 1800));
         assert_eq!(
-            catch_up_exp(&table, 10.0, 2, Duration::from_secs(3600)),
-            72_000
+            catch_up_progress(&table, &next, 1.0, at(99, 0), Duration::from_secs(3600)).1,
+            0
         );
-        assert_eq!(
-            catch_up_exp(&table, 1.0, 1, Duration::from_secs(24 * 3600)),
-            7200
-        );
-        assert_eq!(catch_up_exp(&table, 1.0, 99, Duration::from_secs(3600)), 0);
     }
 }

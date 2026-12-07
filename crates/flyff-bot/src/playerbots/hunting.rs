@@ -99,6 +99,28 @@ pub struct Ground {
     pub aggressive: bool,
     /// The continent (`C_id`) of the area's centre; 0 outside Madrigal or outside every continent.
     pub region: u8,
+    /// The monsters a minute the ground gives when it is hunted bare (the respawn's refills: `flyff_server::playerbots`).
+    pub supply: f32,
+    /// How many bots it feeds ([`capacity_of`] the supply): at that many a ground is full ([`HuntingTable::pick`],
+    /// [`super::gate::home_for`]). The user's thinner grounds (2026-12-07): Flyff spread its players over channels, we spread
+    /// the bots over grounds.
+    pub capacity: u32,
+}
+
+/// The kills a minute of one bot on its ground (`tests/bot_load.rs`, session 40: about one every 10 s).
+pub const BOT_KILLS_PER_MIN: f32 = 6.0;
+/// The fewest bots a ground holds: even a small field has a few players on it.
+pub const CAPACITY_MIN: u32 = 3;
+/// The most: a big field with a fast respawn would feed more, but a crowd of bots is no longer a believable field (the user's
+/// "about 10 per ground").
+pub const CAPACITY_MAX: u32 = 15;
+/// A real player counts as this many bots on the ground they stand on: the bots leave them room to hunt.
+pub const PLAYER_WEIGHT: u32 = 2;
+
+/// The bots a ground of `supply` monsters a minute feeds: one per [`BOT_KILLS_PER_MIN`], within [`CAPACITY_MIN`]..=[`CAPACITY_MAX`].
+pub fn capacity_of(supply: f32) -> u32 {
+    let n = (supply / BOT_KILLS_PER_MIN).round();
+    (n.max(0.0) as u32).clamp(CAPACITY_MIN, CAPACITY_MAX)
 }
 
 /// A boss's spawn area: kept away from.
@@ -225,6 +247,8 @@ pub struct Want {
     pub bold: bool,
     /// A small number of the bot's own (0..1) that spreads equal choices between bots.
     pub noise: f32,
+    /// The ground it hunts on now: its own place there does not make that ground full for it.
+    pub at: Option<usize>,
 }
 
 impl HuntingTable {
@@ -284,12 +308,14 @@ impl HuntingTable {
             .min_by_key(|w| w.cost)
     }
 
-    /// The best ground of a fitting level among the grounds `region_ok` allows, with its score (see [`Self::pick`]).
+    /// The best ground of a fitting level among the grounds `region_ok` allows, with its score (see [`Self::pick`]). With `open`
+    /// only grounds with room ([`GroundUse::full`]).
     fn fitting(
         &self,
         w: &Want,
         avoid: &[usize],
         crowd: &GroundUse,
+        open: bool,
         region_ok: impl Fn(u8) -> bool,
     ) -> Option<(usize, f32)> {
         self.grounds
@@ -302,16 +328,28 @@ impl HuntingTable {
                     && (w.bold || !g.aggressive || g.level <= w.level)
                     && g.level <= w.level + w.margin
                     && g.level + w.below >= w.level
+                    && !(open && crowd.full(*i, g, w.at))
             })
             .map(|(i, g)| (i, self.score(w, crowd, i, g)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// The ground `world`'s point `(x, z)` lies on (within [`ON_GROUND_M`] of its area; the nearest of several).
+    pub fn ground_at(&self, world: u32, x: f32, z: f32) -> Option<usize> {
+        let p = Vec3::new(x, 0.0, z);
+        self.grounds
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.world == world && g.area.contains(p, ON_GROUND_M))
+            .min_by(|a, b| a.1.area.dist(p).total_cmp(&b.1.area.dist(p)))
+            .map(|(i, _)| i)
     }
 
     fn score(&self, w: &Want, crowd: &GroundUse, i: usize, g: &Ground) -> f32 {
         let lvl = (i64::from(g.level) - (i64::from(w.level) + i64::from(w.ideal))).abs() as f32;
         let d = g.area.dist(w.from) / 200.0;
         let room = (g.count / 4).max(1);
-        let crowd = crowd.on(i).saturating_sub(room) as f32 * 2.0;
+        let crowd = crowd.load_for(i, w.at).saturating_sub(room) as f32 * 2.0;
         let boss = if self
             .bosses_near(g.world, g.area.centre(), BOSS_NEAR_M)
             .next()
@@ -329,30 +367,49 @@ impl HuntingTable {
     /// (each level away from the level the bot likes best, `ideal`, costs one), distance (200 m count as a level), crowding (bots beyond a
     /// quarter of the monsters there) and bosses near. When no ground of a fitting level is on the continent, the strongest one
     /// below the level is taken (a bot that has outlevelled its island still hunts; [`Self::pick_far`] says whether to fly on).
+    /// A full ground ([`GroundUse::full`]: its bots, those who live there out of sight and the players on it, at its
+    /// [`Ground::capacity`]) is closed; only when every ground that would do is full the bot takes the best of them anyway (a bot
+    /// without a ground wanders).
     pub fn pick(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
         let here = self.continent_of(w.world, w.from).map(|r| r.id);
         let own = |r: u8| here.is_none_or(|c| r == c);
-        self.fitting(w, avoid, crowd, own)
+        let below = |open: bool| {
+            // outlevelled: the strongest below, nearest first among equals
+            self.grounds
+                .iter()
+                .enumerate()
+                .filter(|(i, g)| {
+                    g.world == w.world
+                        && own(g.region)
+                        && !avoid.contains(i)
+                        && (w.bold || !g.aggressive || g.level <= w.level)
+                        && g.level <= w.level
+                        && !(open && crowd.full(*i, g, w.at))
+                })
+                .max_by(|(_, a), (_, b)| {
+                    a.level
+                        .cmp(&b.level)
+                        .then(b.area.dist(w.from).total_cmp(&a.area.dist(w.from)))
+                })
+                .map(|(i, _)| i)
+        };
+        self.fitting(w, avoid, crowd, true, own)
             .map(|(i, _)| i)
-            .or_else(|| {
-                // outlevelled: the strongest below, nearest first among equals
-                self.grounds
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, g)| {
-                        g.world == w.world
-                            && own(g.region)
-                            && !avoid.contains(i)
-                            && (w.bold || !g.aggressive || g.level <= w.level)
-                            && g.level <= w.level
-                    })
-                    .max_by(|(_, a), (_, b)| {
-                        a.level
-                            .cmp(&b.level)
-                            .then(b.area.dist(w.from).total_cmp(&a.area.dist(w.from)))
-                    })
-                    .map(|(i, _)| i)
-            })
+            .or_else(|| below(true))
+            .or_else(|| self.fitting(w, avoid, crowd, false, own).map(|(i, _)| i))
+            .or_else(|| below(false))
+    }
+
+    /// The bot hunts on ground `at`, which holds `over` more than its capacity: whether it should make room (the newest arrivals
+    /// would be fairest, but nobody keeps that; each bot leaves with the share `over / bots there`, so about `over` leave). `roll`
+    /// is the bot's own draw (0..1).
+    pub fn make_room(&self, at: usize, crowd: &GroundUse, roll: f32) -> bool {
+        let Some(g) = self.grounds.get(at) else {
+            return false;
+        };
+        let load = crowd.load(at);
+        let over = load.saturating_sub(g.capacity);
+        over > 0 && roll < over as f32 / crowd.on(at).max(1) as f32
     }
 
     /// A ground on another continent, for a bot whose own continent has none of a fitting level left (it outlevelled Flaris):
@@ -360,7 +417,11 @@ impl HuntingTable {
     /// `None` while the own continent still has a fitting ground, or outside a continent.
     pub fn pick_far(&self, w: &Want, avoid: &[usize], crowd: &GroundUse) -> Option<usize> {
         let here = self.continent_of(w.world, w.from)?.id;
-        if self.fitting(w, avoid, crowd, |r| r == here).is_some() {
+        // (full grounds at home count as fitting: a crowd at home is no reason to fly to another continent)
+        if self
+            .fitting(w, avoid, crowd, false, |r| r == here)
+            .is_some()
+        {
             return None;
         }
         self.wings
@@ -373,7 +434,7 @@ impl HuntingTable {
                     from: at,
                     ..*w
                 };
-                self.fitting(&from, avoid, crowd, |r| r == wing.region)
+                self.fitting(&from, avoid, crowd, true, |r| r == wing.region)
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
@@ -384,18 +445,71 @@ fn flat(a: Vec3, b: Vec3) -> f32 {
     ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
-/// How many bots hunt on each ground now (by index into [`HuntingTable::grounds`]).
+/// A place this close to a ground's area is on it ([`HuntingTable::ground_at`]).
+pub const ON_GROUND_M: f32 = 30.0;
+
+/// How many bots hunt on each ground now (by index into [`HuntingTable::grounds`]), and what else takes room there.
 #[derive(Default)]
 pub struct GroundUse {
     on: Mutex<HashMap<usize, u32>>,
+    /// Set by the gating director every round ([`Self::set_outside`]): the bots that live on the ground out of sight (they wake
+    /// there when a player comes) and the real players on it, each [`PLAYER_WEIGHT`] bots.
+    outside: Mutex<HashMap<usize, u32>>,
 }
 
 impl GroundUse {
-    /// Bots on ground `i`.
+    /// Bots on ground `i` (online, by their brains' picks).
     pub fn on(&self, i: usize) -> u32 {
         self.on
             .lock()
             .map_or(0, |m| m.get(&i).copied().unwrap_or(0))
+    }
+
+    /// What takes room on ground `i`: the bots hunting there, the bots living there out of sight, the players.
+    pub fn load(&self, i: usize) -> u32 {
+        let out = self
+            .outside
+            .lock()
+            .map_or(0, |m| m.get(&i).copied().unwrap_or(0));
+        self.on(i).saturating_add(out)
+    }
+
+    /// [`Self::load`] as the bot on ground `at` sees ground `i` (without itself).
+    pub fn load_for(&self, i: usize, at: Option<usize>) -> u32 {
+        let load = self.load(i);
+        if at == Some(i) {
+            load.saturating_sub(1)
+        } else {
+            load
+        }
+    }
+
+    /// Ground `i` (= `g`) has no room for a bot now on `at`.
+    pub fn full(&self, i: usize, g: &Ground, at: Option<usize>) -> bool {
+        self.load_for(i, at) >= g.capacity
+    }
+
+    /// The director's count of the room taken out of sight, by ground.
+    pub fn set_outside(&self, m: HashMap<usize, u32>) {
+        if let Ok(mut o) = self.outside.lock() {
+            *o = m;
+        }
+    }
+
+    /// A bot out of sight was given ground `i` as its home: it takes room there at once (the director's next count includes it).
+    pub fn claim(&self, i: usize) {
+        if let Ok(mut o) = self.outside.lock() {
+            *o.entry(i).or_insert(0) += 1;
+        }
+    }
+
+    /// A bot out of sight left its home on ground `i`.
+    pub fn unclaim(&self, i: usize) {
+        if let Ok(mut o) = self.outside.lock()
+            && let Some(n) = o.get_mut(&i)
+        {
+            *n = n.saturating_sub(1);
+        }
     }
 
     /// A bot moves from ground `from` to ground `to`.
@@ -447,6 +561,8 @@ mod tests {
             count,
             aggressive: false,
             region: 0,
+            supply: 60.0,
+            capacity: 10,
         }
     }
 
@@ -460,7 +576,56 @@ mod tests {
             ideal: 0,
             bold: false,
             noise: 0.0,
+            at: None,
         }
+    }
+
+    #[test]
+    fn capacity_follows_the_supply_within_bounds() {
+        assert_eq!(capacity_of(0.0), CAPACITY_MIN);
+        assert_eq!(capacity_of(60.0), 10);
+        assert_eq!(capacity_of(1000.0), CAPACITY_MAX);
+    }
+
+    #[test]
+    fn a_full_ground_is_closed() {
+        let mut big = ground(0.0, 5, 40);
+        big.capacity = 3;
+        let t = HuntingTable {
+            grounds: vec![big, ground(900.0, 5, 8)],
+            ..HuntingTable::default()
+        };
+        let c = GroundUse::default();
+        // the near ground scores best, until it is full: its 3 bots, or 1 bot and a player
+        assert_eq!(t.pick(&want(5), &[], &c), Some(0));
+        c.moved(None, Some(0));
+        c.moved(None, Some(0));
+        assert_eq!(t.pick(&want(5), &[], &c), Some(0), "one place left");
+        c.set_outside(HashMap::from([(0, PLAYER_WEIGHT)]));
+        assert_eq!(t.pick(&want(5), &[], &c), Some(1), "a player takes it");
+        assert_eq!(c.load(0), 4);
+        // its own place does not close the ground for a bot on it
+        let on_it = Want {
+            at: Some(0),
+            ..want(5)
+        };
+        c.set_outside(HashMap::new());
+        c.moved(None, Some(0));
+        assert_eq!(t.pick(&on_it, &[], &c), Some(0));
+        assert_eq!(t.pick(&want(5), &[], &c), Some(1));
+        // over capacity: about `over` of the bots there make room
+        c.set_outside(HashMap::from([(0, PLAYER_WEIGHT)]));
+        let leave = (0..100)
+            .filter(|r| t.make_room(0, &c, *r as f32 / 100.0))
+            .count();
+        assert_eq!(leave, 67, "2 over of 3 bots");
+        // every ground full: the best of them anyway (a bot without a ground wanders)
+        let mut c2 = HuntingTable {
+            grounds: vec![t.grounds[0].clone()],
+            ..HuntingTable::default()
+        };
+        c2.grounds[0].capacity = 1;
+        assert_eq!(c2.pick(&want(5), &[], &c), Some(0));
     }
 
     #[test]

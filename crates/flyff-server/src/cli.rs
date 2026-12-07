@@ -745,7 +745,10 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
     tracing::info!(target: "playerbots", "personalities: {} stored, {} new; classes: {classes}", loaded.kept, loaded.drawn);
     let store_path = flyff_bot::playerbots::store::path_in(server.home());
     let spots = flyff_bot::playerbots::store::load_spots(&store_path, &b.account_prefix, b.count);
-    let table = std::sync::Arc::new(crate::playerbots::hunting_table(&server.data()));
+    let table = std::sync::Arc::new(crate::playerbots::hunting_table(
+        &server.data(),
+        cfg.rules().gameplay.increased_spawn,
+    ));
     let catch_up = crate::playerbots::catch_up_exp(&server.data(), &table);
     let host = flyff_bot::playerbots::Host::start(flyff_bot::playerbots::HostConfig {
         addr,
@@ -766,6 +769,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         },
         watch: Some(crate::playerbots::watch(server.admin_ops())),
         catch_up: std::sync::Arc::new(catch_up),
+        exp_next: std::sync::Arc::new(crate::playerbots::exp_next(&server.data())),
         exp_rate: cfg.rates.monster_exp.unwrap_or(1.0),
         spots,
         store_path: Some(store_path),

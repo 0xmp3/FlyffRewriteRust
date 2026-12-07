@@ -60,12 +60,15 @@ pub struct HostConfig {
     pub gating: gate::Gating,
     /// Where every online character is (the server's `ListOnline`); `None`: no gating.
     pub watch: Option<gate::Watch>,
-    /// The catch-up's EXP an hour by level, before the EXP rate (`flyff_server::playerbots::catch_up_exp`); empty: no catch-up.
+    /// The catch-up's EXP an hour by level, before the EXP rate (`flyff_server::playerbots::catch_up_exp`); empty: no catch-up ([`gate::catch_up_progress`]).
     pub catch_up: Arc<Vec<u64>>,
+    /// The EXP from each level to the next (index = level; `flyff_server::playerbots::exp_next`): the catch-up counts the levels
+    /// a bot gains while away ([`gate::catch_up_progress`]); empty: the catch-up's EXP is added as one sum.
+    pub exp_next: Arc<Vec<i64>>,
     /// The server's EXP rate (`rates.monster_exp`, 1 when unset).
     pub exp_rate: f32,
-    /// Each bot's character and last place, by index, as stored ([`store::load_spots`]).
-    pub spots: Vec<Option<(u32, gate::Spot)>>,
+    /// Each bot's character, last place and level, by index, as stored ([`store::load_spots`]).
+    pub spots: Vec<Option<store::Known>>,
     /// The store to write the places back to (`None`: not kept).
     pub store_path: Option<std::path::PathBuf>,
 }
@@ -142,7 +145,7 @@ impl Host {
     pub fn start(cfg: HostConfig) -> std::io::Result<Host> {
         let stop = Arc::new(AtomicBool::new(false));
         let stats = Arc::new(HostStats::default());
-        let gates = Arc::new(gates_of(&cfg));
+        let gates = Arc::new(gates_of(&cfg, &stats.crowd));
         let (stop2, stats2, gates2) = (Arc::clone(&stop), Arc::clone(&stats), Arc::clone(&gates));
         let thread = std::thread::Builder::new()
             .name("playerbots".to_owned())
@@ -170,9 +173,17 @@ impl Host {
         })
     }
 
-    /// Bot `i`'s last known place (activity gating; `None` before it was seen).
+    /// Bot `i`'s last known place (activity gating; `None` before it was seen, or while no ground has room for it).
     pub fn spot(&self, i: u32) -> Option<gate::Spot> {
         self.gates.get(i as usize).and_then(gate::Gate::spot)
+    }
+
+    /// The bots out of sight for want of a ground with room ([`gate::home_for`]).
+    pub fn homeless(&self) -> usize {
+        self.gates
+            .iter()
+            .filter(|g| g.homeless.load(Ordering::Relaxed))
+            .count()
     }
 
     /// Logs every bot out and waits for the host's thread.
@@ -184,26 +195,55 @@ impl Host {
     }
 }
 
-/// Each bot's gate: its stored character and place; wanted online at once when gating is off.
-fn gates_of(cfg: &HostConfig) -> Vec<gate::Gate> {
+/// Each bot's gate: its stored character, place and level; wanted online at once when gating is off. With gating, a bot never seen
+/// gets a home ground of its start level with room ([`gate::home_for`]) instead of a login to learn its place, after the known bots
+/// have taken their room; with no room it stays out of sight ([`gate::Gate::homeless`]).
+fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
     let gating = cfg.gating.on() && cfg.watch.is_some();
-    (0..cfg.count)
+    let gates: Vec<gate::Gate> = (0..cfg.count)
         .map(|i| {
             let g = gate::Gate::default();
-            if let Some(Some((character, spot))) = cfg.spots.get(i as usize) {
-                g.character.store(*character, Ordering::Relaxed);
-                g.set_spot(*spot);
-            } else if gating
-                && let Some(home) = gate::home_spot(&cfg.table, cfg.min_level.max(1), i)
-            {
-                // never seen: a home ground of its start level instead of a login to learn its place
-                g.set_spot(home);
-                g.home_pending.store(true, Ordering::Relaxed);
+            if let Some(Some(k)) = cfg.spots.get(i as usize) {
+                g.character.store(k.character, Ordering::Relaxed);
+                g.set_spot(k.spot);
+                g.level.store(k.level, Ordering::Relaxed);
+                if let Some(at) = cfg.table.ground_at(k.spot.world, k.spot.x, k.spot.z) {
+                    crowd.claim(at);
+                }
             }
             g.want.store(!gating, Ordering::Relaxed);
             g
         })
-        .collect()
+        .collect();
+    if gating && !cfg.table.is_empty() {
+        for (i, g) in gates.iter().enumerate() {
+            if g.spot().is_none() {
+                rehome(&cfg.table, crowd, g, i as u32, cfg.min_level.max(1));
+            }
+        }
+    }
+    gates
+}
+
+/// Gives bot `i` (out of sight) a home ground for `level` with room, and claims it; with none it becomes homeless. Returns whether
+/// it has a home.
+fn rehome(table: &HuntingTable, crowd: &GroundUse, g: &gate::Gate, i: u32, level: u32) -> bool {
+    g.level.store(level, Ordering::Relaxed);
+    match gate::home_for(table, crowd, level, i).and_then(|h| Some((h, gate::spot_of(table, h)?))) {
+        Some((h, home)) => {
+            crowd.claim(h);
+            g.set_spot(home);
+            g.home_pending.store(true, Ordering::Relaxed);
+            g.homeless.store(false, Ordering::Relaxed);
+            true
+        }
+        None => {
+            g.clear_spot();
+            g.home_pending.store(false, Ordering::Relaxed);
+            g.homeless.store(true, Ordering::Relaxed);
+            false
+        }
+    }
 }
 
 async fn run(
@@ -248,9 +288,11 @@ async fn run(
         }));
     }
     let mut saved = tokio::time::Instant::now();
+    let mut round = 0u64;
     while !stop.load(Ordering::Relaxed) {
         if gating {
-            direct(&cfg, &gates).await;
+            direct(&cfg, &gates, &stats.crowd, round).await;
+            round += 1;
             if saved.elapsed() > Duration::from_secs(60) {
                 save_spots(&cfg, &gates);
                 saved = tokio::time::Instant::now();
@@ -282,8 +324,12 @@ async fn sleep_unless(d: Duration, stop: &AtomicBool) {
     }
 }
 
-/// One round of the gating director ([`gate`]): where everyone is, the online bots' places, each bot's switch.
-async fn direct(cfg: &HostConfig, gates: &[gate::Gate]) {
+/// The homeless bots look for a home every this many rounds of the director (30 s).
+const HOMELESS_EVERY: u64 = 15;
+
+/// One round of the gating director ([`gate`]): where everyone is, the online bots' places, the room on the grounds ([`house`]),
+/// each bot's switch.
+async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round: u64) {
     let Some(watch) = &cfg.watch else { return };
     let seen = (watch.0)().await;
     let mine: BTreeMap<u32, usize> = gates
@@ -303,20 +349,89 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate]) {
             None => players.push(s.spot),
         }
     }
+    if !cfg.table.is_empty() {
+        house(cfg, gates, crowd, &players, round.is_multiple_of(HOMELESS_EVERY));
+    }
     let now = std::time::Instant::now();
     for g in gates {
         g.update(&cfg.gating, &players, now);
     }
 }
 
+/// The room on the grounds (the user's thinner grounds, `notes/playerbots-scale.md`, "Plan for session 41"): counts the bots
+/// living on each ground out of sight and the real players there ([`hunting::PLAYER_WEIGHT`] each) for the brains' picks
+/// ([`GroundUse::set_outside`]); moves the bots out of sight off a ground over its capacity (the highest numbers first; a bot
+/// already waking stays), so that a player's arrival never wakes more than the ground holds; and with `homeless`, gives the homeless
+/// bots a home where room has come free.
+fn house(
+    cfg: &HostConfig,
+    gates: &[gate::Gate],
+    crowd: &GroundUse,
+    players: &[gate::Spot],
+    homeless: bool,
+) {
+    let t = &cfg.table;
+    let mut outside: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+    let mut residents: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, g) in gates.iter().enumerate() {
+        if g.online.load(Ordering::Relaxed) {
+            continue;
+        }
+        if let Some(s) = g.spot()
+            && let Some(at) = t.ground_at(s.world, s.x, s.z)
+        {
+            *outside.entry(at).or_default() += 1;
+            residents.entry(at).or_default().push(i);
+        }
+    }
+    for p in players {
+        if let Some(at) = t.ground_at(p.world, p.x, p.z) {
+            *outside.entry(at).or_default() += hunting::PLAYER_WEIGHT;
+        }
+    }
+    crowd.set_outside(outside);
+    for (at, mut idx) in residents {
+        let Some(ground) = t.grounds.get(at) else {
+            continue;
+        };
+        let mut over = crowd.load(at).saturating_sub(ground.capacity);
+        while over > 0 {
+            let Some(i) = idx.pop() else { break };
+            let Some(g) = gates.get(i) else { continue };
+            if g.want.load(Ordering::Relaxed) {
+                continue;
+            }
+            crowd.unclaim(at);
+            let level = match g.level.load(Ordering::Relaxed) {
+                0 => ground.level,
+                l => l,
+            };
+            rehome(t, crowd, g, i as u32, level);
+            over -= 1;
+        }
+    }
+    if homeless {
+        for (i, g) in gates.iter().enumerate() {
+            if g.homeless.load(Ordering::Relaxed) {
+                let level = g.level.load(Ordering::Relaxed).max(1);
+                rehome(t, crowd, g, i as u32, level);
+            }
+        }
+    }
+}
+
 /// Writes every known place to the store (a failure only costs the places: the bots log in once to learn them again).
 fn save_spots(cfg: &HostConfig, gates: &[gate::Gate]) {
     let Some(path) = &cfg.store_path else { return };
-    let spots: Vec<Option<(u32, gate::Spot)>> = gates
+    let spots: Vec<Option<store::Known>> = gates
         .iter()
         .map(|g| {
             let c = g.character.load(Ordering::Relaxed);
-            g.spot().filter(|_| c != 0).map(|s| (c, s))
+            g.spot().filter(|_| c != 0).map(|spot| store::Known {
+                character: c,
+                spot,
+                level: g.level.load(Ordering::Relaxed),
+            })
         })
         .collect();
     if let Err(e) = store::save_spots(path, &cfg.account_prefix, &spots) {
@@ -354,6 +469,11 @@ async fn life(
     while !stop.load(Ordering::Relaxed) {
         if !g.want.load(Ordering::Relaxed) {
             tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
+        }
+        if outgrown(cfg, &stats.crowd, g, i) {
+            // a new home for the level it reached while away: the director decides again from there
+            g.want.store(false, Ordering::Relaxed);
             continue;
         }
         g.stop.store(false, Ordering::Relaxed);
@@ -406,6 +526,32 @@ async fn life(
     }
 }
 
+/// A bot about to wake that outgrew its home while away (its catch-up, [`gate::catch_up_progress`], takes it beyond the levels of
+/// the ground it lives on): it gets a home for the new level before it appears, so that it does not log in beside the player only
+/// to fly off. Returns whether it was moved (or left homeless).
+fn outgrown(cfg: &HostConfig, crowd: &GroundUse, g: &gate::Gate, i: u32) -> bool {
+    let level = g.level.load(Ordering::Relaxed);
+    if cfg.table.is_empty() || level == 0 || g.home_pending.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(away) = g.away() else { return false };
+    let Some(s) = g.spot() else { return false };
+    let Some(at) = cfg.table.ground_at(s.world, s.x, s.z) else {
+        return false;
+    };
+    let from = gate::Progress {
+        level,
+        exp: g.exp.load(Ordering::Relaxed),
+    };
+    let (to, _) = gate::catch_up_progress(&cfg.catch_up, &cfg.exp_next, cfg.exp_rate, from, away);
+    if to.level <= level || gate::home_fits(&cfg.table, at, to.level) {
+        return false;
+    }
+    crowd.unclaim(at);
+    rehome(&cfg.table, crowd, g, i, to.level);
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn session_once(
     i: u32,
@@ -451,11 +597,16 @@ async fn session_once(
     let slot = b.ensure_character().await?;
     g.character.store(slot.id_player, Ordering::Relaxed);
     b.enter_world().await?;
-    // the catch-up of the time it was gated out ([`gate::catch_up_exp`]); the time the server was down does not count
+    // the catch-up of the time it was gated out ([`gate::catch_up_progress`]); the time the server was down does not count
     if let Some(away) = g.take_away() {
-        let exp = gate::catch_up_exp(&cfg.catch_up, cfg.exp_rate, b.fight().vitals.level, away);
-        if exp > 0 {
-            match jobs::add_exp(cfg.addr, &cfg.admin_token, slot.id_player, exp).await {
+        let from = gate::Progress {
+            level: b.fight().vitals.level,
+            exp: b.fight().vitals.exp,
+        };
+        let (to, gained) =
+            gate::catch_up_progress(&cfg.catch_up, &cfg.exp_next, cfg.exp_rate, from, away);
+        if gained > 0 {
+            match catch_up(cfg, &mut b, slot.id_player, &slot.name, &p, to, gained).await {
                 Ok(()) => stats.brain.catch_ups.fetch_add(1, Ordering::Relaxed),
                 Err(e) => {
                     tracing::warn!(target: "playerbots", "{account}: no catch-up: {e:#}");
@@ -492,7 +643,7 @@ async fn session_once(
             Err(e) => tracing::warn!(target: "playerbots", "{account}: no penya: {e:#}"),
         }
     }
-    // a bot given a home ground ([`gate::home_spot`]) starts there: dropped from high above, as the brain's teleports to grounds
+    // a bot given a home ground ([`gate::home_for`]) starts there: dropped from high above, as the brain's teleports to grounds
     if g.home_pending.load(Ordering::Relaxed)
         && let Some(home) = g.spot()
     {
@@ -531,6 +682,15 @@ async fn session_once(
         );
     }
     stats.online.fetch_add(1, Ordering::Relaxed);
+    g.online.store(true, Ordering::Relaxed);
+    // it no longer lives on its home out of sight: its brain's pick counts it from now on (else the director's last count would
+    // make its own home look full to it until the next round)
+    if let Some(s) = g.spot()
+        && let Some(at) = cfg.table.ground_at(s.world, s.x, s.z)
+    {
+        stats.crowd.unclaim(at);
+    }
+    g.level.store(b.fight().vitals.level, Ordering::Relaxed);
     let shops = (!cfg.shops.vendors.is_empty()).then(|| shop::ShopAccess {
         addr: cfg.addr,
         token: cfg.admin_token.clone(),
@@ -549,6 +709,7 @@ async fn session_once(
             shops: shops.as_ref(),
         };
         let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
+            g.level.store(st.level, Ordering::Relaxed);
             stats.set(i, |e| {
                 e.level = st.level;
                 e.region.clone_from(&st.region);
@@ -608,6 +769,9 @@ async fn session_once(
     };
     stats.online.fetch_sub(1, Ordering::Relaxed);
     stats.set(i, |e| e.online = false);
+    g.online.store(false, Ordering::Relaxed);
+    g.level.store(b.fight().vitals.level, Ordering::Relaxed);
+    g.exp.store(b.fight().vitals.exp, Ordering::Relaxed);
     r?;
     let _ = b.leave(LeaveMode::Quit).await;
     Ok(())
@@ -631,6 +795,77 @@ async fn raise(
     p: &names::Personality,
 ) -> anyhow::Result<()> {
     let target = cfg.min_level;
+    let from = b.fight().vitals.level;
+    climb(cfg, b, character, name, p, target).await?;
+    jobs::grant_gold(
+        cfg.addr,
+        &cfg.admin_token,
+        character,
+        name,
+        gold_for_level(target).saturating_sub(gold_for_level(from)),
+    )
+    .await?;
+    // the new level and the points reach the bot
+    let _ = b
+        .wait_until(Duration::from_secs(10), |b| {
+            b.fight().vitals.level >= target
+        })
+        .await;
+    Ok(())
+}
+
+/// The level the bot's job keeps it under: a vagrant's levels end at the first job level, an expert's at the second (the tier cap
+/// of `AddExperience`: EXP beyond it is lost), a pro's at none.
+pub fn job_cap(job: u32) -> Option<u32> {
+    if job == 0 {
+        Some(jobs::FIRST_JOB_LEVEL)
+    } else if jobs::is_expert(job) {
+        Some(jobs::SECOND_JOB_LEVEL)
+    } else {
+        None
+    }
+}
+
+/// The catch-up of a bot that gained `gained` EXP while away and reached `to` ([`gate::catch_up_progress`]). Within its job's
+/// levels the game's own grant (`add_exp`, level-ups included); past them ([`job_cap`]) the way `bots.min_level` raises a bot
+/// ([`climb`]: the job changes on the way, then the level) and the EXP within the last level: the tier cap would drop the rest
+/// (`notes/playerbots-scale.md`, review gap 3).
+async fn catch_up(
+    cfg: &HostConfig,
+    b: &mut Bot,
+    character: u32,
+    name: &str,
+    p: &names::Personality,
+    to: gate::Progress,
+    gained: i64,
+) -> anyhow::Result<()> {
+    let job = u32::try_from(b.skills().job).unwrap_or(0);
+    if !job_cap(job).is_some_and(|c| to.level > c) {
+        return jobs::add_exp(cfg.addr, &cfg.admin_token, character, gained).await;
+    }
+    climb(cfg, b, character, name, p, to.level).await?;
+    let _ = b
+        .wait_until(Duration::from_secs(10), |b| {
+            b.fight().vitals.level >= to.level
+        })
+        .await;
+    if to.exp > 0 {
+        jobs::add_exp(cfg.addr, &cfg.admin_token, character, to.exp).await?;
+    }
+    tracing::info!(target: "playerbots", "{name}: caught up past its job's levels to {} (job {job} changed on the way)", to.level);
+    Ok(())
+}
+
+/// Takes the bot to level `target` through the admin API, the job changes on the way included (above the first job level a
+/// vagrant first gets its job as at 15, above 60 an expert its second job as at 60), then the level. Nothing else (no penya).
+async fn climb(
+    cfg: &HostConfig,
+    b: &mut Bot,
+    character: u32,
+    name: &str,
+    p: &names::Personality,
+    target: u32,
+) -> anyhow::Result<()> {
     let from = b.fight().vitals.level;
     let mut job = u32::try_from(b.skills().job).unwrap_or(0);
     if target > jobs::FIRST_JOB_LEVEL && job == 0 {
@@ -663,19 +898,5 @@ async fn raise(
         jobs::change_second(cfg.addr, &cfg.admin_token, character, name, p.archetype).await?;
     }
     jobs::set_level(cfg.addr, &cfg.admin_token, character, target).await?;
-    jobs::grant_gold(
-        cfg.addr,
-        &cfg.admin_token,
-        character,
-        name,
-        gold_for_level(target).saturating_sub(gold_for_level(from)),
-    )
-    .await?;
-    // the new level and the points reach the bot
-    let _ = b
-        .wait_until(Duration::from_secs(10), |b| {
-            b.fight().vitals.level >= target
-        })
-        .await;
     Ok(())
 }

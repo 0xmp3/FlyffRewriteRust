@@ -151,6 +151,7 @@ async fn one(a: Archetype) -> Result<()> {
         ideal: p.level_ideal,
         bold: false,
         noise: 0.0,
+        at: None,
     };
     let g = &table.grounds[table
         .pick(&want, &[], &GroundUse::default())

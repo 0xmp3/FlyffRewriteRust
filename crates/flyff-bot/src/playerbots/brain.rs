@@ -60,6 +60,8 @@ const REVIVE_WAIT_FRAMES: u64 = 60 * 10;
 const SHOP_LOOK_FRAMES: u64 = 60 * 30;
 /// After a flight to another continent that failed (no penya for the wing, no shop), the next try (10 minutes).
 const TRAVEL_RETRY_FRAMES: u64 = 60 * 60 * 10;
+/// How often a bot looks whether its ground is over its capacity ([`HuntingTable::make_room`]; 30 s).
+const CROWD_LOOK_FRAMES: u64 = 60 * 30;
 
 /// One flight of the travel log: the frame, the bot's level, where to, and why not when it failed.
 pub type Flight = (u64, u32, String, Option<String>);
@@ -439,10 +441,12 @@ pub struct BrainStats {
     pub ground_teleports: AtomicU64,
     /// Catch-ups after being gated out (`gate`, the EXP of the time out of sight).
     pub catch_ups: AtomicU64,
-    /// New bots put on their home ground at their first login (`gate::home_spot`).
+    /// Bots put on their home ground at login (`gate::home_for`).
     pub homes_placed: AtomicU64,
     /// Hunting grounds picked from the table.
     pub grounds_picked: AtomicU64,
+    /// Bots that left a ground over its capacity ([`HuntingTable::make_room`]).
+    pub made_room: AtomicU64,
     /// The last stuck events (at most [`STUCK_LOG`]): where the bots stop, for finding the spots (session 30).
     pub stuck_log: Mutex<Vec<Stuck>>,
 }
@@ -575,6 +579,7 @@ pub async fn grind(
     let mut shop_look = 0u64;
     // the next look at a flight to another continent
     let mut travel_look = 0u64;
+    let mut crowd_look = 0u64;
     // party mode ([`super::party`])
     let mut party = super::party::PartyMind::default();
     let mut answered_hits = b.fight().seq();
@@ -961,7 +966,7 @@ pub async fn grind(
                 .filter(|(_, g)| avoid.iter().any(|a| dist(*a, g.area.centre()) < 1.0))
                 .map(|(i, _)| i)
                 .collect();
-            let stale = match ground_at.at.and_then(|i| table.grounds.get(i)) {
+            let mut stale = match ground_at.at.and_then(|i| table.grounds.get(i)) {
                 None => true,
                 Some(g) => {
                     g.world != world
@@ -969,6 +974,17 @@ pub async fn grind(
                         || ground_at.at.is_some_and(|i| avoided.contains(&i))
                 }
             };
+            // a ground over its capacity (bots woke there, a player came): some of its bots make room
+            if !stale
+                && now >= crowd_look
+                && let Some(at) = ground_at.at
+            {
+                crowd_look = now + CROWD_LOOK_FRAMES;
+                if table.make_room(at, w.crowd, dice.unit()) {
+                    bump(&stats.made_room);
+                    stale = true;
+                }
+            }
             if stale {
                 let want = Want {
                     world,
@@ -979,6 +995,7 @@ pub async fn grind(
                     ideal: p.level_ideal,
                     bold: p.kind == Kind::Pro,
                     noise: dice.unit(),
+                    at: ground_at.at,
                 };
                 // its continent has nothing of its level left and another one has: a wing there ([`super::travel`])
                 if let Some(sa) = w.shops

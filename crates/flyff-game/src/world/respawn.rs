@@ -268,6 +268,26 @@ fn scale_time(time: u16, f: f64) -> u16 {
     (f64::from(time) * f) as u16
 }
 
+/// The base time of a mover line ([`RespawnProto::base_time`], seconds): the file's `m_uTime` read through `short`, x0.5
+/// for the fast mobs or x0.7 for every other non-giant, then halved. A due check rolls its next countdown as
+/// `base * [50, 149] / 100` ([`next_countdown`]) and one respawn pass runs a second, so a line is checked about every
+/// `base + 1` seconds. The playerbots' ground capacity reads it (`flyff_server::playerbots`).
+pub fn mover_base_time(file_time: u32, prop: &MoverProp) -> u16 {
+    mover_scaled_time(file_time, prop) / 2
+}
+
+/// A mover line's time before the halving: `short`, then x0.5 (fast mobs) or x0.7 (all but giants).
+fn mover_scaled_time(file_time: u32, prop: &MoverProp) -> u16 {
+    let time = file_time as i16 as u16;
+    if prop.class == RANK_BOSS {
+        time
+    } else if is_fast_respawn_mover(prop.id) {
+        scale_time(time, 0.5)
+    } else {
+        scale_time(time, 0.7)
+    }
+}
+
 /// The x0.5 mobs of `ReadRespawn`.
 fn is_fast_respawn_mover(id: u32) -> bool {
     matches!(
@@ -368,13 +388,7 @@ fn build_proto(
             if prop.class == RANK_MATERIAL && !cfg.material {
                 return Err(Reject::Material);
             }
-            if prop.class != RANK_BOSS {
-                time = if is_fast_respawn_mover(prop.id) {
-                    scale_time(time, 0.5)
-                } else {
-                    scale_time(time, 0.7)
-                };
-            }
+            time = mover_scaled_time(d.time_s, prop);
             flying = prop.flying != 0;
             giant = is_giant(prop);
             max_count = effective_mover_count(d.max_count, prop, cfg.increased_spawn);
