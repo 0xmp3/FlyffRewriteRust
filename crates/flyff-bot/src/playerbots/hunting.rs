@@ -105,6 +105,22 @@ pub struct Ground {
     /// [`super::gate::home_for`]). The user's thinner grounds (2026-12-07): Flyff spread its players over channels, we spread
     /// the bots over grounds.
     pub capacity: u32,
+    /// Where a bot is put down on the ground (a teleport): the `vPos` of its biggest spawn line, the point and floor height its
+    /// monsters spawn from (`pick_position` probes down from `y + 1`). A teleport above the area's centre landed on whatever was
+    /// highest there: on the rock over the covered Hoppre grounds of Darkon (session 43), where casters then fought through the
+    /// roof. `None`: no line gave one (tests); the old drop from above.
+    pub drop: Option<Vec3>,
+    /// The biggest spawn line's count (which line gives [`Ground::drop`] when grounds merge).
+    pub drop_count: u32,
+}
+
+impl Ground {
+    /// The point a teleport puts a bot down at: 1 m above the drop point (it falls onto the floor below, as a spawned monster
+    /// lands), else `fallback` (above the area's centre).
+    pub fn put_down(&self, fallback: Vec3) -> Vec3 {
+        self.drop
+            .map_or(fallback, |d| Vec3::new(d.x, d.y + 1.0, d.z))
+    }
 }
 
 /// The kills a minute of one bot on its ground (`tests/bot_load.rs`, session 40: about one every 10 s).
@@ -616,6 +632,8 @@ mod tests {
             region: 0,
             supply: 60.0,
             capacity: 10,
+            drop: None,
+            drop_count: 0,
         }
     }
 

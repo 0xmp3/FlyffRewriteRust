@@ -114,6 +114,7 @@ pub fn hunting_table(data: &GameData, increased_spawn: f32) -> HuntingTable {
                     r.max_attack_num > 0
                 };
                 let count = u32::try_from(r.max_count).unwrap_or(0);
+                let drop = Vec3::new(r.pos[0], r.pos[1], r.pos[2]);
                 let supply = line_supply(
                     effective_mover_count(r.max_count, m, increased_spawn),
                     mover_base_time(r.time_s, m),
@@ -124,6 +125,10 @@ pub fn hunting_table(data: &GameData, increased_spawn: f32) -> HuntingTable {
                 {
                     g.area = g.area.union(&area);
                     g.count = g.count.saturating_add(count);
+                    if count > g.drop_count {
+                        g.drop = Some(drop);
+                        g.drop_count = count;
+                    }
                     g.supply += supply;
                     g.aggressive |= aggressive;
                     continue;
@@ -139,6 +144,8 @@ pub fn hunting_table(data: &GameData, increased_spawn: f32) -> HuntingTable {
                     region: 0,
                     supply,
                     capacity: 0,
+                    drop: Some(drop),
+                    drop_count: count,
                 });
             }
         }
@@ -158,6 +165,10 @@ pub fn hunting_table(data: &GameData, increased_spawn: f32) -> HuntingTable {
                     a.count = a.count.saturating_add(b.count);
                     a.supply += b.supply;
                     a.aggressive |= b.aggressive;
+                    if b.drop_count > a.drop_count {
+                        a.drop = b.drop;
+                        a.drop_count = b.drop_count;
+                    }
                     merged = true;
                 } else {
                     j += 1;

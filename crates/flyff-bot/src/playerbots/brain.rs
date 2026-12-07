@@ -22,6 +22,9 @@ use std::time::Duration;
 
 /// The side of one cell of the hunting map, metres.
 const CELL_M: f32 = 48.0;
+/// A flight that ends this far above its ground's spawn floor landed on something over it (the rock over a covered ground), not on
+/// a slope beside the drop point.
+const ROOF_ABOVE_M: f32 = 6.0;
 /// Monsters further than this are not attacked from where the bot stands (it walks to their ground instead).
 const ENGAGE_M: f32 = 70.0;
 /// Monster levels above this are not real (the data's `-1` of town critters and props reads as `u32::MAX`).
@@ -535,6 +538,8 @@ pub struct BrainStats {
     pub ground_flights_failed: AtomicU64,
     /// Trips to a far hunting ground by the admin teleport (no ride, below the flight level after stuck walks, a failed flight).
     pub ground_teleports: AtomicU64,
+    /// Flights to a ground that landed well above its spawn floor (on the roof of a covered ground); the teleport took over.
+    pub ground_roofs: AtomicU64,
     /// Catch-ups after being gated out (`gate`, the EXP of the time out of sight).
     pub catch_ups: AtomicU64,
     /// Bots put on their home ground at login (`gate::home_for`).
@@ -1365,10 +1370,20 @@ pub async fn grind(
             if level >= super::travel::FLIGHT_LEVEL
                 && let Some(ride) = super::travel::ride_in_bag(b, level)
             {
-                match super::travel::fly_over(b, ride, g, stop).await? {
+                // to where its monsters spawn: over a covered ground (the Hoppres of Darkon) the drop off the ride lands on the
+                // roof, so a bot left well above the spawn floor goes down by the teleport below (session 43)
+                let over = tg.drop.map_or(g, |d| Vec3::new(d.x, 0.0, d.z));
+                match super::travel::fly_over(b, ride, over, stop).await? {
                     Ok(()) => {
                         bump(&stats.ground_flights);
-                        there = true;
+                        there = !tg
+                            .drop
+                            .zip(b.pos())
+                            .is_some_and(|(d, p)| p.y > d.y + ROOF_ABOVE_M);
+                        if !there {
+                            bump(&stats.ground_roofs);
+                            tracing::info!(target: "playerbots", "{} (level {level}): landed on a roof over {}; down by teleport", b.me().name, tg.name);
+                        }
                     }
                     Err(why) => {
                         bump(&stats.ground_flights_failed);
@@ -1377,12 +1392,13 @@ pub async fn grind(
                 }
             }
             if !there && let Some(sa) = w.shops {
-                // high above the middle: the character drops onto whatever is there (the admin teleport keeps the height it is given)
-                let to = Vec3::new(
+                // where its monsters spawn (the admin teleport keeps the height it is given; the bot falls the last metre),
+                // else high above the middle onto whatever is there (session 43: that was the roof of covered grounds)
+                let to = tg.put_down(Vec3::new(
                     g.x,
                     here.y.max(b.world().sim.land_height(g.x, g.z)) + 60.0,
                     g.z,
-                );
+                ));
                 if super::shop::go(b, sa, world_id(b), to).await? {
                     bump(&stats.ground_teleports);
                     there = true;

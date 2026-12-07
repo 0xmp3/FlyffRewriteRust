@@ -390,7 +390,18 @@ impl ClientSim {
         }
         self.world.load_chunk(lx, lz, bytes)?;
         self.chunk_bytes.insert((lx, lz), bytes.len());
-
+        // FIX (session 43): a `Pending` land reads flat at the mover's own height, so a mover that arrived before its land (a long
+        // teleport: the playerbots' drop from high above a hunting ground) "landed" in the air with `ground == 1`, and nothing
+        // cleared that until it moved: it hung there (bots left on the roof of the Hoppre grounds, the user's test 2026-12-08).
+        // When the land arrives, a mover standing over it checks its footing again: one frame of gravity, then it lands on the
+        // real floor or stands where it stood.
+        for m in &mut self.movers {
+            if m.sim.act.ground == 1
+                && self.world.land_of(m.sim.pos.x, m.sim.pos.z) == Some((lx, lz))
+            {
+                m.sim.act.ground = 0;
+            }
+        }
         Ok(())
     }
 
@@ -745,7 +756,7 @@ impl ClientSim {
                 .filter(|m| !Self::lean_skips_player(lean, keep, active, m)),
             &self.flags,
         )
-            .with_statics(self.dynamic.iter().map(ctrl_target))
+        .with_statics(self.dynamic.iter().map(ctrl_target))
     }
 
     // -------------------------------------------------------------------------------------------

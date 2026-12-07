@@ -439,6 +439,8 @@ mod tests {
             region: 0,
             supply: 6.0 * capacity as f32,
             capacity,
+            drop: None,
+            drop_count: 0,
         }
     }
 

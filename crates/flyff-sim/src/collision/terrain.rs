@@ -87,6 +87,17 @@ impl CollisionWorld {
         }
     }
 
+    /// The land `(lx, lz)` that world point `(x, z)` lies in (`None` outside the world).
+    pub fn land_of(&self, x: f32, z: f32) -> Option<(u32, u32)> {
+        if !self.vec_in_world(x, z) {
+            return None;
+        }
+        let cells = (MAP_SIZE as f32) * self.mpu as f32;
+        let (lx, lz) = (ftoi_x86(x / cells), ftoi_x86(z / cells));
+        let (lx, lz) = (u32::try_from(lx).ok()?, u32::try_from(lz).ok()?);
+        self.land_index(lx, lz).map(|_| (lx, lz))
+    }
+
     /// Locates cell `(px, pz)` (global heightmap cell, `px, pz >= 0`): the land slot index and the local
     /// cell coordinates.
     #[inline]

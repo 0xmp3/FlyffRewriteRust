@@ -799,7 +799,13 @@ async fn session_once(
         let here = b
             .pos()
             .unwrap_or(flyff_sim::num::Vec3::new(home.x, 0.0, home.z));
-        let to = flyff_sim::num::Vec3::new(home.x, here.y.max(0.0) + 150.0, home.z);
+        // where its monsters spawn, else high above (session 43: the drop from above landed on the roof of covered grounds)
+        let above = flyff_sim::num::Vec3::new(home.x, here.y.max(0.0) + 150.0, home.z);
+        let to = cfg
+            .table
+            .ground_at(home.world, home.x, home.z)
+            .and_then(|i| cfg.table.grounds.get(i))
+            .map_or(above, |g| g.put_down(above));
         match shop::go(&mut b, &access, home.world, to).await {
             Ok(true) => {
                 g.home_pending.store(false, Ordering::Relaxed);
