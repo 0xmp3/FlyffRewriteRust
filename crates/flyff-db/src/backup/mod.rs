@@ -395,10 +395,19 @@ fn db_footprint(db_path: &Path) -> u64 {
     size(db_path).saturating_add(size(Path::new(&wal)))
 }
 
-/// Free bytes available to an unprivileged writer on the file system of `dir` (`None` when unknown).
+/// How a host without `statvfs` measures free space: the executable installs its own (Windows: `flyff_server::sys::free_bytes`,
+/// the one place that may call the system), since this crate has no `unsafe` code.
+static FREE_BYTES_PROBE: std::sync::OnceLock<fn(&Path) -> Option<u64>> = std::sync::OnceLock::new();
+
+/// Installs the free-space probe of a host without `statvfs` (the first one wins; Unix ignores it).
+pub fn set_free_bytes_probe(probe: fn(&Path) -> Option<u64>) {
+    let _ = FREE_BYTES_PROBE.set(probe);
+}
+
+/// Free bytes available to an unprivileged writer on the file system of `dir` (`None` when unknown: no probe installed).
 #[cfg(not(unix))]
-pub fn free_bytes(_dir: &Path) -> Option<u64> {
-    None
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    FREE_BYTES_PROBE.get().and_then(|probe| probe(dir))
 }
 
 /// Free bytes available to an unprivileged writer on the file system of `dir` (`None` when unknown).

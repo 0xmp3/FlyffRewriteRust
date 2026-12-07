@@ -244,6 +244,12 @@ mod windows_tests {
     }
 
     #[test]
+    fn the_database_layer_measures_free_space_through_the_probe() {
+        flyff_db::backup::set_free_bytes_probe(super::free_bytes);
+        assert!(flyff_db::backup::free_bytes(&std::env::temp_dir()).is_some_and(|f| f > 0));
+    }
+
+    #[test]
     fn the_free_disk_space_is_known() {
         let free = super::free_bytes(&std::env::temp_dir()).unwrap();
         assert!(free > 0);

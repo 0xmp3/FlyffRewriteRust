@@ -829,6 +829,9 @@ fn check_interrupt(handle_signals: bool) -> Result<(), StartupError> {
 /// Runs the start-up sequence of Plan/10 §3.1 (S1-S12; see the module documentation) and returns the running
 /// server.
 pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
+    // the free-space check before a backup (flyff-db has no `unsafe`; Windows measures through `sys`)
+    #[cfg(windows)]
+    flyff_db::backup::set_free_bytes_probe(crate::sys::free_bytes);
     let t0 = Instant::now();
     let started_unix_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
