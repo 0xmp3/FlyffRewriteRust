@@ -140,7 +140,10 @@ pub fn set_stun(m: &mut Mover, cx: &BuffCx<'_>, src: DstSource, ms: u32, fx: &mu
     true
 }
 
-/// `SetStun(FALSE)`: ends a counter-driven stun.
+/// `SetStun(FALSE)`: ends a counter-driven stun. As the original (`MoverParam.cpp` `SetStun`, `m_dwFlag &= ~MVRF_NOACTION`) it
+/// lifts the no-action flag itself: the sim's stun state lifts it too, but only while that state is still there, and anything that
+/// replaced it during the stun (session 42, the level sweep: bots stunned at the Bangs) left the mover unable to move, attack or use
+/// an item until its next login (every swing dropped, `ACT_DROP`; the user's "some bots' attacks do not register", 2026-12-07).
 pub fn clear_stun(m: &mut Mover, cx: &BuffCx<'_>, fx: &mut Fx) {
     remove_source(
         m,
@@ -149,6 +152,7 @@ pub fn clear_stun(m: &mut Mover, cx: &BuffCx<'_>, fx: &mut Fx) {
         false,
         &mut fx.out,
     );
+    m.sim.mvrf.remove(flyff_sim::types::MVRF_NOACTION);
     m.status.stun_ticks = 0;
     fx.out.near(pb::SetStun { duration_ms: 0 });
 }

@@ -780,7 +780,8 @@ fn level_sweep() {
     let file = std::fs::File::create(&log_path).unwrap();
     let filter = tracing_subscriber::filter::Targets::new()
         .with_default(tracing::Level::WARN)
-        .with_target("playerbots", tracing::Level::INFO);
+        .with_target("playerbots", tracing::Level::INFO)
+        .with_target("melee_refused", tracing::Level::DEBUG);
     {
         use tracing_subscriber::layer::SubscriberExt;
         use tracing_subscriber::util::SubscriberInitExt;
@@ -936,6 +937,55 @@ fn level_sweep() {
         );
     }
     println!("bots where less than a third of what they sent landed: {silent:?}");
+    // the failed fights: what, where, how far (horizontally and in height)
+    let names: BTreeMap<u32, String> = server
+        .hunting_table()
+        .grounds
+        .iter()
+        .map(|g| (g.prop, g.name.clone()))
+        .collect();
+    let failed = b.failed_fights.lock().unwrap().clone();
+    println!(
+        "failed fights ({}): bot level job | monster (level) fly | stuck? | sent hits | dist dy | at",
+        failed.len()
+    );
+    for f in &failed {
+        println!(
+            "  {:3} {:3} {:2} | {} ({}) {} | {} | {:4} {:4} | {:5.1} {:6.1} | ({:.0}, {:.0}, {:.0})",
+            f.bot,
+            f.level,
+            f.job,
+            names.get(&f.prop).map_or("?", String::as_str),
+            f.monster_level,
+            if f.flying { "fly" } else { "" },
+            if f.stuck { "stuck" } else { "timeout" },
+            f.sent,
+            f.hits,
+            f.dist,
+            f.dy,
+            f.at.x,
+            f.at.y,
+            f.at.z
+        );
+        println!(
+            "        objects ObjId({}) on ObjId({}); casts {} skill {:?} weapon {:?} texts {:?} others' hits on it {} its hits on any {}",
+            f.me_obj, f.monster, f.casts, f.skill, f.weapon, f.texts, f.others_hits, f.any_hits
+        );
+    }
+    let mut by_monster: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+    for f in &failed {
+        let e = by_monster
+            .entry(
+                names
+                    .get(&f.prop)
+                    .cloned()
+                    .unwrap_or_else(|| format!("prop {}", f.prop)),
+            )
+            .or_default();
+        e.0 += 1;
+        e.1 += u32::from(f.sent > 0 && f.hits == 0);
+    }
+    println!("failed fights by monster (all, of those swung at with no hit): {by_monster:?}");
     // by archetype, levels 70 and up: the damage a second of fighting
     let mut by: BTreeMap<String, (u32, f64)> = BTreeMap::new();
     for (_, t) in tally.iter().filter(|(_, t)| t.level >= 70 && t.frames > 0) {

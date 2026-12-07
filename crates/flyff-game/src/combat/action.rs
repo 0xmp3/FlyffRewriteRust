@@ -190,6 +190,7 @@ fn emit_ntf(cx: &mut ActionCx<'_>, att: ObjId, body: impl Into<pb::server_msg::M
 /// in the sim's melee queue; everything but `-2` is relayed.
 pub fn player_melee(cx: &mut ActionCx<'_>, att: ObjId, msg: u32, target: ObjId, param3: i32) {
     if !target_valid(cx, att, target) {
+        tracing::debug!(target: "melee_refused", "melee of {att:?} on {target:?}: invalid target (exists: {})", cx.mover(target).is_some());
         return;
     }
     let core = cx.arb.env.core;
@@ -199,6 +200,31 @@ pub fn player_melee(cx: &mut ActionCx<'_>, att: ObjId, msg: u32, target: ObjId, 
     let p3 = param3 & !0xFFFF;
     let am = ActMsg::with(msg, [target.0 as i32, 0, p3, 0, 0]);
     let ret = send_attack_msg(cx, att, target, am);
+    if ret <= 0 && tracing::enabled!(target: "melee_refused", tracing::Level::DEBUG) {
+        let d = match (cx.mover(att), cx.mover(target)) {
+            (Some(a), Some(t)) => (a.sim.pos - t.sim.pos).length(),
+            _ => -1.0,
+        };
+        let (st, hp) = cx
+            .mover(target)
+            .map_or((0, 0), |t| (t.sim.act.state.bits(), t.mv.hp));
+        let steal = cx.arb.env.steal_protection
+            && super::arbiter::steal_check(cx.arb.w.store, &cx.arb.env.core.data, att, target);
+        let claimer = cx.mover(target).and_then(|t| t.combat.id_targeter);
+        let mode = cx.mover(att).map_or(0, |a| a.mv.mode);
+        let (ast, amvrf, aground, ady) = cx.mover(att).map_or((0, 0, 0, 0.0), |a| {
+            (
+                a.sim.act.state.bits(),
+                a.sim.mvrf.bits(),
+                a.sim.act.ground,
+                a.sim.act.delta.y,
+            )
+        });
+        let (chr, ticks, cnt) = cx.mover(att).map_or((0, 0, 0), |a| {
+            (a.sim.params.chr_state, a.status.stun_ticks, a.sim.stun_cnt)
+        });
+        tracing::debug!(target: "melee_refused", "melee of {att:?} on {target:?}: ret {ret}, server distance {d:.1}, target state {st:#x} hp {hp}, steal protection {} steal {steal} claimer {claimer:?}, attacker mode {mode:#x} state {ast:#x} mvrf {amvrf:#x} ground {aground} dy {ady} chr_state {chr:#x} stun_ticks {ticks} sim stun_cnt {cnt}", cx.arb.env.steal_protection);
+    }
     if ret == 0
         && let Some(m) = cx.mover_mut(att)
     {

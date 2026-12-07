@@ -170,6 +170,15 @@ pub fn on_player_move_state(
     {
         return ignore(ctx, IgnoreReason::Stale);
     }
+    // FIX (session 42; an exploit of the original, which took the client's word here, `OnPlayerMoved` -> `ActionForceSet`): a
+    // player the server holds in place (`MVRF_NOMOVE`: a stun, a knock-back, the v11 collector) may not move, and its report may
+    // not replace that state. The forced set runs no end handlers, so a report during a stun wiped the stun state that lifts
+    // `MVRF_NOACTION` and the player could not move or attack until its next login (the level sweep: bots stunned by the Bangs
+    // swung for minutes with every swing dropped; the user's "some bots' attacks do not register", 2026-12-07). Our clients do
+    // not show a stun yet (no `SetStun` handling), so they keep sending moves during one.
+    if m.sim.mvrf.has(flyff_sim::types::MVRF_NOMOVE) {
+        return ignore(ctx, IgnoreReason::NoMove);
+    }
 
     // 2. the matrix
     let variant_fly = msg.state_flags & OBJSTAF_FLY != 0

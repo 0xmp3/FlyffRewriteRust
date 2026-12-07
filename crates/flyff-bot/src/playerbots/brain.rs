@@ -115,6 +115,53 @@ pub struct Tally {
     pub frames: u64,
 }
 
+/// A fight that ended stuck or timed out ([`BrainStats::failed_fights`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FailedFight {
+    /// The bot's index.
+    pub bot: u32,
+    /// Its level and job.
+    pub level: u32,
+    /// Its job.
+    pub job: u32,
+    /// The monster's object id and the bot's.
+    pub monster: u32,
+    /// The bot's object id.
+    pub me_obj: u32,
+    /// The monster's `MoverProp` id and level.
+    pub prop: u32,
+    /// The monster's level.
+    pub monster_level: u32,
+    /// It flies.
+    pub flying: bool,
+    /// Stuck (out of reach, no progress) rather than timed out.
+    pub stuck: bool,
+    /// Swings and casts sent in the fight.
+    pub sent: u64,
+    /// ... of those, skill casts.
+    pub casts: u64,
+    /// The attack skill of the fight, if any.
+    pub skill: Option<u32>,
+    /// The text ids the server sent during the fight (refusals and the like).
+    pub texts: Vec<i32>,
+    /// Hits by others on that monster during the fight.
+    pub others_hits: u64,
+    /// The bot's own hits on any monster during the fight.
+    pub any_hits: u64,
+    /// The weapon in its right hand (item id).
+    pub weapon: Option<u32>,
+    /// Hits the server resolved on that monster in the fight (misses included).
+    pub hits: u64,
+    /// The horizontal distance to the monster at the end.
+    pub dist: f32,
+    /// The monster's height above the bot at the end (metres).
+    pub dy: f32,
+    /// Where the bot stood at the end.
+    pub at: Vec3,
+    /// The fight's frames.
+    pub frames: u64,
+}
+
 /// Where a bot is and what it hunts, for the roster.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Status {
@@ -446,6 +493,8 @@ pub struct BrainStats {
     /// Per bot (by index): what its fights sent and what landed (the measurement of the user's "some bots' attacks do not
     /// register", 2026-12-07, and of the damage by class at high levels).
     pub tally: Mutex<std::collections::BTreeMap<u32, Tally>>,
+    /// The last fights that ended stuck or timed out ([`FailedFight`], at most [`STUCK_LOG`]).
+    pub failed_fights: Mutex<Vec<FailedFight>>,
     /// Party invitations accepted.
     pub party_joins: AtomicU64,
     /// Party invitations declined by the level bands' rules ([`super::band::answer`]).
@@ -1696,6 +1745,63 @@ async fn fight(
                 misses += 1;
             }
             damage += u64::from(h.damage);
+        }
+        if out.stuck || out.timed_out {
+            let here = b.pos().unwrap_or(out.last_pos);
+            let on_it = b
+                .fight()
+                .dealt
+                .iter()
+                .filter(|h| h.seq > seq0 && h.attacker == me_o && h.defender == m.id)
+                .count() as u64;
+            let f = FailedFight {
+                bot: me,
+                level,
+                job: u32::try_from(b.skills().job).unwrap_or(0),
+                monster: m.id,
+                me_obj: me_o,
+                prop: m.prop,
+                monster_level: m.level,
+                flying: m.flying,
+                stuck: out.stuck,
+                sent: swings + u64::from(casts),
+                casts: u64::from(casts),
+                skill: opts.skill,
+                texts: b
+                    .fight()
+                    .texts
+                    .iter()
+                    .filter(|(sq, _)| *sq > seq0)
+                    .map(|(_, t)| *t)
+                    .collect(),
+                others_hits: b
+                    .fight()
+                    .others
+                    .iter()
+                    .filter(|(mid, _)| **mid == m.id)
+                    .count() as u64,
+                any_hits: b
+                    .fight()
+                    .dealt
+                    .iter()
+                    .filter(|h| h.seq > seq0 && h.attacker == me_o)
+                    .count() as u64,
+                weapon: b
+                    .items
+                    .equipped_at(super::gear::PARTS_RWEAPON)
+                    .map(|w| w.item_id()),
+                hits: on_it,
+                dist: dist(here, out.last_pos),
+                dy: out.last_pos.y - here.y,
+                at: here,
+                frames,
+            };
+            if let Ok(mut l) = stats.failed_fights.lock() {
+                if l.len() >= STUCK_LOG {
+                    l.remove(0);
+                }
+                l.push(f);
+            }
         }
         if let Ok(mut t) = stats.tally.lock() {
             let e = t.entry(me).or_default();

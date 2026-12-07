@@ -170,11 +170,13 @@ pub enum IgnoreReason {
     NoTarget,
     /// `__TRAFIC_1222`: the same destination object again.
     Duplicate,
+    /// The server copy may not move (`MVRF_NOMOVE`: stunned, knocked back, collecting): FIX, not in the original.
+    NoMove,
 }
 
 impl IgnoreReason {
     /// Every reason in counter order.
-    pub const ALL: [IgnoreReason; 9] = [
+    pub const ALL: [IgnoreReason; 10] = [
         IgnoreReason::Dead,
         IgnoreReason::NonFinite,
         IgnoreReason::Stale,
@@ -184,6 +186,7 @@ impl IgnoreReason {
         IgnoreReason::Unspecified,
         IgnoreReason::NoTarget,
         IgnoreReason::Duplicate,
+        IgnoreReason::NoMove,
     ];
 
     /// The `reason` label of the metric.
@@ -198,6 +201,7 @@ impl IgnoreReason {
             IgnoreReason::Unspecified => "unspecified",
             IgnoreReason::NoTarget => "no_target",
             IgnoreReason::Duplicate => "duplicate",
+            IgnoreReason::NoMove => "no_move",
         }
     }
 }
@@ -208,7 +212,7 @@ pub struct MoveStats {
     /// `flyff_move_states_total{reason}` by `MoveReason` number (0..=5).
     pub states: [u64; 6],
     /// `flyff_move_ignored_total{reason}` by [`IgnoreReason`] order.
-    pub ignored: [u64; 9],
+    pub ignored: [u64; 10],
     /// `DestPosReq` accepted.
     pub dest_pos_reqs: u64,
     /// `SetDestObjReq` accepted.
