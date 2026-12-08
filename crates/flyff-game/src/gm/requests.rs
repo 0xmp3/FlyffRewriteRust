@@ -62,6 +62,16 @@ pub enum ServerRequest {
         /// The issuer label.
         by: String,
     },
+    /// `/bot ...` (fork addition, session 49): the GM's line to the playerbot host, which answers `gm` with `[System]`
+    /// lines (`flyff-bot` `playerbots/desk.rs`).
+    Bot {
+        /// The GM's character: who hears the answer, and whose words a bot obeys.
+        gm: CharacterId,
+        /// The GM's character name (a bot answers it by whisper).
+        gm_name: String,
+        /// The words after `/bot`.
+        line: String,
+    },
 }
 
 /// The game's end of the [`ServerRequest`] channel (`Services.gm.server_requests`, filled by `Game::new` from

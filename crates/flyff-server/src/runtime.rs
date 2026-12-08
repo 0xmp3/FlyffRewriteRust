@@ -1335,6 +1335,7 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
             zone_name: zone.name().to_owned(),
         },
         current: parking_lot::Mutex::new(Arc::clone(&cfg)),
+        bot_desk: parking_lot::Mutex::new(None),
         reload_lock: tokio::sync::Mutex::new(()),
         started: t0,
         admin: Arc::clone(&admin_shared),

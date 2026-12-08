@@ -7,6 +7,7 @@
 
 pub mod band;
 pub mod brain;
+pub mod desk;
 pub mod fashion;
 pub mod gate;
 pub mod gear;
@@ -90,6 +91,8 @@ pub struct HostConfig {
     pub spots: Vec<Option<store::Known>>,
     /// The store to write the places back to (`None`: not kept).
     pub store_path: Option<std::path::PathBuf>,
+    /// The GMs' `/bot` lines ([`desk`]; `None`: no `/bot`).
+    pub desk: Option<desk::Desk>,
 }
 
 /// Bot `i`'s level in a spread over `1..=top` ("Next round" item 7, the user's bots at every level at once, as AzerothCore
@@ -223,6 +226,15 @@ impl Host {
         self.gates
             .get(i as usize)
             .map_or(0, |g| g.home_level.load(Ordering::Relaxed))
+    }
+
+    /// Bot `i`'s summon by a GM in force ([`desk`]), as text (empty: none).
+    pub fn summoned(&self, i: u32) -> String {
+        self.gates
+            .get(i as usize)
+            .and_then(gate::Gate::summoned)
+            .map(|s| format!("{s:?}"))
+            .unwrap_or_default()
     }
 
     /// Bot `i`'s EXP ceiling as last set (0: none).
@@ -363,6 +375,15 @@ async fn run(
             }
         }));
     }
+    if let Some(d) = cfg.desk.clone() {
+        tasks.push(tokio::spawn(desk::serve(
+            d,
+            Arc::clone(&cfg),
+            Arc::clone(&stats),
+            Arc::clone(&gates),
+            Arc::clone(&stop),
+        )));
+    }
     let mut saved = tokio::time::Instant::now();
     let mut round = 0u64;
     while !stop.load(Ordering::Relaxed) {
@@ -427,6 +448,12 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round
             // where a bot lives: where it stands while it follows a party; else its hunting ground, wherever its errands take
             // it (a shop trip moves it to a shopkeeper, often in another town: the user's test of 2026-12-07); before its first
             // pick the place it woke for; where it stands only when it has none
+            // a GM's summon: it lives where the GM called it while the summon holds ([`desk`])
+            Some(g) if g.summoned().is_some() => {
+                if let Some(s) = g.summoned() {
+                    g.set_spot(s.spot());
+                }
+            }
             Some(g) => {
                 let ground = g.ground().and_then(|i| gate::spot_of(&cfg.table, i));
                 if g.following.load(Ordering::Relaxed) || (ground.is_none() && g.spot().is_none()) {
@@ -872,6 +899,7 @@ async fn session_once(
             kit_level: cfg.kit_level,
             fashion: cfg.fashion,
             party_chatter: cfg.party_chatter,
+            gate: Some(g),
             party_rules: (cfg.band > 0).then_some(band::PartyRules {
                 parties: &stats.parties,
                 index: i,

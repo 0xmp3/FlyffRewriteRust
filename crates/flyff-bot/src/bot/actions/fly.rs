@@ -97,7 +97,7 @@ impl Bot {
 
     /// Flies to `target` (the altitude of `target` is kept) with the acceleration key and the mouse and returns the leg. `tol` is the
     /// horizontal arrival tolerance in metres; `turbo` runs the turbo; `within` bounds the leg. A dismount ends the leg early
-    /// (`dismounted`), it is not an error.
+    /// (`dismounted`), it is not an error; so does a call the bot breaks for ([`Bot::invite_waiting`]: not `arrived`).
     pub async fn fly_to(
         &mut self,
         target: Vec3,
@@ -155,7 +155,9 @@ impl Bot {
                 leg.arrived = true;
                 break;
             }
-            if frame >= deadline {
+            // an invitation, a command or a GM's summon ([`Bot::invite_waiting`]; session 49: a playerbot on a flight to its
+            // ground heard nothing for the whole flight): the leg ends where it is
+            if frame >= deadline || self.invite_waiting() {
                 break;
             }
         }

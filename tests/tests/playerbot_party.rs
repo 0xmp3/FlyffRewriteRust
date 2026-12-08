@@ -55,6 +55,7 @@ async fn run() -> Result<()> {
             kit_level: 0,
             fashion: false,
             party_chatter: 100,
+            gate: None,
             map: &map,
             claims: &claims,
             stats: &s2,

@@ -3,6 +3,7 @@
 //! `HANDLERS` dict of `tools/gen_gm_table.py` and regenerate).
 
 pub mod admin;
+pub mod bots;
 pub mod char_;
 pub mod chat;
 pub mod content;

@@ -93,6 +93,7 @@ async fn run() -> Result<()> {
         exp_rate: 50.0,
         spots: Vec::new(),
         store_path: None,
+        desk: None,
     })?;
     let s = Arc::clone(&h.stats);
     let b = &s.brain;

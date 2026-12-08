@@ -195,6 +195,9 @@ pub async fn fly_over(
         if leg.dismounted {
             break Some("dismounted on the way (a no-fly cell)".to_owned());
         }
+        if b.invite_waiting() {
+            break Some(BROKEN_OFF.to_owned());
+        }
         if !leg.arrived {
             break Some(format!("a leg stalled {:.0} m short", leg.miss()));
         }
@@ -243,6 +246,10 @@ pub async fn fly_over(
     }
     Ok(why.map_or(Ok(()), Err))
 }
+
+/// Why a flight ended early when the bot broke off for a call ([`Bot::invite_waiting`]: an invitation, a command, a GM's
+/// summon): it lands where it is, and [`reach_ground`] does not teleport it on (the brain answers the call first).
+pub const BROKEN_OFF: &str = "broken off for a call";
 
 /// A flight that ends standing this far above the land landed on something over it (a rock, a ledge, the roof of a covered ground).
 const ROOF_ABOVE_M: f32 = 2.5;
@@ -295,7 +302,9 @@ pub async fn reach_ground(
             Err(why) => r.flight_failed = Some(why),
         }
     }
+    let broken_off = r.flight_failed.as_deref() == Some(BROKEN_OFF);
     if !r.there
+        && !broken_off
         && let Some(sa) = shops
     {
         let here = b.pos().unwrap_or(centre);

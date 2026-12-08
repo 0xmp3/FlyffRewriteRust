@@ -39,6 +39,8 @@ pub struct Seen {
     pub character: u32,
     /// Where it is.
     pub spot: Spot,
+    /// Its height (the GM's `/bot summon` puts the bot there).
+    pub y: f32,
 }
 
 /// Where everyone online is (the server's `ListOnline`, in `flyff_server::cli`).
@@ -217,12 +219,67 @@ pub struct Gate {
     pub ceiling: AtomicU32,
     /// The leader of the party it is in (0: none).
     pub party_leader: AtomicU32,
+    /// Whispers put in by the host (the GM's `/bot <name> <words>`, [`super::desk`]): the bot hears them as if the GM had
+    /// whispered them ([`crate::bot::Bot::set_inbox`]).
+    pub inbox: crate::bot::chat::Inbox,
+    /// A GM's `/bot summon`: the bot comes to the GM and waits there ([`Summon`]).
+    pub summon: Mutex<Option<Summon>>,
+    /// Ends the bot's walk or fight at once (set with a summon; the brain clears it).
+    pub poke: std::sync::Arc<AtomicBool>,
+}
+
+/// How long a summoned bot waits by the GM ([`Gate::summon`]) unless it joins a party: 10 minutes.
+pub const SUMMON_HOLD: Duration = Duration::from_secs(600);
+
+/// A GM's `/bot summon` ([`super::desk`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Summon {
+    /// The GM's world.
+    pub world: u32,
+    /// The GM's position.
+    pub pos: [f32; 3],
+    /// The GM's character name (the bot whispers "here").
+    pub gm_name: String,
+    /// When the bot stood there (`None`: on its way).
+    pub placed: Option<Instant>,
+}
+
+impl Summon {
+    /// The place as a [`Spot`].
+    pub fn spot(&self) -> Spot {
+        Spot {
+            world: self.world,
+            x: self.pos[0],
+            z: self.pos[2],
+        }
+    }
+
+    /// Still waiting (or on its way).
+    pub fn holds(&self) -> bool {
+        self.placed.is_none_or(|t| t.elapsed() < SUMMON_HOLD)
+    }
 }
 
 impl Gate {
     /// Its last place.
     pub fn spot(&self) -> Option<Spot> {
         self.spot.lock().ok().and_then(|s| *s)
+    }
+
+    /// The GM's summon in force (on its way, or waiting).
+    pub fn summoned(&self) -> Option<Summon> {
+        self.summon
+            .lock()
+            .ok()
+            .and_then(|s| s.clone())
+            .filter(Summon::holds)
+    }
+
+    /// Ends a summon (its time is up, or the bot joined a party).
+    pub fn end_summon(&self) {
+        if let Ok(mut s) = self.summon.lock() {
+            *s = None;
+        }
     }
 
     /// Sets its last place.

@@ -91,6 +91,8 @@ pub struct Wits<'a> {
     /// `bots.party_chatter`: how often a bot says its canned party lines, in percent of their chances ([`super::lines`]; 0:
     /// never, 100: as built, up to 500). A later LLM voice may take their place.
     pub party_chatter: u32,
+    /// The bot's own gate in the host (the GM's `/bot summon`, [`super::desk`]); `None` in tests without a host.
+    pub gate: Option<&'a super::gate::Gate>,
 }
 
 /// What one bot's fights sent and what landed ([`BrainStats::tally`]).
@@ -867,6 +869,12 @@ pub async fn grind(
     let mut far_look = 0u64;
     // a walk or a fight breaks off for an invitation (answered at the top of the next round)
     b.set_break_on_invite(true);
+    if let Some(g) = w.gate {
+        b.set_inbox(
+            std::sync::Arc::clone(&g.inbox),
+            std::sync::Arc::clone(&g.poke),
+        );
+    }
     // a bot that logged out in the air (or whose flight broke off) comes down first
     if b.flying() {
         let _ = b.land().await;
@@ -1026,6 +1034,44 @@ pub async fn grind(
                         seed,
                     )
                     .await?;
+                }
+                continue;
+            }
+        }
+
+        // 0c. a GM's `/bot summon` ([`super::desk`], session 49): to the GM by the shop trip's teleport, "here"; a party ends the
+        // summon (the leader decides now)
+        if let Some(g) = w.gate
+            && let Some(s) = {
+                // the poke has done its work (it ended the walk or the fight under way): cleared, with a summon or without
+                g.poke.store(false, Ordering::Relaxed);
+                g.summoned()
+            }
+        {
+            if super::party::in_party(b) {
+                g.end_summon();
+            } else if s.placed.is_none() && !v.dead {
+                let to = Vec3::new(s.pos[0] + 1.5, s.pos[1], s.pos[2] + 1.5);
+                let there = match w.shops {
+                    Some(sa) => super::shop::go(b, sa, s.world, to).await?,
+                    None => false,
+                };
+                if there {
+                    ground_at.go(None);
+                    status.ground = None;
+                    status.ground_index = None;
+                    on_status(&status);
+                    unreachable.clear();
+                    if let Ok(mut m) = g.summon.lock()
+                        && let Some(m) = m.as_mut()
+                    {
+                        m.placed = Some(std::time::Instant::now());
+                    }
+                    tracing::debug!(target: "playerbots", "{} summoned by {}: here", b.me().name, s.gm_name);
+                    b.say_line(&format!("/w {} here", s.gm_name)).await?;
+                } else {
+                    // no admin access (a test without shops): it stays where it is
+                    g.end_summon();
                 }
                 continue;
             }
@@ -1599,6 +1645,21 @@ pub async fn grind(
             continue;
         }
 
+        // S. summoned by a GM and standing by it ([`super::desk`]): it waits there (keeps its buffs, fights back, obeys)
+        // until the summon's time is up ([`super::gate::SUMMON_HOLD`])
+        if let Some(g) = w.gate {
+            match g.summon.lock().ok().and_then(|s| s.clone()) {
+                Some(s) if s.holds() => {
+                    if !self_buffs(b, &p, stats, level, &mut skill_refused, 1).await? {
+                        b.run_frames(30).await?;
+                    }
+                    continue;
+                }
+                Some(_) => g.end_summon(),
+                None => {}
+            }
+        }
+
         // the hunting ground of the bot's level, picked again at each level (before the fights: a bot with Aibatts all around
         // never got to step 7 and stayed on them at level 6, the user's world, 2026-12-04)
         let now = b.frame();
@@ -1801,6 +1862,11 @@ pub async fn grind(
                 None
             };
             let r = super::travel::reach_ground(b, ride, tg, g, w.shops, stop).await?;
+            // broken off for a call (an invitation, a command, a GM's summon): answered at the top of the next round; the
+            // flight is tried again after it
+            if r.flight_failed.as_deref() == Some(super::travel::BROKEN_OFF) {
+                continue;
+            }
             if r.flown {
                 bump(&stats.ground_flights);
             }

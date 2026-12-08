@@ -26,6 +26,9 @@ use flyff_game::input::{AdminActor, AdminCmd, AdminOutput};
 use flyff_lua::{ReloadTarget, ScriptSources};
 use std::sync::Arc;
 
+/// The answer to `/bot` when no playerbots run.
+pub const NO_BOTS: &str = "no playerbots run on this server (bots.count is 0)";
+
 /// The text of a successful dialog reload.
 pub const DIALOGS_RELOADED: &str = "dialog scripts reloaded";
 
@@ -83,7 +86,7 @@ async fn reload_dialogs(ops: &AdminOps) -> Result<AdminOutput, String> {
 
 /// Tells the in-world issuer the lines as `[System]` chat lines, one `NotifyCharacter` each. An issuer who left
 /// since gets nothing (the per-target failure is not an error here).
-async fn deliver(ops: &AdminOps, notify: Option<CharacterId>, lines: &[String]) {
+pub async fn deliver(ops: &AdminOps, notify: Option<CharacterId>, lines: &[String]) {
     let Some(character) = notify else {
         return;
     };
@@ -111,6 +114,20 @@ async fn handle(ops: &AdminOps, request: ServerRequest) {
                 tracing::info!(by = %by, "{line}");
             }
             deliver(ops, notify, &lines).await;
+        }
+        ServerRequest::Bot { gm, gm_name, line } => {
+            let desk = ops.bot_desk.lock().clone();
+            let sent = desk.is_some_and(|tx| {
+                tx.send(flyff_bot::playerbots::desk::GmLine {
+                    gm: gm.0,
+                    gm_name,
+                    line,
+                })
+                .is_ok()
+            });
+            if !sent {
+                deliver(ops, Some(gm), &[NO_BOTS.to_owned()]).await;
+            }
         }
         ServerRequest::ReloadConfig { notify, by } => {
             let report = ops.reload(ReloadBy::Gm(by.clone())).await;

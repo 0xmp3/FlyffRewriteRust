@@ -269,6 +269,7 @@ async fn play(rig: &Rig, b: &mut flyff_e2e::bot::Bot, secs: u64) -> Result<Run> 
         kit_level: 0,
         fashion: false,
         party_chatter: 100,
+        gate: None,
         map: &map,
         claims: &claims,
         stats: &run.stats,

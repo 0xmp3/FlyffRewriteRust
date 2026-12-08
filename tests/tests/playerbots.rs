@@ -58,6 +58,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         exp_rate: 1.0,
         spots: Vec::new(),
         store_path: None,
+        desk: None,
     })?)
 }
 
@@ -505,6 +506,7 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
                     seen.push(Seen {
                         character: u32::MAX,
                         spot,
+                        y: 0.0,
                     });
                 }
                 seen
@@ -539,6 +541,7 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             exp_rate: 1.0,
             spots: Vec::new(),
             store_path: None,
+            desk: None,
         })?;
         let s = &h.stats;
         // never seen: each gets a home ground of its start level and stays offline (no login wave after a reset)
@@ -702,6 +705,7 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
                     seen.push(Seen {
                         character: u32::MAX,
                         spot,
+                        y: 0.0,
                     });
                 }
                 seen
@@ -744,6 +748,7 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
             exp_rate: 1.0,
             spots: Vec::new(),
             store_path: None,
+            desk: None,
         })?;
         let s = &h.stats;
         let window = |secs: u64| -> (f64, f64, u64) {
@@ -897,6 +902,7 @@ fn level_sweep() {
         exp_rate: exp_rate as f32,
         spots: Vec::new(),
         store_path: None,
+        desk: None,
     })
     .unwrap();
     println!(
@@ -1260,6 +1266,7 @@ async fn town(opts: TestServerOptions) -> Result<()> {
                     seen.push(Seen {
                         character: u32::MAX,
                         spot,
+                        y: 0.0,
                     });
                 }
                 seen
@@ -1293,6 +1300,7 @@ async fn town(opts: TestServerOptions) -> Result<()> {
             exp_rate: 1.0,
             spots: Vec::new(),
             store_path: None,
+            desk: None,
         })?;
         let s = &h.stats;
         wait(10, "a home", || h.spot(0).is_some())?;

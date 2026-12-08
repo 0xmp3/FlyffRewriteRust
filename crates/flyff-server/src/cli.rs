@@ -779,6 +779,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         exp_rate: cfg.rates.monster_exp.unwrap_or(1.0),
         spots,
         store_path: Some(store_path),
+        desk: Some(crate::playerbots::desk(server.admin_ops())),
     });
     match host {
         Ok(h) => Some(h),

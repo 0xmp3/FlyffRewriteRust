@@ -342,10 +342,26 @@ pub fn watch(
                             x: r.pos[0],
                             z: r.pos[2],
                         },
+                        y: r.pos[1],
                     })
                     .collect(),
                 _ => Vec::new(),
             }
         })
     }))
+}
+
+/// The GMs' `/bot` desk (`flyff_bot::playerbots::desk`): registers its sender on `ops` (the server's GM request task hands it
+/// the lines, `admin/gm_reload.rs`), and its answers go back as `[System]` lines.
+pub fn desk(ops: std::sync::Arc<crate::admin::ops::AdminOps>) -> flyff_bot::playerbots::desk::Desk {
+    let tell_ops = std::sync::Arc::clone(&ops);
+    let (tx, desk) = flyff_bot::playerbots::desk::channel(std::sync::Arc::new(move |gm, lines| {
+        let ops = std::sync::Arc::clone(&tell_ops);
+        Box::pin(async move {
+            crate::admin::gm_reload::deliver(&ops, Some(flyff_common::CharacterId(gm)), &lines)
+                .await;
+        })
+    }));
+    *ops.bot_desk.lock() = Some(tx);
+    desk
 }

@@ -218,6 +218,7 @@ async fn run(bots: usize, contribution: bool) -> Result<()> {
                 kit_level: 70,
                 fashion: false,
                 party_chatter: 0,
+                gate: None,
                 map: &map,
                 claims: &claims,
                 stats: &s,

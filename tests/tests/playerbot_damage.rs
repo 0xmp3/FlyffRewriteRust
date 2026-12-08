@@ -134,6 +134,7 @@ async fn play(a: Archetype, job: &str, level: u32) -> Result<f64> {
         kit_level: 0,
         fashion: false,
         party_chatter: 100,
+        gate: None,
         map: &map,
         claims: &claims,
         stats: &stats,

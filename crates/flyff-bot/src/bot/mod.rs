@@ -611,6 +611,10 @@ pub struct Bot {
     last_job: JobStatus,
     /// A walk or a fight ends early when an invitation arrives while the bot is in no party ([`Bot::set_break_on_invite`]).
     break_on_invite: bool,
+    /// Whispers from outside the connection ([`Bot::set_inbox`]).
+    told: Option<chat::Inbox>,
+    /// Set from outside: the walk or fight under way ends at once ([`Bot::talk_waiting`]; the GM's `/bot summon`).
+    poke: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The invitations its owner has answered ([`Bot::note_invites_answered`]).
     invites_answered: usize,
     /// The fight log's sequence number up to which its owner has read what was said to it and the trade and duel requests
@@ -744,6 +748,8 @@ impl Bot {
             join_pos: None,
             last_job: JobStatus::Idle,
             break_on_invite: false,
+            told: None,
+            poke: None,
             invites_answered: 0,
             talk_seen: 0,
             skill_sent_at: BTreeMap::new(),
@@ -1392,10 +1398,19 @@ impl Bot {
         self.check()
     }
 
-    /// Everything that is already there: inbound frames and fetched chunks.
+    /// Everything that is already there: inbound frames, fetched chunks and the whispers of the inbox.
     fn drain_ready(&mut self) {
         while let Some(item) = self.link.as_mut().and_then(Link::try_recv) {
             self.ingest(item);
+        }
+        let told = self
+            .told
+            .as_ref()
+            .and_then(|i| i.lock().ok().map(|mut v| std::mem::take(&mut *v)))
+            .unwrap_or_default();
+        for m in told {
+            let (seq, frame) = (self.fight.stamp(), self.world.sim.frame());
+            self.chat.on_whisper(0, &m, seq, frame);
         }
         while let Ok((lx, lz, r)) = self.chunk_rx.try_recv() {
             self.on_chunk(lx, lz, r);
@@ -1990,6 +2005,13 @@ impl Bot {
         }
     }
 
+    /// Whispers put in from outside the connection are heard with the inbound messages (the playerbot host's `/bot`).
+    /// `poke`, set from outside, ends a walk or a fight as a command does ([`Bot::talk_waiting`]); the brain clears it.
+    pub fn set_inbox(&mut self, inbox: chat::Inbox, poke: Arc<std::sync::atomic::AtomicBool>) {
+        self.told = Some(inbox);
+        self.poke = Some(poke);
+    }
+
     /// Walks to `p`; `tol_m` is the arrival tolerance.
     /// Walks and fights end early when an invitation arrives while the bot is in no party (the playerbots: a player stops to
     /// accept; session 46, a bot on its way to its ground answered only when the walk or the fight on the way was over: the user
@@ -2022,6 +2044,13 @@ impl Bot {
             return false;
         }
         let after = self.talk_seen;
+        if self
+            .poke
+            .as_ref()
+            .is_some_and(|p| p.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return true;
+        }
         if self.trade.requests.last().is_some_and(|r| r.seq > after)
             || self.duel.requests.last().is_some_and(|r| r.0 > after)
         {

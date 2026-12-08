@@ -5,6 +5,10 @@
 
 use flyff_proto::pb;
 
+/// Whispers put in from outside the connection (the playerbot host's `/bot` desk): read with the inbound messages, as if
+/// the server had sent them ([`crate::bot::Bot::set_inbox`]).
+pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<pb::Whisper>>>;
+
 /// Records kept per list.
 const CAP: usize = 4_000;
 
