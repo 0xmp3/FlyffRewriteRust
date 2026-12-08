@@ -299,13 +299,18 @@ impl RandomOptItemGen {
         self.index_by_level.get(k).copied()
     }
 
-    /// `GenRandomOptItem(level, penalty, prop)`: the stat-option id (0 = none). Only weapons and armor roll.
+    /// `GenRandomOptItem(level, penalty, prop, class)`: the stat-option id (0 = none). Only weapons and armor roll.
     /// **KEEP-QUIRK:** the index is read at `level`, not `level - 1`.
+    ///
+    /// The roll is `xRandom(3000000000)` (`/ 5` for a `RANK_MIDBOSS`) against `dwProbability * penalty`, `<` (V15
+    /// `Project.cpp` 4525-4535): with the files' 100,000 about one weapon or armour drop in 30,000. **FIX (2026-12-08, the
+    /// user: "alot of the blue weapons now come with a stat"):** the port rolled 0..100 and `<=`, so every drop rolled a bonus.
     pub fn gen_random_opt_item(
         &self,
         level: i32,
         penalty: f32,
         prop: &ItemProp,
+        class: u32,
         rng: &mut dyn GameRng,
     ) -> i32 {
         if prop.item_kind1 != IK1_WEAPON && prop.item_kind1 != IK1_ARMOR {
@@ -321,12 +326,15 @@ impl RandomOptItemGen {
             return 0;
         }
         let pick = rng.random_below(i as u32 + 1) as usize;
-        let roll = rng.random_below(100);
+        let mut roll = roll_3e9(rng);
+        if class == flyff_common::defs::attribute::RANK_MIDBOSS {
+            roll /= 5;
+        }
         let Some(def) = self.items.get(pick) else {
             return 0;
         };
         let p = (def.prob as f32 * penalty) as u32;
-        if roll <= p { def.id } else { 0 }
+        if roll < p { def.id } else { 0 }
     }
 }
 
@@ -976,9 +984,13 @@ fn table_pass(
                 }
                 let mut item = Item::new(e.item, count);
                 item.endurance = i32::try_from(iprop.endurance).unwrap_or(i32::MAX);
-                let stat =
-                    cx.optgen
-                        .gen_random_opt_item(mf.level, prob_pct as f32 / 100.0, iprop, cx.rng);
+                let stat = cx.optgen.gen_random_opt_item(
+                    mf.level,
+                    prob_pct as f32 / 100.0,
+                    iprop,
+                    mf.class,
+                    cx.rng,
+                );
                 item.random_option.set_stat_id(stat as u8);
                 item.upgrade_level = i32::try_from(e.level).unwrap_or(i32::MAX);
                 item.serial = flyff_common::ItemSerial(cx.next_serial());
@@ -1172,9 +1184,13 @@ fn kind_pass(
             if r >= p {
                 continue;
             }
-            let stat =
-                cx.optgen
-                    .gen_random_opt_item(mf.level, prob_pct as f32 / 100.0, iprop, cx.rng);
+            let stat = cx.optgen.gen_random_opt_item(
+                mf.level,
+                prob_pct as f32 / 100.0,
+                iprop,
+                mf.class,
+                cx.rng,
+            );
             let mut item = Item::new(item_id, 1);
             item.upgrade_level = k;
             item.random_option.set_stat_id(stat as u8);
@@ -1309,4 +1325,39 @@ pub fn on_monster_died(
 pub fn drop_hook(svc: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx) {
     let owner = crate::combat::death::loot_owner(ctx, k);
     on_monster_died(svc, ctx, k.victim, owner);
+}
+
+#[cfg(test)]
+mod stat_option_tests {
+    use super::*;
+    use flyff_common::defs::attribute::{RANK_MIDBOSS, RANK_NORMAL};
+    use flyff_common::defs::itemkind::IK1_WEAPON;
+    use flyff_common::rng::Pcg32Rng;
+
+    /// The stat bonus of a drop ("of STR", `RandomOptItem` of `propItemEtc.inc`, probability 100,000) is a rare find: about one
+    /// weapon in 30,000 (`xRandom(3000000000)`), five times that from a mid-boss; it was every drop (2026-12-08).
+    #[test]
+    fn a_stat_bonus_is_a_rare_find() {
+        let generator = RandomOptItemGen::new(vec![RandomOptItemDef {
+            id: 1,
+            name: "of STR".to_owned(),
+            level: 5,
+            prob: 100_000,
+            params: vec![[1, 1]],
+        }]);
+        let prop = ItemProp {
+            item_kind1: IK1_WEAPON,
+            ..ItemProp::default()
+        };
+        let mut rng = Pcg32Rng::new(7, 1);
+        let mut count = |class: u32| {
+            (0..1_000_000)
+                .filter(|_| generator.gen_random_opt_item(10, 1.0, &prop, class, &mut rng) != 0)
+                .count()
+        };
+        let (normal, midboss) = (count(RANK_NORMAL), count(RANK_MIDBOSS));
+        // expected 33 and 167 in a million
+        assert!((10..70).contains(&normal), "{normal}");
+        assert!((110..230).contains(&midboss), "{midboss}");
+    }
 }
