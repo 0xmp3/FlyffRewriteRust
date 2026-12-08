@@ -51,6 +51,13 @@ pub struct Known {
     /// Its home level ([`super::band`]; 0: not known, files of before session 42).
     #[serde(default)]
     pub home: u32,
+    /// A shop bot's last restock, Unix seconds ([`super::stall`]; 0: never or not a shop bot).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub restocked: u64,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
 }
 
 /// The stored character, last place and level of bots `0..count` (`None` for a bot never seen, or when the file cannot be read).
@@ -377,6 +384,7 @@ mod tests {
             spot: s,
             level: 61,
             home: 58,
+            restocked: 0,
         };
         save_spots(&p, "pbot", &[None, Some(k)]).unwrap();
         assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some(k), None]);
@@ -417,6 +425,7 @@ mod tests {
             },
             level: 30,
             home: 30,
+            restocked: 0,
         };
         save_spots(&p, "pbot", &[Some(k); 10]).unwrap();
         let (a, l, w) = load_or_draw(&p, "pbot", 100, &Archetype::shares());

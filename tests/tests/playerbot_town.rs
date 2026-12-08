@@ -176,6 +176,7 @@ async fn run() -> Result<()> {
         hunters: 0,
         idlers: 2,
         buffers: 3,
+        shops: 0,
     };
     let file = std::env::temp_dir()
         .join(format!("flyff-town-{}", std::process::id()))
@@ -230,6 +231,8 @@ async fn run() -> Result<()> {
         town: TownBots {
             idlers: roster.idlers,
             buffers: roster.buffers,
+            shops: 0,
+            penya_rate: 1.0,
             towns: towns.clone(),
         },
     })?;
@@ -333,5 +336,204 @@ async fn run() -> Result<()> {
     );
     h.stop();
     let _ = std::fs::remove_dir_all(file.parent().unwrap().parent().unwrap());
+    Ok(())
+}
+
+/// Steps 3-4: shop bots. Twelve of them, a player in Flaris (rates.gold_drop 10, the user's): the Flaris stalls open with titles
+/// of the era, a visit lists their goods and prices (printed with the item names), and the player buys from one (the penya and
+/// the item move). Then the market of the real data for a level 30 and a level 120 (printed, the user's check).
+#[test]
+fn shop_bots_open_stalls() {
+    run_test(300, shops()).unwrap();
+}
+
+async fn shops() -> Result<()> {
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_ansi(false))
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::INFO),
+            )
+            .try_init();
+    }
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+    })
+    .await?;
+    let dir = std::env::temp_dir().join(format!("flyff-town-shops-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, _) = rig.server.towns_laid_out(&dir);
+    let flaris = towns[0].anchor;
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", flaris.x, flaris.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let ops = rig.server.admin_ops();
+    let shops = 12;
+    let h = Host::start(HostConfig {
+        addr: rig.addr(),
+        admin_token: rig.server.admin_token()?,
+        count: 0,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 2,
+        table: Arc::new(rig.server.hunting_table()),
+        personalities: Vec::new(),
+        shops: Arc::new(rig.server.shop_table()),
+        min_level: 0,
+        level_spread: 0,
+        band: 3,
+        start_gold: 1_000_000,
+        kit_level: 0,
+        fashion: false,
+        party_chatter: 0,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 100.0,
+            logout_after: Duration::from_secs(5),
+        },
+        watch: Some(flyff_server::playerbots::watch(Arc::clone(&ops))),
+        catch_up: Arc::new(Vec::new()),
+        exp_next: Arc::new(rig.server.exp_next()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
+        desk: None,
+        friend_presence: Default::default(),
+        town: TownBots {
+            idlers: 0,
+            buffers: 0,
+            shops,
+            penya_rate: 10.0,
+            towns: towns.clone(),
+        },
+    })?;
+    let roster = Roster {
+        hunters: 0,
+        idlers: 0,
+        buffers: 0,
+        shops,
+    };
+    let in_flaris: Vec<u32> = (0..shops)
+        .filter(|s| {
+            flyff_bot::playerbots::town::stall_of(&roster, &towns, *s).is_some_and(|(t, _)| t == 0)
+        })
+        .collect();
+    println!("Flaris shop slots: {in_flaris:?}");
+    ensure!(in_flaris.len() >= 5, "few Flaris shops: {in_flaris:?}");
+    let want = in_flaris.len();
+    let seen = a
+        .wait_until(Duration::from_secs(120), |b| {
+            b.vendors_in_view().len() >= want
+        })
+        .await;
+    let stalls = a.vendors_in_view();
+    println!("stalls in view: {}", stalls.len());
+    let s = Arc::clone(&h.stats);
+    if seen.is_err() {
+        println!(
+            "failures {}: {:?}",
+            s.failures.load(Ordering::Relaxed),
+            s.failure_log.lock().unwrap()
+        );
+    }
+    seen?;
+    let shared = Arc::clone(&a.shared);
+    let name = |id: u32| shared.item(id).map_or(format!("#{id}"), |r| r.name.clone());
+    let mut cheapest: Option<(u32, u32, u32, i32)> = None;
+    for (vendor, title) in &stalls {
+        let Some(v) = a.vendor_visit(*vendor).await? else {
+            println!("{title:?}: no answer");
+            continue;
+        };
+        println!("{title:?}: {} goods", v.entries.len());
+        ensure!(!v.entries.is_empty(), "an empty stall {title:?}");
+        for e in &v.entries {
+            println!(
+                "    {} +{} x{} @ {}",
+                name(e.item.item_id),
+                e.item.ability_option,
+                e.count,
+                e.price
+            );
+            if cheapest.is_none_or(|c| e.price < c.3) {
+                cheapest = Some((*vendor, e.slot, e.item.item_id, e.price));
+            }
+        }
+        a.vendor_leave(*vendor).await?;
+    }
+    // buy the cheapest good
+    let (vendor, slot, item, price) = cheapest.unwrap();
+    gm(&mut a, "getgold 100000000", 30).await?;
+    let r = a.vendor_buy(vendor, slot, item, 1).await?;
+    println!(
+        "bought {} for {price}: wallet {:?}, count {:?}, texts {:?}",
+        name(item),
+        r.wallet,
+        r.count,
+        r.texts
+    );
+    ensure!(r.count.1 > r.count.0, "nothing bought");
+    ensure!(
+        r.wallet.0 - r.wallet.1 == i64::from(price),
+        "paid {:?}",
+        r.wallet
+    );
+    h.stop();
+
+    // the market of the real data: what a level 30 and a level 120 find (prices at x10)
+    use flyff_bot::playerbots::market::{self, ShopKind, ShopSpec};
+    let items: Vec<&flyff_bot::bot::assets::ItemRow> = shared.items().collect();
+    let npc_sold: std::collections::BTreeSet<u32> = rig
+        .server
+        .shop_table()
+        .vendors
+        .iter()
+        .flat_map(|v| v.items.iter().copied())
+        .collect();
+    let fashion = flyff_bot::playerbots::stall::fashion_ids();
+    for (kind, band) in [
+        (ShopKind::Gear, (30, 44)),
+        (ShopKind::Drops, (30, 44)),
+        (ShopKind::Drops, (105, 120)),
+        (ShopKind::Materials, (1, 15)),
+        (ShopKind::Cash, (1, 15)),
+        (ShopKind::Supplies, (1, 15)),
+    ] {
+        let spec = ShopSpec {
+            kind,
+            band,
+            greed: 1.0,
+            seed: 7,
+        };
+        let st = market::stock(&spec, &items, &npc_sold, &fashion, 10.0);
+        println!("{kind:?} {band:?}: {:?}", st.title);
+        for w in &st.wares {
+            println!(
+                "    {} +{} x{} @ {}",
+                name(w.item),
+                w.upgrade,
+                w.count,
+                w.price
+            );
+        }
+        ensure!(!st.wares.is_empty(), "{kind:?} {band:?} sells nothing");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

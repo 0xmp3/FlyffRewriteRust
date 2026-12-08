@@ -238,6 +238,8 @@ pub struct Gate {
     /// When its current session began (Unix seconds; 0: offline): a friend leaves at the end of its play time only after a full
     /// session of its own ([`super::friends::leaves_now`]).
     pub online_since: std::sync::atomic::AtomicU64,
+    /// A shop bot's last restock (Unix seconds; 0: never; [`super::stall`]).
+    pub restocked: std::sync::atomic::AtomicU64,
 }
 
 /// How long a summoned bot waits by the GM ([`Gate::summon`]) unless it joins a party: 10 minutes.

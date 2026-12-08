@@ -83,6 +83,12 @@ const GROUPS: readonly Group[] = [
         hint: 'Full Assists and Ringmasters of 45-105 in the towns; 0 = none',
       },
       {
+        key: 'bots.town_shops',
+        label: 'Shop bots',
+        kind: 'int',
+        hint: 'private stalls in Flaris (48 spots), Saint Morning and Darkon (20 each); 0 = none',
+      },
+      {
         key: 'bots.active_radius',
         label: 'Active radius (m)',
         kind: 'int',

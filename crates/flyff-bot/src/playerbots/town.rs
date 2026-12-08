@@ -1,11 +1,11 @@
 //! Town bots (`notes/playerbots-town.md`; the user, 2026-12-07 and 2026-12-09): besides the hunters, **idlers** that stand around
 //! the towns and **buff sellers** (Full Assists and Ringmasters of level 45-105) that wander between Flaris, Saint Morning and
-//! Darkon and sell their buffs by trade. The shop bots are not network bots: the server runs them as avatars without a client
-//! (a later step).
+//! Darkon and sell their buffs by trade, and **shop bots** that stand behind a private stall ([`super::stall`]; parked network
+//! bots: once the stall is open they only drain their socket).
 //!
 //! One host runs every role. A bot's slot (its index in the host) maps to an account number: the hunters keep `0..hunters`, so
 //! their accounts, personalities and places stay as they were; the idlers start at [`IDLER_FIRST`], the buff sellers at
-//! [`BUFFER_FIRST`] (`bots.count` stays below them). All are `account_prefix` and four digits, so `bots.reset`, the GM's `/bot`
+//! [`BUFFER_FIRST`], the shop bots at [`SHOP_FIRST`] (`bots.count` stays below them). All are `account_prefix` and four digits, so `bots.reset`, the GM's `/bot`
 //! and the Playerbots window see them as bots.
 //!
 //! This module holds the rules: roles, numbers, which town, which level, which class, where in town. Where the towns are comes
@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const IDLER_FIRST: u32 = 6000;
 /// The account number of the first buff seller.
 pub const BUFFER_FIRST: u32 = 7000;
+/// The account number of the first shop bot.
+pub const SHOP_FIRST: u32 = 8000;
 /// The most bots of each town role (account numbers `FIRST..FIRST + MAX`).
 pub const ROLE_MAX: u32 = 1000;
 
@@ -37,6 +39,8 @@ pub enum Role {
     Idler,
     /// A Full Assist or Ringmaster that sells its buffs, wandering between the towns.
     Buffer,
+    /// Stands behind a private stall ([`super::stall`]).
+    Shop,
 }
 
 impl Role {
@@ -46,8 +50,8 @@ impl Role {
     }
 }
 
-/// How many bots of each role (`bots.count`, `bots.town_idlers`, `bots.town_buffers`). Slots `0..hunters` are the hunters,
-/// then the idlers, then the buff sellers.
+/// How many bots of each role (`bots.count`, `bots.town_idlers`, `bots.town_buffers`, `bots.town_shops`). Slots
+/// `0..hunters` are the hunters, then the idlers, the buff sellers and the shop bots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Roster {
     /// Hunters.
@@ -56,6 +60,8 @@ pub struct Roster {
     pub idlers: u32,
     /// Buff sellers.
     pub buffers: u32,
+    /// Shop bots.
+    pub shops: u32,
 }
 
 impl Roster {
@@ -69,7 +75,10 @@ impl Roster {
 
     /// Every slot.
     pub fn len(&self) -> u32 {
-        self.hunters + self.idlers.min(ROLE_MAX) + self.buffers.min(ROLE_MAX)
+        self.hunters
+            + self.idlers.min(ROLE_MAX)
+            + self.buffers.min(ROLE_MAX)
+            + self.shops.min(ROLE_MAX)
     }
 
     /// No bots at all.
@@ -83,8 +92,10 @@ impl Roster {
             Role::Hunter
         } else if slot < self.hunters + self.idlers.min(ROLE_MAX) {
             Role::Idler
-        } else {
+        } else if slot < self.hunters + self.idlers.min(ROLE_MAX) + self.buffers.min(ROLE_MAX) {
             Role::Buffer
+        } else {
+            Role::Shop
         }
     }
 
@@ -94,6 +105,9 @@ impl Roster {
             Role::Hunter => slot,
             Role::Idler => slot - self.hunters,
             Role::Buffer => slot - self.hunters - self.idlers.min(ROLE_MAX),
+            Role::Shop => {
+                slot - self.hunters - self.idlers.min(ROLE_MAX) - self.buffers.min(ROLE_MAX)
+            }
         }
     }
 
@@ -103,6 +117,7 @@ impl Roster {
             Role::Hunter => slot,
             Role::Idler => IDLER_FIRST + self.rank(slot),
             Role::Buffer => BUFFER_FIRST + self.rank(slot),
+            Role::Shop => SHOP_FIRST + self.rank(slot),
         }
     }
 
@@ -176,6 +191,7 @@ pub fn town_of(roster: &Roster, towns: &[Town], slot: u32) -> Option<usize> {
     }
     match roster.role(slot) {
         Role::Hunter => None,
+        Role::Shop => stall_of(roster, towns, slot).map(|(t, _)| t),
         Role::Buffer => lived.get(roster.rank(slot) as usize % lived.len()).copied(),
         Role::Idler => {
             let total: i64 = lived
@@ -211,6 +227,7 @@ pub fn town_of(roster: &Roster, towns: &[Town], slot: u32) -> Option<usize> {
 pub fn level_of(roster: &Roster, towns: &[Town], slot: u32) -> u32 {
     match roster.role(slot) {
         Role::Hunter => 0,
+        Role::Shop => shop_spec(roster, towns, slot).map_or(1, |s| super::market::owner_level(&s)),
         Role::Buffer => {
             let n = roster.buffers.clamp(1, ROLE_MAX);
             let k = roster.rank(slot);
@@ -227,6 +244,56 @@ pub fn level_of(roster: &Roster, towns: &[Town], slot: u32) -> u32 {
             lo + (mix(0x1D1E ^ u64::from(roster.number(slot))) % span) as u32
         }
     }
+}
+
+/// The stall of shop bot `slot`: its town (an index into `towns`) and the stall's index in the town's layout. The shop bots are
+/// dealt to the towns by their stalls (Flaris has the most), each to the town furthest below its share that still has a free
+/// stall; `None` when every stall is taken (more shop bots than stalls) or for another role.
+pub fn stall_of(roster: &Roster, towns: &[Town], slot: u32) -> Option<(usize, usize)> {
+    if roster.role(slot) != Role::Shop {
+        return None;
+    }
+    let caps: Vec<i64> = towns
+        .iter()
+        .map(|t| i64::try_from(t.layout.stalls.len()).unwrap_or(0))
+        .collect();
+    let total: i64 = caps.iter().sum();
+    if total == 0 {
+        return None;
+    }
+    let mut counts = vec![0i64; towns.len()];
+    let mut last = None;
+    for n in 0..=i64::from(roster.rank(slot)) {
+        let mut best: Option<(usize, i64)> = None;
+        for (k, cap) in caps.iter().enumerate() {
+            let have = counts.get(k).copied().unwrap_or(0);
+            if have >= *cap {
+                continue;
+            }
+            let behind = cap * (n + 1) - total * have;
+            if best.is_none_or(|b| behind > b.1) {
+                best = Some((k, behind));
+            }
+        }
+        let (k, _) = best?;
+        let stall = counts.get(k).copied().unwrap_or(0);
+        if let Some(c) = counts.get_mut(k) {
+            *c += 1;
+        }
+        last = Some((k, usize::try_from(stall).unwrap_or(0)));
+    }
+    last
+}
+
+/// What shop bot `slot` sells ([`super::market::spec`] of its town and its stall's index).
+pub fn shop_spec(roster: &Roster, towns: &[Town], slot: u32) -> Option<super::market::ShopSpec> {
+    let (t, k) = stall_of(roster, towns, slot)?;
+    let town = towns.get(t)?;
+    Some(super::market::spec(
+        &town.key,
+        u32::try_from(k).unwrap_or(0),
+        roster.number(slot),
+    ))
 }
 
 /// Where in `town` bot number `number` stands at first: an idle spot of the town's layout ([`super::layout`]), the bots spread
@@ -256,6 +323,10 @@ pub struct TownBots {
     pub idlers: u32,
     /// `bots.town_buffers`.
     pub buffers: u32,
+    /// `bots.town_shops`.
+    pub shops: u32,
+    /// The server's penya rate (`rates.penya`; 0 counts as 1): the shop prices follow it ([`super::market::rate_scale`]).
+    pub penya_rate: f32,
     /// The towns (`flyff_server::playerbots::towns`); empty: the town bots stay where they log in.
     pub towns: Vec<Town>,
 }
@@ -309,6 +380,7 @@ mod tests {
             hunters: 3,
             idlers: 2,
             buffers: 2,
+            shops: 0,
         };
         assert_eq!(r.len(), 7);
         assert_eq!(
@@ -330,6 +402,7 @@ mod tests {
             hunters: 0,
             idlers: 0,
             buffers: 7,
+            shops: 0,
         };
         let t = towns();
         let levels: Vec<u32> = (0..7).map(|s| level_of(&r, &t, s)).collect();
@@ -354,6 +427,7 @@ mod tests {
             hunters: 10,
             idlers: 22,
             buffers: 0,
+            shops: 0,
         };
         let t = towns();
         let mut per = [0u32; 4];

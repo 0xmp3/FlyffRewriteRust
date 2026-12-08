@@ -17,12 +17,14 @@ pub mod jobs;
 pub mod kit;
 pub mod layout;
 pub mod lines;
+pub mod market;
 pub mod names;
 pub mod obey;
 pub mod party;
 pub mod path;
 pub mod shop;
 pub mod skills;
+pub mod stall;
 pub mod store;
 pub mod talk;
 pub mod town;
@@ -130,6 +132,7 @@ impl HostConfig {
             hunters: self.count,
             idlers: self.town.idlers,
             buffers: self.town.buffers,
+            shops: self.town.shops,
         }
     }
 
@@ -145,6 +148,10 @@ impl HostConfig {
 
     /// Where town bot `i` lives at first (`None`: a hunter, or no towns known).
     pub fn town_spot(&self, i: u32) -> Option<(u32, flyff_sim::num::Vec3)> {
+        if let Some((t, k)) = town::stall_of(&self.roster(), &self.town.towns, i) {
+            let t = self.town.towns.get(t)?;
+            return Some((t.world, t.layout.stalls.get(k)?.pos()));
+        }
         let t = town::town_of(&self.roster(), &self.town.towns, i)?;
         let t = self.town.towns.get(t)?;
         Some((t.world, town::spot_in(t, self.roster().number(i))))
@@ -346,6 +353,7 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
                 g.set_spot(k.spot);
                 g.level.store(k.level, Ordering::Relaxed);
                 g.home_level.store(k.home, Ordering::Relaxed);
+                g.restocked.store(k.restocked, Ordering::Relaxed);
                 if let Some(at) = cfg.table.ground_at(k.spot.world, k.spot.x, k.spot.z) {
                     crowd.claim(at);
                 }
@@ -695,6 +703,7 @@ fn save_spots(cfg: &HostConfig, gates: &[gate::Gate]) {
                 spot,
                 level: g.level.load(Ordering::Relaxed),
                 home: g.home_level.load(Ordering::Relaxed),
+                restocked: g.restocked.load(Ordering::Relaxed),
             })
         })
         .collect();
@@ -1037,7 +1046,28 @@ async fn session_once(
     });
     // each job change is tried once a session: a refusal leaves the bot in its job until the next login (the job it was tried from)
     let mut job_tried: Option<i32> = None;
-    let r = if in_town {
+    let shop = (cfg.role(i) == town::Role::Shop)
+        .then(|| town::shop_spec(&cfg.roster(), &cfg.town.towns, i))
+        .flatten();
+    let r = if let Some(spec) = shop {
+        let npc_sold: std::collections::BTreeSet<u32> = cfg
+            .shops
+            .vendors
+            .iter()
+            .flat_map(|v| v.items.iter().copied())
+            .collect();
+        let cx = stall::StallCx {
+            addr: cfg.addr,
+            token: &cfg.admin_token,
+            character: slot.id_player,
+            name: &slot.name,
+            spec,
+            npc_sold: &npc_sold,
+            penya_rate: cfg.town.penya_rate,
+            restocked: &g.restocked,
+        };
+        stall::run(&mut b, &cx, stop).await
+    } else if in_town {
         town::live(&mut b, stop).await
     } else {
         loop {

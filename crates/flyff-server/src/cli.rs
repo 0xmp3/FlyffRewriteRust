@@ -708,13 +708,14 @@ fn reset_playerbots(cli: &Cli, home: &std::path::Path) {
 fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerbots::Host> {
     let cfg = server.config();
     let b = &cfg.bots;
-    if b.count == 0 && b.town_idlers == 0 && b.town_buffers == 0 {
+    if b.count == 0 && b.town_idlers == 0 && b.town_buffers == 0 && b.town_shops == 0 {
         return None;
     }
     let roster = flyff_bot::playerbots::town::Roster {
         hunters: b.count,
         idlers: b.town_idlers,
         buffers: b.town_buffers,
+        shops: b.town_shops,
     };
     let mut addr = server.local_addr();
     if addr.ip().is_unspecified() {
@@ -807,6 +808,8 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         town: flyff_bot::playerbots::town::TownBots {
             idlers: b.town_idlers,
             buffers: b.town_buffers,
+            shops: b.town_shops,
+            penya_rate: cfg.rates.gold_drop.unwrap_or(1.0),
             towns,
         },
     });

@@ -1690,6 +1690,33 @@ impl Bot {
         Ok(())
     }
 
+    /// Parks the bot until `stop` or the end of its connection: the sim stops and the socket is only drained, the frames
+    /// dropped undecoded (the server's pings are answered by the socket task). For a bot that only stands where it is and
+    /// needs to know nothing (a shop bot behind its stall, `playerbots::stall`): the cost of a socket. Its mirrors go stale:
+    /// after a park the bot only leaves.
+    pub async fn park(&mut self, stop: &std::sync::atomic::AtomicBool) -> Result<(), BotError> {
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let Some(link) = self.link.as_mut() else {
+                return Err(self.error(BotErrorKind::Closed(None)));
+            };
+            tokio::select! {
+                item = link.recv() => match item {
+                    Some(Inbound::Frame { .. }) => {}
+                    Some(closed @ Inbound::Closed(_)) => {
+                        self.ingest(closed);
+                        return self.check();
+                    }
+                    None => {
+                        self.ingest(Inbound::Closed(None));
+                        return self.check();
+                    }
+                },
+                () = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Runs `n` frames (real time: waits for them).
     pub async fn run_frames(&mut self, n: u64) -> Result<(), BotError> {
         let until = self.frame() + n;
