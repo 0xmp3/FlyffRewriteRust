@@ -328,10 +328,36 @@ ops_tables! {
         fashion: bool = true; "true"; Any; No; "Fashion (a custom addition): playerbots wear cash-shop costumes over their armour, granted, never bought. One look per bot: about 3 % wear one below level 30, 5-20 % at 30-69, 60 % from 70 (Pros more, Noobs less); full sets or mix and match, sometimes a mask; Santa and Rudolf only in December. False: no new costumes are granted or put on (worn ones stay)."; "60";
         reset: bool = false; "false"; Any; No; "Remove every playerbot character (accounts account_prefix + 4 digits) before the server starts: they come back new at level 1. Works at EVERY start while true: set it back to false to keep them."; "60";
         active_radius: u32 = 300; "300"; Int(0, 5000); No; "Activity gating (the playerbots at scale, notes/playerbots-scale.md): a bot is online only while a real player is within this many metres of it (same world; a bot in your party follows you, so it stays in); out of sight it is logged out and costs nothing, and at its next login it catches up the EXP of the time it was away (bots.start_gold tops up its penya). 0 = every bot always online."; "60";
+share_blade: u32 = 11; "11"; Int(0, 1000); No; "Share of Blades among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_knight: u32 = 11; "11"; Int(0, 1000); No; "Share of Knights among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_ranger: u32 = 11; "11"; Int(0, 1000); No; "Share of Rangers among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_jester: u32 = 11; "11"; Int(0, 1000); No; "Share of Jesters among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_psykeeper: u32 = 11; "11"; Int(0, 1000); No; "Share of Psykeepers among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_elementor: u32 = 11; "11"; Int(0, 1000); No; "Share of Elementors among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_billposter: u32 = 11; "11"; Int(0, 1000); No; "Share of Billposters among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_ringmaster: u32 = 19; "19"; Int(0, 1000); No; "Share of Ringmasters among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
+        share_full_assist: u32 = 4; "4"; Int(0, 1000); No; "Share of Full Assists (all INT Assists that become Ringmasters at 60) among the playerbots: a weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again at the next start when the shares change; bots that played keep their class."; "60";
         logout_after_s: u32 = 60; "60"; Int(5, 3600); No; "Activity gating: a bot logs out after this many seconds with no real player within 1.5 x active_radius (the wider ring keeps bots at the edge from flickering)."; "60";
     }
     "gm" GmConfig {
         grants: Vec<toml::Table> = Vec::new(); "[]"; Note("entries {account | character | ip, level}"); No; "GM grants that override the database authority (D5, PL-036). Evaluated in order, the last matching entry wins."; "23";
+    }
+}
+
+impl BotsConfig {
+    /// The class weights `bots.share_*`, in the order of `flyff_bot::playerbots::names::Archetype::ALL`.
+    pub fn shares(&self) -> [u32; 9] {
+        [
+            self.share_blade,
+            self.share_knight,
+            self.share_ranger,
+            self.share_jester,
+            self.share_psykeeper,
+            self.share_elementor,
+            self.share_billposter,
+            self.share_ringmaster,
+            self.share_full_assist,
+        ]
     }
 }
 

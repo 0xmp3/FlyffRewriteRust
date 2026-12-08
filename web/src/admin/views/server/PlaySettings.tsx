@@ -36,7 +36,24 @@ interface Group {
   readonly settings: readonly Setting[];
   /** Only for the v6 profile (`gameplay.game_version` 6). */
   readonly v6Only?: boolean;
+  /** A line under the title. */
+  readonly note?: string;
+  /** The rows are weights: the page shows each one's percent of their sum. */
+  readonly weights?: boolean;
 }
+
+/** The class weights `bots.share_*` (session 46): each class's share of the bots is its number out of the sum. */
+const CLASSES: readonly [string, string][] = [
+  ['blade', 'Blade'],
+  ['knight', 'Knight'],
+  ['ranger', 'Ranger'],
+  ['jester', 'Jester'],
+  ['psykeeper', 'Psykeeper'],
+  ['elementor', 'Elementor'],
+  ['billposter', 'Billposter'],
+  ['ringmaster', 'Ringmaster'],
+  ['full_assist', 'Full Assist'],
+];
 
 const GROUPS: readonly Group[] = [
   {
@@ -76,6 +93,17 @@ const GROUPS: readonly Group[] = [
         hint: 'deletes them; turn it off again after one start',
       },
     ],
+  },
+  {
+    title: 'Playerbot classes',
+    note: 'Each class gets its number out of the total (the defaults add up to 100, so they read as percent; 0 = none). At the next start, bots that never logged in are dealt again; bots that played keep their class.',
+    weights: true,
+    settings: CLASSES.map(([k, label]) => ({
+      key: `bots.share_${k}`,
+      label,
+      kind: 'int' as const,
+      ...(k === 'full_assist' ? { hint: 'all INT, never fights; a Ringmaster at 60' } : {}),
+    })),
   },
   {
     title: 'Rates',
@@ -355,6 +383,33 @@ function RestartBar({
   );
 }
 
+/** The weights' sum and each one's percent, from the saved values (else the running ones). */
+function WeightSummary({
+  settings,
+  play,
+  rows,
+}: {
+  readonly settings: readonly Setting[];
+  readonly play: PlayResponse;
+  readonly rows: ReadonlyMap<string, ConfigRow>;
+}) {
+  const values = settings.map((s) => {
+    const v = play.settings[s.key] ?? rows.get(s.key)?.value;
+    return typeof v === 'number' ? v : 0;
+  });
+  const total = values.reduce((a, b) => a + b, 0);
+  if (total === 0)
+    return <p className="adm-play__warn">All zero: the bots are dealt by the defaults.</p>;
+  const parts = settings.map(
+    (s, i) => `${s.label} ${((100 * (values[i] ?? 0)) / total).toFixed(1).replace(/\.0$/, '')} %`,
+  );
+  return (
+    <p className="adm-play__hint">
+      Total {total}: {parts.join(', ')}
+    </p>
+  );
+}
+
 export function PlaySettings() {
   const snap = useSnapshot(
     async (signal) => {
@@ -394,6 +449,8 @@ export function PlaySettings() {
       {GROUPS.filter((g) => v6 || g.v6Only !== true).map((g) => (
         <section key={g.title} className="adm-play__group">
           <h3>{g.title}</h3>
+          {g.note !== undefined && <p className="adm-play__hint">{g.note}</p>}
+          {g.weights === true && <WeightSummary settings={g.settings} play={play} rows={rows} />}
           {g.settings.map((s) => (
             <SettingRow
               key={`${s.key}|${show(play.settings[s.key])}|${show(rows.get(s.key)?.value)}|${rows.get(s.key)?.source ?? ''}`}

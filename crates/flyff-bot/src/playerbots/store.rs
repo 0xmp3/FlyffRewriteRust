@@ -26,8 +26,8 @@ struct File {
     /// in. Absent in files of before session 40 (no new version: a missing map is an empty one).
     #[serde(default)]
     spots: BTreeMap<String, Known>,
-    /// The class shares the bots were dealt by ([`names::Archetype::shares`]; empty in files of before session 46). When the
-    /// table changes, the bots that never logged in (no spot) are dealt again, once, so the new shares reach an existing world;
+    /// The class shares the bots were dealt by ([`names::Shares`], the `bots.share_*` settings; empty in files of before session
+    /// 46). When the table changes, the bots that never logged in (no spot) are dealt again, once, so the new shares reach an existing world;
     /// a bot that played keeps its class.
     #[serde(default)]
     shares: Vec<u32>,
@@ -92,13 +92,15 @@ pub struct Loaded {
     pub redealt: usize,
 }
 
-/// The personalities of bots `0..count` (accounts `prefix` and four digits): the stored ones, the others drawn and saved. Entries of
+/// The personalities of bots `0..count` (accounts `prefix` and four digits), classes dealt by `shares`: the stored ones, the others
+/// drawn and saved (and, when `shares` changed since the last start, the ones that never logged in dealt again). Entries of
 /// accounts beyond `count` stay in the file (a lower count later keeps them). An unreadable file is renamed to `playerbots.json.bad`
 /// and the draw starts anew; a file that cannot be written only costs the storing (the bots play with the drawn ones).
 pub fn load_or_draw(
     path: &Path,
     prefix: &str,
     count: u32,
+    shares: &names::Shares,
 ) -> (Vec<Personality>, Loaded, Option<String>) {
     let mut out = Loaded::default();
     let mut warning = None;
@@ -125,9 +127,9 @@ pub fn load_or_draw(
     };
     file.version = VERSION;
     // a changed share table: the bots that never played are dealt again (their kind and sex come from the index, as before)
-    let shares = names::Archetype::shares();
+    let shares = names::usable(shares);
     let redeal = file.shares != shares;
-    file.shares = shares;
+    file.shares = shares.to_vec();
     // the kept ones first, so the new ones are dealt around them (the classes keep their shares after a raised count too)
     let accounts: Vec<String> = (0..count).map(|i| format!("{prefix}{i:04}")).collect();
     // a build of all zeros would leave the stat points nowhere to go: drawn again
@@ -153,7 +155,7 @@ pub fn load_or_draw(
                 id
             }
             None => {
-                let id = names::draw_as(i, names::deal(i, &counts));
+                let id = names::draw_as(i, names::deal(i, &counts, &shares));
                 counts[id.archetype.slot()] += 1;
                 if file.bots.insert(account, id).is_some() {
                     out.redealt += 1;
@@ -208,7 +210,7 @@ mod tests {
     #[test]
     fn drawn_once_then_kept() {
         let p = temp("kept");
-        let (a, l, w) = load_or_draw(&p, "pbot", 5);
+        let (a, l, w) = load_or_draw(&p, "pbot", 5, &names::Archetype::shares());
         assert_eq!((l.kept, l.drawn, w), (0, 5, None));
         assert_eq!(a[3].identity(), names::draw(3));
         // a stored bot keeps its identity even when the draw would now give another one
@@ -222,14 +224,14 @@ mod tests {
         };
         f.bots.insert("pbot0002".to_owned(), changed);
         save(&p, &f).unwrap();
-        let (b, l, _) = load_or_draw(&p, "pbot", 7);
+        let (b, l, _) = load_or_draw(&p, "pbot", 7, &names::Archetype::shares());
         assert_eq!((l.kept, l.drawn), (5, 2));
         assert_eq!(b[2].identity(), changed);
         assert_eq!(b[2].level_ideal, 1, "the pro's tuning comes from the code");
         // the new ones are dealt around the kept ones: bot 2 took the Full Assist's place, so the two new ones are second jobs
         assert!(b[5..].iter().all(|p| p.archetype != Archetype::FullAssist));
         // a lower count keeps the others in the file
-        let (c, l, _) = load_or_draw(&p, "pbot", 2);
+        let (c, l, _) = load_or_draw(&p, "pbot", 2, &names::Archetype::shares());
         assert_eq!((c.len(), l.drawn), (2, 0));
         let f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(f.bots.len(), 7);
@@ -241,7 +243,7 @@ mod tests {
     #[test]
     fn spots_are_kept_beside_the_personalities() {
         let p = temp("spots");
-        let _ = load_or_draw(&p, "pbot", 3);
+        let _ = load_or_draw(&p, "pbot", 3, &names::Archetype::shares());
         assert_eq!(load_spots(&p, "pbot", 3), vec![None, None, None]);
         let s = Spot {
             world: 1,
@@ -257,7 +259,7 @@ mod tests {
         save_spots(&p, "pbot", &[None, Some(k)]).unwrap();
         assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some(k), None]);
         // the personalities are untouched and a later draw keeps the places
-        let (a, l, _) = load_or_draw(&p, "pbot", 4);
+        let (a, l, _) = load_or_draw(&p, "pbot", 4, &names::Archetype::shares());
         assert_eq!((a.len(), l.kept, l.drawn), (4, 3, 1));
         assert_eq!(load_spots(&p, "pbot", 2)[1], Some(k));
         // a place of before session 41 (no level) reads as level 0
@@ -276,7 +278,7 @@ mod tests {
     #[test]
     fn a_new_share_table_reaches_the_bots_that_never_played() {
         let p = temp("shares");
-        let _ = load_or_draw(&p, "pbot", 100);
+        let _ = load_or_draw(&p, "pbot", 100, &names::Archetype::shares());
         // an older world: dealt by another table (every bot a Blade), bots 0..10 played
         let mut f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         f.shares.clear();
@@ -295,7 +297,7 @@ mod tests {
             home: 30,
         };
         save_spots(&p, "pbot", &[Some(k); 10]).unwrap();
-        let (a, l, w) = load_or_draw(&p, "pbot", 100);
+        let (a, l, w) = load_or_draw(&p, "pbot", 100, &names::Archetype::shares());
         assert_eq!((l.kept, l.drawn, l.redealt, w), (10, 90, 90, None));
         assert!(a[..10].iter().all(|p| p.archetype == Archetype::Blade));
         let mut c = [0u32; 9];
@@ -310,8 +312,14 @@ mod tests {
             a[50].identity().sex,
             names::draw_as(50, a[50].archetype).sex
         );
-        let (_, l, _) = load_or_draw(&p, "pbot", 100);
+        let (_, l, _) = load_or_draw(&p, "pbot", 100, &names::Archetype::shares());
         assert_eq!((l.kept, l.drawn), (100, 0));
+        // the user's own weights (the play settings): only Ringmasters for the ones that never played
+        let mut w = [0u32; 9];
+        w[Archetype::Ringmaster.slot()] = 1;
+        let (a, l, _) = load_or_draw(&p, "pbot", 100, &w);
+        assert_eq!((l.kept, l.redealt), (10, 90));
+        assert!(a[10..].iter().all(|p| p.archetype == Archetype::Ringmaster));
     }
 
     #[test]
@@ -319,7 +327,7 @@ mod tests {
         let p = temp("bad");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, "{ not json").unwrap();
-        let (a, l, w) = load_or_draw(&p, "pbot", 3);
+        let (a, l, w) = load_or_draw(&p, "pbot", 3, &names::Archetype::shares());
         assert!(l.set_aside && w.is_some());
         assert_eq!((a.len(), l.drawn), (3, 3));
         assert!(p.with_extension("json.bad").exists());

@@ -727,6 +727,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         &flyff_bot::playerbots::store::path_in(server.home()),
         &b.account_prefix,
         b.count,
+        &b.shares(),
     );
     if let Some(w) = warning {
         tracing::warn!(target: "playerbots", "{w}");

@@ -170,9 +170,9 @@ impl Archetype {
         }
     }
 
-    /// Every archetype's share, in the order of [`Archetype::ALL`] (the store notes it to see a changed table).
-    pub fn shares() -> Vec<u32> {
-        Archetype::ALL.iter().map(|a| a.share()).collect()
+    /// Every archetype's default share, in the order of [`Archetype::ALL`] (the server's `bots.share_*` settings start from it).
+    pub fn shares() -> Shares {
+        Archetype::ALL.map(|a| a.share())
     }
 
     /// Its place in [`Archetype::ALL`].
@@ -181,16 +181,37 @@ impl Archetype {
     }
 }
 
-/// The archetype for a new bot `index`, dealt so that the classes keep their shares: the one furthest below its share of the
-/// bots so far (`counts`, by [`Archetype::slot`]) plus this one. Ties fall by a draw from the index, so a world does not always
-/// start Blade, Knight, Ranger... (session 40: a free draw per bot gave 20 bots Blade 5, Knight 4 and one Ranger).
-pub fn deal(index: u32, counts: &[u32; 9]) -> Archetype {
-    let n = u64::from(counts.iter().sum::<u32>()) + 1;
+/// The weight of each archetype, by [`Archetype::slot`]: a class's share of the bots is its weight out of the sum (the defaults sum
+/// to 100, so they read as percent). The server's play settings `bots.share_*` (session 46, the user: "a percentage for each
+/// class").
+pub type Shares = [u32; 9];
+
+/// `shares` as dealt: all zero (nobody to deal) falls back to the defaults.
+pub fn usable(shares: &Shares) -> Shares {
+    if shares.iter().all(|s| *s == 0) {
+        Archetype::shares()
+    } else {
+        *shares
+    }
+}
+
+/// The archetype for a new bot `index`, dealt so that the classes keep their `shares` (weights, [`Shares`]): the one furthest
+/// below its share of the bots so far (`counts`, by [`Archetype::slot`]) plus this one. Ties fall by a draw from the index, so a
+/// world does not always start Blade, Knight, Ranger... (session 40: a free draw per bot gave 20 bots Blade 5, Knight 4 and one
+/// Ranger). A class of weight 0 is never dealt.
+pub fn deal(index: u32, counts: &[u32; 9], shares: &Shares) -> Archetype {
+    let shares = usable(shares);
+    let total = i64::from(shares.iter().sum::<u32>());
+    let n = i64::from(counts.iter().sum::<u32>()) + 1;
     let mut best = Archetype::Blade;
     let mut key = (i64::MIN, 0u64);
     for a in Archetype::ALL {
-        // how far below its share, in hundredths of a bot
-        let behind = (u64::from(a.share()) * n) as i64 - 100 * i64::from(counts[a.slot()]);
+        let w = i64::from(shares[a.slot()]);
+        if w == 0 {
+            continue;
+        }
+        // how far below its share, in 1/total of a bot
+        let behind = w * n - total * i64::from(counts[a.slot()]);
         let k = (
             behind,
             mix(0xDEA1 ^ u64::from(index) << 8 ^ a.slot() as u64),
@@ -299,10 +320,11 @@ impl Personality {
 /// The identity bot `index` gets in a new world (bots `0..index` dealt before it; the store deals around the bots it keeps).
 pub fn draw(index: u32) -> Identity {
     let mut counts = [0u32; 9];
+    let shares = Archetype::shares();
     for i in 0..index {
-        counts[deal(i, &counts).slot()] += 1;
+        counts[deal(i, &counts, &shares).slot()] += 1;
     }
-    draw_as(index, deal(index, &counts))
+    draw_as(index, deal(index, &counts, &shares))
 }
 
 /// The personality of bot `index` in a new world (tests; the host reads the stored one).
@@ -332,7 +354,7 @@ mod tests {
         let mut counts = [0u32; 9];
         for i in 0..1000u32 {
             let a = draw(i).archetype;
-            assert_eq!(a, deal(i, &counts));
+            assert_eq!(a, deal(i, &counts, &Archetype::shares()));
             counts[a.slot()] += 1;
             let n = f64::from(i + 1);
             for b in Archetype::ALL {
@@ -353,5 +375,20 @@ mod tests {
         assert!((3..=4).contains(&c[7]), "{c:?}");
         assert_eq!(c[8], 1, "{c:?}");
         assert_eq!(Archetype::shares().iter().sum::<u32>(), 100);
+    }
+
+    /// Weights of the user's own: any sum, a 0 deals none, all zero falls back to the defaults.
+    #[test]
+    fn dealt_by_the_given_weights() {
+        let mut w = [0u32; 9];
+        w[Archetype::Ringmaster.slot()] = 3;
+        w[Archetype::Blade.slot()] = 1;
+        let mut counts = [0u32; 9];
+        for i in 0..40 {
+            counts[deal(i, &counts, &w).slot()] += 1;
+        }
+        assert_eq!(counts[Archetype::Ringmaster.slot()], 30, "{counts:?}");
+        assert_eq!(counts[Archetype::Blade.slot()], 10, "{counts:?}");
+        assert_eq!(usable(&[0; 9]), Archetype::shares());
     }
 }
