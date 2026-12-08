@@ -225,9 +225,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   user's stills (an Assist with an Angel Stick) and memory date them to v6. From V15:
   - the rare weapons Guardian (60), Historic (75), Angel (90), Legendary Golden (105) for all ten kinds (40 items, ids 22026..);
   - the **green armour sets** (`dwItemRare` 200): first jobs at 60 (Recorn, Rebron, Shurand, Ahes), second jobs at 75 / 90 / 105
-    (Knight Warpon / Wees / Ectro, Blade Einy / Dayst / Hanes, ...), 224 pieces with their **set bonuses** (56 `SetItem` blocks
-    renumbered after v6's 26). The 60 / 75 / 90 sets wear 2006 art (the client's own parts: V15's rare sets are re-statted 2006
-    looks); the 105 sets bring their parts. Left out: the second 105 line, the 120 and hero sets (later versions);
+    (Knight Warpon / Wees / Ectro, Blade Einy / Dayst / Hanes, ...) and the second 105 line (Knighert, Blain, Jesis, Ranerz,
+    Rimyth, Billst, Psykon, Ellist and the female sets), 288 pieces with their **set bonuses** (72 `SetItem` blocks renumbered
+    after v6's 26). Checked against Flyff Universe's set list 5-105 (madrigalinside, the user, 2026-12-08): all 98 sets are in
+    the January data (5-45) or imported; Universe's names differ for two (Neition = Nation, Ellis = Ellist). The 60 / 75 / 90 sets wear 2006 art (the client's own parts: V15's rare sets are re-statted 2006
+    looks); the 105 sets bring their parts. Left out: the 120 and hero sets (later versions);
   - rows, model rows, models, textures, icons (`dwReferTarget1`, the v12 ultimate link, blanked);
   - **drops** (`propMoverEx.inc`, written before each monster's first `DropItem`: a pass stops at `Maxitem` and v6 walks the
     table in file order): the weapons on the 17 giants v6 has (V15's lines and rates, about 0.1 % a line: Guardian from Giant

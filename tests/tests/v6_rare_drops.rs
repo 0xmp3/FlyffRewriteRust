@@ -73,7 +73,7 @@ fn the_rares_are_in_the_drop_tables() {
                 .count();
             ensure!(n == 10, "{line} lines on {mover}: {n}");
         }
-        // Meteonyker: the green sets (rarity 200 armour), 224 pieces, and its own 2006 rares
+        // Meteonyker: the green sets (rarity 200 armour), 288 pieces, and its own 2006 rares
         let m = names_of(&data, MI_DU_METEONYKER);
         let green = m
             .iter()
@@ -97,7 +97,7 @@ fn the_rares_are_in_the_drop_tables() {
             })
             .count();
         println!("Meteonyker: {} lines, {green} green set pieces", m.len());
-        ensure!(green >= 224, "green set pieces on Meteonyker: {green}");
+        ensure!(green >= 288, "green set pieces on Meteonyker: {green}");
         ensure!(
             m.iter().any(|(n, _, _)| n == "Dretra Sword"),
             "Meteonyker lost its 2006 rares"

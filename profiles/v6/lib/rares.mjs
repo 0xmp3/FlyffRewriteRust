@@ -4,8 +4,10 @@
 //
 // - Items: the rare weapons (Guardian 60, Historic 75, Angel 90, Legendary Golden 105, every weapon kind) and the rare armour
 //   sets (`dwItemRare` 200: green names before v9): first jobs at 60 (V15 `_SET_04` .. `_07`), second jobs at 75, 90, 105
-//   (`_SET_08` .. `_31`). The 60 / 75 / 90 sets wear 2006 art (the client already has their parts); the 105 sets bring theirs.
-//   Left out: the second 105 line (`_SET_32`), the 120 and hero sets (later versions).
+//   (`_SET_08` .. `_31`) and the second 105 line (`_SET_32`: Knighert, Blain, Jesis, Ranerz, Rimyth, Billst, Psykon, Ellist and
+//   their female sets; Flyff Universe, a v7 base, has them too: the user's check of madrigalinside's set list, 2026-12-08). The
+//   60 / 75 / 90 sets wear 2006 art (the client already has their parts); the 105 sets bring theirs. Left out: the 120 and hero
+//   sets (later versions).
 // - Set bonuses: V15's `SetItem` blocks of those sets, renumbered after v6's own.
 // - Drops (`propMoverEx.inc`): V15's `DropItem` lines of these items on the monsters v6 has (the weapons on 17 giants; the
 //   armour on Meteonyker); the 110 / 116 sets, which no 2006 range reached (they end at 104), in the ranges of Giant Kern and
@@ -19,7 +21,7 @@ const WEAPON_KINDS = ['SWO', 'SWT', 'AXE', 'AXT', 'KNU', 'CHE', 'WAN', 'STA', 'B
 /** The rare weapons: Guardian, Historic, Angel, Legendary Golden for every kind. */
 export const RARE_WEAPONS = ['SUHO', 'USU', 'ANGEL', 'LEAGENDG'].flatMap((line) => WEAPON_KINDS.map((k) => `II_WEA_${k}_${line}`));
 /** The rare armour ids: V15 rows with rarity 200 of the sets `_SET_04` .. `_SET_31`. */
-const RARE_ARMOR_RE = /^II_ARM_[MF]_[A-Z]{3}_(HELMET|SUIT|GAUNTLET|BOOTS)_SET_(0[4-9]|[12]\d|3[01])$/;
+const RARE_ARMOR_RE = /^II_ARM_[MF]_[A-Z]{3}_(HELMET|SUIT|GAUNTLET|BOOTS)_SET_(0[4-9]|[12]\d|3[0-2])$/;
 
 /** The V15 propItem rows (id column 1) as `id -> cells`. */
 function v15ItemRows(v15) {
@@ -35,7 +37,7 @@ function v15ItemRows(v15) {
 export function rareItems(v15) {
   const rows = v15ItemRows(v15);
   const armor = [...rows.keys()].filter((id) => RARE_ARMOR_RE.test(id)).sort();
-  if (armor.length !== 224) throw new Error(`rare armour: ${armor.length} V15 rows, expected 224 (28 sets x 2 sexes x 4 parts)`);
+  if (armor.length !== 288) throw new Error(`rare armour: ${armor.length} V15 rows, expected 288 (36 sets x 2 sexes x 4 parts)`);
   return [...RARE_WEAPONS, ...armor];
 }
 
