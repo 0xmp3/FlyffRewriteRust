@@ -69,7 +69,8 @@ async fn run() -> Result<()> {
             .with(
                 tracing_subscriber::filter::Targets::new()
                     .with_target("skill_refused", tracing::Level::DEBUG)
-                    .with_target("playerbots", tracing::Level::INFO),
+                    .with_target("playerbots", tracing::Level::INFO)
+                    .with_target("party_trace", tracing::Level::DEBUG),
             )
             .try_init();
     }
@@ -439,7 +440,12 @@ async fn follows_at_once() -> Result<()> {
     for off in [120.0f32, 400.0] {
         let at = a.pos().unwrap();
         a.expect_teleport();
-        gm(&mut a, &format!("teleport 1 {:.0} {:.0}", at.x + off, at.z), 60).await?;
+        gm(
+            &mut a,
+            &format!("teleport 1 {:.0} {:.0}", at.x + off, at.z),
+            60,
+        )
+        .await?;
         a.wait_until(Duration::from_secs(30), |b| b.world_ready())
             .await?;
         let t0 = a.frame();
@@ -475,6 +481,214 @@ async fn follows_at_once() -> Result<()> {
     ensure!(
         gaps.iter().all(|g| g.is_some_and(|s| s < 60.0)),
         "the bot did not follow the player out of sight: {gaps:?}"
+    );
+    Ok(())
+}
+
+/// Runs an admin call while bot `b` keeps playing (lockstep: the call waits for the game thread).
+async fn admin<F: std::future::Future<Output = anyhow::Result<()>>>(
+    b: &mut Bot,
+    f: F,
+) -> Result<()> {
+    tokio::pin!(f);
+    loop {
+        tokio::select! {
+            r = &mut f => return r,
+            r = b.run_frames(4) => r?,
+        }
+    }
+}
+
+/// The user's test of 2026-12-08, again after the map positions: bots still followed only 3-4 minutes after the join. Their bots
+/// were fresh (`bots.reset`) and below the player's 63: the join jumps them, across the second job change at 60. Here a level-59
+/// Knight-to-be joins a level-63 player 25 m away, the jump and the job changes done as the host does them (`climb`, `GrindEnd`):
+/// it must stand beside the player soon. Prints the seconds, what ended each round and the shop trips.
+#[test]
+fn a_jumped_member_follows_soon() {
+    run_test(400, jumped_follows()).unwrap();
+}
+
+async fn jumped_follows() -> Result<()> {
+    if std::env::var_os("FLYFF_PARTY_LOG").is_some() {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_ansi(false).with_target(false))
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::INFO)
+                    .with_target("party_trace", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    use flyff_bot::bot::actions::combat::dist;
+    use flyff_bot::playerbots::brain::GrindEnd;
+    use flyff_bot::playerbots::jobs;
+    use flyff_bot::playerbots::shop::ShopAccess;
+    let rig = Arc::new(Rig::v6(2, 2).await?);
+    let stats = Arc::new(BrainStats::default());
+    let book = Arc::new(PartyBook::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let token = rig.server.admin_token()?;
+    let access = ShopAccess {
+        addr: rig.addr(),
+        token: token.clone(),
+        table: Arc::new(rig.server.shop_table()),
+    };
+    let ends = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let (r2, s2, stop2, book2, ends2) = (
+        Arc::clone(&rig),
+        Arc::clone(&stats),
+        Arc::clone(&stop),
+        Arc::clone(&book),
+        Arc::clone(&ends),
+    );
+    let pbot = tokio::spawn(async move {
+        let mut b = r2.bot(1).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level Mercenary 59", 30).await?;
+        gm(&mut b, "getgold 1000000", 30).await?;
+        let slot = b.ensure_character().await?;
+        let p = (0..4000)
+            .map(personality)
+            .find(|p| p.archetype == Archetype::Knight && p.kind == Kind::Casual)
+            .unwrap();
+        let table = r2.server.hunting_table();
+        let (map, claims, crowd) = (
+            HuntingMap::default(),
+            Claims::default(),
+            GroundUse::default(),
+        );
+        let (addr, token) = (access.addr, access.token.clone());
+        b.wait_until(Duration::from_secs(300), |b| !b.party().invites.is_empty())
+            .await?;
+        let t0 = b.frame();
+        loop {
+            let wits = Wits {
+                kit_level: 0,
+                fashion: false,
+                map: &map,
+                claims: &claims,
+                stats: &s2,
+                table: &table,
+                crowd: &crowd,
+                job_changes: true,
+                shops: Some(&access),
+                party_rules: Some(PartyRules {
+                    parties: &book2,
+                    index: 1,
+                }),
+            };
+            let report = |_: &Status| ();
+            let end = grind(&mut b, 1, p, &wits, &stop2, &report).await?;
+            ends2
+                .lock()
+                .unwrap()
+                .push(format!("{:.1} s: {end:?}", (b.frame() - t0) as f32 / 60.0));
+            match end {
+                GrindEnd::Stopped => break,
+                // the host's `climb`: to 60, the second job, then the party's level
+                GrindEnd::Jump(to) => {
+                    admin(&mut b, jobs::set_level(addr, &token, slot.id_player, 60)).await?;
+                    admin(
+                        &mut b,
+                        jobs::change_second(addr, &token, slot.id_player, &slot.name, p.archetype),
+                    )
+                    .await?;
+                    admin(&mut b, jobs::set_level(addr, &token, slot.id_player, to)).await?;
+                    let _ = b
+                        .wait_until(Duration::from_secs(10), |b| b.fight().vitals.level >= to)
+                        .await;
+                }
+                GrindEnd::JobChange => {
+                    admin(
+                        &mut b,
+                        jobs::change_second(addr, &token, slot.id_player, &slot.name, p.archetype),
+                    )
+                    .await?;
+                }
+            }
+        }
+        anyhow::Ok(())
+    });
+
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut a, "level JOB_KNIGHT 63", 30).await?;
+    let table = rig.server.hunting_table();
+    let g = table.grounds.iter().find(|g| g.world == MADRIGAL).unwrap();
+    let c = g.area.centre();
+    a.expect_teleport();
+    gm(&mut a, &format!("teleport 1 {:.0} {:.0}", c.x, c.z), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.run_frames(60 * 5).await?;
+    let name = Rig::name(1);
+    gm(&mut a, &format!("summon {name}"), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.player_named(&name).is_some())
+        .await?;
+    // 25 m off, still in view
+    let at = a.pos().unwrap();
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", at.x + 25.0, at.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.run_frames(60).await?;
+    let member = a.player_named(&name).unwrap();
+    a.party_invite(member.id_player, false).await?;
+    a.wait_until(Duration::from_secs(60), |b| {
+        b.party()
+            .party
+            .as_ref()
+            .is_some_and(|p| p.members.len() == 2)
+    })
+    .await?;
+    let joined = a.frame();
+    let mut near_since = None;
+    let mut beside_at = None;
+    while a.frame() < joined + 60 * 300 {
+        let d = a
+            .player_named(&name)
+            .and_then(|p| a.world().pos_of(p.obj))
+            .zip(a.pos())
+            .map_or(f32::MAX, |(p, me)| dist(p, me));
+        if d < 8.0 {
+            let since = *near_since.get_or_insert(a.frame());
+            if a.frame() >= since + 300 {
+                beside_at = Some(since);
+                break;
+            }
+        } else {
+            near_since = None;
+        }
+        a.run_frames(30).await?;
+    }
+    let secs = beside_at.map(|f| (f - joined) as f32 / 60.0);
+    println!(
+        "jumped member beside the player after {secs:?} s; rounds ended {:?}; shop trips {}, job changes {}",
+        ends.lock().unwrap(),
+        stats.shop_trips.load(Ordering::Relaxed),
+        stats.job_changes.load(Ordering::Relaxed),
+    );
+    stop.store(true, Ordering::Relaxed);
+    let t = async { pbot.await };
+    tokio::pin!(t);
+    loop {
+        tokio::select! {
+            r = &mut t => { r??; break; }
+            r = a.run_frames(4) => r?,
+        }
+    }
+    ensure!(
+        secs.is_some_and(|s| s < 30.0),
+        "the jumped member stood beside the player only after {secs:?} s"
     );
     Ok(())
 }

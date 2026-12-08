@@ -182,6 +182,8 @@ pub struct AttackOutcome {
     pub from_seq: u64,
     /// Bot frames the fight took.
     pub frames: u64,
+    /// The fight broke off for an invitation ([`Bot::set_break_on_invite`]).
+    pub invited: bool,
 }
 
 /// A monster the bot knows.
@@ -309,6 +311,7 @@ impl Bot {
             last_pos: first_pos,
             from_seq,
             frames: 0,
+            invited: false,
         };
         let mut best = f32::MAX;
         let mut best_at = began;
@@ -343,6 +346,10 @@ impl Bot {
         );
         loop {
             self.run_frames(12).await?;
+            if self.invite_waiting() {
+                out.invited = true;
+                break;
+            }
             // a player revives: only a death of this fight counts
             if let Some(d) = self
                 .fight

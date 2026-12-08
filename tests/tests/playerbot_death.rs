@@ -90,6 +90,10 @@ async fn run() -> Result<()> {
             party_rules: None,
         };
         let report = |_: &Status| ();
+        // it stands where the player summons it until its invitation comes (it would set off for its own ground;
+        // `playerbot_party` covers the answer of a bot that is busy)
+        b.wait_until(Duration::from_secs(300), |b| !b.party().invites.is_empty())
+            .await?;
         grind(&mut b, 1, p, &wits, &stop2, &report).await?;
         anyhow::Ok(())
     });

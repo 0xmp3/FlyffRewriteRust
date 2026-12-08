@@ -831,6 +831,8 @@ pub async fn grind(
     let mut stuck_spots: Vec<(Vec3, Vec3)> = Vec::new();
     // the next look at a flight or teleport to a far ground (after one that failed)
     let mut far_look = 0u64;
+    // a walk or a fight breaks off for an invitation (answered at the top of the next round)
+    b.set_break_on_invite(true);
     // a bot that logged out in the air (or whose flight broke off) comes down first
     if b.flying() {
         let _ = b.land().await;
@@ -914,9 +916,11 @@ pub async fn grind(
         }
 
         // 0. a player's invitation is answered first (party mode, [`super::party`]; the level bands' rules, [`super::band`])
-        if !v.dead
-            && let Some(leader) = party.invitation(b)
-        {
+        let invited = if v.dead { None } else { party.invitation(b) };
+        if !v.dead {
+            b.note_invites_answered();
+        }
+        if let Some(leader) = invited {
             if let Joined::Yes { jump, lead_level } = answer_invite(b, leader, w).await? {
                 ground_at.go(None);
                 status.ground = None;
@@ -1033,6 +1037,9 @@ pub async fn grind(
         if let Some(a) = attacker.filter(|_| !pacifist && !leads)
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
+            if super::party::in_party(b) {
+                tracing::debug!(target: "party_trace", "{} f{}: fight back", b.me().name, b.frame());
+            }
             if fight(b, m, &p, stats, me, level, &mut skill_refused).await? {
                 last_kill = Some(b.frame());
             }
@@ -1050,6 +1057,9 @@ pub async fn grind(
         if !items.is_empty() {
             let waited = last_kill.take().map_or(0, |k| b.frame().saturating_sub(k));
             let t0 = b.frame();
+            if super::party::in_party(b) {
+                tracing::debug!(target: "party_trace", "{} f{}: loot", b.me().name, b.frame());
+            }
             let r = b.pick_up(&items).await?;
             if let Ok(mut log) = stats.loot_log.lock() {
                 if log.len() >= STUCK_LOG {
@@ -1145,6 +1155,9 @@ pub async fn grind(
             if let Some(why) = super::shop::due(b, me, &sa.table, last_trip, in_party) {
                 last_trip = Some(b.frame());
                 let town_wing = table.town_wing().map(|t| t.item);
+                if super::party::in_party(b) {
+                    tracing::debug!(target: "party_trace", "{} f{}: shop {why:?}", b.me().name, b.frame());
+                }
                 let trip = super::shop::visit(b, sa, me, town_wing).await?;
                 if trip.shops > 0 {
                     bump(&stats.shop_trips);
@@ -1174,21 +1187,27 @@ pub async fn grind(
             }
         }
 
-        // 5. stat points
+        // 5. stat points: in bursts, as a player clicks them away (session 46: one a round, a bot fresh from a raise or a jump
+        // spent 124 points in 25 s lockstep, minutes on the user's busy host, before it followed its party)
         if v.gp > 0 {
-            // a vagrant puts all into strength (the job change gives the points back for the build, the user, 2026-12-04); a noob
-            // spreads them by its loose build from the start
-            let stat = if b.skills().job == 0 && p.kind != Kind::Noob {
-                100
-            } else {
-                next_stat(&p, &spent)
-            };
-            b.send(pb::IncStatLevel { stat_id: stat });
-            if let Some(s) = spent.get_mut((stat - 100) as usize) {
-                *s += 1;
+            if super::party::in_party(b) {
+                tracing::debug!(target: "party_trace", "{} f{}: {} stat points", b.me().name, b.frame(), v.gp);
             }
-            bump(&stats.stat_points);
-            b.run_frames(10).await?;
+            for _ in 0..v.gp.min(STAT_BURST) {
+                // a vagrant puts all into strength (the job change gives the points back for the build, the user, 2026-12-04); a
+                // noob spreads them by its loose build from the start
+                let stat = if b.skills().job == 0 && p.kind != Kind::Noob {
+                    100
+                } else {
+                    next_stat(&p, &spent)
+                };
+                b.send(pb::IncStatLevel { stat_id: stat });
+                if let Some(s) = spent.get_mut((stat - 100) as usize) {
+                    *s += 1;
+                }
+                bump(&stats.stat_points);
+            }
+            b.run_frames(STAT_BURST_FRAMES).await?;
             continue;
         }
 
@@ -1227,6 +1246,9 @@ pub async fn grind(
             } else {
                 // an invitation ends the rest, and so does a leader who walks off (session 46: bots joined and followed minutes
                 // later)
+                if super::party::in_party(b) {
+                    tracing::debug!(target: "party_trace", "{} f{}: rest", b.me().name, b.frame());
+                }
                 let since = b.frame();
                 match b
                     .wait_until(Duration::from_secs(90), |b| {
@@ -1259,6 +1281,7 @@ pub async fn grind(
             skill_refused.clear();
         }
         if let Some(order) = party.order(b, &seen, &sup) {
+            tracing::debug!(target: "party_trace", "{} f{}: {order:?}", b.me().name, b.frame());
             use super::party::Order;
             match order {
                 Order::Accept(leader) => {
@@ -1655,6 +1678,8 @@ pub async fn grind(
         let walked = over_it(b, stats, goal, walked).await?;
         match walked {
             Ok(_) => stuck_on = None,
+            // broken off for an invitation: answered at the top of the next round
+            Err(_) if b.invite_waiting() => {}
             Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
                 bump(&stats.stuck_walks);
                 if let Some(at) = b.pos() {
@@ -1718,6 +1743,8 @@ async fn over_it(
     walked: Result<crate::bot::Arrival, BotError>,
 ) -> Result<Result<crate::bot::Arrival, BotError>, BotError> {
     match walked {
+        // broken off for an invitation: no stuck walk, no retry
+        Err(e) if b.invite_waiting() => Ok(Err(e)),
         Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
             bump(&stats.jump_walks);
             match b.walk_to(goal, WalkMode::Jump, 2.0).await {
@@ -1891,6 +1918,13 @@ fn kit_pills(b: &Bot) -> Vec<(u32, u32)> {
 
 /// Frames before gear the server did not put on is tried again (2 minutes).
 const GEAR_RETRY_FRAMES: u64 = 60 * 120;
+
+/// Stat points sent in one round at most, a round [`STAT_BURST_FRAMES`] long: 20 messages a second, well inside the server's
+/// per-client bucket (`net.client_msgs_per_sec` 60, burst 120). A burst of 400 emptied it and the server dropped the bot's next
+/// messages, its party accept too (session 46).
+const STAT_BURST: i32 = 10;
+/// The length of a stat point round.
+const STAT_BURST_FRAMES: u64 = 30;
 
 /// Frames between two buffs a bot casts on itself (the casting motion; the probe of 2026-12-06 cast ten cheers 200 frames apart, all
 /// taken).

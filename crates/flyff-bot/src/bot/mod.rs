@@ -606,6 +606,10 @@ pub struct Bot {
     pub(crate) joined_at: Option<(u64, u64)>,
     pub(crate) join_pos: Option<Vec3>,
     last_job: JobStatus,
+    /// A walk or a fight ends early when an invitation arrives while the bot is in no party ([`Bot::set_break_on_invite`]).
+    break_on_invite: bool,
+    /// The invitations its owner has answered ([`Bot::note_invites_answered`]).
+    invites_answered: usize,
     /// Melee combo steps (ATK2..ATK4) the own sim chained and the bot sent ([`Bot::step_frames`]).
     pub combo_steps: u64,
     // lockstep
@@ -731,6 +735,8 @@ impl Bot {
             joined_at: None,
             join_pos: None,
             last_job: JobStatus::Idle,
+            break_on_invite: false,
+            invites_answered: 0,
             combo_steps: 0,
             lock_started: false,
             enter_base: None,
@@ -1975,6 +1981,31 @@ impl Bot {
     }
 
     /// Walks to `p`; `tol_m` is the arrival tolerance.
+    /// Walks and fights end early when an invitation arrives while the bot is in no party (the playerbots: a player stops to
+    /// accept; session 46, a bot on its way to its ground answered only when the walk or the fight on the way was over: the user
+    /// waited minutes). Off by default: the scripted tests walk to the end.
+    pub fn set_break_on_invite(&mut self, on: bool) {
+        self.break_on_invite = on;
+    }
+
+    /// The owner has answered every invitation received so far (the brain, at the top of its round): a walk or a fight breaks
+    /// off for newer ones only.
+    pub fn note_invites_answered(&mut self) {
+        self.invites_answered = self.party.invites.len();
+    }
+
+    /// An invitation is waiting for an answer, the bot is in no party and breaks for it ([`Bot::set_break_on_invite`]): every walk
+    /// and fight ends at once until it is answered (a retry or the next leg of a path would otherwise walk on).
+    pub fn invite_waiting(&self) -> bool {
+        self.break_on_invite
+            && self.party.invites.len() > self.invites_answered
+            && !self
+                .party
+                .party
+                .as_ref()
+                .is_some_and(|p| p.members.len() > 1)
+    }
+
     pub async fn walk_to(
         &mut self,
         p: Vec3,
@@ -2024,6 +2055,12 @@ impl Bot {
             };
             if self.last_job == JobStatus::Arrived {
                 break;
+            }
+            if self.invite_waiting() {
+                self.me.stop(&mut self.world.sim);
+                return Err(self.error(BotErrorKind::Timeout(
+                    "the walk broke off for an invitation".into(),
+                )));
             }
             let d = ((p.x - pos.x).powi(2) + (p.z - pos.z).powi(2)).sqrt();
             if d < best - 0.25 {
