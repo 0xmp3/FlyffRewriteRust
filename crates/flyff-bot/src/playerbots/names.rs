@@ -158,13 +158,21 @@ impl Archetype {
         Archetype::FullAssist,
     ];
 
-    /// Its share of the bots in percent: the eight second jobs 12 each, the Full Assist 4 (the user, 2026-12-07: small while
-    /// it needs parties to level; to be looked at again with hundreds of bots).
+    /// Its share of the bots in percent: the Ringmaster 19, the other seven second jobs 11 each, the Full Assist 4 (the user,
+    /// 2026-12-07: small while it needs parties to level). The Ringmaster was 12 like the others until session 46 (the user,
+    /// 2026-12-08: "rms are too rare"; a party wants one and only the bots near the player are awake, 2 of 33 then). With the
+    /// Full Assists, who become Ringmasters at 60, the Ringmaster line is 23 %.
     pub fn share(self) -> u32 {
         match self {
+            Archetype::Ringmaster => 19,
             Archetype::FullAssist => 4,
-            _ => 12,
+            _ => 11,
         }
+    }
+
+    /// Every archetype's share, in the order of [`Archetype::ALL`] (the store notes it to see a changed table).
+    pub fn shares() -> Vec<u32> {
+        Archetype::ALL.iter().map(|a| a.share()).collect()
     }
 
     /// Its place in [`Archetype::ALL`].
@@ -336,12 +344,14 @@ mod tests {
                 );
             }
         }
-        // 20 bots: two or three of each second job, one Full Assist
+        // 20 bots: two or three of each other second job, three or four Ringmasters, one Full Assist
         let mut c = [0u32; 9];
         for i in 0..20 {
             c[draw(i).archetype.slot()] += 1;
         }
-        assert!(c[..8].iter().all(|k| (2..=3).contains(k)), "{c:?}");
+        assert!(c[..7].iter().all(|k| (2..=3).contains(k)), "{c:?}");
+        assert!((3..=4).contains(&c[7]), "{c:?}");
         assert_eq!(c[8], 1, "{c:?}");
+        assert_eq!(Archetype::shares().iter().sum::<u32>(), 100);
     }
 }

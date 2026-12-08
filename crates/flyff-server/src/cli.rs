@@ -742,7 +742,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         .map(|(a, n)| format!("{a:?} {n}"))
         .collect::<Vec<_>>()
         .join(", ");
-    tracing::info!(target: "playerbots", "personalities: {} stored, {} new; classes: {classes}", loaded.kept, loaded.drawn);
+    tracing::info!(target: "playerbots", "personalities: {} stored, {} new ({} dealt again for a changed class table); classes: {classes}", loaded.kept, loaded.drawn, loaded.redealt);
     let store_path = flyff_bot::playerbots::store::path_in(server.home());
     let spots = flyff_bot::playerbots::store::load_spots(&store_path, &b.account_prefix, b.count);
     let table = std::sync::Arc::new(crate::playerbots::hunting_table(

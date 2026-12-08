@@ -26,6 +26,11 @@ struct File {
     /// in. Absent in files of before session 40 (no new version: a missing map is an empty one).
     #[serde(default)]
     spots: BTreeMap<String, Known>,
+    /// The class shares the bots were dealt by ([`names::Archetype::shares`]; empty in files of before session 46). When the
+    /// table changes, the bots that never logged in (no spot) are dealt again, once, so the new shares reach an existing world;
+    /// a bot that played keeps its class.
+    #[serde(default)]
+    shares: Vec<u32>,
 }
 
 /// A bot's character, last place and level as the host last knew them.
@@ -83,6 +88,8 @@ pub struct Loaded {
     pub drawn: usize,
     /// The file was unreadable and set aside (`.bad`): every bot was drawn again.
     pub set_aside: bool,
+    /// Of the drawn ones, bots that had a personality but never logged in, dealt again for a changed share table.
+    pub redealt: usize,
 }
 
 /// The personalities of bots `0..count` (accounts `prefix` and four digits): the stored ones, the others drawn and saved. Entries of
@@ -117,6 +124,10 @@ pub fn load_or_draw(
         Err(_) => File::default(),
     };
     file.version = VERSION;
+    // a changed share table: the bots that never played are dealt again (their kind and sex come from the index, as before)
+    let shares = names::Archetype::shares();
+    let redeal = file.shares != shares;
+    file.shares = shares;
     // the kept ones first, so the new ones are dealt around them (the classes keep their shares after a raised count too)
     let accounts: Vec<String> = (0..count).map(|i| format!("{prefix}{i:04}")).collect();
     // a build of all zeros would leave the stat points nowhere to go: drawn again
@@ -127,6 +138,7 @@ pub fn load_or_draw(
                 .get(a)
                 .copied()
                 .filter(|id| id.build.iter().any(|w| *w > 0))
+                .filter(|_| !redeal || file.spots.contains_key(a))
         })
         .collect();
     let mut counts = [0u32; 9];
@@ -143,14 +155,16 @@ pub fn load_or_draw(
             None => {
                 let id = names::draw_as(i, names::deal(i, &counts));
                 counts[id.archetype.slot()] += 1;
-                file.bots.insert(account, id);
+                if file.bots.insert(account, id).is_some() {
+                    out.redealt += 1;
+                }
                 out.drawn += 1;
                 id
             }
         };
         all.push(Personality::of(id));
     }
-    if out.drawn > 0
+    if (out.drawn > 0 || redeal)
         && let Err(e) = save(path, &file)
     {
         warning = Some(format!(
@@ -255,6 +269,49 @@ mod tests {
         assert!(!text.contains("level"), "{text}");
         std::fs::write(&p, text).unwrap();
         assert_eq!(load_spots(&p, "pbot", 2)[1].unwrap().level, 0);
+    }
+
+    /// A changed share table (session 46: more Ringmasters) deals the bots that never logged in again, once; the ones that
+    /// played keep their class.
+    #[test]
+    fn a_new_share_table_reaches_the_bots_that_never_played() {
+        let p = temp("shares");
+        let _ = load_or_draw(&p, "pbot", 100);
+        // an older world: dealt by another table (every bot a Blade), bots 0..10 played
+        let mut f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        f.shares.clear();
+        for id in f.bots.values_mut() {
+            id.archetype = Archetype::Blade;
+        }
+        save(&p, &f).unwrap();
+        let k = Known {
+            character: 1,
+            spot: Spot {
+                world: 1,
+                x: 0.0,
+                z: 0.0,
+            },
+            level: 30,
+            home: 30,
+        };
+        save_spots(&p, "pbot", &[Some(k); 10]).unwrap();
+        let (a, l, w) = load_or_draw(&p, "pbot", 100);
+        assert_eq!((l.kept, l.drawn, l.redealt, w), (10, 90, 90, None));
+        assert!(a[..10].iter().all(|p| p.archetype == Archetype::Blade));
+        let mut c = [0u32; 9];
+        for p in &a {
+            c[p.archetype.slot()] += 1;
+        }
+        // the ten Blades that played are more than their 11; every other class gets its share of the hundred
+        assert_eq!(c[Archetype::Ringmaster.slot()], 19, "{c:?}");
+        assert_eq!(c[Archetype::FullAssist.slot()], 4, "{c:?}");
+        // once only, and the kind and sex stay those of the index
+        assert_eq!(
+            a[50].identity().sex,
+            names::draw_as(50, a[50].archetype).sex
+        );
+        let (_, l, _) = load_or_draw(&p, "pbot", 100);
+        assert_eq!((l.kept, l.drawn), (100, 0));
     }
 
     #[test]
