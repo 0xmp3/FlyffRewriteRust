@@ -1,5 +1,5 @@
 //! Party phase 2 of the playerbots (session 47, `flyff_bot::playerbots::talk` and `obey`): a level-30 Ringmaster playerbot (a noob:
-//! it says yes to trades and duels) grinds; a level-20 Mercenary "player" (bot 0, scripted) talks to it:
+//! it says yes to trades and duels) grinds; a level-28 Mercenary "player" (the level bands on: the bot is its helper) (bot 0, scripted) talks to it:
 //!
 //! 1. the menu's trade: the bot accepts, the player gives 1000 penya, the bot confirms after the player and says thanks;
 //! 2. `/say <bot> buff me` outside a party: the bot buffs the player;
@@ -21,6 +21,7 @@ use anyhow::{Result, ensure};
 use flyff_bot::bot::actions::combat::dist;
 use flyff_bot::bot::chat::Channel;
 use flyff_bot::bot::{Bot, WalkMode};
+use flyff_bot::playerbots::band::{PartyBook, PartyRules};
 use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits, grind};
 use flyff_bot::playerbots::hunting::GroundUse;
 use flyff_bot::playerbots::names::{Archetype, Kind, personality};
@@ -66,7 +67,14 @@ async fn run() -> Result<()> {
     let rig = Arc::new(Rig::v6(2, 2).await?);
     let stats = Arc::new(BrainStats::default());
     let stop = Arc::new(AtomicBool::new(false));
-    let (r2, s2, stop2) = (Arc::clone(&rig), Arc::clone(&stats), Arc::clone(&stop));
+    // the level bands' rules as on the host (the user's world has them): the bot of 30 is the party's helper above a player of 28
+    let book = Arc::new(PartyBook::default());
+    let (r2, s2, stop2, book2) = (
+        Arc::clone(&rig),
+        Arc::clone(&stats),
+        Arc::clone(&stop),
+        Arc::clone(&book),
+    );
     let pbot = tokio::spawn(async move {
         let mut b = r2.bot(1).await?;
         b.wait_until(Duration::from_secs(30), |b| b.world_ready())
@@ -103,7 +111,10 @@ async fn run() -> Result<()> {
             crowd: &crowd,
             job_changes: false,
             shops: None,
-            party_rules: None,
+            party_rules: Some(PartyRules {
+                parties: &book2,
+                index: 1,
+            }),
         };
         let report = |_: &Status| ();
         grind(&mut b, 1, p, &wits, &stop2, &report).await?;
@@ -113,7 +124,7 @@ async fn run() -> Result<()> {
     let mut a = rig.bot(0).await?;
     a.wait_until(Duration::from_secs(30), |b| b.world_ready())
         .await?;
-    gm(&mut a, "level Mercenary 20", 30).await?;
+    gm(&mut a, "level Mercenary 28", 30).await?;
     gm(&mut a, "getgold 5000", 20).await?;
     let table = rig.server.hunting_table();
     let g = table

@@ -1337,6 +1337,9 @@ pub async fn grind(
                             || party.invited(b)
                             || b.talk_waiting()
                             || super::party::leader_left(b, since)
+                            // its leader fights: up and with it (session 47, the user: follow the leader)
+                            || (super::party::in_party(b)
+                                && super::party::leader_fight(b, &monsters_in_view(b)).is_some())
                     })
                     .await
                 {
@@ -2338,8 +2341,11 @@ pub(super) async fn fight(
     let hp_max = b.fight().vitals.hp_max_seen.max(1);
     // with food in the bag: eat when the HP falls low (a noob later than the others) and fight on
     let eat_at = (hp_max as f32 * if p.kind == Kind::Noob { 0.25 } else { 0.4 }) as i32;
-    // without: a pro or casual breaks off a fight that goes badly; a noob fights on
-    let break_at = (p.kind != Kind::Noob).then_some((hp_max as f32 * p.rest_below * 0.5) as i32);
+    // without: a pro or casual breaks off a fight that goes badly; a noob fights on, and so does every member of a party: it
+    // follows its leader into the fight, giants too, and its healer and the leader decide (the user, 2026-12-09: "they shouldnt
+    // flee in parties ... it basically just becomes follow the leader")
+    let break_at = (p.kind != Kind::Noob && !super::party::in_party(b))
+        .then_some((hp_max as f32 * p.rest_below * 0.5) as i32);
     let mut pos = m.pos;
     let mut out;
     let mut meals = 0;
