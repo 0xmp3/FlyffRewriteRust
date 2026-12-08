@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn drawn_once_then_kept() {
         let p = temp("kept");
-        let (a, l, w) = load_or_draw(&p, "pbot", 5, &names::Archetype::shares());
+        let (a, l, w) = load_or_draw(&p, "pbot", 5, &Archetype::shares());
         assert_eq!((l.kept, l.drawn, w), (0, 5, None));
         assert_eq!(a[3].identity(), names::draw(3));
         // a stored bot keeps its identity even when the draw would now give another one
@@ -224,14 +224,14 @@ mod tests {
         };
         f.bots.insert("pbot0002".to_owned(), changed);
         save(&p, &f).unwrap();
-        let (b, l, _) = load_or_draw(&p, "pbot", 7, &names::Archetype::shares());
+        let (b, l, _) = load_or_draw(&p, "pbot", 7, &Archetype::shares());
         assert_eq!((l.kept, l.drawn), (5, 2));
         assert_eq!(b[2].identity(), changed);
         assert_eq!(b[2].level_ideal, 1, "the pro's tuning comes from the code");
         // the new ones are dealt around the kept ones: bot 2 took the Full Assist's place, so the two new ones are second jobs
         assert!(b[5..].iter().all(|p| p.archetype != Archetype::FullAssist));
         // a lower count keeps the others in the file
-        let (c, l, _) = load_or_draw(&p, "pbot", 2, &names::Archetype::shares());
+        let (c, l, _) = load_or_draw(&p, "pbot", 2, &Archetype::shares());
         assert_eq!((c.len(), l.drawn), (2, 0));
         let f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(f.bots.len(), 7);
@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn spots_are_kept_beside_the_personalities() {
         let p = temp("spots");
-        let _ = load_or_draw(&p, "pbot", 3, &names::Archetype::shares());
+        let _ = load_or_draw(&p, "pbot", 3, &Archetype::shares());
         assert_eq!(load_spots(&p, "pbot", 3), vec![None, None, None]);
         let s = Spot {
             world: 1,
@@ -259,7 +259,7 @@ mod tests {
         save_spots(&p, "pbot", &[None, Some(k)]).unwrap();
         assert_eq!(load_spots(&p, "pbot", 3), vec![None, Some(k), None]);
         // the personalities are untouched and a later draw keeps the places
-        let (a, l, _) = load_or_draw(&p, "pbot", 4, &names::Archetype::shares());
+        let (a, l, _) = load_or_draw(&p, "pbot", 4, &Archetype::shares());
         assert_eq!((a.len(), l.kept, l.drawn), (4, 3, 1));
         assert_eq!(load_spots(&p, "pbot", 2)[1], Some(k));
         // a place of before session 41 (no level) reads as level 0
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn a_new_share_table_reaches_the_bots_that_never_played() {
         let p = temp("shares");
-        let _ = load_or_draw(&p, "pbot", 100, &names::Archetype::shares());
+        let _ = load_or_draw(&p, "pbot", 100, &Archetype::shares());
         // an older world: dealt by another table (every bot a Blade), bots 0..10 played
         let mut f: File = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         f.shares.clear();
@@ -297,7 +297,7 @@ mod tests {
             home: 30,
         };
         save_spots(&p, "pbot", &[Some(k); 10]).unwrap();
-        let (a, l, w) = load_or_draw(&p, "pbot", 100, &names::Archetype::shares());
+        let (a, l, w) = load_or_draw(&p, "pbot", 100, &Archetype::shares());
         assert_eq!((l.kept, l.drawn, l.redealt, w), (10, 90, 90, None));
         assert!(a[..10].iter().all(|p| p.archetype == Archetype::Blade));
         let mut c = [0u32; 9];
@@ -312,7 +312,7 @@ mod tests {
             a[50].identity().sex,
             names::draw_as(50, a[50].archetype).sex
         );
-        let (_, l, _) = load_or_draw(&p, "pbot", 100, &names::Archetype::shares());
+        let (_, l, _) = load_or_draw(&p, "pbot", 100, &Archetype::shares());
         assert_eq!((l.kept, l.drawn), (100, 0));
         // the user's own weights (the play settings): only Ringmasters for the ones that never played
         let mut w = [0u32; 9];
@@ -327,7 +327,7 @@ mod tests {
         let p = temp("bad");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, "{ not json").unwrap();
-        let (a, l, w) = load_or_draw(&p, "pbot", 3, &names::Archetype::shares());
+        let (a, l, w) = load_or_draw(&p, "pbot", 3, &Archetype::shares());
         assert!(l.set_aside && w.is_some());
         assert_eq!((a.len(), l.drawn), (3, 3));
         assert!(p.with_extension("json.bad").exists());

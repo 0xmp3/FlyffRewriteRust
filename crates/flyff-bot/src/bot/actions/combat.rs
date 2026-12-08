@@ -79,6 +79,29 @@ pub struct AttackOpts {
     /// [`CAST_EVERY_FRAMES`] and swings no weapon in between; after [`CAST_GIVE_UP`] casts in a row that the server did not take
     /// (no MP), it closes in and fights with its weapon for the rest of the fight.
     pub caster: bool,
+    /// A healer's watch: stop (without having killed) when one of these movers falls below its share of HP
+    /// ([`Bot::hp_share_of`]), so that it heals first (session 46: a party's Ringmaster fought on while the player fell to 14 %).
+    pub heal_watch: Option<HealWatch>,
+}
+
+/// The movers a healer looks after in a fight ([`AttackOpts::heal_watch`]): up to eight (a party), 0 for an empty place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HealWatch {
+    /// The movers' object ids (its own among them, when it heals itself too).
+    pub objs: [u32; 8],
+    /// The HP share below which one is healed.
+    pub below: f32,
+}
+
+impl HealWatch {
+    /// One of them is alive and below [`HealWatch::below`].
+    pub fn someone_low(&self, b: &Bot) -> bool {
+        self.objs
+            .iter()
+            .filter(|o| **o != 0)
+            .filter_map(|o| b.hp_share_of(*o))
+            .any(|s| s > 0.0 && s < self.below)
+    }
 }
 
 /// How far a caster casts from (the bolts reach about 10 m).
@@ -109,6 +132,7 @@ impl AttackOpts {
             skill: None,
             skill_every_frames: 180,
             caster: false,
+            heal_watch: None,
         }
     }
 
@@ -125,6 +149,7 @@ impl AttackOpts {
             skill: None,
             skill_every_frames: 180,
             caster: false,
+            heal_watch: None,
         }
     }
 
@@ -149,6 +174,7 @@ impl AttackOpts {
             skill: None,
             skill_every_frames: 180,
             caster: false,
+            heal_watch: None,
         }
     }
 }
@@ -172,6 +198,8 @@ pub struct AttackOutcome {
     pub low_mp: bool,
     /// The fight was stopped by `stop_at_hp`.
     pub retreated: bool,
+    /// The fight was stopped by [`AttackOpts::heal_watch`]: somebody needs a heal.
+    pub to_heal: bool,
     /// The time ran out.
     pub timed_out: bool,
     /// Swings sent.
@@ -307,6 +335,7 @@ impl Bot {
             stuck: false,
             vanished: false,
             retreated: false,
+            to_heal: false,
             low_mp: false,
             timed_out: false,
             swings: 0,
@@ -329,7 +358,8 @@ impl Bot {
         // Rangers shot twice and paused, session 46: Flame Arrow 4 s against a cast every 3 s)
         let skill_gap = opts.skill.map_or(opts.skill_every_frames, |id| {
             let ms = self.shared.skill_cooldown_ms(id, self.skills.level_of(id));
-            opts.skill_every_frames.max(u64::from(ms) * 60 / 1000 + COOL_MARGIN_FRAMES)
+            opts.skill_every_frames
+                .max(u64::from(ms) * 60 / 1000 + COOL_MARGIN_FRAMES)
         });
         let mut hits_seen = 0usize;
         self.target(mon);
@@ -362,6 +392,10 @@ impl Bot {
             self.run_frames(12).await?;
             if self.invite_waiting() {
                 out.invited = true;
+                break;
+            }
+            if opts.heal_watch.is_some_and(|w| w.someone_low(self)) {
+                out.to_heal = true;
                 break;
             }
             // a player revives: only a death of this fight counts

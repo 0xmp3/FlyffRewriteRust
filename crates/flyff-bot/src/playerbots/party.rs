@@ -25,7 +25,7 @@
 //! Invitations: the bot accepts one when it is not in a party (only players invite today; the bots never do).
 
 use crate::bot::Bot;
-use crate::bot::actions::combat::{MonsterView, dist};
+use crate::bot::actions::combat::{HealWatch, MonsterView, dist};
 use flyff_sim::num::Vec3;
 
 /// The bot follows when the leader is farther than this.
@@ -43,8 +43,6 @@ pub const BUFF_REACH_M: f32 = 12.0;
 /// A buff or Resurrection cast on a member is not cast on it again for this long (a refresh the bot did not see, an offer
 /// the member has not answered yet: 20 s).
 const RECAST_FRAMES: u64 = 60 * 20;
-/// A member's HP is believed for this long (20 s).
-const HP_FRESH_FRAMES: u64 = 1200;
 /// Without a sight of the leader for this long the bot plays alone (2 minutes).
 pub const LOST_FRAMES: u64 = 60 * 120;
 /// Beyond this the bot does not walk to its leader: it is set back beside it ([`Order::Rejoin`]).
@@ -246,18 +244,35 @@ fn mates(b: &Bot, members: &[u32]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// The HP share of mover `obj` (the bot's own from its vitals), when known lately; `Some(0.0)` for a dead one.
+/// The HP share of mover `obj` ([`Bot::hp_share_of`]).
 fn hp_share(b: &Bot, obj: u32) -> Option<f32> {
-    if obj == b.me().obj_id {
-        let v = &b.fight().vitals;
-        return Some(if v.dead {
-            0.0
-        } else {
-            v.hp? as f32 / v.hp_max_seen.max(1) as f32
-        });
+    b.hp_share_of(obj)
+}
+
+/// What a party's healer (a Ringmaster or Full Assist that knows Heal) watches in a fight: the members in view and itself, below
+/// its [`Role::heal_below`]. `None` outside a party or for the other roles.
+pub fn heal_watch(b: &Bot, archetype: super::names::Archetype) -> Option<HealWatch> {
+    let role = Role::of(archetype);
+    if !in_party(b)
+        || !matches!(role, Role::Healer | Role::Support)
+        || b.skills()
+            .slot_of(flyff_common::defs::skill::SI_ASS_HEAL_HEALING)
+            .is_none()
+    {
+        return None;
     }
-    let (hp, most, at) = *b.fight().others_hp.get(&obj)?;
-    (at + HP_FRESH_FRAMES > b.frame() || hp == 0).then_some(hp as f32 / most.max(1) as f32)
+    let members = b.party().party.as_ref()?.members.clone();
+    let mut objs = [0u32; 8];
+    for (slot, o) in objs
+        .iter_mut()
+        .zip(std::iter::once(b.me().obj_id).chain(mates(b, &members).into_iter().map(|(o, _)| o)))
+    {
+        *slot = o;
+    }
+    Some(HealWatch {
+        objs,
+        below: role.heal_below(),
+    })
 }
 
 /// The living members (and the bot itself when `with_self`) below `below` of their most seen HP, the lowest share first.

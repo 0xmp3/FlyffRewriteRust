@@ -169,6 +169,9 @@ impl CharSpec {
     }
 }
 
+/// Another mover's HP is believed for this long after it was last seen (20 s): no message tells a regeneration.
+pub const OTHERS_HP_FRESH_FRAMES: u64 = 1200;
+
 /// Everything a bot needs to start (Plan/60 §11.4).
 #[derive(Clone)]
 pub struct BotConfig {
@@ -1995,6 +1998,22 @@ impl Bot {
     /// off for newer ones only.
     pub fn note_invites_answered(&mut self) {
         self.invites_answered = self.party.invites.len();
+    }
+
+    /// The HP share of mover `obj` (its own from the vitals, another's from the last `Damage` or `SetPointParam` seen, of the
+    /// most HP seen of it), when known lately ([`OTHERS_HP_FRESH_FRAMES`]); `Some(0.0)` for a dead one.
+    pub fn hp_share_of(&self, obj: u32) -> Option<f32> {
+        if obj == self.obj_id() {
+            let v = &self.fight.vitals;
+            return Some(if v.dead {
+                0.0
+            } else {
+                v.hp? as f32 / v.hp_max_seen.max(1) as f32
+            });
+        }
+        let (hp, most, at) = *self.fight.others_hp.get(&obj)?;
+        (at + OTHERS_HP_FRESH_FRAMES > self.frame() || hp == 0)
+            .then_some(hp as f32 / most.max(1) as f32)
     }
 
     /// An invitation is waiting for an answer, the bot is in no party and breaks for it ([`Bot::set_break_on_invite`]): every walk

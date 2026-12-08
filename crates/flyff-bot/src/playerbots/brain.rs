@@ -1041,7 +1041,10 @@ pub async fn grind(
         // in a party the leader's fight comes first: party mode below takes it; the bot's own attacker waits (it stays in
         // `taken` and is answered at the next hit once the leader's monster is dead)
         let leads = super::party::leader_fight(b, &seen).is_some_and(|m| Some(m.id) != attacker);
-        if let Some(a) = attacker.filter(|_| !pacifist && !leads)
+        // a healer with a member to heal heals first (party mode), its attacker waits
+        let heals_first = super::skills::heal_skill(b, &skill_refused).is_some()
+            && super::party::heal_watch(b, p.archetype).is_some_and(|w| w.someone_low(b));
+        if let Some(a) = attacker.filter(|_| !pacifist && !leads && !heals_first)
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
             if super::party::in_party(b) {
@@ -2183,6 +2186,9 @@ async fn fight(
     opts.caster = matches!(p.archetype, Archetype::Psykeeper | Archetype::Elementor);
     let seq0 = b.fight().seq();
     let heal = super::skills::heal_skill(b, refused);
+    // a party's healer leaves the fight when a member (or itself) needs Heal: party mode heals, then sends it back (session 46,
+    // the user: Ringmasters "dont heal"; measured, it fought on while the player fell to 14 %)
+    opts.heal_watch = heal.and_then(|_| super::party::heal_watch(b, p.archetype));
     let hp_max = b.fight().vitals.hp_max_seen.max(1);
     // with food in the bag: eat when the HP falls low (a noob later than the others) and fight on
     let eat_at = (hp_max as f32 * if p.kind == Kind::Noob { 0.25 } else { 0.4 }) as i32;
