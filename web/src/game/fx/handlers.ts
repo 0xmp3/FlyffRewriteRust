@@ -198,6 +198,25 @@ export function registerFxHandlers(ctx: ClientContext, rt: FxRuntime): void {
   };
   ctx.sim.events.on(['AttrHit'], onHit);
 
+  // ---- the sword trail of a player's swing (sim events SwordTrail / SwordTrailClear; `MakeSWDForce`, v5 `Mover.cpp` ~4160): the colour
+  // follows the upgrade level of the right weapon (`m_anEquipOption[PARTS_RWEAPON] & 0xFF`); the user, 2026-12-08: "no weapon streak"
+  ctx.sim.events.on(['SwordTrail'], (e: SimEventRecord) => {
+    const fx = rt.fx();
+    if (!fx?.swordTrail) return;
+    const rec = ctx.entities.get(e.objId);
+    if (rec?.kind !== EntityKind.Player) return;
+    if (((rec.visual?.mode ?? 0) & MODE_TRANSPARENT) !== 0) return;
+    const option = (rec.visual?.equip.get(PARTS_RWEAPON)?.option ?? 0) & 0xff;
+    const hitSlow = e.words[0] !== 0;
+    rt.stats.swordTrails += 1;
+    fx.swordTrail(e.objId, option, (grip, force) =>
+      ctx.sim.forcePath?.(e.objId, grip, hitSlow, force),
+    );
+  });
+  ctx.sim.events.on(['SwordTrailClear'], (e: SimEventRecord) => {
+    rt.fx()?.swordTrailClear?.(e.objId);
+  });
+
   // ---- the dust of the skids and drifts (sim events DustFx / DriftFx) -------------------------------------------------------------
   ctx.sim.events.on(['DustFx', 'DriftFx'], (e: SimEventRecord) => {
     const fx = rt.fx();

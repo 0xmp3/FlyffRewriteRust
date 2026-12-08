@@ -553,6 +553,12 @@ export function composeFx(base: RenderFx, overlay: OverlayFx): RenderFx {
     meleeSparks: (attacker, option) => {
       base.meleeSparks?.(attacker, option);
     },
+    swordTrail: (mover, option, sample) => {
+      base.swordTrail?.(mover, option, sample);
+    },
+    swordTrailClear: (mover) => {
+      base.swordTrailClear?.(mover);
+    },
     skillYoyo: (src, target, sfxId, hands) => {
       base.skillYoyo?.(src, target, sfxId, hands);
     },

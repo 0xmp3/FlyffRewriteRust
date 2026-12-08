@@ -169,6 +169,16 @@ export interface SimBridge {
   localAct(msg: number, p: readonly [number, number, number, number, number]): number | undefined;
   rayCast(origin: Vec3, dir: Vec3, maxT: number, mask: number): RayHit | null | undefined;
   landHeight(x: number, z: number): number | undefined;
+  /**
+   * `sample_force_path` (WP-SIM-29): the sword-trail path of mover `id`'s current swing for a weapon on `grip` with `force`
+   * (`[f1 x,y,z, f2 x,y,z]`, LH object space): `[n, e1 x,y,z, e2 x,y,z, ...]` in model space (three.js). Optional.
+   */
+  forcePath?(
+    id: number,
+    grip: number,
+    hitSlow: boolean,
+    force: Float32Array,
+  ): Float32Array | undefined;
   fullHeight(p: Vec3): number | undefined;
   heightAttr(x: number, z: number): number | undefined;
   blinkPoint(self: Vec3, to: Vec3, range: number): BlinkResult | undefined;

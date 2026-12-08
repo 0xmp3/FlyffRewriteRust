@@ -22,6 +22,7 @@ import {
 } from './Projectiles';
 import { HotAirVisuals, type HotAirStats, type HotAirWorld } from './hotAir';
 import type { SfxSystem } from './SfxSystem';
+import { SwordTrailRenderer, SwordTrails, type ToWorld } from './swordTrail';
 import { TailMng, TailRenderer } from './Tails';
 import { YoyoFlights, type YoyoHooks, type YoyoStats, type YoyoWorld } from './yoyo';
 
@@ -34,7 +35,18 @@ export interface EffectsDeps {
   readonly sys: SfxSystem;
   readonly textures: EffectTextures;
   /** The world of the frame (positions, the own character, the hands). */
-  readonly world: () => SparkWorld & ProjectileWorld & YoyoWorld & HotAirWorld;
+  readonly world: () => SparkWorld &
+    ProjectileWorld &
+    YoyoWorld &
+    HotAirWorld & {
+      modelToWorld?(
+        id: number,
+        x: number,
+        y: number,
+        z: number,
+        out: [number, number, number],
+      ): boolean;
+    };
   /** The game's answers for the yo-yo flights (the weapon model, hiding the real yo-yo). */
   readonly yoyoHooks?: () => YoyoHooks;
   /** The audio cue of the Hot Air pain tick (44 T08h). */
@@ -76,6 +88,9 @@ export class SfxEffects {
   /** The Hot Air visuals (WP-REND-24). */
   readonly hotAir: HotAirVisuals;
   readonly tailGl: TailRenderer;
+  /** The sword trails of the players' swings (`CSwordForce`). */
+  readonly trails = new SwordTrails();
+  readonly trailGl = new SwordTrailRenderer();
   readonly particleGl: ParticleRenderer;
   private readonly handles = new Map<string, TextureHandle>();
 
@@ -128,7 +143,7 @@ export class SfxEffects {
 
   /** The passes to register: ribbons (10) and particles (7). */
   passes(): RenderPass[] {
-    return [this.tailGl.pass(), this.particleGl.pass()];
+    return [this.tailGl.pass(), this.particleGl.pass(), this.trailGl.pass()];
   }
 
   /** `steps` 60 Hz ticks. */
@@ -136,6 +151,7 @@ export class SfxEffects {
     this.projectiles.tick(steps);
     this.yoyo.tick(steps);
     this.hotAir.tick(steps);
+    this.trails.tick(steps);
   }
 
   /** Places the projectile visuals and fills the draw buffers of the frame (before the passes run). */
@@ -144,6 +160,9 @@ export class SfxEffects {
     this.yoyo.update();
     this.hotAir.update();
     this.tailGl.render(this.tails);
+    const w = this.deps.world();
+    const toWorld: ToWorld = (id, x, y, z, out) => w.modelToWorld?.(id, x, y, z, out) === true;
+    this.trailGl.render(this.trails, toWorld);
     this.particleGl.render(this.particles, {
       k: frame.pointScale,
       viewportHeight: frame.viewportHeight,
@@ -158,6 +177,7 @@ export class SfxEffects {
     this.tails.clear();
     this.particles.clear();
     this.sparks.clear();
+    this.trails.clearAll();
   }
 
   get texturesLoading(): number {
@@ -178,6 +198,15 @@ export class SfxEffects {
     particleDraws: number;
     sparks: number;
     texturesLoading: number;
+    trails: {
+      live: number;
+      vertices: number;
+      movers: number[];
+      started: number;
+      noModel: number;
+      noForce: number;
+      noPath: number;
+    };
   } {
     return {
       projectiles: { ...this.projectiles.stats },
@@ -191,6 +220,12 @@ export class SfxEffects {
       particleDraws: this.particleGl.stats.draws,
       sparks: this.sparks.active,
       texturesLoading: this.texturesLoading,
+      trails: {
+        live: this.trails.count,
+        vertices: this.trailGl.stats.vertices,
+        movers: this.trails.movers(),
+        ...this.trails.stats,
+      },
     };
   }
 
@@ -198,6 +233,7 @@ export class SfxEffects {
     this.clear();
     this.tailGl.dispose();
     this.particleGl.dispose();
+    this.trailGl.dispose();
     for (const h of this.handles.values()) h.release();
     this.handles.clear();
   }

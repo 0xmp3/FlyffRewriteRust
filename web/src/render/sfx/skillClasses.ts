@@ -205,7 +205,7 @@ export interface ClassRow {
 export const CLASS_ROWS: readonly ClassRow[] = [
   {
     cls: 'CSfxPartsLinkShoulder',
-    impl: 'other',
+    impl: 'skill',
     ids: [
       XI_SETIEM_EFFECTHAND,
       XI_GEN_ITEM_SETITEM03,
@@ -490,6 +490,7 @@ define('CSfxSkillAssTampinghole', { behavior: BEHAVIORS.tampinghole });
 // hand links
 define('CSfxAllowPartsLink', { behavior: BEHAVIORS.handLink });
 define('CSfxPartsLinkBlade', { once: false, behavior: BEHAVIORS.bladeLink });
+define('CSfxPartsLinkShoulder', { once: false, behavior: BEHAVIORS.setLink });
 define('CSfxCollect', { once: false, behavior: BEHAVIORS.collect });
 // wings
 define('CSfxRotate', { once: false, behavior: BEHAVIORS.wingAngel });

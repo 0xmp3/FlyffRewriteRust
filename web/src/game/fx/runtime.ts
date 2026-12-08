@@ -17,6 +17,8 @@ export interface FxStats {
   hitSparks: number;
   /** The dust effects of the skid and drift events. */
   dust: number;
+  /** Sword trails asked of the renderer (a player's swing, `SwordTrail`). */
+  swordTrails: number;
   /** Requests dropped because the renderer did not exist yet. */
   noRenderer: number;
   // ---- render-audio-m7 (WP-REND-27)
@@ -59,6 +61,7 @@ export function fxRuntime(ctx: ClientContext): FxRuntime {
       spawnEffects: 0,
       hitSparks: 0,
       dust: 0,
+      swordTrails: 0,
       noRenderer: 0,
       bossHits: 0,
       bossCharges: 0,

@@ -10,7 +10,14 @@ import type { ClientFeatureConfig } from '../gen/config/clientFeatures';
 import { RenderCamera } from './camera';
 import { RenderDevice, type DeviceOptions } from './device';
 import { StubRenderFx, type RenderFx, type SfxHandle } from './fx';
-import { PARTS_LWEAPON, PARTS_RWEAPON } from '../gen/defs/neuz';
+import {
+  PARTS_CAP,
+  PARTS_FOOT,
+  PARTS_HAND,
+  PARTS_LWEAPON,
+  PARTS_RWEAPON,
+  PARTS_UPPER_BODY,
+} from '../gen/defs/neuz';
 import { XI_GEN_MOVEMARK01 } from '../gen/defs/obj';
 import { seededRandf } from './sfx/rng';
 import { SfxPrototypes, type SfxSource } from './sfx/SfxPrototypes';
@@ -23,6 +30,10 @@ import { COMMON_SFX } from './sfx/common';
 import { asProjectileView, asWaterMovers } from './sfx/views';
 import { WaterFx } from './sfx/waterFx';
 import { SfxEffects } from './sfx/Effects';
+import { splineTrail, trailColor } from './sfx/swordTrail';
+import { SetGlows, setLevel } from './sfx/setGlow';
+import { WeaponGlows, elementSfx, elementStrength, type GlowingWeapon } from './sfx/weaponGlow';
+import { attachLocalToWorld, asAttachView } from './sfx/attachPos';
 // ---- render-audio-m7 (WP-REND-27)
 import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
@@ -138,6 +149,14 @@ class RendererFx extends StubRenderFx {
   ) {
     super();
   }
+  /** Starts the sword trails of a swing (`WorldRenderer.startTrail`); set by the renderer. */
+  trailStart:
+    | ((
+        mover: number,
+        option: number,
+        sample: (grip: number, force: Float32Array) => ArrayLike<number> | undefined,
+      ) => void)
+    | null = null;
   // ---- render-audio-m7 (WP-REND-27)
   bossMeleeHit(attacker: number, target: number, state: number, hitCount: number): void {
     this.boss()?.meleeHit(attacker, target, state, hitCount);
@@ -184,6 +203,16 @@ class RendererFx extends StubRenderFx {
   }
   meleeSparks(attacker: number, option: number): void {
     this.effects()?.sparks.hit(attacker, option);
+  }
+  swordTrail(
+    mover: number,
+    option: number,
+    sample: (grip: number, force: Float32Array) => ArrayLike<number> | undefined,
+  ): void {
+    this.trailStart?.(mover, option, sample);
+  }
+  swordTrailClear(mover: number): void {
+    this.effects()?.trails.clear(mover);
   }
   skillYoyo(src: number, target: number, sfxId: number, hands: readonly (0 | 1)[]): void {
     this.effects()?.yoyo.launch(src, target, sfxId, hands);
@@ -328,6 +357,15 @@ export class WorldRenderer implements WorldRendererApi {
   private sfxGl: SfxRenderer | null = null;
   private sfxMeshesRef: SfxMeshes | null = null;
   private sfxEffectsRef: SfxEffects | null = null;
+  /** The element glows of the weapons (`CPartsFire`); built with the SFX system. */
+  private glowsRef: WeaponGlows | null = null;
+  /** The armour set glows (`setGlow.ts`). */
+  private setGlowsRef: SetGlows | null = null;
+  /** The force points of weapon models (three.js weapon space), by file; `null`: the model has none. */
+  private readonly forceOf = new Map<
+    string,
+    readonly [readonly [number, number, number], readonly [number, number, number]] | null
+  >();
   // ---- render-audio-m7 (WP-REND-27): the boss effects
   private bossRef: BossFx | null = null;
   private balloonsRef: EventBalloons | null = null;
@@ -377,6 +415,9 @@ export class WorldRenderer implements WorldRendererApi {
         this.paperingReq = req;
       },
     );
+    fx.trailStart = (mover, option, sample) => {
+      this.startTrail(mover, option, sample);
+    };
     this.fx = config.fxWrap ? config.fxWrap(fx) : fx;
     this.textureLoader = config.textureLoader ?? NO_TEXTURES;
     // world matrices are computed where an object is placed (`ModelInstance.setTransform`), not by a traversal of
@@ -1185,6 +1226,24 @@ export class WorldRenderer implements WorldRendererApi {
       ...(this.config.rand ? { rnd: this.config.rand } : {}),
     });
     this.sfxEffectsRef = effects;
+    this.glowsRef = new WeaponGlows({
+      create: (xi, pos) => system.create(xi, { pos }),
+      instance: (h) => system.instanceOf(h),
+      toWorld: (mover, mount, x, y, z, out) => {
+        const v = asAttachView(this.lastView);
+        return v !== null && attachLocalToWorld(v, mover, mount, x, y, z, out);
+      },
+      rand: this.config.rand ?? Math.random,
+    });
+    this.setGlowsRef = new SetGlows({
+      create: (xi, mover, pos) => system.create(xi, { pos, src: mover, nSec: -1 }),
+      remove: (h) => {
+        system.remove(h);
+      },
+      instance: (h) => system.instanceOf(h),
+      bonePos: (mover, bone, out) => this.sfxWorld.bonePos(mover, bone, [0, 0, 0], out),
+      handPos: (mover, hand, out) => this.sfxWorld.handPos(mover, hand, out),
+    });
     this.waterRef = new WaterFx({
       sfx: (xi, o) => {
         system.create(xi, o);
@@ -1234,6 +1293,43 @@ export class WorldRenderer implements WorldRendererApi {
   setSkillHooks(hooks: SkillFxHooks): void {
     this.skillHooks = hooks;
     if (this.sfxRef) this.sfxRef.hooks = hooks;
+  }
+
+  /**
+   * `MakeSWDForce` for each weapon of `mover` with sword-trail points (`force1.x != 0`, `force2.x != 0`): the sim's path of the swing
+   * on the weapon's grip, splined, in the colour of the weapon's +N. The weapon's model must be resident (it is drawn).
+   */
+  private startTrail(
+    mover: number,
+    option: number,
+    sample: (grip: number, force: Float32Array) => ArrayLike<number> | undefined,
+  ): void {
+    const effects = this.sfxEffectsRef;
+    const plan = this.moversRef?.visualOf(mover)?.currentPlan;
+    if (!effects || !plan) return;
+    const grips: Readonly<Record<string, number>> = { rh: 0, lh: 1, shield: 2, knuckle: 3 };
+    for (const slot of [PARTS_RWEAPON, PARTS_LWEAPON]) {
+      const el = plan.elements.find((e) => e.slot === slot);
+      if (!el?.file || el.hidden || el.mount === null) continue;
+      const grip = grips[el.mount];
+      if (grip === undefined) continue;
+      const stats = effects.trails.stats;
+      const model = this.models.get(el.file);
+      if (!model) {
+        stats.noModel++;
+        continue;
+      }
+      const [f1, f2] = model.force;
+      this.models.release(el.file);
+      if (!f1 || !f2 || f1[0] === 0 || f2[0] === 0) {
+        stats.noForce++;
+        continue;
+      }
+      const path = sample(grip, new Float32Array([f1[0], f1[1], f1[2], f2[0], f2[1], f2[2]]));
+      const verts = path ? splineTrail(path) : null;
+      if (verts) effects.trails.start(mover, slot, verts, trailColor(option));
+      else stats.noPath++;
+    }
   }
 
   /** The weapon element of a mover's hand (the yo-yo flights hide it and copy its model: `__YOYO_MODEL_FIX`). */
@@ -1288,9 +1384,74 @@ export class WorldRenderer implements WorldRendererApi {
     };
   }
 
+  /** The armour set level of every player in view (`GetSetItemClient`); only the players from +3. */
+  private setLevels(): Map<number, number> {
+    const out = new Map<number, number>();
+    const ents = this.lastEntities;
+    if (!ents?.forEach) return out;
+    ents.forEach(0, (r) => {
+      const vis = r.visual;
+      if (r.removed || vis?.kind !== 'player') return;
+      const level = setLevel(
+        [PARTS_UPPER_BODY, PARTS_HAND, PARTS_FOOT, PARTS_CAP].map((p) => vis.equip.get(p)?.option),
+      );
+      if (level >= 3) out.set(r.objId, level);
+    });
+    return out;
+  }
+
+  /** The weapons that glow with an element this frame (players only; `SetRenderPartsEffect`). */
+  private glowingWeapons(): GlowingWeapon[] {
+    const out: GlowingWeapon[] = [];
+    const ents = this.lastEntities;
+    if (!ents?.forEach) return out;
+    ents.forEach(0, (r) => {
+      const vis = r.visual;
+      if (r.removed || vis?.kind !== 'player') return;
+      const plan = this.moversRef?.visualOf(r.objId)?.currentPlan;
+      if (!plan) return;
+      for (const slot of [PARTS_RWEAPON, PARTS_LWEAPON]) {
+        const option = vis.equip.get(slot)?.option ?? 0;
+        const base = elementSfx((option >>> 16) & 0xff);
+        if (base === null) continue;
+        const el = plan.elements.find((e) => e.slot === slot);
+        if (!el?.file || el.hidden || el.mount === null || el.mount === 'wing') continue;
+        let force = this.forceOf.get(el.file);
+        if (force === undefined) {
+          const model = this.models.get(el.file);
+          if (!model) continue;
+          const [a, b] = model.force;
+          this.models.release(el.file);
+          // the file's points are left-handed: the weapon space of the attach records is three.js (`z` negated)
+          force =
+            a && b && a[0] !== 0 && b[0] !== 0
+              ? [
+                  [a[0], a[1], -a[2]],
+                  [b[0], b[1], -b[2]],
+                ]
+              : null;
+          this.forceOf.set(el.file, force);
+        }
+        if (!force) continue;
+        out.push({
+          mover: r.objId,
+          slot,
+          mount: el.mount,
+          f1: force[0],
+          f2: force[1],
+          xi: base + elementStrength((option >>> 24) & 0xff),
+        });
+      }
+    });
+    return out;
+  }
+
   private updateSfx(frame: FrameInput): void {
     const sys = this.sfxRef;
     if (!sys) return;
+    this.glowsRef?.frame(this.glowingWeapons());
+    const world = this.sfxWorld.set(frame);
+    this.setGlowsRef?.frame(this.setLevels());
     const rig = this.cameraRig;
     this.sfxEffectsRef?.update({
       view: asProjectileView(frame.view),
@@ -1302,7 +1463,7 @@ export class WorldRenderer implements WorldRendererApi {
       cameraPos: frame.camera.pos,
       frustum: rig.frustum,
       invViewRot: rig.invViewRotLH,
-      world: this.sfxWorld.set(frame),
+      world,
     });
   }
 
@@ -1348,6 +1509,8 @@ export class WorldRenderer implements WorldRendererApi {
       meshes: this.sfxMeshesRef?.stats ?? null,
       meshesLoading: this.sfxMeshesRef?.stats.loading ?? 0,
       effects: this.sfxEffectsRef?.probe() ?? null,
+      glows: this.glowsRef ? { ...this.glowsRef.stats } : null,
+      setGlows: this.setGlowsRef ? { ...this.setGlowsRef.stats } : null,
     };
   }
 

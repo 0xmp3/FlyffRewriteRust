@@ -210,6 +210,16 @@ const bladeLink: SfxBehavior = {
   afterModel: (_inst, _host, finished) => (finished ? 'spent' : undefined),
 };
 
+/**
+ * `CSfxPartsLinkShoulder` (the armour set glow, `setGlow.ts`): loops (`CreateSfx(..., -1)`) until the mover is gone; the set glow
+ * driver places it on its bone every frame and removes it when the set level changes.
+ */
+const setLink: SfxBehavior = {
+  ownLifetime: true,
+  tick: (inst, host) => (srcAlive(inst, host) ? undefined : 'end'),
+  afterModel: (_inst, _host, finished) => (finished ? 'restart' : undefined),
+};
+
 /** `CSfxCollect` (the old collecting): at the tool in the right hand, looping, until the player leaves `OBJSTA_COLLECT`. */
 const collect: SfxBehavior = {
   ownLifetime: true,
@@ -428,6 +438,7 @@ export const BEHAVIORS = {
   tampinghole,
   handLink,
   bladeLink,
+  setLink,
   collect,
   wingAngel,
   stretching01,

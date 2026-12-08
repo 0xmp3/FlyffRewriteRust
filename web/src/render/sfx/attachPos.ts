@@ -67,6 +67,52 @@ function toWorldLh(
   out[2] = -(g(8) * x + g(9) * y + g(10) * z + g(11));
 }
 
+/**
+ * A point of mover `id`'s model space (three.js convention) in the three.js world (the mover's current world matrix; the sword trail,
+ * `CSwordForce::Draw` with `mWorld`); `false` when the mover is not in the view.
+ */
+export function modelToWorldThree(
+  view: AttachView,
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+  out: V3,
+): boolean {
+  const i = view.indexOf?.(id) ?? -1;
+  const m = view.movers;
+  if (i < 0 || !m) return false;
+  toWorldLh(m, i * STRIDE, x, y, z, out);
+  out[2] = -out[2];
+  return true;
+}
+
+/**
+ * A point of a weapon's own space (three.js convention) on attachment `point` of mover `id`, in the world (LH): `grip x point`, then the
+ * mover's world matrix (`CModelObject::CreateParticle`'s `m1 * mWorld`); `false` without an attachment record.
+ */
+export function attachLocalToWorld(
+  view: AttachView,
+  id: number,
+  point: keyof typeof ATTACH_AT,
+  x: number,
+  y: number,
+  z: number,
+  out: V3,
+): boolean {
+  const { mover, attach } = attachBase(view, id);
+  const a = view.attach;
+  const m = view.movers;
+  if (mover < 0 || !a || !m) return false;
+  const b = attach + ATTACH_AT[point];
+  const g = (k: number): number => a[b + k] ?? 0;
+  const mx = g(0) * x + g(1) * y + g(2) * z + g(3);
+  const my = g(4) * x + g(5) * y + g(6) * z + g(7);
+  const mz = g(8) * x + g(9) * y + g(10) * z + g(11);
+  toWorldLh(m, mover, mx, my, mz, out);
+  return true;
+}
+
 /** The hand of mover `id` (0 = right, 1 = left) in the world (LH) into `out`; `false` without an attachment record. */
 export function handWorldPos(view: AttachView, id: number, hand: 0 | 1, out: V3): boolean {
   const { mover, attach } = attachBase(view, id);

@@ -51,6 +51,7 @@ export interface SimWorldOptionalExports {
   blink_point?(v: Float32Array): ArrayLike<number>;
   target_check?(target: number, range: number, coneCos: number): number;
   range_point?(id: number, x: number, y: number, z: number, r: number): boolean;
+  sample_force_path?(id: number, grip: number, hit_slow: number, force: Float32Array): Float32Array;
 }
 
 /** The wasm `SimWorld` object as the bridge uses it. */
@@ -544,6 +545,18 @@ export class SimBridgeImpl implements SimBridge {
       id: floatBits(out[6] ?? 0),
       normal: [out[7] ?? 0, out[8] ?? 0, out[9] ?? 0],
     };
+  }
+
+  forcePath(
+    id: number,
+    grip: number,
+    hitSlow: boolean,
+    force: Float32Array,
+  ): Float32Array | undefined {
+    if (!this.has('sample_force_path')) return undefined;
+    return this.query('sample_force_path', () =>
+      this.sim.sample_force_path?.(id, grip, hitSlow ? 1 : 0, force),
+    );
   }
 
   landHeight(x: number, z: number): number | undefined {

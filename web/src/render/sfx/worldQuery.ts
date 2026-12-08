@@ -7,6 +7,7 @@ import {
   asAttachView,
   eventWorldPos,
   handWorldPos,
+  modelToWorldThree,
   moverRadius,
   moverScale,
   type AttachView,
@@ -75,6 +76,11 @@ export class FrameWorld implements WorldQuery {
 
   handPos(id: number, hand: 0 | 1, out: V3): boolean {
     return this.attach !== null && handWorldPos(this.attach, id, hand, out);
+  }
+
+  /** A model-space point (three.js) of mover `id` in the three.js world (the sword trails). */
+  modelToWorld(id: number, x: number, y: number, z: number, out: V3): boolean {
+    return this.attach !== null && modelToWorldThree(this.attach, id, x, y, z, out);
   }
 
   eventPos(id: number, index: number, out: V3): boolean {

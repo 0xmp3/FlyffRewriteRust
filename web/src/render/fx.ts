@@ -56,6 +56,18 @@ export interface RenderFx {
    */
   meleeSparks?(attacker: ObjId, option: number): void;
   /**
+   * The sword trail of a player's swing (`MakeSWDForce`, `CSwordForce`): `option` is the upgrade level of the weapon (the colour),
+   * `sample(grip, force)` the sim's path of the swing for the weapon on `grip` (0 RH, 1 LH, 2 SHIELD, 3 KNUCKLE) with the weapon's
+   * `force1` / `force2` (`[n, e1 x,y,z, e2 x,y,z, ...]`, model space). Optional.
+   */
+  swordTrail?(
+    mover: ObjId,
+    option: number,
+    sample: (grip: number, force: Float32Array) => ArrayLike<number> | undefined,
+  ): void;
+  /** A motion without `MOP_SWDFORCE`: the mover's trails end. */
+  swordTrailClear?(mover: ObjId): void;
+  /**
    * `SpawnItem` outside the join batch (Plan/41 11.9): the item DROPPED, it bounces when it lands near the ground; the items of the
    * join batch do not. Optional: a renderer without ground items does not have it.
    */
