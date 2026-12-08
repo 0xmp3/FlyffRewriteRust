@@ -217,6 +217,8 @@ pub struct ItemRow {
     pub use_motion: u32,
     /// `dwFFuelReMax`.
     pub f_fuel_re_max: i32,
+    /// `dwSkillReady` of a usable item: its cooldown in milliseconds (food 2,500, pills 10,000; 0: none).
+    pub skill_ready: u32,
 }
 
 /// Counters of the shared fetches.
@@ -626,6 +628,7 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
     let sex_col = c("item_sex").ok();
     let handed_col = c("handed").ok();
     let rare_col = c("item_rare").ok();
+    let ready_col = c("skill_ready").ok();
     // `NULL_ID` as the bundle carries it
     let opt = |v: u32| (v != u32::MAX).then_some(v);
     // the first element of an array cell
@@ -676,6 +679,10 @@ fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
             f_fuel_re_max: g(fuel_max)
                 .as_i64()
                 .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(0),
+            skill_ready: ready_col
+                .map(|i| u32_of(g(i)))
+                .filter(|v| *v != u32::MAX)
                 .unwrap_or(0),
         };
         out.insert(row.id, row);

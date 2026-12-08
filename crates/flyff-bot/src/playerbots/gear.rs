@@ -51,13 +51,39 @@ pub fn heal_count(b: &Bot) -> i64 {
     heals(b).iter().map(|(_, _, n)| n).sum()
 }
 
-/// The heal for `missing` HP: the smallest that restores all of it, else the biggest.
+/// A heal smaller than this share of the bot's HP does not count as food worth carrying ([`useful_heal_count`]; session 45: bots
+/// of 70+ kept Lollipops of 70 HP, 1-3 % of their HP, and so never went for more).
+pub const USEFUL_HEAL_SHARE: f32 = 0.1;
+
+/// The heals in the bag that restore at least [`USEFUL_HEAL_SHARE`] of `hp_max`.
+pub fn useful_heal_count(b: &Bot, hp_max: i32) -> i64 {
+    let least = (hp_max as f32 * USEFUL_HEAL_SHARE) as i32;
+    heals(b)
+        .iter()
+        .filter(|(_, hp, _)| *hp >= least)
+        .map(|(_, _, n)| n)
+        .sum()
+}
+
+/// The heal for `missing` HP of those whose cooldown is ready (food and pills have their own, 2.5 and 10 s): the smallest that
+/// restores all of it, else the biggest.
 pub fn heal_for(b: &Bot, missing: i32) -> Option<u32> {
-    let h = heals(b);
+    let h: Vec<(u32, i32, i64)> = heals(b)
+        .into_iter()
+        .filter(|(o, _, _)| b.items.get(*o).is_some_and(|it| b.item_ready(it.item_id())))
+        .collect();
     h.iter()
         .find(|(_, hp, _)| *hp >= missing)
         .or_else(|| h.last())
         .map(|(o, _, _)| *o)
+}
+
+/// Frames until some heal in the bag is ready (`None`: no heal).
+pub fn heal_wait(b: &Bot) -> Option<u64> {
+    heals(b)
+        .iter()
+        .filter_map(|(o, _, _)| b.items.get(*o).map(|it| b.item_wait(it.item_id())))
+        .min()
 }
 
 /// MP or FP: what a drink restores (the user, 2026-12-06: "bots need refreshers (mp and fp consumables) otherwise they will just

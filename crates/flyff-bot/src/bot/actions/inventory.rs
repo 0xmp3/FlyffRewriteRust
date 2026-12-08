@@ -77,11 +77,43 @@ impl Bot {
     /// `DoUseItem{item}`: uses an item (food, potion) or toggles the equipment of a wearable one.
     pub async fn use_item(&mut self, obj_id: u32) -> Result<(), BotError> {
         self.step("use_item");
+        if let Some(item) = self.items.get(obj_id).map(|i| i.item_id())
+            && let Some((group, ms)) = self.cooldown_of(item)
+            && self.item_ready(item)
+        {
+            // BOUNDS: the group is 0 or 1
+            self.item_ready_at[group] = self.frame() + u64::from(ms) * 60 / 1000;
+        }
         self.send(pb::DoUseItem {
             data: item_data(obj_id),
             target: NULL_ID,
             part: -1,
         });
         self.run_frames(SETTLE_FRAMES).await
+    }
+
+    /// The cooldown group of an item (0 food, 1 pills: `CooldownGroup` 1 and 2) and its time in milliseconds; `None`: none.
+    pub fn cooldown_of(&self, item_id: u32) -> Option<(usize, u32)> {
+        let row = self.shared.item(item_id)?;
+        (row.kind2 == flyff_common::defs::itemkind::IK2_FOOD && row.skill_ready > 0).then(|| {
+            (
+                usize::from(row.kind3 == flyff_common::defs::itemkind::IK3_PILL),
+                row.skill_ready,
+            )
+        })
+    }
+
+    /// Whether the item's cooldown group is ready (as the bot counts it).
+    pub fn item_ready(&self, item_id: u32) -> bool {
+        self.cooldown_of(item_id)
+            // BOUNDS: the group is 0 or 1
+            .is_none_or(|(g, _)| self.frame() >= self.item_ready_at[g])
+    }
+
+    /// Frames until the item's cooldown group is ready (0: now).
+    pub fn item_wait(&self, item_id: u32) -> u64 {
+        self.cooldown_of(item_id)
+            // BOUNDS: the group is 0 or 1
+            .map_or(0, |(g, _)| self.item_ready_at[g].saturating_sub(self.frame()))
     }
 }

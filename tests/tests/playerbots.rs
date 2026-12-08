@@ -830,7 +830,10 @@ fn level_sweep() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(1.0);
     let log_path =
-        std::env::var("FLYFF_SWEEP_LOG").unwrap_or_else(|_| "target/level_sweep.log".to_owned());
+        // the test runs in `tests/`: the workspace's `target/` is one up (a relative `target/` failed to open, session 45)
+        std::env::var("FLYFF_SWEEP_LOG").unwrap_or_else(|_| {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../target/level_sweep.log").to_owned()
+        });
     let file = std::fs::File::create(&log_path).unwrap();
     let filter = tracing_subscriber::filter::Targets::new()
         .with_default(tracing::Level::WARN)
@@ -1088,6 +1091,45 @@ fn level_sweep() {
         .filter(|(_, e)| e.ground.is_none())
         .map(|(i, e)| (*i, e.level))
         .collect();
+    // survivability (session 45): what each bot of 50+ carries to eat after its last fight, what it ate in its fights, its deaths
+    println!(
+        "food at 50+: index archetype level | hp_max | heals carried, biggest heal (% of hp) | fights meals deaths"
+    );
+    let mut food_bands: BTreeMap<u32, (u32, i64, u64, u64, u64, u32)> = Default::default();
+    for (i, t) in &tally {
+        if t.level < 50 {
+            continue;
+        }
+        println!(
+            "  {i:4} {:12} {:3} | {:6} | {:3} x {:5} ({:3.0} %) | {:4} {:4} {:3}",
+            t.archetype
+                .map_or_else(|| "?".to_owned(), |a| format!("{a:?}")),
+            t.level,
+            t.hp_max,
+            t.heals,
+            t.heal_hp,
+            f64::from(t.heal_hp) * 100.0 / f64::from(t.hp_max.max(1)),
+            t.fights,
+            t.meals,
+            t.deaths
+        );
+        let e = food_bands.entry(t.level / 10 * 10).or_default();
+        e.0 += 1;
+        e.1 += t.heals;
+        e.2 += t.fights;
+        e.3 += t.meals;
+        e.4 += t.deaths;
+        e.5 += u32::from(t.heals == 0);
+    }
+    println!(
+        "food by ten of levels (bots, mean heals carried, fights, meals, deaths, bots with no heal):"
+    );
+    for (l, (n, heals, fights, meals, deaths, none)) in &food_bands {
+        println!(
+            "  {l:3} {n:2} {:6.1} {fights:5} {meals:5} {deaths:4} {none:3}",
+            *heals as f64 / f64::from((*n).max(1))
+        );
+    }
     println!("bots without a ground (index, level): {no_ground:?}");
     // the levels by tens, at the start (the spread) and at the end (the database)
     let tens = |levels: &mut dyn Iterator<Item = u32>| {

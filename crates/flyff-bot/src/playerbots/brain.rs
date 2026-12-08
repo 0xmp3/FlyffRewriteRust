@@ -119,6 +119,14 @@ pub struct Tally {
     pub frames: u64,
     /// Its deaths (the level-sweep's deaths by class; session 44).
     pub deaths: u64,
+    /// Heals eaten (or self-heals cast) inside its fights (session 45, survivability).
+    pub meals: u64,
+    /// After its last fight: the heals in its bag, the biggest one's HP and its most HP.
+    pub heals: i64,
+    /// ... the biggest heal's HP.
+    pub heal_hp: i32,
+    /// ... its most HP.
+    pub hp_max: i32,
 }
 
 /// A fight that ended stuck or timed out ([`BrainStats::failed_fights`]).
@@ -469,6 +477,8 @@ pub struct BrainStats {
     pub kits: AtomicU64,
     /// ...
     pub kit_pieces: AtomicU64,
+    /// Pills granted with the kit ([`super::kit::kit_heal`]).
+    pub kit_heals: AtomicU64,
     /// Fashion pieces granted ([`super::fashion`]).
     pub fashion_pieces: AtomicU64,
     /// Fashion pieces put on.
@@ -1096,6 +1106,11 @@ pub async fn grind(
         {
             let in_party = super::party::in_party(b);
             shop_look = b.frame() + SHOP_LOOK_FRAMES;
+            // the kit's pills, again now and then (the most HP seen grows after a raise: the right pill comes later)
+            if w.kit_level > 0 && level >= w.kit_level && !v.dead && !kit_pills(b).is_empty() {
+                let job = u32::try_from(b.skills().job).unwrap_or(0);
+                grant_kit(b, sa, &p, job, level, w.kit_level, stats).await?;
+            }
             let me = super::shop::Me {
                 level,
                 sex: b.config().character.sex,
@@ -1661,15 +1676,20 @@ async fn grant_kit(
     let missing = super::kit::missing(b, &kit, job, p.archetype);
     let gold = u64::try_from(b.items.gold()).unwrap_or(0);
     let top_up = kit.gold.saturating_sub(gold);
-    if missing.is_empty() && top_up == 0 {
+    let pills = if kit.pieces.is_empty() {
+        Vec::new()
+    } else {
+        kit_pills(b)
+    };
+    if missing.is_empty() && top_up == 0 && pills.is_empty() {
         return Ok(());
     }
-    if b.items.empty_slots() < missing.len() {
+    if b.items.empty_slots() < missing.len() + pills.len() {
         tracing::debug!(target: "playerbots", "{}: no room for its kit ({} pieces)", b.me().name, missing.len());
         return Ok(());
     }
     let name = b.me().name.clone();
-    let call = super::kit::grant(sa.addr, &sa.token, me, &name, &missing, top_up);
+    let call = super::kit::grant(sa.addr, &sa.token, me, &name, &missing, &pills, top_up);
     tokio::pin!(call);
     for _ in 0..1500 {
         tokio::select! {
@@ -1677,6 +1697,7 @@ async fn grant_kit(
                 match r {
                     Ok(()) => {
                         stats.kits.fetch_add(u64::from(!missing.is_empty()), Ordering::Relaxed);
+                        stats.kit_heals.fetch_add(pills.iter().map(|(_, n)| u64::from(*n)).sum(), Ordering::Relaxed);
                         stats.kit_pieces.fetch_add(missing.len() as u64, Ordering::Relaxed);
                         tracing::debug!(target: "playerbots", "{name}: kit of level {level}: {} pieces, {top_up} penya", missing.len());
                     }
@@ -1716,6 +1737,7 @@ async fn grant_look(
         me,
         &name,
         &missing,
+        &[],
         0,
         "fashion",
         "playerbot: its fashion",
@@ -1737,6 +1759,31 @@ async fn grant_look(
         }
     }
     Ok(())
+}
+
+/// The pills of the bot's kit it should be granted (session 45): the bag topped up to [`super::kit::KIT_HEALS`] heals of a third
+/// of its HP ([`super::kit::kit_heal`]) when it has fewer than half of them; empty otherwise. The HP is the most the bot has
+/// seen: right after a raise it can be low, and a later look (every [`SHOP_LOOK_FRAMES`]) brings the bigger pill.
+fn kit_pills(b: &Bot) -> Vec<(u32, u32)> {
+    let hp_max = b.fight().vitals.hp_max_seen;
+    let useful = super::gear::heals(b)
+        .iter()
+        .filter(|(_, hp, _)| *hp >= hp_max / 3)
+        .map(|(_, _, n)| n)
+        .sum::<i64>();
+    if hp_max <= 0 || useful >= super::kit::KIT_HEALS / 2 {
+        return Vec::new();
+    }
+    let rows: Vec<&crate::bot::assets::ItemRow> = b.shared.items().collect();
+    super::kit::kit_heal(&rows, hp_max)
+        .map(|id| {
+            (
+                id,
+                u32::try_from(super::kit::KIT_HEALS - useful).unwrap_or(0),
+            )
+        })
+        .into_iter()
+        .collect()
 }
 
 /// Frames before gear the server did not put on is tried again (2 minutes).
@@ -1877,10 +1924,26 @@ async fn fight(
     let mut swings = 0u64;
     let mut frames = 0u64;
     let mut sips = 0;
+    // every heal on its cooldown (a pill's 10 s with only pills in the bag): it fights on until this frame, then eats (session 45:
+    // standing still for the cooldown cost more deaths at 70+ than it saved)
+    let mut hold_until = 0u64;
+    let within = opts.within;
     loop {
+        let holding = b.frame() < hold_until;
         let food =
             (heal.is_some() || super::gear::heal_count(b) > 0) && meals < MAX_MEALS_PER_FIGHT;
-        opts.stop_at_hp = if food { Some(eat_at) } else { break_at };
+        opts.stop_at_hp = if holding {
+            None
+        } else if food {
+            Some(eat_at)
+        } else {
+            break_at
+        };
+        opts.within = if holding {
+            Duration::from_millis((hold_until - b.frame()) * 1000 / 60)
+        } else {
+            within
+        };
         // a caster drinks in the fight too: one fight of bolts empties the bar (measured: 113 drinks between fights and still dry)
         let mp_max = b.fight().vitals.mp_max_seen;
         opts.stop_at_mp = (opts.caster
@@ -1901,16 +1964,28 @@ async fn fight(
             pos = out.last_pos;
             continue;
         }
+        if holding && out.timed_out && !out.killed && !out.died {
+            pos = out.last_pos;
+            continue;
+        }
         if !(out.retreated && food) {
             break;
         }
-        meals += 1;
         // an Assist casts Heal on itself; the others (and a refused Heal) eat
         if let Some(h) = heal
             && b.use_skill_on_self(h).await?.accepted()
         {
+            meals += 1;
             bump(&stats.skill_casts);
         } else {
+            if super::gear::heal_for(b, 0).is_none()
+                && let Some(w) = super::gear::heal_wait(b)
+            {
+                hold_until = b.frame() + w + 1;
+                pos = out.last_pos;
+                continue;
+            }
+            meals += 1;
             let hp = b.fight().vitals.hp.unwrap_or(hp_max);
             if let Some(obj) = super::gear::heal_for(b, hp_max - hp) {
                 b.use_item(obj).await?;
@@ -2022,6 +2097,11 @@ async fn fight(
             e.misses += misses;
             e.damage += damage;
             e.frames += frames;
+            e.meals += u64::from(meals);
+            let h = super::gear::heals(b);
+            e.heals = h.iter().map(|(_, _, n)| n).sum();
+            e.heal_hp = h.last().map_or(0, |(_, hp, _)| *hp);
+            e.hp_max = hp_max;
         }
     }
     if out.stuck {

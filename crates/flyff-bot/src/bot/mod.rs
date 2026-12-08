@@ -529,6 +529,9 @@ pub struct Bot {
     pub(crate) npc_pos: (u32, Option<Vec3>),
     /// `ResurrectionMessage` offers received (a priest offers to resurrect the dead bot).
     pub(crate) resurrection_offers: u32,
+    /// The frames from which food and pills may be used again (the server's cooldown groups 1 and 2, `CooltimeMgr`), set by
+    /// [`Bot::use_item`] (session 45: a pill tried again within its 10 s was refused unseen).
+    pub(crate) item_ready_at: [u64; 2],
     pub(crate) buffs: buffs::BuffMirror,
     pub(crate) skills: skills::SkillMirror,
     pub(crate) dst: skills::DstLedger,
@@ -667,6 +670,7 @@ impl Bot {
             shop: shopwin::ShopWindow::default(),
             npc_pos: (0, None),
             resurrection_offers: 0,
+            item_ready_at: [0; 2],
             buffs: buffs::BuffMirror::default(),
             skills: skills::SkillMirror::default(),
             dst: skills::DstLedger::default(),

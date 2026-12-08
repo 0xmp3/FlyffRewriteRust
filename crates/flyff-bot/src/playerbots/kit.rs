@@ -21,6 +21,32 @@ use flyff_common::defs::itemkind::{
     IK1_WEAPON, IK3_EARRING, IK3_NECKLACE, IK3_RING, IK3_SHIELD, IK3_SOCKETCARD, IK3_SUIT,
 };
 
+/// The heals a kit tops the bag up to ([`kit_heal`]; session 45, the user: "they'd have to spawn with it at 70+").
+pub const KIT_HEALS: i64 = 20;
+
+/// The pill of a bot with `hp_max` HP (session 45): of the pills the 2006 shops sell (`IK3_PILL` with a price: Yellow 1,200,
+/// Blue 2,000, Red 3,600, Gold 6,000 HP; Tandy and Ciel in Darkon sell Gold), the smallest that restores a third of its HP, else
+/// the biggest.
+pub fn kit_heal(items: &[&ItemRow], hp_max: i32) -> Option<u32> {
+    let mut pills: Vec<&ItemRow> = items
+        .iter()
+        .copied()
+        .filter(|r| {
+            r.kind2 == flyff_common::defs::itemkind::IK2_FOOD
+                && r.kind3 == flyff_common::defs::itemkind::IK3_PILL
+                && r.hp_recovery > 0
+                && r.cost > 1
+                && r.cost != u32::MAX
+        })
+        .collect();
+    pills.sort_by_key(|r| (r.hp_recovery, r.id));
+    pills
+        .iter()
+        .find(|r| r.hp_recovery >= hp_max / 3)
+        .or_else(|| pills.last())
+        .map(|r| r.id)
+}
+
 /// The level the kit starts at by default (`bots.kit_level`).
 pub const KIT_LEVEL: u32 = 70;
 
@@ -270,13 +296,15 @@ pub fn missing(b: &Bot, kit: &Kit, job: u32, a: Archetype) -> Vec<Piece> {
     out
 }
 
-/// The admin grant of `pieces` and the penya up to `gold` for `character` (named `name`).
+/// The admin grant of `pieces`, the stacks `stacks` (`(item, count)`: the kit's pills) and the penya up to `gold` for
+/// `character` (named `name`).
 pub async fn grant(
     addr: std::net::SocketAddr,
     token: &str,
     character: u32,
     name: &str,
     pieces: &[Piece],
+    stacks: &[(u32, u32)],
     gold: u64,
 ) -> anyhow::Result<()> {
     grant_as(
@@ -285,6 +313,7 @@ pub async fn grant(
         character,
         name,
         pieces,
+        stacks,
         gold,
         "kit",
         "playerbot: the kit of its level",
@@ -300,11 +329,12 @@ pub async fn grant_as(
     character: u32,
     name: &str,
     pieces: &[Piece],
+    stacks: &[(u32, u32)],
     gold: u64,
     what: &str,
     reason: &str,
 ) -> anyhow::Result<()> {
-    let items: Vec<serde_json::Value> = pieces
+    let mut items: Vec<serde_json::Value> = pieces
         .iter()
         .map(|p| {
             let mut v = serde_json::json!({
@@ -318,6 +348,9 @@ pub async fn grant_as(
             v
         })
         .collect();
+    items.extend(stacks.iter().map(|(item, count)| {
+        serde_json::json!({ "item_id": item, "count": count, "upgrade": 0, "element_level": 0, "keep_until": "item" })
+    }));
     let body = serde_json::json!({
         "body": {
             "recipients": { "characters": [character] },

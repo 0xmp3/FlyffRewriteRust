@@ -64,6 +64,13 @@ fn every_class_has_a_kit_from_the_2006_data() {
             .collect();
         let shared = Arc::clone(&b.shared);
         let name = |id: u32| shared.item(id).map_or_else(String::new, |r| r.name.clone());
+        // the kit's pill (session 45): the smallest sold pill of a third of the HP, else the biggest; all four are sold
+        for (hp, want) in [(3000, "Yellow Pill"), (5000, "Blue Pill"), (7700, "Red Pill"), (20_000, "Gold Pill")] {
+            let got = kit::kit_heal(&rows, hp).map(name);
+            ensure!(got.as_deref() == Some(want), "{hp} hp: {got:?}");
+            let id = kit::kit_heal(&rows, hp).unwrap();
+            ensure!(sold.contains(&id), "{want} is not sold");
+        }
         for a in Archetype::ALL {
             for sex in [0, 1] {
                 for level in [70u32, 86, 100, 120] {
@@ -239,6 +246,18 @@ fn a_knight_of_75_gets_and_wears_its_kit() {
             "kits granted: {}",
             stats.kits.load(Ordering::Relaxed)
         );
+        // the pills of its HP (session 45): the bag topped up to KIT_HEALS heals that count
+        let hp_max = b.fight().vitals.hp_max_seen;
+        println!(
+            "pills granted {}, heals that count {} (hp {hp_max})",
+            stats.kit_heals.load(Ordering::Relaxed),
+            gear::useful_heal_count(&b, hp_max)
+        );
+        ensure!(
+            stats.kit_heals.load(Ordering::Relaxed) > 0
+                && gear::useful_heal_count(&b, hp_max) >= kit::KIT_HEALS / 2,
+            "no pills"
+        );
         let w = b.items().equipped_at(gear::PARTS_RWEAPON).unwrap();
         ensure!(
             w.elem.ability_option == 6,
@@ -300,7 +319,11 @@ fn a_better_drop_is_worn_a_worse_one_is_not() {
         let k = kit::kit(&rows, &p, job, 70, 1, 70);
         let me = b.me().id_player;
         let name = b.me().name.clone();
-        granted(&mut b, kit::grant(addr, &token, me, &name, &k.pieces, 0)).await?;
+        granted(
+            &mut b,
+            kit::grant(addr, &token, me, &name, &k.pieces, &[], 0),
+        )
+        .await?;
         b.run_frames(120).await?;
         let wear =
             |b: &flyff_bot::bot::Bot| gear::upgrades(b, 80, sex, job, Archetype::Knight, &[]);
@@ -365,11 +388,19 @@ fn a_better_drop_is_worn_a_worse_one_is_not() {
             })
             .expect("no upgrade below +6 beats the worn suit");
         println!("the set of 80 beats the worn +6 suit from +{low}");
-        granted(&mut b, kit::grant(addr, &token, me, &name, &[drop(low)], 0)).await?;
+        granted(
+            &mut b,
+            kit::grant(addr, &token, me, &name, &[drop(low)], &[], 0),
+        )
+        .await?;
         b.run_frames(120).await?;
         ensure!(wear(&b).is_empty(), "the +{low} suit would be put on");
         // a +7 one: worn
-        granted(&mut b, kit::grant(addr, &token, me, &name, &[drop(7)], 0)).await?;
+        granted(
+            &mut b,
+            kit::grant(addr, &token, me, &name, &[drop(7)], &[], 0),
+        )
+        .await?;
         b.run_frames(120).await?;
         for obj in wear(&b) {
             b.equip(obj).await?;
@@ -453,6 +484,25 @@ fn a_billposter_keeps_its_shield_through_its_cheers() {
             && !(stats.buffs_cast.load(Ordering::Relaxed) >= 2
                 && stats.kills.load(Ordering::Relaxed) >= 2)
         {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                grind(&mut b, 0, p, &wits, &stop, &none),
+            )
+            .await;
+        }
+        // the timeout above can cancel the brain in the middle of its cheers (the stick in hand): the next fight puts the
+        // fighting weapon and the shield back (`fight`, "a stick still in hand from an earlier swap"), so it gets a few more
+        // rounds until it has (session 45: pills and cooldown waits shifted the timing, and 1 run in 3 ended mid-cheer)
+        let stick_in_hand = |b: &flyff_bot::bot::Bot| {
+            b.items()
+                .equipped_at(gear::PARTS_RWEAPON)
+                .and_then(|it| b.shared.item(it.item_id()))
+                .is_some_and(|r| r.name.contains("Stick"))
+        };
+        for _ in 0..6 {
+            if !stick_in_hand(&b) {
+                break;
+            }
             let _ = tokio::time::timeout(
                 Duration::from_secs(5),
                 grind(&mut b, 0, p, &wits, &stop, &none),
@@ -584,6 +634,69 @@ fn a_bot_of_100_wears_its_fashion() {
             "granted {} for a look of {}",
             stats.fashion_pieces.load(Ordering::Relaxed),
             look.len()
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Food and pills have their own cooldowns (2.5 s and 10 s, `CooltimeMgr` groups 1 and 2; session 45): the bot's mirror of them
+/// matches the server's (a pill used again at once is refused: the stack stays; after the wait it is taken), and its heal choice
+/// takes the food while the pill waits.
+#[test]
+fn heals_follow_the_food_and_pill_cooldowns() {
+    const BLUE_PILL: u32 = 2894;
+    const STAR_CANDY: u32 = 2830;
+    run_test(120, async {
+        let rig = Rig::v6(1, 1).await?;
+        let mut b = rig.bot(0).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level JOB_KNIGHT 75", 30).await?;
+        let (addr, token) = (rig.addr(), rig.server.admin_token()?);
+        let (me, name) = (b.me().id_player, b.me().name.clone());
+        granted(
+            &mut b,
+            kit::grant(
+                addr,
+                &token,
+                me,
+                &name,
+                &[],
+                &[(BLUE_PILL, 3), (STAR_CANDY, 3)],
+                0,
+            ),
+        )
+        .await?;
+        b.run_frames(30).await?;
+        let count = |b: &flyff_bot::bot::Bot, id: u32| b.items().count_of(id);
+        let obj = |b: &flyff_bot::bot::Bot, id: u32| b.items().find(id).unwrap().obj_id();
+        ensure!(
+            count(&b, BLUE_PILL) == 3 && count(&b, STAR_CANDY) == 3,
+            "not granted"
+        );
+        b.use_item(obj(&b, BLUE_PILL)).await?;
+        ensure!(count(&b, BLUE_PILL) == 2, "the first pill was not taken");
+        ensure!(
+            !b.item_ready(BLUE_PILL) && b.item_ready(STAR_CANDY),
+            "the bot's cooldowns"
+        );
+        // the choice for a big wound: the candy, the pill waits
+        let pick = gear::heal_for(&b, 5000).and_then(|o| b.items().get(o).map(|i| i.item_id()));
+        ensure!(pick == Some(STAR_CANDY), "picked {pick:?}");
+        // the server agrees: a pill again at once is refused
+        b.use_item(obj(&b, BLUE_PILL)).await?;
+        ensure!(
+            count(&b, BLUE_PILL) == 2,
+            "the server took a pill within its cooldown"
+        );
+        let wait = b.item_wait(BLUE_PILL);
+        println!("pill ready in {wait} frames");
+        b.run_frames(wait + 10).await?;
+        b.use_item(obj(&b, BLUE_PILL)).await?;
+        ensure!(
+            count(&b, BLUE_PILL) == 1,
+            "the pill was refused after its cooldown"
         );
         Ok(())
     })

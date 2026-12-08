@@ -417,7 +417,7 @@ pub fn due(b: &Bot, me: Me, table: &ShopTable, last: Option<u64>, in_party: bool
     if !in_party && free_slots(b) < BAG_LOW && !junk(b, me, true).is_empty() {
         return Some(Why::Bag);
     }
-    if gear::heal_count(b) < FOOD_LOW
+    if gear::useful_heal_count(b, me.hp_max) < FOOD_LOW
         && table
             .vendors
             .iter()
@@ -616,9 +616,21 @@ pub async fn visit(
     let gear_at = gear_shops.first().copied();
     let gear_more = gear_shops.get(1).copied();
     let gear_last = gear_shops.get(2).copied();
+    // the food: the shop with the best heal for the bot (up to a quarter of its HP, as [`food_of`] counts), the nearest of
+    // those (session 45: the nearest food shop sold no pills, and bots of 70+ came back with heals of 8 % of their HP)
+    let heal_of = |v: &Vendor| {
+        food_of(b, me, &v.items)
+            .filter(|(_, c)| *c <= gold)
+            .and_then(|(id, _)| b.shared.item(id))
+            .map(|r| r.hp_recovery.min(me.hp_max / 4))
+    };
     let food_at = near
         .iter()
-        .find(|(_, _, v)| food_of(b, me, &v.items).is_some_and(|(_, c)| c <= gold));
+        .filter_map(|n| heal_of(n.2).map(|h| (h, n)))
+        // the first (nearest) of the best: `max_by_key` keeps the last of equals, so the order is reversed
+        .rev()
+        .max_by_key(|(h, _)| *h)
+        .map(|(_, n)| n);
     // a Ranger that has or buys a bow: the arrows
     let buys_bow = gear_at.is_some_and(|(_, _, v)| {
         gear_buys(b, me, &v.items, gold - gold / 3)
@@ -714,7 +726,7 @@ pub async fn visit(
             let want = fit(
                 b,
                 item,
-                (FOOD_TARGET - gear::heal_count(b)).min(food_money / cost.max(1)),
+                (FOOD_TARGET - gear::useful_heal_count(b, me.hp_max)).min(food_money / cost.max(1)),
             );
             if want > 0 {
                 let r = b
