@@ -47,6 +47,7 @@ fn host_with(server: &TestServer, count: u32, min_level: u32, start_gold: u64) -
         start_gold,
         kit_level: 0,
         fashion: false,
+        party_chatter: 100,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),
@@ -526,6 +527,7 @@ async fn gating(opts: TestServerOptions) -> Result<()> {
             start_gold: 0,
             kit_level: 0,
             fashion: false,
+            party_chatter: 100,
             gating: Gating {
                 radius: 300.0,
                 logout_after: Duration::from_secs(5),
@@ -731,6 +733,7 @@ async fn gating_load(opts: TestServerOptions) -> Result<()> {
             start_gold: 0,
             kit_level: 0,
             fashion: false,
+            party_chatter: 100,
             gating: Gating {
                 radius: 300.0,
                 logout_after: Duration::from_secs(10),
@@ -883,6 +886,7 @@ fn level_sweep() {
         start_gold: 1_000_000,
         kit_level: kit,
         fashion: false,
+        party_chatter: 100,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),
@@ -1278,6 +1282,7 @@ async fn town(opts: TestServerOptions) -> Result<()> {
             start_gold: 0,
             kit_level: 0,
             fashion: false,
+            party_chatter: 100,
             gating: Gating {
                 radius: 300.0,
                 logout_after: Duration::from_secs(5),

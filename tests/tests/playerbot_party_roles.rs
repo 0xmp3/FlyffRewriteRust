@@ -123,6 +123,7 @@ async fn run() -> Result<()> {
             let wits = Wits {
                 kit_level: 0,
                 fashion: false,
+                party_chatter: 100,
                 map: &map,
                 claims: &claims,
                 stats: &s,
@@ -362,6 +363,7 @@ async fn follows_at_once() -> Result<()> {
         let wits = Wits {
             kit_level: 0,
             fashion: false,
+            party_chatter: 100,
             map: &map,
             claims: &claims,
             stats: &s2,
@@ -572,6 +574,7 @@ async fn jumped_follows() -> Result<()> {
             let wits = Wits {
                 kit_level: 0,
                 fashion: false,
+                party_chatter: 100,
                 map: &map,
                 claims: &claims,
                 stats: &s2,
@@ -762,6 +765,7 @@ async fn stay_in_fight() -> Result<()> {
             let wits = Wits {
                 kit_level: 0,
                 fashion: false,
+                party_chatter: 100,
                 map: &map,
                 claims: &claims,
                 stats: &s,
@@ -914,6 +918,7 @@ async fn raised_wears() -> Result<()> {
     let wits = Wits {
         kit_level: 70,
         fashion: false,
+        party_chatter: 100,
         map: &map,
         claims: &claims,
         stats: &stats,

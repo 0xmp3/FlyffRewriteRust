@@ -192,6 +192,7 @@ fn a_knight_of_75_gets_and_wears_its_kit() {
         let wits = Wits {
             kit_level: 70,
             fashion: false,
+            party_chatter: 100,
             map: &map,
             claims: &claims,
             stats: &stats,
@@ -469,6 +470,7 @@ fn a_billposter_keeps_its_shield_through_its_cheers() {
         let wits = Wits {
             kit_level: 70,
             fashion: false,
+            party_chatter: 100,
             map: &map,
             claims: &claims,
             stats: &stats,
@@ -590,6 +592,7 @@ fn a_bot_of_100_wears_its_fashion() {
         let wits = Wits {
             kit_level: 0,
             fashion: true,
+            party_chatter: 100,
             map: &map,
             claims: &claims,
             stats: &stats,

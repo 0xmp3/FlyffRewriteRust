@@ -88,6 +88,9 @@ pub struct Wits<'a> {
     pub kit_level: u32,
     /// `bots.fashion`: the bot wears its look ([`super::fashion`]). Needs [`Wits::shops`] (the admin).
     pub fashion: bool,
+    /// `bots.party_chatter`: how often a bot says its canned party lines, in percent of their chances ([`super::lines`]; 0:
+    /// never, 100: as built, up to 500). A later LLM voice may take their place.
+    pub party_chatter: u32,
 }
 
 /// What one bot's fights sent and what landed ([`BrainStats::tally`]).
@@ -890,7 +893,15 @@ pub async fn grind(
             status.level = level;
             kit_due = true;
             let (roll, pick) = (dice.unit(), dice.next());
-            super::lines::say(b, &mut chatter, super::lines::Event::LevelUp, roll, pick).await?;
+            super::lines::say(
+                b,
+                &mut chatter,
+                super::lines::Event::LevelUp,
+                roll,
+                pick,
+                w.party_chatter,
+            )
+            .await?;
             if let Some(sa) = w.shops
                 && !v.dead
             {
@@ -1024,7 +1035,15 @@ pub async fn grind(
         if v.dead {
             bump(&stats.deaths);
             let (roll, pick) = (dice.unit(), dice.next());
-            super::lines::say(b, &mut chatter, super::lines::Event::Dead, roll, pick).await?;
+            super::lines::say(
+                b,
+                &mut chatter,
+                super::lines::Event::Dead,
+                roll,
+                pick,
+                w.party_chatter,
+            )
+            .await?;
             if let Ok(mut t) = stats.tally.lock() {
                 let e = t.entry(me).or_default();
                 e.archetype = Some(p.archetype);
@@ -1051,8 +1070,15 @@ pub async fn grind(
                 bump(&stats.resurrected);
                 b.run_frames(60).await?;
                 let (roll, pick) = (dice.unit(), dice.next());
-                super::lines::say(b, &mut chatter, super::lines::Event::Revived, roll, pick)
-                    .await?;
+                super::lines::say(
+                    b,
+                    &mut chatter,
+                    super::lines::Event::Revived,
+                    roll,
+                    pick,
+                    w.party_chatter,
+                )
+                .await?;
                 continue;
             }
             if !b.fight().vitals.dead {
@@ -1251,7 +1277,15 @@ pub async fn grind(
                     tracing::debug!(target: "party_trace", "{} f{}: shop {why:?}", b.me().name, b.frame());
                 }
                 let (roll, pick) = (dice.unit(), dice.next());
-                super::lines::say(b, &mut chatter, super::lines::Event::Shop, roll, pick).await?;
+                super::lines::say(
+                    b,
+                    &mut chatter,
+                    super::lines::Event::Shop,
+                    roll,
+                    pick,
+                    w.party_chatter,
+                )
+                .await?;
                 let trip = super::shop::visit(b, sa, me, town_wing).await?;
                 if trip.shops > 0 {
                     bump(&stats.shop_trips);
@@ -1390,7 +1424,7 @@ pub async fn grind(
             };
             if let Some(e) = event {
                 let (roll, pick) = (dice.unit(), dice.next());
-                super::lines::say(b, &mut chatter, e, roll, pick).await?;
+                super::lines::say(b, &mut chatter, e, roll, pick, w.party_chatter).await?;
             }
         }
         if super::party::in_party(b)

@@ -171,6 +171,7 @@ async fn one(a: Archetype) -> Result<()> {
     let wits = Wits {
         kit_level: 0,
         fashion: false,
+        party_chatter: 100,
         map: &map,
         claims: &claims,
         stats: &stats,

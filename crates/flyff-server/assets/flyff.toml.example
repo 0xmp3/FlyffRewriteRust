@@ -530,6 +530,11 @@
 ## Legacy: m_fItemDropRate. Owner: doc 19. Runtime key: GM/admin may change it live (kept in
 ## runtime_override).
 # item_drop = 1.0  # unset by default
+## named-item drop multiplier: the chance of every DropItem line of a monster (its rares, set
+## pieces, jewels); item_drop only decides whether a drop pass happens. Unset = 1.0.
+## Legacy: GetPieceItemDropRateFactor (custom knob, session 44). Owner: doc 19. Runtime key:
+## GM/admin may change it live (kept in runtime_override).
+# piece_drop = 1.0  # unset by default
 ## gold drop multiplier Unset = 1.0.
 ## Legacy: m_fGoldDropRate. Owner: doc 19. Runtime key: GM/admin may change it live (kept in
 ## runtime_override).
@@ -1217,10 +1222,43 @@
 ## penya of the level (level x level x 100). Set it back to 0 to let them level on their own.
 ## Values: 0..=120. Owner: doc 60. Restart required.
 # min_level = 0
+## Bots at every level (0 = off): each bot gets a start level of its own, spread evenly from 1 to
+## this, and is raised to it when it logs in as with min_level (the higher of the two wins). New
+## bots start on a hunting ground of their level. With activity gating the player meets bots of
+## every level where they hunt. Bots above their start level keep their level; use bots.reset once
+## to spread an existing world.
+## Values: 0..=120. Owner: doc 60. Restart required.
+# level_spread = 0
+## Level bands (0 = off): a playerbot gains no EXP more than this many levels above its home level
+## (its spread or start level, else its level when the band was first set), so every hunting ground
+## keeps its levels however long the world runs. In a player's party: a bot below the player is
+## raised to the player's level, one bot up to 5 levels above may join, others above decline, a bot
+## of 60+ declines a player under 60; while in the party its EXP follows the player's level, and
+## after leaving it lives at the level it reached.
+## Values: 0..=120. Owner: doc 60. Restart required.
+# level_band = 3
 ## A playerbot with less penya than this when it logs in is topped up to it (0 = never), so that it
 ## can buy its gear, food, arrows and ride. Bots are not players: the penya is theirs alone.
 ## Values: 0..=2000000000. Owner: doc 60. Restart required.
 # start_gold = 1000000
+## High-level gear (0 = off; a custom addition): from this level a playerbot is granted the gear a
+## 2006 player of its level wore, the drop-only armour set and weapon of its level, jewellery, all
+## +6 (from level 100 +7 to +10, the same for each bot), the suit pierced, weapon and suit with an
+## element, and penya up to level x level x 1000. A better drop it finds is still worn. Again at
+## each new set (every 6 levels).
+## Values: 0..=120. Owner: doc 60. Restart required.
+# kit_level = 70
+## Fashion (a custom addition): playerbots wear cash-shop costumes over their armour, granted,
+## never bought. One look per bot: about 3 % wear one below level 30, 5-20 % at 30-69, 60 % from 70
+## (Pros more, Noobs less); full sets or mix and match, sometimes a mask; Santa and Rudolf only in
+## December. False: no new costumes are granted or put on (worn ones stay).
+## Owner: doc 60. Restart required.
+# fashion = true
+## How often playerbots in your party say their canned party lines ("lvl!", "brb pots", "heal pls",
+## "oom", "rez pls", "ty"), in percent of the built-in chances: 0 = never, 100 = as built (rare),
+## 200 = twice as often, up to 500. A later LLM voice may take their place.
+## Values: 0..=500. Owner: doc 60. Restart required.
+# party_chatter = 100
 ## Remove every playerbot character (accounts account_prefix + 4 digits) before the server starts:
 ## they come back new at level 1. Works at EVERY start while true: set it back to false to keep
 ## them.
@@ -1233,6 +1271,60 @@
 ## online.
 ## Values: 0..=5000. Owner: doc 60. Restart required.
 # active_radius = 300
+## Share of Blades among the playerbots: a weight, the class gets this number out of the sum of all
+## nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this class).
+## Bots that never logged in are dealt again at the next start when the shares change; bots that
+## played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_blade = 11
+## Share of Knights among the playerbots: a weight, the class gets this number out of the sum of
+## all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_knight = 11
+## Share of Rangers among the playerbots: a weight, the class gets this number out of the sum of
+## all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_ranger = 11
+## Share of Jesters among the playerbots: a weight, the class gets this number out of the sum of
+## all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_jester = 11
+## Share of Psykeepers among the playerbots: a weight, the class gets this number out of the sum of
+## all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_psykeeper = 11
+## Share of Elementors among the playerbots: a weight, the class gets this number out of the sum of
+## all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_elementor = 11
+## Share of Billposters among the playerbots: a weight, the class gets this number out of the sum
+## of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_billposter = 11
+## Share of Ringmasters among the playerbots: a weight, the class gets this number out of the sum
+## of all nine bots.share_* (the defaults sum to 100, so they read as percent; 0 = none of this
+## class). Bots that never logged in are dealt again at the next start when the shares change; bots
+## that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_ringmaster = 19
+## Share of Full Assists (all INT Assists that become Ringmasters at 60) among the playerbots: a
+## weight, the class gets this number out of the sum of all nine bots.share_* (the defaults sum to
+## 100, so they read as percent; 0 = none of this class). Bots that never logged in are dealt again
+## at the next start when the shares change; bots that played keep their class.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# share_full_assist = 4
 ## Activity gating: a bot logs out after this many seconds with no real player within 1.5 x
 ## active_radius (the wider ring keeps bots at the edge from flickering).
 ## Values: 5..=3600. Owner: doc 60. Restart required.

@@ -82,6 +82,7 @@ async fn run() -> Result<()> {
         start_gold: 1_000_000,
         kit_level: 0,
         fashion: false,
+        party_chatter: 100,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: 0.0,
             logout_after: Duration::from_secs(60),

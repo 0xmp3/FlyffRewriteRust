@@ -70,6 +70,8 @@ pub struct HostConfig {
     pub kit_level: u32,
     /// `bots.fashion`: bots wear cash-shop costumes, granted ([`fashion`]; a custom addition, session 45).
     pub fashion: bool,
+    /// `bots.party_chatter`: the canned party lines' rate in percent ([`lines`]; 0: off).
+    pub party_chatter: u32,
     /// `bots.start_gold`: a bot with less penya at login is topped up to it (0: never; the user, 2026-12-06: "spawn with like a mill
     /// in penya, just so they can get all their gear").
     pub start_gold: u64,
@@ -869,6 +871,7 @@ async fn session_once(
             shops: shops.as_ref(),
             kit_level: cfg.kit_level,
             fashion: cfg.fashion,
+            party_chatter: cfg.party_chatter,
             party_rules: (cfg.band > 0).then_some(band::PartyRules {
                 parties: &stats.parties,
                 index: i,

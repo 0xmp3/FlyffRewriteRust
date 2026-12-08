@@ -87,6 +87,12 @@ const GROUPS: readonly Group[] = [
       },
       { key: 'bots.start_gold', label: 'Start penya', kind: 'int' },
       {
+        key: 'bots.party_chatter',
+        label: 'Party chatter (%)',
+        kind: 'int',
+        hint: 'how often party bots say "lvl!", "brb pots", "heal pls"...: 0 = never, 100 = rare (as built), up to 500',
+      },
+      {
         key: 'bots.reset',
         label: 'Reset the bots at every start',
         kind: 'bool',

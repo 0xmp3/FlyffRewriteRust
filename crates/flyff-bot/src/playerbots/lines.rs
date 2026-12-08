@@ -2,7 +2,8 @@
 //! a short line of the era in party chat when something happens to it: a level ("lvl!"), a shop trip ("brb pots"), low HP in a
 //! fight ("heal pls"), a healer out of MP ("oom"), death ("rez pls") and the thanks after a Resurrection ("ty"). Rare on purpose
 //! (the user: "basic canned lines, rare"): each kind has a chance and a cool-down, and a bot says nothing for [`GAP_FRAMES`] after
-//! any line. The LLM voice may fill these in later.
+//! any line. The chances scale with `bots.party_chatter` (percent; 0 = off: the user, 2026-12-09, a toggle on the Play settings
+//! page, so that a later LLM voice can take their place or speak beside them). The LLM hooks may call [`say`] too.
 
 use crate::bot::{Bot, BotError};
 
@@ -64,10 +65,20 @@ pub struct Chatter {
 }
 
 impl Chatter {
-    /// The line for `e` at frame `now`, if the bot speaks: `roll` and `pick` are its dice (0..1, any).
-    pub fn line(&mut self, e: Event, now: u64, roll: f32, pick: u64) -> Option<&'static str> {
+    /// The line for `e` at frame `now`, if the bot speaks: `roll` and `pick` are its dice (0..1, any); `rate`: the chances in
+    /// percent (`bots.party_chatter`; 0: never).
+    pub fn line(
+        &mut self,
+        e: Event,
+        now: u64,
+        roll: f32,
+        pick: u64,
+        rate: u32,
+    ) -> Option<&'static str> {
         let (chance, cool) = e.odds();
-        if self.last.is_some_and(|t| now < t + GAP_FRAMES)
+        let chance = (chance * rate as f32 / 100.0).min(1.0);
+        if rate == 0
+            || self.last.is_some_and(|t| now < t + GAP_FRAMES)
             || self.kinds[e.index()].is_some_and(|t| now < t + cool)
         {
             return None;
@@ -90,11 +101,12 @@ pub async fn say(
     e: Event,
     roll: f32,
     pick: u64,
+    rate: u32,
 ) -> Result<(), BotError> {
     if !super::party::in_party(b) {
         return Ok(());
     }
-    if let Some(text) = c.line(e, b.frame(), roll, pick) {
+    if let Some(text) = c.line(e, b.frame(), roll, pick, rate) {
         b.party_say(text).await?;
     }
     Ok(())
@@ -108,19 +120,19 @@ mod tests {
     fn rare_and_spaced() {
         let mut c = Chatter::default();
         // a failed roll says nothing and starts the kind's cool-down
-        assert_eq!(c.line(Event::LowHp, 100, 0.9, 0), None);
-        assert_eq!(c.line(Event::LowHp, 200, 0.0, 0), None);
+        assert_eq!(c.line(Event::LowHp, 100, 0.9, 0, 100), None);
+        assert_eq!(c.line(Event::LowHp, 200, 0.0, 0, 100), None);
         // another kind speaks
-        assert_eq!(c.line(Event::Shop, 300, 0.0, 0), Some("brb pots"));
+        assert_eq!(c.line(Event::Shop, 300, 0.0, 0, 100), Some("brb pots"));
         // the gap after any line
-        assert_eq!(c.line(Event::LevelUp, 400, 0.0, 0), None);
+        assert_eq!(c.line(Event::LevelUp, 400, 0.0, 0, 100), None);
         assert_eq!(
-            c.line(Event::LevelUp, 300 + GAP_FRAMES, 0.0, 1),
+            c.line(Event::LevelUp, 300 + GAP_FRAMES, 0.0, 1, 100),
             Some("lvl up :D")
         );
         // the low-HP cool-down is over after a minute
         assert!(
-            c.line(Event::LowHp, 100 + 60 * 60 + GAP_FRAMES, 0.0, 0)
+            c.line(Event::LowHp, 100 + 60 * 60 + GAP_FRAMES, 0.0, 0, 100)
                 .is_some()
         );
     }

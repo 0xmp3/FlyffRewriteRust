@@ -104,6 +104,7 @@ async fn run() -> Result<()> {
         let wits = Wits {
             kit_level: 0,
             fashion: false,
+            party_chatter: 100,
             map: &map,
             claims: &claims,
             stats: &s2,
@@ -334,6 +335,7 @@ async fn run_attack() -> Result<()> {
         let wits = Wits {
             kit_level: 0,
             fashion: false,
+            party_chatter: 100,
             map: &map,
             claims: &claims,
             stats: &s2,
