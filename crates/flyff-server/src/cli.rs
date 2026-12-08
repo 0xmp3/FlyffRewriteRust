@@ -766,6 +766,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         band: b.level_band,
         start_gold: b.start_gold,
         kit_level: b.kit_level,
+        fashion: b.fashion,
         gating: flyff_bot::playerbots::gate::Gating {
             radius: b.active_radius as f32,
             logout_after: std::time::Duration::from_secs(u64::from(b.logout_after_s)),

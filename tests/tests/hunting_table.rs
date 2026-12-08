@@ -267,6 +267,7 @@ async fn play(rig: &Rig, b: &mut flyff_e2e::bot::Bot, secs: u64) -> Result<Run> 
     };
     let wits = Wits {
         kit_level: 0,
+        fashion: false,
         map: &map,
         claims: &claims,
         stats: &run.stats,

@@ -18,9 +18,9 @@ use super::names::Archetype;
 use crate::bot::assets::ItemRow;
 use crate::bot::{Bot, BotError, BotErrorKind};
 use flyff_common::defs::itemkind::{
-    IK1_ARMOR, IK1_GENERAL, IK1_WEAPON, IK2_BLINKWING, IK2_CLOTH, IK2_FOOD, IK2_POTION,
-    IK2_REFRESHER, IK2_RIDING, IK2_SYSTEM, IK3_ARROW, IK3_BOARD, IK3_BOW, IK3_CHEERSTICK,
-    IK3_EVENTMAIN, IK3_QUEST, IK3_STICK,
+    IK1_ARMOR, IK1_GENERAL, IK1_WEAPON, IK2_BLINKWING, IK2_CLOTH, IK2_CLOTHETC, IK2_FOOD,
+    IK2_POTION, IK2_REFRESHER, IK2_RIDING, IK2_SYSTEM, IK3_ARROW, IK3_BOARD, IK3_BOW,
+    IK3_CHEERSTICK, IK3_EVENTMAIN, IK3_QUEST, IK3_STICK,
 };
 use flyff_sim::num::Vec3;
 use std::collections::BTreeMap;
@@ -337,7 +337,8 @@ pub fn junk(b: &Bot, me: Me, tight: bool) -> Vec<(u32, i32)> {
             continue;
         }
         let sell = match row.kind1 {
-            IK1_WEAPON | IK1_ARMOR if row.kind2 != IK2_CLOTH => {
+            // costumes, their hats, gloves, shoes and masks (`IK2_CLOTHETC`) are kept: the fashion ([`super::fashion`])
+            IK1_WEAPON | IK1_ARMOR if !matches!(row.kind2, IK2_CLOTH | IK2_CLOTHETC) => {
                 match gear::wearable(row, me.level, me.sex, me.job, me.archetype) {
                     // an upgrade waiting to be put on is kept
                     Some(part) => {

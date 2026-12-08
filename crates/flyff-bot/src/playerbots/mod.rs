@@ -7,6 +7,7 @@
 
 pub mod band;
 pub mod brain;
+pub mod fashion;
 pub mod gate;
 pub mod gear;
 pub mod hunting;
@@ -64,6 +65,8 @@ pub struct HostConfig {
     /// `bots.kit_level`: from this level a bot is granted the gear of its level, upgraded, pierced and with an element ([`kit`];
     /// 0: never; session 44, the user's "gear by grant").
     pub kit_level: u32,
+    /// `bots.fashion`: bots wear cash-shop costumes, granted ([`fashion`]; a custom addition, session 45).
+    pub fashion: bool,
     /// `bots.start_gold`: a bot with less penya at login is topped up to it (0: never; the user, 2026-12-06: "spawn with like a mill
     /// in penya, just so they can get all their gear").
     pub start_gold: u64,
@@ -862,6 +865,7 @@ async fn session_once(
             job_changes: job_tried != Some(b.skills().job),
             shops: shops.as_ref(),
             kit_level: cfg.kit_level,
+            fashion: cfg.fashion,
             party_rules: (cfg.band > 0).then_some(band::PartyRules {
                 helpers: &stats.helpers,
                 index: i,

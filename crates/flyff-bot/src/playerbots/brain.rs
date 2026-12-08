@@ -86,6 +86,8 @@ pub struct Wits<'a> {
     pub party_rules: Option<super::band::PartyRules<'a>>,
     /// `bots.kit_level`: from this level the bot is granted its kit ([`super::kit`]; 0: never). Needs [`Wits::shops`] (the admin).
     pub kit_level: u32,
+    /// `bots.fashion`: the bot wears its look ([`super::fashion`]). Needs [`Wits::shops`] (the admin).
+    pub fashion: bool,
 }
 
 /// What one bot's fights sent and what landed ([`BrainStats::tally`]).
@@ -467,6 +469,10 @@ pub struct BrainStats {
     pub kits: AtomicU64,
     /// ...
     pub kit_pieces: AtomicU64,
+    /// Fashion pieces granted ([`super::fashion`]).
+    pub fashion_pieces: AtomicU64,
+    /// Fashion pieces put on.
+    pub fashion_worn: AtomicU64,
     /// Levels gained.
     pub levels: AtomicU64,
     /// Stat points spent.
@@ -814,6 +820,8 @@ pub async fn grind(
     }
     // the kit of its level ([`super::kit`]): looked at once at the start and at each level-up
     let mut kit_due = true;
+    // the fashion it wears ([`super::fashion`]; empty: none), drawn with the kit
+    let mut look: Vec<u32> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         // what the bot sees goes on the shared map
         let seen = monsters_in_view(b);
@@ -854,6 +862,20 @@ pub async fn grind(
                 && level >= w.kit_level
             {
                 grant_kit(b, sa, &p, job, level, w.kit_level, stats).await?;
+            }
+            // the fashion look of its level ([`super::fashion`]): the pieces it has not got are granted
+            if let Some(sa) = w.shops
+                && w.fashion
+            {
+                look = super::fashion::look(
+                    u64::from(b.me().id_player),
+                    b.config().character.sex,
+                    level,
+                    p.kind,
+                    super::fashion::month_now(),
+                    &|id| b.shared.item(id).is_some(),
+                );
+                grant_look(b, sa, &look, stats).await?;
             }
         }
         let bosses: Vec<Vec3> = seen
@@ -1032,6 +1054,38 @@ pub async fn grind(
                     bump(&stats.equipped);
                 } else {
                     refused.push((item_id, b.frame()));
+                }
+            }
+            // its look: each piece in the bag goes on where something else (or nothing) is worn
+            for item_id in &look {
+                if skip.contains(item_id) {
+                    continue;
+                }
+                let Some(part) = b.shared.item(*item_id).and_then(|r| r.parts) else {
+                    continue;
+                };
+                let worn = b
+                    .items
+                    .equip_id(part)
+                    .and_then(|o| b.items.get(o))
+                    .map(|i| i.item_id());
+                if worn == Some(*item_id) {
+                    continue;
+                }
+                let Some(obj) = b
+                    .items
+                    .bag()
+                    .into_iter()
+                    .find(|(_, it)| it.item_id() == *item_id)
+                    .map(|(_, it)| it.obj_id())
+                else {
+                    continue;
+                };
+                b.equip(obj).await?;
+                if b.items.part_of(obj).is_some() {
+                    bump(&stats.fashion_worn);
+                } else {
+                    refused.push((*item_id, b.frame()));
                 }
             }
         }
@@ -1627,6 +1681,55 @@ async fn grant_kit(
                         tracing::debug!(target: "playerbots", "{name}: kit of level {level}: {} pieces, {top_up} penya", missing.len());
                     }
                     Err(e) => tracing::warn!(target: "playerbots", "{name}: no kit: {e:#}"),
+                }
+                return Ok(());
+            }
+            r = b.run_frames(4) => r?,
+        }
+    }
+    Ok(())
+}
+
+/// Grants the pieces of the bot's look ([`super::fashion`]) it has not got at all (worn or in the bag), the bot playing on while the
+/// call waits. Not when the bag has no room for them.
+async fn grant_look(
+    b: &mut Bot,
+    sa: &super::shop::ShopAccess,
+    look: &[u32],
+    stats: &BrainStats,
+) -> Result<(), BotError> {
+    let have: Vec<u32> = b.items.all().map(|it| it.item_id()).collect();
+    let want: Vec<u32> = look.iter().copied().filter(|i| !have.contains(i)).collect();
+    let missing = super::fashion::pieces(&want, &|id| b.shared.item(id).and_then(|r| r.parts));
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if b.items.empty_slots() < missing.len() {
+        tracing::debug!(target: "playerbots", "{}: no room for its fashion ({} pieces)", b.me().name, missing.len());
+        return Ok(());
+    }
+    let me = b.me().id_player;
+    let name = b.me().name.clone();
+    let call = super::kit::grant_as(
+        sa.addr,
+        &sa.token,
+        me,
+        &name,
+        &missing,
+        0,
+        "fashion",
+        "playerbot: its fashion",
+    );
+    tokio::pin!(call);
+    for _ in 0..1500 {
+        tokio::select! {
+            r = &mut call => {
+                match r {
+                    Ok(()) => {
+                        stats.fashion_pieces.fetch_add(missing.len() as u64, Ordering::Relaxed);
+                        tracing::debug!(target: "playerbots", "{name}: fashion: {} pieces", missing.len());
+                    }
+                    Err(e) => tracing::warn!(target: "playerbots", "{name}: no fashion: {e:#}"),
                 }
                 return Ok(());
             }

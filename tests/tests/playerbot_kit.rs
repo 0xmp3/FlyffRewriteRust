@@ -62,7 +62,8 @@ fn every_class_has_a_kit_from_the_2006_data() {
             .iter()
             .flat_map(|v| v.items.clone())
             .collect();
-        let name = |id: u32| b.shared.item(id).map_or_else(String::new, |r| r.name.clone());
+        let shared = Arc::clone(&b.shared);
+        let name = |id: u32| shared.item(id).map_or_else(String::new, |r| r.name.clone());
         for a in Archetype::ALL {
             for sex in [0, 1] {
                 for level in [70u32, 86, 100, 120] {
@@ -183,6 +184,7 @@ fn a_knight_of_75_gets_and_wears_its_kit() {
         );
         let wits = Wits {
             kit_level: 70,
+            fashion: false,
             map: &map,
             claims: &claims,
             stats: &stats,
@@ -435,6 +437,7 @@ fn a_billposter_keeps_its_shield_through_its_cheers() {
         );
         let wits = Wits {
             kit_level: 70,
+            fashion: false,
             map: &map,
             claims: &claims,
             stats: &stats,
@@ -482,6 +485,105 @@ fn a_billposter_keeps_its_shield_through_its_cheers() {
         ensure!(
             hand.as_deref().is_some_and(|n| !n.contains("Stick")),
             "the stick is still in hand: {hand:?}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Fashion (session 45, `Documents/Flyff/notes/bot-fashion.md`): a bot of 100 with `bots.fashion` is granted the look its seed
+/// draws ([`flyff_bot::playerbots::fashion::look`], this month: Santa or Rudolf for half of the wearers in December) and wears
+/// every piece in its costume slot or mask slot, over the armour; one grant only.
+#[test]
+fn a_bot_of_100_wears_its_fashion() {
+    use flyff_bot::playerbots::fashion;
+    run_test(240, async {
+        let rig = Rig::v6(1, 1).await?;
+        let mut b = rig.bot(0).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level JOB_KNIGHT 100", 30).await?;
+        gm(&mut b, "undying", 10).await?;
+        let table = rig.server.hunting_table();
+        let access = ShopAccess {
+            addr: rig.addr(),
+            token: rig.server.admin_token()?,
+            table: Arc::new(rig.server.shop_table()),
+        };
+        let p = person(Archetype::Knight, Kind::Pro, b.config().character.sex);
+        let look = fashion::look(
+            u64::from(b.me().id_player),
+            b.config().character.sex,
+            100,
+            Kind::Pro,
+            fashion::month_now(),
+            &|id| b.shared.item(id).is_some(),
+        );
+        let shared = Arc::clone(&b.shared);
+        let name = |id: u32| shared.item(id).map_or_else(String::new, |r| r.name.clone());
+        println!(
+            "player {} look: {:?}",
+            b.me().id_player,
+            look.iter().map(|&i| name(i)).collect::<Vec<_>>()
+        );
+        ensure!(
+            !look.is_empty(),
+            "this bot's seed draws no fashion: pick another level or kind"
+        );
+        let (map, claims, crowd, stats, stop) = (
+            HuntingMap::default(),
+            Claims::default(),
+            GroundUse::default(),
+            BrainStats::default(),
+            AtomicBool::new(false),
+        );
+        let wits = Wits {
+            kit_level: 0,
+            fashion: true,
+            map: &map,
+            claims: &claims,
+            stats: &stats,
+            table: &table,
+            crowd: &crowd,
+            job_changes: false,
+            shops: Some(&access),
+            party_rules: None,
+        };
+        let none = |_: &Status| ();
+        let worn = |b: &flyff_bot::bot::Bot, id: u32| {
+            b.shared
+                .item(id)
+                .and_then(|r| r.parts)
+                .and_then(|part| b.items().equipped_at(part))
+                .is_some_and(|it| it.item_id() == id)
+        };
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < Duration::from_secs(90) && !look.iter().all(|&i| worn(&b, i)) {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                grind(&mut b, 0, p, &wits, &stop, &none),
+            )
+            .await;
+        }
+        let shown: Vec<String> = b
+            .items()
+            .equipped()
+            .into_iter()
+            .map(|(part, it)| format!("{part}: {}", name(it.item_id())))
+            .collect();
+        println!(
+            "worn: {shown:?}; granted {}, put on {}",
+            stats.fashion_pieces.load(Ordering::Relaxed),
+            stats.fashion_worn.load(Ordering::Relaxed)
+        );
+        for &id in &look {
+            ensure!(worn(&b, id), "{} not worn", name(id));
+        }
+        ensure!(
+            stats.fashion_pieces.load(Ordering::Relaxed) == look.len() as u64,
+            "granted {} for a look of {}",
+            stats.fashion_pieces.load(Ordering::Relaxed),
+            look.len()
         );
         Ok(())
     })

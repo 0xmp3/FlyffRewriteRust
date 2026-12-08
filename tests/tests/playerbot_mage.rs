@@ -64,6 +64,7 @@ async fn run(drinks: bool) -> anyhow::Result<()> {
         );
         let wits = Wits {
             kit_level: 0,
+            fashion: false,
             map: &map,
             claims: &claims,
             stats: &stats,

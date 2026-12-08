@@ -132,6 +132,7 @@ async fn play(a: Archetype, job: &str, level: u32) -> Result<f64> {
     );
     let wits = Wits {
         kit_level: 0,
+        fashion: false,
         map: &map,
         claims: &claims,
         stats: &stats,

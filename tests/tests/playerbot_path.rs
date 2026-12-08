@@ -220,6 +220,7 @@ async fn misread_spot() -> Result<()> {
     let (table, crowd) = (HuntingTable::default(), GroundUse::default());
     let wits = Wits {
         kit_level: 0,
+        fashion: false,
         map: &map,
         claims: &claims,
         stats: &stats,

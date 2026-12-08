@@ -279,6 +279,31 @@ pub async fn grant(
     pieces: &[Piece],
     gold: u64,
 ) -> anyhow::Result<()> {
+    grant_as(
+        addr,
+        token,
+        character,
+        name,
+        pieces,
+        gold,
+        "kit",
+        "playerbot: the kit of its level",
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+/// [`grant`] with its own idempotency prefix `what` and audit `reason` (the fashion, [`super::fashion`]).
+pub async fn grant_as(
+    addr: std::net::SocketAddr,
+    token: &str,
+    character: u32,
+    name: &str,
+    pieces: &[Piece],
+    gold: u64,
+    what: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
     let items: Vec<serde_json::Value> = pieces
         .iter()
         .map(|p| {
@@ -300,7 +325,7 @@ pub async fn grant(
             "gold": gold,
             "mode": "auto",
         },
-        "reason": { "text": "playerbot: the kit of its level" },
+        "reason": { "text": reason },
         "confirm": name,
     });
     super::jobs::admin_post(
@@ -308,7 +333,7 @@ pub async fn grant(
         token,
         "/admin/api/grants/v2",
         &body,
-        &super::jobs::idem("kit", character),
+        &super::jobs::idem(what, character),
     )
     .await?;
     Ok(())
