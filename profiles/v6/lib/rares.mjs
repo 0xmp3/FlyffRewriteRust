@@ -12,7 +12,6 @@
 // - Drops (`propMoverEx.inc`): V15's `DropItem` lines of these items on the monsters v6 has (the weapons on 17 giants; the
 //   armour on Meteonyker); the 110 / 116 sets, which no 2006 range reached (they end at 104), in the ranges of Giant Kern and
 //   Giant Glaphan.
-// - Spawns: Clockworks and Meteonyker, whose rares no 2006 spawn line made reachable (Claude's call: places and timers below).
 import { cpSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findCi, read, stripBlockComments, write } from './io.mjs';
@@ -257,18 +256,5 @@ export function rareEvents(v6, out, lines) {
   const src = read(findCi(v6, 'propDropEvent.inc'));
   write(join(out, 'propDropEvent.inc'), `${src.text.replace(/\n*$/, '\n')}\n${lines.join('\n')}\n`, src.bom);
   return lines.filter((l) => l.startsWith('DropItem')).length;
-}
-
-/** Spawn lines appended to a converted `.rgn` (`respawn3` as v6 writes them). */
-export function rareSpawns(out, rgnRel, spawns) {
-  const p = findCi(out, rgnRel);
-  if (!p) throw new Error(`no converted ${rgnRel}`);
-  const { text, bom } = read(p);
-  const add = spawns.map(
-    ({ id, x, y, z, secs, r }) =>
-      `respawn3 5 ${id} ${x.toFixed(6)} ${y.toFixed(6)} ${z.toFixed(6)} 1 ${secs} 1 ${Math.round(x - r)} ${Math.round(z - r)} ${Math.round(x + r)} ${Math.round(z + r)} 1 30 1 24 1 1 0 `,
-  );
-  write(p, `${text.replace(/\n*$/, '\n')}${add.join('\n')}\n`, bom);
-  return add.length;
 }
 

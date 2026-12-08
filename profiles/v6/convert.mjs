@@ -25,7 +25,7 @@ import { findCi, read, stripBlockComments, walk, write } from './lib/io.mjs';
 import { converterSetting } from './lib/settings.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { V6_ART, mergeWindows } from './lib/windows.mjs';
-import { rareDrops, rareItems, rareModels, rareSets, rareEvents, rareSpawns, universeBands } from './lib/rares.mjs';
+import { rareDrops, rareItems, rareModels, rareSets, rareEvents, universeBands } from './lib/rares.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
 import { applyTextFixes, loadTextFixes, textFixesEnabled } from './lib/textfixes.mjs';
 
@@ -561,16 +561,8 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
   report.dialogs = dialog;
 }
 
-// the two bosses with the 2006 rares (Clockworks: SET01 weapons and suits, unique jewels; Meteonyker: the same and the green
-// sets): no v6 world spawns them (event bosses in 2006; Meteonyker's Volkane came later). Claude's call (2026-12-08, the user
-// left place and timer open): on the grounds of Giant Hoppre (80) and Giant Luia (95) in Darkon, one each, every 4 hours.
-{
-  const n = rareSpawns(OUT, 'World/WdMadrigal/WdMadrigal.rgn', [
-    { id: 164, x: 2576.656738, y: 44.977325, z: 4571.216797, secs: 14400, r: 20 }, // MI_CLOCKWORK1
-    { id: 715, x: 3018.160889, y: 90.806107, z: 3074.677246, secs: 14400, r: 20 }, // MI_DU_METEONYKER
-  ]);
-  report.notes.push(`rares: ${n} boss spawns (Clockworks, Meteonyker) in WdMadrigal`);
-}
+// No spawn for Clockworks or Meteonyker (removed 2026-12-08, the user: they were behind quests): in 2006 Clockworks came from the
+// guild quest QUEST_WARMON_LV1 (`propGuildQuest.inc`: a battle region in Darkon, not built yet); Meteonyker has no 2006 spawn.
 
 // ---- 5. Masquerade.prj: v6's, with a string line per table ----------------------------------------------------------
 {

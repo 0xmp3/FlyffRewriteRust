@@ -247,10 +247,12 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     Rampage Butcher, Popcrank) get none. Meteonyker also drops the green sets (V15's Volkane Meteonyker's lines, 0.03 % a
     piece). Giant Kern's and Giant Glaphan's `DropKind` ranges widened to 110 and 120 (no 2006 range reached the 110 / 116 sets
     or the 107-120 weapons);
-  - **spawns** (Claude's call, the user left place and timer open): Clockworks on Giant Hoppre's ground, Meteonyker on Giant
-    Luia's (Darkon), one each, file time 4 h (Clockworks about 42-125 minutes and Meteonyker 60-180 by the respawn rule).
-  Neither boss had a spawn line in the January data. A GM `/createitem 22048` makes an Angel Stick. Seen in the browser
-  (session 44): the weapons' icons, the Angel Stick in hand. Not yet seen: the green sets worn, the bosses in the world.
+  - **no spawns for Clockworks or Meteonyker** (session 44 added field spawns; removed 2026-12-08, the user: "theyre behind
+    quests"). In 2006 Clockworks came from the guild quest `QUEST_WARMON_LV1` (`propGuildQuest.inc`: a battle region in Darkon,
+    3790-3990 x 3870-4060, spawn at 3892, 78, 3960; the pass from Haven after "About Great Monster Clockworks"); our server keeps
+    guild quest states but does not spawn him there yet. Meteonyker has no 2006 spawn (the user doubts he was in v6). Their drop
+    lists stay; today only a GM spawn reaches them. A GM `/createitem 22048` makes an Angel Stick. Seen in the browser
+  (session 44): the weapons' icons, the Angel Stick in hand. Not yet seen: the green sets worn.
 - **`DropKind` ranges as the file writes them** (before v7, `gameplay.game_version`): v5 reads `DropKind(ik3, a, b)`'s `a..=b`
   (`Project.cpp`); V15 replaces it by the monster's level - 5 ..= level - 2. Before session 44 v6 used V15's rule (a narrower
   band than the 2006 data's, e.g. Giant Glaphan 102-105 instead of 95-104). When the rule changed is not known.
