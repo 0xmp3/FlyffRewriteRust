@@ -328,6 +328,14 @@ impl TestServer {
         )
     }
 
+    /// Madrigal's NPCs of its `.dyo` with their keys (x, z), as the town layout sees them.
+    pub fn madrigal_npcs(&self) -> Vec<(String, f32, f32)> {
+        self.handle()
+            .assets()
+            .map(|a| flyff_server::playerbots::madrigal_npc_places(&a.vfs))
+            .unwrap_or_default()
+    }
+
     /// The town bots' towns of the data this server loaded (as `flyff serve` builds them).
     pub fn towns(&self) -> Vec<flyff_bot::playerbots::town::Town> {
         flyff_server::playerbots::towns(&self.handle().data())

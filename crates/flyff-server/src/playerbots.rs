@@ -309,6 +309,14 @@ impl flyff_bot::playerbots::layout::Ground for CollisionGround<'_> {
 
 /// Where Madrigal's NPCs stand (x, z), from its `.dyo` (empty when it cannot be read).
 fn madrigal_npcs(vfs: &flyff_vfs::Vfs) -> Vec<(f32, f32)> {
+    madrigal_npc_places(vfs)
+        .into_iter()
+        .map(|(_, x, z)| (x, z))
+        .collect()
+}
+
+/// Madrigal's NPCs from its `.dyo`: the `character.inc` key (empty for a nameless mover) and where it stands (x, z).
+pub fn madrigal_npc_places(vfs: &flyff_vfs::Vfs) -> Vec<(String, f32, f32)> {
     use flyff_common::defs::define::OT_MOVER;
     let Ok(bytes) = vfs.read("world/wdmadrigal/wdmadrigal.dyo") else {
         return Vec::new();
@@ -323,7 +331,11 @@ fn madrigal_npcs(vfs: &flyff_vfs::Vfs) -> Vec<(f32, f32)> {
         .filter(|r| r.obj_type == OT_MOVER)
         .map(|r| {
             let [x, _, z] = r.base.absolute_position(None);
-            (x, z)
+            let key = r
+                .mover()
+                .map(|m| m.character_key.to_string_lossy_ascii())
+                .unwrap_or_default();
+            (key, x, z)
         })
         .collect()
 }

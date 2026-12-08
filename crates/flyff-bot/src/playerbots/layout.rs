@@ -9,8 +9,10 @@
 //!   spot lies behind a wall, in a closed yard or on a roof;
 //! - **out of the way**: [`LODESTAR_CLEAR_M`] from the lodestar, [`NPC_CLEAR_M`] from every NPC.
 //!
-//! Stalls are spread [`STALL_GAP_M`] apart from the lodestar outwards (the square fills first); idle spots lie near the NPCs
-//! (players stood at the shopkeepers) and the lodestar, [`IDLE_GAP_M`] apart and off the stalls.
+//! Stalls fill the **busiest quarter** first (spots within [`STREET_M`] of an NPC, by the number of NPCs within [`DENSITY_M`]:
+//! in Flaris Juria, the station and the shopkeepers), at least [`STALL_GAP_M`] apart; the plaza around the lodestar
+//! ([`PLAZA_M`]) holds a sixth of them (the user's test of 2026-12-09: all 48 of Flaris stood on the plaza,
+//! "theyre all sort of in one place"). Idle spots lie near the NPCs and the lodestar, [`IDLE_GAP_M`] apart and off the stalls.
 
 use super::town::Town;
 use flyff_sim::num::Vec3;
@@ -30,7 +32,13 @@ pub const LODESTAR_CLEAR_M: f32 = 7.0;
 /// Kept free around every NPC.
 pub const NPC_CLEAR_M: f32 = 4.0;
 /// Between two stalls.
-pub const STALL_GAP_M: f32 = 3.5;
+pub const STALL_GAP_M: f32 = 5.0;
+/// A spot this close to an NPC is on a shop street.
+pub const STREET_M: f32 = 20.0;
+/// The plaza around the lodestar.
+pub const PLAZA_M: f32 = 22.0;
+/// The NPCs within this of a spot make its quarter busy.
+pub const DENSITY_M: f32 = 35.0;
 /// Between two idle spots.
 pub const IDLE_GAP_M: f32 = 3.0;
 /// Between an idle spot and a stall.
@@ -40,8 +48,8 @@ pub const IDLE_STALL_GAP_M: f32 = 2.5;
 /// Flaris, maybe more. 10-20 idlers").
 pub fn limits(key: &str) -> (f32, usize, usize) {
     match key {
-        "flaris" => (70.0, 48, 40),
-        _ => (50.0, 20, 20),
+        "flaris" => (140.0, 48, 40),
+        _ => (120.0, 20, 20),
     }
 }
 
@@ -171,15 +179,50 @@ pub fn generate(town: &Town, ground: &dyn Ground, npcs: &[(f32, f32)]) -> TownLa
         )
     };
     free.sort_by_key(key);
+    let plaza_max = stalls_max / 6;
+    let in_plaza = |p: &Place| p.dist(a.x, a.z) < PLAZA_M;
+    // the busiest quarter first: the spots on a shop street by how many NPCs stand within DENSITY_M (Flaris: Juria, Dior and
+    // the shopkeepers 110 m south of the lodestar), then the rest; each tier nearest to the lodestar first
+    let density = |p: &Place| {
+        npcs.iter()
+            .filter(|(x, z)| p.dist(*x, *z) <= DENSITY_M)
+            .count()
+    };
+    let mut order: Vec<(usize, Place)> = free
+        .iter()
+        .map(|p| {
+            let d = if near_npc(p.x, p.z) <= STREET_M {
+                density(p)
+            } else {
+                0
+            };
+            (d, *p)
+        })
+        .collect();
+    order.sort_by_key(|(d, p)| (std::cmp::Reverse(*d), key(p)));
     let mut stalls: Vec<Place> = Vec::new();
-    for p in &free {
-        if stalls.len() >= stalls_max {
+    // the plaza's share first (the user: "i dont mind some being here"), then the quarters
+    for (_, p) in order.iter().filter(|(_, p)| in_plaza(p)) {
+        if stalls.len() >= plaza_max {
             break;
         }
         if stalls.iter().all(|s| s.dist(p.x, p.z) >= STALL_GAP_M) {
             stalls.push(*p);
         }
     }
+    for (_, p) in &order {
+        if stalls.len() >= stalls_max {
+            break;
+        }
+        if in_plaza(p) && stalls.iter().filter(|s| in_plaza(s)).count() >= plaza_max {
+            continue;
+        }
+        if stalls.iter().all(|s| s.dist(p.x, p.z) >= STALL_GAP_M) {
+            stalls.push(*p);
+        }
+    }
+    // nearest to the lodestar first in the file (the shop bots take them in this order)
+    stalls.sort_by_key(key);
     // idle spots: near an NPC (3-10 m past its clearance) first, then near the lodestar
     let mut by_npc = free.clone();
     by_npc.sort_by_key(|p| {
@@ -208,8 +251,9 @@ pub fn generate(town: &Town, ground: &dyn Ground, npcs: &[(f32, f32)]) -> TownLa
 /// The file's name, in `<home>/data`.
 pub const FILE: &str = "playerbots-towns.json";
 
-/// The file's version.
-const VERSION: u32 = 1;
+/// The file's version: 2 since the stalls line the shop streets (session 50); a file of an older version is set aside as
+/// `.v<n>` and generated anew.
+const VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct File {
@@ -236,6 +280,16 @@ pub fn load_or_make(
     let mut file = match std::fs::read_to_string(path) {
         Ok(t) => match serde_json::from_str::<File>(&t) {
             Ok(f) if f.version == VERSION => Some(f),
+            Ok(f) if f.version < VERSION => {
+                let old = path.with_extension(format!("json.v{}", f.version));
+                let _ = std::fs::rename(path, &old);
+                warning = Some(format!(
+                    "{}: the town spots of an older layout, set aside as {} and generated anew",
+                    path.display(),
+                    old.display()
+                ));
+                None
+            }
             _ => {
                 let bad = path.with_extension("json.bad");
                 let _ = std::fs::rename(path, &bad);
@@ -346,8 +400,27 @@ mod tests {
                 assert!(a.dist(b.x, b.z) >= STALL_GAP_M);
             }
         }
-        // stalls fill from the lodestar outwards; idle spots start near an NPC
-        assert!(l.stalls[0].dist(0.0, 0.0) < 9.0);
+        // stalls line the shop streets, at most a sixth of them on the plaza; idle spots start near an NPC
+        for p in &l.stalls {
+            assert!(
+                npcs.iter().any(|(x, z)| p.dist(*x, *z) <= STREET_M),
+                "{p:?} off the streets"
+            );
+        }
+        assert!(
+            l.stalls
+                .iter()
+                .filter(|p| p.dist(0.0, 0.0) < PLAZA_M)
+                .count()
+                <= stalls_max / 6
+        );
+        // spread: not all within a few metres of each other
+        let far = l
+            .stalls
+            .iter()
+            .map(|p| p.dist(0.0, 0.0))
+            .fold(0.0f32, f32::max);
+        assert!(far > 25.0, "{far}");
         let first = l.idle[0];
         assert!(
             npcs.iter()

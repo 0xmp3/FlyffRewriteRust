@@ -59,6 +59,28 @@ async fn spots() -> Result<()> {
             t.layout.stalls.len(),
             t.layout.idle.len()
         );
+        let plaza = t
+            .layout
+            .stalls
+            .iter()
+            .filter(|p| {
+                (p.x - t.anchor.x).hypot(p.z - t.anchor.z) < flyff_bot::playerbots::layout::PLAZA_M
+            })
+            .count();
+        println!("    on the plaza: {plaza}; stalls (x, z, metres from the lodestar):");
+        for p in &t.layout.stalls {
+            println!(
+                "      {:.0} {:.0} {:.0}",
+                p.x,
+                p.z,
+                (p.x - t.anchor.x).hypot(p.z - t.anchor.z)
+            );
+        }
+        ensure!(
+            plaza <= t.layout.stalls.len() / 6 + 1,
+            "{}: {plaza} stalls on the plaza",
+            t.key
+        );
     }
     ensure!(
         towns[0].key == "flaris" && towns[0].layout.stalls.len() >= 30,
@@ -79,6 +101,24 @@ async fn spots() -> Result<()> {
     let mut a = rig.bot(0).await?;
     a.wait_until(Duration::from_secs(30), |b| b.world_ready())
         .await?;
+    // the NPCs around the Flaris lodestar (where the shop streets are)
+    let fl = towns[0].anchor;
+    a.expect_teleport();
+    gm(&mut a, &format!("teleport 1 {:.0} {:.0}", fl.x, fl.z), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.run_frames(120).await?;
+    if std::env::var("FLYFF_TOWN_NPCS").is_ok() {
+        let all = rig.server.madrigal_npcs();
+        for t in &towns {
+            for (n, x, z) in all.iter().cloned() {
+                let d = (x - t.anchor.x).hypot(z - t.anchor.z);
+                if d < 150.0 && !n.is_empty() {
+                    println!("npc {} {n} {x:.0} {z:.0} ({d:.0} m)", t.key);
+                }
+            }
+        }
+    }
     let mut worst = 0.0f32;
     for t in &towns {
         // every fifth stall and idle spot

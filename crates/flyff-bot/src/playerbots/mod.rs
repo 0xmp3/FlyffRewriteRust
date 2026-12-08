@@ -359,8 +359,9 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
                 }
             }
             g.want.store(!gating, Ordering::Relaxed);
+            // a shop bot stands on its stall, wherever it was saved (the layout may have moved it: session 50, the user's test);
             // a town bot never seen: its town, where it is put at its first login
-            if g.spot().is_none()
+            if (g.spot().is_none() || cfg.role(i) == town::Role::Shop)
                 && let Some((world, p)) = cfg.town_spot(i)
             {
                 g.set_spot(gate::Spot {
