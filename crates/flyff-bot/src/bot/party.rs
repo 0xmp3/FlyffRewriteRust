@@ -153,12 +153,41 @@ pub struct PartyMirror {
     pub troup_names: Vec<(u64, String)>,
     /// `(seq, name)` of every `PartyChangeName`.
     pub names: Vec<(u64, String)>,
+    /// The last `PartyMapInfo` of each member: the position of a member out of sight (sent for members more than 32 m away
+    /// when they moved), by its index in the party list, with the bot frame it came. A party follower walks to it (session 46:
+    /// "bots will not continue to follow you if you go out of their line of sight").
+    pub map_pos: std::collections::BTreeMap<i32, (flyff_sim::num::Vec3, u64)>,
 }
 
 impl PartyMirror {
+    /// `PartyMapInfo`.
+    pub fn on_map_info(&mut self, m: &pb::PartyMapInfo, frame: u64) {
+        if let Some(p) = m.pos.as_ref() {
+            self.map_pos.insert(
+                m.member_index,
+                (flyff_sim::num::Vec3::new(p.x, p.y, p.z), frame),
+            );
+        }
+    }
+
+    /// The last map position of the member with character id `id_player`, with the frame it came.
+    pub fn map_pos_of(&self, id_player: u32) -> Option<(flyff_sim::num::Vec3, u64)> {
+        let i = self
+            .party
+            .as_ref()?
+            .members
+            .iter()
+            .position(|m| *m == id_player)?;
+        self.map_pos.get(&i32::try_from(i).ok()?).copied()
+    }
+
     /// `PartyMember`.
     pub fn on_member(&mut self, m: &pb::PartyMember, seq: u64, frame: u64) {
         let party = m.party.as_ref().map(PartyState::of);
+        // the indices of the map positions shift with the member list
+        if party.as_ref().map(|p| &p.members) != self.party.as_ref().map(|p| &p.members) {
+            self.map_pos.clear();
+        }
         self.party = party.clone();
         push_capped(
             &mut self.members,

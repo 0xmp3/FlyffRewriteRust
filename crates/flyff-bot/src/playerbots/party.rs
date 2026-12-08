@@ -16,8 +16,10 @@
 //! The roles are the user's of session 46 (`notes/playerbots.md`, "Session 46"). Casters use no area spells at all yet (their
 //! attack lists are single-target), so "area spells only on a pack" holds by itself.
 //!
-//! When the leader is out of view the bot walks to where it saw the leader last; after [`LOST_FRAMES`] without a sight it plays on
-//! alone (still in the party) until the leader comes into view again. A bot that became the leader (the player left a party of
+//! When the leader is out of view the bot goes to the leader's newest known place: where it saw it last, or the position the server
+//! sends for members out of sight (`PartyMapInfo`, the minimap's arrows): it walks, or beyond [`FAR_M`] it is set back beside the
+//! leader as after a death (session 46: the user's bots stopped following out of sight, and started only minutes after a join).
+//! Without any known place for [`LOST_FRAMES`] it plays on alone (still in the party) until the leader comes into view again. A bot that became the leader (the player left a party of
 //! bots) leaves the party.
 //!
 //! Invitations: the bot accepts one when it is not in a party (only players invite today; the bots never do).
@@ -45,6 +47,8 @@ const RECAST_FRAMES: u64 = 60 * 20;
 const HP_FRESH_FRAMES: u64 = 1200;
 /// Without a sight of the leader for this long the bot plays alone (2 minutes).
 pub const LOST_FRAMES: u64 = 60 * 120;
+/// Beyond this the bot does not walk to its leader: it is set back beside it ([`Order::Rejoin`]).
+pub const FAR_M: f32 = 150.0;
 /// Monsters farther than this from the leader are not its fight (a stale record).
 const LEAD_RANGE_M: f32 = 30.0;
 
@@ -185,6 +189,8 @@ pub enum Order {
     Assist(MonsterView),
     /// Walk towards the leader (or where it was seen last).
     Follow(Vec3),
+    /// Be set back beside the leader's known place (farther than [`FAR_M`]).
+    Rejoin(Vec3),
     /// Stand by the leader.
     Wait,
 }
@@ -334,20 +340,25 @@ impl PartyMind {
             }
         }
         let Some((lead, lead_pos)) = player_obj(b, lead_id) else {
-            // out of view: where it was seen last, for a while
-            return match self.last_seen {
-                Some((at, when)) if now < when + LOST_FRAMES => {
-                    // a moment out of sight is no reason to go hunting alone: walk there, or wait there (the user saw bots
-                    // run off for ten seconds and come back, 2026-12-05)
-                    let here = b.pos()?;
-                    Some(if dist(here, at) > FOLLOW_M {
-                        Order::Follow(at)
-                    } else {
-                        Order::Wait
-                    })
-                }
-                _ => None,
+            // out of view: the newest known place, the server's map position (sent while the leader moves) or the last sight
+            let seen = self.last_seen.filter(|(_, when)| now < when + LOST_FRAMES);
+            let mapped = b.party().map_pos_of(lead_id);
+            let known = match (seen, mapped) {
+                (Some(s), Some(m)) => Some(if m.1 >= s.1 { m } else { s }),
+                (s, m) => s.or(m),
             };
+            let (at, _) = known?;
+            // a moment out of sight is no reason to go hunting alone: walk there, or wait there (the user saw bots run off for
+            // ten seconds and come back, 2026-12-05)
+            let here = b.pos()?;
+            let d = dist(here, at);
+            return Some(if d > FAR_M {
+                Order::Rejoin(at)
+            } else if d > FOLLOW_M {
+                Order::Follow(at)
+            } else {
+                Order::Wait
+            });
         };
         self.last_seen = Some((lead_pos, now));
         let mate_objs: Vec<u32> = mates.iter().map(|(o, _)| *o).collect();
@@ -424,6 +435,38 @@ impl PartyMind {
     /// A cast of this round was refused without a word: it may be tried again next round instead of in [`RECAST_FRAMES`].
     pub fn forget_cast(&mut self, skill: u32, obj: u32) {
         self.cast.retain(|(s, o, _)| !(*s == skill && *o == obj));
+    }
+}
+
+/// The monster the bot's party leader fights now (in view, within [`LEAD_FIGHT_FRAMES`]); `None` outside a party or when the
+/// leader fights nothing. A member hit by another monster goes for this one first (session 46: the user's bots "dont really attack
+/// the same thing that youre attacking").
+pub fn leader_fight(b: &Bot, seen: &[MonsterView]) -> Option<MonsterView> {
+    let party = b.party().party.as_ref().filter(|p| p.members.len() > 1)?;
+    let lead_id = party.leader().filter(|l| *l != b.character_id())?;
+    let (lead, lead_pos) = player_obj(b, lead_id)?;
+    leader_target(b, lead, lead_pos, &[], seen)
+}
+
+/// The bot is in a party led by someone else, and that leader is farther than twice [`FOLLOW_M`]: in view, or by a map position
+/// newer than frame `since` (a resting bot gets up and follows).
+pub fn leader_left(b: &Bot, since: u64) -> bool {
+    let Some(lead) = b
+        .party()
+        .party
+        .as_ref()
+        .filter(|p| p.members.len() > 1)
+        .and_then(|p| p.leader())
+        .filter(|l| *l != b.character_id())
+    else {
+        return false;
+    };
+    let Some(here) = b.pos() else {
+        return false;
+    };
+    match player_obj(b, lead) {
+        Some((_, at)) => dist(here, at) > 2.0 * FOLLOW_M,
+        None => b.party().map_pos_of(lead).is_some_and(|(_, f)| f > since),
     }
 }
 

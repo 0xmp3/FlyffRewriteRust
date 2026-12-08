@@ -129,6 +129,25 @@ async fn run() -> Result<()> {
         }
     })
     .await;
+    // the pace (session 46, the user: "ranger doesnt continously shoot, they keep taking pauses"): shots and casts a second of
+    // fighting, and the share of the hunt spent in fights
+    let tally = stats
+        .tally
+        .lock()
+        .unwrap()
+        .get(&1)
+        .cloned()
+        .unwrap_or_default();
+    let fight_s = tally.frames as f64 / 60.0;
+    println!(
+        "pace: {} fights, {fight_s:.0} s fighting, {} shots ({:.2} a second), {} casts, {} hits, {} failed",
+        tally.fights,
+        tally.swings,
+        tally.swings as f64 / fight_s.max(1.0),
+        tally.casts,
+        tally.hits,
+        tally.failed,
+    );
     let held = gear::held_kind3(&b);
     let arrows = gear::arrows(&b);
     let kills = stats.kills.load(Ordering::Relaxed);

@@ -29,6 +29,9 @@ pub fn dist(a: Vec3, b: Vec3) -> f32 {
     ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
+/// The reach of a plain melee swing; a melee weapon that reaches further (the yoyo) is fought from its reach.
+pub const MELEE_REACH_M: f32 = 2.2;
+
 /// How the bot attacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttackKind {
@@ -93,7 +96,7 @@ impl AttackOpts {
     pub fn melee() -> AttackOpts {
         AttackOpts {
             kind: AttackKind::Melee,
-            reach_m: 2.2,
+            reach_m: MELEE_REACH_M,
             swing_every_frames: 66,
             give_up: Duration::from_secs(10),
             within: Duration::from_secs(150),
@@ -313,8 +316,11 @@ impl Bot {
         let mut last_cast = 0u64;
         let mut hits_seen = 0usize;
         self.target(mon);
-        // the follow stops at the distance the weapon reaches (a bow shoots from afar)
+        // the follow stops at the distance the weapon reaches (a bow shoots from afar; a yoyo, a melee swing of `AR_HRANGE`, from
+        // its 6 m: before, it walked up to 1 m like a sword, the user's Jesters "go close to the enemy", session 46)
+        let mid_range = opts.kind == AttackKind::Melee && opts.reach_m > MELEE_REACH_M;
         let follow_range = match opts.kind {
+            AttackKind::Melee if mid_range => (opts.reach_m - 1.0).max(1.0),
             AttackKind::Melee => 1.0,
             AttackKind::Bow { .. } | AttackKind::Wand { .. } => (opts.reach_m - 1.5).max(1.0),
         };
@@ -409,7 +415,7 @@ impl Bot {
             let in_reach = d <= opts.reach_m
                 || self.in_range_of(
                     mon,
-                    if opts.kind == AttackKind::Melee {
+                    if opts.kind == AttackKind::Melee && !mid_range {
                         2.0
                     } else {
                         opts.reach_m

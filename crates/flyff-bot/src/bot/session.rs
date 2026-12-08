@@ -861,6 +861,11 @@ impl ServerHandlers for Bot {
         self.party.on_member(&m, seq, frame);
     }
 
+    fn on_party_map_info(&mut self, _obj_id: u32, m: pb::PartyMapInfo) {
+        let frame = self.world.sim.frame();
+        self.party.on_map_info(&m, frame);
+    }
+
     fn on_party_request(&mut self, _obj_id: u32, m: pb::PartyRequest) {
         let (seq, frame) = (self.fight.stamp(), self.world.sim.frame());
         self.party.on_request(&m, seq, frame);

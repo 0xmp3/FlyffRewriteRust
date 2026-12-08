@@ -1027,7 +1027,10 @@ pub async fn grind(
         if pacifist && attacker.is_some() {
             bump(&stats.party_held_back);
         }
-        if let Some(a) = attacker.filter(|_| !pacifist)
+        // in a party the leader's fight comes first: party mode below takes it; the bot's own attacker waits (it stays in
+        // `taken` and is answered at the next hit once the leader's monster is dead)
+        let leads = super::party::leader_fight(b, &seen).is_some_and(|m| Some(m.id) != attacker);
+        if let Some(a) = attacker.filter(|_| !pacifist && !leads)
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
             if fight(b, m, &p, stats, me, level, &mut skill_refused).await? {
@@ -1222,11 +1225,16 @@ pub async fn grind(
             {
                 b.run_frames(20).await?;
             } else {
-                // an invitation ends the rest
+                // an invitation ends the rest, and so does a leader who walks off (session 46: bots joined and followed minutes
+                // later)
+                let since = b.frame();
                 match b
                     .wait_until(Duration::from_secs(90), |b| {
                         let f = &b.fight().vitals;
-                        f.dead || f.hp.is_some_and(|h| h >= full) || party.invited(b)
+                        f.dead
+                            || f.hp.is_some_and(|h| h >= full)
+                            || party.invited(b)
+                            || super::party::leader_left(b, since)
                     })
                     .await
                 {
@@ -1330,6 +1338,26 @@ pub async fn grind(
                         Ok(_) => {}
                         Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
                         Err(e) => return Err(e),
+                    }
+                }
+                Order::Rejoin(at) => {
+                    // set back beside the leader, as after a death (the shop trip's teleport); without the shops it walks
+                    let world = world_id(b);
+                    let back = match w.shops {
+                        Some(sa) => {
+                            super::shop::go(b, sa, world, Vec3::new(at.x + 1.5, at.y, at.z + 1.5))
+                                .await?
+                        }
+                        None => false,
+                    };
+                    if back {
+                        bump(&stats.back_to_party);
+                    } else {
+                        match b.walk_to(at, WalkMode::Click, 0.8).await {
+                            Ok(_) => {}
+                            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                            Err(e) => return Err(e),
+                        }
                     }
                 }
                 Order::Wait => b.run_frames(15).await?,

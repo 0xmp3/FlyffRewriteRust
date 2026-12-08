@@ -314,3 +314,167 @@ async fn run() -> Result<()> {
     );
     Ok(())
 }
+
+/// The user's test of 2026-12-08: a bot that joined started following only after 3-4 minutes. A level-40 Blade without gear of
+/// its level (as after a jump to the player's level) joins a level-40 player who stands still, with the shops open: it must stand
+/// beside the player soon after the accept. Prints the seconds and the shop trips.
+#[test]
+fn a_new_member_follows_at_once() {
+    run_test(400, follows_at_once()).unwrap();
+}
+
+async fn follows_at_once() -> Result<()> {
+    use flyff_bot::bot::actions::combat::dist;
+    use flyff_bot::playerbots::shop::ShopAccess;
+    let rig = Arc::new(Rig::v6(2, 2).await?);
+    let stats = Arc::new(BrainStats::default());
+    let book = Arc::new(PartyBook::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let access = ShopAccess {
+        addr: rig.addr(),
+        token: rig.server.admin_token()?,
+        table: Arc::new(rig.server.shop_table()),
+    };
+    let (r2, s2, stop2, book2) = (
+        Arc::clone(&rig),
+        Arc::clone(&stats),
+        Arc::clone(&stop),
+        Arc::clone(&book),
+    );
+    let pbot = tokio::spawn(async move {
+        let mut b = r2.bot(1).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level Mercenary 40", 30).await?;
+        // the host's start purse (`bots.start_gold`): it can buy the gear of its level
+        gm(&mut b, "getgold 1000000", 30).await?;
+        let p = (0..4000)
+            .map(personality)
+            .find(|p| p.archetype == Archetype::Blade && p.kind == Kind::Casual)
+            .unwrap();
+        let table = r2.server.hunting_table();
+        let (map, claims, crowd) = (
+            HuntingMap::default(),
+            Claims::default(),
+            GroundUse::default(),
+        );
+        let wits = Wits {
+            kit_level: 0,
+            fashion: false,
+            map: &map,
+            claims: &claims,
+            stats: &s2,
+            table: &table,
+            crowd: &crowd,
+            job_changes: false,
+            shops: Some(&access),
+            party_rules: Some(PartyRules {
+                parties: &book2,
+                index: 1,
+            }),
+        };
+        let report = |_: &Status| ();
+        b.wait_until(Duration::from_secs(300), |b| !b.party().invites.is_empty())
+            .await?;
+        grind(&mut b, 1, p, &wits, &stop2, &report).await?;
+        anyhow::Ok(())
+    });
+
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut a, "level Mercenary 40", 30).await?;
+    let table = rig.server.hunting_table();
+    let g = table.grounds.iter().find(|g| g.world == MADRIGAL).unwrap();
+    let c = g.area.centre();
+    a.expect_teleport();
+    gm(&mut a, &format!("teleport 1 {:.0} {:.0}", c.x, c.z), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.run_frames(60 * 5).await?;
+    let name = Rig::name(1);
+    gm(&mut a, &format!("summon {name}"), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.player_named(&name).is_some())
+        .await?;
+    let member = a.player_named(&name).unwrap();
+    a.party_invite(member.id_player, false).await?;
+    a.wait_until(Duration::from_secs(60), |b| {
+        b.party()
+            .party
+            .as_ref()
+            .is_some_and(|p| p.members.len() == 2)
+    })
+    .await?;
+    let joined = a.frame();
+    // the player stands still; the bot is "beside" it when within the follow distance for 5 s in a row
+    let mut near_since = None;
+    let mut beside_at = None;
+    let mut away = 0u64;
+    while a.frame() < joined + 60 * 240 {
+        let d = a
+            .player_named(&name)
+            .and_then(|p| a.world().pos_of(p.obj))
+            .zip(a.pos())
+            .map_or(f32::MAX, |(p, me)| dist(p, me));
+        if d < 8.0 {
+            let since = *near_since.get_or_insert(a.frame());
+            if a.frame() >= since + 300 {
+                beside_at = Some(since);
+                break;
+            }
+        } else {
+            near_since = None;
+            away += 30;
+        }
+        a.run_frames(30).await?;
+    }
+    let secs = beside_at.map(|f| (f - joined) as f32 / 60.0);
+    println!(
+        "beside the player after {secs:?} s ({:.0} s away in all); shop trips {}",
+        away as f32 / 60.0,
+        stats.shop_trips.load(Ordering::Relaxed)
+    );
+    // the player goes out of the bot's sight: 120 m (a walk on the server's map positions) and 400 m (set back beside it)
+    let mut gaps = Vec::new();
+    for off in [120.0f32, 400.0] {
+        let at = a.pos().unwrap();
+        a.expect_teleport();
+        gm(&mut a, &format!("teleport 1 {:.0} {:.0}", at.x + off, at.z), 60).await?;
+        a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        let t0 = a.frame();
+        let mut reached = None;
+        while a.frame() < t0 + 60 * 90 {
+            let d = a
+                .player_named(&name)
+                .and_then(|p| a.world().pos_of(p.obj))
+                .zip(a.pos())
+                .map_or(f32::MAX, |(p, me)| dist(p, me));
+            if d < 8.0 {
+                reached = Some((a.frame() - t0) as f32 / 60.0);
+                break;
+            }
+            a.run_frames(30).await?;
+        }
+        println!("after a {off} m teleport the bot came in {reached:?} s");
+        gaps.push(reached);
+    }
+    stop.store(true, Ordering::Relaxed);
+    let t = async { pbot.await };
+    tokio::pin!(t);
+    loop {
+        tokio::select! {
+            r = &mut t => { r??; break; }
+            r = a.run_frames(4) => r?,
+        }
+    }
+    ensure!(
+        secs.is_some_and(|s| s < 20.0),
+        "the new member stood beside the player only after {secs:?} s"
+    );
+    ensure!(
+        gaps.iter().all(|g| g.is_some_and(|s| s < 60.0)),
+        "the bot did not follow the player out of sight: {gaps:?}"
+    );
+    Ok(())
+}
