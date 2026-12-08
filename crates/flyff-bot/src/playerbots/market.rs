@@ -207,7 +207,20 @@ pub fn stock(
     npc_sold: &BTreeSet<u32>,
     fashion: &BTreeSet<u32>,
     penya_rate: f32,
+    price_cap: bool,
 ) -> Stock {
+    // before v8 a stall price is at most 1000 x the NPC price (`flyff_rules::early::vendor_price_allowed`): the cash-shop goods
+    // (4 penya in the 2006 data) cannot be sold for millions, so such a shop sells dice and cards (session 50, the user's
+    // decision pending)
+    let spec = ShopSpec {
+        kind: if price_cap && s.kind == ShopKind::Cash {
+            ShopKind::Materials
+        } else {
+            s.kind
+        },
+        ..*s
+    };
+    let s = &spec;
     let rate = rate_scale(penya_rate);
     let priced = |r: &&ItemRow| r.cost != 0 && r.cost != u32::MAX;
     let in_band = |r: &&ItemRow| {
@@ -222,11 +235,20 @@ pub fn stock(
     let mut wares = Vec::new();
     match s.kind {
         ShopKind::Gear => {
-            let pool: Vec<&ItemRow> = items
+            let mut pool: Vec<&ItemRow> = items
                 .iter()
                 .copied()
                 .filter(|r| gear(r) && in_band(r) && priced(r) && npc_sold.contains(&r.id))
                 .collect();
+            // the NPCs sell no gear past about 70: a gear shop of a high band fills up with the drop-only sets of its band (the
+            // user's test of 2026-12-09: the gear shops of 75+ opened with nothing)
+            if pool.len() < 8 {
+                pool.extend(
+                    items.iter().copied().filter(|r| {
+                        gear(r) && in_band(r) && priced(r) && !npc_sold.contains(&r.id)
+                    }),
+                );
+            }
             for (k, r) in pick(&pool, 14, s.seed).into_iter().enumerate() {
                 // half plain, most of the rest +1..+3, a few +4 or +5
                 let up = match roll(s.seed, 10 + k as u64, 20) {
@@ -235,7 +257,12 @@ pub fn stock(
                     _ => 4 + roll(s.seed, 70 + k as u64, 2) as u8,
                 };
                 let level = r.limit_level.unwrap_or(1);
-                let base = f64::from(r.cost) * f64::from(s.greed);
+                let base = if npc_sold.contains(&r.id) {
+                    f64::from(r.cost) * f64::from(s.greed)
+                } else {
+                    // a drop-only piece: the drop curve, a little below a drop shop's
+                    drop_value(level) * 0.7 * f64::from(s.greed) * rate
+                };
                 // the upgrade is priced on the drop curve (the work of the dice, not the NPC price)
                 let extra = drop_value(level) * (upgrade_factor(up) - 1.0) * 0.5 * rate;
                 wares.push(Ware {
@@ -410,6 +437,15 @@ pub fn stock(
         }
     }
     wares.truncate(MAX_WARES);
+    if price_cap {
+        for w in &mut wares {
+            let cap = items
+                .iter()
+                .find(|r| r.id == w.item)
+                .map_or(u64::MAX, |r| u64::from(r.cost).saturating_mul(1000));
+            w.price = w.price.min(cap).max(1);
+        }
+    }
     let title = title(s, &wares, items);
     Stock { title, wares }
 }

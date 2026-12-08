@@ -236,6 +236,9 @@ pub fn level_of(roster: &Roster, towns: &[Town], slot: u32) -> u32 {
             }
             BUFFER_MIN_LEVEL + (BUFFER_MAX_LEVEL - BUFFER_MIN_LEVEL) * k / (n - 1)
         }
+        Role::Idler if super::idle::life_of(roster, slot) == Some(super::idle::Life::Hanger) => {
+            super::idle::hanger_level(roster.number(slot))
+        }
         Role::Idler => {
             let (lo, hi) = town_of(roster, towns, slot)
                 .and_then(|t| towns.get(t))
@@ -301,7 +304,8 @@ pub fn shop_spec(roster: &Roster, towns: &[Town], slot: u32) -> Option<super::ma
 pub fn spot_in(town: &Town, number: u32) -> Vec3 {
     let idle = &town.layout.idle;
     if !idle.is_empty() {
-        let k = (mix(0x1D7E ^ u64::from(number)) % idle.len() as u64) as usize;
+        // by rank, each role from its own offset: bots of one town rarely share a spot (a draw put two on one, session 50)
+        let k = ((number % 1000) as usize * 7 + (number / 1000) as usize * 13) % idle.len();
         if let Some(p) = idle.get(k) {
             return p.pos();
         }
@@ -327,6 +331,8 @@ pub struct TownBots {
     pub shops: u32,
     /// The server's penya rate (`rates.penya`; 0 counts as 1): the shop prices follow it ([`super::market::rate_scale`]).
     pub penya_rate: f32,
+    /// The pre-v8 stall price cap applies (`gameplay.game_version` below 8): at most 1000 x the NPC price.
+    pub price_cap: bool,
     /// The towns (`flyff_server::playerbots::towns`); empty: the town bots stay where they log in.
     pub towns: Vec<Town>,
 }

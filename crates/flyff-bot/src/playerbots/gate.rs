@@ -240,6 +240,8 @@ pub struct Gate {
     pub online_since: std::sync::atomic::AtomicU64,
     /// A shop bot's last restock (Unix seconds; 0: never; [`super::stall`]).
     pub restocked: std::sync::atomic::AtomicU64,
+    /// Its logins since the host started (a town cycler's first visit starts at a stage of its own, [`super::idle::first_stage`]).
+    pub visits: std::sync::atomic::AtomicU64,
 }
 
 /// How long a summoned bot waits by the GM ([`Gate::summon`]) unless it joins a party: 10 minutes.

@@ -149,7 +149,26 @@ pub fn look(
     month: u32,
     exists: &dyn Fn(u32) -> bool,
 ) -> Vec<u32> {
-    if roll(seed, 1, 1000) >= u64::from(chance_permille(level, kind)) {
+    look_at(
+        seed,
+        sex,
+        level,
+        month,
+        exists,
+        chance_permille(level, kind),
+    )
+}
+
+/// [`look`] with the chance of wearing fashion given in thousandths (the town bots show off more, [`super::idle`]).
+pub fn look_at(
+    seed: u64,
+    sex: u32,
+    level: u32,
+    month: u32,
+    exists: &dyn Fn(u32) -> bool,
+    permille: u32,
+) -> Vec<u32> {
+    if roll(seed, 1, 1000) >= u64::from(permille) {
         return Vec::new();
     }
     let usable = |s: &&Set| s.sex == sex && s.pieces.iter().any(|&i| i != 0 && exists(i));

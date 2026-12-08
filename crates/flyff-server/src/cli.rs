@@ -810,6 +810,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
             buffers: b.town_buffers,
             shops: b.town_shops,
             penya_rate: cfg.rates.gold_drop.unwrap_or(1.0),
+            price_cap: cfg.rules().gameplay.game_version < 8,
             towns,
         },
     });

@@ -84,6 +84,23 @@ pub struct TownLayout {
     pub stalls: Vec<Place>,
     /// Where the idlers stand.
     pub idle: Vec<Place>,
+    /// Where a player stands at a banker (the idlers' bank visit, [`super::idle`]; session 50, version 3).
+    #[serde(default)]
+    pub bank: Vec<Place>,
+    /// Where a player stands at a shopkeeper (the idlers' shopping round).
+    #[serde(default)]
+    pub shops: Vec<Place>,
+}
+
+/// An NPC a town bot visits: a banker or a shopkeeper (from `character.inc`'s menus and shop tabs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Post {
+    /// East.
+    pub x: f32,
+    /// South.
+    pub z: f32,
+    /// A banker (`MMI_BANKING`), else a shopkeeper.
+    pub bank: bool,
 }
 
 /// What the generator asks of the world.
@@ -94,8 +111,16 @@ pub trait Ground {
     fn walkable(&self, x: f32, z: f32) -> bool;
 }
 
-/// Builds `town`'s layout on `ground`, with the NPCs at `npcs` (x, z) kept clear.
-pub fn generate(town: &Town, ground: &dyn Ground, npcs: &[(f32, f32)]) -> TownLayout {
+/// How close to its NPC a visit spot lies at most.
+pub const POST_M: f32 = 7.0;
+
+/// Builds `town`'s layout on `ground`, with the NPCs at `npcs` (x, z) kept clear and a visit spot before each of `posts`.
+pub fn generate(
+    town: &Town,
+    ground: &dyn Ground,
+    npcs: &[(f32, f32)],
+    posts: &[Post],
+) -> TownLayout {
     let (radius, stalls_max, idle_max) = limits(&town.key);
     let a = town.anchor;
     let n = (radius / GRID_M).ceil() as i32;
@@ -241,19 +266,43 @@ pub fn generate(town: &Town, ground: &dyn Ground, npcs: &[(f32, f32)]) -> TownLa
             idle.push(*p);
         }
     }
+    // a visit spot before each banker and shopkeeper the walk reaches: the free spot nearest to it, off the stalls
+    let mut bank = Vec::new();
+    let mut shops = Vec::new();
+    for post in posts {
+        let spot = free
+            .iter()
+            .filter(|p| p.dist(post.x, post.z) <= POST_M)
+            .filter(|p| stalls.iter().all(|s| s.dist(p.x, p.z) >= IDLE_STALL_GAP_M))
+            .min_by(|x, y| {
+                x.dist(post.x, post.z)
+                    .total_cmp(&y.dist(post.x, post.z))
+                    .then(key(x).cmp(&key(y)))
+            });
+        if let Some(p) = spot {
+            if post.bank {
+                bank.push(*p);
+            } else {
+                shops.push(*p);
+            }
+        }
+    }
     TownLayout {
         key: town.key.clone(),
         stalls,
         idle,
+        bank,
+        shops,
     }
 }
 
 /// The file's name, in `<home>/data`.
 pub const FILE: &str = "playerbots-towns.json";
 
-/// The file's version: 2 since the stalls line the shop streets (session 50); a file of an older version is set aside as
+/// The file's version: 2 since the stalls line the shop streets, 3 with the bank and shop visit spots (session 50); a file of an
+/// older version is set aside as
 /// `.v<n>` and generated anew.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct File {
@@ -379,7 +428,7 @@ mod tests {
     #[test]
     fn spots_are_open_reachable_and_spaced() {
         let npcs = [(10.0, 10.0), (-15.0, 0.0)];
-        let l = generate(&town(), &Flat, &npcs);
+        let l = generate(&town(), &Flat, &npcs, &[]);
         let (_, stalls_max, idle_max) = limits("saintmorning");
         assert_eq!((l.stalls.len(), l.idle.len()), (stalls_max, idle_max));
         for p in l.stalls.iter().chain(&l.idle) {
@@ -426,8 +475,19 @@ mod tests {
             npcs.iter()
                 .any(|(x, z)| first.dist(*x, *z) <= NPC_CLEAR_M + 6.0)
         );
+        // a banker gets its visit spot within reach
+        let posts = [Post {
+            x: 10.0,
+            z: 10.0,
+            bank: true,
+        }];
+        let with = generate(&town(), &Flat, &npcs, &posts);
+        assert_eq!(with.bank.len(), 1);
+        assert!(
+            with.bank[0].dist(10.0, 10.0) <= POST_M && with.bank[0].dist(10.0, 10.0) >= NPC_CLEAR_M
+        );
         // the same at every build
-        assert_eq!(l, generate(&town(), &Flat, &npcs));
+        assert_eq!(l, generate(&town(), &Flat, &npcs, &[]));
     }
 
     #[test]
@@ -438,7 +498,7 @@ mod tests {
         let made = std::cell::Cell::new(0);
         let make = |t: &Town| {
             made.set(made.get() + 1);
-            generate(t, &Flat, &[])
+            generate(t, &Flat, &[], &[])
         };
         let (a, w) = load_or_make(&path, &[town()], &make);
         assert_eq!((made.get(), w), (1, None));

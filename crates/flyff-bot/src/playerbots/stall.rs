@@ -39,6 +39,8 @@ pub struct StallCx<'a> {
     pub penya_rate: f32,
     /// Its last restock (Unix seconds).
     pub restocked: &'a AtomicU64,
+    /// The pre-v8 stall price cap applies (`gameplay.game_version` below 8; [`market::stock`]).
+    pub price_cap: bool,
 }
 
 /// How a stall went.
@@ -72,7 +74,14 @@ pub fn stock_of(b: &Bot, cx: &StallCx<'_>) -> Stock {
     } else {
         1.0
     };
-    market::stock(&cx.spec, &items, cx.npc_sold, &fashion_ids(), rate)
+    market::stock(
+        &cx.spec,
+        &items,
+        cx.npc_sold,
+        &fashion_ids(),
+        rate,
+        cx.price_cap,
+    )
 }
 
 /// Bag entries `(obj id, item, upgrade, count)`.

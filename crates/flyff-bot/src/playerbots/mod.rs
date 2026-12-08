@@ -13,6 +13,7 @@ pub mod friends;
 pub mod gate;
 pub mod gear;
 pub mod hunting;
+pub mod idle;
 pub mod jobs;
 pub mod kit;
 pub mod layout;
@@ -1050,6 +1051,25 @@ async fn session_once(
     let shop = (cfg.role(i) == town::Role::Shop)
         .then(|| town::shop_spec(&cfg.roster(), &cfg.town.towns, i))
         .flatten();
+    // a town bot dresses like a player of its level ([`idle::dress`]; the user: "right now they all look the same")
+    let visit = g.visits.fetch_add(1, Ordering::Relaxed);
+    if in_town {
+        let cx = idle::DressCx {
+            addr: cfg.addr,
+            token: &cfg.admin_token,
+        };
+        match idle::dress(&mut b, &cx, &p).await {
+            Ok((gear, look)) => {
+                stats.brain.equipped.fetch_add(gear, Ordering::Relaxed);
+                stats.brain.fashion_worn.fetch_add(look, Ordering::Relaxed);
+                tracing::debug!(target: "playerbots", "{account}: dressed, {gear} pieces of gear and {look} of fashion put on");
+            }
+            Err(e) => tracing::warn!(target: "playerbots", "{account}: not dressed: {e}"),
+        }
+    }
+    let town_of =
+        town::town_of(&cfg.roster(), &cfg.town.towns, i).and_then(|t| cfg.town.towns.get(t));
+    let life = idle::life_of(&cfg.roster(), i);
     let r = if let Some(spec) = shop {
         let npc_sold: std::collections::BTreeSet<u32> = cfg
             .shops
@@ -1066,8 +1086,14 @@ async fn session_once(
             npc_sold: &npc_sold,
             penya_rate: cfg.town.penya_rate,
             restocked: &g.restocked,
+            price_cap: cfg.town.price_cap,
         };
         stall::run(&mut b, &cx, stop).await
+    } else if let (Some(t), Some(idle::Life::Hanger)) = (town_of, life) {
+        idle::hang(&mut b, t, stop).await
+    } else if let (Some(t), Some(idle::Life::Cycler)) = (town_of, life) {
+        let stage = idle::first_stage(cfg.roster().number(i), visit == 0);
+        idle::cycle(&mut b, t, g, stage, stop).await
     } else if in_town {
         town::live(&mut b, stop).await
     } else {

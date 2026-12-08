@@ -1,8 +1,8 @@
-//! Town bots, step 1 (`notes/playerbots-town.md`, session 50): roles and counts. A real-time v6 server, no hunters, two idlers and
-//! three buff sellers; gating on (100 m) and a player at the Flaris lodestar:
+//! Town bots (`notes/playerbots-town.md`, session 50). A real-time v6 server, no hunters, three idlers and three buff sellers;
+//! gating on (100 m) and a player at the Flaris lodestar:
 //! 1. the towns come from the revival points (Flaris, Saint Morning, Darkon);
-//! 2. the Flaris idler and the first buff seller (a Full Assist of 45) wake, at their levels, on idle spots of Flaris (step 2's layout), and
-//!    stay there;
+//! 2. the Flaris hanger (an idler of 70-120) and the first buff seller (a Full Assist of 45) wake near the idle spots of Flaris,
+//!    dressed, and one of them talks; the Flaris cycler that starts at its leave stage flies off and logs itself out;
 //! 3. the bots of Saint Morning and Darkon stay out of sight (gated);
 //! 4. their accounts are `pbot6000..` and `pbot7000..`, their classes as dealt (the buff sellers Full Assists and a Ringmaster).
 //!
@@ -173,6 +173,17 @@ fn off_spot(t: &flyff_bot::playerbots::town::Town, p: flyff_sim::num::Vec3) -> f
 }
 
 async fn run() -> Result<()> {
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_ansi(false))
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
     let rig = Rig::v6_with(1, 1, |o| {
         o.tick_driver = TickDriverKind::RealTime;
         o.config_overrides.push((
@@ -211,10 +222,11 @@ async fn run() -> Result<()> {
     a.wait_until(Duration::from_secs(30), |b| b.world_ready())
         .await?;
 
-    // the personalities as `flyff serve` deals them
+    // the personalities as `flyff serve` deals them: slot 0 an idler hanger (Flaris), 1 a cycler (Saint Morning), 2 a cycler of
+    // Flaris whose first visit starts at the leave stage (number 6002), 3..=5 buff sellers (Flaris 45, Saint Morning, Darkon 105)
     let roster = Roster {
         hunters: 0,
-        idlers: 2,
+        idlers: 3,
         buffers: 3,
         shops: 0,
     };
@@ -228,7 +240,7 @@ async fn run() -> Result<()> {
     let classes: Vec<Archetype> = personalities.iter().map(|p| p.archetype).collect();
     println!("classes by slot: {classes:?}");
     ensure!(
-        classes[2..]
+        classes[3..]
             == [
                 Archetype::FullAssist,
                 Archetype::FullAssist,
@@ -273,6 +285,7 @@ async fn run() -> Result<()> {
             buffers: roster.buffers,
             shops: 0,
             penya_rate: 1.0,
+            price_cap: true,
             towns: towns.clone(),
         },
     })?;
@@ -284,24 +297,49 @@ async fn run() -> Result<()> {
             .map(|(_, e)| e)
     };
     let online = |i: u32| entry(i).is_some_and(|e| e.online);
-    // slot 0: the first idler (Flaris); slot 2: the first buff seller (Flaris, 45)
     assert_eq!(roster.role(0), Role::Idler);
-    wait(90, "the Flaris town bots online", || online(0) && online(2)).await?;
-    // let them land and stand
-    a.run_frames(60 * 10).await?;
-    for i in [0, 2] {
+    // the leaving cycler (slot 2) comes online, flies off and logs itself out
+    wait(90, "the Flaris town bots online", || {
+        online(0) && online(3) && entry(2).is_some()
+    })
+    .await?;
+    let t0 = Instant::now();
+    wait(90, "the leaving cycler logged out", || {
+        entry(2).is_some_and(|e| !e.online)
+    })
+    .await?;
+    println!(
+        "slot 2 (a cycler at its leave stage) logged out after {:?}",
+        t0.elapsed()
+    );
+    // 1. the hanger and the buff seller stay near the spots of Flaris, dressed, and the hanger talks
+    let names: Vec<String> = [0, 3].iter().map(|i| entry(*i).unwrap().name).collect();
+    let heard = a
+        .wait_until(Duration::from_secs(90), |b| {
+            b.chat_log()
+                .lines
+                .iter()
+                .any(|l| flyff_bot::playerbots::idle::LINES.contains(&l.text.as_str()))
+        })
+        .await;
+    println!("names {names:?}");
+    for l in &a.chat_log().lines {
+        println!("    {}: {}", l.from, l.text);
+    }
+    heard?;
+    // where they stand, as the server sees them (the player's mirror kept their first spawn place)
+    let at = |i: u32| h.spot(i).map(|p| flyff_sim::num::Vec3::new(p.x, 0.0, p.z));
+    for i in [0, 3] {
         let e = entry(i).unwrap();
-        let p = a
-            .player_named(&e.name)
-            .and_then(|p| a.world().pos_of(p.obj));
+        let p = at(i);
         let d = p.map(|p| off_spot(&towns[0], p));
         println!(
             "slot {i}: {} {} level {} at {p:?}, {d:?} m from an idle spot",
             e.account, e.name, e.level
         );
         ensure!(
-            d.is_some_and(|d| d <= 1.5),
-            "slot {i} not on an idle spot: {d:?}"
+            d.is_some_and(|d| d <= 25.0),
+            "slot {i} not near the idle spots: {d:?}"
         );
     }
     ensure!(
@@ -310,36 +348,35 @@ async fn run() -> Result<()> {
         entry(0).unwrap().account
     );
     ensure!(
-        entry(2).unwrap().account == "pbot7000",
+        entry(3).unwrap().account == "pbot7000",
         "{:?}",
-        entry(2).unwrap().account
+        entry(3).unwrap().account
     );
     ensure!(
-        entry(2).unwrap().level == 45,
+        entry(3).unwrap().level == 45,
         "buff seller level {}",
-        entry(2).unwrap().level
+        entry(3).unwrap().level
     );
-    let idler_level = entry(0).unwrap().level;
+    let hanger = entry(0).unwrap().level;
+    ensure!((70..=120).contains(&hanger), "hanger level {hanger}");
+    // not standing inside each other
+    let (p0, p3) = (at(0).unwrap(), at(3).unwrap());
     ensure!(
-        (5..=120).contains(&idler_level),
-        "idler level {idler_level}"
+        (p0.x - p3.x).hypot(p0.z - p3.z) >= 1.5,
+        "two bots on one spot: {p0:?} {p3:?}"
     );
-    // still there after a while (they stand)
-    a.run_frames(60 * 10).await?;
-    for i in [0, 2] {
-        let e = entry(i).unwrap();
-        let d = a
-            .player_named(&e.name)
-            .and_then(|p| a.world().pos_of(p.obj))
-            .map(|p| off_spot(&towns[0], p));
-        ensure!(d.is_some_and(|d| d <= 1.5), "slot {i} wandered off: {d:?}");
-    }
-    // the other towns' bots stay out
-    for i in [1, 3, 4] {
+    let (gear, look) = (
+        s.brain.equipped.load(Ordering::Relaxed),
+        s.brain.fashion_worn.load(Ordering::Relaxed),
+    );
+    println!("dressed: {gear} pieces of gear, {look} of fashion put on");
+    ensure!(gear >= 4, "the town bots are not dressed: {gear}");
+    // 2. the leaving cycler stays away (minutes), the other towns' bots stay out
+    ensure!(!online(2), "slot 2 came back at once");
+    for i in [1, 4, 5] {
         ensure!(!online(i), "slot {i} online away from its town");
-        println!("slot {i}: out of sight, place {:?}", h.spot(i));
     }
-    // 5. the player goes to Darkon: its buff seller (slot 4, a Ringmaster of 105) wakes there, put on its town from Flaris
+    // 3. the player goes to Darkon: its buff seller (slot 5, a Ringmaster of 105) wakes there, put on its town from Flaris
     let darkon = towns[2].anchor;
     a.expect_teleport();
     gm(
@@ -350,25 +387,22 @@ async fn run() -> Result<()> {
     .await?;
     a.wait_until(Duration::from_secs(30), |b| b.world_ready())
         .await?;
-    wait(90, "the Darkon buff seller online", || online(4)).await?;
-    let e = entry(4).unwrap();
-    let near = |b: &flyff_bot::bot::Bot| {
-        b.player_named(&e.name)
-            .and_then(|p| b.world().pos_of(p.obj))
-            .is_some_and(|p| off_spot(&towns[2], p) <= 1.5)
-    };
-    let placed = a.wait_until(Duration::from_secs(30), near).await;
-    let p = a
-        .player_named(&e.name)
-        .and_then(|p| a.world().pos_of(p.obj));
+    wait(90, "the Darkon buff seller online", || online(5)).await?;
+    let e = entry(5).unwrap();
+    wait(30, "the Darkon buff seller in Darkon", || {
+        at(5).is_some_and(|p| off_spot(&towns[2], p) <= 25.0)
+    })
+    .await?;
     println!(
-        "slot 4: {} {} level {} at {p:?}",
-        e.account, e.name, e.level
+        "slot 5: {} {} level {} at {:?}",
+        e.account,
+        e.name,
+        e.level,
+        at(5)
     );
-    placed?;
-    ensure!(e.level == 105, "slot 4 level {}", e.level);
+    ensure!(e.level == 105, "slot 5 level {}", e.level);
     // the Flaris bots log out behind the player
-    wait(30, "the Flaris bots gated out", || !online(0) && !online(2)).await?;
+    wait(30, "the Flaris bots gated out", || !online(0) && !online(3)).await?;
     println!(
         "failures {}: {:?}",
         s.failures.load(Ordering::Relaxed),
@@ -460,6 +494,7 @@ async fn shops() -> Result<()> {
             buffers: 0,
             shops,
             penya_rate: 10.0,
+            price_cap: true,
             towns: towns.clone(),
         },
     })?;
@@ -551,6 +586,7 @@ async fn shops() -> Result<()> {
         (ShopKind::Gear, (30, 44)),
         (ShopKind::Drops, (30, 44)),
         (ShopKind::Drops, (105, 120)),
+        (ShopKind::Gear, (105, 120)),
         (ShopKind::Materials, (1, 15)),
         (ShopKind::Cash, (1, 15)),
         (ShopKind::Supplies, (1, 15)),
@@ -561,7 +597,7 @@ async fn shops() -> Result<()> {
             greed: 1.0,
             seed: 7,
         };
-        let st = market::stock(&spec, &items, &npc_sold, &fashion, 10.0);
+        let st = market::stock(&spec, &items, &npc_sold, &fashion, 10.0, true);
         println!("{kind:?} {band:?}: {:?}", st.title);
         for w in &st.wares {
             println!(

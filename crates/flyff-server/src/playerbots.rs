@@ -358,10 +358,23 @@ pub fn towns_laid_out(
         );
     };
     let npcs = vfs.map(madrigal_npcs).unwrap_or_default();
+    // the bankers and shopkeepers the idlers visit: `MMI_BANKING` in the menus, a penya shop
+    let posts: Vec<layout::Post> = vfs
+        .map(madrigal_npc_places)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(key, x, z)| {
+            let d = data.npcs.get(&key)?;
+            let bank = d.menus.contains(&flyff_common::defs::neuz::MMI_BANKING);
+            let shop =
+                d.vendor.vendor_type == 0 && d.vendor.tabs.iter().any(|t| !t.stock.is_empty());
+            (bank || shop).then_some(layout::Post { x, z, bank })
+        })
+        .collect();
     let ground = CollisionGround(c);
     let make = |t: &flyff_bot::playerbots::town::Town| {
-        let l = layout::generate(t, &ground, &npcs);
-        tracing::info!(target: "playerbots", "town spots of {}: {} stalls, {} idle spots generated", t.key, l.stalls.len(), l.idle.len());
+        let l = layout::generate(t, &ground, &npcs, &posts);
+        tracing::info!(target: "playerbots", "town spots of {}: {} stalls, {} idle spots, {} bank and {} shop visits generated", t.key, l.stalls.len(), l.idle.len(), l.bank.len(), l.shops.len());
         l
     };
     let (layouts, warning) = layout::load_or_make(&layout::path_in(home), &towns, &make);

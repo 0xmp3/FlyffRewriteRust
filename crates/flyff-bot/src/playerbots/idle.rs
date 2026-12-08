@@ -1,0 +1,493 @@
+//! What the town bots do in town (step 5 of `notes/playerbots-town.md`; the user's notes of 2026-12-09):
+//! - **dressed like players**: every town bot (shop bots too: "right now they all look the same") wears the gear of its level
+//!   ([`super::kit`], from level 1) and, more often than a hunter, a cash-shop look ([`super::fashion`]); from level 20 it carries a
+//!   ride;
+//! - **hangers** ([`Life::Hanger`], a third of the idlers, level 70-120, and the buff sellers for now): "a few high level bots in each
+//!   town just hanging around and chatting, maybe moving ... maybe sitting down";
+//! - **cyclers** ([`Life::Cycler`], the other idlers): "goes to the bank (stays for a minute or two) > goes to get upgrades and shop
+//!   around (5 minutes) > flys off (30 seconds ...) > logs out. Several bots all at different stages so they dont clash". After the
+//!   flight a cycler stays logged out for a few minutes ([`super::gate::Gate::off_until`]) and comes back into town as another visit.
+
+use super::gate::Gate;
+use super::layout::Place;
+use super::names::{Personality, mix};
+use super::town::{Role, Roster, Town};
+use crate::bot::{Bot, BotError, BotErrorKind, ChatKind, WalkMode};
+use flyff_proto::pb;
+use flyff_sim::num::Vec3;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// What a town bot does with its time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Life {
+    /// Stays, chats, sits, moves a little.
+    Hanger,
+    /// Bank, shops, flies off, logs out; comes back later.
+    Cycler,
+}
+
+/// The life of `slot` (`None`: not an idler or buff seller).
+pub fn life_of(roster: &Roster, slot: u32) -> Option<Life> {
+    match roster.role(slot) {
+        Role::Idler if roster.rank(slot).is_multiple_of(3) => Some(Life::Hanger),
+        Role::Idler => Some(Life::Cycler),
+        Role::Buffer => Some(Life::Hanger),
+        _ => None,
+    }
+}
+
+/// A hanger's level (70-120: "high level bots").
+pub fn hanger_level(number: u32) -> u32 {
+    70 + (mix(0x4A6 ^ u64::from(number)) % 51) as u32
+}
+
+/// The chance in thousandths that a town bot wears fashion: they show off (hunters: 3-60 %).
+pub fn fashion_permille(level: u32) -> u32 {
+    if level >= 30 { 750 } else { 350 }
+}
+
+/// A draw in `lo..=hi` from `seed` and `salt`.
+fn between(seed: u64, salt: u64, lo: u64, hi: u64) -> u64 {
+    lo + mix(seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15)) % (hi - lo + 1).max(1)
+}
+
+/// What the dressing needs from the host.
+pub struct DressCx<'a> {
+    /// The server (loopback).
+    pub addr: SocketAddr,
+    /// The admin token (the grants).
+    pub token: &'a str,
+}
+
+/// Dresses the bot: the kit of its level (from level 1), its look (the town's chance), a ride from level 20; then puts it all on.
+/// Returns the gear pieces and the look pieces it put on.
+pub async fn dress(b: &mut Bot, cx: &DressCx<'_>, p: &Personality) -> Result<(u64, u64), BotError> {
+    let me = b.me().id_player;
+    let name = b.me().name.clone();
+    let level = b.fight().vitals.level;
+    let job = u32::try_from(b.skills().job).unwrap_or(0);
+    let sex = b.config().character.sex;
+    let p = Personality { sex, ..*p };
+    let (kit, look, ride) = {
+        let rows: Vec<&crate::bot::assets::ItemRow> = b.shared.items().collect();
+        let kit = super::kit::kit(&rows, &p, job, level, u64::from(me), 1);
+        let look = super::fashion::look_at(
+            u64::from(me),
+            sex,
+            level,
+            super::fashion::month_now(),
+            &|id| b.shared.item(id).is_some(),
+            fashion_permille(level),
+        );
+        // a ride of its level (boards and brooms with a price: the NPC ones), one of its own by its id
+        let mut rides: Vec<u32> = rows
+            .iter()
+            .filter(|r| {
+                r.kind2 == flyff_common::defs::itemkind::IK2_RIDING
+                    && r.cost != 0
+                    && r.cost != u32::MAX
+                    && r.limit_level.is_none_or(|l| l <= level)
+            })
+            .map(|r| r.id)
+            .collect();
+        rides.sort_unstable();
+        let ride = (level >= super::travel::FLIGHT_LEVEL && !rides.is_empty())
+            .then(|| rides[(mix(u64::from(me) ^ 0x51DE) % rides.len() as u64) as usize]); // BOUNDS: below the length
+        (kit, look, ride)
+    };
+    let mut pieces = super::kit::missing(b, &kit, job, p.archetype);
+    let have: Vec<u32> = b.items.all().map(|it| it.item_id()).collect();
+    let want: Vec<u32> = look.iter().copied().filter(|i| !have.contains(i)).collect();
+    pieces.extend(super::fashion::pieces(&want, &|id| {
+        b.shared.item(id).and_then(|r| r.parts)
+    }));
+    let mut stacks = Vec::new();
+    if let Some(r) = ride
+        && super::travel::ride_in_bag(b, level).is_none()
+    {
+        stacks.push((r, 1));
+    }
+    if (!pieces.is_empty() || !stacks.is_empty())
+        && b.items.empty_slots() >= pieces.len() + stacks.len()
+    {
+        match super::kit::grant_as(
+            cx.addr,
+            cx.token,
+            me,
+            &name,
+            &pieces,
+            &stacks,
+            0,
+            "town-look",
+            "playerbot: a town bot's gear and look",
+        )
+        .await
+        {
+            Ok(()) => {
+                let n0 = b.items.all().count();
+                let _ = b
+                    .wait_until(Duration::from_secs(10), |b| {
+                        b.items.all().count() >= n0 + pieces.len().min(1)
+                    })
+                    .await;
+                b.run_frames(60).await?;
+            }
+            Err(e) => tracing::warn!(target: "playerbots", "{name}: no town look: {e:#}"),
+        }
+    }
+    // the gear first, then the look over it
+    let (mut gear_on, mut look_on) = (0u64, 0u64);
+    for obj in super::gear::upgrades(b, level, sex, job, p.archetype, &[]) {
+        b.equip(obj).await?;
+        gear_on += u64::from(b.items.part_of(obj).is_some());
+    }
+    for item_id in &look {
+        let Some(part) = b.shared.item(*item_id).and_then(|r| r.parts) else {
+            continue;
+        };
+        let worn = b
+            .items
+            .equip_id(part)
+            .and_then(|o| b.items.get(o))
+            .map(|i| i.item_id());
+        if worn == Some(*item_id) {
+            continue;
+        }
+        if let Some(obj) = b
+            .items
+            .bag()
+            .into_iter()
+            .find(|(_, it)| it.item_id() == *item_id)
+            .map(|(_, it)| it.obj_id())
+        {
+            b.equip(obj).await?;
+            look_on += u64::from(b.items.part_of(obj).is_some());
+        }
+    }
+    Ok((gear_on, look_on))
+}
+
+/// Sits down (`MotionReq{OBJMSG_SITDOWN}`) or stands up (`OBJMSG_STANDUP`), and lets the motion play.
+async fn sit(b: &mut Bot, down: bool) -> Result<(), BotError> {
+    b.send(pb::MotionReq {
+        obj_msg: if down { 4 } else { 5 },
+    });
+    b.run_frames(60).await
+}
+
+/// Plays on for `d`, or until `stop`. `false` when stopped.
+async fn wait(b: &mut Bot, d: Duration, stop: &AtomicBool) -> Result<bool, BotError> {
+    let until = b.frame() + (d.as_secs_f64() * 60.0) as u64;
+    while b.frame() < until {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        b.run_frames(30).await?;
+    }
+    Ok(!stop.load(Ordering::Relaxed))
+}
+
+/// Walks to `p` (a click on the ground, as a player in town); a stall on the way is no error.
+async fn walk(b: &mut Bot, p: Vec3) -> Result<(), BotError> {
+    match b.walk_to(p, WalkMode::Click, 1.5).await {
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// The era's chat of people standing around (Claude's lines, 2026-12-09; the LLM voice may take over later, `notes/playerbots.md`).
+pub const LINES: &[&str] = &[
+    "lol",
+    "anyone selling boards?",
+    "brb",
+    "lf party clockworks",
+    "who wants to duel",
+    "is it just me or is it lagging",
+    "omg i got a +6",
+    "wtb power dice 10",
+    "gl on ur upgrades",
+    ":3",
+    ">.<",
+    "^^",
+    "xD",
+    "afk 5 min",
+    "ty",
+    "np",
+    "anyone got a rm? need buffs",
+    "selling fashion pm me",
+    "so many shops today",
+    "need 2 more lvls for my 2nd job",
+    "dropped a green today",
+    "anyone has spare blinkwings",
+    "ks everywhere lol",
+    "mars mine is so creepy",
+    "zzz",
+    "haha",
+    "back",
+    "who is going to the event",
+    "my pet is so cute",
+    "is the giant aibatt up?",
+];
+
+/// Lines with a name in them (another player or bot standing near).
+const LINES_TO: &[&str] = &[
+    "hey {}",
+    "sup {}",
+    "{} u still on?",
+    "lol {}",
+    "{} nice gear",
+    "{} wanna party later?",
+    "{} how much was ur weapon",
+];
+
+/// The name of someone standing within 12 m (a player or another bot), by a draw.
+fn someone_near(b: &Bot, seed: u64) -> Option<String> {
+    let here = b.pos()?;
+    let me = b.me().name.clone();
+    let names: Vec<String> = b
+        .world()
+        .players()
+        .filter(|e| e.name != me)
+        .filter(|e| {
+            b.world()
+                .pos_of(e.id)
+                .is_some_and(|p| (p.x - here.x).hypot(p.z - here.z) <= 12.0)
+        })
+        .map(|e| e.name.clone())
+        .collect();
+    (!names.is_empty()).then(|| names[(seed % names.len() as u64) as usize].clone()) // BOUNDS: below the length
+}
+
+/// Someone other than the bot stands within `r` of `at`.
+fn crowded(b: &Bot, at: Option<Vec3>, r: f32) -> bool {
+    let Some(at) = at else { return false };
+    let me = b.me().name.clone();
+    b.world()
+        .players()
+        .filter(|e| e.name != me)
+        .filter_map(|e| b.world().pos_of(e.id))
+        .any(|p| (p.x - at.x).hypot(p.z - at.z) < r)
+}
+
+/// The idle spots of `town` within `within` of the bot that nobody stands on (2.5 m), nearest first.
+fn free_spots(b: &Bot, town: &Town, within: f32) -> Vec<Place> {
+    let Some(here) = b.pos() else {
+        return Vec::new();
+    };
+    let mut v: Vec<Place> = town
+        .layout
+        .idle
+        .iter()
+        .filter(|p| (p.x - here.x).hypot(p.z - here.z) <= within)
+        .filter(|p| !crowded(b, Some(p.pos()), 2.5))
+        .copied()
+        .collect();
+    v.sort_by(|a, c| {
+        let d = |p: &Place| (p.x - here.x).hypot(p.z - here.z);
+        d(a).total_cmp(&d(c))
+    });
+    v
+}
+
+/// A hanger's life: chats every minute or two, sits down for a while now and then, moves to another spot near by now and then.
+pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), BotError> {
+    let seed = u64::from(b.me().id_player);
+    let mut round = 0u64;
+    let mut sitting = false;
+    // someone already stands here (two bots dealt the same spot, the test of 2026-12-09): a free spot near by
+    b.run_frames(60).await?;
+    tracing::debug!(target: "playerbots", "{} hangs at {:?} (crowded: {})", b.me().name, b.pos(), crowded(b, b.pos(), 1.5));
+    if crowded(b, b.pos(), 1.5) {
+        // one of the nearest few by its own number, so that two crowded bots do not pick the same
+        let near = free_spots(b, town, 25.0);
+        if !near.is_empty() {
+            let to = near[(seed % near.len().min(5) as u64) as usize]; // BOUNDS: below the length
+            walk(b, to.pos()).await?;
+        }
+    }
+    // a short pause first, so that hangers logging in together do not speak at once
+    if !wait(b, Duration::from_secs(between(seed, 1, 3, 30)), stop).await? {
+        return Ok(());
+    }
+    loop {
+        round += 1;
+        let r = mix(seed ^ round.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        // talk
+        let line = if r.is_multiple_of(4)
+            && let Some(name) = someone_near(b, r >> 8)
+        {
+            LINES_TO[((r >> 16) % LINES_TO.len() as u64) as usize].replace("{}", &name) // BOUNDS: below the length
+        } else {
+            LINES[((r >> 16) % LINES.len() as u64) as usize].to_owned() // BOUNDS: below the length
+        };
+        b.chat(ChatKind::Say, &line).await?;
+        // sit, stand or move
+        match (r >> 24) % 6 {
+            0 | 1 if !sitting => {
+                sit(b, true).await?;
+                sitting = true;
+            }
+            2 if sitting => {
+                sit(b, false).await?;
+                sitting = false;
+            }
+            3 if !sitting => {
+                // a few steps to another free spot of the town near by
+                let near = free_spots(b, town, 20.0);
+                if !near.is_empty() {
+                    let to = near[((r >> 32) % near.len() as u64) as usize]; // BOUNDS: below the length
+                    walk(b, to.pos()).await?;
+                }
+            }
+            _ => {}
+        }
+        if !wait(b, Duration::from_secs(between(r, 2, 45, 120)), stop).await? {
+            return Ok(());
+        }
+    }
+}
+
+/// The stages of a cycler's visit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// At the banker.
+    Bank,
+    /// Around the shopkeepers and stalls.
+    Shop,
+    /// Flies off and logs out.
+    Leave,
+}
+
+/// Where a cycler starts its visit: at the bank, except at its first login after a start of the server, when the cyclers are spread
+/// over the stages by their number (the user: "several bots all at different stages so they dont clash").
+pub fn first_stage(number: u32, fresh: bool) -> Stage {
+    if !fresh {
+        return Stage::Bank;
+    }
+    match number % 3 {
+        0 => Stage::Bank,
+        1 => Stage::Shop,
+        _ => Stage::Leave,
+    }
+}
+
+/// A cycler's visit: the stages from `stage`, then out of sight for a few minutes (it comes back to an idle spot of its town).
+/// Returns when it has logged itself out or is stopped.
+pub async fn cycle(
+    b: &mut Bot,
+    town: &Town,
+    g: &Gate,
+    mut stage: Stage,
+    stop: &AtomicBool,
+) -> Result<(), BotError> {
+    let seed = u64::from(b.me().id_player) ^ super::friends::now_s();
+    loop {
+        match stage {
+            Stage::Bank => {
+                let bank = nearest(&town.layout.bank, b.pos());
+                if let Some(p) = bank {
+                    walk(b, p.pos()).await?;
+                }
+                if !wait(b, Duration::from_secs(between(seed, 3, 60, 120)), stop).await? {
+                    return Ok(());
+                }
+                stage = Stage::Shop;
+            }
+            Stage::Shop => {
+                // four to six stops: shopkeepers and stalls in view, about five minutes in all
+                let stops = between(seed, 4, 4, 6);
+                for k in 0..stops {
+                    let r = mix(seed ^ (k + 100).wrapping_mul(0x9E37));
+                    let stalls = b.vendors_in_view();
+                    if r.is_multiple_of(2) && !stalls.is_empty() {
+                        let (vendor, _) = &stalls[((r >> 8) % stalls.len() as u64) as usize]; // BOUNDS: below the length
+                        let vendor = *vendor;
+                        if let Some(p) = b.world().pos_of(vendor) {
+                            walk(b, Vec3::new(p.x + 1.5, p.y, p.z + 1.5)).await?;
+                            // a look at the goods
+                            if b.vendor_visit(vendor).await?.is_some() {
+                                let _ = wait(b, Duration::from_secs(between(r, 5, 8, 20)), stop)
+                                    .await?;
+                                b.vendor_leave(vendor).await?;
+                            }
+                        }
+                    } else if !town.layout.shops.is_empty() {
+                        let p =
+                            town.layout.shops[((r >> 8) % town.layout.shops.len() as u64) as usize]; // BOUNDS: below the length
+                        walk(b, p.pos()).await?;
+                    }
+                    if !wait(b, Duration::from_secs(between(r, 6, 30, 60)), stop).await? {
+                        return Ok(());
+                    }
+                }
+                stage = Stage::Leave;
+            }
+            Stage::Leave => {
+                leave(b, seed, stop).await?;
+                // out of sight for a few minutes, then back into its town as a new visit
+                let back = super::friends::now_s() + between(seed, 7, 180, 600);
+                g.off_until.store(back, Ordering::Relaxed);
+                let k = (mix(seed ^ 0xA11) % town.layout.idle.len().max(1) as u64) as usize;
+                if let Some(p) = town.layout.idle.get(k) {
+                    g.set_spot(super::gate::Spot {
+                        world: town.world,
+                        x: p.x,
+                        z: p.z,
+                    });
+                    g.home_pending.store(true, Ordering::Relaxed);
+                }
+                g.want.store(false, Ordering::Relaxed);
+                g.stop.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// The nearest of `places` to `from`.
+fn nearest(places: &[Place], from: Option<Vec3>) -> Option<Place> {
+    let from = from?;
+    places
+        .iter()
+        .min_by(|a, b| {
+            let d = |p: &Place| (p.x - from.x).hypot(p.z - from.z);
+            d(a).total_cmp(&d(b))
+        })
+        .copied()
+}
+
+/// Flies off (a ride from level 20: up and away for about half a minute), else walks off a little.
+async fn leave(b: &mut Bot, seed: u64, stop: &AtomicBool) -> Result<(), BotError> {
+    let level = b.fight().vitals.level;
+    let Some(here) = b.pos() else { return Ok(()) };
+    let angle = (mix(seed ^ 0xF1) % 3600) as f32 / 3600.0 * std::f32::consts::TAU;
+    if let Some(ride) = super::travel::ride_in_bag(b, level) {
+        match b.take_off(ride).await {
+            Ok(()) => {
+                let to = Vec3::new(
+                    here.x + angle.cos() * 400.0,
+                    here.y + 60.0,
+                    here.z + angle.sin() * 400.0,
+                );
+                if !stop.load(Ordering::Relaxed) {
+                    let _ = b.fly_to(to, 5.0, false, Duration::from_secs(30)).await;
+                }
+                return Ok(());
+            }
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    walk(
+        b,
+        Vec3::new(
+            here.x + angle.cos() * 30.0,
+            here.y,
+            here.z + angle.sin() * 30.0,
+        ),
+    )
+    .await
+}
