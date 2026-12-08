@@ -139,7 +139,7 @@ pub struct AdminOps {
     /// The configuration in force (what a reload is compared against).
     pub current: Mutex<Arc<Config>>,
     /// The playerbot host's `/bot` desk (`flyff_bot::playerbots::desk`; `None`: no bots running): the GM's lines go there.
-    pub bot_desk: Mutex<Option<tokio::sync::mpsc::UnboundedSender<flyff_bot::playerbots::desk::GmLine>>>,
+    pub bot_desk: Mutex<Option<tokio::sync::mpsc::UnboundedSender<flyff_bot::playerbots::desk::DeskReq>>>,
     /// One reload (or preview) at a time: a SIGHUP storm and parallel requests queue here (`admin/reload.rs`).
     pub reload_lock: tokio::sync::Mutex<()>,
     /// The process start.

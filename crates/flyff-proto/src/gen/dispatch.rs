@@ -1177,6 +1177,14 @@ pub trait ClientHandlers {
     fn on_mover_focus_req(&mut self, sid: Self::Sid, _m: pb::MoverFocusReq) {
         self.unhandled(sid, "MoverFocusReq");
     }
+    /// Handles `BotListReq`.
+    fn on_bot_list_req(&mut self, sid: Self::Sid, _m: pb::BotListReq) {
+        self.unhandled(sid, "BotListReq");
+    }
+    /// Handles `BotOrderReq`.
+    fn on_bot_order_req(&mut self, sid: Self::Sid, _m: pb::BotOrderReq) {
+        self.unhandled(sid, "BotOrderReq");
+    }
     /// Handles `AddAppletTaskBar`.
     fn on_add_applet_task_bar(&mut self, sid: Self::Sid, _m: pb::AddAppletTaskBar) {
         self.unhandled(sid, "AddAppletTaskBar");
@@ -1497,6 +1505,8 @@ pub fn dispatch_client<H: ClientHandlers>(h: &mut H, sid: H::Sid, msg: pb::clien
         pb::client_envelope::Msg::GuildHouseEnter(m) => h.on_guild_house_enter(sid, m),
         pb::client_envelope::Msg::GuildHouseGoOut(m) => h.on_guild_house_go_out(sid, m),
         pb::client_envelope::Msg::MoverFocusReq(m) => h.on_mover_focus_req(sid, m),
+        pb::client_envelope::Msg::BotListReq(m) => h.on_bot_list_req(sid, m),
+        pb::client_envelope::Msg::BotOrderReq(m) => h.on_bot_order_req(sid, m),
         pb::client_envelope::Msg::AddAppletTaskBar(m) => h.on_add_applet_task_bar(sid, m),
         pb::client_envelope::Msg::RemoveAppletTaskBar(m) => h.on_remove_applet_task_bar(sid, m),
         pb::client_envelope::Msg::AddItemTaskBar(m) => h.on_add_item_task_bar(sid, m),
@@ -2919,6 +2929,10 @@ pub trait ServerHandlers {
     fn on_snoop(&mut self, obj_id: u32, _m: pb::Snoop) {
         self.unhandled(obj_id, "Snoop");
     }
+    /// Handles `BotListNtf`.
+    fn on_bot_list_ntf(&mut self, obj_id: u32, _m: pb::BotListNtf) {
+        self.unhandled(obj_id, "BotListNtf");
+    }
     /// Handles `TaskBar`.
     fn on_task_bar(&mut self, obj_id: u32, _m: pb::TaskBar) {
         self.unhandled(obj_id, "TaskBar");
@@ -3283,6 +3297,7 @@ pub fn dispatch_server<H: ServerHandlers>(h: &mut H, obj_id: u32, msg: pb::serve
         pb::server_msg::Msg::GetPlayerCount(m) => h.on_get_player_count(obj_id, m),
         pb::server_msg::Msg::GetCorePlayer(m) => h.on_get_core_player(obj_id, m),
         pb::server_msg::Msg::Snoop(m) => h.on_snoop(obj_id, m),
+        pb::server_msg::Msg::BotListNtf(m) => h.on_bot_list_ntf(obj_id, m),
         pb::server_msg::Msg::TaskBar(m) => h.on_task_bar(obj_id, m),
     }
 }
@@ -3582,6 +3597,8 @@ pub static CLIENT_MSG_NAMES: &[(u32, &str)] = &[
     (951, "GuildHouseEnter"),
     (952, "GuildHouseGoOut"),
     (976, "MoverFocusReq"),
+    (977, "BotListReq"),
+    (978, "BotOrderReq"),
     (1008, "AddAppletTaskBar"),
     (1009, "RemoveAppletTaskBar"),
     (1010, "AddItemTaskBar"),
@@ -3944,6 +3961,7 @@ pub static SERVER_MSG_NAMES: &[(u32, &str)] = &[
     (978, "GetPlayerCount"),
     (979, "GetCorePlayer"),
     (980, "Snoop"),
+    (981, "BotListNtf"),
     (1008, "TaskBar"),
 ];
 
@@ -4536,6 +4554,10 @@ pub enum ClientCase {
     GuildHouseGoOut,
     /// `MoverFocusReq`.
     MoverFocusReq,
+    /// `BotListReq`.
+    BotListReq,
+    /// `BotOrderReq`.
+    BotOrderReq,
     /// `AddAppletTaskBar`.
     AddAppletTaskBar,
     /// `RemoveAppletTaskBar`.
@@ -4844,6 +4866,8 @@ impl ClientCase {
         ClientCase::GuildHouseEnter,
         ClientCase::GuildHouseGoOut,
         ClientCase::MoverFocusReq,
+        ClientCase::BotListReq,
+        ClientCase::BotOrderReq,
         ClientCase::AddAppletTaskBar,
         ClientCase::RemoveAppletTaskBar,
         ClientCase::AddItemTaskBar,
@@ -5147,6 +5171,8 @@ impl ClientCase {
             ClientCase::GuildHouseEnter => 951,
             ClientCase::GuildHouseGoOut => 952,
             ClientCase::MoverFocusReq => 976,
+            ClientCase::BotListReq => 977,
+            ClientCase::BotOrderReq => 978,
             ClientCase::AddAppletTaskBar => 1008,
             ClientCase::RemoveAppletTaskBar => 1009,
             ClientCase::AddItemTaskBar => 1010,
@@ -5451,6 +5477,8 @@ impl ClientCase {
             ClientCase::GuildHouseEnter => "GuildHouseEnter",
             ClientCase::GuildHouseGoOut => "GuildHouseGoOut",
             ClientCase::MoverFocusReq => "MoverFocusReq",
+            ClientCase::BotListReq => "BotListReq",
+            ClientCase::BotOrderReq => "BotOrderReq",
             ClientCase::AddAppletTaskBar => "AddAppletTaskBar",
             ClientCase::RemoveAppletTaskBar => "RemoveAppletTaskBar",
             ClientCase::AddItemTaskBar => "AddItemTaskBar",
@@ -5757,6 +5785,8 @@ impl pb::client_envelope::Msg {
             Self::GuildHouseEnter(_) => ClientCase::GuildHouseEnter,
             Self::GuildHouseGoOut(_) => ClientCase::GuildHouseGoOut,
             Self::MoverFocusReq(_) => ClientCase::MoverFocusReq,
+            Self::BotListReq(_) => ClientCase::BotListReq,
+            Self::BotOrderReq(_) => ClientCase::BotOrderReq,
             Self::AddAppletTaskBar(_) => ClientCase::AddAppletTaskBar,
             Self::RemoveAppletTaskBar(_) => ClientCase::RemoveAppletTaskBar,
             Self::AddItemTaskBar(_) => ClientCase::AddItemTaskBar,
@@ -6475,6 +6505,8 @@ pub enum MsgCase {
     GetCorePlayer,
     /// `Snoop`.
     Snoop,
+    /// `BotListNtf`.
+    BotListNtf,
     /// `TaskBar`.
     TaskBar,
 }
@@ -6835,6 +6867,7 @@ impl MsgCase {
         MsgCase::GetPlayerCount,
         MsgCase::GetCorePlayer,
         MsgCase::Snoop,
+        MsgCase::BotListNtf,
         MsgCase::TaskBar,
     ];
 
@@ -7194,6 +7227,7 @@ impl MsgCase {
             MsgCase::GetPlayerCount => 978,
             MsgCase::GetCorePlayer => 979,
             MsgCase::Snoop => 980,
+            MsgCase::BotListNtf => 981,
             MsgCase::TaskBar => 1008,
         }
     }
@@ -7554,6 +7588,7 @@ impl MsgCase {
             MsgCase::GetPlayerCount => "GetPlayerCount",
             MsgCase::GetCorePlayer => "GetCorePlayer",
             MsgCase::Snoop => "Snoop",
+            MsgCase::BotListNtf => "BotListNtf",
             MsgCase::TaskBar => "TaskBar",
         }
     }
@@ -7916,6 +7951,7 @@ impl pb::server_msg::Msg {
             Self::GetPlayerCount(_) => MsgCase::GetPlayerCount,
             Self::GetCorePlayer(_) => MsgCase::GetCorePlayer,
             Self::Snoop(_) => MsgCase::Snoop,
+            Self::BotListNtf(_) => MsgCase::BotListNtf,
             Self::TaskBar(_) => MsgCase::TaskBar,
         }
     }

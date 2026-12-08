@@ -84,6 +84,17 @@ async fn reload_dialogs(ops: &AdminOps) -> Result<AdminOutput, String> {
     .map_err(|e: OpsError| e.to_string())
 }
 
+/// The Playerbots window's list to its player (`AdminCmd::BotWindow`); one who left gets nothing.
+pub async fn show_bots(ops: &AdminOps, who: CharacterId, ntf: flyff_proto::pb::BotListNtf) {
+    let cmd = AdminCmd::BotWindow(flyff_game::admin::actions::moderation::BotWindow {
+        character: who,
+        ntf,
+    });
+    if let Err(e) = ops.game(cmd, AdminActor::Console).await {
+        tracing::warn!(character = who.0, "the bot list was not delivered: {e}");
+    }
+}
+
 /// Tells the in-world issuer the lines as `[System]` chat lines, one `NotifyCharacter` each. An issuer who left
 /// since gets nothing (the per-target failure is not an error here).
 pub async fn deliver(ops: &AdminOps, notify: Option<CharacterId>, lines: &[String]) {
@@ -118,15 +129,48 @@ async fn handle(ops: &AdminOps, request: ServerRequest) {
         ServerRequest::Bot { gm, gm_name, line } => {
             let desk = ops.bot_desk.lock().clone();
             let sent = desk.is_some_and(|tx| {
-                tx.send(flyff_bot::playerbots::desk::GmLine {
-                    gm: gm.0,
-                    gm_name,
-                    line,
-                })
+                tx.send(flyff_bot::playerbots::desk::DeskReq::Line(
+                    flyff_bot::playerbots::desk::GmLine {
+                        gm: gm.0,
+                        gm_name,
+                        line,
+                    },
+                ))
                 .is_ok()
             });
             if !sent {
                 deliver(ops, Some(gm), &[NO_BOTS.to_owned()]).await;
+            }
+        }
+        ServerRequest::BotWindow {
+            who,
+            name,
+            scope,
+            order,
+        } => {
+            let desk = ops.bot_desk.lock().clone();
+            let sent = desk.is_some_and(|tx| {
+                tx.send(flyff_bot::playerbots::desk::DeskReq::Window(
+                    flyff_bot::playerbots::desk::WindowReq {
+                        who: who.0,
+                        name,
+                        scope,
+                        order,
+                    },
+                ))
+                .is_ok()
+            });
+            if !sent {
+                show_bots(
+                    ops,
+                    who,
+                    flyff_proto::pb::BotListNtf {
+                        scope,
+                        rows: Vec::new(),
+                        note: NO_BOTS.to_owned(),
+                    },
+                )
+                .await;
             }
         }
         ServerRequest::ReloadConfig { notify, by } => {

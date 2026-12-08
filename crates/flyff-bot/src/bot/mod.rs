@@ -495,6 +495,7 @@ server_msg_cases!(
     Text,
     SystemNotice,
     AddGameJoin,
+    BotListNtf,
 );
 
 macro_rules! boxed_server_msg_cases {

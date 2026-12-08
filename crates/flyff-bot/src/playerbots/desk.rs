@@ -30,6 +30,45 @@ pub struct GmLine {
     pub line: String,
 }
 
+/// A request of the Playerbots window (`BotListReq`, `BotOrderReq`; any player while `features.bot_window` is on).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowReq {
+    /// The player's character id.
+    pub who: u32,
+    /// The player's character name.
+    pub name: String,
+    /// The list: [`SCOPE_NEAR`], [`SCOPE_ONLINE`], [`SCOPE_FRIENDS`], [`SCOPE_PARTY`].
+    pub scope: u32,
+    /// An order first: the bots by name and the words ("summon", or a whisper order).
+    pub order: Option<(Vec<String>, String)>,
+}
+
+/// What reaches the desk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeskReq {
+    /// A GM's `/bot` line.
+    Line(GmLine),
+    /// The Playerbots window.
+    Window(WindowReq),
+}
+
+/// The window's lists.
+pub const SCOPE_NEAR: u32 = 0;
+/// Every online bot.
+pub const SCOPE_ONLINE: u32 = 1;
+/// The player's bot friends, online or not.
+pub const SCOPE_FRIENDS: u32 = 2;
+/// The bots in the player's party.
+pub const SCOPE_PARTY: u32 = 3;
+/// The most rows of a window list.
+pub const MAX_WINDOW_ROWS: usize = 60;
+
+/// Sends the window's list to a player (`flyff_server`: the admin command `BotWindow`).
+pub type ShowFn = dyn Fn(u32, pb::BotListNtf) -> futures_util::future::BoxFuture<'static, ()>
+    + Send
+    + Sync
+    + 'static;
+
 /// Sends a GM its answer: one `[System]` line each (`flyff_server` `NotifyCharacter`).
 pub type TellFn = dyn Fn(u32, Vec<String>) -> futures_util::future::BoxFuture<'static, ()>
     + Send
@@ -39,10 +78,12 @@ pub type TellFn = dyn Fn(u32, Vec<String>) -> futures_util::future::BoxFuture<'s
 /// The host's end of the `/bot` channel.
 #[derive(Clone)]
 pub struct Desk {
-    /// The GMs' lines.
-    pub rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<GmLine>>>,
-    /// The answer.
+    /// The GMs' lines and the window's requests.
+    pub rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<DeskReq>>>,
+    /// The answer to a line.
     pub tell: Arc<TellFn>,
+    /// The answer to the window.
+    pub show: Arc<ShowFn>,
 }
 
 impl std::fmt::Debug for Desk {
@@ -51,14 +92,18 @@ impl std::fmt::Debug for Desk {
     }
 }
 
-/// A desk and the sender the server puts the GMs' lines on.
-pub fn channel(tell: Arc<TellFn>) -> (tokio::sync::mpsc::UnboundedSender<GmLine>, Desk) {
+/// A desk and the sender the server puts the GMs' lines and the window's requests on.
+pub fn channel(
+    tell: Arc<TellFn>,
+    show: Arc<ShowFn>,
+) -> (tokio::sync::mpsc::UnboundedSender<DeskReq>, Desk) {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     (
         tx,
         Desk {
             rx: Arc::new(tokio::sync::Mutex::new(rx)),
             tell,
+            show,
         },
     )
 }
@@ -106,9 +151,17 @@ pub async fn serve(
                 .map(|t| t.clone())
                 .unwrap_or_default(),
         };
-        let answer = view.answer(&line);
-        tracing::info!(target: "playerbots", "/bot {} (by {}): {}", line.line, line.gm_name, answer.first().map_or("", String::as_str));
-        (desk.tell)(line.gm, answer).await;
+        match line {
+            DeskReq::Line(line) => {
+                let answer = view.answer(&line);
+                tracing::info!(target: "playerbots", "/bot {} (by {}): {}", line.line, line.gm_name, answer.first().map_or("", String::as_str));
+                (desk.tell)(line.gm, answer).await;
+            }
+            DeskReq::Window(w) => {
+                let ntf = view.window(&w);
+                (desk.show)(w.who, ntf).await;
+            }
+        }
     }
 }
 
@@ -146,6 +199,111 @@ impl View<'_> {
             },
             _ if rest.is_empty() => vec![USAGE.to_owned()],
             _ => self.order(&first, &rest.join(" "), l),
+        }
+    }
+
+    /// The window's answer: the order first (its outcome in the note), then the list of `w.scope`.
+    fn window(&self, w: &WindowReq) -> pb::BotListNtf {
+        let as_line = GmLine {
+            gm: w.who,
+            gm_name: w.name.clone(),
+            line: String::new(),
+        };
+        let mut note = String::new();
+        if let Some((bots, words)) = &w.order {
+            let words = words.trim();
+            let mut said: Vec<String> = Vec::new();
+            for name in bots {
+                let lines = if words.eq_ignore_ascii_case("summon") {
+                    self.with_one(name, |i| self.summon(i, &as_line))
+                } else if words.is_empty() {
+                    Vec::new()
+                } else {
+                    self.order(name, words, &as_line)
+                };
+                said.extend(lines.into_iter().take(1));
+            }
+            note = said.join("; ");
+            tracing::info!(target: "playerbots", "window order {words:?} to {bots:?} (by {}): {note}", w.name);
+        }
+        let at = self.where_is(w.who).map(|s| s.spot);
+        let memory_of = |i: u32| {
+            self.gate(i)
+                .and_then(|g| g.memory.lock().ok().and_then(|m| m.get(&w.who).cloned()))
+        };
+        let mut idx: Vec<u32> = match w.scope {
+            SCOPE_NEAR => self.near(w.who),
+            SCOPE_FRIENDS => self
+                .roster
+                .keys()
+                .copied()
+                .filter(|i| memory_of(*i).is_some_and(|m| m.friend))
+                .collect(),
+            SCOPE_PARTY => self
+                .roster
+                .keys()
+                .copied()
+                .filter(|i| {
+                    self.gate(*i)
+                        .is_some_and(|g| g.party_leader.load(Ordering::Relaxed) == w.who)
+                })
+                .collect(),
+            _ => self
+                .roster
+                .keys()
+                .copied()
+                .filter(|i| self.online(*i))
+                .collect(),
+        };
+        let dist = |i: u32| {
+            at.and_then(|a| self.spot_of(i).and_then(|s| s.dist(&a)))
+                .filter(|_| self.online(i))
+        };
+        idx.sort_by(|a, b| {
+            dist(*a)
+                .unwrap_or(f32::MAX)
+                .total_cmp(&dist(*b).unwrap_or(f32::MAX))
+                .then_with(|| self.name(*a).cmp(self.name(*b)))
+        });
+        idx.truncate(MAX_WINDOW_ROWS);
+        let rows = idx
+            .iter()
+            .filter_map(|&i| {
+                let e = self.roster.get(&i)?;
+                let g = self.gate(i)?;
+                let p = self
+                    .cfg
+                    .personalities
+                    .get(i as usize)
+                    .copied()
+                    .unwrap_or_else(|| super::names::personality(i));
+                let in_party = g.party_leader.load(Ordering::Relaxed) != 0;
+                let place = if in_party {
+                    "in a party".to_owned()
+                } else if g.summoned().is_some() {
+                    "summoned".to_owned()
+                } else {
+                    e.ground.clone().unwrap_or_else(|| "-".to_owned())
+                };
+                let m = memory_of(i);
+                Some(pb::BotRow {
+                    name: e.name.clone(),
+                    level: e.level,
+                    class_name: format!("{:?}", p.archetype),
+                    kind: format!("{:?}", p.kind),
+                    online: e.online,
+                    place,
+                    in_party,
+                    friend: m.as_ref().is_some_and(|m| m.friend),
+                    party_min: m.map_or(0, |m| (m.party_s / 60) as u32),
+                    distance: dist(i).unwrap_or(-1.0),
+                })
+            })
+            .collect();
+        pb::BotListNtf {
+            scope: w.scope,
+            rows,
+            note,
         }
     }
 

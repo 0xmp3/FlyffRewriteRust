@@ -731,6 +731,22 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::item::collect::early::on_request(self.svc, self.ctx, self.who, &m);
     }
 
+    // ---- the Playerbots window (fork addition, session 49) ----
+
+    fn on_bot_list_req(&mut self, _sid: SessionId, m: flyff_proto::pb::BotListReq) {
+        crate::gm::cmd::bots::on_window(self.svc, self.ctx, self.who, m.scope, None);
+    }
+
+    fn on_bot_order_req(&mut self, _sid: SessionId, m: flyff_proto::pb::BotOrderReq) {
+        crate::gm::cmd::bots::on_window(
+            self.svc,
+            self.ctx,
+            self.who,
+            m.scope,
+            Some((m.bots, m.words)),
+        );
+    }
+
     // ---- the guild ranking boards (before v7) ----
 
     fn on_guild_rank_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::GuildRankReq) {

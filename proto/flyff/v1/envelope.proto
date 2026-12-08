@@ -397,6 +397,8 @@ message ClientEnvelope {
     // END housing.proto
     // BEGIN gm.proto (tags 976..1007)
     MoverFocusReq mover_focus_req = 976;
+    BotListReq bot_list_req = 977;
+    BotOrderReq bot_order_req = 978;
     // END gm.proto
     // BEGIN taskbar.proto (tags 1008..1039)
     AddAppletTaskBar add_applet_task_bar = 1008;
@@ -837,6 +839,7 @@ message ServerMsg {
     GetPlayerCount get_player_count = 978;
     GetCorePlayer get_core_player = 979;
     Snoop snoop = 980;
+    BotListNtf bot_list_ntf = 981;
     // END gm.proto
     // BEGIN taskbar.proto (tags 1008..1039)
     TaskBar task_bar = 1008;

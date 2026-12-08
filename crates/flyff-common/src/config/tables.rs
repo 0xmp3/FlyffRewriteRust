@@ -125,6 +125,7 @@ config_tables! {
         hop_scaling_fix: bool = true; Startup Server - -; "ServerCommon.h:116 __HOP_SCALING_FIX"; "17-combat-skills-buffs"; None; "Hit of Penya without extra ×destData scaling";
         wrong_pw_fix: bool = true; Startup Server - -; "ServerCommon.h:123 __WRONG_PW_FIX"; "12-lobby-accounts-sessions"; Some("PL-031"); "wrong-password lock 1 s / 5 s instead of 15 s / 15 min (PL-031)";
         yoyo_model_fix: bool = true; Startup Client client -; "ServerCommon.h:124 __YOYO_MODEL_FIX"; "41-client-rendering"; None; "yo-yo SFX uses the equipped weapon mesh";
+        bot_window: bool = true; Startup Both client -; "fork addition (session 49)"; "playerbots"; None; "the Playerbots window (start menu and the player menu's Playerbot entry): list the bots near you, online, your bot friends and party, and give them orders; a custom addition";
     }
     gameplay Gameplay ClientGameplay {
         max_pack_item: u32 = 9_999; InitOnly Both client -; "ServerCommon.h:154 __MAX_PACK_ITEM"; "14-game-data-and-vfs/19-items-and-economy"; None; "every prop with dwPackMax > 1 gets this stack size at load";

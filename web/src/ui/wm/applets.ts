@@ -86,7 +86,8 @@ import type { WndNeuz } from '../wnd/WndNeuz';
 import type { WindowManager } from './WindowManager';
 
 /** The `[features]` switches that gate an applet (03 §4.2; the key of `ClientFeatureConfig`). */
-export type AppletFeature = 'model_view' | 'pet_filter' | 'party_find' | 'teleportation_system';
+export type AppletFeature =
+  'model_view' | 'pet_filter' | 'party_find' | 'teleportation_system' | 'bot_window';
 
 /** One row of the applet table (§12.1). */
 export interface AppletEntry {
@@ -242,7 +243,8 @@ export class AppletRegistry {
    * (`FuncApplet.cpp:202-204`, `WndTaskBar.cpp:2609-2611`: `__S8_VENDOR_REVISION` chose `APP_VENDOR_REVISION`).
    */
   versionApp(app: number): number {
-    if (app === APP_VENDOR_REVISION && (this.#features()?.gameplay.game_version ?? 15) < 8) return APP_VENDOREX;
+    if (app === APP_VENDOR_REVISION && (this.#features()?.gameplay.game_version ?? 15) < 8)
+      return APP_VENDOREX;
     return app;
   }
 
@@ -351,7 +353,11 @@ export function objectExecutorApplet(
     toggle(wm, registry, APP_PARTY);
     if (wasOpen) {
       wm.close(APP_PARTY_QUICK);
-    } else if (wm.isOpen(APP_PARTY) && registry.featureOn(APP_PARTY_QUICK) && (hooks.partyHasQuick?.() ?? false)) {
+    } else if (
+      wm.isOpen(APP_PARTY) &&
+      registry.featureOn(APP_PARTY_QUICK) &&
+      (hooks.partyHasQuick?.() ?? false)
+    ) {
       if (!wm.isOpen(APP_PARTY_QUICK)) openApp(wm, registry, APP_PARTY_QUICK);
     }
     return;

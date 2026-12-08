@@ -28,6 +28,7 @@ import {
   NPC_M4_FEATURE_MODULES,
   PARTY_M5_FEATURE_MODULES,
   PETS_M4B_FEATURE_MODULES,
+  PLAYERBOTS_M8_FEATURE_MODULES,
   PVP_M5_FEATURE_MODULES,
   OPTIONS_M8_FEATURE_MODULES,
   QUEST_M7_FEATURE_MODULES,
@@ -100,6 +101,8 @@ export const FEATURE_MODULES: HandlerModule[] = [
   ...MINIGAMES_M7_FEATURE_MODULES,
   // ---- the options window (M8)
   ...OPTIONS_M8_FEATURE_MODULES,
+  // ---- the Playerbots window (a custom addition of the fork, session 49)
+  ...PLAYERBOTS_M8_FEATURE_MODULES,
 ];
 
 /** 4. Observers: 44 audio (Pre/Fx), debug probe counters (Fx). */

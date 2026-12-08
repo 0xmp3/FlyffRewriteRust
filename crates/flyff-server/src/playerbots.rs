@@ -351,17 +351,27 @@ pub fn watch(
     }))
 }
 
-/// The GMs' `/bot` desk (`flyff_bot::playerbots::desk`): registers its sender on `ops` (the server's GM request task hands it
-/// the lines, `admin/gm_reload.rs`), and its answers go back as `[System]` lines.
+/// The GMs' `/bot` desk and the Playerbots window (`flyff_bot::playerbots::desk`): registers its sender on `ops` (the server's GM
+/// request task hands it the lines and the window's requests, `admin/gm_reload.rs`); `/bot` answers go back as `[System]` lines,
+/// the window's as `BotListNtf`.
 pub fn desk(ops: std::sync::Arc<crate::admin::ops::AdminOps>) -> flyff_bot::playerbots::desk::Desk {
     let tell_ops = std::sync::Arc::clone(&ops);
-    let (tx, desk) = flyff_bot::playerbots::desk::channel(std::sync::Arc::new(move |gm, lines| {
-        let ops = std::sync::Arc::clone(&tell_ops);
-        Box::pin(async move {
-            crate::admin::gm_reload::deliver(&ops, Some(flyff_common::CharacterId(gm)), &lines)
-                .await;
-        })
-    }));
+    let show_ops = std::sync::Arc::clone(&ops);
+    let (tx, desk) = flyff_bot::playerbots::desk::channel(
+        std::sync::Arc::new(move |gm, lines| {
+            let ops = std::sync::Arc::clone(&tell_ops);
+            Box::pin(async move {
+                crate::admin::gm_reload::deliver(&ops, Some(flyff_common::CharacterId(gm)), &lines)
+                    .await;
+            })
+        }),
+        std::sync::Arc::new(move |who, ntf| {
+            let ops = std::sync::Arc::clone(&show_ops);
+            Box::pin(async move {
+                crate::admin::gm_reload::show_bots(&ops, flyff_common::CharacterId(who), ntf).await;
+            })
+        }),
+    );
     *ops.bot_desk.lock() = Some(tx);
     desk
 }

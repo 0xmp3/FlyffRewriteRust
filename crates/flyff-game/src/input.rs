@@ -591,6 +591,8 @@ pub enum AdminCmd {
     SetModeFlags(SetModeFlags),
     /// Message characters (WP-ADMIN-12).
     NotifyCharacter(NotifyCharacter),
+    /// The Playerbots window's list to one player (the bot host's answer; fork addition, session 49).
+    BotWindow(crate::admin::actions::moderation::BotWindow),
     /// Edit an online character: level, job, stats, skills, quests, rename (WP-ADMIN-12, rename: -16).
     EditCharacter(EditCharacter),
     /// Edit an offline character under an online-registry hold (WP-ADMIN-16).

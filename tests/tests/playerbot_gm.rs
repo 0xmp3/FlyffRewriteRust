@@ -4,7 +4,8 @@
 //! 2. `/bot info <name>`: its class and level;
 //! 3. `/bot summon <name>`: the bot comes to the GM, whispers "here" and waits there (it does not go back to its ground);
 //! 4. `/bot <name> inv`: the order reaches the bot as the GM's whisper: it invites the GM;
-//! 5. `/bot <nobody> follow`: "no bot named".
+//! 5. `/bot <nobody> follow`: "no bot named";
+//! 6. the Playerbots window's messages: `BotListReq` (online: both, the party bot marked), a `BotOrderReq` summon, the near list.
 //!
 //! Needs `FLYFF_RESOURCE` and `FLYFF_V6_HOME`; about a minute; `-- --nocapture` prints the answers.
 #![allow(
@@ -218,12 +219,94 @@ async fn run() -> Result<()> {
     );
     let inv = a.wait_party_invite(n0, 60 * 10).await?;
     println!("inv: invited by #{}", inv.leader_id);
+    a.party_accept(inv.leader_id).await?;
+    // the bot hands the player the lead (session 47)
+    let me = a.character_id();
+    a.wait_until(Duration::from_secs(10), |b| {
+        b.party()
+            .party
+            .as_ref()
+            .is_some_and(|p| p.leader() == Some(me))
+    })
+    .await?;
+    a.run_frames(60 * 3).await?;
 
     // 5. a name nobody has
     let got = bot_cmd(&mut a, "zzzz follow").await?;
     ensure!(
         got.iter().any(|l| l.contains("no bot named zzzz")),
         "no refusal: {got:?}"
+    );
+
+    // 6. the Playerbots window's messages: the online list, then a summon of the other bot by an order
+    let other = s
+        .roster()
+        .into_iter()
+        .map(|(_, e)| e.name)
+        .find(|n| *n != name)
+        .unwrap();
+    a.clear_inbox();
+    a.send(flyff_proto::pb::BotListReq { scope: 1 });
+    let list = a
+        .expect_msg::<flyff_proto::pb::BotListNtf>(Duration::from_secs(5), |_| true)
+        .await?
+        .msg;
+    for r in &list.rows {
+        println!(
+            "window: {} Lv{} {} ({}) {} {:.0} m, party {}",
+            r.name, r.level, r.class_name, r.kind, r.place, r.distance, r.in_party
+        );
+    }
+    ensure!(list.rows.len() == 2, "window list: {list:?}");
+    ensure!(
+        list.rows.iter().any(|r| r.name == name && r.in_party),
+        "the party bot is not marked: {list:?}"
+    );
+    a.send(flyff_proto::pb::BotListReq { scope: 3 });
+    let party = a
+        .expect_msg::<flyff_proto::pb::BotListNtf>(Duration::from_secs(5), |_| true)
+        .await?
+        .msg;
+    ensure!(
+        party.rows.len() == 1 && party.rows[0].name == name,
+        "window party list: {party:?}"
+    );
+    a.send(flyff_proto::pb::BotOrderReq {
+        bots: vec![other.clone()],
+        words: "summon".to_owned(),
+        scope: 0,
+    });
+    let after = a
+        .expect_msg::<flyff_proto::pb::BotListNtf>(Duration::from_secs(5), |_| true)
+        .await?
+        .msg;
+    println!("window order: {:?}", after.note);
+    ensure!(after.note.contains("on its way"), "no summon: {after:?}");
+    let here = a.pos().unwrap();
+    a.wait_until(Duration::from_secs(30), |b| {
+        b.player_named(&other)
+            .and_then(|p| b.world().pos_of(p.obj))
+            .is_some_and(|p| dist(p, here) < 6.0)
+    })
+    .await?;
+    a.clear_inbox();
+    a.send(flyff_proto::pb::BotListReq { scope: 0 });
+    let near = a
+        .expect_msg::<flyff_proto::pb::BotListNtf>(Duration::from_secs(5), |_| true)
+        .await?
+        .msg;
+    println!(
+        "window near: {:?}",
+        near.rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.place.as_str(), r.distance))
+            .collect::<Vec<_>>()
+    );
+    ensure!(
+        near.rows
+            .iter()
+            .any(|r| r.name == other && r.place == "summoned" && r.distance < 8.0),
+        "the summoned bot is not near: {near:?}"
     );
 
     h.stop();

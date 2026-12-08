@@ -78,6 +78,9 @@ import type { AppletRegistry } from '../wm/applets';
 import type { WndBase } from '../wnd/WndBase';
 import type { WindowManager } from '../wm/WindowManager';
 
+/** `APP_PLAYERBOTS` (`ui/windows/playerbots/WndPlayerbots.ts`; repeated here so the start menu does not load the window module). */
+const APP_PLAYERBOTS_MENU = 2100;
+
 /** One entry of the start menu: an applet, or a folder with sub-entries. */
 export type StartItem =
   | { readonly kind: 'applet'; readonly app: number; readonly label: string }
@@ -120,6 +123,10 @@ export function buildStartMenu(o: StartMenuOptions): StartItem[] {
     label: labelText,
     items,
   });
+  // the fork's Playerbots window (`features.bot_window`, a custom addition, session 49): its id has no `ResData.h` define
+  const playerbots: StartItem[] = o.features.bot_window
+    ? [{ kind: 'applet', app: APP_PLAYERBOTS_MENU, label: 'Playerbots' }]
+    : [];
   let items: StartItem[];
   if (o.features.clean_start_menu) {
     items = [];
@@ -147,6 +154,7 @@ export function buildStartMenu(o: StartMenuOptions): StartItem[] {
         app(APP_MESSENGER_EX, TID_APP_MESSENGER, 'Messenger'),
         app(APP_COMMUNICATION_CHAT, TID_APP_COMMUNICATION_CHAT, 'Chat'),
       ]),
+      ...playerbots,
       app(APP_OPTIONEX, TID_APP_OPTION, 'Options'),
       app(APP_LOGOUT, TID_APP_LOGOUT, 'Logout'),
       app(APP_QUIT, TID_APP_QUIT, 'Quit'),
@@ -182,6 +190,7 @@ export function buildStartMenu(o: StartMenuOptions): StartItem[] {
         app(APP_HELPER_TIP, TID_APP_HELPER_TIP, 'Tip'),
         app(APP_HELPER_FAQ, TID_APP_HELPER_FAQ, 'FAQ'),
       ]),
+      ...playerbots,
       app(APP_OPTIONEX, TID_APP_OPTION, 'Options'),
       app(APP_LOGOUT, TID_APP_LOGOUT, 'Logout'),
       app(APP_QUIT, TID_APP_QUIT, 'Quit'),

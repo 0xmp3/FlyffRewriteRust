@@ -298,6 +298,8 @@ impl Limits for pb::client_envelope::Msg {
             pb::client_envelope::Msg::GuildHouseEnter(m) => m.check_limits(),
             pb::client_envelope::Msg::GuildHouseGoOut(m) => m.check_limits(),
             pb::client_envelope::Msg::MoverFocusReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::BotListReq(m) => m.check_limits(),
+            pb::client_envelope::Msg::BotOrderReq(m) => m.check_limits(),
             pb::client_envelope::Msg::AddAppletTaskBar(m) => m.check_limits(),
             pb::client_envelope::Msg::RemoveAppletTaskBar(m) => m.check_limits(),
             pb::client_envelope::Msg::AddItemTaskBar(m) => m.check_limits(),
@@ -437,6 +439,18 @@ impl Limits for pb::BlessednessCancel {
 impl Limits for pb::BlockReq {
     fn check_limits(&self) -> Result<(), LimitViolation> {
         crate::limits::check_bytes("BlockReq.target_name", self.target_name.len(), 64)?;
+        Ok(())
+    }
+}
+
+impl Limits for pb::BotListReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
+        Ok(())
+    }
+}
+
+impl Limits for pb::BotOrderReq {
+    fn check_limits(&self) -> Result<(), LimitViolation> {
         Ok(())
     }
 }

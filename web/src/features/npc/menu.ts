@@ -149,7 +149,12 @@ export interface PlayerMenuEnv {
   campus: 'none' | 'member' | 'other';
   /** The campus exists (v15); absent = yes. */
   campusSystem?: boolean;
+  /** The target is a playerbot (`features.bot_window`; the fork's Playerbots window): its "Playerbot" entry. */
+  playerbot?: boolean;
 }
+
+/** The player menu's "Playerbot" entry (a custom addition, session 49): opens the Playerbots window on that bot. Not a data id. */
+export const MMI_PLAYERBOT = 0x7e01;
 
 /** The menu of a player target, in the order of the original. */
 export function playerMenuIds(env: PlayerMenuEnv): number[] {
@@ -164,12 +169,15 @@ export function playerMenuIds(env: PlayerMenuEnv): number[] {
   // `CCampusHelper`: without a campus the invitation; a member of the own campus the severance; else the invitation
   if (env.campusSystem !== false)
     ids.push(env.campus === 'member' ? MMI_REMOVE_CAMPUS : MMI_INVITE_CAMPUS);
+  if (env.playerbot === true) ids.push(MMI_PLAYERBOT);
   return ids;
 }
 
 /** The label of an id: `TID_MMI_*` of the texts bundle (`TID_MMI_DIALOG + id`), the legacy English duel labels, the campus texts. */
 export function menuLabel(id: number, text: (tid: number) => string): string {
   switch (id) {
+    case MMI_PLAYERBOT:
+      return 'Playerbot';
     case MMI_DUEL:
       return 'Duel - 1 vs 1';
     case MMI_DUEL_PARTY:

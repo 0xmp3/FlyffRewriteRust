@@ -36,3 +36,46 @@ pub fn bot(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
         Err(CmdError::Refused(NOT_AVAILABLE.to_owned()))
     }
 }
+
+/// The player's character and name (the session's player only).
+fn player_of(
+    ctx: &crate::ctx::GameCtx<'_>,
+    who: crate::ctx::PlayerRef,
+) -> Option<(flyff_common::CharacterId, String)> {
+    let character = ctx.entry(who)?.character;
+    let name = ctx.worlds.player(who.0)?.player()?.ident.name.clone();
+    Some((character, name))
+}
+
+/// `BotListReq` and `BotOrderReq` (the Playerbots window, `features.bot_window`): passed to the bot host, which answers with a
+/// `BotListNtf`. Off: no answer. At most [`MAX_ORDER_BOTS`] names and [`MAX_ORDER_WORDS`] bytes of words.
+pub fn on_window(
+    svc: &mut crate::ctx::Services,
+    ctx: &mut crate::ctx::GameCtx<'_>,
+    who: crate::ctx::PlayerRef,
+    scope: u32,
+    order: Option<(Vec<String>, String)>,
+) {
+    if !ctx.cfg.rules.features.bot_window {
+        return;
+    }
+    let Some((character, name)) = player_of(ctx, who) else {
+        return;
+    };
+    let order = order.map(|(mut bots, mut words)| {
+        bots.truncate(MAX_ORDER_BOTS);
+        words.truncate(words.floor_char_boundary(MAX_ORDER_WORDS));
+        (bots, words)
+    });
+    svc.gm.server_requests.send(ServerRequest::BotWindow {
+        who: character,
+        name,
+        scope,
+        order,
+    });
+}
+
+/// The most bots one order names.
+pub const MAX_ORDER_BOTS: usize = 8;
+/// The longest words of an order (bytes).
+pub const MAX_ORDER_WORDS: usize = 64;

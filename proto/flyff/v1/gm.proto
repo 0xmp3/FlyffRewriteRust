@@ -1,7 +1,8 @@
 // GM messages (Plan/11 section 4.2, WP-PROTO-27; tag block 976-1007): the GM focus query, the player address, count and
 // user list replies, and the chat snoop. Transcribed from ref/07a section 16.10, ref/03 sections 8.1 and 9.2, ref/24
 // and Plan/23. The server requires GM authority for every one of them (VR-073); a request from anybody else gets no
-// answer.
+// answer. Fork addition (session 49): the Playerbots window (BotListReq, BotListNtf, BotOrderReq) is for every player
+// while `features.bot_window` is on.
 syntax = "proto3";
 
 package flyff.v1;
@@ -111,4 +112,59 @@ message Snoop {
   option (flyff.milestone) = "M8";
   // the line, for example `[w][from->to] text`
   string text = 1 [(flyff.legacy_type) = "str<=2047"];
+}
+
+// ext 0xFE000050 (C2S): the Playerbots window (fork addition, session 49; `notes/playerbots.md`, "Session 49"): the bots of a
+// list. Answer: BotListNtf. Needs `features.bot_window`.
+message BotListReq {
+  option (flyff.ext_id) = 0xFE000050;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "23";
+  option (flyff.milestone) = "M8";
+  // 0 near the player, 1 every online bot, 2 the player's bot friends, 3 the bots in the player's party
+  uint32 scope = 1;
+}
+
+// ext 0xFE000051 (S2C): the bots of a list, the nearest first (BotListReq, and after a BotOrderReq).
+message BotListNtf {
+  option (flyff.ext_id) = 0xFE000051;
+  option (flyff.dir) = DIRECTION_S2C;
+  option (flyff.doc) = "23";
+  option (flyff.milestone) = "M8";
+  uint32 scope = 1;
+  repeated BotRow rows = 2;
+  // the outcome of the last order, or why the list is empty ("no playerbots run on this server")
+  string note = 3;
+}
+
+// One bot of the Playerbots window.
+message BotRow {
+  string name = 1;
+  uint32 level = 2;
+  // its archetype ("Ringmaster", "Blade", ...)
+  string class_name = 3;
+  // its kind of player ("Noob", "Casual", "Pro")
+  string kind = 4;
+  bool online = 5;
+  // where it is: its hunting ground, "in a party", "summoned"
+  string place = 6;
+  bool in_party = 7;
+  // on the player's friends list (the bot's memory)
+  bool friend = 8;
+  // minutes in a party with the player
+  uint32 party_min = 9;
+  // metres from the player (-1: not known, another world)
+  float distance = 10;
+}
+
+// ext 0xFE000052 (C2S): an order to bots by name: "summon", or words of a whisper order ("follow", "stay", "attack",
+// "buff me", "heal", "rez", "inv", "leave"). The answer is a fresh BotListNtf of `scope` with the outcome in its note.
+message BotOrderReq {
+  option (flyff.ext_id) = 0xFE000052;
+  option (flyff.dir) = DIRECTION_C2S;
+  option (flyff.doc) = "23";
+  option (flyff.milestone) = "M8";
+  repeated string bots = 1;
+  string words = 2;
+  uint32 scope = 3;
 }

@@ -660,6 +660,9 @@ pub static LEGACY_IDS: &[LegacyIdEntry] = &[
 /// Extension ids (`(flyff.ext_id)`, 0xFE000000 and up) of the schema: `(message full name, id)`, sorted by name.
 pub static EXT_IDS: &[(&str, u32)] = &[
     ("flyff.v1.AssetsPreparing", 0xFE000006),
+    ("flyff.v1.BotListNtf", 0xFE000051),
+    ("flyff.v1.BotListReq", 0xFE000050),
+    ("flyff.v1.BotOrderReq", 0xFE000052),
     ("flyff.v1.ChatSettingsNtf", 0xFE000040),
     ("flyff.v1.ClientUiLoad", 0xFE000008),
     ("flyff.v1.ClientUiSave", 0xFE000009),

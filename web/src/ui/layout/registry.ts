@@ -48,6 +48,9 @@ export class LayoutRegistry {
   /** Per applet: id -> first control, name -> control (built lazily on the first control lookup). */
   readonly #controlIndex = new Map<AppletLayout, ControlIndex>();
   #loaded = false;
+  /** Layouts defined by code (fork additions with no `resdata.inc` block, both profiles): asked after the bundle's. */
+  readonly #code = new Map<number, AppletLayout>();
+  readonly #codeByName = new Map<string, AppletLayout>();
 
   private constructor(supplier: () => ResdataBundle | undefined) {
     this.#supplier = supplier;
@@ -100,13 +103,22 @@ export class LayoutRegistry {
 
   byId(appId: number): AppletLayout | undefined {
     this.#ensure();
-    return this.#byId.get(appId);
+    return this.#byId.get(appId) ?? this.#code.get(appId);
+  }
+
+  /**
+   * Adds a layout defined by code (a custom window of the fork, the same on both profiles); the bundle's layout of the same id
+   * wins. Idempotent for the same id.
+   */
+  addCodeLayout(layout: AppletLayout): void {
+    this.#code.set(layout.id, layout);
+    this.#codeByName.set(layout.name, layout);
   }
 
   /** `byName('APP_INVENTORY')`; the `AppDefine.h` aliases resolve to their layout. */
   byName(name: string): AppletLayout | undefined {
     this.#ensure();
-    const direct = this.#byName.get(name);
+    const direct = this.#byName.get(name) ?? this.#codeByName.get(name);
     if (direct) return direct;
     const alias = APP_ALIASES[name];
     return alias === undefined ? undefined : this.#byId.get(alias);

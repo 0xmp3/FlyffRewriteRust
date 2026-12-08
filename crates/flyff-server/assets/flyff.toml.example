@@ -1138,6 +1138,10 @@
 ## yo-yo SFX uses the equipped weapon mesh
 ## Legacy: ServerCommon.h:124 __YOYO_MODEL_FIX. Owner: doc 41. Restart required.
 # yoyo_model_fix = true
+## the Playerbots window (start menu and the player menu's Playerbot entry): list the bots near
+## you, online, your bot friends and party, and give them orders; a custom addition
+## Legacy: fork addition (session 49). Owner: doc playerbots. Restart required.
+# bot_window = true
 
 [fidelity]
 ## Which animation frames count as a hit: "legacy" = floor(frameCur) rule (original), "window" =

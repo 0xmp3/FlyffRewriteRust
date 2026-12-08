@@ -72,6 +72,18 @@ pub enum ServerRequest {
         /// The words after `/bot`.
         line: String,
     },
+    /// The Playerbots window (`BotListReq`, `BotOrderReq`; fork addition, session 49): the host answers `who` with a
+    /// `BotListNtf`.
+    BotWindow {
+        /// The player.
+        who: CharacterId,
+        /// The player's character name.
+        name: String,
+        /// The list (`BotListReq.scope`).
+        scope: u32,
+        /// An order first: the bots by name and the words (`None`: only the list).
+        order: Option<(Vec<String>, String)>,
+    },
 }
 
 /// The game's end of the [`ServerRequest`] channel (`Services.gm.server_requests`, filled by `Game::new` from

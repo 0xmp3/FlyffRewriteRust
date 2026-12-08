@@ -1760,6 +1760,18 @@ impl From<pb::MoverFocusReq> for pb::client_envelope::Msg {
     }
 }
 
+impl From<pb::BotListReq> for pb::client_envelope::Msg {
+    fn from(v: pb::BotListReq) -> Self {
+        Self::BotListReq(v)
+    }
+}
+
+impl From<pb::BotOrderReq> for pb::client_envelope::Msg {
+    fn from(v: pb::BotOrderReq) -> Self {
+        Self::BotOrderReq(v)
+    }
+}
+
 impl From<pb::AddAppletTaskBar> for pb::client_envelope::Msg {
     fn from(v: pb::AddAppletTaskBar) -> Self {
         Self::AddAppletTaskBar(v)
@@ -3905,6 +3917,12 @@ impl From<pb::GetCorePlayer> for pb::server_msg::Msg {
 impl From<pb::Snoop> for pb::server_msg::Msg {
     fn from(v: pb::Snoop) -> Self {
         Self::Snoop(v)
+    }
+}
+
+impl From<pb::BotListNtf> for pb::server_msg::Msg {
+    fn from(v: pb::BotListNtf) -> Self {
+        Self::BotListNtf(v)
     }
 }
 

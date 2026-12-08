@@ -33,3 +33,4 @@ export { HOUSE_M7_FEATURE_MODULES } from './houseM7';
 export { RAINBOW_M7_FEATURE_MODULES } from './rainbowM7';
 // ---- mini-games, tickets, attendance, GC 1:1 (ui-minigames, M7)
 export { MINIGAMES_M7_FEATURE_MODULES } from './minigamesM7';
+export { PLAYERBOTS_M8_FEATURE_MODULES } from './playerbotsM8';

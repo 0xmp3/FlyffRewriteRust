@@ -231,6 +231,10 @@ export function registerMenu(fc: FeatureContext): MenuFeature {
   addProbeMember(ctx, 'npcMenuRun', (mmi: number, targetId: number) => {
     feature.run(mmi, targetId);
   });
+  // ... and opens the click menu of a mover as a click on it would (the player menu's entries)
+  addProbeMember(ctx, 'npcMenuClick', (targetId: number) => {
+    onMoverClick(targetId, null);
+  });
   addProbeMember(ctx, 'npcMenu', () => ({
     ...stats,
     actions: [...actions.keys()].sort((a, b) => a - b),

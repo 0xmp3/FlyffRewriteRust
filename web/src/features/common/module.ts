@@ -71,7 +71,8 @@ export type FeatureId =
   | 'quest'
   | 'events'
   | 'guildmarks'
-  | 'gm';
+  | 'gm'
+  | 'playerbots';
 
 export interface FeatureContext {
   readonly id: FeatureId;

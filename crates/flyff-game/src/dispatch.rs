@@ -80,6 +80,7 @@ pub(crate) fn admin_name(cmd: &AdminCmd) -> &'static str {
         AdminCmd::Unmute(_) => "unmute",
         AdminCmd::SetModeFlags(_) => "set mode flags",
         AdminCmd::NotifyCharacter(_) => "notify character",
+        AdminCmd::BotWindow(_) => "bot window",
         AdminCmd::EditCharacter(_) => "edit character",
         AdminCmd::OfflineCharacterEdit(_) => "offline character edit",
         AdminCmd::RemoveItem(_) => "remove item",

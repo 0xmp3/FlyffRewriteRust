@@ -114,6 +114,7 @@ pub fn handles(cmd: &AdminCmd) -> bool {
             | AdminCmd::Unmute(_)
             | AdminCmd::SetModeFlags(_)
             | AdminCmd::NotifyCharacter(_)
+            | AdminCmd::BotWindow(_)
             | AdminCmd::EditCharacter(_)
             | AdminCmd::OfflineCharacterEdit(_)
             | AdminCmd::RemoveItem(_)
@@ -201,6 +202,7 @@ pub fn run(
         AdminCmd::Unmute(c) => moderation::unmute(svc, ctx, actor, c),
         AdminCmd::SetModeFlags(c) => moderation::set_mode_flags(svc, ctx, actor, c),
         AdminCmd::NotifyCharacter(c) => moderation::notify_character(svc, ctx, actor, c),
+        AdminCmd::BotWindow(c) => moderation::bot_window(svc, ctx, &c),
         AdminCmd::EditCharacter(c) => character::edit_character(svc, ctx, actor, c),
         // answered when the database committed: the dispatcher sends these to `run_deferred` (see `defers`)
         AdminCmd::OfflineCharacterEdit(_) => AdminOutput::Failed(AdminFailure::new(

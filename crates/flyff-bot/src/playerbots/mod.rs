@@ -1082,11 +1082,12 @@ fn follow_band(
     character: u32,
     st: &Status,
 ) {
+    // the leader is kept with bands or without (`/bot` and the Playerbots window read it)
+    let lead = st.leader.unwrap_or(0);
+    let was = g.party_leader.swap(lead, Ordering::Relaxed);
     if cfg.band == 0 {
         return;
     }
-    let lead = st.leader.unwrap_or(0);
-    let was = g.party_leader.swap(lead, Ordering::Relaxed);
     if was != 0 && lead == 0 {
         g.home_level.store(st.level.max(1), Ordering::Relaxed);
         stats.parties.release(i);

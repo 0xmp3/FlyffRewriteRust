@@ -258,3 +258,29 @@ pub(super) fn notify_character(
     }
     report(per_target)
 }
+
+/// The Playerbots window's list for one player (`BotListNtf`; the bot host's answer to `BotListReq` / `BotOrderReq`, fork
+/// addition, session 49).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BotWindow {
+    /// The player.
+    pub character: CharacterId,
+    /// The list.
+    pub ntf: pb::BotListNtf,
+}
+
+/// Sends [`BotWindow::ntf`] to its player (one who left since gets nothing).
+pub fn bot_window(svc: &mut Services, ctx: &mut GameCtx<'_>, cmd: &BotWindow) -> AdminOutput {
+    let target = TargetId::Character(cmd.character);
+    match online_player(svc, ctx, cmd.character) {
+        Ok(who) if ctx.session_of(who).is_some() => {
+            send_to(ctx, who, cmd.ntf.clone());
+            report(vec![TargetResult::ok(target)])
+        }
+        Ok(_) => report(vec![TargetResult::failed(
+            target,
+            fail(AdminErrorCode::CharacterOnline, "no connection".to_owned()),
+        )]),
+        Err(f) => report(vec![TargetResult::failed(target, f)]),
+    }
+}

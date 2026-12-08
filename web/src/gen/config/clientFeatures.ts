@@ -144,6 +144,8 @@ export interface ClientFeatures {
   fix_ranger_roller: boolean;
   /** yo-yo SFX uses the equipped weapon mesh (ServerCommon.h:124 __YOYO_MODEL_FIX) */
   yoyo_model_fix: boolean;
+  /** the Playerbots window (start menu and the player menu's Playerbot entry): list the bots near you, online, your bot friends and party, and give them orders; a custom addition (fork addition (session 49)) */
+  bot_window: boolean;
 }
 
 export interface ClientGameplay {
@@ -304,6 +306,7 @@ export const CLIENT_FEATURE_KEYS = [
   'features.fix_get_hp_mp_fp_point',
   'features.fix_ranger_roller',
   'features.yoyo_model_fix',
+  'features.bot_window',
   'gameplay.max_pack_item',
   'gameplay.max_lord_event',
   'gameplay.min_name_letters',
@@ -414,7 +417,8 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "attack_range_code": true,
     "fix_get_hp_mp_fp_point": true,
     "fix_ranger_roller": true,
-    "yoyo_model_fix": true
+    "yoyo_model_fix": true,
+    "bot_window": true
   },
   "gameplay": {
     "max_pack_item": 9999,
