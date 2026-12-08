@@ -52,22 +52,40 @@ const PARTY_8: [(Archetype, &str); 7] = [
 
 #[test]
 fn solo() {
-    run_test(1500, run(0)).unwrap();
+    run_test(1500, run(0, false)).unwrap();
 }
 
 #[test]
 fn party_of_2() {
-    run_test(1500, run(1)).unwrap();
+    run_test(1500, run(1, false)).unwrap();
 }
 
 #[test]
 fn party_of_4() {
-    run_test(1500, run(3)).unwrap();
+    run_test(1500, run(3, false)).unwrap();
 }
 
 #[test]
 fn party_of_8() {
-    run_test(2400, run(7)).unwrap();
+    run_test(2400, run(7, false)).unwrap();
+}
+
+/// The advanced party (party level 10, named by its leader) sharing by contribution (`party_contribution_mode`): the attackers
+/// earn their share of the damage, everyone the level-weighted bonus of 20 % a member, plus 1 % per attacker when two or more hit,
+/// plus 10 % when eight are in range.
+#[test]
+fn contribution_of_2() {
+    run_test(1500, run(1, true)).unwrap();
+}
+
+#[test]
+fn contribution_of_4() {
+    run_test(1500, run(3, true)).unwrap();
+}
+
+#[test]
+fn contribution_of_8() {
+    run_test(2400, run(7, true)).unwrap();
 }
 
 /// A GM line as the player, the bots playing on.
@@ -151,7 +169,7 @@ async fn gear_up(a: &mut Bot, access: &ShopAccess) -> Result<()> {
     Ok(())
 }
 
-async fn run(bots: usize) -> Result<()> {
+async fn run(bots: usize, contribution: bool) -> Result<()> {
     // `FLYFF_EXP_TRACE`: the player's fights, the server's reasons for dropped swings and refused skills, the bots' party log
     if std::env::var_os("FLYFF_EXP_TRACE").is_some() {
         use tracing_subscriber::layer::SubscriberExt;
@@ -257,6 +275,27 @@ async fn run(bots: usize) -> Result<()> {
         })
         .await?;
     }
+    // an advanced party sharing by contribution: level 10 by GM, named, the mode set by the leader
+    if contribution {
+        gm(&mut a, "PartyLevel 10", 20).await?;
+        a.send(flyff_proto::pb::ChangeTroup {
+            name: "Measure".into(),
+        });
+        a.run_frames(30).await?;
+        a.send(flyff_proto::pb::PartyChangeExpModeReq { mode: 1 });
+        a.run_frames(30).await?;
+    }
+    if contribution {
+        let mode = a
+            .party()
+            .party
+            .as_ref()
+            .map(|p| (p.kind_troupe, p.level, p.exp_mode));
+        ensure!(
+            mode.is_some_and(|(k, _, m)| k == 1 && m == 1),
+            "no advanced party by contribution: (kind, level, mode) {mode:?}"
+        );
+    }
     // the bots' start (stat points, skills, gear) and the first buffs
     a.run_frames(60 * 20).await?;
     // the PXP pool full: every gain of the hunt is EXP
@@ -354,6 +393,12 @@ async fn run(bots: usize) -> Result<()> {
         grants.last().copied().unwrap_or(0)
     );
     let minutes = HUNT_S as f32 / 60.0;
+    if let Some(p) = a.party().party.as_ref() {
+        println!(
+            "the party: level {}, party EXP {}, points {}",
+            p.level, p.exp, p.point
+        );
+    }
     let dealt: Vec<u32> = a
         .fight()
         .dealt
@@ -393,8 +438,13 @@ async fn run(bots: usize) -> Result<()> {
         .map(|s| s.party_heals.load(Ordering::Relaxed))
         .sum();
     println!(
-        "party EXP: size {size} on {} ({}): {kills} kills in {minutes:.0} min = {kpm:.2} a minute; the player's EXP {gained} = {epm:.0} a minute \
+        "party EXP ({}): size {size} on {} ({}): {kills} kills in {minutes:.0} min = {kpm:.2} a minute; the player's EXP {gained} = {epm:.0} a minute \
          (level {lv0} -> {}); {potions} potions; the bots: {assists} assists, {heals} heals",
+        if contribution {
+            "contribution"
+        } else {
+            "level"
+        },
         g.name,
         g.level,
         a.fight().vitals.level,
