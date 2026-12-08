@@ -203,6 +203,24 @@ pub fn sessions_of_day(index: u32, kind: Kind, day: u64) -> Vec<Session> {
         .collect()
 }
 
+/// How long bot `index` (of `kind`) plays once it is online, whenever it came: a noob 2-3 h, a casual player 2-4 h, a pro 3-5 h
+/// (the same every day). A friend never leaves a party before (the user's play test of 2026-12-09: a Billposter added as a friend
+/// after ten minutes in a party said goodbye a minute later, because the schedule alone said its play time was over).
+pub fn session_len(index: u32, kind: Kind) -> u64 {
+    let (min_h, max_h) = match kind {
+        Kind::Noob => (2, 3),
+        Kind::Casual => (2, 4),
+        Kind::Pro => (3, 5),
+    };
+    min_h * HOUR_S + mix(u64::from(index) ^ 0x5E55_1011) % ((max_h - min_h) * HOUR_S + 1)
+}
+
+/// Whether a friend of `kind` online since `since` (Unix seconds) is done playing at `now`: out of its play times and online for a
+/// whole [`session_len`] of its own.
+pub fn done_playing(index: u32, kind: Kind, since: u64, now: u64) -> bool {
+    since > 0 && now.saturating_sub(since) >= session_len(index, kind) && !playing(index, kind, now)
+}
+
 /// Whether bot `index` is in one of its play sessions at `now` (Unix seconds); a session of the day before may run past midnight.
 pub fn playing(index: u32, kind: Kind, now: u64) -> bool {
     let day = now / DAY_S;
@@ -518,6 +536,26 @@ mod tests {
             ..mate.clone()
         };
         assert!(!asks(Kind::Noob, &asked, 0.0));
+    }
+
+    /// The user's play test (2026-12-09): a friend made after ten minutes in a party stays for a session, not one more minute.
+    #[test]
+    fn a_new_friend_plays_on() {
+        let day = 20_000u64;
+        // a bot out of its play time at `now`, online since ten minutes
+        let (i, now) = (0..500u32)
+            .flat_map(|i| (0..24).map(move |h| (i, day * DAY_S + h * HOUR_S)))
+            .find(|(i, t)| !playing(*i, Kind::Casual, *t))
+            .unwrap();
+        assert!(!done_playing(i, Kind::Casual, now - 600, now));
+        assert!(!done_playing(i, Kind::Casual, now - 2 * HOUR_S + 60, now));
+        assert!(
+            done_playing(i, Kind::Casual, now - 5 * HOUR_S, now) || playing(i, Kind::Casual, now)
+        );
+        for k in [Kind::Noob, Kind::Casual, Kind::Pro] {
+            let l = session_len(i, k);
+            assert!((2 * HOUR_S..=5 * HOUR_S).contains(&l), "{k:?} {l}");
+        }
     }
 
     #[test]

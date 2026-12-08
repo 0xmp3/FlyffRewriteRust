@@ -953,6 +953,7 @@ async fn session_once(
     }
     stats.online.fetch_add(1, Ordering::Relaxed);
     g.online.store(true, Ordering::Relaxed);
+    g.online_since.store(friends::now_s(), Ordering::Relaxed);
     // it no longer lives on its home out of sight: its brain's pick counts it from now on (else the director's last count would
     // make its own home look full to it until the next round)
     if let Some(s) = g.spot()
@@ -1064,6 +1065,7 @@ async fn session_once(
     stats.parties.release(i);
     stats.set(i, |e| e.online = false);
     g.online.store(false, Ordering::Relaxed);
+    g.online_since.store(0, Ordering::Relaxed);
     g.level.store(b.fight().vitals.level, Ordering::Relaxed);
     g.exp.store(b.fight().vitals.exp, Ordering::Relaxed);
     r?;

@@ -56,6 +56,8 @@ pub const TOP_UP_SHARE: f32 = 0.9;
 pub const BUFF_MP: f32 = 0.3;
 /// Members farther than this from the buffer are not buffed (it would walk off its spot).
 pub const BUFF_REACH_M: f32 = 12.0;
+/// A fighter casts its party buffs only this close to its leader (a Billposter; the pure support buffs within [`BUFF_REACH_M`]).
+pub const FIGHTER_BUFF_M: f32 = 8.0;
 /// A buff or Resurrection cast on a member is not cast on it again for this long (a refresh the bot did not see, an offer
 /// the member has not answered yet: 20 s).
 const RECAST_FRAMES: u64 = 60 * 20;
@@ -510,13 +512,16 @@ impl PartyMind {
                 return Some(Order::Revive { skill, target });
             }
             // 4. buffs, what wore off: the leader first, then the other members in reach, then itself (the user, 2026-12-08: a
-            // Ringmaster's buffs came 20-30 s after the join, itself first)
+            // Ringmaster's buffs came 20-30 s after the join, itself first). A fighter that buffs (a Billposter, session 49) does
+            // so only beside its leader: else it follows first (a Billposter that stood buffing while the player ran to the next
+            // monster was off the fight in 11 of 98 samples)
             let me_obj = b.me().obj_id;
+            let buff_here = sup.pacifist() || dist(here, lead_pos) < FIGHTER_BUFF_M;
             let mut targets: Vec<u32> = std::iter::once(lead)
                 .chain(mates.iter().map(|(o, _)| *o).filter(|o| *o != lead))
                 .collect();
             targets.push(me_obj);
-            for o in targets {
+            for o in targets.into_iter().filter(|_| buff_here) {
                 let mine = o == me_obj;
                 if !mine {
                     let near = b

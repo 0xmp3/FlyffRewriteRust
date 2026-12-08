@@ -963,3 +963,172 @@ async fn raised_wears() -> Result<()> {
     );
     Ok(())
 }
+
+/// The user's play test of 2026-12-09: "bps should also res, they have the ability" and "bps should also be able to buff but not as
+/// good as rms". A level-62 Billposter (knuckles in hand, a cheer stick in its bag) in a level-62 player's party: it puts the stick
+/// on for its party cheers (a few, not a Ringmaster's whole list), revives the player after a GM line kills them, and fights with its
+/// knuckles again after.
+#[test]
+fn a_billposter_buffs_and_revives() {
+    run_test(150, billposter_support()).unwrap();
+}
+
+async fn billposter_support() -> Result<()> {
+    use flyff_common::defs::itemkind::IK3_KNUCKLEHAMMER;
+    if std::env::var_os("FLYFF_PARTY_LOG").is_some() {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_target(false),
+            )
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::DEBUG)
+                    .with_target("party_trace", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    let rig = Arc::new(Rig::v6(2, 2).await?);
+    let book = Arc::new(PartyBook::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let s = Arc::new(BrainStats::default());
+    let (r2, stop2, book2, s2) = (
+        Arc::clone(&rig),
+        Arc::clone(&stop),
+        Arc::clone(&book),
+        Arc::clone(&s),
+    );
+    let task = tokio::spawn(async move {
+        let mut b = r2.bot(1).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level Billposter 62", 30).await?;
+        gm(&mut b, &format!("createitem {CHEER_STICK} 1"), 20).await?;
+        gm(&mut b, "createitem 330 1", 20).await?; // II_WEA_KNU_CRAM
+        for (skill, level) in [
+            (SI_ASS_HEAL_HEALING, 5),
+            (SI_ASS_HEAL_PATIENCE, 4),
+            (SI_ASS_HEAL_RESURRECTION, 4),
+            (SI_ASS_CHEER_HEAPUP, 4),
+            (SI_ASS_CHEER_QUICKSTEP, 4),
+        ] {
+            gm(&mut b, &format!("skilllevel {skill} {level}"), 20).await?;
+        }
+        let p = (0..4000)
+            .map(personality)
+            .find(|p| p.archetype == Archetype::Billposter && p.kind == Kind::Casual)
+            .unwrap();
+        let table = r2.server.hunting_table();
+        let (map, claims, crowd) = (
+            HuntingMap::default(),
+            Claims::default(),
+            GroundUse::default(),
+        );
+        let wits = Wits {
+            kit_level: 0,
+            fashion: false,
+            party_chatter: 100,
+            gate: None,
+            map: &map,
+            claims: &claims,
+            stats: &s2,
+            table: &table,
+            crowd: &crowd,
+            job_changes: false,
+            shops: None,
+            party_rules: Some(PartyRules {
+                parties: &book2,
+                index: 1,
+            }),
+        };
+        let report = |_: &Status| ();
+        b.wait_until(Duration::from_secs(300), |b| !b.party().invites.is_empty())
+            .await?;
+        grind(&mut b, 1, p, &wits, &stop2, &report).await?;
+        println!(
+            "billposter: job {}, level {}, fight weapon {:?}, knuckles in the bag {:?}",
+            b.skills().job,
+            b.fight().vitals.level,
+            flyff_bot::playerbots::gear::fight_weapon(&b, Archetype::Billposter),
+            flyff_bot::playerbots::gear::bag_weapon(
+                &b,
+                IK3_KNUCKLEHAMMER
+            )
+        );
+        anyhow::Ok(flyff_bot::playerbots::gear::held_kind3(&b))
+    });
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut a, "level Blade 62", 30).await?;
+    a.run_frames(60 * 5).await?;
+    let name = Rig::name(1);
+    gm(&mut a, &format!("summon {name}"), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.player_named(&name).is_some())
+        .await?;
+    let member = a.player_named(&name).unwrap();
+    a.party_invite(member.id_player, false).await?;
+    a.wait_until(Duration::from_secs(30), |b| {
+        b.party()
+            .party
+            .as_ref()
+            .is_some_and(|p| p.members.len() == 2)
+    })
+    .await?;
+    // its party cheers on the player
+    a.run_frames(60 * 25).await?;
+    let mine: Vec<u32> = a
+        .buffs()
+        .all()
+        .filter(|b| b.kind == BUFF_SKILL)
+        .map(|b| b.id)
+        .collect();
+    let n = |f: fn(&BrainStats) -> &std::sync::atomic::AtomicU64| f(&s).load(Ordering::Relaxed);
+    println!(
+        "party cheers: {} cast, on the player {mine:?}",
+        n(|s| &s.party_buffs)
+    );
+    // dead: the Billposter revives the player
+    let me = Rig::name(0);
+    as_bot(&rig, &mut a, 0, "noundying").await?;
+    // a GM line of the second account (the Billposter's) kills the player
+    as_bot(&rig, &mut a, 1, &format!("kill {me}")).await?;
+    let offers0 = a.resurrection_offers();
+    let until = a.frame() + 60 * 20;
+    while a.frame() < until && a.resurrection_offers() == offers0 {
+        a.run_frames(30).await?;
+    }
+    let offered = a.resurrection_offers() > offers0;
+    let revived = offered && a.accept_resurrection().await?;
+    a.run_frames(60 * 3).await?;
+    println!(
+        "revive: offered {offered}, accepted {revived}; {} Resurrections cast",
+        n(|s| &s.party_revives)
+    );
+    // after its heals and the cheers again (the death took them), it puts its knuckles back on
+    a.run_frames(60 * 30).await?;
+    stop.store(true, Ordering::Relaxed);
+    let t = async { task.await };
+    tokio::pin!(t);
+    let held = loop {
+        tokio::select! {
+            r = &mut t => break r??,
+            r = a.run_frames(4) => r?,
+        }
+    };
+    println!("in its hand at the end: kind3 {held:?}");
+    ensure!(
+        held == Some(IK3_KNUCKLEHAMMER),
+        "the Billposter kept the stick in hand: {held:?}"
+    );
+    ensure!(!mine.is_empty(), "no cheer of the Billposter on the player");
+    ensure!(
+        n(|s| &s.party_revives) >= 1,
+        "the Billposter cast no Resurrection"
+    );
+    ensure!(revived, "no Resurrection reached the player");
+    Ok(())
+}

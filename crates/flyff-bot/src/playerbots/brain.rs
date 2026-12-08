@@ -1530,7 +1530,12 @@ pub async fn grind(
             if let Some(l) = lead
                 && g.play_times.load(Ordering::Relaxed)
                 && super::friends::friend_leads(g, l)
-                && !super::friends::playing(me, p.kind, now_s)
+                && super::friends::done_playing(
+                    me,
+                    p.kind,
+                    g.online_since.load(Ordering::Relaxed),
+                    now_s,
+                )
             {
                 match leaving {
                     None => {
@@ -1661,6 +1666,8 @@ pub async fn grind(
                     Err(e) => return Err(e),
                 },
                 Order::Heal { skill, target } => {
+                    // a Billposter puts its stick on first ([`hold_for`])
+                    hold_for(b, skill).await?;
                     let r = b.use_skill(skill, target).await?;
                     if r.accepted() {
                         bump(&stats.party_heals);
@@ -1677,6 +1684,7 @@ pub async fn grind(
                     }
                 }
                 Order::Circle(skill) => {
+                    hold_for(b, skill).await?;
                     let r = b.use_skill_on_self(skill).await?;
                     if r.accepted() {
                         bump(&stats.party_circles);
@@ -1688,6 +1696,7 @@ pub async fn grind(
                 }
                 Order::Revive { skill, target } | Order::Buff { skill, target } => {
                     let revive = matches!(order, Order::Revive { .. });
+                    hold_for(b, skill).await?;
                     let r = b.use_skill(skill, target).await?;
                     if r.accepted() {
                         bump(if revive {
@@ -1717,6 +1726,8 @@ pub async fn grind(
                     }
                 }
                 Order::Follow(to) => {
+                    // a Billposter's stick goes back to the bag once its casts are done
+                    back_to_fight(b, p.archetype).await?;
                     let walked = b.walk_to(to, WalkMode::Click, 0.8).await;
                     match over_it(b, stats, to, walked).await? {
                         Ok(_) => {}
@@ -1746,6 +1757,7 @@ pub async fn grind(
                 }
                 // between fights: one of its own missing buffs at a time (none at a fight's start in a party)
                 Order::Wait => {
+                    back_to_fight(b, p.archetype).await?;
                     if !self_buffs(b, &p, stats, level, &mut skill_refused, 1).await? {
                         b.run_frames(15).await?;
                     }
@@ -2512,6 +2524,67 @@ pub(super) fn support(
     }
 }
 
+/// The frames after a weapon swap before the cast ([`hold_for`]).
+const HOLD_SETTLE_FRAMES: u64 = 12;
+
+/// Puts on the weapon `skill` must be cast with ([`super::skills::weapon_for`]: a Billposter's cheer stick for Heal, Resurrection
+/// and its cheers), from the bag; `true` when the bot holds the right one now (or the skill needs none).
+pub(super) async fn hold_for(b: &mut Bot, skill: u32) -> Result<bool, BotError> {
+    let Some(w) = super::skills::weapon_for(skill) else {
+        return Ok(true);
+    };
+    for _ in 0..BUFF_TRIES {
+        if super::gear::held_kind3(b) == Some(w) {
+            return Ok(true);
+        }
+        let Some(obj) = super::gear::bag_weapon(b, w) else {
+            return Ok(false);
+        };
+        b.equip(obj).await?;
+        if super::gear::held_kind3(b) == Some(w) {
+            // a cast sent at once after the swap is refused without a word (the test: every party cheer went out twice)
+            b.run_frames(HOLD_SETTLE_FRAMES).await?;
+        } else {
+            // an equip during a motion is ignored without a word
+            b.run_frames(BUFF_GAP_FRAMES).await?;
+        }
+    }
+    Ok(super::gear::held_kind3(b) == Some(w))
+}
+
+/// Back to the fighting weapon (and the shield of a shield build) after a cast with another one: a Billposter's stick. Nothing when
+/// they are on.
+pub(super) async fn back_to_fight(b: &mut Bot, a: Archetype) -> Result<(), BotError> {
+    if let Some(main) = super::gear::fight_weapon(b, a) {
+        for _ in 0..BUFF_TRIES {
+            if b.items.equip_id(super::gear::PARTS_RWEAPON) == Some(main)
+                || b.items.get(main).is_none()
+            {
+                break;
+            }
+            b.equip(main).await?;
+            if b.items.equip_id(super::gear::PARTS_RWEAPON) != Some(main) {
+                b.run_frames(BUFF_GAP_FRAMES).await?;
+            }
+        }
+    }
+    if b.items.equip_id(super::gear::PARTS_SHIELD).is_none()
+        && let Some(sh) = super::gear::bag_shield(b, a)
+    {
+        for _ in 0..BUFF_TRIES {
+            if b.items.equip_id(super::gear::PARTS_SHIELD) == Some(sh) || b.items.get(sh).is_none()
+            {
+                break;
+            }
+            b.equip(sh).await?;
+            if b.items.equip_id(super::gear::PARTS_SHIELD) != Some(sh) {
+                b.run_frames(BUFF_GAP_FRAMES).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Casts up to `max` of the bot's own missing buffs (the masteries, the Assists' cheers), with the weapon each needs put on
 /// and the fighting weapon (and shield) put back after; `true` when it cast one.
 async fn self_buffs(
@@ -2606,6 +2679,8 @@ pub(super) async fn fight(
     level: u32,
     refused: &mut super::skills::Refusals,
 ) -> Result<bool, BotError> {
+    // the fighting weapon in hand (a Billposter's stick goes back to the bag after its heals, revives and cheers)
+    back_to_fight(b, p.archetype).await?;
     // MP and FP for the skills: a drink below 40 % (the user, 2026-12-06: the mages cast, then "stop all of a sudden" and hit
     // with the staff); the skills refused for want of them are tried again
     if drink_up(b).await? {

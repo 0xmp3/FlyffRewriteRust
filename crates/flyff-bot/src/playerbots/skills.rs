@@ -10,9 +10,10 @@ use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::skill::{
     SI_ACR_BOW_AIMEDSHOT, SI_ACR_BOW_JUNKBOW, SI_ACR_BOW_SILENTSHOT, SI_ACR_SUP_BOWMASTER,
     SI_ACR_SUP_SLOWSTEP, SI_ACR_SUP_YOYOMASTER, SI_ACR_YOYO_CROSSLINE, SI_ASS_CHEER_ACCURACY,
-    SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL, SI_ASS_CHEER_CATSREFLEX, SI_ASS_CHEER_HASTE,
-    SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN, SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND,
-    SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE, SI_ASS_HEAL_PREVENTION, SI_ASS_KNU_BURSTCRACK,
+    SI_ASS_CHEER_BEEFUP, SI_ASS_CHEER_CANNONBALL, SI_ASS_CHEER_CATSREFLEX,
+    SI_ASS_CHEER_CIRCLEHEALING, SI_ASS_CHEER_HASTE, SI_ASS_CHEER_HEAPUP, SI_ASS_CHEER_MENTALSIGN,
+    SI_ASS_CHEER_QUICKSTEP, SI_ASS_CHEER_STONEHAND, SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE,
+    SI_ASS_HEAL_PREVENTION, SI_ASS_HEAL_RESURRECTION, SI_ASS_KNU_BURSTCRACK,
     SI_ASS_KNU_TAMPINGHOLE, SI_BIL_KNU_BELIALSMESHING, SI_BIL_KNU_BLOODFIST,
     SI_BIL_KNU_PIERCINGSERPENT, SI_BIL_KNU_SONICHAND, SI_BIL_PST_ASALRAALAIKUM,
     SI_BIL_PST_BARAQIJALESNA, SI_BIL_PST_BGVURTIALBOLD, SI_BLD_DOUBLE_ARMORPENETRATE,
@@ -371,6 +372,34 @@ const BILLPOSTER_BUFFS: &[Buff] = &[
     // (SI_BIL_PST_ASMODEUS, 60, Some(IK3_KNUCKLEHAMMER)),
 ];
 
+/// The cheers a Billposter casts on its party (the user, 2026-12-09: "bps should also be able to buff but not as good as rms"):
+/// five of the Assist's, against a Ringmaster's whole list, and practised at half a Ringmaster's pace ([`practised`]). Claude's
+/// pick: the stats and speeds a fighter feels (HP, STR, STA, walk, attack speed).
+const BILLPOSTER_PARTY_BUFFS: &[Buff] = &[
+    (SI_ASS_HEAL_PATIENCE, 18, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_HEAPUP, 20, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_QUICKSTEP, 20, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_BEEFUP, 25, Some(IK3_CHEERSTICK)),
+    (SI_ASS_CHEER_HASTE, 25, Some(IK3_CHEERSTICK)),
+];
+
+/// The weapon kind a skill must be cast with, for the Assist line (the January 2006 `propSkill.txt`: Heal, Resurrection, Circle
+/// Healing and every cheer need `IK3_CHEERSTICK`); `None` for the others. A Billposter fights with knuckles: it puts its stick on
+/// first (the user's play test of 2026-12-09: "bps should also res"; the server refused its Resurrection and Heal).
+pub fn weapon_for(id: u32) -> Option<u32> {
+    if matches!(
+        id,
+        SI_ASS_HEAL_HEALING | SI_ASS_HEAL_RESURRECTION | SI_ASS_CHEER_CIRCLEHEALING
+    ) {
+        return Some(IK3_CHEERSTICK);
+    }
+    ASSIST_BUFFS
+        .iter()
+        .chain(BILLPOSTER_BUFFS)
+        .find(|(b, _, _)| *b == id)
+        .and_then(|(_, _, w)| *w)
+}
+
 /// The buffs archetype `a` keeps on itself (the second job's included: a bot without that job has none of its skills).
 pub fn buffs_of(a: Archetype) -> &'static [Buff] {
     match a {
@@ -445,20 +474,23 @@ pub fn self_only(id: u32) -> bool {
 /// level and the skill for, whose weapon is in hand (no swap for a party buff: these fight with the stick), not refused lately. The
 /// `bool` says the buff is for the caster only ([`self_only`]).
 pub fn party_buffs(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Vec<(u32, bool)> {
-    if !matches!(a, Archetype::Ringmaster | Archetype::FullAssist)
-        || u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT) == JOB_VAGRANT
-    {
+    let list = match a {
+        Archetype::Ringmaster | Archetype::FullAssist => ASSIST_BUFFS,
+        Archetype::Billposter => BILLPOSTER_PARTY_BUFFS,
+        _ => return Vec::new(),
+    };
+    if u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT) == JOB_VAGRANT {
         return Vec::new();
     }
     let held = super::gear::held_kind3(b);
     let now = b.frame();
-    buffs_of(a)
-        .iter()
+    list.iter()
         .filter(|(id, need, weapon)| {
             *need <= level
                 && b.skills().slot_of(*id).is_some()
                 && prerequisites_met(b, *id)
-                && weapon.is_none_or(|w| held == Some(w))
+                // in hand, or in the bag to put on for the cast (the Billposter's stick)
+                && weapon.is_none_or(|w| held == Some(w) || super::gear::bag_weapon(b, w).is_some())
                 && !refused.refused(*id, now)
         })
         .map(|(id, _, _)| (*id, self_only(*id)))
@@ -501,7 +533,13 @@ pub fn practised(level: u32, job: u32, a: Archetype) -> Vec<(u32, u32)> {
         if need > level || out.iter().any(|(o, _)| *o == id) {
             continue;
         }
-        let to = 1 + (level - need) / PRACTICE_LEVELS;
+        // a Billposter's cheers at half the pace: "not as good as rms" (the user, 2026-12-09)
+        let pace = if a == Archetype::Billposter && weapon_for(id) == Some(IK3_CHEERSTICK) {
+            2 * PRACTICE_LEVELS
+        } else {
+            PRACTICE_LEVELS
+        };
+        let to = 1 + (level - need) / pace;
         if to > 1 {
             out.push((id, to));
         }

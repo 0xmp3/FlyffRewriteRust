@@ -240,6 +240,24 @@ pub fn fight_weapon(b: &Bot, a: Archetype) -> Option<u32> {
         .map(|(_, obj)| obj)
 }
 
+/// The shield in the bag of a shield build (the best one by level), to put back on after a two-handed cheer stick took it off.
+pub fn bag_shield(b: &Bot, a: Archetype) -> Option<u32> {
+    let job = u32::try_from(b.skills().job).unwrap_or(0);
+    if !wears_shield(job, a) {
+        return None;
+    }
+    b.items
+        .bag()
+        .into_iter()
+        .filter_map(|(_, it)| {
+            let r = b.shared.item(it.item_id())?;
+            (r.kind3 == IK3_SHIELD && r.limit_level.is_none_or(|l| l <= b.fight().vitals.level))
+                .then_some((r.limit_level.unwrap_or(0), it.obj_id()))
+        })
+        .max()
+        .map(|(_, obj)| obj)
+}
+
 /// A weapon of kind `kind3` in the bag (`obj_id`): the Billposter's cheer stick, put on for its cheers.
 pub fn bag_weapon(b: &Bot, kind3: u32) -> Option<u32> {
     b.items

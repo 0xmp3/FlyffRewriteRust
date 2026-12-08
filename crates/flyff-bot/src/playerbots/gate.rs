@@ -235,6 +235,9 @@ pub struct Gate {
     pub off_until: std::sync::atomic::AtomicU64,
     /// Online for a friend of an online player, wherever it is ([`super::friends::MAX_FRIENDS_AWAY`]).
     pub for_friend: AtomicBool,
+    /// When its current session began (Unix seconds; 0: offline): a friend leaves at the end of its play time only after a full
+    /// session of its own ([`super::friends::leaves_now`]).
+    pub online_since: std::sync::atomic::AtomicU64,
 }
 
 /// How long a summoned bot waits by the GM ([`Gate::summon`]) unless it joins a party: 10 minutes.

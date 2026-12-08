@@ -302,6 +302,8 @@ pub async fn obey(
         },
         Act::Casts(casts) => {
             for (skill, target) in casts {
+                // a Billposter's stick for Heal, Resurrection and its cheers
+                super::brain::hold_for(b, skill).await?;
                 let me = b.me().obj_id;
                 let r = if target == me {
                     b.use_skill_on_self(skill).await?
