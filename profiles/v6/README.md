@@ -220,15 +220,33 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   remembers it and a video of about 2006 shows it in the Saint Morning arena. Data from V15 (converter): the `propCtrl.txt` and
   `mdlDyna.inc` rows, `Ctrl_GenGhost.o3d` and its texture. One difference: the owner and the time come with `SpawnCtrl`
   (fields 100, 101), not by a request; and the last steps to the box do not count as a movement (the server's character arrives first).
-- **The rare weapons** Guardian (60), Historic (75), Angel (90) and Legendary Golden (105), one of each for all ten weapon kinds
-  (40 items, ids 22026..): **era by witness**, the user's decision of 2026-12-08 ("they were 100% in the game"; their still of an
-  Assist holding an Angel Stick, `Documents/Flyff/v6-research/screens/assist-angel-stick-user.png`). The January 2006 data has no row,
-  icon or model of them (a later 2006 patch). Data from V15 (converter `V15_RARE_WEAPONS`): the `propItem.txt` rows with their two
-  bonus lines and texts, the `mdlDyna.inc` rows, models, textures and icons; `dwReferTarget1` (their ultimate form, v12) left out.
-  Not in any 2006 drop list yet (only the playerbots' kit hands them out; a GM `/createitem 22048` makes an Angel Stick). Seen in
-  the browser: icons in the bag, the Angel Stick in hand, its HP bonus applied.
-  Logging out gives a running opening up (the original's server let it run on and paid at the next login; bot test `v6_leaving`).
-  **Verified** with `scenario exp-box-v6` (two players, 2160 EXP lost, 648 back); a PK death's box seen in the audit log only.
+- **The rares the January 2006 data lacks** (`profiles/v6/lib/rares.mjs`; the user's decisions of 2026-12-08: the rare weapons
+  "were 100% in the game", the bots were "just missing green equipment"). **Era by witness**: the January data is a snapshot; the
+  user's stills (an Assist with an Angel Stick) and memory date them to v6. From V15:
+  - the rare weapons Guardian (60), Historic (75), Angel (90), Legendary Golden (105) for all ten kinds (40 items, ids 22026..);
+  - the **green armour sets** (`dwItemRare` 200): first jobs at 60 (Recorn, Rebron, Shurand, Ahes), second jobs at 75 / 90 / 105
+    (Knight Warpon / Wees / Ectro, Blade Einy / Dayst / Hanes, ...), 224 pieces with their **set bonuses** (56 `SetItem` blocks
+    renumbered after v6's 26). The 60 / 75 / 90 sets wear 2006 art (the client's own parts: V15's rare sets are re-statted 2006
+    looks); the 105 sets bring their parts. Left out: the second 105 line, the 120 and hero sets (later versions);
+  - rows, model rows, models, textures, icons (`dwReferTarget1`, the v12 ultimate link, blanked);
+  - **drops** (`propMoverEx.inc`, written before each monster's first `DropItem`: a pass stops at `Maxitem` and v6 walks the
+    table in file order): the weapons on the 17 giants v6 has (V15's lines and rates, about 0.1 % a line: Guardian from Giant
+    Nautrepy, Syliaca, Greemong, Boo; Historic from Carrierbomb, Hoppre, Mushpoie, Iren, Watangka; Angel from Grrr, Dump,
+    Antiquery, Luia, Gongury, Shuhamma, Kern; Legendary Golden from Glaphan); the green sets on Meteonyker (V15's Volkane
+    Meteonyker's lines, 0.03 % a piece). Giant Kern's and Giant Glaphan's `DropKind` ranges widened to 110 and 120 (no 2006
+    range reached the 110 / 116 sets or the 107-120 weapons);
+  - **spawns** (Claude's call, the user left place and timer open): Clockworks on Giant Hoppre's ground, Meteonyker on Giant
+    Luia's (Darkon), one each, file time 4 h (Clockworks about 42-125 minutes and Meteonyker 60-180 by the respawn rule).
+  Neither boss had a spawn line in the January data. A GM `/createitem 22048` makes an Angel Stick. Seen in the browser
+  (session 44): the weapons' icons, the Angel Stick in hand. Not yet seen: the green sets worn, the bosses in the world.
+- **`DropKind` ranges as the file writes them** (before v7, `gameplay.game_version`): v5 reads `DropKind(ik3, a, b)`'s `a..=b`
+  (`Project.cpp`); V15 replaces it by the monster's level - 5 ..= level - 2. Before session 44 v6 used V15's rule (a narrower
+  band than the 2006 data's, e.g. Giant Glaphan 102-105 instead of 95-104). When the rule changed is not known.
+- **`rates.piece_drop`** (custom, unset = 1): multiplies the roll of every named drop line (`GetPieceItemDropRateFactor`); the
+  user's "100x drop rate, not a single green": `rates.item_drop` only decides whether a drop pass happens, as in 2006.
+- **Item names before v9** (`gameplay.game_version`, client `features/tooltip/sections/head.ts`): green for `dwItemRare` 200,
+  `dwName2` for 300 (V15 `PutItemName`'s `#else`); V15's `dwReferStat1` colours from v9. **No awakening before v11**
+  (`__SYS_IDENTIFY`): the "Awakening Available" caption and its lines are gone on v6.
 - **The world map (key M)**: V15's, as a convenience (the user's **developer decision**, 2026-12-02; the M-key map came with v7,
   in the v5 source M opens the Motion window). v6 has no continent outlines, so `convert.mjs` takes V15's
   `WdMadrigal.wld.cnt` (the same land and coordinates) without the Estia blocks, which carry their own sky and fog. Checked by

@@ -10,6 +10,11 @@ impl Rates {
         self.item_drop.unwrap_or(1.0)
     }
 
+    /// `piece_drop`, 1.0 when unset.
+    pub fn piece_drop_or_default(&self) -> f32 {
+        self.piece_drop.unwrap_or(1.0)
+    }
+
     /// `gold_drop`, 1.0 when unset.
     pub fn gold_drop_or_default(&self) -> f32 {
         self.gold_drop.unwrap_or(1.0)

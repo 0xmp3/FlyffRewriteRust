@@ -46,6 +46,17 @@ export function hasV7Client(gameVersion: number): boolean {
 }
 
 /** Items wear and are repaired (`flyff_rules::durability`); v5's rules, ported for the versions before v7. */
+/** The item name's colour by `dwReferStat1` (`__CSC_VER9_1`); before v9 by `dwItemRare`: 200 green (the rares: the named sets,
+ * Guardian .. Legendary Golden), 300 `dwName2` (V15 `CWndMgr::PutItemName`, the `#else` branch). */
+export function hasReferStatNameColor(gameVersion: number): boolean {
+  return gameVersion >= 9;
+}
+
+/** Awakening and blessing (`__SYS_IDENTIFY`, v11): before it no "Awakening Available" caption and no awakening lines. */
+export function hasAwakening(gameVersion: number): boolean {
+  return gameVersion >= 11;
+}
+
 export function hasDurability(gameVersion: number): boolean {
   return gameVersion < 7;
 }

@@ -315,6 +315,11 @@ impl TestServer {
         self.handle().persist()
     }
 
+    /// The game data this server loaded (props, drop tables, ...).
+    pub fn game_data(&self) -> Arc<flyff_data::GameData> {
+        self.handle().data()
+    }
+
     /// The playerbots' hunting table of the data this server loaded (as `flyff serve` builds it).
     pub fn hunting_table(&self) -> flyff_bot::playerbots::hunting::HuntingTable {
         flyff_server::playerbots::hunting_table(

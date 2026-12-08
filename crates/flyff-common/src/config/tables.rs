@@ -183,6 +183,7 @@ config_tables! {
     rates Rates - {
         monster_exp: Option<f32> = None; Runtime Server - -; "prj.m_fMonsterExpRate, GM rate command"; "16-movers-stats-progression"; None; "monster EXP multiplier Unset = Constant.inc formula{} (1.0 for ENG).";
         item_drop: Option<f32> = None; Runtime Server - -; "m_fItemDropRate"; "19-items-and-economy"; None; "item drop multiplier Unset = 1.0.";
+        piece_drop: Option<f32> = None; Runtime Server - -; "GetPieceItemDropRateFactor (custom knob, session 44)"; "19-items-and-economy"; None; "named-item drop multiplier: the chance of every DropItem line of a monster (its rares, set pieces, jewels); item_drop only decides whether a drop pass happens. Unset = 1.0.";
         gold_drop: Option<f32> = None; Runtime Server - -; "m_fGoldDropRate"; "19-items-and-economy"; None; "gold drop multiplier Unset = 1.0.";
         monster_hit: Option<f32> = None; Runtime Server - -; "m_fMonsterHitRate"; "17-combat-skills-buffs"; None; "monster hit-rate multiplier Unset = 1.0.";
         shop_cost: Option<f32> = None; Runtime Server - -; "m_fShopCost (__SHOP_COST_RATE)"; "19-items-and-economy"; None; "NPC shop price multiplier Unset = 1.0.";

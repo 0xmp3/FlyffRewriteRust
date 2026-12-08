@@ -244,6 +244,7 @@ export const tooltipModule: FeatureModule = {
     const env = {
       ...composeEnv,
       durability: () => hasDurability(ctx.features.gameplay.game_version),
+      gameVersion: () => ctx.features.gameplay.game_version,
     };
     const baseComposer = createItemComposer(env, defaultItemComposer);
     const composer = (view: ItemView, c: ItemTooltipCtx) => {

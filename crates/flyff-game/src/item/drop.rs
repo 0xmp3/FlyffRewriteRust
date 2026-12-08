@@ -128,6 +128,10 @@ pub struct DropConfig {
     pub only_armor_awakes: bool,
     /// `fidelity.flying_drop_overflow_to_ground` (PL-071).
     pub flying_overflow_to_ground: bool,
+    /// Before v7 (`gameplay.game_version`): a `DropKind` drops from the range its line writes (v5 `Project.cpp` reads `nMinUniq`,
+    /// `nMaxUniq`); V15 replaces it by the monster's level - 5 ..= level - 2. When the rule changed is not known; the January
+    /// 2006 data's ranges are wider than the level's (session 44).
+    pub file_kind_ranges: bool,
 }
 
 impl DropConfig {
@@ -140,6 +144,7 @@ impl DropConfig {
             better_couplebuffs: r.features.better_couplebuffs,
             only_armor_awakes: r.features.only_armor_awakes,
             flying_overflow_to_ground: r.fidelity.flying_drop_overflow_to_ground,
+            file_kind_ranges: r.gameplay.game_version < 7,
         }
     }
 }
@@ -192,6 +197,9 @@ impl DropFactors {
         item *= events.generic_item_drop();
         item *= events.lua_item_drop();
         let mut piece = 1.0_f32;
+        // custom (session 44): the named-item rate; `rates.item_drop` never reached a giant's rares (the user's "100x drop
+        // rate, not a single green")
+        piece *= rates.piece_drop_or_default();
         piece *= events.lua_piece_drop();
         piece *= events.lord_item();
         if attacker.buffs.has(BUFF_ITEM, II_SYS_SYS_LS_CHEERING) {
@@ -1111,7 +1119,11 @@ fn kind_pass(
     report: &mut DropReport,
 ) {
     for kind in &prop.ex.drops.kinds {
-        let (lo, hi) = (i32::from(kind.min_uniq), i32::from(kind.max_uniq));
+        let (lo, hi) = if cx.cfg.file_kind_ranges && kind.file_max > 0 {
+            (i32::from(kind.file_min.max(1)), i32::from(kind.file_max))
+        } else {
+            (i32::from(kind.min_uniq), i32::from(kind.max_uniq))
+        };
         let rare = |j: i32| u32::try_from(j).unwrap_or(u32::MAX);
         let min_idx = (lo..=hi)
             .map(|j| cx.data.item_index.min_idx(kind.ik3, rare(j)))

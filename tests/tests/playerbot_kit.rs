@@ -112,6 +112,10 @@ fn every_class_has_a_kit_from_the_2006_data() {
                         if level >= 74 {
                             ensure!(!sold.contains(&pc.item), "{a:?} {level}: {} is sold", name(pc.item));
                         }
+                        // from 75 the green set of its level (rarity 200, imported from V15; the user: "missing green equipment")
+                        if level >= 75 {
+                            ensure!(row(pc).rare == gear::RARE, "{a:?} {level}: {} is not green", name(pc.item));
+                        }
                         let up = i32::from(pc.upgrade);
                         ensure!(if level < 100 { up == 6 } else { (7..=10).contains(&up) }, "{a:?} {level}: +{up}");
                     }

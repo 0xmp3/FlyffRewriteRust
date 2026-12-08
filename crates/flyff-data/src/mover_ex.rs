@@ -142,6 +142,13 @@ pub struct DropKind {
     pub min_uniq: i16,
     /// `max(level - 2, 1)`.
     pub max_uniq: i16,
+    /// The range as the file writes it (`DropKind(ik3, a, b)`): v5 reads these (`Project.cpp`), V15 replaces them by the level's
+    /// range above; the v6 data's numbers (Giant Glaphan 95-104, ...) apply on v6 (session 44).
+    #[serde(default)]
+    pub file_min: i16,
+    /// ... `b`.
+    #[serde(default)]
+    pub file_max: i16,
 }
 
 /// The drop generator of a mover.
@@ -492,15 +499,17 @@ mod parse {
                             s.get_token(); // (
                             let ik3 = s.get_number();
                             s.get_token(); // ,
-                            let _a = s.get_number_i32();
+                            let a = s.get_number_i32();
                             s.get_token(); // ,
-                            let _b = s.get_number_i32();
+                            let b = s.get_number_i32();
                             s.get_token(); // )
                             let lv = i64::from(level.unwrap_or(0));
                             kinds.push(DropKind {
                                 ik3,
                                 min_uniq: (lv - 5).max(1) as i16,
                                 max_uniq: (lv - 2).max(1) as i16,
+                                file_min: a.clamp(0, i32::from(i16::MAX)) as i16,
+                                file_max: b.clamp(0, i32::from(i16::MAX)) as i16,
                             });
                         }
                         "DropGold" => {

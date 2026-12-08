@@ -1591,3 +1591,13 @@ WorldDialog.txt	=	How about it? Will you bring a ForgeStone? I will reward you i
 WorldDialog.txt	=	Excellent! Please bring me ten ForgeStones! You can find ForgeStone by hunting Mias.	Excellent! Please bring me ten Forge Stones! You can find Forge Stone by hunting Mias.	V15 name (visible words only; hidden keys keep the old name)
 WorldDialog.txt	=	Are you tired? I think you need more training. When you are able to…please bring me 10 ForgeStones.	Are you tired? I think you need more training. When you are able to…please bring me 10 Forge Stones.	V15 name (visible words only; hidden keys keep the old name)
 WorldDialog.txt	=	I can not make weapons without ForgeStones. Will you cancel the quest? \n [Yes][Yes_ForgeStonCollectingCancel] / [No][No_ForgeStoneCollectionCancel]	I can not make weapons without Forge Stones. Will you cancel the quest? \n [Yes][Yes_ForgeStonCollectingCancel] / [No][No_ForgeStoneCollectionCancel]	V15 name (visible words only; hidden keys keep the old name)
+# ---- the class name (the user, 2026-12-08: "psykiper is broken english, meant to be Psykeeper"; session 36 had left it)
+etc.txt.txt	IDS_ETC_INC_000012	Psychiper	Psykeeper	class name
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000493	Req Class: Psychiper	Req Class: Psykeeper	class name
+PropQuest.txt.txt	IDS_PROPQUEST_INC_000392	Heret for Psychiper	Heret for Psykeeper	class name
+character.txt.txt	IDS_CHARACTER_INC_000222	[Psychiper Guardian]	[Psykeeper Guardian]	class name
+WorldDialog.txt	-	<Psychiper>	<Psykeeper>	class name
+WorldDialog.txt	-	[Voucher of Psychiper]	[Voucher of Psykeeper]	class name (display text; the key stays)
+WorldDialog.txt	-	<Voucher of Psychiper>	<Voucher of Psykeeper>	class name
+WorldDialog.txt	-	the Psychiper and	the Psykeeper and	class name
+WorldDialog.txt	=	Psychiper	Psykeeper	class name (a menu label)

@@ -39,6 +39,7 @@ import {
   TID_TOOLTIP_PET_REAR,
 } from '../../../gen/defs/text';
 import { DEFAULT_TEXT_COLOR } from '../../../ui/text/markup';
+import { hasReferStatNameColor } from '../../../game/versionFeatures';
 import { IP_FLAG, NULL_ID, partsOf } from '../../inventory/info';
 import { ITEM_FLAG } from '../../inventory/items';
 import { sprintf } from '../printf';
@@ -97,22 +98,28 @@ export function itemName(cx: ComposeCx): string {
 export function putItemName(cx: ComposeCx): number {
   const { prop, item, colors, env } = cx;
   let color = colors.name0;
-  switch (prop.refer_stat1) {
-    case WEAPON_GENERAL:
-      color = colors.name0;
-      break;
-    case WEAPON_UNIQUE:
-      color = colors.name1;
-      break;
-    case WEAPON_ULTIMATE:
-      color = colors.name3;
-      break;
-    case ARMOR_SET:
-      color = colors.name1;
-      break;
-    default:
-      break;
-  }
+  const version = env.gameVersion?.() ?? 15;
+  if (!hasReferStatNameColor(version)) {
+    // before v9: the rarity (the v6 rares in green, session 44: "not a single green" on v6 came from the v9 rule)
+    if (prop.item_rare === 200) color = colors.name1;
+    else if (prop.item_rare === 300) color = colors.name2;
+  } else
+    switch (prop.refer_stat1) {
+      case WEAPON_GENERAL:
+        color = colors.name0;
+        break;
+      case WEAPON_UNIQUE:
+        color = colors.name1;
+        break;
+      case WEAPON_ULTIMATE:
+        color = colors.name3;
+        break;
+      case ARMOR_SET:
+        color = colors.name1;
+        break;
+      default:
+        break;
+    }
   let prefix = '';
   // `pItemElem->GetProp()->dwFlag != IP_FLAG_EQUIP_BIND` is an equality, not a mask test (KEEP)
   if (

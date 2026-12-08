@@ -775,6 +775,7 @@ dependencies = [
  "flume",
  "flyff-bot",
  "flyff-common",
+ "flyff-data",
  "flyff-db",
  "flyff-editor",
  "flyff-game",

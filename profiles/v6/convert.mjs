@@ -25,6 +25,7 @@ import { findCi, read, stripBlockComments, walk, write } from './lib/io.mjs';
 import { converterSetting } from './lib/settings.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { V6_ART, mergeWindows } from './lib/windows.mjs';
+import { rareDrops, rareItems, rareModels, rareSets, rareSpawns } from './lib/rares.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
 import { applyTextFixes, loadTextFixes, textFixesEnabled } from './lib/textfixes.mjs';
 
@@ -143,14 +144,9 @@ const EQUIP_PRICE = (() => {
 const isEquipment = (get) =>
   ['IK1_WEAPON', 'IK1_ARMOR'].includes(get('dwitemkind1')) &&
   ['IK2_WEAPON_DIRECT', 'IK2_WEAPON_MAGIC', 'IK2_ARMOR', 'IK2_ARMORETC'].includes(get('dwitemkind2'));
-// The rare weapons of v6 (the user's decision, 2026-12-08: "they were 100% in the game"; their still of an Assist with an Angel
-// Stick, `Documents/Flyff/v6-research/screens/assist-angel-stick-user.png`): Guardian (60), Historic (75), Angel (90) and
-// Legendary Golden (105) for every weapon kind. The January 2006 data lacks them (no row, icon or model: a later 2006 patch
-// brought them), so their rows, model rows, models, textures and icons are V15's. `dwReferTarget1` (the link to their
-// ultimate form, a v12 system) is left out.
-const V15_RARE_WEAPONS = ['SUHO', 'USU', 'ANGEL', 'LEAGENDG'].flatMap((line) =>
-  ['SWO', 'SWT', 'AXE', 'AXT', 'KNU', 'CHE', 'WAN', 'STA', 'BOW', 'YOY'].map((kind) => `II_WEA_${kind}_${line}`),
-);
+// The rares the January 2006 data lacks (the user's decisions of 2026-12-08): the rare weapons and the green armour sets,
+// their models, set bonuses, drops and the two bosses' spawns, from V15 (lib/rares.mjs).
+const V15_RARES = rareItems(V15);
 const ITEM_PATCHES = Object.fromEntries(
   SHOP_BOOTS.map((id) => [id, { dwshopable: ['=', '1', "shop boots: the set's other three pieces are sold (V15 sells all four)"] }]),
 );
@@ -166,7 +162,7 @@ for (const [file, stem, idRe] of [
   const aliases = file === 'propItem.txt' ? { nmaxrepair: 'nhardness' } : undefined;
   const values = file === 'propItem.txt' ? ITEM_PATCHES : undefined;
   const costScale = file === 'propItem.txt' && EQUIP_PRICE !== 1 ? { factor: EQUIP_PRICE, applies: isEquipment } : undefined;
-  const v15Rows = file === 'propItem.txt' ? V15_RARE_WEAPONS : undefined;
+  const v15Rows = file === 'propItem.txt' ? V15_RARES : undefined;
   const v15Blank = ['dwrefertarget1'];
   tables.push(
     convertWide(
@@ -417,46 +413,21 @@ report.notes.push(`Theme/ taken from V15, with ${V6_ART.length} files of the 200
     cpSync(findCi(V15, f), join(OUT, f), { recursive: true });
   report.notes.push('the EXP box (CI_EXPBOX) taken from V15: propCtrl.txt and mdlDyna.inc rows, Ctrl_GenGhost.o3d, .dds');
 
-  // the rare weapons (V15_RARE_WEAPONS): their model rows after the last v6 weapon set row, the model, its textures (every
-  // quality) and the icon of their propItem row
-  const v15Dyna = read(findCi(V15, 'mdlDyna.inc')).text.split('\n').map((l) => l.replace(/\r$/, ''));
-  const v15Items = stripBlockComments(read(findCi(V15, 'propItem.txt')).text).split('\n');
-  const anchor = body.match(/^.*\bII_WEA_SWO_SET01\b.*$/m)?.[0];
-  if (!anchor) throw new Error('mdlDyna.inc: no II_WEA_SWO_SET01 row to put the rare weapons after');
-  const rows = [];
-  const files = new Set();
-  for (const id of V15_RARE_WEAPONS) {
-    const r = v15Dyna.find((l) => new RegExp(`\\b${id}\\b`).test(l));
-    const model = r && /^\s*"([^"]+)"/.exec(r)?.[1];
-    if (!model) throw new Error(`mdlDyna.inc: V15 has no model row for ${id}`);
-    if (new RegExp(`\\b${id}\\b`).test(body)) throw new Error(`mdlDyna.inc: v6 already has ${id}`);
-    rows.push(r);
-    const o3d = findCi(V15, `Model/Item_${model}.o3d`);
-    if (!o3d) throw new Error(`V15 has no Model/Item_${model}.o3d (${id})`);
-    files.add(`Model/${o3d.split(/[\\/]/).pop()}`);
-    let textures = 0;
-    for (const dir of ['Texture', 'TextureMid', 'TextureLow']) {
-      const d = findCi(V15, `Model/${dir}`);
-      if (!d) continue;
-      for (const f of readdirSync(d)) {
-        const l = f.toLowerCase();
-        const stem = `item_${model.toLowerCase()}`;
-        if (l.startsWith(`${stem}.`) || l.startsWith(`${stem}-`)) {
-          files.add(`Model/${dir}/${f}`);
-          textures++;
-        }
-      }
-    }
-    if (!textures) throw new Error(`V15 has no texture for Item_${model} (${id})`);
-    const icon = v15Items.find((l) => l.split('\t')[1]?.trim() === id)?.match(/"+([^"]+\.dds)"+/i)?.[1];
-    const iconPath = icon && findCi(V15, `Item/${icon}`);
-    if (!iconPath) throw new Error(`V15 has no icon for ${id} (${icon})`);
-    files.add(`Item/${iconPath.split(/[\\/]/).pop()}`);
-  }
-  body = body.replace(anchor, () => `${anchor}\n${rows.join('\n')}`);
-  for (const f of files) cpSync(join(V15, f), join(OUT, f), { recursive: true });
+  // the rares (lib/rares.mjs): their model rows after the last v6 weapon set row; the models, parts, textures and icons v6 lacks
+  const rare = rareModels(V6, V15, OUT, body, 'II_WEA_SWO_SET01', V15_RARES);
+  body = rare.body;
   write(join(OUT, 'mdlDyna.inc'), body, bom);
-  report.notes.push(`the rare weapons (Guardian, Historic, Angel, Legendary Golden) taken from V15: ${V15_RARE_WEAPONS.length} propItem and mdlDyna rows, ${files.size} model, texture and icon files`);
+  report.notes.push(`the rares taken from V15: ${rare.rows} propItem and mdlDyna rows (weapons and the green sets), ${rare.files} model, texture and icon files`);
+}
+
+// the rare sets' bonuses and the rares' drops (lib/rares.mjs)
+{
+  const sets = rareSets(V15, OUT, V15_RARES);
+  // the 110 / 116 sets and the 107-120 weapons: no 2006 range reached past 104 (Giant Kern and Giant Glaphan take them)
+  const ranges = { MI_KERN4: [90, 104, 110], MI_GLAPHAN4: [95, 104, 120] };
+  // V15's dungeon Meteonyker (Volkane, a later world) drops the green sets: v6's Meteonyker takes its lines
+  const drops = rareDrops(V6, V15, OUT, V15_RARES, ranges, { MI_DU_METEONYKER2: 'MI_DU_METEONYKER' });
+  report.notes.push(`rares: ${sets} set bonuses; ${drops.lines} drop lines on ${drops.monsters} monsters; ${drops.widened} DropKind ranges widened`);
 }
 
 // ---- 4. worlds: .rgn text and numeric ids ---------------------------------------------------------------------------
@@ -553,6 +524,17 @@ for (const rel of walk(join(V6, 'World'), (r) => /\.rgn$/i.test(r))) {
     writeFileSync(join(OUT, 'WorldDialog.txt'), encodeCp1252(`${lines.lines.join('\r\n')}\r\n`));
   }
   report.dialogs = dialog;
+}
+
+// the two bosses with the 2006 rares (Clockworks: SET01 weapons and suits, unique jewels; Meteonyker: the same and the green
+// sets): no v6 world spawns them (event bosses in 2006; Meteonyker's Volkane came later). Claude's call (2026-12-08, the user
+// left place and timer open): on the grounds of Giant Hoppre (80) and Giant Luia (95) in Darkon, one each, every 4 hours.
+{
+  const n = rareSpawns(OUT, 'World/WdMadrigal/WdMadrigal.rgn', [
+    { id: 164, x: 2576.656738, y: 44.977325, z: 4571.216797, secs: 14400, r: 20 }, // MI_CLOCKWORK1
+    { id: 715, x: 3018.160889, y: 90.806107, z: 3074.677246, secs: 14400, r: 20 }, // MI_DU_METEONYKER
+  ]);
+  report.notes.push(`rares: ${n} boss spawns (Clockworks, Meteonyker) in WdMadrigal`);
 }
 
 // ---- 5. Masquerade.prj: v6's, with a string line per table ----------------------------------------------------------

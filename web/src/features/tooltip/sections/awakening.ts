@@ -33,6 +33,7 @@ import {
   TID_GAME_BLESSING_WARNING,
 } from '../../../gen/defs/text';
 import { DEFAULT_TEXT_COLOR } from '../../../ui/text/markup';
+import { hasAwakening } from '../../../game/versionFeatures';
 import { MAX_AWAKE_COLOR } from '../colors';
 import { dstAwakeLine, dstPlusLine, findDstString } from '../dst';
 import type { ComposeCx } from '../model';
@@ -85,6 +86,8 @@ export function randomOptionKind(
 /** The kind of the tooltip's item (`GetRandomOptionKind`). */
 export function itemRandomKind(cx: ComposeCx): RandomOptionKind | null {
   const { prop, item, env } = cx;
+  // no awakening before v11 (`__SYS_IDENTIFY`): v6 showed "Awakening Available" on every armour piece (the user, 2026-12-08)
+  if (!hasAwakening(env.gameVersion?.() ?? 15)) return null;
   const parts = prop.parts === 0xffff_ffff ? 0xffff_ffff : prop.parts;
   const eggC = item.pet !== undefined && item.pet.level >= 2;
   // `PARTS_*` are small numbers; the prop's NULL_ID never matches one

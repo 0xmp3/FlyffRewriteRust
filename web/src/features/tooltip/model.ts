@@ -128,6 +128,8 @@ export interface ComposeEnv {
   readonly features: () => Features;
   /** Items wear in this version (before v7). */
   readonly durability?: () => boolean;
+  /** `gameplay.game_version` (15 when not given). */
+  readonly gameVersion?: () => number;
   /** `g_Option.m_nToolTipText`. */
   readonly colorSet: () => number;
   /** `time_null()`: wall-clock unix seconds. */
