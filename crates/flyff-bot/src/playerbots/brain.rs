@@ -773,8 +773,10 @@ pub async fn grind(
         at: None,
     };
     let mut picked_for = 0u32;
-    // gear the server would not put on, and when the bag is looked at next
-    let mut refused: Vec<u32> = Vec::new();
+    // gear the server did not put on, and the frame it was tried: tried again after [`GEAR_RETRY_FRAMES`] (an equip sent during a
+    // cast's motion is ignored without a word; before, one such miss kept an item off for the whole session: the user's
+    // Billposters of 85 carried their +6 shield in the bag, 2026-12-08)
+    let mut refused: Vec<(u32, u64)> = Vec::new();
     // skills the server refused lately (a prerequisite's level, no MP or FP)
     let mut skill_refused = super::skills::Refusals::default();
     // the frame of the last kill, until its drop is looted (the loot log)
@@ -1010,14 +1012,12 @@ pub async fn grind(
         if b.frame() >= gear_due {
             gear_due = b.frame() + GEAR_EVERY_FRAMES;
             let job = u32::try_from(b.skills().job).unwrap_or(0);
-            for obj in super::gear::upgrades(
-                b,
-                level,
-                b.config().character.sex,
-                job,
-                p.archetype,
-                &refused,
-            ) {
+            let now = b.frame();
+            refused.retain(|(_, at)| now.saturating_sub(*at) < GEAR_RETRY_FRAMES);
+            let skip: Vec<u32> = refused.iter().map(|(id, _)| *id).collect();
+            for obj in
+                super::gear::upgrades(b, level, b.config().character.sex, job, p.archetype, &skip)
+            {
                 let Some(item_id) = b.items.get(obj).map(|i| i.item_id()) else {
                     continue;
                 };
@@ -1031,7 +1031,7 @@ pub async fn grind(
                 if b.items.part_of(obj).is_some() {
                     bump(&stats.equipped);
                 } else {
-                    refused.push(item_id);
+                    refused.push((item_id, b.frame()));
                 }
             }
         }
@@ -1636,6 +1636,9 @@ async fn grant_kit(
     Ok(())
 }
 
+/// Frames before gear the server did not put on is tried again (2 minutes).
+const GEAR_RETRY_FRAMES: u64 = 60 * 120;
+
 /// Frames between two buffs a bot casts on itself (the casting motion; the probe of 2026-12-06 cast ten cheers 200 frames apart, all
 /// taken).
 const BUFF_GAP_FRAMES: u64 = 90;
@@ -1687,6 +1690,9 @@ async fn fight(
     // a buff that needs another weapon (the Billposter's cheers: a stick) is cast with that one put on, and the weapon of the fight
     // goes back on after
     let main = super::gear::fight_weapon(b, p.archetype);
+    // the shield worn beside it: a cheer stick is two-handed (v6 `dwHanded`), so putting it on takes the shield off (the user,
+    // 2026-12-08: "billposters are missing their shields"); it goes back on after
+    let shield = b.items.equip_id(super::gear::PARTS_SHIELD);
     // a stick still in hand from an earlier swap goes back to the fighting weapon too
     let mut swapped = main.is_some() && b.items.equip_id(super::gear::PARTS_RWEAPON) != main;
     for (buff, weapon) in super::skills::missing_buffs(b, level, p.archetype, refused) {
@@ -1731,6 +1737,19 @@ async fn fight(
             b.equip(main).await?;
             if b.items.equip_id(super::gear::PARTS_RWEAPON) != Some(main) {
                 b.run_frames(BUFF_GAP_FRAMES).await?;
+            }
+        }
+        if let Some(sh) = shield {
+            for _ in 0..BUFF_TRIES {
+                if b.items.equip_id(super::gear::PARTS_SHIELD) == Some(sh)
+                    || b.items.get(sh).is_none()
+                {
+                    break;
+                }
+                b.equip(sh).await?;
+                if b.items.equip_id(super::gear::PARTS_SHIELD) != Some(sh) {
+                    b.run_frames(BUFF_GAP_FRAMES).await?;
+                }
             }
         }
     }

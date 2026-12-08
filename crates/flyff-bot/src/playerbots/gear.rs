@@ -20,7 +20,7 @@ pub const PARTS_LWEAPON: u32 = 9;
 /// `PARTS_RWEAPON`.
 pub const PARTS_RWEAPON: u32 = 10;
 /// `PARTS_SHIELD`.
-const PARTS_SHIELD: u32 = 11;
+pub const PARTS_SHIELD: u32 = 11;
 /// `PARTS_BULLET`: the arrows of a bow.
 pub const PARTS_BULLET: u32 = 25;
 /// `PARTS_RING1` (the second ring is `+ 1`).

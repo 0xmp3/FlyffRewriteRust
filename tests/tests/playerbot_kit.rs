@@ -20,7 +20,7 @@ use flyff_bot::playerbots::hunting::GroundUse;
 use flyff_bot::playerbots::kit::{self, Piece};
 use flyff_bot::playerbots::names::{Archetype, Kind, Personality, personality};
 use flyff_bot::playerbots::shop::{ShopAccess, go};
-use flyff_common::defs::itemkind::{IK1_WEAPON, IK3_SUIT};
+use flyff_common::defs::itemkind::{IK1_WEAPON, IK3_SHIELD, IK3_SUIT};
 use flyff_e2e::rig::{Rig, gm, run_test};
 use flyff_sim::num::Vec3;
 use std::sync::Arc;
@@ -101,6 +101,12 @@ fn every_class_has_a_kit_from_the_2006_data() {
                     ensure!(wname.starts_with(line), "{a:?} {level}: {wname}, not a {line} weapon");
                     ensure!(armour.len() == 4, "{a:?} {sex} {level}: armour {armour:?}");
                     ensure!(count(PARTS_RING1) == 2 && count(PARTS_EARRING1) == 2 && count(PARTS_NECKLACE1) == 1, "{a:?} {level}: jewels");
+                    // a shield for the shield builds (the user, 2026-12-08: "billposters are missing their shields")
+                    let shield = k.pieces.iter().find(|pc| row(pc).kind3 == IK3_SHIELD).map(|pc| name(pc.item));
+                    if sex == 0 {
+                        println!("    shield: {shield:?}");
+                    }
+                    ensure!(shield.is_some() == (a == Archetype::Billposter), "{a:?} {level}: shield {shield:?}");
                     for pc in &k.pieces {
                         let r = row(pc);
                         ensure!(r.limit_level.is_none_or(|l| l <= level), "{a:?} {level}: {} needs {:?}", r.name, r.limit_level);
@@ -372,6 +378,110 @@ fn a_better_drop_is_worn_a_worse_one_is_not() {
             worn_suit(&b) == Some((better, 7)),
             "worn {:?}",
             worn_suit(&b)
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A Billposter of 75 with its kit and a cheer stick: its cheers put the two-handed stick on (the shield comes off), and after
+/// them the knuckle and the shield go back on (the user, 2026-12-08: "billposters are missing their shields").
+#[test]
+fn a_billposter_keeps_its_shield_through_its_cheers() {
+    run_test(300, async {
+        let rig = Rig::v6(1, 1).await?;
+        let mut b = rig.bot(0).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level JOB_BILLPOSTER 75", 30).await?;
+        gm(&mut b, "undying", 10).await?;
+        // a cheer stick for its cheers, as the job change gives one
+        gm(&mut b, "createitem 10258 1", 20).await?;
+        let table = rig.server.hunting_table();
+        let access = ShopAccess {
+            addr: rig.addr(),
+            token: rig.server.admin_token()?,
+            table: Arc::new(rig.server.shop_table()),
+        };
+        let g = table
+            .grounds
+            .iter()
+            .filter(|g| g.world == 1 && g.level.abs_diff(75) <= 3)
+            .min_by_key(|g| g.level.abs_diff(75))
+            .unwrap();
+        let c = g.area.centre();
+        ensure!(
+            go(
+                &mut b,
+                &access,
+                g.world,
+                g.put_down(Vec3::new(c.x, 300.0, c.z))
+            )
+            .await?,
+            "no teleport"
+        );
+        b.run_frames(60 * 3).await?;
+        let p = person(
+            Archetype::Billposter,
+            Kind::Casual,
+            b.config().character.sex,
+        );
+        let (map, claims, crowd, stats, stop) = (
+            HuntingMap::default(),
+            Claims::default(),
+            GroundUse::default(),
+            BrainStats::default(),
+            AtomicBool::new(false),
+        );
+        let wits = Wits {
+            kit_level: 70,
+            map: &map,
+            claims: &claims,
+            stats: &stats,
+            table: &table,
+            crowd: &crowd,
+            job_changes: false,
+            shops: Some(&access),
+            party_rules: None,
+        };
+        let none = |_: &Status| ();
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < Duration::from_secs(90)
+            && !(stats.buffs_cast.load(Ordering::Relaxed) >= 2
+                && stats.kills.load(Ordering::Relaxed) >= 2)
+        {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(5),
+                grind(&mut b, 0, p, &wits, &stop, &none),
+            )
+            .await;
+        }
+        let shield = b
+            .items()
+            .equipped_at(gear::PARTS_SHIELD)
+            .and_then(|it| b.shared.item(it.item_id()))
+            .map(|r| r.name.clone());
+        let hand = b
+            .items()
+            .equipped_at(gear::PARTS_RWEAPON)
+            .and_then(|it| b.shared.item(it.item_id()))
+            .map(|r| r.name.clone());
+        println!(
+            "buffs cast {}, kills {}; in hand {hand:?}, shield {shield:?}",
+            stats.buffs_cast.load(Ordering::Relaxed),
+            stats.kills.load(Ordering::Relaxed)
+        );
+        ensure!(
+            stats.buffs_cast.load(Ordering::Relaxed) >= 1,
+            "no cheers cast"
+        );
+        ensure!(
+            shield.is_some(),
+            "no shield after the cheers (in hand {hand:?})"
+        );
+        ensure!(
+            hand.as_deref().is_some_and(|n| !n.contains("Stick")),
+            "the stick is still in hand: {hand:?}"
         );
         Ok(())
     })
