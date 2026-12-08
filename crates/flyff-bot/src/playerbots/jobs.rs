@@ -76,7 +76,7 @@ pub fn extra_kinds_of(a: Archetype) -> &'static [u32] {
         Archetype::Ranger | Archetype::Jester => &[IK3_YOYO],
         Archetype::Elementor => &[IK3_STAFF],
         Archetype::Billposter => &[IK3_KNUCKLEHAMMER, IK3_SHIELD],
-        Archetype::Knight => &[IK3_SHIELD],
+        Archetype::Knight | Archetype::Psykeeper => &[IK3_SHIELD],
         _ => &[],
     }
 }

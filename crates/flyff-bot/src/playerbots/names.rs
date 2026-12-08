@@ -139,10 +139,14 @@ impl Archetype {
         }
     }
 
-    /// It carries a shield beside a one-handed weapon: the Billposter always, the Knight until its second job (a Knight's
+    /// It carries a shield beside a one-handed weapon: the Billposter and the Psykeeper always (a wand is one-handed and v6
+    /// shields have no job; the user, 2026-12-08: "psykeepers missing shields"), the Knight until its second job (a Knight's
     /// skills all need a two-handed weapon, v6 `propSkill.txt` `dwHanded`).
     pub fn shield(self) -> bool {
-        matches!(self, Archetype::Knight | Archetype::Billposter)
+        matches!(
+            self,
+            Archetype::Knight | Archetype::Billposter | Archetype::Psykeeper
+        )
     }
 
     /// Every archetype, in the order of [`deal`]'s counts.
