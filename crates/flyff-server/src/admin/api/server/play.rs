@@ -324,6 +324,25 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// The page's playerbot switches of session 49: the window's feature and the friends' presence (a choice).
+    #[test]
+    fn the_playerbot_switches_are_settings() {
+        let mut t = toml::Table::new();
+        let set: BTreeMap<String, Value> = [
+            ("features.bot_window".to_owned(), json!(false)),
+            ("bots.friend_presence".to_owned(), json!("always")),
+        ]
+        .into();
+        apply_change(&mut t, &set, &[], None).unwrap();
+        let mut flat = BTreeMap::new();
+        flatten(&t, "", &mut flat);
+        assert_eq!(flat.get("features.bot_window"), Some(&json!(false)));
+        assert_eq!(flat.get("bots.friend_presence"), Some(&json!("always")));
+        let bad: BTreeMap<String, Value> =
+            [("bots.friend_presence".to_owned(), json!("sometimes"))].into();
+        assert!(apply_change(&mut toml::Table::new(), &bad, &[], None).is_err());
+    }
+
     #[test]
     fn a_change_is_checked_with_the_loader_before_it_is_written() {
         let mut t = toml::Table::new();

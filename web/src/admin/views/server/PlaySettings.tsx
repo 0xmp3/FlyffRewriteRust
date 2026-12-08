@@ -5,7 +5,15 @@
 // `/rates` override wins over this page, the row says so (the override can be cleared here).
 import { useState } from 'react';
 import { mutation, rest } from '../../api/rest';
-import { Badge, Button, Checkbox, ErrorState, NumberInput, Skeleton } from '../../components';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  ErrorState,
+  NumberInput,
+  Select,
+  Skeleton,
+} from '../../components';
 import { toast } from '../../stores/toasts';
 import { useSnapshot } from '../dashboard/useSnapshot';
 import type { ConfigResponse, ConfigRow } from './api';
@@ -22,13 +30,15 @@ interface PlayResponse {
   }[];
 }
 
-type Kind = 'int' | 'float' | 'bool';
+type Kind = 'int' | 'float' | 'bool' | 'choice';
 
 interface Setting {
   readonly key: string;
   readonly label: string;
   readonly kind: Kind;
   readonly hint?: string;
+  /** The values of a `choice`. */
+  readonly options?: readonly string[];
 }
 
 interface Group {
@@ -91,6 +101,19 @@ const GROUPS: readonly Group[] = [
         label: 'Party chatter (%)',
         kind: 'int',
         hint: 'how often party bots say "lvl!", "brb pots", "heal pls"...: 0 = never, 100 = rare (as built), up to 500',
+      },
+      {
+        key: 'bots.friend_presence',
+        label: 'Bot friends online',
+        kind: 'choice',
+        options: ['schedule', 'always'],
+        hint: 'schedule = each bot friend keeps its own play times (about a quarter online at any hour); always = online whenever you are',
+      },
+      {
+        key: 'features.bot_window',
+        label: 'Playerbots window',
+        kind: 'bool',
+        hint: "the start menu entry and the 'Playerbot' entry of a bot's menu; chat orders and /bot work either way",
       },
       {
         key: 'bots.reset',
@@ -185,10 +208,15 @@ function SettingRow({
   const [text, setText] = useState(initial === null ? '' : show(initial));
   const [on, setOn] = useState(initial === true);
   const [busy, setBusy] = useState(false);
-  const value: unknown = s.kind === 'bool' ? on : text.trim() === '' ? null : Number(text);
+  const value: unknown =
+    s.kind === 'bool' ? on : s.kind === 'choice' ? text : text.trim() === '' ? null : Number(text);
   const valid =
     s.kind === 'bool' ||
-    (value !== null && Number.isFinite(value) && (s.kind === 'float' || Number.isInteger(value)));
+    (s.kind === 'choice' && (s.options ?? []).includes(text)) ||
+    (s.kind !== 'choice' &&
+      value !== null &&
+      Number.isFinite(value) &&
+      (s.kind === 'float' || Number.isInteger(value)));
   // changed from what the field showed (the saved value, else the running one)
   const dirty = valid && !same(value, initial);
   const converter = s.key.startsWith('converter.');
@@ -254,6 +282,21 @@ function SettingRow({
             }}
             disabled={busy}
           />
+        ) : s.kind === 'choice' ? (
+          <Select
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+            }}
+            disabled={busy}
+            aria-label={s.label}
+          >
+            {(s.options ?? []).map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </Select>
         ) : (
           <NumberInput
             value={text}
