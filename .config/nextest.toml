@@ -7,7 +7,7 @@
 # walks, the two 150-kill mage grinds, the level bands on a real-time server: 5-6 min): they prove the bots' numbers, not a rule, and run in `full` only. Plain `cargo test` still runs everything.
 
 [profile.default]
-default-filter = "not (binary(playerbot_level30) | binary(playerbot_jobs) | binary(hunting_table) | binary(playerbot_mage) | binary(playerbot_bands))"
+default-filter = "not (binary(playerbot_level30) | binary(playerbot_jobs) | binary(hunting_table) | binary(playerbot_mage) | binary(playerbot_bands) | binary(playerbot_party_exp))"
 slow-timeout = { period = "60s" }
 
 [profile.full]
