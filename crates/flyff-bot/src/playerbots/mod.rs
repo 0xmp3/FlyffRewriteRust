@@ -24,6 +24,7 @@ pub mod shop;
 pub mod skills;
 pub mod store;
 pub mod talk;
+pub mod town;
 pub mod travel;
 
 use crate::bot::assets::BotShared;
@@ -43,7 +44,7 @@ pub struct HostConfig {
     pub addr: SocketAddr,
     /// The admin token (`data/admin.token`): creates the accounts.
     pub admin_token: String,
-    /// How many bots.
+    /// How many hunters (`bots.count`; the town bots: [`HostConfig::town`]).
     pub count: u32,
     /// Account names: this prefix and four digits.
     pub account_prefix: String,
@@ -96,6 +97,8 @@ pub struct HostConfig {
     pub desk: Option<desk::Desk>,
     /// `bots.friend_presence` ([`friends::Presence`]).
     pub friend_presence: friends::Presence,
+    /// The town bots ([`town`]): idlers and buff sellers, after the hunters.
+    pub town: town::TownBots,
 }
 
 /// Bot `i`'s level in a spread over `1..=top` ("Next round" item 7, the user's bots at every level at once, as AzerothCore
@@ -111,9 +114,39 @@ pub fn spread_level(i: u32, top: u32) -> u32 {
 }
 
 impl HostConfig {
-    /// The level bot `i` starts at: the higher of `min_level` and its [`spread_level`] (0: none, it levels itself).
+    /// The level bot `i` starts at: the higher of `min_level` and its [`spread_level`] (0: none, it levels itself); a town bot's
+    /// level is its town's ([`town::level_of`]).
     pub fn start_level(&self, i: u32) -> u32 {
+        if self.role(i).in_town() {
+            return town::level_of(&self.roster(), &self.town.towns, i);
+        }
         self.min_level.max(spread_level(i, self.level_spread))
+    }
+
+    /// Every bot by role: the hunters, then the town bots.
+    pub fn roster(&self) -> town::Roster {
+        town::Roster {
+            hunters: self.count,
+            idlers: self.town.idlers,
+            buffers: self.town.buffers,
+        }
+    }
+
+    /// The role of bot `i`.
+    pub fn role(&self, i: u32) -> town::Role {
+        self.roster().role(i)
+    }
+
+    /// The account name of bot `i`.
+    pub fn account(&self, i: u32) -> String {
+        self.roster().account(&self.account_prefix, i)
+    }
+
+    /// Where town bot `i` lives at first (`None`: a hunter, or no towns known).
+    pub fn town_spot(&self, i: u32) -> Option<(u32, flyff_sim::num::Vec3)> {
+        let t = town::town_of(&self.roster(), &self.town.towns, i)?;
+        let t = self.town.towns.get(t)?;
+        Some((t.world, town::spot_in(t, self.roster().number(i))))
     }
 }
 
@@ -294,10 +327,10 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
     let mut memory = cfg
         .store_path
         .as_ref()
-        .map(|p| store::load_memory(p, &cfg.account_prefix, cfg.count))
+        .map(|p| store::load_memory_of(p, &cfg.roster().accounts(&cfg.account_prefix)))
         .unwrap_or_default()
         .into_iter();
-    let gates: Vec<gate::Gate> = (0..cfg.count)
+    let gates: Vec<gate::Gate> = (0..cfg.roster().len())
         .map(|i| {
             let g = gate::Gate::default();
             if let (Ok(mut m), Some(book)) = (g.memory.lock(), memory.next()) {
@@ -317,6 +350,17 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
                 }
             }
             g.want.store(!gating, Ordering::Relaxed);
+            // a town bot never seen: its town, where it is put at its first login
+            if g.spot().is_none()
+                && let Some((world, p)) = cfg.town_spot(i)
+            {
+                g.set_spot(gate::Spot {
+                    world,
+                    x: p.x,
+                    z: p.z,
+                });
+                g.home_pending.store(true, Ordering::Relaxed);
+            }
             g
         })
         .collect();
@@ -324,7 +368,7 @@ fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
         return gates;
     }
     for (i, g) in gates.iter().enumerate() {
-        if g.spot().is_some() {
+        if g.spot().is_some() || cfg.role(i as u32).in_town() {
             continue;
         }
         let level = cfg.start_level(i as u32).max(1);
@@ -383,7 +427,7 @@ async fn run(
             }
         }
     };
-    tracing::info!(target: "playerbots", "{} playerbots log in, one every {:?}; {} hunting grounds, {} boss areas known", cfg.count, cfg.login_every, cfg.table.grounds.len(), cfg.table.bosses.len());
+    tracing::info!(target: "playerbots", "{} playerbots log in ({} hunters, {} town idlers, {} buff sellers in {} towns), one every {:?}; {} hunting grounds, {} boss areas known", cfg.roster().len(), cfg.count, cfg.town.idlers, cfg.town.buffers, cfg.town.towns.len(), cfg.login_every, cfg.table.grounds.len(), cfg.table.bosses.len());
     let gating = cfg.gating.on() && cfg.watch.is_some();
     if gating {
         tracing::info!(target: "playerbots", "activity gating: a bot is online only within {:.0} m of a player (bots.active_radius); {} places known", cfg.gating.radius, gates.iter().filter(|g| g.spot().is_some()).count());
@@ -391,7 +435,7 @@ async fn run(
     let cfg = Arc::new(cfg);
     let pacer = Arc::new(gate::Pacer::new(cfg.login_every));
     let mut tasks = Vec::new();
-    for i in 0..cfg.count {
+    for i in 0..cfg.roster().len() {
         let (c, shared, stats, stop, gates, pacer) = (
             Arc::clone(&cfg),
             Arc::clone(&shared),
@@ -490,6 +534,14 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round
                     g.set_spot(s.spot());
                 }
             }
+            // a town bot lives where it stands (a buff seller wanders between the towns)
+            Some(g)
+                if mine
+                    .get(&s.character)
+                    .is_some_and(|i| cfg.role(*i as u32).in_town()) =>
+            {
+                g.set_spot(s.spot);
+            }
             Some(g) => {
                 let ground = g.ground().and_then(|i| gate::spot_of(&cfg.table, i));
                 if g.following.load(Ordering::Relaxed) || (ground.is_none() && g.spot().is_none()) {
@@ -573,7 +625,7 @@ fn house(
     let mut outside: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
     let mut residents: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (i, g) in gates.iter().enumerate() {
-        if g.online.load(Ordering::Relaxed) {
+        if g.online.load(Ordering::Relaxed) || cfg.role(i as u32).in_town() {
             continue;
         }
         let Some(s) = g.spot() else { continue };
@@ -622,7 +674,7 @@ fn house(
     }
     if homeless {
         for (i, g) in gates.iter().enumerate() {
-            if g.homeless.load(Ordering::Relaxed) {
+            if g.homeless.load(Ordering::Relaxed) && !cfg.role(i as u32).in_town() {
                 let level = g.level.load(Ordering::Relaxed).max(1);
                 rehome(t, crowd, g, i as u32, level);
             }
@@ -649,7 +701,8 @@ fn save_spots(cfg: &HostConfig, gates: &[gate::Gate]) {
         .iter()
         .map(|g| g.memory.lock().map(|m| m.clone()).unwrap_or_default())
         .collect();
-    if let Err(e) = store::save_state(path, &cfg.account_prefix, &spots, &memory) {
+    let accounts = cfg.roster().accounts(&cfg.account_prefix);
+    if let Err(e) = store::save_state_of(path, &accounts, &spots, &memory) {
         tracing::warn!(target: "playerbots", "the bots' places and memories were not saved: {e}");
     }
 }
@@ -671,7 +724,7 @@ async fn life(
     g: &gate::Gate,
     pacer: &gate::Pacer,
 ) {
-    let account = format!("{}{i:04}", cfg.account_prefix);
+    let account = cfg.account(i);
     let password = password_of(&cfg.admin_token, &account);
     let p = cfg
         .personalities
@@ -746,7 +799,11 @@ async fn life(
 /// to fly off. Returns whether it was moved (or left homeless).
 fn outgrown(cfg: &HostConfig, crowd: &GroundUse, g: &gate::Gate, i: u32) -> bool {
     let level = g.level.load(Ordering::Relaxed);
-    if cfg.table.is_empty() || level == 0 || g.home_pending.load(Ordering::Relaxed) {
+    if cfg.table.is_empty()
+        || level == 0
+        || g.home_pending.load(Ordering::Relaxed)
+        || cfg.role(i).in_town()
+    {
         return false;
     }
     let Some(away) = g.away() else { return false };
@@ -796,7 +853,7 @@ async fn session_once(
         &format!("http://{}", cfg.addr),
         account,
         password,
-        &names::name(i, *attempt),
+        &names::name(cfg.roster().number(i), *attempt),
     );
     c.shared = Some(Arc::clone(shared));
     c.lean = cfg.lean;
@@ -813,7 +870,7 @@ async fn session_once(
             Err(e) if matches!(e.kind, BotErrorKind::Lobby { .. }) && *attempt < 20 => {
                 *attempt += 1;
                 b.set_character(CharSpec {
-                    name: names::name(i, *attempt),
+                    name: names::name(cfg.roster().number(i), *attempt),
                     sex: p.sex,
                     ..CharSpec::new("")
                 });
@@ -834,9 +891,15 @@ async fn session_once(
         cfg.band,
     );
     g.home_level.store(home, Ordering::Relaxed);
-    let cap = band::ceiling(home, cfg.band);
+    // a town bot does not hunt: no band, no catch-up (it keeps the level of its town role, [`town::level_of`])
+    let in_town = cfg.role(i).in_town();
+    let cap = if in_town {
+        None
+    } else {
+        band::ceiling(home, cfg.band)
+    };
     // the catch-up of the time it was gated out ([`gate::catch_up_progress`]); the time the server was down does not count
-    if let Some(away) = g.take_away() {
+    if let Some(away) = g.take_away().filter(|_| !in_town) {
         let from = gate::Progress {
             level: b.fight().vitals.level,
             exp: b.fight().vitals.exp,
@@ -919,13 +982,17 @@ async fn session_once(
         let here = b
             .pos()
             .unwrap_or(flyff_sim::num::Vec3::new(home.x, 0.0, home.z));
-        // where its monsters spawn, else high above (session 43: the drop from above landed on the roof of covered grounds)
+        // where its monsters spawn, else high above (session 43: the drop from above landed on the roof of covered grounds); a town
+        // bot at the height of its town's lodestar
         let above = flyff_sim::num::Vec3::new(home.x, here.y.max(0.0) + 150.0, home.z);
-        let to = cfg
-            .table
-            .ground_at(home.world, home.x, home.z)
-            .and_then(|i| cfg.table.grounds.get(i))
-            .map_or(above, |g| g.put_down(above));
+        let to = match town::height_near(&cfg.town.towns, home.world, home.x, home.z) {
+            Some(y) if in_town => flyff_sim::num::Vec3::new(home.x, y + 1.0, home.z),
+            _ => cfg
+                .table
+                .ground_at(home.world, home.x, home.z)
+                .and_then(|i| cfg.table.grounds.get(i))
+                .map_or(above, |g| g.put_down(above)),
+        };
         match shop::go(&mut b, &access, home.world, to).await {
             Ok(true) => {
                 g.home_pending.store(false, Ordering::Relaxed);
@@ -969,96 +1036,101 @@ async fn session_once(
     });
     // each job change is tried once a session: a refusal leaves the bot in its job until the next login (the job it was tried from)
     let mut job_tried: Option<i32> = None;
-    let r = loop {
-        let wits = Wits {
-            map: &stats.map,
-            claims: &stats.claims,
-            stats: &stats.brain,
-            table: &cfg.table,
-            crowd: &stats.crowd,
-            job_changes: job_tried != Some(b.skills().job),
-            shops: shops.as_ref(),
-            kit_level: cfg.kit_level,
-            fashion: cfg.fashion,
-            party_chatter: cfg.party_chatter,
-            gate: Some(g),
-            party_rules: (cfg.band > 0).then_some(band::PartyRules {
-                parties: &stats.parties,
-                index: i,
-            }),
-        };
-        let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
-            g.level.store(st.level, Ordering::Relaxed);
-            g.set_ground(st.ground_index);
-            g.following.store(st.following, Ordering::Relaxed);
-            follow_band(cfg, stats, g, i, slot.id_player, st);
-            stats.set(i, |e| {
-                e.level = st.level;
-                e.region.clone_from(&st.region);
-                e.ground.clone_from(&st.ground);
-            });
-        })
-        .await;
-        match r {
-            Ok(GrindEnd::JobChange) => {
-                let from = b.skills().job;
-                job_tried = Some(from);
-                let second = jobs::is_expert(u32::try_from(from).unwrap_or(0));
-                let (job, r) = if second {
-                    let r = jobs::change_second(
-                        cfg.addr,
-                        &cfg.admin_token,
-                        slot.id_player,
-                        &slot.name,
-                        p.archetype,
-                    )
-                    .await;
-                    // the new job's skills on its level (else only at the next level up)
-                    let r = match r {
-                        Ok(()) => {
-                            jobs::unlock_skills(cfg.addr, &cfg.admin_token, slot.id_player).await
-                        }
-                        e => e,
+    let r = if in_town {
+        town::live(&mut b, stop).await
+    } else {
+        loop {
+            let wits = Wits {
+                map: &stats.map,
+                claims: &stats.claims,
+                stats: &stats.brain,
+                table: &cfg.table,
+                crowd: &stats.crowd,
+                job_changes: job_tried != Some(b.skills().job),
+                shops: shops.as_ref(),
+                kit_level: cfg.kit_level,
+                fashion: cfg.fashion,
+                party_chatter: cfg.party_chatter,
+                gate: Some(g),
+                party_rules: (cfg.band > 0).then_some(band::PartyRules {
+                    parties: &stats.parties,
+                    index: i,
+                }),
+            };
+            let r = brain::grind(&mut b, i, p, &wits, stop, &|st: &Status| {
+                g.level.store(st.level, Ordering::Relaxed);
+                g.set_ground(st.ground_index);
+                g.following.store(st.following, Ordering::Relaxed);
+                follow_band(cfg, stats, g, i, slot.id_player, st);
+                stats.set(i, |e| {
+                    e.level = st.level;
+                    e.region.clone_from(&st.region);
+                    e.ground.clone_from(&st.ground);
+                });
+            })
+            .await;
+            match r {
+                Ok(GrindEnd::JobChange) => {
+                    let from = b.skills().job;
+                    job_tried = Some(from);
+                    let second = jobs::is_expert(u32::try_from(from).unwrap_or(0));
+                    let (job, r) = if second {
+                        let r = jobs::change_second(
+                            cfg.addr,
+                            &cfg.admin_token,
+                            slot.id_player,
+                            &slot.name,
+                            p.archetype,
+                        )
+                        .await;
+                        // the new job's skills on its level (else only at the next level up)
+                        let r = match r {
+                            Ok(()) => {
+                                jobs::unlock_skills(cfg.addr, &cfg.admin_token, slot.id_player)
+                                    .await
+                            }
+                            e => e,
+                        };
+                        (p.archetype.second_job(), r)
+                    } else {
+                        let extra = jobs::extra_for(&b.shared, p.archetype);
+                        let r = jobs::change(
+                            cfg.addr,
+                            &cfg.admin_token,
+                            slot.id_player,
+                            &slot.name,
+                            p.archetype,
+                            &extra,
+                        )
+                        .await;
+                        (jobs::job_for(&p), r)
                     };
-                    (p.archetype.second_job(), r)
-                } else {
-                    let extra = jobs::extra_for(&b.shared, p.archetype);
-                    let r = jobs::change(
-                        cfg.addr,
-                        &cfg.admin_token,
-                        slot.id_player,
-                        &slot.name,
-                        p.archetype,
-                        &extra,
-                    )
-                    .await;
-                    (jobs::job_for(&p), r)
-                };
-                match r {
-                    Ok(()) => {
-                        stats.brain.job_changes.fetch_add(1, Ordering::Relaxed);
-                        tracing::info!(target: "playerbots", "{account} ({}): job {job}, {:?}", slot.name, p.archetype);
+                    match r {
+                        Ok(()) => {
+                            stats.brain.job_changes.fetch_add(1, Ordering::Relaxed);
+                            tracing::info!(target: "playerbots", "{account} ({}): job {job}, {:?}", slot.name, p.archetype);
+                        }
+                        Err(e) => {
+                            tracing::warn!(target: "playerbots", "{account}: no job change: {e:#}")
+                        }
                     }
-                    Err(e) => {
-                        tracing::warn!(target: "playerbots", "{account}: no job change: {e:#}")
+                    // the JobChanged message and the reward reach the bot while it plays on
+                }
+                Ok(GrindEnd::Jump(to)) => {
+                    let from = b.fight().vitals.level;
+                    match raise(cfg, &mut b, slot.id_player, &slot.name, &p, to).await {
+                        Ok(()) => {
+                            stats.brain.party_jumps.fetch_add(1, Ordering::Relaxed);
+                            tracing::info!(target: "playerbots", "{account} ({}): joined a party of level {to}, raised from {from}", slot.name);
+                        }
+                        Err(e) => {
+                            tracing::warn!(target: "playerbots", "{account}: not raised to its party's level {to}: {e:#}")
+                        }
                     }
                 }
-                // the JobChanged message and the reward reach the bot while it plays on
+                Ok(GrindEnd::Stopped) => break Ok(()),
+                Err(e) => break Err(e),
             }
-            Ok(GrindEnd::Jump(to)) => {
-                let from = b.fight().vitals.level;
-                match raise(cfg, &mut b, slot.id_player, &slot.name, &p, to).await {
-                    Ok(()) => {
-                        stats.brain.party_jumps.fetch_add(1, Ordering::Relaxed);
-                        tracing::info!(target: "playerbots", "{account} ({}): joined a party of level {to}, raised from {from}", slot.name);
-                    }
-                    Err(e) => {
-                        tracing::warn!(target: "playerbots", "{account}: not raised to its party's level {to}: {e:#}")
-                    }
-                }
-            }
-            Ok(GrindEnd::Stopped) => break Ok(()),
-            Err(e) => break Err(e),
         }
     };
     stats.online.fetch_sub(1, Ordering::Relaxed);

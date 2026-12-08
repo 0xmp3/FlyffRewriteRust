@@ -95,6 +95,7 @@ async fn run() -> Result<()> {
         store_path: None,
         desk: None,
         friend_presence: Default::default(),
+        town: Default::default(),
     })?;
     let s = Arc::clone(&h.stats);
     let b = &s.brain;

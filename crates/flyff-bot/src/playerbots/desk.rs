@@ -446,7 +446,7 @@ impl View<'_> {
 
     /// All bots in a few lines: how many are online and out of sight, by class and by ten levels.
     fn summary(&self) -> Vec<String> {
-        let total = self.cfg.count;
+        let total = self.cfg.roster().len();
         let online = self.roster.keys().filter(|i| self.online(**i)).count();
         let homeless = self
             .gates

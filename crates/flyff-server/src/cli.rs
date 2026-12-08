@@ -708,9 +708,14 @@ fn reset_playerbots(cli: &Cli, home: &std::path::Path) {
 fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerbots::Host> {
     let cfg = server.config();
     let b = &cfg.bots;
-    if b.count == 0 {
+    if b.count == 0 && b.town_idlers == 0 && b.town_buffers == 0 {
         return None;
     }
+    let roster = flyff_bot::playerbots::town::Roster {
+        hunters: b.count,
+        idlers: b.town_idlers,
+        buffers: b.town_buffers,
+    };
     let mut addr = server.local_addr();
     if addr.ip().is_unspecified() {
         addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
@@ -723,10 +728,10 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
             return None;
         }
     };
-    let (personalities, loaded, warning) = flyff_bot::playerbots::store::load_or_draw(
+    let (personalities, loaded, warning) = flyff_bot::playerbots::store::load_or_draw_roster(
         &flyff_bot::playerbots::store::path_in(server.home()),
         &b.account_prefix,
-        b.count,
+        &roster,
         &b.shares(),
     );
     if let Some(w) = warning {
@@ -745,7 +750,10 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         .join(", ");
     tracing::info!(target: "playerbots", "personalities: {} stored, {} new ({} dealt again for a changed class table); classes: {classes}", loaded.kept, loaded.drawn, loaded.redealt);
     let store_path = flyff_bot::playerbots::store::path_in(server.home());
-    let spots = flyff_bot::playerbots::store::load_spots(&store_path, &b.account_prefix, b.count);
+    let spots = flyff_bot::playerbots::store::load_spots_of(
+        &store_path,
+        &roster.accounts(&b.account_prefix),
+    );
     let table = std::sync::Arc::new(crate::playerbots::hunting_table(
         &server.data(),
         cfg.rules().gameplay.increased_spawn,
@@ -781,6 +789,11 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         store_path: Some(store_path),
         desk: Some(crate::playerbots::desk(server.admin_ops())),
         friend_presence: flyff_bot::playerbots::friends::Presence::parse(&b.friend_presence),
+        town: flyff_bot::playerbots::town::TownBots {
+            idlers: b.town_idlers,
+            buffers: b.town_buffers,
+            towns: crate::playerbots::towns(&server.data()),
+        },
     });
     match host {
         Ok(h) => Some(h),

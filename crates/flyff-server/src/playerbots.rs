@@ -271,6 +271,29 @@ pub fn shop_table(data: &GameData) -> flyff_bot::playerbots::shop::ShopTable {
     flyff_bot::playerbots::shop::ShopTable::new(vendors)
 }
 
+/// The towns of the town bots (`notes/playerbots-town.md`): the revival points of Madrigal named `flaris`, `saintmorning` and
+/// `darkon` (the lodestars a player is revived at; v6 has no town outlines in its continent file). The first point of each key
+/// wins; a profile without one of them has that town missing.
+pub fn towns(data: &GameData) -> Vec<flyff_bot::playerbots::town::Town> {
+    let mut out: Vec<flyff_bot::playerbots::town::Town> = Vec::new();
+    for key in ["flaris", "saintmorning", "darkon"] {
+        if let Some((world, r)) = data
+            .worlds
+            .revival
+            .points
+            .iter()
+            .find(|(w, r)| *w == MADRIGAL && r.key.eq_ignore_ascii_case(key))
+        {
+            out.push(flyff_bot::playerbots::town::Town::of(
+                key,
+                *world,
+                Vec3::new(r.pos[0], r.pos[1], r.pos[2]),
+            ));
+        }
+    }
+    out
+}
+
 /// A kill every this many seconds while a bot grinds (`tests/bot_load.rs`, session 40: 600 bots spread over their grounds made
 /// 1,900 kills in 30 s, about one a bot every 10 s).
 const CATCH_UP_KILL_S: f64 = 10.0;

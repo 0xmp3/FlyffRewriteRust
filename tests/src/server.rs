@@ -328,6 +328,11 @@ impl TestServer {
         )
     }
 
+    /// The town bots' towns of the data this server loaded (as `flyff serve` builds them).
+    pub fn towns(&self) -> Vec<flyff_bot::playerbots::town::Town> {
+        flyff_server::playerbots::towns(&self.handle().data())
+    }
+
     /// The EXP from each level to the next of the data this server loaded (the playerbots' catch-up, as `flyff serve` builds it).
     pub fn exp_next(&self) -> Vec<i64> {
         flyff_server::playerbots::exp_next(&self.handle().data())

@@ -71,6 +71,18 @@ const GROUPS: readonly Group[] = [
     settings: [
       { key: 'bots.count', label: 'Number of bots', kind: 'int', hint: '0 = no bots' },
       {
+        key: 'bots.town_idlers',
+        label: 'Town idlers',
+        kind: 'int',
+        hint: 'bots that live in Flaris, Saint Morning and Darkon instead of hunting; 0 = none',
+      },
+      {
+        key: 'bots.town_buffers',
+        label: 'Buff sellers',
+        kind: 'int',
+        hint: 'Full Assists and Ringmasters of 45-105 in the towns; 0 = none',
+      },
+      {
         key: 'bots.active_radius',
         label: 'Active radius (m)',
         kind: 'int',

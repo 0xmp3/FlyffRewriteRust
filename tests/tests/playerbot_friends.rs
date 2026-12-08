@@ -108,6 +108,7 @@ async fn run() -> Result<()> {
         store_path: None,
         desk: Some(flyff_server::playerbots::desk(Arc::clone(&ops))),
         friend_presence: Presence::Always,
+        town: Default::default(),
     })?;
     let s = Arc::clone(&h.stats);
     let online = |i: u32| {

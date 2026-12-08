@@ -55,12 +55,23 @@ pub struct Known {
 
 /// The stored character, last place and level of bots `0..count` (`None` for a bot never seen, or when the file cannot be read).
 pub fn load_spots(path: &Path, prefix: &str, count: u32) -> Vec<Option<Known>> {
+    load_spots_of(path, &numbered(prefix, count))
+}
+
+/// The accounts `prefix` and four digits of bots `0..count` (the hunters; the town bots' numbers: [`super::town::Roster`]).
+fn numbered(prefix: &str, count: u32) -> Vec<String> {
+    (0..count).map(|i| format!("{prefix}{i:04}")).collect()
+}
+
+/// The stored character, last place and level of each of `accounts` (by slot).
+pub fn load_spots_of(path: &Path, accounts: &[String]) -> Vec<Option<Known>> {
     let file = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<File>(&t).ok())
         .unwrap_or_default();
-    (0..count)
-        .map(|i| file.spots.get(&format!("{prefix}{i:04}")).copied())
+    accounts
+        .iter()
+        .map(|a| file.spots.get(a).copied())
         .collect()
 }
 
@@ -79,17 +90,18 @@ pub fn save_spots(path: &Path, prefix: &str, spots: &[Option<Known>]) -> std::io
 
 /// The stored memories of bots `0..count` (empty for a bot that remembers nobody, or when the file cannot be read).
 pub fn load_memory(path: &Path, prefix: &str, count: u32) -> Vec<super::friends::Book> {
+    load_memory_of(path, &numbered(prefix, count))
+}
+
+/// The stored memories of each of `accounts` (by slot).
+pub fn load_memory_of(path: &Path, accounts: &[String]) -> Vec<super::friends::Book> {
     let file = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str::<File>(&t).ok())
         .unwrap_or_default();
-    (0..count)
-        .map(|i| {
-            file.memory
-                .get(&format!("{prefix}{i:04}"))
-                .cloned()
-                .unwrap_or_default()
-        })
+    accounts
+        .iter()
+        .map(|a| file.memory.get(a).cloned().unwrap_or_default())
         .collect()
 }
 
@@ -101,15 +113,26 @@ pub fn save_state(
     spots: &[Option<Known>],
     memory: &[super::friends::Book],
 ) -> std::io::Result<()> {
+    let n = u32::try_from(spots.len().max(memory.len())).unwrap_or(u32::MAX);
+    save_state_of(path, &numbered(prefix, n), spots, memory)
+}
+
+/// [`save_state`] for `accounts` (by slot).
+pub fn save_state_of(
+    path: &Path,
+    accounts: &[String],
+    spots: &[Option<Known>],
+    memory: &[super::friends::Book],
+) -> std::io::Result<()> {
     let text = std::fs::read_to_string(path)?;
     let mut file: File = serde_json::from_str(&text).map_err(std::io::Error::other)?;
-    for (i, s) in spots.iter().enumerate() {
+    for (a, s) in accounts.iter().zip(spots) {
         if let Some(k) = s {
-            file.spots.insert(format!("{prefix}{i:04}"), *k);
+            file.spots.insert(a.clone(), *k);
         }
     }
-    for (i, m) in memory.iter().enumerate() {
-        let key = format!("{prefix}{i:04}");
+    for (a, m) in accounts.iter().zip(memory) {
+        let key = a.clone();
         if m.is_empty() {
             file.memory.remove(&key);
         } else {
@@ -147,6 +170,19 @@ pub fn load_or_draw(
     count: u32,
     shares: &names::Shares,
 ) -> (Vec<Personality>, Loaded, Option<String>) {
+    load_or_draw_roster(path, prefix, &super::town::Roster::hunters(count), shares)
+}
+
+/// [`load_or_draw`] for every role of `roster` (by slot): the hunters as before; the idlers dealt by `shares` among themselves;
+/// the buff sellers get their fixed class ([`super::town::Roster::fixed_archetype`]), and a stored one of another class is
+/// drawn again.
+pub fn load_or_draw_roster(
+    path: &Path,
+    prefix: &str,
+    roster: &super::town::Roster,
+    shares: &names::Shares,
+) -> (Vec<Personality>, Loaded, Option<String>) {
+    let count = roster.len();
     let mut out = Loaded::default();
     let mut warning = None;
     let mut file = match std::fs::read_to_string(path) {
@@ -176,32 +212,44 @@ pub fn load_or_draw(
     let redeal = file.shares != shares;
     file.shares = shares.to_vec();
     // the kept ones first, so the new ones are dealt around them (the classes keep their shares after a raised count too)
-    let accounts: Vec<String> = (0..count).map(|i| format!("{prefix}{i:04}")).collect();
+    let accounts = roster.accounts(prefix);
     // a build of all zeros would leave the stat points nowhere to go: drawn again
     let kept: Vec<Option<Identity>> = accounts
         .iter()
-        .map(|a| {
+        .enumerate()
+        .map(|(slot, a)| {
+            let fixed = roster.fixed_archetype(slot as u32);
             file.bots
                 .get(a)
                 .copied()
                 .filter(|id| id.build.iter().any(|w| *w > 0))
-                .filter(|_| !redeal || file.spots.contains_key(a))
+                .filter(|id| fixed.is_none_or(|f| f == id.archetype))
+                .filter(|_| fixed.is_some() || !redeal || file.spots.contains_key(a))
         })
         .collect();
-    let mut counts = [0u32; 9];
-    for id in kept.iter().flatten() {
-        counts[id.archetype.slot()] += 1;
+    // the class counts the dealing keeps even, one table per role (the idlers' classes do not tilt the hunters')
+    let group = |slot: u32| usize::from(roster.role(slot) != super::town::Role::Hunter);
+    let mut counts = [[0u32; 9]; 2];
+    for (slot, id) in kept.iter().enumerate() {
+        if let Some(id) = id {
+            counts[group(slot as u32)][id.archetype.slot()] += 1;
+        }
     }
     let mut all = Vec::with_capacity(count as usize);
-    for (i, (account, id)) in (0..count).zip(accounts.into_iter().zip(kept)) {
+    for (slot, (account, id)) in (0..count).zip(accounts.into_iter().zip(kept)) {
         let id = match id {
             Some(id) => {
                 out.kept += 1;
                 id
             }
             None => {
-                let id = names::draw_as(i, names::deal(i, &counts, &shares));
-                counts[id.archetype.slot()] += 1;
+                let n = roster.number(slot);
+                let c = &mut counts[group(slot)];
+                let archetype = roster
+                    .fixed_archetype(slot)
+                    .unwrap_or_else(|| names::deal(n, c, &shares));
+                let id = names::draw_as(n, archetype);
+                c[id.archetype.slot()] += 1;
                 if file.bots.insert(account, id).is_some() {
                     out.redealt += 1;
                 }
