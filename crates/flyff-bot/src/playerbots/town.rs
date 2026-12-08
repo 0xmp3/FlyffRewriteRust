@@ -140,6 +140,8 @@ pub struct Town {
     pub weight: u32,
     /// The levels of its idlers.
     pub levels: (u32, u32),
+    /// Its spots ([`super::layout`]; empty: a ring around the lodestar).
+    pub layout: super::layout::TownLayout,
 }
 
 impl Town {
@@ -158,6 +160,7 @@ impl Town {
             anchor,
             weight,
             levels,
+            layout: super::layout::TownLayout::default(),
         }
     }
 }
@@ -226,9 +229,16 @@ pub fn level_of(roster: &Roster, towns: &[Town], slot: u32) -> u32 {
     }
 }
 
-/// Where in `town` bot number `number` stands at first: on a ring 5-15 m around the lodestar, each at its own angle (the town
-/// layout of step 2 replaces this with spots on walkable ground).
+/// Where in `town` bot number `number` stands at first: an idle spot of the town's layout ([`super::layout`]), the bots spread
+/// over them by number; without a layout on a ring 5-15 m around the lodestar, each at its own angle.
 pub fn spot_in(town: &Town, number: u32) -> Vec3 {
+    let idle = &town.layout.idle;
+    if !idle.is_empty() {
+        let k = (mix(0x1D7E ^ u64::from(number)) % idle.len() as u64) as usize;
+        if let Some(p) = idle.get(k) {
+            return p.pos();
+        }
+    }
     let r = mix(0x5907 ^ u64::from(number));
     let angle = (r % 3600) as f32 / 3600.0 * std::f32::consts::TAU;
     let dist = 5.0 + ((r >> 16) % 1000) as f32 / 100.0;
@@ -250,8 +260,17 @@ pub struct TownBots {
     pub towns: Vec<Town>,
 }
 
-/// The height of the lodestar of the town nearest to `(x, z)` in `world` (`None`: no town in that world).
+/// The ground's height at `(x, z)` in `world` as the towns know it: a layout spot within 1 m, else the lodestar of the nearest town
+/// (`None`: no town in that world).
 pub fn height_near(towns: &[Town], world: u32, x: f32, z: f32) -> Option<f32> {
+    let spot = towns
+        .iter()
+        .filter(|t| t.world == world)
+        .flat_map(|t| t.layout.idle.iter().chain(&t.layout.stalls))
+        .find(|p| (p.x - x).hypot(p.z - z) <= 1.0);
+    if let Some(p) = spot {
+        return Some(p.y);
+    }
     towns
         .iter()
         .filter(|t| t.world == world)

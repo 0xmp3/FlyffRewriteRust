@@ -15,6 +15,7 @@ pub mod gear;
 pub mod hunting;
 pub mod jobs;
 pub mod kit;
+pub mod layout;
 pub mod lines;
 pub mod names;
 pub mod obey;

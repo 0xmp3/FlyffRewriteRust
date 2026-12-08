@@ -759,6 +759,21 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         cfg.rules().gameplay.increased_spawn,
     ));
     let catch_up = crate::playerbots::catch_up_exp(&server.data(), &table);
+    let vfs = server.assets().map(|a| std::sync::Arc::clone(&a.vfs));
+    let (towns, warning) = crate::playerbots::towns_laid_out(
+        &server.data(),
+        server
+            .derived()
+            .collision
+            .as_ref()
+            .and_then(|c| c.folder("wdmadrigal"))
+            .map(|c| c.as_ref()),
+        vfs.as_deref(),
+        server.home(),
+    );
+    if let Some(w) = warning {
+        tracing::warn!(target: "playerbots", "{w}");
+    }
     let host = flyff_bot::playerbots::Host::start(flyff_bot::playerbots::HostConfig {
         addr,
         admin_token: token,
@@ -792,7 +807,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         town: flyff_bot::playerbots::town::TownBots {
             idlers: b.town_idlers,
             buffers: b.town_buffers,
-            towns: crate::playerbots::towns(&server.data()),
+            towns,
         },
     });
     match host {

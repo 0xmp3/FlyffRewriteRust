@@ -1,7 +1,7 @@
 //! Town bots, step 1 (`notes/playerbots-town.md`, session 50): roles and counts. A real-time v6 server, no hunters, two idlers and
 //! three buff sellers; gating on (100 m) and a player at the Flaris lodestar:
 //! 1. the towns come from the revival points (Flaris, Saint Morning, Darkon);
-//! 2. the Flaris idler and the first buff seller (a Full Assist of 45) wake, at their levels, on the ring around the lodestar, and
+//! 2. the Flaris idler and the first buff seller (a Full Assist of 45) wake, at their levels, on idle spots of Flaris (step 2's layout), and
 //!    stay there;
 //! 3. the bots of Saint Morning and Darkon stay out of sight (gated);
 //! 4. their accounts are `pbot6000..` and `pbot7000..`, their classes as dealt (the buff sellers Full Assists and a Ringmaster).
@@ -30,6 +30,89 @@ fn town_bots_live_in_their_towns() {
     run_test(300, run()).unwrap();
 }
 
+/// Step 2: the town spots of the real data. Flaris gets at least 30 stalls; a player teleported onto a sample of the spots stands
+/// at the spot's height (real ground, not inside a house or under it), and the file is written and read back.
+#[test]
+fn town_spots_are_real_ground() {
+    run_test(300, spots()).unwrap();
+}
+
+async fn spots() -> Result<()> {
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+    })
+    .await?;
+    let dir = std::env::temp_dir().join(format!("flyff-town-spots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, warning) = rig.server.towns_laid_out(&dir);
+    ensure!(warning.is_none(), "{warning:?}");
+    for t in &towns {
+        let far = t
+            .layout
+            .stalls
+            .iter()
+            .map(|p| (p.x - t.anchor.x).hypot(p.z - t.anchor.z))
+            .fold(0.0f32, f32::max);
+        println!(
+            "{}: {} stalls (out to {far:.0} m), {} idle spots",
+            t.key,
+            t.layout.stalls.len(),
+            t.layout.idle.len()
+        );
+    }
+    ensure!(
+        towns[0].key == "flaris" && towns[0].layout.stalls.len() >= 30,
+        "Flaris: {} stalls",
+        towns[0].layout.stalls.len()
+    );
+    ensure!(
+        towns
+            .iter()
+            .all(|t| t.layout.stalls.len() >= 10 && t.layout.idle.len() >= 10),
+        "a town with few spots"
+    );
+    let path = dir.join("data").join(flyff_bot::playerbots::layout::FILE);
+    ensure!(path.exists(), "no file");
+    let (again, _) = rig.server.towns_laid_out(&dir);
+    ensure!(again == towns, "read back differently");
+
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let mut worst = 0.0f32;
+    for t in &towns {
+        // every fifth stall and idle spot
+        let sample: Vec<_> = t
+            .layout
+            .stalls
+            .iter()
+            .step_by(5)
+            .chain(t.layout.idle.iter().step_by(5))
+            .copied()
+            .collect();
+        for p in sample {
+            a.expect_teleport();
+            gm(&mut a, &format!("teleport 1 {:.1} {:.1}", p.x, p.z), 60).await?;
+            a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+                .await?;
+            a.run_frames(30).await?;
+            let at = a.pos().unwrap();
+            let dy = (at.y - p.y).abs();
+            worst = worst.max(dy);
+            if dy > 0.5 {
+                println!("{} spot {p:?}: the player stands at {at:?}", t.key);
+            }
+        }
+    }
+    println!("sampled spots: worst height difference {worst:.2} m");
+    ensure!(
+        worst <= 0.5,
+        "a spot is not where a player stands: {worst} m"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
 /// Waits (real time) until `ok` holds, at most `secs`.
 async fn wait(secs: u64, what: &str, mut ok: impl FnMut() -> bool) -> Result<()> {
     let until = Instant::now() + Duration::from_secs(secs);
@@ -38,6 +121,15 @@ async fn wait(secs: u64, what: &str, mut ok: impl FnMut() -> bool) -> Result<()>
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     Ok(())
+}
+
+/// How far `p` is from the nearest idle spot of `t`.
+fn off_spot(t: &flyff_bot::playerbots::town::Town, p: flyff_sim::num::Vec3) -> f32 {
+    t.layout
+        .idle
+        .iter()
+        .map(|s| (s.x - p.x).hypot(s.z - p.z))
+        .fold(f32::MAX, f32::min)
 }
 
 async fn run() -> Result<()> {
@@ -49,7 +141,9 @@ async fn run() -> Result<()> {
         ));
     })
     .await?;
-    let towns = rig.server.towns();
+    let dir = std::env::temp_dir().join(format!("flyff-town-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, _) = rig.server.towns_laid_out(&dir);
     println!(
         "towns: {:?}",
         towns
@@ -157,14 +251,14 @@ async fn run() -> Result<()> {
         let p = a
             .player_named(&e.name)
             .and_then(|p| a.world().pos_of(p.obj));
-        let d = p.map(|p| (p.x - flaris.x).hypot(p.z - flaris.z));
+        let d = p.map(|p| off_spot(&towns[0], p));
         println!(
-            "slot {i}: {} {} level {} at {p:?}, {d:?} m from the lodestar",
+            "slot {i}: {} {} level {} at {p:?}, {d:?} m from an idle spot",
             e.account, e.name, e.level
         );
         ensure!(
-            d.is_some_and(|d| d <= 20.0),
-            "slot {i} not at the lodestar: {d:?}"
+            d.is_some_and(|d| d <= 1.5),
+            "slot {i} not on an idle spot: {d:?}"
         );
     }
     ensure!(
@@ -194,8 +288,8 @@ async fn run() -> Result<()> {
         let d = a
             .player_named(&e.name)
             .and_then(|p| a.world().pos_of(p.obj))
-            .map(|p| (p.x - flaris.x).hypot(p.z - flaris.z));
-        ensure!(d.is_some_and(|d| d <= 20.0), "slot {i} wandered off: {d:?}");
+            .map(|p| off_spot(&towns[0], p));
+        ensure!(d.is_some_and(|d| d <= 1.5), "slot {i} wandered off: {d:?}");
     }
     // the other towns' bots stay out
     for i in [1, 3, 4] {
@@ -218,7 +312,7 @@ async fn run() -> Result<()> {
     let near = |b: &flyff_bot::bot::Bot| {
         b.player_named(&e.name)
             .and_then(|p| b.world().pos_of(p.obj))
-            .is_some_and(|p| (p.x - darkon.x).hypot(p.z - darkon.z) <= 20.0)
+            .is_some_and(|p| off_spot(&towns[2], p) <= 1.5)
     };
     let placed = a.wait_until(Duration::from_secs(30), near).await;
     let p = a

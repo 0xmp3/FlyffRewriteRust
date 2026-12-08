@@ -294,6 +294,71 @@ pub fn towns(data: &GameData) -> Vec<flyff_bot::playerbots::town::Town> {
     out
 }
 
+/// The server's static collision as the town layout's ground ([`flyff_bot::playerbots::layout::Ground`]).
+struct CollisionGround<'a>(&'a flyff_sim::CollisionWorld);
+
+impl flyff_bot::playerbots::layout::Ground for CollisionGround<'_> {
+    fn height_below(&self, x: f32, y: f32, z: f32) -> f32 {
+        self.0.full_height(Vec3::new(x, y, z))
+    }
+
+    fn walkable(&self, x: f32, z: f32) -> bool {
+        self.0.height_attr(x, z) == 0
+    }
+}
+
+/// Where Madrigal's NPCs stand (x, z), from its `.dyo` (empty when it cannot be read).
+fn madrigal_npcs(vfs: &flyff_vfs::Vfs) -> Vec<(f32, f32)> {
+    use flyff_common::defs::define::OT_MOVER;
+    let Ok(bytes) = vfs.read("world/wdmadrigal/wdmadrigal.dyo") else {
+        return Vec::new();
+    };
+    let Ok(parsed) = flyff_formats::dyo::parse(&bytes) else {
+        return Vec::new();
+    };
+    parsed
+        .value
+        .records
+        .iter()
+        .filter(|r| r.obj_type == OT_MOVER)
+        .map(|r| {
+            let [x, _, z] = r.base.absolute_position(None);
+            (x, z)
+        })
+        .collect()
+}
+
+/// [`towns`] with their spots ([`flyff_bot::playerbots::layout`]): read from `<home>/data/playerbots-towns.json`, a town missing
+/// there generated from Madrigal's collision and NPCs and written back. Without collision (no derived data) the towns have no
+/// spots (the bots stand on a ring around the lodestar). Returns a warning to log, if any.
+pub fn towns_laid_out(
+    data: &GameData,
+    collision: Option<&flyff_sim::CollisionWorld>,
+    vfs: Option<&flyff_vfs::Vfs>,
+    home: &std::path::Path,
+) -> (Vec<flyff_bot::playerbots::town::Town>, Option<String>) {
+    use flyff_bot::playerbots::layout;
+    let mut towns = towns(data);
+    let Some(c) = collision else {
+        return (
+            towns,
+            Some("no collision data: the town bots stand around the lodestars".to_owned()),
+        );
+    };
+    let npcs = vfs.map(madrigal_npcs).unwrap_or_default();
+    let ground = CollisionGround(c);
+    let make = |t: &flyff_bot::playerbots::town::Town| {
+        let l = layout::generate(t, &ground, &npcs);
+        tracing::info!(target: "playerbots", "town spots of {}: {} stalls, {} idle spots generated", t.key, l.stalls.len(), l.idle.len());
+        l
+    };
+    let (layouts, warning) = layout::load_or_make(&layout::path_in(home), &towns, &make);
+    for (t, l) in towns.iter_mut().zip(layouts) {
+        t.layout = l;
+    }
+    (towns, warning)
+}
+
 /// A kill every this many seconds while a bot grinds (`tests/bot_load.rs`, session 40: 600 bots spread over their grounds made
 /// 1,900 kills in 30 s, about one a bot every 10 s).
 const CATCH_UP_KILL_S: f64 = 10.0;

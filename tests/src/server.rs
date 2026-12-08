@@ -333,6 +333,26 @@ impl TestServer {
         flyff_server::playerbots::towns(&self.handle().data())
     }
 
+    /// The towns with their spots, generated into (or read from) `<dir>/data/playerbots-towns.json` (as `flyff serve` does in
+    /// its home).
+    pub fn towns_laid_out(
+        &self,
+        dir: &Path,
+    ) -> (Vec<flyff_bot::playerbots::town::Town>, Option<String>) {
+        let h = self.handle();
+        let vfs = h.assets().map(|a| Arc::clone(&a.vfs));
+        flyff_server::playerbots::towns_laid_out(
+            &h.data(),
+            h.derived()
+                .collision
+                .as_ref()
+                .and_then(|c| c.folder("wdmadrigal"))
+                .map(|c| c.as_ref()),
+            vfs.as_deref(),
+            dir,
+        )
+    }
+
     /// The EXP from each level to the next of the data this server loaded (the playerbots' catch-up, as `flyff serve` builds it).
     pub fn exp_next(&self) -> Vec<i64> {
         flyff_server::playerbots::exp_next(&self.handle().data())

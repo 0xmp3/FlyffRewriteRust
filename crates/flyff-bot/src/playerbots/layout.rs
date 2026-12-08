@@ -1,0 +1,383 @@
+//! Town layout (step 2 of `notes/playerbots-town.md`): where in a town the shop bots put their stalls and where the idlers stand.
+//! Generated once from the world's ground and NPCs, written to `<home>/data/playerbots-towns.json`, and read back from there at
+//! every start, so the user can move, add or delete spots by hand (the user, 2026-12-07: "generated into an editable file").
+//!
+//! A spot must be:
+//! - **open**: nothing above it up to 60 m (no roof, tree, awning or sign), on walkable ground (`HATTR_NONE`);
+//! - **level with the town**: within [`LEVEL_M`] of the lodestar's height, flat within [`FLAT_M`] a metre around;
+//! - **reachable**: joined to the lodestar by open ground (a walk over the grid, steps of at most [`STEP_M`] up or down), so no
+//!   spot lies behind a wall, in a closed yard or on a roof;
+//! - **out of the way**: [`LODESTAR_CLEAR_M`] from the lodestar, [`NPC_CLEAR_M`] from every NPC.
+//!
+//! Stalls are spread [`STALL_GAP_M`] apart from the lodestar outwards (the square fills first); idle spots lie near the NPCs
+//! (players stood at the shopkeepers) and the lodestar, [`IDLE_GAP_M`] apart and off the stalls.
+
+use super::town::Town;
+use flyff_sim::num::Vec3;
+use std::collections::{BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+/// The grid's step.
+pub const GRID_M: f32 = 1.5;
+/// The most a spot may lie above or below the lodestar.
+pub const LEVEL_M: f32 = 5.0;
+/// The most the ground may rise or fall a metre around a spot.
+pub const FLAT_M: f32 = 0.4;
+/// The most the ground may rise or fall between two neighbouring cells of the walk.
+pub const STEP_M: f32 = 0.6;
+/// Kept free around the lodestar (where players are revived and arrive by Blinkwing).
+pub const LODESTAR_CLEAR_M: f32 = 7.0;
+/// Kept free around every NPC.
+pub const NPC_CLEAR_M: f32 = 4.0;
+/// Between two stalls.
+pub const STALL_GAP_M: f32 = 3.5;
+/// Between two idle spots.
+pub const IDLE_GAP_M: f32 = 3.0;
+/// Between an idle spot and a stall.
+pub const IDLE_STALL_GAP_M: f32 = 2.5;
+
+/// How far from the lodestar a town's spots lie, and how many of each (Claude's numbers, 2026-12-09; the user: "30 at least in
+/// Flaris, maybe more. 10-20 idlers").
+pub fn limits(key: &str) -> (f32, usize, usize) {
+    match key {
+        "flaris" => (70.0, 48, 40),
+        _ => (50.0, 20, 20),
+    }
+}
+
+/// A spot.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Place {
+    /// East.
+    pub x: f32,
+    /// Up (the ground).
+    pub y: f32,
+    /// South.
+    pub z: f32,
+}
+
+impl Place {
+    /// As a vector.
+    pub fn pos(&self) -> Vec3 {
+        Vec3::new(self.x, self.y, self.z)
+    }
+
+    fn dist(&self, x: f32, z: f32) -> f32 {
+        (self.x - x).hypot(self.z - z)
+    }
+}
+
+/// One town's spots.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TownLayout {
+    /// The town's revival key.
+    pub key: String,
+    /// Where the stalls stand, nearest to the lodestar first.
+    pub stalls: Vec<Place>,
+    /// Where the idlers stand.
+    pub idle: Vec<Place>,
+}
+
+/// What the generator asks of the world.
+pub trait Ground {
+    /// The height of the first thing below `(x, y, z)`: an object's top, else the land (`GetFullHeight`).
+    fn height_below(&self, x: f32, y: f32, z: f32) -> f32;
+    /// The land at `(x, z)` may be walked (`HATTR_NONE`).
+    fn walkable(&self, x: f32, z: f32) -> bool;
+}
+
+/// Builds `town`'s layout on `ground`, with the NPCs at `npcs` (x, z) kept clear.
+pub fn generate(town: &Town, ground: &dyn Ground, npcs: &[(f32, f32)]) -> TownLayout {
+    let (radius, stalls_max, idle_max) = limits(&town.key);
+    let a = town.anchor;
+    let n = (radius / GRID_M).ceil() as i32;
+    let side = (2 * n + 1) as usize;
+    let at = |i: i32, j: i32| (a.x + i as f32 * GRID_M, a.z + j as f32 * GRID_M);
+    // the standing height of each cell, `None` where it is no spot
+    let stand = |x: f32, z: f32| -> Option<f32> {
+        if !ground.walkable(x, z) {
+            return None;
+        }
+        let h = ground.height_below(x, a.y + 3.0, z);
+        if (h - a.y).abs() > LEVEL_M {
+            return None;
+        }
+        // open sky: from far above the first thing hit is this ground
+        if (ground.height_below(x, a.y + 60.0, z) - h).abs() > 0.3 {
+            return None;
+        }
+        for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            if (ground.height_below(x + dx, a.y + 3.0, z + dz) - h).abs() > FLAT_M {
+                return None;
+            }
+        }
+        Some(h)
+    };
+    let mut cells: Vec<Option<f32>> = vec![None; side * side];
+    let idx = |i: i32, j: i32| ((j + n) as usize) * side + (i + n) as usize;
+    for j in -n..=n {
+        for i in -n..=n {
+            let (x, z) = at(i, j);
+            if (x - a.x).hypot(z - a.z) <= radius {
+                cells[idx(i, j)] = stand(x, z);
+            }
+        }
+    }
+    // the walk from the open cell nearest the lodestar
+    let start = (-n..=n)
+        .flat_map(|j| (-n..=n).map(move |i| (i, j)))
+        .filter(|(i, j)| cells[idx(*i, *j)].is_some())
+        .min_by_key(|(i, j)| i * i + j * j);
+    let mut reached: BTreeSet<(i32, i32)> = BTreeSet::new();
+    if let Some(s) = start {
+        let mut queue = VecDeque::from([s]);
+        reached.insert(s);
+        while let Some((i, j)) = queue.pop_front() {
+            let Some(h) = cells[idx(i, j)] else { continue };
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (ni, nj) = (i + di, j + dj);
+                if ni.abs() > n || nj.abs() > n || reached.contains(&(ni, nj)) {
+                    continue;
+                }
+                if let Some(nh) = cells[idx(ni, nj)]
+                    && (nh - h).abs() <= STEP_M
+                {
+                    reached.insert((ni, nj));
+                    queue.push_back((ni, nj));
+                }
+            }
+        }
+    }
+    let near_npc = |x: f32, z: f32| {
+        npcs.iter()
+            .map(|(nx, nz)| (nx - x).hypot(nz - z))
+            .fold(f32::MAX, f32::min)
+    };
+    let mut free: Vec<Place> = reached
+        .iter()
+        .filter_map(|(i, j)| {
+            let (x, z) = at(*i, *j);
+            let y = cells[idx(*i, *j)]?;
+            ((x - a.x).hypot(z - a.z) >= LODESTAR_CLEAR_M && near_npc(x, z) >= NPC_CLEAR_M)
+                .then_some(Place { x, y, z })
+        })
+        .collect();
+    // nearest to the lodestar first (ties by position, so the file is the same at every build)
+    let key = |p: &Place| {
+        (
+            (p.dist(a.x, a.z) * 100.0) as i64,
+            (p.x * 10.0) as i64,
+            (p.z * 10.0) as i64,
+        )
+    };
+    free.sort_by_key(key);
+    let mut stalls: Vec<Place> = Vec::new();
+    for p in &free {
+        if stalls.len() >= stalls_max {
+            break;
+        }
+        if stalls.iter().all(|s| s.dist(p.x, p.z) >= STALL_GAP_M) {
+            stalls.push(*p);
+        }
+    }
+    // idle spots: near an NPC (3-10 m past its clearance) first, then near the lodestar
+    let mut by_npc = free.clone();
+    by_npc.sort_by_key(|p| {
+        let d = near_npc(p.x, p.z);
+        let band = if d <= NPC_CLEAR_M + 6.0 { 0 } else { 1 };
+        (band, key(p))
+    });
+    let mut idle: Vec<Place> = Vec::new();
+    for p in &by_npc {
+        if idle.len() >= idle_max {
+            break;
+        }
+        if idle.iter().all(|s| s.dist(p.x, p.z) >= IDLE_GAP_M)
+            && stalls.iter().all(|s| s.dist(p.x, p.z) >= IDLE_STALL_GAP_M)
+        {
+            idle.push(*p);
+        }
+    }
+    TownLayout {
+        key: town.key.clone(),
+        stalls,
+        idle,
+    }
+}
+
+/// The file's name, in `<home>/data`.
+pub const FILE: &str = "playerbots-towns.json";
+
+/// The file's version.
+const VERSION: u32 = 1;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct File {
+    version: u32,
+    /// What the file is (for the user who opens it).
+    #[serde(default)]
+    about: String,
+    towns: Vec<TownLayout>,
+}
+
+/// The file in `home`.
+pub fn path_in(home: &Path) -> PathBuf {
+    home.join("data").join(FILE)
+}
+
+/// The layouts of `towns`: read from `path`; a town missing there (or no file, or an unreadable one, which is set aside as
+/// `.bad`) is generated by `make` and the file written. Returns the layouts by town and a warning, if any.
+pub fn load_or_make(
+    path: &Path,
+    towns: &[Town],
+    make: &dyn Fn(&Town) -> TownLayout,
+) -> (Vec<TownLayout>, Option<String>) {
+    let mut warning = None;
+    let mut file = match std::fs::read_to_string(path) {
+        Ok(t) => match serde_json::from_str::<File>(&t) {
+            Ok(f) if f.version == VERSION => Some(f),
+            _ => {
+                let bad = path.with_extension("json.bad");
+                let _ = std::fs::rename(path, &bad);
+                warning = Some(format!(
+                    "{} unreadable: set aside as {}, the town spots generated anew",
+                    path.display(),
+                    bad.display()
+                ));
+                None
+            }
+        },
+        Err(_) => None,
+    }
+    .unwrap_or(File {
+        version: VERSION,
+        about: String::new(),
+        towns: Vec::new(),
+    });
+    let mut changed = false;
+    let mut out = Vec::with_capacity(towns.len());
+    for t in towns {
+        match file.towns.iter().find(|l| l.key == t.key) {
+            Some(l) => out.push(l.clone()),
+            None => {
+                let l = make(t);
+                file.towns.push(l.clone());
+                out.push(l);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        file.about = "The playerbots' town spots (notes/playerbots-town.md, step 2): stalls of the shop bots and spots of the \
+                      idlers, per town. Generated once; edit freely (x, y = ground height, z), delete a town to have it \
+                      generated again at the next start."
+            .to_owned();
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let text = serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?;
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, text + "\n")?;
+            std::fs::rename(&tmp, path)
+        };
+        if let Err(e) = write() {
+            warning = Some(format!(
+                "{}: the town spots were not saved: {e}",
+                path.display()
+            ));
+        }
+    }
+    (out, warning)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A flat town at height 100 with a 4 m high house (a roof) east of the lodestar and a walled yard north of it.
+    struct Flat;
+
+    impl Ground for Flat {
+        fn height_below(&self, x: f32, y: f32, z: f32) -> f32 {
+            // the house: x 20..30, z -5..5, roof at 104
+            if (20.0..30.0).contains(&x) && (-5.0..5.0).contains(&z) && y > 104.0 {
+                return 104.0;
+            }
+            // the yard's wall: a ring at 30 m north, 3 m high, 1 m thick
+            let d = x.hypot(z + 40.0);
+            if (9.5..10.5).contains(&d) && y > 103.0 {
+                return 103.0;
+            }
+            100.0
+        }
+
+        fn walkable(&self, x: f32, _z: f32) -> bool {
+            // water far west
+            x > -60.0
+        }
+    }
+
+    fn town() -> Town {
+        Town::of("saintmorning", 1, Vec3::new(0.0, 100.0, 0.0))
+    }
+
+    #[test]
+    fn spots_are_open_reachable_and_spaced() {
+        let npcs = [(10.0, 10.0), (-15.0, 0.0)];
+        let l = generate(&town(), &Flat, &npcs);
+        let (_, stalls_max, idle_max) = limits("saintmorning");
+        assert_eq!((l.stalls.len(), l.idle.len()), (stalls_max, idle_max));
+        for p in l.stalls.iter().chain(&l.idle) {
+            assert!(p.dist(0.0, 0.0) >= LODESTAR_CLEAR_M);
+            for (x, z) in npcs {
+                assert!(p.dist(x, z) >= NPC_CLEAR_M, "{p:?}");
+            }
+            // not under the roof, not in the yard
+            assert!(
+                !((20.0..30.0).contains(&p.x) && (-5.0..5.0).contains(&p.z)),
+                "{p:?}"
+            );
+            assert!(p.x.hypot(p.z + 40.0) > 10.5, "in the yard: {p:?}");
+            assert_eq!(p.y, 100.0);
+        }
+        for (k, a) in l.stalls.iter().enumerate() {
+            for b in &l.stalls[k + 1..] {
+                assert!(a.dist(b.x, b.z) >= STALL_GAP_M);
+            }
+        }
+        // stalls fill from the lodestar outwards; idle spots start near an NPC
+        assert!(l.stalls[0].dist(0.0, 0.0) < 9.0);
+        let first = l.idle[0];
+        assert!(
+            npcs.iter()
+                .any(|(x, z)| first.dist(*x, *z) <= NPC_CLEAR_M + 6.0)
+        );
+        // the same at every build
+        assert_eq!(l, generate(&town(), &Flat, &npcs));
+    }
+
+    #[test]
+    fn the_file_is_read_back_and_kept() {
+        let dir = std::env::temp_dir().join(format!("flyff-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("data").join(FILE);
+        let made = std::cell::Cell::new(0);
+        let make = |t: &Town| {
+            made.set(made.get() + 1);
+            generate(t, &Flat, &[])
+        };
+        let (a, w) = load_or_make(&path, &[town()], &make);
+        assert_eq!((made.get(), w), (1, None));
+        // the user moves a stall: the next start keeps it
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut f: File = serde_json::from_str(&text).unwrap();
+        f.towns[0].stalls[0].x = 1234.0;
+        std::fs::write(&path, serde_json::to_string(&f).unwrap()).unwrap();
+        let (b, _) = load_or_make(&path, &[town()], &make);
+        assert_eq!(made.get(), 1);
+        assert_eq!(b[0].stalls[0].x, 1234.0);
+        assert_eq!(a[0].idle, b[0].idle);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
