@@ -5,7 +5,7 @@
 //   CampusInviteNtf, CampusUpdate, CampusRemove, CampusUpdatePoint                  `APP_CONFIRM_ENTER` (accept / refuse), the campus record, the points, the tab of the messenger
 //   HonorListAck, HonorChangeAck, SpawnSelf, SpawnPlayer                            the earned titles (a notice for a new one), `visual.title` of every mover that changed its title
 //   SetCheerParam                                                                  the cheer points and the wait for the next one
-//   motions MOT_BASE_CHEER / MOT_BASE_COUPLE, menu MMI_CHEER / MMI_INVITE_CAMPUS / MMI_REMOVE_CAMPUS
+//   motions MOT_BASE_CHEER / MOT_BASE_COUPLE, menu MMI_CHEER / MMI_INVITE_CAMPUS / MMI_REMOVE_CAMPUS / MMI_TRACE (follow)
 //
 // Other features need nothing from it: the windows read their ports (`ui.couple`, `ui.char` honor, `ui.messenger` campus).
 
@@ -14,6 +14,7 @@ import {
   MMI_CHEER,
   MMI_INVITE_CAMPUS,
   MMI_REMOVE_CAMPUS,
+  MMI_TRACE,
   MOT_BASE_CHEER,
   MOT_BASE_COUPLE,
 } from '../../gen/defs/neuz';
@@ -357,6 +358,10 @@ function registerRelation(fc: FeatureContext): RelationFeature {
     const rec = playerRec(targetId);
     const id = rec ? characterOf(rec) : undefined;
     return { campus: id !== undefined && isCampusMember(campus, id) ? 'member' : 'other' };
+  });
+  // "Follow" (`MMI_TRACE`): it had no action, so the entry did nothing (the user, 2026-12-08)
+  menuOf(ctx)?.registerAction(MMI_TRACE, ({ targetId }) => {
+    ctx.input.follow?.(targetId);
   });
   menuOf(ctx)?.registerAction(MMI_CHEER, ({ targetId }) => {
     // `if( g_pPlayer->m_pActMover->IsFly() == FALSE )`; the motion has no such check (KEEP)

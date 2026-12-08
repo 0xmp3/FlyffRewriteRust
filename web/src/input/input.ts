@@ -495,6 +495,13 @@ export function createInput(rawDeps: InputDeps): InputInstance {
       camera.setQuake(Math.trunc(ticks), size);
     },
 
+    follow(id: number): void {
+      // `if( g_pPlayer->m_pActMover->IsFly() == FALSE )` (`WndWorld.cpp` MMI_TRACE)
+      if (deps.self()?.flying !== false) return;
+      core.followId = id;
+      core.commands.setDestObj(id, 0);
+    },
+
     flushImmediate(): void {
       // the pointer handlers ran at event time; the attack invocations that waited for a query slot run first (Plan/43 §2.2)
       core.attack.pump();

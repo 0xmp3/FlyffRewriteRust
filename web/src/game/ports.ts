@@ -288,6 +288,11 @@ export interface InputApi {
   hover?(): void;
   /** `CCamera::SetQuake( ticks, size )` for the boss attacks (render-audio-m7); the callers gate it by `features.no_quake`. */
   quake?(ticks: number, size: number): void;
+  /**
+   * `MMI_TRACE` (the player menu's "Follow", `CWndWorld::OnCommand`): `m_objidTracking = id; SetDestObj(id)` when not flying, the same
+   * follow as Z + click; absent on the null port.
+   */
+  follow?(id: number): void;
 }
 
 /** 44: audio engine. */
