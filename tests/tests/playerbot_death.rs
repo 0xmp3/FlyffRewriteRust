@@ -176,6 +176,15 @@ async fn run() -> Result<()> {
         }
     }
 
+    // its canned party lines (session 47, `playerbots::lines`): "rez pls", "ty" and the like, by chance
+    let lines: Vec<String> = a
+        .chat_log()
+        .lines
+        .iter()
+        .filter(|l| l.channel == flyff_bot::bot::chat::Channel::Party && l.from != a.me().name)
+        .map(|l| l.text.clone())
+        .collect();
+    println!("the playerbot's party lines: {lines:?}");
     ensure!(resurrected == 1, "the Resurrection was not accepted");
     ensure!(
         near1 < 15.0,

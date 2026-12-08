@@ -847,6 +847,8 @@ pub async fn grind(
     let mut crowd_look = 0u64;
     // party mode ([`super::party`])
     let mut party = super::party::PartyMind::default();
+    // its canned party lines ([`super::lines`])
+    let mut chatter = super::lines::Chatter::default();
     let mut answered_hits = b.fight().seq();
     let mut unreachable: Vec<u32> = Vec::new();
     // monsters the pathfinder found no way to, and until which frame they are left alone (a kill does not clear these)
@@ -887,6 +889,8 @@ pub async fn grind(
             level = v.level;
             status.level = level;
             kit_due = true;
+            let (roll, pick) = (dice.unit(), dice.next());
+            super::lines::say(b, &mut chatter, super::lines::Event::LevelUp, roll, pick).await?;
             if let Some(sa) = w.shops
                 && !v.dead
             {
@@ -1019,6 +1023,8 @@ pub async fn grind(
         // teleported back to you instead of a walk back")
         if v.dead {
             bump(&stats.deaths);
+            let (roll, pick) = (dice.unit(), dice.next());
+            super::lines::say(b, &mut chatter, super::lines::Event::Dead, roll, pick).await?;
             if let Ok(mut t) = stats.tally.lock() {
                 let e = t.entry(me).or_default();
                 e.archetype = Some(p.archetype);
@@ -1043,6 +1049,10 @@ pub async fn grind(
                 && b.accept_resurrection().await?
             {
                 bump(&stats.resurrected);
+                b.run_frames(60).await?;
+                let (roll, pick) = (dice.unit(), dice.next());
+                super::lines::say(b, &mut chatter, super::lines::Event::Revived, roll, pick)
+                    .await?;
                 continue;
             }
             if !b.fight().vitals.dead {
@@ -1240,6 +1250,8 @@ pub async fn grind(
                 if super::party::in_party(b) {
                     tracing::debug!(target: "party_trace", "{} f{}: shop {why:?}", b.me().name, b.frame());
                 }
+                let (roll, pick) = (dice.unit(), dice.next());
+                super::lines::say(b, &mut chatter, super::lines::Event::Shop, roll, pick).await?;
                 let trip = super::shop::visit(b, sa, me, town_wing).await?;
                 if trip.shops > 0 {
                     bump(&stats.shop_trips);
@@ -1353,6 +1365,34 @@ pub async fn grind(
 
         // P. party mode: with a player it heals, revives, buffs, fights the leader's fight and follows; no ground of its own
         let sup = support(b, &p, level, &skill_refused);
+        // its party lines: low HP in a fight (not the healer: it heals itself), a healer out of MP
+        if super::party::in_party(b) {
+            let v = &b.fight().vitals;
+            let fighting = b
+                .fight()
+                .taken
+                .last()
+                .is_some_and(|h| h.frame + 300 > b.frame());
+            let low_hp = fighting
+                && sup.role != super::party::Role::Support
+                && v.hp
+                    .is_some_and(|h| (h as f32) < 0.3 * v.hp_max_seen.max(1) as f32);
+            let oom = sup.role == super::party::Role::Support
+                && v.mp_max_seen > 0
+                && v.mp
+                    .is_some_and(|m| (m as f32) < 0.15 * v.mp_max_seen as f32);
+            let event = if low_hp {
+                Some(super::lines::Event::LowHp)
+            } else if oom {
+                Some(super::lines::Event::Oom)
+            } else {
+                None
+            };
+            if let Some(e) = event {
+                let (roll, pick) = (dice.unit(), dice.next());
+                super::lines::say(b, &mut chatter, e, roll, pick).await?;
+            }
+        }
         if super::party::in_party(b)
             && sup.role == super::party::Role::Support
             && drink_up(b).await?
