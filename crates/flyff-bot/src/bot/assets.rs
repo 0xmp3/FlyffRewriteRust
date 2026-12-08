@@ -259,6 +259,9 @@ pub struct BotShared {
     /// The cool-down (ms) of each `propSkillAdd` row (`dwCooldown`, defaulted to the skill's `dwSkillReady`): the server refuses a
     /// cast within it (step 16).
     skill_cooldowns: BTreeMap<u32, u32>,
+    /// Each job's `factor_max_hp` (`propJob`, the `tables` bundle's `jobs`): another player's maximum HP
+    /// ([`super::Bot::max_hp_of`]).
+    job_hp_factors: BTreeMap<u32, f32>,
     /// The motion table (`FLMT`).
     pub motion_table: Arc<Vec<u8>>,
     /// The decoded motion table (clip lengths and hit frames).
@@ -328,20 +331,30 @@ impl BotShared {
                 .with_context(|| format!("no bundle {name:?}"))?
                 .to_owned())
         };
-        let (worlds_url, movers_url, models_url, items_url, skills_url) = (
+        let (worlds_url, movers_url, models_url, items_url, skills_url, tables_url) = (
             bundle("worlds")?,
             bundle("movers")?,
             bundle("models")?,
             bundle("items")?,
             bundle("skills")?,
+            bundle("tables")?,
         );
-        let (worlds_doc, movers_doc, models_doc, items_doc, skills_doc) = tokio::try_join!(
+        let (worlds_doc, movers_doc, models_doc, items_doc, skills_doc, tables_doc) = tokio::try_join!(
             get_json(addr, &worlds_url),
             get_json(addr, &movers_url),
             get_json(addr, &models_url),
             get_json(addr, &items_url),
             get_json(addr, &skills_url),
+            get_json(addr, &tables_url),
         )?;
+        let job_hp_factors = tables_doc["data"]["jobs"]
+            .as_array()
+            .map(|jobs| {
+                jobs.iter()
+                    .map(|j| (u32_of(&j["id"]), f32_of(&j["prop"]["factor_max_hp"])))
+                    .collect()
+            })
+            .unwrap_or_default();
         let (skills, skill_counts, skill_cooldowns) = parse_skills(&skills_doc["data"])?;
         let worlds = parse_worlds(&worlds_doc["data"], &manifest)?;
         let movers = parse_movers(&movers_doc["data"], &models_doc["data"])?;
@@ -373,6 +386,7 @@ impl BotShared {
             skills,
             skill_counts,
             skill_cooldowns,
+            job_hp_factors,
             motion_table: Arc::new(motion_table),
             motions: Arc::new(motions),
             bounds_bytes: Arc::new(bounds_bytes),
@@ -380,6 +394,11 @@ impl BotShared {
             chunks: Mutex::new(HashMap::new()),
             stats: FetchStats::default(),
         }))
+    }
+
+    /// Job `job`'s `factor_max_hp`, when the data has it.
+    pub fn job_hp_factor(&self, job: u32) -> Option<f32> {
+        self.job_hp_factors.get(&job).copied()
     }
 
     /// The world with id `id`.

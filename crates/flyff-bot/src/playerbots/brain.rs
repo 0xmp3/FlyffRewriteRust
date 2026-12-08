@@ -1246,10 +1246,7 @@ pub async fn grind(
             let full = (hp_max as f32 * 0.9) as i32;
             // a party's healer does not sit down beside its party: Heal comes again when the skill allows
             if super::party::in_party(b)
-                && matches!(
-                    super::party::Role::of(p.archetype),
-                    super::party::Role::Healer | super::party::Role::Support
-                )
+                && super::party::Role::of(p.archetype) == super::party::Role::Support
                 && super::skills::heal_skill(b, &skill_refused).is_some()
             {
                 b.run_frames(20).await?;
@@ -1281,10 +1278,7 @@ pub async fn grind(
         // P. party mode: with a player it heals, revives, buffs, fights the leader's fight and follows; no ground of its own
         let sup = support(b, &p, level, &skill_refused);
         if super::party::in_party(b)
-            && matches!(
-                sup.role,
-                super::party::Role::Healer | super::party::Role::Support
-            )
+            && sup.role == super::party::Role::Support
             && drink_up(b).await?
         {
             bump(&stats.drinks);
@@ -1319,12 +1313,15 @@ pub async fn grind(
                     if r.accepted() {
                         bump(&stats.party_heals);
                         bump(&stats.skill_casts);
-                    } else if !r.texts.is_empty() {
-                        // a told reason (the weapon, MP): left alone for a while
-                        skill_refused.note(skill, b.frame());
+                        // the cast's motion: a cast sent during it is refused without a word (session 46: every other one)
+                        b.run_frames(BUFF_GAP_FRAMES).await?;
+                    } else {
+                        if !r.texts.is_empty() {
+                            heal_refused(b, &r.texts, skill, target, &mut skill_refused).await?;
+                        }
+                        // a silent refusal (still in a swing): tried again next round
+                        b.run_frames(20).await?;
                     }
-                    // a silent refusal (still in a swing): tried again next round
-                    b.run_frames(20).await?;
                 }
                 Order::Circle(skill) => {
                     let r = b.use_skill_on_self(skill).await?;
@@ -2013,6 +2010,50 @@ const BUFF_TRIES: u32 = 3;
 const MAX_SIPS_PER_FIGHT: u32 = 10;
 
 /// Drinks a refresher when the MP is below 40 % of the most it has seen, and a vital drink for the FP; `true` when it drank.
+/// A Heal on `target` refused with a reason (session 46: one refusal parked Heal for 3 minutes and the Ringmaster stopped
+/// healing): the line of sight blocked, it walks up to the target; no MP, it drinks; either way Heal is wanted again in a few
+/// seconds. The cool-down: again next round. Another reason (the weapon) parks it as any skill.
+async fn heal_refused(
+    b: &mut Bot,
+    texts: &[i32],
+    skill: u32,
+    target: u32,
+    refused: &mut super::skills::Refusals,
+) -> Result<(), BotError> {
+    use flyff_common::defs::text::{
+        TID_GAME_BLOCKTARGETING, TID_GAME_REQMP, TID_GAME_SKILLWAITTIME,
+    };
+    let told = |t: u32| texts.contains(&(t as i32));
+    if told(TID_GAME_SKILLWAITTIME) {
+        return Ok(());
+    }
+    if told(TID_GAME_BLOCKTARGETING) {
+        if let Some(at) = b.world().pos_of(target) {
+            match b.walk_to(at, WalkMode::Click, 2.0).await {
+                Ok(_) => {}
+                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        refused.note_for(skill, b.frame(), HEAL_RETRY_FRAMES);
+        return Ok(());
+    }
+    if told(TID_GAME_REQMP) {
+        let v = &b.fight().vitals;
+        let want = v.mp_max_seen - v.mp.unwrap_or(0);
+        if let Some(obj) = super::gear::drink_for(b, super::gear::Pool::Mp, want) {
+            b.use_item(obj).await?;
+        }
+        refused.note_for(skill, b.frame(), HEAL_RETRY_FRAMES);
+        return Ok(());
+    }
+    refused.note(skill, b.frame());
+    Ok(())
+}
+
+/// A Heal refused for its line of sight or MP is tried again after this (5 s).
+const HEAL_RETRY_FRAMES: u64 = 5 * 60;
+
 async fn drink_up(b: &mut Bot) -> Result<bool, BotError> {
     use super::gear::Pool;
     let mut drank = false;
@@ -2051,10 +2092,7 @@ fn support(
         Some(mp) if v.mp_max_seen > 0 => mp as f32 >= super::party::BUFF_MP * v.mp_max_seen as f32,
         _ => true,
     };
-    let assist = matches!(
-        role,
-        super::party::Role::Healer | super::party::Role::Support
-    );
+    let assist = role == super::party::Role::Support;
     super::party::Support {
         role,
         heal: super::skills::heal_skill(b, refused),

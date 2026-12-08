@@ -241,6 +241,12 @@ impl Refusals {
         self.0.push((skill, now + REFUSED_FRAMES));
     }
 
+    /// `skill` was refused at frame `now` for a passing reason: left alone only `frames` (a heal is wanted again soon).
+    pub fn note_for(&mut self, skill: u32, now: u64, frames: u64) {
+        self.0.retain(|(s, _)| *s != skill);
+        self.0.push((skill, now + frames));
+    }
+
     /// Every skill is tried again (MP or FP came back: the refusals were most likely for them).
     pub fn clear(&mut self) {
         self.0.clear();

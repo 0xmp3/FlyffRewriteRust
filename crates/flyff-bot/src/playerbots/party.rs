@@ -5,10 +5,11 @@
 //! * an Assist heals a member in view whose HP fell below its [`Role`]'s line of the most it was seen with (before anything
 //!   else); Circle Healing when two or more are low;
 //! * the bot attacks what the leader attacks, or what attacks the leader or a member: nobody pulls, the leader starts the
-//!   fight (the user, 2026-12-08: the Knight too). A Full Assist with Heal never fights: it stays at its spot;
-//! * an Assist with Resurrection revives a dead member when no fight is on;
-//! * between fights a Ringmaster or Full Assist buffs every member in reach and itself, again when a buff wore off, while its
-//!   MP is above [`BUFF_MP`];
+//!   fight (the user, 2026-12-08: the Knight too). A Ringmaster or Full Assist with Heal never fights (pure support, the user
+//!   2026-12-08): it stays at its spot;
+//! * an Assist with Resurrection revives a dead member (the pure support also in a fight);
+//! * a Ringmaster or Full Assist buffs the leader, then the other members in reach, then itself, again when a buff wore off,
+//!   while its MP is above [`BUFF_MP`]: the pure support also in a fight, the others between fights;
 //! * else it follows the leader to a spot of its own around it ([`slot`]: followers do not stand on each other; the ranged, the
 //!   casters and the Assists a ring further out);
 //! * no ground of its own; shop trips only for what it needs to keep up.
@@ -34,8 +35,14 @@ pub const FOLLOW_M: f32 = 8.0;
 pub const LEAD_FIGHT_FRAMES: u64 = 300;
 /// A fighting bot with Heal (a Billposter) heals a member below this share of its most seen HP.
 pub const HEAL_BELOW: f32 = 0.6;
-/// A Ringmaster or Full Assist heals below this share: it heals first and fights only when everyone is above it.
+/// A Ringmaster or Full Assist heals below this share of a member's maximum HP.
+///
+/// Below [`URGENT_HEAL_BELOW`] a heal comes before anything; between the two the leader's missing buffs come first (session 46,
+/// the user: a Ringmaster's first buff came 20-30 s after the join; measured, 25 s of heals on a hurt player before any buff).
 pub const SUPPORT_HEAL_BELOW: f32 = 0.8;
+
+/// The pure support heals before buffing below this share.
+pub const URGENT_HEAL_BELOW: f32 = 0.5;
 /// A party buffer keeps its MP for heals below this share of its most seen MP.
 pub const BUFF_MP: f32 = 0.3;
 /// Members farther than this from the buffer are not buffed (it would walk off its spot).
@@ -62,9 +69,8 @@ pub enum Role {
     Melee,
     /// Ranger, Psykeeper, Elementor: from range on the leader's target.
     Ranged,
-    /// Ringmaster: heals first, buffs between fights, fights when everyone is above [`SUPPORT_HEAL_BELOW`].
-    Healer,
-    /// Full Assist: heals, buffs and revives; never fights once it has Heal.
+    /// Ringmaster and Full Assist: pure support once it has Heal (the user, 2026-12-08: "in a party they resort to there main
+    /// role, which is pure support"): heals, revives and buffs, also during fights, and never fights; alone it levels as before.
     Support,
 }
 
@@ -75,15 +81,14 @@ impl Role {
         match a {
             A::Knight | A::Blade | A::Jester | A::Billposter => Self::Melee,
             A::Ranger | A::Psykeeper | A::Elementor => Self::Ranged,
-            A::Ringmaster => Self::Healer,
-            A::FullAssist => Self::Support,
+            A::Ringmaster | A::FullAssist => Self::Support,
         }
     }
 
     /// The share of the most seen HP below which it heals a member.
     pub fn heal_below(self) -> f32 {
         match self {
-            Self::Healer | Self::Support => SUPPORT_HEAL_BELOW,
+            Self::Support => SUPPORT_HEAL_BELOW,
             Self::Melee | Self::Ranged => HEAL_BELOW,
         }
     }
@@ -92,7 +97,7 @@ impl Role {
     fn ring(self) -> f32 {
         match self {
             Self::Melee => 0.0,
-            Self::Ranged | Self::Healer | Self::Support => BACK_RING_M,
+            Self::Ranged | Self::Support => BACK_RING_M,
         }
     }
 }
@@ -127,7 +132,7 @@ impl Support {
         }
     }
 
-    /// It stays out of the fights (a Full Assist with Heal).
+    /// It stays out of the fights (a Ringmaster or Full Assist with Heal).
     pub fn pacifist(&self) -> bool {
         self.role == Role::Support && self.knows_heal
     }
@@ -254,7 +259,7 @@ fn hp_share(b: &Bot, obj: u32) -> Option<f32> {
 pub fn heal_watch(b: &Bot, archetype: super::names::Archetype) -> Option<HealWatch> {
     let role = Role::of(archetype);
     if !in_party(b)
-        || !matches!(role, Role::Healer | Role::Support)
+        || role != Role::Support
         || b.skills()
             .slot_of(flyff_common::defs::skill::SI_ASS_HEAL_HEALING)
             .is_none()
@@ -341,18 +346,26 @@ impl PartyMind {
         let now = b.frame();
         self.cast.retain(|(_, _, at)| *at + RECAST_FRAMES > now);
         let mates = mates(b, &party.members);
-        // 1. heals: the healers look after themselves too (a fighter's own HP is the solo brain's business)
-        let healer = matches!(sup.role, Role::Healer | Role::Support);
-        if let Some(skill) = sup.heal {
-            let low = to_heal(b, &mates, sup.role.heal_below(), healer);
+        // 1. heals: the healers look after themselves too (a fighter's own HP is the solo brain's business). The pure support
+        // heals here only who fell below [`URGENT_HEAL_BELOW`]; the rest waits for the leader's missing buffs (step 4b)
+        let healer = sup.role == Role::Support;
+        let heal_now = |below: f32| -> Option<Order> {
+            let skill = sup.heal?;
+            let low = to_heal(b, &mates, below, healer);
             if let Some(circle) = sup.circle
                 && low.len() >= 2
             {
                 return Some(Order::Circle(circle));
             }
-            if let Some(&target) = low.first() {
-                return Some(Order::Heal { skill, target });
-            }
+            low.first().map(|&target| Order::Heal { skill, target })
+        };
+        let first_below = if sup.pacifist() {
+            URGENT_HEAL_BELOW
+        } else {
+            sup.role.heal_below()
+        };
+        if let Some(o) = heal_now(first_below) {
+            return Some(o);
         }
         let Some((lead, lead_pos)) = player_obj(b, lead_id) else {
             // out of view: the newest known place, the server's map position (sent while the leader moves) or the last sight
@@ -385,8 +398,9 @@ impl PartyMind {
             return Some(Order::Assist(m));
         }
         let here = b.pos()?;
-        if fight.is_none() {
-            // 3. a dead member, no fight on: Resurrection (once per offer: the member answers it)
+        // the pure support revives and buffs in a fight too; the others only between fights
+        if fight.is_none() || sup.pacifist() {
+            // 3. a dead member: Resurrection (once per offer: the member answers it)
             if let Some(skill) = sup.rez
                 && let Some(&(target, _)) = mates
                     .iter()
@@ -395,38 +409,46 @@ impl PartyMind {
                 self.cast.push((skill, target, now));
                 return Some(Order::Revive { skill, target });
             }
-            // 4. buffs between fights: on itself and every member in reach, what wore off
+            // 4. buffs, what wore off: the leader first, then the other members in reach, then itself (the user, 2026-12-08: a
+            // Ringmaster's buffs came 20-30 s after the join, itself first)
             let me_obj = b.me().obj_id;
-            for &(skill, self_only) in &sup.buffs {
-                if !b.buffs().has(crate::bot::buffs::BUFF_SKILL, skill)
-                    && !self.cast_lately(skill, me_obj)
-                {
-                    self.cast.push((skill, me_obj, now));
-                    return Some(Order::Buff {
-                        skill,
-                        target: me_obj,
-                    });
-                }
-                if self_only {
-                    continue;
-                }
-                for &(o, _) in &mates {
+            let mut targets: Vec<u32> = std::iter::once(lead)
+                .chain(mates.iter().map(|(o, _)| *o).filter(|o| *o != lead))
+                .collect();
+            targets.push(me_obj);
+            for o in targets {
+                let mine = o == me_obj;
+                if !mine {
                     let near = b
                         .world()
                         .pos_of(o)
                         .is_some_and(|p| dist(here, p) < BUFF_REACH_M);
-                    if near
-                        && hp_share(b, o) != Some(0.0)
-                        && !b
-                            .buffs()
+                    if !near || hp_share(b, o) == Some(0.0) {
+                        continue;
+                    }
+                }
+                for &(skill, self_only) in &sup.buffs {
+                    if self_only && !mine {
+                        continue;
+                    }
+                    let has = if mine {
+                        b.buffs().has(crate::bot::buffs::BUFF_SKILL, skill)
+                    } else {
+                        b.buffs()
                             .other_has(o, crate::bot::buffs::BUFF_SKILL, skill, now)
-                        && !self.cast_lately(skill, o)
-                    {
+                    };
+                    if !has && !self.cast_lately(skill, o) {
                         self.cast.push((skill, o, now));
                         return Some(Order::Buff { skill, target: o });
                     }
                 }
             }
+        }
+        // 4b. the pure support's other heals, once the buffs are up
+        if sup.pacifist()
+            && let Some(o) = heal_now(sup.role.heal_below())
+        {
+            return Some(o);
         }
         let place = party
             .members

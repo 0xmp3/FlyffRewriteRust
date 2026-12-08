@@ -2000,8 +2000,22 @@ impl Bot {
         self.invites_answered = self.party.invites.len();
     }
 
-    /// The HP share of mover `obj` (its own from the vitals, another's from the last `Damage` or `SetPointParam` seen, of the
-    /// most HP seen of it), when known lately ([`OTHERS_HP_FRESH_FRAMES`]); `Some(0.0)` for a dead one.
+    /// Another player's maximum HP before its gear and buffs, as the client's party window computes it from the spawn
+    /// (`GetMaxOriginHitPoint`, `flyff_rules::stats::max_hp_origin`: `a = factor * L / 2`, `a * (L + 1) / 4 * (1 + sta / 50) +
+    /// sta * 10 + 80`, single precision); `None` for a mover that is no player or a job the data lacks.
+    pub fn max_hp_of(&self, obj: u32) -> Option<i32> {
+        let e = self.world.players().find(|e| e.id == obj && e.level > 0)?;
+        let factor = self.shared.job_hp_factor(e.job)?;
+        let (level, sta) = (e.level as f32, e.sta as f32);
+        let a = factor * level / 2.0;
+        let b = a * ((level + 1.0) / 4.0) * (1.0 + sta / 50.0) + sta * 10.0;
+        Some((b + 80.0) as i32)
+    }
+
+    /// The HP share of mover `obj` (its own from the vitals, another's from the last `Damage` or `SetPointParam` seen, of its
+    /// maximum: the higher of [`Bot::max_hp_of`] and the most HP seen of it), when known lately ([`OTHERS_HP_FRESH_FRAMES`]);
+    /// `Some(0.0)` for a dead one. The most seen alone made a member first seen hurt (a healer joining mid-fight) count as full
+    /// (session 46: Ringmasters that "attack and dont heal").
     pub fn hp_share_of(&self, obj: u32) -> Option<f32> {
         if obj == self.obj_id() {
             let v = &self.fight.vitals;
@@ -2012,6 +2026,7 @@ impl Bot {
             });
         }
         let (hp, most, at) = *self.fight.others_hp.get(&obj)?;
+        let most = most.max(self.max_hp_of(obj).unwrap_or(0));
         (at + OTHERS_HP_FRESH_FRAMES > self.frame() || hp == 0)
             .then_some(hp as f32 / most.max(1) as f32)
     }

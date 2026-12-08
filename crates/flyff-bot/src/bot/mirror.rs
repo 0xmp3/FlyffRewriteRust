@@ -83,6 +83,11 @@ pub struct Entity {
     pub in_sim: bool,
     /// Its level (players: from the spawn and every `SetLevel`; 0 for the rest).
     pub level: u32,
+    /// Its job (players, from the spawn; 0 for the rest).
+    pub job: u32,
+    /// Its base stamina (players, from the spawn; 0 for the rest): with the level and the job, its maximum HP
+    /// ([`super::Bot::max_hp_of`]).
+    pub sta: u32,
 }
 
 /// What happened to the world, in message order (bounded).
@@ -580,6 +585,8 @@ impl WorldMirror {
                 relays: 0,
                 in_sim: true,
                 level: player.level,
+                job: player.job,
+                sta: player.sta,
             },
         );
         self.add_mover(id, wire::KIND_PLAYER, true, obj, mover, params, &files);
@@ -625,6 +632,8 @@ impl WorldMirror {
                 relays: 0,
                 in_sim: true,
                 level: player.level,
+                job: player.job,
+                sta: player.sta,
             },
         );
         // a re-appearing object keeps its sim mover (ref/09a 6.1)
@@ -712,6 +721,8 @@ impl WorldMirror {
                 relays: 0,
                 in_sim: true,
                 level: 0,
+                job: 0,
+                sta: 0,
             },
         );
         if !known {
@@ -754,6 +765,8 @@ impl WorldMirror {
                 relays: 0,
                 in_sim: false,
                 level: 0,
+                job: 0,
+                sta: 0,
             },
         );
         self.log(WorldEventKind::Spawn(kind), id, at);
