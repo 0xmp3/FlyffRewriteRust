@@ -465,9 +465,63 @@ pub fn party_buffs(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Vec
         .collect()
 }
 
+/// Character levels per level of a practised skill ([`practised`]).
+pub const PRACTICE_LEVELS: u32 = 4;
+/// The level Heal becomes usable (v6 `propSkill.txt`, `dwReqDisLV`).
+const HEAL_LEVEL: u32 = 15;
+
+/// The support skills a Ringmaster or Full Assist (and its Assist stage) is taken to have practised at character level `level`, with
+/// the skill level each has reached: `1 + (level - the skill's level) / PRACTICE_LEVELS` (the server keeps it within the skill's
+/// maximum). A 2006 Assist levelled Heal and its cheers by casting them on itself (v6: a skill levels by use, 1 skill EXP a cast,
+/// Heal 3 -> 4 takes 138 casts); a bot casts them only when someone needs it and does not play at all out of every player's sight,
+/// so every Ringmaster of the user's world (61-70) still had the Heal 3 and Patience 4 that the prerequisites asked (session 48).
+/// The curve is Claude's call (no 2006 source gives an Assist's skill levels by character level): Heal 12 at 60, 16 at 75, 20
+/// from 91. Empty for the other archetypes (their skills level in their fights).
+pub fn practised(level: u32, a: Archetype) -> Vec<(u32, u32)> {
+    if !matches!(a, Archetype::Ringmaster | Archetype::FullAssist) {
+        return Vec::new();
+    }
+    std::iter::once((SI_ASS_HEAL_HEALING, HEAL_LEVEL))
+        .chain(ASSIST_BUFFS.iter().map(|(id, need, _)| (*id, *need)))
+        .filter(|(_, need)| *need <= level)
+        .map(|(id, need)| (id, 1 + (level - need) / PRACTICE_LEVELS))
+        .filter(|(_, to)| *to > 1)
+        .collect()
+}
+
 /// An Assist heals itself with Heal (level 15) when it has the skill and it was not refused lately.
 pub fn heal_skill(b: &Bot, refused: &Refusals) -> Option<u32> {
     (b.skills().slot_of(SI_ASS_HEAL_HEALING).is_some()
         && !refused.refused(SI_ASS_HEAL_HEALING, b.frame()))
     .then_some(SI_ASS_HEAL_HEALING)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assists_have_practised_heal_by_their_level() {
+        let heal = |level, a| {
+            practised(level, a)
+                .into_iter()
+                .find(|(id, _)| *id == SI_ASS_HEAL_HEALING)
+                .map(|(_, l)| l)
+        };
+        assert_eq!(
+            heal(15, Archetype::Ringmaster),
+            None,
+            "level 1 needs no raise"
+        );
+        assert_eq!(heal(60, Archetype::Ringmaster), Some(12));
+        assert_eq!(heal(75, Archetype::FullAssist), Some(16));
+        assert_eq!(heal(91, Archetype::Ringmaster), Some(20));
+        assert!(practised(80, Archetype::Billposter).is_empty());
+        assert!(
+            practised(60, Archetype::Ringmaster)
+                .iter()
+                .any(|(id, l)| *id == SI_ASS_HEAL_PATIENCE && *l == 11),
+            "the cheers practised too"
+        );
+    }
 }

@@ -48,6 +48,10 @@ pub const SUPPORT_HEAL_BELOW: f32 = 0.8;
 
 /// The pure support heals before buffing below this share.
 pub const URGENT_HEAL_BELOW: f32 = 0.5;
+/// The pure support also heals a member missing this share of one of its Heals, whatever its HP share (session 48: a fixed
+/// 80 % left a third of its casts unused, and a member with a large maximum, the user's high-level giants, lost a lot before
+/// it fell below 80 %). Below one whole Heal a little of it is spilled; the cast is still worth more than standing.
+pub const TOP_UP_SHARE: f32 = 0.9;
 /// A party buffer keeps its MP for heals below this share of its most seen MP.
 pub const BUFF_MP: f32 = 0.3;
 /// Members farther than this from the buffer are not buffed (it would walk off its spot).
@@ -122,6 +126,9 @@ pub struct Support {
     pub buffs: Vec<(u32, bool)>,
     /// It knows Heal at all (a Full Assist without it still fights: a vagrant, or before level 15).
     pub knows_heal: bool,
+    /// The HP one of its Heals restores ([`Bot::heal_size`]): the pure support also heals a member missing this much
+    /// ([`TOP_UP_SHARE`]).
+    pub heal_size: Option<u32>,
 }
 
 impl Support {
@@ -134,6 +141,7 @@ impl Support {
             rez: None,
             buffs: Vec::new(),
             knows_heal: false,
+            heal_size: None,
         }
     }
 
@@ -312,15 +320,25 @@ pub fn heal_watch(b: &Bot, archetype: super::names::Archetype) -> Option<HealWat
     })
 }
 
-/// The living members (and the bot itself when `with_self`) below `below` of their most seen HP, the lowest share first.
-fn to_heal(b: &Bot, mates: &[(u32, u32)], below: f32, with_self: bool) -> Vec<u32> {
+/// The living members (and the bot itself when `with_self`) below `below` of their maximum HP, or missing at least `top_up` HP,
+/// the lowest share first.
+fn to_heal(
+    b: &Bot,
+    mates: &[(u32, u32)],
+    below: f32,
+    with_self: bool,
+    top_up: Option<i32>,
+) -> Vec<u32> {
     let me = b.me().obj_id;
     let mut low: Vec<(u32, f32)> = mates
         .iter()
         .map(|(o, _)| *o)
         .chain(with_self.then_some(me))
-        .filter_map(|o| hp_share(b, o).map(|s| (o, s)))
-        .filter(|(_, s)| *s > 0.0 && *s < below)
+        .filter_map(|o| b.hp_of(o).map(|(hp, max)| (o, hp, max)))
+        .filter(|&(_, hp, max)| {
+            hp > 0 && ((hp as f32) < below * max as f32 || top_up.is_some_and(|t| max - hp >= t))
+        })
+        .map(|(o, hp, max)| (o, hp as f32 / max.max(1) as f32))
         .collect();
     low.sort_by(|a, c| a.1.total_cmp(&c.1));
     low.into_iter().map(|(o, _)| o).collect()
@@ -397,9 +415,9 @@ impl PartyMind {
         // 1. heals: the healers look after themselves too (a fighter's own HP is the solo brain's business). The pure support
         // heals here only who fell below [`URGENT_HEAL_BELOW`]; the rest waits for the leader's missing buffs (step 4b)
         let healer = sup.role == Role::Support;
-        let heal_now = |below: f32| -> Option<Order> {
+        let heal_now = |below: f32, top_up: Option<i32>| -> Option<Order> {
             let skill = sup.heal?;
-            let low = to_heal(b, &mates, below, healer);
+            let low = to_heal(b, &mates, below, healer, top_up);
             if let Some(circle) = sup.circle
                 && low.len() >= 2
             {
@@ -412,7 +430,7 @@ impl PartyMind {
         } else {
             sup.role.heal_below()
         };
-        if let Some(o) = heal_now(first_below) {
+        if let Some(o) = heal_now(first_below, None) {
             return Some(o);
         }
         let Some((lead, lead_pos)) = player_obj(b, lead_id) else {
@@ -466,6 +484,20 @@ impl PartyMind {
         {
             return Some(Order::Assist(m));
         }
+        // the pure support's other heals: below its mark, or missing a Heal's worth
+        let top_up = sup
+            .heal_size
+            .map(|h| (h as f32 * TOP_UP_SHARE) as i32)
+            .filter(|t| *t > 0);
+        // in a fight they come before the buffs (session 48: with free casting its MP never ran low, and a member between 50 and 80 %
+        // waited for ten buffs: 10.6 s without a heal, down to 0 %); between fights the leader's buffs come first (session 46: the
+        // first buff came 25 s after a hurt player's join)
+        if sup.pacifist()
+            && fight.is_some()
+            && let Some(o) = heal_now(sup.role.heal_below(), top_up)
+        {
+            return Some(o);
+        }
         // the pure support revives and buffs in a fight too; the others only between fights
         if fight.is_none() || sup.pacifist() {
             // 3. a dead member: Resurrection (once per offer: the member answers it)
@@ -512,9 +544,9 @@ impl PartyMind {
                 }
             }
         }
-        // 4b. the pure support's other heals, once the buffs are up
+        // 4b. the same heals between fights, once the buffs are up
         if sup.pacifist()
-            && let Some(o) = heal_now(sup.role.heal_below())
+            && let Some(o) = heal_now(sup.role.heal_below(), top_up)
         {
             return Some(o);
         }

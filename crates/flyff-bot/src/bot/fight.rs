@@ -146,6 +146,9 @@ pub struct Vitals {
     pub skill_points: i32,
     /// Remaining stat points (GP).
     pub gp: i32,
+    /// Base intelligence (the spawn, `SetStatLevel`, `SetState`; without gear and buffs): the size of its own heals
+    /// ([`crate::bot::Bot::heal_size`]).
+    pub int: i32,
     /// The character is dead (`MoverDeath` seen, no revival yet).
     pub dead: bool,
     /// `(level, exp)` when the character died (`None` while alive).
@@ -284,6 +287,7 @@ impl FightLog {
         }
         if let Some(p) = &m.player {
             v.level = p.level;
+            v.int = i32::try_from(p.r#int).unwrap_or(0);
         }
         if let Some(s) = m.self_.as_ref() {
             v.mp = Some(s.mp);

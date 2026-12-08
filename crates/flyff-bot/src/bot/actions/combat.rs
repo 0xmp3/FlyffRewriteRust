@@ -674,6 +674,19 @@ impl Bot {
             .is_some_and(|r| r.kind3 == flyff_common::defs::itemkind::IK3_YOYO)
     }
 
+    /// Waits until the own cast or swing on the sim is over (its `OBJSTA_ATK_ALL` bits clear: [`Bot::start_own_cast`]), at most
+    /// `max_frames`, and at least a few frames so the cast's `UseSkillNtf` has started it. A cast sent during the motion is
+    /// refused at step 20 without a word; a fixed wait longer than the motion wasted time (session 48: a party healer waited 90
+    /// frames after each Heal).
+    pub async fn wait_cast_over(&mut self, max_frames: u64) -> Result<(), BotError> {
+        let until = self.frame() + max_frames;
+        self.run_frames(CAST_MIN_GAP_FRAMES).await?;
+        while self.own_attack_state() != 0 && self.frame() < until {
+            self.run_frames(2).await?;
+        }
+        Ok(())
+    }
+
     /// The `OBJSTA_ATK_ALL` bits of the own mover in the sim (0: not attacking).
     fn own_attack_state(&self) -> u32 {
         self.world

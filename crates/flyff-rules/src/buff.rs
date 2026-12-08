@@ -45,8 +45,9 @@ impl ReferStats {
     }
 }
 
-/// One refer slot: `(DWORD)(((value / 10.0f) * stat) + (lvl * (stat / 50.0f)))` in `f32`.
-fn refer_term(value: u32, stat: u32, lvl: u32) -> u32 {
+/// One refer slot: `(DWORD)(((value / 10.0f) * stat) + (lvl * (stat / 50.0f)))` in `f32` (also the playerbots' own heal
+/// size).
+pub fn refer_term(value: u32, stat: u32, lvl: u32) -> u32 {
     (((value as f32 / 10.0_f32) * stat as f32) + (lvl as f32 * (stat as f32 / 50.0_f32))) as u32
 }
 

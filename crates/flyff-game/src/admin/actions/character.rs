@@ -69,6 +69,9 @@ pub enum CharacterEdit {
     /// Raise the prerequisites of every skill the level allows to what it needs (the playerbots, a fork addition:
     /// [`crate::skill::exp::unlock_for_level`]).
     UnlockSkills,
+    /// Raise each `(skill, level)` to at least that level, within the skill's maximum and the character's level (the playerbots'
+    /// practised support skills, a fork addition, session 48: [`crate::skill::exp::raise_to_floor`]).
+    SkillFloors(Vec<(u32, u32)>),
     /// Skills cost no MP and no FP until the next login (`DST_MP_DEC_RATE` and `DST_FP_DEC_RATE` at 100, a script source like
     /// `/speed`): the playerbots, a fork addition (the user, 2026-12-06: the mages' bolts empty the bar faster than 60 refreshers
     /// fill it; "spawn them with a lot of mp and fp").
@@ -101,6 +104,7 @@ impl CharacterEdit {
             CharacterEdit::SkillPoints(_) => "skill_points",
             CharacterEdit::ResetSkills => "skills",
             CharacterEdit::UnlockSkills => "unlock_skills",
+            CharacterEdit::SkillFloors(_) => "skill_floors",
             CharacterEdit::FreeCasting => "free_casting",
             CharacterEdit::AddExp(_) => "exp",
             CharacterEdit::ExpCeiling(_) => "exp_ceiling",
@@ -281,6 +285,17 @@ fn apply(
             }
             out.flush(ctx, who.0);
             Ok(&["skill_points"])
+        }
+        CharacterEdit::SkillFloors(floors) => {
+            let core = svc.stats.handle();
+            let mut out = Out::new();
+            if let Some(m) = ctx.worlds.player_mut(who.0) {
+                for &(skill, level) in floors {
+                    crate::skill::exp::raise_to_floor(m, &core, skill, level, &mut out);
+                }
+            }
+            out.flush(ctx, who.0);
+            Ok(&[])
         }
         CharacterEdit::UnlockSkills => {
             let core = svc.stats.handle();

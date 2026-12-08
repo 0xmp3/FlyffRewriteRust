@@ -765,6 +765,8 @@ pub enum CharacterEdit {
     ResetSkills,
     /// Raise the prerequisites of every skill the level allows (the playerbots).
     UnlockSkills,
+    /// Raise each `[skill, level]` to at least that level (the playerbots' practised support skills).
+    SkillFloors(Vec<[u32; 2]>),
     /// Skills cost no MP and FP until the next login (the playerbots).
     FreeCasting,
     /// Add EXP through the normal grant (level-ups included): the playerbots' catch-up after being out of sight.

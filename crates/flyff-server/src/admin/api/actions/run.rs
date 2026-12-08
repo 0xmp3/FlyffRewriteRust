@@ -793,6 +793,9 @@ async fn plan<G: GameLink>(env: &Env<'_, G>, action: &str, body: Value) -> ApiRe
                 WireEdit::SkillPoints(n) => edit::CharacterEdit::SkillPoints(*n),
                 WireEdit::ResetSkills => edit::CharacterEdit::ResetSkills,
                 WireEdit::UnlockSkills => edit::CharacterEdit::UnlockSkills,
+                WireEdit::SkillFloors(f) => edit::CharacterEdit::SkillFloors(
+                    f.iter().map(|[skill, level]| (*skill, *level)).collect(),
+                ),
                 WireEdit::FreeCasting => edit::CharacterEdit::FreeCasting,
                 WireEdit::AddExp(n) => edit::CharacterEdit::AddExp(*n),
                 WireEdit::ExpCeiling(c) => edit::CharacterEdit::ExpCeiling((*c > 0).then_some(*c)),

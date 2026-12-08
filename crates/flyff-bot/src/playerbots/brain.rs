@@ -875,6 +875,7 @@ pub async fn grind(
     if let Some(sa) = w.shops {
         bot_edit(b, sa, "unlock_skills").await?;
         bot_edit(b, sa, "free_casting").await?;
+        practise(b, sa, p.archetype).await?;
     }
     // the kit of its level ([`super::kit`]): looked at once at the start and at each level-up
     let mut kit_due = true;
@@ -906,6 +907,7 @@ pub async fn grind(
                 && !v.dead
             {
                 bot_edit(b, sa, "unlock_skills").await?;
+                practise(b, sa, p.archetype).await?;
             }
             if let Some(here) = b.pos() {
                 status.region = table
@@ -1435,7 +1437,7 @@ pub async fn grind(
             skill_refused.clear();
         }
         if let Some(order) = party.order(b, &seen, &sup) {
-            tracing::debug!(target: "party_trace", "{} f{}: {order:?}", b.me().name, b.frame());
+            tracing::debug!(target: "party_trace", "{} f{}: {order:?} (heal size {:?})", b.me().name, b.frame(), sup.heal_size);
             use super::party::Order;
             match order {
                 Order::Accept(leader) => {
@@ -1498,8 +1500,9 @@ pub async fn grind(
                     if r.accepted() {
                         bump(&stats.party_heals);
                         bump(&stats.skill_casts);
-                        // the cast's motion: a cast sent during it is refused without a word (session 46: every other one)
-                        b.run_frames(BUFF_GAP_FRAMES).await?;
+                        // the cast's motion: a cast sent during it is refused without a word (session 46: every other one); its
+                        // end on the own sim, not a fixed wait (session 48: 90 frames, longer than the motion)
+                        b.wait_cast_over(BUFF_GAP_FRAMES).await?;
                     } else {
                         if !r.texts.is_empty() {
                             heal_refused(b, &r.texts, skill, target, &mut skill_refused).await?;
@@ -1529,7 +1532,7 @@ pub async fn grind(
                         });
                         bump(&stats.skill_casts);
                         // the cast's motion: a cast sent during it is refused without a word
-                        b.run_frames(BUFF_GAP_FRAMES).await?;
+                        b.wait_cast_over(BUFF_GAP_FRAMES).await?;
                     } else {
                         if r.texts.is_empty() {
                             // still in a motion: again next round
@@ -1979,6 +1982,33 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
     Ok(())
 }
 
+/// The support skills a Ringmaster or Full Assist has practised by its level ([`super::skills::practised`]), raised where the bot's
+/// own are lower (one admin edit; nothing to do: no call). The bot plays on while the call waits, as [`bot_edit`].
+async fn practise(b: &mut Bot, sa: &super::shop::ShopAccess, a: Archetype) -> Result<(), BotError> {
+    let floors: Vec<(u32, u32)> = super::skills::practised(b.fight().vitals.level, a)
+        .into_iter()
+        .filter(|&(id, to)| b.skills().slot_of(id).is_some() && b.skills().level_of(id) < to)
+        .collect();
+    if floors.is_empty() {
+        return Ok(());
+    }
+    let character = b.me().id_player;
+    let call = super::jobs::skill_floors(sa.addr, &sa.token, character, &floors);
+    tokio::pin!(call);
+    for _ in 0..1500 {
+        tokio::select! {
+            r = &mut call => {
+                if let Err(e) = r {
+                    tracing::debug!(target: "playerbots", "{}: no skill floors: {e:#}", b.me().name);
+                }
+                return Ok(());
+            }
+            r = b.run_frames(4) => r?,
+        }
+    }
+    Ok(())
+}
+
 /// Grants the pieces of the bot's kit it has not got ([`super::kit::missing`]) and tops up its penya, the bot playing on while the
 /// call waits. Not when the bag has no room for them all (the next level-up asks again; the shop trips sell the old gear).
 /// Grants the shop gear of [`super::shop::catch_up_gear`] (no penya; the kit's admin grant, its own idempotency prefix).
@@ -2291,6 +2321,7 @@ pub(super) fn support(
             Vec::new()
         },
         knows_heal: b.skills().slot_of(SI_ASS_HEAL_HEALING).is_some(),
+        heal_size: b.heal_size(SI_ASS_HEAL_HEALING),
     }
 }
 

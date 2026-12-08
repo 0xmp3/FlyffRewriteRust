@@ -115,6 +115,46 @@ fn gain(m: &mut Mover, c: &StatsCore, skill: u32, out: &mut Out) {
     });
 }
 
+/// Raises `skill` of player `m` to at least `level` (the playerbots' practised support skills, a fork addition, session 48): within
+/// the skill's `dwExpertMax`, only for a skill the character has and whose `dwReqDisLV` its level reaches; EXP 0, no level-up text
+/// (`SetSkillExp`). A 2006 Assist levelled Heal and its buffs by casting them on itself; a bot casts them only when needed and
+/// does not play at all out of every player's sight, so its Heal stayed at the level the prerequisites asked (3 in every
+/// Ringmaster of the user's world, 61-70). `true` when it rose.
+pub fn raise_to_floor(m: &mut Mover, c: &StatsCore, skill: u32, level: u32, out: &mut Out) -> bool {
+    use flyff_rules::consts::NULL_ID;
+    let char_level = u32::try_from(m.mv.level).unwrap_or(0);
+    let Some(prop) = c.data.skill(skill) else {
+        return false;
+    };
+    if prop.req_dis_lv != NULL_ID && prop.req_dis_lv > char_level {
+        return false;
+    }
+    let to = level.min(prop.expert_max.max(1));
+    let Some(slot) = super::use_skill::slot_of(m, skill) else {
+        return false;
+    };
+    let Some(p) = m.player_mut() else {
+        return false;
+    };
+    let pxp = p.progression.pxp;
+    let Some(s) = p.progression.job_skills.get_mut(slot) else {
+        return false;
+    };
+    if s.level >= to {
+        return false;
+    }
+    s.level = to;
+    s.exp = 0;
+    out.to_self(pb::SetSkillExp {
+        skill_id: skill,
+        level: to,
+        exp: 0,
+        pxp,
+        level_up: false,
+    });
+    true
+}
+
 /// The playerbots' skills (a fork addition; the user, 2026-12-06: "they should unlock skills automatically ... we just grant them
 /// the skills on level"): every skill of the character's jobs that its level allows (`req_dis_lv`) gets its prerequisites
 /// (`re_skill1/2` at `re_skill_level1/2`, capped at their `expert_max`) raised to the level they need, so nothing is locked behind a

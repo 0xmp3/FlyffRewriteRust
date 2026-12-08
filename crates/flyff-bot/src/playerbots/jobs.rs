@@ -412,6 +412,37 @@ pub async fn set_exp_ceiling(
     Ok(())
 }
 
+/// Raises each `(skill, level)` of `character` to at least that level (the admin edit `skill_floors`: the practised support skills,
+/// [`super::skills::practised`]).
+pub async fn skill_floors(
+    addr: SocketAddr,
+    token: &str,
+    character: u32,
+    floors: &[(u32, u32)],
+) -> Result<()> {
+    let list: Vec<[u32; 2]> = floors.iter().map(|&(s, l)| [s, l]).collect();
+    let edit = serde_json::json!({
+        "body": { "character": character, "edit": { "skill_floors": list } },
+        "reason": { "text": "playerbot: practised support skills" },
+    });
+    let answer = admin_post(
+        addr,
+        token,
+        "/admin/api/actions/edit-character",
+        &edit,
+        &idem("skill_floors", character),
+    )
+    .await?;
+    let ok = serde_json::from_str::<serde_json::Value>(&answer)
+        .ok()
+        .and_then(|v| v.get("ok").and_then(serde_json::Value::as_u64))
+        == Some(1);
+    if !ok {
+        bail!("the skill floors were refused: {answer}");
+    }
+    Ok(())
+}
+
 /// Adds `exp` to `character` through the game's normal grant (level-ups included; the admin edit `add_exp`, as `/addexp`): the
 /// activity gating's catch-up for the time a bot was out of every player's sight ([`super::gate`]).
 pub async fn add_exp(addr: SocketAddr, token: &str, character: u32, exp: i64) -> Result<()> {

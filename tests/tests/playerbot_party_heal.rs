@@ -21,6 +21,7 @@ use flyff_bot::playerbots::band::{PartyBook, PartyRules};
 use flyff_bot::playerbots::brain::{BrainStats, Claims, HuntingMap, Status, Wits, grind};
 use flyff_bot::playerbots::hunting::{GroundUse, MADRIGAL};
 use flyff_bot::playerbots::names::{Archetype, Kind, personality};
+use flyff_bot::playerbots::shop::ShopAccess;
 use flyff_common::defs::skill::{SI_ASS_HEAL_HEALING, SI_ASS_HEAL_PATIENCE};
 use flyff_e2e::rig::{Rig, gm, run_test};
 use std::sync::Arc;
@@ -32,10 +33,18 @@ const CHEER_STICK: u32 = 8010;
 
 #[test]
 fn a_ringmaster_heals_the_player() {
-    run_test(300, run()).unwrap();
+    run_test(300, run(false)).unwrap();
 }
 
-async fn run() -> Result<()> {
+/// The same with the bot's practised support skills (session 48, [`flyff_bot::playerbots::skills::practised`]: Heal 12 at 62
+/// instead of the prerequisites' 3): its Heals must be larger.
+#[test]
+fn a_practised_ringmaster_heals_more() {
+    run_test(300, run(true)).unwrap();
+}
+
+/// `practised`: the Ringmaster plays with the admin access (its skill floors, free casting, shop trips), as in the user's world.
+async fn run(practised: bool) -> Result<()> {
     if std::env::var_os("FLYFF_PARTY_LOG").is_some() {
         use tracing_subscriber::layer::SubscriberExt;
         use tracing_subscriber::util::SubscriberInitExt;
@@ -58,6 +67,11 @@ async fn run() -> Result<()> {
     let stats = Arc::new(BrainStats::default());
     // the Ringmaster's own maximum HP (its vitals), to check the one the player computes from its spawn
     let rm_max = Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let access = ShopAccess {
+        addr: rig.addr(),
+        token: rig.server.admin_token()?,
+        table: Arc::new(rig.server.shop_table()),
+    };
     let (r2, stop2, book2, s2, max2) = (
         Arc::clone(&rig),
         Arc::clone(&stop),
@@ -66,6 +80,7 @@ async fn run() -> Result<()> {
         Arc::clone(&rm_max),
     );
     let task = tokio::spawn(async move {
+        let access = access;
         let mut b = r2.bot(1).await?;
         b.wait_until(Duration::from_secs(30), |b| b.world_ready())
             .await?;
@@ -94,7 +109,7 @@ async fn run() -> Result<()> {
             table: &table,
             crowd: &crowd,
             job_changes: false,
-            shops: None,
+            shops: practised.then_some(&access),
             party_rules: Some(PartyRules {
                 parties: &book2,
                 index: 1,
@@ -232,9 +247,11 @@ async fn run() -> Result<()> {
             break;
         }
     }
+    let eff = efficiency(&a, until - 60 * 90, until);
     let heals = stats.party_heals.load(Ordering::Relaxed);
     let assists = stats.party_assists.load(Ordering::Relaxed);
     let v = &a.fight().vitals;
+    println!("practised {practised}: {eff}");
     println!(
         "the Ringmaster's maximum HP {own}, computed {computed:?}; on {} ({}): the player hurt to {:.0} % before the join, first buff {first_buff:?} s after it, {heals_before} heals by then; \
          {kills} kills, the player's lowest HP {:.0} %, dead {}; the Ringmaster: {heals} heals, {assists} assists, {} buffs, {} kills",
@@ -269,8 +286,20 @@ async fn run() -> Result<()> {
         "the player was never hurt below 80 % ({lowest})"
     );
     ensure!(heals >= 1, "the Ringmaster never healed the player");
+    // Heal 3 with the Ringmaster's INT restores about 440; practised (Heal 12) about 640
+    let each = eff.healed as f32 / eff.heals.max(1) as f32;
     ensure!(
-        first_buff.is_some_and(|s| s < 10.0),
+        if practised {
+            each > 550.0
+        } else {
+            each < 500.0
+        },
+        "practised {practised}: {each:.0} HP a heal"
+    );
+    // with the admin access the bot's start makes its edits first (skills, free casting, the practised floors: ~2 s here)
+    let first_by = if practised { 12.0 } else { 10.0 };
+    ensure!(
+        first_buff.is_some_and(|s| s < first_by),
         "the first buff came {first_buff:?} s after the join"
     );
     ensure!(
@@ -278,4 +307,89 @@ async fn run() -> Result<()> {
         "the Ringmaster fought ({assists} assists)"
     );
     Ok(())
+}
+
+/// How well the player was kept up between frames `from` and `to`, read from its own HP messages (`SetPointParam` and the hits
+/// it took): the heals that landed (a rise of [`HEAL_MIN`] or more: the natural regeneration rises by less), their mean size,
+/// the time from falling below 80 % to the next heal, and the time spent below 50 % and below 80 %.
+#[derive(Debug, Default)]
+struct Efficiency {
+    heals: u32,
+    healed: i64,
+    /// Reaction times (seconds) from a fall below 80 % to the next heal.
+    reactions: Vec<f32>,
+    below_half_s: f32,
+    below_80_s: f32,
+    span_s: f32,
+}
+
+/// A rise of HP at least this large is a heal (the regeneration of a level-60 Blade standing is far less).
+const HEAL_MIN: i32 = 150;
+
+impl std::fmt::Display for Efficiency {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut r = self.reactions.clone();
+        r.sort_by(f32::total_cmp);
+        let med = r.get(r.len() / 2).copied().unwrap_or(f32::NAN);
+        let worst = r.last().copied().unwrap_or(f32::NAN);
+        write!(
+            f,
+            "efficiency: {} heals landed, {:.0} HP each, {:.0} HP/s healed; reaction below 80 %: median {med:.1} s, worst {worst:.1} s ({} falls); \
+             below 50 % {:.0} % of the time, below 80 % {:.0} %",
+            self.heals,
+            self.healed as f32 / self.heals.max(1) as f32,
+            self.healed as f32 / self.span_s.max(1.0),
+            r.len(),
+            100.0 * self.below_half_s / self.span_s.max(1.0),
+            100.0 * self.below_80_s / self.span_s.max(1.0),
+        )
+    }
+}
+
+fn efficiency(a: &flyff_bot::bot::Bot, from: u64, to: u64) -> Efficiency {
+    use flyff_bot::bot::fight::DST_HP;
+    let fl = a.fight();
+    let most = fl.vitals.hp_max_seen.max(1) as f32;
+    // (seq, frame, hp): every HP the player was told, in order
+    let mut line: Vec<(u64, u64, i32)> = fl
+        .pools
+        .iter()
+        .filter(|(_, f, d, _)| *d == DST_HP && (from..to).contains(f))
+        .map(|(s, f, _, v)| (*s, *f, *v))
+        .chain(
+            fl.taken
+                .iter()
+                .filter(|h| (from..to).contains(&h.frame))
+                .map(|h| (h.seq, h.frame, h.hp_after)),
+        )
+        .collect();
+    line.sort_by_key(|(s, _, _)| *s);
+    let mut e = Efficiency {
+        span_s: (to - from) as f32 / 60.0,
+        ..Default::default()
+    };
+    let mut fell_at: Option<u64> = None;
+    for w in line.windows(2) {
+        let ((_, f0, h0), (_, f1, h1)) = (w[0], w[1]);
+        let dt = (f1 - f0) as f32 / 60.0;
+        let share = h0 as f32 / most;
+        if share < 0.5 {
+            e.below_half_s += dt;
+        }
+        if share < 0.8 {
+            e.below_80_s += dt;
+            fell_at.get_or_insert(f0);
+        }
+        if h1 - h0 >= HEAL_MIN {
+            e.heals += 1;
+            e.healed += i64::from(h1 - h0);
+            if let Some(at) = fell_at.take() {
+                e.reactions.push((f1 - at) as f32 / 60.0);
+            }
+        }
+        if h1 as f32 / most >= 0.8 {
+            fell_at = None;
+        }
+    }
+    e
 }

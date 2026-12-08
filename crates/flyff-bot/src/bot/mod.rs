@@ -2053,18 +2053,28 @@ impl Bot {
     /// `Some(0.0)` for a dead one. The most seen alone made a member first seen hurt (a healer joining mid-fight) count as full
     /// (session 46: Ringmasters that "attack and dont heal").
     pub fn hp_share_of(&self, obj: u32) -> Option<f32> {
+        let (hp, max) = self.hp_of(obj)?;
+        Some(hp as f32 / max.max(1) as f32)
+    }
+
+    /// `(HP, maximum)` of mover `obj`, as [`Bot::hp_share_of`] reads them (a dead one: HP 0).
+    pub fn hp_of(&self, obj: u32) -> Option<(i32, i32)> {
         if obj == self.obj_id() {
             let v = &self.fight.vitals;
-            return Some(if v.dead {
-                0.0
-            } else {
-                v.hp? as f32 / v.hp_max_seen.max(1) as f32
-            });
+            let max = v.hp_max_seen.max(1);
+            return Some(if v.dead { (0, max) } else { (v.hp?, max) });
         }
         let (hp, most, at) = *self.fight.others_hp.get(&obj)?;
-        let most = most.max(self.max_hp_of(obj).unwrap_or(0));
-        (at + OTHERS_HP_FRESH_FRAMES > self.frame() || hp == 0)
-            .then_some(hp as f32 / most.max(1) as f32)
+        let most = most.max(self.max_hp_of(obj).unwrap_or(0)).max(1);
+        (at + OTHERS_HP_FRESH_FRAMES > self.frame() || hp == 0).then_some((hp, most))
+    }
+
+    /// The HP one cast of its own skill `skill` restores at the level it has, from its base intelligence
+    /// ([`BotShared::heal_size`]); `None` when it lacks the skill or the skill heals nothing.
+    pub fn heal_size(&self, skill: u32) -> Option<u32> {
+        self.skills.slot_of(skill)?;
+        let level = self.skills.level_of(skill).max(1);
+        self.shared.heal_size(skill, level, self.fight.vitals.int)
     }
 
     /// An invitation is waiting for an answer, the bot is in no party and breaks for it ([`Bot::set_break_on_invite`]): every walk

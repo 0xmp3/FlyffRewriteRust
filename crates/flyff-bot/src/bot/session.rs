@@ -452,11 +452,16 @@ impl ServerHandlers for Bot {
     fn on_set_stat_level(&mut self, obj_id: u32, m: pb::SetStatLevel) {
         if obj_id == self.fight.me || obj_id == 0 {
             self.fight.vitals.gp = m.remain_gp;
+            // `103`: INT
+            if m.stat_id == 103 {
+                self.fight.vitals.int = m.value;
+            }
         }
     }
 
     fn on_set_state(&mut self, _obj_id: u32, m: pb::SetState) {
         self.fight.vitals.gp = m.remain_gp;
+        self.fight.vitals.int = m.r#int;
     }
 
     fn on_damage(&mut self, obj_id: u32, m: pb::Damage) {

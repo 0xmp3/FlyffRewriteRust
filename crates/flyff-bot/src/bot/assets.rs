@@ -167,6 +167,8 @@ pub struct SkillRow {
     pub sub_define: u32,
     /// `dwReSkill1/2` with `dwReSkillLevel1/2`: the skills (and their levels) this one needs first (`NULL_ID` or 0: none).
     pub needs: [(u32, u32); 2],
+    /// `(dwReferTarget, dwReferStat, dwReferValue)` 1 and 2: what the caster's stats add (`RT_HEAL`: to a heal; `NULL_ID`: none).
+    pub refer: [(u32, u32, u32); 2],
 }
 
 /// The columns of an item prop the bot needs (`items` bundle): the stack cap and the equipment part for the
@@ -259,6 +261,9 @@ pub struct BotShared {
     /// The cool-down (ms) of each `propSkillAdd` row (`dwCooldown`, defaulted to the skill's `dwSkillReady`): the server refuses a
     /// cast within it (step 16).
     skill_cooldowns: BTreeMap<u32, u32>,
+    /// The HP a `propSkillAdd` row restores before the caster's stats (`nAdjParamVal1` of a row whose `dwDestParam1` is `DST_HP`):
+    /// Heal's base by level.
+    skill_heals: BTreeMap<u32, u32>,
     /// Each job's `factor_max_hp` (`propJob`, the `tables` bundle's `jobs`): another player's maximum HP
     /// ([`super::Bot::max_hp_of`]).
     job_hp_factors: BTreeMap<u32, f32>,
@@ -355,7 +360,8 @@ impl BotShared {
                     .collect()
             })
             .unwrap_or_default();
-        let (skills, skill_counts, skill_cooldowns) = parse_skills(&skills_doc["data"])?;
+        let (skills, skill_counts, skill_cooldowns, skill_heals) =
+            parse_skills(&skills_doc["data"])?;
         let worlds = parse_worlds(&worlds_doc["data"], &manifest)?;
         let movers = parse_movers(&movers_doc["data"], &models_doc["data"])?;
         let items = parse_items(&items_doc["data"])?;
@@ -386,6 +392,7 @@ impl BotShared {
             skills,
             skill_counts,
             skill_cooldowns,
+            skill_heals,
             job_hp_factors,
             motion_table: Arc::new(motion_table),
             motions: Arc::new(motions),
@@ -435,6 +442,25 @@ impl BotShared {
             .and_then(|idx| self.skill_cooldowns.get(&idx).copied())
             .filter(|ms| *ms != u32::MAX)
             .unwrap_or(0)
+    }
+
+    /// The HP skill `id` at `level` restores when a caster of intelligence `int` casts it (`ApplyParam`'s `DST_HP` branch: the
+    /// row's `nAdjParamVal1` plus the `RT_HEAL` refer terms, [`flyff_rules::buff::refer_term`]; only INT counted); `None` for a
+    /// skill that heals nothing.
+    pub fn heal_size(&self, id: u32, level: u32, int: i32) -> Option<u32> {
+        use flyff_common::defs::attribute::{DST_INT, RT_HEAL};
+        let base = self
+            .add_row(id, level)
+            .and_then(|i| self.skill_heals.get(&i))?;
+        let s = self.skills.get(&id)?;
+        let int = u32::try_from(int).unwrap_or(0);
+        let refer: u32 = s
+            .refer
+            .iter()
+            .filter(|(target, stat, _)| *target == RT_HEAL && *stat == DST_INT)
+            .map(|(_, _, value)| flyff_rules::buff::refer_term(*value, int, level))
+            .sum();
+        Some(base.saturating_add(refer))
     }
 
     /// The `propSkillAdd` row of skill `id` at `level` (the browser's `addSkillIndex`).
@@ -608,6 +634,7 @@ fn parse_skills(
     BTreeMap<u32, SkillRow>,
     BTreeMap<u32, i32>,
     BTreeMap<u32, u32>,
+    BTreeMap<u32, u32>,
 )> {
     let table = Table::parse(&doc["skills"])?;
     let c = |n: &str| table.col(n);
@@ -622,6 +649,14 @@ fn parse_skills(
         c("re_skill1").ok().zip(c("re_skill_level1").ok()),
         c("re_skill2").ok().zip(c("re_skill_level2").ok()),
     ];
+    // what the caster's stats add (an older bundle without them: nothing)
+    let refer_cols = [1, 2].map(|i| {
+        let col = |n: &str| c(&format!("{n}{i}")).ok();
+        col("refer_target")
+            .zip(col("refer_stat"))
+            .zip(col("refer_value"))
+            .map(|((t, s), v)| (t, s, v))
+    });
     let mut skills = BTreeMap::new();
     for r in table.rows() {
         let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
@@ -631,16 +666,31 @@ fn parse_skills(
             use_motion: u32_of(g(motion)),
             sub_define: u32_of(g(sub)),
             needs: need_cols.map(|n| n.map_or((0, 0), |(s, l)| (u32_of(g(s)), u32_of(g(l))))),
+            refer: refer_cols.map(|n| {
+                n.map_or((u32::MAX, 0, 0), |(t, s, v)| {
+                    (u32_of(g(t)), u32_of(g(s)), u32_of(g(v)))
+                })
+            }),
         };
         skills.insert(row.id, row);
     }
     let levels = Table::parse(&doc["levels"])?;
     let (lid, count) = (levels.col("id")?, levels.col("skill_count")?);
     let cool = levels.col("cooldown").ok();
+    let heal_cols = levels
+        .col("dest_param")
+        .ok()
+        .zip(levels.col("adj_param_val").ok());
     let mut counts = BTreeMap::new();
     let mut cooldowns = BTreeMap::new();
+    let mut heals = BTreeMap::new();
     for r in levels.rows() {
         let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
+        if let Some((dest, adj)) = heal_cols
+            && u32_of(&g(dest)[0]) == flyff_common::defs::attribute::DST_HP
+        {
+            heals.insert(u32_of(g(lid)), u32_of(&g(adj)[0]));
+        }
         if let Some(c) = cool {
             cooldowns.insert(u32_of(g(lid)), u32_of(g(c)));
         }
@@ -652,7 +702,7 @@ fn parse_skills(
                 .unwrap_or(0),
         );
     }
-    Ok((skills, counts, cooldowns))
+    Ok((skills, counts, cooldowns, heals))
 }
 
 fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {
