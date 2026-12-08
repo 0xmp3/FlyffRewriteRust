@@ -369,10 +369,16 @@ function registerVendor(fc: FeatureContext): VendorFeature {
   ): boolean => {
     const price = parsePrice(priceText);
     if (price < 1 || quantity < 1) return false;
-    // before v8 (`gameplay.game_version`) the price is at most 1000 x the NPC price (`WndRegVend.cpp`, `TID_GAME_LIMITSELL`)
+    // before v8 (`gameplay.game_version`) the price is at most 1000 x the NPC price (`WndRegVend.cpp`, `TID_GAME_LIMITSELL`);
+    // `gameplay.vendor_price_cap = false` lifts it (a custom addition)
     const goodId = inv()?.item(objId)?.itemId;
     const goodProp = goodId === undefined ? undefined : ctx.data?.item(goodId);
-    if (ctx.features.gameplay.game_version < 8 && goodProp && price > goodProp.cost * 1000) {
+    if (
+      ctx.features.gameplay.game_version < 8 &&
+      ctx.features.gameplay.vendor_price_cap &&
+      goodProp &&
+      price > goodProp.cost * 1000
+    ) {
       box(TID_GAME_LIMITSELL, fullUi(ctx)?.vendor.sell() ?? undefined);
       return false;
     }

@@ -210,8 +210,8 @@ pub fn stock(
     price_cap: bool,
 ) -> Stock {
     // before v8 a stall price is at most 1000 x the NPC price (`flyff_rules::early::vendor_price_allowed`): the cash-shop goods
-    // (4 penya in the 2006 data) cannot be sold for millions, so such a shop sells dice and cards (session 50, the user's
-    // decision pending)
+    // (4 penya in the 2006 data) cannot be sold for millions, so such a shop sells dice and cards; `gameplay.vendor_price_cap =
+    // false` lifts the cap (the user, 2026-12-09)
     let spec = ShopSpec {
         kind: if price_cap && s.kind == ShopKind::Cash {
             ShopKind::Materials

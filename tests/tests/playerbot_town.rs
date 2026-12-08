@@ -613,3 +613,178 @@ async fn shops() -> Result<()> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// `gameplay.vendor_price_cap = false` (the user's toggle, 2026-12-09): a cash shop opens with pets, fashion and cash-shop goods at
+/// their millions (with the 2006 cap every good was refused), and a player buys one. Twenty shop bots, so that a cash shop (the
+/// ninth shop of a town) stands in Flaris.
+#[test]
+fn cash_shops_without_the_price_cap() {
+    run_test(300, cash()).unwrap();
+}
+
+async fn cash() -> Result<()> {
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+        o.config_overrides.push((
+            "gameplay.vendor_price_cap".to_owned(),
+            toml::Value::Boolean(false),
+        ));
+    })
+    .await?;
+    let dir = std::env::temp_dir().join(format!("flyff-town-cash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, _) = rig.server.towns_laid_out(&dir);
+    let flaris = towns[0].anchor;
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", flaris.x, flaris.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let shops = 20;
+    let roster = Roster {
+        hunters: 0,
+        idlers: 0,
+        buffers: 0,
+        shops,
+    };
+    let cash_slot = (0..shops)
+        .find(|s| {
+            flyff_bot::playerbots::town::shop_spec(&roster, &towns, *s).is_some_and(|sp| {
+                sp.kind == flyff_bot::playerbots::market::ShopKind::Cash
+                    && flyff_bot::playerbots::town::stall_of(&roster, &towns, *s)
+                        .is_some_and(|(t, _)| t == 0)
+            })
+        })
+        .expect("a cash shop in Flaris");
+    let ops = rig.server.admin_ops();
+    let h = Host::start(HostConfig {
+        addr: rig.addr(),
+        admin_token: rig.server.admin_token()?,
+        count: 0,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 2,
+        table: Arc::new(rig.server.hunting_table()),
+        personalities: Vec::new(),
+        shops: Arc::new(rig.server.shop_table()),
+        min_level: 0,
+        level_spread: 0,
+        band: 3,
+        start_gold: 1_000_000,
+        kit_level: 0,
+        fashion: false,
+        party_chatter: 0,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 300.0,
+            logout_after: Duration::from_secs(5),
+        },
+        watch: Some(flyff_server::playerbots::watch(Arc::clone(&ops))),
+        catch_up: Arc::new(Vec::new()),
+        exp_next: Arc::new(rig.server.exp_next()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
+        desk: None,
+        friend_presence: Default::default(),
+        town: TownBots {
+            idlers: 0,
+            buffers: 0,
+            shops,
+            penya_rate: 10.0,
+            price_cap: false,
+            towns: towns.clone(),
+        },
+    })?;
+    let s = Arc::clone(&h.stats);
+    let online = |i: u32| s.roster().into_iter().any(|(j, e)| j == i && e.online);
+    wait(120, "the cash shop bot online", || online(cash_slot)).await?;
+    let name = s
+        .roster()
+        .into_iter()
+        .find(|(j, _)| *j == cash_slot)
+        .map(|(_, e)| e.name)
+        .unwrap();
+    // walk to it (the stall must be in view) and find its stall among those in view
+    let (_, k) = flyff_bot::playerbots::town::stall_of(&roster, &towns, cash_slot).unwrap();
+    let stall = towns[0].layout.stalls[k];
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", stall.x, stall.z + 3.0),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let vendor = a
+        .wait_until(Duration::from_secs(60), |b| {
+            b.player_named(&name)
+                .is_some_and(|p| b.vendors_in_view().iter().any(|(v, _)| *v == p.obj))
+        })
+        .await
+        .map(|_| a.player_named(&name).unwrap().obj);
+    if vendor.is_err() {
+        println!(
+            "stalls in view {:?}; failures {:?}",
+            a.vendors_in_view(),
+            s.failure_log.lock().unwrap()
+        );
+    }
+    let vendor = vendor?;
+    let visit = a
+        .vendor_visit(vendor)
+        .await?
+        .expect("no answer from the cash shop");
+    let shared = Arc::clone(&a.shared);
+    let iname = |id: u32| shared.item(id).map_or(format!("#{id}"), |r| r.name.clone());
+    for e in &visit.entries {
+        println!("    {} x{} @ {}", iname(e.item.item_id), e.count, e.price);
+    }
+    ensure!(
+        visit
+            .entries
+            .iter()
+            .filter(|e| e.price >= 25_000_000)
+            .count()
+            >= 3,
+        "no cash-shop goods at their millions"
+    );
+    // a player buys the cheapest good of 25m or more
+    let e = visit
+        .entries
+        .iter()
+        .filter(|e| e.price >= 25_000_000)
+        .min_by_key(|e| e.price)
+        .unwrap()
+        .clone();
+    gm(&mut a, "getgold 200000000", 30).await?;
+    let r = a.vendor_buy(vendor, e.slot, e.item.item_id, 1).await?;
+    println!(
+        "bought {} for {}: wallet {:?}, count {:?}",
+        iname(e.item.item_id),
+        e.price,
+        r.wallet,
+        r.count
+    );
+    ensure!(r.count.1 > r.count.0, "nothing bought");
+    ensure!(
+        r.wallet.0 - r.wallet.1 == i64::from(e.price),
+        "paid {:?}",
+        r.wallet
+    );
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

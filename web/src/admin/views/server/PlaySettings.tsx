@@ -158,6 +158,12 @@ const GROUPS: readonly Group[] = [
       { key: 'rates.monster_exp', label: 'Monster EXP', kind: 'float', hint: '1 = the original' },
       { key: 'rates.item_drop', label: 'Item drops', kind: 'float' },
       { key: 'rates.gold_drop', label: 'Penya drops', kind: 'float' },
+      {
+        key: 'gameplay.vendor_price_cap',
+        label: 'Private shop price cap (2006)',
+        kind: 'bool',
+        hint: "on = a stall price is at most 1000 x the NPC price, as in 2006 (cash-shop goods sell for 4,000 at most); off = no cap: the shop bots' cash shops sell pets and fashion from 25m",
+      },
     ],
   },
   {

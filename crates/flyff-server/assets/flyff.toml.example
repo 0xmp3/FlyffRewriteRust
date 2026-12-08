@@ -722,6 +722,12 @@
 ## then karma back); false = no offer, a running trial ends at the next login without the karma
 ## Legacy: new (v5 RECOVERCHAO_MODE). Owner: doc 17. Restart required.
 # karma_trial = true
+## before v8 only: a private shop price is at most 1000 x the item's NPC price (the 2006 rule:
+## cash-shop goods, 4 penya in the data, sell for 4,000 at most); false lifts it (a custom
+## addition, the user 2026-12-09: the shop bots' cash shops at 25m and up, players may sell such
+## goods too)
+## Legacy: v5 WndRegVend.cpp / DPSrvr (dwCost * 1000). Owner: doc 19. Restart required.
+# vendor_price_cap = true
 ## magic skills cast as in v5: the first casting motion, then half of the data's value (which is
 ## not divided by 4 as from v9 on); no casting bar for spells
 ## Legacy: new (v5 ActionMoverState.cpp:640-648). Owner: doc 31. Restart required.
@@ -1208,6 +1214,25 @@
 ## web.api_per_ip_*).
 ## Values: 0..=5000. Owner: doc 60. Restart required.
 # count = 0
+## Town idlers (a custom addition, notes/playerbots-town.md): playerbots that live in Flaris, Saint
+## Morning and Darkon instead of hunting (Flaris the most), of every level the town fits (Flaris
+## 5-120, Saint Morning 20-120, Darkon 45-120). Accounts account_prefix + 6000 and up; gated like
+## the hunters (online while a real player is near their town).
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# town_idlers = 0
+## Buff sellers (a custom addition, notes/playerbots-town.md): Full Assists and Ringmasters of
+## level 45 to 105, spread evenly, that live in the towns and sell their buffs by trade. Accounts
+## account_prefix + 7000 and up; gated like the hunters.
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# town_buffers = 0
+## Shop bots (a custom addition, notes/playerbots-town.md): playerbots behind a private stall on
+## the squares of Flaris (48 stalls), Saint Morning and Darkon (20 each; the spots in
+## data/playerbots-towns.json). Each shop has a kind (gear, drops and rares, dice and cards,
+## cash-shop goods, supplies) and a level band, the same at every visit; prices are tuned for
+## rates.gold_drop 10 and follow it; sold goods come back every 2 hours. Accounts account_prefix +
+## 8000 and up; gated like the hunters (online while a real player is near).
+## Values: 0..=1000. Owner: doc 60. Restart required.
+# town_shops = 0
 ## Account names of the playerbots: this prefix and four digits.
 ## Values: not empty. Owner: doc 60. Restart required.
 # account_prefix = "pbot"

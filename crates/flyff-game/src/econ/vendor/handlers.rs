@@ -136,7 +136,11 @@ pub fn on_register(
     }
     let num = u16::try_from(msg.num.min(i32::from(it.count)).max(1)).unwrap_or(1);
     // before v8 the price is at most 1000 x the NPC price (refused without a message; the client says so)
-    if early && !flyff_rules::early::vendor_price_allowed(cost, prop.cost) {
+    // `gameplay.vendor_price_cap = false` lifts it (a custom addition, the user 2026-12-09)
+    if early
+        && ctx.cfg.rules.gameplay.vendor_price_cap
+        && !flyff_rules::early::vendor_price_allowed(cost, prop.cost)
+    {
         return;
     }
     // VR-019: the legacy client's total rule, enforced by the server
