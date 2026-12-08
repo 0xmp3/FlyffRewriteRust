@@ -395,6 +395,7 @@ pub fn missing_buffs(
         .filter(|(id, need, weapon)| {
             *need <= level
                 && b.skills().slot_of(*id).is_some()
+                && prerequisites_met(b, *id)
                 // a buff of the weapon in hand; one of another weapon only when the bot does not fight with that kind (the
                 // Billposter's stick): a mastery goes when its weapon is put away, so a Knight with a sword and an axe swapped back
                 // and forth and kept neither (the user, 2026-12-07)
@@ -407,6 +408,54 @@ pub fn missing_buffs(
                 && !refused.refused(*id, now)
         })
         .map(|(id, _, weapon)| (*id, *weapon))
+        .collect()
+}
+
+/// The bot has the skills (at their levels) that skill `id` needs first (the data's `dwReSkill1/2`; the server refuses the cast
+/// at step 14 otherwise, with a plain text the bot does not read as a reason: a party buffer cast Patience 146 times, session 46).
+pub fn prerequisites_met(b: &Bot, id: u32) -> bool {
+    b.shared.skill(id).is_none_or(|row| {
+        row.needs.iter().all(|&(need, level)| {
+            need == 0 || need == crate::bot::skills::NULL_ID || b.skills().level_of(need) >= level
+        })
+    })
+}
+
+/// Skill `id` if the bot has it and it was not refused lately (Resurrection, Circle Healing: the party's support skills).
+pub fn known(b: &Bot, id: u32, refused: &Refusals) -> Option<u32> {
+    (b.skills().slot_of(id).is_some()
+        && prerequisites_met(b, id)
+        && !refused.refused(id, b.frame()))
+    .then_some(id)
+}
+
+/// The buffs of `a`'s list that work only on the caster (v6 `dwExeTarget` `EXT_SELFCHGPARAMET` / `EXT_OBJCHGPARAMET`): Prevention
+/// and Stonehand. The rest of the Assists' list is `EXT_ANOTHERWITH`, for any member (the January 2006 `propSkill.txt`).
+pub fn self_only(id: u32) -> bool {
+    matches!(id, SI_ASS_HEAL_PREVENTION | SI_ASS_CHEER_STONEHAND)
+}
+
+/// The buffs a party Assist (Ringmaster, Full Assist) casts on its members and itself (session 46): of its list, those it has the
+/// level and the skill for, whose weapon is in hand (no swap for a party buff: these fight with the stick), not refused lately. The
+/// `bool` says the buff is for the caster only ([`self_only`]).
+pub fn party_buffs(b: &Bot, level: u32, a: Archetype, refused: &Refusals) -> Vec<(u32, bool)> {
+    if !matches!(a, Archetype::Ringmaster | Archetype::FullAssist)
+        || u32::try_from(b.skills().job).unwrap_or(JOB_VAGRANT) == JOB_VAGRANT
+    {
+        return Vec::new();
+    }
+    let held = super::gear::held_kind3(b);
+    let now = b.frame();
+    buffs_of(a)
+        .iter()
+        .filter(|(id, need, weapon)| {
+            *need <= level
+                && b.skills().slot_of(*id).is_some()
+                && prerequisites_met(b, *id)
+                && weapon.is_none_or(|w| held == Some(w))
+                && !refused.refused(*id, now)
+        })
+        .map(|(id, _, _)| (*id, self_only(*id)))
         .collect()
 }
 

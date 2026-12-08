@@ -165,6 +165,8 @@ pub struct SkillRow {
     pub use_motion: u32,
     /// `dwSubDefine`: the first `propSkillAdd` row.
     pub sub_define: u32,
+    /// `dwReSkill1/2` with `dwReSkillLevel1/2`: the skills (and their levels) this one needs first (`NULL_ID` or 0: none).
+    pub needs: [(u32, u32); 2],
 }
 
 /// The columns of an item prop the bot needs (`items` bundle): the stack cap and the equipment part for the
@@ -572,6 +574,11 @@ fn parse_skills(doc: &Value) -> Result<(BTreeMap<u32, SkillRow>, BTreeMap<u32, i
         c("use_motion")?,
         c("sub_define")?,
     );
+    // the prerequisites (an older bundle without them: none)
+    let need_cols = [
+        c("re_skill1").ok().zip(c("re_skill_level1").ok()),
+        c("re_skill2").ok().zip(c("re_skill_level2").ok()),
+    ];
     let mut skills = BTreeMap::new();
     for r in table.rows() {
         let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
@@ -580,6 +587,7 @@ fn parse_skills(doc: &Value) -> Result<(BTreeMap<u32, SkillRow>, BTreeMap<u32, i
             skill_type: u32_of(g(kind)),
             use_motion: u32_of(g(motion)),
             sub_define: u32_of(g(sub)),
+            needs: need_cols.map(|n| n.map_or((0, 0), |(s, l)| (u32_of(g(s)), u32_of(g(l))))),
         };
         skills.insert(row.id, row);
     }

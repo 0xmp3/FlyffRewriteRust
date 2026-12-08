@@ -8,7 +8,11 @@
 //! 1. a bot below the player jumps to the player's level when it joins;
 //! 2. one bot up to [`HELPER_ABOVE`] levels above the player may join (one such helper per party, [`Helpers`]);
 //! 3. a bot more than that above declines;
-//! 4. a bot of [`SECOND_JOB_LEVEL`] or more declines a player below it (the second job).
+//! 4. a bot of [`SECOND_JOB_LEVEL`] or more declines a player below it (the second job);
+//! 5. **willingness** (session 46, agreed with the user 2026-12-08): a bot declines a party that already has
+//!    [`bots_welcome`] bots for the player's level, so a low player cannot let a full party of bots do the work. The user's
+//!    worry: "a player can then just party up with 8 bots and make them do all the work". Kept basic on purpose: the size and the
+//!    player's level are its only inputs today; fame and karma come with the story (`notes/balancing.md`, "Reputation").
 //!
 //! While in the party its ceiling follows the player's level ([`party_ceiling`]: one above it, a helper's five); when it leaves,
 //! the level it reached is its new home.
@@ -21,7 +25,7 @@
 //! [`HostConfig::band`]: super::HostConfig::band
 //! [`SECOND_JOB_LEVEL`]: super::jobs::SECOND_JOB_LEVEL
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// `bots.level_band`'s default: the ceiling lies this many levels above the home level.
@@ -40,6 +44,8 @@ pub enum Why {
     HelperTaken,
     /// At the second job level or above, the player below it (rule 4).
     SecondJob,
+    /// The party has as many bots as the player's level allows (rule 5, [`bots_welcome`]).
+    Crowded,
 }
 
 /// The bot's answer to an invitation.
@@ -56,10 +62,24 @@ pub enum Answer {
     Decline(Why),
 }
 
+/// How many bots a player of level `player` gets in a party (rule 5): two below 30, three below 60, four below 105, then a full
+/// party (the leader and seven). Claude's numbers (session 46), the user's "not until you're 105+" for the full party; tune here.
+pub fn bots_welcome(player: u32) -> usize {
+    match player {
+        0..30 => 2,
+        30..60 => 3,
+        60..105 => 4,
+        _ => 7,
+    }
+}
+
 /// The answer of a bot of level `bot` to a player of level `player`; `helper_free`: no other bot above the player is in that
-/// party.
-pub fn answer(bot: u32, player: u32, helper_free: bool) -> Answer {
+/// party; `bots_in`: the bots in it already.
+pub fn answer(bot: u32, player: u32, helper_free: bool, bots_in: usize) -> Answer {
     let second = super::jobs::SECOND_JOB_LEVEL;
+    if bots_in >= bots_welcome(player) {
+        return Answer::Decline(Why::Crowded);
+    }
     if bot >= second && player < second {
         return Answer::Decline(Why::SecondJob);
     }
@@ -95,6 +115,11 @@ pub fn decline_line(why: Why, seed: u32) -> &'static str {
             "party already has a helper, gl tho",
         ],
         Why::SecondJob => &["sry i only party 60+", "need 2nd job lvl for my party sry"],
+        Why::Crowded => &[
+            "ur party is big enough already lol",
+            "nah too many ppl, exp would suck",
+            "pt's full enough sry, gl",
+        ],
     };
     lines[seed as usize % lines.len()]
 }
@@ -128,43 +153,82 @@ pub fn home_level(known: u32, start: u32, level: u32, band: u32) -> u32 {
     }
 }
 
-/// The helpers of the parties: the one bot above the player's level in each, by leader (rule 2).
+/// The bots in each player's party, by leader: who is in it (rule 5) and its one helper (rule 2).
 #[derive(Debug, Default)]
-pub struct Helpers(Mutex<HashMap<u32, u32>>);
+pub struct PartyBook(Mutex<BTreeMap<u32, Booked>>);
 
-impl Helpers {
+/// One party in the book.
+#[derive(Debug, Default)]
+struct Booked {
+    /// The bots in it.
+    bots: Vec<u32>,
+    /// The bot above the player's level.
+    helper: Option<u32>,
+}
+
+impl PartyBook {
     /// Bot `bot` becomes the helper of `leader`'s party; `false` when another bot is it.
     pub fn claim(&self, leader: u32, bot: u32) -> bool {
         let Ok(mut m) = self.0.lock() else {
             return false;
         };
-        match m.get(&leader) {
-            Some(b) => *b == bot,
+        let e = m.entry(leader).or_default();
+        match e.helper {
+            Some(b) => b == bot,
             None => {
-                m.insert(leader, bot);
+                e.helper = Some(bot);
                 true
             }
         }
     }
 
-    /// Bot `bot` is nobody's helper any more.
+    /// Bot `bot` joined `leader`'s party.
+    pub fn join(&self, leader: u32, bot: u32) {
+        if let Ok(mut m) = self.0.lock() {
+            for e in m.values_mut() {
+                e.bots.retain(|b| *b != bot);
+            }
+            let e = m.entry(leader).or_default();
+            if !e.bots.contains(&bot) {
+                e.bots.push(bot);
+            }
+        }
+    }
+
+    /// The bots in `leader`'s party other than `bot`.
+    pub fn bots_with(&self, leader: u32, bot: u32) -> usize {
+        self.0.lock().map_or(0, |m| {
+            m.get(&leader)
+                .map_or(0, |e| e.bots.iter().filter(|b| **b != bot).count())
+        })
+    }
+
+    /// Bot `bot` left its party (or logged out): neither member nor helper any more.
     pub fn release(&self, bot: u32) {
         if let Ok(mut m) = self.0.lock() {
-            m.retain(|_, b| *b != bot);
+            for e in m.values_mut() {
+                e.bots.retain(|b| *b != bot);
+                if e.helper == Some(bot) {
+                    e.helper = None;
+                }
+            }
+            m.retain(|_, e| !e.bots.is_empty() || e.helper.is_some());
         }
     }
 
     /// Bot `bot` is a helper.
     pub fn is_helper(&self, bot: u32) -> bool {
-        self.0.lock().is_ok_and(|m| m.values().any(|b| *b == bot))
+        self.0
+            .lock()
+            .is_ok_and(|m| m.values().any(|e| e.helper == Some(bot)))
     }
 }
 
 /// What the brain needs to answer invitations by the rules: the helpers, and the bot's own number.
 #[derive(Debug, Clone, Copy)]
 pub struct PartyRules<'a> {
-    /// The helpers of all parties.
-    pub helpers: &'a Helpers,
+    /// The bots of all parties.
+    pub parties: &'a PartyBook,
     /// The bot's index.
     pub index: u32,
 }
@@ -177,7 +241,7 @@ mod tests {
     fn the_invite_rules() {
         // 1: below the player: joins and jumps
         assert_eq!(
-            answer(3, 20, true),
+            answer(3, 20, true, 0),
             Answer::Join {
                 jump_to: Some(20),
                 helper: false
@@ -185,7 +249,7 @@ mod tests {
         );
         // the same level: joins, no jump
         assert_eq!(
-            answer(20, 20, false),
+            answer(20, 20, false, 0),
             Answer::Join {
                 jump_to: None,
                 helper: false
@@ -193,20 +257,20 @@ mod tests {
         );
         // 2: up to 5 above: the first is the helper, a second declines
         assert_eq!(
-            answer(25, 20, true),
+            answer(25, 20, true, 0),
             Answer::Join {
                 jump_to: None,
                 helper: true
             }
         );
-        assert_eq!(answer(21, 20, false), Answer::Decline(Why::HelperTaken));
+        assert_eq!(answer(21, 20, false, 0), Answer::Decline(Why::HelperTaken));
         // 3: more than 5 above
-        assert_eq!(answer(26, 20, true), Answer::Decline(Why::TooHigh));
+        assert_eq!(answer(26, 20, true, 0), Answer::Decline(Why::TooHigh));
         // 4: 60+ never with a player below 60, even 1 level apart; a player at 60 is fine
-        assert_eq!(answer(60, 59, true), Answer::Decline(Why::SecondJob));
-        assert_eq!(answer(61, 59, true), Answer::Decline(Why::SecondJob));
+        assert_eq!(answer(60, 59, true, 0), Answer::Decline(Why::SecondJob));
+        assert_eq!(answer(61, 59, true, 0), Answer::Decline(Why::SecondJob));
         assert_eq!(
-            answer(62, 60, true),
+            answer(62, 60, true, 0),
             Answer::Join {
                 jump_to: None,
                 helper: true
@@ -214,14 +278,14 @@ mod tests {
         );
         // a bot below 60 jumps past the second job level with the player
         assert_eq!(
-            answer(50, 70, true),
+            answer(50, 70, true, 0),
             Answer::Join {
                 jump_to: Some(70),
                 helper: false
             }
         );
         // the decline lines exist for each reason
-        for w in [Why::TooHigh, Why::HelperTaken, Why::SecondJob] {
+        for w in [Why::TooHigh, Why::HelperTaken, Why::SecondJob, Why::Crowded] {
             assert!(!decline_line(w, 7).is_empty());
         }
     }
@@ -247,7 +311,7 @@ mod tests {
 
     #[test]
     fn one_helper_a_party() {
-        let h = Helpers::default();
+        let h = PartyBook::default();
         assert!(h.claim(100, 1));
         assert!(h.claim(100, 1));
         assert!(!h.claim(100, 2));
@@ -256,5 +320,27 @@ mod tests {
         h.release(1);
         assert!(!h.is_helper(1));
         assert!(h.claim(100, 2));
+    }
+
+    #[test]
+    fn willingness_by_party_size() {
+        // a level-20 player: two bots, the third declines; at 105 a full party
+        assert!(matches!(answer(20, 20, true, 1), Answer::Join { .. }));
+        assert_eq!(answer(20, 20, true, 2), Answer::Decline(Why::Crowded));
+        assert!(matches!(answer(40, 40, true, 2), Answer::Join { .. }));
+        assert_eq!(answer(40, 40, true, 3), Answer::Decline(Why::Crowded));
+        assert_eq!(answer(80, 80, true, 4), Answer::Decline(Why::Crowded));
+        assert!(matches!(answer(105, 105, true, 6), Answer::Join { .. }));
+        // the book counts the others, a bot moves between parties, a release frees its place
+        let book = PartyBook::default();
+        book.join(100, 1);
+        book.join(100, 2);
+        assert_eq!(book.bots_with(100, 3), 2);
+        assert_eq!(book.bots_with(100, 1), 1);
+        book.join(200, 2);
+        assert_eq!(book.bots_with(100, 3), 1);
+        book.release(1);
+        assert_eq!(book.bots_with(100, 3), 0);
+        assert_eq!(book.bots_with(200, 3), 1);
     }
 }

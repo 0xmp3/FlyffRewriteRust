@@ -372,6 +372,9 @@ impl FightLog {
             v.revival_requested = false;
             v.hp = Some(0);
             v.hp_frame = frame;
+        } else if obj_id != 0 {
+            // another mover died: its HP is 0 until it revives (a party Assist's Resurrection, session 46)
+            self.note_hp(obj_id, 0, frame);
         }
     }
 
@@ -379,6 +382,8 @@ impl FightLog {
     pub fn on_revival(&mut self, obj_id: u32, lodestar: bool, frame: u64) {
         let seq = self.next();
         if obj_id != self.me || self.me == 0 {
+            // another mover is alive again: its HP of 0 is stale (a party Assist would revive it twice)
+            self.others_hp.remove(&obj_id);
             return;
         }
         push_capped(
@@ -582,6 +587,7 @@ impl FightLog {
     /// `DelObj`.
     pub fn on_del_obj(&mut self, obj_id: u32, frame: u64) {
         let seq = self.next();
+        self.others_hp.remove(&obj_id);
         push_capped(&mut self.deleted, (seq, frame, obj_id));
     }
 

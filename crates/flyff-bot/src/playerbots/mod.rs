@@ -126,7 +126,7 @@ pub struct HostStats {
     /// Every bot that has had a character: by index.
     pub roster: std::sync::Mutex<BTreeMap<u32, RosterEntry>>,
     /// The one bot above the player's level in each party ([`band`], rule 2).
-    pub helpers: band::Helpers,
+    pub parties: band::PartyBook,
 }
 
 /// One bot as the host last saw it.
@@ -867,7 +867,7 @@ async fn session_once(
             kit_level: cfg.kit_level,
             fashion: cfg.fashion,
             party_rules: (cfg.band > 0).then_some(band::PartyRules {
-                helpers: &stats.helpers,
+                parties: &stats.parties,
                 index: i,
             }),
         };
@@ -946,7 +946,7 @@ async fn session_once(
         }
     };
     stats.online.fetch_sub(1, Ordering::Relaxed);
-    stats.helpers.release(i);
+    stats.parties.release(i);
     stats.set(i, |e| e.online = false);
     g.online.store(false, Ordering::Relaxed);
     g.level.store(b.fight().vitals.level, Ordering::Relaxed);
@@ -974,12 +974,12 @@ fn follow_band(
     let was = g.party_leader.swap(lead, Ordering::Relaxed);
     if was != 0 && lead == 0 {
         g.home_level.store(st.level.max(1), Ordering::Relaxed);
-        stats.helpers.release(i);
+        stats.parties.release(i);
         tracing::info!(target: "playerbots", "bot {i} left its party at level {}: its new home level", st.level);
     }
     let want = if lead != 0 {
         st.leader_level
-            .map(|l| band::party_ceiling(l, stats.helpers.is_helper(i)))
+            .map(|l| band::party_ceiling(l, stats.parties.is_helper(i)))
     } else {
         band::ceiling(g.home_level.load(Ordering::Relaxed), cfg.band)
     };

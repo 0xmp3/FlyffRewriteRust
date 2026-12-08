@@ -2,10 +2,19 @@
 //! and plays **with** the player instead of on its own. The solo brain keeps what every player does anyway (fighting back,
 //! looting, eating, resting, stat points, gear); party mode replaces the rest:
 //!
-//! * an Assist heals a member in view whose HP fell below [`HEAL_BELOW`] of the most it was seen with (before anything else);
-//! * the bot attacks what the leader attacks, or what attacks the leader;
-//! * else it follows the leader to a spot of its own around it ([`slot`]: followers do not stand on each other);
-//! * no ground of its own, no shop trips.
+//! * an Assist heals a member in view whose HP fell below its [`Role`]'s line of the most it was seen with (before anything
+//!   else); Circle Healing when two or more are low;
+//! * the bot attacks what the leader attacks, or what attacks the leader or a member: nobody pulls, the leader starts the
+//!   fight (the user, 2026-12-08: the Knight too). A Full Assist with Heal never fights: it stays at its spot;
+//! * an Assist with Resurrection revives a dead member when no fight is on;
+//! * between fights a Ringmaster or Full Assist buffs every member in reach and itself, again when a buff wore off, while its
+//!   MP is above [`BUFF_MP`];
+//! * else it follows the leader to a spot of its own around it ([`slot`]: followers do not stand on each other; the ranged, the
+//!   casters and the Assists a ring further out);
+//! * no ground of its own; shop trips only for what it needs to keep up.
+//!
+//! The roles are the user's of session 46 (`notes/playerbots.md`, "Session 46"). Casters use no area spells at all yet (their
+//! attack lists are single-target), so "area spells only on a pack" holds by itself.
 //!
 //! When the leader is out of view the bot walks to where it saw the leader last; after [`LOST_FRAMES`] without a sight it plays on
 //! alone (still in the party) until the leader comes into view again. A bot that became the leader (the player left a party of
@@ -18,11 +27,20 @@ use crate::bot::actions::combat::{MonsterView, dist};
 use flyff_sim::num::Vec3;
 
 /// The bot follows when the leader is farther than this.
-pub const FOLLOW_M: f32 = 6.0;
+pub const FOLLOW_M: f32 = 8.0;
 /// A hit by or on the leader within this marks the leader's fight (5 s).
 pub const LEAD_FIGHT_FRAMES: u64 = 300;
-/// An Assist heals a member below this share of its most seen HP.
+/// A fighting bot with Heal (a Billposter) heals a member below this share of its most seen HP.
 pub const HEAL_BELOW: f32 = 0.6;
+/// A Ringmaster or Full Assist heals below this share: it heals first and fights only when everyone is above it.
+pub const SUPPORT_HEAL_BELOW: f32 = 0.8;
+/// A party buffer keeps its MP for heals below this share of its most seen MP.
+pub const BUFF_MP: f32 = 0.3;
+/// Members farther than this from the buffer are not buffed (it would walk off its spot).
+pub const BUFF_REACH_M: f32 = 12.0;
+/// A buff or Resurrection cast on a member is not cast on it again for this long (a refresh the bot did not see, an offer
+/// the member has not answered yet: 20 s).
+const RECAST_FRAMES: u64 = 60 * 20;
 /// A member's HP is believed for this long (20 s).
 const HP_FRESH_FRAMES: u64 = 1200;
 /// Without a sight of the leader for this long the bot plays alone (2 minutes).
@@ -32,12 +50,93 @@ const LEAD_RANGE_M: f32 = 30.0;
 
 /// A follower stands this far from the leader, each on its own spot ([`slot`]).
 pub const SLOT_M: f32 = 2.5;
+/// The ranged, the casters and the Assists stand this much further out.
+pub const BACK_RING_M: f32 = 2.5;
 
-/// The spot of the follower at place `i` (1 = the first member after the leader) around the leader at `lead`: spread around a
-/// circle by the golden angle, so any number of followers stand apart (the user saw them stand on each other, 2026-12-05).
-pub fn slot(lead: Vec3, i: usize) -> Vec3 {
+/// What a bot does in a party, by its archetype (the user, session 46).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Knight, Blade, Jester, Billposter: melee on the leader's target.
+    Melee,
+    /// Ranger, Psykeeper, Elementor: from range on the leader's target.
+    Ranged,
+    /// Ringmaster: heals first, buffs between fights, fights when everyone is above [`SUPPORT_HEAL_BELOW`].
+    Healer,
+    /// Full Assist: heals, buffs and revives; never fights once it has Heal.
+    Support,
+}
+
+impl Role {
+    /// The role of archetype `a`.
+    pub fn of(a: super::names::Archetype) -> Self {
+        use super::names::Archetype as A;
+        match a {
+            A::Knight | A::Blade | A::Jester | A::Billposter => Self::Melee,
+            A::Ranger | A::Psykeeper | A::Elementor => Self::Ranged,
+            A::Ringmaster => Self::Healer,
+            A::FullAssist => Self::Support,
+        }
+    }
+
+    /// The share of the most seen HP below which it heals a member.
+    pub fn heal_below(self) -> f32 {
+        match self {
+            Self::Healer | Self::Support => SUPPORT_HEAL_BELOW,
+            Self::Melee | Self::Ranged => HEAL_BELOW,
+        }
+    }
+
+    /// Its spot lies this far out from the usual ring.
+    fn ring(self) -> f32 {
+        match self {
+            Self::Melee => 0.0,
+            Self::Ranged | Self::Healer | Self::Support => BACK_RING_M,
+        }
+    }
+}
+
+/// What the bot can do for its party this round (the brain fills it from its skills, refusals and MP).
+#[derive(Clone, Debug)]
+pub struct Support {
+    /// Its role.
+    pub role: Role,
+    /// Heal, if it may be cast now.
+    pub heal: Option<u32>,
+    /// Circle Healing (the party in reach), if it may be cast now.
+    pub circle: Option<u32>,
+    /// Resurrection, if it may be cast now.
+    pub rez: Option<u32>,
+    /// The buffs it may cast now, each with "on itself only" ([`super::skills::party_buffs`]); empty below [`BUFF_MP`].
+    pub buffs: Vec<(u32, bool)>,
+    /// It knows Heal at all (a Full Assist without it still fights: a vagrant, or before level 15).
+    pub knows_heal: bool,
+}
+
+impl Support {
+    /// Nothing but its role (a bot without support skills).
+    pub fn plain(role: Role) -> Self {
+        Self {
+            role,
+            heal: None,
+            circle: None,
+            rez: None,
+            buffs: Vec::new(),
+            knows_heal: false,
+        }
+    }
+
+    /// It stays out of the fights (a Full Assist with Heal).
+    pub fn pacifist(&self) -> bool {
+        self.role == Role::Support && self.knows_heal
+    }
+}
+
+/// The spot of the follower at place `i` (1 = the first member after the leader) around the leader at `lead`, `ring` metres further
+/// out than the usual: spread around a circle by the golden angle, so any number of followers stand apart (the user saw them stand
+/// on each other, 2026-12-05).
+pub fn slot(lead: Vec3, i: usize, ring: f32) -> Vec3 {
     let a = i as f32 * 2.399_963; // the golden angle, radians
-    let r = SLOT_M + 0.6 * (i / 4) as f32;
+    let r = SLOT_M + ring + 0.6 * (i / 4) as f32;
     Vec3::new(lead.x + a.cos() * r, lead.y, lead.z + a.sin() * r)
 }
 
@@ -48,6 +147,8 @@ pub struct PartyMind {
     answered: usize,
     /// Where and when the leader was seen last.
     last_seen: Option<(Vec3, u64)>,
+    /// `(skill, member object, frame)` of its last casts on members ([`RECAST_FRAMES`]).
+    cast: Vec<(u32, u32, u64)>,
 }
 
 /// What party mode wants the bot to do now.
@@ -57,8 +158,24 @@ pub enum Order {
     Accept(u32),
     /// Leave the party (the bot became its leader).
     Leave,
-    /// Cast this heal on this member (object id).
+    /// Cast this heal on this member (object id; its own for itself).
     Heal {
+        /// The skill.
+        skill: u32,
+        /// The member's object.
+        target: u32,
+    },
+    /// Cast Circle Healing (on itself: it reaches the party around it).
+    Circle(u32),
+    /// Cast Resurrection on this dead member.
+    Revive {
+        /// The skill.
+        skill: u32,
+        /// The member's object.
+        target: u32,
+    },
+    /// Cast this buff on this member (its own object for itself).
+    Buff {
         /// The skill.
         skill: u32,
         /// The member's object.
@@ -80,8 +197,15 @@ fn player_obj(b: &Bot, id_player: u32) -> Option<(u32, Vec3)> {
         .and_then(|p| b.world().pos_of(p.obj).map(|pos| (p.obj, pos)))
 }
 
-/// The monster the leader `lead` fights: the one it hit last, or the one that hit it last, within [`LEAD_FIGHT_FRAMES`].
-fn leader_target(b: &Bot, lead: u32, lead_pos: Vec3, seen: &[MonsterView]) -> Option<MonsterView> {
+/// The monster the party fights: the one the leader `lead` hit last, the one that hit it last, or one that hit another member in
+/// view (`mates`, objects) last, within [`LEAD_FIGHT_FRAMES`]. Nobody pulls: a monster nobody of the party touched is left alone.
+fn leader_target(
+    b: &Bot,
+    lead: u32,
+    lead_pos: Vec3,
+    mates: &[u32],
+    seen: &[MonsterView],
+) -> Option<MonsterView> {
     let now = b.frame();
     let f = &b.fight().others;
     let recent = |at: u64| at + LEAD_FIGHT_FRAMES > now;
@@ -91,7 +215,12 @@ fn leader_target(b: &Bot, lead: u32, lead_pos: Vec3, seen: &[MonsterView]) -> Op
         .max_by_key(|(_, (_, at))| *at)
         .map(|(m, _)| *m);
     let hit_lead = f.get(&lead).filter(|(_, at)| recent(*at)).map(|(m, _)| *m);
-    [hit_by_lead, hit_lead]
+    let hit_mate = mates
+        .iter()
+        .filter_map(|o| f.get(o).filter(|(_, at)| recent(*at)))
+        .max_by_key(|(_, at)| *at)
+        .map(|(m, _)| *m);
+    [hit_by_lead, hit_lead, hit_mate]
         .into_iter()
         .flatten()
         .find_map(|id| {
@@ -101,20 +230,42 @@ fn leader_target(b: &Bot, lead: u32, lead_pos: Vec3, seen: &[MonsterView]) -> Op
         .copied()
 }
 
-/// The member in view that needs a heal most: below [`HEAL_BELOW`] of its most seen HP, the lowest share first.
-fn member_to_heal(b: &Bot, members: &[u32]) -> Option<u32> {
-    let now = b.frame();
+/// The party's objects in view other than the bot: `(object, character id)`.
+fn mates(b: &Bot, members: &[u32]) -> Vec<(u32, u32)> {
     let me = b.character_id();
     b.players_in_view()
         .into_iter()
         .filter(|p| p.id_player != me && members.contains(&p.id_player))
-        .filter_map(|p| {
-            let (hp, most, at) = *b.fight().others_hp.get(&p.obj)?;
-            let share = hp as f32 / most.max(1) as f32;
-            (hp > 0 && at + HP_FRESH_FRAMES > now && share < HEAL_BELOW).then_some((p.obj, share))
-        })
-        .min_by(|a, c| a.1.total_cmp(&c.1))
-        .map(|(o, _)| o)
+        .map(|p| (p.obj, p.id_player))
+        .collect()
+}
+
+/// The HP share of mover `obj` (the bot's own from its vitals), when known lately; `Some(0.0)` for a dead one.
+fn hp_share(b: &Bot, obj: u32) -> Option<f32> {
+    if obj == b.me().obj_id {
+        let v = &b.fight().vitals;
+        return Some(if v.dead {
+            0.0
+        } else {
+            v.hp? as f32 / v.hp_max_seen.max(1) as f32
+        });
+    }
+    let (hp, most, at) = *b.fight().others_hp.get(&obj)?;
+    (at + HP_FRESH_FRAMES > b.frame() || hp == 0).then_some(hp as f32 / most.max(1) as f32)
+}
+
+/// The living members (and the bot itself when `with_self`) below `below` of their most seen HP, the lowest share first.
+fn to_heal(b: &Bot, mates: &[(u32, u32)], below: f32, with_self: bool) -> Vec<u32> {
+    let me = b.me().obj_id;
+    let mut low: Vec<(u32, f32)> = mates
+        .iter()
+        .map(|(o, _)| *o)
+        .chain(with_self.then_some(me))
+        .filter_map(|o| hp_share(b, o).map(|s| (o, s)))
+        .filter(|(_, s)| *s > 0.0 && *s < below)
+        .collect();
+    low.sort_by(|a, c| a.1.total_cmp(&c.1));
+    low.into_iter().map(|(o, _)| o).collect()
 }
 
 impl PartyMind {
@@ -147,9 +298,9 @@ impl PartyMind {
         b.party().invites.len() > self.answered && !in_party(b)
     }
 
-    /// What to do now: `None` outside a party, or when the leader is lost (the solo brain plays). `heal` is the bot's heal skill, if
-    /// it has one that may be cast now.
-    pub fn order(&mut self, b: &Bot, seen: &[MonsterView], heal: Option<u32>) -> Option<Order> {
+    /// What to do now: `None` outside a party, or when the leader is lost (the solo brain plays). `sup`: what it can do for the
+    /// party this round.
+    pub fn order(&mut self, b: &Bot, seen: &[MonsterView], sup: &Support) -> Option<Order> {
         let invites = &b.party().invites;
         let Some(party) = b.party().party.as_ref().filter(|p| !p.members.is_empty()) else {
             self.last_seen = None;
@@ -166,12 +317,22 @@ impl PartyMind {
         if lead_id == me {
             return Some(Order::Leave);
         }
-        if let Some(skill) = heal
-            && let Some(target) = member_to_heal(b, &party.members)
-        {
-            return Some(Order::Heal { skill, target });
-        }
         let now = b.frame();
+        self.cast.retain(|(_, _, at)| *at + RECAST_FRAMES > now);
+        let mates = mates(b, &party.members);
+        // 1. heals: the healers look after themselves too (a fighter's own HP is the solo brain's business)
+        let healer = matches!(sup.role, Role::Healer | Role::Support);
+        if let Some(skill) = sup.heal {
+            let low = to_heal(b, &mates, sup.role.heal_below(), healer);
+            if let Some(circle) = sup.circle
+                && low.len() >= 2
+            {
+                return Some(Order::Circle(circle));
+            }
+            if let Some(&target) = low.first() {
+                return Some(Order::Heal { skill, target });
+            }
+        }
         let Some((lead, lead_pos)) = player_obj(b, lead_id) else {
             // out of view: where it was seen last, for a while
             return match self.last_seen {
@@ -189,22 +350,80 @@ impl PartyMind {
             };
         };
         self.last_seen = Some((lead_pos, now));
-        if let Some(m) = leader_target(b, lead, lead_pos, seen) {
+        let mate_objs: Vec<u32> = mates.iter().map(|(o, _)| *o).collect();
+        let fight = leader_target(b, lead, lead_pos, &mate_objs, seen);
+        // 2. a fight: everyone joins but the Full Assist (it keeps to its spot below)
+        if let Some(m) = fight
+            && !sup.pacifist()
+        {
             return Some(Order::Assist(m));
         }
         let here = b.pos()?;
+        if fight.is_none() {
+            // 3. a dead member, no fight on: Resurrection (once per offer: the member answers it)
+            if let Some(skill) = sup.rez
+                && let Some(&(target, _)) = mates
+                    .iter()
+                    .find(|(o, _)| hp_share(b, *o) == Some(0.0) && !self.cast_lately(skill, *o))
+            {
+                self.cast.push((skill, target, now));
+                return Some(Order::Revive { skill, target });
+            }
+            // 4. buffs between fights: on itself and every member in reach, what wore off
+            let me_obj = b.me().obj_id;
+            for &(skill, self_only) in &sup.buffs {
+                if !b.buffs().has(crate::bot::buffs::BUFF_SKILL, skill)
+                    && !self.cast_lately(skill, me_obj)
+                {
+                    self.cast.push((skill, me_obj, now));
+                    return Some(Order::Buff {
+                        skill,
+                        target: me_obj,
+                    });
+                }
+                if self_only {
+                    continue;
+                }
+                for &(o, _) in &mates {
+                    let near = b
+                        .world()
+                        .pos_of(o)
+                        .is_some_and(|p| dist(here, p) < BUFF_REACH_M);
+                    if near
+                        && hp_share(b, o) != Some(0.0)
+                        && !b
+                            .buffs()
+                            .other_has(o, crate::bot::buffs::BUFF_SKILL, skill, now)
+                        && !self.cast_lately(skill, o)
+                    {
+                        self.cast.push((skill, o, now));
+                        return Some(Order::Buff { skill, target: o });
+                    }
+                }
+            }
+        }
         let place = party
             .members
             .iter()
             .position(|m| *m == me)
             .unwrap_or(1)
             .max(1);
-        let spot = slot(lead_pos, place);
+        let spot = slot(lead_pos, place, sup.role.ring());
         // far from the leader, or off its own spot by more than a step
         if dist(here, lead_pos) > FOLLOW_M || dist(here, spot) > SLOT_M {
             return Some(Order::Follow(spot));
         }
         Some(Order::Wait)
+    }
+
+    /// The bot cast `skill` on `obj` within [`RECAST_FRAMES`].
+    fn cast_lately(&self, skill: u32, obj: u32) -> bool {
+        self.cast.iter().any(|(s, o, _)| *s == skill && *o == obj)
+    }
+
+    /// A cast of this round was refused without a word: it may be tried again next round instead of in [`RECAST_FRAMES`].
+    pub fn forget_cast(&mut self, skill: u32, obj: u32) {
+        self.cast.retain(|(s, o, _)| !(*s == skill && *o == obj));
     }
 }
 
@@ -223,7 +442,7 @@ mod tests {
     #[test]
     fn followers_stand_apart() {
         let lead = Vec3::new(100.0, 0.0, 100.0);
-        let spots: Vec<Vec3> = (1..=8).map(|i| slot(lead, i)).collect();
+        let spots: Vec<Vec3> = (1..=8).map(|i| slot(lead, i, 0.0)).collect();
         for (i, a) in spots.iter().enumerate() {
             let d = dist(*a, lead);
             assert!(

@@ -529,6 +529,14 @@ pub struct BrainStats {
     pub party_assists: AtomicU64,
     /// Heals cast on party members.
     pub party_heals: AtomicU64,
+    /// Circle Healings cast for the party.
+    pub party_circles: AtomicU64,
+    /// Buffs cast on party members (and on itself by a party buffer) that the server took.
+    pub party_buffs: AtomicU64,
+    /// Resurrections cast on dead members that the server took.
+    pub party_revives: AtomicU64,
+    /// Hits a Full Assist took in a party without fighting back (it heals and keeps to its spot).
+    pub party_held_back: AtomicU64,
     /// Shop visits (trips that opened a shop).
     pub shop_trips: AtomicU64,
     /// Trips that ended early (no shop, no teleport).
@@ -720,8 +728,9 @@ async fn answer_invite(b: &mut Bot, leader: u32, w: &Wits<'_>) -> Result<Joined,
     let mut helper_of = None;
     if let (Some(rules), Some(player)) = (w.party_rules, lead_level) {
         let mine = b.fight().vitals.level;
-        let decided = match answer(mine, player, true) {
-            Answer::Join { helper: true, .. } if !rules.helpers.claim(leader, rules.index) => {
+        let bots_in = rules.parties.bots_with(leader, rules.index);
+        let decided = match answer(mine, player, true, bots_in) {
+            Answer::Join { helper: true, .. } if !rules.parties.claim(leader, rules.index) => {
                 Answer::Decline(Why::HelperTaken)
             }
             a => a,
@@ -748,12 +757,15 @@ async fn answer_invite(b: &mut Bot, leader: u32, w: &Wits<'_>) -> Result<Joined,
     }
     match b.party_accept(leader).await {
         Ok(_) => {
+            if let Some(rules) = w.party_rules {
+                rules.parties.join(leader, rules.index);
+            }
             bump(&stats.party_joins);
             Ok(Joined::Yes { jump, lead_level })
         }
         Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
             if let Some(r) = helper_of {
-                r.helpers.release(r.index);
+                r.parties.release(r.index);
             }
             Ok(Joined::No)
         }
@@ -1006,7 +1018,16 @@ pub async fn grind(
             }
             continue;
         }
-        if let Some(a) = attacker
+        // a Full Assist in a party never fights (the user, 2026-12-05 and session 46): the party takes the monster off it
+        let pacifist = super::party::in_party(b)
+            && super::party::Role::of(p.archetype) == super::party::Role::Support
+            && b.skills()
+                .slot_of(flyff_common::defs::skill::SI_ASS_HEAL_HEALING)
+                .is_some();
+        if pacifist && attacker.is_some() {
+            bump(&stats.party_held_back);
+        }
+        if let Some(a) = attacker.filter(|_| !pacifist)
             && let Some(m) = seen.iter().find(|m| m.id == a)
         {
             if fight(b, m, &p, stats, me, level, &mut skill_refused).await? {
@@ -1191,24 +1212,45 @@ pub async fn grind(
                 continue;
             }
             let full = (hp_max as f32 * 0.9) as i32;
-            // an invitation ends the rest
-            match b
-                .wait_until(Duration::from_secs(90), |b| {
-                    let f = &b.fight().vitals;
-                    f.dead || f.hp.is_some_and(|h| h >= full) || party.invited(b)
-                })
-                .await
+            // a party's healer does not sit down beside its party: Heal comes again when the skill allows
+            if super::party::in_party(b)
+                && matches!(
+                    super::party::Role::of(p.archetype),
+                    super::party::Role::Healer | super::party::Role::Support
+                )
+                && super::skills::heal_skill(b, &skill_refused).is_some()
             {
-                Ok(()) => {}
-                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
-                Err(e) => return Err(e),
+                b.run_frames(20).await?;
+            } else {
+                // an invitation ends the rest
+                match b
+                    .wait_until(Duration::from_secs(90), |b| {
+                        let f = &b.fight().vitals;
+                        f.dead || f.hp.is_some_and(|h| h >= full) || party.invited(b)
+                    })
+                    .await
+                {
+                    Ok(()) => {}
+                    Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                    Err(e) => return Err(e),
+                }
             }
             continue;
         }
 
-        // P. party mode: with a player it heals, fights the leader's fight and follows; no ground of its own
-        let heal = super::skills::heal_skill(b, &skill_refused);
-        if let Some(order) = party.order(b, &seen, heal) {
+        // P. party mode: with a player it heals, revives, buffs, fights the leader's fight and follows; no ground of its own
+        let sup = support(b, &p, level, &skill_refused);
+        if super::party::in_party(b)
+            && matches!(
+                sup.role,
+                super::party::Role::Healer | super::party::Role::Support
+            )
+            && drink_up(b).await?
+        {
+            bump(&stats.drinks);
+            skill_refused.clear();
+        }
+        if let Some(order) = party.order(b, &seen, &sup) {
             use super::party::Order;
             match order {
                 Order::Accept(leader) => {
@@ -1242,6 +1284,39 @@ pub async fn grind(
                     }
                     // a silent refusal (still in a swing): tried again next round
                     b.run_frames(20).await?;
+                }
+                Order::Circle(skill) => {
+                    let r = b.use_skill_on_self(skill).await?;
+                    if r.accepted() {
+                        bump(&stats.party_circles);
+                        bump(&stats.skill_casts);
+                    } else if !r.texts.is_empty() {
+                        skill_refused.note(skill, b.frame());
+                    }
+                    b.run_frames(20).await?;
+                }
+                Order::Revive { skill, target } | Order::Buff { skill, target } => {
+                    let revive = matches!(order, Order::Revive { .. });
+                    let r = b.use_skill(skill, target).await?;
+                    if r.accepted() {
+                        bump(if revive {
+                            &stats.party_revives
+                        } else {
+                            &stats.party_buffs
+                        });
+                        bump(&stats.skill_casts);
+                        // the cast's motion: a cast sent during it is refused without a word
+                        b.run_frames(BUFF_GAP_FRAMES).await?;
+                    } else {
+                        if r.texts.is_empty() {
+                            // still in a motion: again next round
+                            party.forget_cast(skill, target);
+                        } else {
+                            // a told reason (the weapon, MP, out of reach): left alone for a while
+                            skill_refused.note(skill, b.frame());
+                        }
+                        b.run_frames(20).await?;
+                    }
                 }
                 Order::Assist(m) => {
                     bump(&stats.party_assists);
@@ -1819,6 +1894,43 @@ async fn drink_up(b: &mut Bot) -> Result<bool, BotError> {
         }
     }
     Ok(drank)
+}
+
+/// What the bot can do for its party this round ([`super::party::Support`]): its role and the support skills it may cast now; the
+/// buffs only while its MP is above [`super::party::BUFF_MP`] (the rest is kept for heals).
+fn support(
+    b: &Bot,
+    p: &Personality,
+    level: u32,
+    refused: &super::skills::Refusals,
+) -> super::party::Support {
+    use flyff_common::defs::skill::{
+        SI_ASS_CHEER_CIRCLEHEALING, SI_ASS_HEAL_HEALING, SI_ASS_HEAL_RESURRECTION,
+    };
+    let role = super::party::Role::of(p.archetype);
+    let v = &b.fight().vitals;
+    let mp_ok = match v.mp {
+        Some(mp) if v.mp_max_seen > 0 => mp as f32 >= super::party::BUFF_MP * v.mp_max_seen as f32,
+        _ => true,
+    };
+    let assist = matches!(
+        role,
+        super::party::Role::Healer | super::party::Role::Support
+    );
+    super::party::Support {
+        role,
+        heal: super::skills::heal_skill(b, refused),
+        circle: assist
+            .then(|| super::skills::known(b, SI_ASS_CHEER_CIRCLEHEALING, refused))
+            .flatten(),
+        rez: super::skills::known(b, SI_ASS_HEAL_RESURRECTION, refused),
+        buffs: if mp_ok {
+            super::skills::party_buffs(b, level, p.archetype, refused)
+        } else {
+            Vec::new()
+        },
+        knows_heal: b.skills().slot_of(SI_ASS_HEAL_HEALING).is_some(),
+    }
 }
 
 async fn fight(

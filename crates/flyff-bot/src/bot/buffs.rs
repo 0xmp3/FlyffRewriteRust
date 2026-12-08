@@ -5,7 +5,7 @@
 //! after `total_ms`".
 
 use flyff_proto::pb;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// `BUFF_ITEM`.
 pub const BUFF_ITEM: u32 = 0;
@@ -72,8 +72,12 @@ pub struct BuffMirror {
     pub events: Vec<BuffEvent>,
     /// `SetSkillState` messages for the own mover.
     pub sets: u64,
-    /// Messages for other movers (ignored).
+    /// Messages for other movers (kept in `others`).
     pub foreign: u64,
+    /// The skill and item buffs seen on other movers, by object: `(kind, id)` -> the bot frame it runs out at (party buffs,
+    /// session 46: an Assist casts again what wore off a member). A mover that came into view with buffs on is not known here
+    /// until the next cast (a buff cast twice only refreshes).
+    others: HashMap<u32, HashMap<(u32, u32), u64>>,
 }
 
 impl BuffMirror {
@@ -105,6 +109,17 @@ impl BuffMirror {
     pub fn on_set(&mut self, me: u32, m: &pb::SetSkillState, frame: u64, server_frame: u64) {
         if me == 0 || m.target != me {
             self.foreign += 1;
+            if m.target != 0 {
+                if self.others.len() > 512 {
+                    self.others
+                        .retain(|_, b| b.values().any(|until| *until > frame));
+                }
+                let until = frame + u64::from(m.total_ms) * 60 / 1000;
+                self.others
+                    .entry(m.target)
+                    .or_default()
+                    .insert((m.buff_type, m.buff_id), until);
+            }
             return;
         }
         let e = BuffEntry {
@@ -135,6 +150,9 @@ impl BuffMirror {
     ) {
         if me == 0 || (obj != me && obj != 0) {
             self.foreign += 1;
+            if let Some(b) = self.others.get_mut(&obj) {
+                b.remove(&(m.buff_type, m.buff_id));
+            }
             return;
         }
         let known = self.entries.remove(&(m.buff_type, m.buff_id)).is_some();
@@ -153,6 +171,7 @@ impl BuffMirror {
     pub fn on_remove_all(&mut self, me: u32, obj: u32, frame: u64, server_frame: u64) {
         if me == 0 || (obj != me && obj != 0) {
             self.foreign += 1;
+            self.others.remove(&obj);
             return;
         }
         let count = self.entries.len();
@@ -167,6 +186,7 @@ impl BuffMirror {
     /// The world changed or the bot left: the buffs are forgotten (the join batch re-sends them).
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.others.clear();
     }
 
     /// The entry `(kind, id)`.
@@ -177,6 +197,15 @@ impl BuffMirror {
     /// The bot has the buff.
     pub fn has(&self, kind: u32, id: u32) -> bool {
         self.entries.contains_key(&(kind, id))
+    }
+
+    /// Another mover `obj` has the buff at bot frame `now`, as far as the bot saw it cast (a total-time estimate: the bot
+    /// frame of the `SetSkillState` plus its `total_ms`).
+    pub fn other_has(&self, obj: u32, kind: u32, id: u32, now: u64) -> bool {
+        self.others
+            .get(&obj)
+            .and_then(|b| b.get(&(kind, id)))
+            .is_some_and(|until| *until > now)
     }
 
     /// The entries in key order.
