@@ -9,6 +9,7 @@ pub mod band;
 pub mod brain;
 pub mod desk;
 pub mod fashion;
+pub mod friends;
 pub mod gate;
 pub mod gear;
 pub mod hunting;
@@ -93,6 +94,8 @@ pub struct HostConfig {
     pub store_path: Option<std::path::PathBuf>,
     /// The GMs' `/bot` lines ([`desk`]; `None`: no `/bot`).
     pub desk: Option<desk::Desk>,
+    /// `bots.friend_presence` ([`friends::Presence`]).
+    pub friend_presence: friends::Presence,
 }
 
 /// Bot `i`'s level in a spread over `1..=top` ("Next round" item 7, the user's bots at every level at once, as AzerothCore
@@ -237,6 +240,21 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// What bot `i` remembers of the players it met ([`friends`]).
+    pub fn memory(&self, i: u32) -> friends::Book {
+        self.gates
+            .get(i as usize)
+            .and_then(|g| g.memory.lock().ok().map(|m| m.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Bot `i` is online for a friend away from it ([`friends`]).
+    pub fn for_friend(&self, i: u32) -> bool {
+        self.gates
+            .get(i as usize)
+            .is_some_and(|g| g.for_friend.load(Ordering::Relaxed))
+    }
+
     /// Bot `i`'s EXP ceiling as last set (0: none).
     pub fn ceiling(&self, i: u32) -> u32 {
         self.gates
@@ -273,9 +291,22 @@ impl Host {
 /// have taken their room; with no room it stays out of sight ([`gate::Gate::homeless`]).
 fn gates_of(cfg: &HostConfig, crowd: &GroundUse) -> Vec<gate::Gate> {
     let gating = cfg.gating.on() && cfg.watch.is_some();
+    let mut memory = cfg
+        .store_path
+        .as_ref()
+        .map(|p| store::load_memory(p, &cfg.account_prefix, cfg.count))
+        .unwrap_or_default()
+        .into_iter();
     let gates: Vec<gate::Gate> = (0..cfg.count)
         .map(|i| {
             let g = gate::Gate::default();
+            if let (Ok(mut m), Some(book)) = (g.memory.lock(), memory.next()) {
+                *m = book;
+            }
+            g.play_times.store(
+                cfg.friend_presence == friends::Presence::Schedule,
+                Ordering::Relaxed,
+            );
             if let Some(Some(k)) = cfg.spots.get(i as usize) {
                 g.character.store(k.character, Ordering::Relaxed);
                 g.set_spot(k.spot);
@@ -387,24 +418,29 @@ async fn run(
     let mut saved = tokio::time::Instant::now();
     let mut round = 0u64;
     while !stop.load(Ordering::Relaxed) {
+        if saved.elapsed() > Duration::from_secs(60) {
+            save_spots(&cfg, &gates);
+            saved = tokio::time::Instant::now();
+        }
         if gating {
             direct(&cfg, &gates, &stats.crowd, round).await;
             round += 1;
-            if saved.elapsed() > Duration::from_secs(60) {
-                save_spots(&cfg, &gates);
-                saved = tokio::time::Instant::now();
-            }
             sleep_unless(Duration::from_secs(2), &stop).await;
         } else {
+            // every bot online; a friend that logged off at the end of its play time comes back at its next session
+            let now_s = friends::now_s();
+            for g in gates.iter() {
+                if !g.want.load(Ordering::Relaxed) && !g.off(now_s) {
+                    g.want.store(true, Ordering::Relaxed);
+                }
+            }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
     for g in gates.iter() {
         g.stop.store(true, Ordering::Relaxed);
     }
-    if gating {
-        save_spots(&cfg, &gates);
-    }
+    save_spots(&cfg, &gates);
     // every bot logs out at once; one that hangs does not hold the others
     let _ = tokio::time::timeout(
         Duration::from_secs(15),
@@ -474,9 +510,50 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round
             round.is_multiple_of(HOMELESS_EVERY),
         );
     }
+    friends_online(cfg, gates, &seen, &mine);
     let now = std::time::Instant::now();
     for g in gates {
         g.update(&cfg.gating, &players, now);
+    }
+}
+
+/// Friend presence ([`friends`]): a bot that is a friend of an online real player stays online wherever it is while it is in its
+/// play time (`bots.friend_presence = "always"`: whenever the player is), the best-liked first, at most
+/// [`friends::MAX_FRIENDS_AWAY`]; one logged off at the end of its play time ([`gate::Gate::off_until`]) waits for its next.
+fn friends_online(
+    cfg: &HostConfig,
+    gates: &[gate::Gate],
+    seen: &[gate::Seen],
+    mine: &BTreeMap<u32, usize>,
+) {
+    let players: std::collections::BTreeSet<u32> = seen
+        .iter()
+        .map(|s| s.character)
+        .filter(|c| !mine.contains_key(c))
+        .collect();
+    let now_s = friends::now_s();
+    let mut wanted: Vec<(f32, usize)> = gates
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| !g.off(now_s))
+        .filter_map(|(i, g)| {
+            let affinity = g.friend_among(&players)?;
+            let kind = cfg
+                .personalities
+                .get(i)
+                .copied()
+                .unwrap_or_else(|| names::personality(i as u32))
+                .kind;
+            let playing = cfg.friend_presence == friends::Presence::Always
+                || friends::playing(i as u32, kind, now_s);
+            playing.then_some((affinity, i))
+        })
+        .collect();
+    wanted.sort_by(|a, b| b.0.total_cmp(&a.0));
+    wanted.truncate(friends::MAX_FRIENDS_AWAY);
+    let keep: std::collections::BTreeSet<usize> = wanted.into_iter().map(|(_, i)| i).collect();
+    for (i, g) in gates.iter().enumerate() {
+        g.for_friend.store(keep.contains(&i), Ordering::Relaxed);
     }
 }
 
@@ -568,8 +645,12 @@ fn save_spots(cfg: &HostConfig, gates: &[gate::Gate]) {
             })
         })
         .collect();
-    if let Err(e) = store::save_spots(path, &cfg.account_prefix, &spots) {
-        tracing::warn!(target: "playerbots", "the bots' places were not saved: {e}");
+    let memory: Vec<friends::Book> = gates
+        .iter()
+        .map(|g| g.memory.lock().map(|m| m.clone()).unwrap_or_default())
+        .collect();
+    if let Err(e) = store::save_state(path, &cfg.account_prefix, &spots, &memory) {
+        tracing::warn!(target: "playerbots", "the bots' places and memories were not saved: {e}");
     }
 }
 

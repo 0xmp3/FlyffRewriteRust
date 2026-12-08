@@ -31,6 +31,9 @@ struct File {
     /// a bot that played keeps its class.
     #[serde(default)]
     shares: Vec<u32>,
+    /// What each bot remembers of the players it met, by account name ([`super::friends`]; session 49, absent before).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    memory: BTreeMap<String, super::friends::Book>,
 }
 
 /// A bot's character, last place and level as the host last knew them.
@@ -69,6 +72,48 @@ pub fn save_spots(path: &Path, prefix: &str, spots: &[Option<Known>]) -> std::io
     for (i, s) in spots.iter().enumerate() {
         if let Some(k) = s {
             file.spots.insert(format!("{prefix}{i:04}"), *k);
+        }
+    }
+    save(path, &file)
+}
+
+/// The stored memories of bots `0..count` (empty for a bot that remembers nobody, or when the file cannot be read).
+pub fn load_memory(path: &Path, prefix: &str, count: u32) -> Vec<super::friends::Book> {
+    let file = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<File>(&t).ok())
+        .unwrap_or_default();
+    (0..count)
+        .map(|i| {
+            file.memory
+                .get(&format!("{prefix}{i:04}"))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Writes the places of `spots` and the memories of `memory` (both by index) into the file, keeping everything else in it. Only
+/// a readable file is written: an unreadable one is [`load_or_draw`]'s to set aside.
+pub fn save_state(
+    path: &Path,
+    prefix: &str,
+    spots: &[Option<Known>],
+    memory: &[super::friends::Book],
+) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(path)?;
+    let mut file: File = serde_json::from_str(&text).map_err(std::io::Error::other)?;
+    for (i, s) in spots.iter().enumerate() {
+        if let Some(k) = s {
+            file.spots.insert(format!("{prefix}{i:04}"), *k);
+        }
+    }
+    for (i, m) in memory.iter().enumerate() {
+        let key = format!("{prefix}{i:04}");
+        if m.is_empty() {
+            file.memory.remove(&key);
+        } else {
+            file.memory.insert(key, m.clone());
         }
     }
     save(path, &file)
@@ -205,6 +250,35 @@ mod tests {
         let d = std::env::temp_dir().join(format!("flyff-bot-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d.join("data").join(FILE)
+    }
+
+    #[test]
+    fn memories_are_kept() {
+        let p = temp("memory");
+        let _ = load_or_draw(&p, "pbot", 3, &Archetype::shares());
+        let mut book = crate::playerbots::friends::Book::new();
+        book.insert(
+            7,
+            crate::playerbots::friends::Memory {
+                name: "Neo".into(),
+                party_s: 600,
+                friend: true,
+                ..Default::default()
+            },
+        );
+        save_state(
+            &p,
+            "pbot",
+            &[None, None, None],
+            &[Default::default(), book.clone(), Default::default()],
+        )
+        .unwrap();
+        let back = load_memory(&p, "pbot", 3);
+        assert_eq!(back[1], book);
+        assert!(back[0].is_empty() && back[2].is_empty());
+        // the identities stay
+        let (_, l, _) = load_or_draw(&p, "pbot", 3, &Archetype::shares());
+        assert_eq!(l.kept, 3);
     }
 
     #[test]

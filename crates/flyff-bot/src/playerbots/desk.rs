@@ -137,7 +137,7 @@ impl View<'_> {
             "" | "help" | "?" => vec![USAGE.to_owned()],
             "list" => self.list(l.gm, rest.first().copied().unwrap_or("near")),
             "info" => match rest.first() {
-                Some(n) => self.with_one(n, |i| self.info(i)),
+                Some(n) => self.with_one(n, |i| self.info(i, l.gm)),
                 None => vec![USAGE.to_owned()],
             },
             "summon" => match rest.first() {
@@ -333,7 +333,7 @@ impl View<'_> {
         ]
     }
 
-    fn info(&self, i: u32) -> Vec<String> {
+    fn info(&self, i: u32, gm: u32) -> Vec<String> {
         let Some(e) = self.roster.get(&i) else {
             return vec!["?".to_owned()];
         };
@@ -384,6 +384,29 @@ impl View<'_> {
                         .as_ref()
                         .map(|r| format!(" ({r})"))
                         .unwrap_or_default()
+                ));
+            }
+        }
+        if let Some(g) = self.gate(i)
+            && let Ok(book) = g.memory.lock()
+        {
+            match book.get(&gm) {
+                Some(m) => out.push(format!(
+                    "knows you: {}{} min in a party, {} kills, {} gifts, {} duels ({} won)",
+                    if m.friend { "friend, " } else { "" },
+                    m.party_s / 60,
+                    m.kills,
+                    m.gifts,
+                    m.duels,
+                    m.duels_won
+                )),
+                None => out.push("does not know you".to_owned()),
+            }
+            if book.len() > 1 || (book.len() == 1 && !book.contains_key(&gm)) {
+                out.push(format!(
+                    "remembers {} players, {} friends",
+                    book.len(),
+                    book.values().filter(|m| m.friend).count()
                 ));
             }
         }

@@ -875,6 +875,14 @@ pub async fn grind(
             std::sync::Arc::clone(&g.poke),
         );
     }
+    // friends ([`super::friends`]): the friend list as last synced, the requests and joins answered, the greeting at login, the
+    // party time and kills not yet noted, the leave at the end of the play time
+    let mut friend_list: super::friends::ListMark = (0, 0, 0, 0);
+    let (mut requests_seen, mut joins_seen) = (0u64, 0u64);
+    let mut login_greeting = true;
+    let mut party_mark: Option<(u32, u64)> = None;
+    let mut party_kills = 0u32;
+    let mut leaving: Option<u64> = None;
     // a bot that logged out in the air (or whose flight broke off) comes down first
     if b.flying() {
         let _ = b.land().await;
@@ -1018,10 +1026,21 @@ pub async fn grind(
                 }
                 if let Some(r) = &heeded.trade {
                     let (roll, seed) = (dice.unit(), (dice.next() & 0xffff) as u32);
+                    let gifts = stats.trade_gifts.load(Ordering::Relaxed);
                     super::obey::answer_trade(b, r, &p, stats, roll, seed).await?;
+                    if let Some(g) = w.gate
+                        && stats.trade_gifts.load(Ordering::Relaxed) > gifts
+                    {
+                        use super::friends::{Deed, Who, remember};
+                        remember(b, g, Who::Obj(r.from), Deed::Gift);
+                    }
                 }
                 if let Some(r) = heeded.duel {
                     let (roll, seed) = (dice.unit(), (dice.next() & 0xffff) as u32);
+                    let (duels, wins) = (
+                        stats.duels.load(Ordering::Relaxed),
+                        stats.duel_wins.load(Ordering::Relaxed),
+                    );
                     super::obey::answer_duel(
                         b,
                         r,
@@ -1034,8 +1053,31 @@ pub async fn grind(
                         seed,
                     )
                     .await?;
+                    if let Some(g) = w.gate
+                        && stats.duels.load(Ordering::Relaxed) > duels
+                    {
+                        use super::friends::{Deed, Who, remember};
+                        let won = stats.duel_wins.load(Ordering::Relaxed) > wins;
+                        remember(b, g, Who::Id(r.2), Deed::Duel { won });
+                    }
                 }
                 continue;
+            }
+        }
+
+        // 0d. friends ([`super::friends`]): the list in sync, friend requests answered, friends who came online greeted
+        if let Some(g) = w.gate
+            && !v.dead
+        {
+            friend_list = super::friends::sync(b, g, friend_list);
+            let mut roll = || (dice.unit(), dice.next());
+            requests_seen =
+                super::friends::answer_requests(b, g, p.kind, requests_seen, &mut roll).await?;
+            let login = login_greeting && b.messenger().game_joins > 0;
+            joins_seen =
+                super::friends::greet(b, g, joins_seen, login, w.party_chatter, &mut roll).await?;
+            if login {
+                login_greeting = false;
             }
         }
 
@@ -1456,6 +1498,72 @@ pub async fn grind(
             }
         }
 
+        // P0. friends in a party ([`super::friends`]): the time and kills with the leader noted every 10 s (and the bot may ask to
+        // be friends); at the end of its play time a friend's party bot says so, finishes the fight and logs off
+        if let Some(g) = w.gate {
+            let lead = status.leader.filter(|_| super::party::in_party(b));
+            let frame = b.frame();
+            match (party_mark, lead) {
+                (Some((l, since)), Some(now_l)) if l == now_l && frame < since + 600 => {}
+                (Some((l, since)), _) => {
+                    let secs = frame.saturating_sub(since) / 60;
+                    let killed = std::mem::take(&mut party_kills);
+                    for k in 0..killed.max(1) {
+                        let roll = dice.unit();
+                        super::friends::party_time(
+                            b,
+                            g,
+                            p.kind,
+                            l,
+                            if k == 0 { secs } else { 0 },
+                            k < killed,
+                            roll,
+                        )
+                        .await?;
+                    }
+                    party_mark = lead.map(|l| (l, frame));
+                }
+                (None, Some(l)) => party_mark = Some((l, frame)),
+                (None, None) => {}
+            }
+            let now_s = super::friends::now_s();
+            if let Some(l) = lead
+                && g.play_times.load(Ordering::Relaxed)
+                && super::friends::friend_leads(g, l)
+                && !super::friends::playing(me, p.kind, now_s)
+            {
+                match leaving {
+                    None => {
+                        b.say_line(&format!("/p {}", super::friends::LEAVING))
+                            .await?;
+                        leaving = Some(frame);
+                    }
+                    Some(at) => {
+                        let last_fight = b.fight().taken.last().map(|h| h.frame).max(last_kill);
+                        if super::friends::leave_now(at, frame, last_fight) {
+                            b.say_line(&format!("/p {}", super::friends::GONE)).await?;
+                            match b.party_leave().await {
+                                Ok(()) => {}
+                                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                                Err(e) => return Err(e),
+                            }
+                            tracing::info!(target: "playerbots", "{} leaves the party: its play time is over", b.me().name);
+                            g.off_until.store(
+                                super::friends::next_session(me, p.kind, now_s),
+                                Ordering::Relaxed,
+                            );
+                            g.want.store(false, Ordering::Relaxed);
+                            g.stop.store(true, Ordering::Relaxed);
+                            b.run_frames(30).await?;
+                            continue;
+                        }
+                    }
+                }
+            } else {
+                leaving = None;
+            }
+        }
+
         // P. party mode: with a player it heals, revives, buffs, fights the leader's fight and follows; no ground of its own
         let sup = support(b, &p, level, &skill_refused);
         // its party lines: low HP in a fight (not the healer: it heals itself), a healer out of MP
@@ -1605,6 +1713,7 @@ pub async fn grind(
                     bump(&stats.party_assists);
                     if fight(b, &m, &p, stats, me, level, &mut skill_refused).await? {
                         last_kill = Some(b.frame());
+                        party_kills += 1;
                     }
                 }
                 Order::Follow(to) => {

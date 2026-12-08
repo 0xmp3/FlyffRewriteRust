@@ -1259,6 +1259,12 @@
 ## 200 = twice as often, up to 500. A later LLM voice may take their place.
 ## Values: 0..=500. Owner: doc 60. Restart required.
 # party_chatter = 100
+## Playerbots on your friends list (a custom addition): "schedule" = each keeps play times of its
+## own, a few long sessions a day (about a quarter of them online at any hour), and while in its
+## play time it is online wherever it is when you are; in your party it never leaves mid-fight (it
+## says so and goes after the fight). "always" = your bot friends are online whenever you are.
+## Values: "schedule" | "always". Owner: doc 60. Restart required.
+# friend_presence = "schedule"
 ## Remove every playerbot character (accounts account_prefix + 4 digits) before the server starts:
 ## they come back new at level 1. Works at EVERY start while true: set it back to false to keep
 ## them.

@@ -226,6 +226,15 @@ pub struct Gate {
     pub summon: Mutex<Option<Summon>>,
     /// Ends the bot's walk or fight at once (set with a summon; the brain clears it).
     pub poke: std::sync::Arc<AtomicBool>,
+    /// What it remembers of the players it met ([`super::friends`]).
+    pub memory: Mutex<super::friends::Book>,
+    /// It keeps play times (`bots.friend_presence = "schedule"`; [`super::friends::playing`]).
+    pub play_times: AtomicBool,
+    /// Logged off until then (Unix seconds; 0: not): a friend that left a party at the end of its play time stays away until its
+    /// next session, even near a player.
+    pub off_until: std::sync::atomic::AtomicU64,
+    /// Online for a friend of an online player, wherever it is ([`super::friends::MAX_FRIENDS_AWAY`]).
+    pub for_friend: AtomicBool,
 }
 
 /// How long a summoned bot waits by the GM ([`Gate::summon`]) unless it joins a party: 10 minutes.
@@ -273,6 +282,20 @@ impl Gate {
             .ok()
             .and_then(|s| s.clone())
             .filter(Summon::holds)
+    }
+
+    /// It is logged off until its next play session ([`Gate::off_until`]).
+    pub fn off(&self, now_s: u64) -> bool {
+        self.off_until.load(Ordering::Relaxed) > now_s
+    }
+
+    /// The best-liked friend of `players` (online real players' character ids) it remembers: its affinity.
+    pub fn friend_among(&self, players: &std::collections::BTreeSet<u32>) -> Option<f32> {
+        let book = self.memory.lock().ok()?;
+        book.iter()
+            .filter(|(id, m)| m.friend && players.contains(id))
+            .map(|(_, m)| m.affinity())
+            .reduce(f32::max)
     }
 
     /// Ends a summon (its time is up, or the bot joined a party).
@@ -337,10 +360,13 @@ impl Gate {
     pub fn update(&self, g: &Gating, players: &[Spot], now: Instant) -> bool {
         let was = self.want.load(Ordering::Relaxed);
         let last = self.last_near.lock().ok().and_then(|l| *l);
-        let (want, last) = if self.homeless.load(Ordering::Relaxed) {
+        let (want, last) = if self.off(super::friends::now_s()) {
             (false, last)
+        } else if self.homeless.load(Ordering::Relaxed) {
+            (self.for_friend.load(Ordering::Relaxed), last)
         } else {
-            decide(g, self.spot(), players, was, last, now)
+            let (near, last) = decide(g, self.spot(), players, was, last, now);
+            (near || self.for_friend.load(Ordering::Relaxed), last)
         };
         if let Ok(mut l) = self.last_near.lock() {
             *l = last;

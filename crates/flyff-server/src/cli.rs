@@ -780,6 +780,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
         spots,
         store_path: Some(store_path),
         desk: Some(crate::playerbots::desk(server.admin_ops())),
+        friend_presence: flyff_bot::playerbots::friends::Presence::parse(&b.friend_presence),
     });
     match host {
         Ok(h) => Some(h),

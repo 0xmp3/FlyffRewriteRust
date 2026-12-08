@@ -129,6 +129,7 @@ async fn run() -> Result<()> {
         spots: Vec::new(),
         store_path: None,
         desk: Some(flyff_server::playerbots::desk(Arc::clone(&ops))),
+        friend_presence: Default::default(),
     })?;
     let s = Arc::clone(&h.stats);
     wait(60, "both bots in the world", || {
