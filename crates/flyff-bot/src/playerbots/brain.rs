@@ -1993,10 +1993,11 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
     Ok(())
 }
 
-/// The support skills a Ringmaster or Full Assist has practised by its level ([`super::skills::practised`]), raised where the bot's
+/// The skills the bot has practised by its level ([`super::skills::practised`]), raised where the bot's
 /// own are lower (one admin edit; nothing to do: no call). The bot plays on while the call waits, as [`bot_edit`].
 async fn practise(b: &mut Bot, sa: &super::shop::ShopAccess, a: Archetype) -> Result<(), BotError> {
-    let floors: Vec<(u32, u32)> = super::skills::practised(b.fight().vitals.level, a)
+    let job = u32::try_from(b.skills().job).unwrap_or(0);
+    let floors: Vec<(u32, u32)> = super::skills::practised(b.fight().vitals.level, job, a)
         .into_iter()
         .filter(|&(id, to)| b.skills().slot_of(id).is_some() && b.skills().level_of(id) < to)
         .collect();

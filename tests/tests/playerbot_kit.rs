@@ -114,7 +114,9 @@ fn every_class_has_a_kit_from_the_2006_data() {
                     if sex == 0 {
                         println!("    shield: {shield:?}");
                     }
-                    ensure!(shield.is_some() == (a == Archetype::Billposter), "{a:?} {level}: shield {shield:?}");
+                    // the shield builds (`Archetype::shield`: Billposters, and Psykeepers since 02792db); a Knight's two-handed sword from 60
+                    let wants = a.shield() && a != Archetype::Knight;
+                    ensure!(shield.is_some() == wants, "{a:?} {level}: shield {shield:?}");
                     for pc in &k.pieces {
                         let r = row(pc);
                         ensure!(r.limit_level.is_none_or(|l| l <= level), "{a:?} {level}: {} needs {:?}", r.name, r.limit_level);

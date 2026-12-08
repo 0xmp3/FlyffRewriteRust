@@ -470,23 +470,43 @@ pub const PRACTICE_LEVELS: u32 = 4;
 /// The level Heal becomes usable (v6 `propSkill.txt`, `dwReqDisLV`).
 const HEAL_LEVEL: u32 = 15;
 
-/// The support skills a Ringmaster or Full Assist (and its Assist stage) is taken to have practised at character level `level`, with
-/// the skill level each has reached: `1 + (level - the skill's level) / PRACTICE_LEVELS` (the server keeps it within the skill's
-/// maximum). A 2006 Assist levelled Heal and its cheers by casting them on itself (v6: a skill levels by use, 1 skill EXP a cast,
-/// Heal 3 -> 4 takes 138 casts); a bot casts them only when someone needs it and does not play at all out of every player's sight,
-/// so every Ringmaster of the user's world (61-70) still had the Heal 3 and Patience 4 that the prerequisites asked (session 48).
-/// The curve is Claude's call (no 2006 source gives an Assist's skill levels by character level): Heal 12 at 60, 16 at 75, 20
-/// from 91. Empty for the other archetypes (their skills level in their fights).
-pub fn practised(level: u32, a: Archetype) -> Vec<(u32, u32)> {
-    if !matches!(a, Archetype::Ringmaster | Archetype::FullAssist) {
+/// The skills a bot of `job` and archetype `a` is taken to have practised at character level `level`, with the skill level each has
+/// reached: `1 + (level - the skill's level) / PRACTICE_LEVELS` (the server keeps it within the skill's maximum and the skills the
+/// character has). Its attack skills (the bow's too for a Ranger, the axe's for a Knight or Blade), its buffs and, on the Assist
+/// line, Heal. v6 levels a skill by use (1 skill EXP a cast; Heal 3 -> 4 takes 138 casts); a 2006 player spammed its skills, a bot
+/// casts only what a fight needs and does not play at all out of every player's sight, so every bot of 60+ in the user's world sat
+/// at exactly the levels the prerequisites asked (session 48: Heal 3 in every Ringmaster, the second jobs' skills at 2-7).
+/// The curve is Claude's call, confirmed by the user (2026-12-09): Heal 12 at 60, 16 at 75, 20 from 91; extended to every
+/// archetype the same day (the user: "apply to most bots"). A vagrant: none.
+pub fn practised(level: u32, job: u32, a: Archetype) -> Vec<(u32, u32)> {
+    if job == JOB_VAGRANT {
         return Vec::new();
     }
-    std::iter::once((SI_ASS_HEAL_HEALING, HEAL_LEVEL))
-        .chain(ASSIST_BUFFS.iter().map(|(id, need, _)| (*id, *need)))
-        .filter(|(_, need)| *need <= level)
-        .map(|(id, need)| (id, 1 + (level - need) / PRACTICE_LEVELS))
-        .filter(|(_, to)| *to > 1)
-        .collect()
+    let heal = matches!(
+        a,
+        Archetype::Ringmaster | Archetype::FullAssist | Archetype::Billposter
+    )
+    .then_some((SI_ASS_HEAL_HEALING, HEAL_LEVEL));
+    let attacks = [
+        attack_skills(job, a),
+        attack_skills_with(job, a, Some(IK3_BOW)),
+        attack_skills_with(job, a, Some(IK3_AXE)),
+    ];
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (id, need) in heal
+        .into_iter()
+        .chain(attacks.into_iter().flatten().copied())
+        .chain(buffs_of(a).iter().map(|(id, need, _)| (*id, *need)))
+    {
+        if need > level || out.iter().any(|(o, _)| *o == id) {
+            continue;
+        }
+        let to = 1 + (level - need) / PRACTICE_LEVELS;
+        if to > 1 {
+            out.push((id, to));
+        }
+    }
+    out
 }
 
 /// An Assist heals itself with Heal (level 15) when it has the skill and it was not refused lately.
@@ -499,11 +519,12 @@ pub fn heal_skill(b: &Bot, refused: &Refusals) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flyff_common::defs::job::{JOB_BLADE, JOB_RANGER, JOB_RINGMASTER};
 
     #[test]
     fn assists_have_practised_heal_by_their_level() {
         let heal = |level, a| {
-            practised(level, a)
+            practised(level, JOB_RINGMASTER, a)
                 .into_iter()
                 .find(|(id, _)| *id == SI_ASS_HEAL_HEALING)
                 .map(|(_, l)| l)
@@ -516,9 +537,20 @@ mod tests {
         assert_eq!(heal(60, Archetype::Ringmaster), Some(12));
         assert_eq!(heal(75, Archetype::FullAssist), Some(16));
         assert_eq!(heal(91, Archetype::Ringmaster), Some(20));
-        assert!(practised(80, Archetype::Billposter).is_empty());
+        assert!(practised(10, JOB_VAGRANT, Archetype::Blade).is_empty());
+        // the other archetypes: their attack skills (the bow's too) and buffs
+        let blade = practised(70, JOB_BLADE, Archetype::Blade);
         assert!(
-            practised(60, Archetype::Ringmaster)
+            blade.iter().any(|(id, _)| *id == SI_MER_ONE_SPLMASH),
+            "{blade:?}"
+        );
+        assert!(
+            practised(70, JOB_RANGER, Archetype::Ranger)
+                .iter()
+                .any(|(id, _)| *id == SI_ACR_BOW_JUNKBOW)
+        );
+        assert!(
+            practised(60, JOB_RINGMASTER, Archetype::Ringmaster)
                 .iter()
                 .any(|(id, l)| *id == SI_ASS_HEAL_PATIENCE && *l == 11),
             "the cheers practised too"
