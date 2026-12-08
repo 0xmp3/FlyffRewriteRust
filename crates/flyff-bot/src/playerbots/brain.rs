@@ -1364,13 +1364,20 @@ pub async fn grind(
                 continue;
             }
             let full = (hp_max as f32 * 0.9) as i32;
+            // its leader fights: no rest, party mode below takes it into the fight (session 47, the user: follow the leader).
+            // Before, the rest's wait ended at once on it and the bot came back here without a frame passing: in a party of 8
+            // one hurt Blade spun 16 million times and froze its whole lockstep group (session 48)
+            let leader_fights = super::party::in_party(b)
+                && super::party::leader_fight(b, &monsters_in_view(b)).is_some();
             // a party's healer does not sit down beside its party: Heal comes again when the skill allows
-            if super::party::in_party(b)
+            if !leader_fights
+                && super::party::in_party(b)
                 && super::party::Role::of(p.archetype) == super::party::Role::Support
                 && super::skills::heal_skill(b, &skill_refused).is_some()
             {
                 b.run_frames(20).await?;
-            } else {
+                continue;
+            } else if !leader_fights {
                 // an invitation ends the rest, and so does a leader who walks off (session 46: bots joined and followed minutes
                 // later), and a command, trade or duel request (session 47)
                 if super::party::in_party(b) {
@@ -1395,8 +1402,12 @@ pub async fn grind(
                     Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
                     Err(e) => return Err(e),
                 }
+                // a rest that ended at once (its reason was there already): time still passes
+                if b.frame() == since {
+                    b.run_frames(10).await?;
+                }
+                continue;
             }
-            continue;
         }
 
         // P. party mode: with a player it heals, revives, buffs, fights the leader's fight and follows; no ground of its own
