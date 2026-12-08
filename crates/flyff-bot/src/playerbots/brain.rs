@@ -886,6 +886,12 @@ pub async fn grind(
                 && level >= w.kit_level
             {
                 grant_kit(b, sa, &p, job, level, w.kit_level, stats).await?;
+            } else if let Some(sa) = w.shops
+                && job != 0
+            {
+                // below the kit: parts far behind its level come from the shops' stock at once
+                grant_catch_up(b, sa, &p, job, level, stats).await?;
+                gear_due = 0;
             }
             // the fashion look of its level ([`super::fashion`]): the pieces it has not got are granted
             if let Some(sa) = w.shops
@@ -1001,8 +1007,9 @@ pub async fn grind(
                 })
                 .map(|m| m.pos)
         });
-        // ... as from a boss that comes close (their fights come later)
-        if let Some(here) = b.pos()
+        // ... as from a boss that comes close (their fights come later); in a party the leader decides what is fought: the bot
+        // stays (the user, 2026-12-08: party bots left the leader's fight against a giant)
+        if let Some(here) = b.pos().filter(|_| !super::party::in_party(b))
             && let Some(boss) = danger_hit.or_else(|| {
                 bosses
                     .iter()
@@ -1383,7 +1390,12 @@ pub async fn grind(
                         }
                     }
                 }
-                Order::Wait => b.run_frames(15).await?,
+                // between fights: one of its own missing buffs at a time (none at a fight's start in a party)
+                Order::Wait => {
+                    if !self_buffs(b, &p, stats, level, &mut skill_refused, 1).await? {
+                        b.run_frames(15).await?;
+                    }
+                }
             }
             continue;
         }
@@ -1784,6 +1796,67 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
 
 /// Grants the pieces of the bot's kit it has not got ([`super::kit::missing`]) and tops up its penya, the bot playing on while the
 /// call waits. Not when the bag has no room for them all (the next level-up asks again; the shop trips sell the old gear).
+/// Grants the shop gear of [`super::shop::catch_up_gear`] (no penya; the kit's admin grant, its own idempotency prefix).
+async fn grant_catch_up(
+    b: &mut Bot,
+    sa: &super::shop::ShopAccess,
+    p: &Personality,
+    job: u32,
+    level: u32,
+    stats: &BrainStats,
+) -> Result<(), BotError> {
+    let me = super::shop::Me {
+        level,
+        sex: b.config().character.sex,
+        job,
+        archetype: p.archetype,
+        hp_max: b.fight().vitals.hp_max_seen.max(1),
+    };
+    let gear = super::shop::catch_up_gear(b, me, &sa.table);
+    if gear.is_empty() || b.items.empty_slots() < gear.len() {
+        return Ok(());
+    }
+    let pieces: Vec<super::kit::Piece> = gear
+        .iter()
+        .map(|(item, part)| super::kit::Piece {
+            item: *item,
+            part: *part,
+            upgrade: 0,
+            element: None,
+            piercing: Vec::new(),
+        })
+        .collect();
+    let (id, name) = (b.me().id_player, b.me().name.clone());
+    let call = super::kit::grant_as(
+        sa.addr,
+        &sa.token,
+        id,
+        &name,
+        &pieces,
+        &[],
+        0,
+        "catchup",
+        "playerbot: the shop gear of its level (catch-up)",
+    );
+    tokio::pin!(call);
+    for _ in 0..1500 {
+        tokio::select! {
+            r = &mut call => {
+                match r {
+                    Ok(()) => {
+                        stats.kit_pieces.fetch_add(pieces.len() as u64, Ordering::Relaxed);
+                        tracing::debug!(target: "playerbots", "{name}: shop gear of level {level}: {} pieces", pieces.len());
+                    }
+                    Err(e) => tracing::warn!(target: "playerbots", "{name}: no catch-up gear: {e:#}"),
+                }
+                return Ok(());
+            }
+            r = b.run_frames(4) => r?,
+        }
+    }
+    Ok(())
+}
+
 async fn grant_kit(
     b: &mut Bot,
     sa: &super::shop::ShopAccess,
@@ -1995,21 +2068,17 @@ fn support(
     }
 }
 
-async fn fight(
+/// Casts up to `max` of the bot's own missing buffs (the masteries, the Assists' cheers), with the weapon each needs put on
+/// and the fighting weapon (and shield) put back after; `true` when it cast one.
+async fn self_buffs(
     b: &mut Bot,
-    m: &MonsterView,
     p: &Personality,
     stats: &BrainStats,
-    me: u32,
     level: u32,
     refused: &mut super::skills::Refusals,
+    max: usize,
 ) -> Result<bool, BotError> {
-    // MP and FP for the skills: a drink below 40 % (the user, 2026-12-06: the mages cast, then "stop all of a sudden" and hit
-    // with the staff); the skills refused for want of them are tried again
-    if drink_up(b).await? {
-        bump(&stats.drinks);
-        refused.clear();
-    }
+    let mut cast = 0usize;
     // its own buffs (the masteries, the Assists' cheers), again when one ran out (the user, 2026-12-06)
     // a buff that needs another weapon (the Billposter's cheers: a stick) is cast with that one put on, and the weapon of the fight
     // goes back on after
@@ -2019,7 +2088,10 @@ async fn fight(
     let shield = b.items.equip_id(super::gear::PARTS_SHIELD);
     // a stick still in hand from an earlier swap goes back to the fighting weapon too
     let mut swapped = main.is_some() && b.items.equip_id(super::gear::PARTS_RWEAPON) != main;
-    for (buff, weapon) in super::skills::missing_buffs(b, level, p.archetype, refused) {
+    for (buff, weapon) in super::skills::missing_buffs(b, level, p.archetype, refused)
+        .into_iter()
+        .take(max)
+    {
         if let Some(w) = weapon
             && super::gear::held_kind3(b) != Some(w)
         {
@@ -2038,6 +2110,7 @@ async fn fight(
             let r = b.use_skill_on_self(buff).await?;
             if r.accepted() {
                 bump(&stats.buffs_cast);
+                cast += 1;
                 // the cast's motion: a cast sent during it is refused without a word
                 b.run_frames(BUFF_GAP_FRAMES).await?;
                 break;
@@ -2076,6 +2149,30 @@ async fn fight(
                 }
             }
         }
+    }
+    Ok(cast > 0)
+}
+
+async fn fight(
+    b: &mut Bot,
+    m: &MonsterView,
+    p: &Personality,
+    stats: &BrainStats,
+    me: u32,
+    level: u32,
+    refused: &mut super::skills::Refusals,
+) -> Result<bool, BotError> {
+    // MP and FP for the skills: a drink below 40 % (the user, 2026-12-06: the mages cast, then "stop all of a sudden" and hit
+    // with the staff); the skills refused for want of them are tried again
+    if drink_up(b).await? {
+        bump(&stats.drinks);
+        refused.clear();
+    }
+    // its own buffs before the fight; in a party they wait for the pauses between fights ([`self_buffs`] from party mode): the
+    // party moved on while it stood casting them (the user, 2026-12-08: bots "wander off during a fight to cast buffs on
+    // themself"; measured, a Billposter 12.7 s behind its party, up to 27 m off)
+    if !super::party::in_party(b) {
+        self_buffs(b, p, stats, level, refused, usize::MAX).await?;
     }
     // the weapon in hand decides: a wand shoots, a yoyo reaches further, the rest is melee
     let mut opts = super::gear::attack_opts(b);

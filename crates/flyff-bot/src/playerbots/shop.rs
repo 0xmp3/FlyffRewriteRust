@@ -204,6 +204,43 @@ pub fn gear_buys(b: &Bot, me: Me, stock: &[u32], mut budget: i64) -> Vec<(u32, i
     out
 }
 
+/// A part worn this many levels below the bot (or none) is behind: [`catch_up_gear`] grants it.
+pub const CATCH_UP_GAP: u32 = 10;
+
+/// The gear a bot below the kit level is granted when a part is [`CATCH_UP_GAP`] levels behind it (session 46, the user: "some bots
+/// still spawning without good gear (wearing vagrant gear)": a bot raised at login, jumped to a party's level, or short of penya
+/// for the suit, Leon95 of 69 in a Cream Suit): for each such part the best that any shop sells and it may wear, no penya. A bot
+/// made at a level is equipped as a player who played up to there (the user's thoughts on session 34). `(item, part)`.
+pub fn catch_up_gear(b: &Bot, me: Me, table: &ShopTable) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for part in PART_ORDER {
+        let worn_level = b
+            .items
+            .equip_id(part)
+            .and_then(|o| b.items.get(o))
+            .and_then(|it| b.shared.item(it.item_id()))
+            .map(|r| r.limit_level.unwrap_or(0));
+        if worn_level.is_some_and(|l| l + CATCH_UP_GAP >= me.level) {
+            continue;
+        }
+        let have = gear::worn_ability(b, part, me.job, me.archetype).unwrap_or(0);
+        let best = table
+            .vendors
+            .iter()
+            .flat_map(|v| v.items.iter())
+            .filter_map(|id| b.shared.item(*id))
+            .filter(|row| {
+                gear::wearable(row, me.level, me.sex, me.job, me.archetype) == Some(part)
+                    && gear::score(row, me.archetype) > have
+            })
+            .max_by_key(|row| (gear::score(row, me.archetype), row.id));
+        if let Some(row) = best {
+            out.push((row.id, part));
+        }
+    }
+    out
+}
+
 /// The food of `stock` worth buying: of the heals `me` may use that restore at least a quarter of its HP (else the biggest), the
 /// most HP per penya. `(item, price)`.
 pub fn food_of(b: &Bot, me: Me, stock: &[u32]) -> Option<(u32, i64)> {

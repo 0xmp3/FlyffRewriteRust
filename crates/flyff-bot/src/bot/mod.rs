@@ -610,6 +610,8 @@ pub struct Bot {
     break_on_invite: bool,
     /// The invitations its owner has answered ([`Bot::note_invites_answered`]).
     invites_answered: usize,
+    /// The frame each skill was last sent in a fight ([`Bot::attack_until_dead`]): its cool-down runs across fights.
+    pub(crate) skill_sent_at: std::collections::BTreeMap<u32, u64>,
     /// Melee combo steps (ATK2..ATK4) the own sim chained and the bot sent ([`Bot::step_frames`]).
     pub combo_steps: u64,
     // lockstep
@@ -737,6 +739,7 @@ impl Bot {
             last_job: JobStatus::Idle,
             break_on_invite: false,
             invites_answered: 0,
+            skill_sent_at: std::collections::BTreeMap::new(),
             combo_steps: 0,
             lock_started: false,
             enter_base: None,

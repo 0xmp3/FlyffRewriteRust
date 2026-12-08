@@ -256,6 +256,9 @@ pub struct BotShared {
     skills: BTreeMap<u32, SkillRow>,
     /// `propSkillAdd` (`skills.levels`): `nSkillCount` by row id.
     skill_counts: BTreeMap<u32, i32>,
+    /// The cool-down (ms) of each `propSkillAdd` row (`dwCooldown`, defaulted to the skill's `dwSkillReady`): the server refuses a
+    /// cast within it (step 16).
+    skill_cooldowns: BTreeMap<u32, u32>,
     /// The motion table (`FLMT`).
     pub motion_table: Arc<Vec<u8>>,
     /// The decoded motion table (clip lengths and hit frames).
@@ -339,7 +342,7 @@ impl BotShared {
             get_json(addr, &items_url),
             get_json(addr, &skills_url),
         )?;
-        let (skills, skill_counts) = parse_skills(&skills_doc["data"])?;
+        let (skills, skill_counts, skill_cooldowns) = parse_skills(&skills_doc["data"])?;
         let worlds = parse_worlds(&worlds_doc["data"], &manifest)?;
         let movers = parse_movers(&movers_doc["data"], &models_doc["data"])?;
         let items = parse_items(&items_doc["data"])?;
@@ -369,6 +372,7 @@ impl BotShared {
             items,
             skills,
             skill_counts,
+            skill_cooldowns,
             motion_table: Arc::new(motion_table),
             motions: Arc::new(motions),
             bounds_bytes: Arc::new(bounds_bytes),
@@ -401,14 +405,27 @@ impl BotShared {
     /// `nSkillCount` of skill `id` at `level` (`prj.GetAddSkillProp(sub_define, level)`; the row index rule of the browser's
     /// `addSkillIndex`: `sub_define + max(level, 1) - 1`, raised by 5 below 5, a KEEP-QUIRK); 0 when unknown.
     pub fn skill_count(&self, id: u32, level: u32) -> i32 {
-        let Some(s) = self.skills.get(&id) else {
-            return 0;
-        };
+        self.add_row(id, level)
+            .and_then(|idx| self.skill_counts.get(&idx).copied())
+            .unwrap_or(0)
+    }
+
+    /// The cool-down of skill `id` at `level` in milliseconds (0: none), the row of [`BotShared::skill_count`].
+    pub fn skill_cooldown_ms(&self, id: u32, level: u32) -> u32 {
+        self.add_row(id, level)
+            .and_then(|idx| self.skill_cooldowns.get(&idx).copied())
+            .filter(|ms| *ms != u32::MAX)
+            .unwrap_or(0)
+    }
+
+    /// The `propSkillAdd` row of skill `id` at `level` (the browser's `addSkillIndex`).
+    fn add_row(&self, id: u32, level: u32) -> Option<u32> {
+        let s = self.skills.get(&id)?;
         let mut idx = s.sub_define.saturating_add(level.max(1)) - 1;
         if idx < 5 {
             idx += 5;
         }
-        self.skill_counts.get(&idx).copied().unwrap_or(0)
+        Some(idx)
     }
 
     /// Every item prop.
@@ -565,7 +582,14 @@ fn parse_movers(movers: &Value, models: &Value) -> Result<BTreeMap<u32, MoverRow
 }
 
 /// The `skills` bundle: the skill props and the `nSkillCount` of each `propSkillAdd` row.
-fn parse_skills(doc: &Value) -> Result<(BTreeMap<u32, SkillRow>, BTreeMap<u32, i32>)> {
+#[allow(clippy::type_complexity)]
+fn parse_skills(
+    doc: &Value,
+) -> Result<(
+    BTreeMap<u32, SkillRow>,
+    BTreeMap<u32, i32>,
+    BTreeMap<u32, u32>,
+)> {
     let table = Table::parse(&doc["skills"])?;
     let c = |n: &str| table.col(n);
     let (id, kind, motion, sub) = (
@@ -593,9 +617,14 @@ fn parse_skills(doc: &Value) -> Result<(BTreeMap<u32, SkillRow>, BTreeMap<u32, i
     }
     let levels = Table::parse(&doc["levels"])?;
     let (lid, count) = (levels.col("id")?, levels.col("skill_count")?);
+    let cool = levels.col("cooldown").ok();
     let mut counts = BTreeMap::new();
+    let mut cooldowns = BTreeMap::new();
     for r in levels.rows() {
         let g = |i: usize| r.get(i).unwrap_or(&Value::Null);
+        if let Some(c) = cool {
+            cooldowns.insert(u32_of(g(lid)), u32_of(g(c)));
+        }
         counts.insert(
             u32_of(g(lid)),
             g(count)
@@ -604,7 +633,7 @@ fn parse_skills(doc: &Value) -> Result<(BTreeMap<u32, SkillRow>, BTreeMap<u32, i
                 .unwrap_or(0),
         );
     }
-    Ok((skills, counts))
+    Ok((skills, counts, cooldowns))
 }
 
 fn parse_items(doc: &Value) -> Result<BTreeMap<u32, ItemRow>> {

@@ -513,7 +513,11 @@ async fn jumped_follows() -> Result<()> {
         use tracing_subscriber::layer::SubscriberExt;
         use tracing_subscriber::util::SubscriberInitExt;
         let _ = tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer().with_ansi(false).with_target(false))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_target(false),
+            )
             .with(
                 tracing_subscriber::filter::Targets::new()
                     .with_target("playerbots", tracing::Level::INFO)
@@ -689,6 +693,263 @@ async fn jumped_follows() -> Result<()> {
     ensure!(
         secs.is_some_and(|s| s < 30.0),
         "the jumped member stood beside the player only after {secs:?} s"
+    );
+    Ok(())
+}
+
+/// The user's test of 2026-12-08: party bots "wander off during a fight to cast buffs on themself (stone hand etc.)". A level-30
+/// player fights for 90 s with a Billposter and a Knight in its party; between one-second slices of the player's fights the bots'
+/// distances to the player are sampled: how often a bot is more than 15 m away while the player fights. Before the fix (self
+/// buffs at each fight's start): a Billposter 12 of 94 samples beyond 10 m, up to 26.8 m; after: up to 12.4 m.
+#[test]
+fn members_stay_in_the_fight() {
+    run_test(400, stay_in_fight()).unwrap();
+}
+
+async fn stay_in_fight() -> Result<()> {
+    use flyff_bot::bot::actions::combat::dist;
+    if std::env::var_os("FLYFF_PARTY_LOG").is_some() {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_target(false),
+            )
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::DEBUG)
+                    .with_target("party_trace", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    let rig = Arc::new(Rig::v6(3, 3).await?);
+    let book = Arc::new(PartyBook::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let cast = [
+        (Archetype::Billposter, "Assist"),
+        (Archetype::Knight, "Mercenary"),
+    ];
+    let mut stats = Vec::new();
+    let mut tasks = Vec::new();
+    for (k, (arch, job)) in cast.into_iter().enumerate() {
+        let i = k + 1;
+        let s = Arc::new(BrainStats::default());
+        stats.push(Arc::clone(&s));
+        let (r2, stop2, book2) = (Arc::clone(&rig), Arc::clone(&stop), Arc::clone(&book));
+        tasks.push(tokio::spawn(async move {
+            let mut b = r2.bot(i).await?;
+            b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+                .await?;
+            gm(&mut b, &format!("level {job} 30"), 30).await?;
+            if arch == Archetype::Billposter {
+                gm(&mut b, &format!("createitem {CHEER_STICK} 1"), 20).await?;
+                for (skill, level) in [(SI_ASS_HEAL_HEALING, 5), (SI_ASS_CHEER_HEAPUP, 4)] {
+                    gm(&mut b, &format!("skilllevel {skill} {level}"), 20).await?;
+                }
+            }
+            let p = (0..4000)
+                .map(personality)
+                .find(|p| p.archetype == arch && p.kind == Kind::Casual)
+                .unwrap();
+            let table = r2.server.hunting_table();
+            let (map, claims, crowd) = (
+                HuntingMap::default(),
+                Claims::default(),
+                GroundUse::default(),
+            );
+            let wits = Wits {
+                kit_level: 0,
+                fashion: false,
+                map: &map,
+                claims: &claims,
+                stats: &s,
+                table: &table,
+                crowd: &crowd,
+                job_changes: false,
+                shops: None,
+                party_rules: Some(PartyRules {
+                    parties: &book2,
+                    index: i as u32,
+                }),
+            };
+            let report = |_: &Status| ();
+            b.wait_until(Duration::from_secs(300), |b| !b.party().invites.is_empty())
+                .await?;
+            grind(&mut b, i as u32, p, &wits, &stop2, &report).await?;
+            anyhow::Ok(())
+        }));
+    }
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut a, "level Mercenary 30", 30).await?;
+    let table = rig.server.hunting_table();
+    let g = table.grounds.iter().find(|g| g.world == MADRIGAL).unwrap();
+    let c = g.area.centre();
+    a.expect_teleport();
+    gm(&mut a, &format!("teleport 1 {:.0} {:.0}", c.x, c.z), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.run_frames(60 * 5).await?;
+    for i in 1..=2 {
+        let name = Rig::name(i);
+        gm(&mut a, &format!("summon {name}"), 60).await?;
+        a.wait_until(Duration::from_secs(30), |b| b.player_named(&name).is_some())
+            .await?;
+        let member = a.player_named(&name).unwrap();
+        a.party_invite(member.id_player, false).await?;
+        a.wait_until(Duration::from_secs(30), |b| {
+            b.party()
+                .party
+                .as_ref()
+                .is_some_and(|p| p.members.len() == i + 1)
+        })
+        .await?;
+    }
+    a.run_frames(60 * 5).await?;
+    // the player fights in one-second slices; the bots' distances are sampled between them
+    let until = a.frame() + 60 * 90;
+    let (mut samples, mut far) = ([0u32; 2], [0u32; 2]);
+    let mut worst = [0.0f32; 2];
+    while a.frame() < until {
+        let Some(m) = monsters_in_view(&a)
+            .into_iter()
+            .filter(|m| m.killable && !m.flying && m.level <= 6)
+            .min_by(|x, y| x.dist.total_cmp(&y.dist))
+        else {
+            a.run_frames(30).await?;
+            continue;
+        };
+        if !flyff_bot::playerbots::brain::approach(&mut a, m.pos).await? {
+            a.run_frames(30).await?;
+            continue;
+        }
+        let mut opts = AttackOpts::melee();
+        opts.within = Duration::from_secs(1);
+        let mut pos = m.pos;
+        for _ in 0..30 {
+            let r = a.attack_until_dead(m.id, pos, opts).await?;
+            for (k, i) in [1usize, 2].into_iter().enumerate() {
+                let d = a
+                    .player_named(&Rig::name(i))
+                    .and_then(|p| a.world().pos_of(p.obj))
+                    .zip(a.pos())
+                    .map_or(f32::MAX, |(p, me)| dist(p, me));
+                samples[k] += 1;
+                // off the fight: farther than a follow's lag behind a player who runs to the next monster (~12 m)
+                if d > 15.0 {
+                    far[k] += 1;
+                }
+                worst[k] = worst[k].max(d.min(999.0));
+            }
+            if r.killed || r.killed_by_other || r.died || r.stuck || r.vanished {
+                break;
+            }
+            pos = r.last_pos;
+        }
+    }
+    for (k, who) in ["billposter", "knight"].into_iter().enumerate() {
+        println!(
+            "{who}: {} of {} fight samples more than 15 m off (worst {:.1} m); {} assists, {} buffs cast, {} fled",
+            far[k],
+            samples[k],
+            worst[k],
+            stats[k].party_assists.load(Ordering::Relaxed),
+            stats[k].buffs_cast.load(Ordering::Relaxed),
+            stats[k].fled.load(Ordering::Relaxed),
+        );
+    }
+    stop.store(true, Ordering::Relaxed);
+    for t in tasks {
+        let t = async { t.await };
+        tokio::pin!(t);
+        loop {
+            tokio::select! {
+                r = &mut t => { r??; break; }
+                r = a.run_frames(4) => r?,
+            }
+        }
+    }
+    ensure!(
+        far.iter().zip(samples.iter()).all(|(f, s)| *f * 10 <= *s),
+        "a member was off the fight in more than a tenth of the samples: {far:?} of {samples:?}"
+    );
+    Ok(())
+}
+
+/// The user's test of 2026-12-08: "some bots still spawning without good gear (wearing vagrant gear)". A level-45 Blade without
+/// penya (it cannot shop) plays for 15 s: the catch-up grant (`shop::catch_up_gear`) dresses each armour part within
+/// `CATCH_UP_GAP` levels of its own.
+#[test]
+fn a_raised_bot_wears_its_level() {
+    run_test(240, raised_wears()).unwrap();
+}
+
+async fn raised_wears() -> Result<()> {
+    use flyff_bot::playerbots::shop::{CATCH_UP_GAP, ShopAccess};
+    let rig = Rig::v6(1, 1).await?;
+    let mut b = rig.bot(0).await?;
+    b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut b, "level Mercenary 45", 30).await?;
+    let access = ShopAccess {
+        addr: rig.addr(),
+        token: rig.server.admin_token()?,
+        table: Arc::new(rig.server.shop_table()),
+    };
+    let p = (0..4000)
+        .map(personality)
+        .find(|p| p.archetype == Archetype::Blade && p.kind == Kind::Casual)
+        .unwrap();
+    let table = rig.server.hunting_table();
+    let (map, claims, crowd, stats, stop) = (
+        HuntingMap::default(),
+        Claims::default(),
+        GroundUse::default(),
+        BrainStats::default(),
+        AtomicBool::new(false),
+    );
+    let wits = Wits {
+        kit_level: 70,
+        fashion: false,
+        map: &map,
+        claims: &claims,
+        stats: &stats,
+        table: &table,
+        crowd: &crowd,
+        job_changes: false,
+        shops: Some(&access),
+        party_rules: None,
+    };
+    let none = |_: &Status| ();
+    let _ = tokio::time::timeout(
+        Duration::from_secs(15),
+        grind(&mut b, 0, p, &wits, &stop, &none),
+    )
+    .await;
+    let worn: Vec<(u32, String, u32)> = [2u32, 4, 5, 6]
+        .into_iter()
+        .map(|part| {
+            let row = b
+                .items()
+                .equipped_at(part)
+                .and_then(|it| b.shared.item(it.item_id()));
+            (
+                part,
+                row.map_or_else(|| "-".into(), |r| r.name.clone()),
+                row.and_then(|r| r.limit_level).unwrap_or(0),
+            )
+        })
+        .collect();
+    println!(
+        "worn at 45: {worn:?}; granted pieces {}",
+        stats.kit_pieces.load(Ordering::Relaxed)
+    );
+    ensure!(
+        worn.iter().all(|(_, _, l)| l + CATCH_UP_GAP >= 45),
+        "a part far below the bot's level: {worn:?}"
     );
     Ok(())
 }

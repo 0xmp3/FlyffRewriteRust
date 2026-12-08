@@ -29,6 +29,10 @@ pub fn dist(a: Vec3, b: Vec3) -> f32 {
     ((a.x - b.x).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
+/// Frames a skill waits beyond its cool-down: the server starts the cool-down when the cast fires, after its motion has begun
+/// (measured with Flame Arrow, `tests/playerbot_ranger_pace.rs`: 6 frames left 3 of 19 casts refused).
+const COOL_MARGIN_FRAMES: u64 = 60;
+
 /// The reach of a plain melee swing; a melee weapon that reaches further (the yoyo) is fought from its reach.
 pub const MELEE_REACH_M: f32 = 2.2;
 
@@ -316,7 +320,17 @@ impl Bot {
         let mut best = f32::MAX;
         let mut best_at = began;
         let mut last_swing = 0u64;
-        let mut last_cast = 0u64;
+        // the last cast of this skill, in this fight or an earlier one (its cool-down does not start again with a new fight)
+        let mut last_cast = opts
+            .skill
+            .and_then(|id| self.skill_sent_at.get(&id).copied())
+            .unwrap_or(0);
+        // a skill waits for its cool-down as well (the server refuses it within, step 16, and the turn's shot was lost: the user's
+        // Rangers shot twice and paused, session 46: Flame Arrow 4 s against a cast every 3 s)
+        let skill_gap = opts.skill.map_or(opts.skill_every_frames, |id| {
+            let ms = self.shared.skill_cooldown_ms(id, self.skills.level_of(id));
+            opts.skill_every_frames.max(u64::from(ms) * 60 / 1000 + COOL_MARGIN_FRAMES)
+        });
         let mut hits_seen = 0usize;
         self.target(mon);
         // the follow stops at the distance the weapon reaches (a bow shoots from afar; a yoyo, a melee swing of `AR_HRANGE`, from
@@ -531,12 +545,15 @@ impl Bot {
             }
             if in_reach
                 && let Some(slot) = skill_slot
-                && self.frame() >= last_cast + opts.skill_every_frames
+                && self.frame() >= last_cast + skill_gap
                 && self.frame() >= last_swing + opts.swing_every_frames
             {
                 last_cast = self.frame();
                 last_swing = self.frame();
                 out.casts += 1;
+                if let Some(id) = opts.skill {
+                    self.skill_sent_at.insert(id, last_cast);
+                }
                 self.send(pb::UseSkillReq {
                     r#type: 0,
                     slot: slot as u32, // BOUNDS: below 45
