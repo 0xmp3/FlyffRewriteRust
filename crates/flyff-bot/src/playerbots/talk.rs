@@ -67,6 +67,8 @@ pub struct Heard {
     pub via: Via,
     /// The fight log's sequence number of the line.
     pub seq: u64,
+    /// What follows "attack" ("attack Elderguard"): a monster's name, lower case.
+    pub arg: Option<String>,
 }
 
 /// Words that change nothing ("heal pls", "follow me now").
@@ -138,8 +140,57 @@ fn command_of(words: &[&str]) -> Option<Cmd> {
     })
 }
 
-/// The command in `text` and the name it is addressed to, if one leads it ("Kirawing stay"). `None`: no command.
-pub fn parse(text: &str) -> Option<(Option<String>, Cmd)> {
+/// The words for "attack" that may take a monster's name after them.
+const ATTACK_WORDS: &[&str] = &["attack", "atk", "kill", "pull", "fight"];
+
+/// A parsed command line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Parsed {
+    /// The bot it names first ("Kirawing stay").
+    pub name: Option<String>,
+    /// The command.
+    pub cmd: Cmd,
+    /// The monster after "attack" (lower case).
+    pub arg: Option<String>,
+}
+
+/// The command in `text`, the name it is addressed to if one leads it, and the monster after "attack". `None`: no command.
+pub fn parse(text: &str) -> Option<Parsed> {
+    let (name, cmd) = parse_plain(text).or_else(|| parse_attack(text))?;
+    let arg = (cmd == Cmd::Attack).then(|| attack_arg(text)).flatten();
+    Some(Parsed { name, cmd, arg })
+}
+
+/// "attack <monster>" (or "<bot> attack <monster>"): `(bot name, Attack)` when an attack word leads or follows the first word.
+fn parse_attack(text: &str) -> Option<(Option<String>, Cmd)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let first = words.first()?.to_lowercase();
+    if ATTACK_WORDS.contains(&first.as_str()) && words.len() >= 2 {
+        return Some((None, Cmd::Attack));
+    }
+    let second = words.get(1)?.to_lowercase();
+    (ATTACK_WORDS.contains(&second.as_str()) && words.len() >= 3)
+        .then(|| (Some(words[0].to_owned()), Cmd::Attack))
+}
+
+/// The words after the attack word, lower case, without "that", "it", "the" and the fillers; `None` when nothing is left.
+fn attack_arg(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '!' | '?' | '.'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let at = words.iter().position(|w| ATTACK_WORDS.contains(w))?;
+    let rest: Vec<&str> = words[at + 1..]
+        .iter()
+        .copied()
+        .filter(|w| !matches!(*w, "that" | "it" | "the" | "this" | "one") && !FILLERS.contains(w))
+        .collect();
+    (!rest.is_empty()).then(|| rest.join(" "))
+}
+
+/// The plain form of [`parse`]: the command and the leading bot name.
+fn parse_plain(text: &str) -> Option<(Option<String>, Cmd)> {
     // words of letters and digits; the name keeps its case
     let raw: Vec<String> = text
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | '!' | '?' | '.' | ':' | ';'))
@@ -175,7 +226,7 @@ pub fn parse(text: &str) -> Option<(Option<String>, Cmd)> {
 
 /// The command in `l` when it is said to the bot named `me`: a party line of someone else (to all, or naming it), a whisper or
 /// a `/say` to it.
-pub fn to_me(l: &Line, me: &str) -> Option<(Via, Cmd)> {
+pub fn to_me(l: &Line, me: &str) -> Option<(Via, Parsed)> {
     if l.from.is_empty() || l.from.eq_ignore_ascii_case(me) {
         return None;
     }
@@ -186,12 +237,16 @@ pub fn to_me(l: &Line, me: &str) -> Option<(Via, Cmd)> {
         Channel::Say if l.to.eq_ignore_ascii_case(me) && l.flag == 0 => Via::Im,
         _ => return None,
     };
-    let (name, cmd) = parse(&l.text)?;
+    let parsed = parse(&l.text)?;
     // a party line that names a bot reaches that bot only; a whisper may name it too
-    if name.is_some_and(|n| !n.eq_ignore_ascii_case(me)) {
+    if parsed
+        .name
+        .as_ref()
+        .is_some_and(|n| !n.eq_ignore_ascii_case(me))
+    {
         return None;
     }
-    Some((via, cmd))
+    Some((via, parsed))
 }
 
 /// The commands said to the bot after sequence number `after`, oldest first; of each speaker only the last one (a player who says
@@ -200,12 +255,13 @@ pub fn heard(b: &Bot, after: u64) -> Vec<Heard> {
     let me = b.me().name.clone();
     let mut out: Vec<Heard> = Vec::new();
     for l in b.chat_log().lines.iter().filter(|l| l.seq > after) {
-        let Some((via, cmd)) = to_me(l, &me) else {
+        let Some((via, parsed)) = to_me(l, &me) else {
             continue;
         };
         out.retain(|h| !h.from.eq_ignore_ascii_case(&l.from));
         out.push(Heard {
-            cmd,
+            cmd: parsed.cmd,
+            arg: parsed.arg,
             from: l.from.clone(),
             from_id: l.id_from,
             from_obj: if via == Via::Party { l.obj } else { 0 },
@@ -336,45 +392,74 @@ mod tests {
 
     #[test]
     fn plain_words_are_commands() {
-        assert_eq!(parse("follow"), Some((None, Cmd::Follow)));
-        assert_eq!(parse("Follow me pls!"), Some((None, Cmd::Follow)));
-        assert_eq!(parse("stop"), Some((None, Cmd::Stay)));
-        assert_eq!(parse("heal me plz"), Some((None, Cmd::Heal)));
-        assert_eq!(parse("buff all"), Some((None, Cmd::Buff { all: true })));
-        assert_eq!(parse("buff"), Some((None, Cmd::Buff { all: false })));
-        assert_eq!(parse("go home"), Some((None, Cmd::Leave)));
-        assert_eq!(parse("inv"), Some((None, Cmd::Invite)));
-        assert_eq!(parse("rez me"), Some((None, Cmd::Rez)));
-        assert_eq!(parse("come here"), Some((None, Cmd::Come)));
+        assert_eq!(parse_plain("follow"), Some((None, Cmd::Follow)));
+        assert_eq!(parse_plain("Follow me pls!"), Some((None, Cmd::Follow)));
+        assert_eq!(parse_plain("stop"), Some((None, Cmd::Stay)));
+        assert_eq!(parse_plain("heal me plz"), Some((None, Cmd::Heal)));
+        assert_eq!(
+            parse_plain("buff all"),
+            Some((None, Cmd::Buff { all: true }))
+        );
+        assert_eq!(parse_plain("buff"), Some((None, Cmd::Buff { all: false })));
+        assert_eq!(parse_plain("go home"), Some((None, Cmd::Leave)));
+        assert_eq!(parse_plain("inv"), Some((None, Cmd::Invite)));
+        assert_eq!(parse_plain("rez me"), Some((None, Cmd::Rez)));
+        assert_eq!(parse_plain("come here"), Some((None, Cmd::Come)));
     }
 
     #[test]
     fn chatter_is_no_command() {
-        assert_eq!(parse("k"), None);
-        assert_eq!(parse("brb pots"), None);
-        assert_eq!(parse("i will follow you anywhere my friend"), None);
-        assert_eq!(parse("lol"), None);
-        assert_eq!(parse(""), None);
+        assert_eq!(parse_plain("k"), None);
+        assert_eq!(parse_plain("brb pots"), None);
+        assert_eq!(parse_plain("i will follow you anywhere my friend"), None);
+        assert_eq!(parse_plain("lol"), None);
+        assert_eq!(parse_plain(""), None);
     }
 
     #[test]
     fn a_leading_name_picks_one_bot() {
         assert_eq!(
-            parse("Kirawing32 stay"),
+            parse_plain("Kirawing32 stay"),
             Some((Some("Kirawing32".into()), Cmd::Stay))
         );
         let l = line_of(Channel::Party, "Neo", "", "kirawing32 stay");
-        assert_eq!(to_me(&l, "Kirawing32"), Some((Via::Party, Cmd::Stay)));
-        assert_eq!(to_me(&l, "Other"), None);
+        assert_eq!(
+            to_me(&l, "Kirawing32").map(|(v, p)| (v, p.cmd)),
+            Some((Via::Party, Cmd::Stay))
+        );
+        assert_eq!(to_me(&l, "Other").map(|(v, p)| (v, p.cmd)), None);
+    }
+
+    #[test]
+    fn attack_takes_a_monster_name() {
+        let p = parse("attack Elderguard").unwrap();
+        assert_eq!((p.cmd, p.arg.as_deref()), (Cmd::Attack, Some("elderguard")));
+        let p = parse("kill the small aibatt pls").unwrap();
+        assert_eq!(p.arg.as_deref(), Some("small aibatt"));
+        let p = parse("attack").unwrap();
+        assert_eq!((p.cmd, p.arg), (Cmd::Attack, None));
+        let p = parse("attack that").unwrap();
+        assert_eq!(p.arg, None);
+        let p = parse("Pudding attack Elderguard").unwrap();
+        assert_eq!(
+            (p.name.as_deref(), p.arg.as_deref()),
+            (Some("Pudding"), Some("elderguard"))
+        );
     }
 
     #[test]
     fn only_lines_to_the_bot_count() {
         let w = line_of(Channel::Whisper, "Neo", "Bot1", "inv");
-        assert_eq!(to_me(&w, "Bot1"), Some((Via::Whisper, Cmd::Invite)));
-        assert_eq!(to_me(&w, "Bot2"), None);
+        assert_eq!(
+            to_me(&w, "Bot1").map(|(v, p)| (v, p.cmd)),
+            Some((Via::Whisper, Cmd::Invite))
+        );
+        assert_eq!(to_me(&w, "Bot2").map(|(v, p)| (v, p.cmd)), None);
         let im = line_of(Channel::Say, "Neo", "bot1", "follow");
-        assert_eq!(to_me(&im, "Bot1"), Some((Via::Im, Cmd::Follow)));
+        assert_eq!(
+            to_me(&im, "Bot1").map(|(v, p)| (v, p.cmd)),
+            Some((Via::Im, Cmd::Follow))
+        );
         // its own party line, a shout
         assert_eq!(
             to_me(&line_of(Channel::Party, "Bot1", "", "follow"), "Bot1"),
@@ -387,6 +472,6 @@ mod tests {
         // the offline answer of a whisper
         let mut off = im.clone();
         off.flag = 1;
-        assert_eq!(to_me(&off, "Bot1"), None);
+        assert_eq!(to_me(&off, "Bot1").map(|(v, p)| (v, p.cmd)), None);
     }
 }

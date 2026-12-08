@@ -237,6 +237,22 @@ pub struct HuntingTable {
     pub wings: Vec<Wing>,
 }
 
+impl HuntingTable {
+    /// The name of monster `prop`, as its ground or boss area knows it (session 47: "attack <name>").
+    pub fn name_of(&self, prop: u32) -> Option<&str> {
+        self.grounds
+            .iter()
+            .find(|g| g.prop == prop)
+            .map(|g| g.name.as_str())
+            .or_else(|| {
+                self.bosses
+                    .iter()
+                    .find(|b| b.prop == prop)
+                    .map(|b| b.name.as_str())
+            })
+    }
+}
+
 /// Grounds closer than this to a boss's area weigh more (a giant walks about its area and is always hostile).
 pub const BOSS_NEAR_M: f32 = 40.0;
 /// What a boss near a ground adds to its score: a tie-breaker only. It was 3 levels (session 32), and as nearly every field of Flaris

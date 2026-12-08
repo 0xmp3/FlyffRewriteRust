@@ -291,3 +291,119 @@ async fn run() -> Result<()> {
     let _ = tokio::time::timeout(Duration::from_secs(5), pbot).await;
     Ok(())
 }
+
+#[test]
+fn attack_by_name() {
+    run_test(200, run_attack()).unwrap();
+}
+
+/// "attack <monster>" in party chat (the user, 2026-12-09: "attack" and "attack Elderguard" got "attack what?" and nothing): a
+/// level-20 Blade-to-be in the player's party goes for the named monster although nobody touched it (the bots pull on an
+/// order only).
+async fn run_attack() -> Result<()> {
+    let rig = Arc::new(Rig::v6(2, 2).await?);
+    let stats = Arc::new(BrainStats::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let (r2, s2, stop2) = (Arc::clone(&rig), Arc::clone(&stats), Arc::clone(&stop));
+    let pbot = tokio::spawn(async move {
+        let mut b = r2.bot(1).await?;
+        b.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+        gm(&mut b, "level Mercenary 20", 30).await?;
+        let p = (0..4000)
+            .map(personality)
+            .find(|p| p.archetype == Archetype::Blade && p.kind == Kind::Casual)
+            .unwrap();
+        let table = r2.server.hunting_table();
+        let (map, claims, crowd) = (
+            HuntingMap::default(),
+            Claims::default(),
+            GroundUse::default(),
+        );
+        let wits = Wits {
+            kit_level: 0,
+            fashion: false,
+            map: &map,
+            claims: &claims,
+            stats: &s2,
+            table: &table,
+            crowd: &crowd,
+            job_changes: false,
+            shops: None,
+            party_rules: None,
+        };
+        let report = |_: &Status| ();
+        grind(&mut b, 1, p, &wits, &stop2, &report).await?;
+        anyhow::Ok(())
+    });
+
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut a, "level Mercenary 20", 30).await?;
+    let table = rig.server.hunting_table();
+    let g = table
+        .grounds
+        .iter()
+        .find(|g| g.world == flyff_bot::playerbots::hunting::MADRIGAL)
+        .unwrap();
+    let centre = g.area.centre();
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", centre.x, centre.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let name = Rig::name(1);
+    a.run_frames(60 * 5).await?;
+    gm(&mut a, &format!("summon {name}"), 60).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.player_named(&name).is_some())
+        .await?;
+    let pb = a.player_named(&name).unwrap();
+    a.party_invite(pb.id_player, false).await?;
+    a.wait_until(Duration::from_secs(10), |b| {
+        b.party()
+            .party
+            .as_ref()
+            .is_some_and(|p| p.members.len() == 2)
+    })
+    .await?;
+    a.run_frames(60 * 3).await?;
+    // a monster near the player that has a name, untouched
+    let here = a.pos().unwrap();
+    let (mon, mname) = flyff_bot::bot::actions::combat::monsters_in_view(&a)
+        .into_iter()
+        .filter(|m| m.killable && dist(m.pos, here) < 25.0)
+        .find_map(|m| table.name_of(m.prop).map(|n| (m, n.to_owned())))
+        .unwrap();
+    let assists0 = c(&stats.party_assists);
+    let seq = a.fight().seq();
+    a.party_say(&format!("attack {mname}")).await?;
+    let hit = a
+        .wait_until(Duration::from_secs(20), |b| {
+            b.fight()
+                .others
+                .get(&mon.id)
+                .is_some_and(|(att, _)| *att == pb.obj)
+                || b.fight()
+                    .deaths
+                    .iter()
+                    .any(|d| d.obj == mon.id && d.seq > seq)
+        })
+        .await;
+    println!(
+        "attack {mname}: hit {}, assists {} -> {}; bot said {:?}",
+        hit.is_ok(),
+        assists0,
+        c(&stats.party_assists),
+        said(&a, &name, seq)
+    );
+    stop.store(true, Ordering::Relaxed);
+    a.run_frames(60).await?;
+    let _ = tokio::time::timeout(Duration::from_secs(5), pbot).await;
+    ensure!(hit.is_ok(), "the bot did not attack the {mname}");
+    Ok(())
+}

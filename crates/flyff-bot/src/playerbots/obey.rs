@@ -10,9 +10,7 @@
 //! - **Duels** (outside parties only: the server refuses a solo duel when either side is in a party, `DPSrvr.cpp`
 //!   `OnDuelRequest`) are answered by personality, level and HP; an accepted duel is fought to its end.
 
-use super::brain::{
-    BUFF_GAP_FRAMES, BrainStats, Wits, band_decide, bump, fight, huntable, support,
-};
+use super::brain::{BUFF_GAP_FRAMES, BrainStats, Wits, band_decide, bump, fight, support};
 use super::names::{Kind, Personality};
 use super::party::{PartyMind, in_party};
 use super::talk::{Answer, Cmd, Heard, Via, line, reply};
@@ -29,8 +27,9 @@ const DUEL_FRAMES: u64 = 60 * 180;
 const DUEL_COUNTDOWN: i32 = 104;
 /// ... and the result flags of `DuelStart` to the winner and the loser.
 const DUEL_WON: i32 = 3;
-/// An "attack" without a monster of the speaker's takes the nearest one this close to the speaker.
-const PULL_NEAR_M: f32 = 15.0;
+/// An "attack" without a monster of the speaker's takes the nearest one this close to the speaker; "attack <name>" the nearest
+/// of that name this close to the bot or the speaker (the user's first try, 2026-12-09: 15 m found nothing).
+const PULL_NEAR_M: f32 = 30.0;
 /// At most this many casts for one "buff" order.
 const MAX_ORDER_BUFFS: usize = 10;
 
@@ -75,11 +74,33 @@ fn speaker(b: &Bot, h: &Heard) -> Option<(u32, u32, Vec3)> {
         .and_then(|p| b.world().pos_of(p.obj).map(|at| (p.obj, p.id_player, at)))
 }
 
-/// The monster for "attack": the one the speaker `obj` hit last (within 5 s), else the nearest huntable one within [`PULL_NEAR_M`]
-/// of the speaker at `at`.
-fn attack_target(b: &Bot, obj: u32, at: Vec3) -> Option<u32> {
+/// A monster an order may send the bot at: killable, a real level, not a collector's catcher. Giants and bosses too: the player
+/// asked (the solo brain's [`huntable`] leaves them alone).
+fn orderable(m: &MonsterView) -> bool {
+    m.killable && (1..=200).contains(&m.level) && !super::hunting::is_left_alone_class(m.class)
+}
+
+/// The monster for "attack": by name (`arg`, a part of the name: the nearest such to the speaker), else the one the speaker
+/// `obj` hit last (within 5 s), else the nearest one within [`PULL_NEAR_M`] of the speaker at `at`. The bot cannot see the
+/// speaker's selection: the server does not send a player's target to others.
+fn attack_target(b: &Bot, obj: u32, at: Vec3, arg: Option<&str>, w: &Wits<'_>) -> Option<u32> {
     let now = b.frame();
     let seen = monsters_in_view(b);
+    let here = b.pos().unwrap_or(at);
+    let near = |m: &MonsterView| dist(m.pos, at) < PULL_NEAR_M || dist(m.pos, here) < PULL_NEAR_M;
+    if let Some(name) = arg {
+        return seen
+            .iter()
+            .filter(|m| {
+                orderable(m)
+                    && near(m)
+                    && w.table
+                        .name_of(m.prop)
+                        .is_some_and(|n| n.to_lowercase().contains(name))
+            })
+            .min_by(|a, c| dist(a.pos, at).total_cmp(&dist(c.pos, at)))
+            .map(|m| m.id);
+    }
     let hit = b
         .fight()
         .others
@@ -90,7 +111,7 @@ fn attack_target(b: &Bot, obj: u32, at: Vec3) -> Option<u32> {
         .filter(|m| seen.iter().any(|v| v.id == *m));
     hit.or_else(|| {
         seen.iter()
-            .filter(|m| huntable(m) && dist(m.pos, at) < PULL_NEAR_M)
+            .filter(|m| orderable(m) && dist(m.pos, at) < PULL_NEAR_M)
             .min_by(|a, c| dist(a.pos, at).total_cmp(&dist(c.pos, at)))
             .map(|m| m.id)
     })
@@ -180,14 +201,16 @@ pub async fn obey(
             }
         }
         Cmd::Attack if sup.pacifist() => (Some(Answer::Support), Act::Nothing),
-        Cmd::Attack => match who.and_then(|(obj, _, at)| attack_target(b, obj, at)) {
-            Some(m) => {
-                party.pull(m, b.frame());
-                (Some(Answer::Ok(Cmd::Attack)), Act::Nothing)
+        Cmd::Attack => {
+            match who.and_then(|(obj, _, at)| attack_target(b, obj, at, h.arg.as_deref(), w)) {
+                Some(m) => {
+                    party.pull(m, b.frame());
+                    (Some(Answer::Ok(Cmd::Attack)), Act::Nothing)
+                }
+                None if who.is_none() => (Some(Answer::CantSee), Act::Nothing),
+                None => (Some(Answer::NoTarget), Act::Nothing),
             }
-            None if who.is_none() => (Some(Answer::CantSee), Act::Nothing),
-            None => (Some(Answer::NoTarget), Act::Nothing),
-        },
+        }
         Cmd::Heal => match (super::skills::heal_skill(b, refused), who) {
             _ if !sup.knows_heal => (Some(Answer::NoHeal), Act::Nothing),
             (None, _) => (Some(Answer::Oom), Act::Nothing),
