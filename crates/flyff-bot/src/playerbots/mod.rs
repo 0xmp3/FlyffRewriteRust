@@ -14,11 +14,13 @@ pub mod hunting;
 pub mod jobs;
 pub mod kit;
 pub mod names;
+pub mod obey;
 pub mod party;
 pub mod path;
 pub mod shop;
 pub mod skills;
 pub mod store;
+pub mod talk;
 pub mod travel;
 
 use crate::bot::assets::BotShared;

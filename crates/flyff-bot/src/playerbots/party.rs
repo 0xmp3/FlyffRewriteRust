@@ -23,7 +23,12 @@
 //! Without any known place for [`LOST_FRAMES`] it plays on alone (still in the party) until the leader comes into view again. A bot that became the leader (the player left a party of
 //! bots) leaves the party.
 //!
-//! Invitations: the bot accepts one when it is not in a party (only players invite today; the bots never do).
+//! Invitations: the bot accepts one when it is not in a party. A player may also ask it by chat (`inv`, [`super::talk`]): the bot
+//! invites, and once the player joined it hands the lead over ([`Order::HandLead`]).
+//!
+//! Standing orders by chat (session 47, [`super::talk`]): "stay" / "stop" holds the bot where it stands ([`Stance::Stay`]: no
+//! following, only fights within its reach of that spot, fighting back stays); "follow", "come" and "attack" end it; "attack" sends
+//! it at a monster even when nobody of the party touched it ([`PartyMind::pull`]: the bots pull on an order only).
 
 use crate::bot::Bot;
 use crate::bot::actions::combat::{HealWatch, MonsterView, dist};
@@ -147,6 +152,25 @@ pub fn slot(lead: Vec3, i: usize, ring: f32) -> Vec3 {
     Vec3::new(lead.x + a.cos() * r, lead.y, lead.z + a.sin() * r)
 }
 
+/// A standing order of the party's players ([`super::talk`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Stance {
+    /// Follow the leader (the default).
+    #[default]
+    Follow,
+    /// Hold this spot.
+    Stay(Vec3),
+}
+
+/// A pulled monster is fought for this long at most after the order (it may be out of view at first: 20 s).
+const PULL_FRAMES: u64 = 60 * 20;
+/// The bot waits this long for the player it invited by chat to join (1 minute).
+pub const HAND_LEAD_FRAMES: u64 = 60 * 60;
+/// A staying melee bot joins a fight this close to its spot ...
+const STAY_MELEE_M: f32 = 4.0;
+/// ... a staying ranged or caster bot this close.
+const STAY_RANGED_M: f32 = 14.0;
+
 /// What the bot remembers about its party between rounds.
 #[derive(Debug, Default)]
 pub struct PartyMind {
@@ -156,6 +180,12 @@ pub struct PartyMind {
     last_seen: Option<(Vec3, u64)>,
     /// `(skill, member object, frame)` of its last casts on members ([`RECAST_FRAMES`]).
     cast: Vec<(u32, u32, u64)>,
+    /// The standing order.
+    stance: Stance,
+    /// `(monster, until frame)`: the monster an "attack" sent it at.
+    pull: Option<(u32, u64)>,
+    /// `(player, until frame)`: the player it invited by chat, to hand the lead to once it joined.
+    hand_lead: Option<(u32, u64)>,
 }
 
 /// What party mode wants the bot to do now.
@@ -174,6 +204,8 @@ pub enum Order {
     },
     /// Cast Circle Healing (on itself: it reaches the party around it).
     Circle(u32),
+    /// Hand the lead to this player (character id): the player asked the bot to invite it.
+    HandLead(u32),
     /// Cast Resurrection on this dead member.
     Revive {
         /// The skill.
@@ -328,8 +360,14 @@ impl PartyMind {
     /// party this round.
     pub fn order(&mut self, b: &Bot, seen: &[MonsterView], sup: &Support) -> Option<Order> {
         let invites = &b.party().invites;
+        let now = b.frame();
         let Some(party) = b.party().party.as_ref().filter(|p| !p.members.is_empty()) else {
             self.last_seen = None;
+            self.stance = Stance::Follow;
+            self.pull = None;
+            if self.hand_lead.is_some_and(|(_, until)| now > until) {
+                self.hand_lead = None;
+            }
             // the newest invitation not yet answered
             if invites.len() > self.answered {
                 self.answered = invites.len();
@@ -341,9 +379,19 @@ impl PartyMind {
         let me = b.character_id();
         let lead_id = party.leader()?;
         if lead_id == me {
-            return Some(Order::Leave);
+            // the player it invited by chat joined: the player leads
+            if let Some((player, _)) = self.hand_lead
+                && party.members.contains(&player)
+            {
+                return Some(Order::HandLead(player));
+            }
+            if party.members.len() > 1 || self.hand_lead.is_none_or(|(_, until)| now > until) {
+                self.hand_lead = None;
+                return Some(Order::Leave);
+            }
+            return None;
         }
-        let now = b.frame();
+        self.hand_lead = None;
         self.cast.retain(|(_, _, at)| *at + RECAST_FRAMES > now);
         let mates = mates(b, &party.members);
         // 1. heals: the healers look after themselves too (a fighter's own HP is the solo brain's business). The pure support
@@ -376,6 +424,9 @@ impl PartyMind {
                 (s, m) => s.or(m),
             };
             let (at, _) = known?;
+            if let Stance::Stay(spot) = self.stance {
+                return Some(self.hold(b, spot));
+            }
             // a moment out of sight is no reason to go hunting alone: walk there, or wait there (the user saw bots run off for
             // ten seconds and come back, 2026-12-05)
             let here = b.pos()?;
@@ -390,14 +441,31 @@ impl PartyMind {
         };
         self.last_seen = Some((lead_pos, now));
         let mate_objs: Vec<u32> = mates.iter().map(|(o, _)| *o).collect();
-        let fight = leader_target(b, lead, lead_pos, &mate_objs, seen);
+        let here = b.pos()?;
+        // an "attack" order: that monster, while it lives and the order is fresh
+        if let Some((id, until)) = self.pull {
+            match seen.iter().find(|m| m.id == id) {
+                Some(m) if now < until && !sup.pacifist() => return Some(Order::Assist(*m)),
+                None if now < until => {}
+                _ => self.pull = None,
+            }
+        }
+        let mut fight = leader_target(b, lead, lead_pos, &mate_objs, seen);
+        // holding a spot: only what comes within its reach of the spot
+        if let Stance::Stay(spot) = self.stance {
+            let reach = if sup.role == Role::Melee {
+                STAY_MELEE_M
+            } else {
+                STAY_RANGED_M
+            };
+            fight = fight.filter(|m| dist(m.pos, spot) < reach);
+        }
         // 2. a fight: everyone joins but the Full Assist (it keeps to its spot below)
         if let Some(m) = fight
             && !sup.pacifist()
         {
             return Some(Order::Assist(m));
         }
-        let here = b.pos()?;
         // the pure support revives and buffs in a fight too; the others only between fights
         if fight.is_none() || sup.pacifist() {
             // 3. a dead member: Resurrection (once per offer: the member answers it)
@@ -450,6 +518,9 @@ impl PartyMind {
         {
             return Some(o);
         }
+        if let Stance::Stay(spot) = self.stance {
+            return Some(self.hold(b, spot));
+        }
         let place = party
             .members
             .iter()
@@ -462,6 +533,61 @@ impl PartyMind {
             return Some(Order::Follow(spot));
         }
         Some(Order::Wait)
+    }
+
+    /// Holding `spot`: back to it when pushed off, else wait.
+    fn hold(&self, b: &Bot, spot: Vec3) -> Order {
+        match b.pos() {
+            Some(here) if dist(here, spot) > SLOT_M => Order::Follow(spot),
+            _ => Order::Wait,
+        }
+    }
+
+    /// The standing order.
+    pub fn stance(&self) -> Stance {
+        self.stance
+    }
+
+    /// "stay": hold `at`; the pull ends.
+    pub fn stay(&mut self, at: Vec3) {
+        self.stance = Stance::Stay(at);
+        self.pull = None;
+    }
+
+    /// "follow" (also "come"): the stance ends.
+    pub fn follow(&mut self) {
+        self.stance = Stance::Follow;
+    }
+
+    /// "attack": fight `monster` now (the stance ends).
+    pub fn pull(&mut self, monster: u32, now: u64) {
+        self.stance = Stance::Follow;
+        self.pull = Some((monster, now + PULL_FRAMES));
+    }
+
+    /// The pulled monster, while the order is fresh.
+    pub fn pulled(&self) -> Option<u32> {
+        self.pull.map(|(m, _)| m)
+    }
+
+    /// The bot invited `player` by chat: the lead goes to it once it joins (within [`HAND_LEAD_FRAMES`]).
+    pub fn hand_lead_to(&mut self, player: u32, now: u64) {
+        self.hand_lead = Some((player, now + HAND_LEAD_FRAMES));
+    }
+
+    /// The lead was handed over (or refused): no more waiting for it.
+    pub fn lead_handed(&mut self) {
+        self.hand_lead = None;
+    }
+
+    /// The player the bot waits for to hand the lead to.
+    pub fn handing_lead(&self) -> Option<u32> {
+        self.hand_lead.map(|(p, _)| p)
+    }
+
+    /// A buff on `obj` (every member: `None`) may be cast again at once ("buff me" / "buff all").
+    pub fn forget_buffs(&mut self, obj: Option<u32>) {
+        self.cast.retain(|(_, o, _)| obj.is_some_and(|x| x != *o));
     }
 
     /// The bot cast `skill` on `obj` within [`RECAST_FRAMES`].

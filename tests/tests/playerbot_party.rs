@@ -1,6 +1,6 @@
 //! Party mode of the playerbots (session 35, `flyff_bot::playerbots::party`): a level-20 Ringmaster playerbot grinds; a level-1
-//! "player" (bot 0, scripted) invites it, fights the monsters around the start, then walks off. The playerbot accepts, attacks the
-//! player's monsters, heals the player when the player's HP runs low, and follows the walk. Lockstep v6. Needs `FLYFF_RESOURCE` and
+//! "player" (bot 0, scripted) invites it, fights the monsters around the start, then walks off. The playerbot accepts, stays out of
+//! the fights (a Ringmaster with Heal is pure support since session 46), heals the player when the player's HP runs low, and follows the walk. Lockstep v6. Needs `FLYFF_RESOURCE` and
 //! `FLYFF_V6_HOME`; `-- --nocapture` prints the numbers.
 #![allow(
     clippy::unwrap_used,
@@ -174,9 +174,10 @@ async fn run() -> Result<()> {
         stats.party_joins.load(Ordering::Relaxed) == 1,
         "the invitation was not accepted"
     );
+    // a Ringmaster with Heal is pure support in a party (the user, 2026-12-08, `b8d255e`): it never joins the fight
     ensure!(
-        assists >= 1,
-        "the playerbot never joined the player's fight"
+        assists == 0,
+        "the pure-support Ringmaster joined the player's fight {assists} times"
     );
     ensure!(stray < 20.0, "the playerbot ran off: {stray:.1} m");
     ensure!(gap < 12.0, "the playerbot did not follow: {gap:.1} m");

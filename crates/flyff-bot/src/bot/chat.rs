@@ -48,6 +48,8 @@ pub struct Line {
     pub obj: u32,
     /// `Say.search` / `ReturnSay.flag` / the shout colour.
     pub flag: i64,
+    /// The speaker's character id (`Whisper` / `Say`; 0 for the other channels).
+    pub id_from: u32,
 }
 
 /// One `DefinedText`.
@@ -118,6 +120,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj,
             flag: i64::from(m.search),
+            id_from: m.id_from,
         });
     }
 
@@ -132,6 +135,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj: if m.obj_id != 0 { m.obj_id } else { obj },
             flag: i64::from(m.color),
+            id_from: 0,
         });
     }
 
@@ -146,6 +150,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj,
             flag: i64::from(m.search),
+            id_from: m.id_from,
         });
     }
 
@@ -160,6 +165,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj,
             flag: i64::from(m.flag),
+            id_from: 0,
         });
     }
 
@@ -174,6 +180,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj: if m.obj_id != 0 { m.obj_id } else { obj },
             flag: 0,
+            id_from: 0,
         });
     }
 
@@ -188,6 +195,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj: if m.obj_id != 0 { m.obj_id } else { obj },
             flag: 0,
+            id_from: 0,
         });
     }
 
@@ -202,6 +210,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj,
             flag: 0,
+            id_from: 0,
         });
     }
 
@@ -216,6 +225,7 @@ impl ChatLog {
             text: m.text.clone(),
             obj: 0,
             flag: 0,
+            id_from: 0,
         });
     }
 

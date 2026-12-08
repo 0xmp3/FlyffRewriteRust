@@ -613,6 +613,9 @@ pub struct Bot {
     break_on_invite: bool,
     /// The invitations its owner has answered ([`Bot::note_invites_answered`]).
     invites_answered: usize,
+    /// The fight log's sequence number up to which its owner has read what was said to it and the trade and duel requests
+    /// ([`Bot::note_talk_seen`]).
+    talk_seen: u64,
     /// The frame each skill was last sent in a fight ([`Bot::attack_until_dead`]): its cool-down runs across fights.
     pub(crate) skill_sent_at: BTreeMap<u32, u64>,
     /// Melee combo steps (ATK2..ATK4) the own sim chained and the bot sent ([`Bot::step_frames`]).
@@ -742,6 +745,7 @@ impl Bot {
             last_job: JobStatus::Idle,
             break_on_invite: false,
             invites_answered: 0,
+            talk_seen: 0,
             skill_sent_at: BTreeMap::new(),
             combo_steps: 0,
             lock_started: false,
@@ -2000,6 +2004,38 @@ impl Bot {
         self.invites_answered = self.party.invites.len();
     }
 
+    /// The owner has read everything said to the bot and every trade and duel request so far ([`Bot::talk_waiting`]).
+    pub fn note_talk_seen(&mut self) {
+        self.talk_seen = self.fight.seq();
+    }
+
+    /// The point up to which the owner has read ([`Bot::note_talk_seen`]).
+    pub fn talk_seen(&self) -> u64 {
+        self.talk_seen
+    }
+
+    /// A command was said to the bot (party chat, a whisper or `/say`; [`crate::playerbots::talk::parse`]), or a trade or duel
+    /// request came, since [`Bot::note_talk_seen`], and the bot breaks for it ([`Bot::set_break_on_invite`]): its walk or fight
+    /// ends so the brain answers at once (session 47: "stop" has to stop a fight, a trade window must not wait for a walk).
+    pub fn talk_waiting(&self) -> bool {
+        if !self.break_on_invite {
+            return false;
+        }
+        let after = self.talk_seen;
+        if self.trade.requests.last().is_some_and(|r| r.seq > after)
+            || self.duel.requests.last().is_some_and(|r| r.0 > after)
+        {
+            return true;
+        }
+        let me = self.me.name.as_str();
+        self.chat
+            .lines
+            .iter()
+            .rev()
+            .take_while(|l| l.seq > after)
+            .any(|l| crate::playerbots::talk::to_me(l, me).is_some())
+    }
+
     /// Another player's maximum HP before its gear and buffs, as the client's party window computes it from the spawn
     /// (`GetMaxOriginHitPoint`, `flyff_rules::stats::max_hp_origin`: `a = factor * L / 2`, `a * (L + 1) / 4 * (1 + sta / 50) +
     /// sta * 10 + 80`, single precision); `None` for a mover that is no player or a job the data lacks.
@@ -2034,13 +2070,14 @@ impl Bot {
     /// An invitation is waiting for an answer, the bot is in no party and breaks for it ([`Bot::set_break_on_invite`]): every walk
     /// and fight ends at once until it is answered (a retry or the next leg of a path would otherwise walk on).
     pub fn invite_waiting(&self) -> bool {
-        self.break_on_invite
+        (self.break_on_invite
             && self.party.invites.len() > self.invites_answered
             && !self
                 .party
                 .party
                 .as_ref()
-                .is_some_and(|p| p.members.len() > 1)
+                .is_some_and(|p| p.members.len() > 1))
+            || self.talk_waiting()
     }
 
     pub async fn walk_to(

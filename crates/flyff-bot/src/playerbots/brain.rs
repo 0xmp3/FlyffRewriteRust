@@ -28,7 +28,7 @@ const ENGAGE_M: f32 = 70.0;
 const MAX_LEVEL: u32 = 200;
 
 /// A monster a bot can hunt at all (not a boss: their fights come later; not a collector's catcher).
-fn huntable(m: &MonsterView) -> bool {
+pub(super) fn huntable(m: &MonsterView) -> bool {
     m.killable
         && !m.flying
         && (1..=MAX_LEVEL).contains(&m.level)
@@ -523,6 +523,22 @@ pub struct BrainStats {
     pub party_joins: AtomicU64,
     /// Party invitations declined by the level bands' rules ([`super::band::answer`]).
     pub party_declines: AtomicU64,
+    /// Commands heard by chat ([`super::talk`]).
+    pub commands: AtomicU64,
+    /// Trades from the menu accepted, declined, and those that gave the bot something ([`super::obey::answer_trade`]).
+    pub trades: AtomicU64,
+    /// ...
+    pub trade_declines: AtomicU64,
+    /// ...
+    pub trade_gifts: AtomicU64,
+    /// Duels fought, declined and won ([`super::obey::answer_duel`]).
+    pub duels: AtomicU64,
+    /// ...
+    pub duel_declines: AtomicU64,
+    /// ...
+    pub duel_wins: AtomicU64,
+    /// Parties a player asked for by chat and got the lead of ([`super::party::Order::HandLead`]).
+    pub lead_handed: AtomicU64,
     /// Bots raised to the player's level as they joined its party (rule 1 of the bands).
     pub party_jumps: AtomicU64,
     /// Fights joined with the party's leader.
@@ -626,7 +642,7 @@ impl BrainStats {
     }
 }
 
-fn bump(c: &AtomicU64) {
+pub(super) fn bump(c: &AtomicU64) {
     c.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -710,10 +726,33 @@ fn party_lead(b: &Bot, known: &Status) -> (Option<u32>, Option<u32>) {
     (lead, level)
 }
 
+/// The level bands' verdict on a party with `leader` of level `lead_level` ([`super::band::answer`]; without [`Wits::party_rules`] or
+/// the level it joins): `Ok((jump, helper))`, or why it declines. `claim`: a helper takes the party's one helper place now.
+pub(super) fn band_decide(
+    b: &Bot,
+    leader: u32,
+    lead_level: Option<u32>,
+    w: &Wits<'_>,
+    claim: bool,
+) -> Result<(Option<u32>, bool), super::band::Why> {
+    use super::band::{Answer, Why, answer};
+    let (Some(rules), Some(player)) = (w.party_rules, lead_level) else {
+        return Ok((None, false));
+    };
+    let bots_in = rules.parties.bots_with(leader, rules.index);
+    match answer(b.fight().vitals.level, player, true, bots_in) {
+        Answer::Join { helper: true, .. } if claim && !rules.parties.claim(leader, rules.index) => {
+            Err(Why::HelperTaken)
+        }
+        Answer::Join { jump_to, helper } => Ok((jump_to, helper)),
+        Answer::Decline(why) => Err(why),
+    }
+}
+
 /// Answers `leader`'s invitation by the level bands' rules ([`super::band::answer`]; without [`Wits::party_rules`] it accepts): a
 /// decline says why in an era-style line and refuses the invitation.
 async fn answer_invite(b: &mut Bot, leader: u32, w: &Wits<'_>) -> Result<Joined, BotError> {
-    use super::band::{Answer, Why, answer, decline_line};
+    use super::band::decline_line;
     let stats = w.stats;
     let lead_level = b
         .party()
@@ -724,37 +763,27 @@ async fn answer_invite(b: &mut Bot, leader: u32, w: &Wits<'_>) -> Result<Joined,
         .map(|i| i.leader_level)
         .filter(|l| *l > 0)
         .or_else(|| b.player_level(leader));
-    let mut jump = None;
     let mut helper_of = None;
-    if let (Some(rules), Some(player)) = (w.party_rules, lead_level) {
-        let mine = b.fight().vitals.level;
-        let bots_in = rules.parties.bots_with(leader, rules.index);
-        let decided = match answer(mine, player, true, bots_in) {
-            Answer::Join { helper: true, .. } if !rules.parties.claim(leader, rules.index) => {
-                Answer::Decline(Why::HelperTaken)
+    let jump = match band_decide(b, leader, lead_level, w, true) {
+        Ok((jump, helper)) => {
+            if helper {
+                helper_of = w.party_rules;
             }
-            a => a,
-        };
-        match decided {
-            Answer::Join { jump_to, helper } => {
-                jump = jump_to;
-                if helper {
-                    helper_of = Some(rules);
-                }
-            }
-            Answer::Decline(why) => {
-                tracing::info!(target: "playerbots", "{} (level {mine}) declines a party of level {player}: {why:?}", b.me().name);
-                let _ = b.say_line(decline_line(why, rules.index)).await;
-                match b.party_decline(leader, 0).await {
-                    Ok(()) => {}
-                    Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
-                    Err(e) => return Err(e),
-                }
-                bump(&stats.party_declines);
-                return Ok(Joined::No);
-            }
+            jump
         }
-    }
+        Err(why) => {
+            let seed = w.party_rules.map_or(0, |r| r.index);
+            tracing::info!(target: "playerbots", "{} (level {}) declines a party of level {lead_level:?}: {why:?}", b.me().name, b.fight().vitals.level);
+            let _ = b.say_line(decline_line(why, seed)).await;
+            match b.party_decline(leader, 0).await {
+                Ok(()) => {}
+                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                Err(e) => return Err(e),
+            }
+            bump(&stats.party_declines);
+            return Ok(Joined::No);
+        }
+    };
     match b.party_accept(leader).await {
         Ok(_) => {
             if let Some(rules) = w.party_rules {
@@ -940,6 +969,49 @@ pub async fn grind(
                 }
             }
             continue;
+        }
+
+        // 0b. what was said to it (commands in party chat, whispers, `/say`) and the menu's trade and duel requests
+        // ([`super::obey`]; session 47)
+        if !v.dead {
+            let heeded = super::obey::heed(b);
+            if !heeded.is_empty() {
+                for h in &heeded.heard {
+                    let seed = (dice.next() & 0xffff) as u32;
+                    super::obey::obey(
+                        b,
+                        h,
+                        w,
+                        &mut party,
+                        &p,
+                        level,
+                        &mut skill_refused,
+                        stats,
+                        seed,
+                    )
+                    .await?;
+                }
+                if let Some(r) = &heeded.trade {
+                    let (roll, seed) = (dice.unit(), (dice.next() & 0xffff) as u32);
+                    super::obey::answer_trade(b, r, &p, stats, roll, seed).await?;
+                }
+                if let Some(r) = heeded.duel {
+                    let (roll, seed) = (dice.unit(), (dice.next() & 0xffff) as u32);
+                    super::obey::answer_duel(
+                        b,
+                        r,
+                        &p,
+                        level,
+                        me,
+                        stats,
+                        &mut skill_refused,
+                        roll,
+                        seed,
+                    )
+                    .await?;
+                }
+                continue;
+            }
         }
 
         // 1. dead: it waits [`REVIVE_WAIT_FRAMES`] for an Assist's Resurrection and takes it; else back to the lodestar, and a
@@ -1252,7 +1324,7 @@ pub async fn grind(
                 b.run_frames(20).await?;
             } else {
                 // an invitation ends the rest, and so does a leader who walks off (session 46: bots joined and followed minutes
-                // later)
+                // later), and a command, trade or duel request (session 47)
                 if super::party::in_party(b) {
                     tracing::debug!(target: "party_trace", "{} f{}: rest", b.me().name, b.frame());
                 }
@@ -1263,6 +1335,7 @@ pub async fn grind(
                         f.dead
                             || f.hp.is_some_and(|h| h >= full)
                             || party.invited(b)
+                            || b.talk_waiting()
                             || super::party::leader_left(b, since)
                     })
                     .await
@@ -1300,6 +1373,41 @@ pub async fn grind(
                         on_status(&status);
                         if let Some(to) = jump {
                             return Ok(GrindEnd::Jump(to));
+                        }
+                    }
+                }
+                Order::HandLead(player) => {
+                    // the player asked for the party by chat and joined: it leads, by the bands' rules as an invitation
+                    party.lead_handed();
+                    match band_decide(b, player, b.player_level(player), w, true) {
+                        Err(why) => {
+                            let seed = w.party_rules.map_or(0, |r| r.index);
+                            let _ = b.party_say(super::band::decline_line(why, seed)).await;
+                            bump(&stats.party_declines);
+                            match b.party_leave().await {
+                                Ok(()) => {}
+                                Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {}
+                                Err(e) => return Err(e),
+                            }
+                        }
+                        Ok((jump, _)) => {
+                            b.send(pb::PartyChangeLeader { new_leader: player });
+                            b.run_frames(30).await?;
+                            if let Some(rules) = w.party_rules {
+                                rules.parties.join(player, rules.index);
+                            }
+                            bump(&stats.lead_handed);
+                            bump(&stats.party_joins);
+                            ground_at.go(None);
+                            status.ground = None;
+                            status.ground_index = None;
+                            status.following = true;
+                            status.leader = Some(player);
+                            status.leader_level = b.player_level(player);
+                            on_status(&status);
+                            if let Some(to) = jump {
+                                return Ok(GrindEnd::Jump(to));
+                            }
                         }
                     }
                 }
@@ -2001,7 +2109,7 @@ const STAT_BURST_FRAMES: u64 = 30;
 
 /// Frames between two buffs a bot casts on itself (the casting motion; the probe of 2026-12-06 cast ten cheers 200 frames apart, all
 /// taken).
-const BUFF_GAP_FRAMES: u64 = 90;
+pub(super) const BUFF_GAP_FRAMES: u64 = 90;
 
 /// Tries of one buff in a row when the server refuses it without a reason.
 const BUFF_TRIES: u32 = 3;
@@ -2077,7 +2185,7 @@ async fn drink_up(b: &mut Bot) -> Result<bool, BotError> {
 
 /// What the bot can do for its party this round ([`super::party::Support`]): its role and the support skills it may cast now; the
 /// buffs only while its MP is above [`super::party::BUFF_MP`] (the rest is kept for heals).
-fn support(
+pub(super) fn support(
     b: &Bot,
     p: &Personality,
     level: u32,
@@ -2194,7 +2302,7 @@ async fn self_buffs(
     Ok(cast > 0)
 }
 
-async fn fight(
+pub(super) async fn fight(
     b: &mut Bot,
     m: &MonsterView,
     p: &Personality,
