@@ -231,12 +231,17 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
     the January data (5-45) or imported; Universe's names differ for two (Neition = Nation, Ellis = Ellist). The 60 / 75 / 90 sets wear 2006 art (the client's own parts: V15's rare sets are re-statted 2006
     looks); the 105 sets bring their parts. Left out: the 120 and hero sets (later versions);
   - rows, model rows, models, textures, icons (`dwReferTarget1`, the v12 ultimate link, blanked);
-  - **drops** (`propMoverEx.inc`, written before each monster's first `DropItem`: a pass stops at `Maxitem` and v6 walks the
-    table in file order): the weapons on the 17 giants v6 has (V15's lines and rates, about 0.1 % a line: Guardian from Giant
-    Nautrepy, Syliaca, Greemong, Boo; Historic from Carrierbomb, Hoppre, Mushpoie, Iren, Watangka; Angel from Grrr, Dump,
-    Antiquery, Luia, Gongury, Shuhamma, Kern; Legendary Golden from Glaphan); the green sets on Meteonyker (V15's Volkane
-    Meteonyker's lines, 0.03 % a piece). Giant Kern's and Giant Glaphan's `DropKind` ranges widened to 110 and 120 (no 2006
-    range reached the 110 / 116 sets or the 107-120 weapons);
+  - **drops**: the January data's own `propDropEvent.inc` already drops the 5-45 green sets and rare weapons by monster level
+    (sets 2-14 / 15-29 / 30-44 / 45-59, weapons 1-15 / 15-30 / 30-45 / 45-60; every monster of that level). Added the same way
+    (`propDropEvent.inc`, the user's decision of 2026-12-08: "use universes guide", madrigalinside "Monster drops by level
+    range"): the green sets 60 / 75 / 90 / 105 at 65-79 / 80-94 / 95-109 / 100-125 (2006's chances per part: helmet and boots
+    300,000, gauntlets 200,000, suit 100,000 of 3e9) and the shields (Light 5-10, Battle 11-22, Fury 23-32, Heavy 33-44, Avalon
+    45-79, Ancient 65-116; 300,000; 2006 had no shield lines). The four rare weapon lines on the giants of Universe's bands
+    (Guardian 59-65, Historic 67-76, Angel 77-98, Legendary Golden 105-120; 3,600,000 a line, written first in their
+    `propMoverEx.inc` blocks: a pass stops at `Maxitem`, v6 walks in file order); giants without a 2006 block (Pire, Clawdoll,
+    Rampage Butcher, Popcrank) get none. Meteonyker also drops the green sets (V15's Volkane Meteonyker's lines, 0.03 % a
+    piece). Giant Kern's and Giant Glaphan's `DropKind` ranges widened to 110 and 120 (no 2006 range reached the 110 / 116 sets
+    or the 107-120 weapons);
   - **spawns** (Claude's call, the user left place and timer open): Clockworks on Giant Hoppre's ground, Meteonyker on Giant
     Luia's (Darkon), one each, file time 4 h (Clockworks about 42-125 minutes and Meteonyker 60-180 by the respawn rule).
   Neither boss had a spawn line in the January data. A GM `/createitem 22048` makes an Angel Stick. Seen in the browser

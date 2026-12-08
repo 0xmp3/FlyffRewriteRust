@@ -140,7 +140,7 @@ function moverBlocks(text) {
  * (`{ MI_X: [lo, hi, newHi] }`) widening every `DropKind(kind, lo, hi)` of that monster to `newHi`.
  * Writes `propMoverEx.inc` to `out`. Returns `{ lines, monsters, widened }`.
  */
-export function rareDrops(v6, v15, out, ids, ranges, alias = {}) {
+export function rareDrops(v6, v15, out, ids, ranges, alias = {}, bands = []) {
   const want = new Set(ids);
   const src = read(findCi(v6, 'propMoverEx.inc'));
   const lines = src.text.split('\n');
@@ -150,8 +150,19 @@ export function rareDrops(v6, v15, out, ids, ranges, alias = {}) {
   for (const [mon, b] of moverBlocks(v15Text)) {
     for (const i of b.drops) {
       const m = /DropItem\s*\(\s*(II_\w+)/.exec(v15Lines[i]);
-      const to = alias[mon] ?? mon;
-      if (m && want.has(m[1])) (add.get(to) ?? add.set(to, []).get(to)).push(`\t${v15Lines[i].trim()}\t// V15 ${mon} (rares.mjs)`);
+      // only the monsters of `alias` (V15's Meteonyker): the giants' rare weapons follow Universe's bands (`bands`)
+      const to = alias[mon];
+      if (to && m && want.has(m[1])) (add.get(to) ?? add.set(to, []).get(to)).push(`\t${v15Lines[i].trim()}\t// V15 ${mon} (rares.mjs)`);
+    }
+  }
+  // Flyff Universe's drops by level range (the user's decision of 2026-12-08: "we will just use universes guide"): each band's
+  // items on every monster of the band's ranks whose level is in it
+  const movers = v6Movers(v6);
+  for (const band of bands) {
+    for (const [mon, m] of movers) {
+      if (m.level < band.lo || m.level > band.hi || !band.ranks.includes(m.rank)) continue;
+      const ls = band.items.map((id) => `\tDropItem(${id}, ${band.prob}, 0, 1);\t// ${band.why} (rares.mjs)`);
+      (add.get(mon) ?? add.set(mon, []).get(mon)).push(...ls);
     }
   }
   const blocks = moverBlocks(lines.join('\n'));
@@ -179,6 +190,73 @@ export function rareDrops(v6, v15, out, ids, ranges, alias = {}) {
   for (const [at, ls] of inserts.sort((a, b) => b[0] - a[0])) lines.splice(at + 1, 0, ...ls);
   write(join(out, 'propMoverEx.inc'), lines.join('\n'), src.bom);
   return { lines: total, monsters, widened };
+}
+
+/** v6's monsters: `MI_X -> { level, rank }` from `propMover.txt` (its `dwLevel`, `dwClass` columns). */
+export function v6Movers(v6) {
+  const lines = read(findCi(v6, 'propMover.txt')).text.split('\n');
+  const head = lines.find((l) => /^\/\/.*\bdwID\b/.test(l));
+  if (!head) throw new Error('propMover.txt: no header');
+  const cols = head.replace(/^\/\//, '').split('\t').map((c) => c.trim().toLowerCase());
+  const [li, ci] = [cols.indexOf('dwlevel'), cols.indexOf('dwclass')];
+  if (li < 0 || ci < 0) throw new Error('propMover.txt: no dwLevel / dwClass column');
+  const out = new Map();
+  for (const l of lines) {
+    const c = l.split('\t').map((x) => x.trim());
+    if (!c[0]?.startsWith('MI_')) continue;
+    const level = Number(c[li]);
+    if (Number.isFinite(level)) out.set(c[0], { level, rank: c[ci] });
+  }
+  return out;
+}
+
+/**
+ * The drop bands (the user's decision of 2026-12-08: "we will just use universes guide", madrigalinside "Monster drops by level
+ * range"), where the January data has none. The 5-45 green sets and rare weapons it does drop itself: `propDropEvent.inc`, by the
+ * monster's level (sets 2-14 / 15-29 / 30-44 / 45-59, weapons 1-15 / 15-30 / 30-45 / 45-60; found in session 44 after the user had
+ * chosen Universe's bands for them), so those stay as 2006 had them. Added the same way, as `propDropEvent.inc` lines
+ * (`DropItem(item, prob, 0, -1, lo, hi)`: every monster of that level, giants included; outside the `Maxitem` count):
+ * - the green sets of 60 / 75 / 90 / 105 by Universe's bands (65-79, 80-94, 95-109, 100-125), at 2006's chances per part
+ *   (helmet and boots 300,000, gauntlets 200,000, suit 100,000 of 3e9);
+ * - the shields by Universe's bands (Light 5-10, Battle 11-22, Fury 23-32, Heavy 33-44, Avalon 45-79, Ancient 65-116; 2006 has
+ *   no shield lines), 300,000 each (Claude's figure).
+ * And `giants`: the four rare weapon lines on the giants (`RANK_BOSS`) of Universe's bands (Guardian 59-65, Historic 67-76, Angel
+ * 77-98, Legendary Golden 105-120), 3,600,000 a line (V15's giants: 0.09-0.15 %), written into their `propMoverEx.inc` blocks.
+ * `rates.piece_drop` scales them all. `armor` is every rare armour id.
+ */
+export function universeBands(armor) {
+  const setLevel = (id) => {
+    const m = /_SET_(\d\d)$/.exec(id);
+    if (!m) return null;
+    const n = Number(m[1]);
+    if (n <= 3) return null; // the January data's own (propDropEvent.inc)
+    if (n <= 7) return 60;
+    if (n === 32) return 105;
+    return [75, 90, 105][(n - 8) % 3];
+  };
+  const partProb = (id) => (/_SUIT_/.test(id) ? 100000 : /_GAUNTLET_/.test(id) ? 200000 : 300000);
+  const events = [];
+  for (const [lo, hi, lv] of [[65, 79, 60], [80, 94, 75], [95, 109, 90], [100, 125, 105]]) {
+    const ids = armor.filter((id) => setLevel(id) === lv);
+    if (!ids.length) throw new Error(`no set pieces of level ${lv}`);
+    events.push(`// Universe: the level ${lv} green sets at monster levels ${lo}-${hi} (rares.mjs)`);
+    for (const id of ids) events.push(`DropItem(${id}, ${partProb(id)}, 0, -1, ${lo}, ${hi});`);
+  }
+  events.push('// Universe: the shields by level (rares.mjs)');
+  for (const [lo, hi, id] of [[5, 10, 'II_ARM_ARM_SHI_LIGHT'], [11, 22, 'II_ARM_ARM_SHI_BATTLE'], [23, 32, 'II_ARM_ARM_SHI_FURY'], [33, 44, 'II_ARM_ARM_SHI_HEAVY'], [45, 79, 'II_ARM_ARM_SHI_AVALON'], [65, 116, 'II_ARM_ARM_SHI_ANCIENT']])
+    events.push(`DropItem(${id}, 300000, 0, -1, ${lo}, ${hi});`);
+  const line = (l) => RARE_WEAPONS.filter((id) => id.endsWith(`_${l}`));
+  const giants = [[59, 65, 'SUHO', 'Guardian'], [67, 76, 'USU', 'Historic'], [77, 98, 'ANGEL', 'Angel'], [105, 120, 'LEAGENDG', 'Legendary Golden']].map(
+    ([lo, hi, l, name]) => ({ lo, hi, ranks: ['RANK_BOSS'], items: line(l), prob: 3600000, why: `Universe: ${name} weapons from giants ${lo}-${hi}` }),
+  );
+  return { events, giants };
+}
+
+/** `propDropEvent.inc` of the January data with `lines` appended, written to `out`. Returns the number of `DropItem` lines added. */
+export function rareEvents(v6, out, lines) {
+  const src = read(findCi(v6, 'propDropEvent.inc'));
+  write(join(out, 'propDropEvent.inc'), `${src.text.replace(/\n*$/, '\n')}\n${lines.join('\n')}\n`, src.bom);
+  return lines.filter((l) => l.startsWith('DropItem')).length;
 }
 
 /** Spawn lines appended to a converted `.rgn` (`respawn3` as v6 writes them). */

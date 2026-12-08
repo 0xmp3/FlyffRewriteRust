@@ -1,6 +1,7 @@
 //! The v6 rares and where they drop (session 44, `Documents/Flyff/notes/high-level-gear.md`, "Boss drops and rare sets"; the user's
 //! decisions of 2026-12-08). The converter (`profiles/v6/lib/rares.mjs`) takes the rare weapons and the green armour sets from V15,
-//! puts V15's drop lines on the 17 giants v6 has and V15's dungeon Meteonyker's on v6's Meteonyker (rarest first: a pass stops at
+//! drops them by Flyff Universe's level bands (sets, 5-45 rare weapons, shields; the giants' rare weapon lines) and V15's dungeon
+//! Meteonyker's lines on v6's Meteonyker (rarest first: a pass stops at
 //! `Maxitem` and v6 walks the table in file order), widens Giant Kern's and Giant Glaphan's `DropKind` to 110 and 120, and spawns
 //! Clockworks and Meteonyker. The server: v6 drops a `DropKind` from the range its line writes (v5; V15 uses the level's), and
 //! `rates.piece_drop` multiplies the named-item roll (the user's "100x drop rate, not a single green": `item_drop` never reached it).
@@ -14,6 +15,7 @@
 )]
 
 use anyhow::{Result, ensure};
+use flyff_common::defs::attribute::{RANK_BOSS, RANK_CAPTAIN, RANK_LOW, RANK_NORMAL};
 use flyff_common::defs::itemkind::{IK3_BOOTS, IK3_GAUNTLET, IK3_HELMET, IK3_SUIT};
 use flyff_e2e::rig::{Rig, gm, run_test};
 use flyff_e2e::{TestServer, TestServerOptions};
@@ -65,14 +67,63 @@ fn the_rares_are_in_the_drop_tables() {
             "the rares are not first: {:?}",
             g.first()
         );
-        // the 17 giants of V15 that v6 has, one per line
-        for (mover, line) in [(MI_KERN4, "Angel")] {
-            let n = names_of(&data, mover)
-                .iter()
-                .filter(|(n, _, _)| n.starts_with(line))
-                .count();
-            ensure!(n == 10, "{line} lines on {mover}: {n}");
+        // Flyff Universe's bands (the user, 2026-12-08: "we will just use universes guide"): every monster with drops has a
+        // band's item exactly when its level is in the band; giants the four rare weapon lines, the rest sets, weapons, shields
+        // (band, item, the line's probability). propDropEvent.inc gives every monster of a level its band's items: the January
+        // data's own for 5-45 (here its Stinger Suit, 15-29), Universe's for the green sets 60-105 and the shields; the giants'
+        // rare weapon lines are in their own blocks. A 2006 line of the same item elsewhere has its own probability (Axe of Luda
+        // on the Small Aibatt), so the probability picks the band's line.
+        type Band = (std::ops::RangeInclusive<u32>, &'static str, u32);
+        let everyone: &[Band] = &[
+            (15..=29, "Stinger Suit", 100_000),
+            (65..=79, "Recorn Suit", 100_000),
+            (80..=94, "Warpon Suit", 100_000),
+            (95..=109, "Wees Suit", 100_000),
+            (100..=125, "Ectro Suit", 100_000),
+            (100..=125, "Knighert Suit", 100_000),
+            (5..=10, "Light Shield", 300_000),
+            (11..=22, "Battle Shield", 300_000),
+            (23..=32, "Fury Shield", 300_000),
+            (33..=44, "Heavy Shield", 300_000),
+            (45..=79, "Avalon Shield", 300_000),
+            (65..=116, "Ancient Shield", 300_000),
+        ];
+        // (a giant without a 2006 propMoverEx block, Giant Pire and the like, gets no lines: the block is a later patch's)
+        let giants: &[Band] = &[
+            (59..=65, "Guardian Sword", 3_600_000),
+            (67..=76, "Historic Sword", 3_600_000),
+            (77..=98, "Angel Sword", 3_600_000),
+            (105..=120, "Legendary Golden Sword", 3_600_000),
+        ];
+        let mut checked = 0;
+        for (id, m) in data.movers.iter() {
+            if m.ex.drops.items.is_empty() || id == MI_DU_METEONYKER || id == MI_CLOCKWORK1 {
+                continue;
+            }
+            if !matches!(m.class, RANK_LOW | RANK_NORMAL | RANK_CAPTAIN | RANK_BOSS) {
+                continue;
+            }
+            let have = names_of(&data, id);
+            let table = everyone.iter().chain(
+                giants
+                    .iter()
+                    .filter(|_| m.class == RANK_BOSS && m.ex.present),
+            );
+            for (band, item, prob) in table {
+                let has = have.iter().any(|(n, _, p)| n == item && p == prob);
+                ensure!(
+                    has == band.contains(&m.level),
+                    "{} {id} (level {}, class {}): {item} {} but the band is {band:?}",
+                    m.name,
+                    m.level,
+                    m.class,
+                    if has { "drops" } else { "missing" }
+                );
+            }
+            checked += 1;
         }
+        println!("Universe bands checked on {checked} monsters");
+        ensure!(checked > 200, "only {checked} monsters checked");
         // Meteonyker: the green sets (rarity 200 armour), 288 pieces, and its own 2006 rares
         let m = names_of(&data, MI_DU_METEONYKER);
         let green = m

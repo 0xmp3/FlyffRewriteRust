@@ -1601,3 +1601,7 @@ WorldDialog.txt	-	[Voucher of Psychiper]	[Voucher of Psykeeper]	class name (disp
 WorldDialog.txt	-	<Voucher of Psychiper>	<Voucher of Psykeeper>	class name
 WorldDialog.txt	-	the Psychiper and	the Psykeeper and	class name
 WorldDialog.txt	=	Psychiper	Psykeeper	class name (a menu label)
+# ---- the rare weapons by their later names (the user, 2026-12-08: Universe's list names them; V15 has Clockworks)
+propItem.txt.txt	IDS_PROPITEM_TXT_003380	Iron of Clockwock	Iron of Clockworks	spelling
+propItem.txt.txt	IDS_PROPITEM_TXT_003396	Pulley of Clockwock	Pulley of Clockworks	spelling
+propItem.txt.txt	IDS_PROPITEM_TXT_003414	Branch of Rhsis	Branch of Rhisis	spelling

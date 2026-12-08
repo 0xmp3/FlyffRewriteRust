@@ -25,7 +25,7 @@ import { findCi, read, stripBlockComments, walk, write } from './lib/io.mjs';
 import { converterSetting } from './lib/settings.mjs';
 import { convertJob, convertNarrow, convertSkillAdd, convertWide } from './lib/props.mjs';
 import { V6_ART, mergeWindows } from './lib/windows.mjs';
-import { rareDrops, rareItems, rareModels, rareSets, rareSpawns } from './lib/rares.mjs';
+import { rareDrops, rareItems, rareModels, rareSets, rareEvents, rareSpawns, universeBands } from './lib/rares.mjs';
 import { StringTable, rewriteBlocks, rewriteQuoted, rewriteSix } from './lib/strings.mjs';
 import { applyTextFixes, loadTextFixes, textFixesEnabled } from './lib/textfixes.mjs';
 
@@ -426,8 +426,21 @@ report.notes.push(`Theme/ taken from V15, with ${V6_ART.length} files of the 200
   // the 110 / 116 sets and the 107-120 weapons: no 2006 range reached past 104 (Giant Kern and Giant Glaphan take them)
   const ranges = { MI_KERN4: [90, 104, 110], MI_GLAPHAN4: [95, 104, 120] };
   // V15's dungeon Meteonyker (Volkane, a later world) drops the green sets: v6's Meteonyker takes its lines
-  const drops = rareDrops(V6, V15, OUT, V15_RARES, ranges, { MI_DU_METEONYKER2: 'MI_DU_METEONYKER' });
-  report.notes.push(`rares: ${sets} set bonuses; ${drops.lines} drop lines on ${drops.monsters} monsters; ${drops.widened} DropKind ranges widened`);
+  const alias = { MI_DU_METEONYKER2: 'MI_DU_METEONYKER' };
+  // Flyff Universe's bands (the user, 2026-12-08: "we will just use universes guide") where the January data has none: the green
+  // sets 60-105, the shields, the giants' rare weapon lines (the 5-45 sets and weapons: its own propDropEvent.inc)
+  const v6Armor = [
+    ...stripBlockComments(read(findCi(V6, 'propItem.txt')).text).matchAll(
+      /^\s*(II_ARM_[MF]_(?:VAG_(?:HELMET|SUIT|GAUNTLET|BOOTS)04|[A-Z]{3}_(?:HELMET|SUIT|GAUNTLET|BOOTS)_SET_0[1-3]))\s/gm,
+    ),
+  ].map((m) => m[1]);
+  const armor = [...v6Armor, ...V15_RARES.filter((id) => id.startsWith('II_ARM_'))];
+  const bands = universeBands(armor);
+  const drops = rareDrops(V6, V15, OUT, V15_RARES, ranges, alias, bands.giants);
+  const events = rareEvents(V6, OUT, bands.events);
+  report.notes.push(
+    `rares: ${sets} set bonuses; ${drops.lines} drop lines on ${drops.monsters} monsters (Meteonyker, the giants); ${events} propDropEvent lines (Universe's bands: green sets 60-105, shields); ${drops.widened} DropKind ranges widened`,
+  );
 }
 
 // ---- 4. worlds: .rgn text and numeric ids ---------------------------------------------------------------------------
