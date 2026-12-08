@@ -1605,3 +1605,5 @@ WorldDialog.txt	=	Psychiper	Psykeeper	class name (a menu label)
 propItem.txt.txt	IDS_PROPITEM_TXT_003380	Iron of Clockwock	Iron of Clockworks	spelling
 propItem.txt.txt	IDS_PROPITEM_TXT_003396	Pulley of Clockwock	Pulley of Clockworks	spelling
 propItem.txt.txt	IDS_PROPITEM_TXT_003414	Branch of Rhsis	Branch of Rhisis	spelling
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000259	You cannot trade when you are dueling.	You cannot trade with someone who is in battle.	mistranslation: the Korean says "during battle"; sent when the other side is in attack mode (TID_GAME_BATTLE_NOTTRADE)
+textClient.txt.txt	IDS_TEXTCLIENT_INC_000260	You cannot add someone in your friends list when you are dueling.	You cannot add someone to your friends list while they are in battle.	mistranslation: the Korean says "during battle"; sent when the target is in attack mode (TID_GAME_BATTLE_NOTFRIEND; the user, 2026-12-09)

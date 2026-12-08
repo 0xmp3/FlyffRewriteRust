@@ -87,14 +87,15 @@ pub fn note<'a>(book: &'a mut Book, id: u32, name: &str, now: u64) -> &'a mut Me
     m
 }
 
-/// Whether the bot accepts the friend request of a player it knows as `m` (`None`: a stranger), `roll` in `0..1`: a noob nearly
-/// always, a casual player when they partied a while (else 40 %), a pro when they know each other well (else 10 %).
+/// Whether the bot accepts the friend request of a player it knows as `m` (`None`: a stranger), `roll` in `0..1`: a noob always, a
+/// casual player after a couple of minutes in a party (else 75 %), a pro after about five (else 40 %). Eased on the user's test
+/// (2026-12-09: "bots rejecting friend requests hahaha"; was 95 %, 40 % / 0.5, 10 % / 1.5).
 pub fn accepts(kind: Kind, m: Option<&Memory>, roll: f32) -> bool {
     let a = m.map_or(0.0, Memory::affinity);
     match kind {
-        Kind::Noob => roll < 0.95,
-        Kind::Casual => a >= 0.5 || roll < 0.4,
-        Kind::Pro => a >= 1.5 || roll < 0.1,
+        Kind::Noob => true,
+        Kind::Casual => a >= 0.2 || roll < 0.75,
+        Kind::Pro => a >= 0.5 || roll < 0.4,
     }
 }
 
@@ -501,6 +502,8 @@ mod tests {
         let stranger = Memory::default();
         assert!(accepts(Kind::Noob, None, 0.5));
         assert!(!accepts(Kind::Pro, Some(&stranger), 0.5));
+        assert!(accepts(Kind::Pro, Some(&stranger), 0.3));
+        assert!(accepts(Kind::Casual, None, 0.7));
         let mate = Memory {
             party_s: 1_200,
             kills: 40,
