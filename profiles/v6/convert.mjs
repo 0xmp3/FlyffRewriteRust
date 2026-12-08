@@ -420,6 +420,28 @@ report.notes.push(`Theme/ taken from V15, with ${V6_ART.length} files of the 200
   report.notes.push(`the rares taken from V15: ${rare.rows} propItem and mdlDyna rows (weapons and the green sets), ${rare.files} model, texture and icon files`);
 }
 
+// the element glows of water, wind and earth weapons (the client's `CPartsFire`, `web/src/render/sfx/weaponGlow.ts`; electricity's
+// beam textures `etc_elec01..18.tga` are in the January data): the January data
+// names `sfx_ItemWater01` / `sfx_ItemWind01` / `sfx_ItemEarth01` in mdlDyna.inc but ships only the fire one (before the
+// `__XEFFECT1006` switch every element glowed with fire; the per-element glows came with a later 2006 patch, the user's memory:
+// "element glow for weapons (varied by element)"): the three files and their textures from V15
+{
+  let n = 0;
+  for (const el of ['Water', 'Wind', 'Earth']) {
+    const sfx = findCi(V15, `SFX/sfx_Item${el}01.sfx`);
+    if (!sfx) throw new Error(`V15 has no sfx_Item${el}01.sfx`);
+    const tex = [...readFileSync(sfx).toString('latin1').matchAll(/[A-Za-z0-9_-]+\.dds/gi)].map((m) => m[0]);
+    for (const rel of [`SFX/${sfx.split(/[\\/]/).pop()}`, ...tex.map((t) => `SFX/Texture/${t}`)]) {
+      if (findCi(V6, rel)) continue;
+      const src = findCi(V15, rel);
+      if (!src) throw new Error(`V15 has no ${rel}`);
+      cpSync(src, join(OUT, rel.split('/').slice(0, -1).concat(src.split(/[\\/]/).pop()).join('/')), { recursive: true });
+      n++;
+    }
+  }
+  report.notes.push(`the water, wind and earth weapon glows taken from V15: ${n} SFX and texture files`);
+}
+
 // the rare sets' bonuses and the rares' drops (lib/rares.mjs)
 {
   const sets = rareSets(V15, OUT, V15_RARES);

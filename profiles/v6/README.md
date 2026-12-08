@@ -220,6 +220,11 @@ formats (`--v15` / `FLYFF_RESOURCE`). The game data stays out of the repo.
   remembers it and a video of about 2006 shows it in the Saint Morning arena. Data from V15 (converter): the `propCtrl.txt` and
   `mdlDyna.inc` rows, `Ctrl_GenGhost.o3d` and its texture. One difference: the owner and the time come with `SpawnCtrl`
   (fields 100, 101), not by a request; and the last steps to the box do not count as a movement (the server's character arrives first).
+- **The element glows of water, wind and earth weapons** (`convert.mjs`; the client's `web/src/render/sfx/weaponGlow.ts`): the
+  January data names `sfx_ItemWater01` / `sfx_ItemWind01` / `sfx_ItemEarth01` in `mdlDyna.inc` but ships only `sfx_ItemFire01.sfx`
+  (before the client's `__XEFFECT1006` switch every element glowed with fire). The user remembers the glow "varied by element",
+  so the three `.sfx` files and their textures come from V15 (a later 2006 patch). Electricity's beam textures
+  (`etc_elec01..18.tga`) are in the January data.
 - **The rares the January 2006 data lacks** (`profiles/v6/lib/rares.mjs`; the user's decisions of 2026-12-08: the rare weapons
   "were 100% in the game", the bots were "just missing green equipment"). **Era by witness**: the January data is a snapshot; the
   user's stills (an Assist with an Angel Stick) and memory date them to v6. From V15:

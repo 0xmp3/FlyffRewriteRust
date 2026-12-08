@@ -48,7 +48,7 @@ export interface GlowingWeapon {
   readonly mover: number;
   readonly slot: number;
   readonly mount: AttachPoint;
-  /** `force1`, `force2` in the weapon's own space, three.js convention (`z` negated from the file's). */
+  /** `force1`, `force2` in the weapon's own space, three.js convention (`ModelCache.force`, already mapped). */
   readonly f1: readonly [number, number, number];
   readonly f2: readonly [number, number, number];
   /** The effect id (`XI_NAT_*01 + strength`). */
@@ -76,11 +76,13 @@ interface Live {
 export class WeaponGlows {
   private readonly live: Live[] = [];
   private count = 0;
-  readonly stats = { spawned: 0, live: 0 };
+  /** `weapons`: glowing weapons in view this frame. */
+  readonly stats = { spawned: 0, live: 0, weapons: 0 };
 
   constructor(private readonly deps: WeaponGlowDeps) {}
 
   frame(weapons: readonly GlowingWeapon[]): void {
+    this.stats.weapons = weapons.length;
     const out: V3 = [0, 0, 0];
     // follow: every live effect back onto its point of the blade
     for (let i = this.live.length - 1; i >= 0; i--) {

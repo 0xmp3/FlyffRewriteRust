@@ -3,7 +3,7 @@
 // `GameLoop`, doc 43 and the feature handlers. Pieces owned by later work packages (world, picking, previews,
 // overlays, SFX) are stubs with the final signatures.
 
-import { Scene, type Object3D } from 'three';
+import { Matrix4, Scene, Vector3, type Object3D } from 'three';
 import type { FlyffDebugProbe } from '../debug/probe';
 import type { RenderApi } from '../game/ports';
 import type { ClientFeatureConfig } from '../gen/config/clientFeatures';
@@ -32,8 +32,9 @@ import { WaterFx } from './sfx/waterFx';
 import { SfxEffects } from './sfx/Effects';
 import { splineTrail, trailColor } from './sfx/swordTrail';
 import { SetGlows, setLevel } from './sfx/setGlow';
+import { ELEMENT_ELECTRICITY, type ElecWeapon } from './sfx/elecBeam';
 import { WeaponGlows, elementSfx, elementStrength, type GlowingWeapon } from './sfx/weaponGlow';
-import { attachLocalToWorld, asAttachView } from './sfx/attachPos';
+import { rows3ToMatrix4 } from './space';
 // ---- render-audio-m7 (WP-REND-27)
 import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
@@ -53,7 +54,8 @@ import { HighlightTwins } from './movers/HighlightTwins';
 import { MoverBatcher, type MoverSimSink } from './movers/MoverBatcher';
 import { MoverInstancer } from './movers/MoverInstancer';
 import type { ModelProvider, VisualRegistryLike } from './movers/MoverVisual';
-import { SimPoseSource } from './movers/poseSource';
+import { SimPoseSource, newPoseFrame } from './movers/poseSource';
+import { ATTACH_AT, type AttachPoint } from './movers/attachments';
 import { MoverPickSource, PickSupport } from './pick/PickSupport';
 import type { RenderViewViews } from '../wasm/simTypes';
 import { DEFAULT_ENV, type EnvLight } from './gl/materials/env';
@@ -307,6 +309,9 @@ export interface WorldRendererOptions extends DeviceOptions {
 }
 
 /** The renderer of doc 41. */
+const _posePt = new Vector3();
+const _poseAttach = new Matrix4();
+
 export class WorldRenderer implements WorldRendererApi {
   readonly passes = new PassPipeline();
   /** The shared scene of the model queues. */
@@ -345,6 +350,7 @@ export class WorldRenderer implements WorldRendererApi {
   // the world's movers (WP-REND-12), their blob shadows (13), the pick support (15) and the highlight (12.9)
   private moversRef: MoverBatcher | null = null;
   private poseRef: SimPoseSource | null = null;
+  private readonly poseFrame = newPoseFrame();
   private shadowsRef: BlobShadows | null = null;
   /** The projected shadow map (options 0 and 1 of the shadow setting, doc 41 §13.2). */
   private shadowMapRef: ShadowMap | null = null;
@@ -879,6 +885,7 @@ export class WorldRenderer implements WorldRendererApi {
       skeletonOf: (id) => batcher.visualOf(id)?.skeleton ?? null,
     });
     this.sfxWorld.rank = (id) => batcher.entry(id)?.rank;
+    this.sfxWorld.posePoint = (id, x, y, z, out) => this.posePoint(id, null, x, y, z, out);
     this.shadowsRef = new BlobShadows({
       scene: this.scene,
       materials: this.materialsRef,
@@ -979,6 +986,7 @@ export class WorldRenderer implements WorldRendererApi {
   private detachMovers(): void {
     this.sfxWorld.bones = null;
     this.sfxWorld.rank = null;
+    this.sfxWorld.posePoint = null;
     this.highlight.clear();
     this.shadowsRef?.dispose();
     this.shadowsRef = null;
@@ -1227,11 +1235,16 @@ export class WorldRenderer implements WorldRendererApi {
     });
     this.sfxEffectsRef = effects;
     this.glowsRef = new WeaponGlows({
-      create: (xi, pos) => system.create(xi, { pos }),
+      // `CPartsFire::Create`: a bare `CSfxModel` at scale 1 (the per-level `vScale` is v9's `__Y_ADV_ENCHANT_EFFECT`; the
+      // `mdlDyna` scales 0.1-1.2 of `XI_NAT_*01..06` never reach it)
+      create: (xi, pos) => system.create(xi, { pos, bare: true, scale: 1 }),
       instance: (h) => system.instanceOf(h),
+      // the pose the weapon is drawn with (`MoverVisual.updatePart`: the interpolated world x the attachment): the sim view's
+      // own world matrix is a tick behind it and the glow would trail the blade
       toWorld: (mover, mount, x, y, z, out) => {
-        const v = asAttachView(this.lastView);
-        return v !== null && attachLocalToWorld(v, mover, mount, x, y, z, out);
+        if (!this.posePoint(mover, mount, x, y, z, out)) return false;
+        out[2] = -out[2];
+        return true;
       },
       rand: this.config.rand ?? Math.random,
     });
@@ -1242,7 +1255,14 @@ export class WorldRenderer implements WorldRendererApi {
       },
       instance: (h) => system.instanceOf(h),
       bonePos: (mover, bone, out) => this.sfxWorld.bonePos(mover, bone, [0, 0, 0], out),
-      handPos: (mover, hand, out) => this.sfxWorld.handPos(mover, hand, out),
+      // `GetMatrixBone(GetRHandIdx())`: the hand bone itself, not the weapon grip of the attachment record
+      handPos: (mover, hand, out) => {
+        const sp = this.moversRef?.visualOf(mover)?.skeleton?.special;
+        return (
+          sp !== undefined &&
+          this.sfxWorld.bonePos(mover, hand === 0 ? sp.r_hand : sp.l_hand, [0, 0, 0], out)
+        );
+      },
     });
     this.waterRef = new WaterFx({
       sfx: (xi, o) => {
@@ -1384,6 +1404,34 @@ export class WorldRenderer implements WorldRendererApi {
     };
   }
 
+  /**
+   * A point of `mover`'s model space (three.js), or of its attachment `mount` when given, in the three.js world as the mover is drawn
+   * (the pose source's interpolated world matrix and attachment record, `MoverVisual.update`); `false` without a pose.
+   */
+  private posePoint(
+    mover: number,
+    mount: AttachPoint | null,
+    x: number,
+    y: number,
+    z: number,
+    out: [number, number, number],
+  ): boolean {
+    const pose = this.poseRef;
+    const f = this.poseFrame;
+    if (!pose?.read(mover, f)) return false;
+    _posePt.set(x, y, z);
+    if (mount !== null) {
+      if (!f.attach) return false;
+      rows3ToMatrix4(f.attach, f.attachOffset + ATTACH_AT[mount], _poseAttach);
+      _posePt.applyMatrix4(_poseAttach);
+    }
+    _posePt.applyMatrix4(f.world);
+    out[0] = _posePt.x;
+    out[1] = _posePt.y;
+    out[2] = _posePt.z;
+    return true;
+  }
+
   /** The armour set level of every player in view (`GetSetItemClient`); only the players from +3. */
   private setLevels(): Map<number, number> {
     const out = new Map<number, number>();
@@ -1401,10 +1449,11 @@ export class WorldRenderer implements WorldRendererApi {
   }
 
   /** The weapons that glow with an element this frame (players only; `SetRenderPartsEffect`). */
-  private glowingWeapons(): GlowingWeapon[] {
+  private glowingWeapons(): { glows: GlowingWeapon[]; elec: ElecWeapon[] } {
     const out: GlowingWeapon[] = [];
+    const elec: ElecWeapon[] = [];
     const ents = this.lastEntities;
-    if (!ents?.forEach) return out;
+    if (!ents?.forEach) return { glows: out, elec };
     ents.forEach(0, (r) => {
       const vis = r.visual;
       if (r.removed || vis?.kind !== 'player') return;
@@ -1412,8 +1461,9 @@ export class WorldRenderer implements WorldRendererApi {
       if (!plan) return;
       for (const slot of [PARTS_RWEAPON, PARTS_LWEAPON]) {
         const option = vis.equip.get(slot)?.option ?? 0;
-        const base = elementSfx((option >>> 16) & 0xff);
-        if (base === null) continue;
+        const element = (option >>> 16) & 0xff;
+        const base = elementSfx(element);
+        if (base === null && element !== ELEMENT_ELECTRICITY) continue;
         const el = plan.elements.find((e) => e.slot === slot);
         if (!el?.file || el.hidden || el.mount === null || el.mount === 'wing') continue;
         let force = this.forceOf.get(el.file);
@@ -1422,34 +1472,28 @@ export class WorldRenderer implements WorldRendererApi {
           if (!model) continue;
           const [a, b] = model.force;
           this.models.release(el.file);
-          // the file's points are left-handed: the weapon space of the attach records is three.js (`z` negated)
-          force =
-            a && b && a[0] !== 0 && b[0] !== 0
-              ? [
-                  [a[0], a[1], -a[2]],
-                  [b[0], b[1], -b[2]],
-                ]
-              : null;
+          // `ModelCache.force` is already mapped to three.js, the space of the attachment records: no `z` flip here
+          force = a && b && a[0] !== 0 && b[0] !== 0 ? [a, b] : null;
           this.forceOf.set(el.file, force);
         }
         if (!force) continue;
-        out.push({
-          mover: r.objId,
-          slot,
-          mount: el.mount,
-          f1: force[0],
-          f2: force[1],
-          xi: base + elementStrength((option >>> 24) & 0xff),
-        });
+        const level = elementStrength((option >>> 24) & 0xff);
+        const w = { mover: r.objId, slot, mount: el.mount, f1: force[0], f2: force[1] };
+        if (base === null) elec.push({ ...w, level });
+        else out.push({ ...w, xi: base + level });
       }
     });
-    return out;
+    return { glows: out, elec };
   }
 
   private updateSfx(frame: FrameInput): void {
     const sys = this.sfxRef;
     if (!sys) return;
-    this.glowsRef?.frame(this.glowingWeapons());
+    const weapons = this.glowingWeapons();
+    this.glowsRef?.frame(weapons.glows);
+    this.sfxEffectsRef?.elecFrame(weapons.elec, (mover, mount, x, y, z, out) =>
+      this.posePoint(mover, mount, x, y, z, out),
+    );
     const world = this.sfxWorld.set(frame);
     this.setGlowsRef?.frame(this.setLevels());
     const rig = this.cameraRig;

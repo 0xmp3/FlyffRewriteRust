@@ -132,11 +132,13 @@ interface Worn {
 /** The set glows of all players; `frame` once per rendered frame with each player's level. */
 export class SetGlows {
   private readonly worn = new Map<number, Worn>();
-  readonly stats = { created: 0, live: 0, movers: 0 };
+  /** `levels`: players from +3 in view this frame; `movers`: those with effects. */
+  readonly stats = { created: 0, live: 0, movers: 0, levels: 0 };
 
   constructor(private readonly deps: SetGlowDeps) {}
 
   frame(levels: ReadonlyMap<number, number>): void {
+    this.stats.levels = levels.size;
     for (const [mover, w] of this.worn) {
       const level = levels.get(mover) ?? 0;
       if (level === w.level) continue;

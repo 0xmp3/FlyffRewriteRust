@@ -10,6 +10,11 @@ export type SfxClass = 'normal' | 'skill' | 'hit' | 'ui';
 
 export interface SfxOptions {
   pos?: Vec3LH;
+  /**
+   * A bare `CSfxModel` without its `CSfx` object (`CPartsFire`: the element glow of a weapon): drawn at `pos` itself (no 0.2 lift),
+   * follows nothing, plays once.
+   */
+  bare?: boolean;
   src?: ObjId;
   dest?: ObjId;
   posDest?: Vec3LH;

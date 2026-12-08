@@ -490,7 +490,8 @@ define('CSfxSkillAssTampinghole', { behavior: BEHAVIORS.tampinghole });
 // hand links
 define('CSfxAllowPartsLink', { behavior: BEHAVIORS.handLink });
 define('CSfxPartsLinkBlade', { once: false, behavior: BEHAVIORS.bladeLink });
-define('CSfxPartsLinkShoulder', { once: false, behavior: BEHAVIORS.setLink });
+// `CSfxPartsLinkShoulder::Render` ends in `CSfx::Render`, which lifts the model by 0.2
+define('CSfxPartsLinkShoulder', { once: false, lift: 0.2, behavior: BEHAVIORS.setLink });
 define('CSfxCollect', { once: false, behavior: BEHAVIORS.collect });
 // wings
 define('CSfxRotate', { once: false, behavior: BEHAVIORS.wingAngel });

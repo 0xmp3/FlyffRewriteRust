@@ -42,6 +42,8 @@ export class FrameWorld implements WorldQuery {
   bones: BoneSource | null = null;
   /** `MoverProp.dwClass` of a mover (the renderer reads the mover batcher's entry). */
   rank: ((id: number) => number | undefined) | null = null;
+  /** A model-space point (three.js) of a mover in the three.js world, as the mover is drawn (the interpolated pose); `null`: the view's matrix. */
+  posePoint: ((id: number, x: number, y: number, z: number, out: V3) => boolean) | null = null;
   private entities: EntityViewSource | null = null;
   private active: readonly [number, number, number] | null = null;
 
@@ -80,6 +82,7 @@ export class FrameWorld implements WorldQuery {
 
   /** A model-space point (three.js) of mover `id` in the three.js world (the sword trails). */
   modelToWorld(id: number, x: number, y: number, z: number, out: V3): boolean {
+    if (this.posePoint) return this.posePoint(id, x, y, z, out);
     return this.attach !== null && modelToWorldThree(this.attach, id, x, y, z, out);
   }
 

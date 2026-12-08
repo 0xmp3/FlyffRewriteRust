@@ -23,6 +23,13 @@ import {
 import { HotAirVisuals, type HotAirStats, type HotAirWorld } from './hotAir';
 import type { SfxSystem } from './SfxSystem';
 import { SwordTrailRenderer, SwordTrails, type ToWorld } from './swordTrail';
+import {
+  ElecBeamRenderer,
+  ElecBeams,
+  type BeamToWorld,
+  type ElecBeamStats,
+  type ElecWeapon,
+} from './elecBeam';
 import { TailMng, TailRenderer } from './Tails';
 import { YoyoFlights, type YoyoHooks, type YoyoStats, type YoyoWorld } from './yoyo';
 
@@ -91,6 +98,10 @@ export class SfxEffects {
   /** The sword trails of the players' swings (`CSwordForce`). */
   readonly trails = new SwordTrails();
   readonly trailGl = new SwordTrailRenderer();
+  /** The electricity glow of weapons (`CPartsBeam`). */
+  readonly beams: ElecBeams;
+  readonly beamGl: ElecBeamRenderer;
+  private beamToWorld: BeamToWorld | null = null;
   readonly particleGl: ParticleRenderer;
   private readonly handles = new Map<string, TextureHandle>();
 
@@ -98,6 +109,8 @@ export class SfxEffects {
     const textureOf = (path: string): Texture | null => this.textureOf(path);
     this.tailGl = new TailRenderer({ textureOf });
     this.particleGl = new ParticleRenderer({ textureOf });
+    this.beams = new ElecBeams(deps.rnd ?? Math.random);
+    this.beamGl = new ElecBeamRenderer(textureOf, deps.rnd ?? Math.random);
     this.sparks = new MeleeSparks(this.particles, deps.world, deps.rnd ?? Math.random);
     this.yoyo = new YoyoFlights({
       sfx: deps.sys,
@@ -143,7 +156,13 @@ export class SfxEffects {
 
   /** The passes to register: ribbons (10) and particles (7). */
   passes(): RenderPass[] {
-    return [this.tailGl.pass(), this.particleGl.pass(), this.trailGl.pass()];
+    return [this.tailGl.pass(), this.particleGl.pass(), this.trailGl.pass(), this.beamGl.pass()];
+  }
+
+  /** The weapons with electricity this rendered frame (`CPartsBeam::Generate`) and how their weapon space reaches the world. */
+  elecFrame(weapons: readonly ElecWeapon[], toWorld: BeamToWorld): void {
+    this.beams.frame(weapons);
+    this.beamToWorld = toWorld;
   }
 
   /** `steps` 60 Hz ticks. */
@@ -163,6 +182,10 @@ export class SfxEffects {
     const w = this.deps.world();
     const toWorld: ToWorld = (id, x, y, z, out) => w.modelToWorld?.(id, x, y, z, out) === true;
     this.trailGl.render(this.trails, toWorld);
+    if (this.beamToWorld) {
+      const c = frame.cameraPos;
+      this.beamGl.render(this.beams, this.beamToWorld, [c[0], c[1], -c[2]]);
+    }
     this.particleGl.render(this.particles, {
       k: frame.pointScale,
       viewportHeight: frame.viewportHeight,
@@ -178,6 +201,7 @@ export class SfxEffects {
     this.particles.clear();
     this.sparks.clear();
     this.trails.clearAll();
+    this.beams.clear();
   }
 
   get texturesLoading(): number {
@@ -207,6 +231,7 @@ export class SfxEffects {
       noForce: number;
       noPath: number;
     };
+    beams: ElecBeamStats;
   } {
     return {
       projectiles: { ...this.projectiles.stats },
@@ -226,6 +251,7 @@ export class SfxEffects {
         movers: this.trails.movers(),
         ...this.trails.stats,
       },
+      beams: { ...this.beamGl.stats },
     };
   }
 
@@ -234,6 +260,7 @@ export class SfxEffects {
     this.tailGl.dispose();
     this.particleGl.dispose();
     this.trailGl.dispose();
+    this.beamGl.dispose();
     for (const h of this.handles.values()) h.release();
     this.handles.clear();
   }

@@ -255,6 +255,9 @@ export interface ProjectileSfx {
   readonly meshPath?: string;
 }
 
+/** A bare model (`SfxOptions.bare`): at its position itself, once, nothing to follow. */
+const BARE_SPEC: ClassSpec = { ...BASE_SPEC, follow: 'none', lift: 0, once: true };
+
 /** The projectile classes draw at the flight position itself (no lift) and loop their animation until they are removed. */
 const PROJECTILE_SPEC: ClassSpec = {
   follow: 'none',
@@ -355,7 +358,7 @@ export class SfxSystem {
     // the factory's post-creation fixes (CreateObj.cpp:263-340): a cleared destination, an angle toward the target, a scale
     const fixed = preCreate(xi, o, this.world);
     o = fixed.o;
-    const spec = specOf(xi);
+    const spec = o.bare === true ? BARE_SPEC : specOf(xi);
     const src = o.src ?? 0;
     const dest = o.dest ?? 0;
     const hasPos = o.pos !== undefined;
