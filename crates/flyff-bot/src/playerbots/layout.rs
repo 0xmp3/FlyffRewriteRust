@@ -31,6 +31,10 @@ pub const STEP_M: f32 = 0.6;
 pub const LODESTAR_CLEAR_M: f32 = 7.0;
 /// Kept free around every NPC.
 pub const NPC_CLEAR_M: f32 = 4.0;
+/// Idle spots stand in groups of this many ([`generate`]).
+const GROUP: usize = 3;
+/// The spots of a group lie within this of its first (m).
+const GROUP_M: f32 = 6.0;
 /// Between two stalls.
 pub const STALL_GAP_M: f32 = 5.0;
 /// A spot this close to an NPC is on a shop street.
@@ -70,7 +74,7 @@ impl Place {
         Vec3::new(self.x, self.y, self.z)
     }
 
-    fn dist(&self, x: f32, z: f32) -> f32 {
+    pub fn dist(&self, x: f32, z: f32) -> f32 {
         (self.x - x).hypot(self.z - z)
     }
 }
@@ -109,6 +113,8 @@ pub trait Ground {
     fn height_below(&self, x: f32, y: f32, z: f32) -> f32;
     /// The land at `(x, z)` may be walked (`HATTR_NONE`).
     fn walkable(&self, x: f32, z: f32) -> bool;
+    /// The height of the land itself at `(x, z)`, objects left out.
+    fn land_height(&self, x: f32, z: f32) -> f32;
 }
 
 /// How close to its NPC a visit spot lies at most.
@@ -246,24 +252,79 @@ pub fn generate(
             stalls.push(*p);
         }
     }
-    // nearest to the lodestar first in the file (the shop bots take them in this order)
-    stalls.sort_by_key(key);
-    // idle spots: near an NPC (3-10 m past its clearance) first, then near the lodestar
-    let mut by_npc = free.clone();
-    by_npc.sort_by_key(|p| {
-        let d = near_npc(p.x, p.z);
-        let band = if d <= NPC_CLEAR_M + 6.0 { 0 } else { 1 };
-        (band, key(p))
-    });
-    let mut idle: Vec<Place> = Vec::new();
-    for p in &by_npc {
-        if idle.len() >= idle_max {
-            break;
+    // the file's order is the order the shop bots take them: the quarters' first (densest first), the plaza's share every sixth,
+    // so that a dozen shops already line the shop street and not the plaza only (the user's test of 2026-12-09: the bank's part
+    // of Flaris "still looks bare")
+    let (plaza, quarter): (Vec<Place>, Vec<Place>) = stalls.into_iter().partition(|p| in_plaza(p));
+    let mut stalls: Vec<Place> = Vec::with_capacity(plaza.len() + quarter.len());
+    let (mut pi, mut qi) = (plaza.into_iter(), quarter.into_iter());
+    loop {
+        let next = if stalls.len() % 6 == 5 {
+            pi.next().or_else(|| qi.next())
+        } else {
+            qi.next().or_else(|| pi.next())
+        };
+        match next {
+            Some(p) => stalls.push(p),
+            None => break,
         }
-        if idle.iter().all(|s| s.dist(p.x, p.z) >= IDLE_GAP_M)
+    }
+    // idle spots: in small groups (two or three a few metres apart: bots that stand together chat, the user's test of
+    // 2026-12-09) spread over the whole town, each group's first spot the one farthest from the groups so far; near an NPC
+    // (3-10 m past its clearance) first, then anywhere (the user: the bank's part of Flaris "still looks bare")
+    let fits = |idle: &[Place], p: &Place| {
+        idle.iter().all(|s| s.dist(p.x, p.z) >= IDLE_GAP_M)
             && stalls.iter().all(|s| s.dist(p.x, p.z) >= IDLE_STALL_GAP_M)
-        {
-            idle.push(*p);
+    };
+    // on the land itself, not on a bridge, a deck or a roof (a spot 4 m up on the bridge north of Flaris, the test of
+    // 2026-12-09: the farthest-first pick reaches the town's edges)
+    let on_land: Vec<Place> = free
+        .iter()
+        .filter(|p| (ground.land_height(p.x, p.z) - p.y).abs() <= 0.5)
+        .copied()
+        .collect();
+    let near_npc_band: Vec<Place> = on_land
+        .iter()
+        .filter(|p| near_npc(p.x, p.z) <= NPC_CLEAR_M + 6.0)
+        .copied()
+        .collect();
+    let mut idle: Vec<Place> = Vec::new();
+    for pool in [&near_npc_band, &on_land] {
+        while idle.len() < idle_max {
+            // the farthest from every spot so far (the first: nearest the lodestar)
+            let seed = pool
+                .iter()
+                .filter(|p| fits(&idle, p))
+                .max_by_key(|p| {
+                    let gap = idle
+                        .iter()
+                        .map(|s| s.dist(p.x, p.z))
+                        .fold(f32::MAX, f32::min);
+                    let gap = if idle.is_empty() {
+                        -p.dist(a.x, a.z)
+                    } else {
+                        gap
+                    };
+                    ((gap * 100.0) as i64, std::cmp::Reverse(key(p)))
+                })
+                .copied();
+            let Some(seed) = seed else { break };
+            idle.push(seed);
+            // its group: the nearest fitting spots within GROUP_M
+            for _ in 1..GROUP {
+                if idle.len() >= idle_max {
+                    break;
+                }
+                let mate = on_land
+                    .iter()
+                    .filter(|p| p.dist(seed.x, seed.z) <= GROUP_M && fits(&idle, p))
+                    .min_by_key(|p| ((p.dist(seed.x, seed.z) * 100.0) as i64, key(p)))
+                    .copied();
+                match mate {
+                    Some(m) => idle.push(m),
+                    None => break,
+                }
+            }
         }
     }
     // a visit spot before each banker and shopkeeper the walk reaches: the free spot nearest to it, off the stalls
@@ -299,10 +360,11 @@ pub fn generate(
 /// The file's name, in `<home>/data`.
 pub const FILE: &str = "playerbots-towns.json";
 
-/// The file's version: 2 since the stalls line the shop streets, 3 with the bank and shop visit spots (session 50); a file of an
+/// The file's version: 2 since the stalls line the shop streets, 3 with the bank and shop visit spots, 4 with the stalls in the
+/// quarters first and the idle spots in groups over the whole town, on the land (session 50); a file of an
 /// older version is set aside as
 /// `.v<n>` and generated anew.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct File {
@@ -412,6 +474,10 @@ mod tests {
             if (9.5..10.5).contains(&d) && y > 103.0 {
                 return 103.0;
             }
+            100.0
+        }
+
+        fn land_height(&self, _x: f32, _z: f32) -> f32 {
             100.0
         }
 

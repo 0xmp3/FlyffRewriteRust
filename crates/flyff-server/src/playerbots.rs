@@ -305,6 +305,10 @@ impl flyff_bot::playerbots::layout::Ground for CollisionGround<'_> {
     fn walkable(&self, x: f32, z: f32) -> bool {
         self.0.height_attr(x, z) == 0
     }
+
+    fn land_height(&self, x: f32, z: f32) -> f32 {
+        self.0.land_height(x, z)
+    }
 }
 
 /// Where Madrigal's NPCs stand (x, z), from its `.dyo` (empty when it cannot be read).

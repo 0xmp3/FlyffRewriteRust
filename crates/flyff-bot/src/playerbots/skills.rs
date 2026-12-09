@@ -547,6 +547,29 @@ pub fn practised(level: u32, job: u32, a: Archetype) -> Vec<(u32, u32)> {
     out
 }
 
+/// The buff level of a buff seller of `level` ([`super::seller`]): 8 at 45 to 20 at 105 (the user, 2026-12-09: a level 45
+/// seller "should give better buffs" than the buff pang, which gives every buff at level 7). A seller lives from its buffs, so
+/// it has practised them far beyond a hunter ([`practised`]).
+pub fn seller_buff_level(level: u32) -> u32 {
+    8 + level.saturating_sub(45).min(60) / 5
+}
+
+/// The skills a buff seller of `level` has practised: [`practised`], its buffs raised to [`seller_buff_level`].
+pub fn seller_practised(level: u32, job: u32, a: Archetype) -> Vec<(u32, u32)> {
+    let to = seller_buff_level(level);
+    let mut out = practised(level, job, a);
+    for (id, need, _) in buffs_of(a) {
+        if *need > level {
+            continue;
+        }
+        match out.iter_mut().find(|(o, _)| o == id) {
+            Some(e) => e.1 = e.1.max(to),
+            None => out.push((*id, to)),
+        }
+    }
+    out
+}
+
 /// An Assist heals itself with Heal (level 15) when it has the skill and it was not refused lately.
 pub fn heal_skill(b: &Bot, refused: &Refusals) -> Option<u32> {
     (b.skills().slot_of(SI_ASS_HEAL_HEALING).is_some()
@@ -558,6 +581,22 @@ pub fn heal_skill(b: &Bot, refused: &Refusals) -> Option<u32> {
 mod tests {
     use super::*;
     use flyff_common::defs::job::{JOB_BLADE, JOB_RANGER, JOB_RINGMASTER};
+
+    #[test]
+    fn sellers_buff_above_the_buff_pang() {
+        use flyff_common::defs::job::JOB_ASSIST;
+        assert_eq!(seller_buff_level(45), 8);
+        assert_eq!(seller_buff_level(75), 14);
+        assert_eq!(seller_buff_level(105), 20);
+        let l = seller_practised(45, JOB_ASSIST, Archetype::FullAssist);
+        let haste = l.iter().find(|(id, _)| *id == SI_ASS_CHEER_HASTE);
+        assert_eq!(haste, Some(&(SI_ASS_CHEER_HASTE, 8)), "{l:?}");
+        // Cannonball (35) too, though a hunter of 45 has it at 3
+        assert!(
+            l.iter()
+                .any(|(id, to)| *id == SI_ASS_CHEER_CANNONBALL && *to == 8)
+        );
+    }
 
     #[test]
     fn assists_have_practised_heal_by_their_level() {

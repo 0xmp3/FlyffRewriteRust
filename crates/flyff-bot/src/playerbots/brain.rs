@@ -2190,7 +2190,18 @@ pub(super) async fn practise(
     a: Archetype,
 ) -> Result<(), BotError> {
     let job = u32::try_from(b.skills().job).unwrap_or(0);
-    let floors: Vec<(u32, u32)> = super::skills::practised(b.fight().vitals.level, job, a)
+    let floors = super::skills::practised(b.fight().vitals.level, job, a);
+    practise_to(b, sa, floors).await
+}
+
+/// Raises the bot's skills to `floors` `(skill, level)` where its own are lower (one admin edit; the server keeps each within
+/// the skill's maximum).
+pub(super) async fn practise_to(
+    b: &mut Bot,
+    sa: &super::shop::ShopAccess,
+    floors: Vec<(u32, u32)>,
+) -> Result<(), BotError> {
+    let floors: Vec<(u32, u32)> = floors
         .into_iter()
         .filter(|&(id, to)| b.skills().slot_of(id).is_some() && b.skills().level_of(id) < to)
         .collect();

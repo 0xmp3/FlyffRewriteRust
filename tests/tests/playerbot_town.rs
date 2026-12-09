@@ -1,5 +1,5 @@
 //! Town bots (`notes/playerbots-town.md`, session 50). A real-time v6 server, no hunters, three idlers and three buff sellers;
-//! gating on (100 m) and a player at the Flaris lodestar:
+//! gating on (200 m: the town's idle spots spread over it) and a player at the Flaris lodestar:
 //! 1. the towns come from the revival points (Flaris, Saint Morning, Darkon);
 //! 2. the Flaris hanger (an idler of 70-120) and the first buff seller (a Full Assist of 45) wake near the idle spots of Flaris,
 //!    dressed, and one of them talks; the Flaris cycler that starts at its leave stage flies off and logs itself out;
@@ -81,6 +81,43 @@ async fn spots() -> Result<()> {
             "{}: {plaza} stalls on the plaza",
             t.key
         );
+    }
+    // the first dozen shops line the shop street, not the plaza; the idle spots reach the bank and spread out (the user's test
+    // of 2026-12-09: the bank's part of Flaris looked bare, every idle spot was north of the lodestar)
+    for t in &towns {
+        let first_plaza = t
+            .layout
+            .stalls
+            .iter()
+            .take(12)
+            .filter(|p| p.dist(t.anchor.x, t.anchor.z) < flyff_bot::playerbots::layout::PLAZA_M)
+            .count();
+        let bank_near = t
+            .layout
+            .bank
+            .iter()
+            .all(|b| t.layout.idle.iter().any(|p| p.dist(b.x, b.z) <= 30.0));
+        let sides = t
+            .layout
+            .idle
+            .iter()
+            .map(|p| {
+                ((p.x - t.anchor.x).atan2(p.z - t.anchor.z) / std::f32::consts::FRAC_PI_2).floor()
+                    as i32
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        println!(
+            "{}: {first_plaza} of the first 12 stalls on the plaza; idle spots near the bank {bank_near}, on {sides} sides",
+            t.key
+        );
+        ensure!(
+            first_plaza <= 2,
+            "{}: {first_plaza} of the first 12 stalls on the plaza",
+            t.key
+        );
+        ensure!(bank_near, "{}: no idle spot near the bank", t.key);
+        ensure!(sides >= 3, "{}: idle spots on {sides} sides only", t.key);
     }
     ensure!(
         towns[0].key == "flaris" && towns[0].layout.stalls.len() >= 30,
@@ -269,7 +306,7 @@ async fn run() -> Result<()> {
         fashion: false,
         party_chatter: 0,
         gating: flyff_bot::playerbots::gate::Gating {
-            radius: 100.0,
+            radius: 200.0,
             logout_after: Duration::from_secs(5),
         },
         watch: Some(flyff_server::playerbots::watch(Arc::clone(&ops))),
@@ -315,12 +352,26 @@ async fn run() -> Result<()> {
     );
     // 1. the hanger and the buff seller stay near the spots of Flaris, dressed, and the hanger talks
     let names: Vec<String> = [0, 3].iter().map(|i| entry(*i).unwrap().name).collect();
+    // the player goes to the hanger (the idle spots spread over the town: it may stand by the bank, out of earshot)
+    if let Some(p) = h.spot(0) {
+        a.expect_teleport();
+        gm(
+            &mut a,
+            &format!("teleport 1 {:.1} {:.1}", p.x + 2.0, p.z),
+            60,
+        )
+        .await?;
+        a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+            .await?;
+    }
     let heard = a
-        .wait_until(Duration::from_secs(90), |b| {
-            b.chat_log()
-                .lines
-                .iter()
-                .any(|l| flyff_bot::playerbots::idle::LINES.contains(&l.text.as_str()))
+        .wait_until(Duration::from_secs(150), |b| {
+            // a line of the hanger: one of the era's, or one to someone near ("lol Renx51")
+            let hanger = b.world().player_named(&names[0]).map(|e| e.id);
+            b.chat_log().lines.iter().any(|l| {
+                flyff_bot::playerbots::idle::LINES.contains(&l.text.as_str())
+                    || hanger.is_some_and(|h| l.obj == h)
+            })
         })
         .await;
     println!("names {names:?}");
@@ -328,6 +379,20 @@ async fn run() -> Result<()> {
         println!("    {}: {}", l.from, l.text);
     }
     heard?;
+    // a line that names the hanger gets an answer (two bots talking "like they know each other", the user's test of 2026-12-09)
+    let hanger = a.world().player_named(&names[0]).map(|e| e.id).unwrap();
+    let n0 = a.chat_log().lines.len();
+    a.chat(flyff_bot::bot::ChatKind::Say, &format!("hey {}", names[0]))
+        .await?;
+    let answered = a
+        .wait_until(Duration::from_secs(30), |b| {
+            b.chat_log().lines[n0..].iter().any(|l| l.obj == hanger)
+        })
+        .await;
+    for l in &a.chat_log().lines[n0..] {
+        println!("    after hey: [{}] {}", l.obj, l.text);
+    }
+    answered?;
     // where they stand, as the server sees them (the player's mirror kept their first spawn place)
     let at = |i: u32| h.spot(i).map(|p| flyff_sim::num::Vec3::new(p.x, 0.0, p.z));
     for i in [0, 3] {
@@ -445,21 +510,33 @@ async fn shops() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("flyff-town-shops-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (towns, _) = rig.server.towns_laid_out(&dir);
-    let flaris = towns[0].anchor;
+    let shops = 12;
+    // the player stands amid the Flaris stalls of the twelve shops (the first ones line the shop street south of the lodestar)
+    let mine: Vec<flyff_sim::num::Vec3> = (0..shops)
+        .filter_map(|s| {
+            let r = Roster {
+                hunters: 0,
+                idlers: 0,
+                buffers: 0,
+                shops,
+            };
+            let (t, k) = flyff_bot::playerbots::town::stall_of(&r, &towns, s)?;
+            (t == 0).then(|| towns[0].layout.stalls[k].pos())
+        })
+        .collect();
+    let n = mine.len().max(1) as f32;
+    let (cx, cz) = (
+        mine.iter().map(|p| p.x).sum::<f32>() / n,
+        mine.iter().map(|p| p.z).sum::<f32>() / n,
+    );
     let mut a = rig.bot(0).await?;
     a.wait_until(Duration::from_secs(30), |b| b.world_ready())
         .await?;
     a.expect_teleport();
-    gm(
-        &mut a,
-        &format!("teleport 1 {:.0} {:.0}", flaris.x, flaris.z),
-        60,
-    )
-    .await?;
+    gm(&mut a, &format!("teleport 1 {cx:.0} {cz:.0}"), 60).await?;
     a.wait_until(Duration::from_secs(30), |b| b.world_ready())
         .await?;
     let ops = rig.server.admin_ops();
-    let shops = 12;
     let h = Host::start(HostConfig {
         addr: rig.addr(),
         admin_token: rig.server.admin_token()?,
@@ -513,7 +590,12 @@ async fn shops() -> Result<()> {
         .collect();
     println!("Flaris shop slots: {in_flaris:?}");
     ensure!(in_flaris.len() >= 5, "few Flaris shops: {in_flaris:?}");
-    let want = in_flaris.len();
+    // those in view of the player (the plaza's stall stands apart)
+    let want = mine
+        .iter()
+        .filter(|p| (p.x - cx).hypot(p.z - cz) <= 50.0)
+        .count();
+    ensure!(want >= 4, "few Flaris stalls together: {mine:?}");
     let seen = a
         .wait_until(Duration::from_secs(120), |b| {
             b.vendors_in_view().len() >= want

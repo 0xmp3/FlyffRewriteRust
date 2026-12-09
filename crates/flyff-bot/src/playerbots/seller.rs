@@ -7,7 +7,7 @@
 //! Any trade a player opens with it counts as a purchase: a player who knows the price need not ask first. A trade without enough
 //! penya is cancelled after a minute; whatever the player puts in beyond the price the seller keeps (as a player would).
 
-use super::brain::{BUFF_GAP_FRAMES, hold_for, next_stat, practise};
+use super::brain::{BUFF_GAP_FRAMES, hold_for, next_stat, practise_to};
 use super::idle::{between, leave, wait, walk};
 use super::names::{Personality, mix};
 use super::shop::ShopAccess;
@@ -323,7 +323,11 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
     // a request said while it sets up (stats, skills, the stick: seconds) is answered after
     let mut heard_after = b.fight.seq();
     spend_stats(b, cx.personality).await?;
-    practise(b, &cx.access, cx.personality.archetype).await?;
+    // its buffs far beyond a hunter's: better than the buff pang (level 7)
+    let job = u32::try_from(b.skills().job).unwrap_or(0);
+    let floors =
+        super::skills::seller_practised(b.fight().vitals.level, job, cx.personality.archetype);
+    practise_to(b, &cx.access, floors).await?;
     // the stick in hand (the cheers need it)
     hold_for(b, flyff_common::defs::skill::SI_ASS_CHEER_HASTE).await?;
     let level = b.fight().vitals.level;
@@ -335,6 +339,8 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
     // the first advert a little after it arrives, so that sellers waking together do not speak at once
     let mut advert_at = b.frame() + between(seed, 7, 20, 120) * 60;
     let mut round = 0u64;
+    let mut sitting = false;
+    let mut fidget_at = b.frame() + between(seed, 8, 30, 90) * 60;
     tracing::info!(target: "playerbots", "{}: sells {} buffs at {} (lv{level})", b.me().name, job_word(b), price_text(my_price));
     while !stop.load(Ordering::Relaxed) {
         round += 1;
@@ -366,6 +372,10 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
         if let Some((seq, from)) = request {
             trades_after = seq;
             pending = None;
+            if sitting {
+                super::idle::sit(b, false).await?;
+                sitting = false;
+            }
             match sell(b, from, my_price, stop).await? {
                 Sale::Paid => {
                     let n = buff(b, cx, from).await?;
@@ -454,7 +464,37 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
                 .replace("{j}", job_word(b))
                 .replace("{p}", &price_text(my_price));
             b.chat(ChatKind::Say, &line).await?;
-            advert_at = now + between(r, 5, 150, 330) * 60;
+            // the user's test of 2026-12-09: more often (was every 2.5-5.5 min)
+            advert_at = now + between(r, 5, 50, 110) * 60;
+        }
+        // now and then: sits down, stands up, or steps to a free spot near by (the user: "move around a bit")
+        if now >= fidget_at {
+            let r = mix(seed ^ round.wrapping_mul(0x51_7CC1_B727));
+            match r % 5 {
+                0 | 1 if !sitting => {
+                    super::idle::sit(b, true).await?;
+                    sitting = true;
+                }
+                2 if sitting => {
+                    super::idle::sit(b, false).await?;
+                    sitting = false;
+                }
+                3 | 4 => {
+                    if let Some(t) = town_here(b, cx.towns).and_then(|t| cx.towns.get(t)) {
+                        let near = super::idle::free_spots(b, t, 15.0);
+                        if !near.is_empty() {
+                            if sitting {
+                                super::idle::sit(b, false).await?;
+                                sitting = false;
+                            }
+                            let to = near[((r >> 8) % near.len() as u64) as usize]; // BOUNDS: below the length
+                            walk(b, to.pos()).await?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            fidget_at = now + between(r, 9, 40, 120) * 60;
         }
         if !wait(b, Duration::from_millis(500), stop).await? {
             break;

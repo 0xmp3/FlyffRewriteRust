@@ -12,6 +12,7 @@ use super::gate::Gate;
 use super::layout::Place;
 use super::names::{Personality, mix};
 use super::town::{Role, Roster, Town};
+use crate::bot::chat::Channel;
 use crate::bot::{Bot, BotError, BotErrorKind, ChatKind, WalkMode};
 use flyff_proto::pb;
 use flyff_sim::num::Vec3;
@@ -188,8 +189,11 @@ pub(super) async fn wait(b: &mut Bot, d: Duration, stop: &AtomicBool) -> Result<
     Ok(!stop.load(Ordering::Relaxed))
 }
 
-/// Walks to `p` (a click on the ground, as a player in town); a stall on the way is no error.
+/// Walks to `p` (a click on the ground, as a player in town), around a fence or a house on the way (the hunters' grid path,
+/// [`super::brain::approach`]: a cycler walked straight into the Flaris garden fence and stayed there, the user's test of
+/// 2026-12-09); a stall on the way is no error.
 pub(super) async fn walk(b: &mut Bot, p: Vec3) -> Result<(), BotError> {
+    super::brain::approach(b, p).await?;
     match b.walk_to(p, WalkMode::Click, 1.5).await {
         Ok(_) => Ok(()),
         Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => Ok(()),
@@ -242,6 +246,104 @@ const LINES_TO: &[&str] = &[
     "{} how much was ur weapon",
 ];
 
+/// The answer to a line that named the bot (the user's test of 2026-12-09: two bots talking "like they know each other ...
+/// more of this basically is what we're trying to emulate"): by what the line is about, else a plain one. `{}` is the speaker.
+pub fn reply_to(text: &str, seed: u64) -> &'static str {
+    let t = text.to_ascii_lowercase();
+    let pick = |l: &'static [&'static str]| l[(seed % l.len() as u64) as usize]; // BOUNDS: below the length
+    if t.contains("party") || t.contains(" pt") {
+        pick(&["sure", "maybe later", "k pm me", "after this lol"])
+    } else if t.contains("gear") || t.contains("weapon") || t.contains('+') {
+        pick(&[
+            "ty ^^",
+            "lol ty",
+            "took forever",
+            "ty, 3m",
+            "spent all my penya on it",
+        ])
+    } else if t.contains("still on") || t.contains("there") || t.contains("afk") {
+        pick(&["ya", "yep", "ya was afk", "here"])
+    } else if t.contains("hey") || t.contains("sup") || t.contains("hi") || t.contains("yo") {
+        pick(&["hey {}", "yo", "sup", "hi ^^", "hey"])
+    } else if t.contains("lol") || t.contains("haha") || t.contains("xd") {
+        pick(&["lol", "what xD", "haha", ":P", "shh"])
+    } else {
+        pick(&["?", "ya", "hm?", "wat", "lol"])
+    }
+}
+
+/// The bot's name said as a word in `text` (any case).
+fn names(text: &str, name: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w.eq_ignore_ascii_case(name))
+}
+
+/// What a hanger remembers of its talk: the last line it read, when it last answered whom.
+#[derive(Default)]
+pub(super) struct Ears {
+    heard: u64,
+    answered: std::collections::BTreeMap<u32, u64>,
+    last: u64,
+}
+
+/// Plays on for `d` as [`wait`], and answers a line of the general chat that names it (a player or another bot, near enough to
+/// be heard): a few seconds later, at most once in 20 s and once in two minutes per speaker (two bots naming each other would
+/// talk forever). `false` when stopped.
+pub(super) async fn wait_listening(
+    b: &mut Bot,
+    d: Duration,
+    stop: &AtomicBool,
+    ears: &mut Ears,
+) -> Result<bool, BotError> {
+    let until = b.frame() + (d.as_secs_f64() * 60.0) as u64;
+    let me = b.obj_id();
+    let name = b.me().name.clone();
+    if ears.heard == 0 {
+        // what was said before it came is not for it
+        ears.heard = b.fight.seq();
+    }
+    while b.frame() < until {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        b.run_frames(30).await?;
+        let now = b.frame();
+        let heard: Vec<(u64, u32, String)> = b
+            .chat_log()
+            .lines
+            .iter()
+            .filter(|l| l.seq > ears.heard && l.channel == Channel::Ntf && l.obj != me)
+            .map(|l| (l.seq, l.obj, l.text.clone()))
+            .collect();
+        let Some(&(last, _, _)) = heard.last() else {
+            continue;
+        };
+        ears.heard = last;
+        let Some((seq, obj, text)) = heard.into_iter().rev().find(|(_, _, t)| names(t, &name))
+        else {
+            continue;
+        };
+        if now < ears.last + 20 * 60 || ears.answered.get(&obj).is_some_and(|f| now < f + 120 * 60)
+        {
+            continue;
+        }
+        let Some(speaker) = b
+            .world()
+            .players()
+            .find(|e| e.id == obj)
+            .map(|e| e.name.clone())
+        else {
+            continue;
+        };
+        b.run_frames(between(seq, 11, 90, 240)).await?;
+        let line = reply_to(&text, mix(seq ^ u64::from(me))).replace("{}", &speaker);
+        b.chat(ChatKind::Say, &line).await?;
+        ears.last = b.frame();
+        ears.answered.insert(obj, ears.last);
+    }
+    Ok(!stop.load(Ordering::Relaxed))
+}
+
 /// The name of someone standing within 12 m (a player or another bot), by a draw.
 fn someone_near(b: &Bot, seed: u64) -> Option<String> {
     let here = b.pos()?;
@@ -272,7 +374,7 @@ fn crowded(b: &Bot, at: Option<Vec3>, r: f32) -> bool {
 }
 
 /// The idle spots of `town` within `within` of the bot that nobody stands on (2.5 m), nearest first.
-fn free_spots(b: &Bot, town: &Town, within: f32) -> Vec<Place> {
+pub(super) fn free_spots(b: &Bot, town: &Town, within: f32) -> Vec<Place> {
     let Some(here) = b.pos() else {
         return Vec::new();
     };
@@ -296,6 +398,7 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
     let seed = u64::from(b.me().id_player);
     let mut round = 0u64;
     let mut sitting = false;
+    let mut ears = Ears::default();
     // someone already stands here (two bots dealt the same spot, the test of 2026-12-09): a free spot near by
     b.run_frames(60).await?;
     tracing::debug!(target: "playerbots", "{} hangs at {:?} (crowded: {})", b.me().name, b.pos(), crowded(b, b.pos(), 1.5));
@@ -308,14 +411,26 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
         }
     }
     // a short pause first, so that hangers logging in together do not speak at once
-    if !wait(b, Duration::from_secs(between(seed, 1, 3, 30)), stop).await? {
+    if !wait_listening(
+        b,
+        Duration::from_secs(between(seed, 1, 3, 30)),
+        stop,
+        &mut ears,
+    )
+    .await?
+    {
         return Ok(());
+    }
+    // half of them sit down when they arrive (the user: "we need a few more sitting bots")
+    if seed.is_multiple_of(2) {
+        sit(b, true).await?;
+        sitting = true;
     }
     loop {
         round += 1;
         let r = mix(seed ^ round.wrapping_mul(0x2545_F491_4F6C_DD1D));
         // talk
-        let line = if r.is_multiple_of(4)
+        let line = if r.is_multiple_of(3)
             && let Some(name) = someone_near(b, r >> 8)
         {
             LINES_TO[((r >> 16) % LINES_TO.len() as u64) as usize].replace("{}", &name) // BOUNDS: below the length
@@ -324,16 +439,18 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
         };
         b.chat(ChatKind::Say, &line).await?;
         // sit, stand or move
-        match (r >> 24) % 6 {
-            0 | 1 if !sitting => {
+        // sitters stay seated for a while (the user: one "was sitting but just started standing all of a sudden"): a sitter
+        // stands up one round in twelve, a stander sits down one in three
+        match (r >> 24) % 12 {
+            0..=3 if !sitting => {
                 sit(b, true).await?;
                 sitting = true;
             }
-            2 if sitting => {
+            4 if sitting => {
                 sit(b, false).await?;
                 sitting = false;
             }
-            3 if !sitting => {
+            5 if !sitting => {
                 // a few steps to another free spot of the town near by
                 let near = free_spots(b, town, 20.0);
                 if !near.is_empty() {
@@ -343,7 +460,14 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
             }
             _ => {}
         }
-        if !wait(b, Duration::from_secs(between(r, 2, 45, 120)), stop).await? {
+        if !wait_listening(
+            b,
+            Duration::from_secs(between(r, 2, 45, 120)),
+            stop,
+            &mut ears,
+        )
+        .await?
+        {
             return Ok(());
         }
     }
@@ -489,4 +613,28 @@ pub(super) async fn leave(b: &mut Bot, seed: u64, stop: &AtomicBool) -> Result<(
         ),
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_lines_get_answers_by_what_they_say() {
+        assert!(names("lol Shadowz", "shadowz"));
+        assert!(names("Shadowz u still on?", "Shadowz"));
+        assert!(!names("Shadowzz hi", "Shadowz"));
+        for seed in 0..20 {
+            assert!(
+                ["sure", "maybe later", "k pm me", "after this lol"]
+                    .contains(&reply_to("Kuro wanna party later?", seed))
+            );
+            assert!(
+                ["ya", "yep", "ya was afk", "here"].contains(&reply_to("Kuro u still on?", seed))
+            );
+        }
+        for l in LINES_TO {
+            assert!(!reply_to(&l.replace("{}", "Kuro"), 3).is_empty());
+        }
+    }
 }
