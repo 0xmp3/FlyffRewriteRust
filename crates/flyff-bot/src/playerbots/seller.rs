@@ -8,7 +8,7 @@
 //! penya is cancelled after a minute; whatever the player puts in beyond the price the seller keeps (as a player would).
 
 use super::brain::{BUFF_GAP_FRAMES, hold_for, next_stat, practise_to};
-use super::idle::{between, leave, wait, walk};
+use super::idle::{Ears, between, leave, wait_listening, walk};
 use super::names::{Personality, mix};
 use super::shop::ShopAccess;
 use super::town::{Roster, Town};
@@ -337,7 +337,9 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
     let mut pending: Option<Pending> = None;
     let mut asked: BTreeMap<u32, u64> = BTreeMap::new();
     // the first advert a little after it arrives, so that sellers waking together do not speak at once
-    let mut advert_at = b.frame() + between(seed, 7, 20, 120) * 60;
+    let mut advert_at = b.frame() + between(seed, 7, 5, 30) * 60;
+    let mut chat_at = b.frame() + between(seed, 12, 60, 180) * 60;
+    let mut ears = Ears::default();
     let mut round = 0u64;
     let mut sitting = false;
     let mut fidget_at = b.frame() + between(seed, 8, 30, 90) * 60;
@@ -470,18 +472,19 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
         // now and then: sits down, stands up, or steps to a free spot near by (the user: "move around a bit")
         if now >= fidget_at {
             let r = mix(seed ^ round.wrapping_mul(0x51_7CC1_B727));
-            match r % 5 {
-                0 | 1 if !sitting => {
+            // mostly a walk: the user's second look (2026-12-09) saw none of them move
+            match r % 6 {
+                0 if !sitting => {
                     super::idle::sit(b, true).await?;
                     sitting = true;
                 }
-                2 if sitting => {
+                1 if sitting => {
                     super::idle::sit(b, false).await?;
                     sitting = false;
                 }
-                3 | 4 => {
+                2..=5 => {
                     if let Some(t) = town_here(b, cx.towns).and_then(|t| cx.towns.get(t)) {
-                        let near = super::idle::free_spots(b, t, 15.0);
+                        let near = super::idle::free_spots(b, t, 25.0);
                         if !near.is_empty() {
                             if sitting {
                                 super::idle::sit(b, false).await?;
@@ -494,9 +497,20 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
                 }
                 _ => {}
             }
-            fidget_at = now + between(r, 9, 40, 120) * 60;
+            fidget_at = now + between(r, 9, 25, 70) * 60;
         }
-        if !wait(b, Duration::from_millis(500), stop).await? {
+        // a word now and then, as the people standing around (the user: less chatter once the sellers stopped hanging)
+        if now >= chat_at {
+            let r = mix(seed ^ round.wrapping_mul(0x2F1B_3C4D));
+            let lines = super::idle::LINES;
+            let line = lines[(r % lines.len() as u64) as usize]; // BOUNDS: below the length
+            if !is_request(line) {
+                b.chat(ChatKind::Say, line).await?;
+            }
+            chat_at = now + between(r, 13, 90, 200) * 60;
+        }
+        // and answers its name, as a hanger ([`super::idle::wait_listening`])
+        if !wait_listening(b, Duration::from_millis(500), stop, &mut ears).await? {
             break;
         }
     }

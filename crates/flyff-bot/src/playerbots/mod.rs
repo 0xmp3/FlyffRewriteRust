@@ -1087,6 +1087,19 @@ async fn session_once(
         .flatten();
     // a town bot dresses like a player of its level ([`idle::dress`]; the user: "right now they all look the same")
     let visit = g.visits.fetch_add(1, Ordering::Relaxed);
+    // a town bot saved in flight (a cycler logs out as it flies off) comes back on its ride: it lands first, else every walk of
+    // its visit fails and it hovers in one place (the user's test of 2026-12-09: `ashneko` on its board by a stall for minutes)
+    if in_town && b.flying() {
+        match b.land().await {
+            Ok(()) => {
+                stats.brain.town_landings.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => {
+                tracing::warn!(target: "playerbots", "{account}: did not land at login")
+            }
+            Err(e) => return Err(e),
+        }
+    }
     if in_town {
         let cx = idle::DressCx {
             addr: cfg.addr,

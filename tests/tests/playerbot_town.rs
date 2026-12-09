@@ -1062,3 +1062,249 @@ async fn sale() -> Result<()> {
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Diagnostic (by hand): a Flaris cycler that starts at its shop stage among stalls, its place every 10 s for three minutes
+/// (the user's test of 2026-12-09: one stood still beside a stall on its board for minutes).
+#[test]
+#[ignore]
+fn cycler_shops_around() {
+    run_test(400, cycler()).unwrap();
+}
+
+async fn cycler() -> Result<()> {
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_ansi(false))
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+    })
+    .await?;
+    let dir = std::env::temp_dir().join(format!("flyff-town-cycler-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, _) = rig.server.towns_laid_out(&dir);
+    let roster = Roster {
+        hunters: 0,
+        idlers: 6,
+        buffers: 0,
+        shops: 8,
+    };
+    let cyclers: Vec<u32> = (0..6)
+        .filter(|s| {
+            flyff_bot::playerbots::town::town_of(&roster, &towns, *s) == Some(0)
+                && flyff_bot::playerbots::idle::life_of(&roster, *s)
+                    == Some(flyff_bot::playerbots::idle::Life::Cycler)
+                && roster.number(*s) % 3 == 1
+        })
+        .collect();
+    println!("Flaris shop-stage cyclers: {cyclers:?}");
+    let slot = *cyclers.first().unwrap();
+    let file = dir.join("data").join(store::FILE);
+    let (personalities, _, _) =
+        store::load_or_draw_roster(&file, "pbot", &roster, &Archetype::shares());
+    let flaris = towns[0].anchor;
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", flaris.x, flaris.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let ops = rig.server.admin_ops();
+    let h = Host::start(HostConfig {
+        addr: rig.addr(),
+        admin_token: rig.server.admin_token()?,
+        count: 0,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 2,
+        table: Arc::new(rig.server.hunting_table()),
+        personalities,
+        shops: Arc::new(rig.server.shop_table()),
+        min_level: 0,
+        level_spread: 0,
+        band: 3,
+        start_gold: 1_000_000,
+        kit_level: 0,
+        fashion: false,
+        party_chatter: 0,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 300.0,
+            logout_after: Duration::from_secs(30),
+        },
+        watch: Some(flyff_server::playerbots::watch(Arc::clone(&ops))),
+        catch_up: Arc::new(Vec::new()),
+        exp_next: Arc::new(rig.server.exp_next()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
+        desk: None,
+        friend_presence: Default::default(),
+        town: TownBots {
+            idlers: 6,
+            buffers: 0,
+            shops: 8,
+            penya_rate: 10.0,
+            price_cap: true,
+            wander: false,
+            towns: towns.clone(),
+        },
+    })?;
+    let s = Arc::clone(&h.stats);
+    for k in 0..18 {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let e = s
+            .roster()
+            .into_iter()
+            .find(|(j, _)| *j == slot)
+            .map(|(_, e)| e);
+        println!(
+            "t {:>3}s slot {slot}: {:?} at {:?}",
+            (k + 1) * 10,
+            e.map(|e| (e.name, e.online)),
+            h.spot(slot)
+        );
+    }
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// A town bot saved in flight lands at its next login (the user's test of 2026-12-09: a cycler logs out as it flies off, and at
+/// its next visit it hovered on its board by a stall, every walk failing). The Flaris cycler that starts at its leave stage
+/// flies off and logs out; the host starts again (its visits fresh) and the cycler, back in the air, lands first.
+#[test]
+fn town_bots_saved_in_flight_land_at_login() {
+    run_test(300, landing()).unwrap();
+}
+
+async fn landing() -> Result<()> {
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+    })
+    .await?;
+    let dir = std::env::temp_dir().join(format!("flyff-town-landing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, _) = rig.server.towns_laid_out(&dir);
+    let roster = Roster {
+        hunters: 0,
+        idlers: 3,
+        buffers: 0,
+        shops: 0,
+    };
+    let file = dir.join("data").join(store::FILE);
+    let (personalities, _, _) =
+        store::load_or_draw_roster(&file, "pbot", &roster, &Archetype::shares());
+    let flaris = towns[0].anchor;
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", flaris.x, flaris.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    let ops = rig.server.admin_ops();
+    let config = || HostConfig {
+        addr: rig.addr(),
+        admin_token: rig.server.admin_token().unwrap(),
+        count: 0,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 2,
+        table: Arc::new(rig.server.hunting_table()),
+        personalities: personalities.clone(),
+        shops: Arc::new(rig.server.shop_table()),
+        min_level: 0,
+        level_spread: 0,
+        band: 3,
+        start_gold: 0,
+        kit_level: 0,
+        fashion: false,
+        party_chatter: 0,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 300.0,
+            logout_after: Duration::from_secs(5),
+        },
+        watch: Some(flyff_server::playerbots::watch(Arc::clone(&ops))),
+        catch_up: Arc::new(Vec::new()),
+        exp_next: Arc::new(rig.server.exp_next()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
+        desk: None,
+        friend_presence: Default::default(),
+        town: TownBots {
+            idlers: 3,
+            buffers: 0,
+            shops: 0,
+            penya_rate: 10.0,
+            price_cap: true,
+            wander: false,
+            towns: towns.clone(),
+        },
+    };
+    let h = Host::start(config())?;
+    let s = Arc::clone(&h.stats);
+    let entry = |s: &flyff_bot::playerbots::HostStats| {
+        s.roster()
+            .into_iter()
+            .find(|(j, _)| *j == 2)
+            .map(|(_, e)| e)
+    };
+    wait(90, "the leaving cycler online", || {
+        entry(&s).is_some_and(|e| e.online)
+    })
+    .await?;
+    wait(90, "the leaving cycler flew off", || {
+        entry(&s).is_some_and(|e| !e.online)
+    })
+    .await?;
+    ensure!(
+        s.brain.town_landings.load(Ordering::Relaxed) == 0,
+        "a landing at the first login"
+    );
+    h.stop();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    // again: it comes back in the air
+    let h = Host::start(config())?;
+    let s = Arc::clone(&h.stats);
+    wait(90, "the cycler landed at its login", || {
+        s.brain.town_landings.load(Ordering::Relaxed) >= 1
+    })
+    .await?;
+    println!(
+        "landings {}, failures {:?}",
+        s.brain.town_landings.load(Ordering::Relaxed),
+        s.failure_log.lock().unwrap()
+    );
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

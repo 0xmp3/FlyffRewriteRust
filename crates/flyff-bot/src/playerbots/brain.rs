@@ -556,6 +556,8 @@ pub struct BrainStats {
     pub party_buffs: AtomicU64,
     /// Buff sales of the town's buff sellers ([`super::seller`]): paid trades, buffs cast after.
     pub buff_sales: AtomicU64,
+    /// Town bots that logged in flying and landed first ([`super::session_once`]).
+    pub town_landings: AtomicU64,
     /// Resurrections cast on dead members that the server took.
     pub party_revives: AtomicU64,
     /// Hits a Full Assist took in a party without fighting back (it heals and keeps to its spot).
