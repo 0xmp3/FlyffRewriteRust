@@ -4,7 +4,10 @@
 //!   ride;
 //! - **hangers** ([`Life::Hanger`], a third of the idlers, level 70-120; the buff sellers have a life of their own, [`super::seller`]): "a few high level bots in each
 //!   town just hanging around and chatting, maybe moving ... maybe sitting down";
-//! - **cyclers** ([`Life::Cycler`], the other idlers): "goes to the bank (stays for a minute or two) > goes to get upgrades and shop
+//! - **strollers** ([`Life::Stroller`], a third of the idlers; session 51, the user 2026-12-10: "few seen moving"): always on the
+//!   move over the town's roads ([`super::roads`]): a stall to look at, a shopkeeper, the bank, the plaza, a street across town,
+//!   a short stop at each;
+//! - **cyclers** ([`Life::Cycler`], the other third): "goes to the bank (stays for a minute or two) > goes to get upgrades and shop
 //!   around (5 minutes) > flys off (30 seconds ...) > logs out. Several bots all at different stages so they dont clash". After the
 //!   flight a cycler stays logged out for a few minutes ([`super::gate::Gate::off_until`]) and comes back into town as another visit.
 
@@ -27,13 +30,19 @@ pub enum Life {
     Hanger,
     /// Bank, shops, flies off, logs out; comes back later.
     Cycler,
+    /// Walks round the town, stop to stop.
+    Stroller,
 }
 
-/// The life of `slot` (`None`: not an idler).
+/// The life of `slot` (`None`: not an idler): by its rank, a hanger, a stroller, a cycler in turn (the hangers and the cyclers
+/// that start at their leave stage keep the ranks of session 50).
 pub fn life_of(roster: &Roster, slot: u32) -> Option<Life> {
     match roster.role(slot) {
-        Role::Idler if roster.rank(slot).is_multiple_of(3) => Some(Life::Hanger),
-        Role::Idler => Some(Life::Cycler),
+        Role::Idler => Some(match roster.rank(slot) % 3 {
+            0 => Life::Hanger,
+            1 => Life::Stroller,
+            _ => Life::Cycler,
+        }),
         _ => None,
     }
 }
@@ -189,10 +198,14 @@ pub(super) async fn wait(b: &mut Bot, d: Duration, stop: &AtomicBool) -> Result<
     Ok(!stop.load(Ordering::Relaxed))
 }
 
-/// Walks to `p` (a click on the ground, as a player in town), around a fence or a house on the way (the hunters' grid path,
-/// [`super::brain::approach`]: a cycler walked straight into the Flaris garden fence and stayed there, the user's test of
-/// 2026-12-09); a stall on the way is no error.
-pub(super) async fn walk(b: &mut Bot, p: Vec3) -> Result<(), BotError> {
+/// Walks to `p` (clicks on the ground, as a player in town): over the town's roads ([`super::roads`], session 51: the hunters'
+/// grid path of session 50 left 7-11 % of the walks between town spots caught on a fence or a corner); without a town, the
+/// hunters' way. A stall on the way is no error.
+pub(super) async fn walk(b: &mut Bot, town: Option<&Town>, p: Vec3) -> Result<(), BotError> {
+    if let Some(t) = town {
+        super::roads::walk(b, t, p).await?;
+        return Ok(());
+    }
     super::brain::approach(b, p).await?;
     match b.walk_to(p, WalkMode::Click, 1.5).await {
         Ok(_) => Ok(()),
@@ -407,7 +420,7 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
         let near = free_spots(b, town, 25.0);
         if !near.is_empty() {
             let to = near[(seed % near.len().min(5) as u64) as usize]; // BOUNDS: below the length
-            walk(b, to.pos()).await?;
+            walk(b, Some(town), to.pos()).await?;
         }
     }
     // a short pause first, so that hangers logging in together do not speak at once
@@ -455,7 +468,7 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
                 let near = free_spots(b, town, 20.0);
                 if !near.is_empty() {
                     let to = near[((r >> 32) % near.len() as u64) as usize]; // BOUNDS: below the length
-                    walk(b, to.pos()).await?;
+                    walk(b, Some(town), to.pos()).await?;
                 }
             }
             _ => {}
@@ -468,6 +481,103 @@ pub async fn hang(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), Bot
         )
         .await?
         {
+            return Ok(());
+        }
+    }
+}
+
+/// A stroller's life: walks the town over its roads, stop to stop, and stays a little at each (the user's verdict of
+/// 2026-12-10: "few seen moving"; the town should look like people walking between the plaza, the shop street, the bank and
+/// the stalls). A stop is a stall (a look at its goods), a shopkeeper, the bank, an idle spot, or a node of the roads across
+/// town; now and then a word, now and then a longer stop.
+pub async fn stroll(b: &mut Bot, town: &Town, stop: &AtomicBool) -> Result<(), BotError> {
+    let seed = u64::from(b.me().id_player) ^ super::friends::now_s();
+    let mut ears = Ears::default();
+    // strollers logging in together do not all set off at once
+    if !wait_listening(
+        b,
+        Duration::from_secs(between(seed, 1, 1, 12)),
+        stop,
+        &mut ears,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let l = &town.layout;
+    let mut round = 0u64;
+    loop {
+        round += 1;
+        let r = mix(seed ^ round.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let pick = |v: &[Place], salt: u64| -> Option<Place> {
+            (!v.is_empty()).then(|| v[((r >> salt) % v.len() as u64) as usize]) // BOUNDS: below the length
+        };
+        let mut vendor = None;
+        let to_stall = r % 10 <= 3;
+        let goal: Option<Vec3> = match r % 10 {
+            0..=3 => {
+                // a stall in view, else a stall spot of the town
+                let stalls = b.vendors_in_view();
+                if stalls.is_empty() {
+                    pick(&l.stalls, 8).map(|p| p.pos())
+                } else {
+                    let (v, _) = &stalls[((r >> 8) % stalls.len() as u64) as usize]; // BOUNDS: below the length
+                    vendor = Some(*v);
+                    b.world().pos_of(*v)
+                }
+            }
+            4 | 5 => pick(&l.shops, 8).map(|p| p.pos()),
+            6 => pick(&l.bank, 8).map(|p| p.pos()),
+            7 => pick(&l.idle, 8).map(|p| p.pos()),
+            _ => {
+                // somewhere across town: a node of the roads 30-90 m away
+                let here = b.pos();
+                let far: Vec<Place> = l
+                    .roads
+                    .iter()
+                    .filter(|n| {
+                        here.is_some_and(|h| {
+                            (n.x - h.x).hypot(n.z - h.z) >= 30.0
+                                && (n.x - h.x).hypot(n.z - h.z) <= 90.0
+                        })
+                    })
+                    .map(|n| Place {
+                        x: n.x,
+                        y: n.y,
+                        z: n.z,
+                    })
+                    .collect();
+                pick(&far, 8).map(|p| p.pos())
+            }
+        };
+        if let Some(goal) = goal {
+            // before a stall, not on it
+            let got =
+                super::roads::walk_near(b, town, goal, if to_stall { 1.5 } else { 0.0 }).await?;
+            tracing::debug!(target: "playerbots", "{} strolls to {goal:?}: {}", b.me().name, if got { "there" } else { "not there" });
+        }
+        if let Some(v) = vendor
+            && b.vendor_visit(v).await?.is_some()
+        {
+            let _ = wait(b, Duration::from_secs(between(r, 5, 5, 15)), stop).await?;
+            b.vendor_leave(v).await?;
+        }
+        // a word one stop in six
+        if (r >> 20).is_multiple_of(6) {
+            let line = if let Some(name) = someone_near(b, r >> 28) {
+                LINES_TO[((r >> 36) % LINES_TO.len() as u64) as usize].replace("{}", &name) // BOUNDS: below the length
+            } else {
+                LINES[((r >> 36) % LINES.len() as u64) as usize].to_owned() // BOUNDS: below the length
+            };
+            b.chat(ChatKind::Say, &line).await?;
+        }
+        // a short stop, now and then a long one
+        let pause = if (r >> 44).is_multiple_of(8) {
+            between(r, 12, 30, 70)
+        } else {
+            between(r, 13, 3, 14)
+        };
+        if !wait_listening(b, Duration::from_secs(pause), stop, &mut ears).await? {
             return Ok(());
         }
     }
@@ -490,7 +600,8 @@ pub fn first_stage(number: u32, fresh: bool) -> Stage {
     if !fresh {
         return Stage::Bank;
     }
-    match number % 3 {
+    // the cyclers are every third idler (ranks 2, 5, 8 ..., [`life_of`]): spread by their number over three
+    match (number / 3) % 3 {
         0 => Stage::Bank,
         1 => Stage::Shop,
         _ => Stage::Leave,
@@ -512,7 +623,7 @@ pub async fn cycle(
             Stage::Bank => {
                 let bank = nearest(&town.layout.bank, b.pos());
                 if let Some(p) = bank {
-                    walk(b, p.pos()).await?;
+                    walk(b, Some(town), p.pos()).await?;
                 }
                 if !wait(b, Duration::from_secs(between(seed, 3, 60, 120)), stop).await? {
                     return Ok(());
@@ -529,7 +640,7 @@ pub async fn cycle(
                         let (vendor, _) = &stalls[((r >> 8) % stalls.len() as u64) as usize]; // BOUNDS: below the length
                         let vendor = *vendor;
                         if let Some(p) = b.world().pos_of(vendor) {
-                            walk(b, Vec3::new(p.x + 1.5, p.y, p.z + 1.5)).await?;
+                            super::roads::walk_near(b, town, p, 1.5).await?;
                             // a look at the goods
                             if b.vendor_visit(vendor).await?.is_some() {
                                 let _ = wait(b, Duration::from_secs(between(r, 5, 8, 20)), stop)
@@ -540,9 +651,10 @@ pub async fn cycle(
                     } else if !town.layout.shops.is_empty() {
                         let p =
                             town.layout.shops[((r >> 8) % town.layout.shops.len() as u64) as usize]; // BOUNDS: below the length
-                        walk(b, p.pos()).await?;
+                        walk(b, Some(town), p.pos()).await?;
                     }
-                    if !wait(b, Duration::from_secs(between(r, 6, 30, 60)), stop).await? {
+                    // a short look round before the next (the user, 2026-12-10: few seen moving)
+                    if !wait(b, Duration::from_secs(between(r, 6, 10, 25)), stop).await? {
                         return Ok(());
                     }
                 }
@@ -606,6 +718,7 @@ pub(super) async fn leave(b: &mut Bot, seed: u64, stop: &AtomicBool) -> Result<(
     }
     walk(
         b,
+        None,
         Vec3::new(
             here.x + angle.cos() * 30.0,
             here.y,

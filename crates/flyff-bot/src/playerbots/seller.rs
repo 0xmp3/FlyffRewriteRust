@@ -260,7 +260,8 @@ async fn buff(b: &mut Bot, cx: &SellCx<'_>, to: u32) -> Result<u32, BotError> {
             there.z
                 + (here.z - there.z) * 3.0 / (here.x - there.x).hypot(here.z - there.z).max(1.0),
         );
-        walk(b, toward).await?;
+        let t = town_here(b, cx.towns).and_then(|t| cx.towns.get(t));
+        walk(b, t, toward).await?;
     }
     let mut refused = super::skills::Refusals::default();
     let list: Vec<u32> = super::skills::party_buffs(b, level, cx.personality.archetype, &refused)
@@ -491,7 +492,7 @@ pub async fn run(b: &mut Bot, cx: &SellCx<'_>, stop: &AtomicBool) -> Result<(), 
                                 sitting = false;
                             }
                             let to = near[((r >> 8) % near.len() as u64) as usize]; // BOUNDS: below the length
-                            walk(b, to.pos()).await?;
+                            walk(b, Some(t), to.pos()).await?;
                         }
                     }
                 }

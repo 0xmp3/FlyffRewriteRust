@@ -354,15 +354,20 @@ async fn run() -> Result<()> {
     let names: Vec<String> = [0, 3].iter().map(|i| entry(*i).unwrap().name).collect();
     // the player goes to the hanger (the idle spots spread over the town: it may stand by the bank, out of earshot)
     if let Some(p) = h.spot(0) {
+        let n = a.teleports();
         a.expect_teleport();
         gm(
             &mut a,
-            &format!("teleport 1 {:.1} {:.1}", p.x + 2.0, p.z),
+            // whole metres: `/teleport` reads `<x> <z>` as integers
+            &format!("teleport 1 {:.0} {:.0}", p.x + 2.0, p.z),
             60,
         )
         .await?;
-        a.wait_until(Duration::from_secs(30), |b| b.world_ready())
-            .await?;
+        // the player was not read while the test waited on the host: its backlog comes first, then the teleport
+        a.wait_until(Duration::from_secs(90), |b| {
+            b.teleports() > n && b.world_ready()
+        })
+        .await?;
     }
     let heard = a
         .wait_until(Duration::from_secs(150), |b| {
@@ -381,6 +386,11 @@ async fn run() -> Result<()> {
     heard?;
     // a line that names the hanger gets an answer (two bots talking "like they know each other", the user's test of 2026-12-09)
     let hanger = a.world().player_named(&names[0]).map(|e| e.id).unwrap();
+    println!(
+        "the player at {:?}, the hanger at {:?}",
+        a.pos(),
+        a.world().pos_of(hanger)
+    );
     let n0 = a.chat_log().lines.len();
     a.chat(flyff_bot::bot::ChatKind::Say, &format!("hey {}", names[0]))
         .await?;
@@ -1105,8 +1115,9 @@ async fn sale() -> Result<()> {
     Ok(())
 }
 
-/// Diagnostic (by hand): a Flaris cycler that starts at its shop stage among stalls, its place every 10 s for three minutes
-/// (the user's test of 2026-12-09: one stood still beside a stall on its board for minutes).
+/// Diagnostic (by hand): the Flaris idlers among stalls (twelve idlers: hangers, strollers, cyclers), their places every 10 s for
+/// three minutes (the user's test of 2026-12-09: one stood still beside a stall on its board for minutes; session 51: the
+/// strollers' stops, "strolls to" in the debug log).
 #[test]
 #[ignore]
 fn cycler_shops_around() {
@@ -1138,20 +1149,15 @@ async fn cycler() -> Result<()> {
     let (towns, _) = rig.server.towns_laid_out(&dir);
     let roster = Roster {
         hunters: 0,
-        idlers: 6,
+        idlers: 12,
         buffers: 0,
         shops: 8,
     };
-    let cyclers: Vec<u32> = (0..6)
-        .filter(|s| {
-            flyff_bot::playerbots::town::town_of(&roster, &towns, *s) == Some(0)
-                && flyff_bot::playerbots::idle::life_of(&roster, *s)
-                    == Some(flyff_bot::playerbots::idle::Life::Cycler)
-                && roster.number(*s) % 3 == 1
-        })
+    let watched: Vec<(u32, Option<flyff_bot::playerbots::idle::Life>)> = (0..12)
+        .filter(|s| flyff_bot::playerbots::town::town_of(&roster, &towns, *s) == Some(0))
+        .map(|s| (s, flyff_bot::playerbots::idle::life_of(&roster, s)))
         .collect();
-    println!("Flaris shop-stage cyclers: {cyclers:?}");
-    let slot = *cyclers.first().unwrap();
+    println!("Flaris idlers: {watched:?}");
     let file = dir.join("data").join(store::FILE);
     let (personalities, _, _) =
         store::load_or_draw_roster(&file, "pbot", &roster, &Archetype::shares());
@@ -1200,7 +1206,7 @@ async fn cycler() -> Result<()> {
         desk: None,
         friend_presence: Default::default(),
         town: TownBots {
-            idlers: 6,
+            idlers: 12,
             buffers: 0,
             shops: 8,
             penya_rate: 10.0,
@@ -1212,17 +1218,19 @@ async fn cycler() -> Result<()> {
     let s = Arc::clone(&h.stats);
     for k in 0..18 {
         tokio::time::sleep(Duration::from_secs(10)).await;
-        let e = s
-            .roster()
-            .into_iter()
-            .find(|(j, _)| *j == slot)
-            .map(|(_, e)| e);
-        println!(
-            "t {:>3}s slot {slot}: {:?} at {:?}",
-            (k + 1) * 10,
-            e.map(|e| (e.name, e.online)),
-            h.spot(slot)
-        );
+        for (slot, life) in &watched {
+            let e = s
+                .roster()
+                .into_iter()
+                .find(|(j, _)| j == slot)
+                .map(|(_, e)| e);
+            println!(
+                "t {:>3}s slot {slot} {life:?}: {:?} at {:?}",
+                (k + 1) * 10,
+                e.map(|e| (e.name, e.online)),
+                h.spot(*slot)
+            );
+        }
     }
     h.stop();
     let _ = std::fs::remove_dir_all(&dir);

@@ -381,7 +381,24 @@ pub fn towns_laid_out(
         tracing::info!(target: "playerbots", "town spots of {}: {} stalls, {} idle spots, {} bank and {} shop visits generated", t.key, l.stalls.len(), l.idle.len(), l.bank.len(), l.shops.len());
         l
     };
-    let (layouts, warning) = layout::load_or_make(&layout::path_in(home), &towns, &make);
+    let ctrls = flyff_sim::collision::dynamic::DynamicColliders::new();
+    let solid = flyff_bot::playerbots::path::Solid {
+        world: c,
+        ctrls: &ctrls,
+    };
+    let fill = |t: &flyff_bot::playerbots::town::Town, l: &mut layout::TownLayout| {
+        if !l.roads.is_empty() {
+            return false;
+        }
+        let at = std::time::Instant::now();
+        let roads = flyff_bot::playerbots::roads::generate(t, solid);
+        let dropped = flyff_bot::playerbots::roads::drop_spots(l, &roads.cut_off);
+        l.roads = roads.nodes;
+        let links: usize = l.roads.iter().map(|n| n.to.len()).sum();
+        tracing::info!(target: "playerbots", "town roads of {}: {} nodes, {links} links generated in {:.1} s; {dropped} spots no walk reaches left out", t.key, l.roads.len(), at.elapsed().as_secs_f32());
+        !l.roads.is_empty()
+    };
+    let (layouts, warning) = layout::load_or_make(&layout::path_in(home), &towns, &make, &fill);
     for (t, l) in towns.iter_mut().zip(layouts) {
         t.layout = l;
     }

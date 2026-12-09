@@ -23,6 +23,7 @@ pub mod names;
 pub mod obey;
 pub mod party;
 pub mod path;
+pub mod roads;
 pub mod seller;
 pub mod shop;
 pub mod skills;
@@ -1154,6 +1155,8 @@ async fn session_once(
         seller::run(&mut b, &cx, stop).await
     } else if let (Some(t), Some(idle::Life::Hanger)) = (town_of, life) {
         idle::hang(&mut b, t, stop).await
+    } else if let (Some(t), Some(idle::Life::Stroller)) = (town_of, life) {
+        idle::stroll(&mut b, t, stop).await
     } else if let (Some(t), Some(idle::Life::Cycler)) = (town_of, life) {
         let stage = idle::first_stage(cfg.roster().number(i), visit == 0);
         idle::cycle(&mut b, t, g, stage, stop).await
