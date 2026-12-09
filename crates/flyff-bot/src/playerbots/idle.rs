@@ -2,7 +2,7 @@
 //! - **dressed like players**: every town bot (shop bots too: "right now they all look the same") wears the gear of its level
 //!   ([`super::kit`], from level 1) and, more often than a hunter, a cash-shop look ([`super::fashion`]); from level 20 it carries a
 //!   ride;
-//! - **hangers** ([`Life::Hanger`], a third of the idlers, level 70-120, and the buff sellers for now): "a few high level bots in each
+//! - **hangers** ([`Life::Hanger`], a third of the idlers, level 70-120; the buff sellers have a life of their own, [`super::seller`]): "a few high level bots in each
 //!   town just hanging around and chatting, maybe moving ... maybe sitting down";
 //! - **cyclers** ([`Life::Cycler`], the other idlers): "goes to the bank (stays for a minute or two) > goes to get upgrades and shop
 //!   around (5 minutes) > flys off (30 seconds ...) > logs out. Several bots all at different stages so they dont clash". After the
@@ -28,12 +28,11 @@ pub enum Life {
     Cycler,
 }
 
-/// The life of `slot` (`None`: not an idler or buff seller).
+/// The life of `slot` (`None`: not an idler).
 pub fn life_of(roster: &Roster, slot: u32) -> Option<Life> {
     match roster.role(slot) {
         Role::Idler if roster.rank(slot).is_multiple_of(3) => Some(Life::Hanger),
         Role::Idler => Some(Life::Cycler),
-        Role::Buffer => Some(Life::Hanger),
         _ => None,
     }
 }
@@ -49,7 +48,7 @@ pub fn fashion_permille(level: u32) -> u32 {
 }
 
 /// A draw in `lo..=hi` from `seed` and `salt`.
-fn between(seed: u64, salt: u64, lo: u64, hi: u64) -> u64 {
+pub(super) fn between(seed: u64, salt: u64, lo: u64, hi: u64) -> u64 {
     lo + mix(seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15)) % (hi - lo + 1).max(1)
 }
 
@@ -170,7 +169,7 @@ pub async fn dress(b: &mut Bot, cx: &DressCx<'_>, p: &Personality) -> Result<(u6
 }
 
 /// Sits down (`MotionReq{OBJMSG_SITDOWN}`) or stands up (`OBJMSG_STANDUP`), and lets the motion play.
-async fn sit(b: &mut Bot, down: bool) -> Result<(), BotError> {
+pub(super) async fn sit(b: &mut Bot, down: bool) -> Result<(), BotError> {
     b.send(pb::MotionReq {
         obj_msg: if down { 4 } else { 5 },
     });
@@ -178,7 +177,7 @@ async fn sit(b: &mut Bot, down: bool) -> Result<(), BotError> {
 }
 
 /// Plays on for `d`, or until `stop`. `false` when stopped.
-async fn wait(b: &mut Bot, d: Duration, stop: &AtomicBool) -> Result<bool, BotError> {
+pub(super) async fn wait(b: &mut Bot, d: Duration, stop: &AtomicBool) -> Result<bool, BotError> {
     let until = b.frame() + (d.as_secs_f64() * 60.0) as u64;
     while b.frame() < until {
         if stop.load(Ordering::Relaxed) {
@@ -190,7 +189,7 @@ async fn wait(b: &mut Bot, d: Duration, stop: &AtomicBool) -> Result<bool, BotEr
 }
 
 /// Walks to `p` (a click on the ground, as a player in town); a stall on the way is no error.
-async fn walk(b: &mut Bot, p: Vec3) -> Result<(), BotError> {
+pub(super) async fn walk(b: &mut Bot, p: Vec3) -> Result<(), BotError> {
     match b.walk_to(p, WalkMode::Click, 1.5).await {
         Ok(_) => Ok(()),
         Err(e) if matches!(e.kind, BotErrorKind::Timeout(_)) => Ok(()),
@@ -460,7 +459,7 @@ fn nearest(places: &[Place], from: Option<Vec3>) -> Option<Place> {
 }
 
 /// Flies off (a ride from level 20: up and away for about half a minute), else walks off a little.
-async fn leave(b: &mut Bot, seed: u64, stop: &AtomicBool) -> Result<(), BotError> {
+pub(super) async fn leave(b: &mut Bot, seed: u64, stop: &AtomicBool) -> Result<(), BotError> {
     let level = b.fight().vitals.level;
     let Some(here) = b.pos() else { return Ok(()) };
     let angle = (mix(seed ^ 0xF1) % 3600) as f32 / 3600.0 * std::f32::consts::TAU;

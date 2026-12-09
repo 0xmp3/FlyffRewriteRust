@@ -299,6 +299,30 @@ pub fn shop_spec(roster: &Roster, towns: &[Town], slot: u32) -> Option<super::ma
     ))
 }
 
+/// How long a buff seller stays in one town before it moves on ([`buffer_town`]): 20 minutes.
+pub const WANDER_S: u64 = 20 * 60;
+
+/// The town a buff seller is in at `now_s` (Unix seconds): it goes round the towns (the user, 2026-12-09: "wander around towns a
+/// bit ... flaris, saintmorning, darkon"), [`WANDER_S`] in each, every seller at its own phase so that each town has about a third
+/// of them at any time and they never move together. One schedule for the online seller (it flies off when its town changes,
+/// [`super::seller`]) and the gated-out one (the director moves its place, so it wakes where it is now).
+pub fn buffer_town(roster: &Roster, towns: &[Town], slot: u32, now_s: u64) -> Option<usize> {
+    if roster.role(slot) != Role::Buffer {
+        return None;
+    }
+    let lived: Vec<usize> = (0..towns.len())
+        .filter(|t| towns.get(*t).is_some_and(|t| t.weight > 0))
+        .collect();
+    let n = lived.len() as u64;
+    if n == 0 {
+        return None;
+    }
+    let first = u64::from(roster.rank(slot)) % n;
+    let phase = mix(0xB0FF ^ u64::from(roster.number(slot))) % (WANDER_S * n);
+    let step = (now_s + phase) / WANDER_S;
+    lived.get(((first + step) % n) as usize).copied() // BOUNDS: below n
+}
+
 /// Where in `town` bot number `number` stands at first: an idle spot of the town's layout ([`super::layout`]), the bots spread
 /// over them by number; without a layout on a ring 5-15 m around the lodestar, each at its own angle.
 pub fn spot_in(town: &Town, number: u32) -> Vec3 {
@@ -333,6 +357,8 @@ pub struct TownBots {
     pub penya_rate: f32,
     /// The pre-v8 stall price cap applies (`gameplay.game_version` below 8): at most 1000 x the NPC price.
     pub price_cap: bool,
+    /// The buff sellers go round the towns ([`buffer_town`]); off (the tests): each stays in the town it was dealt.
+    pub wander: bool,
     /// The towns (`flyff_server::playerbots::towns`); empty: the town bots stay where they log in.
     pub towns: Vec<Town>,
 }
@@ -400,6 +426,49 @@ mod tests {
         assert_eq!((r.role(6), r.rank(6)), (Role::Buffer, 1));
         // the hunters keep their accounts whatever the town counts are
         assert_eq!(Roster::hunters(3).accounts("pbot"), r.accounts("pbot")[..3]);
+    }
+
+    #[test]
+    fn buff_sellers_go_round_the_towns_a_third_in_each() {
+        let r = Roster {
+            hunters: 0,
+            idlers: 0,
+            buffers: 30,
+            shops: 0,
+        };
+        let t = towns();
+        let lived = 3;
+        for now in [
+            1_765_000_000u64,
+            1_765_000_000 + 7 * 60,
+            1_765_000_000 + 3 * 3600,
+        ] {
+            let mut counts = [0u32; 3];
+            for slot in 0..30 {
+                let k = buffer_town(&r, &t, slot, now).unwrap();
+                assert!(k < lived, "dokdo has no weight");
+                counts[k] += 1;
+            }
+            assert!(
+                counts.iter().all(|c| (5..=15).contains(c)),
+                "{counts:?} at {now}"
+            );
+        }
+        // each seller moves on after its stay, to the next town, and comes round again
+        let at = |slot: u32, now: u64| buffer_town(&r, &t, slot, now).unwrap();
+        for slot in 0..30 {
+            let towns_seen: std::collections::BTreeSet<usize> = (0..6)
+                .map(|k| at(slot, 1_765_000_000 + k * WANDER_S))
+                .collect();
+            assert_eq!(towns_seen.len(), 3, "slot {slot}");
+        }
+        // they do not all move at once
+        let moved = (0..30)
+            .filter(|s| at(*s, 1_765_000_000) != at(*s, 1_765_000_000 + 60))
+            .count();
+        assert!(moved <= 5, "{moved} moved within a minute");
+        assert!(buffer_town(&r, &t, 0, 0).is_some());
+        assert_eq!(buffer_town(&Roster::hunters(3), &t, 0, 0), None);
     }
 
     #[test]

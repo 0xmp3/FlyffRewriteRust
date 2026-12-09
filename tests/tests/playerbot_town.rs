@@ -286,6 +286,7 @@ async fn run() -> Result<()> {
             shops: 0,
             penya_rate: 1.0,
             price_cap: true,
+            wander: false,
             towns: towns.clone(),
         },
     })?;
@@ -495,6 +496,7 @@ async fn shops() -> Result<()> {
             shops,
             penya_rate: 10.0,
             price_cap: true,
+            wander: false,
             towns: towns.clone(),
         },
     })?;
@@ -704,6 +706,7 @@ async fn cash() -> Result<()> {
             shops,
             penya_rate: 10.0,
             price_cap: false,
+            wander: false,
             towns: towns.clone(),
         },
     })?;
@@ -783,6 +786,195 @@ async fn cash() -> Result<()> {
         r.wallet.0 - r.wallet.1 == i64::from(e.price),
         "paid {:?}",
         r.wallet
+    );
+    h.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+/// Step 6: a buff seller. One Full Assist of 45 in Flaris (rates.gold_drop 10: its price is 100k), a player beside it says
+/// "buff pls" in the general chat: the seller answers "trade me 100k", the player opens a trade, puts in 100k and presses OK
+/// and confirm; the seller does the same, then buffs the player. The penya moved (the player is 100k poorer) and the player
+/// wears buffs it did not have.
+#[test]
+fn buff_sellers_sell_by_trade() {
+    run_test(300, sale()).unwrap();
+}
+
+async fn sale() -> Result<()> {
+    {
+        use tracing_subscriber::layer::SubscriberExt;
+        use tracing_subscriber::util::SubscriberInitExt;
+        let _ = tracing_subscriber::registry()
+            .with(tracing_subscriber::fmt::layer().with_ansi(false))
+            .with(
+                tracing_subscriber::filter::Targets::new()
+                    .with_target("playerbots", tracing::Level::DEBUG),
+            )
+            .try_init();
+    }
+    let rig = Rig::v6_with(1, 1, |o| {
+        o.tick_driver = TickDriverKind::RealTime;
+        o.config_overrides.push((
+            "admin.mutations_per_s".to_owned(),
+            toml::Value::Integer(1000),
+        ));
+    })
+    .await?;
+    let dir = std::env::temp_dir().join(format!("flyff-town-sale-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (towns, _) = rig.server.towns_laid_out(&dir);
+    let flaris = towns[0].anchor;
+    let mut a = rig.bot(0).await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.0} {:.0}", flaris.x, flaris.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    gm(&mut a, "getgold 1000000", 30).await?;
+
+    let roster = Roster {
+        hunters: 0,
+        idlers: 0,
+        buffers: 1,
+        shops: 0,
+    };
+    let file = dir.join("data").join(store::FILE);
+    let (personalities, _, _) =
+        store::load_or_draw_roster(&file, "pbot", &roster, &Archetype::shares());
+    let ops = rig.server.admin_ops();
+    let h = Host::start(HostConfig {
+        addr: rig.addr(),
+        admin_token: rig.server.admin_token()?,
+        count: 0,
+        account_prefix: "pbot".to_owned(),
+        lean: true,
+        login_every: Duration::from_millis(100),
+        threads: 2,
+        table: Arc::new(rig.server.hunting_table()),
+        personalities,
+        shops: Arc::new(rig.server.shop_table()),
+        min_level: 0,
+        level_spread: 0,
+        band: 3,
+        start_gold: 0,
+        kit_level: 0,
+        fashion: false,
+        party_chatter: 0,
+        gating: flyff_bot::playerbots::gate::Gating {
+            radius: 200.0,
+            logout_after: Duration::from_secs(30),
+        },
+        watch: Some(flyff_server::playerbots::watch(Arc::clone(&ops))),
+        catch_up: Arc::new(Vec::new()),
+        exp_next: Arc::new(rig.server.exp_next()),
+        exp_rate: 1.0,
+        spots: Vec::new(),
+        store_path: None,
+        desk: None,
+        friend_presence: Default::default(),
+        town: TownBots {
+            idlers: 0,
+            buffers: 1,
+            shops: 0,
+            penya_rate: 10.0,
+            price_cap: true,
+            wander: false,
+            towns: towns.clone(),
+        },
+    })?;
+    let s = Arc::clone(&h.stats);
+    let entry = || {
+        s.roster()
+            .into_iter()
+            .find(|(j, _)| *j == 0)
+            .map(|(_, e)| e)
+    };
+    wait(120, "the buff seller online", || {
+        entry().is_some_and(|e| e.online)
+    })
+    .await?;
+    let seller = entry().unwrap();
+    // the player goes to it (and gives it time to set up: stats, skills, the stick)
+    let at = h.spot(0).unwrap();
+    a.expect_teleport();
+    gm(
+        &mut a,
+        &format!("teleport 1 {:.1} {:.1}", at.x + 2.0, at.z),
+        60,
+    )
+    .await?;
+    a.wait_until(Duration::from_secs(30), |b| b.world_ready())
+        .await?;
+    a.run_frames(600).await?;
+    let obj = a
+        .world()
+        .player_named(&seller.name)
+        .map(|e| e.id)
+        .ok_or_else(|| anyhow::anyhow!("the seller {} is not in view", seller.name))?;
+    let gold0 = a.items().gold();
+    let buffs0 = a.buffs().len();
+    a.chat(flyff_bot::bot::ChatKind::Say, "buff pls").await?;
+    let answered = a
+        .wait_until(Duration::from_secs(30), |b| {
+            b.chat_log()
+                .lines
+                .iter()
+                .any(|l| l.obj == obj && l.text.contains("100k"))
+        })
+        .await;
+    for l in &a.chat_log().lines {
+        println!("    [{}] {}", l.obj, l.text);
+    }
+    answered?;
+    // the trade: the player asks, the seller accepts, the player puts in the price and presses OK
+    a.trade_request(obj).await?;
+    a.wait_until(Duration::from_secs(20), |b| b.trade().is_open())
+        .await?;
+    a.trade_put_gold(100_000).await?;
+    a.trade_ok().await?;
+    a.wait_until(Duration::from_secs(20), |b| {
+        b.trade().session.as_ref().is_none_or(|s| s.last_confirm)
+    })
+    .await?;
+    let ended0 = a.trade().ended.len();
+    if a.trade().is_open() {
+        a.trade_confirm().await?;
+    }
+    a.wait_until(Duration::from_secs(20), |b| {
+        b.trade().ended.len() > ended0 || !b.trade().is_open()
+    })
+    .await?;
+    let gold1 = a.items().gold();
+    println!(
+        "gold {gold0} -> {gold1}, trades {:?}",
+        a.trade().ended.last().map(|e| &e.kind)
+    );
+    ensure!(gold0 - gold1 == 100_000, "paid {}", gold0 - gold1);
+    // the buffs come
+    let buffed = a
+        .wait_until(Duration::from_secs(60), |b| b.buffs().len() >= buffs0 + 3)
+        .await;
+    println!(
+        "buffs {buffs0} -> {}, sales {}",
+        a.buffs().len(),
+        s.brain.buff_sales.load(Ordering::Relaxed)
+    );
+    buffed?;
+    wait(30, "the sale counted", || {
+        s.brain.buff_sales.load(Ordering::Relaxed) == 1
+    })
+    .await?;
+    println!(
+        "failures {}: {:?}",
+        s.failures.load(Ordering::Relaxed),
+        s.failure_log.lock().unwrap()
     );
     h.stop();
     let _ = std::fs::remove_dir_all(&dir);

@@ -23,6 +23,7 @@ pub mod names;
 pub mod obey;
 pub mod party;
 pub mod path;
+pub mod seller;
 pub mod shop;
 pub mod skills;
 pub mod stall;
@@ -153,7 +154,12 @@ impl HostConfig {
             let t = self.town.towns.get(t)?;
             return Some((t.world, t.layout.stalls.get(k)?.pos()));
         }
-        let t = town::town_of(&self.roster(), &self.town.towns, i)?;
+        let t = self
+            .town
+            .wander
+            .then(|| town::buffer_town(&self.roster(), &self.town.towns, i, friends::now_s()))
+            .flatten()
+            .or_else(|| town::town_of(&self.roster(), &self.town.towns, i))?;
         let t = self.town.towns.get(t)?;
         Some((t.world, town::spot_in(t, self.roster().number(i))))
     }
@@ -574,6 +580,7 @@ async fn direct(cfg: &HostConfig, gates: &[gate::Gate], crowd: &GroundUse, round
         );
     }
     friends_online(cfg, gates, &seen, &mine);
+    wander(cfg, gates);
     let now = std::time::Instant::now();
     for g in gates {
         g.update(&cfg.gating, &players, now);
@@ -617,6 +624,33 @@ fn friends_online(
     let keep: std::collections::BTreeSet<usize> = wanted.into_iter().map(|(_, i)| i).collect();
     for (i, g) in gates.iter().enumerate() {
         g.for_friend.store(keep.contains(&i), Ordering::Relaxed);
+    }
+}
+
+/// The buff sellers out of sight move on with their schedule ([`town::buffer_town`]): a gated-out seller's place becomes its
+/// current town, so that it wakes there (and a player in Flaris keeps meeting the sellers whose turn Flaris is).
+fn wander(cfg: &HostConfig, gates: &[gate::Gate]) {
+    for (i, g) in gates.iter().enumerate() {
+        let i = i as u32;
+        if !cfg.town.wander || cfg.role(i) != town::Role::Buffer || g.online.load(Ordering::Relaxed)
+        {
+            continue;
+        }
+        let Some((world, p)) = cfg.town_spot(i) else {
+            continue;
+        };
+        let to = gate::Spot {
+            world,
+            x: p.x,
+            z: p.z,
+        };
+        if g.spot()
+            .and_then(|s| s.dist(&to))
+            .is_none_or(|d| d > PLACE_M)
+        {
+            g.set_spot(to);
+            g.home_pending.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -1089,6 +1123,22 @@ async fn session_once(
             price_cap: cfg.town.price_cap,
         };
         stall::run(&mut b, &cx, stop).await
+    } else if cfg.role(i) == town::Role::Buffer {
+        let cx = seller::SellCx {
+            access: shop::ShopAccess {
+                addr: cfg.addr,
+                token: cfg.admin_token.clone(),
+                table: Arc::clone(&cfg.shops),
+            },
+            personality: &p,
+            towns: &cfg.town.towns,
+            roster: cfg.roster(),
+            slot: i,
+            penya_rate: cfg.town.penya_rate,
+            wander: cfg.town.wander,
+            sales: &stats.brain.buff_sales,
+        };
+        seller::run(&mut b, &cx, stop).await
     } else if let (Some(t), Some(idle::Life::Hanger)) = (town_of, life) {
         idle::hang(&mut b, t, stop).await
     } else if let (Some(t), Some(idle::Life::Cycler)) = (town_of, life) {

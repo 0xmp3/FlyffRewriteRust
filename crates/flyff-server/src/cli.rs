@@ -812,6 +812,7 @@ fn start_playerbots(server: &runtime::ServerHandle) -> Option<flyff_bot::playerb
             penya_rate: cfg.rates.gold_drop.unwrap_or(1.0),
             price_cap: cfg.rules().gameplay.game_version < 8
                 && cfg.rules().gameplay.vendor_price_cap,
+            wander: true,
             towns,
         },
     });

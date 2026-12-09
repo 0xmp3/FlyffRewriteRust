@@ -554,6 +554,8 @@ pub struct BrainStats {
     pub party_circles: AtomicU64,
     /// Buffs cast on party members (and on itself by a party buffer) that the server took.
     pub party_buffs: AtomicU64,
+    /// Buff sales of the town's buff sellers ([`super::seller`]): paid trades, buffs cast after.
+    pub buff_sales: AtomicU64,
     /// Resurrections cast on dead members that the server took.
     pub party_revives: AtomicU64,
     /// Hits a Full Assist took in a party without fighting back (it heals and keeps to its spot).
@@ -674,7 +676,7 @@ fn world_id(b: &Bot) -> u32 {
 }
 
 /// The stat that gets the next point: the one furthest below its share of the build (`100` STR .. `103` INT).
-fn next_stat(p: &Personality, spent: &[u32; 4]) -> i32 {
+pub(super) fn next_stat(p: &Personality, spent: &[u32; 4]) -> i32 {
     let total: u32 = spent.iter().sum::<u32>() + 1;
     let weight: u32 = p.build.iter().sum::<u32>().max(1);
     let mut best = (0usize, f32::MIN);
@@ -2182,7 +2184,11 @@ async fn bot_edit(b: &mut Bot, sa: &super::shop::ShopAccess, what: &str) -> Resu
 
 /// The skills the bot has practised by its level ([`super::skills::practised`]), raised where the bot's
 /// own are lower (one admin edit; nothing to do: no call). The bot plays on while the call waits, as [`bot_edit`].
-async fn practise(b: &mut Bot, sa: &super::shop::ShopAccess, a: Archetype) -> Result<(), BotError> {
+pub(super) async fn practise(
+    b: &mut Bot,
+    sa: &super::shop::ShopAccess,
+    a: Archetype,
+) -> Result<(), BotError> {
     let job = u32::try_from(b.skills().job).unwrap_or(0);
     let floors: Vec<(u32, u32)> = super::skills::practised(b.fight().vitals.level, job, a)
         .into_iter()
@@ -2409,9 +2415,9 @@ const GEAR_RETRY_FRAMES: u64 = 60 * 120;
 /// Stat points sent in one round at most, a round [`STAT_BURST_FRAMES`] long: 20 messages a second, well inside the server's
 /// per-client bucket (`net.client_msgs_per_sec` 60, burst 120). A burst of 400 emptied it and the server dropped the bot's next
 /// messages, its party accept too (session 46).
-const STAT_BURST: i32 = 10;
+pub(super) const STAT_BURST: i32 = 10;
 /// The length of a stat point round.
-const STAT_BURST_FRAMES: u64 = 30;
+pub(super) const STAT_BURST_FRAMES: u64 = 30;
 
 /// Frames between two buffs a bot casts on itself (the casting motion; the probe of 2026-12-06 cast ten cheers 200 frames apart, all
 /// taken).
