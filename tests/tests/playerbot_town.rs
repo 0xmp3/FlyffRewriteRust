@@ -694,13 +694,55 @@ async fn shops() -> Result<()> {
         }
         ensure!(!st.wares.is_empty(), "{kind:?} {band:?} sells nothing");
     }
+    // cash-shop goods beside the others without the cap (the user, 2026-12-10: "cs items are still too rare"): the second shop
+    // of every town is a cash shop, gear shops add fashion (or a pet), supply shops cash-shop consumables; none under the cap
+    let cash_good = |id: u32| {
+        items.iter().any(|r| {
+            r.id == id
+                && (fashion.contains(&id)
+                    || r.kind3 == flyff_common::defs::itemkind::IK3_PET
+                    || r.kind1 == flyff_common::defs::itemkind::IK1_CHARGED)
+        })
+    };
+    for t in &towns {
+        ensure!(
+            market::spec(&t.key, 1, 8000).kind == ShopKind::Cash,
+            "{}: the second shop is not a cash shop",
+            t.key
+        );
+    }
+    for (kind, band, seed) in [
+        (ShopKind::Gear, (30, 44), 7u64),
+        (ShopKind::Gear, (90, 104), 8),
+        (ShopKind::Supplies, (1, 15), 9),
+    ] {
+        let spec = ShopSpec {
+            kind,
+            band,
+            greed: 1.0,
+            seed,
+        };
+        let off = market::stock(&spec, &items, &npc_sold, &fashion, 10.0, false);
+        let on = market::stock(&spec, &items, &npc_sold, &fashion, 10.0, true);
+        let n_off = off.wares.iter().filter(|w| cash_good(w.item)).count();
+        let n_on = on.wares.iter().filter(|w| cash_good(w.item)).count();
+        println!("{kind:?} {band:?}: {n_off} cash goods without the cap, {n_on} with it");
+        for w in off.wares.iter().filter(|w| cash_good(w.item)) {
+            println!("    {} x{} @ {}", name(w.item), w.count, w.price);
+        }
+        ensure!(
+            n_off >= 1,
+            "{kind:?} {band:?}: no cash goods without the cap"
+        );
+        ensure!(n_on == 0, "{kind:?} {band:?}: cash goods under the cap");
+    }
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
 
 /// `gameplay.vendor_price_cap = false` (the user's toggle, 2026-12-09): a cash shop opens with pets, fashion and cash-shop goods at
-/// their millions (with the 2006 cap every good was refused), and a player buys one. Twenty shop bots, so that a cash shop (the
-/// ninth shop of a town) stands in Flaris.
+/// their millions (with the 2006 cap every good was refused), and a player buys one. Twenty shop bots (a cash shop is the
+/// second shop of each town since 2026-12-10).
 #[test]
 fn cash_shops_without_the_price_cap() {
     run_test(300, cash()).unwrap();

@@ -65,7 +65,10 @@ pub fn town_min_level(key: &str) -> u32 {
 /// The kinds of a town's shops by their rank in the town, a pattern of ten: gear and drops the most, as the user's stills show.
 const KINDS: [ShopKind; 10] = [
     ShopKind::Gear,
-    ShopKind::Drops,
+    // the second shop of every town sells cash-shop goods (the user, 2026-12-10: "cs items are still too rare ... you have to
+    // just try darkon or saintmorning"; private shops are the only way to them single-player); under the price cap a drops or
+    // materials shop instead ([`stock`])
+    ShopKind::Cash,
     ShopKind::Gear,
     ShopKind::Supplies,
     ShopKind::Drops,
@@ -214,7 +217,11 @@ pub fn stock(
     // false` lifts the cap (the user, 2026-12-09)
     let spec = ShopSpec {
         kind: if price_cap && s.kind == ShopKind::Cash {
-            ShopKind::Materials
+            if s.seed.is_multiple_of(2) {
+                ShopKind::Materials
+            } else {
+                ShopKind::Drops
+            }
         } else {
             s.kind
         },
@@ -434,6 +441,75 @@ pub fn stock(
                     price: round_price(p),
                 });
             }
+        }
+    }
+    // without the cap, a few cash-shop goods beside the others (the user, 2026-12-10): a gear shop a piece of fashion or a pet, a
+    // supply shop some cash-shop consumables
+    if !price_cap {
+        let extra = |k: u64| roll(s.seed, 600 + k, 2) as usize;
+        match s.kind {
+            ShopKind::Gear => {
+                let pets: Vec<&ItemRow> = items
+                    .iter()
+                    .copied()
+                    .filter(|r| r.kind3 == IK3_PET)
+                    .collect();
+                let looks: Vec<&ItemRow> = items
+                    .iter()
+                    .copied()
+                    .filter(|r| fashion.contains(&r.id))
+                    .collect();
+                for r in pick(&looks, 1 + extra(1), s.seed ^ 11) {
+                    wares.push(Ware {
+                        item: r.id,
+                        count: 1,
+                        upgrade: 0,
+                        price: round_price(
+                            (25_000_000.0 + 5_000_000.0 * roll(s.seed, u64::from(r.id), 4) as f64)
+                                * f64::from(s.greed)
+                                * rate,
+                        ),
+                    });
+                }
+                if roll(s.seed, 610, 3) == 0 {
+                    for r in pick(&pets, 1, s.seed ^ 12) {
+                        wares.push(Ware {
+                            item: r.id,
+                            count: 1,
+                            upgrade: 0,
+                            price: round_price(
+                                (30_000_000.0
+                                    + 10_000_000.0 * roll(s.seed, u64::from(r.id), 4) as f64)
+                                    * f64::from(s.greed)
+                                    * rate,
+                            ),
+                        });
+                    }
+                }
+            }
+            ShopKind::Supplies => {
+                let cons: Vec<&ItemRow> = items
+                    .iter()
+                    .copied()
+                    .filter(|r| {
+                        r.kind1 == IK1_CHARGED && CASH_CONSUMABLES.contains(&r.name.as_str())
+                    })
+                    .collect();
+                for r in pick(&cons, 2 + extra(2), s.seed ^ 13) {
+                    wares.push(Ware {
+                        item: r.id,
+                        count: (1 + roll(s.seed, 7 + u64::from(r.id), 5) as u32)
+                            .min(r.pack_max.max(1)),
+                        upgrade: 0,
+                        price: round_price(
+                            (1_000_000.0 + 1_000_000.0 * roll(s.seed, u64::from(r.id), 5) as f64)
+                                * f64::from(s.greed)
+                                * rate,
+                        ),
+                    });
+                }
+            }
+            _ => {}
         }
     }
     wares.truncate(MAX_WARES);
