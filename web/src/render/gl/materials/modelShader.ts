@@ -145,15 +145,21 @@ void main() {
   }
 #endif
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+#ifdef OUTLINE
+  // the hull sits a few centimetres BEHIND the model (more further away, for the depth precision): the outline of one part
+  // can then not cover another part just behind it (a helmet's brim over the face drew "glasses" when zoomed out)
+  mv.xyz += normalize(mv.xyz) * (0.04 + 0.004 * length(mv.xyz));
+#endif
   gl_Position = projectionMatrix * mv;
 #ifdef OUTLINE
   {
     // the view-space normal (instanced draws: the mesh matrix is the identity and nrm is already in world space); the
-    // hull grows along its screen direction by a constant pixel width, thinning out between 25 and 70 m
+    // hull grows along its screen direction: the full pixel width up to 10 m, thinner further (down to 40 %: a small
+    // figure keeps its face), gone between 25 and 70 m
     vec3 onv = mat3(viewMatrix) * (mat3(modelMatrix) * nrm);
     vec2 odir = (projectionMatrix * vec4(onv, 0.0)).xy;
     float olen = length(odir);
-    float ofade = 1.0 - smoothstep(25.0, 70.0, gl_Position.w);
+    float ofade = (1.0 - smoothstep(25.0, 70.0, gl_Position.w)) * clamp(10.0 / gl_Position.w, 0.4, 1.0);
     if (olen > 1e-6) gl_Position.xy += odir / olen * (2.0 * uOutline / uViewport) * gl_Position.w * ofade;
   }
 #endif
