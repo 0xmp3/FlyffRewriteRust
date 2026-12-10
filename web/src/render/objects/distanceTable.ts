@@ -14,10 +14,25 @@ export const F_DISTANT: readonly (readonly [number, number, number, number])[] =
   [150, 100, 40, 400],
 ];
 
+/**
+ * The custom draw distance factor (`RenderOptions.drawDistance`, set by `WorldRenderer.applyDrawDistance`): every cull
+ * distance scales with it. 1 = the original table. One renderer per page, so a module value is enough.
+ */
+let distanceScale = 1;
+
+export function setDistanceScale(s: number): void {
+  distanceScale = s > 1 ? s : 1;
+}
+
+export function getDistanceScale(): number {
+  return distanceScale;
+}
+
 /** The cull distance of a model of class `distant` under option `option`; an unknown class uses MD_FIX. */
 export function cullDistance(option: 0 | 1 | 2, distant: number): number {
   const row = F_DISTANT[option] ?? F_DISTANT[1] ?? [250, 150, 60, 400];
-  return row[Math.min(3, Math.max(0, Math.trunc(distant)))] ?? row[3];
+  const d = row[Math.min(3, Math.max(0, Math.trunc(distant)))] ?? row[3];
+  return distanceScale === 1 ? d : d * distanceScale;
 }
 
 /** `true` when an object at `dist` is drawn (the original skips `dist > fDistant`). */

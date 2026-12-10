@@ -64,7 +64,8 @@ vec3 skyLit(vec3 lit, vec3 amb, float upY) {
   vec3 c = clamp(lit, 0.0, 1.0);
   if (uSkyLight <= 0.0) return c;
   float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
-  vec3 hemi = mix(uGroundTint, uSkyTint, clamp(upY * 0.5 + 0.5, 0.0, 1.0));
+  // uSkyLight is the strength (the Tuning tab's slider: 1 = as built)
+  vec3 hemi = mix(vec3(1.0), mix(uGroundTint, uSkyTint, clamp(upY * 0.5 + 0.5, 0.0, 1.0)), uSkyLight);
   return c * mix(vec3(1.0), hemi, share);
 }
 #ifdef SHADOW_RECV

@@ -14,6 +14,7 @@ import { WndNeuz } from '../../wnd/WndNeuz';
 import { EARLY_OPTION_PAGES, EarlyOptionPage } from './EarlyOptionPages';
 import type { OptionsWindowPorts } from './ports';
 import { WndOptGraphics } from './WndOptGraphics';
+import { WndOptTuning } from './WndOptTuning';
 import { WndOptionGame } from './WndOptionGame';
 import { WndOptVideo } from './WndOptVideo';
 
@@ -29,6 +30,7 @@ export class WndTotalOption extends WndNeuz {
   #video: WndOptVideo | null = null;
   #game: WndOptionGame | null = null;
   #graphics: WndOptGraphics | null = null;
+  #tuning: WndOptTuning | null = null;
 
   constructor(deps: TotalOptionDeps) {
     super();
@@ -82,11 +84,23 @@ export class WndTotalOption extends WndNeuz {
     return this.#graphics;
   }
 
-  /** The custom "Graphics" tab after the original ones (`WndOptGraphics`, `notes/graphics.md`). */
+  get tuningPage(): WndOptTuning | null {
+    return this.#tuning;
+  }
+
+  /**
+   * The custom "Graphics" and "Tuning" tabs after the original ones (`WndOptGraphics`, `WndOptTuning`,
+   * `notes/graphics.md`); neither when the server turned the upgrades off (`features.graphics_upgrades`: exact parity).
+   */
   #addGraphics(tab: TabCtrl, index: number): void {
+    if (!this.#deps.ports.view().graphics.enabled) return;
     const page = new WndOptGraphics(this.#deps.ports);
     page.initialize(tab, WBS_CHILD | WBS_NODRAWFRAME);
     tab.insertItem(index, { text: 'Graphics', page });
     this.#graphics = page;
+    const tuning = new WndOptTuning(this.#deps.ports);
+    tuning.initialize(tab, WBS_CHILD | WBS_NODRAWFRAME);
+    tab.insertItem(index + 1, { text: 'Tuning', page: tuning });
+    this.#tuning = tuning;
   }
 }

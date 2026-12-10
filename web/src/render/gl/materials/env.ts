@@ -89,7 +89,7 @@ export interface EnvUniforms {
   readonly uWind: Uniform<number>;
   /** Seconds, wrapped at 200 pi (every sway frequency has two decimals, so the wrap is seamless). */
   readonly uTime: Uniform<number>;
-  /** `1` when the ambient takes the sky's and the ground's tint (`RenderOptions.skyLighting`), else `0`: the 2006 grey. */
+  /** The sky lighting strength (`RenderOptions.skyLighting` x `skyStrength(skyLevel)`; 1 = as built), `0`: the 2006 grey. */
   readonly uSkyLight: Uniform<number>;
   /** The ambient's tint from above (luminance 1; `env/skyTint.ts`). */
   readonly uSkyTint: Uniform<Vector3>;

@@ -55,6 +55,11 @@ export type DrawItem = QuadRun | StripRun | MeshItem;
 
 export class DrawList implements PartSink {
   readonly items: DrawItem[] = [];
+  /**
+   * Custom: a factor on the alpha of every quad, strip and mesh added (`SfxSystem` sets it per effect: the effect
+   * brightness slider, other players' effects reduced). 1 = the original exactly.
+   */
+  alphaScale = 1;
   quadData: Float32Array;
   quads = 0;
   /** Quads that did not fit. */
@@ -69,6 +74,7 @@ export class DrawList implements PartSink {
   }
 
   reset(): void {
+    this.alphaScale = 1;
     this.items.length = 0;
     this.quads = 0;
     this.dropped = 0;
@@ -115,7 +121,7 @@ export class DrawList implements PartSink {
     d[o + 6] = tx;
     d[o + 7] = ty;
     d[o + 8] = -tz;
-    d[o + 9] = alpha / 255;
+    d[o + 9] = (alpha / 255) * this.alphaScale;
     const last = this.items[this.items.length - 1];
     if (last?.kind === 'quads' && last.tex === tex && last.additive === additive) {
       last.count++;
@@ -146,7 +152,7 @@ export class DrawList implements PartSink {
       this.stripIndex = grown;
     }
     const base = this.stripVertCount;
-    const a = alpha / 255;
+    const a = (alpha / 255) * this.alphaScale;
     for (let i = 0; i < count; i++) {
       const o = (base + i) * STRIP_STRIDE;
       const s = i * 5;
@@ -181,7 +187,13 @@ export class DrawList implements PartSink {
   }
 
   mesh(model: SfxModel, part: PartProto, world: Aff, alpha: number): void {
-    this.items.push({ kind: 'mesh', model, part, world: Float64Array.from(world), alpha });
+    this.items.push({
+      kind: 'mesh',
+      model,
+      part,
+      world: Float64Array.from(world),
+      alpha: alpha * this.alphaScale,
+    });
   }
 
   /** Draw runs (quad and strip runs; meshes excluded). */

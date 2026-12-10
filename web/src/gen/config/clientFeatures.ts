@@ -146,6 +146,8 @@ export interface ClientFeatures {
   yoyo_model_fix: boolean;
   /** the Playerbots window (start menu and the player menu's Playerbot entry): list the bots near you, online, your bot friends and party, and give them orders; a custom addition (fork addition (session 49)) */
   bot_window: boolean;
+  /** the custom graphics upgrades (the options window's Graphics and Tuning tabs); off hides both tabs and forces the 2006 look for every player (exact parity) (fork addition (session 55)) */
+  graphics_upgrades: boolean;
 }
 
 export interface ClientGameplay {
@@ -309,6 +311,7 @@ export const CLIENT_FEATURE_KEYS = [
   'features.fix_ranger_roller',
   'features.yoyo_model_fix',
   'features.bot_window',
+  'features.graphics_upgrades',
   'gameplay.max_pack_item',
   'gameplay.max_lord_event',
   'gameplay.min_name_letters',
@@ -421,7 +424,8 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "fix_get_hp_mp_fp_point": true,
     "fix_ranger_roller": true,
     "yoyo_model_fix": true,
-    "bot_window": true
+    "bot_window": true,
+    "graphics_upgrades": true
   },
   "gameplay": {
     "max_pack_item": 9999,

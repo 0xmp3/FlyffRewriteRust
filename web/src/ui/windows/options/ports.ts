@@ -102,6 +102,14 @@ export interface GraphicsView {
   readonly outlineMode: 0 | 1 | 2;
   readonly skyLighting: boolean;
   readonly softParticles: boolean;
+  // ---- the Tuning tab: slider steps 0..10, other players' effects 0 full / 1 reduced / 2 off
+  readonly skyLevel: number;
+  readonly outlineWidth: number;
+  readonly drawDistance: number;
+  readonly effectIntensity: number;
+  readonly otherEffects: 0 | 1 | 2;
+  /** The server's `features.graphics_upgrades`: false hides the custom tabs (exact 2006 parity). */
+  readonly enabled: boolean;
 }
 
 /** A switch of the Graphics tab. */
@@ -118,7 +126,12 @@ export type GraphicsSwitch =
   | 'windSway'
   | 'outlineMode'
   | 'skyLighting'
-  | 'softParticles';
+  | 'softParticles'
+  | 'skyLevel'
+  | 'outlineWidth'
+  | 'drawDistance'
+  | 'effectIntensity'
+  | 'otherEffects';
 
 /** A writable option of the store; the path of `setOptionByPath` (`render.nameSelf`, `game.privacy.trade`, ...). */
 export type OptionPath = string;
@@ -209,6 +222,12 @@ const NULL_VIEW: OptionsWindowView = {
     outlineMode: 0,
     skyLighting: false,
     softParticles: false,
+    skyLevel: 5,
+    outlineWidth: 5,
+    drawDistance: 0,
+    effectIntensity: 10,
+    otherEffects: 0,
+    enabled: true,
   },
 };
 

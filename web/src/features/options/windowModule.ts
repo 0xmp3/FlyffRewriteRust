@@ -122,6 +122,12 @@ export const optionsWindowModule: FeatureModule = {
           outlineMode: o.render.outlineMode,
           skyLighting: o.render.skyLighting,
           softParticles: o.render.softParticles,
+          skyLevel: o.render.skyLevel,
+          outlineWidth: o.render.outlineWidth,
+          drawDistance: o.render.drawDistance,
+          effectIntensity: o.render.effectIntensity,
+          otherEffects: o.render.otherEffects,
+          enabled: ctx.features.features.graphics_upgrades,
         },
       };
     };
@@ -199,7 +205,14 @@ export const optionsWindowModule: FeatureModule = {
             setRender({ ...r, msaa: value === true ? 4 : 0 });
             return;
           case 'rimLevel':
-            setRender({ ...r, rimLevel: Math.min(10, Math.max(0, Math.round(Number(value)))) });
+          case 'skyLevel':
+          case 'outlineWidth':
+          case 'drawDistance':
+          case 'effectIntensity':
+            setRender({ ...r, [name]: Math.min(10, Math.max(0, Math.round(Number(value)))) });
+            return;
+          case 'otherEffects':
+            setRender({ ...r, otherEffects: value === 2 ? 2 : value === 1 ? 1 : 0 });
             return;
           case 'outlineMode':
             setRender({ ...r, outlineMode: value === 2 ? 2 : value === 1 ? 1 : 0 });

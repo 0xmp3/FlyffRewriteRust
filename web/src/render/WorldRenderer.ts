@@ -7,7 +7,8 @@ import { Matrix4, Scene, Vector3, type Object3D } from 'three';
 import type { FlyffDebugProbe } from '../debug/probe';
 import type { RenderApi } from '../game/ports';
 import type { ClientFeatureConfig } from '../gen/config/clientFeatures';
-import { RenderCamera } from './camera';
+import { FAR_PLANE, RenderCamera } from './camera';
+import { setDistanceScale } from './objects/distanceTable';
 import { RenderDevice, type DeviceOptions } from './device';
 import { StubRenderFx, type RenderFx, type SfxHandle } from './fx';
 import {
@@ -72,7 +73,13 @@ import { ModelInstance, type ModelInstanceOptions } from './objects/ModelInstanc
 import { PassPipeline, scenePass } from './passes';
 import { OUTLINE_WIDTH_1080, OutlinePass } from './outlines';
 import type { SkyProbe } from './sky/Sky';
-import { DEFAULT_RENDER_OPTIONS, type RenderOptions } from './quality';
+import {
+  DEFAULT_RENDER_OPTIONS,
+  drawDistanceScale,
+  outlineScale,
+  UPGRADE_FIELDS,
+  type RenderOptions,
+} from './quality';
 import {
   renderCounters,
   StatsCollector,
@@ -321,6 +328,8 @@ export class WorldRenderer implements WorldRendererApi {
   /** The shared scene of the model queues. */
   readonly scene = new Scene();
   readonly cameraRig = new RenderCamera();
+  /** The custom draw distance factor of the options (1 = the original). */
+  private drawScale = 1;
   readonly uploads = new UploadQueue();
   readonly accounting = new GpuAccounting();
   readonly models = new ModelCache(this.accounting);
@@ -503,8 +512,9 @@ export class WorldRenderer implements WorldRendererApi {
   /** Creates the device and the caches on `canvas`. Throws `RenderUnsupportedError` without WebGL2. */
   init(canvas: HTMLCanvasElement, opts: RenderOptions, feat: ClientFeatureConfig): Promise<void> {
     if (this.deviceRef) return Promise.reject(new Error('WorldRenderer.init() ran twice'));
-    this.optionsState = { ...opts };
     this.features = feat;
+    this.optionsState = this.parity(opts);
+    this.applyDrawDistance();
     const device = new RenderDevice(canvas, { ...this.config, options: this.optionsState });
     this.deviceRef = device;
     this.collector.stats.tier = opts.tier;
@@ -583,12 +593,39 @@ export class WorldRenderer implements WorldRendererApi {
     this.device.resize(cssWidth, cssHeight);
   }
 
+  /**
+   * The admin switch `features.graphics_upgrades` = off (exact 2006 parity for every player): every custom upgrade back
+   * to its 2006 value whatever the player picked, anisotropy no higher than the original's 4x.
+   */
+  private parity(o: RenderOptions): RenderOptions {
+    if (this.features?.features.graphics_upgrades !== false) return { ...o };
+    const n: RenderOptions = { ...o };
+    for (const f of UPGRADE_FIELDS) Object.assign(n, { [f]: DEFAULT_RENDER_OPTIONS[f] });
+    if (n.anisotropy > 4) n.anisotropy = 4;
+    return n;
+  }
+
+  /**
+   * The custom draw distance (`RenderOptions.drawDistance`): the fog, the cull distances and the terrain detail ranges
+   * scale with it; the far plane and the streamed ring of lands follow so that nothing is cut before the fog hides it.
+   * Step 0 is the original exactly (scale 1, far 512, one ring).
+   */
+  private applyDrawDistance(): void {
+    const s = drawDistanceScale(this.optionsState.drawDistance);
+    this.drawScale = s;
+    setDistanceScale(s);
+    this.cameraRig.farPlane = s > 1 ? Math.ceil(FAR_PLANE * s) : FAR_PLANE;
+    this.worldSceneRef?.terrain.setViewScale(s);
+  }
+
   /** `RenderOptions` changed (options store). */
-  setOptions(opts: RenderOptions): void {
+  setOptions(input: RenderOptions): void {
+    const opts = this.parity(input);
     const filtersChanged =
       opts.trilinearFiltering !== this.optionsState.trilinearFiltering ||
       opts.anisotropy !== this.optionsState.anisotropy;
     this.optionsState = { ...opts };
+    this.applyDrawDistance();
     this.materialsRef?.setGraphics(opts);
     if (filtersChanged) {
       // the graphics switches act live: resident textures get the new sampler state, new ones are planned with it
@@ -660,6 +697,8 @@ export class WorldRenderer implements WorldRendererApi {
       ...(this.config.rand ? { rand: this.config.rand } : {}),
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
+    // the custom draw distance reaches the new terrain (its streamer starts with the original ring)
+    this.applyDrawDistance();
     // the overrides of the old world died with it (`OutProcessing`); the same room again gets its paper back
     this.paperingRef.reapply(w.worldId, this.paperingReq);
   }
@@ -757,13 +796,24 @@ export class WorldRenderer implements WorldRendererApi {
     const worldEnv = this.worldSceneRef?.update(frame) ?? null;
     if (worldEnv) this.envState = worldEnv;
     if (this.envFilter) this.envState = this.envFilter(this.envState);
+    if (this.drawScale > 1) {
+      // the custom draw distance: the fog moves out with the cull distances (the far plane follows it)
+      const e = this.envState;
+      this.envState = {
+        ...e,
+        fogStart: e.fogStart * this.drawScale,
+        fogEnd: e.fogEnd * this.drawScale,
+      };
+    }
     this.materials.setEnvironment(this.envState);
     // the clock of the wind sway (custom); wrapped at 200 pi so that every two-decimal frequency loops seamlessly
     this.materials.env.uTime.value = (frame.nowMs / 1000) % (200 * Math.PI);
     // the ink outlines are a constant width in pixels: about 1.6 at 1080 lines, never under one pixel
     const outlineEnv = this.materials.env;
     outlineEnv.uViewport.value.set(device.bufferWidth, device.bufferHeight);
-    outlineEnv.uOutline.value = Math.max(1, (OUTLINE_WIDTH_1080 * device.bufferHeight) / 1080);
+    outlineEnv.uOutline.value =
+      Math.max(1, (OUTLINE_WIDTH_1080 * device.bufferHeight) / 1080) *
+      outlineScale(this.optionsState.outlineWidth);
     device.setInkCamera(this.cameraRig.camera.near, this.cameraRig.camera.far);
     if (this.envState.night !== this.night) {
       this.night = this.envState.night;

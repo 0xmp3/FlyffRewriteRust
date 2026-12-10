@@ -155,7 +155,8 @@ export class TerrainStreamer<D> {
   private evicted = 0;
   private failedCount = 0;
   private disposed = false;
-  readonly r: number;
+  /** The ring of lands kept around the player (`visibilityRadius`; more with the custom draw distance, `setRadius`). */
+  r: number;
   private readonly maxInflight: number;
   private readonly retryMs: number;
   private readonly intervalMs: number;
@@ -173,6 +174,14 @@ export class TerrainStreamer<D> {
     this.maxInflight = options.maxInflight ?? 3;
     this.retryMs = options.retryMs ?? 10_000;
     this.intervalMs = options.intervalMs ?? 250;
+  }
+
+  /** The custom draw distance: a wider ring (never below the original's); the next `update` loads and evicts by it. */
+  setRadius(r: number): void {
+    const next = Math.max(visibilityRadius(this.mpu), Math.trunc(r));
+    if (next === this.r) return;
+    this.r = next;
+    this.lastEval = Number.NEGATIVE_INFINITY;
   }
 
   private key(x: number, z: number): number {

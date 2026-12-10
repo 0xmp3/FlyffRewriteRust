@@ -10,7 +10,7 @@
 // effective culling equals D3D's regardless of the determinant. Instanced draws keep their own matrix (identity
 // for the InstancedMesh), hence `FrontSide`.
 
-import { rimStrength } from '../../quality';
+import { rimStrength, skyStrength } from '../../quality';
 import { detailTexture } from '../../terrain/detailNoise';
 import {
   BackSide,
@@ -103,11 +103,12 @@ export class MaterialFactory {
     softShadows: boolean;
     windSway: boolean;
     skyLighting: boolean;
+    skyLevel: number;
   }): void {
     this.env.uA2C.value = o.alphaToCoverage && o.msaa > 0 ? 1 : 0;
     this.env.uRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
     this.env.uSoftShadow.value = o.softShadows ? 1 : 0;
-    this.env.uSkyLight.value = o.skyLighting ? 1 : 0;
+    this.env.uSkyLight.value = o.skyLighting ? skyStrength(o.skyLevel) : 0;
     this.env.uWind.value = o.windSway ? 1 : 0;
     this.env.uDetailOn.value = o.detailTexture ? 1 : 0;
     if (o.detailTexture) this.env.uDetailMap.value ??= detailTexture();

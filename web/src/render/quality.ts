@@ -74,6 +74,17 @@ export interface RenderOptions {
   skyLighting: boolean;
   /** Soft particles: effects fade where they meet the ground or a wall instead of cutting a hard line. */
   softParticles: boolean;
+  // ---- the "Tuning" tab (custom, `notes/graphics.md` part 4): sliders 0..10
+  /** Sky lighting strength, a step 0..10; 5 = as built in session 54 (`skyStrength`). The player's taste: not a preset field. */
+  skyLevel: number;
+  /** Outline width, a step 0..10; 5 = as built (`outlineScale`). The player's taste. */
+  outlineWidth: number;
+  /** Draw distance, a step 0..10; 0 = the world's own fog (2006), 10 = twice as far (`drawDistanceScale`). A preset field. */
+  drawDistance: number;
+  /** Effect brightness, a step 0..10; 10 = full (2006). Dims every skill and item effect (`effectAlpha`). The player's taste. */
+  effectIntensity: number;
+  /** Other players' effects: 0 full (2006), 1 reduced (dimmed), 2 off. Your own always full. The player's taste. */
+  otherEffects: 0 | 1 | 2;
   renderInterpolation: boolean;
   poseLod: boolean;
   vramBudgetMb: number;
@@ -90,6 +101,52 @@ export function rimStrength(level: number): number {
   );
   return 0.1 + 0.09 * step;
 }
+
+const step10 = (v: number, def: number): number =>
+  Math.min(10, Math.max(0, Math.round(Number.isFinite(v) ? v : def)));
+
+/** The sky lighting strength of a slider step: 0 at step 0, as built (1) at step 5, double at step 10. */
+export function skyStrength(level: number): number {
+  return step10(level, 5) / 5;
+}
+
+/** The outline width factor of a slider step: 0.5 at step 0, 1 at step 5, 1.5 at step 10. */
+export function outlineScale(level: number): number {
+  return 0.5 + step10(level, 5) * 0.1;
+}
+
+/** The draw distance factor of a slider step: 1 (the world's fog) at step 0 up to 2 at step 10. */
+export function drawDistanceScale(level: number): number {
+  return 1 + step10(level, 0) * 0.1;
+}
+
+/** The alpha factor of effects at a brightness step: 1 at step 10 (2006) down to 0.2 at step 0. */
+export function effectAlpha(level: number): number {
+  return 0.2 + step10(level, 10) * 0.08;
+}
+
+/** The extra factor of other players' effects on "Reduced". */
+export const OTHER_EFFECTS_REDUCED = 0.35;
+
+/**
+ * The custom graphics upgrades (every field the fork added): what the admin switch `features.graphics_upgrades` = off
+ * forces back to the 2006 values, whatever the player picked.
+ */
+export const UPGRADE_FIELDS = [
+  'trilinearFiltering',
+  'alphaToCoverage',
+  'fxaa',
+  'detailTexture',
+  'rimLight',
+  'softShadows',
+  'windSway',
+  'outlineMode',
+  'skyLighting',
+  'softParticles',
+  'drawDistance',
+  'effectIntensity',
+  'otherEffects',
+] as const satisfies readonly (keyof RenderOptions)[];
 
 /** The Medium tier = the original defaults (Plan/41 section 23.2). */
 export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
@@ -124,6 +181,11 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   outlineMode: 0,
   skyLighting: false,
   softParticles: false,
+  skyLevel: 5,
+  outlineWidth: 5,
+  drawDistance: 0,
+  effectIntensity: 10,
+  otherEffects: 0,
   renderInterpolation: true,
   poseLod: false,
   vramBudgetMb: 1024,
@@ -168,6 +230,7 @@ export function tierPreset(tier: 'low' | 'medium' | 'high', devicePixelRatio = 1
         outlineMode: 2,
         skyLighting: true,
         softParticles: true,
+        drawDistance: 5,
         vramBudgetMb: 1536,
       };
   }
@@ -206,6 +269,7 @@ export const PRESET_FIELDS = [
   'outlineMode',
   'skyLighting',
   'softParticles',
+  'drawDistance',
 ] as const satisfies readonly (keyof RenderOptions)[];
 
 /** `current` with the quality fields of `tier` (the player's other choices kept). */
