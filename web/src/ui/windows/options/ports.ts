@@ -98,6 +98,8 @@ export interface GraphicsView {
   readonly rimLevel: number;
   readonly softShadows: boolean;
   readonly windSway: boolean;
+  /** 0 off, 1 objects, 2 all. */
+  readonly outlineMode: 0 | 1 | 2;
 }
 
 /** A switch of the Graphics tab. */
@@ -111,7 +113,8 @@ export type GraphicsSwitch =
   | 'rimLight'
   | 'rimLevel'
   | 'softShadows'
-  | 'windSway';
+  | 'windSway'
+  | 'outlineMode';
 
 /** A writable option of the store; the path of `setOptionByPath` (`render.nameSelf`, `game.privacy.trade`, ...). */
 export type OptionPath = string;
@@ -199,6 +202,7 @@ const NULL_VIEW: OptionsWindowView = {
     rimLevel: 4,
     softShadows: false,
     windSway: false,
+    outlineMode: 0,
   },
 };
 

@@ -92,6 +92,11 @@ out float vCutY;
 out vec3 vRimN;
 out vec3 vRimV;
 #endif
+#ifdef OUTLINE
+// custom ink outlines (graphics switch outlines; render/outlines.ts): the hull is pushed out by uOutline pixels
+uniform float uOutline;
+uniform vec2 uViewport;
+#endif
 #if defined(SWAY) && defined(INSTANCED)
 // custom wind sway (graphics switch windSway; objects/sway.ts): 1 = a tree, 2 = a small plant
 uniform float uWind;
@@ -141,6 +146,17 @@ void main() {
 #endif
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mv;
+#ifdef OUTLINE
+  {
+    // the view-space normal (instanced draws: the mesh matrix is the identity and nrm is already in world space); the
+    // hull grows along its screen direction by a constant pixel width, thinning out between 25 and 70 m
+    vec3 onv = mat3(viewMatrix) * (mat3(modelMatrix) * nrm);
+    vec2 odir = (projectionMatrix * vec4(onv, 0.0)).xy;
+    float olen = length(odir);
+    float ofade = 1.0 - smoothstep(25.0, 70.0, gl_Position.w);
+    if (olen > 1e-6) gl_Position.xy += odir / olen * (2.0 * uOutline / uViewport) * gl_Position.w * ofade;
+  }
+#endif
   vUv = uv;
 #ifdef EDITOR_CUT
   // world = transpose(R) * view + camera: the y row of transpose(R) is column 1 of the view rotation
@@ -269,6 +285,17 @@ layout(location = 0) out highp vec4 fragColor;
 void main() {
 #ifdef EDITOR_CUT
   if (vCutY > uCutY) discard;
+#endif
+#ifdef OUTLINE
+  {
+    // custom ink outline: near-black, faded into the fog like the model
+    vec3 ink = vec3(0.05, 0.04, 0.06);
+  #ifdef FOG
+    ink = mix(uFogColor, ink, vFog);
+  #endif
+    fragColor = vec4(ink, 1.0);
+    return;
+  }
 #endif
 #ifdef MERGED_SLOTS
   // explicit gradients: the derivatives are taken in uniform control flow, the branches only sample

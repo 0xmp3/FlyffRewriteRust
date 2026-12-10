@@ -12,6 +12,8 @@ export type PassName =
   | 'terrain'
   | 'opaque'
   | 'blended'
+  // custom ink outlines (`outlines.ts`), after the solid models
+  | 'outlines'
   | 'highlight'
   | 'partsFx'
   | 'particles'

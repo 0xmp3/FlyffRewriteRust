@@ -86,6 +86,10 @@ export interface EnvUniforms {
   readonly uWind: Uniform<number>;
   /** Seconds, wrapped at 200 pi (every sway frequency has two decimals, so the wrap is seamless). */
   readonly uTime: Uniform<number>;
+  /** Ink outline width in frame pixels (`outlines.ts`; only the outline twins read it). */
+  readonly uOutline: Uniform<number>;
+  /** The frame's size in pixels (the outline width is in pixels). */
+  readonly uViewport: Uniform<Vector2>;
   /** `transpose(T) * diag(1, 1, -1, 1)` of `shadows/lightCamera.ts`: THREE-space world position -> (x', y', divisor). */
   readonly uShadowMatrix: Uniform<Matrix4>;
   /** The shadow map (`R8`, clamp, linear); the 1x1 white map until one exists. */
@@ -127,6 +131,8 @@ export function createEnvUniforms(env: EnvLight = DEFAULT_ENV): EnvUniforms {
     uSoftShadow: { value: 0 },
     uWind: { value: 0 },
     uTime: { value: 0 },
+    uOutline: { value: 0 },
+    uViewport: { value: new Vector2(1, 1) },
     uShadowMatrix: { value: new Matrix4() },
     uShadowMap: { value: whiteShadowMap() },
   };

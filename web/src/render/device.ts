@@ -29,6 +29,8 @@ import {
   UnsignedByteType,
   WebGLRenderer,
   WebGLRenderTarget,
+  DepthTexture,
+  UnsignedIntType,
   ClampToEdgeWrapping,
   Color,
   LinearFilter,
@@ -96,6 +98,11 @@ precision highp float;
 precision highp sampler2D;
 uniform sampler2D uScene;
 uniform sampler2D uLut;
+/** Custom ink lines on every depth edge (RenderOptions.outlineMode 2): 1 on; the frame's depth, near / far, the line step. */
+uniform float uInk;
+uniform sampler2D uDepth;
+uniform vec2 uNearFar;
+uniform int uInkStep;
 /** Custom FXAA switch (RenderOptions.fxaa): 1 on. */
 uniform float uFxaa;
 /** 1 / the target size. */
@@ -129,9 +136,31 @@ vec3 fxaa(vec2 uv) {
   return (lB < lMin || lB > lMax) ? a : b;
 }
 
+// 1 / view distance of a depth-buffer value; 0 for the far plane (the sky). 1/z is linear in screen space across a
+// plane, so its Laplacian is ~0 on flat and evenly curved ground and large at a silhouette.
+float invZ(ivec2 p) {
+  float d = texelFetch(uDepth, p, 0).r;
+  if (d >= 1.0) return 0.0;
+  float n = uNearFar.x;
+  float f = uNearFar.y;
+  return (f + n - (d * 2.0 - 1.0) * (f - n)) / (2.0 * n * f);
+}
+
+// Ink on the NEAR side of a depth edge (a pixel clearly closer than its neighbours), fading out with distance
+float ink(ivec2 p) {
+  float wc = invZ(p);
+  if (wc <= 0.0) return 0.0;
+  ivec2 o = ivec2(uInkStep, 0);
+  ivec2 q = ivec2(0, uInkStep);
+  float lap = (4.0 * wc - invZ(p + o) - invZ(p - o) - invZ(p + q) - invZ(p - q)) / wc;
+  float z = 1.0 / wc;
+  return smoothstep(0.06, 0.18, lap) * (1.0 - smoothstep(60.0, 160.0, z));
+}
+
 void main() {
   // off: the exact texel (the target has the canvas size), as the original's copy
   vec3 c = uFxaa > 0.5 ? fxaa(vUv) : texelFetch(uScene, ivec2(gl_FragCoord.xy), 0).rgb;
+  if (uInk > 0.5) c *= 1.0 - 0.85 * ink(ivec2(gl_FragCoord.xy));
   vec3 i = floor(c * 255.0 + 0.5);
   fragColor = vec4(
     texelFetch(uLut, ivec2(int(i.r), 0), 0).r,
@@ -278,6 +307,10 @@ export class RenderDevice {
         uLut: { value: this.lutTexture },
         uFxaa: { value: 0 },
         uTexel: { value: new Vector2(1, 1) },
+        uInk: { value: 0 },
+        uDepth: { value: null },
+        uNearFar: { value: new Vector2(0.49, 512) },
+        uInkStep: { value: 1 },
       },
       depthTest: false,
       depthWrite: false,
@@ -356,7 +389,9 @@ export class RenderDevice {
 
   /** Applies new options (ramp, DPR cap, MSAA). */
   setOptions(options: RenderOptions): void {
-    const msaaChanged = options.msaa !== this.options.msaa;
+    const msaaChanged =
+      options.msaa !== this.options.msaa ||
+      (options.outlineMode === 2) !== (this.options.outlineMode === 2);
     this.options = options;
     this.setRamp(options.gamma, options.bright, options.contrast);
     this.resize(this.cssW, this.cssH);
@@ -400,6 +435,12 @@ export class RenderDevice {
         stencilBuffer: false,
         generateMipmaps: false,
         samples: this.options.msaa,
+        // custom ink lines (outline mode "all") read the frame's depth in the final blit; otherwise a plain depth buffer
+        ...(this.options.outlineMode === 2
+          ? {
+              depthTexture: new DepthTexture(this.bufferWidth, this.bufferHeight, UnsignedIntType),
+            }
+          : {}),
       });
       this.target.texture.colorSpace = NoColorSpace;
     }
@@ -529,6 +570,11 @@ export class RenderDevice {
     return this.renderer.info.render.triangles;
   }
 
+  /** The camera's near and far planes, for the ink lines of the final blit (outline mode "all"). */
+  setInkCamera(near: number, far: number): void {
+    (this.rampMaterial.uniforms['uNearFar']?.value as Vector2 | undefined)?.set(near, far);
+  }
+
   /** The ramp pass: the off-screen target through the LUT into the canvas. */
   present(): void {
     const t = this.ensureTarget();
@@ -536,6 +582,11 @@ export class RenderDevice {
     if (scene) scene.value = t.texture;
     const u = this.rampMaterial.uniforms;
     if (u['uFxaa']) u['uFxaa'].value = this.options.fxaa ? 1 : 0;
+    const depth = t.depthTexture;
+    if (u['uInk']) u['uInk'].value = this.options.outlineMode === 2 && depth ? 1 : 0;
+    if (u['uDepth']) u['uDepth'].value = depth;
+    // the ink line is one pixel at up to 1200 lines, two above (high-DPR screens)
+    if (u['uInkStep']) u['uInkStep'].value = t.height > 1200 ? 2 : 1;
     (u['uTexel']?.value as Vector2 | undefined)?.set(1 / t.width, 1 / t.height);
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.rampScene, this.rampCamera);

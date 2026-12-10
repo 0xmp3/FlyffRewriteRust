@@ -70,6 +70,7 @@ import { GpuAccounting, UploadQueue } from './gl/uploadQueue';
 import { ModelCache } from './objects/ModelCache';
 import { ModelInstance, type ModelInstanceOptions } from './objects/ModelInstance';
 import { PassPipeline, scenePass } from './passes';
+import { OUTLINE_WIDTH_1080, OutlinePass } from './outlines';
 import type { SkyProbe } from './sky/Sky';
 import { DEFAULT_RENDER_OPTIONS, type RenderOptions } from './quality';
 import {
@@ -314,6 +315,8 @@ const _poseAttach = new Matrix4();
 
 export class WorldRenderer implements WorldRendererApi {
   readonly passes = new PassPipeline();
+  /** Custom ink outlines (`outlines.ts`): a pass after the solid models. */
+  readonly outlinePass = new OutlinePass();
   /** The shared scene of the model queues. */
   readonly scene = new Scene();
   readonly cameraRig = new RenderCamera();
@@ -440,6 +443,7 @@ export class WorldRenderer implements WorldRendererApi {
     });
     this.passes.register(scenePass('opaque', 'opaque', true));
     this.passes.register(scenePass('blended', 'blended', true));
+    this.passes.register(this.outlinePass);
     this.passes.register(scenePass('translucent', 'translucent', true));
     // pass 5 (mouse-over highlight) and pass 8 (blob shadows); empty layers cost no draw call
     this.passes.register(scenePass('highlight', 'highlight', false));
@@ -746,6 +750,11 @@ export class WorldRenderer implements WorldRendererApi {
     this.materials.setEnvironment(this.envState);
     // the clock of the wind sway (custom); wrapped at 200 pi so that every two-decimal frequency loops seamlessly
     this.materials.env.uTime.value = (frame.nowMs / 1000) % (200 * Math.PI);
+    // the ink outlines are a constant width in pixels: about 1.6 at 1080 lines, never under one pixel
+    const outlineEnv = this.materials.env;
+    outlineEnv.uViewport.value.set(device.bufferWidth, device.bufferHeight);
+    outlineEnv.uOutline.value = Math.max(1, (OUTLINE_WIDTH_1080 * device.bufferHeight) / 1080);
+    device.setInkCamera(this.cameraRig.camera.near, this.cameraRig.camera.far);
     if (this.envState.night !== this.night) {
       this.night = this.envState.night;
       for (const i of this.instances) i.setNight(this.night);

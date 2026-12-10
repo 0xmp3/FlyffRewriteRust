@@ -21,6 +21,7 @@ export const PASS_ORDER: Readonly<Record<PassName, number>> = {
   terrain: 2,
   opaque: 3,
   blended: 4,
+  outlines: 4.5,
   highlight: 5,
   partsFx: 6,
   particles: 7,
