@@ -119,6 +119,7 @@ export const optionsWindowModule: FeatureModule = {
           rimLevel: o.render.rimLevel,
           softShadows: o.render.softShadows,
           windSway: o.render.windSway,
+          outlines: o.render.outlines,
         },
       };
     };
@@ -205,6 +206,7 @@ export const optionsWindowModule: FeatureModule = {
           case 'rimLight':
           case 'softShadows':
           case 'windSway':
+          case 'outlines':
             setRender({ ...r, [name]: value === true });
         }
       },

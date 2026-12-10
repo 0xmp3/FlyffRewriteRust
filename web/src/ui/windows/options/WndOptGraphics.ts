@@ -39,6 +39,7 @@ const ID_SOFT_SHADOW = 9032;
 const ID_WIND = 9033;
 /** The rim strength slider: a `WTYPE_CUSTOM` placeholder like the 2006 volume sliders (`sliders.ts`). */
 const ID_RIM_LEVEL = 9034;
+const ID_OUTLINES = 9035;
 /** The id of the sprite layer the slider is painted on. */
 const ID_SLIDERS = 0x7e93;
 
@@ -232,6 +233,14 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
       'Trees, bushes, grass and flowers sway gently in the wind.',
       COL_RIGHT,
     ),
+    check(
+      ID_OUTLINES,
+      'GFX_OUTLINES',
+      'Ink outlines',
+      166,
+      'Dark outlines around characters, monsters and solid objects: with the rim light, a half cel-shaded look.',
+      COL_RIGHT,
+    ),
   ],
 };
 
@@ -286,6 +295,7 @@ export class WndOptGraphics extends WndNeuz {
     setChecked(this, ID_RIM, g.rimLight);
     setChecked(this, ID_SOFT_SHADOW, g.softShadows);
     setChecked(this, ID_WIND, g.windSway);
+    setChecked(this, ID_OUTLINES, g.outlines);
     this.getDlgItem<Button>(ID_A2C)?.enableWindow(g.msaa);
     // soft shadows act on the projected shadow map only (Shadow High/Medium); the blob shadow stays as it is
     this.getDlgItem<Button>(ID_SOFT_SHADOW)?.enableWindow(view.shadow < 2);
@@ -336,6 +346,7 @@ export class WndOptGraphics extends WndNeuz {
         [ID_RIM]: 'rimLight',
         [ID_SOFT_SHADOW]: 'softShadows',
         [ID_WIND]: 'windSway',
+        [ID_OUTLINES]: 'outlines',
       };
       const name = checks[id];
       if (name !== undefined) {
