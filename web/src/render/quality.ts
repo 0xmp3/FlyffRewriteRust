@@ -67,6 +67,13 @@ export interface RenderOptions {
    * horizons; the final blit in `device.ts`).
    */
   outlineMode: 0 | 1 | 2;
+  /**
+   * Sky lighting: the ambient light takes the colour of the sky above and a warm earth tone from below (a hemisphere
+   * ambient from the sky textures of the hour, `env/skyTint.ts`); the 2006 brightness is kept.
+   */
+  skyLighting: boolean;
+  /** Soft particles: effects fade where they meet the ground or a wall instead of cutting a hard line. */
+  softParticles: boolean;
   renderInterpolation: boolean;
   poseLod: boolean;
   vramBudgetMb: number;
@@ -115,6 +122,8 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   softShadows: false,
   windSway: false,
   outlineMode: 0,
+  skyLighting: false,
+  softParticles: false,
   renderInterpolation: true,
   poseLod: false,
   vramBudgetMb: 1024,
@@ -157,6 +166,8 @@ export function tierPreset(tier: 'low' | 'medium' | 'high', devicePixelRatio = 1
         softShadows: true,
         windSway: true,
         outlineMode: 2,
+        skyLighting: true,
+        softParticles: true,
         vramBudgetMb: 1536,
       };
   }
@@ -193,6 +204,8 @@ export const PRESET_FIELDS = [
   'softShadows',
   'windSway',
   'outlineMode',
+  'skyLighting',
+  'softParticles',
 ] as const satisfies readonly (keyof RenderOptions)[];
 
 /** `current` with the quality fields of `tier` (the player's other choices kept). */

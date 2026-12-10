@@ -20,6 +20,7 @@ import { mirrorPos } from '../space';
 import type { EnvLight } from '../gl/materials/env';
 import type { GameClockSample, RGB, Vec3LH } from '../types';
 import { skySchedule, type SkyLayers } from '../sky/schedule';
+import { skyTints } from './skyTint';
 import { lightAt, lightTableOf, type LightEntry } from './lightTable';
 import { isNight, lightDirLH, sunAngle } from './sunMoon';
 
@@ -242,7 +243,14 @@ export function toEnvLight(s: EnvironmentState): EnvLight {
     fogEnd: s.fogEnd,
     dirThree: s.dirThree,
     night: s.night,
+    ...tintsOf(s),
   };
+}
+
+/** The sky lighting tints of a state: outdoor light only (a continent and an indoor world keep their own light). */
+function tintsOf(s: EnvironmentState): { skyTint: RGB; groundTint: RGB } {
+  const t = skyTints(s.sky, s.lightCase === 3);
+  return { skyTint: t.sky, groundTint: t.ground };
 }
 
 /**

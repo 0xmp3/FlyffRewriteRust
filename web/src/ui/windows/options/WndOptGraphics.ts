@@ -8,7 +8,8 @@
 //   rim strength     a 2006-style slider (`sliders.ts`, 11 steps) under Rim light: the player's own taste, kept by presets.
 //   switches         trilinear filtering, anisotropy (off / 4x / 8x / 16x), MSAA, smooth cut-out edges (greyed without MSAA),
 //                    FXAA, ground detail (left column, "Sharpness"); rim light, soft shadows, wind sway (right column,
-//                    "Characters and life", part 2). Original (Medium) = all off = the 2006 look.
+//                    "Characters and life", part 2), outlines; sky lighting, soft particles (right column, "Light", part 3).
+//                    Original (Medium) = all off = the 2006 look.
 
 import { WTYPE_BUTTON, WTYPE_CUSTOM, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
 import type { Button } from '../../controls/Button';
@@ -41,6 +42,8 @@ const ID_WIND = 9033;
 const ID_RIM_LEVEL = 9034;
 /** Ink outlines: Off / Objects / All (`RenderOptions.outlineMode`). */
 const ID_OUTLINES = [9041, 9042, 9043] as const;
+const ID_SKY_LIGHT = 9051;
+const ID_SOFT_PARTICLES = 9052;
 /** The id of the sprite layer the slider is painted on. */
 const ID_SLIDERS = 0x7e93;
 
@@ -248,6 +251,23 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
         'Ink lines on everything: also leaves, grass, hills and horizons. The full comic-book look.',
       ],
     ),
+    row('static', 9107, 'WIDC_STATIC8', 'Light', [234, 188, 452, 206]),
+    check(
+      ID_SKY_LIGHT,
+      'GFX_SKY_LIGHT',
+      'Sky lighting',
+      208,
+      'The shade takes the colour of the sky of the hour (blue by day, warm at sunset), with a warm glow from the ground.',
+      COL_RIGHT,
+    ),
+    check(
+      ID_SOFT_PARTICLES,
+      'GFX_SOFT_PARTICLES',
+      'Soft particles',
+      226,
+      'Spells, flames and smoke fade where they meet the ground or a wall instead of cutting a hard line.',
+      COL_RIGHT,
+    ),
   ],
 };
 
@@ -303,6 +323,8 @@ export class WndOptGraphics extends WndNeuz {
     setChecked(this, ID_SOFT_SHADOW, g.softShadows);
     setChecked(this, ID_WIND, g.windSway);
     setRadio(this, ID_OUTLINES, g.outlineMode);
+    setChecked(this, ID_SKY_LIGHT, g.skyLighting);
+    setChecked(this, ID_SOFT_PARTICLES, g.softParticles);
     this.getDlgItem<Button>(ID_A2C)?.enableWindow(g.msaa);
     // soft shadows act on the projected shadow map only (Shadow High/Medium); the blob shadow stays as it is
     this.getDlgItem<Button>(ID_SOFT_SHADOW)?.enableWindow(view.shadow < 2);
@@ -358,6 +380,8 @@ export class WndOptGraphics extends WndNeuz {
         [ID_RIM]: 'rimLight',
         [ID_SOFT_SHADOW]: 'softShadows',
         [ID_WIND]: 'windSway',
+        [ID_SKY_LIGHT]: 'skyLighting',
+        [ID_SOFT_PARTICLES]: 'softParticles',
       };
       const name = checks[id];
       if (name !== undefined) {
