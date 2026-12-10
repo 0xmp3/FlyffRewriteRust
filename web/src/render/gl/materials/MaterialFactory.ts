@@ -33,6 +33,9 @@ import { createEnvUniforms, DEFAULT_ENV, type EnvLight, type EnvUniforms, applyE
 import { Geo, keyString, type MaterialKey } from './key';
 import { editorCut, modelShader } from './modelShader';
 
+/** The rim light's strength (`notes/graphics.md` 2a: start a little under what looks right). */
+export const RIM_STRENGTH = 0.3;
+
 export interface MaterialFactoryDeps {
   /** The texture of untextured blocks and failed textures (the shared white). */
   readonly white: () => Texture;
@@ -93,8 +96,18 @@ export class MaterialFactory {
    * The custom graphics switches the shared uniforms carry (`notes/graphics.md`): alpha-to-coverage (only with MSAA)
    * and the ground detail texture (made on first use).
    */
-  setGraphics(o: { alphaToCoverage: boolean; msaa: number; detailTexture: boolean }): void {
+  setGraphics(o: {
+    alphaToCoverage: boolean;
+    msaa: number;
+    detailTexture: boolean;
+    rimLight: boolean;
+    softShadows: boolean;
+    windSway: boolean;
+  }): void {
     this.env.uA2C.value = o.alphaToCoverage && o.msaa > 0 ? 1 : 0;
+    this.env.uRim.value = o.rimLight ? RIM_STRENGTH : 0;
+    this.env.uSoftShadow.value = o.softShadows ? 1 : 0;
+    this.env.uWind.value = o.windSway ? 1 : 0;
     this.env.uDetailOn.value = o.detailTexture ? 1 : 0;
     if (o.detailTexture) this.env.uDetailMap.value ??= detailTexture();
   }

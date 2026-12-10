@@ -48,6 +48,7 @@ import {
   type Texture,
 } from 'three';
 import type { EnvUniforms } from '../gl/materials/env';
+import { SHADOW_LOOKUP_GLSL } from '../shadows/softShadow';
 import { LIGHTMAP_SIZE, PATCHES_PER_SIDE } from './landData';
 import { MAX_BUCKETS } from './terrainTexturePool';
 
@@ -121,6 +122,9 @@ uniform float uFade;
 // render-env (Plan/41 13.2): the terrain receives the projected shadow everywhere (SetStateShadowMap before RenderTerrain)
 uniform sampler2D uShadowMap;
 uniform float uShadowOn;
+uniform float uSoftShadow;
+uniform vec3 uAmb;
+${SHADOW_LOOKUP_GLSL}
 // custom (graphics switch detailTexture): a fine noise over the ground up close
 uniform float uDetailOn;
 uniform sampler2D uDetailMap;
@@ -186,7 +190,7 @@ void main() {
   // behind the light camera (divisor <= 0) gets no shadow; the map is stored bottom-up, D3D's v = 0 is its top row
   if (uShadowOn > 0.5 && vShadow.z > 0.0) {
     vec2 suv = vShadow.xy / vShadow.z;
-    S *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;
+    S *= shadowFactor(uShadowMap, vec2(suv.x, 1.0 - suv.y));
   }
   // premultiplied result of the per-layer SRCALPHA/INVSRCALPHA composite with vertex fog
   vec3 rgb = vFog * S + (1.0 - vFog) * uFogColor * (1.0 - P);

@@ -93,11 +93,22 @@ export interface GraphicsView {
   readonly alphaToCoverage: boolean;
   readonly fxaa: boolean;
   readonly detailTexture: boolean;
+  readonly rimLight: boolean;
+  readonly softShadows: boolean;
+  readonly windSway: boolean;
 }
 
 /** A switch of the Graphics tab. */
 export type GraphicsSwitch =
-  'trilinearFiltering' | 'anisotropy' | 'msaa' | 'alphaToCoverage' | 'fxaa' | 'detailTexture';
+  | 'trilinearFiltering'
+  | 'anisotropy'
+  | 'msaa'
+  | 'alphaToCoverage'
+  | 'fxaa'
+  | 'detailTexture'
+  | 'rimLight'
+  | 'softShadows'
+  | 'windSway';
 
 /** A writable option of the store; the path of `setOptionByPath` (`render.nameSelf`, `game.privacy.trade`, ...). */
 export type OptionPath = string;
@@ -181,6 +192,9 @@ const NULL_VIEW: OptionsWindowView = {
     alphaToCoverage: false,
     fxaa: false,
     detailTexture: false,
+    rimLight: false,
+    softShadows: false,
+    windSway: false,
   },
 };
 

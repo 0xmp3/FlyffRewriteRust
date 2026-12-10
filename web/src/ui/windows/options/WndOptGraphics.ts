@@ -6,7 +6,8 @@
 //   preset           Low / Original / High; Custom lights up (not clickable) when a switch differs from every preset.
 //                    A preset sets the quality fields only (`PRESET_FIELDS`): names, gamma and the like stay the player's.
 //   switches         trilinear filtering, anisotropy (off / 4x / 8x / 16x), MSAA, smooth cut-out edges (greyed without MSAA),
-//                    FXAA, ground detail. Original (Medium) = all off = the 2006 look.
+//                    FXAA, ground detail (left column, "Sharpness"); rim light, soft shadows, wind sway (right column,
+//                    "Characters and life", part 2). Original (Medium) = all off = the 2006 look.
 
 import { WTYPE_BUTTON, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
 import type { Button } from '../../controls/Button';
@@ -29,6 +30,13 @@ const ID_MSAA = 9022;
 const ID_A2C = 9023;
 const ID_FXAA = 9024;
 const ID_DETAIL = 9025;
+const ID_RIM = 9031;
+const ID_SOFT_SHADOW = 9032;
+const ID_WIND = 9033;
+
+/** The two columns of the page (the 2006 tab page is 456 wide). */
+const COL_LEFT = [8, 228] as const;
+const COL_RIGHT = [240, 452] as const;
 
 const PRESETS = ['low', 'medium', 'high', 'custom'] as const;
 const ANISO = [1, 4, 8, 16] as const;
@@ -97,8 +105,9 @@ function check(
   caption: string,
   y: number,
   tooltip: string,
+  col: readonly [number, number] = COL_LEFT,
 ): ControlLayout {
-  return row('check', id, `WIDC_${name}`, caption, [8, y, 320, y + 16], tooltip);
+  return row('check', id, `WIDC_${name}`, caption, [col[0], y, col[1], y + 16], tooltip);
 }
 
 /** The code layout of the page (the size of the 2006 tab page `APP_OPTEX_AV`). */
@@ -129,7 +138,7 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
         'Custom: your own mix (pick the switches below).',
       ],
     ),
-    row('static', 9102, 'WIDC_STATIC3', 'Sharpness', [2, 56, 300, 74]),
+    row('static', 9102, 'WIDC_STATIC3', 'Sharpness', [2, 56, 228, 74]),
     check(
       ID_TRILINEAR,
       'GFX_TRILINEAR',
@@ -137,14 +146,14 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
       78,
       'Smooth blending between texture detail levels: no visible bands or shimmer on the ground. Pair it with anisotropic for sharpness.',
     ),
-    row('static', 9103, 'WIDC_STATIC4', 'Anisotropic', [8, 98, 96, 116]),
+    row('static', 9103, 'WIDC_STATIC4', 'Anisotropic filtering', [8, 98, 228, 116]),
     ...radios(
       ID_ANISO,
       'ANISO',
       ['Off', '4x', '8x', '16x'],
-      100,
-      100,
-      [50, 50, 50, 50],
+      118,
+      24,
+      [44, 40, 40, 46],
       [
         'No anisotropic filtering (the 2006 look).',
         'Sharper ground at flat angles.',
@@ -156,29 +165,54 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
       ID_MSAA,
       'GFX_MSAA',
       'Anti-aliasing (MSAA 4x)',
-      122,
+      142,
       'Smooth edges of models and terrain (4 samples per pixel).',
     ),
     check(
       ID_A2C,
       'GFX_A2C',
       'Smooth cut-out edges',
-      144,
+      164,
       'Leaves, hair, fences and flags get soft edges instead of jagged ones. Needs anti-aliasing.',
     ),
     check(
       ID_FXAA,
       'GFX_FXAA',
       'FXAA edge smoothing',
-      166,
+      186,
       'Smooths the remaining jagged edges of the finished picture; names and windows stay sharp.',
     ),
     check(
       ID_DETAIL,
       'GFX_DETAIL',
       'Ground detail',
-      188,
+      208,
       'A fine grain on the ground up close; the painted colours stay the same.',
+    ),
+    row('static', 9104, 'WIDC_STATIC5', 'Characters and life', [234, 56, 452, 74]),
+    check(
+      ID_RIM,
+      'GFX_RIM',
+      'Rim light',
+      78,
+      'A soft edge of light on characters and monsters, in the colour of the hour, so they stand out from the ground.',
+      COL_RIGHT,
+    ),
+    check(
+      ID_SOFT_SHADOW,
+      'GFX_SOFT_SHADOW',
+      'Soft shadows',
+      100,
+      'Soft edges and the colour of the hour for the full shadows. Needs Shadow High or Medium (Video tab).',
+      COL_RIGHT,
+    ),
+    check(
+      ID_WIND,
+      'GFX_WIND',
+      'Wind sway',
+      122,
+      'Trees, bushes, grass and flowers sway gently in the wind.',
+      COL_RIGHT,
     ),
   ],
 };
@@ -204,7 +238,8 @@ export class WndOptGraphics extends WndNeuz {
   }
 
   refresh(): void {
-    const g = this.#ports.view().graphics;
+    const view = this.#ports.view();
+    const g = view.graphics;
     setRadio(this, ID_PRESET, PRESETS.indexOf(g.tier));
     setRadio(this, ID_ANISO, Math.max(0, ANISO.indexOf(g.anisotropy)));
     setChecked(this, ID_TRILINEAR, g.trilinearFiltering);
@@ -212,7 +247,12 @@ export class WndOptGraphics extends WndNeuz {
     setChecked(this, ID_A2C, g.alphaToCoverage && g.msaa);
     setChecked(this, ID_FXAA, g.fxaa);
     setChecked(this, ID_DETAIL, g.detailTexture);
+    setChecked(this, ID_RIM, g.rimLight);
+    setChecked(this, ID_SOFT_SHADOW, g.softShadows);
+    setChecked(this, ID_WIND, g.windSway);
     this.getDlgItem<Button>(ID_A2C)?.enableWindow(g.msaa);
+    // soft shadows act on the projected shadow map only (Shadow High/Medium); the blob shadow stays as it is
+    this.getDlgItem<Button>(ID_SOFT_SHADOW)?.enableWindow(view.shadow < 2);
   }
 
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
@@ -236,6 +276,9 @@ export class WndOptGraphics extends WndNeuz {
         [ID_A2C]: 'alphaToCoverage',
         [ID_FXAA]: 'fxaa',
         [ID_DETAIL]: 'detailTexture',
+        [ID_RIM]: 'rimLight',
+        [ID_SOFT_SHADOW]: 'softShadows',
+        [ID_WIND]: 'windSway',
       };
       const name = checks[id];
       if (name !== undefined) {

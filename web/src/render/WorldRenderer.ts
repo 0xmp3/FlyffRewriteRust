@@ -744,6 +744,8 @@ export class WorldRenderer implements WorldRendererApi {
     if (worldEnv) this.envState = worldEnv;
     if (this.envFilter) this.envState = this.envFilter(this.envState);
     this.materials.setEnvironment(this.envState);
+    // the clock of the wind sway (custom); wrapped at 200 pi so that every two-decimal frequency loops seamlessly
+    this.materials.env.uTime.value = (frame.nowMs / 1000) % (200 * Math.PI);
     if (this.envState.night !== this.night) {
       this.night = this.envState.night;
       for (const i of this.instances) i.setNight(this.night);

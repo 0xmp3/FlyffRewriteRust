@@ -50,6 +50,12 @@ export interface RenderOptions {
   fxaa: boolean;
   /** A fine detail layer on the ground up close (perceived sharpness, the average colour unchanged). */
   detailTexture: boolean;
+  /** A soft edge light on characters and monsters, coloured by the light of the hour. */
+  rimLight: boolean;
+  /** The projected shadow (shadow option 0/1) read with a soft edge and tinted by the ambient light of the hour. */
+  softShadows: boolean;
+  /** Trees and plants sway in the wind (render only: picking and collision unchanged). */
+  windSway: boolean;
   renderInterpolation: boolean;
   poseLod: boolean;
   vramBudgetMb: number;
@@ -81,6 +87,9 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   alphaToCoverage: false,
   fxaa: false,
   detailTexture: false,
+  rimLight: false,
+  softShadows: false,
+  windSway: false,
   renderInterpolation: true,
   poseLod: false,
   vramBudgetMb: 1024,
@@ -119,6 +128,9 @@ export function tierPreset(tier: 'low' | 'medium' | 'high', devicePixelRatio = 1
         alphaToCoverage: true,
         fxaa: true,
         detailTexture: true,
+        rimLight: true,
+        softShadows: true,
+        windSway: true,
         vramBudgetMb: 1536,
       };
   }
@@ -151,6 +163,9 @@ export const PRESET_FIELDS = [
   'alphaToCoverage',
   'fxaa',
   'detailTexture',
+  'rimLight',
+  'softShadows',
+  'windSway',
 ] as const satisfies readonly (keyof RenderOptions)[];
 
 /** `current` with the quality fields of `tier` (the player's other choices kept). */

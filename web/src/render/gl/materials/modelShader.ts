@@ -19,6 +19,7 @@
 // Fragment: c = tex.rgb * L (MODULATE), reflect: c = clamp(2 * (c + sphere - 0.5), 0, 1) (ADDSIGNED2X), fog, alpha =
 // tex.a * uAlpha for blended blocks, 1 otherwise (a texture with alpha but no XE_OPACITY renders opaque).
 
+import { SHADOW_LOOKUP_GLSL } from '../../shadows/softShadow';
 import { Geo, OPACITY_ALPHA_REF, type MaterialKey } from './key';
 
 export interface ShaderSource {
@@ -86,6 +87,16 @@ out vec2 vReflectUv;
 #ifdef EDITOR_CUT
 out float vCutY;
 #endif
+#if defined(GEO_SKINNED) && !defined(UNLIT)
+// custom rim light (graphics switch rimLight): the view-space normal and the vector to the eye
+out vec3 vRimN;
+out vec3 vRimV;
+#endif
+#if defined(SWAY) && defined(INSTANCED)
+// custom wind sway (graphics switch windSway; objects/sway.ts): 1 = a tree, 2 = a small plant
+uniform float uWind;
+uniform float uTime;
+#endif
 
 void main() {
 #ifdef NIGHT_ONLY
@@ -104,6 +115,30 @@ void main() {
   vec3 pos = position;
   vec3 nrm = normal;
   //@SKIN_APPLY
+#if defined(SWAY) && defined(INSTANCED)
+  if (uWind > 0.0) {
+    // pos is in world space here; the height above the instance's pivot, the phase from its position (no lockstep forest);
+    // every frequency has two decimals so the 200 pi wrap of uTime is seamless
+    vec3 swayBase = vec3(aInst0.w, aInst1.w, aInst2.w);
+    float swayH = max(pos.y - swayBase.y, 0.0);
+    float swayPh = dot(swayBase.xz, vec2(0.37, 0.23));
+    float gust = 0.65 + 0.35 * sin(uTime * 0.31 + swayPh * 0.5);
+    float wave = sin(uTime * 1.3 + swayPh) + 0.35 * sin(uTime * 2.9 + swayPh * 1.7);
+  #if SWAY == 2
+    // a small plant bends from the ground: about 6 cm at 1 m, capped at 1.5 m
+    float swayAmp = 0.06 * min(swayH * swayH, 2.25);
+  #else
+    // a tree: still at the foot, about 12 cm at 10 m, capped at 20 m
+    float swayN = min(swayH / 10.0, 2.0);
+    float swayAmp = 0.12 * swayN * swayN;
+    #ifdef ALPHA_TEST
+    // the leaves flutter a little on top of the sway
+    wave += 0.25 * sin(uTime * 4.7 + dot(pos, vec3(1.3, 0.9, 1.7)));
+    #endif
+  #endif
+    pos.xz += vec2(0.928477, 0.371391) * (swayAmp * gust * wave * uWind);
+  }
+#endif
   vec4 mv = modelViewMatrix * vec4(pos, 1.0);
   gl_Position = projectionMatrix * mv;
   vUv = uv;
@@ -116,6 +151,14 @@ void main() {
 #endif
 #ifdef MERGED_SLOTS
   vSlot = aSlot;
+#endif
+#if defined(GEO_SKINNED) && !defined(UNLIT)
+  #ifdef USE_PALETTE
+  vRimN = mat3(viewMatrix) * (mat3(modelMatrix) * nrm);
+  #else
+  vRimN = normalMatrix * nrm;
+  #endif
+  vRimV = -mv.xyz;
 #endif
 
 #ifdef UNLIT
@@ -195,10 +238,19 @@ uniform float uA2C;
 #ifdef SHADOW_RECV
 uniform sampler2D uShadowMap;
 uniform float uShadowOn;
+uniform float uSoftShadow;
+uniform vec3 uAmb;
 in vec3 vShadow;
+${SHADOW_LOOKUP_GLSL}
 #endif
 #ifdef REFLECT
 uniform sampler2D uReflectMap;
+#endif
+#if defined(GEO_SKINNED) && !defined(UNLIT)
+uniform float uRim;
+uniform vec3 uDif;
+in vec3 vRimN;
+in vec3 vRimV;
 #endif
 
 in vec2 vUv;
@@ -266,7 +318,16 @@ void main() {
   // behind the light camera (divisor <= 0) gets no shadow; the map is stored bottom-up, D3D's v = 0 is its top row
   if (uShadowOn > 0.5 && vShadow.z > 0.0) {
     vec2 suv = vShadow.xy / vShadow.z;
-    c *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;
+    c *= shadowFactor(uShadowMap, vec2(suv.x, 1.0 - suv.y));
+  }
+#endif
+#if defined(GEO_SKINNED) && !defined(UNLIT)
+  if (uRim > 0.0) {
+    // custom rim light: brightest where the surface turns away from the eye (abs: two-sided cloth lights the same), in the
+    // light of the hour mixed toward the sky/fog colour (warm at sunset, blue at night); before the fog, so it fades with it
+    float ndv = abs(dot(normalize(vRimN), normalize(vRimV)));
+    float rim = pow(1.0 - ndv, 3.0) * uRim;
+    c = min(c + rim * mix(min(uDif, vec3(1.0)), uFogColor, 0.5), vec3(1.0));
   }
 #endif
 #ifdef FOG
