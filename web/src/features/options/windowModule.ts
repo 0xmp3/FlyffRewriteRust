@@ -115,6 +115,9 @@ export const optionsWindowModule: FeatureModule = {
           alphaToCoverage: o.render.alphaToCoverage,
           fxaa: o.render.fxaa,
           detailTexture: o.render.detailTexture,
+          rimLight: o.render.rimLight,
+          softShadows: o.render.softShadows,
+          windSway: o.render.windSway,
         },
       };
     };
@@ -195,6 +198,9 @@ export const optionsWindowModule: FeatureModule = {
           case 'alphaToCoverage':
           case 'fxaa':
           case 'detailTexture':
+          case 'rimLight':
+          case 'softShadows':
+          case 'windSway':
             setRender({ ...r, [name]: value === true });
         }
       },

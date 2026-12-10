@@ -78,6 +78,14 @@ export interface EnvUniforms {
   readonly uDetailOn: Uniform<number>;
   /** The detail texture (`terrain/detailNoise.ts`), `null` until the switch is first turned on. */
   readonly uDetailMap: Uniform<Texture | null>;
+  /** Strength of the custom rim light on skinned models (`RenderOptions.rimLight`), `0` = off. */
+  readonly uRim: Uniform<number>;
+  /** `1` when the projected shadow is read softly and tinted by the hour (`RenderOptions.softShadows`), else `0`. */
+  readonly uSoftShadow: Uniform<number>;
+  /** Strength of the custom wind sway of plants (`RenderOptions.windSway`), `0` = off. */
+  readonly uWind: Uniform<number>;
+  /** Seconds, wrapped at 200 pi (every sway frequency has two decimals, so the wrap is seamless). */
+  readonly uTime: Uniform<number>;
   /** `transpose(T) * diag(1, 1, -1, 1)` of `shadows/lightCamera.ts`: THREE-space world position -> (x', y', divisor). */
   readonly uShadowMatrix: Uniform<Matrix4>;
   /** The shadow map (`R8`, clamp, linear); the 1x1 white map until one exists. */
@@ -115,6 +123,10 @@ export function createEnvUniforms(env: EnvLight = DEFAULT_ENV): EnvUniforms {
     uA2C: { value: 0 },
     uDetailOn: { value: 0 },
     uDetailMap: { value: null },
+    uRim: { value: 0 },
+    uSoftShadow: { value: 0 },
+    uWind: { value: 0 },
+    uTime: { value: 0 },
     uShadowMatrix: { value: new Matrix4() },
     uShadowMap: { value: whiteShadowMap() },
   };

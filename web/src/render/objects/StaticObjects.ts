@@ -68,6 +68,7 @@ import { cullDistance, lodGroupFor, PROCESS_RADIUS, stepFade } from './distanceT
 import { mirrorMatrix } from '../space';
 import { DecorView, nodeLocals, type DecorSink, type NodeParent } from './decor';
 import { makeInstanced } from './instancedShader';
+import { swayClass, type SwayClass } from './sway';
 import type { ModelCache, ModelGeometry, ObjectGeometry } from './ModelCache';
 import { ModelInstance } from './ModelInstance';
 import { placementAt, worldMatrixThree, worldSphere, writeInstance } from './placement';
@@ -147,6 +148,8 @@ interface Group {
   /** The base texture name of the block (`null` = none) and the alpha scale of its material. */
   readonly textureName: string | null;
   readonly alpha: number;
+  /** Custom wind sway (`sway.ts`): the class of the model, the `SWAY` define of its materials. */
+  readonly sway: SwayClass;
 }
 
 interface ModelRec {
@@ -480,6 +483,7 @@ export class StaticObjects {
     const rules = rec.info.textureEx > 0 ? { textureSet: rec.info.textureEx } : {};
     // most groups never grow; growth stays correct (`growInstanced`)
     const capacity = Math.max(16, nextPow2(rec.objects.length));
+    const sway = swayClass(rec.path);
     geometry.lods.forEach((objects, lod) => {
       for (const obj of objects) {
         for (const block of obj.blocks) {
@@ -503,7 +507,7 @@ export class StaticObjects {
           g.instanceCount = 0;
           // a sphere that covers any instance: culling is done on the CPU per instance
           g.boundingSphere = new Sphere(new Vector3(), Infinity);
-          const material = this.materialFor(key, derived.alphaScale, null);
+          const material = this.materialFor(key, derived.alphaScale, null, sway);
           const mesh = new Mesh(g, material);
           mesh.frustumCulled = false;
           mesh.matrixAutoUpdate = false;
@@ -526,6 +530,7 @@ export class StaticObjects {
             ready: false,
             textureName: sub.texture ?? null,
             alpha: derived.alphaScale,
+            sway,
           };
           rec.groups.push(group);
           this.deps.scene.add(mesh);
@@ -613,7 +618,7 @@ export class StaticObjects {
 
   private bindTexture(group: Group, texture: Texture | null, alpha: number): void {
     const old = group.mesh.material as ModelMaterial;
-    const next = this.materialFor(group.key, alpha, texture);
+    const next = this.materialFor(group.key, alpha, texture, group.sway);
     group.mesh.material = next;
     this.releaseMaterial(old);
     group.ready = true;
@@ -625,13 +630,20 @@ export class StaticObjects {
   }
 
   /** Shared, instanced materials by (key, texture, alpha8). */
-  private materialFor(key: MaterialKey, alpha: number, texture: Texture | null): ModelMaterial {
+  private materialFor(
+    key: MaterialKey,
+    alpha: number,
+    texture: Texture | null,
+    sway: SwayClass = 0,
+  ): ModelMaterial {
     const a8 = Math.round(Math.min(1, Math.max(0, alpha)) * 255);
-    const id = `${keyString(key)}#${texture === null ? 'white' : String(texture.id)}#${String(a8)}`;
+    const id = `${keyString(key)}#${texture === null ? 'white' : String(texture.id)}#${String(a8)}#s${String(sway)}`;
     let e = this.materialCache.get(id);
     if (!e) {
       const material = this.deps.materials.create(key, { map: texture, alpha: a8 / 255, name: id });
       makeInstanced(material, key);
+      // custom wind sway: a define, so still objects carry none of it; the uWind uniform turns it on and off live
+      if (sway !== 0) material.defines = { ...material.defines, SWAY: sway };
       material.userData.sharedId = id;
       e = { material, refs: 0 };
       this.materialCache.set(id, e);
