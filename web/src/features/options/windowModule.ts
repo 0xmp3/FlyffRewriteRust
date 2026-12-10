@@ -116,6 +116,7 @@ export const optionsWindowModule: FeatureModule = {
           fxaa: o.render.fxaa,
           detailTexture: o.render.detailTexture,
           rimLight: o.render.rimLight,
+          rimLevel: o.render.rimLevel,
           softShadows: o.render.softShadows,
           windSway: o.render.windSway,
         },
@@ -193,6 +194,9 @@ export const optionsWindowModule: FeatureModule = {
             return;
           case 'msaa':
             setRender({ ...r, msaa: value === true ? 4 : 0 });
+            return;
+          case 'rimLevel':
+            setRender({ ...r, rimLevel: Math.min(10, Math.max(0, Math.round(Number(value)))) });
             return;
           case 'trilinearFiltering':
           case 'alphaToCoverage':

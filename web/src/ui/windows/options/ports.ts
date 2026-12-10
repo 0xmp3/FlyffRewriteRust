@@ -94,6 +94,8 @@ export interface GraphicsView {
   readonly fxaa: boolean;
   readonly detailTexture: boolean;
   readonly rimLight: boolean;
+  /** The rim strength slider's step, 0..10. */
+  readonly rimLevel: number;
   readonly softShadows: boolean;
   readonly windSway: boolean;
 }
@@ -107,6 +109,7 @@ export type GraphicsSwitch =
   | 'fxaa'
   | 'detailTexture'
   | 'rimLight'
+  | 'rimLevel'
   | 'softShadows'
   | 'windSway';
 
@@ -130,7 +133,7 @@ export interface OptionsWindowPorts {
   setFullscreen(on: boolean): void;
   /** Graphics tab: the quality fields of a preset (the player's other options kept). */
   setGraphicsPreset(tier: 'low' | 'medium' | 'high'): void;
-  /** Graphics tab: one switch (`anisotropy` takes 1/4/8/16, `msaa` a boolean). */
+  /** Graphics tab: one switch (`anisotropy` takes 1/4/8/16, `rimLevel` a step 0..10, `msaa` a boolean). */
   setGraphics(name: GraphicsSwitch, value: boolean | number): void;
 }
 
@@ -193,6 +196,7 @@ const NULL_VIEW: OptionsWindowView = {
     fxaa: false,
     detailTexture: false,
     rimLight: false,
+    rimLevel: 4,
     softShadows: false,
     windSway: false,
   },

@@ -5,19 +5,23 @@
 //
 //   preset           Low / Original / High; Custom lights up (not clickable) when a switch differs from every preset.
 //                    A preset sets the quality fields only (`PRESET_FIELDS`): names, gamma and the like stay the player's.
+//   rim strength     a 2006-style slider (`sliders.ts`, 11 steps) under Rim light: the player's own taste, kept by presets.
 //   switches         trilinear filtering, anisotropy (off / 4x / 8x / 16x), MSAA, smooth cut-out edges (greyed without MSAA),
 //                    FXAA, ground detail (left column, "Sharpness"); rim light, soft shadows, wind sway (right column,
 //                    "Characters and life", part 2). Original (Medium) = all off = the 2006 look.
 
-import { WTYPE_BUTTON, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
+import { WTYPE_BUTTON, WTYPE_CUSTOM, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
 import type { Button } from '../../controls/Button';
+import { SpriteLayer } from '../../controls/SpriteLayer';
 import type { Shortcut } from '../../dnd/shortcut';
+import type { Point } from '../../layout/geometry';
 import type { AppletLayout, ControlLayout } from '../../layout/registry';
 import { Wnm } from '../../layout/styles';
 import type { WndBase } from '../../wnd/WndBase';
 import { WndNeuz } from '../../wnd/WndNeuz';
 import { isChecked, setChecked, setRadio } from './buttons';
 import type { GraphicsSwitch, OptionsWindowPorts } from './ports';
+import { MAX_SLIDER, SliderSet } from './sliders';
 
 /** The page's APP id: none of the data's (they end at 2031; 2100 is the Playerbots window). */
 export const APP_OPT_GRAPHICS = 2101;
@@ -33,6 +37,10 @@ const ID_DETAIL = 9025;
 const ID_RIM = 9031;
 const ID_SOFT_SHADOW = 9032;
 const ID_WIND = 9033;
+/** The rim strength slider: a `WTYPE_CUSTOM` placeholder like the 2006 volume sliders (`sliders.ts`). */
+const ID_RIM_LEVEL = 9034;
+/** The id of the sprite layer the slider is painted on. */
+const ID_SLIDERS = 0x7e93;
 
 /** The two columns of the page (the 2006 tab page is 456 wide). */
 const COL_LEFT = [8, 228] as const;
@@ -42,8 +50,9 @@ const PRESETS = ['low', 'medium', 'high', 'custom'] as const;
 const ANISO = [1, 4, 8, 16] as const;
 
 /** `WTYPE_STATIC` / `WTYPE_BUTTON` rows with the styles and textures of the 2006 option tabs. */
-type RowKind = 'static' | 'radio' | 'check';
+type RowKind = 'static' | 'radio' | 'check' | 'slider';
 const KINDS: Readonly<Record<RowKind, { type: number; style: number; texture: string }>> = {
+  slider: { type: WTYPE_CUSTOM, style: 0x260000, texture: '' },
   static: { type: WTYPE_STATIC, style: 0x2260000, texture: '' },
   radio: { type: WTYPE_BUTTON, style: 0x220014, texture: 'ButtRadio.bmp' },
   check: { type: WTYPE_BUTTON, style: 0x220018, texture: 'ButtCheck.bmp' },
@@ -198,11 +207,20 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
       'A soft edge of light on characters and monsters, in the colour of the hour, so they stand out from the ground.',
       COL_RIGHT,
     ),
+    row('static', 9105, 'WIDC_STATIC6', 'Strength', [256, 100, 316, 116]),
+    row(
+      'slider',
+      ID_RIM_LEVEL,
+      'WIDC_GFX_RIM_LEVEL',
+      '',
+      [320, 100, 412, 116],
+      'How bright the rim light is.',
+    ),
     check(
       ID_SOFT_SHADOW,
       'GFX_SOFT_SHADOW',
       'Soft shadows',
-      100,
+      122,
       'Soft edges and the colour of the hour for the full shadows. Needs Shadow High or Medium (Video tab).',
       COL_RIGHT,
     ),
@@ -210,7 +228,7 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
       ID_WIND,
       'GFX_WIND',
       'Wind sway',
-      122,
+      144,
       'Trees, bushes, grass and flowers sway gently in the wind.',
       COL_RIGHT,
     ),
@@ -220,17 +238,35 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
 export class WndOptGraphics extends WndNeuz {
   readonly appId = APP_OPT_GRAPHICS;
   readonly #ports: OptionsWindowPorts;
+  readonly #sliders: SliderSet;
+  #sprites: SpriteLayer | null = null;
   #unsubscribe: (() => void) | null = null;
 
   constructor(ports: OptionsWindowPorts) {
     super();
     this.#ports = ports;
+    this.#sliders = new SliderSet(this, [
+      {
+        id: ID_RIM_LEVEL,
+        division: MAX_SLIDER,
+        read: () => ports.view().graphics.rimLevel,
+        write: (step: number) => {
+          ports.setGraphics('rimLevel', step);
+        },
+      },
+    ]);
+  }
+
+  /** The rim strength slider (tests and the probe). */
+  get sliders(): SliderSet {
+    return this.#sliders;
   }
 
   override onInitialUpdate(): void {
     super.onInitialUpdate();
     // Custom is shown, never picked
     this.getDlgItem(ID_PRESET[3])?.enableWindow(false);
+    this.#sprites = this.addControl(new SpriteLayer(), ID_SLIDERS, this.getClientRect(false));
     this.refresh();
     this.#unsubscribe = this.#ports.subscribe(() => {
       this.refresh();
@@ -253,6 +289,27 @@ export class WndOptGraphics extends WndNeuz {
     this.getDlgItem<Button>(ID_A2C)?.enableWindow(g.msaa);
     // soft shadows act on the projected shadow map only (Shadow High/Medium); the blob shadow stays as it is
     this.getDlgItem<Button>(ID_SOFT_SHADOW)?.enableWindow(view.shadow < 2);
+    this.#sprites?.setEntries(this.#sliders.sprites());
+  }
+
+  override onLButtonDown(pt: Point): void {
+    this.#sliders.press(pt);
+  }
+
+  override onLButtonDblClk(pt: Point): void {
+    this.#sliders.press(pt);
+  }
+
+  override onMouseMove(pt: Point): void {
+    this.#sliders.move(pt);
+  }
+
+  override onLButtonUp(): void {
+    this.#sliders.release();
+  }
+
+  override onPointerRelease(): void {
+    this.#sliders.release();
   }
 
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
