@@ -167,6 +167,17 @@ const GROUPS: readonly Group[] = [
     ],
   },
   {
+    title: 'Graphics',
+    settings: [
+      {
+        key: 'features.graphics_upgrades',
+        label: 'Graphics upgrades',
+        kind: 'bool',
+        hint: "on = players may turn on the custom upgrades (the options window's Graphics and Tuning tabs); off = both tabs hidden and the 2006 look forced for everyone (exact parity)",
+      },
+    ],
+  },
+  {
     title: 'v6 data (applied when the launcher converts at start)',
     v6Only: true,
     settings: [

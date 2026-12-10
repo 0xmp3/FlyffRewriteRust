@@ -55,7 +55,7 @@ import {
   passCount,
   type SplatTextures,
 } from './splatMaterial';
-import { TerrainStreamer, landOf, visibilityRadius, type LandKey } from './streaming';
+import { TerrainStreamer, landOf, type LandKey } from './streaming';
 import type { TerrainTexHandle, TerrainTexturePool } from './terrainTexturePool';
 import {
   CLOUD_LAYERS,
@@ -134,6 +134,8 @@ export class Terrain {
   readonly overlayScene = new Scene();
   readonly field: HeightField;
   readonly streamer: TerrainStreamer<DecodedLand>;
+  /** The custom draw distance factor (1 = the original): the detail ranges and the streamed ring grow with it. */
+  private viewScale = 1;
   readonly water: WaterAnimator;
   private readonly lands = new Map<number, LandEntity>();
   private readonly pending = new Set<number>();
@@ -600,7 +602,7 @@ export class Terrain {
         [e.mesh.originX, e.mesh.originZ],
         this.mpu,
         e.data.patchBounds,
-        levelRanges(opts.terrainView, this.mpu, this.indoor),
+        this.ranges(opts.terrainView),
       );
     }
     this.rebuildIndices(e);
@@ -766,9 +768,9 @@ export class Terrain {
     this.lastRebuildMs = 0;
     this.streamer.update({ x: active[0], z: active[2] }, nowMs);
     const opts = this.deps.options();
-    const ranges = levelRanges(opts.terrainView, this.mpu, this.indoor);
+    const ranges = this.ranges(opts.terrainView);
     const camLand = landOf(camera[0], camera[2], this.mpu);
-    const r = visibilityRadius(this.mpu);
+    const r = this.streamer.r;
     const drawn: LandEntity[] = [];
     for (const e of this.lands.values()) {
       const inRange = Math.abs(e.x - camLand.x) <= r && Math.abs(e.z - camLand.z) <= r;
@@ -867,6 +869,22 @@ export class Terrain {
   /** The index buffer of land `(x, z)` (tests). */
   meshOf(x: number, z: number): LandMesh | null {
     return this.lands.get(this.key(x, z))?.mesh ?? null;
+  }
+
+  /**
+   * The custom draw distance (`RenderOptions.drawDistance`): the LOD ranges scale with `s`, and the streamed ring grows so
+   * that land is loaded out to the far plane (`512 x s`). `s` = 1 is the original exactly.
+   */
+  setViewScale(s: number): void {
+    this.viewScale = s > 1 ? s : 1;
+    const edge = 128 * this.mpu;
+    this.streamer.setRadius(Math.ceil((512 * this.viewScale) / edge));
+  }
+
+  private ranges(view: 0 | 1 | 2): readonly [number, number, number] {
+    const r = levelRanges(view, this.mpu, this.indoor);
+    const k = this.viewScale;
+    return k === 1 ? r : [r[0] * k, r[1] * k, r[2] * k];
   }
 
   dispose(): void {

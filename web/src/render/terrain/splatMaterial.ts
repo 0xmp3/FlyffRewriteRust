@@ -100,7 +100,7 @@ void main() {
   // sky lighting: the tint and the ambient's share of the vertex light (modelShader.ts skyLit); the fragment adds the
   // light map's shade and applies it to the composite
   vSkyShare = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
-  vSkyHemi = mix(uGroundTint, uSkyTint, clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
+  vSkyHemi = mix(vec3(1.0), mix(uGroundTint, uSkyTint, clamp(normal.y * 0.5 + 0.5, 0.0, 1.0)), uSkyLight);
   float dist = length(mv.xyz);
   vDist = dist;
   vFog = clamp((uFogRange.y - dist) / (uFogRange.y - uFogRange.x), 0.0, 1.0);

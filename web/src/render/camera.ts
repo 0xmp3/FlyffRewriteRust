@@ -40,16 +40,19 @@ export class RenderCamera {
     this.camera.layers.enableAll();
   }
 
+  /** The far plane: the original's 512 m, more with the custom draw distance (`WorldRenderer.applyDrawDistance`). */
+  farPlane = FAR_PLANE;
+
   /** Applies a camera state for the current aspect ratio (CSS width / height of the canvas). */
   update(state: CameraState, aspect: number): void {
     this.state = state;
     const cam = this.camera;
     const fovDeg = 180 / state.fovDiv;
-    if (fovDeg !== this.lastFov || aspect !== this.lastAspect) {
+    if (fovDeg !== this.lastFov || aspect !== this.lastAspect || cam.far !== this.farPlane) {
       cam.fov = fovDeg;
       cam.aspect = aspect;
       cam.near = NEAR_PLANE;
-      cam.far = FAR_PLANE;
+      cam.far = this.farPlane;
       cam.updateProjectionMatrix();
       this.lastFov = fovDeg;
       this.lastAspect = aspect;

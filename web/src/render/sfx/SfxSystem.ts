@@ -20,7 +20,7 @@ import { Sphere, Vector3, type Frustum } from 'three';
 import { Prio } from '../../workers/priority';
 import type { SfxClass, SfxHandle, SfxOptions } from '../fx';
 import { cullDistance } from '../objects/distanceTable';
-import type { RenderOptions } from '../quality';
+import { effectAlpha, OTHER_EFFECTS_REDUCED, type RenderOptions } from '../quality';
 import { BASE_SPEC, REMOVABLE_XI, fixedAngle, isFixedHit, specOf, type ClassSpec } from './classes';
 import type { BehaviorHost, SkillFxHooks } from './classSpec';
 import { preCreate } from './skillClasses';
@@ -73,6 +73,8 @@ export interface WorldQuery {
   angleOf(id: number): number;
   /** The object is a player (not a monster or NPC). */
   isPlayer(id: number): boolean;
+  /** The object is the own character (custom: other players' effects). */
+  isActive?(id: number): boolean;
   /** The `OBJSTA_*` state word of a mover (`0` when unknown). */
   stateOf?(id: number): number | undefined;
   /** `CModelObject::GetHandPos`: the right (0) / left (1) hand of a mover in the world (LH); `false` without a record. */
@@ -127,7 +129,10 @@ export interface SfxSystemDeps {
     prepare(model: SfxModel): void;
     extentOf?(path: string): number | undefined;
   };
-  readonly options: () => Pick<RenderOptions, 'sfxLevel' | 'sfxRenderOff' | 'objectDistant'>;
+  readonly options: () => Pick<
+    RenderOptions,
+    'sfxLevel' | 'sfxRenderOff' | 'objectDistant' | 'effectIntensity' | 'otherEffects'
+  >;
   readonly randf?: Randf;
   /** `xRandomF(1)` for the skill classes (rain jitter, drop speed): uniform in [0, 1]; default `Math.random`. */
   readonly uniform?: () => number;
@@ -803,11 +808,16 @@ export class SfxSystem {
         budget -= est;
       }
     }
+    // custom: the effect brightness slider and other players' effects reduced (1 and 1 = the original)
+    const baseAlpha = effectAlpha(opts.effectIntensity);
+    const otherAlpha = opts.otherEffects === 1 ? baseAlpha * OTHER_EFFECTS_REDUCED : baseAlpha;
     for (const i of idx) {
       if (skip.has(i)) continue;
       const inst = order[i];
       const model = inst?.model;
       if (!inst || !model) continue;
+      list.alphaScale =
+        otherAlpha !== baseAlpha && this.isOtherPlayer(inst, frame) ? otherAlpha : baseAlpha;
       const lift = inst.spec.lift;
       model.pos[0] = inst.pos[0];
       model.pos[1] = inst.pos[1] + lift;
@@ -833,6 +843,7 @@ export class SfxSystem {
       emitModel(model, this.env, list, rot3);
       stats.drawn++;
     }
+    list.alphaScale = 1;
     // ---- render-audio-m7: the per-boss laser and fire breath, once per frame, behind the instances
     this.deps.extras?.draw(list, frame, (path) => this.env.textureId(path));
     stats.quads = list.quads;
@@ -896,9 +907,11 @@ export class SfxSystem {
   private visible(
     inst: SfxInstance,
     frame: SfxFrame,
-    opts: Pick<RenderOptions, 'sfxLevel' | 'sfxRenderOff' | 'objectDistant'>,
+    opts: Pick<RenderOptions, 'sfxLevel' | 'sfxRenderOff' | 'objectDistant' | 'otherEffects'>,
   ): boolean {
     if (opts.sfxRenderOff && inst.renderFlag !== 1) return false;
+    // custom: other players' effects off (your own always drawn)
+    if (opts.otherEffects === 2 && this.isOtherPlayer(inst, frame)) return false;
     // `m_nSfxLevel <= 0`: the non-skill effects of other players are hidden; `SFXRenderOff`: their skill effects
     if (inst.idSrc !== 0 && frame.world.isPlayer(inst.idSrc)) {
       if (opts.sfxLevel <= 0 && inst.cls !== 'skill') return false;
@@ -933,6 +946,15 @@ export class SfxSystem {
   }
 
   // ---- housekeeping ------------------------------------------------------------------------------------------------
+
+  /** The effect belongs to another player (not the own character). */
+  private isOtherPlayer(inst: SfxInstance, frame: SfxFrame): boolean {
+    return (
+      inst.idSrc !== 0 &&
+      frame.world.isPlayer(inst.idSrc) &&
+      frame.world.isActive?.(inst.idSrc) !== true
+    );
+  }
 
   /** Prototypes (and their first textures) of a list of effect ids: the common effects after the world entry (Plan/41 16.1). */
   preload(ids: Iterable<number>): void {

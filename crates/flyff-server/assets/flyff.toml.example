@@ -1148,6 +1148,10 @@
 ## you, online, your bot friends and party, and give them orders; a custom addition
 ## Legacy: fork addition (session 49). Owner: doc playerbots. Restart required.
 # bot_window = true
+## the custom graphics upgrades (the options window's Graphics and Tuning tabs); off hides both
+## tabs and forces the 2006 look for every player (exact parity)
+## Legacy: fork addition (session 55). Owner: doc 41. Restart required.
+# graphics_upgrades = true
 
 [fidelity]
 ## Which animation frames count as a hit: "legacy" = floor(frameCur) rule (original), "window" =
