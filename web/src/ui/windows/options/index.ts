@@ -14,6 +14,7 @@ import { WndTotalOption } from './WndTotalOption';
 export type { OptionsWindowPorts, OptionsWindowView } from './ports';
 export { NULL_OPTIONS_PORTS } from './ports';
 export { WndOptionGame } from './WndOptionGame';
+export { WndOptGraphics } from './WndOptGraphics';
 export { WndOptVideo } from './WndOptVideo';
 export { WndTotalOption } from './WndTotalOption';
 

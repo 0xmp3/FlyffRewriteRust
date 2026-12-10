@@ -10,6 +10,7 @@
 // effective culling equals D3D's regardless of the determinant. Instanced draws keep their own matrix (identity
 // for the InstancedMesh), hence `FrontSide`.
 
+import { detailTexture } from '../../terrain/detailNoise';
 import {
   BackSide,
   CustomBlending,
@@ -86,6 +87,16 @@ export class MaterialFactory {
 
   constructor(private readonly deps: MaterialFactoryDeps) {
     this.env = deps.env ?? createEnvUniforms(DEFAULT_ENV);
+  }
+
+  /**
+   * The custom graphics switches the shared uniforms carry (`notes/graphics.md`): alpha-to-coverage (only with MSAA)
+   * and the ground detail texture (made on first use).
+   */
+  setGraphics(o: { alphaToCoverage: boolean; msaa: number; detailTexture: boolean }): void {
+    this.env.uA2C.value = o.alphaToCoverage && o.msaa > 0 ? 1 : 0;
+    this.env.uDetailOn.value = o.detailTexture ? 1 : 0;
+    if (o.detailTexture) this.env.uDetailMap.value ??= detailTexture();
   }
 
   /** Updates the shared lighting and fog (once per drawn frame). */
@@ -233,6 +244,9 @@ export class MaterialFactory {
       lights: false,
     }) as ModelMaterial;
     m.userData = { key, keyString: ks };
+    // cut-out opaque materials always carry the coverage state: their alpha is 1 (full coverage) unless the custom
+    // alpha-to-coverage switch spreads the edge (`uA2C`), and without MSAA the state does nothing
+    if (key.alphaTest && key.blend === 'none') m.alphaToCoverage = true;
     switch (key.blend) {
       case 'none':
         m.blending = NoBlending;

@@ -501,7 +501,7 @@ export class WorldRenderer implements WorldRendererApi {
       uploads: this.uploads,
       accounting: this.accounting,
       options: () => ({
-        fullMips: this.optionsState.fullMips,
+        trilinear: this.optionsState.trilinearFiltering,
         anisotropy: this.optionsState.anisotropy,
       }),
       ...(this.config.onMissingTexture ? { onMissing: this.config.onMissingTexture } : {}),
@@ -513,6 +513,7 @@ export class WorldRenderer implements WorldRendererApi {
       neutralReflect: () => textures.solidTexture([64, 64, 64, 255]),
     });
     this.materialsRef.setEnvironment(this.envState);
+    this.materialsRef.setGraphics(opts);
     // the shadow map is created on first use; the target dies with the context
     this.shadowMapRef = new ShadowMap({
       device,
@@ -527,6 +528,10 @@ export class WorldRenderer implements WorldRendererApi {
       loader: { load: (req) => this.textureLoader.load(req) },
       uploads: this.uploads,
       accounting: this.accounting,
+      options: () => ({
+        trilinear: this.optionsState.trilinearFiltering,
+        anisotropy: this.optionsState.anisotropy,
+      }),
       ...(this.config.onMissingTexture ? { onMissing: this.config.onMissingTexture } : {}),
       ...(this.config.checkErrors !== undefined ? { checkErrors: this.config.checkErrors } : {}),
     });
@@ -566,7 +571,16 @@ export class WorldRenderer implements WorldRendererApi {
 
   /** `RenderOptions` changed (options store). */
   setOptions(opts: RenderOptions): void {
+    const filtersChanged =
+      opts.trilinearFiltering !== this.optionsState.trilinearFiltering ||
+      opts.anisotropy !== this.optionsState.anisotropy;
     this.optionsState = { ...opts };
+    this.materialsRef?.setGraphics(opts);
+    if (filtersChanged) {
+      // the graphics switches act live: resident textures get the new sampler state, new ones are planned with it
+      this.texturesRef?.applyFilters();
+      this.terrainPoolRef?.applyFilters();
+    }
     this.collector.stats.tier = opts.tier;
     this.device.setOptions(this.optionsState);
   }

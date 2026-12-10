@@ -36,9 +36,20 @@ export interface RenderOptions {
   /** Device pixel ratio cap (`device.ts`: the canvas renders at `min(devicePixelRatio, dprCap)`). */
   dprCap: number;
   msaa: 0 | 4;
-  anisotropy: 1 | 4;
-  /** `false` keeps the 4 mip levels of the original (KEEP-QUIRK, KQ-43). */
-  fullMips: boolean;
+  /** Anisotropic filtering of the mipmapped world textures (models and ground), clamped to the device maximum. */
+  anisotropy: 1 | 4 | 8 | 16;
+  // ---- graphics upgrades (custom, `notes/graphics.md`): each its own switch, all off on Medium, all on in High
+  /**
+   * Trilinear filtering over the whole mip chain of the world textures; `false` keeps the original's POINT mip filter
+   * and 4 levels (KEEP-QUIRK, KQ-43). Acts live (`TextureCache.applyFilters`).
+   */
+  trilinearFiltering: boolean;
+  /** Smooth edges on cut-out textures (leaves, hair, fences): alpha-to-coverage; needs `msaa`. */
+  alphaToCoverage: boolean;
+  /** FXAA on the finished frame, before the overlay (names stay sharp). */
+  fxaa: boolean;
+  /** A fine detail layer on the ground up close (perceived sharpness, the average colour unchanged). */
+  detailTexture: boolean;
   renderInterpolation: boolean;
   poseLod: boolean;
   vramBudgetMb: number;
@@ -66,7 +77,10 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   dprCap: 2,
   msaa: 0,
   anisotropy: 1,
-  fullMips: false,
+  trilinearFiltering: false,
+  alphaToCoverage: false,
+  fxaa: false,
+  detailTexture: false,
   renderInterpolation: true,
   poseLod: false,
   vramBudgetMb: 1024,
@@ -100,7 +114,11 @@ export function tierPreset(tier: 'low' | 'medium' | 'high', devicePixelRatio = 1
         shadow: 1,
         dprCap: Math.min(2, Math.max(1, devicePixelRatio)),
         msaa: 4,
-        anisotropy: 4,
+        anisotropy: 16,
+        trilinearFiltering: true,
+        alphaToCoverage: true,
+        fxaa: true,
+        detailTexture: true,
         vramBudgetMb: 1536,
       };
   }
@@ -112,3 +130,46 @@ export const DRAW_CALL_BUDGET: Readonly<Record<'low' | 'medium' | 'high', number
   medium: 1200,
   high: 1500,
 };
+
+/**
+ * The fields a preset sets (the quality ones); the rest of `RenderOptions` (names, gamma, pets, weather...) is the
+ * player's own and a preset keeps it. Used by the options window's Graphics tab (custom).
+ */
+export const PRESET_FIELDS = [
+  'textureQuality',
+  'terrainView',
+  'objectDetail',
+  'objectDistant',
+  'shadow',
+  'sfxLevel',
+  'dprCap',
+  'msaa',
+  'anisotropy',
+  'poseLod',
+  'vramBudgetMb',
+  'trilinearFiltering',
+  'alphaToCoverage',
+  'fxaa',
+  'detailTexture',
+] as const satisfies readonly (keyof RenderOptions)[];
+
+/** `current` with the quality fields of `tier` (the player's other choices kept). */
+export function withTier(
+  current: RenderOptions,
+  tier: 'low' | 'medium' | 'high',
+  devicePixelRatio = 1,
+): RenderOptions {
+  const preset = tierPreset(tier, devicePixelRatio);
+  const next: RenderOptions = { ...current, tier };
+  for (const f of PRESET_FIELDS) Object.assign(next, { [f]: preset[f] });
+  return next;
+}
+
+/** The preset whose quality fields `o` has, else `custom`. */
+export function matchingTier(o: RenderOptions, devicePixelRatio = 1): QualityTier {
+  for (const tier of ['medium', 'high', 'low'] as const) {
+    const preset = tierPreset(tier, devicePixelRatio);
+    if (PRESET_FIELDS.every((f) => o[f] === preset[f])) return tier;
+  }
+  return 'custom';
+}

@@ -19,6 +19,7 @@ import {
 } from '../pvp/option/pvpOption';
 import { sendChangeMode } from '../pvp/option/senders';
 import { defineOptionsStore, setOptionByPath } from './store';
+import { matchingTier, type RenderOptions, withTier } from '../../render/quality';
 
 /** `EQUIP_DENIAL_MODE` (`authorization.h`): others may not view the equipment. */
 export const EQUIP_DENIAL_MODE = 0x20000;
@@ -32,6 +33,11 @@ const PRIVACY_COMMANDS: ReadonlyMap<string, readonly [string, string]> = new Map
   ['game.privacy.messenger', ['/messengeragree', '/messengerrefuse']],
   ['game.privacy.friendLogin', ['/connectagree', '/connectrefuse']],
 ]);
+
+/** The device pixel ratio the presets use (High renders at it, up to 2). */
+function dpr(): number {
+  return typeof window === 'object' ? window.devicePixelRatio : 1;
+}
 
 function isFullscreen(): boolean {
   return typeof document === 'object' && document.fullscreenElement !== null;
@@ -101,7 +107,21 @@ export const optionsWindowModule: FeatureModule = {
         acceptPvp: acceptsPvp(mode),
         autoPk: ctx.features.gameplay.game_version < 8 ? (mode & FREEPK_MODE) !== 0 : null,
         allowInspect: (mode & EQUIP_DENIAL_MODE) === 0,
+        graphics: {
+          tier: matchingTier(o.render, dpr()),
+          trilinearFiltering: o.render.trilinearFiltering,
+          anisotropy: o.render.anisotropy,
+          msaa: o.render.msaa > 0,
+          alphaToCoverage: o.render.alphaToCoverage,
+          fxaa: o.render.fxaa,
+          detailTexture: o.render.detailTexture,
+        },
       };
+    };
+    /** Writes the render section; its `tier` follows the preset it now matches (or `custom`). */
+    const setRender = (render: RenderOptions): void => {
+      const s = store.getState();
+      store.setState({ ...s, render: { ...render, tier: matchingTier(render, dpr()) } });
     };
 
     const ports: OptionsWindowPorts = {
@@ -158,6 +178,25 @@ export const optionsWindowModule: FeatureModule = {
       },
       setAllowInspect(allow) {
         inspectOf(ctx)?.setAllow(allow);
+      },
+      setGraphicsPreset(tier) {
+        setRender(withTier(store.getState().render, tier, dpr()));
+      },
+      setGraphics(name, value) {
+        const r = store.getState().render;
+        switch (name) {
+          case 'anisotropy':
+            setRender({ ...r, anisotropy: value === 16 || value === 8 || value === 4 ? value : 1 });
+            return;
+          case 'msaa':
+            setRender({ ...r, msaa: value === true ? 4 : 0 });
+            return;
+          case 'trilinearFiltering':
+          case 'alphaToCoverage':
+          case 'fxaa':
+          case 'detailTexture':
+            setRender({ ...r, [name]: value === true });
+        }
       },
       setFullscreen(on) {
         if (typeof document !== 'object') return;

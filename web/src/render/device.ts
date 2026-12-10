@@ -32,6 +32,7 @@ import {
   ClampToEdgeWrapping,
   Color,
   LinearFilter,
+  Vector2,
   type Camera,
 } from 'three';
 import { probeCaps, type DeviceCaps, type ProbeOptions } from './gl/caps';
@@ -95,10 +96,42 @@ precision highp float;
 precision highp sampler2D;
 uniform sampler2D uScene;
 uniform sampler2D uLut;
+/** Custom FXAA switch (RenderOptions.fxaa): 1 on. */
+uniform float uFxaa;
+/** 1 / the target size. */
+uniform vec2 uTexel;
 in vec2 vUv;
 layout(location = 0) out highp vec4 fragColor;
+
+const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+
+// FXAA (after Lottes' FXAA, the compact PC variant): low-contrast pixels are left exactly as they are, so the painted
+// textures stay crisp; only edges are blended along their direction.
+vec3 fxaa(vec2 uv) {
+  vec3 rgbM = texture(uScene, uv).rgb;
+  float lNW = dot(texture(uScene, uv + vec2(-1.0, -1.0) * uTexel).rgb, LUMA);
+  float lNE = dot(texture(uScene, uv + vec2(1.0, -1.0) * uTexel).rgb, LUMA);
+  float lSW = dot(texture(uScene, uv + vec2(-1.0, 1.0) * uTexel).rgb, LUMA);
+  float lSE = dot(texture(uScene, uv + vec2(1.0, 1.0) * uTexel).rgb, LUMA);
+  float lM = dot(rgbM, LUMA);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+  float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.0312, lMax * 0.125)) return rgbM;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float reduce = max((lNW + lNE + lSW + lSE) * (0.25 / 8.0), 1.0 / 128.0);
+  float rcp = 1.0 / (min(abs(dir.x), abs(dir.y)) + reduce);
+  dir = clamp(dir * rcp, vec2(-8.0), vec2(8.0)) * uTexel;
+  vec3 a = 0.5 * (texture(uScene, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+                  texture(uScene, uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+  vec3 b = a * 0.5 + 0.25 * (texture(uScene, uv - dir * 0.5).rgb +
+                             texture(uScene, uv + dir * 0.5).rgb);
+  float lB = dot(b, LUMA);
+  return (lB < lMin || lB > lMax) ? a : b;
+}
+
 void main() {
-  vec3 c = texture(uScene, vUv).rgb;
+  // off: the exact texel (the target has the canvas size), as the original's copy
+  vec3 c = uFxaa > 0.5 ? fxaa(vUv) : texelFetch(uScene, ivec2(gl_FragCoord.xy), 0).rgb;
   vec3 i = floor(c * 255.0 + 0.5);
   fragColor = vec4(
     texelFetch(uLut, ivec2(int(i.r), 0), 0).r,
@@ -240,7 +273,12 @@ export class RenderDevice {
       glslVersion: GLSL3,
       vertexShader: RAMP_VERTEX,
       fragmentShader: RAMP_FRAGMENT,
-      uniforms: { uScene: { value: null }, uLut: { value: this.lutTexture } },
+      uniforms: {
+        uScene: { value: null },
+        uLut: { value: this.lutTexture },
+        uFxaa: { value: 0 },
+        uTexel: { value: new Vector2(1, 1) },
+      },
       depthTest: false,
       depthWrite: false,
     });
@@ -355,8 +393,9 @@ export class RenderDevice {
       this.target = new WebGLRenderTarget(this.bufferWidth, this.bufferHeight, {
         format: RGBAFormat,
         type: UnsignedByteType,
-        minFilter: NearestFilter,
-        magFilter: NearestFilter,
+        // linear for FXAA's in-between reads; the plain copy uses texelFetch
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
         depthBuffer: true,
         stencilBuffer: false,
         generateMipmaps: false,
@@ -495,6 +534,9 @@ export class RenderDevice {
     const t = this.ensureTarget();
     const scene = this.rampMaterial.uniforms['uScene'];
     if (scene) scene.value = t.texture;
+    const u = this.rampMaterial.uniforms;
+    if (u['uFxaa']) u['uFxaa'].value = this.options.fxaa ? 1 : 0;
+    (u['uTexel']?.value as Vector2 | undefined)?.set(1 / t.width, 1 / t.height);
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.rampScene, this.rampCamera);
     this.gpuTimer?.end();

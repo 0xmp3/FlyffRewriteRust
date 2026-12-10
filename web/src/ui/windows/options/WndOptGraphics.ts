@@ -1,0 +1,254 @@
+// The "Graphics" tab of the options window: a custom addition of the fork (`Documents/Flyff/notes/graphics.md`), the switches
+// of the graphics upgrades. No `resdata.inc` block: the layout is defined here (`GRAPHICS_LAYOUT`, the look of the 2006
+// "Video/Sound" tab: `ButtRadio.bmp` radio groups and `ButtCheck.bmp` check boxes) and registered by code, so the tab is the same
+// on both profiles. Every click writes its option at once, like the other tabs.
+//
+//   preset           Low / Original / High; Custom lights up (not clickable) when a switch differs from every preset.
+//                    A preset sets the quality fields only (`PRESET_FIELDS`): names, gamma and the like stay the player's.
+//   switches         trilinear filtering, anisotropy (off / 4x / 8x / 16x), MSAA, smooth cut-out edges (greyed without MSAA),
+//                    FXAA, ground detail. Original (Medium) = all off = the 2006 look.
+
+import { WTYPE_BUTTON, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
+import type { Button } from '../../controls/Button';
+import type { Shortcut } from '../../dnd/shortcut';
+import type { AppletLayout, ControlLayout } from '../../layout/registry';
+import { Wnm } from '../../layout/styles';
+import type { WndBase } from '../../wnd/WndBase';
+import { WndNeuz } from '../../wnd/WndNeuz';
+import { isChecked, setChecked, setRadio } from './buttons';
+import type { GraphicsSwitch, OptionsWindowPorts } from './ports';
+
+/** The page's APP id: none of the data's (they end at 2031; 2100 is the Playerbots window). */
+export const APP_OPT_GRAPHICS = 2101;
+
+// control ids of the code layout
+const ID_PRESET = [9001, 9002, 9003, 9004] as const;
+const ID_ANISO = [9011, 9012, 9013, 9014] as const;
+const ID_TRILINEAR = 9021;
+const ID_MSAA = 9022;
+const ID_A2C = 9023;
+const ID_FXAA = 9024;
+const ID_DETAIL = 9025;
+
+const PRESETS = ['low', 'medium', 'high', 'custom'] as const;
+const ANISO = [1, 4, 8, 16] as const;
+
+/** `WTYPE_STATIC` / `WTYPE_BUTTON` rows with the styles and textures of the 2006 option tabs. */
+type RowKind = 'static' | 'radio' | 'check';
+const KINDS: Readonly<Record<RowKind, { type: number; style: number; texture: string }>> = {
+  static: { type: WTYPE_STATIC, style: 0x2260000, texture: '' },
+  radio: { type: WTYPE_BUTTON, style: 0x220014, texture: 'ButtRadio.bmp' },
+  check: { type: WTYPE_BUTTON, style: 0x220018, texture: 'ButtCheck.bmp' },
+};
+
+function row(
+  kind: RowKind,
+  id: number,
+  name: string,
+  caption: string,
+  rect: readonly [number, number, number, number],
+  tooltip = '',
+  group = false,
+): ControlLayout {
+  const k = KINDS[kind];
+  return {
+    type: k.type as ControlLayout['type'],
+    id,
+    name,
+    caption,
+    rect,
+    style: k.style,
+    texture: k.texture,
+    tile: false,
+    tooltip,
+    group,
+  };
+}
+
+function radios(
+  ids: readonly number[],
+  prefix: string,
+  labels: readonly string[],
+  y: number,
+  x0: number,
+  widths: readonly number[],
+  tooltips: readonly string[],
+): ControlLayout[] {
+  let x = x0;
+  return ids.map((id, i) => {
+    const w = widths[i] ?? 50;
+    const r = row(
+      'radio',
+      id,
+      `WIDC_${prefix}_RADIO${String(i)}`,
+      labels[i] ?? '',
+      [x, y, x + w, y + 16],
+      tooltips[i] ?? '',
+      i === 0,
+    );
+    x += w + 4;
+    return r;
+  });
+}
+
+function check(
+  id: number,
+  name: string,
+  caption: string,
+  y: number,
+  tooltip: string,
+): ControlLayout {
+  return row('check', id, `WIDC_${name}`, caption, [8, y, 320, y + 16], tooltip);
+}
+
+/** The code layout of the page (the size of the 2006 tab page `APP_OPTEX_AV`). */
+export const GRAPHICS_LAYOUT: AppletLayout = {
+  id: APP_OPT_GRAPHICS,
+  name: 'APP_OPT_GRAPHICS',
+  title: '',
+  texture: '',
+  tile: false,
+  w: 456,
+  h: 246,
+  style: 0x410000,
+  help: '',
+  controls: [
+    row('static', 9100, 'WIDC_STATIC1', 'Graphics (custom upgrades)', [2, 4, 300, 22]),
+    row('static', 9101, 'WIDC_STATIC2', 'Preset', [8, 28, 96, 46]),
+    ...radios(
+      ID_PRESET,
+      'PRESET',
+      ['Low', 'Original', 'High', 'Custom'],
+      30,
+      100,
+      [50, 70, 50, 64],
+      [
+        'Low: the lighter 2006 settings for slow machines.',
+        'Original: the 2006 look, every upgrade off.',
+        'High: the 2006 settings at their best, every upgrade on.',
+        'Custom: your own mix (pick the switches below).',
+      ],
+    ),
+    row('static', 9102, 'WIDC_STATIC3', 'Sharpness', [2, 56, 300, 74]),
+    check(
+      ID_TRILINEAR,
+      'GFX_TRILINEAR',
+      'Trilinear filtering',
+      78,
+      'Smooth blending between texture detail levels: no visible bands or shimmer on the ground. Pair it with anisotropic for sharpness.',
+    ),
+    row('static', 9103, 'WIDC_STATIC4', 'Anisotropic', [8, 98, 96, 116]),
+    ...radios(
+      ID_ANISO,
+      'ANISO',
+      ['Off', '4x', '8x', '16x'],
+      100,
+      100,
+      [50, 50, 50, 50],
+      [
+        'No anisotropic filtering (the 2006 look).',
+        'Sharper ground at flat angles.',
+        'Sharper ground at flat angles.',
+        'The sharpest ground at flat angles.',
+      ],
+    ),
+    check(
+      ID_MSAA,
+      'GFX_MSAA',
+      'Anti-aliasing (MSAA 4x)',
+      122,
+      'Smooth edges of models and terrain (4 samples per pixel).',
+    ),
+    check(
+      ID_A2C,
+      'GFX_A2C',
+      'Smooth cut-out edges',
+      144,
+      'Leaves, hair, fences and flags get soft edges instead of jagged ones. Needs anti-aliasing.',
+    ),
+    check(
+      ID_FXAA,
+      'GFX_FXAA',
+      'FXAA edge smoothing',
+      166,
+      'Smooths the remaining jagged edges of the finished picture; names and windows stay sharp.',
+    ),
+    check(
+      ID_DETAIL,
+      'GFX_DETAIL',
+      'Ground detail',
+      188,
+      'A fine grain on the ground up close; the painted colours stay the same.',
+    ),
+  ],
+};
+
+export class WndOptGraphics extends WndNeuz {
+  readonly appId = APP_OPT_GRAPHICS;
+  readonly #ports: OptionsWindowPorts;
+  #unsubscribe: (() => void) | null = null;
+
+  constructor(ports: OptionsWindowPorts) {
+    super();
+    this.#ports = ports;
+  }
+
+  override onInitialUpdate(): void {
+    super.onInitialUpdate();
+    // Custom is shown, never picked
+    this.getDlgItem(ID_PRESET[3])?.enableWindow(false);
+    this.refresh();
+    this.#unsubscribe = this.#ports.subscribe(() => {
+      this.refresh();
+    });
+  }
+
+  refresh(): void {
+    const g = this.#ports.view().graphics;
+    setRadio(this, ID_PRESET, PRESETS.indexOf(g.tier));
+    setRadio(this, ID_ANISO, Math.max(0, ANISO.indexOf(g.anisotropy)));
+    setChecked(this, ID_TRILINEAR, g.trilinearFiltering);
+    setChecked(this, ID_MSAA, g.msaa);
+    setChecked(this, ID_A2C, g.alphaToCoverage && g.msaa);
+    setChecked(this, ID_FXAA, g.fxaa);
+    setChecked(this, ID_DETAIL, g.detailTexture);
+    this.getDlgItem<Button>(ID_A2C)?.enableWindow(g.msaa);
+  }
+
+  override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean {
+    if (msg === Wnm.CLICKED) {
+      const p = ID_PRESET.indexOf(id as (typeof ID_PRESET)[number]);
+      if (p >= 0) {
+        const tier = PRESETS[p];
+        if (tier === 'low' || tier === 'medium' || tier === 'high')
+          this.#ports.setGraphicsPreset(tier);
+        else this.refresh();
+        return true;
+      }
+      const a = ID_ANISO.indexOf(id as (typeof ID_ANISO)[number]);
+      if (a >= 0) {
+        this.#ports.setGraphics('anisotropy', ANISO[a] ?? 1);
+        return true;
+      }
+      const checks: Readonly<Record<number, GraphicsSwitch>> = {
+        [ID_TRILINEAR]: 'trilinearFiltering',
+        [ID_MSAA]: 'msaa',
+        [ID_A2C]: 'alphaToCoverage',
+        [ID_FXAA]: 'fxaa',
+        [ID_DETAIL]: 'detailTexture',
+      };
+      const name = checks[id];
+      if (name !== undefined) {
+        this.#ports.setGraphics(name, isChecked(this, id));
+        return true;
+      }
+    }
+    return super.onChildNotify(msg, id, src);
+  }
+
+  override onDestroy(): void {
+    this.#unsubscribe?.();
+    this.#unsubscribe = null;
+    super.onDestroy();
+  }
+}

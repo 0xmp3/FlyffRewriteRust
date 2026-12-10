@@ -191,6 +191,7 @@ uniform float uAlpha;
 uniform vec3 uFogColor;
 // the shadow pass (Plan/41 13.2): every drawn fragment is flat grey after the alpha test
 uniform float uCaster;
+uniform float uA2C;
 #ifdef SHADOW_RECV
 uniform sampler2D uShadowMap;
 uniform float uShadowOn;
@@ -235,8 +236,16 @@ void main() {
   vec4 t = texture(uMap, vUv);
 #endif
 #ifdef ALPHA_TEST
-  // half a step below the reference so that 8-bit alpha 0xB0 passes exactly
-  if (t.a < ALPHA_REF) discard;
+  float covA = 1.0;
+  if (uA2C > 0.5 && uCaster < 0.5) {
+    // custom (graphics switch, needs MSAA): alpha-to-coverage; the edge stays at ALPHA_REF but is spread over about
+    // one pixel, so the MSAA samples smooth it (the material has alphaToCoverage on; alpha 1 = full coverage)
+    covA = clamp((t.a - ALPHA_REF) / max(fwidth(t.a), 1e-4) + 0.5, 0.0, 1.0);
+    if (covA <= 0.0) discard;
+  } else if (t.a < ALPHA_REF) {
+    // half a step below the reference so that 8-bit alpha 0xB0 passes exactly
+    discard;
+  }
 #endif
 #ifdef CASTER_ALPHA_TEST
   // XE_OPACITY with amount < 255 is blended in the main pass, but the caster state tests 0xB0 on the texture alpha too
@@ -267,6 +276,9 @@ void main() {
   float a = t.a * uAlpha;
 #else
   float a = 1.0;
+#endif
+#ifdef ALPHA_TEST
+  a *= covA;
 #endif
   fragColor = vec4(c, a);
 }

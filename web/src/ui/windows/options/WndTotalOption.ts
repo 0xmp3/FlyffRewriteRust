@@ -13,6 +13,7 @@ import { WBS_CHILD, WBS_NODRAWFRAME } from '../../layout/styles';
 import { WndNeuz } from '../../wnd/WndNeuz';
 import { EARLY_OPTION_PAGES, EarlyOptionPage } from './EarlyOptionPages';
 import type { OptionsWindowPorts } from './ports';
+import { WndOptGraphics } from './WndOptGraphics';
 import { WndOptionGame } from './WndOptionGame';
 import { WndOptVideo } from './WndOptVideo';
 
@@ -27,6 +28,7 @@ export class WndTotalOption extends WndNeuz {
   #tab: TabCtrl | null = null;
   #video: WndOptVideo | null = null;
   #game: WndOptionGame | null = null;
+  #graphics: WndOptGraphics | null = null;
 
   constructor(deps: TotalOptionDeps) {
     super();
@@ -58,6 +60,7 @@ export class WndTotalOption extends WndNeuz {
         page.initialize(tab, WBS_CHILD | WBS_NODRAWFRAME);
         tab.insertItem(i, { text: this.#deps.getText(tid), page });
       });
+      this.#addGraphics(tab, pages.length);
       tab.setCurSel(0);
     } else if (tab) {
       this.#tab = tab;
@@ -69,8 +72,21 @@ export class WndTotalOption extends WndNeuz {
       this.#game = game;
       tab.insertItem(0, { text: this.#deps.getText(TID_TOOLTIP_OPT_VIDEOAUDIO), page: video });
       tab.insertItem(1, { text: this.#deps.getText(TID_TOOLTIP_OPT_GAME), page: game });
+      this.#addGraphics(tab, 2);
       tab.setCurSel(0);
     }
     this.moveParentCenter();
+  }
+
+  get graphicsPage(): WndOptGraphics | null {
+    return this.#graphics;
+  }
+
+  /** The custom "Graphics" tab after the original ones (`WndOptGraphics`, `notes/graphics.md`). */
+  #addGraphics(tab: TabCtrl, index: number): void {
+    const page = new WndOptGraphics(this.#deps.ports);
+    page.initialize(tab, WBS_CHILD | WBS_NODRAWFRAME);
+    tab.insertItem(index, { text: 'Graphics', page });
+    this.#graphics = page;
   }
 }

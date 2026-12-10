@@ -8,6 +8,7 @@ import type { UiApi as UiPort } from '../game/ports';
 import { WINDOW_CATALOG } from './catalog';
 import type { UiHost } from './host';
 import { LayoutRegistry } from './layout/registry';
+import { GRAPHICS_LAYOUT } from './windows/options/WndOptGraphics';
 import { UiAtlases } from './skin/atlas';
 import { SkinBaker } from './skin/baker';
 import { createBrowserDecoder, UiImageCache } from './skin/images';
@@ -625,6 +626,8 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
   });
   const help = new HelpWindowsService({ wm });
+  // the custom Graphics tab of the options window has a code layout (no resdata block)
+  registry.addCodeLayout(GRAPHICS_LAYOUT);
   const optionsWindow = new OptionsWindowsService({
     wm,
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
