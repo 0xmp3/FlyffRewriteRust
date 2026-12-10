@@ -70,12 +70,18 @@ uniform vec3 uAmb;
 uniform vec3 uAmbRender;
 uniform vec3 uLightDir;
 uniform vec2 uFogRange;
+// custom sky lighting (env/skyTint.ts; modelShader.ts has the same rule): 0 = the 2006 ambient
+uniform float uSkyLight;
+uniform vec3 uSkyTint;
+uniform vec3 uGroundTint;
 
 in vec3 position;
 in vec3 normal;
 
 out vec2 vCell;
 out vec3 vLight;
+out vec3 vSkyHemi;
+out float vSkyShare;
 out float vFog;
 out vec3 vShadow;
 out float vDist;
@@ -88,7 +94,13 @@ void main() {
   // land-local cell coordinate (three.js z is mirrored)
   vCell = vec2(position.x, -position.z) / uMpu;
   float ndl = max(0.0, dot(normal, -uLightDir));
-  vLight = clamp(uAmb + uAmbRender + uDif * ndl, 0.0, 1.0);
+  vec3 amb = uAmb + uAmbRender;
+  vec3 lit = amb + uDif * ndl;
+  vLight = clamp(lit, 0.0, 1.0);
+  // sky lighting: the tint and the ambient's share of the vertex light (modelShader.ts skyLit); the fragment adds the
+  // light map's shade and applies it to the composite
+  vSkyShare = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
+  vSkyHemi = mix(uGroundTint, uSkyTint, clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
   float dist = length(mv.xyz);
   vDist = dist;
   vFog = clamp((uFogRange.y - dist) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
@@ -131,6 +143,9 @@ uniform sampler2D uDetailMap;
 
 in vec2 vCell;
 in vec3 vLight;
+in vec3 vSkyHemi;
+in float vSkyShare;
+uniform float uSkyLight;
 in float vFog;
 in vec3 vShadow;
 in float vDist;
@@ -186,6 +201,12 @@ void main() {
   }
   // the same factor in every pass, so the multi-pass composite is scaled as a whole; before the shadow and the fog
   S *= detail;
+  if (uSkyLight > 0.0) {
+    // custom sky lighting: the shade (the vertex light's ambient share, or the light map darker than its neutral 0.5)
+    // takes the sky's tint; the same factor in every pass, like the detail
+    float lmShade = clamp(1.0 - 2.0 * dot(lm, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    S *= mix(vec3(1.0), vSkyHemi, max(vSkyShare, lmShade));
+  }
   // the shadow stage MODULATEs the colour of every pass before the vertex fog; the divisor is the THIRD texture coordinate and a point
   // behind the light camera (divisor <= 0) gets no shadow; the map is stored bottom-up, D3D's v = 0 is its top row
   if (uShadowOn > 0.5 && vShadow.z > 0.0) {

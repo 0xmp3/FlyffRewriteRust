@@ -236,6 +236,8 @@ export class RenderDevice {
 
   private readonly probeOptions: ProbeOptions;
   private target: WebGLRenderTarget | null = null;
+  /** Custom soft particles: the copy of the frame's depth the effects read (`copySceneDepth`), made on first use. */
+  private depthCopy: WebGLRenderTarget | null = null;
   private readonly rampScene = new Scene();
   private readonly rampCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly rampMaterial: RawShaderMaterial;
@@ -330,6 +332,7 @@ export class RenderDevice {
       this.isLost = false;
       this.contextRestored++;
       this.target = null;
+      this.depthCopy = null;
       // the new context starts without the extensions: enable them again and update `caps` in place
       Object.assign(this.caps, probeCaps(this.gl, this.probeOptions));
       this.gpuTimer = this.makeTimer();
@@ -385,13 +388,19 @@ export class RenderDevice {
     if (this.target) {
       this.target.setSize(this.bufferWidth, this.bufferHeight);
     }
+    this.depthCopy?.setSize(this.bufferWidth, this.bufferHeight);
+  }
+
+  /** The frame target carries a depth texture: the ink lines (outline mode "all") or soft particles read it. */
+  private static wantsDepthTexture(o: RenderOptions): boolean {
+    return o.outlineMode === 2 || o.softParticles;
   }
 
   /** Applies new options (ramp, DPR cap, MSAA). */
   setOptions(options: RenderOptions): void {
     const msaaChanged =
       options.msaa !== this.options.msaa ||
-      (options.outlineMode === 2) !== (this.options.outlineMode === 2);
+      RenderDevice.wantsDepthTexture(options) !== RenderDevice.wantsDepthTexture(this.options);
     this.options = options;
     this.setRamp(options.gamma, options.bright, options.contrast);
     this.resize(this.cssW, this.cssH);
@@ -435,8 +444,9 @@ export class RenderDevice {
         stencilBuffer: false,
         generateMipmaps: false,
         samples: this.options.msaa,
-        // custom ink lines (outline mode "all") read the frame's depth in the final blit; otherwise a plain depth buffer
-        ...(this.options.outlineMode === 2
+        // custom ink lines (outline mode "all") read the frame's depth in the final blit, soft particles a copy of it
+        // (`copySceneDepth`); otherwise a plain depth buffer
+        ...(RenderDevice.wantsDepthTexture(this.options)
           ? {
               depthTexture: new DepthTexture(this.bufferWidth, this.bufferHeight, UnsignedIntType),
             }
@@ -570,6 +580,34 @@ export class RenderDevice {
     return this.renderer.info.render.triangles;
   }
 
+  /**
+   * Custom soft particles: copies the frame's depth so far (the solid world) into a texture of its own, which the effects
+   * can read while they draw into the frame (reading the frame's own depth attachment would be a feedback loop). One
+   * depth blit, no draw call; with MSAA three.js has resolved the depth into the target's depth texture after each
+   * `render`. `null` when the switch is off or the target has no depth texture.
+   */
+  copySceneDepth(): DepthTexture | null {
+    if (!this.options.softParticles) return null;
+    const src = this.ensureTarget().depthTexture;
+    if (!src) return null;
+    if (!this.depthCopy) {
+      this.depthCopy = new WebGLRenderTarget(this.bufferWidth, this.bufferHeight, {
+        format: RGBAFormat,
+        type: UnsignedByteType,
+        depthBuffer: true,
+        stencilBuffer: false,
+        generateMipmaps: false,
+        // the same format as the frame's (UnsignedIntType = DEPTH_COMPONENT24): a depth blit needs equal formats
+        depthTexture: new DepthTexture(this.bufferWidth, this.bufferHeight, UnsignedIntType),
+      });
+      this.renderer.initRenderTarget(this.depthCopy);
+    }
+    const dst = this.depthCopy.depthTexture;
+    if (!dst) return null;
+    this.renderer.copyTextureToTexture(src, dst);
+    return dst;
+  }
+
   /** The camera's near and far planes, for the ink lines of the final blit (outline mode "all"). */
   setInkCamera(near: number, far: number): void {
     (this.rampMaterial.uniforms['uNearFar']?.value as Vector2 | undefined)?.set(near, far);
@@ -637,6 +675,7 @@ export class RenderDevice {
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
     this.target?.dispose();
+    this.depthCopy?.dispose();
     this.lutTexture.dispose();
     this.rampMaterial.dispose();
     this.renderer.dispose();

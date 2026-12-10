@@ -103,6 +103,7 @@ import type { RideAssets } from './movers/rides';
 import { TerrainTexturePool } from './terrain/terrainTexturePool';
 import type { WorldAssets } from './world/ports';
 import { WorldScene, type StaticSfxSink, type WorldGate } from './world/WorldScene';
+import { setSoftDepth } from './sfx/softParticles';
 
 /** What the world's movers need from the game (WP-REND-12; `app/renderHost.ts` supplies it). */
 export interface MoverAssets {
@@ -448,6 +449,15 @@ export class WorldRenderer implements WorldRendererApi {
     // pass 5 (mouse-over highlight) and pass 8 (blob shadows); empty layers cost no draw call
     this.passes.register(scenePass('highlight', 'highlight', false));
     this.passes.register(scenePass('blobShadows', 'shadow', false));
+    // custom soft particles: the solid world's depth for the effects that follow (one blit; nothing when off)
+    this.passes.register({
+      name: 'depthCopy',
+      enabled: true,
+      render: (ctx) => {
+        const cam = ctx.camera.camera;
+        setSoftDepth(ctx.device.copySceneDepth(), cam.near, cam.far);
+      },
+    });
   }
 
   // ---- accessors ----------------------------------------------------------------------------------------

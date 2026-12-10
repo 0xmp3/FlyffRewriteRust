@@ -53,6 +53,20 @@ uniform vec3 uSkinAmb;
 uniform vec3 uLightDir;
 uniform vec2 uFogRange;
 uniform float uNight;
+// custom sky lighting (graphics switch skyLighting, env/skyTint.ts): the shade takes the sky's tint from above and the
+// ground's from below. The 2006 light is clamped at 1 (ambient + sun pass it on most lit faces), so the tint goes on the
+// clamped light, weighted by the ambient's share of it: full on the shaded side, a little in the sun; not clamped again
+// (the fragment multiplies the texture by it, so a channel above 1 still shows). 0 = the 2006 light.
+uniform float uSkyLight;
+uniform vec3 uSkyTint;
+uniform vec3 uGroundTint;
+vec3 skyLit(vec3 lit, vec3 amb, float upY) {
+  vec3 c = clamp(lit, 0.0, 1.0);
+  if (uSkyLight <= 0.0) return c;
+  float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
+  vec3 hemi = mix(uGroundTint, uSkyTint, clamp(upY * 0.5 + 0.5, 0.0, 1.0));
+  return c * mix(vec3(1.0), hemi, share);
+}
 #ifdef SHADOW_RECV
 // the projected shadow map (Plan/41 13.2): THREE-space world position -> (x', y', divisor), per vertex like the fixed-function unit
 uniform mat4 uShadowMatrix;
@@ -191,16 +205,17 @@ void main() {
   // original's unit light vector in model space (world = scale x rotation, uniform scale)
   vec3 nWorld = (mat3(modelMatrix) * nrm) / length(modelMatrix[0].xyz);
   float ndl = max(0.0, dot(nWorld, -uLightDir));
-  vColor = min(ndl * uDif + uSkinAmb, vec3(1.0));
+  vColor = skyLit(ndl * uDif + uSkinAmb, uSkinAmb, normalize(nWorld).y);
   #else
   vec3 lightView = mat3(viewMatrix) * uLightDir;
   vec3 nView = normalMatrix * nrm;
   #ifdef GEO_SKINNED
   float ndl = max(0.0, dot(normalize(nView), -lightView));
-  vColor = min(ndl * uDif + uSkinAmb, vec3(1.0));
+  // the world height of the view normal: column 1 of the view rotation (as the editor cut)
+  vColor = skyLit(ndl * uDif + uSkinAmb, uSkinAmb, dot(normalize(nView), mat3(viewMatrix)[1]));
   #else
   float ndl = max(0.0, dot(nView, -lightView));
-  vColor = clamp(uAmb + uAmbRender + uDif * ndl, 0.0, 1.0);
+  vColor = skyLit(uAmb + uAmbRender + uDif * ndl, uAmb + uAmbRender, dot(normalize(nView), mat3(viewMatrix)[1]));
   #endif
   #endif
   #ifdef HAIR

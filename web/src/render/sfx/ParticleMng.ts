@@ -39,6 +39,7 @@ import {
 } from 'three';
 import type { RenderPass } from '../passes';
 import { releaseSlotGeometry } from './slotGeometry';
+import { SOFT_DISTANCE, SOFT_GLSL, SOFT_UNIFORMS } from './softParticles';
 
 export const MAX_PARTICLE_TYPES = 200;
 export const TYPE_CAPACITY = 8192;
@@ -411,9 +412,11 @@ uniform sampler2D uMap;
 in vec2 vUv;
 in vec3 vColor;
 layout(location = 0) out highp vec4 fragColor;
+${SOFT_GLSL}
 void main() {
   vec4 t = texture(uMap, vUv);
-  fragColor = vec4(t.rgb * vColor, 1.0);
+  // additive (One, One): custom soft particles fade the colour itself; 1.0 when off. Particles are small: half the distance
+  fragColor = vec4(t.rgb * vColor * softFade(${(SOFT_DISTANCE / 2).toFixed(2)}), 1.0);
 }
 `;
 
@@ -485,7 +488,7 @@ export class ParticleRenderer {
       glslVersion: GLSL3,
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { uMap: { value: null }, uSize: { value: [0.3, 0] } },
+      uniforms: { uMap: { value: null }, uSize: { value: [0.3, 0] }, ...SOFT_UNIFORMS },
       side: DoubleSide,
       transparent: true,
       blending: CustomBlending,

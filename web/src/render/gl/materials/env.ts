@@ -30,6 +30,9 @@ export interface EnvLight {
   readonly dirThree: readonly [number, number, number];
   /** `hour >= 21 || hour <= 6`: light objects are drawn. */
   readonly night: boolean;
+  /** Sky lighting (custom, `env/skyTint.ts`): the ambient's tint from above and from below; white when absent. */
+  readonly skyTint?: RGB;
+  readonly groundTint?: RGB;
 }
 
 /** Noon (12:00:00) of the default outdoor light table (Plan/41 section 8.2 case 3): `T[10]` boosted. */
@@ -86,6 +89,12 @@ export interface EnvUniforms {
   readonly uWind: Uniform<number>;
   /** Seconds, wrapped at 200 pi (every sway frequency has two decimals, so the wrap is seamless). */
   readonly uTime: Uniform<number>;
+  /** `1` when the ambient takes the sky's and the ground's tint (`RenderOptions.skyLighting`), else `0`: the 2006 grey. */
+  readonly uSkyLight: Uniform<number>;
+  /** The ambient's tint from above (luminance 1; `env/skyTint.ts`). */
+  readonly uSkyTint: Uniform<Vector3>;
+  /** The ambient's tint from below (luminance 1). */
+  readonly uGroundTint: Uniform<Vector3>;
   /** Ink outline width in frame pixels (`outlines.ts`; only the outline twins read it). */
   readonly uOutline: Uniform<number>;
   /** The frame's size in pixels (the outline width is in pixels). */
@@ -131,6 +140,9 @@ export function createEnvUniforms(env: EnvLight = DEFAULT_ENV): EnvUniforms {
     uSoftShadow: { value: 0 },
     uWind: { value: 0 },
     uTime: { value: 0 },
+    uSkyLight: { value: 0 },
+    uSkyTint: { value: new Vector3(1, 1, 1) },
+    uGroundTint: { value: new Vector3(1, 1, 1) },
     uOutline: { value: 0 },
     uViewport: { value: new Vector2(1, 1) },
     uShadowMatrix: { value: new Matrix4() },
@@ -150,6 +162,10 @@ export function applyEnv(u: EnvUniforms, env: EnvLight): void {
   u.uFogColor.value.set(env.fogColor[0], env.fogColor[1], env.fogColor[2]);
   u.uFogRange.value.set(env.fogStart, env.fogEnd);
   u.uNight.value = env.night ? 1 : 0;
+  const sky = env.skyTint ?? [1, 1, 1];
+  const ground = env.groundTint ?? [1, 1, 1];
+  u.uSkyTint.value.set(sky[0], sky[1], sky[2]);
+  u.uGroundTint.value.set(ground[0], ground[1], ground[2]);
 }
 
 /** The uniforms as a plain `uniforms` map entry set (shared by reference). */

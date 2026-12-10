@@ -32,6 +32,7 @@ import {
   type Texture,
 } from 'three';
 import type { RenderPass } from '../passes';
+import { SOFT_DISTANCE, SOFT_GLSL, SOFT_UNIFORMS } from './softParticles';
 
 export const MAX_RIBBONS = 32;
 export const MAX_NODES = 512;
@@ -214,9 +215,10 @@ uniform sampler2D uMap;
 in vec2 vUv;
 in float vAlpha;
 layout(location = 0) out highp vec4 fragColor;
+${SOFT_GLSL}
 void main() {
   vec4 t = texture(uMap, vUv);
-  fragColor = vec4(t.rgb, t.a * vAlpha);
+  fragColor = vec4(t.rgb, t.a * vAlpha * softFade(${SOFT_DISTANCE.toFixed(2)}));
 }
 `;
 
@@ -305,7 +307,7 @@ export class TailRenderer {
       glslVersion: GLSL3,
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { uMap: { value: null } },
+      uniforms: { uMap: { value: null }, ...SOFT_UNIFORMS },
       side: DoubleSide,
       transparent: true,
       blending: CustomBlending,

@@ -102,10 +102,12 @@ export class MaterialFactory {
     rimLevel: number;
     softShadows: boolean;
     windSway: boolean;
+    skyLighting: boolean;
   }): void {
     this.env.uA2C.value = o.alphaToCoverage && o.msaa > 0 ? 1 : 0;
     this.env.uRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
     this.env.uSoftShadow.value = o.softShadows ? 1 : 0;
+    this.env.uSkyLight.value = o.skyLighting ? 1 : 0;
     this.env.uWind.value = o.windSway ? 1 : 0;
     this.env.uDetailOn.value = o.detailTexture ? 1 : 0;
     if (o.detailTexture) this.env.uDetailMap.value ??= detailTexture();

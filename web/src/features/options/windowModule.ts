@@ -120,6 +120,8 @@ export const optionsWindowModule: FeatureModule = {
           softShadows: o.render.softShadows,
           windSway: o.render.windSway,
           outlineMode: o.render.outlineMode,
+          skyLighting: o.render.skyLighting,
+          softParticles: o.render.softParticles,
         },
       };
     };
@@ -199,16 +201,19 @@ export const optionsWindowModule: FeatureModule = {
           case 'rimLevel':
             setRender({ ...r, rimLevel: Math.min(10, Math.max(0, Math.round(Number(value)))) });
             return;
+          case 'outlineMode':
+            setRender({ ...r, outlineMode: value === 2 ? 2 : value === 1 ? 1 : 0 });
+            return;
+          // the check boxes (session 53's outline case sat above these and swallowed them: fixed in session 54)
           case 'trilinearFiltering':
           case 'alphaToCoverage':
           case 'fxaa':
           case 'detailTexture':
           case 'rimLight':
           case 'softShadows':
-          case 'outlineMode':
-            setRender({ ...r, outlineMode: value === 2 ? 2 : value === 1 ? 1 : 0 });
-            return;
           case 'windSway':
+          case 'skyLighting':
+          case 'softParticles':
             setRender({ ...r, [name]: value === true });
         }
       },
