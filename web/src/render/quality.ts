@@ -52,6 +52,11 @@ export interface RenderOptions {
   detailTexture: boolean;
   /** A soft edge light on characters and monsters, coloured by the light of the hour. */
   rimLight: boolean;
+  /**
+   * The rim light's strength, a slider step 0..10 (`rimStrength`). The player's own taste, like gamma: a preset keeps it
+   * (not in `PRESET_FIELDS`).
+   */
+  rimLevel: number;
   /** The projected shadow (shadow option 0/1) read with a soft edge and tinted by the ambient light of the hour. */
   softShadows: boolean;
   /** Trees and plants sway in the wind (render only: picking and collision unchanged). */
@@ -59,6 +64,18 @@ export interface RenderOptions {
   renderInterpolation: boolean;
   poseLod: boolean;
   vramBudgetMb: number;
+}
+
+/** The default step of the rim strength slider: 0.46 (session 53 built 0.3; the user, 2026-12-11: "a little stronger"). */
+export const RIM_LEVEL_DEFAULT = 4;
+
+/** The rim light's strength of a slider step: 0.1 at step 0 up to 1.0 at step 10. */
+export function rimStrength(level: number): number {
+  const step = Math.min(
+    10,
+    Math.max(0, Math.round(Number.isFinite(level) ? level : RIM_LEVEL_DEFAULT)),
+  );
+  return 0.1 + 0.09 * step;
 }
 
 /** The Medium tier = the original defaults (Plan/41 section 23.2). */
@@ -88,6 +105,7 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   fxaa: false,
   detailTexture: false,
   rimLight: false,
+  rimLevel: RIM_LEVEL_DEFAULT,
   softShadows: false,
   windSway: false,
   renderInterpolation: true,

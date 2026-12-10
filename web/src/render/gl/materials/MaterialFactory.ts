@@ -10,6 +10,7 @@
 // effective culling equals D3D's regardless of the determinant. Instanced draws keep their own matrix (identity
 // for the InstancedMesh), hence `FrontSide`.
 
+import { rimStrength } from '../../quality';
 import { detailTexture } from '../../terrain/detailNoise';
 import {
   BackSide,
@@ -32,9 +33,6 @@ import { LAYER } from '../../layers';
 import { createEnvUniforms, DEFAULT_ENV, type EnvLight, type EnvUniforms, applyEnv } from './env';
 import { Geo, keyString, type MaterialKey } from './key';
 import { editorCut, modelShader } from './modelShader';
-
-/** The rim light's strength (`notes/graphics.md` 2a: start a little under what looks right). */
-export const RIM_STRENGTH = 0.3;
 
 export interface MaterialFactoryDeps {
   /** The texture of untextured blocks and failed textures (the shared white). */
@@ -101,11 +99,12 @@ export class MaterialFactory {
     msaa: number;
     detailTexture: boolean;
     rimLight: boolean;
+    rimLevel: number;
     softShadows: boolean;
     windSway: boolean;
   }): void {
     this.env.uA2C.value = o.alphaToCoverage && o.msaa > 0 ? 1 : 0;
-    this.env.uRim.value = o.rimLight ? RIM_STRENGTH : 0;
+    this.env.uRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
     this.env.uSoftShadow.value = o.softShadows ? 1 : 0;
     this.env.uWind.value = o.windSway ? 1 : 0;
     this.env.uDetailOn.value = o.detailTexture ? 1 : 0;
