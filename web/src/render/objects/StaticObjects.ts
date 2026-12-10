@@ -95,6 +95,13 @@ export interface StaticDeps {
    * `shadow` to the casters (`LAYER.casterOther`); the option joins the compaction key so that a switch recompacts.
    */
   readonly shadowOption?: () => 0 | 1 | 2;
+  /**
+   * Before v14 EVERY opaque static object received the projected shadow (World3D.cpp: one `SetStateShadowMap` for the whole OT_OBJ
+   * loop, v5 and V15's `#else`); the reach rule of `shadows/receivers.ts` is V14's `__BS_FIX_SHADOW_ONOBJECT`. `true` = the old rule:
+   * the instanced materials carry the receiver permutation themselves (the shared `uShadowOn` switches it with the map), so no object
+   * leaves its group for it. Absent = the V14 reach rule.
+   */
+  readonly allReceivers?: boolean;
   readonly log?: (message: string) => void;
 }
 
@@ -493,6 +500,8 @@ export class StaticObjects {
             amount: sub.amount,
             light: obj.light,
             skinned: false,
+            // before v14 every opaque static object receives (`allReceivers`); the sampling follows `uShadowOn`
+            shadowRecv: this.deps.allReceivers === true,
           });
           const key: MaterialKey = { ...derived.key, instanced: true };
           const g = new InstancedBufferGeometry();
@@ -963,7 +972,8 @@ export class StaticObjects {
           ),
         );
         if (!rec.instanced) {
-          this.drawIndividually(rec, o, lod);
+          // before v14 a rigid non-instanceable object (node animation) receives too; skinned blocks never do (`deriveMaterial`)
+          this.drawIndividually(rec, o, lod, this.deps.allReceivers === true && this.receiving);
           drawn++;
           continue;
         }
@@ -981,7 +991,7 @@ export class StaticObjects {
         }
         // ---- render-env: a rigid, opaque object within the reach of the player receives the shadow: it leaves its group for an individual
         // instance with the receiver key (the path the fading objects take); until that instance can draw, the group still draws it
-        if (player && this.isReceiver(rec, o, player)) {
+        if (player && this.deps.allReceivers !== true && this.isReceiver(rec, o, player)) {
           const inst = this.drawIndividually(rec, o, lod, true);
           if (inst?.drawable === true) {
             receivers++;

@@ -117,6 +117,8 @@ export class WorldScene {
       mpu: d.mpu,
       ...(deps.decor ? { decor: deps.decor } : {}),
       ...(deps.shadowOption ? { shadowOption: deps.shadowOption } : {}),
+      // the projected shadow on every opaque object before v14 (`__BS_FIX_SHADOW_ONOBJECT` added the reach rule in V14)
+      allReceivers: (deps.gameVersion ?? 15) < 14,
       ...(deps.log ? { log: deps.log } : {}),
     });
     this.terrain = new Terrain({

@@ -1,6 +1,7 @@
 // Which static objects receive the projected shadow (Plan/41 section 13.2, WP-REND-30; World3D.cpp:880-980 `RenderObject`,
 // Obj.cpp:770-830 `GetRadius` / `IsRangeObj`): the terrain always receives (a uniform branch in the splat shader); of the static
-// objects (OT_OBJ, rigid blocks, fully opaque) only those close to the active mover do:
+// objects (OT_OBJ, rigid blocks, fully opaque) only those close to the active mover do, FROM V14 (`__BS_FIX_SHADOW_ONOBJECT`; before
+// it every opaque OT_OBJ received, v5 and V15's `#else`: `StaticDeps.allReceivers`, set for game versions below 14):
 //
 //   r        = (|dx| + |dy| + |dz|) / 6 * scale.x           of the MODEL box (`CObj::GetRadius`)
 //   range    = 0.8 + 0.8 r + 1.0                            `IsRangeObj(vDest, 1.0)`: the pivot of the object within `range` of the player
