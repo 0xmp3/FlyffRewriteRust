@@ -15,7 +15,9 @@ import type { DdsMeta } from '../../gen/formats';
 import { Prio } from '../../workers/priority';
 import type { DeviceCaps } from './caps';
 import {
+  applyFilterState,
   blobLevelData,
+  filterStateOf,
   planBitmapUpload,
   planDdsUpload,
   planSfxUpload,
@@ -28,6 +30,7 @@ import {
   uploadSolidTexture,
 } from './dds';
 import { quantizeRgba5551 } from './sfxQuantize';
+import { GL } from './glConsts';
 import { SAMPLER_PRESETS, type SamplerPresetName } from './samplers';
 import { view } from '../../wasm/decoders';
 import { type GpuAccounting, type UploadQueue } from './uploadQueue';
@@ -100,8 +103,8 @@ export interface TextureCacheDeps {
   readonly loader: TextureLoader;
   readonly uploads: UploadQueue;
   readonly accounting: GpuAccounting;
-  /** Read at plan time (RenderOptions.fullMips / anisotropy). */
-  readonly options?: () => { fullMips: boolean; anisotropy: number };
+  /** Read at plan time and by `applyFilters` (RenderOptions.trilinearFiltering / anisotropy). */
+  readonly options?: () => { trilinear: boolean; anisotropy: number };
   /** Called ONCE per path that cannot be shown (missing file, decode failure, upload failure). */
   readonly onMissing?: (path: string, reason: string) => void;
   /** `gl.getError()` after every upload (tests). */
@@ -171,13 +174,39 @@ export class TextureCache {
   constructor(private readonly deps: TextureCacheDeps) {}
 
   private planOptions(): PlanOptions {
-    const o = this.deps.options?.() ?? { fullMips: false, anisotropy: 1 };
+    const o = this.deps.options?.() ?? { trilinear: false, anisotropy: 1 };
     return {
       s3tc: this.deps.caps.s3tc,
-      fullMips: o.fullMips,
+      trilinear: o.trilinear,
       anisotropy: o.anisotropy,
       maxAnisotropy: this.deps.caps.maxAnisotropy,
     };
+  }
+
+  /**
+   * Re-applies the live sampler state (trilinear filtering, anisotropy) to every resident texture: the graphics switches
+   * act at once, without a re-upload (`filterStateOf`). SFX textures keep anisotropy 1 like their plan.
+   */
+  applyFilters(): void {
+    if (this.lost) return;
+    const gl = this.deps.renderer.getContext();
+    const state = this.deps.renderer.state;
+    const o = this.planOptions();
+    for (const e of this.entries.values()) {
+      if (e.state !== 'ready' || e.gl === null || e.plan === null) continue;
+      const spec = SAMPLER_PRESETS[e.preset];
+      const fs = filterStateOf(spec, e.plan.levels.length, e.sfx ? { ...o, anisotropy: 1 } : o);
+      if (
+        fs.minFilter === e.plan.minFilter &&
+        fs.maxLevel === e.plan.maxLevel &&
+        fs.anisotropy === e.plan.anisotropy
+      )
+        continue;
+      state.bindTexture(GL.TEXTURE_2D, e.gl);
+      applyFilterState(gl, GL.TEXTURE_2D, fs, this.deps.caps.anisotropyParam);
+      e.plan = { ...e.plan, ...fs };
+    }
+    state.unbindTexture();
   }
 
   /** The shared white texture of untextured models and failed textures. */

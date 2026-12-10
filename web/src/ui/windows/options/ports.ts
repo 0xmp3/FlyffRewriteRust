@@ -78,7 +78,26 @@ export interface OptionsWindowView {
   readonly autoPk: boolean | null;
   /** `EQUIP_DENIAL_MODE` is NOT set (others may view the equipment). */
   readonly allowInspect: boolean;
+  // ---- Graphics (custom tab, `WndOptGraphics`) ----
+  readonly graphics: GraphicsView;
 }
+
+/** The custom graphics upgrades (`notes/graphics.md`) and the preset they match. */
+export interface GraphicsView {
+  /** The preset the quality fields match (`matchingTier`), `custom` when none. */
+  readonly tier: 'low' | 'medium' | 'high' | 'custom';
+  readonly trilinearFiltering: boolean;
+  readonly anisotropy: 1 | 4 | 8 | 16;
+  /** MSAA 4x on. */
+  readonly msaa: boolean;
+  readonly alphaToCoverage: boolean;
+  readonly fxaa: boolean;
+  readonly detailTexture: boolean;
+}
+
+/** A switch of the Graphics tab. */
+export type GraphicsSwitch =
+  'trilinearFiltering' | 'anisotropy' | 'msaa' | 'alphaToCoverage' | 'fxaa' | 'detailTexture';
 
 /** A writable option of the store; the path of `setOptionByPath` (`render.nameSelf`, `game.privacy.trade`, ...). */
 export type OptionPath = string;
@@ -98,6 +117,10 @@ export interface OptionsWindowPorts {
   setAllowInspect(allow: boolean): void;
   /** Enters or leaves the browser's full screen (must run inside the click). */
   setFullscreen(on: boolean): void;
+  /** Graphics tab: the quality fields of a preset (the player's other options kept). */
+  setGraphicsPreset(tier: 'low' | 'medium' | 'high'): void;
+  /** Graphics tab: one switch (`anisotropy` takes 1/4/8/16, `msaa` a boolean). */
+  setGraphics(name: GraphicsSwitch, value: boolean | number): void;
 }
 
 const NULL_VIEW: OptionsWindowView = {
@@ -150,6 +173,15 @@ const NULL_VIEW: OptionsWindowView = {
   acceptPvp: true,
   autoPk: null,
   allowInspect: true,
+  graphics: {
+    tier: 'medium',
+    trilinearFiltering: false,
+    anisotropy: 1,
+    msaa: false,
+    alphaToCoverage: false,
+    fxaa: false,
+    detailTexture: false,
+  },
 };
 
 export const NULL_OPTIONS_PORTS: OptionsWindowPorts = {
@@ -161,4 +193,6 @@ export const NULL_OPTIONS_PORTS: OptionsWindowPorts = {
   setAutoPk: () => undefined,
   setAllowInspect: () => undefined,
   setFullscreen: () => undefined,
+  setGraphicsPreset: () => undefined,
+  setGraphics: () => undefined,
 };

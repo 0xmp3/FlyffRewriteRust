@@ -24,8 +24,8 @@ export class TextureUploadError extends Error {
 export interface PlanOptions {
   /** `WEBGL_compressed_texture_s3tc` is available (BC packs can be uploaded as they are). */
   readonly s3tc: boolean;
-  /** Upload the whole chain instead of the preset's `TEXTURE_MAX_LEVEL` (RenderOptions.fullMips). */
-  readonly fullMips: boolean;
+  /** `RenderOptions.trilinearFiltering` (custom): trilinear and the whole chain active on the capped presets (`world`). */
+  readonly trilinear: boolean;
   /** Requested anisotropy (1 = off) and the device maximum. */
   readonly anisotropy: number;
   readonly maxAnisotropy: number;
@@ -33,10 +33,61 @@ export interface PlanOptions {
 
 export const DEFAULT_PLAN_OPTIONS: PlanOptions = {
   s3tc: true,
-  fullMips: false,
+  trilinear: false,
   anisotropy: 1,
   maxAnisotropy: 1,
 };
+
+/** The sampler state of a texture that can change after the upload (the graphics switches act live). */
+export interface FilterState {
+  readonly minFilter: number;
+  /** `TEXTURE_MAX_LEVEL`. */
+  readonly maxLevel: number;
+  readonly anisotropy: number;
+}
+
+/**
+ * The live sampler state of a texture of `levelCount` uploaded levels. Off (`trilinear: false`) this is the original:
+ * the preset's filter and `TEXTURE_MAX_LEVEL` (3 for `world`, KEEP-QUIRK: D3DX made 4 levels, POINT mip filter).
+ * On, a capped preset gets trilinear filtering and its whole uploaded chain. The levels beyond the cap are always
+ * uploaded (well under 1 % more memory), so the switch needs no re-upload.
+ */
+export function filterStateOf(
+  spec: SamplerSpec,
+  levelCount: number,
+  o: Pick<PlanOptions, 'trilinear' | 'anisotropy' | 'maxAnisotropy'>,
+): FilterState {
+  if (levelCount <= 1) return { minFilter: withoutMips(spec.min), maxLevel: 0, anisotropy: 1 };
+  const sharpen = o.trilinear && isCapped(spec);
+  const capped =
+    typeof spec.maxLevel === 'number' ? Math.min(levelCount - 1, spec.maxLevel) : levelCount - 1;
+  const maxLevel = sharpen ? levelCount - 1 : capped;
+  const minFilter = sharpen
+    ? GL.LINEAR_MIPMAP_LINEAR
+    : maxLevel > 0
+      ? spec.min
+      : withoutMips(spec.min);
+  const anisotropy = usesMips(minFilter) ? Math.max(1, Math.min(o.anisotropy, o.maxAnisotropy)) : 1;
+  return { minFilter, maxLevel, anisotropy };
+}
+
+/** A mipmapped preset whose active chain is capped (`world`): the one the trilinear switch changes. */
+function isCapped(spec: SamplerSpec): boolean {
+  return typeof spec.maxLevel === 'number' && spec.maxLevel > 0 && usesMips(spec.min);
+}
+
+/** Sets a `FilterState` on the texture bound to `target` (`TEXTURE_2D` or `TEXTURE_2D_ARRAY`). */
+export function applyFilterState(
+  gl: WebGL2RenderingContext,
+  target: number,
+  fs: FilterState,
+  anisoParam: number | null,
+): void {
+  gl.texParameteri(target, GL.TEXTURE_MIN_FILTER, fs.minFilter);
+  gl.texParameteri(target, GL.TEXTURE_MAX_LEVEL, fs.maxLevel);
+  // set 1 too: the switch can turn it off again
+  if (anisoParam !== null) gl.texParameterf(target, anisoParam, fs.anisotropy);
+}
 
 /** One level of a plan. */
 export interface PlannedLevel {
@@ -90,9 +141,10 @@ function levelBytes(pixel: GlUpload, w: number, h: number): number {
 }
 
 /** How many of the file's `available` levels a preset uploads. */
-export function levelsToUpload(spec: SamplerSpec, available: number, fullMips: boolean): number {
+export function levelsToUpload(spec: SamplerSpec, available: number): number {
   if (available < 1) return 0;
-  if (spec.maxLevel === 'full' || (fullMips && spec.maxLevel !== 0)) return available;
+  // a capped preset uploads its whole chain too: `filterStateOf` decides how much of it is sampled
+  if (spec.maxLevel === 'full' || isCapped(spec)) return available;
   return Math.min(available, spec.maxLevel + 1);
 }
 
@@ -144,12 +196,6 @@ function formatsOf(pixel: GlUpload): {
   }
 }
 
-/** Filters of a plan: a texture with a single uploaded level never uses a mip filter. */
-function filtersOf(spec: SamplerSpec, levelCount: number): { min: number; mag: number } {
-  const min = levelCount > 1 || !usesMips(spec.min) ? spec.min : withoutMips(spec.min);
-  return { min, mag: spec.mag };
-}
-
 /**
  * Decides how a `DdsMeta` is uploaded (Plan/41 6.1 table): GL formats, the levels, `TEXTURE_MAX_LEVEL`, filters,
  * GPU bytes. Throws `TextureUploadError` for a BC pack without S3TC (the caller must have asked for `dds_bc`),
@@ -175,7 +221,7 @@ export function planDdsUpload(
       );
     }
   }
-  const count = levelsToUpload(spec, faceLevels.length, options.fullMips);
+  const count = levelsToUpload(spec, faceLevels.length);
   const levels: PlannedLevel[] = faceLevels.slice(0, count).map((l, i) => ({
     level: i,
     width: l.w,
@@ -183,8 +229,7 @@ export function planDdsUpload(
     view: l.view,
     bytes: levelBytes(meta.pixel, l.w, l.h),
   }));
-  const filters = filtersOf(spec, levels.length);
-  const aniso = Math.max(1, Math.min(options.anisotropy, options.maxAnisotropy));
+  const fs = filterStateOf(spec, levels.length, options);
   return {
     path: f.path,
     pixel: meta.pixel,
@@ -194,12 +239,12 @@ export function planDdsUpload(
     width: meta.width,
     height: meta.height,
     levels,
-    maxLevel: levels.length - 1,
-    minFilter: filters.min,
-    magFilter: filters.mag,
+    maxLevel: fs.maxLevel,
+    minFilter: fs.minFilter,
+    magFilter: spec.mag,
     wrap: spec.wrap,
     // anisotropy only matters for mipmapped minification
-    anisotropy: usesMips(filters.min) ? aniso : 1,
+    anisotropy: fs.anisotropy,
     generateMips: false,
     fileLevels: faceLevels.length,
     gpuBytes: levels.reduce((n, l) => n + l.bytes, 0),
@@ -220,7 +265,7 @@ export function planSfxUpload(
   }
   const faceLevels = meta.levels.filter((l) => l.face === 0);
   if (faceLevels.length === 0) throw new TextureUploadError('dds pack without levels');
-  const count = levelsToUpload(spec, faceLevels.length, options.fullMips);
+  const count = levelsToUpload(spec, faceLevels.length);
   const levels: PlannedLevel[] = faceLevels.slice(0, count).map((l, i) => ({
     level: i,
     width: l.w,
@@ -228,7 +273,7 @@ export function planSfxUpload(
     view: l.view,
     bytes: l.w * l.h * 2,
   }));
-  const filters = filtersOf(spec, levels.length);
+  const fs = filterStateOf(spec, levels.length, { ...options, anisotropy: 1 });
   return {
     path: 'raw',
     pixel: 'rgba5551',
@@ -238,9 +283,9 @@ export function planSfxUpload(
     width: meta.width,
     height: meta.height,
     levels,
-    maxLevel: levels.length - 1,
-    minFilter: filters.min,
-    magFilter: filters.mag,
+    maxLevel: fs.maxLevel,
+    minFilter: fs.minFilter,
+    magFilter: spec.mag,
     wrap: spec.wrap,
     anisotropy: 1,
     generateMips: false,
@@ -258,15 +303,14 @@ export function planBitmapUpload(
 ): UploadPlan {
   if (!(width > 0 && height > 0)) throw new TextureUploadError('bitmap without size');
   const chain = fullChainLength(width, height);
-  const count = levelsToUpload(spec, chain, options.fullMips);
+  const count = levelsToUpload(spec, chain);
   const levels: PlannedLevel[] = [];
   for (let i = 0; i < count; i++) {
     const w = Math.max(1, width >> i);
     const h = Math.max(1, height >> i);
     levels.push({ level: i, width: w, height: h, view: null, bytes: w * h * 4 });
   }
-  const filters = filtersOf(spec, levels.length);
-  const aniso = Math.max(1, Math.min(options.anisotropy, options.maxAnisotropy));
+  const fs = filterStateOf(spec, levels.length, options);
   return {
     path: 'bitmap',
     pixel: 'bitmap',
@@ -276,11 +320,11 @@ export function planBitmapUpload(
     width,
     height,
     levels,
-    maxLevel: levels.length - 1,
-    minFilter: filters.min,
-    magFilter: filters.mag,
+    maxLevel: fs.maxLevel,
+    minFilter: fs.minFilter,
+    magFilter: spec.mag,
     wrap: spec.wrap,
-    anisotropy: usesMips(filters.min) ? aniso : 1,
+    anisotropy: fs.anisotropy,
     generateMips: levels.length > 1,
     fileLevels: 1,
     gpuBytes: levels.reduce((n, l) => n + l.bytes, 0),

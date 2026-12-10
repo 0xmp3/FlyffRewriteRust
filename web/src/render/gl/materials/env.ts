@@ -69,6 +69,15 @@ export interface EnvUniforms {
   readonly uCaster: Uniform<number>;
   /** `1` when receivers sample the map (option 0/1 with a map, an active mover, not in the mini room), else `0`. */
   readonly uShadowOn: Uniform<number>;
+  /**
+   * `1` when cut-out materials spread their alpha-test edge over one pixel for alpha-to-coverage (the custom
+   * `RenderOptions.alphaToCoverage` switch with MSAA on), else `0`: the original hard test.
+   */
+  readonly uA2C: Uniform<number>;
+  /** `1` when the ground gets the custom detail texture (`RenderOptions.detailTexture`), else `0`. */
+  readonly uDetailOn: Uniform<number>;
+  /** The detail texture (`terrain/detailNoise.ts`), `null` until the switch is first turned on. */
+  readonly uDetailMap: Uniform<Texture | null>;
   /** `transpose(T) * diag(1, 1, -1, 1)` of `shadows/lightCamera.ts`: THREE-space world position -> (x', y', divisor). */
   readonly uShadowMatrix: Uniform<Matrix4>;
   /** The shadow map (`R8`, clamp, linear); the 1x1 white map until one exists. */
@@ -103,6 +112,9 @@ export function createEnvUniforms(env: EnvLight = DEFAULT_ENV): EnvUniforms {
     uNight: { value: 0 },
     uCaster: { value: 0 },
     uShadowOn: { value: 0 },
+    uA2C: { value: 0 },
+    uDetailOn: { value: 0 },
+    uDetailMap: { value: null },
     uShadowMatrix: { value: new Matrix4() },
     uShadowMap: { value: whiteShadowMap() },
   };

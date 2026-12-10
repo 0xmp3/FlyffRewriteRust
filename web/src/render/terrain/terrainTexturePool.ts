@@ -4,14 +4,15 @@
 // so one draw per land (pass of <= 16 layers) can sample any layer.
 //
 //   * `world` sampler: `LINEAR_MIPMAP_NEAREST` / `LINEAR`, REPEAT, `TEXTURE_MAX_LEVEL = 3` (K1, the original created 4
-//     levels with a POINT mip filter);
+//     levels with a POINT mip filter); the whole chain is uploaded, the custom trilinear switch samples all of it
+//     trilinearly (`filterStateOf`, `applyFilters`);
 //   * uploads are raw WebGL (`texStorage3D` + `(compressed)TexSubImage3D`) wrapped in `ExternalTexture`s; they run as
 //     jobs of the `UploadQueue` (4 MB / 3 ms per frame), growth of a bucket (power of two, 8, 16, 32, ...) included;
 //   * the level data of every slice is RETAINED (it is the compressed data, about the GPU size of the texture): a bucket
 //     that grows is re-filled from it, and so is a bucket after a context loss (no re-fetch);
 //   * a texture that cannot take its natural bucket (fewer than 4 levels, e.g. the 5 mip-less DXT1 files, or no bucket
 //     left because six combinations exist) is decoded to RGBA8 (`dds_bc`), resampled to 256 x 256 and given a generated
-//     4-level chain: it goes to the RGBA8-256 bucket, which keeps its place among the six (reserved);
+//     full chain (4 levels sampled by default): it goes to the RGBA8-256 bucket, which keeps its place among the six (reserved);
 //   * a texture that fails to load is `failed`: the land removes the layer ("the next enabled layer becomes first",
 //     lod.cpp:1326-1340).
 
@@ -21,7 +22,9 @@ import { view } from '../../wasm/decoders';
 import { Prio } from '../../workers/priority';
 import type { DeviceCaps } from '../gl/caps';
 import {
+  applyFilterState,
   blobLevelData,
+  filterStateOf,
   planDdsUpload,
   type PlanOptions,
   type PlannedLevel,
@@ -29,17 +32,23 @@ import {
   type UploadPlan,
 } from '../gl/dds';
 import { GL } from '../gl/glConsts';
-import { SAMPLER_PRESETS } from '../gl/samplers';
+import { fullChainLength, SAMPLER_PRESETS } from '../gl/samplers';
 import type { TextureLoader, TextureRenderer } from '../gl/textures';
 import type { GpuAccounting, UploadQueue } from '../gl/uploadQueue';
 import { buildChain, resampleRgba8 } from './resample';
 
 export const MAX_BUCKETS = 6;
 export const INITIAL_CAPACITY = 8;
-/** Levels every bucket holds (`TEXTURE_MAX_LEVEL + 1`). */
+/**
+ * Fewest levels a texture needs for its natural bucket (the original's 4). A bucket holds the whole chain of its
+ * textures (all 122 January 2006 terrain files carry a full chain, counted 2026-12-10); only the first 4 are sampled
+ * unless the trilinear switch is on (`filterStateOf`).
+ */
 export const BUCKET_LEVELS = 4;
 /** Size of the RGBA8 fallback bucket. */
 export const FALLBACK_SIZE = 256;
+/** Levels of the fallback bucket: the whole generated chain. */
+export const FALLBACK_LEVELS = fullChainLength(FALLBACK_SIZE, FALLBACK_SIZE);
 
 export type TerrainTexState = 'loading' | 'ready' | 'failed';
 
@@ -110,6 +119,8 @@ export interface TerrainPoolDeps {
   readonly onMissing?: (path: string, reason: string) => void;
   /** `gl.getError()` after every upload (tests). */
   readonly checkErrors?: boolean;
+  /** The live filtering switches (RenderOptions.trilinearFiltering / anisotropy), read by `applyFilters`. */
+  readonly options?: () => { trilinear: boolean; anisotropy: number };
 }
 
 export interface BucketInfo {
@@ -203,11 +214,14 @@ export function classifyTerrainTexture(
 ): { readonly kind: 'bucket' | 'fallback'; readonly key: string } {
   const plan = planDdsUpload(meta, SAMPLER_PRESETS.world, options);
   if (plan.levels.length >= BUCKET_LEVELS) {
-    return { kind: 'bucket', key: bucketKeyOf(meta.pixel, plan.width, plan.height, BUCKET_LEVELS) };
+    return {
+      kind: 'bucket',
+      key: bucketKeyOf(meta.pixel, plan.width, plan.height, plan.levels.length),
+    };
   }
   return {
     kind: 'fallback',
-    key: bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, BUCKET_LEVELS),
+    key: bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, FALLBACK_LEVELS),
   };
 }
 
@@ -258,12 +272,32 @@ export class TerrainTexturePool {
   }
 
   private planOptions(): PlanOptions {
+    const o = this.deps.options?.() ?? { trilinear: false, anisotropy: 1 };
     return {
       s3tc: this.deps.caps.s3tc,
-      fullMips: false,
-      anisotropy: 1,
+      trilinear: o.trilinear,
+      anisotropy: o.anisotropy,
       maxAnisotropy: this.deps.caps.maxAnisotropy,
     };
+  }
+
+  /** Re-applies the live sampler state to every bucket (the graphics switches act at once, no re-upload). */
+  applyFilters(): void {
+    if (this.lost) return;
+    const gl = this.deps.renderer.getContext();
+    const state: TextureStateLike = this.deps.renderer.state;
+    for (const b of this.buckets) {
+      if (b.tex === null) continue;
+      state.bindTexture(GL.TEXTURE_2D_ARRAY, b.tex);
+      this.setFilter(gl, b);
+    }
+    state.unbindTexture();
+  }
+
+  /** The filter, max level and anisotropy of the bucket bound to `TEXTURE_2D_ARRAY`. */
+  private setFilter(gl: WebGL2RenderingContext, b: Bucket): void {
+    const fs = filterStateOf(SAMPLER_PRESETS.world, b.levels, this.planOptions());
+    applyFilterState(gl, GL.TEXTURE_2D_ARRAY, fs, this.deps.caps.anisotropyParam);
   }
 
   /** A handle of terrain texture `id` (`path` is the VFS path `world/texture/<file>`); loads it on first use. */
@@ -366,14 +400,17 @@ export class TerrainTexturePool {
       return;
     }
     const regular = plan.levels.length >= BUCKET_LEVELS;
-    const key = bucketKeyOf(meta.pixel, plan.width, plan.height, BUCKET_LEVELS);
+    const key = bucketKeyOf(meta.pixel, plan.width, plan.height, plan.levels.length);
     let bucket = regular ? this.findBucket(key) : undefined;
-    if (regular && !bucket) bucket = this.createBucket(meta.pixel, plan.width, plan.height, false);
+    if (regular && !bucket)
+      bucket = this.createBucket(meta.pixel, plan.width, plan.height, plan.levels.length, false);
     if (bucket && regular) {
       const data = blobLevelData(blob);
-      const levels: SliceLevel[] = plan.levels
-        .slice(0, BUCKET_LEVELS)
-        .map((l: PlannedLevel) => ({ w: l.width, h: l.height, data: data(l) }));
+      const levels: SliceLevel[] = plan.levels.map((l: PlannedLevel) => ({
+        w: l.width,
+        h: l.height,
+        data: data(l),
+      }));
       this.enqueue(e, bucket, levels);
       return;
     }
@@ -393,10 +430,10 @@ export class TerrainTexturePool {
     );
     const src = new Uint8Array(level0.buffer, level0.byteOffset, level0.byteLength);
     const base = resampleRgba8(src, meta.width, meta.height, FALLBACK_SIZE, FALLBACK_SIZE);
-    const chain = buildChain(base, FALLBACK_SIZE, FALLBACK_SIZE, BUCKET_LEVELS);
+    const chain = buildChain(base, FALLBACK_SIZE, FALLBACK_SIZE, FALLBACK_LEVELS);
     const fb =
-      this.findBucket(bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, BUCKET_LEVELS)) ??
-      this.createBucket('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, true);
+      this.findBucket(bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, FALLBACK_LEVELS)) ??
+      this.createBucket('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, FALLBACK_LEVELS, true);
     if (!fb) {
       this.fail(e, 'no terrain texture bucket available');
       return;
@@ -417,9 +454,10 @@ export class TerrainTexturePool {
     pixel: GlUpload,
     w: number,
     h: number,
+    levels: number,
     fallback: boolean,
   ): Bucket | undefined {
-    const fbKey = bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, BUCKET_LEVELS);
+    const fbKey = bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, FALLBACK_LEVELS);
     const haveFallback = this.buckets.some((b) => b.key === fbKey);
     const limit = fallback || haveFallback ? MAX_BUCKETS : MAX_BUCKETS - 1;
     if (this.buckets.length >= limit) return undefined;
@@ -428,11 +466,11 @@ export class TerrainTexturePool {
     const external = this.samplerTexture(index);
     const b: Bucket = {
       index,
-      key: bucketKeyOf(pixel, w, h, BUCKET_LEVELS),
+      key: bucketKeyOf(pixel, w, h, levels),
       pixel,
       w,
       h,
-      levels: BUCKET_LEVELS,
+      levels,
       internalFormat: lay.internalFormat,
       format: lay.format,
       type: lay.type,
@@ -502,12 +540,11 @@ export class TerrainTexturePool {
     try {
       gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1);
       gl.texStorage3D(GL.TEXTURE_2D_ARRAY, b.levels, b.internalFormat, b.w, b.h, capacity);
-      gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MIN_FILTER, GL.LINEAR_MIPMAP_NEAREST);
+      this.setFilter(gl, b);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MAG_FILTER, GL.LINEAR);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_WRAP_S, GL.REPEAT);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_WRAP_T, GL.REPEAT);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_BASE_LEVEL, 0);
-      gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MAX_LEVEL, b.levels - 1);
       b.tex = tex;
       b.capacity = capacity;
       b.allocations++;

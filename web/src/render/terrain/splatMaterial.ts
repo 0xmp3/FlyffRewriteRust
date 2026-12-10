@@ -77,6 +77,7 @@ out vec2 vCell;
 out vec3 vLight;
 out float vFog;
 out vec3 vShadow;
+out float vDist;
 
 invariant gl_Position;
 
@@ -88,6 +89,7 @@ void main() {
   float ndl = max(0.0, dot(normal, -uLightDir));
   vLight = clamp(uAmb + uAmbRender + uDif * ndl, 0.0, 1.0);
   float dist = length(mv.xyz);
+  vDist = dist;
   vFog = clamp((uFogRange.y - dist) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
   vShadow = (uShadowMatrix * (modelMatrix * vec4(position, 1.0))).xyz;
 }
@@ -119,11 +121,15 @@ uniform float uFade;
 // render-env (Plan/41 13.2): the terrain receives the projected shadow everywhere (SetStateShadowMap before RenderTerrain)
 uniform sampler2D uShadowMap;
 uniform float uShadowOn;
+// custom (graphics switch detailTexture): a fine noise over the ground up close
+uniform float uDetailOn;
+uniform sampler2D uDetailMap;
 
 in vec2 vCell;
 in vec3 vLight;
 in float vFog;
 in vec3 vShadow;
+in float vDist;
 
 layout(location = 0) out highp vec4 fragColor;
 
@@ -151,6 +157,13 @@ void main() {
   // light/alpha maps: vertices 0..128 -> texel centres 0..112
   vec2 lmUV = (vCell * 0.875 + 0.5) / ${String(LIGHTMAP_SIZE)}.0;
   vec3 lm = textureLod(uLight, lmUV, 0.0).rgb;
+  // detail: 4 repeats per layer tile, read before the discard and the loop (derivatives in uniform control flow)
+  float detail = 1.0;
+  if (uDetailOn > 0.5) {
+    float n = texture(uDetailMap, dUV * 4.0).r;
+    float strength = 0.3 * (1.0 - smoothstep(15.0, 50.0, vDist));
+    detail = 1.0 + (n - 0.5) * 2.0 * strength;
+  }
   if (m.b == 255u) discard; // a patch without layers is a hole (KEEP-QUIRK)
 
   vec3 S = vec3(0.0);
@@ -167,6 +180,8 @@ void main() {
     S = S * (1.0 - a) + col * a;
     P *= 1.0 - a;
   }
+  // the same factor in every pass, so the multi-pass composite is scaled as a whole; before the shadow and the fog
+  S *= detail;
   // the shadow stage MODULATEs the colour of every pass before the vertex fog; the divisor is the THIRD texture coordinate and a point
   // behind the light camera (divisor <= 0) gets no shadow; the map is stored bottom-up, D3D's v = 0 is its top row
   if (uShadowOn > 0.5 && vShadow.z > 0.0) {
