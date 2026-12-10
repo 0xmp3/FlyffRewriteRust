@@ -161,7 +161,7 @@ void main() {
   float detail = 1.0;
   if (uDetailOn > 0.5) {
     float n = texture(uDetailMap, dUV * 4.0).r;
-    float strength = 0.3 * (1.0 - smoothstep(15.0, 50.0, vDist));
+    float strength = 0.22 * (1.0 - smoothstep(15.0, 50.0, vDist));
     detail = 1.0 + (n - 0.5) * 2.0 * strength;
   }
   if (m.b == 255u) discard; // a patch without layers is a hole (KEEP-QUIRK)
