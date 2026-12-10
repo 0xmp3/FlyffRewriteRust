@@ -38,6 +38,7 @@ import {
 import type { RenderPass } from '../passes';
 import { QUAD_STRIDE, STRIP_STRIDE, type DrawList, type MeshItem } from './DrawList';
 import { releaseSlotGeometry } from './slotGeometry';
+import { SOFT_DISTANCE, SOFT_GLSL, SOFT_UNIFORMS } from './softParticles';
 
 const QUAD_VERTEX = /* glsl */ `
 precision highp float;
@@ -51,10 +52,12 @@ in vec3 iA3;
 in float iAlpha;
 out vec2 vUv;
 out float vAlpha;
+out vec3 vWorld;
 void main() {
   vec3 p = iA0 * position.x + iA1 * position.y + iA3;
   vUv = uv;
   vAlpha = iAlpha;
+  vWorld = p;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }
 `;
@@ -68,9 +71,11 @@ in vec2 uv;
 in float aAlpha;
 out vec2 vUv;
 out float vAlpha;
+out vec3 vWorld;
 void main() {
   vUv = uv;
   vAlpha = aAlpha;
+  vWorld = position;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }
 `;
@@ -81,10 +86,13 @@ precision highp sampler2D;
 uniform sampler2D uMap;
 in vec2 vUv;
 in float vAlpha;
+in vec3 vWorld;
 layout(location = 0) out highp vec4 fragColor;
+${SOFT_GLSL}
 void main() {
   vec4 t = texture(uMap, vUv);
-  fragColor = vec4(t.rgb, t.a * vAlpha);
+  // custom soft particles: the alpha fades in front of a surface (both blends use SrcAlpha), not on flat parts; 1.0 when off
+  fragColor = vec4(t.rgb, t.a * vAlpha * softFadeAt(${SOFT_DISTANCE.toFixed(2)}, vWorld));
 }
 `;
 
@@ -104,7 +112,7 @@ function material(
     glslVersion: GLSL3,
     vertexShader: vertex,
     fragmentShader: SFX_FRAGMENT,
-    uniforms: { uMap: { value: null } },
+    uniforms: { uMap: { value: null }, ...SOFT_UNIFORMS },
     side,
     transparent: true,
     blending: CustomBlending,

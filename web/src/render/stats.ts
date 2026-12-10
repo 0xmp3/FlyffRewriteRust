@@ -15,6 +15,8 @@ export type PassName =
   // custom ink outlines (`outlines.ts`), after the solid models
   | 'outlines'
   | 'highlight'
+  // custom soft particles (`sfx/softParticles.ts`): the depth copy before the effects
+  | 'depthCopy'
   | 'partsFx'
   | 'particles'
   | 'blobShadows'

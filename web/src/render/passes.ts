@@ -23,6 +23,8 @@ export const PASS_ORDER: Readonly<Record<PassName, number>> = {
   blended: 4,
   outlines: 4.5,
   highlight: 5,
+  // custom soft particles: the solid world's depth copied for the effects (`sfx/softParticles.ts`)
+  depthCopy: 5.5,
   partsFx: 6,
   particles: 7,
   blobShadows: 8,
