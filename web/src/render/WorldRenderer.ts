@@ -754,6 +754,7 @@ export class WorldRenderer implements WorldRendererApi {
     const outlineEnv = this.materials.env;
     outlineEnv.uViewport.value.set(device.bufferWidth, device.bufferHeight);
     outlineEnv.uOutline.value = Math.max(1, (OUTLINE_WIDTH_1080 * device.bufferHeight) / 1080);
+    device.setInkCamera(this.cameraRig.camera.near, this.cameraRig.camera.far);
     if (this.envState.night !== this.night) {
       this.night = this.envState.night;
       for (const i of this.instances) i.setNight(this.night);

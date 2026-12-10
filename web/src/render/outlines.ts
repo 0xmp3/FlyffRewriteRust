@@ -59,7 +59,7 @@ export class OutlinePass implements RenderPass {
 
   render(ctx: PassContext): void {
     this.count = 0;
-    if (!ctx.options.outlines) return;
+    if (ctx.options.outlineMode === 0) return;
     const meshes = this.#meshes;
     meshes.length = 0;
     ctx.scene.traverseVisible((o: Object3D) => {

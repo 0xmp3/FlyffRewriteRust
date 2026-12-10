@@ -39,7 +39,8 @@ const ID_SOFT_SHADOW = 9032;
 const ID_WIND = 9033;
 /** The rim strength slider: a `WTYPE_CUSTOM` placeholder like the 2006 volume sliders (`sliders.ts`). */
 const ID_RIM_LEVEL = 9034;
-const ID_OUTLINES = 9035;
+/** Ink outlines: Off / Objects / All (`RenderOptions.outlineMode`). */
+const ID_OUTLINES = [9041, 9042, 9043] as const;
 /** The id of the sprite layer the slider is painted on. */
 const ID_SLIDERS = 0x7e93;
 
@@ -233,13 +234,19 @@ export const GRAPHICS_LAYOUT: AppletLayout = {
       'Trees, bushes, grass and flowers sway gently in the wind.',
       COL_RIGHT,
     ),
-    check(
+    row('static', 9106, 'WIDC_STATIC7', 'Outlines', [240, 166, 298, 182]),
+    ...radios(
       ID_OUTLINES,
-      'GFX_OUTLINES',
-      'Ink outlines',
-      166,
-      'Dark outlines around characters, monsters and solid objects: with the rim light, a half cel-shaded look.',
-      COL_RIGHT,
+      'OUTLINE',
+      ['Off', 'Objects', 'All'],
+      168,
+      300,
+      [36, 60, 36],
+      [
+        'No ink outlines (the 2006 look).',
+        'Dark outlines around characters, monsters and solid objects: with the rim light, a half cel-shaded look.',
+        'Ink lines on everything: also leaves, grass, hills and horizons. The full comic-book look.',
+      ],
     ),
   ],
 };
@@ -295,7 +302,7 @@ export class WndOptGraphics extends WndNeuz {
     setChecked(this, ID_RIM, g.rimLight);
     setChecked(this, ID_SOFT_SHADOW, g.softShadows);
     setChecked(this, ID_WIND, g.windSway);
-    setChecked(this, ID_OUTLINES, g.outlines);
+    setRadio(this, ID_OUTLINES, g.outlineMode);
     this.getDlgItem<Button>(ID_A2C)?.enableWindow(g.msaa);
     // soft shadows act on the projected shadow map only (Shadow High/Medium); the blob shadow stays as it is
     this.getDlgItem<Button>(ID_SOFT_SHADOW)?.enableWindow(view.shadow < 2);
@@ -332,6 +339,11 @@ export class WndOptGraphics extends WndNeuz {
         else this.refresh();
         return true;
       }
+      const om = ID_OUTLINES.indexOf(id as (typeof ID_OUTLINES)[number]);
+      if (om >= 0) {
+        this.#ports.setGraphics('outlineMode', om);
+        return true;
+      }
       const a = ID_ANISO.indexOf(id as (typeof ID_ANISO)[number]);
       if (a >= 0) {
         this.#ports.setGraphics('anisotropy', ANISO[a] ?? 1);
@@ -346,7 +358,6 @@ export class WndOptGraphics extends WndNeuz {
         [ID_RIM]: 'rimLight',
         [ID_SOFT_SHADOW]: 'softShadows',
         [ID_WIND]: 'windSway',
-        [ID_OUTLINES]: 'outlines',
       };
       const name = checks[id];
       if (name !== undefined) {

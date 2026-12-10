@@ -61,8 +61,12 @@ export interface RenderOptions {
   softShadows: boolean;
   /** Trees and plants sway in the wind (render only: picking and collision unchanged). */
   windSway: boolean;
-  /** Ink outlines on characters, monsters, NPCs and solid props (the "half cel" look with the rim light). */
-  outlines: boolean;
+  /**
+   * Ink outlines (the comic-book look with the rim light): 0 off, 1 objects (the hull on characters, monsters, NPCs and
+   * solid props, `outlines.ts`), 2 all (also a screen-space ink line on every depth edge: leaves, grass, terrain ridges,
+   * horizons; the final blit in `device.ts`).
+   */
+  outlineMode: 0 | 1 | 2;
   renderInterpolation: boolean;
   poseLod: boolean;
   vramBudgetMb: number;
@@ -110,7 +114,7 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   rimLevel: RIM_LEVEL_DEFAULT,
   softShadows: false,
   windSway: false,
-  outlines: false,
+  outlineMode: 0,
   renderInterpolation: true,
   poseLod: false,
   vramBudgetMb: 1024,
@@ -152,7 +156,7 @@ export function tierPreset(tier: 'low' | 'medium' | 'high', devicePixelRatio = 1
         rimLight: true,
         softShadows: true,
         windSway: true,
-        outlines: true,
+        outlineMode: 2,
         vramBudgetMb: 1536,
       };
   }
@@ -188,7 +192,7 @@ export const PRESET_FIELDS = [
   'rimLight',
   'softShadows',
   'windSway',
-  'outlines',
+  'outlineMode',
 ] as const satisfies readonly (keyof RenderOptions)[];
 
 /** `current` with the quality fields of `tier` (the player's other choices kept). */
