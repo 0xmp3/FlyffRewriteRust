@@ -18,6 +18,7 @@ export type PassName =
   // custom soft particles (`sfx/softParticles.ts`): the depth copy before the effects
   | 'depthCopy'
   | 'partsFx'
+  | 'swordTrail'
   | 'particles'
   | 'blobShadows'
   | 'water'

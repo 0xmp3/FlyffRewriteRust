@@ -1394,10 +1394,9 @@ export class WorldRenderer implements WorldRendererApi {
   private detachSfx(): void {
     if (this.sfxGl) this.passes.unregister('sfx');
     this.waterRef = null;
-    if (this.sfxEffectsRef) {
-      this.passes.unregister('ribbons');
-      this.passes.unregister('particles');
-    }
+    // every pass `SfxEffects.passes` registered: ribbons, particles, the beams and the sword trails
+    if (this.sfxEffectsRef)
+      for (const p of this.sfxEffectsRef.passes()) this.passes.unregister(p.name);
     this.sfxEffectsRef?.dispose();
     this.sfxEffectsRef = null;
     this.bossRef?.clear();
