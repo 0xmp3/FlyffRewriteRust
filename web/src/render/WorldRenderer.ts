@@ -479,6 +479,7 @@ export class WorldRenderer implements WorldRendererApi {
         const cam = ctx.camera.camera;
         device.renderGlow(ctx.scene, cam, LAYER.emissive);
         this.worldSceneRef?.sky.renderGlow(ctx);
+        device.splitGlow();
         const sfx = this.sfxGl;
         if (sfx) device.renderGlow(sfx.scene, cam, null);
         const fx = this.sfxEffectsRef;

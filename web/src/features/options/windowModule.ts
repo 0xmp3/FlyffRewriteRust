@@ -128,7 +128,8 @@ export const optionsWindowModule: FeatureModule = {
           drawDistance: o.render.drawDistance,
           effectIntensity: o.render.effectIntensity,
           otherEffects: o.render.otherEffects,
-          glowLevel: o.render.glowLevel,
+          lampGlow: o.render.lampGlow,
+          effectGlow: o.render.effectGlow,
           enabled: ctx.features.features.graphics_upgrades,
         },
       };
@@ -211,7 +212,8 @@ export const optionsWindowModule: FeatureModule = {
           case 'outlineWidth':
           case 'drawDistance':
           case 'effectIntensity':
-          case 'glowLevel':
+          case 'lampGlow':
+          case 'effectGlow':
             setRender({ ...r, [name]: Math.min(10, Math.max(0, Math.round(Number(value)))) });
             return;
           case 'otherEffects':

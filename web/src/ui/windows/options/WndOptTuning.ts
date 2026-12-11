@@ -7,7 +7,8 @@
 //   draw distance           0..10, 0 = the world's own fog (2006), 10 = twice as far (`drawDistanceScale`); High sets 5
 //   effect brightness       0..10, 10 = full (2006) (`effectAlpha`)
 //   other players' effects  Full (2006) / Reduced / Off; your own always full
-//   glow                    a check box (bloom: lamps at night and spells glow; part 5) and its strength 0..10, 5 = as built
+//   glow                    a check box (bloom, part 5) and two strengths 0..10 (0 none, 5 = as built): lamp glow (light
+//                           parts, the sun) and effect glow (spells, buffs, weapon glows)
 // Only the draw distance and the glow switch are preset fields: the rest is the player's taste and survives a preset.
 
 import { WTYPE_BUTTON, WTYPE_CUSTOM, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
@@ -31,7 +32,8 @@ const ID_DRAW = 9203;
 const ID_EFFECTS = 9204;
 const ID_OTHERS = [9211, 9212, 9213] as const;
 const ID_GLOW = 9221;
-const ID_GLOW_LEVEL = 9222;
+const ID_LAMP_GLOW = 9222;
+const ID_EFFECT_GLOW = 9223;
 /** The id of the sprite layer the sliders are painted on. */
 const ID_SLIDERS = 0x7e94;
 
@@ -91,7 +93,8 @@ const SLIDERS: readonly {
   { id: ID_OUTLINE, field: 'outlineWidth', read: (v) => v.graphics.outlineWidth },
   { id: ID_DRAW, field: 'drawDistance', read: (v) => v.graphics.drawDistance },
   { id: ID_EFFECTS, field: 'effectIntensity', read: (v) => v.graphics.effectIntensity },
-  { id: ID_GLOW_LEVEL, field: 'glowLevel', read: (v) => v.graphics.glowLevel },
+  { id: ID_LAMP_GLOW, field: 'lampGlow', read: (v) => v.graphics.lampGlow },
+  { id: ID_EFFECT_GLOW, field: 'effectGlow', read: (v) => v.graphics.effectGlow },
 ];
 
 /** The code layout of the page (the size of the 2006 tab page `APP_OPTEX_AV`). */
@@ -106,14 +109,14 @@ export const TUNING_LAYOUT: AppletLayout = {
   style: 0x410000,
   help: '',
   controls: [
-    row('static', 9300, 'WIDC_STATIC1', 'Tuning (custom upgrades)', [2, 4, 300, 22]),
-    row('static', 9301, 'WIDC_STATIC2', 'Light and lines', [2, 30, 228, 48]),
+    row('static', 9300, 'WIDC_STATIC1', 'Tuning (custom upgrades)', [2, 2, 300, 20]),
+    row('static', 9301, 'WIDC_STATIC2', 'Light and lines', [2, 22, 228, 40]),
     ...sliderRow(
       9302,
       ID_SKY,
       'TUNE_SKY',
       'Sky lighting strength',
-      52,
+      40,
       'How much the shade takes the colour of the sky (the middle is as built). Needs Sky lighting on the Graphics tab.',
     ),
     ...sliderRow(
@@ -121,34 +124,34 @@ export const TUNING_LAYOUT: AppletLayout = {
       ID_OUTLINE,
       'TUNE_OUTLINE',
       'Outline width',
-      74,
+      58,
       'How thick the outlines around characters and objects are (the middle is as built). Needs Outlines on the Graphics tab.',
     ),
-    row('static', 9304, 'WIDC_STATIC3', 'View', [2, 100, 228, 118]),
+    row('static', 9304, 'WIDC_STATIC3', 'View', [2, 78, 228, 96]),
     ...sliderRow(
       9305,
       ID_DRAW,
       'TUNE_DRAW',
       'Draw distance',
-      122,
+      96,
       'How far you can see: left is the 2006 fog, right twice as far. Further costs memory and frame time.',
     ),
-    row('static', 9306, 'WIDC_STATIC4', 'Effects', [2, 148, 228, 166]),
+    row('static', 9306, 'WIDC_STATIC4', 'Effects', [2, 116, 228, 134]),
     ...sliderRow(
       9307,
       ID_EFFECTS,
       'TUNE_EFFECTS',
       'Effect brightness',
-      170,
+      134,
       'Dims skill and item effects (right is full, as in 2006). Helps against flashing in busy fights.',
     ),
-    row('static', 9308, 'WIDC_STATIC5', "Other players' effects", [16, 194, 196, 210]),
+    row('static', 9308, 'WIDC_STATIC5', "Other players' effects", [16, 152, 196, 168]),
     row(
       'radio',
       ID_OTHERS[0],
       'WIDC_OTHERS_RADIO0',
       'Full',
-      [200, 194, 244, 210],
+      [200, 152, 244, 168],
       'Every effect of other players at full strength (as in 2006).',
       true,
     ),
@@ -157,7 +160,7 @@ export const TUNING_LAYOUT: AppletLayout = {
       ID_OTHERS[1],
       'WIDC_OTHERS_RADIO1',
       'Reduced',
-      [248, 194, 326, 210],
+      [248, 152, 326, 168],
       "Other players' effects dimmed: less clutter with many players and bots. Yours stay full.",
     ),
     row(
@@ -165,7 +168,7 @@ export const TUNING_LAYOUT: AppletLayout = {
       ID_OTHERS[2],
       'WIDC_OTHERS_RADIO2',
       'Off',
-      [330, 194, 374, 210],
+      [330, 152, 374, 168],
       'No effects of other players at all. Yours stay full.',
     ),
     row(
@@ -173,16 +176,24 @@ export const TUNING_LAYOUT: AppletLayout = {
       ID_GLOW,
       'WIDC_GLOW',
       'Glow',
-      [16, 218, 196, 234],
-      'Bloom: lamps at night and spells get a soft halo. Only light glows, not bright ground. The slider sets its strength.',
+      [2, 172, 228, 188],
+      'Bloom: lamps at night, the sun and spells get a soft halo. Only light glows, not bright ground. Two sliders below.',
     ),
-    row(
-      'slider',
-      ID_GLOW_LEVEL,
-      'WIDC_TUNE_GLOW',
-      '',
-      [200, 218, 330, 234],
-      'How strong the glow is (the middle is as built). Needs Glow on.',
+    ...sliderRow(
+      9309,
+      ID_LAMP_GLOW,
+      'TUNE_LAMP_GLOW',
+      'Lamp glow',
+      190,
+      'How strongly lamps, lit windows and the sun glow (left is none, the middle is as built). Needs Glow on.',
+    ),
+    ...sliderRow(
+      9310,
+      ID_EFFECT_GLOW,
+      'TUNE_EFFECT_GLOW',
+      'Effect glow',
+      208,
+      'How strongly spells, buffs and weapon glows glow (left is none, the middle is as built). Needs Glow on.',
     ),
   ],
 };

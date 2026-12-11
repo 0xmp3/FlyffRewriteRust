@@ -110,7 +110,8 @@ export interface GraphicsView {
   readonly drawDistance: number;
   readonly effectIntensity: number;
   readonly otherEffects: 0 | 1 | 2;
-  readonly glowLevel: number;
+  readonly lampGlow: number;
+  readonly effectGlow: number;
   /** The server's `features.graphics_upgrades`: false hides the custom tabs (exact 2006 parity). */
   readonly enabled: boolean;
 }
@@ -131,7 +132,8 @@ export type GraphicsSwitch =
   | 'skyLighting'
   | 'softParticles'
   | 'bloom'
-  | 'glowLevel'
+  | 'lampGlow'
+  | 'effectGlow'
   | 'skyLevel'
   | 'outlineWidth'
   | 'drawDistance'
@@ -233,7 +235,8 @@ const NULL_VIEW: OptionsWindowView = {
     drawDistance: 0,
     effectIntensity: 10,
     otherEffects: 0,
-    glowLevel: 5,
+    lampGlow: 5,
+    effectGlow: 5,
     enabled: true,
   },
 };

@@ -1,8 +1,12 @@
 // Bloom ("glow"), the custom `RenderOptions.bloom` switch (`Documents/Flyff/notes/graphics.md`, part 5). Not a brightness
 // threshold: the 2006 art is bright (white sand, sky, paper colours) and a threshold would make Flaris glow at noon. Only what
 // emits light glows, drawn a second time into a glow target of its own:
-//   - the night light parts of models (`ObjectMeta.light`: lamp cones, lit windows), through `LAYER.emissive` (`layers.ts`);
-//   - the additive effects (spells, weapon glows, beams, particles), filtered by their blend mode from the effect scenes.
+//   - "lamp glow": the night light parts of models (`ObjectMeta.light`: lamp cones, lit windows), through `LAYER.emissive`
+//     (`layers.ts`), and the sun disk; drawn first, then copied aside (`splitLamps`);
+//   - "effect glow": the additive effects (spells, weapon glows, beams, particles), filtered by their blend mode from the
+//     effect scenes.
+// Each has its own strength (the user, 2026-12-11: Darkon's lamps a bit bright; a slider each), weighed in the first blur step
+// after the knee, so a low setting dims a glow instead of cutting it off.
 // The glow target gets a copy of the frame's depth first, so a wall hides a glow behind it. Then a "dual" blur (four
 // downsamples to 1/16, three additive upsamples back to 1/2) and the composite in the final blit (`device.ts`, a screen blend
 // before the ramp). Off = no pass and `uGlow` 0: the original frame exactly.
@@ -37,16 +41,16 @@ import {
   type WebGLRenderer,
 } from 'three';
 
-/** The default step of the glow strength slider. */
+/** The default step of the two glow strength sliders (lamp glow, effect glow). */
 export const GLOW_LEVEL_DEFAULT = 5;
 
-/** The glow strength of a slider step: 0.1 at step 0, 0.6 at the default 5, 1.1 at step 10. */
+/** The glow strength of a slider step: none at step 0, 0.6 at the default 5 (as confirmed in session 55), 1.2 at step 10. */
 export function glowStrength(level: number): number {
   const step = Math.min(
     10,
     Math.max(0, Math.round(Number.isFinite(level) ? level : GLOW_LEVEL_DEFAULT)),
   );
-  return 0.1 + 0.1 * step;
+  return 0.12 * step;
 }
 
 /** An additive material (adds light to the frame): what glows of the effect scenes. */
@@ -75,26 +79,32 @@ void main() {
 `;
 
 // dual-filter downsample: the centre and four diagonal reads half a source texel away (bilinear: 16 texels). The first one
-// (from the glow target, `uKnee` 1) keeps only the bright cores: a faint additive haze over a wide area (Darkon's steam
+// (from the glow target, `uKnee` 1) sums the effects (`uSrc`) and the lamps (`uLamp`) with their strengths (`uWeight`: lamp,
+// effect) and keeps only the bright cores: a faint additive haze over a wide area (Darkon's steam
 // vents) is not light, and summed over the blur it turned into white clouds (session 55's first shots).
 const DOWN = /* glsl */ `
 precision highp float;
 uniform sampler2D uSrc;
 uniform vec2 uHalf;
 uniform float uKnee;
+uniform sampler2D uLamp;
+uniform vec2 uWeight;
 in vec2 vUv;
 layout(location = 0) out highp vec4 fragColor;
 vec3 knee(vec3 c) {
-  if (uKnee < 0.5) return c;
   float m = max(c.r, max(c.g, c.b));
   return c * smoothstep(${KNEE_LOW}, ${KNEE_HIGH}, m);
 }
+vec3 tap(vec2 uv) {
+  if (uKnee < 0.5) return texture(uSrc, uv).rgb;
+  return knee(texture(uSrc, uv).rgb) * uWeight.y + knee(texture(uLamp, uv).rgb) * uWeight.x;
+}
 void main() {
-  vec3 s = knee(texture(uSrc, vUv).rgb) * 4.0;
-  s += knee(texture(uSrc, vUv - uHalf).rgb);
-  s += knee(texture(uSrc, vUv + uHalf).rgb);
-  s += knee(texture(uSrc, vUv + vec2(uHalf.x, -uHalf.y)).rgb);
-  s += knee(texture(uSrc, vUv - vec2(uHalf.x, -uHalf.y)).rgb);
+  vec3 s = tap(vUv) * 4.0;
+  s += tap(vUv - uHalf);
+  s += tap(vUv + uHalf);
+  s += tap(vUv + vec2(uHalf.x, -uHalf.y));
+  s += tap(vUv - vec2(uHalf.x, -uHalf.y));
   fragColor = vec4(s * 0.125, 1.0);
 }
 `;
@@ -124,6 +134,8 @@ interface BlurUniforms {
   uSrc: { value: Texture | null };
   uHalf: { value: Vector2 };
   uKnee: { value: number };
+  uLamp: { value: Texture | null };
+  uWeight: { value: Vector2 };
 }
 
 function blurMaterial(
@@ -135,6 +147,8 @@ function blurMaterial(
     uSrc: { value: null },
     uHalf: { value: new Vector2() },
     uKnee: { value: 0 },
+    uLamp: { value: null },
+    uWeight: { value: new Vector2(1, 1) },
   };
   const material = new RawShaderMaterial({
     name,
@@ -167,6 +181,8 @@ export interface BloomStats {
 export class Bloom {
   readonly stats: BloomStats = { meshes: 0 };
   private glow: WebGLRenderTarget | null = null;
+  /** The lamp glow (light parts and sun), copied out of the glow target by `splitLamps` before the effects draw. */
+  private lamps: WebGLRenderTarget | null = null;
   private mips: WebGLRenderTarget[] = [];
   private readonly down = blurMaterial('bloom-down', DOWN, false);
   private readonly up = blurMaterial('bloom-up', UP, true);
@@ -213,6 +229,18 @@ export class Bloom {
     glow.texture.colorSpace = NoColorSpace;
     this.renderer.initRenderTarget(glow);
     this.glow = glow;
+    const lamps = new WebGLRenderTarget(w, h, {
+      format: RGBAFormat,
+      type: UnsignedByteType,
+      minFilter: LinearFilter,
+      magFilter: LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+    });
+    lamps.texture.colorSpace = NoColorSpace;
+    this.renderer.initRenderTarget(lamps);
+    this.lamps = lamps;
     for (let i = 1; i <= LEVELS; i++) {
       const t = new WebGLRenderTarget(Math.max(1, w >> i), Math.max(1, h >> i), {
         format: RGBAFormat,
@@ -238,6 +266,10 @@ export class Bloom {
     const dst = glow.depthTexture;
     if (dst) this.renderer.copyTextureToTexture(depth, dst);
     this.stats.meshes = 0;
+    this.clearGlow(glow);
+  }
+
+  private clearGlow(glow: WebGLRenderTarget): void {
     this.renderer.setRenderTarget(glow);
     const alpha = this.renderer.getClearAlpha();
     const prev = this.renderer.getClearColor(this.clearScratch);
@@ -279,8 +311,17 @@ export class Bloom {
     this.stats.meshes += drawn;
   }
 
-  /** Blurs the glow target down the chain and back up; the result is `texture`. */
-  blur(): void {
+  /** Ends the lamp glow: the glow target's colour so far goes to the lamp target, and the glow target is black again. */
+  splitLamps(): void {
+    const glow = this.glow;
+    const lamps = this.lamps;
+    if (!glow || !lamps) return;
+    this.renderer.copyTextureToTexture(glow.texture, lamps.texture);
+    this.clearGlow(glow);
+  }
+
+  /** Blurs the effects and lamps (each with its strength) down the chain and back up; the result is `texture`. */
+  blur(lampStrength: number, effectStrength: number): void {
     const glow = this.glow;
     if (!glow) return;
     const r = this.renderer;
@@ -290,6 +331,8 @@ export class Bloom {
     for (const dst of this.mips) {
       this.down.u.uSrc.value = src.texture;
       this.down.u.uKnee.value = src === glow ? 1 : 0;
+      this.down.u.uLamp.value = this.lamps?.texture ?? null;
+      this.down.u.uWeight.value.set(lampStrength, effectStrength);
       this.down.u.uHalf.value.set(0.5 / src.width, 0.5 / src.height);
       r.setRenderTarget(dst);
       r.render(this.quadScene, this.quadCamera);
@@ -312,9 +355,11 @@ export class Bloom {
   dropTargets(dispose: boolean): void {
     if (dispose) {
       this.glow?.dispose();
+      this.lamps?.dispose();
       for (const m of this.mips) m.dispose();
     }
     this.glow = null;
+    this.lamps = null;
     this.mips = [];
   }
 
