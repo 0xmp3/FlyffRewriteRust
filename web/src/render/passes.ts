@@ -35,6 +35,8 @@ export const PASS_ORDER: Readonly<Record<PassName, number>> = {
   translucent: 13,
   weather: 14,
   flare: 15,
+  // custom bloom: the emitting parts again into the glow target, blurred (`bloom.ts`)
+  glow: 15.5,
   ramp: 16,
   overlay: 17,
 };

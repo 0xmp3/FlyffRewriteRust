@@ -111,6 +111,7 @@ import { TerrainTexturePool } from './terrain/terrainTexturePool';
 import type { WorldAssets } from './world/ports';
 import { WorldScene, type StaticSfxSink, type WorldGate } from './world/WorldScene';
 import { setSoftDepth } from './sfx/softParticles';
+import { LAYER } from './layers';
 
 /** What the world's movers need from the game (WP-REND-12; `app/renderHost.ts` supplies it). */
 export interface MoverAssets {
@@ -465,6 +466,29 @@ export class WorldRenderer implements WorldRendererApi {
       render: (ctx) => {
         const cam = ctx.camera.camera;
         setSoftDepth(ctx.device.copySceneDepth(), cam.near, cam.far);
+      },
+    });
+    // custom bloom: the night light parts and the additive effects again into the glow target, blurred; the final blit adds
+    // it (`bloom.ts`; nothing when off)
+    this.passes.register({
+      name: 'glow',
+      enabled: true,
+      render: (ctx) => {
+        const device = ctx.device;
+        if (!device.beginGlow()) return;
+        const cam = ctx.camera.camera;
+        device.renderGlow(ctx.scene, cam, LAYER.emissive);
+        this.worldSceneRef?.sky.renderGlow(ctx);
+        const sfx = this.sfxGl;
+        if (sfx) device.renderGlow(sfx.scene, cam, null);
+        const fx = this.sfxEffectsRef;
+        if (fx) {
+          device.renderGlow(fx.particleGl.scene, cam, null);
+          device.renderGlow(fx.tailGl.scene, cam, null);
+          device.renderGlow(fx.trailGl.scene, cam, null);
+          device.renderGlow(fx.beamGl.scene, cam, null);
+        }
+        device.endGlow();
       },
     });
   }

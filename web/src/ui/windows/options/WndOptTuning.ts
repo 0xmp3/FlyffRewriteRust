@@ -7,7 +7,8 @@
 //   draw distance           0..10, 0 = the world's own fog (2006), 10 = twice as far (`drawDistanceScale`); High sets 5
 //   effect brightness       0..10, 10 = full (2006) (`effectAlpha`)
 //   other players' effects  Full (2006) / Reduced / Off; your own always full
-// Only the draw distance is a preset field: the rest is the player's taste and survives a preset.
+//   glow                    a check box (bloom: lamps at night and spells glow; part 5) and its strength 0..10, 5 = as built
+// Only the draw distance and the glow switch are preset fields: the rest is the player's taste and survives a preset.
 
 import { WTYPE_BUTTON, WTYPE_CUSTOM, WTYPE_STATIC } from '../../../gen/defs/wndstyle';
 import { SpriteLayer } from '../../controls/SpriteLayer';
@@ -17,7 +18,7 @@ import type { AppletLayout, ControlLayout } from '../../layout/registry';
 import { Wnm } from '../../layout/styles';
 import type { WndBase } from '../../wnd/WndBase';
 import { WndNeuz } from '../../wnd/WndNeuz';
-import { setRadio } from './buttons';
+import { isChecked, setChecked, setRadio } from './buttons';
 import type { GraphicsSwitch, OptionsWindowPorts, OptionsWindowView } from './ports';
 import { MAX_SLIDER, SliderSet } from './sliders';
 
@@ -29,14 +30,17 @@ const ID_OUTLINE = 9202;
 const ID_DRAW = 9203;
 const ID_EFFECTS = 9204;
 const ID_OTHERS = [9211, 9212, 9213] as const;
+const ID_GLOW = 9221;
+const ID_GLOW_LEVEL = 9222;
 /** The id of the sprite layer the sliders are painted on. */
 const ID_SLIDERS = 0x7e94;
 
-type RowKind = 'static' | 'radio' | 'slider';
+type RowKind = 'static' | 'radio' | 'check' | 'slider';
 const KINDS: Readonly<Record<RowKind, { type: number; style: number; texture: string }>> = {
   slider: { type: WTYPE_CUSTOM, style: 0x260000, texture: '' },
   static: { type: WTYPE_STATIC, style: 0x2260000, texture: '' },
   radio: { type: WTYPE_BUTTON, style: 0x220014, texture: 'ButtRadio.bmp' },
+  check: { type: WTYPE_BUTTON, style: 0x220018, texture: 'ButtCheck.bmp' },
 };
 
 function row(
@@ -87,6 +91,7 @@ const SLIDERS: readonly {
   { id: ID_OUTLINE, field: 'outlineWidth', read: (v) => v.graphics.outlineWidth },
   { id: ID_DRAW, field: 'drawDistance', read: (v) => v.graphics.drawDistance },
   { id: ID_EFFECTS, field: 'effectIntensity', read: (v) => v.graphics.effectIntensity },
+  { id: ID_GLOW_LEVEL, field: 'glowLevel', read: (v) => v.graphics.glowLevel },
 ];
 
 /** The code layout of the page (the size of the 2006 tab page `APP_OPTEX_AV`). */
@@ -163,6 +168,22 @@ export const TUNING_LAYOUT: AppletLayout = {
       [330, 194, 374, 210],
       'No effects of other players at all. Yours stay full.',
     ),
+    row(
+      'check',
+      ID_GLOW,
+      'WIDC_GLOW',
+      'Glow',
+      [16, 218, 196, 234],
+      'Bloom: lamps at night and spells get a soft halo. Only light glows, not bright ground. The slider sets its strength.',
+    ),
+    row(
+      'slider',
+      ID_GLOW_LEVEL,
+      'WIDC_TUNE_GLOW',
+      '',
+      [200, 218, 330, 234],
+      'How strong the glow is (the middle is as built). Needs Glow on.',
+    ),
   ],
 };
 
@@ -204,7 +225,9 @@ export class WndOptTuning extends WndNeuz {
   }
 
   refresh(): void {
-    setRadio(this, ID_OTHERS, this.#ports.view().graphics.otherEffects);
+    const g = this.#ports.view().graphics;
+    setRadio(this, ID_OTHERS, g.otherEffects);
+    setChecked(this, ID_GLOW, g.bloom);
     this.#sprites?.setEntries(this.#sliders.sprites());
   }
 
@@ -233,6 +256,10 @@ export class WndOptTuning extends WndNeuz {
       const o = ID_OTHERS.indexOf(id as (typeof ID_OTHERS)[number]);
       if (o >= 0) {
         this.#ports.setGraphics('otherEffects', o);
+        return true;
+      }
+      if (id === ID_GLOW) {
+        this.#ports.setGraphics('bloom', isChecked(this, ID_GLOW));
         return true;
       }
     }

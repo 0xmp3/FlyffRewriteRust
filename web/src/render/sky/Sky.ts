@@ -45,6 +45,7 @@ import { skySchedule, type SkyKind, type SkyLayers } from './schedule';
 import {
   createBodyMaterial,
   createLayerMaterial,
+  createSunGlowMaterial,
   type BodyBlend,
   type BodyMaterial,
   type LayerMaterial,
@@ -189,6 +190,9 @@ export class SkySystem implements SkyRenderer {
   private readonly moon: BodySlot;
   private readonly sun: BodySlot;
   private readonly glow: BodySlot;
+  /** Custom bloom: the sun disk drawn into the glow target (`renderGlow`). */
+  private readonly sunGlowScene = new Scene();
+  private readonly sunGlow: Mesh;
   private readonly geometries: BufferGeometry[] = [];
   private readonly corners = new Float32Array(12);
   private readonly mirrored = new Float32Array(12);
@@ -250,6 +254,14 @@ export class SkySystem implements SkyRenderer {
     };
     this.moon = body('sky-moon', 'srcAlphaOne');
     this.sun = body('sky-sun', 'add');
+    // custom bloom: the sun disk for the glow target (`renderGlow`), the same quad and texture
+    const sunGlowMaterial = createSunGlowMaterial(this.sun.material);
+    this.sunGlow = new Mesh(this.sun.mesh.geometry, sunGlowMaterial);
+    this.sunGlow.frustumCulled = false;
+    this.sunGlow.matrixAutoUpdate = false;
+    this.sunGlowScene.matrixAutoUpdate = false;
+    this.sunGlowScene.matrixWorldAutoUpdate = false;
+    this.sunGlowScene.add(this.sunGlow);
     this.glow = body('sky-glow', 'alpha');
 
     this.weather = new Weather({
@@ -292,6 +304,12 @@ export class SkySystem implements SkyRenderer {
         },
       },
     ];
+  }
+
+  /** Custom bloom: the sun disk into the glow target (between `beginGlow` and `endGlow`), while it is drawn. */
+  renderGlow(ctx: PassContext): void {
+    if (!this.enabled || !this.hasLayers || !this.sun.mesh.visible) return;
+    ctx.device.renderGlow(this.sunGlowScene, this.skyCamera(ctx), null);
   }
 
   /** The sky camera: the world projection with the sky view. */
@@ -490,6 +508,7 @@ export class SkySystem implements SkyRenderer {
     this.disposed = true;
     for (const s of [...this.cylinder, ...this.dome]) s.material.dispose();
     for (const s of [this.moon, this.sun, this.glow]) s.material.dispose();
+    (this.sunGlow.material as BodyMaterial).dispose();
     for (const g of this.geometries) g.dispose();
     this.weather.dispose();
     this.flare.dispose();

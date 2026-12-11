@@ -75,6 +75,13 @@ export interface RenderOptions {
   /** Soft particles: effects fade where they meet the ground or a wall instead of cutting a hard line. */
   softParticles: boolean;
   // ---- the "Tuning" tab (custom, `notes/graphics.md` part 4): sliders 0..10
+  /**
+   * Bloom ("glow"): lamps at night and the additive effects (spells, weapon glows) get a soft halo. Only what emits light
+   * glows, not bright surfaces (`bloom.ts`).
+   */
+  bloom: boolean;
+  /** Glow strength, a step 0..10; 5 = as built (`glowStrength`). The player's taste: not a preset field. */
+  glowLevel: number;
   /** Sky lighting strength, a step 0..10; 5 = as built in session 54 (`skyStrength`). The player's taste: not a preset field. */
   skyLevel: number;
   /** Outline width, a step 0..10; 5 = as built (`outlineScale`). The player's taste. */
@@ -143,6 +150,7 @@ export const UPGRADE_FIELDS = [
   'outlineMode',
   'skyLighting',
   'softParticles',
+  'bloom',
   'drawDistance',
   'effectIntensity',
   'otherEffects',
@@ -181,6 +189,8 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   outlineMode: 0,
   skyLighting: false,
   softParticles: false,
+  bloom: false,
+  glowLevel: 5,
   skyLevel: 5,
   outlineWidth: 5,
   drawDistance: 0,
@@ -230,6 +240,7 @@ export function tierPreset(tier: 'low' | 'medium' | 'high', devicePixelRatio = 1
         outlineMode: 2,
         skyLighting: true,
         softParticles: true,
+        bloom: true,
         drawDistance: 5,
         vramBudgetMb: 1536,
       };
@@ -269,6 +280,7 @@ export const PRESET_FIELDS = [
   'outlineMode',
   'skyLighting',
   'softParticles',
+  'bloom',
   'drawDistance',
 ] as const satisfies readonly (keyof RenderOptions)[];
 

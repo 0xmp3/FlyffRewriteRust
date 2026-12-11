@@ -19,6 +19,8 @@ export const LAYER = {
   casterMover: 6,
   /** The casters that only option 0 adds: static objects, ground items and ctrls. */
   casterOther: 7,
+  /** Custom bloom: the night light parts carry this bit too (`userData.nightOnly`, see {@link applyLayer}); the glow pass draws it. */
+  emissive: 8,
   /** No pass draws this layer: where a mesh goes while it must not be drawn (light objects by day). */
   hidden: 30,
 } as const;
@@ -29,7 +31,7 @@ export type Queue = 'opaque' | 'blended' | 'translucent';
 // ---- render-env (doc 41 §13.2, task render-env)
 /**
  * Puts `mesh` into the layer of its pass and re-enables the caster bit it carries (`mesh.userData['caster']`: {@link LAYER}`.casterMover`,
- * `.casterOther` or absent). `Layers.set()` REPLACES the whole mask, and about ten sites re-set the layer of a mesh (a night switch, a
+ * `.casterOther` or absent) and the emissive bit of a night light part (`mesh.userData['nightOnly']`, set before this call). `Layers.set()` REPLACES the whole mask, and about ten sites re-set the layer of a mesh (a night switch, a
  * fade, a delegation to a batch), so a bare `layers.enable` would be lost at the next one: every such site goes through here. A mesh in
  * the hidden layer casts nothing (the main pass does not draw it, so the shadow pass must not either).
  */
@@ -44,6 +46,7 @@ export function applyLayer(
   if (passLayer === LAYER.hidden) return;
   const caster = mesh.userData['caster'];
   if (caster === LAYER.casterMover || caster === LAYER.casterOther) mesh.layers.enable(caster);
+  if (mesh.userData['nightOnly'] === true) mesh.layers.enable(LAYER.emissive);
 }
 
 /** The value of `userData['caster']` for a mesh that casts (`undefined` for one that does not: the key is deleted, not set to `undefined`). */

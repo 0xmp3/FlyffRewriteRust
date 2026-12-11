@@ -102,12 +102,15 @@ export interface GraphicsView {
   readonly outlineMode: 0 | 1 | 2;
   readonly skyLighting: boolean;
   readonly softParticles: boolean;
+  /** Bloom: lamps at night and spells glow. */
+  readonly bloom: boolean;
   // ---- the Tuning tab: slider steps 0..10, other players' effects 0 full / 1 reduced / 2 off
   readonly skyLevel: number;
   readonly outlineWidth: number;
   readonly drawDistance: number;
   readonly effectIntensity: number;
   readonly otherEffects: 0 | 1 | 2;
+  readonly glowLevel: number;
   /** The server's `features.graphics_upgrades`: false hides the custom tabs (exact 2006 parity). */
   readonly enabled: boolean;
 }
@@ -127,6 +130,8 @@ export type GraphicsSwitch =
   | 'outlineMode'
   | 'skyLighting'
   | 'softParticles'
+  | 'bloom'
+  | 'glowLevel'
   | 'skyLevel'
   | 'outlineWidth'
   | 'drawDistance'
@@ -222,11 +227,13 @@ const NULL_VIEW: OptionsWindowView = {
     outlineMode: 0,
     skyLighting: false,
     softParticles: false,
+    bloom: false,
     skyLevel: 5,
     outlineWidth: 5,
     drawDistance: 0,
     effectIntensity: 10,
     otherEffects: 0,
+    glowLevel: 5,
     enabled: true,
   },
 };
