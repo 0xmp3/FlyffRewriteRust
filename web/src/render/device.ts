@@ -639,11 +639,16 @@ export class RenderDevice {
     this.bloom?.draw(scene, camera, layer);
   }
 
-  /** Blurs the glow and binds the frame target again. */
+  /** The lamp glow (light parts, sun) is drawn: what follows is effect glow (`Bloom.splitLamps`). */
+  splitGlow(): void {
+    this.bloom?.splitLamps();
+  }
+
+  /** Blurs the glow (lamps and effects with their strengths) and binds the frame target again. */
   endGlow(): void {
     const b = this.bloom;
     if (b && b.stats.meshes > 0) {
-      b.blur();
+      b.blur(glowStrength(this.options.lampGlow), glowStrength(this.options.effectGlow));
       this.glowReady = true;
     }
     this.renderer.setRenderTarget(this.ensureTarget());
@@ -674,7 +679,8 @@ export class RenderDevice {
     (u['uTexel']?.value as Vector2 | undefined)?.set(1 / t.width, 1 / t.height);
     const bloom = this.glowReady ? (this.bloom?.texture ?? null) : null;
     if (u['uBloom']) u['uBloom'].value = bloom;
-    if (u['uGlow']) u['uGlow'].value = bloom ? glowStrength(this.options.glowLevel) : 0;
+    // the strengths are weighed in the blur (lamp glow, effect glow)
+    if (u['uGlow']) u['uGlow'].value = bloom ? 1 : 0;
     this.glowReady = false;
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.rampScene, this.rampCamera);

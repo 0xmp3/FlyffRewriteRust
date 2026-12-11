@@ -3,7 +3,7 @@
 // noon plaza (nothing should glow: bloom comes from a mask, not from bright surfaces). Prints the glow's draw count and the
 // GPU time. Needs the admin switch `features.graphics_upgrades` on (else the renderer forces every upgrade off).
 //
-//   node tools/agent/harness.mjs scenario bloom [--level 5]
+//   node tools/agent/harness.mjs scenario bloom [--lamp 5] [--effect 5]
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadGamedata } from '../gamedata.mjs';
@@ -27,7 +27,8 @@ export default async function (h) {
   await h.login();
   await gm('teleport', 1, ...PLAZA);
   await sleep(4000);
-  await set('render.glowLevel', Number(h.flags?.level ?? 5));
+  await set('render.lampGlow', Number(h.flags?.lamp ?? 5));
+  await set('render.effectGlow', Number(h.flags?.effect ?? 5));
   const pair = async (name) => {
     const out = {};
     for (const on of [false, true]) {

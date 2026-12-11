@@ -80,8 +80,10 @@ export interface RenderOptions {
    * glows, not bright surfaces (`bloom.ts`).
    */
   bloom: boolean;
-  /** Glow strength, a step 0..10; 5 = as built (`glowStrength`). The player's taste: not a preset field. */
-  glowLevel: number;
+  /** Lamp glow (night light parts, the sun), a step 0..10; 0 none, 5 = as built (`glowStrength`). The player's taste. */
+  lampGlow: number;
+  /** Effect glow (spells, weapon glows, particles), a step 0..10; 0 none, 5 = as built. The player's taste. */
+  effectGlow: number;
   /** Sky lighting strength, a step 0..10; 5 = as built in session 54 (`skyStrength`). The player's taste: not a preset field. */
   skyLevel: number;
   /** Outline width, a step 0..10; 5 = as built (`outlineScale`). The player's taste. */
@@ -190,7 +192,8 @@ export const DEFAULT_RENDER_OPTIONS: Readonly<RenderOptions> = {
   skyLighting: false,
   softParticles: false,
   bloom: false,
-  glowLevel: 5,
+  lampGlow: 5,
+  effectGlow: 5,
   skyLevel: 5,
   outlineWidth: 5,
   drawDistance: 0,
