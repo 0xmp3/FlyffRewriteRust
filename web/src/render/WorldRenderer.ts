@@ -322,6 +322,9 @@ export interface WorldRendererOptions extends DeviceOptions {
 const _posePt = new Vector3();
 const _poseAttach = new Matrix4();
 
+/** The grip codes of `sample_force_path` by a weapon element's mount (0 right hand, 1 left hand, 2 shield, 3 knuckle). */
+const TRAIL_GRIPS: Readonly<Record<string, number>> = { rh: 0, lh: 1, shield: 2, knuckle: 3 };
+
 export class WorldRenderer implements WorldRendererApi {
   readonly passes = new PassPipeline();
   /** Custom ink outlines (`outlines.ts`): a pass after the solid models. */
@@ -1434,31 +1437,60 @@ export class WorldRenderer implements WorldRendererApi {
     sample: (grip: number, force: Float32Array) => ArrayLike<number> | undefined,
   ): void {
     const effects = this.sfxEffectsRef;
-    const plan = this.moversRef?.visualOf(mover)?.currentPlan;
-    if (!effects || !plan) return;
-    const grips: Readonly<Record<string, number>> = { rh: 0, lh: 1, shield: 2, knuckle: 3 };
+    if (!effects) return;
     for (const slot of [PARTS_RWEAPON, PARTS_LWEAPON]) {
-      const el = plan.elements.find((e) => e.slot === slot);
-      if (!el?.file || el.hidden || el.mount === null) continue;
-      const grip = grips[el.mount];
-      if (grip === undefined) continue;
-      const stats = effects.trails.stats;
-      const model = this.models.get(el.file);
-      if (!model) {
-        stats.noModel++;
-        continue;
+      const r = this.startTrailSlot(mover, slot, option, sample, 0);
+      // the sim had no clip yet (the feeder loads a mover's attack clips on their first use, `game/poseFeeder.ts`): the
+      // original loads its motions synchronously, so the swing is tried again each frame until the clip is in (`SwordTrails.defer`)
+      if (r === 'wait') {
+        effects.trails.defer(mover, slot, (ticks) =>
+          this.startTrailSlot(mover, slot, option, sample, ticks),
+        );
       }
-      const [f1, f2] = model.force;
-      this.models.release(el.file);
-      if (!f1 || !f2 || f1[0] === 0 || f2[0] === 0) {
-        stats.noForce++;
-        continue;
-      }
-      const path = sample(grip, new Float32Array([f1[0], f1[1], f1[2], f2[0], f2[1], f2[2]]));
-      const verts = path ? splineTrail(path) : null;
-      if (verts) effects.trails.start(mover, slot, verts, trailColor(option));
-      else stats.noPath++;
     }
+  }
+
+  /**
+   * One weapon of {@link startTrail}: `ok` (started), `skip` (no weapon there, no model, no force points, a path too short) or
+   * `wait` (the sim answered an empty path: no clip yet). `ticks`: how long the swing has been waiting (the trail starts that far
+   * revealed).
+   */
+  private startTrailSlot(
+    mover: number,
+    slot: number,
+    option: number,
+    sample: (grip: number, force: Float32Array) => ArrayLike<number> | undefined,
+    ticks: number,
+  ): 'ok' | 'skip' | 'wait' {
+    const effects = this.sfxEffectsRef;
+    const plan = this.moversRef?.visualOf(mover)?.currentPlan;
+    if (!effects || !plan) return 'skip';
+    const el = plan.elements.find((e) => e.slot === slot);
+    if (!el?.file || el.hidden || el.mount === null) return 'skip';
+    const grip = TRAIL_GRIPS[el.mount];
+    if (grip === undefined) return 'skip';
+    const stats = effects.trails.stats;
+    const model = this.models.get(el.file);
+    if (!model) {
+      stats.noModel++;
+      return 'skip';
+    }
+    const [f1, f2] = model.force;
+    this.models.release(el.file);
+    if (!f1 || !f2 || f1[0] === 0 || f2[0] === 0) {
+      stats.noForce++;
+      return 'skip';
+    }
+    const path = sample(grip, new Float32Array([f1[0], f1[1], f1[2], f2[0], f2[1], f2[2]]));
+    stats.lastKeys = path ? Math.floor(path[0] ?? 0) : -1;
+    if (path && stats.lastKeys === 0) return 'wait';
+    const verts = path ? splineTrail(path) : null;
+    if (!verts) {
+      stats.noPath++;
+      return 'skip';
+    }
+    effects.trails.start(mover, slot, verts, trailColor(option), ticks);
+    return 'ok';
   }
 
   /** The weapon element of a mover's hand (the yo-yo flights hide it and copy its model: `__YOYO_MODEL_FIX`). */
@@ -1606,6 +1638,7 @@ export class WorldRenderer implements WorldRendererApi {
     const world = this.sfxWorld.set(frame);
     this.setGlowsRef?.frame(this.setLevels());
     const rig = this.cameraRig;
+    this.sfxEffectsRef?.trails.retry();
     this.sfxEffectsRef?.update({
       view: asProjectileView(frame.view),
       cameraPos: frame.camera.pos,

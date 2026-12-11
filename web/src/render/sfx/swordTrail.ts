@@ -109,28 +109,78 @@ export interface Trail {
 }
 
 /** The trails of all movers (one per mover and weapon slot). */
+/** How long a swing waits for its clip (60 Hz ticks): a second, longer than any attack swing. */
+const MAX_WAIT_TICKS = 60;
+
+interface Pending {
+  readonly mover: number;
+  ticks: number;
+  readonly attempt: (ticks: number) => 'ok' | 'skip' | 'wait';
+}
+
 export class SwordTrails {
   private readonly trails = new Map<string, Trail>();
-  /** Why swings got no trail (the renderer counts them): no resident weapon model, no force points, no path from the sim. */
-  readonly stats = { started: 0, noModel: 0, noForce: 0, noPath: 0 };
+  /**
+   * Why swings got no trail (the renderer counts them): no resident weapon model, no force points, no path from the sim.
+   * `lastKeys`: the key count of the last path the sim answered (-1: no answer); a swing needs two. `deferred`: swings that
+   * waited for their clip, `lateTicks`: the longest wait that ended in a trail, `gaveUp`: waits past {@link MAX_WAIT_TICKS}.
+   */
+  readonly stats = {
+    started: 0,
+    noModel: 0,
+    noForce: 0,
+    noPath: 0,
+    lastKeys: 0,
+    deferred: 0,
+    lateTicks: 0,
+    gaveUp: 0,
+  };
+  /** Swings whose clip was not in the sim yet: tried again each frame (`retry`) with the ticks they have waited. */
+  private readonly pending = new Map<string, Pending>();
 
   get count(): number {
     return this.trails.size;
   }
 
   /** A new swing of `mover`'s weapon in `slot`: the old trail of that weapon is replaced. */
-  start(mover: number, slot: number, verts: Float32Array, color: V3): void {
-    this.trails.set(`${mover}:${slot}`, { mover, slot, verts, shown: 0, color });
+  /** `lateTicks`: a swing that waited for its clip starts that far revealed, in step with the blade. */
+  start(mover: number, slot: number, verts: Float32Array, color: V3, lateTicks = 0): void {
+    const shown = Math.min(verts.length / 3, REVEAL_PER_TICK * lateTicks);
+    this.trails.set(`${mover}:${slot}`, { mover, slot, verts, shown, color });
+    this.pending.delete(`${mover}:${slot}`);
     this.stats.started++;
+    if (lateTicks > this.stats.lateTicks) this.stats.lateTicks = lateTicks;
+  }
+
+  /** A swing of `mover`'s weapon in `slot` whose clip is not in the sim yet: `attempt(ticks)` runs each frame until it is not `wait`. */
+  defer(mover: number, slot: number, attempt: (ticks: number) => 'ok' | 'skip' | 'wait'): void {
+    const key = `${mover}:${slot}`;
+    this.trails.delete(key); // the previous swing's trail ends as a new swing replaces it
+    this.pending.set(key, { mover, ticks: 0, attempt });
+    this.stats.deferred++;
+  }
+
+  /** Tries the deferred swings again (once a frame, before the draw buffers are filled). */
+  retry(): void {
+    for (const [k, p] of this.pending) {
+      if (p.ticks > MAX_WAIT_TICKS) {
+        this.pending.delete(k);
+        this.stats.gaveUp++;
+        continue;
+      }
+      if (p.attempt(p.ticks) !== 'wait') this.pending.delete(k);
+    }
   }
 
   /** `SwordTrailClear`: every trail of `mover` ends. */
   clear(mover: number): void {
     for (const [k, t] of this.trails) if (t.mover === mover) this.trails.delete(k);
+    for (const [k, p] of this.pending) if (p.mover === mover) this.pending.delete(k);
   }
 
   clearAll(): void {
     this.trails.clear();
+    this.pending.clear();
   }
 
   /** `steps` 60 Hz ticks of `FrameMove`. */
@@ -139,6 +189,7 @@ export class SwordTrails {
       const total = t.verts.length / 3;
       t.shown = Math.min(total, t.shown + REVEAL_PER_TICK * steps);
     }
+    for (const p of this.pending.values()) p.ticks += steps;
   }
 
   /** The movers with a live trail (the probe). */
