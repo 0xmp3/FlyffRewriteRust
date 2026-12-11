@@ -26,6 +26,8 @@ export const PASS_ORDER: Readonly<Record<PassName, number>> = {
   // custom soft particles: the solid world's depth copied for the effects (`sfx/softParticles.ts`)
   depthCopy: 5.5,
   partsFx: 6,
+  // the swing streak (`sfx/swordTrail.ts`, `CSwordForce`): its own name, a shared one let the beams replace it
+  swordTrail: 6.1,
   particles: 7,
   blobShadows: 8,
   water: 9,

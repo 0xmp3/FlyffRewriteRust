@@ -218,7 +218,7 @@ export class SwordTrailRenderer {
 
   pass(): RenderPass {
     return {
-      name: 'partsFx',
+      name: 'swordTrail',
       enabled: true,
       render: (ctx) => {
         if (this.mesh.visible) ctx.device.renderLayer(this.scene, ctx.camera.camera, null, true);
