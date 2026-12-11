@@ -27,6 +27,8 @@ export type PassName =
   | 'translucent'
   | 'weather'
   | 'flare'
+  // custom bloom (`bloom.ts`): the glow target, its blur
+  | 'glow'
   | 'ramp'
   | 'overlay';
 

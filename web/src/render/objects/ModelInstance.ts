@@ -354,13 +354,13 @@ export class ModelInstance {
     const { key, alpha } = this.deriveFor(obj, blockIndex);
     const material = this.materialFor(key, null, alpha);
     const mesh = new Mesh(block.geometry, material);
+    mesh.userData['nightOnly'] = key.nightOnly;
     setCasterBit(mesh, this.casterOf(key));
     applyLayer(mesh, this.layerFor(key));
     mesh.matrixAutoUpdate = false;
     // the bounding box of skinned geometry is the bind pose: the caller culls whole movers
     if (this.palettized(key)) mesh.frustumCulled = false;
     mesh.name = `${this.model.key}#${String(obj.index)}.${String(blockIndex)}`;
-    mesh.userData['nightOnly'] = key.nightOnly;
     const bm: BlockMesh = { mesh, object: obj, blockIndex, key, alpha, map: null, base: null };
     this.bindTexture(bm, block.submesh.texture);
     return bm;
@@ -441,9 +441,9 @@ export class ModelInstance {
     const next = this.materialFor(key, map, alpha);
     bm.mesh.material = next;
     this.deps.materials.releaseShared(old);
+    bm.mesh.userData['nightOnly'] = key.nightOnly;
     setCasterBit(bm.mesh, this.casterOf(key));
     applyLayer(bm.mesh, this.layerFor(key));
-    bm.mesh.userData['nightOnly'] = key.nightOnly;
     bm.key = key;
     bm.alpha = alpha;
     bm.map = map;

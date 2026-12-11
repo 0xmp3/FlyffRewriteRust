@@ -37,6 +37,7 @@ import {
   Vector2,
   type Camera,
 } from 'three';
+import { Bloom, glowStrength } from './bloom';
 import { probeCaps, type DeviceCaps, type ProbeOptions } from './gl/caps';
 import { DEFAULT_RENDER_OPTIONS, type RenderOptions } from './quality';
 import { buildRampLut } from './rampLut';
@@ -107,6 +108,9 @@ uniform int uInkStep;
 uniform float uFxaa;
 /** 1 / the target size. */
 uniform vec2 uTexel;
+/** Custom bloom (RenderOptions.bloom): the blurred glow of the frame and its strength (0 = off, the original frame). */
+uniform sampler2D uBloom;
+uniform float uGlow;
 in vec2 vUv;
 layout(location = 0) out highp vec4 fragColor;
 
@@ -161,6 +165,8 @@ void main() {
   // off: the exact texel (the target has the canvas size), as the original's copy
   vec3 c = uFxaa > 0.5 ? fxaa(vUv) : texelFetch(uScene, ivec2(gl_FragCoord.xy), 0).rgb;
   if (uInk > 0.5) c *= 1.0 - 0.85 * ink(ivec2(gl_FragCoord.xy));
+  // a screen blend: the glow brightens towards white without clipping hard
+  if (uGlow > 0.0) c = 1.0 - (1.0 - c) * (1.0 - min(texture(uBloom, vUv).rgb * uGlow, vec3(1.0)));
   vec3 i = floor(c * 255.0 + 0.5);
   fragColor = vec4(
     texelFetch(uLut, ivec2(int(i.r), 0), 0).r,
@@ -238,6 +244,10 @@ export class RenderDevice {
   private target: WebGLRenderTarget | null = null;
   /** Custom soft particles: the copy of the frame's depth the effects read (`copySceneDepth`), made on first use. */
   private depthCopy: WebGLRenderTarget | null = null;
+  /** Custom bloom: the glow target and its blur (`bloom.ts`), made on first use. */
+  private bloom: Bloom | null = null;
+  /** The glow of this frame is ready (`endGlow`) for `present`. */
+  private glowReady = false;
   private readonly rampScene = new Scene();
   private readonly rampCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly rampMaterial: RawShaderMaterial;
@@ -313,6 +323,8 @@ export class RenderDevice {
         uDepth: { value: null },
         uNearFar: { value: new Vector2(0.49, 512) },
         uInkStep: { value: 1 },
+        uBloom: { value: null },
+        uGlow: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -333,6 +345,7 @@ export class RenderDevice {
       this.contextRestored++;
       this.target = null;
       this.depthCopy = null;
+      this.bloom?.dropTargets(false);
       // the new context starts without the extensions: enable them again and update `caps` in place
       Object.assign(this.caps, probeCaps(this.gl, this.probeOptions));
       this.gpuTimer = this.makeTimer();
@@ -393,7 +406,7 @@ export class RenderDevice {
 
   /** The frame target carries a depth texture: the ink lines (outline mode "all") or soft particles read it. */
   private static wantsDepthTexture(o: RenderOptions): boolean {
-    return o.outlineMode === 2 || o.softParticles;
+    return o.outlineMode === 2 || o.softParticles || o.bloom;
   }
 
   /** Applies new options (ramp, DPR cap, MSAA). */
@@ -608,6 +621,39 @@ export class RenderDevice {
     return dst;
   }
 
+  /**
+   * Custom bloom: starts the glow of the frame (the frame's depth copied into the glow target, its colour black, the target
+   * bound). `false` when the switch is off or the frame has no depth texture: then draw nothing.
+   */
+  beginGlow(): boolean {
+    if (!this.options.bloom) return false;
+    const depth = this.ensureTarget().depthTexture;
+    if (!depth) return false;
+    this.bloom ??= new Bloom(this.renderer, this.caps.colorBufferFloat);
+    this.bloom.begin(depth, this.bufferWidth, this.bufferHeight);
+    return true;
+  }
+
+  /** Draws a scene into the glow target (between `beginGlow` and `endGlow`; see `Bloom.draw`). */
+  renderGlow(scene: Scene, camera: Camera, layer: number | null): void {
+    this.bloom?.draw(scene, camera, layer);
+  }
+
+  /** Blurs the glow and binds the frame target again. */
+  endGlow(): void {
+    const b = this.bloom;
+    if (b && b.stats.meshes > 0) {
+      b.blur();
+      this.glowReady = true;
+    }
+    this.renderer.setRenderTarget(this.ensureTarget());
+  }
+
+  /** Meshes drawn into the glow target this frame (the probe). */
+  get glowMeshes(): number {
+    return this.bloom?.stats.meshes ?? 0;
+  }
+
   /** The camera's near and far planes, for the ink lines of the final blit (outline mode "all"). */
   setInkCamera(near: number, far: number): void {
     (this.rampMaterial.uniforms['uNearFar']?.value as Vector2 | undefined)?.set(near, far);
@@ -626,6 +672,10 @@ export class RenderDevice {
     // the ink line is one pixel at up to 1200 lines, two above (high-DPR screens)
     if (u['uInkStep']) u['uInkStep'].value = t.height > 1200 ? 2 : 1;
     (u['uTexel']?.value as Vector2 | undefined)?.set(1 / t.width, 1 / t.height);
+    const bloom = this.glowReady ? (this.bloom?.texture ?? null) : null;
+    if (u['uBloom']) u['uBloom'].value = bloom;
+    if (u['uGlow']) u['uGlow'].value = bloom ? glowStrength(this.options.glowLevel) : 0;
+    this.glowReady = false;
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.rampScene, this.rampCamera);
     this.gpuTimer?.end();
@@ -676,6 +726,7 @@ export class RenderDevice {
     this.canvas.removeEventListener('webglcontextrestored', this.onRestored);
     this.target?.dispose();
     this.depthCopy?.dispose();
+    this.bloom?.dispose();
     this.lutTexture.dispose();
     this.rampMaterial.dispose();
     this.renderer.dispose();

@@ -122,11 +122,13 @@ export const optionsWindowModule: FeatureModule = {
           outlineMode: o.render.outlineMode,
           skyLighting: o.render.skyLighting,
           softParticles: o.render.softParticles,
+          bloom: o.render.bloom,
           skyLevel: o.render.skyLevel,
           outlineWidth: o.render.outlineWidth,
           drawDistance: o.render.drawDistance,
           effectIntensity: o.render.effectIntensity,
           otherEffects: o.render.otherEffects,
+          glowLevel: o.render.glowLevel,
           enabled: ctx.features.features.graphics_upgrades,
         },
       };
@@ -209,6 +211,7 @@ export const optionsWindowModule: FeatureModule = {
           case 'outlineWidth':
           case 'drawDistance':
           case 'effectIntensity':
+          case 'glowLevel':
             setRender({ ...r, [name]: Math.min(10, Math.max(0, Math.round(Number(value)))) });
             return;
           case 'otherEffects':
@@ -227,6 +230,7 @@ export const optionsWindowModule: FeatureModule = {
           case 'windSway':
           case 'skyLighting':
           case 'softParticles':
+          case 'bloom':
             setRender({ ...r, [name]: value === true });
         }
       },

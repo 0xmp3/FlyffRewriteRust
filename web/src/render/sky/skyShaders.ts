@@ -187,6 +187,32 @@ export function createBodyMaterial(name: string, blend: BodyBlend): BodyMaterial
   }) as BodyMaterial;
 }
 
+/**
+ * Custom bloom (`bloom.ts`): the sun disk again, into the glow target. Its depth is the far plane and the depth test is on, so
+ * it glows only where the frame shows the sky (the glow target holds the frame's depth): a hill or a roof in front hides it.
+ * Shares the uniforms of the sun's own material.
+ */
+export function createSunGlowMaterial(sun: BodyMaterial): BodyMaterial {
+  return new RawShaderMaterial({
+    name: 'sky-sun-glow',
+    glslVersion: GLSL3,
+    vertexShader: BODY_VERTEX.replace(
+      'gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+      'gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w;',
+    ),
+    fragmentShader: BODY_FRAGMENT,
+    uniforms: sun.uniforms as unknown as RawShaderMaterial['uniforms'],
+    side: DoubleSide,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    blending: CustomBlending,
+    blendEquation: AddEquation,
+    blendSrc: OneFactor,
+    blendDst: OneFactor,
+  }) as BodyMaterial;
+}
+
 export interface FallUniforms {
   uRight: { value: Vector3 };
   uUp: { value: Vector3 };
