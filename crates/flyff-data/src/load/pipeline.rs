@@ -488,6 +488,10 @@ pub fn load_all(vfs: &Vfs, opts: &DataOptions) -> Result<LoadOutput, LoadError> 
         }
     }
     npcs::finalize_vendor_stock(&mut cx); // F7: the end of L20
+    // the 2006 wear values and smiths for data without them (`gameplay.v6_durability` on V15's data)
+    if cx.opts.v6_durability {
+        crate::v6_wear::apply(&mut cx.gd);
+    }
 
     // ---- P3-P7 ---------------------------------------------------------------------------------
     for phase in [Phase::P3, Phase::P4, Phase::P5, Phase::P6] {
@@ -570,8 +574,8 @@ fn check_required(cx: &mut LoadCtx<'_>) {
 
 /// P8: counts from the diagnostics, the source table, the fingerprint and the diagnostics digest.
 fn finalize(cx: &mut LoadCtx<'_>, load_ms: u32) {
-    let fingerprint = data_fingerprint(cx.source_records(), GAMEDATA_LOADER_VERSION).0
-        ^ cx.opts.fingerprint();
+    let fingerprint =
+        data_fingerprint(cx.source_records(), GAMEDATA_LOADER_VERSION).0 ^ cx.opts.fingerprint();
     let sources = cx.source_infos();
     let overflow = cx.diags.count_code(DiagCode::NumberOverflow);
     let range = cx.diags.count_code(DiagCode::IndexOutOfRange);

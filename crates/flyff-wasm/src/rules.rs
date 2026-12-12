@@ -112,6 +112,8 @@ pub struct RulesCfgJs {
     pub v6_comeback_bonus: Option<bool>,
     /// `gameplay.v6_monster_ai` (default false): the full monster walk speed on any version.
     pub v6_monster_ai: Option<bool>,
+    /// `gameplay.v6_durability` (default false): worn weapons and armour work worse, on any version.
+    pub v6_durability: Option<bool>,
     /// `features.only_armor_awakes` (default true): which items carry a random-option kind in the tooltip
     /// numbers (WP-MOVER-22). Not part of `RulesConfig`.
     pub only_armor_awakes: Option<bool>,
@@ -142,6 +144,7 @@ impl RulesCfgJs {
             v6: flyff_rules::v6::V6Systems {
                 comeback_bonus: self.v6_comeback_bonus.unwrap_or(false),
                 monster_ai: self.v6_monster_ai.unwrap_or(false),
+                durability: self.v6_durability.unwrap_or(false),
                 ..flyff_rules::v6::V6Systems::default()
             }
             .with_version(self.game_version.unwrap_or(d.game_version)),
@@ -810,7 +813,7 @@ impl RulesCore {
             .filter_map(|e| {
                 self.items.get(e.item_id).map(|p| {
                     let v = WeaponView::new(p, e.ability_option, e.expired).worn_down(
-                        self.cfg.game_version,
+                        self.cfg.v6.durability,
                         e.endurance.unwrap_or(-1),
                         e.repair_number,
                     );

@@ -59,9 +59,14 @@ async fn fight(rig: &Rig, b: &mut Bot, done: impl Fn(&Bot, &[i64]) -> bool) -> R
         };
         let seq = b.fight().seq();
         let mut o = AttackOpts::melee();
-        o.within = Duration::from_secs(3);
+        // V15's map: the nearest monster can be 20-40 m away (3 s was enough on the 2006 map only)
+        o.within = Duration::from_secs(10);
         let pos = b.world().pos_of(m.id).context("no position")?;
         b.attack_until_dead(m.id, pos, o).await?;
+        // a fight that ran out of time leaves the target claimed: no swing may land after it (on V15's map one wore the
+        // sword after `/durability 60`)
+        b.stop();
+        b.release_target(m.id);
         b.run_frames(30).await?;
         hits.extend(b.fight().dealt_to(m.id, seq).map(|h| i64::from(h.damage)));
         if done(b, &hits) {
@@ -121,7 +126,9 @@ async fn run() -> Result<()> {
     let (s60, a60) = (SWORD_MAX / 100 * 60, SUIT_MAX / 100 * 60);
     ensure!(
         worn(&b, PARTS_RWEAPON)? == s60 && worn(&b, PARTS_UPPER_BODY)? == a60,
-        "/durability 60"
+        "/durability 60: sword {}, suit {}",
+        worn(&b, PARTS_RWEAPON)?,
+        worn(&b, PARTS_UPPER_BODY)?
     );
     fight(&rig, &mut b, |b, _| {
         sword_at(b) < s60 && worn(b, PARTS_UPPER_BODY).unwrap() < a60
@@ -151,7 +158,9 @@ async fn run() -> Result<()> {
         "a broken sword must do nothing: {good:?} {bad:?}"
     );
 
-    // 4: the smith
+    // 4: the smith, in town and out of the fight (on V15's map the last monster can still be fighting: no unequip then)
+    go(&rig, &mut b, "Boboko").await?;
+    b.run_frames(6 * 60).await?;
     gm(&mut b, "durability 40", 30).await?;
     let repair = |b: &mut Bot| {
         b.send(pb::RepairItemReq {
@@ -159,8 +168,18 @@ async fn run() -> Result<()> {
         })
     };
     b.unequip(PARTS_UPPER_BODY).await?;
+    ensure!(
+        b.items().equipped_at(PARTS_UPPER_BODY).is_none(),
+        "the suit is still worn"
+    );
     gm(&mut b, "getgold 100000", 30).await?;
     let gold = b.items().gold();
+    // 60 m away: beyond the menu range (`npc_menu_range`, 32 m)
+    let (w, x, z) = rig.find("Boboko").await?;
+    b.expect_teleport();
+    gm(&mut b, &format!("teleport {w} {:.0} {z:.0}", x + 60.0), 60).await?;
+    b.wait_until(Duration::from_secs(30), Bot::world_ready)
+        .await?;
     repair(&mut b);
     b.run_frames(60).await?;
     ensure!(b.items().gold() == gold, "no smith near, yet it was paid");

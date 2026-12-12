@@ -93,6 +93,7 @@ export function rulesConfigOf(config: ClientFeatureConfig): RulesCfgJs {
     gameVersion: g.game_version,
     v6ComebackBonus: g.v6_comeback_bonus,
     v6MonsterAi: g.v6_monster_ai,
+    v6Durability: g.v6_durability,
   };
 }
 

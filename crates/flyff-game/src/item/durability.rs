@@ -1,4 +1,5 @@
-//! Durability before v7 ([`flyff_rules::durability`]): the wear of a hit and the smith's repair. Nothing here runs in later versions.
+//! Durability ([`flyff_rules::durability`], the v6 system `gameplay.v6_durability`, always before v7): the wear of a hit and the
+//! smith's repair. Nothing here runs without it.
 //!
 //! * [`on_hit`] (`CMover::Abrade`, v5 src:_Common/MoverParam.cpp:3553-3660): queued by the damage pipeline for every hand of every hit
 //!   that was not a miss (`SkillJob::Abrade`: the item change needs the services), so a hit wears the items for the next one. The
@@ -21,9 +22,9 @@ use flyff_proto::pb;
 use flyff_rules::durability as rules;
 use std::collections::BTreeSet;
 
-/// Items wear in the version of this server.
+/// Items wear on this server (`V6Systems::durability`).
 pub fn active(svc: &Services) -> bool {
-    rules::has_durability(svc.stats.core().cfg.game_version)
+    svc.stats.core().cfg.v6.durability
 }
 
 /// Takes `loss` from the item worn in `part` and reports a changed percent. `(prop, percent before)` go to `loss`.

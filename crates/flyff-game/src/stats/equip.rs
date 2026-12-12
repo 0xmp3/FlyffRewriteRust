@@ -127,7 +127,7 @@ pub fn weapon_views<'a>(
         let prop = core.data.item(it.item_id)?;
         Some(
             WeaponView::new(prop, it.upgrade_level, it.is_expired()).worn_down(
-                core.cfg.game_version,
+                core.cfg.v6.durability,
                 it.endurance,
                 it.repair_number,
             ),
@@ -490,7 +490,7 @@ pub fn update_param(m: &mut Mover, env: &ItemEnv<'_>) {
         if prop.item_kind2 == IK2_ARMOR || prop.item_kind2 == IK2_ARMORETC {
             armour.push(
                 WeaponView::new(prop, it.upgrade_level, it.is_expired()).worn_down(
-                    env.stats().cfg.game_version,
+                    env.stats().cfg.v6.durability,
                     it.endurance,
                     it.repair_number,
                 ),

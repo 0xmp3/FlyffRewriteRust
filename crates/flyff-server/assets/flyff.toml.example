@@ -766,6 +766,11 @@
 ## skill points, and the repack's auto_skill_max is off (always on below version 7)
 ## Legacy: v5 IncSkillExp, V15 #if __VER < 7 (no skill points). Owner: doc 16. Restart required.
 # v6_skill_exp = false
+## v6 system on any version: weapons and armour wear with every hit and work worse below 75 / 50 %,
+## at 0 % not at all; the smiths repair them for penya (on V15's data the 2006 wear values and the
+## five smiths' repair menu are restored) (always on below version 7)
+## Legacy: v5 Abrade / OnRepairItem, V15 #if __VER < 11. Owner: doc 19. Restart required.
+# v6_durability = false
 ## v6 system on any version: a quest item leaves a bank compartment only into the bag of its own
 ## character (always on below version 7)
 ## Legacy: v5 __S050504_QUESTITEM. Owner: doc 19. Restart required.

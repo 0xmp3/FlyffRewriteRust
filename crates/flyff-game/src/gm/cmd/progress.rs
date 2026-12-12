@@ -387,7 +387,8 @@ pub fn add_exp(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     Ok(CmdDone::default())
 }
 
-/// `/durability <percent>` (fork tooling, no original counterpart; before v7): everything worn gets this durability, for testing
+/// `/durability <percent>` (fork tooling, no original counterpart; with the v6 durability): every worn weapon and armour piece
+/// gets this durability, for testing
 /// what worn gear does without tens of thousands of hits.
 pub fn durability(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     use crate::item::ops::{UiParam, core::update_item};
@@ -396,7 +397,7 @@ pub fn durability(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult 
         Ok(n @ 0..=100) if crate::item::durability::active(cx.svc) => n,
         _ => {
             return Err(CmdError::Refused(
-                "usage (before v7): /durability <0-100>".to_owned(),
+                "usage (with the v6 durability): /durability <0-100>".to_owned(),
             ));
         }
     };
@@ -412,7 +413,7 @@ pub fn durability(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult 
             }) else {
                 continue;
             };
-            if flyff_rules::durability::wears(prop) {
+            if flyff_rules::durability::repairable(prop) {
                 let value = i64::from(prop.endurance) * percent / 100;
                 update_item(m, &env, id, UiParam::Hp, value as u32, 0, &mut fx);
             }

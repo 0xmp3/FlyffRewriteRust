@@ -26,6 +26,7 @@ pub const V6_SYSTEMS: &[&str] = &[
     "weather",
     "bank_quest_items",
     "skill_exp",
+    "durability",
 ];
 
 const PASSWORD: &str = "test";

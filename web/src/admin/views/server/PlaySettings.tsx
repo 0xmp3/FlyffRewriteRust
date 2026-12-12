@@ -236,6 +236,12 @@ const GROUPS: readonly Group[] = [
         kind: 'bool',
         hint: 'skills level up with use, kills fill PXP first, no skill points; for a job change after it is on',
       },
+      {
+        key: 'gameplay.v6_durability',
+        label: 'Durability',
+        kind: 'bool',
+        hint: 'weapons and armour wear with every hit and work worse below 75 / 50 % (nothing at 0 %); the smiths Boboko, Bozman, Roocky, Chenbing and Rocbin repair',
+      },
     ],
   },
   {

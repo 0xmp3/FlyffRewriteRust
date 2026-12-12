@@ -3577,7 +3577,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         needs_self: true,
         item_ok: false,
         usage: "<percent>",
-        help: "Before v7: set the durability of everything you wear: /durability <0-100>",
+        help: "With the v6 durability: set the durability of the weapons and armour you wear: /durability <0-100>",
         milestone: 3,
         handler: Some(cmd::progress::durability),
     },
