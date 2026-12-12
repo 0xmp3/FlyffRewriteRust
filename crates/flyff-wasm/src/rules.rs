@@ -108,6 +108,10 @@ pub struct RulesCfgJs {
     pub max_block_value_gw: Option<i32>,
     /// `gameplay.game_version` (default 15): the early versions' regeneration and critical rules.
     pub game_version: Option<u32>,
+    /// `gameplay.v6_comeback_bonus` (default false): the after-death and low-HP critical bonus on any version.
+    pub v6_comeback_bonus: Option<bool>,
+    /// `gameplay.v6_monster_ai` (default false): the full monster walk speed on any version.
+    pub v6_monster_ai: Option<bool>,
     /// `features.only_armor_awakes` (default true): which items carry a random-option kind in the tooltip
     /// numbers (WP-MOVER-22). Not part of `RulesConfig`.
     pub only_armor_awakes: Option<bool>,
@@ -135,6 +139,12 @@ impl RulesCfgJs {
             max_block_value: self.max_block_value.unwrap_or(d.max_block_value),
             max_block_value_gw: self.max_block_value_gw.unwrap_or(d.max_block_value_gw),
             game_version: self.game_version.unwrap_or(d.game_version),
+            v6: flyff_rules::v6::V6Systems {
+                comeback_bonus: self.v6_comeback_bonus.unwrap_or(false),
+                monster_ai: self.v6_monster_ai.unwrap_or(false),
+                ..flyff_rules::v6::V6Systems::default()
+            }
+            .with_version(self.game_version.unwrap_or(d.game_version)),
         }
     }
 }

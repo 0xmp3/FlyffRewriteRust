@@ -46,7 +46,7 @@ pub(super) fn on_damage(
     cx: &mut AiCx<'_>,
     attacker: flyff_common::ObjId,
 ) {
-    let early = cx.before_v9();
+    let early = cx.v6_monster_ai();
     let since = cx.now.0.saturating_sub(ai.tm_return.0);
     if damage_engages(early, ai.returning, since) {
         ai.move_to_obj(m, cx, attacker);
@@ -113,7 +113,7 @@ fn move_process_idle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         return;
     }
     if ai.returning {
-        let early = cx.before_v9();
+        let early = cx.v6_monster_ai();
         // arrived at the spawn point? (full HP, enemies forgotten) -- the 20 s warp check runs regardless
         if is_in_range(ai.spawn_pos - m.sim.pos, RETURN_DONE_RANGE_IDLE) {
             ai.do_return_to_begin(m, cx, false);

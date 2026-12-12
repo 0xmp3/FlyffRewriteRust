@@ -366,14 +366,14 @@ pub fn move_speed(
 }
 
 /// The base speed `m_pActMover->m_fSpeed` of a mover: `prop.speed`, halved for `AII_MONSTER` from v9
-/// (`CreateObj.cpp:696-705`, [`crate::early::halves_monster_speed`]); players without a prop speed use
-/// [`PLAYER_BASE_SPEED`].
-pub fn base_speed(inp: &StatInputs<'_>, game_version: u32) -> f32 {
+/// (`CreateObj.cpp:696-705`, [`crate::early::halves_monster_speed`]) unless `v6_monster_ai` (the v6 monster AI);
+/// players without a prop speed use [`PLAYER_BASE_SPEED`].
+pub fn base_speed(inp: &StatInputs<'_>, v6_monster_ai: bool) -> f32 {
     let mut s = inp.mover_prop.speed;
     if inp.is_player && s <= 0.0 {
         s = PLAYER_BASE_SPEED;
     }
-    if inp.mover_prop.ai == AII_MONSTER && crate::early::halves_monster_speed(game_version) {
+    if inp.mover_prop.ai == AII_MONSTER && crate::early::halves_monster_speed(v6_monster_ai) {
         s /= 2.0_f32;
     }
     s
@@ -1183,7 +1183,7 @@ pub fn derived_stats(inp: &StatInputs<'_>, d: &RulesData, cfg: &RulesConfig) -> 
         attack_speed: attack_speed(inp, d),
         casting_ani_speed: casting_ani_speed(inp.dst),
         move_speed: move_speed(
-            base_speed(inp, cfg.game_version),
+            base_speed(inp, cfg.v6.monster_ai),
             1.0,
             0.0,
             inp.dst,

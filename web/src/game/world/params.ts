@@ -146,14 +146,15 @@ export function applyDerived(p: SimMoverParams, row: DrainRow, own: boolean): vo
 /**
  * The parameters of a mover record, `boundsEntries` left at the default (the manager fills them). Fields without a
  * source keep `defaultParams(kind)`; `derived` is the row the rules context returned for the mover (Plan/40 section 7.10).
- * `gameVersion` (`gameplay.game_version`): from v9 `CreateObj` halves a monster's speed; before v9 it keeps its full
- * prop speed (`flyff_rules::early::halves_monster_speed`, as the server's `Worlds::spawn_mover`).
+ * `v6MonsterAi` (the v6 monster AI: `gameplay.v6_monster_ai`, or before v9): from v9 `CreateObj` halves a monster's
+ * speed; with the v6 monster AI it keeps its full prop speed (`flyff_rules::early::halves_monster_speed`, as the
+ * server's `Worlds::spawn_mover`).
  */
 export function buildMoverParams(
   rec: EntityRecord,
   data: ParamsData | null,
   derived?: DrainRow,
-  gameVersion = 15,
+  v6MonsterAi = false,
 ): SimMoverParams {
   const kind = simKindOf(rec, data);
   const p = defaultParams(kind);
@@ -168,7 +169,7 @@ export function buildMoverParams(
     p.flyingNpc = kind !== KIND.PLAYER && prop.flying === 1;
     p.rank = prop.class;
     p.killable = prop.killable !== 0;
-    p.baseSpeed = prop.ai === AII_MONSTER && gameVersion >= 9 ? prop.speed / 2 : prop.speed;
+    p.baseSpeed = prop.ai === AII_MONSTER && !v6MonsterAi ? prop.speed / 2 : prop.speed;
     p.frameFactor = prop.frame < 0 ? 1 : prop.frame;
     p.level = Math.max(1, prop.level);
     p.propFlying = prop.flying;
@@ -234,8 +235,8 @@ export interface MoverParamsManagerDeps {
   readonly data: () => ParamsData | null;
   /** The renderer's part assembly (default: the body of the sex). */
   readonly parts?: () => PartFilesSource;
-  /** `gameplay.game_version` (default 15): the monster speed model of `buildMoverParams`. */
-  readonly gameVersion?: () => number;
+  /** The v6 monster AI (`versionFeatures.v6MonsterAi`; default off): the monster speed model of `buildMoverParams`. */
+  readonly v6MonsterAi?: () => boolean;
 }
 
 /** Collects the movers whose parameters changed and writes one `SET_PARAMS` each. */
@@ -311,7 +312,7 @@ export class MoverParamsManager {
         rec,
         data,
         this.derived.get(id),
-        this.deps.gameVersion?.() ?? 15,
+        this.deps.v6MonsterAi?.() ?? false,
       );
       const entries = boundsEntriesFor(index, boundsFilesOf(rec, data, parts));
       if (!entries) continue;

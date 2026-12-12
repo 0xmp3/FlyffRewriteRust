@@ -212,7 +212,7 @@ impl MonsterAi {
         self.target = None;
         self.target_party = 0;
         self.returning = false;
-        self.tm_attack = GameMs(now.0 + chase_timer_ms(cx.before_v9()));
+        self.tm_attack = GameMs(now.0 + chase_timer_ms(cx.v6_monster_ai()));
         self.tm_attack_delay = now;
         self.tm_move = now;
         self.tm_return = now;

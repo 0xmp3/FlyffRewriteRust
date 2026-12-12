@@ -280,7 +280,7 @@ impl MonsterAi {
             self.target = Some(id);
             self.target_party = t.party;
         }
-        intents::move_to_obj(m, id, cx.shared.game_version);
+        intents::move_to_obj(m, id, cx.shared.v6.monster_ai);
     }
 
     /// `MoveToRandom(state)` (18 §8.8): a point `(x % 21 - 10, z % 21 - 10)` metres around the current
@@ -317,7 +317,7 @@ impl MonsterAi {
     /// v9, nor the `CreateObj.cpp:645` halving of the monster speed it makes up for; see `flyff_rules::early`):
     /// the monster walks home at its full prop speed, as it strolls and chases.
     pub fn do_return_to_begin(&mut self, m: &mut Mover, cx: &mut AiCx<'_>, ret: bool) {
-        let early = cx.before_v9();
+        let early = cx.v6_monster_ai();
         if ret {
             self.returning = true;
             self.tm_return = cx.now;

@@ -40,7 +40,8 @@ pub fn critical_prob(v: &dyn CombatantView, cfg: &CombatConfig) -> i32 {
     {
         p = p.wrapping_add(bonus);
     }
-    if v.is_player() && crate::early::before_v9(cfg.rules.game_version) {
+    // the v6 comeback bonus (`gameplay.v6_comeback_bonus`, or before v9)
+    if v.is_player() && cfg.rules.v6.comeback_bonus {
         p = p.wrapping_add(crate::early::critical_bonus(
             v.is_after_death(),
             v.hp_percent(),

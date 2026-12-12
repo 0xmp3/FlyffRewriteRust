@@ -53,6 +53,8 @@ pub struct ItemConfig {
     pub upgrade_min_interval_ms: u32,
     /// `gameplay.game_version`: below 8 the upgrades follow the power-dice rules (`flyff_rules::item::dice`).
     pub game_version: u32,
+    /// The v6 systems in force (`gameplay.v6_*` or the version; `flyff_rules::v6`).
+    pub v6: flyff_rules::v6::V6Systems,
     /// `features.no_pet_life`: a system pet's life reads 1 and it never dies (19 §13.2).
     pub no_pet_life: bool,
     /// `features.pet_auto_level_up`: the tamer's mistake levels the pet up again at once (19 §13.4).
@@ -93,6 +95,7 @@ impl ItemConfig {
             randomoption_retry: r.features.randomoption_retry,
             upgrade_min_interval_ms: r.gameplay.upgrade_min_interval_ms,
             game_version: r.gameplay.game_version,
+            v6: flyff_rules::v6::V6Systems::from_config(r),
             no_pet_life: r.features.no_pet_life,
             pet_auto_level_up: r.features.pet_auto_level_up,
             sys_petleveling_mobkill: r.features.sys_petleveling_mobkill,
@@ -105,9 +108,9 @@ impl ItemConfig {
 }
 
 impl ItemConfig {
-    /// The power-dice upgrades of the versions before 8 apply.
+    /// The power-dice upgrades apply (`gameplay.v6_dice`, or a version before 8).
     pub fn dice_upgrades(&self) -> bool {
-        flyff_rules::item::dice::dice_upgrades(self.game_version)
+        self.v6.dice
     }
 }
 

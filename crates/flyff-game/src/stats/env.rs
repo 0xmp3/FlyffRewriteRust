@@ -248,8 +248,8 @@ pub fn point_param(m: &Mover, c: &StatsCore, dst: u32) -> i32 {
 /// The three recoveries (`GetHPRecovery`, `GetMPRecovery`, `GetFPRecovery`).
 pub fn recoveries(m: &Mover, c: &StatsCore) -> (i32, i32, i32) {
     let i = bare_inputs(m, c);
-    // `__RECOVERY10` (v9) cut the natural regeneration by 10 %
-    let cut = !flyff_rules::early::before_v9(c.cfg.game_version);
+    // `__RECOVERY10` (v9) cut the natural regeneration by 10 %; not with the v6 combat (`gameplay.v6_combat`)
+    let cut = !c.cfg.v6.combat;
     (
         stats::hp_recovery_with(&i, &c.rules, cut),
         stats::mp_recovery_with(&i, &c.rules, cut),

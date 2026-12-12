@@ -87,7 +87,7 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
         AiMsg::DstDie { dead } => {
             if ai.target == Some(dead) {
                 // before v9 no next party member (`AIMonster.cpp:2315-2323`)
-                if !cx.before_v9()
+                if !cx.v6_monster_ai()
                     && let Some(t) =
                         scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party)
                 {

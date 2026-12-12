@@ -104,7 +104,7 @@ impl Worlds {
         // the constructors halve an `AII_MONSTER`'s speed as v9's `CreateObj` does; before v9 it keeps its full
         // prop speed (`flyff_rules::early::halves_monster_speed`). Every runtime spawn passes here once.
         if m.sim.params.ai == AII_MONSTER
-            && !flyff_rules::early::halves_monster_speed(self.movement.shared.game_version)
+            && !flyff_rules::early::halves_monster_speed(self.movement.shared.v6.monster_ai)
         {
             m.sim.params.base_speed *= 2.0;
         }

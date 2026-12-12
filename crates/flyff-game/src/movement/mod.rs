@@ -96,8 +96,10 @@ pub struct MoveShared {
     pub keyframe_period: u64,
     /// Dev ghost keyframes requested (effective in debug builds only).
     pub dev_keyframes: bool,
-    /// `gameplay.game_version`: the monster AI follows the pre-v9 rules below 9 (`flyff_rules::early`).
+    /// `gameplay.game_version` (the karma rules of the AI's scan, before v8).
     pub game_version: u32,
+    /// The v6 systems in force (`flyff_rules::v6`): the monster AI follows the pre-v9 rules with `monster_ai`.
+    pub v6: flyff_rules::v6::V6Systems,
     // ---- boss (doc 18 §10.4, task boss-ai-core) ----
     /// The rigs of the bosses (`ServerDerived.rigs`, wrapped by the server): the ClockWorks hit handlers read the
     /// event points and bones of their model through it. `None` = no pose data (the hits use the boss position).
@@ -121,6 +123,7 @@ impl MoveShared {
             keyframe_period: (15 + hz / 2).checked_div(hz).map_or(0, |k| k.max(1)),
             dev_keyframes: init.dev_surfaces,
             game_version: cfg.rules.gameplay.game_version,
+            v6: flyff_rules::v6::V6Systems::from_config(&cfg.rules),
             boss_poses: None,
         }
     }

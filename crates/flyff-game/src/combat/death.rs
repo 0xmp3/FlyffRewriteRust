@@ -33,12 +33,12 @@ use super::hooks::KillCtx;
 use super::state::{is_chaotic, is_die};
 use super::{duel, pvp};
 use crate::ai::AiMsg;
-use crate::world::ctrl::exp_box;
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::item::ops::RemoveReason;
 use crate::stats::StatsCore;
 use crate::stats::out::Out;
 use crate::stats::pool::{send_pools_absolute, set_fp_silent, set_hp_silent, set_mp_silent};
+use crate::world::ctrl::exp_box;
 use crate::world::logout::{LogoutHooks, LogoutStep};
 use crate::world::replace::ReplaceKind;
 use flyff_common::defs::item::II_SYS_SYS_SCR_RESURRECTION;
@@ -538,8 +538,8 @@ pub fn on_revival_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
     let guild_war = world.0 == WI_WORLD_GUILDWAR;
     let rate = if guild_war {
         1.0
-    } else if flyff_rules::early::before_v9(version) {
-        // before `__S_9_ADD`: by level, 0.1 above level 15
+    } else if flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).death {
+        // the v6 death (`gameplay.v6_death`, or before `__S_9_ADD`): by level, 0.1 above level 15
         let level = ctx.worlds.player(who.0).map_or(1, |m| m.mv.level);
         flyff_rules::early::scroll_revival_rate(level)
     } else {
@@ -611,7 +611,8 @@ pub fn on_revival_to_lodestar_req(s: &mut Services, ctx: &mut GameCtx<'_>, who: 
             | WI_WORLD_GUILDWAR1TO1_2
             | WI_WORLD_GUILDWAR1TO1_3
     ) || (s.combat.death.gc_1to1_player)(s, ctx, who);
-    let early = flyff_rules::early::before_v9(ctx.cfg.rules.gameplay.game_version);
+    // the v6 death (`gameplay.v6_death`, or before v9)
+    let early = flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).death;
     let rate = if guild_war || gc1 {
         1.0
     } else if early {

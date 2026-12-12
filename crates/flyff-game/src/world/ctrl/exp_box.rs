@@ -56,12 +56,17 @@ pub fn contents(lost: i64) -> i64 {
 /// `CreateExpBox`, after the penalty: the loss is what the penalty really took (the level never goes down).
 pub fn create(ctx: &mut GameCtx<'_>, who: PlayerRef, death: Option<DeathPlace>) {
     let Some(d) = death else { return };
-    if !flyff_rules::early::has_exp_box(ctx.cfg.rules.gameplay.game_version) {
+    // the v6 death (`gameplay.v6_death`, or before v9: `early::has_exp_box`)
+    if !flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).death {
         return;
     }
     let Some((exp, owner, name)) = ctx.worlds.player(who.0).and_then(|m| {
         let p = m.player()?;
-        Some((p.progression.exp, p.ident.character_id, p.ident.name.to_string()))
+        Some((
+            p.progression.exp,
+            p.ident.character_id,
+            p.ident.name.to_string(),
+        ))
     }) else {
         return;
     };
@@ -84,14 +89,27 @@ pub fn create(ctx: &mut GameCtx<'_>, who: PlayerRef, death: Option<DeathPlace>) 
         return;
     }
     notice::defined(ctx, who, TID_GAME_EXPBOX_INFO_MSG, Vec::new());
-    crate::audit::emit_for(ctx, who, ev::EXP_BOX_CREATE, json!({ "exp": part, "lost": lost }));
+    crate::audit::emit_for(
+        ctx,
+        who,
+        ev::EXP_BOX_CREATE,
+        json!({ "exp": part, "lost": lost }),
+    );
 }
 
 /// Pays the boxes the world phase opened (`AddExperience(m_nExpBox, TRUE, FALSE)`, the effect and the text).
 pub fn drain(svc: &mut Services, ctx: &mut GameCtx<'_>) {
     for (player, exp) in std::mem::take(&mut ctx.worlds.exp_boxes_opened) {
         let who = PlayerRef(player);
-        if grant_experience(svc, ctx, who, ExpGrant::reward(exp, false), Default::default()).is_none() {
+        if grant_experience(
+            svc,
+            ctx,
+            who,
+            ExpGrant::reward(exp, false),
+            Default::default(),
+        )
+        .is_none()
+        {
             continue;
         }
         ctx.broadcast(

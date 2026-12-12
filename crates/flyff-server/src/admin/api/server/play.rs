@@ -324,6 +324,32 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
+    /// The v6 systems group (the v6 preset of 2026-12-12): every switch is a setting the loader accepts.
+    #[test]
+    fn the_v6_systems_are_settings() {
+        let keys = [
+            "dice",
+            "death",
+            "comeback_bonus",
+            "buff_recast",
+            "monster_ai",
+            "combat",
+            "penya_drop",
+            "weather",
+            "bank_quest_items",
+        ];
+        let set: BTreeMap<String, Value> = keys
+            .iter()
+            .map(|k| (format!("gameplay.v6_{k}"), json!(true)))
+            .collect();
+        let mut t = toml::Table::new();
+        apply_change(&mut t, &set, &[], None).unwrap();
+        let mut flat = BTreeMap::new();
+        flatten(&t, "", &mut flat);
+        assert_eq!(flat.len(), keys.len());
+        assert!(flat.values().all(|v| *v == json!(true)));
+    }
+
     /// The page's playerbot switches of session 49: the window's feature and the friends' presence (a choice).
     #[test]
     fn the_playerbot_switches_are_settings() {

@@ -92,12 +92,45 @@ fn a_gm_makes_rain_and_snow() {
     .unwrap();
 }
 
-/// From v7 on nothing changes: the timer sends nothing, the commands are refused.
+/// Version 15 with the v6 switch (`gameplay.v6_weather`, the plan of 2026-12-12): the weather runs as before v7.
+#[test]
+fn v15_with_the_v6_switch() {
+    run_test(60, async {
+        let rig = Rig::v6_with(1, 1, |o| {
+            o.config_overrides.extend([
+                ("gameplay.game_version".to_owned(), toml::Value::Integer(15)),
+                ("gameplay.v6_weather".to_owned(), toml::Value::Boolean(true)),
+            ]);
+        })
+        .await?;
+        let mut b = rig.bot(0).await?;
+        let mut w = Weather::default();
+        w.read(&mut b);
+        gm(&mut b, "FallRain", 30).await?;
+        minutes(&mut b, 1).await?;
+        w.read(&mut b);
+        ensure!(
+            w.effect && w.season == SEASON_SUMMER as i32,
+            "no rain: {} {}",
+            w.effect,
+            w.season
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// From v7 on nothing changes: the timer sends nothing, the commands are refused (without the v6 switch, which
+/// `FLYFF_V6_PRESET` turns on).
 #[test]
 fn not_from_v7() {
     run_test(60, async {
         let version = ("gameplay.game_version".to_owned(), toml::Value::Integer(15));
-        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.push(version)).await?;
+        let switch = (
+            "gameplay.v6_weather".to_owned(),
+            toml::Value::Boolean(false),
+        );
+        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.extend([version, switch])).await?;
         let mut b = rig.bot(0).await?;
         let mut w = Weather::default();
         w.read(&mut b);
