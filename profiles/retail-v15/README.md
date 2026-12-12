@@ -68,11 +68,14 @@ the client `game/versionFeatures.ts` (`v6Dice`, `v6MonsterAi`, `v6PenyaDrop`).
 | `v6_weather` | v5's weather (V15 has none here: its later timer is not ported) | `event/weather.rs`; `v6_weather` |
 | `v6_bank_quest_items` | a quest item leaves the bank only into its own character's bag | `econ/bank`; `v6_bank_quest_items` |
 | `v6_skill_exp` | skills level by use, PXP first, no skill points (and no `auto_skill_max`); the Skill Tree shows the selected skill's EXP, the status bar a "Pxp." bar | `flyff_rules::skill_exp`, `skill/exp.rs`; `v6_skill_exp`, `v6_guild_pxp` |
+| `v6_collecting` | the catchers spawn (2006 places), the 2006 collectors are sold by Lui, Bill, Achaben, Tandy, Yuna, "Collect Supplement" on a killed catcher gives supplements; beside V15's own collecting | `item/collect/early.rs`; `v6_collector`, scenario `collector-v6` |
 | `v6_durability` | weapons and armour wear per hit, work worse below 75 / 50 %, nothing at 0 %; the smiths Boboko, Bozman, Roocky, Chenbing, Rocbin repair; tooltip line | `flyff_rules::durability`, `item/durability.rs`; `v6_durability`, scenario `durability-v15` |
 
 Bot tests on V15's data with every switch on: `FLYFF_BOT_PROFILE=v15 FLYFF_V6_PRESET=1` (`tests/src/rig.rs`).
 With `v6_dice`, V15's data (which has no die line) gets the 2006 dice and element cards in its drop tables by rank and
 element (`flyff_data::v6_drops`; test `v6_dice_drops`). With `v6_durability`, V15's flat wear columns (100 / 180 on
-every row) get the 2006 values by kind and the five 2006 smiths their Repair entry (`flyff_data::v6_wear`).
+every row) get the 2006 values by kind and the five 2006 smiths their Repair entry (`flyff_data::v6_wear`). With
+`v6_collecting`, the catcher spawns, the collector shops and the Collect Supplement motion come back
+(`flyff_data::v6_collect`).
 
 Still to come (part 2 of the plan): durability, collecting, the karma PK system.
