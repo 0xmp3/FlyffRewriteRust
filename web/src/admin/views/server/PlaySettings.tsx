@@ -230,6 +230,12 @@ const GROUPS: readonly Group[] = [
         kind: 'bool',
         hint: "a quest item leaves the bank only into its own character's bag",
       },
+      {
+        key: 'gameplay.v6_skill_exp',
+        label: 'Skill EXP',
+        kind: 'bool',
+        hint: 'skills level up with use, kills fill PXP first, no skill points; for a job change after it is on',
+      },
     ],
   },
   {
