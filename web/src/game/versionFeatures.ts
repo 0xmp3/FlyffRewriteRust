@@ -57,11 +57,6 @@ export function hasAwakening(gameVersion: number): boolean {
   return gameVersion >= 11;
 }
 
-/** The old collecting: supplements out of a killed catcher (`flyff_game::item::collect::early`). */
-export function hasOldCollecting(gameVersion: number): boolean {
-  return gameVersion < 7;
-}
-
 /** Character creation asks for the bank PIN (`__2ND_PASSWORD_SYSTEM`, v15; `flyff_rules::pin::creation_pin`). */
 export function hasCreationPin(gameVersion: number): boolean {
   return gameVersion >= 15;
@@ -94,6 +89,12 @@ export function v6MonsterAi(g: ClientGameplay): boolean {
 /** Weapons and armour wear and the smiths repair (`flyff_rules::durability`; `gameplay.v6_durability`, or before v7). */
 export function v6Durability(g: ClientGameplay): boolean {
   return g.v6_durability || g.game_version < 7;
+}
+
+/** The 2006 collecting: supplements out of a killed catcher (`flyff_game::item::collect::early`; `gameplay.v6_collecting`,
+ * or before v7). Beside V15's own collecting. */
+export function v6Collecting(g: ClientGameplay): boolean {
+  return g.v6_collecting || g.game_version < 7;
 }
 
 /** Skills level up with use, PXP, no skill points (`gameplay.v6_skill_exp`, or before v7). */

@@ -142,7 +142,8 @@ pub struct RespawnConfig {
     pub increased_spawn: f32,
     /// `events.pk` at load: without it the `RANK_GUARD` lines are skipped (non-KOR rule, F-097).
     pub pk_server: bool,
-    /// The `RANK_MATERIAL` lines (the catchers) spawn: the old collecting before v7. V15 skips them (`WorldFile.cpp:620`).
+    /// The `RANK_MATERIAL` lines (the catchers) spawn: the old collecting (`V6Systems::collecting`). V15 skips them
+    /// (`WorldFile.cpp:620`).
     pub material: bool,
 }
 
@@ -162,7 +163,7 @@ impl RespawnConfig {
         RespawnConfig {
             increased_spawn: rules.gameplay.increased_spawn,
             pk_server,
-            material: crate::item::collect::early::enabled(rules.gameplay.game_version),
+            material: flyff_rules::v6::V6Systems::from_config(rules).collecting,
         }
     }
 }

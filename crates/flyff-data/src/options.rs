@@ -38,6 +38,9 @@ pub struct DataOptions {
     /// there keeps both equal): data whose wear columns are flat (V15's) gets the 2006 wear values and the smiths' repair
     /// menu ([`crate::v6_wear`]).
     pub v6_durability: bool,
+    /// The v6 collecting (`gameplay.v6_collecting`, or a version before 7; `V6Systems::collecting`): data without catcher
+    /// spawns or collector shops gets the 2006 ones ([`crate::v6_collect`]).
+    pub v6_collecting: bool,
     /// `[data] cp1252_lossy` = false (14 §2.6, ledger PL-132): leftover Korean text in UTF-16 files
     /// becomes `?` as it did on the original server.
     pub cp1252_lossy: bool,
@@ -61,6 +64,7 @@ impl Default for DataOptions {
             add_shop_item: true,
             v6_dice_drops: false,
             v6_durability: false,
+            v6_collecting: false,
             cp1252_lossy: false,
             strict: false,
             load_client_data: true,
@@ -105,6 +109,7 @@ impl DataOptions {
             add_shop_item: rules.features.addshopitem,
             v6_dice_drops: rules.gameplay.v6_dice || rules.gameplay.game_version < 8,
             v6_durability: rules.gameplay.v6_durability || rules.gameplay.game_version < 7,
+            v6_collecting: rules.gameplay.v6_collecting || rules.gameplay.game_version < 7,
             ..Self::default()
         }
     }

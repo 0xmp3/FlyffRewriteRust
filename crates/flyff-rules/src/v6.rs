@@ -34,6 +34,9 @@ pub struct V6Systems {
     /// Weapons and armour wear and are repaired (`flyff_rules::durability`; v7 is the first version without it here,
     /// V15's code removed it with v11).
     pub durability: bool,
+    /// The 2006 collecting: catchers, the four collectors, supplements (`__XCOLLECT0705`; v7 removed it, v11 brought
+    /// another). It runs beside V15's own collecting.
+    pub collecting: bool,
 }
 
 impl V6Systems {
@@ -50,6 +53,7 @@ impl V6Systems {
         bank_quest_items: true,
         skill_exp: true,
         durability: true,
+        collecting: true,
     };
 
     /// The systems of `game_version` alone, every switch off.
@@ -71,6 +75,7 @@ impl V6Systems {
             bank_quest_items: self.bank_quest_items || v < V7,
             skill_exp: self.skill_exp || v < V7,
             durability: self.durability || v < V7,
+            collecting: self.collecting || v < V7,
         }
     }
 
@@ -89,6 +94,7 @@ impl V6Systems {
             bank_quest_items: g.v6_bank_quest_items,
             skill_exp: g.v6_skill_exp,
             durability: g.v6_durability,
+            collecting: g.v6_collecting,
         }
         .with_version(g.game_version)
     }
@@ -148,6 +154,23 @@ mod tests {
                 assert_eq!(
                     flyff_data::options::DataOptions::from_rules(&cfg).v6_durability,
                     V6Systems::from_config(&cfg).durability,
+                    "version {version}, switch {switch}"
+                );
+            }
+        }
+    }
+
+    /// `flyff_data::DataOptions::v6_collecting` says the same as `collecting`.
+    #[test]
+    fn the_data_options_agree_on_collecting() {
+        for version in 1..=15 {
+            for switch in [false, true] {
+                let mut cfg = flyff_common::config::RulesConfig::default();
+                cfg.gameplay.game_version = version;
+                cfg.gameplay.v6_collecting = switch;
+                assert_eq!(
+                    flyff_data::options::DataOptions::from_rules(&cfg).v6_collecting,
+                    V6Systems::from_config(&cfg).collecting,
                     "version {version}, switch {switch}"
                 );
             }

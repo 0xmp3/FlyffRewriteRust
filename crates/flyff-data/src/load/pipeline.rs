@@ -500,6 +500,11 @@ pub fn load_all(vfs: &Vfs, opts: &DataOptions) -> Result<LoadOutput, LoadError> 
             return Err(fail(cx, Severity::Fatal));
         }
     }
+    // the 2006 catchers and collector shops for data without them (`gameplay.v6_collecting` on V15's data); after the
+    // worlds (P5)
+    if cx.opts.v6_collecting {
+        crate::v6_collect::apply(&mut cx);
+    }
     let client = if opts.load_client_data {
         run_phase(&mut cx, &mut log, Phase::P7);
         Some(std::mem::take(&mut cx.client))
