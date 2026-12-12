@@ -324,24 +324,27 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// The v6 systems group (the v6 preset of 2026-12-12): every switch is a setting the loader accepts.
+    /// The v6 systems group (the v6 preset of 2026-12-12): every `gameplay.v6_*` key of the configuration is a setting
+    /// the loader accepts **and has its row on the Play settings page** (the page's preset turns on the rows it lists;
+    /// `v6_skill_exp` was missing there once).
     #[test]
     fn the_v6_systems_are_settings() {
-        let keys = [
-            "dice",
-            "death",
-            "comeback_bonus",
-            "buff_recast",
-            "monster_ai",
-            "combat",
-            "penya_drop",
-            "weather",
-            "bank_quest_items",
-            "skill_exp",
-        ];
+        let keys: Vec<&str> = keys::all_keys()
+            .iter()
+            .map(|k| k.key)
+            .filter(|k| k.starts_with("gameplay.v6_"))
+            .collect();
+        assert!(keys.len() >= 10, "{keys:?}");
+        let page = include_str!("../../../../../../web/src/admin/views/server/PlaySettings.tsx");
+        for k in &keys {
+            assert!(
+                page.contains(&format!("key: '{k}'")),
+                "{k} has no row on the Play settings page"
+            );
+        }
         let set: BTreeMap<String, Value> = keys
             .iter()
-            .map(|k| (format!("gameplay.v6_{k}"), json!(true)))
+            .map(|k| ((*k).to_owned(), json!(true)))
             .collect();
         let mut t = toml::Table::new();
         apply_change(&mut t, &set, &[], None).unwrap();
