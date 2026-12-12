@@ -46,7 +46,6 @@ export function hasV7Client(gameVersion: number): boolean {
   return gameVersion >= 7;
 }
 
-/** Items wear and are repaired (`flyff_rules::durability`); v5's rules, ported for the versions before v7. */
 /** The item name's colour by `dwReferStat1` (`__CSC_VER9_1`); before v9 by `dwItemRare`: 200 green (the rares: the named sets,
  * Guardian .. Legendary Golden), 300 `dwName2` (V15 `CWndMgr::PutItemName`, the `#else` branch). */
 export function hasReferStatNameColor(gameVersion: number): boolean {
@@ -56,10 +55,6 @@ export function hasReferStatNameColor(gameVersion: number): boolean {
 /** Awakening and blessing (`__SYS_IDENTIFY`, v11): before it no "Awakening Available" caption and no awakening lines. */
 export function hasAwakening(gameVersion: number): boolean {
   return gameVersion >= 11;
-}
-
-export function hasDurability(gameVersion: number): boolean {
-  return gameVersion < 7;
 }
 
 /** The old collecting: supplements out of a killed catcher (`flyff_game::item::collect::early`). */
@@ -94,6 +89,11 @@ export function v6Dice(g: ClientGameplay): boolean {
 /** The monster AI before v9: full monster walk speed (`gameplay.v6_monster_ai`, or before v9). */
 export function v6MonsterAi(g: ClientGameplay): boolean {
   return g.v6_monster_ai || g.game_version < 9;
+}
+
+/** Weapons and armour wear and the smiths repair (`flyff_rules::durability`; `gameplay.v6_durability`, or before v7). */
+export function v6Durability(g: ClientGameplay): boolean {
+  return g.v6_durability || g.game_version < 7;
 }
 
 /** Skills level up with use, PXP, no skill points (`gameplay.v6_skill_exp`, or before v7). */

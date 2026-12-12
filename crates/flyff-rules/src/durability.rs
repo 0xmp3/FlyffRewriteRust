@@ -1,4 +1,4 @@
-//! Item durability (`gameplay.game_version < 7`, the v6 profile): weapons and armour wear with every hit, work worse the more they
+//! Item durability (`V6Systems::durability`: `gameplay.v6_durability`, always below version 7): weapons and armour wear with every hit, work worse the more they
 //! are worn, and smiths repair them. Ported from v5 (src:_Common/MoverParam.cpp:3553-3712, src:WORLDSERVER/DPSrvr.cpp:7498-7556);
 //! the January 2006 `propItem.txt` has v5's columns (`nAbrasion`, `nHardness`). V15's `#if __VER < 11` branches are a later
 //! variant (a repair limit `nMaxRepair` in the place of `nHardness`, flat wear, "x% / y%" in the tooltip): not ported. v11
@@ -20,11 +20,6 @@ use flyff_data::props::item::ItemProp;
 pub const REPAIR_BONUS_AT: u8 = 100;
 /// `MAX_REPAIRINGITEM`.
 pub const MAX_REPAIRING_ITEM: usize = 25;
-
-/// Items wear in this version.
-pub fn has_durability(game_version: u32) -> bool {
-    game_version < crate::skill_exp::V7
-}
 
 /// The prop has a durability (`dwEndurance` is set).
 pub fn wears(prop: &ItemProp) -> bool {

@@ -34,6 +34,10 @@ pub struct DataOptions {
     /// The v6 dice (`gameplay.v6_dice`, or a version before 8; `flyff_rules::v6::V6Systems::dice`, a test there keeps
     /// both equal): a monster table without Power Dice gets the 2006 dice and element cards ([`crate::v6_drops`]).
     pub v6_dice_drops: bool,
+    /// The v6 durability (`gameplay.v6_durability`, or a version before 7; `flyff_rules::v6::V6Systems::durability`, a test
+    /// there keeps both equal): data whose wear columns are flat (V15's) gets the 2006 wear values and the smiths' repair
+    /// menu ([`crate::v6_wear`]).
+    pub v6_durability: bool,
     /// `[data] cp1252_lossy` = false (14 §2.6, ledger PL-132): leftover Korean text in UTF-16 files
     /// becomes `?` as it did on the original server.
     pub cp1252_lossy: bool,
@@ -56,6 +60,7 @@ impl Default for DataOptions {
             full_cast_times: false,
             add_shop_item: true,
             v6_dice_drops: false,
+            v6_durability: false,
             cp1252_lossy: false,
             strict: false,
             load_client_data: true,
@@ -99,6 +104,7 @@ impl DataOptions {
             full_cast_times: rules.gameplay.v5_cast_times,
             add_shop_item: rules.features.addshopitem,
             v6_dice_drops: rules.gameplay.v6_dice || rules.gameplay.game_version < 8,
+            v6_durability: rules.gameplay.v6_durability || rules.gameplay.game_version < 7,
             ..Self::default()
         }
     }

@@ -91,6 +91,8 @@ export interface RulesCfgJs {
   readonly gameVersion?: number;
   /** `gameplay.v6_comeback_bonus` (default false): the after-death and low-HP critical bonus on any version. */
   readonly v6ComebackBonus?: boolean;
+  /** `gameplay.v6_durability` (default false): worn weapons and armour work worse, on any version. */
+  readonly v6Durability?: boolean;
   /** `gameplay.v6_monster_ai` (default false): the full monster walk speed on any version. */
   readonly v6MonsterAi?: boolean;
   /** `features.only_armor_awakes` (default true): which items carry a random-option kind in the tooltip numbers. */

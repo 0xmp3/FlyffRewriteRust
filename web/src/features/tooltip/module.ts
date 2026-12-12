@@ -29,7 +29,7 @@ import { defaultItemComposer } from '../../ui/tooltip/TooltipService';
 import { type FeatureModule, fullUi } from '../common/module';
 import { addProbeMember } from '../common/probe';
 import { guildOf } from '../guild/api';
-import { hasDurability } from '../../game/versionFeatures';
+import { v6Durability } from '../../game/versionFeatures';
 import { inventoryOf } from '../inventory';
 import { isExpired, partsOf } from '../inventory/info';
 import { defineOptionsStore } from '../options';
@@ -174,9 +174,7 @@ export const tooltipModule: FeatureModule = {
         itemId: it.itemId,
         abilityOption: it.abilityOption,
         expired: (it.flag & 1) !== 0,
-        ...(hasDurability(ctx.features.gameplay.game_version) &&
-        !inspected &&
-        it.hitPoint !== undefined
+        ...(v6Durability(ctx.features.gameplay) && !inspected && it.hitPoint !== undefined
           ? { endurance: it.hitPoint }
           : {}),
         element: it.itemResist,
@@ -243,7 +241,7 @@ export const tooltipModule: FeatureModule = {
 
     const env = {
       ...composeEnv,
-      durability: () => hasDurability(ctx.features.gameplay.game_version),
+      durability: () => v6Durability(ctx.features.gameplay),
       gameVersion: () => ctx.features.gameplay.game_version,
     };
     const baseComposer = createItemComposer(env, defaultItemComposer);

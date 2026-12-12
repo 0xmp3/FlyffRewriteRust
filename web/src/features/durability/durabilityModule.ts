@@ -1,4 +1,4 @@
-// Durability before v7 (rules: crates/flyff-rules/src/durability.rs; server: crates/flyff-game/src/item/durability.rs): the smith's menu entry
+// Durability, the v6 system (`gameplay.v6_durability`, always before v7; rules: crates/flyff-rules/src/durability.rs; server: crates/flyff-game/src/item/durability.rs): the smith's menu entry
 // (`MMI_REPAIR`, v5 `WndWorld.cpp:2361-2422`), the repair window, and the own stats that follow the worn items. The tooltip line is
 // `features/tooltip/sections/durability.ts`.
 
@@ -31,7 +31,7 @@ import {
   TID_GAME_REPAIR_TRADEING,
 } from '../../gen/defs/text';
 import { RepairItemReqSchema } from '../../gen/proto/flyff/v1/inventory_pb';
-import { hasDurability } from '../../game/versionFeatures';
+import { v6Durability } from '../../game/versionFeatures';
 import { setWornDurability } from '../../game/rules/selfStats';
 import { peekRulesRuntime } from '../../game/rules/runtime';
 import type { RepairRequest, WndRepair } from '../../ui/windows/upgrade';
@@ -59,7 +59,7 @@ function registerDurability(fc: FeatureContext): void {
   const ctx = fc.app;
   const inv = inventoryOf(ctx);
   if (!inv) return;
-  const active = (): boolean => hasDurability(ctx.features.gameplay.game_version);
+  const active = (): boolean => v6Durability(ctx.features.gameplay);
   const say = (tid: number): void => {
     sysChat(fc.texts, fc.chat, tid);
   };

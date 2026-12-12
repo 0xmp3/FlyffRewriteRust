@@ -189,10 +189,12 @@ impl<'a> WeaponView<'a> {
         }
     }
 
-    /// The view with its durability (`m_nHitPoint`, `m_nRepairNumber`) where items wear; unchanged in later versions.
-    pub fn worn_down(mut self, game_version: u32, hit_point: i32, repair_number: u8) -> Self {
+    /// The view with its durability (`m_nHitPoint`, `m_nRepairNumber`) where items wear (`durability`: the v6 system,
+    /// `V6Systems::durability`); unchanged without it. Only weapons and armour count (the kinds a smith repairs): nothing
+    /// else wears, and later data uses the hit points of other items for other things.
+    pub fn worn_down(mut self, durability: bool, hit_point: i32, repair_number: u8) -> Self {
         use crate::durability as d;
-        if d::has_durability(game_version) {
+        if durability && d::repairable(self.prop) {
             self.influence = d::influence(d::percent(hit_point, self.prop));
             self.repair_bonus = repair_number >= d::REPAIR_BONUS_AT;
         }

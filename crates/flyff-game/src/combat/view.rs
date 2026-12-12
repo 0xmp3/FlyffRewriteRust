@@ -70,7 +70,7 @@ fn element_of(w: Option<WornItem>) -> ElementItem {
 pub fn weapon_view(core: &StatsCore, w: WornItem) -> Option<WeaponView<'_>> {
     Some(
         WeaponView::new(core.data.item(w.item_id)?, w.ability_option, w.expired).worn_down(
-            core.cfg.game_version,
+            core.cfg.v6.durability,
             w.endurance,
             w.repair_number,
         ),

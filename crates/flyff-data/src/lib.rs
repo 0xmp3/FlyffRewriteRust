@@ -78,6 +78,7 @@ pub mod teleport16;
 pub mod texts;
 pub mod types;
 pub mod v6_drops;
+pub mod v6_wear;
 pub mod vendor;
 pub mod world_list;
 pub mod worlds;

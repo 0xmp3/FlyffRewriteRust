@@ -251,10 +251,8 @@ pub fn on_damage_msg(cx: &mut ArbiterCx<'_>, req: &DamageRequest) -> i32 {
             damage = 1;
             continue;
         }
-        // `m_pDefender->Abrade( m_pAttacker, nParts )` (before v7; the wear is run with the services, after this call)
-        if flyff_rules::durability::has_durability(env.cfg.rules.game_version)
-            && (att_is_player || def_is_player)
-        {
+        // `m_pDefender->Abrade( m_pAttacker, nParts )` (the v6 durability; the wear is run with the services, after this call)
+        if env.cfg.rules.v6.durability && (att_is_player || def_is_player) {
             cx.fx.skill_jobs.push(crate::skill::cast::SkillJob::Abrade {
                 attacker: a_id,
                 victim: d_id,
