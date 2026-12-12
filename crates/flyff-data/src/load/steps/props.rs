@@ -359,6 +359,14 @@ pub fn load_mover_ex(cx: &mut LoadCtx<'_>) {
 /// L39: `propDropEvent.inc` (F9): every row is appended to the drop table of each mover whose level is in the
 /// row's range. Runs after L14b, so the `worldDrop = 0` exclusion set is known.
 pub fn load_drop_event(cx: &mut LoadCtx<'_>) {
+    drop_event_rows(cx);
+    // the 2006 dice and element cards for tables that have none (`gameplay.v6_dice` on V15's data)
+    if cx.opts.v6_dice_drops {
+        crate::v6_drops::append(&mut cx.gd.movers);
+    }
+}
+
+fn drop_event_rows(cx: &mut LoadCtx<'_>) {
     let path = "propDropEvent.inc";
     let Some(text) = cx.read_text(path, Need::Warn) else {
         return;

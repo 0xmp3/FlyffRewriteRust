@@ -109,6 +109,23 @@ mod tests {
         );
     }
 
+    /// `flyff_data::DataOptions::v6_dice_drops` (the data crate cannot see this module) says the same as `dice`.
+    #[test]
+    fn the_data_options_agree_on_the_dice() {
+        for version in 1..=15 {
+            for switch in [false, true] {
+                let mut cfg = flyff_common::config::RulesConfig::default();
+                cfg.gameplay.game_version = version;
+                cfg.gameplay.v6_dice = switch;
+                assert_eq!(
+                    flyff_data::options::DataOptions::from_rules(&cfg).v6_dice_drops,
+                    V6Systems::from_config(&cfg).dice,
+                    "version {version}, switch {switch}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_versions_between_keep_what_they_had() {
         // v8: the v9 rules are still there, the v8 ones are gone
