@@ -6,17 +6,20 @@
 //! it lost: the four spawn lines of `WdMadrigal.rgn` and the `AddVendorItem( 0, IK3_COLLECTER, -1, 15, 15, 100 )` of five
 //! shops (V15 lists every shop slot by hand and leaves the tools out). So, when no world spawns a catcher, the 2006 lines
 //! are added to Madrigal, and when no shop sells a 2006 collector, the five 2006 sellers get the four tools at the end of
-//! their first tab. Data written for it (the v6 profile's) is left alone. The lines are the January 2006 data's own
+//! their first tab. V15's motion list also lost "Collect Supplement" (`MOT_BASE_COLLECT`, the only way to start it; its icon
+//! is still in V15's `Icon` folder): it comes back when missing. Data written for it (the v6 profile's) is left alone. The lines are the January 2006 data's own
 //! (positions and areas; the game data files themselves stay out of the repository).
 
 use crate::character::{MAX_VENDOR_INVENTORY, NpcTable, VendorStockEntry};
 use crate::props::item::ItemProp;
+use crate::props::motion::MotionProp;
 use crate::types::IdTable;
 use crate::worlds::RespawnDef;
 use flyff_common::defs::attribute::RANK_MATERIAL;
 use flyff_common::defs::item::{
     II_GEN_TOO_COL_NOMAL, II_GEN_TOO_COL_POWER, II_GEN_TOO_COL_ULTRA, II_GEN_TOO_COL_VTHREE,
 };
+use flyff_common::defs::neuz::{MOT_BASE_COLLECT, MTI_COLLECT};
 
 /// The four 2006 collectors, cheapest first (the 2006 shops' order).
 pub const TOOLS: [u32; 4] = [
@@ -54,6 +57,8 @@ pub struct CollectReport {
     pub spawns: usize,
     /// Shops that got the tools.
     pub shops: usize,
+    /// The motion "Collect Supplement" was added.
+    pub motion: bool,
 }
 
 /// A line spawns a catcher.
@@ -118,6 +123,23 @@ pub fn add_tools(npcs: &mut NpcTable, items: &IdTable<ItemProp>) -> usize {
     n
 }
 
+/// Adds the 2006 motion "Collect Supplement" when the data has no `MOT_BASE_COLLECT`.
+pub fn add_motion(emotes: &mut IdTable<MotionProp>) -> bool {
+    if emotes.contains(MOT_BASE_COLLECT) {
+        return false;
+    }
+    let row = MotionProp {
+        ver: 6,
+        id: MOT_BASE_COLLECT,
+        motion: MTI_COLLECT,
+        icon: "mot_baseCollect.dds".to_owned(),
+        play: 2, // loop, as in 2006
+        name: "Collect Supplement".to_owned(),
+        desc: "Collect Supplement".to_owned(),
+    };
+    emotes.insert(MOT_BASE_COLLECT, row).is_ok()
+}
+
 /// The load step: the spawns (parsed with the `.rgn` reader) and the shops.
 #[cfg(feature = "load")]
 pub fn apply(cx: &mut crate::load::ctx::LoadCtx<'_>) -> CollectReport {
@@ -141,6 +163,7 @@ pub fn apply(cx: &mut crate::load::ctx::LoadCtx<'_>) -> CollectReport {
         report.spawns = add_spawns(&all, &mut folder.respawns, lines, class_of);
     }
     report.shops = add_tools(&mut gd.npcs, &gd.items);
+    report.motion = add_motion(&mut gd.emotes);
     report
 }
 
@@ -180,6 +203,18 @@ mod tests {
         assert_eq!(rs.len(), 2);
         let now = rs.clone();
         assert_eq!(add_spawns(&now, &mut rs, vec![line(556)], class_of), 0);
+    }
+
+    #[test]
+    fn the_motion_comes_back_once() {
+        let mut emotes = IdTable::new();
+        assert!(add_motion(&mut emotes));
+        assert!(
+            emotes
+                .get(MOT_BASE_COLLECT)
+                .is_some_and(|m| m.motion == MTI_COLLECT)
+        );
+        assert!(!add_motion(&mut emotes));
     }
 
     #[test]
