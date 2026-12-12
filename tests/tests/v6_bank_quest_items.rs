@@ -15,9 +15,16 @@ const COMMON_BANK: u32 = 10216;
 /// `II_WEA_SWO_WOODEN`, the item without any rule.
 const SWORD: u32 = 21;
 
-/// To the banker Juria, and through the PIN windows.
+/// To a banker (Juria in Flaris; on V15's data she is not placed, so Helena or Ollien), and through the PIN windows.
 async fn open_bank(rig: &Rig, b: &mut Bot) -> Result<()> {
-    let (world, x, z) = rig.find("Juria").await?;
+    let mut at = None;
+    for name in ["Juria", "Helena", "Ollien"] {
+        if let Ok(p) = rig.find(name).await {
+            at = Some(p);
+            break;
+        }
+    }
+    let (world, x, z) = at.context("no live banker")?;
     b.expect_teleport();
     gm(b, &format!("teleport {world} {x:.0} {z:.0}"), 10).await?;
     b.wait_until(Duration::from_secs(30), |b| b.world_ready())
@@ -46,10 +53,14 @@ fn in_bank(b: &Bot, comp: usize, item: u32) -> Result<u32> {
 }
 
 /// The first character banks one quest item and two swords, the second one reaches for them. `free`: the quest item may move.
-async fn second_character(version: u32, free: bool) -> Result<()> {
+async fn second_character(version: u32, switch: bool, free: bool) -> Result<()> {
     let v = toml::Value::Integer(version.into());
     let v = ("gameplay.game_version".to_owned(), v);
-    let rig = Rig::v6_with(1, 1, |o| o.config_overrides.push(v)).await?;
+    let s = (
+        "gameplay.v6_bank_quest_items".to_owned(),
+        toml::Value::Boolean(switch),
+    );
+    let rig = Rig::v6_with(1, 1, |o| o.config_overrides.extend([v, s])).await?;
     let mut b = rig.bot(0).await?;
     open_bank(&rig, &mut b).await?;
     for item in [QUEST_ITEM, SWORD, SWORD] {
@@ -90,10 +101,16 @@ async fn second_character(version: u32, free: bool) -> Result<()> {
 
 #[test]
 fn it_stays_with_its_character() {
-    run_test(60, second_character(6, false)).unwrap();
+    run_test(60, second_character(6, false, false)).unwrap();
 }
 
 #[test]
 fn v15_moves_it() {
-    run_test(60, second_character(15, true)).unwrap();
+    run_test(60, second_character(15, false, true)).unwrap();
+}
+
+/// Version 15 with the v6 switch (`gameplay.v6_bank_quest_items`, the plan of 2026-12-12) keeps the 2006 rule.
+#[test]
+fn v15_with_the_v6_switch_keeps_it() {
+    run_test(60, second_character(15, true, false)).unwrap();
 }

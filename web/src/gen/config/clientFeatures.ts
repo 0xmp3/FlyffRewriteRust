@@ -191,6 +191,20 @@ export interface ClientGameplay {
   karma_trial: boolean;
   /** before v8 only: a private shop price is at most 1000 x the item's NPC price (the 2006 rule: cash-shop goods, 4 penya in the data, sell for 4,000 at most); false lifts it (a custom addition, the user 2026-12-09: the shop bots' cash shops at 25m and up, players may sell such goods too) (v5 WndRegVend.cpp / DPSrvr (dwCost * 1000)) */
   vendor_price_cap: boolean;
+  /** v6 system on any version: upgrades, element upgrades and piercing with Power Dice instead of sun- / moonstones (always on below version 8) (v5 / V15 #if __VER < 8 (no SUNSTONE)) */
+  v6_dice: boolean;
+  /** v6 system on any version: the death penalty by level (revival HP 80..30 %, EXP loss only above level 10, the blessing spares it, the EXP box, the Resurrection scroll's rates) (always on below version 8) (v5 GetDieDecExp, V15 #if __VER < 8 / < 9) */
+  v6_death: boolean;
+  /** v6 system on any version: after a death kill EXP x1.5 and critical +22; below 30 % HP critical and kill EXP up to +20 % (always on below version 9) (V15 #if __VER < 9) */
+  v6_comeback_bonus: boolean;
+  /** v6 system on any version: the pre-v9 monster AI (gives up after 20 s, 120 m leash, no heal on the way home, can be hit walking home), full walk speed, summons in groups every 20 s (always on below version 9) (V15 #if __VER < 9 (__AI_0509), < 12) */
+  v6_monster_ai: boolean;
+  /** v6 system on any version: fly-by knock-up on 30 % of critical hits (players too), attack mode 5 s and only by attacking, natural regeneration without the v9 cut (always on below version 9) (V15 #if __VER < 9 (__RECOVERY10)) */
+  v6_combat: boolean;
+  /** v6 system on any version: drag the purse out of the bag to drop up to 30 000 penya (always on below version 8) (v5 DropGold (MoverEquip.cpp)) */
+  v6_penya_drop: boolean;
+  /** v6 system on any version: v5's weather, snow December to February and rain otherwise (always on below version 7) (v5 CEnvironment::Worker) */
+  v6_weather: boolean;
   /** magic skills cast as in v5: the first casting motion, then half of the data's value (which is not divided by 4 as from v9 on); no casting bar for spells (new (v5 ActionMoverState.cpp:640-648)) */
   v5_cast_times: boolean;
   /** logout delay outside safe zones (TIMEWAIT_CLOSE) */
@@ -332,6 +346,13 @@ export const CLIENT_FEATURE_KEYS = [
   'gameplay.game_version',
   'gameplay.karma_trial',
   'gameplay.vendor_price_cap',
+  'gameplay.v6_dice',
+  'gameplay.v6_death',
+  'gameplay.v6_comeback_bonus',
+  'gameplay.v6_monster_ai',
+  'gameplay.v6_combat',
+  'gameplay.v6_penya_drop',
+  'gameplay.v6_weather',
   'gameplay.v5_cast_times',
   'gameplay.timewait_close_s',
   'gameplay.chat_max_chars',
@@ -448,6 +469,13 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "game_version": 15,
     "karma_trial": true,
     "vendor_price_cap": true,
+    "v6_dice": false,
+    "v6_death": false,
+    "v6_comeback_bonus": false,
+    "v6_monster_ai": false,
+    "v6_combat": false,
+    "v6_penya_drop": false,
+    "v6_weather": false,
     "v5_cast_times": false,
     "timewait_close_s": 10,
     "chat_max_chars": 120,

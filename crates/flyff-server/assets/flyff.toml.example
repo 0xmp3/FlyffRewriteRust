@@ -728,6 +728,44 @@
 ## goods too)
 ## Legacy: v5 WndRegVend.cpp / DPSrvr (dwCost * 1000). Owner: doc 19. Restart required.
 # vendor_price_cap = true
+## v6 system on any version: upgrades, element upgrades and piercing with Power Dice instead of
+## sun- / moonstones (always on below version 8)
+## Legacy: v5 / V15 #if __VER < 8 (no SUNSTONE). Owner: doc 19. Restart required.
+# v6_dice = false
+## v6 system on any version: the death penalty by level (revival HP 80..30 %, EXP loss only above
+## level 10, the blessing spares it, the EXP box, the Resurrection scroll's rates) (always on below
+## version 8)
+## Legacy: v5 GetDieDecExp, V15 #if __VER < 8 / < 9. Owner: doc 16. Restart required.
+# v6_death = false
+## v6 system on any version: after a death kill EXP x1.5 and critical +22; below 30 % HP critical
+## and kill EXP up to +20 % (always on below version 9)
+## Legacy: V15 #if __VER < 9. Owner: doc 16. Restart required.
+# v6_comeback_bonus = false
+## v6 system on any version: a skill buff cast again only renews its time, a higher level does not
+## replace a lower one (always on below version 8)
+## Legacy: V15 #if __VER < 8 (__CSC_VER8_3). Owner: doc 17. Restart required.
+# v6_buff_recast = false
+## v6 system on any version: the pre-v9 monster AI (gives up after 20 s, 120 m leash, no heal on
+## the way home, can be hit walking home), full walk speed, summons in groups every 20 s (always on
+## below version 9)
+## Legacy: V15 #if __VER < 9 (__AI_0509), < 12. Owner: doc 18. Restart required.
+# v6_monster_ai = false
+## v6 system on any version: fly-by knock-up on 30 % of critical hits (players too), attack mode 5
+## s and only by attacking, natural regeneration without the v9 cut (always on below version 9)
+## Legacy: V15 #if __VER < 9 (__RECOVERY10). Owner: doc 17. Restart required.
+# v6_combat = false
+## v6 system on any version: drag the purse out of the bag to drop up to 30 000 penya (always on
+## below version 8)
+## Legacy: v5 DropGold (MoverEquip.cpp). Owner: doc 19. Restart required.
+# v6_penya_drop = false
+## v6 system on any version: v5's weather, snow December to February and rain otherwise (always on
+## below version 7)
+## Legacy: v5 CEnvironment::Worker. Owner: doc 22. Restart required.
+# v6_weather = false
+## v6 system on any version: a quest item leaves a bank compartment only into the bag of its own
+## character (always on below version 7)
+## Legacy: v5 __S050504_QUESTITEM. Owner: doc 19. Restart required.
+# v6_bank_quest_items = false
 ## magic skills cast as in v5: the first casting motion, then half of the data's value (which is
 ## not divided by 4 as from v9 on); no casting bar for spells
 ## Legacy: new (v5 ActionMoverState.cpp:640-648). Owner: doc 31. Restart required.

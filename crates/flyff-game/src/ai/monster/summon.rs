@@ -74,7 +74,9 @@ pub fn call_helper(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
 /// module docs).
 pub fn sub_summon_process(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, t: &TargetView) {
     let _ = t;
-    let groups = flyff_rules::early::summons_in_groups(cx.shared.game_version);
+    // with the v6 monster AI (`gameplay.v6_monster_ai`), or before v12
+    let groups =
+        cx.shared.v6.monster_ai || flyff_rules::early::summons_in_groups(cx.shared.game_version);
     let period = if groups {
         SUMMON_PERIOD_EARLY_MS
     } else {

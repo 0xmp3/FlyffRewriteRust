@@ -89,6 +89,8 @@ export function rulesConfigOf(config: ClientFeatureConfig): RulesCfgJs {
     maxBlockValue: g.max_block_value,
     maxBlockValueGw: g.max_block_value_gw,
     gameVersion: g.game_version,
+    v6ComebackBonus: g.v6_comeback_bonus,
+    v6MonsterAi: g.v6_monster_ai,
   };
 }
 

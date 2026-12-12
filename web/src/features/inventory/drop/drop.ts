@@ -74,7 +74,7 @@ export interface DropEnv {
   >;
   /** `PlaySound(SND_INF_GROUNDDROP)`. */
   dropSound?(): void;
-  /** Before v8 (`gameplay.game_version`) the purse can be dropped: the wallet, the player's position, the amount box
+  /** With the v6 penya drop (`gameplay.v6_penya_drop`, or before v8) the purse can be dropped: the wallet, the player's position, the amount box
    * (`CWndTradeGold` on `APP_TRADE_GOLD`) and the send. Absent from v8 on. */
   penya?: PenyaDropEnv;
 }

@@ -92,8 +92,9 @@ pub fn hit_power(
         min = (min as f32 * f_min * bonus) as i32;
         max = (max as f32 * f_max * bonus) as i32;
 
-        // before `__FLYBYATTACK0608` (v9) 30 % of the critical hits knock up, players too
-        let early = crate::early::before_v9(cx.cfg.rules.game_version);
+        // the v6 combat (`gameplay.v6_combat`, or before `__FLYBYATTACK0608`, v9): 30 % of the critical hits knock up,
+        // players too
+        let early = cx.cfg.rules.v6.combat;
         let chance = if early {
             crate::early::FLY_BY_PERCENT
         } else {

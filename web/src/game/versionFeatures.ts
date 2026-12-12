@@ -14,6 +14,7 @@ import {
   APP_LORD_SKILL,
   APP_PARTY_QUICK,
 } from '../gen/defs/resdata';
+import type { ClientGameplay } from '../gen/config/clientFeatures';
 
 /**
  * The "Version" text of the title screens before v7 (v5 `ITheme.cpp:536`: the build date and time of the client). It is the link time of
@@ -79,6 +80,25 @@ export function hasGuildRanking(gameVersion: number): boolean {
 /** The campus (master and pupils, v15): its entry in the menu of a player. */
 export function hasCampus(gameVersion: number): boolean {
   return gameVersion >= 15;
+}
+
+// ---- The v6 systems (`flyff_rules::v6`): on by their switch (`gameplay.v6_*`) or by an early version ----------------
+// The user's plan of 2026-12-12 (`Documents/Flyff/notes/v6-on-v15-plan.md`): V15 as the base, each v6 system on its own
+// switch. The v6 profile (`game_version` 6) has every one of them without a switch.
+
+/** Power-dice upgrades and piercing (`gameplay.v6_dice`, or before v8). */
+export function v6Dice(g: ClientGameplay): boolean {
+  return g.v6_dice || g.game_version < 8;
+}
+
+/** The monster AI before v9: full monster walk speed (`gameplay.v6_monster_ai`, or before v9). */
+export function v6MonsterAi(g: ClientGameplay): boolean {
+  return g.v6_monster_ai || g.game_version < 9;
+}
+
+/** The purse can be dropped on the ground (`gameplay.v6_penya_drop`, or before v8). */
+export function v6PenyaDrop(g: ClientGameplay): boolean {
+  return g.v6_penya_drop || g.game_version < 8;
 }
 
 /** The first version of the applets that later updates added (none is in the `resdata.inc` of the 2006 client). */

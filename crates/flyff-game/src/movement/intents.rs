@@ -103,13 +103,13 @@ pub fn move_to_pos(m: &mut Mover, v: Vec3) {
 }
 
 /// `MoveToDst(id)` (18 §8.8): chase object `id` at the chase speed (factor 2.0 from v9, announced first; none
-/// before, `flyff_rules::early::chase_speed_factor`). No-op when that is already the destination object. (The
+/// with the v6 monster AI `v6_monster_ai`, `flyff_rules::early::chase_speed_factor`). No-op when that is already the destination object. (The
 /// legacy `SetTarget` of the enemy belongs to the AI.)
-pub fn move_to_obj(m: &mut Mover, id: ObjId, game_version: u32) {
+pub fn move_to_obj(m: &mut Mover, id: ObjId, v6_monster_ai: bool) {
     if m.sim.dest.obj == id {
         return;
     }
-    set_speed_factor(m, flyff_rules::early::chase_speed_factor(game_version));
+    set_speed_factor(m, flyff_rules::early::chase_speed_factor(v6_monster_ai));
     m.sim.set_dest_obj(id, 0.0);
     m.sync.corr_armed = true;
     enqueue(

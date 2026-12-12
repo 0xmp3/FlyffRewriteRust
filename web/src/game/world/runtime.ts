@@ -19,6 +19,7 @@ import { describeWorld, type WorldDescription } from './describe';
 import { GateController } from './gate';
 import { DEFAULT_PART_FILES, MoverParamsManager, type PartFilesSource } from './params';
 import { NO_REGION, regionAt, sameRegion } from './region';
+import { v6MonsterAi } from '../versionFeatures';
 import { newSelfLive, type SelfLive } from './self';
 
 export interface WorldRuntime {
@@ -93,7 +94,7 @@ function createWorldRuntime(ctx: ClientContext): WorldRuntime {
     sim: simRef,
     data: () => ctx.data,
     parts: () => parts ?? DEFAULT_PART_FILES,
-    gameVersion: () => ctx.features.gameplay.game_version,
+    v6MonsterAi: () => v6MonsterAi(ctx.features.gameplay),
   });
   const feeder = createPoseFeeder({
     sim: simRef,

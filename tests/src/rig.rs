@@ -14,6 +14,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
+/// The v6 systems' switches (`gameplay.v6_<name>`, `flyff_rules::v6`) that `FLYFF_V6_PRESET=1` turns on.
+pub const V6_SYSTEMS: &[&str] = &[
+    "dice",
+    "death",
+    "comeback_bonus",
+    "buff_recast",
+    "monster_ai",
+    "combat",
+    "penya_drop",
+    "weather",
+    "bank_quest_items",
+];
+
 const PASSWORD: &str = "test";
 
 pub struct Rig {
@@ -125,7 +138,8 @@ impl Rig {
         Ok(opts)
     }
 
-    /// `FLYFF_BOT_PROFILE=v15`: [`Rig::v6`] and [`Rig::v6_with`] start a V15 server instead (to run the playerbot tests on V15).
+    /// `FLYFF_BOT_PROFILE=v15`: [`Rig::v6`] and [`Rig::v6_with`] start a V15 server instead (to run the playerbot tests on V15;
+    /// with `FLYFF_V6_PRESET=1` the v6 systems are switched on there, [`V6_SYSTEMS`]).
     pub fn on_v15() -> bool {
         std::env::var("FLYFF_BOT_PROFILE").is_ok_and(|v| v.eq_ignore_ascii_case("v15"))
     }
@@ -158,6 +172,15 @@ impl Rig {
                 text(std::path::absolute(repo().join("target/e2e/v15-cache"))?),
             ),
         ]);
+        // `FLYFF_V6_PRESET=1`: the v6 systems on (`gameplay.v6_*`, the admin page's v6 preset), so the v6 tests check
+        // them on V15's data (the plan of 2026-12-12)
+        if std::env::var("FLYFF_V6_PRESET").is_ok_and(|v| v == "1") {
+            opts.config_overrides.extend(
+                V6_SYSTEMS
+                    .iter()
+                    .map(|k| (format!("gameplay.v6_{k}"), toml::Value::Boolean(true))),
+            );
+        }
         change(&mut opts);
         Ok(Some(opts))
     }

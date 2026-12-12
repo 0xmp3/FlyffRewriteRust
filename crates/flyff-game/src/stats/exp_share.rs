@@ -36,15 +36,16 @@ use flyff_rules::exp_share::{
 };
 use flyff_rules::progression::limit_exp;
 
-/// The early versions' kill-EXP bonuses of `who` ([`flyff_rules::early`]): `(after death, before v8)`,
-/// `(low-HP bonus, before v9)` and the HP percent (`GetHitPointPercent(100)`). `None` when neither applies.
+/// The v6 kill-EXP bonuses of `who` ([`flyff_rules::early`]): `(after death: also the v6 death, before v8)`,
+/// `(low-HP bonus)` and the HP percent (`GetHitPointPercent(100)`). `None` without the v6 comeback bonus
+/// (`gameplay.v6_comeback_bonus`, or before v9).
 fn early_exp_state(ctx: &GameCtx<'_>, c: &StatsCore, who: ObjId) -> Option<(bool, bool, i32)> {
-    let v = c.cfg.game_version;
-    if !flyff_rules::early::before_v9(v) {
+    let v6 = c.cfg.v6;
+    if !v6.comeback_bonus {
         return None;
     }
     let m = ctx.worlds.player(who)?;
-    let after_death = flyff_rules::early::before_v8(v) && super::death_penalty::is_after_death(m);
+    let after_death = v6.death && super::death_penalty::is_after_death(m);
     let max = super::env::max_hp(m, c);
     let hp = super::env::point_param(m, c, flyff_rules::consts::dst::DST_HP);
     let pct = if max == 0 {

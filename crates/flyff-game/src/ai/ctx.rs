@@ -179,9 +179,10 @@ impl AiCx<'_> {
         &self.shared.data
     }
 
-    /// `gameplay.game_version` is below 9: the `#if __VER < 9 // __AI_0509` rules of the monster AI apply.
-    pub fn before_v9(&self) -> bool {
-        flyff_rules::early::before_v9(self.shared.game_version)
+    /// The v6 monster AI runs (`gameplay.v6_monster_ai`, or a version before 9): the `#if __VER < 9 // __AI_0509`
+    /// rules apply.
+    pub fn v6_monster_ai(&self) -> bool {
+        self.shared.v6.monster_ai
     }
 
     /// `SendActMsg(msg)` on `m` at [`AiCx::frame`] (18 §3.5): the sim call with this context's environment.

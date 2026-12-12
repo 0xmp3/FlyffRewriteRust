@@ -562,7 +562,7 @@ fn pre_checks(
 
     // 11: a buff of a higher level is on the target (`BUFF_SKILL == KT_MAGIC`); from v8 (`__CSC_VER8_3`)
     if prop.skill_type == KT_MAGIC
-        && !flyff_rules::early::before_v8(core.cfg.game_version)
+        && !core.cfg.v6.buff_recast
         && t.buffs
             .get(BuffKey::new(BuffKind::Skill, prop.id))
             .is_some_and(|b| b.level > level)

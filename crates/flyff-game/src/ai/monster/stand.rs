@@ -62,7 +62,7 @@ fn move_process_stand(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
                     pos_arrival: false,
                 },
             );
-        } else if cx.before_v9() {
+        } else if cx.v6_monster_ai() {
             // `AIMonster.cpp:799-824`
             counter_while_returning(ai, m, cx);
         }

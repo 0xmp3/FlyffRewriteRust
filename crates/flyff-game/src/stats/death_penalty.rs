@@ -66,7 +66,8 @@ pub fn apply(
     let level = m.mv.level;
     // before v8 the penalty is hard-coded by level (`flyff_rules::early::die_dec_exp`); with skill EXP (before
     // v7) a loss also empties PXP (`DecExperiencePercent(fDecExp, bPxpClear, ...)`)
-    let early = flyff_rules::early::before_v8(c.cfg.game_version);
+    // the v6 death (`gameplay.v6_death`, or before v8)
+    let early = c.cfg.v6.death;
     let (rate, mut dec, pxp_clear) = if early {
         let (rate, dec, pxp_clear) = flyff_rules::early::die_dec_exp(level);
         (rate, dec, pxp_clear && crate::skill::exp::enabled(c))
@@ -258,7 +259,9 @@ impl LogoutHooks for StatsLogout {
     fn is_chaotic(&self, ctx: &GameCtx<'_>, player: PlayerRef) -> bool {
         match &self.inner {
             Some(i) => i.is_chaotic(ctx, player),
-            None => ctx.player(player).is_some_and(crate::combat::state::is_chaotic),
+            None => ctx
+                .player(player)
+                .is_some_and(crate::combat::state::is_chaotic),
         }
     }
 }

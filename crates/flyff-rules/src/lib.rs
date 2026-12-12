@@ -48,6 +48,7 @@ pub mod skill_points;
 pub mod sm;
 pub mod social;
 pub mod stats;
+pub mod v6;
 
 pub use data::{JobRow, RulesData};
 pub use dst::{COMPOSITES, DstTable, OriginMax, SetOutcome, expand_composite};
@@ -87,6 +88,8 @@ pub struct RulesConfig {
     pub max_block_value_gw: i32,
     /// `gameplay.game_version`: the version whose rules apply where versions differ ([`crate::early`]).
     pub game_version: u32,
+    /// The v6 systems in force (`gameplay.v6_*` or the version; [`crate::v6`]).
+    pub v6: v6::V6Systems,
 }
 
 impl Default for RulesConfig {
@@ -106,6 +109,7 @@ impl Default for RulesConfig {
             max_block_value: 75,
             max_block_value_gw: 75,
             game_version: 15,
+            v6: v6::V6Systems::default(),
         }
     }
 }
@@ -129,6 +133,7 @@ impl RulesConfig {
             max_block_value: cap(cfg.gameplay.max_block_value),
             max_block_value_gw: cap(cfg.gameplay.max_block_value_gw),
             game_version: cfg.gameplay.game_version,
+            v6: v6::V6Systems::from_config(cfg),
         }
     }
 }

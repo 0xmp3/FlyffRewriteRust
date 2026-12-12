@@ -453,13 +453,13 @@ pub fn on_drop_item(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, m
 pub const DROP_GOLD_MAX: u32 = 30_000;
 
 /// `DropGold` (`CDPSrvr::OnDropGold`, `CMover::DropGold`; src:WORLDSERVER/DPSrvr.cpp:838-878,
-/// _Common/MoverEquip.cpp:2419-2475): only before v8 (`gameplay.game_version`; from v8 the handler returns at once).
+/// _Common/MoverEquip.cpp:2419-2475): only with the v6 penya drop (`gameplay.v6_penya_drop`, or before v8; from v8 the handler returns at once).
 /// At most 30 000 (more is cut, with `TID_GAME_LIMITMONEY` once the drop succeeded); `IsDropableState`: not in
 /// the air (`TID_GAME_FLIGHTDROP`), not trading (`TID_GAME_TRADELIMITITEM`), no shop open, not `ITEM_MODE`; the
 /// amount must be in `1..=gold`. A gold seed by amount (the `dwAbilityMax` steps of `II_GOLD_SEED1..4`) appears at
 /// the requested position, clamped to 3 m like `DropItem`. With `events.drop_item_remove` the penya is only taken.
 pub fn on_drop_gold(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, msg: pb::DropGold) {
-    if !flyff_rules::early::before_v8(ctx.cfg.rules.gameplay.game_version) {
+    if !flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).penya_drop {
         return;
     }
     let limited = msg.gold > DROP_GOLD_MAX;

@@ -47,3 +47,26 @@ respawn line appended to a world's `.rgn`, e.g. an item lying on the ground) wit
 `apply-quest-patches.mjs` rebuilds every patched file in `.dev/overrides/` from a pristine copy
 (`.dev/overrides-pristine/`) on each start, so removing a patch from the JSON removes it from the game. Each added line
 ends with a `// retail-v15 data patch` comment; `--check` reports whether the overrides match without writing.
+
+## The v6 systems (switches, off by default)
+
+The 2006 rules can run on this profile, each on its own switch (`gameplay.v6_*`; the plan of 2026-12-12 in
+`Documents/Flyff/notes/v6-on-v15-plan.md`). Off by default, so V15 stays V15. The admin page's Play settings has them
+in the group "v6 systems", with a button that turns them all on (the v6 preset) and one that unsets them. A system is
+also on below its version, so the v6 profile has them all without a switch. Code asks `flyff_rules::v6::V6Systems`,
+the client `game/versionFeatures.ts` (`v6Dice`, `v6MonsterAi`, `v6PenyaDrop`).
+
+| Switch | What it does | Rules and tests |
+| --- | --- | --- |
+| `v6_dice` | upgrades, element upgrades and piercing with Power Dice instead of sun- / moonstones | `flyff_rules::item::dice`; scenarios `dice-upgrade`, `dice-piercing` |
+| `v6_death` | revival HP 80..30 % by level, EXP loss only above level 10, the blessing, the EXP box, the scroll's rates | `early::die_dec_exp`; `v6_everyday` revival, `v6_resurrection` |
+| `v6_comeback_bonus` | after a death kill EXP x1.5 and critical +22; below 30 % HP up to +20 % EXP and +22 critical | `early::exp_bonus_*`, `critical_bonus` |
+| `v6_buff_recast` | a buff cast again renews its time, its level stays | `buff/core.rs`; `v6_everyday` buff |
+| `v6_monster_ai` | the pre-v9 AI (20 s give-up, 120 m leash, hit while walking home), full walk speed, summons in groups | `ai/monster`; `v6_everyday` summons, scenario `monster-speed` |
+| `v6_combat` | fly-by on 30 % of criticals (players too), attack mode 5 s and only by attacking, no regeneration cut | `combat/generic.rs`, `stats/tick.rs` |
+| `v6_penya_drop` | drag the purse out: up to 30 000 penya on the ground | `item/handlers.rs` `on_drop_gold` |
+| `v6_weather` | v5's weather (V15 has none here: its later timer is not ported) | `event/weather.rs`; `v6_weather` |
+| `v6_bank_quest_items` | a quest item leaves the bank only into its own character's bag | `econ/bank`; `v6_bank_quest_items` |
+
+Bot tests on V15's data with every switch on: `FLYFF_BOT_PROFILE=v15 FLYFF_V6_PRESET=1` (`tests/src/rig.rs`).
+Still to come (part 2 of the plan): skill EXP and PXP, durability, collecting, the karma PK system.

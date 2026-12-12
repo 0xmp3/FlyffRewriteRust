@@ -94,14 +94,15 @@ pub fn before_v9(game_version: u32) -> bool {
     game_version < V9
 }
 
-/// `CreateObj` halves the speed of an `AII_MONSTER` mover (v9 `__AI_0509`); before v9 it keeps its `fSpeed`.
-pub fn halves_monster_speed(game_version: u32) -> bool {
-    !before_v9(game_version)
+/// `CreateObj` halves the speed of an `AII_MONSTER` mover (v9 `__AI_0509`); with the v6 monster AI (`v6_monster_ai`:
+/// `gameplay.v6_monster_ai`, or before v9; [`crate::v6::V6Systems::monster_ai`]) it keeps its `fSpeed`.
+pub fn halves_monster_speed(v6_monster_ai: bool) -> bool {
+    !v6_monster_ai
 }
 
-/// The AI's chase speed factor (`SetSpeedFactor(2.0)` in `MoveToDst(id)`, v9); 1.0 (none) before v9.
-pub fn chase_speed_factor(game_version: u32) -> f32 {
-    if before_v9(game_version) { 1.0 } else { 2.0 }
+/// The AI's chase speed factor (`SetSpeedFactor(2.0)` in `MoveToDst(id)`, v9); 1.0 (none) with the v6 monster AI.
+pub fn chase_speed_factor(v6_monster_ai: bool) -> f32 {
+    if v6_monster_ai { 1.0 } else { 2.0 }
 }
 
 /// `CRITICAL_BERSERK_HP`: below this HP percent the low-HP bonuses start.
@@ -221,10 +222,9 @@ mod tests {
 
     #[test]
     fn monster_speed_model() {
-        assert!(!halves_monster_speed(6) && !halves_monster_speed(8));
-        assert!(halves_monster_speed(9) && halves_monster_speed(15));
-        assert_eq!(chase_speed_factor(6), 1.0);
-        assert_eq!(chase_speed_factor(15), 2.0);
+        assert!(!halves_monster_speed(true) && halves_monster_speed(false));
+        assert_eq!(chase_speed_factor(true), 1.0);
+        assert_eq!(chase_speed_factor(false), 2.0);
     }
 
     #[test]

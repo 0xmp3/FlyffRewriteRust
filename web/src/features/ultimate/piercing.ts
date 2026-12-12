@@ -43,7 +43,7 @@ import {
   TID_SBEVE_NOTUSEITEM,
 } from '../../gen/defs/text';
 import { peekFxRuntime } from '../../game/fx/runtime';
-import { hasV7Client } from '../../game/versionFeatures';
+import { hasV7Client, v6Dice } from '../../game/versionFeatures';
 import { MB, MBID } from '../../ui/msgbox/types';
 import type { MessageBoxWnd } from '../../ui/msgbox/MessageBoxWnd';
 import { Wnm } from '../../ui/layout/styles';
@@ -130,8 +130,8 @@ export function registerPiercing(d: PiercingDeps): {
 } {
   const { ctx, inv, senders } = d;
   const noPiercing = (): boolean => ctx.features.features.no_piercing;
-  /** `gameplay.game_version` below 8: Die 8 / Die 10 on a suit, the rarity-based price (the pre-v12 `CWndPiercing`). */
-  const dice = (): boolean => ctx.features.gameplay.game_version < 8;
+  /** The v6 dice (`gameplay.v6_dice`, or before v8): Die 8 / Die 10 on a suit, the rarity-based price (the pre-v12 `CWndPiercing`). */
+  const dice = (): boolean => v6Dice(ctx.features.gameplay);
   const prop = (it: InvItem): ClientItem | undefined => ctx.data?.item(it.itemId);
 
   /** A bag item that is not worn, as the shells' `DialogItem`. */

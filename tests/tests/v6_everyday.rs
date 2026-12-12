@@ -10,8 +10,8 @@ use flyff_e2e::bot::actions::combat::{ReviveKind, monsters_in_view};
 use flyff_e2e::bot::buffs::BUFF_SKILL;
 use flyff_e2e::rig::{Rig, gm, run_test};
 
-/// The May Stick (`II_WEA_CHEE_MAY` of the 2006 data).
-const STICK: u32 = 180;
+/// The Plim Stick (`II_WEA_CHEE_PLIM`, in the 2006 and the V15 data; V15 has no May Stick).
+const STICK: u32 = 181;
 /// Flat ground west of Flaris.
 const PLACE: &str = "teleport 1 6835 3305";
 

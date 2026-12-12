@@ -12,7 +12,7 @@ import { PARTS_BULLET } from '../../../gen/defs/neuz';
 import { IK3_ARROW } from '../../../gen/defs/itemkind';
 import { EntityKind } from '../../../game/entities';
 import { peekRulesRuntime } from '../../../game/rules';
-import { hasV7Client } from '../../../game/versionFeatures';
+import { hasV7Client, v6PenyaDrop } from '../../../game/versionFeatures';
 import { wallNow } from '../../../platform/time';
 import type { InventoryView } from '../../../ui/windows/char/ports';
 import type { Shortcut } from '../../../ui/dnd/shortcut';
@@ -248,13 +248,19 @@ export const inventoryModule: FeatureModule = {
       groundPos: (pt) => groundPosition(ctx, pt),
       dropRemoves: () => dropRemoves(),
       send: senders,
-      ...(ctx.features.gameplay.game_version < 8
+      ...(v6PenyaDrop(ctx.features.gameplay)
         ? {
             penya: {
               gold: () => selfStore.getState().gold,
               selfPos: () => selfPosition(ctx),
               ask: (max: number, ok: (n: number) => void, prompt?: string) => {
-                fullUi(ctx)?.msgbox.quantity(max, ok, undefined, undefined, prompt ? { prompt } : undefined);
+                fullUi(ctx)?.msgbox.quantity(
+                  max,
+                  ok,
+                  undefined,
+                  undefined,
+                  prompt ? { prompt } : undefined,
+                );
               },
               send: (gold: number, pos: readonly [number, number, number]) => {
                 senders.dropGold(gold, pos);
@@ -576,7 +582,10 @@ export const inventoryModule: FeatureModule = {
       const penya = dropEnv.penya;
       if (!penya) return false;
       const vp = fullUi(ctx)?.scaler.get().virtual;
-      const centre = groundPosition(ctx, { x: (vp?.width ?? 1024) / 2, y: (vp?.height ?? 768) / 2 });
+      const centre = groundPosition(ctx, {
+        x: (vp?.width ?? 1024) / 2,
+        y: (vp?.height ?? 768) / 2,
+      });
       penya.send(n, penyaDropPos(penya.selfPos(), centre));
       return true;
     });

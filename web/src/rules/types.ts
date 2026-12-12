@@ -89,6 +89,10 @@ export interface RulesCfgJs {
   readonly maxBlockValueGw?: number;
   /** `gameplay.game_version` (default 15): the early versions' regeneration and critical rules. */
   readonly gameVersion?: number;
+  /** `gameplay.v6_comeback_bonus` (default false): the after-death and low-HP critical bonus on any version. */
+  readonly v6ComebackBonus?: boolean;
+  /** `gameplay.v6_monster_ai` (default false): the full monster walk speed on any version. */
+  readonly v6MonsterAi?: boolean;
   /** `features.only_armor_awakes` (default true): which items carry a random-option kind in the tooltip numbers. */
   readonly onlyArmorAwakes?: boolean;
 }

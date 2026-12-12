@@ -46,6 +46,10 @@ interface Group {
   readonly settings: readonly Setting[];
   /** Only for the v6 profile (`gameplay.game_version` 6). */
   readonly v6Only?: boolean;
+  /** Not for the v6 profile (it has these by its version). */
+  readonly notV6?: boolean;
+  /** A button that turns every switch of the group on, and one that unsets them all. */
+  readonly preset?: string;
   /** A line under the title. */
   readonly note?: string;
   /** The rows are weights: the page shows each one's percent of their sum. */
@@ -163,6 +167,68 @@ const GROUPS: readonly Group[] = [
         label: 'Private shop price cap (2006)',
         kind: 'bool',
         hint: "on = a stall price is at most 1000 x the NPC price, as in 2006 (cash-shop goods sell for 4,000 at most); off = no cap: the shop bots' cash shops sell pets and fashion from 25m",
+      },
+    ],
+  },
+  {
+    title: 'v6 systems',
+    notV6: true,
+    preset: 'v6 preset',
+    note: 'The 2006 rules on this version, each on its own switch (off = V15). The v6 profile has them all by its version.',
+    settings: [
+      {
+        key: 'gameplay.v6_dice',
+        label: 'Power-dice upgrades',
+        kind: 'bool',
+        hint: 'upgrades, element upgrades and piercing with Power Dice 4-12 instead of sun- / moonstones',
+      },
+      {
+        key: 'gameplay.v6_death',
+        label: 'Death by level',
+        kind: 'bool',
+        hint: 'revive with 80..30 % HP by level, no EXP loss up to level 10, the blessing, the EXP box',
+      },
+      {
+        key: 'gameplay.v6_comeback_bonus',
+        label: 'Comeback bonus',
+        kind: 'bool',
+        hint: 'after a death and below 30 % HP: more kill EXP and critical chance',
+      },
+      {
+        key: 'gameplay.v6_buff_recast',
+        label: 'Buff recast',
+        kind: 'bool',
+        hint: 'a buff cast again only renews its time; a higher level does not replace a lower one',
+      },
+      {
+        key: 'gameplay.v6_monster_ai',
+        label: 'Monster AI (2006)',
+        kind: 'bool',
+        hint: 'monsters give up after 20 s, 120 m leash, walk at full speed, can be hit walking home, summon in groups',
+      },
+      {
+        key: 'gameplay.v6_combat',
+        label: 'Combat rules (2006)',
+        kind: 'bool',
+        hint: 'fly-by knock-up on 30 % of criticals, attack mode 5 s, full natural regeneration',
+      },
+      {
+        key: 'gameplay.v6_penya_drop',
+        label: 'Penya on the ground',
+        kind: 'bool',
+        hint: 'drag the purse out of the bag: up to 30 000 penya',
+      },
+      {
+        key: 'gameplay.v6_weather',
+        label: 'Weather',
+        kind: 'bool',
+        hint: 'rain, and snow December to February (V15 has no weather here)',
+      },
+      {
+        key: 'gameplay.v6_bank_quest_items',
+        label: 'Bank keeps quest items',
+        kind: 'bool',
+        hint: "a quest item leaves the bank only into its own character's bag",
       },
     ],
   },
@@ -385,6 +451,45 @@ function SettingRow({
   );
 }
 
+/** A group's preset (`Group.preset`): every switch of the group on in one save, or all back to their defaults. */
+function PresetBar({
+  group,
+  onChanged,
+}: {
+  readonly group: Group;
+  readonly onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const keys = group.settings.filter((s) => s.kind === 'bool').map((s) => s.key);
+  const run = async (on: boolean): Promise<void> => {
+    setBusy(true);
+    try {
+      await rest.put(
+        '/admin/api/play-settings',
+        mutation(on ? { set: Object.fromEntries(keys.map((k) => [k, true])) } : { unset: keys }),
+      );
+      toast.success(
+        `${group.preset ?? group.title}: ${on ? 'all on' : 'all back to the default'}, at the next restart`,
+      );
+      onChanged();
+    } catch (e) {
+      toast.error(e, `${group.preset ?? group.title} was not saved`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="adm-play__preset">
+      <Button onClick={() => void run(true)} disabled={busy}>
+        {group.preset}: all on
+      </Button>{' '}
+      <Button variant="ghost" onClick={() => void run(false)} disabled={busy}>
+        All off (V15)
+      </Button>
+    </div>
+  );
+}
+
 /** Waits until the server has gone down and answers again (at most 5 minutes), then reloads the page: the console's session
  * belongs to the old server. */
 async function reloadWhenBack(): Promise<void> {
@@ -530,10 +635,11 @@ export function PlaySettings() {
         once; the rest at the next start.
       </p>
       <RestartBar restart={play.restart} pending={pending} />
-      {GROUPS.filter((g) => v6 || g.v6Only !== true).map((g) => (
+      {GROUPS.filter((g) => (v6 || g.v6Only !== true) && !(v6 && g.notV6 === true)).map((g) => (
         <section key={g.title} className="adm-play__group">
           <h3>{g.title}</h3>
           {g.note !== undefined && <p className="adm-play__hint">{g.note}</p>}
+          {g.preset !== undefined && <PresetBar group={g} onChanged={snap.reload} />}
           {g.weights === true && <WeightSummary settings={g.settings} play={play} rows={rows} />}
           {g.settings.map((s) => (
             <SettingRow

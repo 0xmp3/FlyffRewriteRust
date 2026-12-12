@@ -16,7 +16,6 @@ use crate::world::environment;
 use flyff_common::defs::define::{SEASON_SUMMER, SEASON_WINTER};
 use flyff_common::rng::GameRng;
 use flyff_rules::combat::x_random;
-use flyff_rules::skill_exp::V7;
 
 /// `MIN( 10 )`: the shortest weather, and the dry time after a start (`CTimer::Set` in the constructor).
 const HOLD_MS: u64 = 600_000;
@@ -56,7 +55,7 @@ fn roll(t: &mut WeatherTimer, now_ms: u64, rng: &mut dyn GameRng) -> Option<bool
 
 /// The weather rules of this module apply.
 pub fn runs(ctx: &GameCtx<'_>) -> bool {
-    ctx.cfg.rules.gameplay.game_version < V7
+    flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).weather
 }
 
 /// P10 `event::weather::minute` (22 §2.3, §17.5): the weather effect roll and the authority handling.

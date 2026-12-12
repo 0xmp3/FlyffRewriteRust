@@ -99,9 +99,9 @@ fn chaotic_may_bank(data: &GameData, propensity: u32) -> bool {
     row.is_some_and(|r| r.bank != 0)
 }
 
-/// A quest item that may not leave its compartment this way ([`flyff_rules::early::bank_holds_quest_items`]).
+/// A quest item that may not leave its compartment this way (`gameplay.v6_bank_quest_items`, or before v7: [`flyff_rules::early::bank_holds_quest_items`]).
 fn held_quest_item(env: &ItemEnv<'_>, item: &Item) -> bool {
-    flyff_rules::early::bank_holds_quest_items(env.cfg().game_version)
+    env.cfg().v6.bank_quest_items
         && env
             .data()
             .item(item.item_id)

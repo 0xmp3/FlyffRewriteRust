@@ -43,7 +43,7 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
             {
                 ai.set_target(m, Some(p), t.party);
             }
-            ai.tm_attack = GameMs(cx.now.0 + chase_timer_ms(cx.before_v9()));
+            ai.tm_attack = GameMs(cx.now.0 + chase_timer_ms(cx.v6_monster_ai()));
             // the first attack comes without a delay
             ai.tm_attack_delay = cx.now;
             ai.set_stop(m, cx, 0);
@@ -51,7 +51,7 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
         AiMsg::InitTargetClear => {
             // I killed my target: the next member of its party, else back to the base state (before v9 no
             // next member: `AIMonster.cpp:2081-2096`)
-            let next = if cx.before_v9() {
+            let next = if cx.v6_monster_ai() {
                 None
             } else {
                 scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party)
@@ -70,7 +70,7 @@ pub(super) fn handle(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>, msg: 
         AiMsg::DstDie { dead } => {
             if ai.target == Some(dead) {
                 // before v9 no next party member (`AIMonster.cpp:2155-2167`)
-                if !cx.before_v9()
+                if !cx.v6_monster_ai()
                     && let Some(t) =
                         scan_target_next(cx, m, NEXT_SCAN_RANGE, ai.target, ai.target_party)
                 {
@@ -148,7 +148,7 @@ fn move_process_rage(ai: &mut MonsterAi, m: &mut Mover, cx: &mut AiCx<'_>) {
         return;
     }
     let inst = cx.instance;
-    let early = cx.before_v9();
+    let early = cx.v6_monster_ai();
     let guard = m.monster().is_some_and(|x| x.class == RANK_GUARD);
     // the target must exist, live and be in this world
     let t = match ai.target.and_then(|id| target_view(cx, id)) {
