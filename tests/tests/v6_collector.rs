@@ -1,5 +1,6 @@
-//! The old collecting before v7 (`flyff_game::item::collect::early`): the catcher's corpse, the collectors, whose corpse it is. Needs
-//! `FLYFF_RESOURCE` (the v6 client data) and `FLYFF_V6_HOME`.
+//! The old collecting (`flyff_game::item::collect::early`; the v6 system `gameplay.v6_collecting`, always before v7): the catcher's
+//! corpse, the collectors, whose corpse it is. Needs `FLYFF_RESOURCE` (the v6 client data) and `FLYFF_V6_HOME`; on V15's data with
+//! `FLYFF_BOT_PROFILE=v15 FLYFF_V6_PRESET=1` (the catchers come from `flyff_data::v6_collect`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -217,7 +218,12 @@ fn not_from_v7() {
 
 async fn later() -> Result<()> {
     let version = ("gameplay.game_version".to_owned(), toml::Value::Integer(15));
-    let rig = Arc::new(Rig::v6_with(1, 1, |o| o.config_overrides.push(version)).await?);
+    // without the v6 switch (`FLYFF_V6_PRESET` turns it on)
+    let switch = (
+        "gameplay.v6_collecting".to_owned(),
+        toml::Value::Boolean(false),
+    );
+    let rig = Arc::new(Rig::v6_with(1, 1, |o| o.config_overrides.extend([version, switch])).await?);
     ensure!(find_catcher(&rig).await.is_err(), "a catcher spawned");
     let c = rig.crew(1).await?;
     lines(&rig, &c, KILLER, &["level Mercenary 20", "undying"]).await?;
@@ -246,5 +252,54 @@ async fn later() -> Result<()> {
         .look(KILLER, move |b| b.world().pos_of(catcher).is_none())
         .await?;
     ensure!(gone, "the corpse stayed");
+    Ok(())
+}
+
+/// Side by side (the user, 2026-12-12): with the 2006 collecting on, V15's own collecting still works. V15's data only (its
+/// collecting field next to Flaris; the 2006 data has none): skipped without `FLYFF_BOT_PROFILE=v15`.
+#[test]
+fn v15_collecting_beside() {
+    if !Rig::on_v15() {
+        println!("skipped: V15's collecting needs FLYFF_BOT_PROFILE=v15");
+        return;
+    }
+    run_test(60, beside()).unwrap();
+}
+
+async fn beside() -> Result<()> {
+    use flyff_common::defs::item::II_GEN_TOO_COL_NORMAL as V15_COLLECTOR;
+    let rig = Arc::new(Rig::v6(1, 1).await?);
+    let c = rig.crew(1).await?;
+    // a collecting field (`RA_COLLECTING`) of V15's `WdMadrigal.rgn`, by Flaris
+    lines(
+        &rig,
+        &c,
+        KILLER,
+        &["level Mercenary 60", "undying", "teleport 1 6967 3095"],
+    )
+    .await?;
+    hold(&rig, &c, KILLER, V15_COLLECTOR).await?;
+    let before = c.look(KILLER, |b| b.items().bag().len()).await?;
+    c.act(KILLER, move |b: &mut Bot| {
+        Box::pin(async move {
+            b.send(pb::QueryStartCollecting {});
+            // the first item at the tool's level 0: 105 passes of 16 ticks (about 112 s; the battery loses a point a pass)
+            for _ in 0..100 {
+                b.run_frames(120).await?;
+                if b.items().bag().len() > before {
+                    return Ok(());
+                }
+            }
+            let tool = b
+                .items()
+                .equipped_at(flyff_common::defs::neuz::PARTS_RWEAPON)
+                .map(|x| (x.item_id(), x.elem.hit_point));
+            anyhow::bail!(
+                "V15's collector brought nothing in 200 s: at {:?}, tool and battery {tool:?}",
+                b.pos()
+            )
+        })
+    })
+    .await?;
     Ok(())
 }

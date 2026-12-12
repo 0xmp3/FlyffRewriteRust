@@ -6,7 +6,7 @@
 
 import { defineOptionsStore, setOptionByPath } from '../features/options';
 import { fullUi } from '../features/common/module';
-import { hasOldCollecting, hasV7Client } from '../game/versionFeatures';
+import { hasV7Client, v6Collecting } from '../game/versionFeatures';
 import type { RenderViewReader } from '../game/renderView';
 import { APP_COMMUNICATION_CHAT } from '../gen/defs/resdata';
 // ---- housing / guild house (ui-house-quiz)
@@ -421,7 +421,7 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
       ctx.audio.cues?.moverClicked(id);
     },
     guildWarMap: () => ctx.sim.worldId === WI_WORLD_GUILDWAR,
-    oldCollecting: () => hasOldCollecting(ctx.features.gameplay.game_version),
+    oldCollecting: () => v6Collecting(ctx.features.gameplay),
     // 45 WP-CFEAT-45 (M7): the 1:1 guild combat answers at the moment of use; inert (`false`) until its feature sets the provider (43 §4.4, §8.4)
     gc1to1: {
       participant: () => inputProvidersOf(ctx).gc1to1?.participant() ?? false,

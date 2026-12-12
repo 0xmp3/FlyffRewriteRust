@@ -237,6 +237,12 @@ const GROUPS: readonly Group[] = [
         hint: 'skills level up with use, kills fill PXP first, no skill points; for a job change after it is on',
       },
       {
+        key: 'gameplay.v6_collecting',
+        label: 'Collecting (2006)',
+        kind: 'bool',
+        hint: "the catchers spawn again (Flaris, Saint Morning); kill one, wear a 2006 collector (Lui, Bill, Achaben, Tandy, Yuna) and use Collect Supplement on the corpse; beside V15's own collecting",
+      },
+      {
         key: 'gameplay.v6_durability',
         label: 'Durability',
         kind: 'bool',

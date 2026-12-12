@@ -158,7 +158,7 @@ export interface PickFilter {
   readonly offTargetOrPets: boolean;
   /** The own loot pet (`ai == AII_PET` and it is the viewer's). */
   readonly ownPetId?: number;
-  /** Before v7 the corpse of a catcher (`RANK_MATERIAL`) can be picked: it is collected. */
+  /** With the 2006 collecting the corpse of a catcher (`RANK_MATERIAL`) can be picked: it is collected. */
   readonly corpses?: boolean;
 }
 

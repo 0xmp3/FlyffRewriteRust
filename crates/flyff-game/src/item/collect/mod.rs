@@ -342,18 +342,23 @@ pub fn on_stop(
 /// The job of one tick: the interruption check of every collecting player, and the pass of the players whose
 /// phase it is. Called by [`crate::item::tick::process`].
 pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
+    // the 2006 collecting runs beside this one (the user, 2026-12-12: "side by side")
     if early::active(svc) {
-        return early::tick(svc, ctx);
+        early::tick(svc, ctx);
     }
     let tick = ctx.clock.tick.0;
     let players: Vec<_> = ctx.sessions.iter().map(|e| e.player).collect();
     for id in players {
         let who = PlayerRef(id);
-        let active = ctx
-            .worlds
-            .player(id)
-            .and_then(|m| m.player())
-            .is_some_and(|p| p.items.collect.origin.is_some());
+        let Some(p) = ctx.worlds.player(id).and_then(|m| m.player()) else {
+            continue;
+        };
+        // a player taking from a catcher's corpse is the 2006 collecting's: both share the sim's collect state, and this
+        // pass would stop it for want of V15's collector
+        if p.items.collect.taking.is_some() {
+            continue;
+        }
+        let active = p.items.collect.origin.is_some();
         let due = (tick + u64::from(id.0)).is_multiple_of(PERIOD_TICKS);
         if !active && !due {
             continue;

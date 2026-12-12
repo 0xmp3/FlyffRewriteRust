@@ -771,6 +771,11 @@
 ## five smiths' repair menu are restored) (always on below version 7)
 ## Legacy: v5 Abrade / OnRepairItem, V15 #if __VER < 11. Owner: doc 19. Restart required.
 # v6_durability = false
+## v6 system on any version: the catchers (Mine, Erons, Krasec, Guru) spawn and a killed one gives
+## supplements to the 2006 collectors; beside V15's own collecting (on V15's data the 2006 spawns
+## and the tools in five shops are restored) (always on below version 7)
+## Legacy: v5 __XCOLLECT0705 (userlux.cpp). Owner: doc 19. Restart required.
+# v6_collecting = false
 ## v6 system on any version: a quest item leaves a bank compartment only into the bag of its own
 ## character (always on below version 7)
 ## Legacy: v5 __S050504_QUESTITEM. Owner: doc 19. Restart required.

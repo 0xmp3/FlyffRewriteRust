@@ -1,4 +1,5 @@
-//! The old collecting (`__XCOLLECT0705`, v5 src:WORLDSERVER/userlux.cpp; before v7 here): the supplements come out of a killed catcher
+//! The old collecting (`__XCOLLECT0705`, v5 src:WORLDSERVER/userlux.cpp; the v6 system `gameplay.v6_collecting`, always before v7;
+//! beside V15's collecting of the parent module): the supplements come out of a killed catcher
 //! (`RANK_MATERIAL`: MineCatcher, EronsCatcher, KrasecCatcher, GuruCatcher). The v11 collecting of the parent module shares only the name.
 //!
 //! * **The corpse** stays for the mover's `dwHoldingTime` (180 s) or until its `dwMaterialAmount` (2000) is gone ([`on_died`], [`tick`]).
@@ -78,21 +79,17 @@ pub struct Taking {
     began: GameMs,
 }
 
-/// The old collecting works in this version.
+/// The old collecting works on this server (`V6Systems::collecting`: `gameplay.v6_collecting`, always before v7).
 pub fn active(svc: &Services) -> bool {
-    enabled(svc.stats.core().cfg.game_version)
+    svc.stats.core().cfg.v6.collecting
 }
 
-/// See [`active`].
-pub fn enabled(game_version: u32) -> bool {
-    game_version < flyff_rules::skill_exp::V7
-}
-
-/// The collector in the right hand.
+/// The collector in the right hand: one of the four 2006 tools (V15's own collector, also `IK3_COLLECTER`, belongs to
+/// V15's collecting, which runs beside this one).
 fn tool<'a>(m: &Mover, data: &'a GameData) -> Option<&'a ItemProp> {
     let it = m.player()?.items.inventory.get_equip(PARTS_RWEAPON)?;
     data.item(it.item_id)
-        .filter(|p| p.item_kind3 == IK3_COLLECTER)
+        .filter(|p| p.item_kind3 == IK3_COLLECTER && flyff_data::v6_collect::TOOLS.contains(&p.id))
 }
 
 /// The death of a mover (`OBJMSG_DIE` of a material monster).

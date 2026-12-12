@@ -1,4 +1,4 @@
-// The old collecting before v7 (server: crates/flyff-game/src/item/collect/early.rs; v5 `__XCOLLECT0705`): "Collect Supplement" of the motion
+// The old collecting, the v6 system (`gameplay.v6_collecting`, always before v7; server: crates/flyff-game/src/item/collect/early.rs; v5 `__XCOLLECT0705`): "Collect Supplement" of the motion
 // window (`MOT_BASE_COLLECT`, v5 `WndManager.cpp:1668`) with a killed catcher as the target walks to it and asks the server; the
 // answer `SendActMsg{OBJMSG_COLLECT, 1}` puts the player into `OBJSTA_COLLECT` (the sim), and the effect of the tool (`dwSfxObj2`,
 // `CMover::OnActCollecting`) starts at the hand. Its end is the sim's state, so the effect needs no message.
@@ -6,7 +6,7 @@
 import { IK3_COLLECTER } from '../../gen/defs/itemkind';
 import { MOT_BASE_COLLECT, PARTS_RWEAPON } from '../../gen/defs/neuz';
 import { RANK_MATERIAL } from '../../gen/defs/attribute';
-import { hasOldCollecting } from '../../game/versionFeatures';
+import { v6Collecting } from '../../game/versionFeatures';
 import { peekFxRuntime } from '../../game/fx/runtime';
 import { coreOf, motionsOf } from '../motions/motionsModule';
 import type { FeatureContext, FeatureModule } from '../common/module';
@@ -17,7 +17,7 @@ const OBJMSG_COLLECT = 13;
 
 function registerCollecting(fc: FeatureContext): void {
   const ctx = fc.app;
-  const active = (): boolean => hasOldCollecting(ctx.features.gameplay.game_version);
+  const active = (): boolean => v6Collecting(ctx.features.gameplay);
   const stats = { asked: 0, started: 0 };
 
   motionsOf(ctx)?.register(MOT_BASE_COLLECT, (env) => {
