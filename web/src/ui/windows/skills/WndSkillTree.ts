@@ -243,7 +243,8 @@ export class WndSkillTree extends WndNeuz {
       const name = HEADERS[i];
       if (name) this.static(name)?.setTitle(v.titles[i] ?? '');
     }
-    this.static('WIDC_STATIC9')?.setTitle(String(v.sp));
+    if (v.skillExp && !v.early) this.#applySkillExpRow(v);
+    else this.static('WIDC_STATIC9')?.setTitle(String(v.sp));
     const b = v.buttons;
     this.button(1)?.enableWindow(b.add);
     this.button(2)?.enableWindow(b.sub);
@@ -256,6 +257,24 @@ export class WndSkillTree extends WndNeuz {
     this.#applyEarlyHeader(v);
     this.#layer?.setEntries(this.#entries(v));
     if (before !== null && v.job !== before.job) this.#hover = -1;
+  }
+
+  /**
+   * V15's window with skill EXP (`SkillTreeView.skillExp`, the v6 switch): there are no skill points, so the top row's
+   * "Skill Point" shows the selected skill's EXP instead (the percent as the 2006 header writes it, "Master" at the
+   * maximum level) and the four point buttons (+, -, Reset, Finish) are hidden.
+   */
+  #applySkillExpRow(v: SkillTreeView): void {
+    this.static('WIDC_STATIC10')?.setTitle('Skill EXP');
+    const s = v.slots.find((x) => x.index === v.selected);
+    const text =
+      s === undefined
+        ? ''
+        : s.level < s.maxLevel
+          ? `${((s.expPercentX100 ?? 0) / 100).toFixed(2)} %`
+          : 'Master';
+    this.static('WIDC_STATIC9')?.setTitle(text);
+    for (const n of [1, 2, 3, 4] as const) this.button(n)?.setVisible(false);
   }
 
   /** The selected skill on top of the 2006 window: name, "Lv", the EXP bar with its percent or "Master". */

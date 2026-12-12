@@ -337,6 +337,7 @@ mod tests {
             "penya_drop",
             "weather",
             "bank_quest_items",
+            "skill_exp",
         ];
         let set: BTreeMap<String, Value> = keys
             .iter()

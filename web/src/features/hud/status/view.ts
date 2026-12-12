@@ -8,6 +8,7 @@ import type { StatusView } from '../../../ui/windows/char/ports';
 import type { SelfState } from '../../../stores/self';
 import { formatTid } from '../../common/text';
 import { derivedView, type ViewSource } from '../../common/view';
+import { v6SkillExp } from '../../../game/versionFeatures';
 import { eventOf } from '../../events/api';
 
 /** `MODE_EXPUP_STOP` (0x0004_0000) of the mode word: the experience gain is stopped (the button shows its pressed frame). */
@@ -89,10 +90,10 @@ export function createStatusView(ctx: ClientContext): ViewSource<StatusView> {
         expStop: f.exp_stop,
         removeBtExp: f.remove_bt_exp,
         restPercent: eventOf(ctx)?.store.getState().guildHouse.restPercent ?? 0,
-        // the skill EXP versions (before v7): the PXP cap of the level, `expCharacter[level][1]`
+        // the 2006 layout before v7; with skill EXP (`v6SkillExp`) the PXP cap of the level, `expCharacter[level][1]`
         early,
-        ...(early
-          ? { pxpCap: Number(ctx.bundles.get('tables')?.exp.character[s.level]?.[1] ?? 0) }
+        ...(v6SkillExp(ctx.features.gameplay)
+          ? { pxpCap: ctx.bundles.get('tables')?.exp.character[s.level]?.[1] ?? 0 }
           : {}),
       },
       ctx.entities.self()?.visual,

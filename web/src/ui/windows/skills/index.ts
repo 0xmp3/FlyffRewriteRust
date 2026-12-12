@@ -45,6 +45,7 @@ export interface SkillWindowsDeps {
 const EMPTY_VIEW: SkillTreeView = {
   job: -1,
   early: false,
+  skillExp: false,
   legend: false,
   titles: ['', '', ''],
   panels: [null, null],

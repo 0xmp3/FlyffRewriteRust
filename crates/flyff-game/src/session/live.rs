@@ -196,9 +196,7 @@ impl SessionRules for WorldRules {
             ctx.rng.world(placement.world),
             LoadOptions {
                 max_pack,
-                skill_exp: flyff_rules::skill_exp::uses_skill_exp(
-                    ctx.cfg.rules.gameplay.game_version,
-                ),
+                skill_exp: flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).skill_exp,
             },
             &mut self.load_hooks,
         );

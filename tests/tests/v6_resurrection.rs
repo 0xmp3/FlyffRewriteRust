@@ -18,7 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// `II_WEA_CHEE_MAY` in the v6 data (another id in V15's defines).
-const MAY_STICK: u32 = 180;
+/// The Plim Stick (`II_WEA_CHEE_PLIM`, in the 2006 and the V15 data; V15 has no May Stick).
+const STICK: u32 = 181;
 const CASTER: usize = 0;
 const DEAD: usize = 1;
 
@@ -64,21 +65,21 @@ fn resurrection_gains_when_accepted() {
             let x = 6835 + i * 2;
             lines(&rig, &c, i, &[&format!("teleport 1 {x} 3305")]).await?;
         }
-        // an Assist with a cheer stick (the May Stick, v6 item 180) and Patience 4, Resurrection's prerequisite
+        // an Assist with a cheer stick (the Plim Stick, item 181) and Patience 4, Resurrection's prerequisite
         lines(
             &rig,
             &c,
             CASTER,
             &[
                 "level assist 40",
-                "createitem 180 1",
+                "createitem 181 1",
                 &format!("skilllevel {SI_ASS_HEAL_PATIENCE} 4"),
             ],
         )
         .await?;
         c.act(CASTER, |b: &mut Bot| {
             Box::pin(async move {
-                let stick = b.items().find(MAY_STICK).context("no May Stick")?.obj_id();
+                let stick = b.items().find(STICK).context("no stick")?.obj_id();
                 Ok(b.equip(stick).await?)
             })
         })

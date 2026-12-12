@@ -21,6 +21,7 @@ import { worldRuntime } from '../world/runtime';
 import { karmaRows, trialStatCut } from '../karma';
 import { flattenDerived, statInputOf, weaponItemOf, wornDurabilityOf } from './selfStats';
 import { RulesSync, type RulesPort } from './sync';
+import { v6SkillExp } from '../versionFeatures';
 
 const OWNER = 'rules';
 
@@ -80,7 +81,8 @@ export function rulesConfigOf(config: ClientFeatureConfig): RulesCfgJs {
     bowdmgPropjob: f.bowdmg_propjob,
     wandAutoattacks: f.wand_autoattacks,
     betterArmorBonus: f.better_armor_bonus,
-    autoSkillMax: f.auto_skill_max,
+    // as the server's `RulesConfig::from_config`: no skills at their maximum when they level up with use
+    autoSkillMax: f.auto_skill_max && !v6SkillExp(g),
     fixGetHpMpFpPoint: f.fix_get_hp_mp_fp_point,
     removeMaxRecoverRate: f.remove_max_recover_rate,
     setMaxSpeed: g.set_max_speed,

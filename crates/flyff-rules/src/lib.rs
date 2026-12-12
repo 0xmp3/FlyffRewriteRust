@@ -119,11 +119,13 @@ impl RulesConfig {
     /// `i32::MAX` saturate.
     pub fn from_config(cfg: &flyff_common::config::RulesConfig) -> RulesConfig {
         let cap = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
+        let v6 = v6::V6Systems::from_config(cfg);
         RulesConfig {
             bowdmg_propjob: cfg.features.bowdmg_propjob,
             wand_autoattacks: cfg.features.wand_autoattacks,
             better_armor_bonus: cfg.features.better_armor_bonus,
-            auto_skill_max: cfg.features.auto_skill_max,
+            // the repack's skills at their maximum on a job change make no sense when skills level up with use
+            auto_skill_max: cfg.features.auto_skill_max && !v6.skill_exp,
             fix_get_hp_mp_fp_point: cfg.features.fix_get_hp_mp_fp_point,
             remove_max_recover_rate: cfg.features.remove_max_recover_rate,
             heal_over_time: cfg.features.heal_over_time,
@@ -133,7 +135,7 @@ impl RulesConfig {
             max_block_value: cap(cfg.gameplay.max_block_value),
             max_block_value_gw: cap(cfg.gameplay.max_block_value_gw),
             game_version: cfg.gameplay.game_version,
-            v6: v6::V6Systems::from_config(cfg),
+            v6,
         }
     }
 }

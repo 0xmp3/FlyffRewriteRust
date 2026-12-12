@@ -205,6 +205,8 @@ export interface ClientGameplay {
   v6_penya_drop: boolean;
   /** v6 system on any version: v5's weather, snow December to February and rain otherwise (always on below version 7) (v5 CEnvironment::Worker) */
   v6_weather: boolean;
+  /** v6 system on any version: skills level up with use and kill EXP fills the PXP pool first; no skill points, and the repack's auto_skill_max is off (always on below version 7) (v5 IncSkillExp, V15 #if __VER < 7 (no skill points)) */
+  v6_skill_exp: boolean;
   /** magic skills cast as in v5: the first casting motion, then half of the data's value (which is not divided by 4 as from v9 on); no casting bar for spells (new (v5 ActionMoverState.cpp:640-648)) */
   v5_cast_times: boolean;
   /** logout delay outside safe zones (TIMEWAIT_CLOSE) */
@@ -353,6 +355,7 @@ export const CLIENT_FEATURE_KEYS = [
   'gameplay.v6_combat',
   'gameplay.v6_penya_drop',
   'gameplay.v6_weather',
+  'gameplay.v6_skill_exp',
   'gameplay.v5_cast_times',
   'gameplay.timewait_close_s',
   'gameplay.chat_max_chars',
@@ -476,6 +479,7 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "v6_combat": false,
     "v6_penya_drop": false,
     "v6_weather": false,
+    "v6_skill_exp": false,
     "v5_cast_times": false,
     "timewait_close_s": 10,
     "chat_max_chars": 120,

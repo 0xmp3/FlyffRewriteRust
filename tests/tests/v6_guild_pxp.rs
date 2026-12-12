@@ -53,7 +53,12 @@ fn a_full_bar_is_one_point() {
 fn not_from_v7() {
     run_test(60, async {
         let version = ("gameplay.game_version".to_owned(), toml::Value::Integer(15));
-        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.push(version)).await?;
+        // without the v6 switch (`FLYFF_V6_PRESET` turns it on)
+        let switch = (
+            "gameplay.v6_skill_exp".to_owned(),
+            toml::Value::Boolean(false),
+        );
+        let rig = Rig::v6_with(1, 1, |o| o.config_overrides.extend([version, switch])).await?;
         let mut b = member(&rig).await?;
         gm(&mut b, "addexp 2000", 30).await?;
         give(&mut b).await?;

@@ -10,6 +10,9 @@ import type { StatusView } from './ports';
 /** `D3DCOLOR_ARGB(255, 255, 255, 255)`: every number of the window is white (in the outlined title font). */
 export const STATUS_TEXT_COLOR = 0xffffffff;
 
+/** The "Pxp." label V15's window draws with skill EXP: the dark blue of the picture's "Exp." (matched by eye). */
+export const PXP_LABEL_COLOR = 0xff1e3c8c;
+
 /** `m_nDisplay`: 0 nothing, 1 percent and value, 2 value / maximum. Initial 2; a click goes 2 -> 0 -> 1 -> 2. */
 export type StatusDisplay = 0 | 1 | 2;
 export const STATUS_DISPLAY_INITIAL: StatusDisplay = 2;
@@ -160,6 +163,9 @@ export function statusTexts(o: {
   if (view.pxpPercentX100 !== undefined) {
     const pxp = pxpPercentText(view.pxpPercentX100);
     put(x - Math.trunc(pxp.length * 5.8), rects.rest.t, pxp);
+    // the window's picture labels HP .. Exp. but not the fifth bar (V15's rest bonus): with skill EXP (the v6 switch) it
+    // is the PXP pool, so it gets the 2006 window's "Pxp." beside it, under the picture's "Exp."
+    items.push({ x: rects.rest.l - 18, y: rects.rest.t - 2, text: 'Pxp.', color: PXP_LABEL_COLOR });
   } else if (view.restText) {
     const rest = `${String(view.restPoint)}%`;
     put(x - Math.trunc(rest.length * 5.8), rects.rest.t, rest);

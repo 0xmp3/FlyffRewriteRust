@@ -48,6 +48,7 @@ import type {
   SkillTreeView,
 } from '../../../ui/windows/skills/ports';
 import { derivedView, type ViewSource } from '../../common/view';
+import { v6SkillExp } from '../../../game/versionFeatures';
 import { type FeatureModule, fullUi } from '../../common/module';
 import { addProbeMember } from '../../common/probe';
 import { formatTemplate, sysChat, SYSTEM_CHAT } from '../../common/text';
@@ -159,6 +160,7 @@ export const skillTreeModule: FeatureModule = {
           data: ctx.data,
           env,
           early: ctx.features.gameplay.game_version < 7,
+          usesSkillExp: v6SkillExp(ctx.features.gameplay),
           skillExp: ctx.bundles.get('tables')?.exp.skill,
         }),
       [store as StoreApi<unknown>, selfStore, dataSource],
