@@ -96,6 +96,11 @@ export function v6MonsterAi(g: ClientGameplay): boolean {
   return g.v6_monster_ai || g.game_version < 9;
 }
 
+/** Skills level up with use, PXP, no skill points (`gameplay.v6_skill_exp`, or before v7). */
+export function v6SkillExp(g: ClientGameplay): boolean {
+  return g.v6_skill_exp || g.game_version < 7;
+}
+
 /** The purse can be dropped on the ground (`gameplay.v6_penya_drop`, or before v8). */
 export function v6PenyaDrop(g: ClientGameplay): boolean {
   return g.v6_penya_drop || g.game_version < 8;

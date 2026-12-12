@@ -42,6 +42,9 @@ export interface SkillTreeView {
   readonly job: number;
   /** Before v7: the 2006 window (`APP_SKILL`: the selected skill with its EXP bar on top, no skill points, no hero section). */
   readonly early: boolean;
+  /** Skills level up with use (`gameplay.v6_skill_exp`, or before v7): V15's window shows the selected skill's EXP where
+   * the skill points were, without the point buttons. */
+  readonly skillExp: boolean;
   /** `m_bLegend`: the hero section exists (master and hero characters). */
   readonly legend: boolean;
   /** The captions of the three tier headers (`WIDC_STATIC2`, `WIDC_STATIC3`, `WIDC_STATIC6`): the job names, `''` = none. */

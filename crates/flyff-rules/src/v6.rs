@@ -29,6 +29,8 @@ pub struct V6Systems {
     pub weather: bool,
     /// A quest item leaves a bank compartment only into its own character's bag (v5 `__S050504_QUESTITEM`).
     pub bank_quest_items: bool,
+    /// Skills level up with use, PXP, no skill points (`flyff_rules::skill_exp`; v7 brought the skill points).
+    pub skill_exp: bool,
 }
 
 impl V6Systems {
@@ -43,6 +45,7 @@ impl V6Systems {
         penya_drop: true,
         weather: true,
         bank_quest_items: true,
+        skill_exp: true,
     };
 
     /// The systems of `game_version` alone, every switch off.
@@ -62,6 +65,7 @@ impl V6Systems {
             penya_drop: self.penya_drop || v < V8,
             weather: self.weather || v < V7,
             bank_quest_items: self.bank_quest_items || v < V7,
+            skill_exp: self.skill_exp || v < V7,
         }
     }
 
@@ -78,6 +82,7 @@ impl V6Systems {
             penya_drop: g.v6_penya_drop,
             weather: g.v6_weather,
             bank_quest_items: g.v6_bank_quest_items,
+            skill_exp: g.v6_skill_exp,
         }
         .with_version(g.game_version)
     }

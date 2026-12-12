@@ -136,9 +136,9 @@ struct Call {
     after: ContribState,
 }
 
-/// The contribution rules of v5 (PXP exists).
+/// The contribution rules of v5 (PXP exists: the v6 skill EXP, `gameplay.v6_skill_exp` or before v7).
 fn early(ctx: &GameCtx<'_>) -> bool {
-    flyff_rules::skill_exp::uses_skill_exp(ctx.cfg.rules.gameplay.game_version)
+    flyff_rules::v6::V6Systems::from_config(&ctx.cfg.rules).skill_exp
 }
 
 /// `GetExp2() >= GetMaxExp2()`: the PXP bar of the player is full.

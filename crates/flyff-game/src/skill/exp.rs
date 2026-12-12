@@ -14,11 +14,11 @@ use crate::stats::StatsCore;
 use crate::stats::out::Out;
 use flyff_common::defs::skill::SI_ASS_HEAL_RESURRECTION;
 use flyff_proto::pb;
-use flyff_rules::skill_exp::{SkillExpInput, SkillExpOutcome, inc_skill_exp, uses_skill_exp};
+use flyff_rules::skill_exp::{SkillExpInput, SkillExpOutcome, inc_skill_exp};
 
-/// The skill EXP rules apply in the configured version.
+/// The skill EXP rules apply: the v6 switch `gameplay.v6_skill_exp`, or a version before 7 (`flyff_rules::v6`).
 pub fn enabled(c: &StatsCore) -> bool {
-    uses_skill_exp(c.cfg.game_version)
+    c.cfg.v6.skill_exp
 }
 
 /// Every learned skill at level 0 becomes level 1 (skill EXP versions only); `true` when one changed.

@@ -36,12 +36,15 @@ fn clean_hit(b: &Bot) -> (u32, u32) {
     (s.level, s.exp)
 }
 
-/// One accepted cast; `true` when it landed (damage, or the death of the target: a killing blow has no `Damage`).
+/// One accepted cast; `true` when it landed (damage, or the death of the target: a killing blow has no `Damage`). A monster
+/// behind an object (`TID_GAME_BLOCKTARGETING`: V15's map near Flaris has more of them) is skipped for another.
 async fn cast(rig: &Rig, b: &mut Bot, monster: &str) -> Result<bool> {
+    let mut last = None;
+    let mut blocked = Vec::new();
     for _ in 0..10 {
         let Some(m) = monsters_in_view(b)
             .into_iter()
-            .find(|m| m.dist < 60.0 && !m.flying)
+            .find(|m| m.dist < 60.0 && !m.flying && !blocked.contains(&m.id))
         else {
             to_monsters(rig, b, monster).await?;
             continue;
@@ -50,7 +53,8 @@ async fn cast(rig: &Rig, b: &mut Bot, monster: &str) -> Result<bool> {
             continue;
         }
         let (n, seq) = (b.skills().skill_exps.len(), b.fight().seq());
-        if b.use_skill(CLEANHIT, m.id).await?.accepted() {
+        let r = b.use_skill(CLEANHIT, m.id).await?;
+        if r.accepted() {
             b.run_frames(75).await?; // the motion
             ensure!(
                 b.skills().skill_exps.len() > n,
@@ -64,10 +68,12 @@ async fn cast(rig: &Rig, b: &mut Bot, monster: &str) -> Result<bool> {
                     .iter()
                     .any(|d| d.seq > seq && d.obj == m.id && d.attacker == me));
         }
+        blocked.push(m.id);
+        last = Some((r.refused, r.texts));
     }
     anyhow::bail!(
-        "no cast was accepted: {:?}",
-        b.message_log().iter().rev().take(12).collect::<Vec<_>>()
+        "no cast was accepted; the last answer (refused, texts): {last:?}; Clean Hit {:?}",
+        clean_hit(b)
     )
 }
 

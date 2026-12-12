@@ -100,7 +100,9 @@ export interface ViewInput {
   readonly env: TreeEnv;
   /** Before v7 (`gameplay.game_version`): the 2006 window. */
   readonly early: boolean;
-  /** `expSkill`, the skill EXP of each level (used by the 2006 window). */
+  /** Skills level up with use (`versionFeatures.v6SkillExp`). */
+  readonly usesSkillExp: boolean;
+  /** `expSkill`, the skill EXP of each level. */
   readonly skillExp?: readonly number[] | undefined;
 }
 
@@ -136,7 +138,7 @@ export function buildTreeView(i: ViewInput): SkillTreeView {
       maxLevel: row.expert_max,
       learnable: checkSkill(t.local, index, i.env, player),
       name: row.name,
-      ...(i.early && i.skillExp
+      ...(i.usesSkillExp && i.skillExp
         ? { expPercentX100: skillExpX100(slot.level, t.server[index]?.exp ?? 0, i.skillExp) }
         : {}),
     });
@@ -145,6 +147,7 @@ export function buildTreeView(i: ViewInput): SkillTreeView {
   return {
     job: i.job,
     early: i.early,
+    skillExp: i.usesSkillExp,
     legend: isLegend(i.job),
     titles: [
       jobName(panel?.titles[0] ?? -1),
