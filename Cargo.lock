@@ -865,6 +865,7 @@ dependencies = [
  "mimalloc",
  "mime_guess",
  "ours-basecheck",
+ "ours-sysinfo",
  "parking_lot",
  "prost",
  "qrcode",
@@ -1690,6 +1691,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ours-sysinfo"
+version = "0.0.0-dev"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ours-testbot"
 version = "0.0.0-dev"
 dependencies = [
@@ -1698,6 +1706,7 @@ dependencies = [
  "ours-testkit",
  "prost",
  "serde_json",
+ "tempfile",
  "tungstenite",
 ]
 

@@ -1,0 +1,19 @@
+[package]
+name = "ours-sysinfo"
+description = "Ours: the process and disk figures of the admin dashboard on Windows (upstream reads /proc and statvfs only)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

@@ -1326,6 +1326,12 @@ impl ProcStats {
             }
         }
         s.open_fds = std::fs::read_dir("/proc/self/fd").map_or(0, |d| d.count() as u64);
+        // ours: Windows has no /proc; the working set, CPU time and handles come from the system (None elsewhere).
+        if let Some(p) = ours_sysinfo::process_figures() {
+            s.rss_bytes = p.rss_bytes;
+            s.cpu_seconds = p.cpu_seconds;
+            s.open_fds = p.handles;
+        }
         s
     }
 }

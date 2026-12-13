@@ -17,3 +17,6 @@ md-5 = { workspace = true }
 serde_json = { workspace = true }
 tungstenite = { workspace = true }
 ours-testkit = { path = "../ours-testkit" }
+
+[dev-dependencies]
+tempfile = { workspace = true }

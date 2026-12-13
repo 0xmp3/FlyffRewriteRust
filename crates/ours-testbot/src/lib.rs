@@ -100,12 +100,28 @@ pub fn get_json(addr: SocketAddr, path: &str) -> Result<(u16, serde_json::Value)
     http_json(addr, "GET", path, None)
 }
 
+/// `GET <path>`; returns the status and the body as text (e.g. `/metrics`).
+pub fn get_text(addr: SocketAddr, path: &str) -> Result<(u16, String), BotError> {
+    http_raw(addr, "GET", path, None)
+}
+
 fn http_json(
     addr: SocketAddr,
     method: &str,
     path: &str,
     body: Option<&serde_json::Value>,
 ) -> Result<(u16, serde_json::Value), BotError> {
+    let (status, text) = http_raw(addr, method, path, body)?;
+    let json = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    Ok((status, json))
+}
+
+fn http_raw(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<(u16, String), BotError> {
     let payload = body.map(ToString::to_string).unwrap_or_default();
     let mut s = TcpStream::connect(addr).map_err(|e| BotError::Http(format!("connect: {e}")))?;
     s.set_read_timeout(Some(Duration::from_secs(30)))
@@ -138,8 +154,7 @@ fn http_json(
     } else {
         body.to_owned()
     };
-    let json = serde_json::from_str(&body).unwrap_or(serde_json::Value::Null);
-    Ok((status, json))
+    Ok((status, body))
 }
 
 /// Joins an HTTP/1.1 chunked body.

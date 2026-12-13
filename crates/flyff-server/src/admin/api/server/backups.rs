@@ -74,7 +74,8 @@ async fn list(State(st): State<ApiState>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({
         "dir": dir.display().to_string(),
         "files": list.iter().map(|f| row(&st, f)).collect::<Vec<_>>(),
-        "free_bytes": flyff_db::backup::free_bytes(&dir),
+        // ours: the free space on Windows too (upstream's statvfs is Unix-only).
+        "free_bytes": ours_sysinfo::free_bytes(&dir).or_else(|| flyff_db::backup::free_bytes(&dir)),
         "newest_age_s": newest,
         "running": stats.running,
         "last_ok_unix": (stats.last_ok_unix > 0).then_some(stats.last_ok_unix),
