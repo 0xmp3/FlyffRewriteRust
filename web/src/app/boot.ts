@@ -15,6 +15,7 @@
 //
 // A boot step that fails is `reloadOnce('boot:<step>')` once, then the fatal screen naming the step (Plan/40 section 3.1).
 
+import { installAgentProbe } from '../ours/agent/probe'; // ours: the agent harness
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { fetchBootstrap } from '../auth/api';
@@ -335,6 +336,10 @@ export async function start(
   // the keyboard and pointer of the game (43): the key router on `window`, the pointer handlers on the `#world` canvas
   installInputHost(ctx, { canvas: renderHost.canvas });
   installProbe(ctx.probe);
+  installAgentProbe(
+    ctx,
+    import.meta.env.DEV || new URLSearchParams(location.search).get('e2e') === '1',
+  ); // ours: the agent harness
   installedWatchdog()?.attach({
     recovery: ctx.recovery,
     loop: ctx.loop,

@@ -4,6 +4,7 @@
 // land the context carries NULL implementations so the app compiles and every consumer can call them
 // unconditionally. `createContext(env)` selects real or fake implementations (tests, /dev surfaces).
 
+import { withAgentTap } from '../ours/agent/tap'; // ours: the agent harness
 import {
   createAssetLayer,
   type AssetLayer,
@@ -266,7 +267,9 @@ export function createContext(env: ContextEnv): ClientContext {
   });
   const tickSystems = createTickSystems();
   const sessionHost: Partial<SessionHost> = {};
-  const inspector = (env.netDebug ?? netDebugEnabled(searchString())) ? createInspector(log) : null;
+  const inspector = withAgentTap(
+    (env.netDebug ?? netDebugEnabled(searchString())) ? createInspector(log) : null,
+  ); // ours: the harness's event recorder listens here on ?e2e=1 pages (ours/agent/tap.ts)
 
   // `ctx` is filled in below; the closures only run after construction
   const ctx = {

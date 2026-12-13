@@ -1,0 +1,7 @@
+{
+  "_comment": "Named places for `spot <name>` (LH metres, world 1 = Madrigal unless `world`). Add one by pasting __flyffDebug.self().pos where you stand.",
+  "flaris-plaza": { "x": 6975, "z": 3330, "note": "the start plaza (benches, lamp post, the painted plaza model)" },
+  "flaris-bridge-north": { "x": 6957, "z": 3420, "note": "the user's shadow spot (2026-12-14): the north end of the bridge obj_maflprbr03 @6960,3396; signpost, lamps, Aibatts, dirt road" },
+  "flaris-aibatt-field": { "x": 6925, "z": 2995, "note": "the big Small Aibatt field south of Flaris (grass, hills, trees)" },
+  "flaris-collecting-pond": { "x": 6940, "z": 3110, "note": "Collins' collecting area: the pond and the fence" }
+}

@@ -25,6 +25,7 @@
 //     instanced path and is drawn as a translucent `ModelInstance` (pass 13), then returns;
 //   * light objects (`ObjectMeta.light`) draw only at night (the group moves to the hidden layer by day).
 
+import { registerStatics } from '../../ours/agent/statics'; // ours: the agent harness
 import { shadowCullMargin } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import {
   InstancedBufferGeometry,
@@ -248,7 +249,9 @@ export class StaticObjects {
   /** Objects whose model is missing or unsupported. */
   skipped = 0;
 
-  constructor(private readonly deps: StaticDeps) {}
+  constructor(private readonly deps: StaticDeps) {
+    registerStatics(this.models); // ours: the harness's surroundings view (ours/agent/statics.ts)
+  }
 
   // ---- lands --------------------------------------------------------------------------------------------
 
