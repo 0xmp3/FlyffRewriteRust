@@ -29,6 +29,7 @@ export function oursSource<K extends OursGraphicsKey>(
 export const ALL_ON: Partial<OursGraphicsOptions> = {
   anisotropy: 16,
   trilinear: true,
+  fxaa: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -60,6 +61,19 @@ export function featureControls(): OptionControl[] {
       ],
       style: 'radios',
       default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 1b (post.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.fxaa',
+      label: T('Smooth edges (FXAA)'),
+      tooltip: T(
+        'Softens jagged edges of the whole picture; flat textures are left as they are. Works with or without anti-aliasing.',
+      ),
+      source: oursSource('fxaa'),
+      default: false,
       persist: 'none',
       apply: 'live',
     },

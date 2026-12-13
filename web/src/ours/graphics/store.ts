@@ -28,6 +28,8 @@ export const FIELDS = {
   // step 1, sharpness (filtering.ts)
   anisotropy: { default: 0, check: isAniso },
   trilinear: { default: false, check: isBool },
+  // step 1b (post.ts)
+  fxaa: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

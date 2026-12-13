@@ -10,6 +10,7 @@
 // (a 256-entry per-channel LUT, `R8` texture) into the canvas. Overlays that must be ramped as well draw after
 // `present` through the same LUT (section 4.3).
 
+import { postProcess } from '../ours/graphics/post'; // ours: Phase 4b post effects
 import {
   BufferAttribute,
   BufferGeometry,
@@ -555,7 +556,7 @@ export class RenderDevice {
   present(): void {
     const t = this.ensureTarget();
     const scene = this.rampMaterial.uniforms['uScene'];
-    if (scene) scene.value = t.texture;
+    if (scene) scene.value = postProcess(this.renderer, t) ?? t.texture; // ours: our post effects (ours/graphics/post.ts)
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.rampScene, this.rampCamera);
     this.gpuTimer?.end();
