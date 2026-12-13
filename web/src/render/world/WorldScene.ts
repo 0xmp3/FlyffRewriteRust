@@ -6,6 +6,7 @@
 // Per drawn frame the renderer calls `update(frame)`, which returns the light of the frame; per cosmetic step batch
 // `tick(steps)`.
 
+import { registerTerrain } from '../../ours/graphics/terrainRef'; // ours: Phase 4b
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
 import type { Scene } from 'three';
@@ -166,6 +167,7 @@ export class WorldScene {
       },
       ...(deps.log ? { log: deps.log } : {}),
     });
+    registerTerrain(this.terrain); // ours: our depth pass and water reflection see the ground (ours/graphics/terrainRef.ts)
     this.sky = new SkySystem({
       textures: deps.textures,
       desc: d,

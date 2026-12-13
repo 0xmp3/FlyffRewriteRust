@@ -14,7 +14,7 @@ export function viewPasses(ctx: PassContext, caster: { value: number } | null): 
   const o = oursGraphics().effective();
   if (!o.ambientOcclusion) aoRelease();
   if (!o.bloom) bloomRelease();
-  if (!o.ambientOcclusion && !o.bloom && !o.softParticles) {
+  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !o.betterWater) {
     viewDepth.release();
     updateSoftParticles(null);
     return;

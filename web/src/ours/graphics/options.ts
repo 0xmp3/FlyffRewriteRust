@@ -44,6 +44,8 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   bloom: true,
   softParticles: true,
   effectLight: true,
+  betterWater: true,
+  waterReflect: 2,
   smoothSun: true,
 };
 
@@ -280,6 +282,34 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- water.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.betterWater',
+      label: T('Better water'),
+      tooltip: T(
+        'Water reflects the sky, ripples, catches the sun, moon and lamps, and fades softly at the shore.',
+      ),
+      source: oursSource('betterWater'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.waterReflect',
+      label: T('Water reflections'),
+      tooltip: T(
+        'Mirror the world in the water: 0 off, 1 low, 2 high. Drawn only while water is in view.',
+      ),
+      source: oursSource('waterReflect'),
+      steps: 2,
+      toValue: (step) => step,
+      toStep: (value) => Math.min(2, value),
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- effectLight.ts
     {
       kind: 'check',
@@ -504,6 +534,7 @@ const SECTIONS: readonly {
     ids: ['sunShadows', 'sunLevel', 'softShadows', 'ambientOcclusion', 'aoLevel'],
   },
   { id: 'effects', title: 'Effects', ids: ['softParticles', 'effectLight', 'effectLevel'] },
+  { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

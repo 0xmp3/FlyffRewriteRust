@@ -6,6 +6,7 @@
 //
 // Installed by ONE line in `features/options/optionsModule.ts` (marked `ours:`). Probe: `window.__flyffDebug.ours.graphics`.
 
+import { waterDebug, waterPatchReport } from './water';
 import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
 import type { ClientContext } from '../../app/context';
@@ -48,6 +49,7 @@ export function installOursGraphics(ctx: ClientContext): void {
             ...patchReport(),
             ...terrainPatchReport(),
             ...softPatchReport().map((k) => `soft.${k}`),
+            ...waterPatchReport(),
           ],
           model: modelDebug(),
           sky: skyDebug(),
@@ -55,6 +57,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           light: lightDebug(),
           points: pointDebug(),
           effectLight: effectLightDebug(),
+          water: waterDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),
           bloom: bloomDebug(),

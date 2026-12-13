@@ -1,12 +1,15 @@
 // Ours, not upstream's: the depth of the frame from the game camera, at half resolution, for the upgrades that need it (ambient
 // occlusion, bloom). Upstream's frame has no depth texture (a multisampled colour target with a depth renderbuffer), so right after
 // our shadow map (the `shadowMap` pass hook) the opaque queue is drawn once more from the game camera in upstream's caster mode (his
-// skinning, instancing and alpha test) into our own target: depth texture + a colour buffer that bloom reuses for its glow.
+// skinning, instancing and alpha test), and the ground (upstream's own terrain scene, depth only), into our own target: depth
+// texture + a colour buffer that bloom reuses for its glow.
 //
 // Drawn only while an upgrade that needs it is on; released otherwise.
 
 import {
   DepthTexture,
+  GLSL3,
+  RawShaderMaterial,
   LinearFilter,
   Matrix4,
   NearestFilter,
@@ -17,6 +20,20 @@ import {
 } from 'three';
 import { LAYER } from '../../render/layers';
 import type { PassContext } from '../../render/passes';
+import { terrainScenes } from './terrainRef';
+
+/** The ground's depth-only material (its own splat shader would cost the whole layer blend for a depth). */
+const groundDepth = new RawShaderMaterial({
+  glslVersion: GLSL3,
+  vertexShader: `precision highp float;
+uniform mat4 modelViewMatrix;
+uniform mat4 projectionMatrix;
+in vec3 position;
+void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `precision highp float;
+layout(location = 0) out highp vec4 o;
+void main() { o = vec4(0.75); }`,
+});
 
 class ViewDepth {
   target: WebGLRenderTarget | null = null;
@@ -60,6 +77,19 @@ class ViewDepth {
     if (caster) caster.value = 1;
     try {
       ctx.device.renderTo(target, ctx.scene, cam, [LAYER.opaque]);
+      // the ground: upstream draws it in a scene of its own (terrainRef.ts); depth only, with a plain material
+      const t = terrainScenes();
+      if (t) {
+        const prev = t.scene.overrideMaterial;
+        t.scene.overrideMaterial = groundDepth;
+        try {
+          cam.layers.enableAll();
+          renderer.setRenderTarget(target);
+          renderer.render(t.scene, cam);
+        } finally {
+          t.scene.overrideMaterial = prev;
+        }
+      }
     } finally {
       if (caster) caster.value = 0;
     }

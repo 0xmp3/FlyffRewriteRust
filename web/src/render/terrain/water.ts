@@ -20,6 +20,7 @@
 // Everything here is pure data or small GL objects without a renderer: the geometry builders and the clocks are
 // unit-tested; `Terrain.ts` owns the instances.
 
+import { oursWater } from '../../ours/graphics/water'; // ours: Phase 4b water
 import {
   BufferAttribute,
   BufferGeometry,
@@ -246,6 +247,7 @@ export function createWaterMaterial(env: EnvUniforms, name: string): WaterMateri
     depthTest: true,
     depthWrite: true,
   });
+  oursWater(m); // ours: better water and reflections (ours/graphics/water.ts)
   return m as WaterMaterial;
 }
 

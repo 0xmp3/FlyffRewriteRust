@@ -17,6 +17,7 @@
 import { updatePointLights } from './pointLights';
 import { setEffectRenderer } from './effectLight';
 import { viewPasses } from './viewPasses';
+import { waterPass } from './water';
 import {
   type Material,
   DataTexture,
@@ -438,6 +439,7 @@ export function oursShadowPass(ctx: PassContext): void {
   updatePointLights(ctx.camera.position); // night lights and effect lights (pointLights.ts) follow the camera
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)
   sun.render(ctx);
+  waterPass(ctx); // better water and its reflection (water.ts), after the shadow map: the reflection receives shadows
 }
 
 /** Probe. */
