@@ -1,0 +1,308 @@
+//! `ours-testkit`: the test kit for our additions (Phase 3, `Documents\Flyff\notes\phase3-tests.md`).
+//!
+//! Ours, not upstream's. We test only what we add; upstream's own code is covered by the author's suite.
+//!
+//! [`TestServer`] starts upstream's real server in-process through `flyff_server::runtime::start`, with
+//! upstream's own test options:
+//! * a manual tick: nothing happens between [`TestServer::step`] calls, so no test waits on the wall clock;
+//! * a fixed seed (`debug.seed`), so runs replay;
+//! * a fresh temp home (new database, new world) per server, removed afterwards;
+//! * a free port on 127.0.0.1;
+//! * no logging subscriber, no signal handlers;
+//! * the environment ignored (`FLYFF__*` of the shell never leaks in).
+//!
+//! Real data comes from `FLYFF_RESOURCE` (the VS22 Resource folder). A test that needs it starts with
+//! [`require_resource!`], which skips the test (passes with a note on stderr) when the variable is unset.
+
+use flyff_server::data_load::DataMode;
+use flyff_server::exit::ExitStatusCode;
+use flyff_server::runtime::{
+    self, LoggingMode, RuntimeError, ServerHandle, ServerOptions, StartupError, TickDriverKind,
+};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The environment variable that names the Resource folder (the same as upstream's `--resource`).
+pub const RESOURCE_ENV: &str = "FLYFF_RESOURCE";
+
+/// The seed every test server uses unless the test sets its own.
+pub const DEFAULT_SEED: u64 = 0x0005_EED5;
+
+/// The Resource folder from [`RESOURCE_ENV`], when set.
+pub fn resource_from_env() -> Option<PathBuf> {
+    std::env::var_os(RESOURCE_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Returns early from a test (it passes, with a note on stderr) when [`RESOURCE_ENV`] is unset; else evaluates
+/// to the Resource path.
+#[macro_export]
+macro_rules! require_resource {
+    () => {
+        match $crate::resource_from_env() {
+            Some(p) => p,
+            None => {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!(
+                        "skipped: set {} to the VS22 Resource folder to run this test",
+                        $crate::RESOURCE_ENV
+                    );
+                }
+                return;
+            }
+        }
+    };
+}
+
+/// What a [`TestServer`] starts with.
+#[derive(Debug, Clone)]
+pub struct TestServerOptions {
+    /// The Resource folder; `None` = [`resource_from_env`].
+    pub resource: Option<PathBuf>,
+    /// Load the game data (`true`) or run with empty data (protocol tests with a fake Resource).
+    pub load_data: bool,
+    /// `debug.seed`.
+    pub seed: u64,
+    /// More `flyff.toml` keys, dotted (`"rates.exp"`); applied after the kit's own.
+    pub config: Vec<(String, toml::Value)>,
+    /// Where the derived assets (model bounds, motion, collision) are cached.
+    pub cache: Cache,
+}
+
+/// Where a [`TestServer`] keeps its derived-asset cache (`paths.cache_dir`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Cache {
+    /// Shared by all test servers on the same Resource ([`shared_cache_dir`]): the first start builds it
+    /// (~3.3 s on VS22), later ones reuse it (~0.8 s). Warmed once under a lock file, so parallel tests do
+    /// not race to build it. The default.
+    #[default]
+    Shared,
+    /// Inside the temp home: every start builds its own (a test of the cache itself).
+    InHome,
+    /// This folder.
+    At(PathBuf),
+}
+
+/// The shared cache of a Resource folder: `<workspace>/target/ours-testkit-cache/<key of the path>/cache`
+/// (`OURS_TEST_CACHE` overrides the base folder).
+pub fn shared_cache_dir(resource: &Path) -> PathBuf {
+    let base = std::env::var_os("OURS_TEST_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ours-testkit-cache")
+        });
+    // FNV-1a over the path text: stable across Rust versions (DefaultHasher is not).
+    let key = resource
+        .to_string_lossy()
+        .to_lowercase()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    // The cache in its own `cache/` folder: upstream refuses a cache folder that holds other files (our
+    // lock and marker live one level up).
+    base.join(format!("{key:016x}")).join("cache")
+}
+
+/// Marks a warmed shared cache.
+const WARM_MARKER: &str = ".ours-warm";
+/// Held while a server warms the shared cache.
+const WARM_LOCK: &str = ".ours-warm.lock";
+/// A lock older than this is from a crashed run and is taken over.
+const STALE_LOCK: Duration = Duration::from_secs(600);
+
+/// Holds the warm lock of a shared cache; released on drop.
+struct WarmLock(PathBuf);
+
+impl Drop for WarmLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `None` when the cache is warm already; else waits for the lock (another process may be warming it) and
+/// returns it, or `None` once the other process finished the warm-up.
+fn acquire_warm_lock(cache: &Path) -> Result<Option<WarmLock>, StartupError> {
+    let Some(dir) = cache.parent() else {
+        return Err(StartupError::Setup(format!(
+            "cache {} has no parent",
+            cache.display()
+        )));
+    };
+    std::fs::create_dir_all(dir)
+        .map_err(|e| StartupError::Setup(format!("cache {}: {e}", dir.display())))?;
+    let lock = dir.join(WARM_LOCK);
+    let deadline = Instant::now() + STALE_LOCK + Duration::from_secs(60);
+    loop {
+        if dir.join(WARM_MARKER).exists() {
+            return Ok(None);
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(_) => return Ok(Some(WarmLock(lock))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = std::fs::metadata(&lock)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > STALE_LOCK);
+                if stale {
+                    let _ = std::fs::remove_file(&lock);
+                } else if Instant::now() > deadline {
+                    return Err(StartupError::Setup(format!(
+                        "waited too long for the cache warm-up lock {}",
+                        lock.display()
+                    )));
+                } else {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            Err(e) => {
+                return Err(StartupError::Setup(format!("lock {}: {e}", lock.display())));
+            }
+        }
+    }
+}
+
+impl Default for TestServerOptions {
+    fn default() -> Self {
+        Self {
+            resource: None,
+            load_data: true,
+            seed: DEFAULT_SEED,
+            config: Vec::new(),
+            cache: Cache::Shared,
+        }
+    }
+}
+
+impl TestServerOptions {
+    /// Sets one config key (dotted).
+    pub fn with(mut self, key: &str, value: impl Into<toml::Value>) -> Self {
+        self.config.push((key.to_owned(), value.into()));
+        self
+    }
+}
+
+/// Upstream's server, in-process, on a manual tick and a temp home.
+pub struct TestServer {
+    // Dropped in field order: the server first, then its home.
+    handle: Option<ServerHandle>,
+    home: tempfile::TempDir,
+    start_time: Duration,
+}
+
+impl TestServer {
+    /// Starts a server. Fails when the start fails (the error says why, e.g. a missing Resource).
+    pub fn start(opts: TestServerOptions) -> Result<Self, StartupError> {
+        let home = tempfile::Builder::new()
+            .prefix("ours-testkit-")
+            .tempdir()
+            .map_err(|e| StartupError::Setup(format!("temp home: {e}")))?;
+        let mut so = ServerOptions::new(home.path().to_path_buf());
+        so.resource = opts.resource.or_else(resource_from_env);
+        // The shared cache only for real data (an empty-data server builds next to nothing).
+        let cache_dir = match (&opts.cache, &so.resource) {
+            (Cache::Shared, Some(res)) if opts.load_data => Some(shared_cache_dir(res)),
+            (Cache::At(dir), _) => Some(dir.clone()),
+            _ => None,
+        };
+        let warm_lock = match (&opts.cache, &cache_dir) {
+            (Cache::Shared, Some(dir)) => acquire_warm_lock(dir)?,
+            _ => None,
+        };
+        so.bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
+        so.tick_driver = TickDriverKind::Manual;
+        so.logging = LoggingMode::Disabled;
+        so.handle_signals = false;
+        so.env = Some(Vec::new());
+        so.interfaces = Some(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+        so.data = if opts.load_data {
+            DataMode::Load
+        } else {
+            DataMode::Empty
+        };
+        so.config_overrides.push((
+            "debug.seed".to_owned(),
+            toml::Value::Integer(opts.seed as i64),
+        ));
+        if let Some(cache) = &cache_dir {
+            so.config_overrides.push((
+                "paths.cache_dir".to_owned(),
+                toml::Value::String(cache.display().to_string()),
+            ));
+        }
+        so.config_overrides.extend(opts.config);
+        let t = Instant::now();
+        let handle = runtime::start(so)?;
+        if let (Some(_lock), Some(dir)) = (&warm_lock, &cache_dir) {
+            // Warmed: later servers read it without the lock.
+            let marker = dir.parent().unwrap_or(dir).join(WARM_MARKER);
+            std::fs::write(marker, b"")
+                .map_err(|e| StartupError::Setup(format!("cache marker: {e}")))?;
+        }
+        drop(warm_lock);
+        Ok(Self {
+            handle: Some(handle),
+            home,
+            start_time: t.elapsed(),
+        })
+    }
+
+    /// Starts with the defaults (real data from `FLYFF_RESOURCE`, the default seed).
+    pub fn start_default() -> Result<Self, StartupError> {
+        Self::start(TestServerOptions::default())
+    }
+
+    /// Runs `n` game ticks (15 per game second) and returns when they are done.
+    pub fn step(&self, n: u32) -> Result<(), RuntimeError> {
+        self.handle().step_ticks(n)
+    }
+
+    /// Upstream's handle: data, persistence, admin ops, telemetry, the game inbox.
+    pub fn handle(&self) -> &ServerHandle {
+        // Only `shutdown` takes it, and that consumes `self`.
+        match &self.handle {
+            Some(h) => h,
+            None => unreachable!("the handle is present until shutdown"),
+        }
+    }
+
+    /// The bound address (a free port on 127.0.0.1).
+    pub fn addr(&self) -> SocketAddr {
+        self.handle().local_addr()
+    }
+
+    /// The temp home (database, logs, cache).
+    pub fn home(&self) -> &Path {
+        self.home.path()
+    }
+
+    /// How long `runtime::start` took.
+    pub fn start_time(&self) -> Duration {
+        self.start_time
+    }
+
+    /// Shuts down gracefully (no countdown) and returns the exit code (0 = clean).
+    pub fn shutdown(mut self) -> ExitStatusCode {
+        match self.handle.take() {
+            Some(h) => h.shutdown(0),
+            None => flyff_server::exit::OK,
+        }
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        // A test that panicked before `shutdown` still stops its server before the home is removed.
+        if let Some(h) = self.handle.take() {
+            let _ = h.shutdown(0);
+        }
+    }
+}

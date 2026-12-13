@@ -1,0 +1,16 @@
+[package]
+name = "ours-testkit"
+description = "Ours: the test kit for our additions (in-process TestServer on upstream's manual tick; later the headless client and data fixtures)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flyff-server = { path = "../flyff-server" }
+tempfile = { workspace = true }
+toml = { workspace = true }
