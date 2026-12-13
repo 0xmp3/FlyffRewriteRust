@@ -34,6 +34,7 @@ import { updateShadowUniforms } from './softShadow';
 import { updatePixelUniforms } from './pixelLight';
 import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
+import { BLOOM_COMPOSITE_FRAGMENT, bloomResult } from './bloom';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -94,6 +95,21 @@ class Post {
   private aoTarget: WebGLRenderTarget | null = null;
   /** The frame after the colour mood. */
   private gradeTarget: WebGLRenderTarget | null = null;
+  /** The frame after the glow. */
+  private bloomTarget: WebGLRenderTarget | null = null;
+  private readonly bloomComposite = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: BLOOM_COMPOSITE_FRAGMENT,
+    uniforms: {
+      uScene: { value: null },
+      uGlow: { value: null },
+      uSize: { value: new Vector2(1, 1) },
+      uStrength: { value: 0 },
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
   private readonly grade = new RawShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX,
@@ -155,6 +171,21 @@ class Post {
       this.renderer.render(this.scene, this.camera);
       tex = this.aoTarget.texture;
       last = this.aoTarget;
+    }
+    // step 7: the glow of what emits light (bloom.ts)
+    const glow = bloomResult(this.renderer);
+    if (glow) {
+      this.bloomTarget = sized(this.bloomTarget, src.width, src.height);
+      const u = this.bloomComposite.uniforms;
+      if (u['uScene']) u['uScene'].value = tex;
+      if (u['uGlow']) u['uGlow'].value = glow.texture;
+      (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
+      if (u['uStrength']) u['uStrength'].value = glow.strength;
+      this.quad.material = this.bloomComposite;
+      this.renderer.setRenderTarget(this.bloomTarget);
+      this.renderer.render(this.scene, this.camera);
+      tex = this.bloomTarget.texture;
+      last = this.bloomTarget;
     }
     // L4: the colour mood of the hour (colourGrade.ts)
     if (updateGrade()) {
@@ -272,7 +303,7 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
   let post = posts.get(renderer);
   if (!post) {
     const o = oursGraphics().effective();
-    if (!o.fxaa && !o.ambientOcclusion && !o.colourGrade) {
+    if (!o.fxaa && !o.ambientOcclusion && !o.colourGrade && !o.bloom) {
       answer(null, renderer, src);
       return null; // nothing allocated until something is on
     }

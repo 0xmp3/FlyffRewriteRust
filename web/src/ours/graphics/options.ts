@@ -41,6 +41,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   pointLights: true,
   ambientOcclusion: true,
   colourGrade: true,
+  bloom: true,
   smoothSun: true,
 };
 
@@ -264,6 +265,30 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- step 7 (bloom.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.bloom',
+      label: T('Glow'),
+      tooltip: T('Lit windows, lamps and lanterns glow softly at night.'),
+      source: oursSource('bloom'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.bloomLevel',
+      label: T('Glow strength'),
+      tooltip: T('How strong the glow is around lights.'),
+      source: oursSource('bloomLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- L4 (colourGrade.ts)
     {
       kind: 'check',
@@ -423,6 +448,8 @@ const SECTIONS: readonly {
       'pointLevel',
       'colourGrade',
       'gradeLevel',
+      'bloom',
+      'bloomLevel',
       'smoothSun',
       'rimLight',
       'rimLevel',

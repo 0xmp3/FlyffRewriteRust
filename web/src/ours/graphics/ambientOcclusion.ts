@@ -5,9 +5,7 @@
 // it muddies the painted textures"), and fades out with distance.
 //
 // How (screen-space, as most games of the time did it):
-//   1. depth: right after our shadow map (the `shadowMap` pass hook), the opaque queue is drawn once more from the game camera at half
-//      resolution, in upstream's caster mode (his skinning, instancing and alpha test), into our own depth texture. Upstream's frame has
-//      none of its own (a multisampled colour target with a depth renderbuffer).
+//   1. depth: the frame's depth from the game camera at half resolution (viewDepth.ts, shared with bloom).
 //   2. occlusion (post stage, half resolution): per pixel, 12 points in the hemisphere around its normal (rebuilt from the depth),
 //      turned per pixel; a point behind the depth there is occluded. Range-checked, so a far wall does not darken what stands before it.
 //   3. blur: 4 x 4 taps, only across similar depth (edges stay sharp).
@@ -16,10 +14,8 @@
 // Off = no extra pass, no target (released), upstream's frame.
 
 import {
-  DepthTexture,
   GLSL3,
   LinearFilter,
-  Matrix4,
   Mesh,
   NearestFilter,
   OrthographicCamera,
@@ -29,14 +25,12 @@ import {
   Scene,
   type Texture,
   UnsignedByteType,
-  UnsignedIntType,
   Vector2,
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
-import { LAYER } from '../../render/layers';
-import type { PassContext } from '../../render/passes';
 import { oursGraphics } from './store';
+import { viewDepth } from './viewDepth';
 
 /** Metres around a point that can occlude it. */
 const RADIUS = 0.9;
@@ -173,14 +167,10 @@ function colourTarget(w: number, h: number, linear: boolean): WebGLRenderTarget 
 }
 
 class AmbientOcclusion {
-  private depth: WebGLRenderTarget | null = null;
   private ao: WebGLRenderTarget | null = null;
   private blurred: WebGLRenderTarget | null = null;
-  /** The depth of this frame was drawn (the post stage computes from it, then clears the flag). */
-  private fresh = false;
-  readonly proj = new Matrix4();
-  readonly invProj = new Matrix4();
-  private readonly size = new Vector2();
+  /** The depth frame (viewDepth.frame) last used: each frame's depth is used once. */
+  private used = -1;
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly aoMat = new RawShaderMaterial({
@@ -189,9 +179,9 @@ class AmbientOcclusion {
     fragmentShader: AO_FRAGMENT,
     uniforms: {
       uDepth: { value: null },
-      uInvProj: { value: this.invProj },
-      uProj: { value: this.proj },
-      uSize: { value: this.size },
+      uInvProj: { value: viewDepth.invProj },
+      uProj: { value: viewDepth.proj },
+      uSize: { value: viewDepth.size },
       uRadius: { value: RADIUS },
       uFade: { value: new Vector2(FADE_NEAR, FADE_FAR) },
     },
@@ -204,15 +194,14 @@ class AmbientOcclusion {
     fragmentShader: BLUR_FRAGMENT,
     uniforms: {
       uDepth: { value: null },
-      uInvProj: { value: this.invProj },
-      uSize: { value: this.size },
+      uInvProj: { value: viewDepth.invProj },
+      uSize: { value: viewDepth.size },
       uAo: { value: null },
     },
     depthTest: false,
     depthWrite: false,
   });
   private readonly quad = new Mesh(new PlaneGeometry(2, 2), this.aoMat);
-  calls = 0;
 
   constructor() {
     this.quad.frustumCulled = false;
@@ -220,56 +209,25 @@ class AmbientOcclusion {
   }
 
   release(): void {
-    this.depth?.depthTexture?.dispose();
-    this.depth?.dispose();
     this.ao?.dispose();
     this.blurred?.dispose();
-    this.depth = this.ao = this.blurred = null;
-    this.fresh = false;
-  }
-
-  /** Step 1, from our shadow pass hook: the opaque queue's depth from the game camera, half resolution. */
-  drawDepth(ctx: PassContext, caster: { value: number } | null): void {
-    const w = Math.max(1, Math.ceil(ctx.device.bufferWidth / 2));
-    const h = Math.max(1, Math.ceil(ctx.device.bufferHeight / 2));
-    if (this.depth?.width !== w || this.depth.height !== h) {
-      this.release();
-      const depth = new DepthTexture(w, h, UnsignedIntType);
-      depth.minFilter = NearestFilter;
-      depth.magFilter = NearestFilter;
-      this.depth = new WebGLRenderTarget(w, h, {
-        depthBuffer: true,
-        depthTexture: depth,
-        generateMipmaps: false,
-        minFilter: NearestFilter,
-        magFilter: NearestFilter,
-      });
-      this.ao = colourTarget(w, h, false);
-      this.blurred = colourTarget(w, h, true);
-    }
-    const cam = ctx.camera.camera;
-    const before = ctx.device.callsSoFar;
-    const renderer = ctx.device.renderer;
-    renderer.setRenderTarget(this.depth);
-    renderer.clear(true, true, false);
-    if (caster) caster.value = 1;
-    try {
-      ctx.device.renderTo(this.depth, ctx.scene, cam, [LAYER.opaque]);
-    } finally {
-      if (caster) caster.value = 0;
-    }
-    this.calls = ctx.device.callsSoFar - before;
-    this.proj.copy(cam.projectionMatrix);
-    this.invProj.copy(cam.projectionMatrixInverse);
-    this.size.set(w, h);
-    this.fresh = true;
+    this.ao = this.blurred = null;
   }
 
   /** Steps 2 and 3, from the post stage: the blurred occlusion of this frame, or null when there is no fresh depth. */
   compute(renderer: WebGLRenderer): Texture | null {
-    if (!this.fresh || !this.depth || !this.ao || !this.blurred) return null;
-    this.fresh = false;
-    const depthTex = this.depth.depthTexture;
+    const depth = viewDepth.target;
+    if (!depth || viewDepth.frame === this.used) return null;
+    this.used = viewDepth.frame;
+    const { width: w, height: h } = depth;
+    if (this.ao?.width !== w || this.ao.height !== h) {
+      this.release();
+      this.ao = colourTarget(w, h, false);
+      this.blurred = colourTarget(w, h, true);
+    }
+    const blurred = this.blurred;
+    if (!blurred) return null;
+    const depthTex = depth.depthTexture;
     const u = this.aoMat.uniforms;
     if (u['uDepth']) u['uDepth'].value = depthTex;
     this.quad.material = this.aoMat;
@@ -279,25 +237,17 @@ class AmbientOcclusion {
     if (b['uDepth']) b['uDepth'].value = depthTex;
     if (b['uAo']) b['uAo'].value = this.ao.texture;
     this.quad.material = this.blurMat;
-    renderer.setRenderTarget(this.blurred);
+    renderer.setRenderTarget(blurred);
     renderer.render(this.scene, this.camera);
-    return this.blurred.texture;
-  }
-
-  get resolution(): [number, number] {
-    return [this.size.x, this.size.y];
+    return blurred.texture;
   }
 }
 
 const ao = new AmbientOcclusion();
 
-/** From our shadow pass hook (sunShadow.ts), every frame: the depth while the upgrade is on; off releases everything. */
-export function aoDepthPass(ctx: PassContext, caster: { value: number } | null): void {
-  if (!oursGraphics().effective().ambientOcclusion) {
-    ao.release();
-    return;
-  }
-  ao.drawDepth(ctx, caster);
+/** Off: the occlusion targets go (the shared depth is released by viewPasses.ts). */
+export function aoRelease(): void {
+  ao.release();
 }
 
 /** From the post stage: this frame's occlusion and its strength, or null (off, or no depth this frame). */
@@ -309,6 +259,6 @@ export function aoResult(renderer: WebGLRenderer): { texture: Texture; strength:
 }
 
 /** Probe. */
-export function aoDebug(): { resolution: [number, number]; calls: number } {
-  return { resolution: ao.resolution, calls: ao.calls };
+export function aoDebug(): { resolution: [number, number]; depthCalls: number } {
+  return { resolution: [viewDepth.size.x, viewDepth.size.y], depthCalls: viewDepth.calls };
 }

@@ -15,7 +15,7 @@
 // Needs a shadow-map setting (Video -> Shadow High or Middle). Hook: one line in upstream's `shadowMap` pass (`WorldRenderer`, ours:).
 
 import { updatePointLights } from './pointLights';
-import { aoDepthPass } from './ambientOcclusion';
+import { viewPasses } from './viewPasses';
 import {
   type Material,
   DataTexture,
@@ -434,7 +434,7 @@ export function setCasterUniform(u: unknown): void {
 /** The `shadowMap` pass of upstream (`WorldRenderer`): ours runs right after his. */
 export function oursShadowPass(ctx: PassContext): void {
   updatePointLights(ctx.camera.position); // night lights (pointLights.ts) follow the camera
-  aoDepthPass(ctx, caster); // ambient occlusion's depth from the game camera (ambientOcclusion.ts)
+  viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)
   sun.render(ctx);
 }
 

@@ -1,0 +1,75 @@
+// Ours, not upstream's: the depth of the frame from the game camera, at half resolution, for the upgrades that need it (ambient
+// occlusion, bloom). Upstream's frame has no depth texture (a multisampled colour target with a depth renderbuffer), so right after
+// our shadow map (the `shadowMap` pass hook) the opaque queue is drawn once more from the game camera in upstream's caster mode (his
+// skinning, instancing and alpha test) into our own target: depth texture + a colour buffer that bloom reuses for its glow.
+//
+// Drawn only while an upgrade that needs it is on; released otherwise.
+
+import {
+  DepthTexture,
+  LinearFilter,
+  Matrix4,
+  NearestFilter,
+  NoColorSpace,
+  UnsignedIntType,
+  Vector2,
+  WebGLRenderTarget,
+} from 'three';
+import { LAYER } from '../../render/layers';
+import type { PassContext } from '../../render/passes';
+
+class ViewDepth {
+  target: WebGLRenderTarget | null = null;
+  readonly proj = new Matrix4();
+  readonly invProj = new Matrix4();
+  readonly size = new Vector2();
+  /** Counts the drawn frames: a consumer remembers the last one it used. */
+  frame = 0;
+  calls = 0;
+
+  release(): void {
+    this.target?.depthTexture?.dispose();
+    this.target?.dispose();
+    this.target = null;
+  }
+
+  draw(ctx: PassContext, caster: { value: number } | null): WebGLRenderTarget {
+    const w = Math.max(1, Math.ceil(ctx.device.bufferWidth / 2));
+    const h = Math.max(1, Math.ceil(ctx.device.bufferHeight / 2));
+    if (this.target?.width !== w || this.target.height !== h) {
+      this.release();
+      const depth = new DepthTexture(w, h, UnsignedIntType);
+      depth.minFilter = NearestFilter;
+      depth.magFilter = NearestFilter;
+      this.target = new WebGLRenderTarget(w, h, {
+        depthBuffer: true,
+        depthTexture: depth,
+        generateMipmaps: false,
+        // the colour buffer holds bloom's glow (linear: the blur reads between texels)
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+      });
+      this.target.texture.colorSpace = NoColorSpace;
+    }
+    const target = this.target;
+    const cam = ctx.camera.camera;
+    const before = ctx.device.callsSoFar;
+    const renderer = ctx.device.renderer;
+    renderer.setRenderTarget(target);
+    renderer.clear(true, true, false);
+    if (caster) caster.value = 1;
+    try {
+      ctx.device.renderTo(target, ctx.scene, cam, [LAYER.opaque]);
+    } finally {
+      if (caster) caster.value = 0;
+    }
+    this.calls = ctx.device.callsSoFar - before;
+    this.proj.copy(cam.projectionMatrix);
+    this.invProj.copy(cam.projectionMatrixInverse);
+    this.size.set(w, h);
+    this.frame++;
+    return target;
+  }
+}
+
+export const viewDepth = new ViewDepth();

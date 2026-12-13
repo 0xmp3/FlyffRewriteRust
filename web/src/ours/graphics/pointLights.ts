@@ -344,6 +344,11 @@ export function updatePointLights(camera: Vector3): void {
   pointUniforms.uOursPLN.value = found.length;
 }
 
+/** For bloom's halos (bloom.ts): this frame's lights (data texture rows: position + reach, then colour x strength x fade). */
+export function pointLightData(): { count: number; data: Float32Array } {
+  return { count: pointUniforms.uOursPLN.value, data: dataTex.image.data as Float32Array };
+}
+
 /** Probe. */
 export function pointDebug(): {
   night: boolean;

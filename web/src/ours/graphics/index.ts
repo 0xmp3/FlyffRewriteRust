@@ -17,6 +17,7 @@ import { lightDebug } from './smoothSun';
 import { pointDebug, pointModels, pointTune } from './pointLights';
 import { aoDebug } from './ambientOcclusion';
 import { gradeDebug } from './colourGrade';
+import { bloomDebug } from './bloom';
 import { setSunDebugLayers, sunDebug, sunLog, sunMapSnapshot } from './sunShadow';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
@@ -49,6 +50,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           points: pointDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),
+          bloom: bloomDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },
