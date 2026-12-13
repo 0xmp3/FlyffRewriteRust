@@ -46,6 +46,7 @@ flyff-rules = { workspace = true }
 flyff-lua = { workspace = true }
 flyff-assets = { workspace = true }
 flyff-sim = { workspace = true }
+ours-basecheck = { path = "../ours-basecheck" } # ours: the VS22 base check at start
 prost = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 tokio-util = { workspace = true, features = ["io"] }

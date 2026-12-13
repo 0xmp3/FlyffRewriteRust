@@ -956,6 +956,10 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
         DataLoadError::Data(m) => StartupError::Data(m),
     })?;
     data_load::log_report(&data_report, opts.data);
+    // ours: warns when Resource/ is not the VS22 base (never refuses; switch in <home>/ours.toml).
+    if opts.data == DataMode::Load {
+        ours_basecheck::run_at_start(&paths.home, &paths.resource);
+    }
     // test hook: a start-up that takes long enough for a signal to arrive between the database and the assets
 
     check_interrupt(handle_signals)?;

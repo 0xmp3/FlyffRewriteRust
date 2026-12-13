@@ -22,7 +22,8 @@ flyff-db = ["flyff-common"]
 flyff-lua = ["flyff-common", "flyff-vfs", "flyff-data"]
 flyff-assets = ["flyff-common", "flyff-vfs", "flyff-script", "flyff-formats", "flyff-data", "flyff-sim"]
 flyff-game = ["flyff-common", "flyff-vfs", "flyff-script", "flyff-formats", "flyff-data", "flyff-rules", "flyff-sim", "flyff-proto", "flyff-db", "flyff-lua"]
-flyff-server = ["flyff-common", "flyff-vfs", "flyff-script", "flyff-formats", "flyff-data", "flyff-rules", "flyff-sim", "flyff-proto", "flyff-db", "flyff-game", "flyff-lua", "flyff-assets"]
+flyff-server = ["flyff-common", "flyff-vfs", "flyff-script", "flyff-formats", "flyff-data", "flyff-rules", "flyff-sim", "flyff-proto", "flyff-db", "flyff-game", "flyff-lua", "flyff-assets",
+    "ours-basecheck"] # ours: the VS22 base check at start
 flyff-wasm = ["flyff-common", "flyff-formats", "flyff-data", "flyff-rules", "flyff-sim"]
 
 # Native-only edges of tier-S crates that exist only behind a cargo feature (X6, ADR-013).
