@@ -2,6 +2,7 @@
 // state (base stats, gold, inventory, quests, ...) as JSON instead of from pixels. Like the rest of the probe it returns COPIES and
 // never mutates client state. Installed only in dev builds or on `?e2e=1` pages.
 
+import { createInventorySenders } from '../../features/inventory/senders';
 import { playSfx } from './sfx';
 import type { ClientContext } from '../../app/context';
 import type { UiApi } from '../../ui';
@@ -62,6 +63,10 @@ export function installAgentProbe(ctx: ClientContext, enabled: boolean): void {
      */
     /** Static objects (bridge, lamp, sign... by model file) within `r` m of (x, z), LH; `grep` filters the model name. */
     statics: (x: number, z: number, r = 30, grep?: string) => staticsNear(x, z, r, grep),
+    /** Uses (equips, drinks...) the bag item with object id `objId`, as a double click sends it (`SendDoUseItem`, no target). */
+    useItem: (objId: number) => {
+      createInventorySenders(ctx).doUseItem(objId, -1, -1);
+    },
     /** Plays effect `xi` (an `XI_*` id) on the own character, as a buff would; the handle or null. */
     sfx: (xi: number) => {
       const id = ctx.stores.selfStore.getState().objId;

@@ -1,14 +1,17 @@
 // Ours, not upstream's: effects give off light (the user, 2026-12-14 at the Buff Pang: "how cool would it be if skills emit real
 // light?"; and the +3 armour glow and the weapon's element glow).
 //
-// Every live effect of upstream's effect system is a light in our light grid (pointLights.ts) for as long as it lives: buffs and
-// skills, hits, the set-item auras of +3..+10 armour (they hang on the shoulders and hands) and the element fire along an enchanted
-// blade (short effects created every few ticks: their lights merge into one that flickers with them). Its colour is the average of
-// the effect's own textures (bright, opaque texels count most), read once per texture on the GPU and cached; it fades in and out
-// with the effect. By day too. Not yet: the electric beams of ELEC weapons (drawn apart from the effects, `PartsFx`).
+// What the effects DRAW this frame is the light: upstream's effect system fills its draw list (`DrawList`: every quad's world position,
+// opacity and texture, in draw order) before the passes run; we read it and group the quads into lights by position and colour.
+// So the light sits where the effect shows (a set-item aura on the shoulders, not at the feet where its instance stands) and has
+// the colour that shows (an aura's file has orange parts that never appear in its loop; its visible part is blue). Covered: buffs
+// and skills, hits, the set-item auras of +3..+10 armour, the element fire along an enchanted blade (many short quads: one light
+// that flickers with them). A texture's colour is the average of its bright, opaque texels, read once on the GPU and cached.
+// Static world effects (fountain spray, decor) give no light (their textures are skipped; torches later, by a table), nor does
+// the click-to-move mark. By day too. Not yet: the electric beams of ELEC weapons (drawn apart, `PartsFx`).
 //
-// The effect system registers itself in ours/agent/sfx.ts (one `ours:` line in its constructor); its instances are read, never
-// changed.
+// The effect system registers itself in ours/agent/sfx.ts (one `ours:` line in its constructor); its draw list and instances are
+// read, never changed.
 
 import {
   GLSL3,
@@ -26,6 +29,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { sfxSystem } from '../agent/sfx';
+import { QUAD_STRIDE as QUAD_FLOATS } from '../../render/sfx/DrawList';
 import type { FrameLight } from './pointLights';
 import { oursGraphics } from './store';
 
@@ -35,10 +39,8 @@ const RADIUS = 4.5;
 const RANGE = 40;
 /** Effect lights at most. */
 const MAX = 96;
-/** Effects closer than this (metres) merge into one light. */
+/** Quads closer than this (metres) of about the same colour make one light. */
 const MERGE = 1.2;
-/** The light sits this far above the effect's position (most effects stand on the ground at a mover's feet). */
-const LIFT = 0.5;
 /** New textures averaged per frame at most (each a tiny draw and a read-back). */
 const READS_PER_FRAME = 2;
 
@@ -57,7 +59,7 @@ let sampler: {
   px: Uint8Array;
 } | null = null;
 
-function averageColour(r: WebGLRenderer, tex: Texture): [number, number, number] | null {
+function averageColour(r: WebGLRenderer, tex: Texture): TexLight | null {
   if (!sampler) {
     const mat = new RawShaderMaterial({
       glslVersion: GLSL3,
@@ -116,77 +118,61 @@ void main() { o = texture(uTex, gl_FragCoord.xy / ${SAMPLE.toFixed(1)}); }`,
   }
   if (sw < 0.05) return null; // a dark or empty texture gives no light
   const m = Math.max(sr, sg, sb);
-  return [sr / m, sg / m, sb / m];
+  // the weight: how much bright, opaque area the texture has (a thin ring weighs less than a full glow)
+  return { c: [sr / m, sg / m, sb / m], w: Math.min(1, sw / (SAMPLE * SAMPLE * 0.25)) };
 }
 
-/** Per texture path: its light colour (null = none), once known. */
-const colours = new Map<string, [number, number, number] | null>();
+/** A texture's light: its colour (max channel 1) and weight 0..1. */
+interface TexLight {
+  readonly c: readonly [number, number, number];
+  readonly w: number;
+}
 
-// ---- the effect instances (upstream's `SfxInstance`, read only)
+/** Per texture id of the effect system: its light (null = none), once read. */
+const texLights = new Map<number, TexLight | null>();
+
+// ---- what upstream's effect system holds (read only)
 interface InstanceLike {
-  readonly handle: number;
   readonly dead: boolean;
-  readonly positioned: boolean;
   readonly cls: string;
+  readonly isStatic: boolean;
   readonly pos: readonly [number, number, number];
   readonly proto: {
     readonly parts: readonly { readonly texturePaths: readonly string[] }[];
   } | null;
 }
+interface QuadRunLike {
+  readonly kind: 'quads';
+  readonly tex: number;
+  readonly start: number;
+  readonly count: number;
+}
 interface SystemLike {
   readonly instances: readonly InstanceLike[];
+  readonly list: {
+    readonly items: readonly ({ readonly kind: string } | QuadRunLike)[];
+    readonly quadData: Float32Array;
+  };
   readonly deps: {
     readonly textures: { idOf(path: string): number; textureOf(id: number): Texture | null };
   };
 }
 
-/** The colour of an effect: its parts' texture colours averaged; null while unknown or dark. */
-function colourOf(
-  sys: SystemLike,
-  inst: InstanceLike,
-  r: WebGLRenderer,
-  budget: { n: number },
-): [number, number, number] | null {
-  const parts = inst.proto?.parts;
-  if (!parts) return null;
-  let cr = 0;
-  let cg = 0;
-  let cb = 0;
-  let n = 0;
-  for (const p of parts) {
-    const path = p.texturePaths[0];
-    if (!path) continue;
-    let c = colours.get(path);
-    if (c === undefined) {
-      if (budget.n <= 0) continue;
-      const tex = sys.deps.textures.textureOf(sys.deps.textures.idOf(path));
-      if (!tex) continue; // still loading: ask again
-      budget.n--;
-      c = averageColour(r, tex);
-      colours.set(path, c);
-    }
-    if (!c) continue;
-    cr += c[0];
-    cg += c[1];
-    cb += c[2];
-    n++;
+/** Texture ids of static world effects and of the click-to-move mark (refreshed now and then): they give no light. */
+let skipTex = new Set<number>();
+let skipAge = Infinity;
+
+function refreshSkip(sys: SystemLike): void {
+  const next = new Set<number>();
+  for (const inst of sys.instances) {
+    if (inst.dead || !(inst.isStatic || inst.cls === 'ui')) continue;
+    for (const p of inst.proto?.parts ?? [])
+      for (const path of p.texturePaths) next.add(sys.deps.textures.idOf(path));
   }
-  if (n === 0) return null;
-  const m = Math.max(cr, cg, cb);
-  return [cr / m, cg / m, cb / m];
+  skipTex = next;
+  skipAge = 0;
 }
 
-/** One effect light between frames (it fades in and out). */
-interface Tracked {
-  x: number;
-  y: number;
-  z: number;
-  colour: [number, number, number];
-  v: number;
-  alive: boolean;
-}
-const tracked = new Map<number, Tracked>();
-let last = performance.now();
 let renderer: WebGLRenderer | null = null;
 
 /** From our shadow pass hook: the renderer the colours are read with. */
@@ -196,83 +182,104 @@ export function setEffectRenderer(r: WebGLRenderer): void {
 
 const out: FrameLight[] = [];
 
-/** From pointLights.ts, every frame while "Effect light" is on: this frame's effect lights, merged. */
+/** Two light colours alike (normalised rgb within a small angle). */
+function sameColour(
+  r: number,
+  g: number,
+  b: number,
+  c: readonly [number, number, number],
+): boolean {
+  const la = Math.hypot(r, g, b) || 1;
+  const lb = Math.hypot(c[0], c[1], c[2]) || 1;
+  return (r * c[0] + g * c[1] + b * c[2]) / (la * lb) > 0.97;
+}
+
+interface Cluster {
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  g: number;
+  b: number;
+  w: number;
+}
+const clusters: Cluster[] = [];
+let quadsSeen = 0;
+
+/** From pointLights.ts, every frame while "Effect light" is on: this frame's effect lights. */
 export function effectLights(camera: Vector3): FrameLight[] {
   out.length = 0;
+  clusters.length = 0;
+  quadsSeen = 0;
   const sys = sfxSystem() as SystemLike | null;
-  const now = performance.now();
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
   if (!sys || !renderer) return out;
-  const budget = { n: READS_PER_FRAME };
-  for (const t of tracked.values()) t.alive = false;
-  for (const inst of sys.instances) {
-    if (inst.dead || !inst.positioned || inst.cls === 'ui') continue;
-    // LH -> THREE: z mirrored
-    const x = inst.pos[0];
-    const y = inst.pos[1] + LIFT;
-    const z = -inst.pos[2];
-    if (Math.abs(x - camera.x) > RANGE || Math.abs(z - camera.z) > RANGE) continue;
-    let t = tracked.get(inst.handle);
-    if (!t) {
-      const colour = colourOf(sys, inst, renderer, budget);
-      if (!colour) continue;
-      t = { x, y, z, colour, v: 0, alive: true };
-      tracked.set(inst.handle, t);
+  if (++skipAge > 30) refreshSkip(sys);
+  let reads = READS_PER_FRAME;
+  const q = sys.list.quadData;
+  for (const item of sys.list.items) {
+    if (item.kind !== 'quads') continue;
+    const run = item as QuadRunLike;
+    if (skipTex.has(run.tex)) continue;
+    let tl = texLights.get(run.tex);
+    if (tl === undefined) {
+      if (reads <= 0) continue;
+      const tex = sys.deps.textures.textureOf(run.tex);
+      if (!tex) continue;
+      reads--;
+      tl = averageColour(renderer, tex);
+      texLights.set(run.tex, tl);
     }
-    t.x = x;
-    t.y = y;
-    t.z = z;
-    t.alive = true;
+    if (!tl) continue;
+    for (let i = run.start; i < run.start + run.count; i++) {
+      const base = i * QUAD_FLOATS;
+      const a = q[base + 9] ?? 0;
+      if (a < 0.03) continue;
+      // THREE space already (the draw list mirrors z)
+      const x = q[base + 6] ?? 0;
+      const y = q[base + 7] ?? 0;
+      const z = q[base + 8] ?? 0;
+      if (Math.abs(x - camera.x) > RANGE || Math.abs(z - camera.z) > RANGE) continue;
+      quadsSeen++;
+      const w = a * tl.w;
+      const c = clusters.find(
+        (k) =>
+          Math.hypot(k.x / k.w - x, k.y / k.w - y, k.z / k.w - z) < MERGE &&
+          sameColour(k.r, k.g, k.b, tl.c),
+      );
+      if (c) {
+        c.x += x * w;
+        c.y += y * w;
+        c.z += z * w;
+        c.r += tl.c[0] * w;
+        c.g += tl.c[1] * w;
+        c.b += tl.c[2] * w;
+        c.w += w;
+      } else
+        clusters.push({
+          x: x * w,
+          y: y * w,
+          z: z * w,
+          r: tl.c[0] * w,
+          g: tl.c[1] * w,
+          b: tl.c[2] * w,
+          w,
+        });
+    }
   }
-  // fade in over ~0.15 s, out over ~0.3 s (a short-lived effect still lights a little)
-  const kin = 1 - Math.exp(-dt / 0.05);
-  const kout = 1 - Math.exp(-dt / 0.1);
   const s = effectStrength(oursGraphics().effective().effectLevel);
-  const merged: { x: number; y: number; z: number; r: number; g: number; b: number; w: number }[] =
-    [];
-  for (const [h, t] of tracked) {
-    t.v += ((t.alive ? 1 : 0) - t.v) * (t.alive ? kin : kout);
-    if (!t.alive && t.v < 0.02) {
-      tracked.delete(h);
-      continue;
-    }
-    const w = t.v;
-    const m = merged.find(
-      (c) => Math.hypot(c.x / c.w - t.x, c.y / c.w - t.y, c.z / c.w - t.z) < MERGE,
-    );
-    if (m) {
-      m.x += t.x * w;
-      m.y += t.y * w;
-      m.z += t.z * w;
-      m.r += t.colour[0] * w;
-      m.g += t.colour[1] * w;
-      m.b += t.colour[2] * w;
-      m.w += w;
-    } else
-      merged.push({
-        x: t.x * w,
-        y: t.y * w,
-        z: t.z * w,
-        r: t.colour[0] * w,
-        g: t.colour[1] * w,
-        b: t.colour[2] * w,
-        w,
-      });
-  }
-  for (const m of merged) {
-    if (m.w <= 0) continue;
-    // a cluster is as bright as its strongest share (up to 1.6 x one light), coloured by the mix
-    const k = Math.min(1.6, m.w);
-    const peak = Math.max(m.r, m.g, m.b) || 1;
+  for (const c of clusters) {
+    if (c.w < 0.05) continue;
+    // a few faint quads light a little, many bright ones up to 1.6 x one light
+    const k = 1.6 * (1 - Math.exp(-c.w / 2));
+    const peak = Math.max(c.r, c.g, c.b) || 1;
     out.push({
-      x: m.x / m.w,
-      y: m.y / m.w,
-      z: m.z / m.w,
+      x: c.x / c.w,
+      y: c.y / c.w,
+      z: c.z / c.w,
       radius: RADIUS,
-      r: (m.r / peak) * s * k,
-      g: (m.g / peak) * s * k,
-      b: (m.b / peak) * s * k,
+      r: (c.r / peak) * s * k,
+      g: (c.g / peak) * s * k,
+      b: (c.b / peak) * s * k,
     });
   }
   out.sort(
@@ -283,7 +290,26 @@ export function effectLights(camera: Vector3): FrameLight[] {
   return out;
 }
 
-/** Probe. */
-export function effectLightDebug(): { tracked: number; colours: number; lights: number } {
-  return { tracked: tracked.size, colours: colours.size, lights: out.length };
+/** Probe: the tracked lights, and the colour of every texture read so far. */
+export function effectLightDebug(): {
+  tracked: number;
+  lights: number;
+  colours: Record<string, number[] | null>;
+  instances: string[];
+} {
+  const r = (v: number): number => Math.round(v * 100) / 100;
+  return {
+    tracked: quadsSeen,
+    lights: out.length,
+    instances: ((sfxSystem() as SystemLike | null)?.instances ?? []).slice(0, 40).map((i) => {
+      const x = i as InstanceLike & { xi?: number; aura?: unknown; positioned?: boolean };
+      const tex = (i.proto?.parts ?? [])
+        .map((p) => (p.texturePaths[0] ?? '').split('/').pop())
+        .join('|');
+      return `${String(x.xi)} ${i.cls}${x.positioned === false ? ' unpos' : ''}${i.isStatic ? ' static' : ''}${x.aura ? ' aura' : ''} ${i.pos.map((v) => Math.round(v)).join(',')} ${tex}`;
+    }),
+    colours: Object.fromEntries(
+      [...texLights].map(([k, v]) => [String(k), v ? [...v.c.map(r), r(v.w)] : null]),
+    ),
+  };
 }
