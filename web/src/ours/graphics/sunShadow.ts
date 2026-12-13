@@ -47,10 +47,11 @@ const LIGHT_FAR = 320;
 /**
  * The tilt of the light from vertical, kept between these (radians). Upstream's sun stands almost overhead from morning to late
  * afternoon (9 degrees off vertical at 16:00), which would hide every shadow under its object; the original's own shadow camera
- * looked along (0.5, 1, -0.5), about 35 degrees. At dawn and dusk the sun goes low: 65 degrees keeps shadows on the map.
+ * looked along (0.5, 1, -0.5), about 35 degrees. At dawn and dusk the sun goes low: 58 degrees keeps shadows short enough not to
+ * smear into long blocky gradients (the user's night captures, 2026-12-14).
  */
 const MIN_TILT = (35 * Math.PI) / 180;
-const MAX_TILT = (65 * Math.PI) / 180;
+const MAX_TILT = (58 * Math.PI) / 180;
 /** The compass direction when the sun is (almost) straight overhead: the original's shadow camera, travel (-0.5, -0.5) in three.js. */
 const FALLBACK_H: readonly [number, number] = [-Math.SQRT1_2, -Math.SQRT1_2];
 
@@ -124,6 +125,9 @@ export const sunUniforms = {
   uOursSunMap: { value: white as Texture },
   /** One texel in map uv, times the filter radius (1 = 3 x 3 neighbours, 2 with "Soft shadows"). */
   uOursSunStep: { value: 1 / SUN_MAP_SIZE },
+  /** The direction the light travels (three.js) and one texel's width in metres: the receivers' normal offset against acne. */
+  uOursSunDir: { value: new Vector3(0, -1, 0) },
+  uOursSunTexel: { value: (2 * SUN_RANGE) / SUN_MAP_SIZE },
   /** How far a shadowed surface goes toward its ambient-only light: 0 none .. 1 all of it. */
   uOursSunDark: { value: 0.8 },
 };
@@ -250,6 +254,7 @@ class SunShadow {
     sunUniforms.uOursSunMap.value = target.depthTexture ?? white;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 2 : 1) / SUN_MAP_SIZE;
     sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength;
+    sunUniforms.uOursSunDir.value.copy(this.dir);
     sunUniforms.uOursSunOn.value = 1;
     sunUniforms.uOursHisShadow.value = 0;
     this.ran = true;
@@ -392,3 +397,13 @@ float oursSunVisible(vec3 p) {
   return mix(1.0, s / 9.0, smoothstep(0.0, 0.08, e));
 }
 `;
+
+/**
+ * `StaticObjects` compaction: how far (metres) beyond the camera's frustum an object is still drawn, so that objects just off-screen
+ * keep casting into our map (no shadow pop-in when the camera turns). 0 while our shadows are off: upstream's test exactly.
+ */
+export function shadowCullMargin(): number {
+  return oursGraphics().effective().sunShadows ? SHADOW_CULL_MARGIN : 0;
+}
+/** A 15 m tree at the steepest tilt (58 degrees) throws its shadow ~24 m: 25 m covers it. */
+export const SHADOW_CULL_MARGIN = 25;

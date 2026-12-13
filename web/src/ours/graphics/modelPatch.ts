@@ -172,6 +172,8 @@ uniform vec3 uOursSkyTint;
 uniform vec3 uOursGroundTint;
 // ours: our own shadow map (sunShadow.ts): the map position, and the ambient share a shadowed surface keeps
 uniform mat4 uOursSunMatrix;
+uniform vec3 uOursSunDir;
+uniform float uOursSunTexel;
 out vec3 vOursSun;
 out float vOursAmbR;
 vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
@@ -236,7 +238,14 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     anchor: '#ifdef REFLECT\n  vec3 nr = normalize(normalMatrix * nrm);',
     mode: 'before',
     text: `#ifndef UNLIT
-  vOursSun = (uOursSunMatrix * (modelMatrix * vec4(pos, 1.0))).xyz; // ours: our own shadow map
+  {
+    // ours: our own shadow map; the point is pushed along its normal by up to ~2.5 texels as the light grazes it (no acne stripes)
+    vec3 oursN = normalize(mat3(modelMatrix) * nrm);
+    float oursGraze = 1.0 - abs(dot(oursN, -uOursSunDir));
+    vec4 oursW = modelMatrix * vec4(pos, 1.0);
+    oursW.xyz += oursN * uOursSunTexel * (0.5 + 2.0 * oursGraze);
+    vOursSun = (uOursSunMatrix * oursW).xyz;
+  }
 #endif
 `,
   },

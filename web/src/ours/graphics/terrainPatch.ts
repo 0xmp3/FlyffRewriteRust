@@ -49,6 +49,8 @@ uniform vec3 uOursGroundTint;
 out vec3 vOursHemi;
 out float vOursShare;
 uniform mat4 uOursSunMatrix; // ours: our own shadow map
+uniform vec3 uOursSunDir;
+uniform float uOursSunTexel;
 out vec3 vOursSun;
 `,
   },
@@ -65,7 +67,14 @@ out vec3 vOursSun;
     vOursShare = clamp(dot(oursAmb, vec3(1.0)) / max(dot(oursLit, vec3(1.0)), 1e-4), 0.0, 1.0);
     vOursHemi = mix(uOursGroundTint, uOursSkyTint, clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
   }
-  vOursSun = (uOursSunMatrix * (modelMatrix * vec4(position, 1.0))).xyz; // ours: our own shadow map
+  {
+    // ours: our own shadow map, pushed along the normal as the light grazes (no acne stripes on slopes and under a low moon)
+    vec3 oursN = normalize(mat3(modelMatrix) * normal);
+    float oursGraze = 1.0 - abs(dot(oursN, -uOursSunDir));
+    vec4 oursW = modelMatrix * vec4(position, 1.0);
+    oursW.xyz += oursN * uOursSunTexel * (0.5 + 2.0 * oursGraze);
+    vOursSun = (uOursSunMatrix * oursW).xyz;
+  }
 `,
   },
   {

@@ -25,6 +25,7 @@
 //     instanced path and is drawn as a translucent `ModelInstance` (pass 13), then returns;
 //   * light objects (`ObjectMeta.light`) draw only at night (the group moves to the hidden layer by day).
 
+import { shadowCullMargin } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import {
   InstancedBufferGeometry,
   Matrix4,
@@ -916,7 +917,11 @@ export class StaticObjects {
           for (let i = 0; i < 6; i++) {
             const p = planes[i];
             if (!p) continue;
-            if (p.normal.x * o.cx + p.normal.y * o.cy + p.normal.z * o.cz + p.constant < -o.r) {
+            // ours: + shadowCullMargin(): objects just off-screen keep casting into our shadow map (0 = upstream's test)
+            if (
+              p.normal.x * o.cx + p.normal.y * o.cy + p.normal.z * o.cz + p.constant <
+              -(o.r + shadowCullMargin())
+            ) {
               inside = false;
               break;
             }
