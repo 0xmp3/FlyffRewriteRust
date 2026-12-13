@@ -27,6 +27,7 @@
 //     L = clamp(amb + floor(amb * 255) / 255 + dif * max(0, N . (-dir)), 0, 1)
 // The land mesh has no rotation, so the land-local normal is the world normal and the light direction is used as is.
 
+import { patchSplatMaterial } from '../../ours/graphics/terrainPatch'; // ours: Phase 4b
 import {
   CustomBlending,
   DataArrayTexture,
@@ -307,5 +308,6 @@ export function createSplatMaterial(spec: SplatPassSpec): RawShaderMaterial {
     depthFunc: LessEqualDepth,
     depthWrite: spec.pass === 0,
   });
+  patchSplatMaterial(m); // ours: Phase 4b ground upgrades (ours/graphics/terrainPatch.ts)
   return m;
 }

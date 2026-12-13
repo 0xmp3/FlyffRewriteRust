@@ -31,6 +31,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   trilinear: true,
   fxaa: true,
   alphaToCoverage: true,
+  groundDetail: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -88,6 +89,17 @@ export function featureControls(): OptionControl[] {
       ),
       source: oursSource('alphaToCoverage'),
       enabled: (env) => env.store.getState().render.msaa > 0,
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 1d (terrainPatch.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.groundDetail',
+      label: T('Ground detail'),
+      tooltip: T('A fine grain over the ground up close; fades out with distance.'),
+      source: oursSource('groundDetail'),
       default: false,
       persist: 'none',
       apply: 'live',

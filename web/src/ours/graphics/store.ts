@@ -32,6 +32,8 @@ export const FIELDS = {
   fxaa: { default: false, check: isBool },
   // step 1c (modelPatch.ts)
   alphaToCoverage: { default: false, check: isBool },
+  // step 1d (terrainPatch.ts)
+  groundDetail: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

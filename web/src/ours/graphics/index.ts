@@ -9,6 +9,7 @@
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { modelDebug, patchReport } from './modelPatch';
+import { terrainPatchReport } from './terrainPatch';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
 
@@ -32,7 +33,7 @@ export function installOursGraphics(ctx: ClientContext): void {
       graphics: {
         /** What the player stored, what the renderer uses, and the server gate (copies). */
         state: () => ({
-          patch: patchReport(),
+          patch: [...patchReport(), ...terrainPatchReport()],
           model: modelDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
