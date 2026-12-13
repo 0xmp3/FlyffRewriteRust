@@ -58,7 +58,7 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'choice',
       id: 'ours.graphics.anisotropy',
-      label: T('Sharper ground at angles'),
+      label: T('Angle sharpness'),
       tooltip: T('Anisotropic filtering above the Graphics setting above (which offers up to 4x).'),
       source: oursSource('anisotropy'),
       choices: [
@@ -260,13 +260,52 @@ function controls(): OptionControl[] {
   return [...head, ...rows];
 }
 
-/** Registers the group (call after upstream's shipped groups). Returns the function that takes it back. */
+/** The sections of our Upgrades tab: which control goes where (by its id after `ours.graphics.`), in order. */
+const SECTIONS: readonly {
+  readonly id: string;
+  readonly title: string;
+  readonly ids: readonly string[];
+}[] = [
+  {
+    id: 'sharpness',
+    title: 'Sharpness',
+    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail'],
+  },
+  {
+    id: 'light',
+    title: 'Light',
+    ids: ['rimLight', 'rimLevel', 'skyLight', 'skyLevel', 'smoothSun'],
+  },
+  { id: 'shadows', title: 'Shadows', ids: ['sunShadows', 'sunLevel', 'softShadows'] },
+];
+
+/** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */
 export function registerOursGraphicsOptions(ctx: ClientContext): () => void {
-  return registerOptionGroup(ctx, {
-    id: GROUP_ID,
-    tab: 'advanced',
-    order: 15,
-    title: T('Graphics upgrades'),
-    controls: controls(),
+  const all = controls();
+  const byId = new Map(all.map((c) => [c.id.replace('ours.graphics.', ''), c]));
+  const head = ['about', 'allOn', 'allOff'].flatMap((k) => byId.get(k) ?? []);
+  const offs = [
+    registerOptionGroup(ctx, {
+      id: GROUP_ID,
+      tab: 'advanced',
+      order: 15,
+      title: T('Graphics upgrades'),
+      controls: head,
+    }),
+  ];
+  SECTIONS.forEach((sec, i) => {
+    const controls = sec.ids.flatMap((k) => byId.get(k) ?? []);
+    offs.push(
+      registerOptionGroup(ctx, {
+        id: `${GROUP_ID}.${sec.id}`,
+        tab: 'advanced',
+        order: 15.1 + i / 10,
+        title: T(sec.title),
+        controls,
+      }),
+    );
   });
+  return () => {
+    for (const off of offs) off();
+  };
 }

@@ -4,6 +4,7 @@
 // The sound sits on the game page, the chat filters have their own window (`APP_CHAT_FILTER`). A page that is not selected does not render;
 // the selected tab is not persisted (V15 did not). The window closes with the world (`closeField`) and claims the pointer like every window.
 
+import { addUpgradesTab, withoutOurRows } from '../../../ours/graphics/tab'; // ours: Phase 4b
 import {
   APP_OPTEX_AV12,
   APP_OPTEX_GAME12,
@@ -61,7 +62,7 @@ export class WndTotalOption extends WndNeuz {
       video.attach(tab, APP_OPTEX_AV12);
       const game = new OptionsBoundPage(APP_GAME12, this.#ports);
       game.attach(tab, APP_OPTEX_GAME12);
-      const advanced = new OptionsAdvancedPage(this.#ports);
+      const advanced = new OptionsAdvancedPage(withoutOurRows(this.#ports)); // ours: our rows live on our Upgrades tab
       advanced.attach(tab, ADVANCED_PAGE_ID);
       this.#video = video;
       this.#game = game;
@@ -69,6 +70,7 @@ export class WndTotalOption extends WndNeuz {
       tab.insertItem(0, { text: ports.text(TID_TOOLTIP_OPT_VIDEOAUDIO) || 'Video', page: video });
       tab.insertItem(1, { text: ports.text(TID_TOOLTIP_OPT_GAME) || 'Game', page: game });
       tab.insertItem(2, { text: ADVANCED_TAB_TEXT, page: advanced });
+      addUpgradesTab(tab, this.#ports); // ours: the Upgrades tab (ours/graphics/tab.ts)
       tab.setCurSel(0);
     }
     this.moveParentCenter();
