@@ -33,6 +33,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   alphaToCoverage: true,
   groundDetail: true,
   rimLight: true,
+  skyLight: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -128,6 +129,32 @@ export function featureControls(): OptionControl[] {
       toStep: (value) => value,
       enabled: () => oursGraphics().stored().rimLight,
       default: 4,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 3 (skyLight.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.skyLight',
+      label: T('Sky lighting'),
+      tooltip: T(
+        'The shade takes the colour of the sky: blue-white by day, orange at sunset, cool at night.',
+      ),
+      source: oursSource('skyLight'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.skyLevel',
+      label: T('Sky lighting strength'),
+      source: oursSource('skyLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().skyLight,
+      default: 5,
       persist: 'none',
       apply: 'live',
     },

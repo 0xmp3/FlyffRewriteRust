@@ -1,14 +1,18 @@
 // Ours, not upstream's: the hook into upstream's ground (splat) material (`render/terrain/splatMaterial.ts`), for the upgrades that
 // change how the ground is drawn (Phase 4b). One marked line after the material is made: `patchSplatMaterial(m)`. It patches the
 // shader strings at exact anchor lines (before the first compile) and adds our shared uniforms; with them at 0 the shader does what
-// upstream's does. A changed anchor leaves upstream's shader as it is and the probe lists it (`state().patch`).
+// upstream's does. A changed anchor leaves upstream's shader as it is (all edits or none) and the probe lists it (`state().patch`).
 //
 // Step 1d, ground detail: a fine noise (detailNoise.ts) over the ground up close, mean 1 (the average colour stays), 4 repeats per
 // texture tile, fading out between 15 and 50 m; one factor for every splat pass, before the shadow and the fog. Strength 0.22 (the
 // user's 2026-12-10 tuning on the old line: 0.3 was a bit strong on the Flaris cobbles).
+//
+// Step 3, sky lighting (skyLight.ts): the shade of the ground (the vertex light's ambient share, or the light map darker than its
+// neutral 0.5) takes the hemisphere tint; the same factor in every pass, like the detail.
 
 import type { RawShaderMaterial } from 'three';
 import { detailTexture } from './detailNoise';
+import { skyUniforms } from './skyLight';
 import { oursGraphics } from './store';
 
 const DETAIL_STRENGTH = 0.22;
@@ -16,18 +20,87 @@ const DETAIL_STRENGTH = 0.22;
 const uniforms = {
   uOursDetail: { value: 0 },
   uOursDetailMap: { value: null as ReturnType<typeof detailTexture> | null },
+  ...skyUniforms,
 };
 
-const VERTEX_ANCHORS = {
-  out: 'out vec3 vShadow;\n',
-  dist: '  float dist = length(mv.xyz);\n',
-} as const;
+interface Edit {
+  readonly name: string;
+  readonly stage: 'vertex' | 'fragment';
+  readonly anchor: string;
+  readonly mode: 'before' | 'after';
+  readonly text: string;
+}
 
-const FRAGMENT_ANCHORS = {
-  in: 'in vec3 vShadow;\n',
-  gradients: '  vec2 gy = dFdy(dUV);\n',
-  shadow: '  // the shadow stage MODULATEs the colour',
-} as const;
+const EDITS: readonly Edit[] = [
+  {
+    name: 'vertex.out',
+    stage: 'vertex',
+    anchor: 'out vec3 vShadow;\n',
+    mode: 'after',
+    text: `// ours: ground detail (distance), sky lighting (hemisphere tint, ambient share)
+out float vOursDist;
+uniform float uOursSkyLight;
+uniform vec3 uOursSkyTint;
+uniform vec3 uOursGroundTint;
+out vec3 vOursHemi;
+out float vOursShare;
+`,
+  },
+  {
+    name: 'vertex.dist',
+    stage: 'vertex',
+    anchor: '  float dist = length(mv.xyz);\n',
+    mode: 'after',
+    text: `  vOursDist = dist; // ours
+  // ours: sky lighting, the ambient's share of the vertex light and the hemisphere tint (the model patch has the same rule)
+  {
+    vec3 oursAmb = uAmb + uAmbRender;
+    vec3 oursLit = oursAmb + uDif * ndl;
+    vOursShare = clamp(dot(oursAmb, vec3(1.0)) / max(dot(oursLit, vec3(1.0)), 1e-4), 0.0, 1.0);
+    vOursHemi = mix(uOursGroundTint, uOursSkyTint, clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
+  }
+`,
+  },
+  {
+    name: 'fragment.in',
+    stage: 'fragment',
+    anchor: 'in vec3 vShadow;\n',
+    mode: 'after',
+    text: `in float vOursDist; // ours
+uniform float uOursDetail; // ours: ground detail strength, 0 = off
+uniform sampler2D uOursDetailMap;
+uniform float uOursSkyLight; // ours: sky lighting, 0 = off
+in vec3 vOursHemi;
+in float vOursShare;
+`,
+  },
+  {
+    name: 'fragment.gradients',
+    stage: 'fragment',
+    anchor: '  vec2 gy = dFdy(dUV);\n',
+    mode: 'after',
+    text: `  // ours: ground detail, read here (uniform control flow, before the discard and the layer loop)
+  float oursDetail = 1.0;
+  if (uOursDetail > 0.0) {
+    float n = texture(uOursDetailMap, dUV * 4.0).r;
+    oursDetail = 1.0 + (n - 0.5) * 2.0 * uOursDetail * (1.0 - smoothstep(15.0, 50.0, vOursDist));
+  }
+`,
+  },
+  {
+    name: 'fragment.shadow',
+    stage: 'fragment',
+    anchor: '  // the shadow stage MODULATEs the colour',
+    mode: 'before',
+    text: `  S *= oursDetail; // ours: the same factor in every pass
+  if (uOursSkyLight > 0.0) {
+    // ours: sky lighting on the shade (the vertex light's ambient share, or the light map darker than its neutral 0.5)
+    float oursLmShade = clamp(1.0 - 2.0 * dot(lm, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    S *= mix(vec3(1.0), vOursHemi, max(vOursShare, oursLmShade));
+  }
+`,
+  },
+];
 
 const missing = new Set<string>();
 
@@ -36,47 +109,23 @@ export function terrainPatchReport(): string[] {
   return [...missing];
 }
 
-function hasAll(src: string, anchors: Record<string, string>, family: string): boolean {
-  let ok = true;
-  for (const [name, a] of Object.entries(anchors)) {
-    if (src.split(a).length !== 2) {
-      missing.add(`splat.${family}.${name}`);
-      ok = false;
-    }
-  }
-  return ok;
-}
-
 /** `createSplatMaterial`: our code into the shader strings, our uniforms into the material. */
 export function patchSplatMaterial(m: RawShaderMaterial): void {
-  const v = m.vertexShader;
-  const f = m.fragmentShader;
-  if (!hasAll(v, VERTEX_ANCHORS, 'vertex') || !hasAll(f, FRAGMENT_ANCHORS, 'fragment')) return;
-  m.vertexShader = v
-    .replace(VERTEX_ANCHORS.out, `${VERTEX_ANCHORS.out}out float vOursDist; // ours\n`)
-    .replace(VERTEX_ANCHORS.dist, `${VERTEX_ANCHORS.dist}  vOursDist = dist; // ours\n`);
-  m.fragmentShader = f
-    .replace(
-      FRAGMENT_ANCHORS.in,
-      `${FRAGMENT_ANCHORS.in}in float vOursDist; // ours
-uniform float uOursDetail; // ours: ground detail strength, 0 = off
-uniform sampler2D uOursDetailMap;
-`,
-    )
-    .replace(
-      FRAGMENT_ANCHORS.gradients,
-      `${FRAGMENT_ANCHORS.gradients}  // ours: ground detail, read here (uniform control flow, before the discard and the layer loop)
-  float oursDetail = 1.0;
-  if (uOursDetail > 0.0) {
-    float n = texture(uOursDetailMap, dUV * 4.0).r;
-    oursDetail = 1.0 + (n - 0.5) * 2.0 * uOursDetail * (1.0 - smoothstep(15.0, 50.0, vOursDist));
+  const out = { vertex: m.vertexShader, fragment: m.fragmentShader };
+  for (const e of EDITS) {
+    if (out[e.stage].split(e.anchor).length !== 2) {
+      missing.add(`splat.${e.name}`);
+      return;
+    }
   }
-`,
-    )
-    .replace(
-      FRAGMENT_ANCHORS.shadow,
-      `  S *= oursDetail; // ours: the same factor in every pass\n${FRAGMENT_ANCHORS.shadow}`,
+  for (const e of EDITS) {
+    out[e.stage] = out[e.stage].replace(
+      e.anchor,
+      e.mode === 'before' ? e.text + e.anchor : e.anchor + e.text,
     );
+  }
+  m.vertexShader = out.vertex;
+  m.fragmentShader = out.fragment;
   Object.assign(m.uniforms, uniforms);
 }
 

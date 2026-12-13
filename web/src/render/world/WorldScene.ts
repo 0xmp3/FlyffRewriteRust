@@ -6,6 +6,7 @@
 // Per drawn frame the renderer calls `update(frame)`, which returns the light of the frame; per cosmetic step batch
 // `tick(steps)`.
 
+import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import type { Scene } from 'three';
 import { Prio } from '../../workers/priority';
 import type { RenderCamera } from '../camera';
@@ -251,6 +252,7 @@ export class WorldScene {
       this.lastTrim = frame.nowMs;
       this.trim(frame.nowMs);
     }
+    oursEnvironment(state); // ours: sky lighting reads the frame's sky (ours/graphics/skyLight.ts)
     return state ? toEnvLight(state) : null;
   }
 

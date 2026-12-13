@@ -29,6 +29,7 @@ import {
 import { updateModelUniforms } from './modelPatch';
 import { oursGraphics } from './store';
 import { updateTerrainUniforms } from './terrainPatch';
+import { updateSkyUniforms } from './skyLight';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -201,6 +202,7 @@ function answer(
 export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Texture | null {
   updateModelUniforms(src.samples > 0); // the next frame's model upgrades
   updateTerrainUniforms(); // and ground upgrades
+  updateSkyUniforms(); // and the sky lighting of both
   let post = posts.get(renderer);
   if (!post) {
     if (!oursGraphics().effective().fxaa) {

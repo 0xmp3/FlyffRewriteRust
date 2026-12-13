@@ -10,6 +10,7 @@ import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
+import { skyDebug } from './skyLight';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
 
@@ -35,6 +36,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         state: () => ({
           patch: [...patchReport(), ...terrainPatchReport()],
           model: modelDebug(),
+          sky: skyDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },

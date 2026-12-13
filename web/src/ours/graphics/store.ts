@@ -40,6 +40,9 @@ export const FIELDS = {
   // step 2 (modelPatch.ts): the switch, and the strength slider step (the player's taste; "All upgrades off" keeps it at 4)
   rimLight: { default: false, check: isBool },
   rimLevel: { default: 4, check: isLevel },
+  // step 3 (skyLight.ts): the switch, and the strength slider step (5 = as built on the old line)
+  skyLight: { default: false, check: isBool },
+  skyLevel: { default: 5, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

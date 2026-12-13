@@ -18,6 +18,7 @@
 
 import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
+import { skyUniforms } from './skyLight';
 import { oursGraphics } from './store';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
@@ -35,6 +36,7 @@ interface ShaderSourceLike {
 const uniforms = {
   uOursA2C: { value: 0 },
   uOursRim: { value: 0 },
+  ...skyUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -151,6 +153,57 @@ in vec3 vOursRimV;
   }
 #endif
 `,
+  },
+  // ---- step 3, sky lighting (skyLight.ts): the shade of the vertex light takes the hemisphere tint
+  {
+    name: 'sky.uniforms',
+    stage: 'vertex',
+    anchor: 'uniform float uNight;\n',
+    mode: 'after',
+    text: `// ours: sky lighting. The light is clamped at 1 (ambient + sun pass it on most lit faces), so the tint goes on the clamped light,
+// weighted by the ambient's share of it: full on the shaded side, a little in the sun; not clamped again (the fragment multiplies
+// the texture by it). uOursSkyLight 0 = upstream's light.
+uniform float uOursSkyLight;
+uniform vec3 uOursSkyTint;
+uniform vec3 uOursGroundTint;
+vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
+  vec3 c = clamp(lit, 0.0, 1.0);
+  if (uOursSkyLight <= 0.0) return c;
+  float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
+  vec3 hemi = mix(uOursGroundTint, uOursSkyTint, clamp(upY * 0.5 + 0.5, 0.0, 1.0));
+  return c * mix(vec3(1.0), hemi, share);
+}
+`,
+  },
+  {
+    name: 'sky.palette',
+    stage: 'vertex',
+    anchor: `  float ndl = max(0.0, dot(nWorld, -uLightDir));
+  vColor = min(ndl * uDif + uSkinAmb, vec3(1.0));
+`,
+    mode: 'replace',
+    text: `  float ndl = max(0.0, dot(nWorld, -uLightDir));
+  vColor = oursSkyLit(ndl * uDif + uSkinAmb, uSkinAmb, normalize(nWorld).y); // ours: sky lighting (0 = upstream's min(.., 1))
+`,
+  },
+  {
+    name: 'sky.skinned',
+    stage: 'vertex',
+    anchor: `  float ndl = max(0.0, dot(normalize(nView), -lightView));
+  vColor = min(ndl * uDif + uSkinAmb, vec3(1.0));
+`,
+    mode: 'replace',
+    text: `  float ndl = max(0.0, dot(normalize(nView), -lightView));
+  // ours: sky lighting; the world height of the view normal is its dot with the view's up (column 1 of the view rotation)
+  vColor = oursSkyLit(ndl * uDif + uSkinAmb, uSkinAmb, dot(normalize(nView), mat3(viewMatrix)[1]));
+`,
+  },
+  {
+    name: 'sky.rigid',
+    stage: 'vertex',
+    anchor: '  vColor = clamp(uAmb + uAmbRender + uDif * ndl, 0.0, 1.0);\n',
+    mode: 'replace',
+    text: '  vColor = oursSkyLit(uAmb + uAmbRender + uDif * ndl, uAmb + uAmbRender, dot(normalize(nView), mat3(viewMatrix)[1])); // ours: sky lighting\n',
   },
 ];
 
