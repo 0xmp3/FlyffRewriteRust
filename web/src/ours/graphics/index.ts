@@ -11,6 +11,7 @@ import { registerOursGraphicsOptions } from './options';
 import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
+import { setSunDebugLayers, sunDebug, sunMapSnapshot } from './sunShadow';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
 
@@ -37,6 +38,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           patch: [...patchReport(), ...terrainPatchReport()],
           model: modelDebug(),
           sky: skyDebug(),
+          sun: sunDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },
@@ -68,6 +70,51 @@ export function installOursGraphics(ctx: ClientContext): void {
           const diff = countDiff(ra.before, rb.before);
           if (scale !== undefined) showPeek(both, scale);
           return diff;
+        },
+        /** Debug: our shadow map's depth as a grey picture on the page (darker = nearer the light; white = nothing). */
+        sunMap: async (scale?: number) => {
+          const m = await sunMapSnapshot();
+          // the depth is packed in r, g, b (24 bits); white = nothing drawn. Stretched to the nearest .. farthest drawn depth.
+          const n = m.size * m.size;
+          const depth = new Float32Array(n);
+          let lo = 1;
+          let hi = 0;
+          for (let i = 0; i < n; i++) {
+            const r = m.pixels[i * 4] ?? 255;
+            const g = m.pixels[i * 4 + 1] ?? 255;
+            const b = m.pixels[i * 4 + 2] ?? 255;
+            const v = r === 255 && g === 255 && b === 255 ? 1 : r / 255 + g / 65025 + b / 16581375;
+            depth[i] = v;
+            if (v < 1) {
+              lo = Math.min(lo, v);
+              hi = Math.max(hi, v);
+            }
+          }
+          const grey = new Uint8Array(n * 4);
+          for (let i = 0; i < n; i++) {
+            const v = depth[i] ?? 1;
+            const k = v >= 1 ? 255 : Math.round(((v - lo) / Math.max(hi - lo, 1e-6)) * 200);
+            grey.set([k, k, k, 255], i * 4);
+          }
+          m.pixels.set(grey);
+          const empty = new Uint8Array(m.pixels.length);
+          showPeek(
+            {
+              region: { x: 0, y: 0, w: m.size, h: m.size },
+              before: m.pixels,
+              after: empty,
+              changed: 0,
+              maxDelta: 0,
+            },
+            scale ?? 2,
+          );
+          let covered = 0;
+          for (let i = 0; i < m.pixels.length; i += 4) if ((m.pixels[i] ?? 255) < 250) covered++;
+          return { size: m.size, covered, near: lo, far: hi };
+        },
+        /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
+        sunLayers: (l: number[] | null) => {
+          setSunDebugLayers(l);
         },
         /** Removes the crops `peek` put on the page. */
         hidePeek: () => {

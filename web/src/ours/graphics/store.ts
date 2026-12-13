@@ -45,6 +45,9 @@ export const FIELDS = {
   skyLevel: { default: 5, check: isLevel },
   // step 4 (softShadow.ts)
   softShadows: { default: false, check: isBool },
+  // step 4b (sunShadow.ts): our own shadow map, and its darkness slider step
+  sunShadows: { default: false, check: isBool },
+  sunLevel: { default: 7, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

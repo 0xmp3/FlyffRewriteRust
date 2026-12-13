@@ -17,7 +17,9 @@ export const SHADOW_GLSL = /* glsl */ `
 // ours: soft shadows (ours/graphics/softShadow.ts); 0 = upstream's single tap
 uniform float uOursSoftShadow;
 uniform vec3 uOursShadowTint;
+uniform float uOursHisShadow; // 0 while our own shadow map is on (sunShadow.ts)
 vec3 oursShadow(vec2 uv) {
+  if (uOursHisShadow < 0.5) return vec3(1.0);
   if (uOursSoftShadow < 0.5) return vec3(textureLod(uShadowMap, uv, 0.0).r);
   vec2 ts = 1.5 / vec2(textureSize(uShadowMap, 0));
   float s = 0.0;

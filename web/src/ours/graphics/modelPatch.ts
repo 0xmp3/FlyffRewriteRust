@@ -20,6 +20,7 @@ import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
 import { skyUniforms } from './skyLight';
 import { SHADOW_GLSL, shadowUniforms } from './softShadow';
+import { SUN_FRAGMENT_GLSL, setCasterUniform, sunUniforms } from './sunShadow';
 import { oursGraphics } from './store';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
@@ -39,6 +40,7 @@ const uniforms = {
   uOursRim: { value: 0 },
   ...skyUniforms,
   ...shadowUniforms,
+  ...sunUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -168,10 +170,15 @@ in vec3 vOursRimV;
 uniform float uOursSkyLight;
 uniform vec3 uOursSkyTint;
 uniform vec3 uOursGroundTint;
+// ours: our own shadow map (sunShadow.ts): the map position, and the ambient share a shadowed surface keeps
+uniform mat4 uOursSunMatrix;
+out vec3 vOursSun;
+out float vOursAmbR;
 vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
   vec3 c = clamp(lit, 0.0, 1.0);
-  if (uOursSkyLight <= 0.0) return c;
   float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
+  vOursAmbR = share;
+  if (uOursSkyLight <= 0.0) return c;
   vec3 hemi = mix(uOursGroundTint, uOursSkyTint, clamp(upY * 0.5 + 0.5, 0.0, 1.0));
   return c * mix(vec3(1.0), hemi, share);
 }
@@ -222,6 +229,40 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     mode: 'replace',
     text: '    c *= oursShadow(vec2(suv.x, 1.0 - suv.y)); // ours: soft shadows\n',
   },
+  // ---- step 4b, our own shadow map (sunShadow.ts): every lit model receives
+  {
+    name: 'sun.vary',
+    stage: 'vertex',
+    anchor: '#ifdef REFLECT\n  vec3 nr = normalize(normalMatrix * nrm);',
+    mode: 'before',
+    text: `#ifndef UNLIT
+  vOursSun = (uOursSunMatrix * (modelMatrix * vec4(pos, 1.0))).xyz; // ours: our own shadow map
+#endif
+`,
+  },
+  {
+    name: 'sun.decl',
+    stage: 'fragment',
+    anchor: 'uniform vec3 uFogColor;\n',
+    mode: 'after',
+    text: `#ifndef UNLIT
+${SUN_FRAGMENT_GLSL}
+in vec3 vOursSun;
+in float vOursAmbR;
+#endif
+`,
+  },
+  {
+    name: 'sun.apply',
+    stage: 'fragment',
+    anchor: '#ifdef FOG\n  c = mix(uFogColor, c, vFog);\n#endif\n',
+    mode: 'before',
+    text: `#ifndef UNLIT
+  // ours: our own shadow map, a shadowed surface keeps (darkness of the way to) its ambient light only
+  if (uOursSunOn > 0.5) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunDark), 1.0 - oursSunVisible(vOursSun));
+#endif
+`,
+  },
 ];
 
 const missing = new Set<string>();
@@ -258,6 +299,7 @@ export function oursMaterial(
   key: MaterialKey,
 ): void {
   Object.assign(m.uniforms, uniforms);
+  setCasterUniform(m.uniforms['uCaster']); // upstream's shared caster switch, for our shadow pass
   if (key.alphaTest && key.blend === 'none') {
     cutOuts.add(new WeakRef(m));
     m.alphaToCoverage = coverageOn;

@@ -35,6 +35,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   rimLight: true,
   skyLight: true,
   softShadows: true,
+  sunShadows: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -170,6 +171,33 @@ export function featureControls(): OptionControl[] {
       source: oursSource('softShadows'),
       enabled: (env) => env.store.getState().render.shadow !== 2,
       default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 4b (sunShadow.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.sunShadows',
+      label: T('Shadows from everything'),
+      tooltip: T(
+        'Our own shadow map: every object and character casts, every surface receives (bridges, paving), from the sun of the hour. Needs a shadow-map setting under Video -> Shadow.',
+      ),
+      source: oursSource('sunShadows'),
+      enabled: (env) => env.store.getState().render.shadow !== 2,
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.sunLevel',
+      label: T('Shadow darkness'),
+      source: oursSource('sunLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().sunShadows,
+      default: 7,
       persist: 'none',
       apply: 'live',
     },

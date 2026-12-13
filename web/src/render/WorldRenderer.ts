@@ -29,6 +29,7 @@ import { SPARK_TICKS } from './sfx/ParticleMng';
 import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
 import { onTextureSettings, textureOptions } from '../ours/graphics/filtering'; // ours: Phase 4b sharpness
+import { oursShadowPass } from '../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import { BossFx } from './sfx/bossFx';
 import { BoneSource } from './sfx/bonePos';
 import { SfxMeshes } from './sfx/SfxMeshes';
@@ -451,6 +452,7 @@ export class WorldRenderer implements WorldRendererApi {
       enabled: true,
       render: (ctx) => {
         this.shadowMapRef?.render(ctx);
+        oursShadowPass(ctx); // ours: our own shadow map right after his (ours/graphics/sunShadow.ts)
       },
     });
     this.passes.register(scenePass('opaque', 'opaque', true));

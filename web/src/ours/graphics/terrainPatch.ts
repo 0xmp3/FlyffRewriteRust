@@ -14,6 +14,7 @@ import type { RawShaderMaterial } from 'three';
 import { detailTexture } from './detailNoise';
 import { skyUniforms } from './skyLight';
 import { SHADOW_GLSL, shadowUniforms } from './softShadow';
+import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
 import { oursGraphics } from './store';
 
 const DETAIL_STRENGTH = 0.22;
@@ -23,6 +24,7 @@ const uniforms = {
   uOursDetailMap: { value: null as ReturnType<typeof detailTexture> | null },
   ...skyUniforms,
   ...shadowUniforms,
+  ...sunUniforms,
 };
 
 interface Edit {
@@ -46,6 +48,8 @@ uniform vec3 uOursSkyTint;
 uniform vec3 uOursGroundTint;
 out vec3 vOursHemi;
 out float vOursShare;
+uniform mat4 uOursSunMatrix; // ours: our own shadow map
+out vec3 vOursSun;
 `,
   },
   {
@@ -61,6 +65,7 @@ out float vOursShare;
     vOursShare = clamp(dot(oursAmb, vec3(1.0)) / max(dot(oursLit, vec3(1.0)), 1e-4), 0.0, 1.0);
     vOursHemi = mix(uOursGroundTint, uOursSkyTint, clamp(normal.y * 0.5 + 0.5, 0.0, 1.0));
   }
+  vOursSun = (uOursSunMatrix * (modelMatrix * vec4(position, 1.0))).xyz; // ours: our own shadow map
 `,
   },
   {
@@ -74,6 +79,8 @@ uniform sampler2D uOursDetailMap;
 uniform float uOursSkyLight; // ours: sky lighting, 0 = off
 in vec3 vOursHemi;
 in float vOursShare;
+in vec3 vOursSun;
+${SUN_FRAGMENT_GLSL}
 `,
   },
   {
@@ -100,6 +107,8 @@ in float vOursShare;
     float oursLmShade = clamp(1.0 - 2.0 * dot(lm, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
     S *= mix(vec3(1.0), vOursHemi, max(vOursShare, oursLmShade));
   }
+  // ours: our own shadow map, the shadowed ground keeps (darkness of the way to) its ambient share
+  if (uOursSunOn > 0.5) S *= mix(1.0, mix(1.0, vOursShare, uOursSunDark), 1.0 - oursSunVisible(vOursSun));
 `,
   },
   // step 4, soft shadows (softShadow.ts)
