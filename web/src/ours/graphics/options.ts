@@ -216,6 +216,22 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.moonLevel',
+      label: T('Moonlight'),
+      tooltip: T(
+        'With One sun: how strongly the moon lights the night (and how dark the rest stays).',
+      ),
+      source: oursSource('moonLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().oneSun,
+      default: 6,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 4d (smoothSun.ts)
     {
       kind: 'check',
@@ -288,7 +304,7 @@ const SECTIONS: readonly {
   {
     id: 'light',
     title: 'Light',
-    ids: ['oneSun', 'smoothSun', 'rimLight', 'rimLevel', 'skyLight', 'skyLevel'],
+    ids: ['oneSun', 'moonLevel', 'smoothSun', 'rimLight', 'rimLevel', 'skyLight', 'skyLevel'],
   },
   { id: 'shadows', title: 'Shadows', ids: ['sunShadows', 'sunLevel', 'softShadows'] },
 ];

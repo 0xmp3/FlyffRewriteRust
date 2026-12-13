@@ -10,6 +10,7 @@
 //             `{2, 2, 1, 1, 1, 3, 4}[i]`, vertex colour `{(255,235,200) x3, (50,50,100), (100,0,0), (200,255,200), (255,255,255)}`
 //             with the common alpha; camera-facing, colour = texture x vertex, alpha = texture x vertex, SRCALPHA / INVSRCALPHA
 
+import { oursFlareSun, oursFlareWindow } from '../../ours/graphics/smoothSun'; // ours: Phase 4b one sun
 import { BufferAttribute, BufferGeometry, Mesh, Scene, type Texture } from 'three';
 import { Prio } from '../../workers/priority';
 import type { Vec3LH } from '../types';
@@ -73,7 +74,7 @@ export interface FlareLayout {
 
 /** The layout of the 7 sprites for the sun angle `angle` (radians) and the view centre `centre` (`normalize(look) * 30`). */
 export function flareLayout(angle: number, centre: readonly [number, number, number]): FlareLayout {
-  const sun = bodyPosition(angle);
+  const sun = oursFlareSun() ?? bodyPosition(angle); // ours: with "One sun" the flare comes from our sun
   const delta: [number, number, number] = [
     sun[0] - centre[0],
     sun[1] - centre[1],
@@ -192,14 +193,14 @@ export class LensFlare {
     centre: readonly [number, number, number],
   ): void {
     this.hide();
-    if (!flareWindow(clock.hour, clock.min, clock.sec)) return;
+    if (!(oursFlareWindow() ?? flareWindow(clock.hour, clock.min, clock.sec))) return; // ours
     // the textures are requested as soon as the window opens (the first time an hour of 7..17 is seen)
     const paths = this.textures.paths().flares;
     const tex: (Texture | null)[] = paths.map((p) => this.textures.texture(p, Prio.Fx));
     const layout = flareLayout(angle, centre);
     if (layout.alpha <= 0) return;
     const occ = this.occlusion();
-    const dir = bodyPosition(angle);
+    const dir = oursFlareSun() ?? bodyPosition(angle); // ours
     const dl = Math.hypot(dir[0], dir[1], dir[2]) || 1;
     const visible = this.visibility.visible(() => {
       if (!occ) return true;

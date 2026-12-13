@@ -76,7 +76,11 @@ export const SUN_SET = 20;
 const MAX_ELEVATION = (55 * Math.PI) / 180;
 /** Part of a span over which the shadows fade in after rising and out before setting. */
 const FADE = 0.08;
-const MOON_STRENGTH = 0.55;
+/** The moon's shadow strength: 0.55 by default, set from the Moonlight slider (`setMoonStrength`, smoothSun.ts). */
+let MOON_STRENGTH = 0.55;
+export function setMoonStrength(s: number): void {
+  MOON_STRENGTH = s;
+}
 /**
  * The shadows never fade below this part of their strength: at the handover the sun's shadows swing over into the moon's (eased over
  * HANDOVER_EASE_MS) instead of vanishing for a few real seconds (game time runs fast; the user, 2026-12-14).

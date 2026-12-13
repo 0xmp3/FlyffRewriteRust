@@ -12,6 +12,7 @@ import { snapEasing } from './ease';
 import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
+import { lightDebug } from './smoothSun';
 import { setSunDebugLayers, sunDebug, sunLog, sunMapSnapshot } from './sunShadow';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
@@ -40,6 +41,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           model: modelDebug(),
           sky: skyDebug(),
           sun: sunDebug(),
+          light: lightDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },

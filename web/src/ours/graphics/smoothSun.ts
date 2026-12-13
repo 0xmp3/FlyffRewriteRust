@@ -17,8 +17,8 @@ import type { EnvLight } from '../../render/gl/materials/env';
 import type { EnvironmentState } from '../../render/env/environment';
 import { lightDirLH } from '../../render/env/sunMoon';
 import { Vector3 } from 'three';
-import { EasedDirection } from './ease';
-import { celestialLight } from './sunShadow';
+import { EasedDirection, EasedValue } from './ease';
+import { celestialLight, setMoonStrength } from './sunShadow';
 import { oursGraphics } from './store';
 
 /** Width of the blend around each seam, in game hours. */
@@ -59,6 +59,7 @@ export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight
   if (!o.smoothSun && !o.oneSun) return light;
   let target = light.dirThree;
   let dif = light.dif;
+  let amb = light.amb;
   const outdoor = state.lightCase === 3;
   const h = state.hour + state.min / 60 + state.sec / 3600;
   if (outdoor && o.oneSun) {
@@ -72,6 +73,22 @@ export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight
     const k = Math.min(1.4, Math.max(0.6, upY / ourY));
     dif = [light.dif[0] * k, light.dif[1] * k, light.dif[2] * k];
     lastBody = d.body;
+    // moonlight (the user, 2026-12-14: "that dramatic dark night, but illuminated by the large moon"): at night the direct light is the
+    // moon's own, cool blue-white, and the ambient goes darker by as much; both eased over the dusk / dawn handover
+    const m = moonlight(o.moonLevel);
+    setMoonStrength(0.35 + 0.6 * m);
+    const night = nightness.step(d.body === 'moon' ? 1 : 0);
+    if (night > 0.001) {
+      const up = Math.max(0, -tmp.y); // the moon's height: low moon, less light
+      const lit = m * (0.4 + 0.6 * Math.min(1, up / 0.5));
+      dif = [
+        dif[0] + (MOON_COLOR[0] * lit - dif[0]) * night,
+        dif[1] + (MOON_COLOR[1] * lit - dif[1]) * night,
+        dif[2] + (MOON_COLOR[2] * lit - dif[2]) * night,
+      ];
+      const dark = 1 - 0.45 * m * night;
+      amb = [light.amb[0] * dark, light.amb[1] * dark, light.amb[2] * dark];
+    }
   } else if (outdoor && o.smoothSun) {
     const d = lightDirLH(smoothSunAngle(h));
     target = [d[0], d[1], -d[2]];
@@ -80,10 +97,31 @@ export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight
   if (Math.hypot(target[0], target[1], target[2]) < 1e-6) return light;
   // eased over real time: a continent border (upstream blends its colours over 2 s, the direction at once) turns gradually
   const dir = eased.step(target, [0, -1, 0]);
-  return { ...light, dirThree: dir, dif };
+  lastLight = { ...light, dirThree: dir, dif, amb };
+  lastCalls++;
+  return lastLight;
 }
 
 const tmp = new Vector3();
+let lastLight: EnvLight | null = null;
+let lastCalls = 0;
+
+/** Probe: the light our hook handed out last, and how many times it ran. */
+export function lightDebug(): { calls: number; dif?: number[]; amb?: number[]; dir?: number[] } {
+  const r = (v: readonly number[]): number[] => v.map((x) => Math.round(x * 100) / 100);
+  return lastLight
+    ? { calls: lastCalls, dif: r(lastLight.dif), amb: r(lastLight.amb), dir: r(lastLight.dirThree) }
+    : { calls: lastCalls };
+}
+const nightness = new EasedValue();
+
+/** The moon's light colour (cool blue-white) at full moonlight. */
+const MOON_COLOR: readonly [number, number, number] = [0.62, 0.72, 1.05];
+
+/** The Moonlight slider step 0..10 as 0..1 (default 6). */
+export function moonlight(level: number): number {
+  return Math.min(10, Math.max(0, Math.round(level))) / 10;
+}
 let lastBody: 'sun' | 'moon' | null = null;
 
 /**
@@ -99,3 +137,17 @@ export function oursSkyBody(): { body: 'sun' | 'moon'; centre: [number, number, 
 }
 
 const eased = new EasedDirection();
+
+/** `sky/LensFlare.ts`: with "One sun", the flare's sun position (our sun, LH sky-view metres); `null` = upstream's angle. */
+export function oursFlareSun(): [number, number, number] | null {
+  const b = oursSkyBody();
+  return b?.body === 'sun' ? b.centre : null;
+}
+
+/** `sky/LensFlare.ts`: with "One sun", whether the flare may show (our sun is up, not near the horizon); `null` = upstream's window. */
+export function oursFlareWindow(): boolean | null {
+  const b = oursSkyBody();
+  if (b === null) return null;
+  // the centre's height over the quads' distance (30) is the sine of the sun's elevation: no flare below about 12 degrees
+  return b.body === 'sun' && b.centre[1] / 30 > 0.2;
+}
