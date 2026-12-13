@@ -14,6 +14,7 @@ import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
 import { lightDebug } from './smoothSun';
+import { pointDebug, pointModels, pointTune } from './pointLights';
 import { setSunDebugLayers, sunDebug, sunLog, sunMapSnapshot } from './sunShadow';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
@@ -43,6 +44,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sky: skyDebug(),
           sun: sunDebug(),
           light: lightDebug(),
+          points: pointDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },
@@ -118,6 +120,8 @@ export function installOursGraphics(ctx: ClientContext): void {
         },
         /** The shadow recorder: one line every 250 ms for the last `seconds` (default 120), oldest first. */
         sunLog: (seconds?: number) => sunLog(seconds),
+        pointModels: (grep?: string) => pointModels(grep),
+        pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);

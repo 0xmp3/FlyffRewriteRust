@@ -14,6 +14,7 @@
 //
 // Needs a shadow-map setting (Video -> Shadow High or Middle). Hook: one line in upstream's `shadowMap` pass (`WorldRenderer`, ours:).
 
+import { updatePointLights } from './pointLights';
 import {
   type Material,
   DataTexture,
@@ -431,6 +432,7 @@ export function setCasterUniform(u: unknown): void {
 
 /** The `shadowMap` pass of upstream (`WorldRenderer`): ours runs right after his. */
 export function oursShadowPass(ctx: PassContext): void {
+  updatePointLights(ctx.camera.position); // night lights (pointLights.ts) follow the camera
   sun.render(ctx);
 }
 

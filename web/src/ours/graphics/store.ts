@@ -57,6 +57,9 @@ export const FIELDS = {
   // L3b (pixelLight.ts): per-pixel light, and the baked light map's strength (10 = upstream)
   pixelLight: { default: false, check: isBool },
   bakedLevel: { default: 10, check: isLevel },
+  // L3b' (pointLights.ts): night lights, the glowing windows and lamps light their surroundings
+  pointLights: { default: false, check: isBool },
+  pointLevel: { default: 5, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

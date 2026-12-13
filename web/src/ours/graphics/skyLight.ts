@@ -12,6 +12,7 @@
 // Hook: one line in `render/world/WorldScene.ts` `update()` (ours:) hands us the frame's environment state; the shader side is in
 // `modelPatch.ts` and `terrainPatch.ts`.
 
+import { setNightFlag } from './pointLights';
 import { Vector3 } from 'three';
 import type { EnvironmentState } from '../../render/env/environment';
 import type { SkyKind, SkyLayers } from '../../render/sky/schedule';
@@ -80,6 +81,7 @@ let last: { sky: SkyLayers; outdoor: boolean } | null = null;
 export function oursEnvironment(state: EnvironmentState | null): void {
   last = state ? { sky: state.sky, outdoor: state.lightCase === 3 } : null;
   if (state) setShadowAmbient(state.amb);
+  setNightFlag(state?.night ?? false); // night lights (pointLights.ts)
   setSunClock(state?.lightCase === 3 ? state.hour + state.min / 60 + state.sec / 3600 : null);
 }
 

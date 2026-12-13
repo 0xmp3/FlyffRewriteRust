@@ -56,6 +56,7 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
         else ours[key] = value;
       }
       if (Object.keys(ours).length) d.ours.graphics.set(ours);
+      d.ours.graphics.snap?.(); // eased values (light, night lights) jump to the new setting: a compare shows settled frames
     }, list);
 
   /** Runs `fn` with `list` applied, then puts every touched key back. */

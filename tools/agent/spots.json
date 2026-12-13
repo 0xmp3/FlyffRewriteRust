@@ -39,5 +39,15 @@
       -25,
       12
     ]
+  },
+  "flaris-house-lights": {
+    "x": 6926,
+    "z": 3276,
+    "note": "a Flaris house (obj_maflho01) with lit windows at night, seen from the street: night lights",
+    "cam": [
+      180,
+      -15,
+      10
+    ]
   }
 }

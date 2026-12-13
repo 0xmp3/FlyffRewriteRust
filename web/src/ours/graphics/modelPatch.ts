@@ -27,6 +27,8 @@ import {
   sunUniforms,
 } from './sunShadow';
 import { oursGraphics } from './store';
+import { pixelUniforms } from './pixelLight';
+import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
 export function rimStrength(level: number): number {
@@ -46,6 +48,8 @@ const uniforms = {
   ...skyUniforms,
   ...shadowUniforms,
   ...sunUniforms,
+  ...pixelUniforms,
+  ...pointUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -163,6 +167,22 @@ in vec3 vOursRimV;
 #endif
 `,
   },
+  // ---- L3b, per-pixel light (pixelLight.ts): the vertex's direct light corrected by the pixel's own N.L (hair is lit by its colour)
+  {
+    name: 'pixel.apply',
+    stage: 'fragment',
+    anchor: '  vec3 c = t.rgb * vColor;\n',
+    mode: 'replace',
+    text: `  vec3 oursCol = vColor; // ours: L3b (off = upstream's vertex light)
+#if !defined(UNLIT) && !defined(HAIR)
+  if (uOursPixel > 0.5) {
+    float oursNdl = max(0.0, dot(normalize(vOursWN), -uLightDir));
+    oursCol = clamp(vColor + uDif * (oursNdl - vOursNdlV), 0.0, 1.0);
+  }
+#endif
+  vec3 c = t.rgb * oursCol;
+`,
+  },
   // ---- step 3, sky lighting (skyLight.ts): the shade of the vertex light takes the hemisphere tint
   {
     name: 'sky.uniforms',
@@ -184,6 +204,10 @@ uniform float uOursSunTexelN;
 out vec3 vOursSunN;
 out vec3 vOursSun;
 out float vOursAmbR;
+// ours: L3b per-pixel light and L3b' night lights: the world position and normal, and the vertex's own N.L
+out vec3 vOursWP;
+out vec3 vOursWN;
+out float vOursNdlV;
 vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
   vec3 c = clamp(lit, 0.0, 1.0);
   float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
@@ -254,6 +278,9 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     vec3 oursPush = oursN * (0.5 + 2.0 * oursGraze);
     vOursSun = (uOursSunMatrix * vec4(oursW.xyz + oursPush * uOursSunTexel, 1.0)).xyz;
     vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
+    vOursWP = oursW.xyz;
+    vOursWN = oursN;
+    vOursNdlV = max(0.0, dot(oursN, -uLightDir));
   }
 #endif
 `,
@@ -268,6 +295,15 @@ ${SUN_FRAGMENT_GLSL}
 in vec3 vOursSun;
 in vec3 vOursSunN;
 in float vOursAmbR;
+in vec3 vOursWP;
+in vec3 vOursWN;
+in float vOursNdlV;
+uniform float uOursPixel;
+uniform vec3 uLightDir;
+#ifndef GEO_SKINNED
+uniform vec3 uDif; // (the rim light declares it for skinned keys)
+#endif
+${POINT_LIGHT_GLSL}
 #endif
 `,
   },
@@ -279,6 +315,8 @@ in float vOursAmbR;
     text: `#ifndef UNLIT
   // ours: our own shadow map, a shadowed surface keeps (darkness of the way to) its ambient light only
   if (uOursSunOn > 0.5) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunDark), 1.0 - oursSunVisible2(vOursSunN, vOursSun));
+  // ours: L3b', the night lights around (after the shadow: a lamp lights what the moon's shadow darkens)
+  if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif
 `,
   },

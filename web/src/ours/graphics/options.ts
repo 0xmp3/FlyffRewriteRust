@@ -38,6 +38,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   sunShadows: true,
   oneSun: true,
   pixelLight: true,
+  pointLights: true,
   smoothSun: true,
 };
 
@@ -261,6 +262,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- L3b' (pointLights.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.pointLights',
+      label: T('Night lights'),
+      tooltip: T(
+        'At night, lit windows, lanterns and lamps cast real light on the ground, walls and characters around them.',
+      ),
+      source: oursSource('pointLights'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.pointLevel',
+      label: T('Night light strength'),
+      tooltip: T('How bright the night lights are around them.'),
+      source: oursSource('pointLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 4d (smoothSun.ts)
     {
       kind: 'check',
@@ -338,6 +365,8 @@ const SECTIONS: readonly {
       'moonLevel',
       'pixelLight',
       'bakedLevel',
+      'pointLights',
+      'pointLevel',
       'smoothSun',
       'rimLight',
       'rimLevel',

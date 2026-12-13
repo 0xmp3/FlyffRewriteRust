@@ -16,6 +16,7 @@ import { skyUniforms } from './skyLight';
 import { SHADOW_GLSL, shadowUniforms } from './softShadow';
 import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
 import { pixelUniforms } from './pixelLight';
+import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
 
 const DETAIL_STRENGTH = 0.22;
@@ -27,6 +28,7 @@ const uniforms = {
   ...shadowUniforms,
   ...sunUniforms,
   ...pixelUniforms,
+  ...pointUniforms,
 };
 
 interface Edit {
@@ -58,6 +60,7 @@ uniform float uOursSunTexelN;
 out vec3 vOursSunN;
 out vec3 vOursSun;
 out vec3 vOursTN; // ours: the ground normal for per-pixel light (L3b)
+out vec3 vOursWP; // ours: the world position for the night lights (L3b')
 `,
   },
   {
@@ -80,6 +83,7 @@ out vec3 vOursTN; // ours: the ground normal for per-pixel light (L3b)
     vec4 oursW = modelMatrix * vec4(position, 1.0);
     vec3 oursPush = oursN * (0.5 + 2.0 * oursGraze);
     vOursTN = oursN; // ours: per-pixel light (L3b)
+    vOursWP = oursW.xyz; // ours: night lights (L3b')
     vOursSun = (uOursSunMatrix * vec4(oursW.xyz + oursPush * uOursSunTexel, 1.0)).xyz;
     vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
   }
@@ -107,7 +111,9 @@ uniform vec3 uAmb;
 uniform vec3 uAmbRender;
 uniform vec3 uLightDir;
 in vec3 vOursSunN;
+in vec3 vOursWP;
 ${SUN_FRAGMENT_GLSL}
+${POINT_LIGHT_GLSL}
 `,
   },
   {
@@ -166,6 +172,8 @@ ${SUN_FRAGMENT_GLSL}
     oursLight = clamp(uAmb + uAmbRender + uDif * oursNdl, 0.0, 1.0);
   }
   lm = mix(vec3(uOursBakedMid), lm, uOursBaked);
+  // ours: L3b', the night lights around (0 when off or by day); added after the baked map, which holds the day's light
+  vec3 oursPL = uOursPLN > 0.0 ? oursPointLight(vOursWP, normalize(vOursTN)) : vec3(0.0);
 `,
   },
   {
@@ -173,7 +181,7 @@ ${SUN_FRAGMENT_GLSL}
     stage: 'fragment',
     anchor: '    vec3 col = min(2.0 * min(t.rgb * vLight, 1.0) * lm, 1.0);\n',
     mode: 'replace',
-    text: '    vec3 col = min(2.0 * min(t.rgb * oursLight, 1.0) * lm, 1.0); // ours: L3b\n',
+    text: "    vec3 col = min(2.0 * min(t.rgb * oursLight, 1.0) * lm + t.rgb * oursPL, 1.0); // ours: L3b, L3b'\n",
   },
 ];
 

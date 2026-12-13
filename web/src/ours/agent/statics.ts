@@ -20,6 +20,11 @@ export function registerStatics(map: Map<number, ModelLike>): void {
   models = new WeakRef(map);
 }
 
+/** The registered model map itself (ours/graphics/pointLights.ts reads its light objects), `null` before a world. */
+export function staticModels(): Map<number, unknown> | null {
+  return (models?.deref() as Map<number, unknown> | undefined) ?? null;
+}
+
 export interface StaticNear {
   /** The model file (`obj_bridge01.o3d`...), the last part of its path. */
   readonly model: string;
