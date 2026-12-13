@@ -66,6 +66,7 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `gm <command>` | GM command without the slash (`gm stat str 30`, `gm teleport 1 6968 3328`); returns the replies |
 | `key <Key>… [--hold ms]` | Keyboard input (`Escape`, `KeyW --hold 800`, `F1`) |
 | `eval <js>` | Any expression in the page; `d` is `window.__flyffDebug` |
+| `eval "d.agent.sfx(281)"` | Plays an effect (`XI_*` id) on the own character like a buff: effect tests without a skill or GM right (281 = Patience: a column and a ring). Graphics test knobs: `d.ours.graphics.softTune(30)`, `pointTune(r, boost)`, `bakedMid(v)` |
 | `shot [name] [--nohud]` | 1280×800 PNG into `.dev/agent/shots/` |
 | `console [N] [--errors]` | Browser console lines |
 | `sends [N]` | Last messages the client sent to the server |
