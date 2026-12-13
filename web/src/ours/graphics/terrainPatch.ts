@@ -13,6 +13,7 @@
 import type { RawShaderMaterial } from 'three';
 import { detailTexture } from './detailNoise';
 import { skyUniforms } from './skyLight';
+import { SHADOW_GLSL, shadowUniforms } from './softShadow';
 import { oursGraphics } from './store';
 
 const DETAIL_STRENGTH = 0.22;
@@ -21,13 +22,14 @@ const uniforms = {
   uOursDetail: { value: 0 },
   uOursDetailMap: { value: null as ReturnType<typeof detailTexture> | null },
   ...skyUniforms,
+  ...shadowUniforms,
 };
 
 interface Edit {
   readonly name: string;
   readonly stage: 'vertex' | 'fragment';
   readonly anchor: string;
-  readonly mode: 'before' | 'after';
+  readonly mode: 'before' | 'after' | 'replace';
   readonly text: string;
 }
 
@@ -100,6 +102,21 @@ in float vOursShare;
   }
 `,
   },
+  // step 4, soft shadows (softShadow.ts)
+  {
+    name: 'fragment.shadowFn',
+    stage: 'fragment',
+    anchor: 'in vec3 vShadow;\n',
+    mode: 'after',
+    text: SHADOW_GLSL,
+  },
+  {
+    name: 'fragment.shadowLookup',
+    stage: 'fragment',
+    anchor: '    S *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;\n',
+    mode: 'replace',
+    text: '    S *= oursShadow(vec2(suv.x, 1.0 - suv.y)); // ours: soft shadows\n',
+  },
 ];
 
 const missing = new Set<string>();
@@ -121,7 +138,7 @@ export function patchSplatMaterial(m: RawShaderMaterial): void {
   for (const e of EDITS) {
     out[e.stage] = out[e.stage].replace(
       e.anchor,
-      e.mode === 'before' ? e.text + e.anchor : e.anchor + e.text,
+      e.mode === 'replace' ? e.text : e.mode === 'before' ? e.text + e.anchor : e.anchor + e.text,
     );
   }
   m.vertexShader = out.vertex;

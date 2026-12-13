@@ -19,6 +19,7 @@
 import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
 import { skyUniforms } from './skyLight';
+import { SHADOW_GLSL, shadowUniforms } from './softShadow';
 import { oursGraphics } from './store';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
@@ -37,6 +38,7 @@ const uniforms = {
   uOursA2C: { value: 0 },
   uOursRim: { value: 0 },
   ...skyUniforms,
+  ...shadowUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -204,6 +206,21 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     anchor: '  vColor = clamp(uAmb + uAmbRender + uDif * ndl, 0.0, 1.0);\n',
     mode: 'replace',
     text: '  vColor = oursSkyLit(uAmb + uAmbRender + uDif * ndl, uAmb + uAmbRender, dot(normalize(nView), mat3(viewMatrix)[1])); // ours: sky lighting\n',
+  },
+  // ---- step 4, soft shadows (softShadow.ts): upstream's one lookup line becomes oursShadow (upstream's tap while off)
+  {
+    name: 'shadow.fn',
+    stage: 'fragment',
+    anchor: 'in vec3 vShadow;\n',
+    mode: 'after',
+    text: SHADOW_GLSL,
+  },
+  {
+    name: 'shadow.lookup',
+    stage: 'fragment',
+    anchor: '    c *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;\n',
+    mode: 'replace',
+    text: '    c *= oursShadow(vec2(suv.x, 1.0 - suv.y)); // ours: soft shadows\n',
   },
 ];
 

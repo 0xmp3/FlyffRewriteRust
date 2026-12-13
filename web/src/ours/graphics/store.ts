@@ -43,6 +43,8 @@ export const FIELDS = {
   // step 3 (skyLight.ts): the switch, and the strength slider step (5 = as built on the old line)
   skyLight: { default: false, check: isBool },
   skyLevel: { default: 5, check: isLevel },
+  // step 4 (softShadow.ts)
+  softShadows: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

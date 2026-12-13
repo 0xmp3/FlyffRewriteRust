@@ -34,6 +34,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   groundDetail: true,
   rimLight: true,
   skyLight: true,
+  softShadows: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -155,6 +156,20 @@ export function featureControls(): OptionControl[] {
       toStep: (value) => value,
       enabled: () => oursGraphics().stored().skyLight,
       default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 4 (softShadow.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.softShadows',
+      label: T('Soft shadows'),
+      tooltip: T(
+        'Soft shadow edges in the colour of the hour. Needs a shadow-map setting under Video -> Shadow (not the round shadows).',
+      ),
+      source: oursSource('softShadows'),
+      enabled: (env) => env.store.getState().render.shadow !== 2,
+      default: false,
       persist: 'none',
       apply: 'live',
     },
