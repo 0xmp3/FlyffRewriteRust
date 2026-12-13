@@ -11,7 +11,7 @@ import { registerOursGraphicsOptions } from './options';
 import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
-import { setSunDebugLayers, sunDebug, sunMapSnapshot } from './sunShadow';
+import { setSunDebugLayers, sunDebug, sunLog, sunMapSnapshot } from './sunShadow';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
 
@@ -112,6 +112,8 @@ export function installOursGraphics(ctx: ClientContext): void {
           for (let i = 0; i < m.pixels.length; i += 4) if ((m.pixels[i] ?? 255) < 250) covered++;
           return { size: m.size, covered, near: lo, far: hi };
         },
+        /** The shadow recorder: one line every 250 ms for the last `seconds` (default 120), oldest first. */
+        sunLog: (seconds?: number) => sunLog(seconds),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);

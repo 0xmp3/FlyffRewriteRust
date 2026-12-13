@@ -20,7 +20,12 @@ import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
 import { skyUniforms } from './skyLight';
 import { SHADOW_GLSL, shadowUniforms } from './softShadow';
-import { SUN_FRAGMENT_GLSL, setCasterUniform, sunUniforms } from './sunShadow';
+import {
+  SUN_FRAGMENT_GLSL,
+  registerCasterMaterial,
+  setCasterUniform,
+  sunUniforms,
+} from './sunShadow';
 import { oursGraphics } from './store';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
@@ -309,6 +314,7 @@ export function oursMaterial(
 ): void {
   Object.assign(m.uniforms, uniforms);
   setCasterUniform(m.uniforms['uCaster']); // upstream's shared caster switch, for our shadow pass
+  registerCasterMaterial(m); // its depth offset while our pass draws it
   if (key.alphaTest && key.blend === 'none') {
     cutOuts.add(new WeakRef(m));
     m.alphaToCoverage = coverageOn;

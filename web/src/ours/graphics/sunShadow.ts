@@ -15,6 +15,7 @@
 // Needs a shadow-map setting (Video -> Shadow High or Middle). Hook: one line in upstream's `shadowMap` pass (`WorldRenderer`, ours:).
 
 import {
+  type Material,
   DataTexture,
   GLSL3,
   Mesh,
@@ -38,9 +39,9 @@ import { LAYER } from '../../render/layers';
 import { EasedDirection, EasedValue } from './ease';
 import { oursGraphics } from './store';
 
-/** Map size in texels and the half-width of the box around the player in metres (2048 / 80 m = 3.9 cm per texel). */
-export const SUN_MAP_SIZE = 2048;
-export const SUN_RANGE = 40;
+/** Map size in texels and the half-width of the box around the player in metres (3072 / 112 m = 3.6 cm per texel; 36 MB of depth). */
+export const SUN_MAP_SIZE = 3072;
+export const SUN_RANGE = 56;
 /** Distance of the light camera from the box centre and its depth range (metres). */
 const LIGHT_DISTANCE = 150;
 const LIGHT_FAR = 320;
@@ -123,7 +124,7 @@ export const sunUniforms = {
   uOursHisShadow: { value: 1 },
   uOursSunMatrix: { value: new Matrix4() },
   uOursSunMap: { value: white as Texture },
-  /** One texel in map uv, times the filter radius (1 = 3 x 3 neighbours, 2 with "Soft shadows"). */
+  /** One texel in map uv, times the filter spacing (1.5 texels, 3 with "Soft shadows"). */
   uOursSunStep: { value: 1 / SUN_MAP_SIZE },
   /** The direction the light travels (three.js) and one texel's width in metres: the receivers' normal offset against acne. */
   uOursSunDir: { value: new Vector3(0, -1, 0) },
@@ -190,6 +191,17 @@ class SunShadow {
       o.sunShadows && ctx.options.shadow !== 2 && caster !== null && player !== undefined;
     this.ran = false;
     if (!wanted || Math.hypot(d[0], d[1], d[2]) < 1e-3) {
+      if (o.sunShadows) {
+        const why =
+          ctx.options.shadow === 2
+            ? 'blob setting'
+            : caster === null
+              ? 'no material yet'
+              : player === undefined
+                ? 'no active mover'
+                : 'no light direction';
+        recordSun({ hour: clockHour, body: this.body, strength: 0, ran: false, why, dirY: d[1] });
+      }
       sunUniforms.uOursSunOn.value = 0;
       sunUniforms.uOursHisShadow.value = 1;
       sunUniforms.uOursSunMap.value = white;
@@ -238,12 +250,14 @@ class SunShadow {
     sunUniforms.uOursSunOn.value = 0;
     const casterU = caster;
     if (casterU) casterU.value = 1;
+    setCasterOffset(true);
     try {
       renderer.setRenderTarget(target);
       renderer.clear(true, true, false);
       ctx.device.renderTo(target, ctx.scene, cam, debugLayers ?? [LAYER.opaque, LAYER.casterMover]);
     } finally {
       if (casterU) casterU.value = 0;
+      setCasterOffset(false);
     }
     this.calls = ctx.device.callsSoFar - before;
     // world (three.js) -> map uv and depth
@@ -252,12 +266,13 @@ class SunShadow {
       .multiply(cam.projectionMatrix)
       .multiply(cam.matrixWorldInverse);
     sunUniforms.uOursSunMap.value = target.depthTexture ?? white;
-    sunUniforms.uOursSunStep.value = (o.softShadows ? 2 : 1) / SUN_MAP_SIZE;
+    sunUniforms.uOursSunStep.value = (o.softShadows ? 3 : 1.5) / SUN_MAP_SIZE;
     sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength;
     sunUniforms.uOursSunDir.value.copy(this.dir);
     sunUniforms.uOursSunOn.value = 1;
     sunUniforms.uOursHisShadow.value = 0;
     this.ran = true;
+    recordSun({ hour: clockHour, body: this.body, strength, ran: true, why: '', dirY: this.dir.y });
     if (snapshotWanted) snapshot(renderer, target);
   }
 }
@@ -394,7 +409,7 @@ float oursSunVisible(vec3 p) {
     }
   }
   float e = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
-  return mix(1.0, s / 9.0, smoothstep(0.0, 0.08, e));
+  return mix(1.0, s / 9.0, smoothstep(0.0, 0.15, e));
 }
 `;
 
@@ -407,3 +422,72 @@ export function shadowCullMargin(): number {
 }
 /** A 15 m tree at the steepest tilt (58 degrees) throws its shadow ~24 m: 25 m covers it. */
 export const SHADOW_CULL_MARGIN = 25;
+
+// ---- the casters' depth offset ------------------------------------------------------------------------------------------------------
+//
+// A big sloped object that casts and receives (a bridge deck) shows fine stripes ("acne") where its own depth meets itself. While our
+// pass draws, every model material gets a slope-scaled polygon offset (pushed away from the light, more on slopes); upstream's model
+// materials never use one, so it goes back to off afterwards.
+
+const casterMaterials = new Set<WeakRef<Material>>();
+
+/** `modelPatch.oursMaterial`: every model material. */
+export function registerCasterMaterial(m: Material): void {
+  casterMaterials.add(new WeakRef(m));
+}
+
+function setCasterOffset(on: boolean): void {
+  for (const ref of casterMaterials) {
+    const m = ref.deref();
+    if (!m) {
+      casterMaterials.delete(ref);
+      continue;
+    }
+    m.polygonOffset = on;
+    m.polygonOffsetFactor = on ? 1 : 0;
+    m.polygonOffsetUnits = on ? 2 : 0;
+  }
+}
+
+// ---- a recorder for drop-outs (probe `ours.graphics.sunLog()`) -----------------------------------------------------------------------
+
+export interface SunLogEntry {
+  /** Seconds before the call. */
+  readonly ago: number;
+  readonly hour: number | null;
+  readonly body: string;
+  readonly strength: number;
+  readonly ran: boolean;
+  /** Why the pass did not run, when it did not. */
+  readonly why: string;
+  readonly dirY: number;
+}
+
+const LOG_EVERY_MS = 250;
+const LOG_SIZE = 480; // two minutes
+const log: (SunLogEntry & { at: number })[] = [];
+let lastLog = -Infinity;
+
+export function recordSun(e: Omit<SunLogEntry, 'ago'>): void {
+  const n = performance.now();
+  if (n - lastLog < LOG_EVERY_MS) return;
+  lastLog = n;
+  log.push({ ...e, ago: 0, at: n });
+  if (log.length > LOG_SIZE) log.shift();
+}
+
+/** The last `seconds` of the recorder, oldest first. */
+export function sunLog(seconds = 120): SunLogEntry[] {
+  const n = performance.now();
+  return log
+    .filter((e) => n - e.at <= seconds * 1000)
+    .map((e) => ({
+      ago: Math.round((n - e.at) / 100) / 10,
+      hour: e.hour === null ? null : Math.round(e.hour * 100) / 100,
+      body: e.body,
+      strength: Math.round(e.strength * 100) / 100,
+      ran: e.ran,
+      why: e.why,
+      dirY: Math.round(e.dirY * 100) / 100,
+    }));
+}
