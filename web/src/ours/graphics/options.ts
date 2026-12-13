@@ -32,6 +32,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   fxaa: true,
   alphaToCoverage: true,
   groundDetail: true,
+  rimLight: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -101,6 +102,32 @@ export function featureControls(): OptionControl[] {
       tooltip: T('A fine grain over the ground up close; fades out with distance.'),
       source: oursSource('groundDetail'),
       default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 2 (modelPatch.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.rimLight',
+      label: T('Rim light'),
+      tooltip: T(
+        'A soft light along the edges of characters and monsters, in the colour of the hour.',
+      ),
+      source: oursSource('rimLight'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.rimLevel',
+      label: T('Rim light strength'),
+      source: oursSource('rimLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().rimLight,
+      default: 4,
       persist: 'none',
       apply: 'live',
     },

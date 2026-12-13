@@ -18,6 +18,9 @@ export interface FieldSpec<T> {
 }
 
 export const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+/** A slider step 0..10. */
+export const isLevel = (v: unknown): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 10;
 
 /** Every setting of ours, by key. Each feature adds its rows here (default always off). */
 /** Our anisotropy choice: 0 = upstream's own (Off / 4x), else at least this. */
@@ -34,6 +37,9 @@ export const FIELDS = {
   alphaToCoverage: { default: false, check: isBool },
   // step 1d (terrainPatch.ts)
   groundDetail: { default: false, check: isBool },
+  // step 2 (modelPatch.ts): the switch, and the strength slider step (the player's taste; "All upgrades off" keeps it at 4)
+  rimLight: { default: false, check: isBool },
+  rimLevel: { default: 4, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;
