@@ -30,6 +30,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   anisotropy: 16,
   trilinear: true,
   fxaa: true,
+  alphaToCoverage: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -73,6 +74,20 @@ export function featureControls(): OptionControl[] {
         'Softens jagged edges of the whole picture; flat textures are left as they are. Works with or without anti-aliasing.',
       ),
       source: oursSource('fxaa'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 1c (modelPatch.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.alphaToCoverage',
+      label: T('Smooth cut-out edges'),
+      tooltip: T(
+        'Smooth edges on leaves, hair and fences. Needs Anti-aliasing 4x (Graphics, above).',
+      ),
+      source: oursSource('alphaToCoverage'),
+      enabled: (env) => env.store.getState().render.msaa > 0,
       default: false,
       persist: 'none',
       apply: 'live',

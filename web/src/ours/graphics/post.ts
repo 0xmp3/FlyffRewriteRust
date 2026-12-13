@@ -26,6 +26,7 @@ import {
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
+import { updateModelUniforms } from './modelPatch';
 import { oursGraphics } from './store';
 
 const VERTEX = /* glsl */ `
@@ -197,6 +198,7 @@ function answer(
  * none is on (the ramp then reads upstream's target as it always did).
  */
 export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Texture | null {
+  updateModelUniforms(src.samples > 0); // the next frame's model upgrades
   let post = posts.get(renderer);
   if (!post) {
     if (!oursGraphics().effective().fxaa) {

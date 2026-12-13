@@ -8,6 +8,7 @@
 
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
+import { modelDebug, patchReport } from './modelPatch';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
 
@@ -31,6 +32,8 @@ export function installOursGraphics(ctx: ClientContext): void {
       graphics: {
         /** What the player stored, what the renderer uses, and the server gate (copies). */
         state: () => ({
+          patch: patchReport(),
+          model: modelDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },
@@ -42,15 +45,26 @@ export function installOursGraphics(ctx: ClientContext): void {
           store.reset();
         },
         /** Region of the next frame before / after our post effects: counts, and (with `show`) both crops magnified on the page. */
-        peek: async (region: PeekRegion, show?: { scale?: number }) => {
+        peek: async (region: PeekRegion, show?: { scale?: number; keep?: string }) => {
           const r = await peek(region);
-          if (show) showPeek(r, show.scale ?? 4);
+          if (show?.scale !== undefined) showPeek(r, show.scale);
+          if (show?.keep !== undefined) kept.set(show.keep, r);
           return {
             region: r.region,
             changed: r.changed,
             maxDelta: r.maxDelta,
             pixels: r.region.w * r.region.h,
           };
+        },
+        /** Compares the world targets of two kept peeks (`keep: name`), e.g. one upgrade off and on; shows both crops with `scale`. */
+        compare: (a: string, b: string, scale?: number) => {
+          const ra = kept.get(a);
+          const rb = kept.get(b);
+          if (!ra || !rb) return null;
+          const both: PeekResult = { ...ra, after: rb.before };
+          const diff = countDiff(ra.before, rb.before);
+          if (scale !== undefined) showPeek(both, scale);
+          return diff;
         },
         /** Removes the crops `peek` put on the page. */
         hidePeek: () => {
@@ -62,6 +76,22 @@ export function installOursGraphics(ctx: ClientContext): void {
 }
 
 const PEEK_ID = 'ours-graphics-peek';
+const kept = new Map<string, PeekResult>();
+
+function countDiff(
+  a: Uint8Array,
+  b: Uint8Array,
+): { changed: number; maxDelta: number; pixels: number } {
+  let changed = 0;
+  let maxDelta = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    let d = 0;
+    for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs((a[i + c] ?? 0) - (b[i + c] ?? 0)));
+    if (d > 0) changed++;
+    maxDelta = Math.max(maxDelta, d);
+  }
+  return { changed, maxDelta, pixels: a.length / 4 };
+}
 
 /** Debug only: the two crops of a peek, side by side, magnified (nearest), on top of the page. */
 function showPeek(r: PeekResult, scale: number): void {

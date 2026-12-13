@@ -10,6 +10,7 @@
 // effective culling equals D3D's regardless of the determinant. Instanced draws keep their own matrix (identity
 // for the InstancedMesh), hence `FrontSide`.
 
+import { oursMaterial } from '../../../ours/graphics/modelPatch'; // ours: Phase 4b
 import {
   BackSide,
   CustomBlending,
@@ -232,6 +233,7 @@ export class MaterialFactory {
       lights: false,
     }) as ModelMaterial;
     m.userData = { key, keyString: ks };
+    oursMaterial(m, key); // ours: our model upgrades' uniforms (ours/graphics/modelPatch.ts)
     switch (key.blend) {
       case 'none':
         m.blending = NoBlending;

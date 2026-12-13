@@ -19,6 +19,7 @@
 // Fragment: c = tex.rgb * L (MODULATE), reflect: c = clamp(2 * (c + sphere - 0.5), 0, 1) (ADDSIGNED2X), fog, alpha =
 // tex.a * uAlpha for blended blocks, 1 otherwise (a texture with alpha but no XE_OPACITY renders opaque).
 
+import { patchModelShader } from '../../../ours/graphics/modelPatch'; // ours: Phase 4b
 import { Geo, OPACITY_ALPHA_REF, type MaterialKey } from './key';
 
 export interface ShaderSource {
@@ -425,5 +426,5 @@ export function modelShader(key: MaterialKey, options: ModelShaderOptions = {}):
       .replace('//@SKIN_DECLARATIONS', chunk.declarations)
       .replace('//@SKIN_APPLY', chunk.apply);
   }
-  return { vertex, fragment: FRAGMENT, defines };
+  return patchModelShader(key, { vertex, fragment: FRAGMENT, defines }); // ours: Phase 4b model upgrades
 }

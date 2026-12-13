@@ -30,6 +30,8 @@ export const FIELDS = {
   trilinear: { default: false, check: isBool },
   // step 1b (post.ts)
   fxaa: { default: false, check: isBool },
+  // step 1c (modelPatch.ts)
+  alphaToCoverage: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;
