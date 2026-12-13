@@ -39,6 +39,9 @@ const RADIUS = 4.5;
 const RANGE = 40;
 /** Effect lights at most. */
 const MAX = 96;
+/** Lights within GROUP metres of each other (one mover's effects) share GROUP_BUDGET (in units of one full light). */
+const GROUP = 2.5;
+const GROUP_BUDGET = 2;
 /** Quads closer than this (metres) of about the same colour make one light. */
 const MERGE = 1.2;
 /** New textures averaged per frame at most (each a tiny draw and a read-back). */
@@ -267,21 +270,32 @@ export function effectLights(camera: Vector3): FrameLight[] {
     }
   }
   const s = effectStrength(oursGraphics().effective().effectLevel);
-  for (const c of clusters) {
-    if (c.w < 0.05) continue;
-    // a few faint quads light a little, many bright ones up to 1.6 x one light
-    const k = 1.6 * (1 - Math.exp(-c.w / 2));
+  // a few faint quads light a little, many bright ones up to 1.6 x one light
+  const ks = clusters.map((c) => (c.w < 0.05 ? 0 : 1.6 * (1 - Math.exp(-c.w / 2))));
+  clusters.forEach((c, i) => {
+    let k = ks[i] ?? 0;
+    if (k <= 0) return;
+    // the lights around one mover share a budget: +10 gear (auras on both shoulders and hands, a burning blade) is richer, not a
+    // white-out under the character
+    const cx = c.x / c.w;
+    const cy = c.y / c.w;
+    const cz = c.z / c.w;
+    let near = 0;
+    clusters.forEach((o, j) => {
+      if (Math.hypot(o.x / o.w - cx, o.y / o.w - cy, o.z / o.w - cz) < GROUP) near += ks[j] ?? 0;
+    });
+    if (near > GROUP_BUDGET) k *= GROUP_BUDGET / near;
     const peak = Math.max(c.r, c.g, c.b) || 1;
     out.push({
-      x: c.x / c.w,
-      y: c.y / c.w,
-      z: c.z / c.w,
+      x: cx,
+      y: cy,
+      z: cz,
       radius: RADIUS,
       r: (c.r / peak) * s * k,
       g: (c.g / peak) * s * k,
       b: (c.b / peak) * s * k,
     });
-  }
+  });
   out.sort(
     (a, b) =>
       Math.hypot(a.x - camera.x, a.z - camera.z) - Math.hypot(b.x - camera.x, b.z - camera.z),
