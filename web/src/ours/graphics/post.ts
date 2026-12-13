@@ -31,6 +31,7 @@ import { oursGraphics } from './store';
 import { updateTerrainUniforms } from './terrainPatch';
 import { updateSkyUniforms } from './skyLight';
 import { updateShadowUniforms } from './softShadow';
+import { updatePixelUniforms } from './pixelLight';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -205,6 +206,7 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
   updateTerrainUniforms(); // and ground upgrades
   updateSkyUniforms(); // and the sky lighting of both
   updateShadowUniforms(); // and their soft shadows
+  updatePixelUniforms(); // and the per-pixel light (L3b)
   let post = posts.get(renderer);
   if (!post) {
     if (!oursGraphics().effective().fxaa) {

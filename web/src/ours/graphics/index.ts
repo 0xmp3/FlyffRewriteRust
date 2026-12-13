@@ -9,6 +9,7 @@
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
+import { setBakedMid } from './pixelLight';
 import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
@@ -120,6 +121,10 @@ export function installOursGraphics(ctx: ClientContext): void {
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);
+        },
+        /** Debug: the neutral value the baked ground light fades toward (default 0.5). */
+        bakedMid: (v: number) => {
+          setBakedMid(v);
         },
         /** The light's easing jumps to its target at the next frame (after a test sets the game clock). */
         snap: () => {

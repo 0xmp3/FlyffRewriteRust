@@ -37,6 +37,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   softShadows: true,
   sunShadows: true,
   oneSun: true,
+  pixelLight: true,
   smoothSun: true,
 };
 
@@ -232,6 +233,34 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- L3b (pixelLight.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.pixelLight',
+      label: T('Per-pixel light'),
+      tooltip: T(
+        'Sunlight is shaded per pixel from each surface, so it follows slopes and the sun smoothly.',
+      ),
+      source: oursSource('pixelLight'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.bakedLevel',
+      label: T('Baked ground light'),
+      tooltip: T(
+        "The ground's painted-in light and shade from the original's fixed sun: 10 as it is, lower so the real sun decides.",
+      ),
+      source: oursSource('bakedLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 10,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 4d (smoothSun.ts)
     {
       kind: 'check',
@@ -304,7 +333,17 @@ const SECTIONS: readonly {
   {
     id: 'light',
     title: 'Light',
-    ids: ['oneSun', 'moonLevel', 'smoothSun', 'rimLight', 'rimLevel', 'skyLight', 'skyLevel'],
+    ids: [
+      'oneSun',
+      'moonLevel',
+      'pixelLight',
+      'bakedLevel',
+      'smoothSun',
+      'rimLight',
+      'rimLevel',
+      'skyLight',
+      'skyLevel',
+    ],
   },
   { id: 'shadows', title: 'Shadows', ids: ['sunShadows', 'sunLevel', 'softShadows'] },
 ];

@@ -15,6 +15,7 @@ import { detailTexture } from './detailNoise';
 import { skyUniforms } from './skyLight';
 import { SHADOW_GLSL, shadowUniforms } from './softShadow';
 import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
+import { pixelUniforms } from './pixelLight';
 import { oursGraphics } from './store';
 
 const DETAIL_STRENGTH = 0.22;
@@ -25,6 +26,7 @@ const uniforms = {
   ...skyUniforms,
   ...shadowUniforms,
   ...sunUniforms,
+  ...pixelUniforms,
 };
 
 interface Edit {
@@ -55,6 +57,7 @@ uniform mat4 uOursSunMatrixN;
 uniform float uOursSunTexelN;
 out vec3 vOursSunN;
 out vec3 vOursSun;
+out vec3 vOursTN; // ours: the ground normal for per-pixel light (L3b)
 `,
   },
   {
@@ -76,6 +79,7 @@ out vec3 vOursSun;
     float oursGraze = 1.0 - abs(dot(oursN, -uOursSunDir));
     vec4 oursW = modelMatrix * vec4(position, 1.0);
     vec3 oursPush = oursN * (0.5 + 2.0 * oursGraze);
+    vOursTN = oursN; // ours: per-pixel light (L3b)
     vOursSun = (uOursSunMatrix * vec4(oursW.xyz + oursPush * uOursSunTexel, 1.0)).xyz;
     vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
   }
@@ -93,6 +97,15 @@ uniform float uOursSkyLight; // ours: sky lighting, 0 = off
 in vec3 vOursHemi;
 in float vOursShare;
 in vec3 vOursSun;
+in vec3 vOursTN;
+// ours: L3b, per-pixel light and the baked light map's strength (pixelLight.ts)
+uniform float uOursPixel;
+uniform float uOursBaked;
+uniform float uOursBakedMid;
+uniform vec3 uDif;
+uniform vec3 uAmb;
+uniform vec3 uAmbRender;
+uniform vec3 uLightDir;
 in vec3 vOursSunN;
 ${SUN_FRAGMENT_GLSL}
 `,
@@ -139,6 +152,28 @@ ${SUN_FRAGMENT_GLSL}
     anchor: '    S *= textureLod(uShadowMap, vec2(suv.x, 1.0 - suv.y), 0.0).r;\n',
     mode: 'replace',
     text: '    S *= oursShadow(vec2(suv.x, 1.0 - suv.y)); // ours: soft shadows\n',
+  },
+  // L3b (pixelLight.ts): the direct light per pixel from the ground's normal, and the baked light map faded toward neutral
+  {
+    name: 'fragment.pixelLight',
+    stage: 'fragment',
+    anchor: '  vec3 lm = textureLod(uLight, lmUV, 0.0).rgb;\n',
+    mode: 'after',
+    text: `  // ours: L3b. Off = upstream's vertex light and his baked map
+  vec3 oursLight = vLight;
+  if (uOursPixel > 0.5) {
+    float oursNdl = max(0.0, dot(normalize(vOursTN), -uLightDir));
+    oursLight = clamp(uAmb + uAmbRender + uDif * oursNdl, 0.0, 1.0);
+  }
+  lm = mix(vec3(uOursBakedMid), lm, uOursBaked);
+`,
+  },
+  {
+    name: 'fragment.pixelLightUse',
+    stage: 'fragment',
+    anchor: '    vec3 col = min(2.0 * min(t.rgb * vLight, 1.0) * lm, 1.0);\n',
+    mode: 'replace',
+    text: '    vec3 col = min(2.0 * min(t.rgb * oursLight, 1.0) * lm, 1.0); // ours: L3b\n',
   },
 ];
 

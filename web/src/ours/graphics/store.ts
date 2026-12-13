@@ -54,6 +54,9 @@ export const FIELDS = {
   oneSun: { default: false, check: isBool },
   // the moon's light with One sun (smoothSun.ts), slider step 0..10
   moonLevel: { default: 6, check: isLevel },
+  // L3b (pixelLight.ts): per-pixel light, and the baked light map's strength (10 = upstream)
+  pixelLight: { default: false, check: isBool },
+  bakedLevel: { default: 10, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;
