@@ -35,6 +35,7 @@ import {
 } from 'three';
 import type { PassContext } from '../../render/passes';
 import { LAYER } from '../../render/layers';
+import { EasedDirection, EasedValue } from './ease';
 import { oursGraphics } from './store';
 
 /** Map size in texels and the half-width of the box around the player in metres (2048 / 80 m = 3.9 cm per texel). */
@@ -147,6 +148,9 @@ class SunShadow {
   calls = 0;
   ran = false;
   strength = 1;
+  private readonly eased = new EasedDirection();
+  private readonly easedStrength = new EasedValue();
+  private readonly tmpDir: [number, number, number] = [0, -1, 0];
   body: 'sun' | 'moon' | 'world' = 'sun';
   private readonly dir = new Vector3();
   private readonly center = new Vector3();
@@ -198,6 +202,10 @@ class SunShadow {
       shadowDirection(d, this.dir);
       this.body = 'world';
     }
+    // eased over real time: a continent border or a handover turns the shadows over about a second instead of at once
+    const e = this.eased.step([this.dir.x, this.dir.y, this.dir.z], this.tmpDir);
+    this.dir.set(e[0], e[1], e[2]);
+    strength = this.easedStrength.step(strength);
     this.strength = strength;
     // the box centre: the player's feet (LH -> three: z mirrored), snapped to whole texels in light space
     this.center.set(player[0], player[1], -player[2]);

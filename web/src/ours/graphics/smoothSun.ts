@@ -9,11 +9,14 @@
 // the two are blended over SEAM hours centred on the seam: upstream's angle everywhere else, a gradual swing at the seams. The light
 // table (colours) is already lerped by the minute upstream; only the direction is touched. The sky's sun and moon quads keep his angle.
 //
+// Also eased over real time (ease.ts): a continent border, where upstream switches the direction at once, turns over about a second.
+//
 // Hook: upstream's `WorldScene.update` returns `oursEnvLight(state, toEnvLight(state))` (the ours: line of step 3, extended).
 
 import type { EnvLight } from '../../render/gl/materials/env';
 import type { EnvironmentState } from '../../render/env/environment';
 import { lightDirLH } from '../../render/env/sunMoon';
+import { EasedDirection } from './ease';
 import { oursGraphics } from './store';
 
 /** Width of the blend around each seam, in game hours. */
@@ -49,8 +52,18 @@ export function smoothSunAngle(h: number): number {
 
 /** `WorldScene.update`: upstream's light, with the direction from the smooth angle when ours is on (outdoor light only). */
 export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight {
-  if (!oursGraphics().effective().smoothSun || state.lightCase !== 3) return light;
-  const h = state.hour + state.min / 60 + state.sec / 3600;
-  const d = lightDirLH(smoothSunAngle(h));
-  return { ...light, dirThree: [d[0], d[1], -d[2]] };
+  if (!oursGraphics().effective().smoothSun) return light;
+  let target = light.dirThree;
+  if (state.lightCase === 3) {
+    const h = state.hour + state.min / 60 + state.sec / 3600;
+    const d = lightDirLH(smoothSunAngle(h));
+    target = [d[0], d[1], -d[2]];
+  }
+  // an indoor world without a light direction keeps it (no diffuse term)
+  if (Math.hypot(target[0], target[1], target[2]) < 1e-6) return light;
+  // eased over real time: a continent border (upstream blends its colours over 2 s, the direction at once) turns gradually
+  const dir = eased.step(target, [0, -1, 0]);
+  return { ...light, dirThree: dir };
 }
+
+const eased = new EasedDirection();
