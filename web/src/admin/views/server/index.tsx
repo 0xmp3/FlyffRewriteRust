@@ -10,12 +10,14 @@ import { Logs } from './Logs';
 import { Scheduler } from './Scheduler';
 import { Sessions } from './Sessions';
 import { StaffAccess } from './StaffAccess';
+import { PlaySettings } from '../ours/PlaySettings'; // ours: the Play settings page
 
 const category: CategoryModule = {
   tabs: {
     sessions: Sessions,
     staff: StaffAccess,
     config: Config,
+    play: PlaySettings, // ours
     scheduler: Scheduler,
     backups: BackupsAndMaintenance,
     logs: Logs,

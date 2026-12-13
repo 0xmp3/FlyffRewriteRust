@@ -60,6 +60,8 @@ fn without_settings_the_server_is_upstream_as_is() {
     assert_eq!(status, 200, "{doc}");
     assert_eq!(doc["settings"], json!({}));
     assert_eq!(doc["restart_available"], false, "no launcher in a test");
+    // The value without the page: upstream's own (upstream's config route reports `default: null` for it).
+    assert_eq!(doc["base"]["features.no_quake"], true, "{doc}");
     assert_eq!(s.shutdown(), 0);
 }
 
@@ -77,6 +79,9 @@ fn settings_file_values_are_in_force_at_start() {
     assert_eq!(r["source"], "options", "{r}");
     let r = row(&s, "rates.monster_exp");
     assert_eq!(r["value"].as_f64(), Some(3.0), "{r}");
+    // Without the page it would be upstream's value, not the start-time override.
+    let (_, doc) = get_json(s.addr(), "/admin/api/ours/play-settings").unwrap();
+    assert_eq!(doc["base"]["features.no_quake"], true, "{doc}");
     assert_eq!(s.shutdown(), 0);
 }
 

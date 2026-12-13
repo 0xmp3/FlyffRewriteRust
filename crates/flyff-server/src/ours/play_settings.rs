@@ -48,10 +48,43 @@ fn store_error(e: ours_settings::SettingsError) -> ApiError {
     ApiError::invalid("store", e.0)
 }
 
+/// The sections the page shows.
+pub const PAGE_SECTIONS: &[&str] = &["rates", "features"];
+
+/// What each key of [`PAGE_SECTIONS`] would be **without the page**: upstream's loader on `flyff.toml` and the
+/// environment, without any programmatic override of these sections. The start-time overrides still hold the values
+/// `settings.toml` had at the start (upstream keeps them for its reloads), so filtering by the file as it is now
+/// would show a cleared key's old value; in a real server only the page puts these sections there. (Upstream's
+/// `GET /admin/api/config` reports `default: null` for many of these keys, so the page cannot use that.)
+fn base_values(st: &ApiState) -> serde_json::Map<String, Value> {
+    let src = &st.ops.reload_source;
+    let overrides: Vec<(String, toml::Value)> = src
+        .overrides
+        .iter()
+        .filter(|(k, _)| !PAGE_SECTIONS.contains(&keys::section_of(k)))
+        .cloned()
+        .collect();
+    let Ok(loaded) = crate::config::load(&src.home, &src.cli, &src.env, &overrides) else {
+        return serde_json::Map::new();
+    };
+    keys::all_keys()
+        .iter()
+        .filter(|k| PAGE_SECTIONS.contains(&keys::section_of(k.key)))
+        .filter_map(|k| {
+            let v = loaded.config.value_of(k.key)?;
+            Some((
+                k.key.to_owned(),
+                serde_json::to_value(v).unwrap_or(Value::Null),
+            ))
+        })
+        .collect()
+}
+
 /// The page's document (the `GET`, and the answer of the `PUT`).
 pub fn document(st: &ApiState) -> ApiResult<Value> {
     let home = &st.ops.reload_source.home;
     let settings = ours_settings::read_settings(home).map_err(store_error)?;
+    let base = base_values(st);
     let ours = ours_settings::read_ours(home).map_err(store_error)?;
     let to_json = |v: &toml::Value| serde_json::to_value(v).unwrap_or(Value::Null);
     let settings: serde_json::Map<String, Value> = settings
@@ -66,6 +99,7 @@ pub fn document(st: &ApiState) -> ApiResult<Value> {
         "settings_file": home.join(ours_settings::SETTINGS_FILE).display().to_string(),
         "ours_file": home.join(ours_settings::OURS_FILE).display().to_string(),
         "settings": settings,
+        "base": base,
         "ours": to_json(&toml::Value::Table(ours)),
         "ours_keys": ours_keys,
         "restart_available": st.admin.supervisor.is_some(),

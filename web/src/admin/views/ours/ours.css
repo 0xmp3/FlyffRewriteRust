@@ -1,0 +1,8 @@
+/* Ours: the Play settings page (PlaySettings.tsx). Long descriptions stay on one line (full text on hover), so the
+   tables fit the panel without scrolling sideways. */
+.ours-doc {
+  max-width: 46ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
