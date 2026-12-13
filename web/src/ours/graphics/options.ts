@@ -40,6 +40,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   pixelLight: true,
   pointLights: true,
   ambientOcclusion: true,
+  colourGrade: true,
   smoothSun: true,
 };
 
@@ -263,6 +264,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- L4 (colourGrade.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.colourGrade',
+      label: T('Colour mood'),
+      tooltip: T(
+        'A gentle colour mood per hour: a golden dawn and evening, a clear day, a cool blue night.',
+      ),
+      source: oursSource('colourGrade'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.gradeLevel',
+      label: T('Colour mood strength'),
+      tooltip: T('How strong the colour mood is: 0 the original colours.'),
+      source: oursSource('gradeLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- L4 (ambientOcclusion.ts)
     {
       kind: 'check',
@@ -394,6 +421,8 @@ const SECTIONS: readonly {
       'bakedLevel',
       'pointLights',
       'pointLevel',
+      'colourGrade',
+      'gradeLevel',
       'smoothSun',
       'rimLight',
       'rimLevel',

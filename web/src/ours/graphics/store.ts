@@ -63,6 +63,9 @@ export const FIELDS = {
   // L4 (ambientOcclusion.ts): ambient occlusion, subtle
   ambientOcclusion: { default: false, check: isBool },
   aoLevel: { default: 5, check: isLevel },
+  // L4 (colourGrade.ts): colour grading per hour
+  colourGrade: { default: false, check: isBool },
+  gradeLevel: { default: 5, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

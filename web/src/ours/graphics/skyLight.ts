@@ -13,6 +13,7 @@
 // `modelPatch.ts` and `terrainPatch.ts`.
 
 import { setNightFlag } from './pointLights';
+import { setGradeClock } from './colourGrade';
 import { Vector3 } from 'three';
 import type { EnvironmentState } from '../../render/env/environment';
 import type { SkyKind, SkyLayers } from '../../render/sky/schedule';
@@ -82,6 +83,7 @@ export function oursEnvironment(state: EnvironmentState | null): void {
   last = state ? { sky: state.sky, outdoor: state.lightCase === 3 } : null;
   if (state) setShadowAmbient(state.amb);
   setNightFlag(state?.night ?? false); // night lights (pointLights.ts)
+  setGradeClock(state?.lightCase === 3 ? state.hour + state.min / 60 + state.sec / 3600 : null); // colour mood (colourGrade.ts)
   setSunClock(state?.lightCase === 3 ? state.hour + state.min / 60 + state.sec / 3600 : null);
 }
 

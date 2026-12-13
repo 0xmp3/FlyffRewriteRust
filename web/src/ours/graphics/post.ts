@@ -33,6 +33,7 @@ import { updateSkyUniforms } from './skyLight';
 import { updateShadowUniforms } from './softShadow';
 import { updatePixelUniforms } from './pixelLight';
 import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
+import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -91,6 +92,16 @@ class Post {
   private target: WebGLRenderTarget | null = null;
   /** The frame after the ambient occlusion (FXAA reads it when both are on). */
   private aoTarget: WebGLRenderTarget | null = null;
+  /** The frame after the colour mood. */
+  private gradeTarget: WebGLRenderTarget | null = null;
+  private readonly grade = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: GRADE_FRAGMENT,
+    uniforms: { uScene: { value: null }, ...gradeUniforms },
+    depthTest: false,
+    depthWrite: false,
+  });
   private readonly aoComposite = new RawShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX,
@@ -144,6 +155,17 @@ class Post {
       this.renderer.render(this.scene, this.camera);
       tex = this.aoTarget.texture;
       last = this.aoTarget;
+    }
+    // L4: the colour mood of the hour (colourGrade.ts)
+    if (updateGrade()) {
+      this.gradeTarget = sized(this.gradeTarget, src.width, src.height);
+      const u = this.grade.uniforms;
+      if (u['uScene']) u['uScene'].value = tex;
+      this.quad.material = this.grade;
+      this.renderer.setRenderTarget(this.gradeTarget);
+      this.renderer.render(this.scene, this.camera);
+      tex = this.gradeTarget.texture;
+      last = this.gradeTarget;
     }
     if (o.fxaa) {
       const out = this.ensureTarget(src.width, src.height);
@@ -250,7 +272,7 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
   let post = posts.get(renderer);
   if (!post) {
     const o = oursGraphics().effective();
-    if (!o.fxaa && !o.ambientOcclusion) {
+    if (!o.fxaa && !o.ambientOcclusion && !o.colourGrade) {
       answer(null, renderer, src);
       return null; // nothing allocated until something is on
     }
