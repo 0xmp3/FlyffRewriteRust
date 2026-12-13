@@ -23,6 +23,7 @@ pub mod http;
 pub mod lobby;
 pub mod logging;
 pub mod metrics;
+pub mod ours; // ours: our additions that need the server's own types
 pub mod runtime;
 pub mod shutdown;
 pub mod sys;

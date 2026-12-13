@@ -48,6 +48,7 @@ flyff-assets = { workspace = true }
 flyff-sim = { workspace = true }
 ours-basecheck = { path = "../ours-basecheck" } # ours: the VS22 base check at start
 ours-sysinfo = { path = "../ours-sysinfo" } # ours: the dashboard's process and disk figures on Windows
+ours-settings = { path = "../ours-settings" } # ours: the Play settings store (settings.toml, ours.toml)
 prost = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 tokio-util = { workspace = true, features = ["io"] }

@@ -95,6 +95,15 @@ pub fn post_json(
     http_json(addr, "POST", path, Some(body))
 }
 
+/// `PUT <path>` with a JSON body; returns the status and the parsed body.
+pub fn put_json(
+    addr: SocketAddr,
+    path: &str,
+    body: &serde_json::Value,
+) -> Result<(u16, serde_json::Value), BotError> {
+    http_json(addr, "PUT", path, Some(body))
+}
+
 /// `GET <path>`; returns the status and the parsed body.
 pub fn get_json(addr: SocketAddr, path: &str) -> Result<(u16, serde_json::Value), BotError> {
     http_json(addr, "GET", path, None)

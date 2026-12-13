@@ -858,6 +858,12 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
         resource: resource_flag,
         dev: opts.dev,
     };
+    // ours: <home>/settings.toml (the Play settings page) as programmatic overrides, under the options' own (tests)
+    // and never over the environment.
+    let mut ours_overrides = ours_settings::start_overrides(&home, &env)
+        .map_err(|e| StartupError::Setup(format!("play settings: {e}")))?;
+    ours_overrides.append(&mut opts.config_overrides);
+    opts.config_overrides = ours_overrides;
     let loaded_cfg = load_config(&home, &cli, &env, &opts.config_overrides)?;
     let cfg = Arc::new(loaded_cfg.config.clone());
     let paths = cfg.resolve_paths(&home);

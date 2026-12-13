@@ -70,6 +70,11 @@ pub struct TestServerOptions {
     pub config: Vec<(String, toml::Value)>,
     /// Where the derived assets (model bounds, motion, collision) are cached.
     pub cache: Cache,
+    /// Use this home instead of a fresh temp one (kept afterwards): a second server on the same home sees what the
+    /// first one wrote (settings files, the database).
+    pub home: Option<PathBuf>,
+    /// Files written into the home before the start (`("settings.toml", "...")`).
+    pub home_files: Vec<(String, String)>,
 }
 
 /// Where a [`TestServer`] keeps its derived-asset cache (`paths.cache_dir`).
@@ -178,6 +183,8 @@ impl Default for TestServerOptions {
             seed: DEFAULT_SEED,
             config: Vec::new(),
             cache: Cache::Shared,
+            home: None,
+            home_files: Vec::new(),
         }
     }
 }
@@ -190,21 +197,49 @@ impl TestServerOptions {
     }
 }
 
+/// A temp home (removed on drop) or one the test owns.
+enum Home {
+    Temp(tempfile::TempDir),
+    Given(PathBuf),
+}
+
+impl Home {
+    fn path(&self) -> &Path {
+        match self {
+            Home::Temp(t) => t.path(),
+            Home::Given(p) => p,
+        }
+    }
+}
+
 /// Upstream's server, in-process, on a manual tick and a temp home.
 pub struct TestServer {
     // Dropped in field order: the server first, then its home.
     handle: Option<ServerHandle>,
-    home: tempfile::TempDir,
+    home: Home,
     start_time: Duration,
 }
 
 impl TestServer {
     /// Starts a server. Fails when the start fails (the error says why, e.g. a missing Resource).
     pub fn start(opts: TestServerOptions) -> Result<Self, StartupError> {
-        let home = tempfile::Builder::new()
-            .prefix("ours-testkit-")
-            .tempdir()
-            .map_err(|e| StartupError::Setup(format!("temp home: {e}")))?;
+        let home = match &opts.home {
+            Some(p) => {
+                std::fs::create_dir_all(p)
+                    .map_err(|e| StartupError::Setup(format!("home {}: {e}", p.display())))?;
+                Home::Given(p.clone())
+            }
+            None => Home::Temp(
+                tempfile::Builder::new()
+                    .prefix("ours-testkit-")
+                    .tempdir()
+                    .map_err(|e| StartupError::Setup(format!("temp home: {e}")))?,
+            ),
+        };
+        for (name, text) in &opts.home_files {
+            std::fs::write(home.path().join(name), text)
+                .map_err(|e| StartupError::Setup(format!("home file {name}: {e}")))?;
+        }
         let mut so = ServerOptions::new(home.path().to_path_buf());
         so.resource = opts.resource.or_else(resource_from_env);
         // The shared cache only for real data (an empty-data server builds next to nothing).
@@ -263,6 +298,27 @@ impl TestServer {
     /// Runs `n` game ticks (15 per game second) and returns when they are done.
     pub fn step(&self, n: u32) -> Result<(), RuntimeError> {
         self.handle().step_ticks(n)
+    }
+
+    /// Runs `f` on its own thread and steps one tick every millisecond until it returns (at most `max_ticks`
+    /// ticks; after that it waits without stepping). For calls that wait on the game thread, which answers only
+    /// during a tick on the manual clock: most admin API routes (`/admin/api/config` asks for the live rates).
+    pub fn stepping<T: Send>(&self, max_ticks: u32, f: impl FnOnce() -> T + Send) -> T {
+        std::thread::scope(|scope| {
+            let job = scope.spawn(f);
+            let mut ticks = 0;
+            while !job.is_finished() && ticks < max_ticks {
+                if self.step(1).is_err() {
+                    break;
+                }
+                ticks += 1;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            match job.join() {
+                Ok(v) => v,
+                Err(p) => std::panic::resume_unwind(p),
+            }
+        })
     }
 
     /// Upstream's handle: data, persistence, admin ops, telemetry, the game inbox.

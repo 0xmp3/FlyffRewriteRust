@@ -281,6 +281,9 @@ pub static CATALOG: &[RouteSpec] = &[
     ),
     get("/admin/api/maintenance", ActServer, "WP-ADMIN-26"),
     put("/admin/api/maintenance", ActServer, "WP-AUTH-18"),
+    // ours: the Play settings store (crate::ours::play_settings)
+    get("/admin/api/ours/play-settings", ActServer, "OURS"),
+    put("/admin/api/ours/play-settings", ActServer, "OURS"),
     // ---- audit (WP-ADMIN-29) ----
     get("/admin/api/audit", ViewAuditOwn, "WP-ADMIN-29"),
     get("/admin/api/audit/export", ViewAuditOwn, "WP-ADMIN-29"),

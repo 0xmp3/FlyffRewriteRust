@@ -1,0 +1,5 @@
+//! Ours, not upstream's: the pieces of our additions that need upstream's server types (the admin API state, the
+//! config loader). Everything that does not lives in an `ours-` crate. Hooked in by `pub mod ours;` in `lib.rs` and
+//! one `mount` line in `admin/api/mod.rs` (each marked `ours:`).
+
+pub mod play_settings;

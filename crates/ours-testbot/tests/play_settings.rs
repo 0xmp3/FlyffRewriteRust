@@ -1,0 +1,160 @@
+//! The Play settings store (`ours-settings`, `flyff_server::ours::play_settings`) through the real server: the files
+//! at start, the API's checks, a change in force at the next start. Loopback requests act as the owner.
+
+#![allow(clippy::unwrap_used, clippy::print_stderr)]
+
+use ours_testbot::{get_json, put_json};
+use ours_testkit::{TestServer, TestServerOptions};
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::path::Path;
+
+/// A server on a fake Resource (no game data needed for the configuration).
+fn server(home: Option<&Path>, files: &[(&str, &str)]) -> (TestServer, tempfile::TempDir) {
+    let fake = tempfile::tempdir().unwrap();
+    std::fs::write(fake.path().join("Masquerade.prj"), b"").unwrap();
+    let s = TestServer::start(TestServerOptions {
+        resource: Some(fake.path().to_path_buf()),
+        load_data: false,
+        home: home.map(Path::to_path_buf),
+        home_files: files
+            .iter()
+            .map(|(n, t)| ((*n).to_owned(), (*t).to_owned()))
+            .collect(),
+        ..Default::default()
+    })
+    .unwrap();
+    (s, fake)
+}
+
+/// The row of `key` in upstream's `GET /admin/api/config` (it asks the game thread: step while it waits).
+fn row(s: &TestServer, key: &str) -> Value {
+    let addr = s.addr();
+    let (status, doc) = s.stepping(600, || get_json(addr, "/admin/api/config").unwrap());
+    assert_eq!(status, 200, "{doc}");
+    doc["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == key)
+        .cloned()
+        .unwrap_or_else(|| panic!("no row {key}"))
+}
+
+fn put(addr: SocketAddr, body: Value) -> (u16, Value) {
+    put_json(
+        addr,
+        "/admin/api/ours/play-settings",
+        &json!({ "body": body }),
+    )
+    .unwrap()
+}
+
+#[test]
+fn without_settings_the_server_is_upstream_as_is() {
+    let (s, _r) = server(None, &[]);
+    let r = row(&s, "features.no_quake");
+    assert_eq!(r["source"], "default", "{r}");
+    assert!(!s.home().join("settings.toml").exists());
+    let (status, doc) = get_json(s.addr(), "/admin/api/ours/play-settings").unwrap();
+    assert_eq!(status, 200, "{doc}");
+    assert_eq!(doc["settings"], json!({}));
+    assert_eq!(doc["restart_available"], false, "no launcher in a test");
+    assert_eq!(s.shutdown(), 0);
+}
+
+#[test]
+fn settings_file_values_are_in_force_at_start() {
+    let (s, _r) = server(
+        None,
+        &[(
+            "settings.toml",
+            "\"features.no_quake\" = false\n\"rates.monster_exp\" = 3.0\n",
+        )],
+    );
+    let r = row(&s, "features.no_quake");
+    assert_eq!(r["value"], false, "{r}");
+    assert_eq!(r["source"], "options", "{r}");
+    let r = row(&s, "rates.monster_exp");
+    assert_eq!(r["value"].as_f64(), Some(3.0), "{r}");
+    assert_eq!(s.shutdown(), 0);
+}
+
+#[test]
+fn a_broken_settings_file_stops_the_start_naming_it() {
+    let fake = tempfile::tempdir().unwrap();
+    std::fs::write(fake.path().join("Masquerade.prj"), b"").unwrap();
+    let err = TestServer::start(TestServerOptions {
+        resource: Some(fake.path().to_path_buf()),
+        load_data: false,
+        home_files: vec![(
+            "settings.toml".into(),
+            "[rates]\nmonster_exp = 2.0\n".into(),
+        )],
+        ..Default::default()
+    })
+    .err()
+    .unwrap();
+    assert!(err.to_string().contains("settings.toml"), "{err}");
+}
+
+#[test]
+fn the_api_checks_before_it_writes() {
+    let (s, _r) = server(None, &[]);
+    let (status, doc) = put(s.addr(), json!({"set": {"features.no_such_key": true}}));
+    assert!(status >= 400, "unknown key accepted: {doc}");
+    let (status, doc) = put(s.addr(), json!({"set": {"rates.monster_exp": "lots"}}));
+    assert!(status >= 400, "bad value accepted: {doc}");
+    let (status, doc) = put(s.addr(), json!({"ours_set": {"base.check": "vs19"}}));
+    assert!(status >= 400, "bad switch value accepted: {doc}");
+    assert!(!s.home().join("settings.toml").exists(), "nothing written");
+    assert!(!s.home().join("ours.toml").exists(), "nothing written");
+
+    // A whole number for a float key is stored as a float.
+    let (status, doc) = put(
+        s.addr(),
+        json!({"set": {"rates.monster_exp": 2, "features.no_quake": false},
+               "ours_set": {"base.check": "off"}}),
+    );
+    assert_eq!(status, 200, "{doc}");
+    assert_eq!(
+        doc["settings"]["rates.monster_exp"].as_f64(),
+        Some(2.0),
+        "{doc}"
+    );
+    assert_eq!(doc["ours"]["base"]["check"], "off", "{doc}");
+    let text = std::fs::read_to_string(s.home().join("settings.toml")).unwrap();
+    assert!(text.contains("\"rates.monster_exp\" = 2.0"), "{text}");
+
+    let (status, doc) = put(
+        s.addr(),
+        json!({"unset": ["rates.monster_exp", "features.no_quake"], "ours_unset": ["base.check"]}),
+    );
+    assert_eq!(status, 200, "{doc}");
+    assert_eq!(doc["settings"], json!({}));
+    assert!(
+        !s.home().join("settings.toml").exists(),
+        "empty settings remove the file"
+    );
+    assert_eq!(s.shutdown(), 0);
+}
+
+#[test]
+fn a_restart_key_saved_on_the_page_is_in_force_at_the_next_start() {
+    let home = tempfile::tempdir().unwrap();
+    let (s, _r) = server(Some(home.path()), &[]);
+    let (status, doc) = put(s.addr(), json!({"set": {"features.no_quake": false}}));
+    assert_eq!(status, 200, "{doc}");
+    // Still upstream's value until the restart.
+    assert_eq!(row(&s, "features.no_quake")["source"], "default");
+    assert_eq!(s.shutdown(), 0);
+
+    let (s, _r) = server(Some(home.path()), &[]);
+    let r = row(&s, "features.no_quake");
+    assert_eq!(
+        (r["value"].clone(), r["source"].clone()),
+        (json!(false), json!("options")),
+        "{r}"
+    );
+    assert_eq!(s.shutdown(), 0);
+}

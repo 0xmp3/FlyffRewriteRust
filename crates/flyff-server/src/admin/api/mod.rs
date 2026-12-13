@@ -243,6 +243,7 @@ pub fn build_router(api: &ApiState) -> (Router, RouteReport) {
     r = audit::mount(r);
     r = content::mount(r);
     r = super::ws::mount(r);
+    r = crate::ours::play_settings::mount(r); // ours: the Play settings store
     router = router.merge(r.finish(api.clone(), &mut report));
     finish(router, report, &api.admin)
 }
