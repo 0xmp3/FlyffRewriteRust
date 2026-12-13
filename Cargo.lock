@@ -1690,6 +1690,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ours-testbot"
+version = "0.0.0-dev"
+dependencies = [
+ "flyff-proto",
+ "md-5",
+ "ours-testkit",
+ "prost",
+ "serde_json",
+ "tungstenite",
+]
+
+[[package]]
 name = "ours-testkit"
 version = "0.0.0-dev"
 dependencies = [

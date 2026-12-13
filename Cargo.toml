@@ -132,6 +132,7 @@ console_error_panic_hook = "0.1"
 
 # ---- testing ----
 tempfile      = "3"
+tungstenite   = "0.29"      # ours: the blocking WebSocket client of ours-testbot (not in the X1 async list)
 
 # ---- tooling (xtask / tools) ----
 walkdir       = "2"

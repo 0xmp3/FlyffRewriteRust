@@ -1,0 +1,19 @@
+[package]
+name = "ours-testbot"
+description = "Ours: a headless client for tests of our additions (HTTP login + the WebSocket protocol, blocking, stepped with the TestServer)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flyff-proto = { workspace = true }
+prost = { workspace = true }
+md-5 = { workspace = true }
+serde_json = { workspace = true }
+tungstenite = { workspace = true }
+ours-testkit = { path = "../ours-testkit" }
