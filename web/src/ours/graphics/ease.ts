@@ -19,11 +19,12 @@ export class EasedDirection {
   step(
     t: readonly [number, number, number],
     out: [number, number, number],
+    ms: number = EASE_MS,
   ): [number, number, number] {
     const n = now();
     const dt = n - this.last;
     this.last = n;
-    const k = dt > SNAP_MS ? 1 : 1 - Math.exp(-dt / EASE_MS);
+    const k = dt > SNAP_MS ? 1 : 1 - Math.exp(-dt / ms);
     const x = this.x + (t[0] - this.x) * k;
     const y = this.y + (t[1] - this.y) * k;
     const z = this.z + (t[2] - this.z) * k;

@@ -72,6 +72,12 @@ const MAX_ELEVATION = (55 * Math.PI) / 180;
 /** Part of a span over which the shadows fade in after rising and out before setting. */
 const FADE = 0.08;
 const MOON_STRENGTH = 0.55;
+/**
+ * The shadows never fade below this part of their strength: at the handover the sun's shadows swing over into the moon's (eased over
+ * HANDOVER_EASE_MS) instead of vanishing for a few real seconds (game time runs fast; the user, 2026-12-14).
+ */
+const FLOOR = 0.35;
+export const HANDOVER_EASE_MS = 2500;
 
 /** Where our sun or moon stands at game time `h` (0..24): the direction its light travels (three.js) and the shadows' strength. */
 export function celestialLight(
@@ -88,7 +94,7 @@ export function celestialLight(
   const az = p * Math.PI;
   const cosE = Math.cos(elevation);
   out.set(-Math.cos(az) * cosE, -Math.sin(elevation), -Math.sin(az) * cosE * 0.6).normalize();
-  const fade = smooth(0, FADE, p) * smooth(1, 1 - FADE, p);
+  const fade = FLOOR + (1 - FLOOR) * smooth(0, FADE, p) * smooth(1, 1 - FADE, p);
   return { strength: fade * (day ? 1 : MOON_STRENGTH), body: day ? 'sun' : 'moon' };
 }
 
@@ -154,6 +160,8 @@ class SunShadow {
   ran = false;
   strength = 1;
   private readonly eased = new EasedDirection();
+  private lastBody = 'sun';
+  private handoverUntil = 0;
   private readonly easedStrength = new EasedValue();
   private readonly tmpDir: [number, number, number] = [0, -1, 0];
   body: 'sun' | 'moon' | 'world' = 'sun';
@@ -219,7 +227,16 @@ class SunShadow {
       this.body = 'world';
     }
     // eased over real time: a continent border or a handover turns the shadows over about a second instead of at once
-    const e = this.eased.step([this.dir.x, this.dir.y, this.dir.z], this.tmpDir);
+    if (this.body !== this.lastBody) {
+      this.lastBody = this.body;
+      this.handoverUntil = performance.now() + 2 * HANDOVER_EASE_MS;
+    }
+    const slow = performance.now() < this.handoverUntil;
+    const e = this.eased.step(
+      [this.dir.x, this.dir.y, this.dir.z],
+      this.tmpDir,
+      slow ? HANDOVER_EASE_MS : undefined,
+    );
     this.dir.set(e[0], e[1], e[2]);
     strength = this.easedStrength.step(strength);
     this.strength = strength;
@@ -395,10 +412,13 @@ float oursSunVisible(vec3 p) {
   float z = p.z - 0.0004;
   // bilinear PCF: 4 x 4 comparisons around the point, weighted by its position inside the texel (no blocky edge); uOursSunStep spaces
   // them (1 texel, 2 with "Soft shadows")
+  // the taps sit on a lattice of uOursSunStep (1.5 or 3 texels): the bilinear weights are taken on that same lattice, else they step at
+  // every texel boundary (the blocky gradient the user saw, 2026-12-14)
   float size = ${String(SUN_MAP_SIZE)}.0;
-  vec2 tc = p.xy * size - 0.5;
+  float sp = uOursSunStep * size;
+  vec2 tc = p.xy * size / sp - 0.5;
   vec2 f = fract(tc);
-  vec2 base = (floor(tc) + 0.5) / size;
+  vec2 base = (floor(tc) + 0.5) * sp / size;
   float s = 0.0;
   for (int j = -1; j <= 2; j++) {
     float wy = j == -1 ? 1.0 - f.y : (j == 2 ? f.y : 1.0);
@@ -476,18 +496,33 @@ export function recordSun(e: Omit<SunLogEntry, 'ago'>): void {
   if (log.length > LOG_SIZE) log.shift();
 }
 
-/** The last `seconds` of the recorder, oldest first. */
-export function sunLog(seconds = 120): SunLogEntry[] {
+/**
+ * The last `seconds` of the recorder as a few short lines (one per stretch where the body and whether the pass ran stay the same), easy to
+ * paste: `copy(__flyffDebug.ours.graphics.sunLog(60))` puts it on the clipboard.
+ */
+export function sunLog(seconds = 120): string {
   const n = performance.now();
-  return log
-    .filter((e) => n - e.at <= seconds * 1000)
-    .map((e) => ({
-      ago: Math.round((n - e.at) / 100) / 10,
-      hour: e.hour === null ? null : Math.round(e.hour * 100) / 100,
-      body: e.body,
-      strength: Math.round(e.strength * 100) / 100,
-      ran: e.ran,
-      why: e.why,
-      dirY: Math.round(e.dirY * 100) / 100,
-    }));
+  const rows = log.filter((e) => n - e.at <= seconds * 1000);
+  const out: string[] = [];
+  const t = (e: { at: number }): string => `-${((n - e.at) / 1000).toFixed(1)}s`;
+  const h = (e: { hour: number | null }): string =>
+    e.hour === null ? 'no clock' : `${e.hour.toFixed(2)}h`;
+  let i = 0;
+  while (i < rows.length) {
+    const first = rows[i];
+    if (!first) break;
+    let j = i;
+    for (;;) {
+      const next = rows[j + 1];
+      if (next?.body !== first.body || next.ran !== first.ran || next.why !== first.why) break;
+      j++;
+    }
+    const last = rows[j] ?? first;
+    const ran = first.ran ? 'ran' : `NOT RUN (${first.why})`;
+    out.push(
+      `${t(first)}..${t(last)}  ${h(first)}..${h(last)}  ${first.body}  strength ${first.strength.toFixed(2)}..${last.strength.toFixed(2)}  ${ran}  dirY ${first.dirY.toFixed(2)}..${last.dirY.toFixed(2)}`,
+    );
+    i = j + 1;
+  }
+  return out.join('\n');
 }
