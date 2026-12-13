@@ -43,6 +43,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   colourGrade: true,
   bloom: true,
   softParticles: true,
+  effectLight: true,
   smoothSun: true,
 };
 
@@ -279,6 +280,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- effectLight.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.effectLight',
+      label: T('Effect light'),
+      tooltip: T(
+        'Skills, buffs, armour auras and weapon element glows light up what is around them, in their own colour.',
+      ),
+      source: oursSource('effectLight'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.effectLevel',
+      label: T('Effect light strength'),
+      tooltip: T('How bright the light of effects is.'),
+      source: oursSource('effectLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 7 (bloom.ts)
     {
       kind: 'check',
@@ -476,7 +503,7 @@ const SECTIONS: readonly {
     title: 'Shadows',
     ids: ['sunShadows', 'sunLevel', 'softShadows', 'ambientOcclusion', 'aoLevel'],
   },
-  { id: 'effects', title: 'Effects', ids: ['softParticles'] },
+  { id: 'effects', title: 'Effects', ids: ['softParticles', 'effectLight', 'effectLevel'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

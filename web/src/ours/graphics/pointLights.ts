@@ -28,6 +28,7 @@ import {
 import { staticModels } from '../agent/statics';
 import { EasedValue } from './ease';
 import { lampOf } from './lampTable';
+import { effectLights } from './effectLight';
 import { oursGraphics } from './store';
 
 /** Lights at most (the data texture's width). */
@@ -252,7 +253,7 @@ export function setNightFlag(n: boolean): void {
   night = n;
 }
 
-/** Every light within FADE_OUT of the camera (horizontally), nearest first, then the grid around the camera. */
+/** Every light within FADE_OUT of the camera (horizontally), nearest first (5 times a second). */
 function pick(cx: number, cz: number): void {
   const map = staticModels() as Map<number, ModelRecLike> | null;
   found = [];
@@ -274,6 +275,34 @@ function pick(cx: number, cz: number): void {
   found.sort((a, b) => a.d - b.d);
   picked = found.length;
   found.length = Math.min(found.length, MAX_LIGHTS);
+}
+
+/** One light of this frame, as the shaders get it (THREE space; colour x strength x fade). */
+export interface FrameLight {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+/** The lights of this frame into the data texture, and the grid around the camera (every frame: effect lights move). */
+function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
+  const data = dataTex.image.data as Float32Array;
+  lights.forEach((l, i) => {
+    const p = i * 4;
+    data[p] = l.x;
+    data[p + 1] = l.y;
+    data[p + 2] = l.z;
+    data[p + 3] = l.radius;
+    const q = (MAX_LIGHTS + i) * 4;
+    data[q] = l.r;
+    data[q + 1] = l.g;
+    data[q + 2] = l.b;
+  });
+  dataTex.needsUpdate = true;
   // the grid: snapped to whole cells so a cell keeps its place while the camera moves
   const ox = Math.floor(cx / CELL - CELLS / 2) * CELL;
   const oz = Math.floor(cz / CELL - CELLS / 2) * CELL;
@@ -282,19 +311,20 @@ function pick(cx: number, cz: number): void {
   grid[1] = oz;
   const cells = cellTex.image.data as Float32Array;
   cells.fill(-1);
-  const count = new Uint8Array(CELLS * CELLS);
+  count.fill(0);
   cellsFull = 0;
-  found.forEach((l, i) => {
-    // every cell whose square the light reaches (nearer lights first: a full cell keeps the ones nearest the camera)
-    const x0 = Math.max(0, Math.floor((l.x - RADIUS - ox) / CELL));
-    const x1 = Math.min(CELLS - 1, Math.floor((l.x + RADIUS - ox) / CELL));
-    const z0 = Math.max(0, Math.floor((l.z - RADIUS - oz) / CELL));
-    const z1 = Math.min(CELLS - 1, Math.floor((l.z + RADIUS - oz) / CELL));
+  lights.forEach((l, i) => {
+    // every cell whose square the light reaches (earlier lights first: a full cell keeps them)
+    const R = l.radius;
+    const x0 = Math.max(0, Math.floor((l.x - R - ox) / CELL));
+    const x1 = Math.min(CELLS - 1, Math.floor((l.x + R - ox) / CELL));
+    const z0 = Math.max(0, Math.floor((l.z - R - oz) / CELL));
+    const z1 = Math.min(CELLS - 1, Math.floor((l.z + R - oz) / CELL));
     for (let gz = z0; gz <= z1; gz++) {
       for (let gx = x0; gx <= x1; gx++) {
         const nx = Math.max(ox + gx * CELL, Math.min(l.x, ox + (gx + 1) * CELL));
         const nz = Math.max(oz + gz * CELL, Math.min(l.z, oz + (gz + 1) * CELL));
-        if (Math.hypot(l.x - nx, l.z - nz) > RADIUS) continue;
+        if (Math.hypot(l.x - nx, l.z - nz) > R) continue;
         const c = gz * CELLS + gx;
         const n = count[c] ?? 0;
         if (n >= PER_CELL) {
@@ -308,45 +338,65 @@ function pick(cx: number, cz: number): void {
     }
   });
   cellTex.needsUpdate = true;
+  pointUniforms.uOursPLN.value = lights.length;
 }
 
-/** Every frame, from our shadow pass hook (it has the camera). */
+const count = new Uint8Array(CELLS * CELLS);
+const frameLights: FrameLight[] = [];
+/** The first `staticCount` of this frame's lights are night lights (bloom draws halos for those only). */
+let staticCount = 0;
+let dynamicCount = 0;
+
+/**
+ * Every frame, from our shadow pass hook (it has the camera): the night lights (eased with the night) and the effect lights
+ * (effectLight.ts: moving, so the grid is built every frame).
+ */
 export function updatePointLights(camera: Vector3): void {
   const o = oursGraphics().effective();
   const f = fade.step(o.pointLights && night ? 1 : 0);
-  if (f < 0.01) {
+  const dynamic = o.effectLight ? effectLights(camera) : [];
+  frameLights.length = 0;
+  if (f >= 0.01) {
+    const t = performance.now();
+    if (t - lastPick > 200) {
+      lastPick = t;
+      pick(camera.x, camera.z);
+    }
+    const s = pointStrength(o.pointLevel) * f * BOOST;
+    const room = MAX_LIGHTS - Math.min(dynamic.length, MAX_LIGHTS / 4);
+    for (const l of found) {
+      if (frameLights.length >= room) break;
+      // full strength near the camera, smoothly gone at FADE_OUT (from the camera of this frame: no step when the set is picked again)
+      const d = Math.hypot(l.x - camera.x, l.z - camera.z);
+      const u = Math.min(1, Math.max(0, (d - FADE_IN) / (FADE_OUT - FADE_IN)));
+      const w = (1 - u * u * (3 - 2 * u)) * s;
+      frameLights.push({
+        x: l.x,
+        y: l.y,
+        z: l.z,
+        radius: RADIUS,
+        r: l.colour[0] * w,
+        g: l.colour[1] * w,
+        b: l.colour[2] * w,
+      });
+    }
+  }
+  staticCount = frameLights.length;
+  for (const l of dynamic) {
+    if (frameLights.length >= MAX_LIGHTS) break;
+    frameLights.push(l);
+  }
+  dynamicCount = frameLights.length - staticCount;
+  if (frameLights.length === 0) {
     pointUniforms.uOursPLN.value = 0;
     return;
   }
-  const t = performance.now();
-  if (t - lastPick > 200) {
-    lastPick = t;
-    pick(camera.x, camera.z);
-  }
-  const s = pointStrength(o.pointLevel) * f * BOOST;
-  const data = dataTex.image.data as Float32Array;
-  found.forEach((l, i) => {
-    // full strength near the camera, smoothly gone at FADE_OUT (from the camera of this frame: no step when the set is picked again)
-    const d = Math.hypot(l.x - camera.x, l.z - camera.z);
-    const u = Math.min(1, Math.max(0, (d - FADE_IN) / (FADE_OUT - FADE_IN)));
-    const w = 1 - u * u * (3 - 2 * u);
-    const p = i * 4;
-    data[p] = l.x;
-    data[p + 1] = l.y;
-    data[p + 2] = l.z;
-    data[p + 3] = RADIUS;
-    const q = (MAX_LIGHTS + i) * 4;
-    data[q] = l.colour[0] * s * w;
-    data[q + 1] = l.colour[1] * s * w;
-    data[q + 2] = l.colour[2] * s * w;
-  });
-  dataTex.needsUpdate = true;
-  pointUniforms.uOursPLN.value = found.length;
+  upload(frameLights, camera.x, camera.z);
 }
 
-/** For bloom's halos (bloom.ts): this frame's lights (data texture rows: position + reach, then colour x strength x fade). */
+/** For bloom's halos (bloom.ts): this frame's NIGHT lights (data texture rows: position + reach, then colour x strength x fade). */
 export function pointLightData(): { count: number; data: Float32Array } {
-  return { count: pointUniforms.uOursPLN.value, data: dataTex.image.data as Float32Array };
+  return { count: staticCount, data: dataTex.image.data as Float32Array };
 }
 
 /** Probe. */
@@ -355,6 +405,7 @@ export function pointDebug(): {
   on: number;
   nearby: number;
   cellsFull: number;
+  effects: number;
   lights: number[][];
 } {
   return {
@@ -362,6 +413,7 @@ export function pointDebug(): {
     on: pointUniforms.uOursPLN.value,
     nearby: picked,
     cellsFull,
+    effects: dynamicCount,
     lights: found
       .slice(0, 12)
       .map((l) => [l.x, -l.z, l.y, l.d].map((v) => Math.round(v * 10) / 10)),

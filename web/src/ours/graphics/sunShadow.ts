@@ -15,6 +15,7 @@
 // Needs a shadow-map setting (Video -> Shadow High or Middle). Hook: one line in upstream's `shadowMap` pass (`WorldRenderer`, ours:).
 
 import { updatePointLights } from './pointLights';
+import { setEffectRenderer } from './effectLight';
 import { viewPasses } from './viewPasses';
 import {
   type Material,
@@ -433,7 +434,8 @@ export function setCasterUniform(u: unknown): void {
 
 /** The `shadowMap` pass of upstream (`WorldRenderer`): ours runs right after his. */
 export function oursShadowPass(ctx: PassContext): void {
-  updatePointLights(ctx.camera.position); // night lights (pointLights.ts) follow the camera
+  setEffectRenderer(ctx.device.renderer); // effect light reads its colours with it (effectLight.ts)
+  updatePointLights(ctx.camera.position); // night lights and effect lights (pointLights.ts) follow the camera
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)
   sun.render(ctx);
 }

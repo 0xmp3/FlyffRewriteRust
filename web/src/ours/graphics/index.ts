@@ -6,6 +6,7 @@
 //
 // Installed by ONE line in `features/options/optionsModule.ts` (marked `ours:`). Probe: `window.__flyffDebug.ours.graphics`.
 
+import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
@@ -53,6 +54,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sun: sunDebug(),
           light: lightDebug(),
           points: pointDebug(),
+          effectLight: effectLightDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),
           bloom: bloomDebug(),
