@@ -26,7 +26,7 @@
 //   * light objects (`ObjectMeta.light`) draw only at night (the group moves to the hidden layer by day).
 
 import { registerStatics } from '../../ours/agent/statics'; // ours: the agent harness
-import { shadowCullMargin } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
+import { shadowKeeps } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import {
   InstancedBufferGeometry,
   Matrix4,
@@ -916,15 +916,12 @@ export class StaticObjects {
         }
         // frustum test of the bounding sphere (the plane normals point inwards)
         let inside = true;
-        if (this.frustumCulling) {
+        // ours: an object inside our shadow map's light box keeps casting whether the camera sees it or not (ours/graphics/sunShadow.ts)
+        if (this.frustumCulling && !shadowKeeps(o.cx, o.cz, o.r)) {
           for (let i = 0; i < 6; i++) {
             const p = planes[i];
             if (!p) continue;
-            // ours: + shadowCullMargin(): objects just off-screen keep casting into our shadow map (0 = upstream's test)
-            if (
-              p.normal.x * o.cx + p.normal.y * o.cy + p.normal.z * o.cz + p.constant <
-              -(o.r + shadowCullMargin())
-            ) {
+            if (p.normal.x * o.cx + p.normal.y * o.cy + p.normal.z * o.cz + p.constant < -o.r) {
               inside = false;
               break;
             }

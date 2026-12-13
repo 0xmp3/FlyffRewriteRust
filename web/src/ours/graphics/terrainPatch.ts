@@ -51,6 +51,9 @@ out float vOursShare;
 uniform mat4 uOursSunMatrix; // ours: our own shadow map
 uniform vec3 uOursSunDir;
 uniform float uOursSunTexel;
+uniform mat4 uOursSunMatrixN;
+uniform float uOursSunTexelN;
+out vec3 vOursSunN;
 out vec3 vOursSun;
 `,
   },
@@ -72,8 +75,9 @@ out vec3 vOursSun;
     vec3 oursN = normalize(mat3(modelMatrix) * normal);
     float oursGraze = 1.0 - abs(dot(oursN, -uOursSunDir));
     vec4 oursW = modelMatrix * vec4(position, 1.0);
-    oursW.xyz += oursN * uOursSunTexel * (0.5 + 2.0 * oursGraze);
-    vOursSun = (uOursSunMatrix * oursW).xyz;
+    vec3 oursPush = oursN * (0.5 + 2.0 * oursGraze);
+    vOursSun = (uOursSunMatrix * vec4(oursW.xyz + oursPush * uOursSunTexel, 1.0)).xyz;
+    vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
   }
 `,
   },
@@ -89,6 +93,7 @@ uniform float uOursSkyLight; // ours: sky lighting, 0 = off
 in vec3 vOursHemi;
 in float vOursShare;
 in vec3 vOursSun;
+in vec3 vOursSunN;
 ${SUN_FRAGMENT_GLSL}
 `,
   },
@@ -117,7 +122,7 @@ ${SUN_FRAGMENT_GLSL}
     S *= mix(vec3(1.0), vOursHemi, max(vOursShare, oursLmShade));
   }
   // ours: our own shadow map, the shadowed ground keeps (darkness of the way to) its ambient share
-  if (uOursSunOn > 0.5) S *= mix(1.0, mix(1.0, vOursShare, uOursSunDark), 1.0 - oursSunVisible(vOursSun));
+  if (uOursSunOn > 0.5) S *= mix(1.0, mix(1.0, vOursShare, uOursSunDark), 1.0 - oursSunVisible2(vOursSunN, vOursSun));
 `,
   },
   // step 4, soft shadows (softShadow.ts)

@@ -39,9 +39,14 @@ import { LAYER } from '../../render/layers';
 import { EasedDirection, EasedValue } from './ease';
 import { oursGraphics } from './store';
 
-/** Map size in texels and the half-width of the box around the player in metres (3072 / 112 m = 3.6 cm per texel; 36 MB of depth). */
-export const SUN_MAP_SIZE = 3072;
+/**
+ * Two cascades (L2, 2026-12-14: the user saw blocky shadows up close): a NEAR map over 32 x 32 m around the player at 1.6 cm per texel
+ * and a FAR map over 112 x 112 m at 5.5 cm. Receivers take the near map wherever it covers them and blend into the far one at its edge.
+ * 2 x 16 MB of depth (one 3072 map was 36 MB).
+ */
+export const SUN_MAP_SIZE = 2048;
 export const SUN_RANGE = 56;
+export const SUN_NEAR_RANGE = 16;
 /** Distance of the light camera from the box centre and its depth range (metres). */
 const LIGHT_DISTANCE = 150;
 const LIGHT_FAR = 320;
@@ -130,6 +135,10 @@ export const sunUniforms = {
   uOursHisShadow: { value: 1 },
   uOursSunMatrix: { value: new Matrix4() },
   uOursSunMap: { value: white as Texture },
+  /** The near cascade (its own matrix, map and texel). */
+  uOursSunMatrixN: { value: new Matrix4() },
+  uOursSunMapN: { value: white as Texture },
+  uOursSunTexelN: { value: (2 * SUN_NEAR_RANGE) / SUN_MAP_SIZE },
   /** One texel in map uv, times the filter spacing (1.5 texels, 3 with "Soft shadows"). */
   uOursSunStep: { value: 1 / SUN_MAP_SIZE },
   /** The direction the light travels (three.js) and one texel's width in metres: the receivers' normal offset against acne. */
@@ -146,30 +155,18 @@ export function sunDarkness(level: number): number {
 
 const BIAS_MATRIX = new Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
-class SunShadow {
-  readonly camera = new OrthographicCamera(
-    -SUN_RANGE,
-    SUN_RANGE,
-    SUN_RANGE,
-    -SUN_RANGE,
-    1,
-    LIGHT_FAR,
-  );
+/** One cascade: an orthographic light camera of half-width `range` around the box centre, texel-snapped, and its depth target. */
+class Cascade {
+  readonly camera: OrthographicCamera;
   target: WebGLRenderTarget | null = null;
-  calls = 0;
-  ran = false;
-  strength = 1;
-  private readonly eased = new EasedDirection();
-  private lastBody = 'sun';
-  private handoverUntil = 0;
-  private readonly easedStrength = new EasedValue();
-  private readonly tmpDir: [number, number, number] = [0, -1, 0];
-  body: 'sun' | 'moon' | 'world' = 'sun';
-  private readonly dir = new Vector3();
-  private readonly center = new Vector3();
   private readonly tmp = new Matrix4();
+  private readonly c = new Vector3();
 
-  private ensureTarget(): WebGLRenderTarget {
+  constructor(readonly range: number) {
+    this.camera = new OrthographicCamera(-range, range, range, -range, 1, LIGHT_FAR);
+  }
+
+  ensureTarget(): WebGLRenderTarget {
     if (!this.target) {
       const depth = new DepthTexture(SUN_MAP_SIZE, SUN_MAP_SIZE, UnsignedIntType);
       depth.minFilter = NearestFilter;
@@ -189,6 +186,76 @@ class SunShadow {
     this.target?.depthTexture?.dispose();
     this.target?.dispose();
     this.target = null;
+  }
+
+  /** Aims the camera along `dir` at `center`, snapped to whole texels so the shadows do not crawl as the player moves. */
+  aim(center: Vector3, dir: Vector3): void {
+    const cam = this.camera;
+    cam.position.copy(center).addScaledVector(dir, -LIGHT_DISTANCE);
+    cam.up.set(0, 1, 0);
+    if (Math.abs(dir.y) > 0.99) cam.up.set(0, 0, 1);
+    cam.lookAt(center);
+    cam.updateMatrixWorld(true);
+    const texel = (2 * this.range) / SUN_MAP_SIZE;
+    const local = this.c.copy(center).applyMatrix4(this.tmp.copy(cam.matrixWorld).invert());
+    const sx = Math.round(local.x / texel) * texel - local.x;
+    const sy = Math.round(local.y / texel) * texel - local.y;
+    cam.left = -this.range + sx;
+    cam.right = this.range + sx;
+    cam.top = this.range + sy;
+    cam.bottom = -this.range + sy;
+    cam.updateProjectionMatrix();
+  }
+
+  /** Draws the casters into the depth target. */
+  draw(ctx: PassContext): WebGLRenderTarget {
+    const target = this.ensureTarget();
+    const renderer = ctx.device.renderer;
+    renderer.setRenderTarget(target);
+    renderer.clear(true, true, false);
+    ctx.device.renderTo(
+      target,
+      ctx.scene,
+      this.camera,
+      debugLayers ?? [LAYER.opaque, LAYER.casterMover],
+    );
+    return target;
+  }
+
+  /** World (three.js) -> map uv and depth. */
+  matrix(out: Matrix4): Matrix4 {
+    return out
+      .copy(BIAS_MATRIX)
+      .multiply(this.camera.projectionMatrix)
+      .multiply(this.camera.matrixWorldInverse);
+  }
+}
+
+class SunShadow {
+  readonly far = new Cascade(SUN_RANGE);
+  readonly near = new Cascade(SUN_NEAR_RANGE);
+  /** The far cascade's camera (probe, the snapshot). */
+  get camera(): OrthographicCamera {
+    return this.far.camera;
+  }
+  get target(): WebGLRenderTarget | null {
+    return this.far.target;
+  }
+  calls = 0;
+  ran = false;
+  strength = 1;
+  private readonly eased = new EasedDirection();
+  private lastBody = 'sun';
+  private handoverUntil = 0;
+  private readonly easedStrength = new EasedValue();
+  private readonly tmpDir: [number, number, number] = [0, -1, 0];
+  body: 'sun' | 'moon' | 'world' = 'sun';
+  private readonly dir = new Vector3();
+  readonly center = new Vector3();
+
+  release(): void {
+    this.far.release();
+    this.near.release();
   }
 
   render(ctx: PassContext): void {
@@ -213,6 +280,7 @@ class SunShadow {
       sunUniforms.uOursSunOn.value = 0;
       sunUniforms.uOursHisShadow.value = 1;
       sunUniforms.uOursSunMap.value = white;
+      sunUniforms.uOursSunMapN.value = white;
       if (!o.sunShadows) this.release();
       return;
     }
@@ -240,49 +308,34 @@ class SunShadow {
     this.dir.set(e[0], e[1], e[2]);
     strength = this.easedStrength.step(strength);
     this.strength = strength;
-    // the box centre: the player's feet (LH -> three: z mirrored), snapped to whole texels in light space
+    // the box centre: the player's feet (LH -> three: z mirrored)
     this.center.set(player[0], player[1], -player[2]);
-    const cam = this.camera;
-    cam.position.copy(this.center).addScaledVector(this.dir, -LIGHT_DISTANCE);
-    cam.up.set(0, 1, 0);
-    if (Math.abs(this.dir.y) > 0.99) cam.up.set(0, 0, 1);
-    cam.lookAt(this.center);
-    cam.updateMatrixWorld(true);
-    const texel = (2 * SUN_RANGE) / SUN_MAP_SIZE;
-    const inv = this.tmp.copy(cam.matrixWorld).invert();
-    const c = this.center.clone().applyMatrix4(inv);
-    const sx = Math.round(c.x / texel) * texel - c.x;
-    const sy = Math.round(c.y / texel) * texel - c.y;
-    cam.left = -SUN_RANGE + sx;
-    cam.right = SUN_RANGE + sx;
-    cam.top = SUN_RANGE + sy;
-    cam.bottom = -SUN_RANGE + sy;
-    cam.updateProjectionMatrix();
+    this.far.aim(this.center, this.dir);
+    this.near.aim(this.center, this.dir);
 
-    const target = this.ensureTarget();
     const renderer = ctx.device.renderer;
     const before = ctx.device.callsSoFar;
-    // the map must not be sampled while it is drawn into (a feedback loop): the white stand-in meanwhile
+    // the maps must not be sampled while they are drawn into (a feedback loop): the white stand-ins meanwhile
     sunUniforms.uOursSunMap.value = white;
+    sunUniforms.uOursSunMapN.value = white;
     sunUniforms.uOursSunOn.value = 0;
     const casterU = caster;
     if (casterU) casterU.value = 1;
     setCasterOffset(true);
+    let farTarget: WebGLRenderTarget;
+    let nearTarget: WebGLRenderTarget;
     try {
-      renderer.setRenderTarget(target);
-      renderer.clear(true, true, false);
-      ctx.device.renderTo(target, ctx.scene, cam, debugLayers ?? [LAYER.opaque, LAYER.casterMover]);
+      farTarget = this.far.draw(ctx);
+      nearTarget = this.near.draw(ctx);
     } finally {
       if (casterU) casterU.value = 0;
       setCasterOffset(false);
     }
     this.calls = ctx.device.callsSoFar - before;
-    // world (three.js) -> map uv and depth
-    sunUniforms.uOursSunMatrix.value
-      .copy(BIAS_MATRIX)
-      .multiply(cam.projectionMatrix)
-      .multiply(cam.matrixWorldInverse);
-    sunUniforms.uOursSunMap.value = target.depthTexture ?? white;
+    this.far.matrix(sunUniforms.uOursSunMatrix.value);
+    this.near.matrix(sunUniforms.uOursSunMatrixN.value);
+    sunUniforms.uOursSunMap.value = farTarget.depthTexture ?? white;
+    sunUniforms.uOursSunMapN.value = nearTarget.depthTexture ?? white;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 3 : 1.5) / SUN_MAP_SIZE;
     sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength;
     sunUniforms.uOursSunDir.value.copy(this.dir);
@@ -290,7 +343,7 @@ class SunShadow {
     sunUniforms.uOursHisShadow.value = 0;
     this.ran = true;
     recordSun({ hour: clockHour, body: this.body, strength, ran: true, why: '', dirY: this.dir.y });
-    if (snapshotWanted) snapshot(renderer, target);
+    if (snapshotWanted) snapshot(renderer, farTarget);
   }
 }
 
@@ -400,18 +453,16 @@ export function sunDebug(): {
 
 /** The receivers' GLSL (fragment): visibility of a point in map space, 3 x 3 filtered, faded out at the map's border. */
 export const SUN_FRAGMENT_GLSL = /* glsl */ `
-// ours: our own shadow map (ours/graphics/sunShadow.ts)
+// ours: our own shadow map (ours/graphics/sunShadow.ts): a far cascade and a near one
 uniform float uOursSunOn;
 uniform sampler2D uOursSunMap;
+uniform sampler2D uOursSunMapN;
 uniform float uOursSunStep;
 uniform float uOursSunDark;
-float oursSunVisible(vec3 p) {
-  if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
-  // about 13 cm along the light (the depth range is 319 m): enough against acne on surfaces facing the sun, small enough that feet keep
-  // their shadow
+// bilinear PCF of one map: 4 x 4 comparisons around the point weighted by its position inside the texel (no blocky edge); uOursSunStep
+// spaces them (1.5 texels, 3 with "Soft shadows"); about 13 cm of depth bias (the depth range is 319 m)
+float oursSunMapVisible(sampler2D map, vec3 p) {
   float z = p.z - 0.0004;
-  // bilinear PCF: 4 x 4 comparisons around the point, weighted by its position inside the texel (no blocky edge); uOursSunStep spaces
-  // them (1 texel, 2 with "Soft shadows")
   float size = ${String(SUN_MAP_SIZE)}.0;
   vec2 tc = p.xy * size - 0.5;
   vec2 f = fract(tc);
@@ -421,24 +472,39 @@ float oursSunVisible(vec3 p) {
     float wy = j == -1 ? 1.0 - f.y : (j == 2 ? f.y : 1.0);
     for (int i = -1; i <= 2; i++) {
       float wx = i == -1 ? 1.0 - f.x : (i == 2 ? f.x : 1.0);
-      float d = texture(uOursSunMap, base + vec2(float(i), float(j)) * uOursSunStep).r;
+      float d = texture(map, base + vec2(float(i), float(j)) * uOursSunStep).r;
       s += (z > d ? 0.0 : 1.0) * wx * wy;
     }
   }
-  float e = min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
-  return mix(1.0, s / 9.0, smoothstep(0.0, 0.15, e));
+  return s / 9.0;
+}
+float oursEdge(vec3 p) {
+  return min(min(p.x, 1.0 - p.x), min(p.y, 1.0 - p.y));
+}
+// near where it covers the point, blended into far at its edge; far faded out at its own border
+float oursSunVisible2(vec3 pNear, vec3 pFar) {
+  float eF = oursEdge(pFar);
+  float vis = 1.0;
+  if (eF > 0.0 && pFar.z < 1.0) vis = mix(1.0, oursSunMapVisible(uOursSunMap, pFar), smoothstep(0.0, 0.15, eF));
+  float eN = oursEdge(pNear);
+  if (eN > 0.0 && pNear.z < 1.0) vis = mix(vis, oursSunMapVisible(uOursSunMapN, pNear), smoothstep(0.0, 0.12, eN));
+  return vis;
 }
 `;
 
 /**
- * `StaticObjects` compaction: how far (metres) beyond the camera's frustum an object is still drawn, so that objects just off-screen
- * keep casting into our map (no shadow pop-in when the camera turns). 0 while our shadows are off: upstream's test exactly.
+ * `StaticObjects` compaction: `true` when an object (bounding sphere, three.js space) lies inside our shadow map's light box around the
+ * player, so it is kept (and casts) even where the camera does not look: no shadow pop-in when the camera turns. The box is the far
+ * cascade's (half-width SUN_RANGE, any rotation: the circle through its corners). Always `false` while our shadows are off: upstream's
+ * camera test exactly. Replaces the 25 m camera margin of 7f09919.
  */
-export function shadowCullMargin(): number {
-  return oursGraphics().effective().sunShadows ? SHADOW_CULL_MARGIN : 0;
+export function shadowKeeps(cx: number, cz: number, r: number): boolean {
+  if (!sun.ran || !oursGraphics().effective().sunShadows) return false;
+  const reach = SUN_RANGE * Math.SQRT2 + r;
+  const dx = cx - sun.center.x;
+  const dz = cz - sun.center.z;
+  return dx * dx + dz * dz <= reach * reach;
 }
-/** A 15 m tree at the steepest tilt (58 degrees) throws its shadow ~24 m: 25 m covers it. */
-export const SHADOW_CULL_MARGIN = 25;
 
 // ---- the casters' depth offset ------------------------------------------------------------------------------------------------------
 //

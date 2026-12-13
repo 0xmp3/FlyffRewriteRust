@@ -179,6 +179,9 @@ uniform vec3 uOursGroundTint;
 uniform mat4 uOursSunMatrix;
 uniform vec3 uOursSunDir;
 uniform float uOursSunTexel;
+uniform mat4 uOursSunMatrixN;
+uniform float uOursSunTexelN;
+out vec3 vOursSunN;
 out vec3 vOursSun;
 out float vOursAmbR;
 vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
@@ -248,8 +251,9 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     vec3 oursN = normalize(mat3(modelMatrix) * nrm);
     float oursGraze = 1.0 - abs(dot(oursN, -uOursSunDir));
     vec4 oursW = modelMatrix * vec4(pos, 1.0);
-    oursW.xyz += oursN * uOursSunTexel * (0.5 + 2.0 * oursGraze);
-    vOursSun = (uOursSunMatrix * oursW).xyz;
+    vec3 oursPush = oursN * (0.5 + 2.0 * oursGraze);
+    vOursSun = (uOursSunMatrix * vec4(oursW.xyz + oursPush * uOursSunTexel, 1.0)).xyz;
+    vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
   }
 #endif
 `,
@@ -262,6 +266,7 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     text: `#ifndef UNLIT
 ${SUN_FRAGMENT_GLSL}
 in vec3 vOursSun;
+in vec3 vOursSunN;
 in float vOursAmbR;
 #endif
 `,
@@ -273,7 +278,7 @@ in float vOursAmbR;
     mode: 'before',
     text: `#ifndef UNLIT
   // ours: our own shadow map, a shadowed surface keeps (darkness of the way to) its ambient light only
-  if (uOursSunOn > 0.5) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunDark), 1.0 - oursSunVisible(vOursSun));
+  if (uOursSunOn > 0.5) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunDark), 1.0 - oursSunVisible2(vOursSunN, vOursSun));
 #endif
 `,
   },
