@@ -39,6 +39,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   oneSun: true,
   pixelLight: true,
   pointLights: true,
+  ambientOcclusion: true,
   smoothSun: true,
 };
 
@@ -262,6 +263,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- L4 (ambientOcclusion.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.ambientOcclusion',
+      label: T('Ambient occlusion'),
+      tooltip: T(
+        'Corners, the foot of walls and the ground under things get a little darker, where less sky light reaches.',
+      ),
+      source: oursSource('ambientOcclusion'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.aoLevel',
+      label: T('Ambient occlusion strength'),
+      tooltip: T('How dark the occluded places get.'),
+      source: oursSource('aoLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- L3b' (pointLights.ts)
     {
       kind: 'check',
@@ -374,7 +401,11 @@ const SECTIONS: readonly {
       'skyLevel',
     ],
   },
-  { id: 'shadows', title: 'Shadows', ids: ['sunShadows', 'sunLevel', 'softShadows'] },
+  {
+    id: 'shadows',
+    title: 'Shadows',
+    ids: ['sunShadows', 'sunLevel', 'softShadows', 'ambientOcclusion', 'aoLevel'],
+  },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

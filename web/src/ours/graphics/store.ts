@@ -60,6 +60,9 @@ export const FIELDS = {
   // L3b' (pointLights.ts): night lights, the glowing windows and lamps light their surroundings
   pointLights: { default: false, check: isBool },
   pointLevel: { default: 5, check: isLevel },
+  // L4 (ambientOcclusion.ts): ambient occlusion, subtle
+  ambientOcclusion: { default: false, check: isBool },
+  aoLevel: { default: 5, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

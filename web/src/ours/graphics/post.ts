@@ -32,6 +32,7 @@ import { updateTerrainUniforms } from './terrainPatch';
 import { updateSkyUniforms } from './skyLight';
 import { updateShadowUniforms } from './softShadow';
 import { updatePixelUniforms } from './pixelLight';
+import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -88,6 +89,21 @@ void main() {
 
 class Post {
   private target: WebGLRenderTarget | null = null;
+  /** The frame after the ambient occlusion (FXAA reads it when both are on). */
+  private aoTarget: WebGLRenderTarget | null = null;
+  private readonly aoComposite = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: AO_COMPOSITE_FRAGMENT,
+    uniforms: {
+      uScene: { value: null },
+      uAo: { value: null },
+      uSize: { value: new Vector2(1, 1) },
+      uStrength: { value: 0 },
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
   private readonly scene = new Scene();
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly fxaa = new RawShaderMaterial({
@@ -106,38 +122,62 @@ class Post {
   }
 
   private ensureTarget(w: number, h: number): WebGLRenderTarget {
-    if (!this.target) {
-      this.target = new WebGLRenderTarget(w, h, {
-        format: RGBAFormat,
-        type: UnsignedByteType,
-        minFilter: NearestFilter,
-        magFilter: NearestFilter,
-        depthBuffer: false,
-        stencilBuffer: false,
-        generateMipmaps: false,
-      });
-      this.target.texture.colorSpace = NoColorSpace;
-    } else if (this.target.width !== w || this.target.height !== h) {
-      this.target.setSize(w, h);
-    }
+    this.target = sized(this.target, w, h);
     return this.target;
   }
 
   process(src: WebGLRenderTarget): Texture | null {
     const o = oursGraphics().effective();
-    if (!o.fxaa) {
-      answer(null, this.renderer, src);
-      return null;
+    let tex: Texture = src.texture;
+    let last: WebGLRenderTarget | null = null;
+    // L4: ambient occlusion (ambientOcclusion.ts) first, on the frame as upstream drew it
+    const ao = aoResult(this.renderer);
+    if (ao) {
+      this.aoTarget = sized(this.aoTarget, src.width, src.height);
+      const u = this.aoComposite.uniforms;
+      if (u['uScene']) u['uScene'].value = tex;
+      if (u['uAo']) u['uAo'].value = ao.texture;
+      (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
+      if (u['uStrength']) u['uStrength'].value = ao.strength;
+      this.quad.material = this.aoComposite;
+      this.renderer.setRenderTarget(this.aoTarget);
+      this.renderer.render(this.scene, this.camera);
+      tex = this.aoTarget.texture;
+      last = this.aoTarget;
     }
-    const out = this.ensureTarget(src.width, src.height);
-    const u = this.fxaa.uniforms;
-    if (u['uScene']) u['uScene'].value = src.texture;
-    (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
-    this.renderer.setRenderTarget(out);
-    this.renderer.render(this.scene, this.camera);
-    answer(out, this.renderer, src);
-    return out.texture;
+    if (o.fxaa) {
+      const out = this.ensureTarget(src.width, src.height);
+      const u = this.fxaa.uniforms;
+      if (u['uScene']) u['uScene'].value = tex;
+      (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
+      this.quad.material = this.fxaa;
+      this.renderer.setRenderTarget(out);
+      this.renderer.render(this.scene, this.camera);
+      tex = out.texture;
+      last = out;
+    }
+    answer(last, this.renderer, src);
+    return last ? tex : null;
   }
+}
+
+/** A colour target of the frame's size (made, or resized). */
+function sized(t: WebGLRenderTarget | null, w: number, h: number): WebGLRenderTarget {
+  if (!t) {
+    t = new WebGLRenderTarget(w, h, {
+      format: RGBAFormat,
+      type: UnsignedByteType,
+      minFilter: NearestFilter,
+      magFilter: NearestFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+    });
+    t.texture.colorSpace = NoColorSpace;
+  } else if (t.width !== w || t.height !== h) {
+    t.setSize(w, h);
+  }
+  return t;
 }
 
 const posts = new WeakMap<WebGLRenderer, Post>();
@@ -209,7 +249,8 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
   updatePixelUniforms(); // and the per-pixel light (L3b)
   let post = posts.get(renderer);
   if (!post) {
-    if (!oursGraphics().effective().fxaa) {
+    const o = oursGraphics().effective();
+    if (!o.fxaa && !o.ambientOcclusion) {
       answer(null, renderer, src);
       return null; // nothing allocated until something is on
     }

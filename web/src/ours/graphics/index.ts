@@ -15,6 +15,7 @@ import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
 import { lightDebug } from './smoothSun';
 import { pointDebug, pointModels, pointTune } from './pointLights';
+import { aoDebug } from './ambientOcclusion';
 import { setSunDebugLayers, sunDebug, sunLog, sunMapSnapshot } from './sunShadow';
 import { peek, type PeekRegion, type PeekResult } from './post';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
@@ -45,6 +46,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sun: sunDebug(),
           light: lightDebug(),
           points: pointDebug(),
+          ao: aoDebug(),
           gate: store.gate(),
           stored: { ...store.stored() },
           effective: { ...store.effective() },
