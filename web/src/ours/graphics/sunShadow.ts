@@ -53,6 +53,54 @@ const MAX_TILT = (65 * Math.PI) / 180;
 /** The compass direction when the sun is (almost) straight overhead: the original's shadow camera, travel (-0.5, -0.5) in three.js. */
 const FALLBACK_H: readonly [number, number] = [-Math.SQRT1_2, -Math.SQRT1_2];
 
+// ---- our own sun and moon (outdoor worlds) ------------------------------------------------------------------------------------------
+//
+// Upstream's light direction is the original's sun angle, a piecewise formula that jumps at 7:00, 18:00 and 20:00 (KEEP-QUIRK in
+// `render/env/sunMoon.ts`): shadows that follow it switch direction at once. Ours follow a body of our own on a smooth path instead:
+// the sun is up from SUN_RISE to SUN_SET, the moon the rest of the day; each rises in the east, stands highest at the middle of its
+// span and sets in the west, and its shadows fade in after it rises and out before it sets, so the handover happens unseen. Moon
+// shadows are weaker. Model lighting stays upstream's (only the shadows follow ours).
+
+/** Game hours (fractional): the sun's span; the moon has the rest. */
+export const SUN_RISE = 6;
+export const SUN_SET = 20;
+/** The highest a body stands, from the horizon (radians): 55 degrees, the original's shadow camera's slant at noon. */
+const MAX_ELEVATION = (55 * Math.PI) / 180;
+/** Part of a span over which the shadows fade in after rising and out before setting. */
+const FADE = 0.08;
+const MOON_STRENGTH = 0.55;
+
+/** Where our sun or moon stands at game time `h` (0..24): the direction its light travels (three.js) and the shadows' strength. */
+export function celestialLight(
+  h: number,
+  out: Vector3,
+): { strength: number; body: 'sun' | 'moon' } {
+  const t = ((h % 24) + 24) % 24;
+  const day = t >= SUN_RISE && t < SUN_SET;
+  const span = day ? SUN_SET - SUN_RISE : 24 - (SUN_SET - SUN_RISE);
+  const since = day ? t - SUN_RISE : (t - SUN_SET + 24) % 24;
+  const p = since / span; // 0 rising .. 1 setting
+  const elevation = Math.max(0.12, Math.sin(p * Math.PI) * MAX_ELEVATION);
+  // the body's compass position: east (+x) through south (+z) to west (-x); the light travels away from it
+  const az = p * Math.PI;
+  const cosE = Math.cos(elevation);
+  out.set(-Math.cos(az) * cosE, -Math.sin(elevation), -Math.sin(az) * cosE * 0.6).normalize();
+  const fade = smooth(0, FADE, p) * smooth(1, 1 - FADE, p);
+  return { strength: fade * (day ? 1 : MOON_STRENGTH), body: day ? 'sun' : 'moon' };
+}
+
+function smooth(e0: number, e1: number, x: number): number {
+  const k = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return k * k * (3 - 2 * k);
+}
+
+let clockHour: number | null = null;
+
+/** From `skyLight.oursEnvironment`: the game time of an outdoor frame (`null` indoors and in a continent's own light). */
+export function setSunClock(hour: number | null): void {
+  clockHour = hour;
+}
+
 /** The direction the light travels (three.js), from the environment's: its compass direction, the tilt clamped. */
 export function shadowDirection(d: readonly [number, number, number], out: Vector3): Vector3 {
   const h = Math.hypot(d[0], d[2]);
@@ -98,6 +146,8 @@ class SunShadow {
   target: WebGLRenderTarget | null = null;
   calls = 0;
   ran = false;
+  strength = 1;
+  body: 'sun' | 'moon' | 'world' = 'sun';
   private readonly dir = new Vector3();
   private readonly center = new Vector3();
   private readonly tmp = new Matrix4();
@@ -139,7 +189,16 @@ class SunShadow {
       return;
     }
     // the light's direction (three.js space): the sun's compass direction, tilted between MIN_TILT and MAX_TILT from vertical
-    shadowDirection(d, this.dir);
+    let strength = 1;
+    if (clockHour !== null) {
+      const c = celestialLight(clockHour, this.dir);
+      strength = c.strength;
+      this.body = c.body;
+    } else {
+      shadowDirection(d, this.dir);
+      this.body = 'world';
+    }
+    this.strength = strength;
     // the box centre: the player's feet (LH -> three: z mirrored), snapped to whole texels in light space
     this.center.set(player[0], player[1], -player[2]);
     const cam = this.camera;
@@ -182,7 +241,7 @@ class SunShadow {
       .multiply(cam.matrixWorldInverse);
     sunUniforms.uOursSunMap.value = target.depthTexture ?? white;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 2 : 1) / SUN_MAP_SIZE;
-    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel);
+    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength;
     sunUniforms.uOursSunOn.value = 1;
     sunUniforms.uOursHisShadow.value = 0;
     this.ran = true;
@@ -280,9 +339,13 @@ export function sunDebug(): {
   dir: number[];
   dark: number;
   step: number;
+  body: string;
+  strength: number;
 } {
   return {
     ran: sun.ran,
+    body: sun.body,
+    strength: sun.strength,
     calls: sun.calls,
     dir: sun.camera.getWorldDirection(new Vector3()).toArray(),
     dark: sunUniforms.uOursSunDark.value,

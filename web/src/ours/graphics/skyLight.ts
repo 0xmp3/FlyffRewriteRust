@@ -16,6 +16,7 @@ import { Vector3 } from 'three';
 import type { EnvironmentState } from '../../render/env/environment';
 import type { SkyKind, SkyLayers } from '../../render/sky/schedule';
 import { setShadowAmbient } from './softShadow';
+import { setSunClock } from './sunShadow';
 import { oursGraphics } from './store';
 
 type RGB = readonly [number, number, number];
@@ -79,6 +80,7 @@ let last: { sky: SkyLayers; outdoor: boolean } | null = null;
 export function oursEnvironment(state: EnvironmentState | null): void {
   last = state ? { sky: state.sky, outdoor: state.lightCase === 3 } : null;
   if (state) setShadowAmbient(state.amb);
+  setSunClock(state?.lightCase === 3 ? state.hour + state.min / 60 + state.sec / 3600 : null);
 }
 
 /** Called every frame from our post stage: the uniforms for the next frame. */
