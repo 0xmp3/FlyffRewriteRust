@@ -412,13 +412,10 @@ float oursSunVisible(vec3 p) {
   float z = p.z - 0.0004;
   // bilinear PCF: 4 x 4 comparisons around the point, weighted by its position inside the texel (no blocky edge); uOursSunStep spaces
   // them (1 texel, 2 with "Soft shadows")
-  // the taps sit on a lattice of uOursSunStep (1.5 or 3 texels): the bilinear weights are taken on that same lattice, else they step at
-  // every texel boundary (the blocky gradient the user saw, 2026-12-14)
   float size = ${String(SUN_MAP_SIZE)}.0;
-  float sp = uOursSunStep * size;
-  vec2 tc = p.xy * size / sp - 0.5;
+  vec2 tc = p.xy * size - 0.5;
   vec2 f = fract(tc);
-  vec2 base = (floor(tc) + 0.5) * sp / size;
+  vec2 base = (floor(tc) + 0.5) / size;
   float s = 0.0;
   for (int j = -1; j <= 2; j++) {
     float wy = j == -1 ? 1.0 - f.y : (j == 2 ? f.y : 1.0);
