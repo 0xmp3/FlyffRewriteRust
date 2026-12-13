@@ -7,6 +7,7 @@
 // `tick(steps)`.
 
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
+import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
 import type { Scene } from 'three';
 import { Prio } from '../../workers/priority';
 import type { RenderCamera } from '../camera';
@@ -253,7 +254,7 @@ export class WorldScene {
       this.trim(frame.nowMs);
     }
     oursEnvironment(state); // ours: sky lighting reads the frame's sky (ours/graphics/skyLight.ts)
-    return state ? toEnvLight(state) : null;
+    return state ? oursEnvLight(state, toEnvLight(state)) : null; // ours: a smooth sun for the lighting (ours/graphics/smoothSun.ts)
   }
 
   // ---- render-env (doc 41 §8.6, task render-env)

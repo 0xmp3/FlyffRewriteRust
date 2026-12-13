@@ -36,6 +36,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   skyLight: true,
   softShadows: true,
   sunShadows: true,
+  smoothSun: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
@@ -198,6 +199,19 @@ export function featureControls(): OptionControl[] {
       toStep: (value) => value,
       enabled: () => oursGraphics().stored().sunShadows,
       default: 7,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- step 4d (smoothSun.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.smoothSun',
+      label: T('Smooth sun movement'),
+      tooltip: T(
+        'The light turns gradually at 7:00, 18:00 and 20:00 instead of jumping (the original jumps there).',
+      ),
+      source: oursSource('smoothSun'),
+      default: false,
       persist: 'none',
       apply: 'live',
     },
