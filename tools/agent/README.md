@@ -33,6 +33,12 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `around [--r 25] [--grep re] [--at x,z]` | The entities and the **static objects** (bridge `prbr`, lamp `prla`, sign `prsi`... by model file) around, nearest first |
 | `walkto <x> <z>` / `walk <name>` | Walks like a ground click (no GM), in legs; explores around obstacles. Slow (minutes): for "does walking work", not travel |
 | `revive` | Back to life at the Lodestar (the Revive window's button) |
+| `set <k=v,...>` | Our graphics upgrades by key (`sunShadows=on,sunLevel=7`) and upstream options by path (`render.shadow=0`) |
+| `time <h[:mm]>` / `time off` | The game clock (upstream's test hook) / back to the server's |
+| `cam <yaw> <pitch> <dist>` / `cam off` | The test camera around the character, **degrees** (pitch -30 looks down) / the game's camera |
+| `compare --set <k=v,...> [--base ...] [--hud]` | The same view with the base and with `--set`: one side-by-side PNG and the changed pixels (~2 s) |
+| `motion [--frames 6] [--ms 200] [--set ...]` | Walks forward (or `--key none`) under a fixed camera, a frame every `ms`: one strip, each frame against the one before (dancing / crawling shadows show as extra change) |
+| `tour --set <k=v,...> [--spots a,b] [--hours 10,18,23] [--motion]` | Every spot x hour: teleport, the spot's `cam`, clock, compare (+3 walking frames): one contact sheet. 3 spots x 3 hours with motion: ~31 s |
 | `login [--slot N] [--force]` | Logs in and enters the world, waits until assets settle, returns `state` |
 | `relog` | A fresh page + login (what a real relog does; the server reloads the character) |
 | `reload` | Reloads the page and waits for the resumed session (a player's F5) |

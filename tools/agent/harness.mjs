@@ -18,6 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import { createServer, request as httpRequest } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { graphicsCommands } from './graphics.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
@@ -1392,6 +1393,8 @@ async function serve() {
       return { stopping: true };
     },
   };
+  // ours: the graphics tools (set, time, cam, compare, motion, tour): tools/agent/graphics.mjs
+  Object.assign(h, graphicsCommands({ page: () => page, probe, h, shotsDir: SHOTS, harnessDir: HERE, settle }));
 
   await openPage();
 
