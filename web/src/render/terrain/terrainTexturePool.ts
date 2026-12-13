@@ -30,6 +30,7 @@ import {
 } from '../gl/dds';
 import { GL } from '../gl/glConsts';
 import { SAMPLER_PRESETS } from '../gl/samplers';
+import { bucketMinFilter, refreshBucketMinFilters } from '../../ours/graphics/filtering'; // ours: Phase 4b sharpness
 import type { TextureLoader, TextureRenderer } from '../gl/textures';
 import type { GpuAccounting, UploadQueue } from '../gl/uploadQueue';
 import { buildChain, resampleRgba8 } from './resample';
@@ -296,6 +297,8 @@ export class TerrainTexturePool {
    * live options when they are created. Returns the number of buckets changed.
    */
   reapplyAnisotropy(): number {
+    // ours: trilinear in place on every bucket (ours/graphics/filtering.ts)
+    if (!this.lost) refreshBucketMinFilters(this.deps.renderer, this.buckets);
     const param = this.deps.caps.anisotropyParam;
     if (param === null || this.lost) return 0;
     const value = this.anisotropyNow();
@@ -559,7 +562,7 @@ export class TerrainTexturePool {
     try {
       gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1);
       gl.texStorage3D(GL.TEXTURE_2D_ARRAY, b.levels, b.internalFormat, b.w, b.h, capacity);
-      gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MIN_FILTER, GL.LINEAR_MIPMAP_NEAREST);
+      gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MIN_FILTER, bucketMinFilter(b.levels)); // ours: trilinear
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MAG_FILTER, GL.LINEAR);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_WRAP_S, GL.REPEAT);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_WRAP_T, GL.REPEAT);

@@ -28,6 +28,7 @@ import { SPARK_TICKS } from './sfx/ParticleMng';
 // ---- render-audio-m7 (WP-REND-27)
 import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
+import { onTextureSettings, textureOptions } from '../ours/graphics/filtering'; // ours: Phase 4b sharpness
 import { BossFx } from './sfx/bossFx';
 import { BoneSource } from './sfx/bonePos';
 import { SfxMeshes } from './sfx/SfxMeshes';
@@ -345,6 +346,7 @@ export class WorldRenderer implements WorldRendererApi {
   readonly fx: RenderFx;
   private deviceRef: RenderDevice | null = null;
   private texturesRef: TextureCache | null = null;
+  private oursTextureOff: (() => void) | null = null; // ours: Phase 4b sharpness
   private materialsRef: MaterialFactory | null = null;
   private envState: EnvLight = DEFAULT_ENV;
   private optionsState: RenderOptions = { ...DEFAULT_RENDER_OPTIONS };
@@ -519,10 +521,11 @@ export class WorldRenderer implements WorldRendererApi {
       loader: { load: (req) => this.textureLoader.load(req) },
       uploads: this.uploads,
       accounting: this.accounting,
-      options: () => ({
-        fullMips: this.optionsState.fullMips,
-        anisotropy: this.optionsState.anisotropy,
-      }),
+      options: () =>
+        textureOptions({
+          fullMips: this.optionsState.fullMips,
+          anisotropy: this.optionsState.anisotropy,
+        }), // ours: our sharpness raises these (ours/graphics/filtering.ts)
       ...(this.config.onMissingTexture ? { onMissing: this.config.onMissingTexture } : {}),
       ...(this.config.checkErrors !== undefined ? { checkErrors: this.config.checkErrors } : {}),
     });
@@ -550,14 +553,20 @@ export class WorldRenderer implements WorldRendererApi {
       uploads: this.uploads,
       accounting: this.accounting,
       // ---- render-tiers: the live anisotropy and full-chain option
-      options: () => ({
-        fullMips: this.optionsState.fullMips,
-        anisotropy: this.optionsState.anisotropy,
-      }),
+      options: () =>
+        textureOptions({
+          fullMips: this.optionsState.fullMips,
+          anisotropy: this.optionsState.anisotropy,
+        }), // ours: our sharpness raises these (ours/graphics/filtering.ts)
       ...(this.config.onMissingTexture ? { onMissing: this.config.onMissingTexture } : {}),
       ...(this.config.checkErrors !== undefined ? { checkErrors: this.config.checkErrors } : {}),
     });
     this.terrainPoolRef = pool;
+    // ours: a change of our sharpness settings re-applies the texture options, as upstream's own anisotropy change does
+    this.oursTextureOff = onTextureSettings(() => {
+      this.texturesRef?.reapplyOptions();
+      this.terrainPoolRef?.reapplyAnisotropy();
+    });
     device.onContextLost(() => {
       this.shadowMapRef?.release();
       textures.onContextLost();
@@ -1771,6 +1780,7 @@ export class WorldRenderer implements WorldRendererApi {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.oursTextureOff?.(); // ours: Phase 4b sharpness
     this.detachSfx();
     this.detachMovers();
     this.worldSceneRef?.dispose();

@@ -8,6 +8,7 @@
 //
 // `planDdsUpload` is pure (no GL), `uploadPlan` performs the GL calls; both are unit-tested.
 
+import { worldMinFilter } from '../../ours/graphics/filtering'; // ours: Phase 4b sharpness
 import { view } from '../../wasm/decoders';
 import type { DdsMeta, GlUpload, LevelMeta } from '../../gen/formats';
 import { blockBytes, GL } from './glConsts';
@@ -147,7 +148,7 @@ function formatsOf(pixel: GlUpload): {
 /** Filters of a plan: a texture with a single uploaded level never uses a mip filter. */
 function filtersOf(spec: SamplerSpec, levelCount: number): { min: number; mag: number } {
   const min = levelCount > 1 || !usesMips(spec.min) ? spec.min : withoutMips(spec.min);
-  return { min, mag: spec.mag };
+  return { min: worldMinFilter(spec.name, min, levelCount), mag: spec.mag }; // ours: trilinear (ours/graphics/filtering.ts)
 }
 
 /**

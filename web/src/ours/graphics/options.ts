@@ -4,8 +4,6 @@
 //
 // The rows read and write OUR store (`store.ts`), never upstream's options store (`persist: 'none'` with our own source).
 
-/* eslint-disable @typescript-eslint/no-generated-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- FIELDS is empty until the first upgrade lands (Phase 4b step 1); remove then */
-
 import type { ClientContext } from '../../app/context';
 import type { OptionControl, OptionSource } from '../../features/options/registry';
 import { registerOptionGroup } from '../../features/options/registry';
@@ -21,18 +19,51 @@ export function oursSource<K extends OursGraphicsKey>(
   return {
     get: () => oursGraphics().stored()[key],
     set: (_env, v) => {
-      oursGraphics().set({ [key]: v } as Partial<OursGraphicsOptions>);
+      oursGraphics().set({ [key]: v });
     },
     subscribe: (_env, fn) => oursGraphics().subscribe(fn),
   };
 }
 
 /** The value each setting takes for "All upgrades on" (each feature adds its own; absent = left as it is). */
-export const ALL_ON: Partial<OursGraphicsOptions> = {};
+export const ALL_ON: Partial<OursGraphicsOptions> = {
+  anisotropy: 16,
+  trilinear: true,
+};
 
 /** The rows of the features, in order (each feature adds its controls here). */
 export function featureControls(): OptionControl[] {
-  return [];
+  return [
+    // ---- step 1, sharpness (filtering.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.trilinear',
+      label: T('Smooth texture filtering'),
+      tooltip: T(
+        'Blends between texture detail levels and loads them all: no hard bands or shimmer on far ground.',
+      ),
+      source: oursSource('trilinear'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'choice',
+      id: 'ours.graphics.anisotropy',
+      label: T('Sharper ground at angles'),
+      tooltip: T('Anisotropic filtering above the Graphics setting above (which offers up to 4x).'),
+      source: oursSource('anisotropy'),
+      choices: [
+        { value: 0, label: T('As above') },
+        { value: 8, label: T('8x') },
+        { value: 16, label: T('16x') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
+  ];
 }
 
 const allowed = (): boolean => oursGraphics().gate() === 'allowed';

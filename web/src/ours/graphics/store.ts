@@ -9,8 +9,6 @@
 //
 // One store per page (a module singleton): render code reads `oursGraphics().effective()` each frame without a context.
 
-/* eslint-disable @typescript-eslint/no-generated-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- FIELDS is empty until the first upgrade lands (Phase 4b step 1); remove then */
-
 import { safeStorage } from '../../platform/storage';
 
 /** One setting: its default (off / neutral) and how a stored value is checked (a bad value takes the default). */
@@ -22,8 +20,14 @@ export interface FieldSpec<T> {
 export const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 
 /** Every setting of ours, by key. Each feature adds its rows here (default always off). */
+/** Our anisotropy choice: 0 = upstream's own (Off / 4x), else at least this. */
+export type AnisoChoice = 0 | 8 | 16;
+const isAniso = (v: unknown): v is AnisoChoice => v === 0 || v === 8 || v === 16;
+
 export const FIELDS = {
-  // (Phase 4b fills this one feature per commit.)
+  // step 1, sharpness (filtering.ts)
+  anisotropy: { default: 0, check: isAniso },
+  trilinear: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

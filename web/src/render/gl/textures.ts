@@ -10,6 +10,7 @@
 // samples black: consumers hide the draw until `state` is `ready` or `failed` (Plan/41 section 22.4) and use the
 // shared white texture for failed ones ("untextured white", ref/18 section 8.1, KEEP-QUIRK).
 
+import { refreshPlanMinFilter } from '../../ours/graphics/filtering'; // ours: Phase 4b sharpness
 import { ExternalTexture, type Texture } from 'three';
 import type { DdsMeta } from '../../gen/formats';
 import { Prio } from '../../workers/priority';
@@ -543,6 +544,9 @@ export class TextureCache {
         entry.plan = { ...plan, anisotropy: value };
       }
     }
+    // ours: trilinear in place (ours/graphics/filtering.ts)
+    if (!entry.sfx)
+      entry.plan = refreshPlanMinFilter(this.deps.renderer, entry.gl, entry.preset, entry.plan);
     if (this.levelsNow(entry, plan) !== plan.levels.length) {
       this.reload(entry);
     } else if (entry.reloading) {

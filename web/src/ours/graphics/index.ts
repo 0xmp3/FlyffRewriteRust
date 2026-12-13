@@ -6,8 +6,6 @@
 //
 // Installed by ONE line in `features/options/optionsModule.ts` (marked `ours:`). Probe: `window.__flyffDebug.ours.graphics`.
 
-/* eslint-disable @typescript-eslint/no-generated-empty-object-type -- FIELDS is empty until the first upgrade lands (Phase 4b step 1); remove then */
-
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { type OursGraphicsOptions, fetchGate, oursGraphics } from './store';
