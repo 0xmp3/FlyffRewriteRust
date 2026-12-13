@@ -50,6 +50,8 @@ export const FIELDS = {
   sunLevel: { default: 7, check: isLevel },
   // step 4d (smoothSun.ts)
   smoothSun: { default: false, check: isBool },
+  // L3 (smoothSun.ts oursEnvLight, Sky.ts): one sun for the lighting, the shadows and the sky's disc
+  oneSun: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

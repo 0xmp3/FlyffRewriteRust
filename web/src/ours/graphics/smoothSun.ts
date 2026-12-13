@@ -16,7 +16,9 @@
 import type { EnvLight } from '../../render/gl/materials/env';
 import type { EnvironmentState } from '../../render/env/environment';
 import { lightDirLH } from '../../render/env/sunMoon';
+import { Vector3 } from 'three';
 import { EasedDirection } from './ease';
+import { celestialLight } from './sunShadow';
 import { oursGraphics } from './store';
 
 /** Width of the blend around each seam, in game hours. */
@@ -52,10 +54,25 @@ export function smoothSunAngle(h: number): number {
 
 /** `WorldScene.update`: upstream's light, with the direction from the smooth angle when ours is on (outdoor light only). */
 export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight {
-  if (!oursGraphics().effective().smoothSun) return light;
+  const o = oursGraphics().effective();
+  lastBody = null;
+  if (!o.smoothSun && !o.oneSun) return light;
   let target = light.dirThree;
-  if (state.lightCase === 3) {
-    const h = state.hour + state.min / 60 + state.sec / 3600;
+  let dif = light.dif;
+  const outdoor = state.lightCase === 3;
+  const h = state.hour + state.min / 60 + state.sec / 3600;
+  if (outdoor && o.oneSun) {
+    // L3, one sun: the light comes from our sun or moon, the one the shadows and the sky's disc follow (sunShadow.ts celestialLight)
+    const d = celestialLight(h, tmp);
+    target = [tmp.x, tmp.y, tmp.z];
+    // upstream's light stands almost overhead: keep flat ground as bright as his (the direct term scaled by the ratio of the two
+    // lights' heights), so the sun's angle adds contrast on slopes and models instead of darkening the world
+    const upY = Math.max(0.05, -light.dirThree[1]);
+    const ourY = Math.max(0.05, -tmp.y);
+    const k = Math.min(1.4, Math.max(0.6, upY / ourY));
+    dif = [light.dif[0] * k, light.dif[1] * k, light.dif[2] * k];
+    lastBody = d.body;
+  } else if (outdoor && o.smoothSun) {
     const d = lightDirLH(smoothSunAngle(h));
     target = [d[0], d[1], -d[2]];
   }
@@ -63,7 +80,22 @@ export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight
   if (Math.hypot(target[0], target[1], target[2]) < 1e-6) return light;
   // eased over real time: a continent border (upstream blends its colours over 2 s, the direction at once) turns gradually
   const dir = eased.step(target, [0, -1, 0]);
-  return { ...light, dirThree: dir };
+  return { ...light, dirThree: dir, dif };
+}
+
+const tmp = new Vector3();
+let lastBody: 'sun' | 'moon' | null = null;
+
+/**
+ * `sky/Sky.ts` (ours: lines): with "One sun", where the sky draws its body: our sun or moon, LH sky-view metres at the quads' distance
+ * (30), and which one; `null` = upstream's own angle and body. Follows the lighting's eased direction, so the disc, the light and the
+ * shadows agree.
+ */
+export function oursSkyBody(): { body: 'sun' | 'moon'; centre: [number, number, number] } | null {
+  if (!oursGraphics().effective().oneSun || lastBody === null) return null;
+  const d = eased.current();
+  // the body stands opposite the light's travel; three.js -> LH mirrors z
+  return { body: lastBody, centre: [-d[0] * 30, -d[1] * 30, d[2] * 30] };
 }
 
 const eased = new EasedDirection();

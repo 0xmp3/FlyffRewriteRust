@@ -8,12 +8,24 @@ const SNAP_MS = 2000;
 
 const now = (): number => performance.now();
 
+/** Bumped by `snapEasing()`: every eased value jumps to its next target once (the harness after it sets the game clock). */
+let generation = 0;
+export function snapEasing(): void {
+  generation++;
+}
+
 /** A direction eased toward its target (normalised); `null` until the first target. */
 export class EasedDirection {
   private x = 0;
   private y = -1;
   private z = 0;
   private last = -Infinity;
+  private gen = 0;
+
+  /** The eased direction now (without a step). */
+  current(): [number, number, number] {
+    return [this.x, this.y, this.z];
+  }
 
   /** Moves toward `t` by the time passed since the last call and returns the eased direction (in `out`). */
   step(
@@ -22,7 +34,8 @@ export class EasedDirection {
     ms: number = EASE_MS,
   ): [number, number, number] {
     const n = now();
-    const dt = n - this.last;
+    const dt = this.gen !== generation ? Infinity : n - this.last;
+    this.gen = generation;
     this.last = n;
     const k = dt > SNAP_MS ? 1 : 1 - Math.exp(-dt / ms);
     const x = this.x + (t[0] - this.x) * k;
@@ -43,10 +56,12 @@ export class EasedDirection {
 export class EasedValue {
   private v = 0;
   private last = -Infinity;
+  private gen = 0;
 
   step(t: number): number {
     const n = now();
-    const dt = n - this.last;
+    const dt = this.gen !== generation ? Infinity : n - this.last;
+    this.gen = generation;
     this.last = n;
     const k = dt > SNAP_MS ? 1 : 1 - Math.exp(-dt / EASE_MS);
     this.v += (t - this.v) * k;

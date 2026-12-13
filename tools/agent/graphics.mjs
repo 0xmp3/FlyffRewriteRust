@@ -182,6 +182,8 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
       }
       const [hh, mm = '0'] = String(pos[0]).split(':');
       await probe(([a, b]) => window.__flyffDebug.test.setGameClock(a, b), [Number(hh), Number(mm)]);
+      // the light eases over real time (0.6-2.5 s): a jump of the clock snaps it, else the next frames show it mid-swing
+      await probe(() => window.__flyffDebug.ours?.graphics?.snap?.());
       await frames(6);
       return { clock: `${hh}:${mm.padStart(2, '0')}` };
     },

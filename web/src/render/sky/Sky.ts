@@ -11,6 +11,7 @@
 // drawn (never the white stand-in of a failed texture). The cloud scroll `(u, v) += 0.0002` is per 60 Hz tick (FIX of the
 // per-rendered-frame original).
 
+import { oursSkyBody } from '../../ours/graphics/smoothSun'; // ours: Phase 4b one sun
 import {
   BufferAttribute,
   BufferGeometry,
@@ -450,26 +451,39 @@ export class SkySystem implements SkyRenderer {
 
     // sun / moon: the angle comes from the clock (a continent light case reports 0 in the environment state)
     const angle = sunAngleOf(frame.hour, frame.min, frame.sec);
-    this.body = bodyOfHour(frame.hour);
+    const oursBody = oursSkyBody(); // ours: with "One sun" the disc stands where our light comes from (ours/graphics/smoothSun.ts)
+    this.body = oursBody?.body ?? bodyOfHour(frame.hour);
     let bodyDrawn = false;
     let glowDrawn = false;
     if (this.body === 'moon') {
       const tex = this.textures.texture(paths.moon);
       if (tex) {
-        this.placeQuad(this.moon, rotatedQuad(angle, MOON_HALF, this.corners), tex);
+        this.placeQuad(
+          this.moon,
+          oursBody // ours
+            ? billboardQuad(view, oursBody.centre, MOON_HALF, this.corners)
+            : rotatedQuad(angle, MOON_HALF, this.corners),
+          tex,
+        );
         bodyDrawn = true;
         this.hasLayers = true;
       }
     } else if (this.body === 'sun') {
       const tex = this.textures.texture(paths.sun);
       if (tex) {
-        this.placeQuad(this.sun, rotatedQuad(angle, SUN_HALF, this.corners), tex);
+        this.placeQuad(
+          this.sun,
+          oursBody // ours
+            ? billboardQuad(view, oursBody.centre, SUN_HALF, this.corners)
+            : rotatedQuad(angle, SUN_HALF, this.corners),
+          tex,
+        );
         bodyDrawn = true;
         this.hasLayers = true;
       }
       const glowTex = this.textures.texture(paths.glow);
       if (glowTex) {
-        const centre = bodyPosition(angle);
+        const centre = oursBody?.centre ?? bodyPosition(angle); // ours
         this.placeQuad(this.glow, billboardQuad(view, centre, GLOW_HALF, this.corners), glowTex);
         glowDrawn = true;
         this.hasLayers = true;

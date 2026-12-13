@@ -36,6 +36,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   skyLight: true,
   softShadows: true,
   sunShadows: true,
+  oneSun: true,
   smoothSun: true,
 };
 
@@ -202,6 +203,19 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- L3 (smoothSun.ts oursEnvLight, Sky.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.oneSun',
+      label: T('One sun'),
+      tooltip: T(
+        'The light on characters and ground, the shadows and the sun in the sky all follow the same sun and moon, which rise and set with the game clock.',
+      ),
+      source: oursSource('oneSun'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 4d (smoothSun.ts)
     {
       kind: 'check',
@@ -274,7 +288,7 @@ const SECTIONS: readonly {
   {
     id: 'light',
     title: 'Light',
-    ids: ['rimLight', 'rimLevel', 'skyLight', 'skyLevel', 'smoothSun'],
+    ids: ['oneSun', 'smoothSun', 'rimLight', 'rimLevel', 'skyLight', 'skyLevel'],
   },
   { id: 'shadows', title: 'Shadows', ids: ['sunShadows', 'sunLevel', 'softShadows'] },
 ];

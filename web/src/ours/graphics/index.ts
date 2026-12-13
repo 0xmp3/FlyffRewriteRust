@@ -8,6 +8,7 @@
 
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
+import { snapEasing } from './ease';
 import { modelDebug, patchReport } from './modelPatch';
 import { terrainPatchReport } from './terrainPatch';
 import { skyDebug } from './skyLight';
@@ -117,6 +118,10 @@ export function installOursGraphics(ctx: ClientContext): void {
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);
+        },
+        /** The light's easing jumps to its target at the next frame (after a test sets the game clock). */
+        snap: () => {
+          snapEasing();
         },
         /** Removes the crops `peek` put on the page. */
         hidePeek: () => {
