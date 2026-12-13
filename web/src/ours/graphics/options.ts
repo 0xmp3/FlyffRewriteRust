@@ -1,0 +1,89 @@
+// Ours, not upstream's: the "Graphics upgrades" rows of Options -> Advanced (Phase 4b). Upstream's Advanced page flows every group
+// registered on it and scrolls, so ours needs no change to the options window: one registration line in `optionsModule.ts`
+// (marked `ours:`). The group sits right after upstream's "Graphics" group (order 10) and before audio (20).
+//
+// The rows read and write OUR store (`store.ts`), never upstream's options store (`persist: 'none'` with our own source).
+
+/* eslint-disable @typescript-eslint/no-generated-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- FIELDS is empty until the first upgrade lands (Phase 4b step 1); remove then */
+
+import type { ClientContext } from '../../app/context';
+import type { OptionControl, OptionSource } from '../../features/options/registry';
+import { registerOptionGroup } from '../../features/options/registry';
+import { T } from '../../features/options/texts';
+import { type OursGraphicsKey, type OursGraphicsOptions, oursGraphics } from './store';
+
+export const GROUP_ID = 'ours.graphics';
+
+/** A source over one of our settings. */
+export function oursSource<K extends OursGraphicsKey>(
+  key: K,
+): OptionSource<OursGraphicsOptions[K]> {
+  return {
+    get: () => oursGraphics().stored()[key],
+    set: (_env, v) => {
+      oursGraphics().set({ [key]: v } as Partial<OursGraphicsOptions>);
+    },
+    subscribe: (_env, fn) => oursGraphics().subscribe(fn),
+  };
+}
+
+/** The value each setting takes for "All upgrades on" (each feature adds its own; absent = left as it is). */
+export const ALL_ON: Partial<OursGraphicsOptions> = {};
+
+/** The rows of the features, in order (each feature adds its controls here). */
+export function featureControls(): OptionControl[] {
+  return [];
+}
+
+const allowed = (): boolean => oursGraphics().gate() === 'allowed';
+
+function controls(): OptionControl[] {
+  const head: OptionControl[] = [
+    {
+      kind: 'text',
+      id: 'ours.graphics.about',
+      label: T('About'),
+      text: () =>
+        allowed()
+          ? 'Additions on top of the game, each one off until you turn it on.'
+          : 'Turned off on this server (admin: Play settings, graphics.upgrades).',
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'button',
+      id: 'ours.graphics.allOn',
+      label: T('All upgrades on'),
+      run: () => {
+        oursGraphics().set(ALL_ON);
+      },
+      visible: allowed,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'button',
+      id: 'ours.graphics.allOff',
+      label: T('All upgrades off'),
+      run: () => {
+        oursGraphics().reset();
+      },
+      visible: allowed,
+      persist: 'none',
+      apply: 'live',
+    },
+  ];
+  const rows = featureControls().map((c) => ({ ...c, visible: allowed }));
+  return [...head, ...rows];
+}
+
+/** Registers the group (call after upstream's shipped groups). Returns the function that takes it back. */
+export function registerOursGraphicsOptions(ctx: ClientContext): () => void {
+  return registerOptionGroup(ctx, {
+    id: GROUP_ID,
+    tab: 'advanced',
+    order: 15,
+    title: T('Graphics upgrades'),
+    controls: controls(),
+  });
+}

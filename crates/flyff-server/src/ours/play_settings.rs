@@ -22,7 +22,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 /// Our own switches the page may set, with their accepted values (`ours.toml`, `section.key`).
-pub const OURS_KEYS: &[(&str, &[&str])] = &[("base.check", &["vs22", "off"])];
+pub const OURS_KEYS: &[(&str, &[&str])] = &[
+    ("base.check", &["vs22", "off"]),
+    ("graphics.upgrades", crate::ours::client::GRAPHICS_UPGRADES),
+];
 
 /// Mounts the routes.
 pub fn mount(r: Routes<ApiState>) -> Routes<ApiState> {

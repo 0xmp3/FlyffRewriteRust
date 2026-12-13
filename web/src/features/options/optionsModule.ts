@@ -19,6 +19,7 @@ import { advancedGroups } from './groups/advanced';
 import { registerAudioExtras } from './groups/audioExtras';
 import { registerRenderExtras } from './groups/renderExtras';
 import { registerGmTools } from '../gm/optionsTools';
+import { installOursGraphics } from '../../ours/graphics'; // ours: Phase 4b graphics upgrades
 import { gameGroups } from './groups/game';
 import { secondaryGroups } from './groups/secondary';
 import { videoGroups } from './groups/video';
@@ -70,6 +71,7 @@ export function registerOptions(fc: FeatureContext): OptionsFeature {
   registerRenderExtras(ctx);
   // ---- ui-help-gm (task ui-help-gm, WP-UI-67): the font-editor button of `advanced.tools`
   registerGmTools(ctx);
+  installOursGraphics(ctx); // ours: the graphics upgrades group of Advanced (web/src/ours/graphics)
 
   // ---- effects --------------------------------------------------------------------------------------------------------------
   // `game.damageRender` -> the combat display gate (`handlers.ts` reads `hooks.showAllDamage`)

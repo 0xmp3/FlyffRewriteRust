@@ -1,0 +1,146 @@
+// Ours, not upstream's: the settings of our graphics upgrades (Phase 4b, `Documents\Flyff\notes\phase4b-graphics.md`).
+//
+// They live in their OWN storage key, never in upstream's options store (`flyff.options.v1`): upstream's schema, sanitiser, presets
+// and tier rule never see them, so upstream's Low / Medium / High stay exactly as they are and the tier never turns "Custom" because
+// of ours. Every upgrade is OFF by default (we add, never remove: switch off = upstream's picture).
+//
+// The server may forbid the upgrades for everyone (`[graphics] upgrades = "off"` in `<home>/ours.toml`, read from
+// `GET /api/ours/client` at start): then `effective()` is the defaults whatever a player stored, and the options rows hide.
+//
+// One store per page (a module singleton): render code reads `oursGraphics().effective()` each frame without a context.
+
+/* eslint-disable @typescript-eslint/no-generated-empty-object-type, @typescript-eslint/no-unnecessary-type-assertion -- FIELDS is empty until the first upgrade lands (Phase 4b step 1); remove then */
+
+import { safeStorage } from '../../platform/storage';
+
+/** One setting: its default (off / neutral) and how a stored value is checked (a bad value takes the default). */
+export interface FieldSpec<T> {
+  readonly default: T;
+  readonly check: (v: unknown) => v is T;
+}
+
+export const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+
+/** Every setting of ours, by key. Each feature adds its rows here (default always off). */
+export const FIELDS = {
+  // (Phase 4b fills this one feature per commit.)
+} satisfies Record<string, FieldSpec<unknown>>;
+
+export type OursGraphicsKey = keyof typeof FIELDS;
+export type OursGraphicsOptions = {
+  -readonly [K in OursGraphicsKey]: (typeof FIELDS)[K]['default'];
+};
+
+/** Whether the server lets players turn our upgrades on (`"allowed"` until the server said otherwise). */
+export type ServerGate = 'allowed' | 'off';
+
+export const STORAGE_KEY = 'flyff.ours.graphics.v1';
+
+export function defaults(): OursGraphicsOptions {
+  const out: Record<string, unknown> = {};
+  for (const [k, spec] of Object.entries(FIELDS) as [string, FieldSpec<unknown>][])
+    out[k] = spec.default;
+  return out as OursGraphicsOptions;
+}
+
+/** A stored object made safe: unknown keys dropped, bad values at their default. */
+export function sanitize(raw: unknown): OursGraphicsOptions {
+  const out = defaults() as Record<string, unknown>;
+  if (typeof raw === 'object' && raw !== null) {
+    for (const [k, spec] of Object.entries(FIELDS) as [string, FieldSpec<unknown>][]) {
+      const v = (raw as Record<string, unknown>)[k];
+      if (spec.check(v)) out[k] = v;
+    }
+  }
+  return out as OursGraphicsOptions;
+}
+
+export interface OursGraphicsStore {
+  /** What the player stored (sanitised). */
+  stored(): Readonly<OursGraphicsOptions>;
+  /** What the renderer uses: the stored values, or the defaults when the server forbids the upgrades. */
+  effective(): Readonly<OursGraphicsOptions>;
+  set(patch: Partial<OursGraphicsOptions>): void;
+  /** Every field to its default (all upgrades off). */
+  reset(): void;
+  gate(): ServerGate;
+  setGate(g: ServerGate): void;
+  /** Fires after every change of `stored()` or of the gate. Returns the unsubscribe function. */
+  subscribe(fn: () => void): () => void;
+}
+
+function readStorage(): unknown {
+  const text = safeStorage.local.get(STORAGE_KEY);
+  if (text === null) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(v: OursGraphicsOptions): void {
+  safeStorage.local.set(STORAGE_KEY, JSON.stringify(v)); // in memory when storage is blocked
+}
+
+export function createOursGraphicsStore(initial: unknown = readStorage()): OursGraphicsStore {
+  let stored = sanitize(initial);
+  let gate: ServerGate = 'allowed';
+  const listeners = new Set<() => void>();
+  const emit = (): void => {
+    for (const fn of [...listeners]) {
+      try {
+        fn();
+      } catch {
+        // a listener never breaks the store
+      }
+    }
+  };
+  return {
+    stored: () => stored,
+    effective: () => (gate === 'off' ? defaults() : stored),
+    set(patch) {
+      stored = sanitize({ ...stored, ...patch });
+      writeStorage(stored);
+      emit();
+    },
+    reset() {
+      stored = defaults();
+      writeStorage(stored);
+      emit();
+    },
+    gate: () => gate,
+    setGate(g) {
+      if (g === gate) return;
+      gate = g;
+      emit();
+    },
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+}
+
+let single: OursGraphicsStore | null = null;
+
+/** The page's store (created on first use from `localStorage`). */
+export function oursGraphics(): OursGraphicsStore {
+  single ??= createOursGraphicsStore();
+  return single;
+}
+
+/** Asks the server whether the upgrades are allowed (`GET /api/ours/client`). A server without the route: allowed. */
+export async function fetchGate(fetchFn: typeof fetch = fetch): Promise<ServerGate> {
+  try {
+    const res = await fetchFn('/api/ours/client', {
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) return 'allowed';
+    const doc = (await res.json()) as { graphics?: { upgrades?: unknown } };
+    return doc.graphics?.upgrades === 'off' ? 'off' : 'allowed';
+  } catch {
+    return 'allowed';
+  }
+}
