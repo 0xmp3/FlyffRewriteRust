@@ -19,6 +19,7 @@
 // Users: the wand bolt of a flying caster (`WAND_ATK_AIR`: type 0 aimed at the active mover, else 1), the melee hit sparks of the
 // players near the active mover (`MeleeSparks`).
 
+import { oursSoftParticles } from '../../ours/graphics/softParticles'; // ours: Phase 4b soft particles
 import {
   AddEquation,
   BufferAttribute,
@@ -515,6 +516,7 @@ export class ParticleRenderer {
       depthTest: true,
       depthWrite: false,
     });
+    oursSoftParticles('particles', material); // ours: soft particles (ours/graphics/softParticles.ts)
     const mesh = new Mesh(geometry, material);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;

@@ -10,6 +10,7 @@
 //
 // Draw order is fixed by `renderOrder` (transparent objects sort by it before depth), so the list order is the draw order.
 
+import { oursSoftParticles } from '../../ours/graphics/softParticles'; // ours: Phase 4b soft particles
 import {
   AddEquation,
   BackSide,
@@ -221,6 +222,7 @@ export class SfxRenderer {
     // the transparent sort reads the bounding sphere; the instance data are not positions it could derive one from
     geometry.boundingSphere = new Sphere(new Vector3(), 1);
     const mat = material(additive ? 'sfx-glow' : 'sfx-blend', QUAD_VERTEX, additive, DoubleSide);
+    oursSoftParticles('sfx', mat); // ours: soft particles (ours/graphics/softParticles.ts)
     const mesh = new Mesh(geometry, mat);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
@@ -287,6 +289,7 @@ export class SfxRenderer {
       additive,
       side,
     );
+    oursSoftParticles('sfx', mat); // ours: soft particles (ours/graphics/softParticles.ts)
     const mesh = new Mesh(geometry, mat);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;

@@ -12,6 +12,7 @@
 //
 // All points are LEFT-HANDED game space; the strip vertices are mapped to three.js with the `z` negation when they are written.
 
+import { oursSoftParticles } from '../../ours/graphics/softParticles'; // ours: Phase 4b soft particles
 import {
   BufferGeometry,
   CustomBlending,
@@ -360,6 +361,7 @@ export class TailRenderer {
       depthTest: true,
       depthWrite: false,
     });
+    oursSoftParticles('ribbon', material); // ours: soft particles (ours/graphics/softParticles.ts)
     const mesh = new Mesh(geometry, material);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;

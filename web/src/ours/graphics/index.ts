@@ -6,6 +6,7 @@
 //
 // Installed by ONE line in `features/options/optionsModule.ts` (marked `ours:`). Probe: `window.__flyffDebug.ours.graphics`.
 
+import { softPatchReport, softTune } from './softParticles';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
@@ -42,7 +43,11 @@ export function installOursGraphics(ctx: ClientContext): void {
       graphics: {
         /** What the player stored, what the renderer uses, and the server gate (copies). */
         state: () => ({
-          patch: [...patchReport(), ...terrainPatchReport()],
+          patch: [
+            ...patchReport(),
+            ...terrainPatchReport(),
+            ...softPatchReport().map((k) => `soft.${k}`),
+          ],
           model: modelDebug(),
           sky: skyDebug(),
           sun: sunDebug(),
@@ -128,6 +133,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         sunLog: (seconds?: number) => sunLog(seconds),
         pointModels: (grep?: string) => pointModels(grep),
         pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
+        softTune: (mul: number) => softTune(mul),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);

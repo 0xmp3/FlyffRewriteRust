@@ -69,6 +69,8 @@ export const FIELDS = {
   // Phase 4b step 7 (bloom.ts): glow of what emits light
   bloom: { default: false, check: isBool },
   bloomLevel: { default: 5, check: isLevel },
+  // step 6 (softParticles.ts): effects fade near surfaces
+  softParticles: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

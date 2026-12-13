@@ -16,6 +16,7 @@
 // not 1. Effects are drawn far to near by the distance of their position; when the quad budget (50 000) cannot hold them all the
 // FARTHEST ones lose their particles first (`stats.sfxDropped`).
 
+import { registerSfxSystem } from '../../ours/agent/sfx'; // ours: the agent harness
 import { Sphere, Vector3, type Frustum } from 'three';
 import { Prio } from '../../workers/priority';
 import type { SfxClass, SfxHandle, SfxOptions } from '../fx';
@@ -320,6 +321,7 @@ export class SfxSystem {
   private readonly host: BehaviorHost;
 
   constructor(private readonly deps: SfxSystemDeps) {
+    registerSfxSystem(this); // ours: the harness plays effects on demand (ours/agent/sfx.ts)
     this.randf = deps.randf ?? randomRandf();
     this.shared.hooks = deps.hooks ?? {};
     this.uniform = deps.uniform ?? Math.random;

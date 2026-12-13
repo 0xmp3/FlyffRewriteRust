@@ -42,6 +42,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   ambientOcclusion: true,
   colourGrade: true,
   bloom: true,
+  softParticles: true,
   smoothSun: true,
 };
 
@@ -265,6 +266,19 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- step 6 (softParticles.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.softParticles',
+      label: T('Soft effects'),
+      tooltip: T(
+        'Spells, flames and particles fade softly where they meet the ground or a wall instead of cutting a hard line.',
+      ),
+      source: oursSource('softParticles'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 7 (bloom.ts)
     {
       kind: 'check',
@@ -462,6 +476,7 @@ const SECTIONS: readonly {
     title: 'Shadows',
     ids: ['sunShadows', 'sunLevel', 'softShadows', 'ambientOcclusion', 'aoLevel'],
   },
+  { id: 'effects', title: 'Effects', ids: ['softParticles'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */
