@@ -27,6 +27,7 @@ import {
 } from 'three';
 import { staticModels } from '../agent/statics';
 import { EasedValue } from './ease';
+import { lampOf } from './lampTable';
 import { oursGraphics } from './store';
 
 /** Lights at most (the data texture's width). */
@@ -48,8 +49,10 @@ const FADE_OUT = (CELLS * CELL) / 2 - 8;
 const MERGE = 1.6;
 /** The light is moved this far out of its building (away from the light object's centre, horizontally): it shines on the street. */
 const PUSH_OUT = 0.6;
-/** A warm lamp. */
-const WARM = [1.0, 0.74, 0.46] as const;
+/** A warm lamp (the windows' light). */
+const WARM: readonly [number, number, number] = [1.0, 0.74, 0.46];
+/** A table lamp's light sits this far under the centre of its glass. */
+const LAMP_DROP = 0.25;
 
 /** The slider step 0..10 to the light's strength (step 5 = 0.9). */
 export function pointStrength(level: number): number {
@@ -116,7 +119,14 @@ interface ObjGeoLike {
   readonly parent: { readonly kind: string; readonly index?: number };
   readonly localTM: Matrix4;
   readonly bbox: Box3;
-  readonly pick: { readonly positions: Float32Array };
+  readonly blocks: readonly {
+    readonly submesh: {
+      readonly start: number;
+      readonly count: number;
+      readonly texture: string | null;
+    };
+  }[];
+  readonly pick: { readonly positions: Float32Array; readonly index: Uint16Array | Uint32Array };
 }
 interface ObjRecLike {
   readonly matrix: Matrix4;
@@ -124,6 +134,7 @@ interface ObjRecLike {
   readonly pz: number;
 }
 interface ModelRecLike {
+  readonly path: string;
   readonly geometry: { readonly lods: readonly (readonly ObjGeoLike[])[] } | null;
   readonly objects: readonly ObjRecLike[];
 }
@@ -131,15 +142,36 @@ interface ModelRecLike {
 /** Lights per model at most (the brightest clusters: the most glow geometry). */
 const MAX_PER_MODEL = 8;
 
-/** Per model: its light positions in model space (`null` = none), computed once its geometry is there. */
-const localLights = new WeakMap<object, Vector3[] | null>();
+/** One light of a model, in model space. */
+interface LocalLight {
+  readonly p: Vector3;
+  readonly colour: readonly [number, number, number];
+}
+
+/** Per model: its lights in model space (`null` = none), computed once its geometry is there. */
+const localLights = new WeakMap<object, LocalLight[] | null>();
+
+interface Cluster {
+  c: Vector3;
+  n: number;
+}
+
+/** Groups points into clusters (a window, a lantern): a point joins the first cluster within MERGE of its running centre. */
+function addPoint(list: Cluster[], v: Vector3): void {
+  const near = list.find((k) => k.c.distanceTo(v) < MERGE);
+  if (near) {
+    near.n++;
+    near.c.lerp(v, 1 / near.n);
+  } else list.push({ c: v.clone(), n: 1 });
+}
 
 /**
- * One light object usually holds every window of a house: its vertices are grouped into clusters (a window, a lantern), each one
- * light, moved out of the building (away from the light object's centre, horizontally). The GMOBJECT chain as upstream composes it
- * (`StaticObjects.chainsOf`: rigid objects their `localTM`, parents first).
+ * The lights of a model. A light object usually holds every window of a house: its vertices are grouped into clusters, each one
+ * light, moved out of the building (away from the light object's centre, horizontally). A lamp of our table (lampTable.ts): one light
+ * per cluster of its glass block. The GMOBJECT chain as upstream composes it (`StaticObjects.chainsOf`: rigid objects their
+ * `localTM`, parents first).
  */
-function lightsOf(m: ModelRecLike): Vector3[] | null {
+function lightsOf(m: ModelRecLike): LocalLight[] | null {
   if (localLights.has(m)) return localLights.get(m) ?? null;
   const objs = m.geometry?.lods[0];
   if (!objs) return null; // not loaded yet: ask again later
@@ -149,36 +181,50 @@ function lightsOf(m: ModelRecLike): Vector3[] | null {
     const parent = o.parent.kind === 'object' ? chain[o.parent.index ?? -1] : undefined;
     chain.push(parent ? parent.clone().multiply(local) : local.clone());
   }
-  const clusters: { c: Vector3; n: number }[] = [];
+  const lamp = lampOf(m.path.split('/').pop() ?? m.path);
+  const found: { c: Vector3; n: number; colour: readonly [number, number, number] }[] = [];
   const v = new Vector3();
   for (const o of objs) {
-    if (!o.light) continue;
     const tm = chain[o.index];
-    const centre = o.bbox.getCenter(new Vector3());
-    const own: { c: Vector3; n: number }[] = [];
     const p = o.pick.positions;
-    for (let i = 0; i + 2 < p.length; i += 3) {
-      v.set(p[i] ?? 0, p[i + 1] ?? 0, p[i + 2] ?? 0);
-      const near = own.find((k) => k.c.distanceTo(v) < MERGE);
-      if (near) {
-        near.n++;
-        near.c.lerp(v, 1 / near.n);
-      } else own.push({ c: v.clone(), n: 1 });
-    }
-    for (const k of own) {
-      const hx = k.c.x - centre.x;
-      const hz = k.c.z - centre.z;
-      const h = Math.hypot(hx, hz);
-      if (h > 1e-3) {
-        k.c.x += (hx / h) * PUSH_OUT;
-        k.c.z += (hz / h) * PUSH_OUT;
+    const own: Cluster[] = [];
+    if (o.light) {
+      for (let i = 0; i + 2 < p.length; i += 3)
+        addPoint(own, v.set(p[i] ?? 0, p[i + 1] ?? 0, p[i + 2] ?? 0));
+      const centre = o.bbox.getCenter(new Vector3());
+      for (const k of own) {
+        const hx = k.c.x - centre.x;
+        const hz = k.c.z - centre.z;
+        const h = Math.hypot(hx, hz);
+        if (h > 1e-3) {
+          k.c.x += (hx / h) * PUSH_OUT;
+          k.c.z += (hz / h) * PUSH_OUT;
+        }
+        if (tm) k.c.applyMatrix4(tm);
+        found.push({ ...k, colour: WARM });
       }
-      if (tm) k.c.applyMatrix4(tm);
-      clusters.push(k);
+    } else if (lamp) {
+      for (const b of o.blocks) {
+        if (!b.submesh.texture || !lamp.glass.test(b.submesh.texture)) continue;
+        const idx = o.pick.index;
+        for (
+          let i = b.submesh.start;
+          i < b.submesh.start + b.submesh.count && i < idx.length;
+          i++
+        ) {
+          const j = (idx[i] ?? 0) * 3;
+          addPoint(own, v.set(p[j] ?? 0, p[j + 1] ?? 0, p[j + 2] ?? 0));
+        }
+      }
+      for (const k of own) {
+        k.c.y -= LAMP_DROP; // just under the shade: the light falls on the street
+        if (tm) k.c.applyMatrix4(tm);
+        found.push({ ...k, colour: lamp.colour });
+      }
     }
   }
-  clusters.sort((a, b) => b.n - a.n);
-  const out = clusters.slice(0, MAX_PER_MODEL).map((k) => k.c);
+  found.sort((a, b) => b.n - a.n);
+  const out = found.slice(0, MAX_PER_MODEL).map((k) => ({ p: k.c, colour: k.colour }));
   const res = out.length > 0 ? out : null;
   localLights.set(m, res);
   return res;
@@ -190,6 +236,7 @@ interface Found {
   z: number;
   /** Horizontal distance to the camera. */
   d: number;
+  colour: readonly [number, number, number];
 }
 
 const tmp = new Vector3();
@@ -216,10 +263,10 @@ function pick(cx: number, cz: number): void {
         if (Math.abs(o.px - cx) > reach || Math.abs(o.pz - cz) > reach) continue;
         const local = lightsOf(m);
         if (!local) break;
-        for (const p of local) {
-          tmp.copy(p).applyMatrix4(o.matrix);
+        for (const l of local) {
+          tmp.copy(l.p).applyMatrix4(o.matrix);
           const d = Math.hypot(tmp.x - cx, tmp.z - cz);
-          if (d < FADE_OUT) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d });
+          if (d < FADE_OUT) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
         }
       }
     }
@@ -289,9 +336,9 @@ export function updatePointLights(camera: Vector3): void {
     data[p + 2] = l.z;
     data[p + 3] = RADIUS;
     const q = (MAX_LIGHTS + i) * 4;
-    data[q] = WARM[0] * s * w;
-    data[q + 1] = WARM[1] * s * w;
-    data[q + 2] = WARM[2] * s * w;
+    data[q] = l.colour[0] * s * w;
+    data[q + 1] = l.colour[1] * s * w;
+    data[q + 2] = l.colour[2] * s * w;
   });
   dataTex.needsUpdate = true;
   pointUniforms.uOursPLN.value = found.length;
