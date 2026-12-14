@@ -14,6 +14,7 @@
 import { oursSkyBody } from '../../ours/graphics/smoothSun'; // ours: Phase 4b one sun
 import { oursDomeShare, oursSkyClouds } from '../../ours/graphics/clouds/skyClouds'; // ours: sky clouds
 import { oursBackdrop } from '../../ours/graphics/clouds/backdrop'; // ours: sky backdrop
+import { oursMoonAt } from '../../ours/graphics/clouds/nightSky'; // ours: night sky
 import {
   BufferAttribute,
   BufferGeometry,
@@ -469,6 +470,7 @@ export class SkySystem implements SkyRenderer {
             : rotatedQuad(angle, MOON_HALF, this.corners),
           tex,
         );
+        oursMoonAt(oursBody?.centre ?? bodyPosition(angle), tex); // ours: "Night sky: Ours" draws its own moon here
         bodyDrawn = true;
         this.hasLayers = true;
       }

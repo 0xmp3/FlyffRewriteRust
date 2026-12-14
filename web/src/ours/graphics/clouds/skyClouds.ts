@@ -41,6 +41,7 @@ import { skyColor, tintOf } from '../skyLight';
 import { windUniforms } from '../wind';
 import type { SkyLayer } from '../../../render/sky/schedule';
 import { makePendingStrips } from './backdrop';
+import { renderNightSky } from './nightSky';
 import { cloudNoise, releaseCloudNoise } from './noise';
 
 /** The slab, metres (three.js y). */
@@ -473,7 +474,6 @@ class SkyClouds {
     this.targets = [];
     this.histValid = false;
     this.lastMs = 0;
-    releaseCloudNoise();
   }
 }
 
@@ -491,7 +491,11 @@ export function oursSkyClouds(
     clouds.drawn = false;
     return; // a continent with its own sky (an override) keeps it as it is
   }
+  renderNightSky(ctx, layers); // "Night sky: Ours" under the clouds (nightSky.ts)
   clouds.render(ctx, weather, layers);
+  // the noise volume is shared with the night sky: released only when neither uses it (else it would be made again every frame)
+  const o = oursGraphics().effective();
+  if ((o.skyClouds) < 1 && o.nightSky !== 1) releaseCloudNoise();
 }
 
 /** `render/sky/Sky.ts` (ours: line): the share of upstream's cloud dome that stays (none under our clouds: they would double). */

@@ -576,6 +576,23 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    {
+      kind: 'choice',
+      id: 'ours.graphics.nightSky',
+      label: T('Night sky'),
+      tooltip: T(
+        "Painted: the game's own night painting. Ours: a night sky drawn sharp at any resolution, with stars, a galaxy and a shining moon.",
+      ),
+      source: oursSource('nightSky'),
+      choices: [
+        { value: 0, label: T('Painted') },
+        { value: 1, label: T('Ours') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- effectLight.ts
     {
       kind: 'check',
@@ -805,7 +822,7 @@ const SECTIONS: readonly {
     ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
-  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'skyBackdrop'] },
+  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'skyBackdrop', 'nightSky'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
   {
     id: 'nature',

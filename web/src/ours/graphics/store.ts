@@ -111,6 +111,8 @@ export const FIELDS = {
   skyClouds: { default: 0, check: (v: unknown): v is number => isLevel(v) && v <= 3 },
   // clouds/backdrop.ts: the sky cylinder, 0 painted (upstream), 1 gradient (its own colours without the painted clouds)
   skyBackdrop: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
+  // clouds/nightSky.ts: the night sky, 0 painted (upstream), 1 ours (stars, galaxy, moon drawn from formulas)
+  nightSky: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

@@ -8,6 +8,7 @@
 
 import { waterDebug, waterPatchReport } from './water';
 import { cloudsDebug, cloudTune } from './clouds/skyClouds';
+import { nightSkyDebug } from './clouds/nightSky';
 import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
 import { richTune } from './richEffects';
@@ -71,6 +72,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           grass: grassDebug(),
           water: waterDebug(),
           clouds: cloudsDebug(),
+          nightSky: nightSkyDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),
           bloom: bloomDebug(),
