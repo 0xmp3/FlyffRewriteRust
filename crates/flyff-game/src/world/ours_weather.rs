@@ -88,50 +88,60 @@ pub fn admin_set_weather(
     Some(AdminOutput::Done { affected: 1 })
 }
 
-/// `EnvironmentAll` for a joining player in our mode (`None`: upstream's season table).
+/// `EnvironmentAll` for a joining player in our mode: the season the players in world hold (after a rain it stays rain's
+/// while the effect is off, so a later rain that only switches the effect on starts for the joiner too); `None`: upstream's
+/// season table.
 pub fn season_at_join(worlds: &crate::world::Worlds) -> Option<pb::EnvironmentAll> {
     let w = worlds
         .ours_weather
         .as_ref()
         .filter(|w| w.mode() == Mode::Ours)?;
     Some(pb::EnvironmentAll {
-        season: w.snapshot().preset.season(),
+        season: w.announced_season(),
     })
 }
 
-/// Tells every in-world player, in the order the client needs: it turns the weather OFF by "the kind of the season it holds,
-/// off" (`OnEnvironmentEffect`), so an effect that ends goes out first, under the season it was on with; then the new season;
-/// then an effect that starts. (The user, 2026-12-15: after `/frain` then `/sr` the splashes went on: the season went out
-/// first, the client tried to switch off "no weather" and the rain stayed.)
+/// Tells every in-world player. The game's client does not see the messages one by one: their handlers only write its store,
+/// and once per frame it reads the latest season and effect and applies the season FIRST, then the effect (`weatherSim.ts`
+/// `WeatherController.input`); it turns the weather off by "the kind of the season it holds, off" (`OnEnvironmentEffect`).
+/// So a season must never change in the same announcement as an effect that ends: messages of one tick land in one frame, the
+/// season goes first whatever the order on the wire, and the client tries to switch off the wrong kind (the user, 2026-12-15:
+/// after `/frain` then `/sr` the splashes went on, also after a first fix that only reordered the messages).
 ///
-/// A change between two falling weathers of different seasons (rain <-> snow, forced only) turns off now and on at the next
-/// minute job: an off and an on in the same frame are one unchanged value to the client.
+/// * the effect ends: only `Environment{off}`; the client keeps the season it holds (harmless with the effect off);
+/// * the effect starts: the new season if it differs from the one held, then `Environment{on}` (season first is what the client
+///   needs here);
+/// * both falling, seasons differ (rain <-> snow, forced only): off now, season and on at the next minute job.
 fn announce(s: &mut Services, ctx: &mut GameCtx<'_>, p: Preset) {
     let Some(w) = ours(ctx) else {
         return;
     };
     let season = p.season();
-    let old_season = w.swap_announced_season(season);
+    let held = w.announced_season();
     let was_on = ctx.worlds.environment.effect;
     let on = p.effect();
-    if was_on && (!on || old_season != season) {
+    if was_on && (!on || held != season) {
         environment::set_effect(ctx.worlds, false, String::new());
         s.event.lua_events.set_weather_effect(false);
         environment::broadcast_environment(ctx);
-    }
-    ctx.broadcast(
-        None,
-        ObjId(0),
-        Audience::AllOnline,
-        pb::EnvironmentAll { season },
-    );
-    if on {
-        if was_on && old_season != season {
+        if on {
             w.announce_next_minute();
-            return;
         }
-        environment::set_effect(ctx.worlds, true, String::new());
-        s.event.lua_events.set_weather_effect(true);
-        environment::broadcast_environment(ctx);
+        return;
     }
+    if !on {
+        return;
+    }
+    if held != season {
+        w.swap_announced_season(season);
+        ctx.broadcast(
+            None,
+            ObjId(0),
+            Audience::AllOnline,
+            pb::EnvironmentAll { season },
+        );
+    }
+    environment::set_effect(ctx.worlds, true, String::new());
+    s.event.lua_events.set_weather_effect(true);
+    environment::broadcast_environment(ctx);
 }

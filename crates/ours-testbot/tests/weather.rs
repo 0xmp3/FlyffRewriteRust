@@ -1,7 +1,7 @@
 //! The weather source (`ours-weather`, `flyff-game/src/world/ours_weather.rs`, `flyff-server/src/ours/weather.rs`)
 //! through the real server: off (`[weather] mode` missing = "game") upstream's weather and no forcing; on ("ours") a
-//! forced weather reaches the players in world through upstream's messages, a joining player gets its season, and
-//! `GET /api/ours/weather` shows it.
+//! forced weather starts and stops on the GAME'S CLIENT as it really reads upstream's messages (see [`ClientModel`]),
+//! for a player in world and one joining later, and `GET /api/ours/weather` shows it.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr)]
 
@@ -24,44 +24,75 @@ fn force(s: &TestServer, weather: &str) -> (u16, serde_json::Value) {
     })
 }
 
-/// The seasons of `EnvironmentAll` and the effects of `Environment` the bot received from message `from` on.
-fn environment(bot: &Bot, from: usize) -> (Vec<i32>, Vec<bool>) {
-    let mut seasons = Vec::new();
-    let mut effects = Vec::new();
-    for m in &bot.received[from..] {
-        match &m.msg {
-            Some(pb::server_msg::Msg::EnvironmentAll(e)) => seasons.push(e.season),
-            Some(pb::server_msg::Msg::Environment(e)) => effects.push(e.effect),
-            _ => {}
-        }
-    }
-    (seasons, effects)
+/// The game's client as it really reads these messages (`web/src/render/sky/weatherSim.ts` `WeatherController`, the original's
+/// `OnEnvironmentEffect`): the message handlers only write a store; once per frame the controller reads the store's latest season
+/// and effect and applies a changed season FIRST, then a changed effect: `on` sets the kind of the season held, `off` clears
+/// the kind only if it is the season's kind. A first test replayed the messages one by one and passed while the real client kept
+/// raining (the user, 2026-12-15): the messages of one server tick land in one frame. So [`ClientModel::frame`] takes every
+/// message since the last frame at once, the worst case. Kinds: 0 none, 1 rain, 2 snow.
+#[derive(Clone)]
+struct ClientModel {
+    next: usize,
+    store: (i32, bool),
+    seen: (i32, bool),
+    season: i32,
+    kind: u8,
 }
 
-/// What the game's client draws after these messages: its rule (`weatherSim.ts` `WeatherController`, the original's
-/// `OnEnvironmentEffect`): `EnvironmentAll` only stores the season; `Environment{on}` sets the kind of the season held,
-/// `Environment{off}` clears the kind only if it is the season's kind. 0 none, 1 rain, 2 snow.
-fn client_kind(bot: &Bot) -> u8 {
-    let kind_of = |season: i32| match season {
-        2 => 1,
-        1 | 3 | 4 => 2,
-        _ => 0,
-    };
-    let (mut season, mut kind) = (0, 0);
-    for m in &bot.received {
-        match &m.msg {
-            Some(pb::server_msg::Msg::EnvironmentAll(e)) => season = e.season,
-            Some(pb::server_msg::Msg::Environment(e)) => {
-                if e.effect {
-                    kind = kind_of(season);
-                } else if kind_of(season) == kind {
-                    kind = 0;
-                }
-            }
-            _ => {}
+impl ClientModel {
+    fn new() -> ClientModel {
+        ClientModel {
+            next: 0,
+            store: (0, false),
+            seen: (0, false),
+            season: 0,
+            kind: 0,
         }
     }
-    kind
+
+    fn kind_of(season: i32) -> u8 {
+        match season {
+            2 => 1,
+            1 | 3 | 4 => 2,
+            _ => 0,
+        }
+    }
+
+    /// One client frame after everything the bot has received since the last one; returns the kind drawn.
+    fn frame(&mut self, bot: &Bot) -> u8 {
+        for m in &bot.received[self.next..] {
+            match &m.msg {
+                Some(pb::server_msg::Msg::EnvironmentAll(e)) => self.store.0 = e.season,
+                Some(pb::server_msg::Msg::Environment(e)) => self.store.1 = e.effect,
+                _ => {}
+            }
+        }
+        self.next = bot.received.len();
+        let (season, effect) = self.store;
+        if season != self.seen.0 {
+            self.seen.0 = season;
+            self.season = season;
+        }
+        if effect != self.seen.1 {
+            self.seen.1 = effect;
+            let k = Self::kind_of(self.season);
+            if effect {
+                self.kind = k;
+            } else if k == self.kind {
+                self.kind = 0;
+            }
+        }
+        self.kind
+    }
+}
+
+/// Waits until the bot's model client draws `kind`; each poll is one model frame over everything received since the model's last
+/// frame (the worst case: all in one frame).
+fn wait_kind(bot: &mut Bot, model: &mut ClientModel, s: &TestServer, kind: u8, what: &str) {
+    let start = model.clone();
+    let r = bot.wait_until(s, 60, what, |b| start.clone().frame(b) == kind);
+    let drawn = model.frame(bot);
+    r.unwrap_or_else(|e| panic!("{what}: the game's client draws {drawn} ({e:?})"));
 }
 
 #[test]
@@ -99,56 +130,48 @@ fn our_mode_announces_a_forced_storm_and_clear_to_players() {
     let mut bot = Bot::connect(&s, "wxbot1").unwrap();
     let slot = bot.create_character(&s, 0, "Wxbotone").unwrap();
     bot.enter_world(&s, &slot).unwrap();
-    let (seasons, effects) = environment(&bot, 0);
-    assert_eq!(
-        (seasons.as_slice(), effects.as_slice()),
-        (&[0][..], &[false][..]),
-        "a clear start"
-    );
+    let mut client = ClientModel::new();
+    assert_eq!(client.frame(&bot), 0, "a clear start");
 
     // a storm: forced on the game thread (recorded admin input) and announced in the same tick
-    let mark = bot.received.len();
     let (status, v) = force(&s, "storm");
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["weather"], "storm");
     assert_eq!(weather_doc(&s)["weather"], "storm");
-    bot.wait_until(&s, 60, "the game's client rains", |b| client_kind(b) == 1)
-        .unwrap();
-    bot.wait_until(&s, 60, "the storm announced", |b| {
-        let (se, ef) = environment(b, mark);
-        se.contains(&2) && ef.contains(&true)
-    })
-    .unwrap();
+    wait_kind(&mut bot, &mut client, &s, 1, "the storm rains");
 
-    // a player joining in the storm gets its season at once
+    // clear: the rain stops on the game's client (the user, 2026-12-15: splashes went on after /sr, twice)
+    let (status, _) = force(&s, "clear");
+    assert_eq!(status, 200);
+    wait_kind(&mut bot, &mut client, &s, 0, "clear stops the rain");
+
+    // a player joining after the storm, then rain again: it rains for both
     let mut late = Bot::connect(&s, "wxbot2").unwrap();
     let slot2 = late.create_character(&s, 0, "Wxbottwo").unwrap();
     late.enter_world(&s, &slot2).unwrap();
-    let (seasons, effects) = environment(&late, 0);
-    assert_eq!(
-        (seasons.first(), effects.first()),
-        (Some(&2), Some(&true)),
-        "join in the storm"
+    let mut late_client = ClientModel::new();
+    assert_eq!(late_client.frame(&late), 0, "joins in the clear");
+    let (status, _) = force(&s, "rain");
+    assert_eq!(status, 200);
+    wait_kind(&mut bot, &mut client, &s, 1, "rain again");
+    wait_kind(
+        &mut late,
+        &mut late_client,
+        &s,
+        1,
+        "rain for the late joiner",
     );
 
-    // clear again
-    let mark = bot.received.len();
+    // and clear again for both
     let (status, _) = force(&s, "clear");
     assert_eq!(status, 200);
-    bot.wait_until(&s, 60, "clear announced", |b| {
-        environment(b, mark).1.contains(&false)
-    })
-    .unwrap();
-    assert_eq!(environment(&bot, mark).0, vec![0]);
-    // the game's client stops raining (the user, 2026-12-15: splashes went on after /sr when the season went out first)
-    assert_eq!(
-        client_kind(&bot),
+    wait_kind(&mut bot, &mut client, &s, 0, "clear again");
+    wait_kind(
+        &mut late,
+        &mut late_client,
+        &s,
         0,
-        "the rain stopped on the game's client"
+        "clear for the late joiner",
     );
-    late.wait_until(&s, 60, "the late joiner's client stops raining", |b| {
-        client_kind(b) == 0
-    })
-    .unwrap();
     assert_eq!(s.shutdown(), 0);
 }

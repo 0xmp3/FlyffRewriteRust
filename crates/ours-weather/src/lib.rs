@@ -280,6 +280,11 @@ impl Shared {
         self.set(preset, minutes, false);
     }
 
+    /// The season the clients hold: the one the game thread announced last (0 at start).
+    pub fn announced_season(&self) -> i32 {
+        self.lock().announced_season
+    }
+
     /// The season the game thread announced last (0 at start); stores `season` in its place.
     pub fn swap_announced_season(&self, season: i32) -> i32 {
         std::mem::replace(&mut self.lock().announced_season, season)
