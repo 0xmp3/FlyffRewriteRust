@@ -431,11 +431,16 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
         let n = 0;
         await new Promise((res) => {
           const t0 = performance.now();
-          let last = t0;
+          // a frame counts when the renderer drew one (`stats().frames` moved): with a frame cap, rAF also fires on skipped refreshes
+          let last = Number.NaN;
+          let drawn = d.render.stats().frames;
           const step = (t) => {
-            gaps.push(t - last);
-            last = t;
             const s = d.render.stats();
+            if (s.frames !== drawn) {
+              drawn = s.frames;
+              if (!Number.isNaN(last)) gaps.push(t - last);
+              last = t;
+            }
             if (typeof s.gpuMs === 'number') gpu.push(s.gpuMs);
             if (typeof s.cpuDrawMs === 'number') cpu.push(s.cpuDrawMs);
             calls += s.drawCallsTotal ?? 0;
@@ -446,7 +451,6 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
           };
           requestAnimationFrame(step);
         });
-        gaps.shift();
         const q = (a, p) => {
           if (!a.length) return null;
           const s = [...a].sort((x, y) => x - y);

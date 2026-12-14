@@ -47,7 +47,7 @@ import {
 import { MOVER_FLAGS, newPoseFrame, type MoverPoseFrame, type PoseSource } from './poseSource';
 import { DecorView } from '../objects/decor';
 import type { RideAssets } from './rides';
-import { oursMoverBorn, oursMoverFade } from '../../ours/graphics/moverFade'; // ours: Fade in monsters
+import { oursMoverBorn, oursMoverFade, oursMoverSeen } from '../../ours/graphics/moverFade'; // ours: Fade in monsters
 
 /** Why a mover is not drawn: a rule (`moverRules`), outside the view, no pose yet, or its models and textures are still loading. */
 export type EntryVerdict = DrawVerdict | 'culled' | 'noPose' | 'loading';
@@ -451,6 +451,7 @@ export class MoverBatcher {
       return;
     }
     // draw
+    oursMoverSeen(e, f.nowMs); // ours: Fade in monsters (first frame in view, loaded or not)
     this.adjustWorld(e, vis, visual, fr);
     // ---- render-env (doc 41 §13.2): a decorated mover whose model row has `shadow` casts into the shadow map (not with option 2)
     visual.setCaster(e.decorated && visual.currentPlan?.shadow === true && f.shadow !== 2);

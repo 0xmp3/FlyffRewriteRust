@@ -26,10 +26,14 @@ import { propAllowance, propCap } from './viewDistance';
 export const OBJECT_RANGE = { game: 0, far: 1, max: 2 } as const;
 
 /** The factor per class `[FAR, MID, NEAR, FIX]` for a mode (an unknown mode is upstream's). */
+const SCALE_MAX = [1.6, 2.5, 4, 1] as const;
+const SCALE_FAR = [1, 1.6, 2.5, 1] as const;
+const SCALE_GAME = [1, 1, 1, 1] as const;
 export function rangeScale(mode: number): readonly [number, number, number, number] {
-  if (mode === OBJECT_RANGE.max) return [1.6, 2.5, 4, 1];
-  if (mode === OBJECT_RANGE.far) return [1, 1.6, 2.5, 1];
-  return [1, 1, 1, 1];
+  // constant tuples: called per model every frame the camera moves (review 2026-12-15)
+  if (mode === OBJECT_RANGE.max) return SCALE_MAX;
+  if (mode === OBJECT_RANGE.far) return SCALE_FAR;
+  return SCALE_GAME;
 }
 
 /** No class is drawn beyond this (the far plane is 512 m; movers stop at 384 m). */

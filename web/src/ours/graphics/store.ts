@@ -198,6 +198,7 @@ function writeStorage(v: OursGraphicsOptions): void {
 export function createOursGraphicsStore(initial: unknown = readStorage()): OursGraphicsStore {
   let stored = sanitize(initial);
   let gate: ServerGate = 'allowed';
+  let offDefaults: OursGraphicsOptions | null = null;
   const listeners = new Set<() => void>();
   const emit = (): void => {
     for (const fn of [...listeners]) {
@@ -210,7 +211,8 @@ export function createOursGraphicsStore(initial: unknown = readStorage()): OursG
   };
   return {
     stored: () => stored,
-    effective: () => (gate === 'off' ? defaults() : stored),
+    // the defaults are built once: effective() is read per mover and per model every frame (review 2026-12-15)
+    effective: () => (gate === 'off' ? (offDefaults ??= defaults()) : stored),
     set(patch) {
       stored = sanitize({ ...stored, ...patch });
       writeStorage(stored);

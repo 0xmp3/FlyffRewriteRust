@@ -6,7 +6,8 @@
 //
 // The fix at the root: with the switch on, the world target is half-float (RGBA16F), so stacked effects keep their real sum
 // (0.9, 1.5, 3.0), and the first step of our post chain (post.ts) brings the frame back into 0..1 with a soft clip that keeps the hue:
-//   - every pixel with all channels <= 1 passes through unchanged (a frame without overflow looks exactly like upstream's);
+//   - every pixel with all channels <= 1 passes through unchanged (a frame whose blends never went above 1 on the way looks exactly
+//     like upstream's; one that did keeps the extra: additive light to 1.5 under a 50 % layer gives 0.75 here, 0.5 upstream, intended);
 //   - a mild overflow (max channel up to ~1.3, lit surfaces) behaves almost like upstream's per-channel clip;
 //   - a strong overflow (stacked effects) keeps its colour: the pixel is scaled down to max 1 instead of clipped per channel;
 //   - many colours stacked add up towards grey: an overflow gets some saturation back;
@@ -22,6 +23,24 @@ import { oursGraphics } from './store';
 export function frameType(renderer: WebGLRenderer): TextureDataType {
   if (!oursGraphics().effective().richEffects) return UnsignedByteType;
   return renderer.extensions.has('EXT_color_buffer_float') ? HalfFloatType : UnsignedByteType;
+}
+
+/**
+ * The half-float frame's storage (review 2026-12-15): 'rgba16f' (8 bytes a pixel) or 'r11g11b10' (R11F_G11F_B10F, 4 bytes, as cheap
+ * as upstream's 8-bit frame in bandwidth; no alpha, which nothing reads from the frame; 6 / 6 / 5 mantissa bits, so brights step in
+ * 1/128 instead of 1/255). Probe `richFormat`.
+ */
+let format: 'rgba16f' | 'r11g11b10' = 'rgba16f';
+
+/** The internal format of the world target: our packed float when chosen, else three's own pick (null). */
+export function frameInternalFormat(type: TextureDataType): 'R11F_G11F_B10F' | null {
+  return type === HalfFloatType && format === 'r11g11b10' ? 'R11F_G11F_B10F' : null;
+}
+
+/** Probe: chooses the half-float frame's storage (the target is re-made next frame), returns it. */
+export function richFormat(f?: 'rgba16f' | 'r11g11b10'): string {
+  if (f !== undefined) format = f;
+  return format;
 }
 
 /** The curve's knobs (probe `richTune`): how white very hot cores turn, and the saturation given back to an overflow. */

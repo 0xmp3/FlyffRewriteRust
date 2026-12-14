@@ -182,8 +182,20 @@ class Post {
     return this.target;
   }
 
+  /** Frees the targets of stages whose switch is off (review 2026-12-15: ~30 MB each at 4K stayed allocated after a switch went
+   * off). By the switch, not by "skipped this frame", so a stage that pauses (no glow by day) does not churn its target. */
+  private releaseOff(o: ReturnType<ReturnType<typeof oursGraphics>['effective']>, src: WebGLRenderTarget): void {
+    if (src.texture.type === UnsignedByteType) this.clipTarget = release(this.clipTarget);
+    if (!o.ambientOcclusion) this.aoTarget = release(this.aoTarget);
+    if (!o.bloom) this.bloomTarget = release(this.bloomTarget);
+    if (!o.colourGrade) this.gradeTarget = release(this.gradeTarget);
+    if (!o.fxaa) this.target = release(this.target);
+    if (o.outlineMode < 2) this.inkTarget = release(this.inkTarget);
+  }
+
   process(src: WebGLRenderTarget): Texture | null {
     const o = oursGraphics().effective();
+    this.releaseOff(o, src);
     let tex: Texture = src.texture;
     let last: WebGLRenderTarget | null = null;
     // rich effect colours (richEffects.ts): a half-float world frame is soft-clipped into 0..1 first; everything after reads 8 bits
@@ -267,6 +279,12 @@ class Post {
     answer(last, this.renderer, src);
     return last ? tex : null;
   }
+}
+
+/** Disposes a target (null stays null). */
+function release(t: WebGLRenderTarget | null): null {
+  t?.dispose();
+  return null;
 }
 
 /** A colour target of the frame's size (made, or resized). */

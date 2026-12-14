@@ -12,7 +12,7 @@ import { auroraTune, nightSkyDebug } from './clouds/nightSky';
 import { cloudSeaDebug } from './clouds/cloudSea';
 import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
-import { richTune } from './richEffects';
+import { richFormat, richTune } from './richEffects';
 import { worldSfxDebug } from './worldSfx';
 import { outlineDebug } from './outlines';
 import { cameraTrace, frameLimitDebug } from './frameLimit';
@@ -200,6 +200,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         auroraTune: (strength?: number, hue?: number) => auroraTune(strength, hue),
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
+        richFormat: (f?: 'rgba16f' | 'r11g11b10') => richFormat(f),
         /** Rain test knobs: a fixed rain amount and wetness 0..1 (`null` = follow the weather). */
         rainTune: (amount?: number | null, wet?: number | null) => rainTune(amount, wet),
         /** Lightning test: a strike now, `dist` metres away (default random; a bolt within 450 m). */

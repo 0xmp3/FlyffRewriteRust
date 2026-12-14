@@ -66,6 +66,7 @@ export function ringShadow(o: number, color: string): string {
 export function sharpOutline(o: number, color: string, orig: string): string {
   if (typeof document === 'undefined' || !(o > 0)) return orig;
   install();
+  color = quantizeAlpha(color);
   const id = `${String(o)}|${color}`;
   let key = keys.get(id);
   if (key === undefined) {
@@ -74,6 +75,15 @@ export function sharpOutline(o: number, color: string, orig: string): string {
     addRule(`:root.${ROOT_CLASS} { --${key}: ${ringShadow(o, color)}; }`);
   }
   return `var(--${key}, ${orig})`;
+}
+
+/** `rgba(r,g,b,a)` with its alpha rounded to 1/16: a fading HUD line passes a new alpha every frame, and each distinct colour adds a
+ * CSS rule (an insertRule restyles the document; review 2026-12-15). Other colour forms pass unchanged. */
+export function quantizeAlpha(color: string): string {
+  const m = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)$/.exec(color);
+  if (!m) return color;
+  const a = Math.round(Math.min(1, Math.max(0, Number(m[4]))) * 16) / 16;
+  return `rgba(${m[1] ?? '0'},${m[2] ?? '0'},${m[3] ?? '0'},${String(a)})`;
 }
 
 /** The canvas outline: a round-join stroke of width `2 * o` (the caller draws the fill afterwards). */

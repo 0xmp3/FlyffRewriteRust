@@ -547,7 +547,10 @@ export function oursMaterial(
   setCasterUniform(m.uniforms['uCaster']); // upstream's shared caster switch, for our shadow pass
   registerCasterMaterial(m); // its depth offset while our pass draws it
   if (key.alphaTest && key.blend === 'none') {
-    cutOuts.add(new WeakRef(m));
+    const ref = new WeakRef(m);
+    cutOuts.add(ref);
+    // dropped when the factory disposes it (the set only pruned dead refs on a toggle before; review 2026-12-15)
+    m.addEventListener('dispose', () => cutOuts.delete(ref));
     m.alphaToCoverage = coverageOn;
   }
 }

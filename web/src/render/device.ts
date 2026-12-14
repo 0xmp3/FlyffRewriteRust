@@ -11,7 +11,7 @@
 // `present` through the same LUT (section 4.3).
 
 import { postProcess } from '../ours/graphics/post'; // ours: Phase 4b post effects
-import { frameType } from '../ours/graphics/richEffects'; // ours: rich effect colours
+import { frameInternalFormat, frameType } from '../ours/graphics/richEffects'; // ours: rich effect colours
 import { frameDepthTexture, wantsFrameDepth } from '../ours/graphics/frameDepth'; // ours: ink outlines
 import {
   BufferAttribute,
@@ -28,6 +28,7 @@ import {
   RawShaderMaterial,
   RedFormat,
   RGBAFormat,
+  RGBFormat,
   Scene,
   UnsignedByteType,
   WebGLRenderer,
@@ -381,10 +382,12 @@ export class RenderDevice {
     if (
       this.target &&
       (this.target.texture.type !== frameType(this.renderer) ||
+        this.target.texture.internalFormat !== frameInternalFormat(frameType(this.renderer)) ||
         !!this.target.depthTexture !== wantsFrameDepth()) // ours: our frame needs changed (richEffects.ts, frameDepth.ts)
     ) {
       this.target.dispose(); // ours: "Rich effect colours" switched: the target is re-made in its type (ours/graphics/richEffects.ts)
       this.target = null;
+      this.msaaFailedFor = null; // ours: a failure was for the other type (half-float may allow fewer samples): try again
     }
     if (!this.target) {
       // `effectiveMsaa`: the option clamped to the device (`MAX_SAMPLES`; below 2 there is no multisampling); a size that already failed
@@ -424,6 +427,8 @@ export class RenderDevice {
       samples,
     });
     target.texture.colorSpace = NoColorSpace;
+    target.texture.internalFormat = frameInternalFormat(target.texture.type); // ours: the packed float frame (richEffects.ts)
+    if (target.texture.internalFormat !== null) target.texture.format = RGBFormat; // ours: R11F_G11F_B10F is an RGB format
     return target;
   }
 

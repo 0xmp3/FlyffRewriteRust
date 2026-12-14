@@ -71,6 +71,9 @@ export function refreshMinFilter(
 export function refreshPlanMinFilter<
   P extends { readonly minFilter: number; readonly levels: readonly unknown[] },
 >(host: TextureHostLike, tex: WebGLTexture, presetName: string, plan: P): P {
+  // a single-level texture has no mips to filter between: left as planned (review 2026-12-15: the world preset's mip filter was set on
+  // it, and upstream's anisotropy then treated it as mipped)
+  if (plan.levels.length <= 1) return plan;
   const original = presetName === 'world' ? GL.LINEAR_MIPMAP_NEAREST : plan.minFilter;
   const minFilter = refreshMinFilter(
     host,
