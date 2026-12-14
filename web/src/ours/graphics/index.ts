@@ -29,6 +29,7 @@ import { forceWeather, weatherDebug, type WeatherPreset } from './weather/state'
 import { sourceDebug } from './weather/source';
 import { lightningDebug, lightningHold, strikeNow } from './weather/lightning';
 import { setThunderAudio, thunderDebug } from './weather/thunder';
+import { rainAudioDebug } from './weather/rainAudio';
 import { oursWetness } from './weather/rainState';
 import type { ClientContext } from '../../app/context';
 import { ALL_ON, registerOursGraphicsOptions } from './options';
@@ -88,7 +89,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sharpText: sharpTextDebug(),
           metal: metalDebug(),
           view: viewDebug(),
-          weather: { ...weatherDebug(), source: sourceDebug(), lightning: lightningDebug(), thunder: thunderDebug() },
+          weather: { ...weatherDebug(), source: sourceDebug(), lightning: lightningDebug(), thunder: thunderDebug(), sound: rainAudioDebug() },
           rain: { ...rainDebug(), wet: Math.round(oursWetness() * 1000) / 1000, puddles: puddleDebug() },
           water: waterDebug(),
           clouds: cloudsDebug(),

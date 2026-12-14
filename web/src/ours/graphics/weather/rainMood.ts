@@ -16,6 +16,7 @@ import { oursGraphics } from '../store';
 import { rainSkyGrey, rainUniforms, setRainState } from './rainState';
 import { stepWeather } from './state';
 import { stepLightning } from './lightning';
+import { stepRainAudio } from './rainAudio';
 
 /** Seconds of rain until the world is fully wet, and of no rain until it is dry. */
 const WET_SECONDS = 120;
@@ -70,6 +71,8 @@ export function oursRainMood(state: EnvironmentState, light: EnvLight): EnvLight
   const oc = forced.amount ?? ch.overcast;
   // lightning (lightning.ts): strikes outdoors while the channel is up; the flash lights the world cold white for a moment
   const flash = stepLightning(ch.lightning, state.lightCase === 3 && !state.indoor);
+  // the sound of the rain and the storm's wind (rainAudio.ts)
+  stepRainAudio(ch.rain, ch.wind);
   if (oc <= 0.001 || state.lightCase !== 3) {
     rainSkyGrey.value[3] = 0;
     return light;

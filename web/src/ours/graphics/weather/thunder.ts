@@ -18,6 +18,11 @@ let audio: Audio | null = null;
 let played = 0;
 let failed = 0;
 
+/** The game's audio facade (rainAudio.ts plays through it too); `null` before the install. */
+export function oursAudio(): Audio | null {
+  return audio;
+}
+
 export function setThunderAudio(a: Audio): void {
   audio = a;
   // warm the buffers so the first thunder is not late (they load on demand otherwise)
