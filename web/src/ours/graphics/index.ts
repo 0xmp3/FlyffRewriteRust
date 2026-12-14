@@ -7,6 +7,7 @@
 // Installed by ONE line in `features/options/optionsModule.ts` (marked `ours:`). Probe: `window.__flyffDebug.ours.graphics`.
 
 import { waterDebug, waterPatchReport } from './water';
+import { cloudsDebug, cloudTune } from './clouds/skyClouds';
 import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
 import { richTune } from './richEffects';
@@ -69,6 +70,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           wind: windDebug(),
           grass: grassDebug(),
           water: waterDebug(),
+          clouds: cloudsDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),
           bloom: bloomDebug(),
@@ -150,6 +152,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         pointModels: (grep?: string) => pointModels(grep),
         pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
         softTune: (mul: number) => softTune(mul),
+        cloudTune: (cover?: number, dens?: number, sigma?: number, light?: number) => cloudTune(cover, dens, sigma, light),
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */

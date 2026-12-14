@@ -25,6 +25,7 @@ import {
   Vector4,
   type Texture,
 } from 'three';
+import { oursSkyLayer } from '../../ours/graphics/clouds/backdrop'; // ours: sky backdrop
 
 const LAYER_VERTEX = /* glsl */ `
 precision highp float;
@@ -135,7 +136,7 @@ export type LayerMaterial = RawShaderMaterial & { readonly uniforms: LayerUnifor
 
 /** One layer of the cylinder or the dome: alpha blended, no depth. */
 export function createLayerMaterial(name: string): LayerMaterial {
-  return new RawShaderMaterial({
+  return oursSkyLayer(new RawShaderMaterial({ // ours: "Sky backdrop" (ours/graphics/clouds/backdrop.ts)
     name,
     glslVersion: GLSL3,
     vertexShader: LAYER_VERTEX,
@@ -150,7 +151,7 @@ export function createLayerMaterial(name: string): LayerMaterial {
     blending: NormalBlending,
     depthTest: false,
     depthWrite: false,
-  }) as LayerMaterial;
+  })) as LayerMaterial;
 }
 
 /** `ONE / ONE` (the sun disk), `SRCALPHA / ONE` (the moon) or `SRCALPHA / INVSRCALPHA` (glow, flares). */

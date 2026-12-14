@@ -107,6 +107,10 @@ export const FIELDS = {
   // objectRange.ts: how far props are drawn, 0 game (upstream), 1 far, 2 max; and the edge fade instead of the cut
   objectRange: { default: 0, check: isLevel },
   rangeFade: { default: false, check: isBool },
+  // clouds/skyClouds.ts: sky clouds, 0 off (upstream's painting and dome), 1 low, 2 medium, 3 high
+  skyClouds: { default: 0, check: (v: unknown): v is number => isLevel(v) && v <= 3 },
+  // clouds/backdrop.ts: the sky cylinder, 0 painted (upstream), 1 gradient (its own colours without the painted clouds)
+  skyBackdrop: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

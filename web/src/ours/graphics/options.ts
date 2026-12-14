@@ -539,6 +539,43 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- clouds/skyClouds.ts, clouds/backdrop.ts
+    {
+      kind: 'choice',
+      id: 'ours.graphics.skyClouds',
+      label: T('Sky clouds'),
+      tooltip: T(
+        'Real clouds high over the world that drift with the wind and take the light of the sun and moon. Low: a light sheet, cheap. Medium and High: full clouds with depth (High is sharper and costs more).',
+      ),
+      source: oursSource('skyClouds'),
+      choices: [
+        { value: 0, label: T('Off') },
+        { value: 1, label: T('Low') },
+        { value: 2, label: T('Medium') },
+        { value: 3, label: T('High') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'choice',
+      id: 'ours.graphics.skyBackdrop',
+      label: T('Sky backdrop'),
+      tooltip: T(
+        "Painted: the game's own sky painting, clouds and all. Gradient: the painting's colours without its painted clouds (the night sky keeps its stars).",
+      ),
+      source: oursSource('skyBackdrop'),
+      choices: [
+        { value: 0, label: T('Painted') },
+        { value: 1, label: T('Gradient') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- effectLight.ts
     {
       kind: 'check',
@@ -768,6 +805,7 @@ const SECTIONS: readonly {
     ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
+  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'skyBackdrop'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
   {
     id: 'nature',

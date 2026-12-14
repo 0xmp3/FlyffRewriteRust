@@ -12,6 +12,8 @@
 // per-rendered-frame original).
 
 import { oursSkyBody } from '../../ours/graphics/smoothSun'; // ours: Phase 4b one sun
+import { oursDomeShare, oursSkyClouds } from '../../ours/graphics/clouds/skyClouds'; // ours: sky clouds
+import { oursBackdrop } from '../../ours/graphics/clouds/backdrop'; // ours: sky backdrop
 import {
   BufferAttribute,
   BufferGeometry,
@@ -313,6 +315,7 @@ export class SkySystem implements SkyRenderer {
         render: (ctx) => {
           if (!this.enabled || !this.hasLayers) return;
           ctx.device.renderLayer(this.scene, this.skyCamera(ctx), null, false);
+          oursSkyClouds(ctx, this.weather.kind, this.overrideProbe !== null, this.last.layers); // ours: sky clouds (ours/graphics/clouds/skyClouds.ts)
         },
       },
       {
@@ -434,13 +437,14 @@ export class SkySystem implements SkyRenderer {
       const drawCloud = dom !== undefined && cloudWeight > 0 && cloudTex !== null;
       if (cyl && drawSky) {
         cyl.material.uniforms.uMap.value = skyTex;
+        oursBackdrop(cyl.material, skyTex, l.kind); // ours: "Sky backdrop" Gradient (ours/graphics/clouds/backdrop.ts)
         cyl.material.uniforms.uWeight.value = sideWeight / 255;
         cyl.mesh.visible = true;
         this.hasLayers = true;
       }
       if (dom && drawCloud) {
         dom.material.uniforms.uMap.value = cloudTex;
-        dom.material.uniforms.uWeight.value = cloudWeight / 255;
+        dom.material.uniforms.uWeight.value = (cloudWeight / 255) * oursDomeShare(); // ours: none under our sky clouds
         dom.material.uniforms.uUvOffset.value.set(cu, cv);
         dom.mesh.visible = true;
         this.hasLayers = true;
