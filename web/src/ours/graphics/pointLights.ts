@@ -29,6 +29,7 @@ import { staticModels } from '../agent/statics';
 import { EasedValue } from './ease';
 import { lampOf } from './lampTable';
 import { effectLights } from './effectLight';
+import { mapLights } from './worldSfx';
 import { oursGraphics } from './store';
 
 /** Lights at most (the data texture's width). */
@@ -238,6 +239,8 @@ interface Found {
   /** Horizontal distance to the camera. */
   d: number;
   colour: readonly [number, number, number];
+  /** Its own reach (map effects, worldSfx.ts); RADIUS when absent. */
+  radius?: number;
 }
 
 const tmp = new Vector3();
@@ -271,6 +274,11 @@ function pick(cx: number, cz: number): void {
         }
       }
     }
+  }
+  // the map effects that light (the lodestars; worldSfx.ts)
+  for (const l of mapLights()) {
+    const d = Math.hypot(l.x - cx, l.z - cz);
+    if (d < FADE_OUT) found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
   }
   found.sort((a, b) => a.d - b.d);
   picked = found.length;
@@ -374,7 +382,7 @@ export function updatePointLights(camera: Vector3): void {
         x: l.x,
         y: l.y,
         z: l.z,
-        radius: RADIUS,
+        radius: l.radius ?? RADIUS,
         r: l.colour[0] * w,
         g: l.colour[1] * w,
         b: l.colour[2] * w,
@@ -407,6 +415,7 @@ export function pointDebug(): {
   cellsFull: number;
   effects: number;
   lights: number[][];
+  map: number[][];
 } {
   return {
     night,
@@ -417,6 +426,8 @@ export function pointDebug(): {
     lights: found
       .slice(0, 12)
       .map((l) => [l.x, -l.z, l.y, l.d].map((v) => Math.round(v * 10) / 10)),
+    // the map effects' lights (worldSfx.ts): x, z (LH), y, reach
+    map: mapLights().map((l) => [l.x, -l.z, l.y, l.radius].map((v) => Math.round(v * 10) / 10)),
   };
 }
 

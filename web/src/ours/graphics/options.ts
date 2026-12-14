@@ -45,6 +45,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   softParticles: true,
   effectLight: true,
   richEffects: true,
+  worldEffects: true,
   betterWater: true,
   waterReflect: 2,
   smoothSun: true,
@@ -280,6 +281,19 @@ export function featureControls(): OptionControl[] {
       ),
       source: oursSource('softParticles'),
       default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- worldSfx.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.worldEffects',
+      label: T('Map effects'),
+      tooltip: T(
+        'The effects the maps place in the world: the lodestars, waterfall spray, light glows, sparkles and gates.',
+      ),
+      source: oursSource('worldEffects'),
+      default: true,
       persist: 'none',
       apply: 'live',
     },
@@ -550,7 +564,7 @@ const SECTIONS: readonly {
   {
     id: 'effects',
     title: 'Effects',
-    ids: ['softParticles', 'richEffects', 'effectLight', 'effectLevel'],
+    ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
 ];

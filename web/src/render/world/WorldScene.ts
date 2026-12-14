@@ -9,6 +9,7 @@
 import { registerTerrain } from '../../ours/graphics/terrainRef'; // ours: Phase 4b
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
+import { oursLandSfxEvicted, oursLandSfxReady } from '../../ours/graphics/worldSfx'; // ours: map effects
 import type { Scene } from 'three';
 import { Prio } from '../../workers/priority';
 import type { RenderCamera } from '../camera';
@@ -160,10 +161,12 @@ export class WorldScene {
             this.statics.sfxPlacements(land.x, land.z, d.landsW),
             deps.assets.registry,
           );
+        oursLandSfxReady(land.x + land.z * d.landsW, land.sfx); // ours: the land's own world effects (ours/graphics/worldSfx.ts)
       },
       onLandEvicted: (x, z) => {
         this.statics.removeLand(x, z, d.landsW);
         deps.staticSfx?.()?.landEvicted(x + z * d.landsW);
+        oursLandSfxEvicted(x + z * d.landsW); // ours: map effects
       },
       ...(deps.log ? { log: deps.log } : {}),
     });
