@@ -6,6 +6,7 @@
 // Per drawn frame the renderer calls `update(frame)`, which returns the light of the frame; per cosmetic step batch
 // `tick(steps)`.
 
+import { oursCloudSea, oursCloudSeaBefore } from '../../ours/graphics/clouds/cloudSea'; // ours: cloud sea
 import { registerTerrain } from '../../ours/graphics/terrainRef'; // ours: Phase 4b
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
@@ -197,7 +198,9 @@ export class WorldScene {
       name: 'water',
       enabled: true,
       render: (ctx) => {
+        oursCloudSeaBefore(ctx); // ours: "Cloud sea: Ours" hides upstream's cloud layers (ours/graphics/clouds/cloudSea.ts)
         ctx.device.renderLayer(this.terrain.waterScene, ctx.camera.camera, null, true);
+        oursCloudSea(ctx); // ours: and draws ours over the water under them
       },
     });
     deps.passes.register({

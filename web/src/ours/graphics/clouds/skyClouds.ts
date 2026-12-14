@@ -67,6 +67,22 @@ export type CloudMode = keyof typeof MODES;
 /** The colour a dusk light leans to (pink-gold, luminance about 1). */
 const DUSK: readonly [number, number, number] = [1.35, 0.88, 0.72];
 
+/** 0..1: how far a cloud's light leans to DUSK now (the sunset layer's weight, less when the frame light already has colour). */
+export function duskOf(layers: readonly SkyLayer[], dif: readonly [number, number, number]): number {
+  const sunset = layers.reduce((acc, l) => acc + (l.kind === 'sunset' ? l.weight / 255 : 0), 0);
+  const mx = Math.max(dif[0], dif[1], dif[2], 1e-3);
+  const sat = (mx - Math.min(dif[0], dif[1], dif[2])) / mx;
+  return Math.min(1, sunset) * Math.max(0, 1 - sat * 2.5) * 0.7;
+}
+
+/** The sky's layers of the last frame (the cloud sea, drawn later in the frame, takes the same dusk). */
+let lastLayers: readonly SkyLayer[] = [];
+/** Multipliers of the dusk tint for a frame light `dif` (1, 1, 1 when there is no dusk). */
+export function duskTint(dif: readonly [number, number, number]): [number, number, number] {
+  const k = duskOf(lastLayers, dif);
+  return [1 + (DUSK[0] - 1) * k, 1 + (DUSK[1] - 1) * k, 1 + (DUSK[2] - 1) * k];
+}
+
 /** More cloud in bad weather. */
 export function coverageFor(weather: string): number {
   if (weather === 'rain') return 0.98;
@@ -425,10 +441,7 @@ class SkyClouds {
     const k = 0.8 * lift * (1 - 0.4 * oursNightDark()); // darker nights: moonlit clouds dim with them
     // dusk: the light table is still white at 18:00 while the painting is already pink; lean the light toward the sunset's colour by
     // the sunset layer's weight, less the more colour the frame light already has (19:00 is orange by itself)
-    const sunset = layers.reduce((acc, l) => acc + (l.kind === 'sunset' ? l.weight / 255 : 0), 0);
-    const mx = Math.max(e.dif[0], e.dif[1], e.dif[2], 1e-3);
-    const sat = (mx - Math.min(e.dif[0], e.dif[1], e.dif[2])) / mx;
-    const dusk = Math.min(1, sunset) * Math.max(0, 1 - sat * 2.5) * 0.7;
+    const dusk = duskOf(layers, e.dif);
     u.uSunCol.value.set(
       e.dif[0] * k * (1 + (DUSK[0] - 1) * dusk),
       e.dif[1] * k * (1 + (DUSK[1] - 1) * dusk),
@@ -497,6 +510,7 @@ export function oursSkyClouds(
   layers: readonly SkyLayer[],
 ): void {
   makePendingStrips(ctx.device.renderer); // the "Sky backdrop" gradients asked for this frame (backdrop.ts)
+  lastLayers = layers;
   if (continentSky) {
     clouds.drawn = false;
     return; // a continent with its own sky (an override) keeps it as it is

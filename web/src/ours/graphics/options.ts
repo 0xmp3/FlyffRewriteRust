@@ -609,6 +609,23 @@ export function featureControls(): OptionControl[] {
     },
     {
       kind: 'choice',
+      id: 'ours.graphics.cloudSea',
+      label: T('Cloud sea'),
+      tooltip: T(
+        "Game: the two flat cloud layers around the continents. Ours: a sea of real clouds filling the void, lapping at the cliffs, lit by the sun and moon.",
+      ),
+      source: oursSource('cloudSea'),
+      choices: [
+        { value: 0, label: T('Game') },
+        { value: 1, label: T('Ours') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'choice',
       id: 'ours.graphics.nightSky',
       label: T('Night sky'),
       tooltip: T(
@@ -854,7 +871,7 @@ const SECTIONS: readonly {
     ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
-  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'cloudShadows', 'skyBackdrop', 'nightSky'] },
+  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'cloudShadows', 'cloudSea', 'skyBackdrop', 'nightSky'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
   {
     id: 'nature',

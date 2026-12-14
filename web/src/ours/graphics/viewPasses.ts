@@ -9,12 +9,13 @@ import { bloomRelease, drawGlow } from './bloom';
 import { oursGraphics } from './store';
 import { viewDepth } from './viewDepth';
 import { updateSoftParticles } from './softParticles';
+import { cloudSeaWantsDepth } from './clouds/cloudSea';
 
 export function viewPasses(ctx: PassContext, caster: { value: number } | null): void {
   const o = oursGraphics().effective();
   if (!o.ambientOcclusion) aoRelease();
   if (!o.bloom) bloomRelease();
-  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !o.betterWater) {
+  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !o.betterWater && !cloudSeaWantsDepth()) {
     viewDepth.release();
     updateSoftParticles(null);
     return;

@@ -117,6 +117,8 @@ export const FIELDS = {
   nightDark: { default: 0, check: isLevel },
   // cloudShadow.ts: the sky clouds' shadows on the ground and models (needs Sky clouds)
   cloudShadows: { default: false, check: isBool },
+  // clouds/cloudSea.ts: the cloud sea, 0 the game's (two flat layers), 1 ours (a slab of real cloud filling the void)
+  cloudSea: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;
