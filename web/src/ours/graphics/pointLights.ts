@@ -22,7 +22,7 @@ import {
   NearestFilter,
   RGBAFormat,
   type Box3,
-  type Matrix4,
+  Matrix4,
   Vector3,
 } from 'three';
 import { staticModels } from '../agent/statics';
