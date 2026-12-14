@@ -26,7 +26,9 @@
 //! off), so a client without our upgrades still sees the game's own rain; the exact weather (overcast, storm) is served by
 //! `GET /api/ours/weather` (`flyff-server/src/ours/weather.rs`).
 //!
-//! One [`Shared`] per server home ([`for_home`]): the game thread steps it, the HTTP routes read and force it.
+//! One [`Shared`] per server home: made fresh by [`start`] when the server builds its world (the game thread steps it),
+//! looked up by [`for_home`] at every request of the HTTP route (it only reads). A forced weather goes through the game's
+//! own admin command (recorded input), never from an HTTP thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -127,6 +129,28 @@ impl Preset {
     /// Whether upstream's weather effect is on (`Environment.effect`): something falls.
     pub fn effect(self) -> bool {
         matches!(self, Preset::Rain | Preset::Storm | Preset::Snow)
+    }
+
+    /// How long a forced weather lasts, minutes (the admin command; the GM's `/frain` and `/sr` have their own).
+    pub fn forced_minutes(self) -> u32 {
+        match self {
+            Preset::Clear => 30,
+            Preset::Overcast => 10,
+            Preset::Rain => 15,
+            Preset::Storm => 8,
+            Preset::Snow => 15,
+        }
+    }
+
+    /// The index in [`Preset::ALL`] (the admin command's weather kind is the game's `OURS_KIND_BASE` + index).
+    pub fn index(self) -> u8 {
+        match self {
+            Preset::Clear => 0,
+            Preset::Overcast => 1,
+            Preset::Rain => 2,
+            Preset::Storm => 3,
+            Preset::Snow => 4,
+        }
     }
 
     /// How long this weather lasts, minutes (inclusive range).
@@ -241,13 +265,14 @@ impl Shared {
         Some(next)
     }
 
-    /// Forces a weather for `minutes` (at least 1); the schedule goes on from it afterwards. The next minute job announces
-    /// it (at most a minute later; the route shows it at once).
+    /// Forces a weather for `minutes` (at least 1), announced by the next minute job; the schedule goes on from it
+    /// afterwards. For tests: the server forces with [`Shared::set_now`] on the game thread (recorded admin input).
     pub fn force(&self, preset: Preset, minutes: u32) {
         self.set(preset, minutes, true);
     }
 
-    /// Like [`Shared::force`], for a caller on the game thread that announces the weather itself (a GM command).
+    /// Like [`Shared::force`], for a caller on the game thread that announces the weather itself (a GM command, the
+    /// admin command).
     pub fn set_now(&self, preset: Preset, minutes: u32) {
         self.set(preset, minutes, false);
     }
@@ -276,24 +301,34 @@ fn pick(options: &[(Preset, u32)], draw: &mut dyn FnMut(u32) -> u32) -> Preset {
 
 type Registry = Mutex<Vec<(PathBuf, Arc<Shared>)>>;
 
-/// The weather of the server whose home is `home` (made on first use, with the mode of its `ours.toml`; the game wiring
-/// and the HTTP routes get the same one). Per home, so the test servers of one process stay apart.
-pub fn for_home(home: &Path) -> Arc<Shared> {
+fn registry() -> MutexGuard<'static, Vec<(PathBuf, Arc<Shared>)>> {
     static REG: OnceLock<Registry> = OnceLock::new();
-    let reg = REG.get_or_init(|| Mutex::new(Vec::new()));
-    let mut reg = reg
+    REG.get_or_init(|| Mutex::new(Vec::new()))
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, w)) = reg.iter().find(|(h, _)| h == home) {
-        return Arc::clone(w);
-    }
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A server starts: a fresh weather for `home` with the mode its `ours.toml` has now (replacing what an earlier start in
+/// this process left). Per home, so the test servers of one process stay apart.
+pub fn start(home: &Path) -> Arc<Shared> {
     let mode = Mode::read(home);
     if mode == Mode::Ours {
         tracing::info!(target: "ours::weather", "weather: our schedule ([weather] mode = \"ours\")");
     }
     let w = Arc::new(Shared::new(mode));
+    let mut reg = registry();
+    reg.retain(|(h, _)| h != home);
     reg.push((home.to_path_buf(), Arc::clone(&w)));
     w
+}
+
+/// The weather of the server whose home is `home`: the one [`start`] made (before any start, a fresh one).
+pub fn for_home(home: &Path) -> Arc<Shared> {
+    let found = registry()
+        .iter()
+        .find(|(h, _)| h == home)
+        .map(|(_, w)| Arc::clone(w));
+    found.unwrap_or_else(|| start(home))
 }
 
 #[cfg(test)]
@@ -405,10 +440,26 @@ mod tests {
     }
 
     #[test]
-    fn one_shared_per_home() {
+    fn one_shared_per_home_fresh_at_each_start() {
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
-        assert!(Arc::ptr_eq(&for_home(a.path()), &for_home(a.path())));
+        let first = start(a.path());
+        assert!(Arc::ptr_eq(&first, &for_home(a.path())));
         assert!(!Arc::ptr_eq(&for_home(a.path()), &for_home(b.path())));
+        // a second start in this process reads ours.toml again and drops the old state
+        first.force(Preset::Storm, 5);
+        std::fs::write(a.path().join("ours.toml"), "[weather]\nmode = \"ours\"\n").unwrap();
+        let second = start(a.path());
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(second.mode(), Mode::Ours);
+        assert_eq!(for_home(a.path()).snapshot().preset, Preset::Clear);
+    }
+
+    #[test]
+    fn admin_kinds_round_trip() {
+        for p in Preset::ALL {
+            assert_eq!(Preset::ALL[usize::from(p.index())], p);
+            assert!(p.forced_minutes() >= 1);
+        }
     }
 }

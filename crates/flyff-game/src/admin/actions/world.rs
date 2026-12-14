@@ -596,6 +596,9 @@ pub(super) fn set_weather(
     _actor: AdminActor,
     cmd: SetWeather,
 ) -> AdminOutput {
+    if let Some(out) = crate::world::ours_weather::admin_set_weather(svc, ctx, cmd.kind) {
+        return out; // ours: our weather kinds (16+, PUT /admin/api/ours/weather)
+    }
     match cmd.kind {
         WEATHER_CLEAR => {
             weather::stop_rain(svc, ctx);

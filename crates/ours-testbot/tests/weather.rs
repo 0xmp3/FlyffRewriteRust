@@ -18,7 +18,7 @@ fn weather_doc(s: &TestServer) -> serde_json::Value {
 
 fn force(s: &TestServer, weather: &str) -> (u16, serde_json::Value) {
     let addr = s.addr();
-    let body = json!({"body": {"weather": weather, "minutes": 10}});
+    let body = json!({"body": {"weather": weather}});
     s.stepping(600, || {
         put_json(addr, "/admin/api/ours/weather", &body).unwrap()
     })
@@ -80,13 +80,13 @@ fn our_mode_announces_a_forced_storm_and_clear_to_players() {
         "a clear start"
     );
 
-    // a storm: shown by the route at once, announced at the next minute job (at most 900 ticks)
+    // a storm: forced on the game thread (recorded admin input) and announced in the same tick
     let mark = bot.received.len();
     let (status, v) = force(&s, "storm");
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["weather"], "storm");
     assert_eq!(weather_doc(&s)["weather"], "storm");
-    bot.wait_until(&s, 1000, "the storm announced", |b| {
+    bot.wait_until(&s, 60, "the storm announced", |b| {
         let (se, ef) = environment(b, mark);
         se.contains(&2) && ef.contains(&true)
     })
@@ -107,7 +107,7 @@ fn our_mode_announces_a_forced_storm_and_clear_to_players() {
     let mark = bot.received.len();
     let (status, _) = force(&s, "clear");
     assert_eq!(status, 200);
-    bot.wait_until(&s, 1000, "clear announced", |b| {
+    bot.wait_until(&s, 60, "clear announced", |b| {
         environment(b, mark).1.contains(&false)
     })
     .unwrap();

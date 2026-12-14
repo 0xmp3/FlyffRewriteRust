@@ -315,7 +315,7 @@ pub fn build_world_init(ctx: &RuntimeCtx, vfs: &flyff_vfs::Vfs) -> flyff_game::w
         // doc 15 §14.7 (task ctrls): the `FLYK` models the dynamic ctrl colliders pose their ctrls with
         ctrl_models: ctx.derived.ctrl_models.clone(),
         ours_view_extra: crate::ours::view::extra_cells(&ctx.home), // ours: [view] range
-        ours_weather: Some(ours_weather::for_home(&ctx.home)), // ours: the weather source
+        ours_weather: Some(ours_weather::start(&ctx.home)), // ours: the weather source (fresh at each start)
     }
 }
 

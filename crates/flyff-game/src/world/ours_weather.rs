@@ -60,6 +60,34 @@ fn force_now(s: &mut Services, ctx: &mut GameCtx<'_>, p: Preset, minutes: u32) -
     true
 }
 
+/// The first weather kind of our admin command (upstream's `SetWeather.kind` uses 0 clear, 1 rain, 2 snow): kind
+/// `OURS_KIND_BASE + Preset::index()` forces that weather (`PUT /admin/api/ours/weather`, sent as upstream's recorded
+/// admin input so the game thread changes the weather, never an HTTP thread).
+pub const OURS_KIND_BASE: u8 = 16;
+
+/// The admin command's kind for `p`.
+pub fn admin_kind(p: Preset) -> u8 {
+    OURS_KIND_BASE + p.index()
+}
+
+/// Upstream's `SetWeather` (one `ours:` line in `admin/actions/world.rs`): our kinds force that weather now and announce
+/// it; `None` for upstream's kinds (they go on to `fall_rain` / `stop_rain`, which our mode also handles).
+pub fn admin_set_weather(
+    s: &mut Services,
+    ctx: &mut GameCtx<'_>,
+    kind: u8,
+) -> Option<crate::input::AdminOutput> {
+    use crate::input::AdminOutput;
+    let index = kind.checked_sub(OURS_KIND_BASE)?;
+    let Some(p) = Preset::ALL.get(usize::from(index)).copied() else {
+        return Some(AdminOutput::Done { affected: 0 });
+    };
+    if !force_now(s, ctx, p, p.forced_minutes()) {
+        return Some(AdminOutput::Done { affected: 0 });
+    }
+    Some(AdminOutput::Done { affected: 1 })
+}
+
 /// `EnvironmentAll` for a joining player in our mode (`None`: upstream's season table).
 pub fn season_at_join(worlds: &crate::world::Worlds) -> Option<pb::EnvironmentAll> {
     let w = worlds
