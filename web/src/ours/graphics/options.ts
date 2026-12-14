@@ -195,6 +195,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- metal.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.metalGlint',
+      label: T('Metal glint'),
+      tooltip: T(
+        'Steel and gold on weapons and shields catch the sun and the sky as they turn: a tight highlight and a sheen of the hour.',
+      ),
+      source: oursSource('metalGlint'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.metalLevel',
+      label: T('Metal glint strength'),
+      source: oursSource('metalLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().metalGlint,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 3 (skyLight.ts)
     {
       kind: 'check',
@@ -953,6 +979,8 @@ const SECTIONS: readonly {
       'rimLevel',
       'charShade',
       'charShadeLevel',
+      'metalGlint',
+      'metalLevel',
       'skyLight',
       'skyLevel',
     ],

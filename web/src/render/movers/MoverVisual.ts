@@ -46,6 +46,7 @@ import type { MoverVisualProp } from './registry';
 import { RideVisual, type RideAssets } from './rides';
 import { boneFromPalette, type SkeletonRender } from './skeleton';
 import { oursLodScale } from '../../ours/graphics/modelDetail'; // ours: Model detail (the LOD step factor)
+import { oursMetalOptions } from '../../ours/graphics/metal'; // ours: Metal glint
 
 // ---- what the visual needs from the outside ----------------------------------------------------------------
 
@@ -681,6 +682,8 @@ export class MoverVisual {
       ...(el.reflect ? { elementEffect: XE.REFLECT } : {}),
       ...(this.o.texturePrio !== undefined ? { texturePrio: this.o.texturePrio } : {}),
       ...(this.casterOn ? { casts: LAYER.casterMover } : {}),
+      // ours: Metal glint, weapons and shields get their own materials (ours/graphics/metal.ts)
+      ...oursMetalOptions(el.role === 'weapon', this.o.host.merge?.materials, this.skin),
     };
     const inst = this.o.host.createInstance(model, options, this.root);
     inst.root.visible = !el.hidden;

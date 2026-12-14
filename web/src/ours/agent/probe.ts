@@ -67,6 +67,13 @@ export function installAgentProbe(ctx: ClientContext, enabled: boolean): void {
     useItem: (objId: number) => {
       createInventorySenders(ctx).doUseItem(objId, -1, -1);
     },
+    /**
+     * Wears the bag item `objId` (`SendDoEquip(item, -1)`), or takes a worn one off: then `part` must be its own part (its object id
+     * minus the bag size, e.g. 172 - 168 = 4); the server ignores -1 for a worn item.
+     */
+    equip: (objId: number, part = -1) => {
+      createInventorySenders(ctx).doEquip(objId, part);
+    },
     /** Plays effect `xi` (an `XI_*` id) on the own character, as a buff would; the handle or null. */
     sfx: (xi: number) => {
       const id = ctx.stores.selfStore.getState().objId;

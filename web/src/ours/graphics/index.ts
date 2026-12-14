@@ -20,6 +20,7 @@ import { windDebug } from './wind';
 import { grassDebug } from './grass';
 import { moverFadeDebug } from './moverFade';
 import { sharpTextDebug } from './sharpText';
+import { metalDebug } from './metal';
 import { viewDebug } from './viewDistance';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
@@ -76,6 +77,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           grass: grassDebug(),
           moverFade: moverFadeDebug(),
           sharpText: sharpTextDebug(),
+          metal: metalDebug(),
           view: viewDebug(),
           water: waterDebug(),
           clouds: cloudsDebug(),

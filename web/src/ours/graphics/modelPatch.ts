@@ -31,6 +31,7 @@ import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { SWAY_GLSL, updateWind, windUniforms } from './wind';
+import { METAL_GLSL, metalUniforms, updateMetalUniforms } from './metal';
 import { RANGE_FRAGMENT_GLSL, RANGE_VERTEX_GLSL, rangeUniforms, updateRange } from './objectRange';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
@@ -70,6 +71,7 @@ const uniforms = {
   ...outlineUniforms,
   ...windUniforms,
   ...rangeUniforms,
+  ...metalUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -458,6 +460,9 @@ in vec3 vOursWN;
 in float vOursNdlV;
 uniform float uOursPixel;
 uniform vec3 uLightDir;
+uniform float uOursMetal; // ours: Metal glint (metal.ts): 1 on weapon / shield materials
+uniform float uOursMetalLevel;
+uniform vec3 cameraPosition;
 #ifndef GEO_SKINNED
 uniform vec3 uDif; // (the rim light declares it for skinned keys)
 #endif
@@ -473,11 +478,14 @@ ${POINT_LIGHT_GLSL}
     text: `#ifndef UNLIT
   // ours: our own shadow map and the cloud shadows (cloudShadow.ts), one visibility: a shadowed surface keeps (darkness of the way to)
   // its ambient light only
+  float oursVisSun = 1.0; // (also read by Metal glint)
   {
     float oursVis = oursCloudLight(vOursWP);
     if (uOursSunOn > 0.5) oursVis *= oursSunVisible2(vOursSunN, vOursSun);
     if (oursVis < 1.0) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVis);
+    oursVisSun = oursVis;
   }
+${METAL_GLSL}
   // ours: L3b', the night lights around (after the shadow: a lamp lights what the moon's shadow darkens)
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif
@@ -532,6 +540,7 @@ export function updateModelUniforms(multisampled: boolean): void {
   const o = oursGraphics().effective();
   updateWind(); // the wind's time, direction and strength (wind.ts)
   updateRange(); // the Object range limits and the edge fade (objectRange.ts)
+  updateMetalUniforms(); // Metal glint (metal.ts)
   uniforms.uOursRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
   uniforms.uOursForm.value = o.charShade ? formDepth(o.charShadeLevel) : 0;
   const on = o.alphaToCoverage && multisampled;
