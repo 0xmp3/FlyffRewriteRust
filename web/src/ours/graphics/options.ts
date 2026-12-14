@@ -55,6 +55,8 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   modelDetail: 2,
   objectRange: 1,
   rangeFade: true,
+  // confirmed 2026-12-14 ("much nicer now... less abrupt")
+  moverFade: true,
   // the sky (confirmed 2026-12-14): Medium clouds (High costs more for little), our night sky, nights at their darkest
   skyClouds: 2,
   nightSky: 1,
