@@ -19,10 +19,26 @@ import { oursWetness, rainGroundY, rainPlayer, rainUniforms } from './rainState'
 const MIN_WET = 0.25;
 /** Metres above the mirror height below which nothing is mirrored. */
 const CLIP = 0.6;
-/** Feet this close above the terrain stand on the ground (or on a model floor on it, like the plaza): the mirror is at the feet.
- * Higher (a jump): at the terrain. Above MAX_ABOVE (flying, a high bridge): no mirror, the puddles show the sky. */
-const ON_GROUND = 0.4;
+/** The mirror stands at the lowest the feet were over the last FLOOR_MS: a jump (about a second) leaves it where the player stood
+ * (the user, 2026-12-15: the plaza's reflections vanished at every jump; the plaza is a model floor above the terrain, so "the terrain
+ * while in the air" was the wrong height there); walking up or down a slope follows within that time. More than MAX_ABOVE over
+ * the terrain (flying, a high bridge): no mirror, the puddles show the sky. */
+const FLOOR_MS = 1500;
 const MAX_ABOVE = 3;
+const feet: { t: number; y: number }[] = [];
+
+/** The lowest feet height of the last FLOOR_MS (this frame's included). */
+function floorY(y: number): number {
+  const now = performance.now();
+  // a teleport: the old place's height means nothing here
+  const last = feet[feet.length - 1];
+  if (last && Math.abs(last.y - y) > 10) feet.length = 0;
+  feet.push({ t: now, y });
+  while (feet.length > 0 && (feet[0]?.t ?? now) < now - FLOOR_MS) feet.shift();
+  let lo = y;
+  for (const f of feet) lo = Math.min(lo, f.y);
+  return lo;
+}
 
 const mirror = new Reflection();
 let drawn = false;
@@ -40,15 +56,15 @@ export function puddlePass(ctx: PassContext): void {
     mirror.release();
     return;
   }
-  // the feet on the ground (terrain or a model floor): mirror a hair above them; mid-jump: at the terrain; flying: none (a review
-  // found the mirror following jumps and drawing for nothing while flying)
-  const above = p[1] - rainGroundY();
-  if (above > MAX_ABOVE) {
+  // the floor the feet stand on (terrain or a model floor), a hair above it; flying: none (a review found the mirror drawing for
+  // nothing while flying)
+  const floor = floorY(p[1]);
+  if (floor - rainGroundY() > MAX_ABOVE) {
     rainUniforms.uOursPudRefl.value = null;
     mirror.release();
     return;
   }
-  const h = (above > ON_GROUND ? rainGroundY() : p[1]) + 0.02;
+  const h = floor + 0.02;
   // the ground's bumps up to CLIP above the puddles stay out of the mirror (mirrored, they lie in the puddles as dark bands)
   if (!mirror.renderAt(ctx, h, 1, rainUniforms.uOursPudMatrix.value, CLIP)) {
     rainUniforms.uOursPudRefl.value = null;
@@ -61,6 +77,12 @@ export function puddlePass(ctx: PassContext): void {
 }
 
 /** Probe. */
-export function puddleDebug(): { mirrored: boolean; height: number; calls: number } {
-  return { mirrored: drawn, height: Math.round(mirror.height * 100) / 100, calls: mirror.calls };
+export function puddleDebug(): { mirrored: boolean; height: number; feet: number | null; calls: number } {
+  const p = rainPlayer();
+  return {
+    mirrored: drawn,
+    height: Math.round(mirror.height * 100) / 100,
+    feet: p ? Math.round(p[1] * 100) / 100 : null,
+    calls: mirror.calls,
+  };
 }

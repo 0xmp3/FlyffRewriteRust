@@ -204,7 +204,7 @@ ${WET_GLSL}
     stage: 'fragment',
     anchor: '  // premultiplied result of the per-layer SRCALPHA/INVSRCALPHA composite with vertex fog\n',
     mode: 'before',
-    text: '  S = oursWet(S, 1.0 - P, vOursWP, normalize(vOursTN), cameraPosition, uFogColor, uDif, uLightDir, oursVisW); // ours: wet ground\n',
+    text: '  S = oursWet(S, 1.0 - P, vOursWP, normalize(vOursTN), cameraPosition, uFogColor, uDif, uLightDir, oursVisW, 0.0); // ours: wet ground\n',
   },
 ];
 

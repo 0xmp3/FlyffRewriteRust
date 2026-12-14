@@ -56,8 +56,9 @@ vec2 oursRipples(vec2 p, float t) {
   return acc;
 }
 // c: the lit colour (premultiplied by k); wp: world position; n: world normal; eye: camera position; fog: the fog colour (the sky
-// around); dif / ldir: the direct light and its travel direction; vis: how much of the sun reaches the point (our shadows, 1 = all)
-vec3 oursWet(vec3 c, float k, vec3 wp, vec3 n, vec3 eye, vec3 fog, vec3 dif, vec3 ldir, float vis) {
+// around); dif / ldir: the direct light and its travel direction; vis: how much of the sun reaches the point (our shadows, 1 = all);
+// plant: 1 on trees and plants (wet, but no puddles: the user saw grass clumps in a puddle turn to grey mirror)
+vec3 oursWet(vec3 c, float k, vec3 wp, vec3 n, vec3 eye, vec3 fog, vec3 dif, vec3 ldir, float vis, float plant) {
   if (uOursWet <= 0.0) return c;
   float w = uOursWet;
   float dist = length(eye - wp);
@@ -67,7 +68,7 @@ vec3 oursWet(vec3 c, float k, vec3 wp, vec3 n, vec3 eye, vec3 fog, vec3 dif, vec
   float nz = oursWetNoise(wp.xz * 0.11) * 0.65 + oursWetNoise(wp.xz * 0.43 + 7.0) * 0.35;
   float th = 0.84 - 0.2 * smoothstep(0.25, 1.0, w);
   // flat enough for water to stand; wide, so the noise shapes the puddles (a narrow band makes smears along gentle creases)
-  float flat_ = smoothstep(0.86, 0.95, n.y);
+  float flat_ = smoothstep(0.86, 0.95, n.y) * (1.0 - plant);
   float puddle = smoothstep(th, th + 0.07, nz) * flat_ * smoothstep(0.25, 0.45, w);
   float rim = smoothstep(th - 0.09, th + 0.02, nz) * flat_ * smoothstep(0.2, 0.4, w);
   // wet darkening (walls take less rain), more at a puddle's damp rim

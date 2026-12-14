@@ -370,6 +370,8 @@ out float vOursAmbR;
 out vec3 vOursWP;
 out vec3 vOursWN;
 out float vOursNdlV;
+// ours: wet surfaces (weather/wetGlsl.ts): 1 on trees and plants (wind sway class), which get wet but never puddles
+out float vOursNoPuddle;
 vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
   vec3 c = clamp(lit, 0.0, 1.0);
   float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
@@ -443,6 +445,10 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     vOursWP = oursW.xyz;
     vOursWN = oursN;
     vOursNdlV = max(0.0, dot(oursN, -uLightDir));
+    vOursNoPuddle = 0.0;
+#ifdef INSTANCED
+    vOursNoPuddle = aOursSway > 0.5 ? 1.0 : 0.0;
+#endif
   }
 #endif
 `,
@@ -461,6 +467,7 @@ in float vOursAmbR;
 in vec3 vOursWP;
 in vec3 vOursWN;
 in float vOursNdlV;
+in float vOursNoPuddle;
 uniform float uOursPixel;
 uniform vec3 uLightDir;
 uniform float uOursMetal; // ours: Metal glint (metal.ts): 1 on weapon / shield materials
@@ -497,7 +504,7 @@ ${METAL_GLSL}
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif
 #if !defined(UNLIT) && !defined(GEO_SKINNED)
-  c = oursWet(c, 1.0, vOursWP, normalize(vOursWN), cameraPosition, uFogColor, uDif, uLightDir, oursVisSun); // ours: wet surfaces (weather/wetGlsl.ts)
+  c = oursWet(c, 1.0, vOursWP, normalize(vOursWN), cameraPosition, uFogColor, uDif, uLightDir, oursVisSun, vOursNoPuddle); // ours: wet surfaces (weather/wetGlsl.ts)
 #endif
 `,
   },
