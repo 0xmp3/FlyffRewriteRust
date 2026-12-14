@@ -109,6 +109,9 @@ export const FIELDS = {
   rangeFade: { default: false, check: isBool },
   // moverFade.ts: monsters and characters new to the client fade in instead of appearing at once
   moverFade: { default: false, check: isBool },
+  // viewDistance.ts: 0 game (upstream's 512 m), 1 far, 2 max; and fog / props / terrain growing with the camera's height
+  viewDistance: { default: 0, check: isLevel },
+  viewHeight: { default: false, check: isBool },
   // clouds/skyClouds.ts: sky clouds, 0 off (upstream's painting and dome), 1 low, 2 medium, 3 high
   skyClouds: { default: 0, check: (v: unknown): v is number => isLevel(v) && v <= 3 },
   // clouds/backdrop.ts: the sky cylinder, 0 painted (upstream), 1 gradient (its own colours without the painted clouds)

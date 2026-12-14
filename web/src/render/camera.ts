@@ -13,6 +13,7 @@ import { Frustum, Matrix4, PerspectiveCamera, Vector3 } from 'three';
 import { inverse, lookAtLH } from './d3dx';
 import { mirrorMatrix } from './space';
 import type { CameraState, Ray3 } from './types';
+import { oursFarPlane } from '../ours/graphics/viewDistance'; // ours: View distance
 
 /** `m_fNearPlane` (0.5) minus 0.01. */
 export const NEAR_PLANE = 0.49;
@@ -53,6 +54,11 @@ export class RenderCamera {
       cam.updateProjectionMatrix();
       this.lastFov = fovDeg;
       this.lastAspect = aspect;
+    }
+    const oursFar = oursFarPlane(FAR_PLANE); // ours: View distance (the far plane follows our fog)
+    if (cam.far !== oursFar) {
+      cam.far = oursFar;
+      cam.updateProjectionMatrix();
     }
     const viewLH = lookAtLH(state.pos, state.lookAt, state.up);
     cam.matrixWorldInverse.fromArray(mirrorMatrix(viewLH));

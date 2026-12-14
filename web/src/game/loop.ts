@@ -15,6 +15,7 @@ import { FrameTimeRing, SectionTimes, SlidingSum } from './frameStats';
 import type { LoopPorts, SimFrameResult } from './ports';
 import type { TickSystems } from './tickSystems';
 import { oursSimClock } from '../ours/sync/simClock'; // ours: the sim clock fix
+import { oursViewSim } from '../ours/graphics/viewDistance'; // ours: View distance (the ground under the camera)
 
 export { FRAME_MS };
 
@@ -240,6 +241,7 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
     const target = clientFrameAt(nowMs);
     // ours: a new sim counts from 0, the skew carries the frames before it (ours/sync/simClock.ts)
     const oursClock = oursSimClock(ports.sim, target);
+    oursViewSim(ports.sim); // ours: View distance
     if (oursClock) {
       initialised = true;
       simFrame = oursClock.simFrame;

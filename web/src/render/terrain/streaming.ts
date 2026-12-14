@@ -14,6 +14,7 @@
 
 import { Prio } from '../../workers/priority';
 import { AssetNotFoundError } from '../world/ports';
+import { oursLandRadius } from '../../ours/graphics/viewDistance'; // ours: View distance
 
 export interface LandKey {
   readonly x: number;
@@ -251,6 +252,7 @@ export class TerrainStreamer<D> {
     }
     this.lastEval = nowMs;
     this.center = clamped;
+    const r = oursLandRadius(this.r); // ours: View distance (one more ring of lands, live)
     this.lastPos = { x: pos.x, z: pos.z };
     const gate = new Set(
       squareLands(clamped, 1, this.landsW, this.landsH).map((l) => this.key(l.x, l.z)),
@@ -260,7 +262,7 @@ export class TerrainStreamer<D> {
       Math.hypot((l.x + 0.5) * edge - pos.x, (l.z + 0.5) * edge - pos.z);
 
     // the window: the gate set at Critical, the rest at Near
-    for (const l of windowLands(clamped, this.r, this.landsW, this.landsH)) {
+    for (const l of windowLands(clamped, r, this.landsW, this.landsH)) {
       if (!this.hasFile(l.x, l.z)) continue;
       const k = this.key(l.x, l.z);
       this.want(l, gate.has(k) ? Prio.Critical : Prio.Near, dist(l));
@@ -271,7 +273,7 @@ export class TerrainStreamer<D> {
     }
     // eviction outside the retain window
     const keep = new Set(
-      retainLands(clamped, this.r, this.landsW, this.landsH).map((l) => this.key(l.x, l.z)),
+      retainLands(clamped, r, this.landsW, this.landsH).map((l) => this.key(l.x, l.z)),
     );
     // lands within the prefetch ring are kept as well (they were requested on purpose)
     for (const l of prefetchLands(pos, this.mpu, this.landsW, this.landsH)) {

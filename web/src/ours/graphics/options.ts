@@ -376,6 +376,37 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- viewDistance.ts
+    {
+      kind: 'choice',
+      id: 'ours.graphics.viewDistance',
+      label: T('View distance'),
+      tooltip: T(
+        'How far the world is drawn. Game: 512 m, fog from 70 to 400 m. Far: 1 km, the fog lifts to 700 m. Max: 1.5 km, fog to 1.1 km.',
+      ),
+      source: oursSource('viewDistance'),
+      choices: [
+        { value: 0, label: T('Game') },
+        { value: 1, label: T('Far') },
+        { value: 2, label: T('Max') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'check',
+      id: 'ours.graphics.viewHeight',
+      label: T('See far when high'),
+      tooltip: T(
+        'On a board or high ground the fog moves back and towns stay drawn below you (up to 250 m above the ground). No change on the ground.',
+      ),
+      source: oursSource('viewHeight'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- outlines.ts
     {
       kind: 'choice',
@@ -854,7 +885,7 @@ const SECTIONS: readonly {
   {
     id: 'sharpness',
     title: 'Sharpness',
-    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade', 'moverFade'],
+    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade', 'moverFade', 'viewDistance', 'viewHeight'],
   },
   {
     id: 'light',

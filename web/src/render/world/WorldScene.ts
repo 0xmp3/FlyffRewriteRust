@@ -10,6 +10,7 @@ import { oursCloudSea, oursCloudSeaBefore } from '../../ours/graphics/clouds/clo
 import { registerTerrain } from '../../ours/graphics/terrainRef'; // ours: Phase 4b
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
+import { oursViewFog } from '../../ours/graphics/viewDistance'; // ours: View distance
 import { oursLandSfxEvicted, oursLandSfxReady } from '../../ours/graphics/worldSfx'; // ours: map effects
 import type { Scene } from 'three';
 import { Prio } from '../../workers/priority';
@@ -262,7 +263,8 @@ export class WorldScene {
       this.trim(frame.nowMs);
     }
     oursEnvironment(state); // ours: sky lighting reads the frame's sky (ours/graphics/skyLight.ts)
-    return state ? oursEnvLight(state, toEnvLight(state)) : null; // ours: a smooth sun for the lighting (ours/graphics/smoothSun.ts)
+    // ours: a smooth sun for the lighting (ours/graphics/smoothSun.ts), then View distance's fog (ours/graphics/viewDistance.ts)
+    return state ? oursViewFog(oursEnvLight(state, toEnvLight(state)), cam, state.indoor) : null;
   }
 
   // ---- render-env (doc 41 §8.6, task render-env)

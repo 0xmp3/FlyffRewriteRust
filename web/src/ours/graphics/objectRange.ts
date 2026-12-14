@@ -20,6 +20,7 @@
 import { InstancedBufferAttribute, type BufferGeometry } from 'three';
 import { cullDistance } from '../../render/objects/distanceTable';
 import { oursGraphics } from './store';
+import { propAllowance, propCap } from './viewDistance';
 
 /** The `objectRange` choices. */
 export const OBJECT_RANGE = { game: 0, far: 1, max: 2 } as const;
@@ -38,7 +39,9 @@ export const RANGE_CAP = 480;
 export function rangeFor(option: 0 | 1 | 2, distant: number, mode: number): number {
   const base = cullDistance(option, distant);
   const c = Math.min(3, Math.max(0, Math.trunc(distant)));
-  return Math.min(Math.max(base, base * (rangeScale(mode)[c] ?? 1)), Math.max(base, RANGE_CAP));
+  // viewDistance.ts: + the camera's height above the ground ("See far when high"), capped below our far plane
+  const cap = Math.max(RANGE_CAP, propCap());
+  return Math.min(Math.max(base, base * (rangeScale(mode)[c] ?? 1)) + propAllowance(), Math.max(base, cap));
 }
 
 /** The fade band of a limit: the last 20 %, at least 10 m (the shader uses the same rule). */
@@ -60,12 +63,12 @@ let lastOption: 0 | 1 | 2 = 1;
 export function oursCullDistance(base: number, option: 0 | 1 | 2, distant: number): number {
   lastOption = option;
   const mode = oursGraphics().effective().objectRange;
-  return mode === OBJECT_RANGE.game ? base : rangeFor(option, distant, mode);
+  return mode === OBJECT_RANGE.game && propAllowance() <= 0 ? base : rangeFor(option, distant, mode);
 }
 
 /** Part of `StaticObjects`' option key: a change of the range regroups even with a still camera. */
 export function oursRangeKey(): string {
-  return `r${String(oursGraphics().effective().objectRange)}`;
+  return `r${String(oursGraphics().effective().objectRange)}h${String(Math.round(propAllowance() / 8))}`;
 }
 
 /** The shader's uniforms (put into every model material by modelPatch.ts). */
