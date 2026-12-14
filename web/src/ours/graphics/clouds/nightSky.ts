@@ -128,11 +128,13 @@ vec3 aurora(vec3 dir) {
     float h = 1.0 + hf * 1.8;
     vec2 p = dir.xz * (h / dir.y);
     float wob = texture(uNoise, vec3(p * 0.07, t * 0.15)).r - 0.5;
-    float w = p.y + 0.9 * sin(p.x * 0.33 + t) + 0.45 * sin(p.x * 0.85 - t * 1.3) + wob * 1.3;
+    // the sway: slow folds rolling along the curtain, a quicker ripple running through them (both travel, so the curtain waves)
+    float w = p.y + 0.9 * sin(p.x * 0.33 + uTime * 0.16) + 0.45 * sin(p.x * 0.85 - uTime * 0.27)
+            + 0.14 * sin(p.x * 2.6 - uTime * 0.9 + hf * 1.5) + wob * 1.3;
     float ribbon = exp(-pow((w - 1.9) / 0.2, 2.0)) + 0.7 * exp(-pow((w - 3.4) / 0.17, 2.0));
     if (ribbon < 0.002) continue;
     // rays: along the curtain only (they converge toward the zenith, as real ones do)
-    float sv = texture(uNoise, vec3(p.x * 2.4 + wob * 0.6, 0.37, t * 0.4)).g;
+    float sv = texture(uNoise, vec3(p.x * 2.4 + wob * 0.6 + uTime * 0.035, 0.37, uTime * 0.02)).g;
     float streak = 0.15 + 1.2 * sv * sv;
     float prof = smoothstep(0.0, 0.06, hf) * exp(-hf * 1.6);
     vec3 c = mix(vec3(0.12, 1.0, 0.42), vec3(0.75, 0.12, 0.55), smoothstep(0.3, 0.85, hf));
@@ -141,8 +143,8 @@ vec3 aurora(vec3 dir) {
     acc += c * ribbon * streak * prof;
   }
   // a slow pulse, and a softer fade at the horizon
-  float pulse = 0.75 + 0.25 * sin(uTime * 0.21) * sin(uTime * 0.13 + 1.0);
-  return acc * 0.5 * pulse * uAurora * smoothstep(0.02, 0.12, dir.y);
+  float pulse = 0.88 + 0.12 * sin(uTime * 0.21) * sin(uTime * 0.13 + 1.0);
+  return acc * 0.85 * pulse * uAurora * smoothstep(0.02, 0.12, dir.y);
 }
 
 void main() {
