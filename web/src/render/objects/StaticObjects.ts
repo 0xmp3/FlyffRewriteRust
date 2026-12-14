@@ -26,6 +26,7 @@
 //   * light objects (`ObjectMeta.light`) draw only at night (the group moves to the hidden layer by day).
 
 import { registerStatics } from '../../ours/agent/statics'; // ours: the agent harness
+import { tagSway } from '../../ours/graphics/wind'; // ours: wind sway
 import { shadowKeeps } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import {
   InstancedBufferGeometry,
@@ -498,6 +499,7 @@ export class StaticObjects {
           g.setDrawRange(sub.start, sub.count);
           const attrs = [0, 1, 2].map(() => createInstancedAttribute(capacity, 4));
           attrs.forEach((a, i) => g.setAttribute(`aInst${String(i)}`, a));
+          tagSway(g, rec.path); // ours: trees and plants sway in the wind (ours/graphics/wind.ts)
           g.instanceCount = 0;
           // a sphere that covers any instance: culling is done on the CPU per instance
           g.boundingSphere = new Sphere(new Vector3(), Infinity);

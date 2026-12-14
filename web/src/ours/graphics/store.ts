@@ -82,6 +82,9 @@ export const FIELDS = {
   richEffects: { default: false, check: isBool },
   // outlines.ts: ink outlines, 0 off, 1 objects (the hull), 2 all (plus the ink line from depth)
   outlineMode: { default: 0, check: isLevel },
+  // wind.ts: trees and plants sway in the wind, strength 0..10
+  windSway: { default: false, check: isBool },
+  windLevel: { default: 5, check: isLevel },
   // frameLimit.ts: frame rate limit, 0 = the display's rate (vsync)
   frameCap: { default: 0, check: isFrameCap },
   // frameLimit.ts: the camera blends over the last logic step like the movers (no wobble below 60 fps); on by default

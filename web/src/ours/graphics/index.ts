@@ -13,6 +13,7 @@ import { richTune } from './richEffects';
 import { worldSfxDebug } from './worldSfx';
 import { outlineDebug } from './outlines';
 import { cameraTrace, frameLimitDebug } from './frameLimit';
+import { windDebug } from './wind';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
@@ -64,6 +65,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           worldSfx: worldSfxDebug(),
           outlines: outlineDebug(),
           frames: frameLimitDebug(),
+          wind: windDebug(),
           water: waterDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),

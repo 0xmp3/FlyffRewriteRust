@@ -29,6 +29,7 @@ import {
 import { oursGraphics } from './store';
 import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
+import { SWAY_GLSL, updateWind, windUniforms } from './wind';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
 export function rimStrength(level: number): number {
@@ -58,6 +59,7 @@ const uniforms = {
   ...pixelUniforms,
   ...pointUniforms,
   ...outlineUniforms,
+  ...windUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -70,6 +72,28 @@ interface Edit {
 }
 
 const EDITS: readonly Edit[] = [
+  // ---- step 5, wind sway (wind.ts): instanced static objects only (trees and plants carry aOursSway)
+  {
+    name: 'wind.decl',
+    stage: 'vertex',
+    anchor: 'uniform mat3 normalMatrix;\n',
+    mode: 'after',
+    text: `#ifdef INSTANCED
+// ours: wind sway (wind.ts): 1 tree, 2 plant, 0 (the attribute's default) still
+in float aOursSway;
+uniform float uOursWind;
+uniform float uOursWindTime;
+uniform vec2 uOursWindDir;
+#endif
+`,
+  },
+  {
+    name: 'wind.sway',
+    stage: 'vertex',
+    anchor: '  vec4 mv = modelViewMatrix * vec4(pos, 1.0);\n',
+    mode: 'before',
+    text: SWAY_GLSL,
+  },
   // ---- step 5, ink outlines (outlines.ts): compiled only into the OUTLINE twins, the model's own shader is unchanged
   {
     name: 'outline.uniforms',
@@ -431,6 +455,7 @@ export function oursMaterial(
 /** Called every frame from our post stage (it knows whether the frame target is multisampled). */
 export function updateModelUniforms(multisampled: boolean): void {
   const o = oursGraphics().effective();
+  updateWind(); // the wind's time, direction and strength (wind.ts)
   uniforms.uOursRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
   const on = o.alphaToCoverage && multisampled;
   uniforms.uOursA2C.value = on ? 1 : 0;
