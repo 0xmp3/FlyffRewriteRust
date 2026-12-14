@@ -8,10 +8,11 @@
 // and skills, hits, the set-item auras of +3..+10 armour, the element fire along an enchanted blade (many short quads: one light
 // that flickers with them). A texture's colour is the average of its bright, opaque texels, read once on the GPU and cached.
 // Static world effects (fountain spray, decor) give no light (their textures are skipped; torches later, by a table), nor does
-// the click-to-move mark. By day too. Not yet: the electric beams of ELEC weapons (drawn apart, `PartsFx`).
+// the click-to-move mark. By day too. The electric beams of ELEC weapons are drawn apart (`PartsFx`, one quad list per texture):
+// their quads join the same clusters, so a lightning blade lights its surroundings in its own colour and flickers with the beams.
 //
-// The effect system registers itself in ours/agent/sfx.ts (one `ours:` line in its constructor); its draw list and instances are
-// read, never changed.
+// The effect system and PartsFx register themselves in ours/agent/sfx.ts (one `ours:` line each); their draw lists and instances
+// are read, never changed.
 
 import {
   GLSL3,
@@ -28,8 +29,9 @@ import {
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
-import { sfxSystem } from '../agent/sfx';
+import { partsFx, sfxSystem } from '../agent/sfx';
 import { QUAD_STRIDE as QUAD_FLOATS } from '../../render/sfx/DrawList';
+import { BEAM_QUAD_FLOATS } from '../../render/sfx/PartsFx';
 import type { FrameLight } from './pointLights';
 import { oursGraphics } from './store';
 
@@ -133,6 +135,8 @@ interface TexLight {
 
 /** Per texture id of the effect system: its light (null = none), once read. */
 const texLights = new Map<number, TexLight | null>();
+/** Per beam texture path (PartsFx): its light (null = none), once read. */
+const beamLights = new Map<string, TexLight | null>();
 
 // ---- what upstream's effect system holds (read only)
 interface InstanceLike {
@@ -159,6 +163,15 @@ interface SystemLike {
   readonly deps: {
     readonly textures: { idOf(path: string): number; textureOf(id: number): Texture | null };
   };
+}
+
+/** What `PartsFx` holds (read only): the lightning quads staged this frame, per texture path. */
+interface PartsLike {
+  readonly groups: ReadonlyMap<
+    string,
+    { readonly path: string; readonly data: Float32Array; readonly quads: number }
+  >;
+  readonly deps: { textureOf(path: string): Texture | null };
 }
 
 /** Texture ids of static world effects and of the click-to-move mark (refreshed now and then): they give no light. */
@@ -208,12 +221,40 @@ interface Cluster {
 }
 const clusters: Cluster[] = [];
 let quadsSeen = 0;
+let beamsSeen = 0;
+
+/** One drawn quad at (x, y, z) of weight `w` and colour `c` joins the cluster near it of the same colour, or starts one. */
+function addQuad(
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  c3: readonly [number, number, number],
+): void {
+  quadsSeen++;
+  const c = clusters.find(
+    (k) =>
+      Math.hypot(k.x / k.w - x, k.y / k.w - y, k.z / k.w - z) < MERGE &&
+      sameColour(k.r, k.g, k.b, c3),
+  );
+  if (c) {
+    c.x += x * w;
+    c.y += y * w;
+    c.z += z * w;
+    c.r += c3[0] * w;
+    c.g += c3[1] * w;
+    c.b += c3[2] * w;
+    c.w += w;
+  } else
+    clusters.push({ x: x * w, y: y * w, z: z * w, r: c3[0] * w, g: c3[1] * w, b: c3[2] * w, w });
+}
 
 /** From pointLights.ts, every frame while "Effect light" is on: this frame's effect lights. */
 export function effectLights(camera: Vector3): FrameLight[] {
   out.length = 0;
   clusters.length = 0;
   quadsSeen = 0;
+  beamsSeen = 0;
   const sys = sfxSystem() as SystemLike | null;
   if (!sys || !renderer) return out;
   if (++skipAge > 30) refreshSkip(sys);
@@ -242,31 +283,39 @@ export function effectLights(camera: Vector3): FrameLight[] {
       const y = q[base + 7] ?? 0;
       const z = q[base + 8] ?? 0;
       if (Math.abs(x - camera.x) > RANGE || Math.abs(z - camera.z) > RANGE) continue;
-      quadsSeen++;
-      const w = a * tl.w;
-      const c = clusters.find(
-        (k) =>
-          Math.hypot(k.x / k.w - x, k.y / k.w - y, k.z / k.w - z) < MERGE &&
-          sameColour(k.r, k.g, k.b, tl.c),
-      );
-      if (c) {
-        c.x += x * w;
-        c.y += y * w;
-        c.z += z * w;
-        c.r += tl.c[0] * w;
-        c.g += tl.c[1] * w;
-        c.b += tl.c[2] * w;
-        c.w += w;
-      } else
-        clusters.push({
-          x: x * w,
-          y: y * w,
-          z: z * w,
-          r: tl.c[0] * w,
-          g: tl.c[1] * w,
-          b: tl.c[2] * w,
-          w,
-        });
+      addQuad(x, y, z, a * tl.w, tl.c);
+    }
+  }
+  // the lightning of ELEC weapons (PartsFx): white-tinted additive quads, full strength; their centre is the light
+  const parts = partsFx() as PartsLike | null;
+  for (const g of parts?.groups.values() ?? []) {
+    if (g.quads === 0) continue;
+    let tl = beamLights.get(g.path);
+    if (tl === undefined) {
+      if (reads <= 0) continue;
+      const tex = parts?.deps.textureOf(g.path);
+      if (!tex) continue;
+      reads--;
+      tl = averageColour(renderer, tex);
+      beamLights.set(g.path, tl);
+    }
+    if (!tl) continue;
+    for (let i = 0; i < g.quads; i++) {
+      const o = i * BEAM_QUAD_FLOATS;
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      for (let v = 0; v < 4; v++) {
+        x += g.data[o + v * 5] ?? 0;
+        y += g.data[o + v * 5 + 1] ?? 0;
+        z += g.data[o + v * 5 + 2] ?? 0;
+      }
+      x /= 4;
+      y /= 4;
+      z /= 4;
+      if (Math.abs(x - camera.x) > RANGE || Math.abs(z - camera.z) > RANGE) continue;
+      addQuad(x, y, z, tl.w, tl.c);
+      beamsSeen++;
     }
   }
   const s = effectStrength(oursGraphics().effective().effectLevel);
@@ -307,14 +356,19 @@ export function effectLights(camera: Vector3): FrameLight[] {
 /** Probe: the tracked lights, and the colour of every texture read so far. */
 export function effectLightDebug(): {
   tracked: number;
+  beams: number;
   lights: number;
+  list: number[][];
   colours: Record<string, number[] | null>;
   instances: string[];
 } {
   const r = (v: number): number => Math.round(v * 100) / 100;
   return {
     tracked: quadsSeen,
+    beams: beamsSeen,
     lights: out.length,
+    // x y z (THREE) and r g b of the nearest lights
+    list: out.slice(0, 8).map((l) => [l.x, l.y, l.z, l.r, l.g, l.b].map(r)),
     instances: ((sfxSystem() as SystemLike | null)?.instances ?? []).slice(0, 40).map((i) => {
       const x = i as InstanceLike & { xi?: number; aura?: unknown; positioned?: boolean };
       const tex = (i.proto?.parts ?? [])
@@ -322,8 +376,15 @@ export function effectLightDebug(): {
         .join('|');
       return `${String(x.xi)} ${i.cls}${x.positioned === false ? ' unpos' : ''}${i.isStatic ? ' static' : ''}${x.aura ? ' aura' : ''} ${i.pos.map((v) => Math.round(v)).join(',')} ${tex}`;
     }),
-    colours: Object.fromEntries(
-      [...texLights].map(([k, v]) => [String(k), v ? [...v.c.map(r), r(v.w)] : null]),
-    ),
+    colours: Object.fromEntries<number[] | null>([
+      ...[...texLights].map(([k, v]): [string, number[] | null] => [
+        String(k),
+        v ? [...v.c.map(r), r(v.w)] : null,
+      ]),
+      ...[...beamLights].map(([k, v]): [string, number[] | null] => [
+        `beam:${k.split('/').pop() ?? k}`,
+        v ? [...v.c.map(r), r(v.w)] : null,
+      ]),
+    ]),
   };
 }

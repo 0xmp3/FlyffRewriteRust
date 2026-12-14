@@ -28,6 +28,7 @@ import { YoyoFlights, type YoyoHooks, type YoyoStats, type YoyoWorld } from './y
 import { Matrix4 } from 'three';
 import { IK3_YOYO } from '../../gen/defs/itemkind';
 import { ColorTrails, type TrailWorld } from './ColorTrails';
+import { registerPartsFx } from '../../ours/agent/sfx'; // ours: effect light
 import {
   EnchantMng,
   holderKind3,
@@ -186,6 +187,7 @@ export class SfxEffects {
     const rnd = deps.rnd ?? Math.random;
     const sys = deps.sys;
     this.parts = new PartsFx({ textureOf });
+    registerPartsFx(this.parts); // ours: effect light reads the ELEC beams (ours/agent/sfx.ts)
     this.ghostGl = deps.ghosts ? new GhostRenderer(deps.ghosts) : null;
     this.swordTrails = new SwordForceMng({
       weaponPart: (id, slot) => deps.weaponPart?.(id, slot) ?? null,

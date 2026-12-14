@@ -19,6 +19,18 @@ export function sfxSystem(): unknown {
   return system?.deref() ?? null;
 }
 
+let parts: WeakRef<object> | null = null;
+
+/** `Effects`' constructor (one `ours:` line): its `PartsFx`, whose lightning quads (ELEC weapons) effect light reads. */
+export function registerPartsFx(p: object): void {
+  parts = new WeakRef(p);
+}
+
+/** The registered `PartsFx` (read only), `null` before a world. */
+export function partsFx(): unknown {
+  return parts?.deref() ?? null;
+}
+
 /** Plays effect `xi` on mover `src` (the character for a buff); the handle, or null without an effect system. */
 export function playSfx(xi: number, src: number): number | null {
   const s = system?.deref();
