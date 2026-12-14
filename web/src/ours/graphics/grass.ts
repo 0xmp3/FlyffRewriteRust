@@ -703,7 +703,7 @@ function scatter(
 // land of its own holds one placement per model, deep underground.
 const CLUMP_MODELS = ['MaCoPrGr07', 'MaCoPrGr07-02', 'MaCoPrGr07-03', 'MaCoPrGr07-04'];
 /** Clumps per square metre where the paint is full, before the patches thin them. */
-const CLUMP_DENSITY = 0.42;
+const CLUMP_DENSITY = 0.55; // the user, 2026-12-14: "a tiny bit more density" (was 0.42)
 const CLUMP_RADIUS = 44;
 /** Re-place when the character moved this far (metres): our own buffers, cheap. */
 const CLUMP_MOVE = 4;
@@ -758,6 +758,8 @@ let clumpHeight = -1;
 let clumpCount = 0;
 let clumpList: Clump[] = [];
 let clumpDirty = false;
+/** The grass share of the paint under the character at the last re-place (probe: a bare-looking spot that is grassy?). */
+let shareHere = -1;
 let anchored = false;
 const draws = new Map<GroupLike, ClumpDraw>();
 /** The last re-place: ms in our scatter, ms writing our buffers (probe). */
@@ -859,6 +861,7 @@ function scatterClumps(
   const j0 = Math.floor((cz - CLUMP_RADIUS) / step);
   const j1 = Math.ceil((cz + CLUMP_RADIUS) / step);
   const hs = grassHeight(level) / grassHeight(5);
+  shareHere = Math.round((groundAt(t, landsByKey, cx, cz, r)?.w ?? 0) * 100) / 100;
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const x = (i + hash(i, j, 11)) * step;
@@ -870,7 +873,7 @@ function scatterClumps(
       if (!g0) continue;
       // patches: clusters and gaps instead of a carpet (two noise scales)
       const n = 0.65 * patchNoise(x, z, 7, 21) + 0.35 * patchNoise(x, z, 2.5, 22);
-      const patch = Math.min(1, Math.max(0, (n - 0.38) / 0.3));
+      const patch = Math.min(1, Math.max(0, (n - 0.3) / 0.3));
       if (hash(i, j, 13) >= growChance(g0.w) * patch) continue;
       // shrink over the last third of the range (no hard edge)
       const edge = 1 - Math.min(1, Math.max(0, (dn - 0.66) / 0.34)) ** 1.5;
@@ -1047,6 +1050,7 @@ export function grassDebug(): {
   clumps: number;
   placeMs: [number, number];
   clumpAt: number[] | null;
+  shareHere: number;
   lands: number;
   grassTextures: number;
 } {
@@ -1055,6 +1059,7 @@ export function grassDebug(): {
     clumps: clumpCount,
     placeMs: clumpMs,
     clumpAt: clumpLast ? [Math.round(clumpLast[0]), Math.round(clumpLast[1])] : null,
+    shareHere,
     lands: [...landGrass.values()].filter(Boolean).length,
     grassTextures: [...grassIds.values()].filter(Boolean).length,
   };
