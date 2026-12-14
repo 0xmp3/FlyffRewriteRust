@@ -29,6 +29,7 @@ import {
 import { oursGraphics } from './store';
 import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
+import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { SWAY_GLSL, updateWind, windUniforms } from './wind';
 import { RANGE_FRAGMENT_GLSL, RANGE_VERTEX_GLSL, rangeUniforms, updateRange } from './objectRange';
 
@@ -57,6 +58,7 @@ const uniforms = {
   ...skyUniforms,
   ...shadowUniforms,
   ...sunUniforms,
+  ...cloudShadowUniforms,
   ...pixelUniforms,
   ...pointUniforms,
   ...outlineUniforms,
@@ -423,6 +425,7 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     mode: 'after',
     text: `#ifndef UNLIT
 ${SUN_FRAGMENT_GLSL}
+${CLOUD_SHADOW_GLSL}
 in vec3 vOursSun;
 in vec3 vOursSunN;
 in float vOursAmbR;
@@ -444,8 +447,13 @@ ${POINT_LIGHT_GLSL}
     anchor: '#ifdef FOG\n  c = mix(uFogColor, c, vFog);\n#endif\n',
     mode: 'before',
     text: `#ifndef UNLIT
-  // ours: our own shadow map, a shadowed surface keeps (darkness of the way to) its ambient light only
-  if (uOursSunOn > 0.5) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunDark), 1.0 - oursSunVisible2(vOursSunN, vOursSun));
+  // ours: our own shadow map and the cloud shadows (cloudShadow.ts), one visibility: a shadowed surface keeps (darkness of the way to)
+  // its ambient light only
+  {
+    float oursVis = oursCloudLight(vOursWP);
+    if (uOursSunOn > 0.5) oursVis *= oursSunVisible2(vOursSunN, vOursSun);
+    if (oursVis < 1.0) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVis);
+  }
   // ours: L3b', the night lights around (after the shadow: a lamp lights what the moon's shadow darkens)
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif

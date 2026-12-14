@@ -15,6 +15,7 @@ import { detailTexture } from './detailNoise';
 import { skyUniforms } from './skyLight';
 import { SHADOW_GLSL, shadowUniforms } from './softShadow';
 import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
+import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
@@ -27,6 +28,7 @@ const uniforms = {
   ...skyUniforms,
   ...shadowUniforms,
   ...sunUniforms,
+  ...cloudShadowUniforms,
   ...pixelUniforms,
   ...pointUniforms,
 };
@@ -113,6 +115,7 @@ uniform vec3 uLightDir;
 in vec3 vOursSunN;
 in vec3 vOursWP;
 ${SUN_FRAGMENT_GLSL}
+${CLOUD_SHADOW_GLSL}
 ${POINT_LIGHT_GLSL}
 `,
   },
@@ -140,8 +143,13 @@ ${POINT_LIGHT_GLSL}
     float oursLmShade = clamp(1.0 - 2.0 * dot(lm, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
     S *= mix(vec3(1.0), vOursHemi, max(vOursShare, oursLmShade));
   }
-  // ours: our own shadow map, the shadowed ground keeps (darkness of the way to) its ambient share
-  if (uOursSunOn > 0.5) S *= mix(1.0, mix(1.0, vOursShare, uOursSunDark), 1.0 - oursSunVisible2(vOursSunN, vOursSun));
+  // ours: our own shadow map and the cloud shadows (cloudShadow.ts), one visibility: the shadowed ground keeps (darkness of the way to)
+  // its ambient share
+  {
+    float oursVis = oursCloudLight(vOursWP);
+    if (uOursSunOn > 0.5) oursVis *= oursSunVisible2(vOursSunN, vOursSun);
+    if (oursVis < 1.0) S *= mix(1.0, mix(1.0, vOursShare, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVis);
+  }
 `,
   },
   // step 4, soft shadows (softShadow.ts)

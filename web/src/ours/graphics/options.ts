@@ -597,6 +597,17 @@ export function featureControls(): OptionControl[] {
       apply: 'live',
     },
     {
+      kind: 'check',
+      id: 'ours.graphics.cloudShadows',
+      label: T('Cloud shadows'),
+      tooltip: T('The sky clouds cast soft shadows that drift over the land with them. Needs Sky clouds.'),
+      source: oursSource('cloudShadows'),
+      enabled: () => (oursGraphics().stored().skyClouds) > 0,
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
       kind: 'choice',
       id: 'ours.graphics.nightSky',
       label: T('Night sky'),
@@ -843,7 +854,7 @@ const SECTIONS: readonly {
     ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
-  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'skyBackdrop', 'nightSky'] },
+  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'cloudShadows', 'skyBackdrop', 'nightSky'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
   {
     id: 'nature',

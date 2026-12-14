@@ -43,6 +43,7 @@ import type { SkyLayer } from '../../../render/sky/schedule';
 import { makePendingStrips } from './backdrop';
 import { renderNightSky } from './nightSky';
 import { oursNightDark } from '../nightDark';
+import { CLOUD_SHADOW_STRENGTH, cloudShadowUniforms } from '../cloudShadow';
 import { cloudNoise, releaseCloudNoise } from './noise';
 
 /** The slab, metres (three.js y). */
@@ -368,6 +369,7 @@ class SkyClouds {
     const mode = o.skyClouds;
     this.drawn = false;
     this.mode = mode;
+    cloudShadowUniforms.uOursCloudShadow.value = 0; // set again below while clouds are drawn
     const dir = ctx.env.dirThree;
     const len = Math.hypot(dir[0], dir[1], dir[2]);
     if (mode < 1 || mode > 3 || len < 1e-6) {
@@ -442,6 +444,13 @@ class SkyClouds {
     u.uSteps.value = spec.steps;
     u.uLightSteps.value = spec.light;
     u.uDetail.value = spec.detail;
+    // cloud shadows (cloudShadow.ts): the same noise, wind, cover and light as these clouds
+    const cs = cloudShadowUniforms;
+    cs.uOursCloudShadow.value = o.cloudShadows ? CLOUD_SHADOW_STRENGTH : 0;
+    cs.uOursCloudNoise.value = u.uNoise.value;
+    cs.uOursCloudWind.value.copy(this.wind);
+    cs.uOursCloudCover.value = u.uCoverage.value + u.uTune.value.x;
+    cs.uOursCloudSunDir.value.copy(u.uSunDir.value);
 
     // the history: only for the raymarch (Low has no grain), not after a jump (teleport) or a wind wrap
     const dw = u.uWindDelta.value.subVectors(this.wind, this.prevWind);
