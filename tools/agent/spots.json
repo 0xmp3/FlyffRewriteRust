@@ -59,5 +59,35 @@
       -25,
       10
     ]
+  },
+  "saintmorning-lodestar": {
+    "x": 8465,
+    "z": 3603,
+    "note": "Saint Morning's lodestar (map effect XI_GEN_SA_LODESTAR @8465,3633; shown by worldSfx.ts), town square, flower boxes",
+    "cam": [
+      0,
+      -10,
+      16
+    ]
+  },
+  "darken-lodestar": {
+    "x": 3792,
+    "z": 4437,
+    "note": "Darkon 2, Darken: the lodestar model obj_madalodestar @3792,4457 (upstream draws it), Buff Pang, Arena Manager; green cave light",
+    "cam": [
+      0,
+      -10,
+      14
+    ]
+  },
+  "darken-pool": {
+    "x": 3792,
+    "z": 4437,
+    "note": "Darken: the square pool south of the lodestar (water, spray), the wall behind it",
+    "cam": [
+      180,
+      -10,
+      14
+    ]
   }
 }
