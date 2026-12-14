@@ -26,6 +26,10 @@ export const isLevel = (v: unknown): v is number =>
 /** Our anisotropy choice: 0 = upstream's own (Off / 4x), else at least this. */
 export type AnisoChoice = 0 | 8 | 16;
 const isAniso = (v: unknown): v is AnisoChoice => v === 0 || v === 8 || v === 16;
+/** The frame rate caps (frameLimit.ts); 0 = the display's own rate (vsync). */
+export const FRAME_CAPS = [0, 30, 60, 90, 120, 144, 165, 240] as const;
+const isFrameCap = (v: unknown): v is number =>
+  typeof v === 'number' && (FRAME_CAPS as readonly number[]).includes(v);
 
 export const FIELDS = {
   // step 1, sharpness (filtering.ts)
@@ -78,6 +82,8 @@ export const FIELDS = {
   richEffects: { default: false, check: isBool },
   // outlines.ts: ink outlines, 0 off, 1 objects (the hull), 2 all (plus the ink line from depth)
   outlineMode: { default: 0, check: isLevel },
+  // frameLimit.ts: frame rate limit, 0 = the display's rate (vsync)
+  frameCap: { default: 0, check: isFrameCap },
   outlineWidth: { default: 5, check: isLevel },
   // worldSfx.ts: the lands' own world effects (lodestars, waterdrops, glows, gates) that V15 draws and upstream drops; on by default
   worldEffects: { default: true, check: isBool },

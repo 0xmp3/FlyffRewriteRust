@@ -317,6 +317,30 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- frameLimit.ts
+    {
+      kind: 'choice',
+      id: 'ours.graphics.frameCap',
+      label: T('Frame rate limit'),
+      tooltip: T(
+        'Caps the frames per second. Display: as many as the screen shows (always in sync with it, no tearing). A cap above the rate of the screen changes nothing.',
+      ),
+      source: oursSource('frameCap'),
+      choices: [
+        { value: 0, label: T('Display (vsync)') },
+        { value: 30, label: T('30') },
+        { value: 60, label: T('60') },
+        { value: 90, label: T('90') },
+        { value: 120, label: T('120') },
+        { value: 144, label: T('144') },
+        { value: 165, label: T('165') },
+        { value: 240, label: T('240') },
+      ],
+      style: 'combo',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- worldSfx.ts
     {
       kind: 'check',
@@ -601,6 +625,7 @@ const SECTIONS: readonly {
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
+  { id: 'frames', title: 'Frame rate', ids: ['frameCap'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

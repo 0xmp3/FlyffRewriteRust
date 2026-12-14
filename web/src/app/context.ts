@@ -5,6 +5,7 @@
 // unconditionally. `createContext(env)` selects real or fake implementations (tests, /dev surfaces).
 
 import { withAgentTap } from '../ours/agent/tap'; // ours: the agent harness
+import { limitedScheduler } from '../ours/graphics/frameLimit'; // ours: frame rate limiter
 import {
   createAssetLayer,
   type AssetLayer,
@@ -478,7 +479,7 @@ export function createContext(env: ContextEnv): ClientContext {
     tickSystems,
     ports: () => ports,
     now,
-    scheduler: env.scheduler ?? rafScheduler,
+    scheduler: env.scheduler ?? limitedScheduler(rafScheduler), // ours: frame rate limiter (ours/graphics/frameLimit.ts)
     log,
     interpolation: env.interpolation ?? (() => renderInterpolationOf(stores.registry)),
   });
