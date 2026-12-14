@@ -56,8 +56,8 @@ vec2 oursRipples(vec2 p, float t) {
   return acc;
 }
 // c: the lit colour (premultiplied by k); wp: world position; n: world normal; eye: camera position; fog: the fog colour (the sky
-// around); dif / ldir: the direct light and its travel direction
-vec3 oursWet(vec3 c, float k, vec3 wp, vec3 n, vec3 eye, vec3 fog, vec3 dif, vec3 ldir) {
+// around); dif / ldir: the direct light and its travel direction; vis: how much of the sun reaches the point (our shadows, 1 = all)
+vec3 oursWet(vec3 c, float k, vec3 wp, vec3 n, vec3 eye, vec3 fog, vec3 dif, vec3 ldir, float vis) {
   if (uOursWet <= 0.0) return c;
   float w = uOursWet;
   float dist = length(eye - wp);
@@ -103,7 +103,8 @@ vec3 oursWet(vec3 c, float k, vec3 wp, vec3 n, vec3 eye, vec3 fog, vec3 dif, vec
   // the glint of the sun or moon, tighter on the puddles
   vec3 h = normalize(v - ldir);
   float nh = max(dot(nn, h), 0.0);
-  float spec = mix(pow(nh, 60.0) * 0.25 * wetDark, pow(nh, 400.0) * 2.5, puddle);
+  // only where the sun reaches (a review found glints in houses' shadows), and only from a light above the surface
+  float spec = mix(pow(nh, 60.0) * 0.25 * wetDark, pow(nh, 400.0) * 2.5, puddle) * vis * step(0.0, dot(n, -ldir));
   c += min(dif, vec3(1.2)) * spec * k;
   // the night lights' glints (pointLights.ts): wet streets catch every lamp, the puddles most
   if (uOursPLN > 0.0) c += oursPointGlint(wp, nn, v) * (0.6 * wetDark + 1.6 * puddle) * k;

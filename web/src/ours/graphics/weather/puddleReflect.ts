@@ -13,12 +13,16 @@
 import type { PassContext } from '../../../render/passes';
 import { oursGraphics } from '../store';
 import { Reflection } from '../water';
-import { oursWetness, rainPlayer, rainUniforms } from './rainState';
+import { oursWetness, rainGroundY, rainPlayer, rainUniforms } from './rainState';
 
 /** Below this wetness there are no puddles (wetGlsl.ts: they start at 0.25). */
 const MIN_WET = 0.25;
 /** Metres above the mirror height below which nothing is mirrored. */
 const CLIP = 0.6;
+/** Feet this close above the terrain stand on the ground (or on a model floor on it, like the plaza): the mirror is at the feet.
+ * Higher (a jump): at the terrain. Above MAX_ABOVE (flying, a high bridge): no mirror, the puddles show the sky. */
+const ON_GROUND = 0.4;
+const MAX_ABOVE = 3;
 
 const mirror = new Reflection();
 let drawn = false;
@@ -36,8 +40,15 @@ export function puddlePass(ctx: PassContext): void {
     mirror.release();
     return;
   }
-  // the feet stand on the ground (terrain or a model floor): mirror a hair above it
-  const h = p[1] + 0.02;
+  // the feet on the ground (terrain or a model floor): mirror a hair above them; mid-jump: at the terrain; flying: none (a review
+  // found the mirror following jumps and drawing for nothing while flying)
+  const above = p[1] - rainGroundY();
+  if (above > MAX_ABOVE) {
+    rainUniforms.uOursPudRefl.value = null;
+    mirror.release();
+    return;
+  }
+  const h = (above > ON_GROUND ? rainGroundY() : p[1]) + 0.02;
   // the ground's bumps up to CLIP above the puddles stay out of the mirror (mirrored, they lie in the puddles as dark bands)
   if (!mirror.renderAt(ctx, h, 1, rainUniforms.uOursPudMatrix.value, CLIP)) {
     rainUniforms.uOursPudRefl.value = null;

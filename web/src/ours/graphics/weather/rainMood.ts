@@ -58,7 +58,9 @@ export function oursRainMood(state: EnvironmentState, light: EnvLight): EnvLight
   if (amount > 0.001) wet = Math.min(1, wet + (dt / WET_SECONDS) * amount);
   else wet = Math.max(0, wet - dt / DRY_SECONDS);
   const a = forced.amount ?? amount;
-  const w = o.wetGround ? (forced.wet ?? wet) : 0;
+  // indoors (dungeons, houses) nothing is wet: the outdoor wetness keeps drying meanwhile (a review found floors staying wet and the
+  // puddle mirror drawing in dungeons after a shower)
+  const w = o.wetGround && !state.indoor ? (forced.wet ?? wet) : 0;
   setRainState(a, w);
   rainUniforms.uOursRain.value = o.wetGround ? a : 0;
   rainUniforms.uOursWet.value = w;
@@ -71,12 +73,11 @@ export function oursRainMood(state: EnvironmentState, light: EnvLight): EnvLight
   }
   const out = rainLight(light, oc);
   // the painted sky turns to the overcast's grey (a little lighter than the fog: the overcast is lit from above)
-  rainSkyGrey.value = [
-    Math.min(1, out.fogColor[0] * 1.1),
-    Math.min(1, out.fogColor[1] * 1.1),
-    Math.min(1, out.fogColor[2] * 1.1),
-    Math.min(0.95, 0.9 * oc),
-  ];
+  const g = rainSkyGrey.value;
+  g[0] = Math.min(1, out.fogColor[0] * 1.1);
+  g[1] = Math.min(1, out.fogColor[1] * 1.1);
+  g[2] = Math.min(1, out.fogColor[2] * 1.1);
+  g[3] = Math.min(0.95, 0.9 * oc);
   return out;
 }
 

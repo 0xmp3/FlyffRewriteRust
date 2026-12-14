@@ -45,6 +45,7 @@ uniform mat4 projectionMatrix;
 uniform vec3 uCam;
 uniform float uTime;
 uniform vec2 uWind;
+uniform vec2 uDrift; // the wind's travel so far, added up per frame on the CPU and wrapped to the box (no jumps when the wind turns)
 uniform float uPixel;
 uniform float uAlpha;
 uniform vec3 uColor;
@@ -62,7 +63,7 @@ void main() {
   // the fall: 0..1 through the box height, each streak at its own phase and speed
   float fall = fract(aSeed.y + uTime * spd / H);
   // anchored in the world (x, z) and wrapped around the camera; the wind carries the whole field
-  vec2 wxz = aSeed.xz * W + uWind * uTime + uWind * (fall * H / spd);
+  vec2 wxz = aSeed.xz * W + uDrift + uWind * (fall * H / spd);
   vec2 rel = (fract((wxz - uCam.xz) / W + 0.5) - 0.5) * W;
   vec3 p = vec3(uCam.x + rel.x, uCam.y + H * 0.45 - fall * H, uCam.z + rel.y);
   vec3 toCam = uCam - p;
@@ -136,6 +137,7 @@ function build(): Rain {
       uCam: { value: new Vector3() },
       uTime: { value: 0 },
       uWind: { value: new Vector2() },
+      uDrift: { value: new Vector2() },
       uPixel: { value: 0.001 },
       uAlpha: { value: 0 },
       uColor: { value: new Vector3(0.6, 0.6, 0.6) },
@@ -179,6 +181,14 @@ export function oursRainPass(ctx: PassContext): void {
   const ch = weatherChannels();
   const gust = (1.6 + 0.8 * Math.sin(t * 0.37) + 0.4 * Math.sin(t * 1.13)) * (1 + 2.5 * ch.wind);
   (u['uWind']?.value as Vector2).set(dx * gust, dz * gust);
+  // the field's drift: the wind of THIS frame times this frame's time (a review found uWind * uTime, which jumped metres per frame once
+  // the page had run some minutes); wrapped to the box, which the shader wraps too
+  const now = performance.now() / 1000;
+  const dt = lastT < 0 ? 0 : Math.min(0.1, Math.max(0, now - lastT));
+  lastT = now;
+  drift.x = (drift.x + dx * gust * dt) % BOX_W;
+  drift.y = (drift.y + dz * gust * dt) % BOX_W;
+  (u['uDrift']?.value as Vector2).copy(drift);
   // metres per pixel at one metre: the streaks' minimum width
   const h = ctx.device.renderer.getDrawingBufferSize(tmp2).y || 800;
   (u['uPixel'] as { value: number }).value = (2 * Math.tan((cam.fov * Math.PI) / 360)) / h;
@@ -199,6 +209,8 @@ export function oursRainPass(ctx: PassContext): void {
 }
 
 const tmp2 = new Vector2();
+const drift = new Vector2();
+let lastT = -1;
 
 /** Probe. */
 export function rainDebug(): { amount: number; streaks: number; frames: number } {

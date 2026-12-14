@@ -497,7 +497,7 @@ ${METAL_GLSL}
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif
 #if !defined(UNLIT) && !defined(GEO_SKINNED)
-  c = oursWet(c, 1.0, vOursWP, normalize(vOursWN), cameraPosition, uFogColor, uDif, uLightDir); // ours: wet surfaces (weather/wetGlsl.ts)
+  c = oursWet(c, 1.0, vOursWP, normalize(vOursWN), cameraPosition, uFogColor, uDif, uLightDir, oursVisSun); // ours: wet surfaces (weather/wetGlsl.ts)
 #endif
 `,
   },

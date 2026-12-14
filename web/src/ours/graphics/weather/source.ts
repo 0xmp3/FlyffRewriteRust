@@ -23,11 +23,19 @@ let lastAsk = -Infinity;
 let inFlight = false;
 let lastKey: string | null = null;
 let answers = 0;
+/** The weather kind changed while a request was out: its answer may be older than the change, ask again after it. */
+let askAgain = false;
+/** A request that hangs is given up after this long (polling goes on). */
+const TIMEOUT_MS = 8_000;
 
 function ask(): void {
   inFlight = true;
   lastAsk = performance.now();
-  fetch('/api/ours/weather', { cache: 'no-store', credentials: 'same-origin' })
+  fetch('/api/ours/weather', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  })
     .then(async (res) => {
       if (!res.ok) return;
       const d = (await res.json()) as { mode?: unknown; weather?: unknown; version?: unknown };
@@ -44,6 +52,10 @@ function ask(): void {
     })
     .finally(() => {
       inFlight = false;
+      if (askAgain) {
+        askAgain = false;
+        ask();
+      }
     });
 }
 
@@ -51,7 +63,10 @@ function ask(): void {
 export function pollWeatherSource(key: string): void {
   const changed = lastKey !== null && key !== lastKey;
   lastKey = key;
-  if (inFlight) return;
+  if (inFlight) {
+    if (changed) askAgain = true;
+    return;
+  }
   if (changed || performance.now() - lastAsk >= POLL_MS) ask();
 }
 

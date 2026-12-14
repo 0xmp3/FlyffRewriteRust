@@ -26,14 +26,22 @@ export const rainUniforms = {
 export const rainSkyGrey = { value: [0, 0, 0, 0] as [number, number, number, number] };
 
 let player: readonly [number, number, number] | null = null;
+let groundY = 0;
 
-/** The active mover's position (LH), from upstream's weather update (render/sky/Weather.ts). */
-export function setRainPlayer(p: readonly [number, number, number]): void {
+/** The active mover's position (LH) and the terrain's height under it (0 where no land is loaded), from upstream's weather update
+ * (render/sky/Weather.ts). */
+export function setRainPlayer(p: readonly [number, number, number], ground: number): void {
   player = p;
+  groundY = ground;
 }
 
 export function rainPlayer(): readonly [number, number, number] | null {
   return player;
+}
+
+/** The terrain's height under the player. */
+export function rainGroundY(): number {
+  return groundY;
 }
 
 let amount = 0;

@@ -146,7 +146,7 @@ export class Weather {
   /** One drawn frame: where the player is, the billboard axes, the instance buffer. */
   update(player: Vec3LH, view: WeatherView): void {
     this.player = player;
-    setRainPlayer(player); // ours: the puddles' mirror height (ours/graphics/weather/puddleReflect.ts)
+    setRainPlayer(player, this.deps.ground.heightAt(player[0], player[2])); // ours: the puddles' mirror height (ours/graphics/weather/puddleReflect.ts)
     this.drawn = null;
     this.rain.mesh.visible = false;
     this.snow.mesh.visible = false;

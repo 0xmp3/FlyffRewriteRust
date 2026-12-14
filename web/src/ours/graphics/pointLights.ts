@@ -64,8 +64,9 @@ export function pointStrength(level: number): number {
 
 export const POINT_LIGHT_GLSL = /* glsl */ `
 // ours: night lights (pointLights.ts). One texture (one texture unit: the ground's shader is at WebGL's limit of 16), uOursPLData:
-// row 0 = THREE-space position + reach, row 1 = colour x strength x fade, per light; rows 2.. = the grid, per cell two texels of four
-// light indices (-1 = none); uOursPLGrid = (origin x, origin z, cell size, cells)
+// row 0 = THREE-space position + reach, row 1 = colour x strength x fade, per light; rows 2.. = the grid, eight grid rows side by side
+// per texture row (64 texels each), per cell two texels of four light indices (-1 = none); uOursPLGrid = (origin x, origin z, cell
+// size, cells)
 uniform highp sampler2D uOursPLData;
 uniform vec4 uOursPLGrid;
 uniform float uOursPLN;
@@ -75,7 +76,7 @@ vec3 oursPointLight(vec3 wp, vec3 n) {
   ivec2 cell = ivec2(g);
   vec3 sum = vec3(0.0);
   for (int k = 0; k < ${String(PER_CELL / 4)}; k++) {
-    vec4 ids = texelFetch(uOursPLData, ivec2(cell.x * ${String(PER_CELL / 4)} + k, cell.y + 2), 0);
+    vec4 ids = texelFetch(uOursPLData, ivec2((cell.y & 7) * ${String(CELLS * (PER_CELL / 4))} + cell.x * ${String(PER_CELL / 4)} + k, 2 + (cell.y >> 3)), 0);
     for (int j = 0; j < 4; j++) {
       float id = ids[j];
       if (id < 0.0) return sum;
@@ -99,7 +100,7 @@ vec3 oursPointGlint(vec3 wp, vec3 n, vec3 v) {
   ivec2 cell = ivec2(g);
   vec3 sum = vec3(0.0);
   for (int k = 0; k < ${String(PER_CELL / 4)}; k++) {
-    vec4 ids = texelFetch(uOursPLData, ivec2(cell.x * ${String(PER_CELL / 4)} + k, cell.y + 2), 0);
+    vec4 ids = texelFetch(uOursPLData, ivec2((cell.y & 7) * ${String(CELLS * (PER_CELL / 4))} + cell.x * ${String(PER_CELL / 4)} + k, 2 + (cell.y >> 3)), 0);
     for (int j = 0; j < 4; j++) {
       float id = ids[j];
       if (id < 0.0) return sum;
@@ -126,9 +127,12 @@ function floatTexture(w: number, h: number): DataTexture {
   return t;
 }
 
-/** Rows 0-1: the lights; rows 2 .. 2 + CELLS: the grid (CELLS * PER_CELL / 4 texels of each row used). */
+/** Rows 0-1: the lights; from row GRID_ROW: the grid, GRID_PER_ROW grid rows side by side in each texture row (the whole texture
+ * is uploaded every frame: 512 x 6 floats x 4, ~49 KB, instead of one mostly empty row per grid row). */
 const GRID_ROW = 2;
-const dataTex = floatTexture(MAX_LIGHTS, GRID_ROW + CELLS);
+const GRID_PER_ROW = 8;
+const GRID_TEXELS = CELLS * (PER_CELL / 4);
+const dataTex = floatTexture(MAX_LIGHTS, GRID_ROW + CELLS / GRID_PER_ROW);
 (dataTex.image.data as Float32Array).fill(-1, GRID_ROW * MAX_LIGHTS * 4);
 
 export const pointUniforms = {
@@ -363,8 +367,10 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
           continue;
         }
         count[c] = n + 1;
-        // texel (gx * PER_CELL / 4 + n / 4, GRID_ROW + gz), channel n % 4
-        cells[((GRID_ROW + gz) * MAX_LIGHTS + gx * (PER_CELL / 4) + (n >> 2)) * 4 + (n & 3)] = i;
+        // texel ((gz % 8) * GRID_TEXELS + gx * PER_CELL / 4 + n / 4, GRID_ROW + gz / 8), channel n % 4
+        const tx = (gz % GRID_PER_ROW) * GRID_TEXELS + gx * (PER_CELL / 4) + (n >> 2);
+        const ty = GRID_ROW + Math.floor(gz / GRID_PER_ROW);
+        cells[(ty * MAX_LIGHTS + tx) * 4 + (n & 3)] = i;
       }
     }
   });

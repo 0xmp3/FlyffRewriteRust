@@ -59,10 +59,14 @@ export function forceWeather(p: WeatherPreset | null, snap = false): WeatherPres
 
 /** This frame's weather: our server schedule's (source.ts) outdoors, else the game's weather kind as a preset. */
 function presetOf(state: EnvironmentState): WeatherPreset {
-  pollWeatherSource(state.weather);
   const ours = sourcePreset();
   // our schedule outdoors; a continent with its own weather (Estia's envir rain) and indoor worlds keep the game's
   if (ours !== null && !state.weatherLocked && !state.indoor) return ours;
+  return gamePresetOf(state);
+}
+
+/** The game's weather kind as a preset. */
+function gamePresetOf(state: EnvironmentState): WeatherPreset {
   if (state.weather === 'rain') return 'rain';
   if (state.weather === 'snow') return 'snow';
   return 'clear';
@@ -73,12 +77,16 @@ export function stepWeather(state: EnvironmentState): Readonly<WeatherChannels> 
   const t = performance.now() / 1000;
   const dt = last < 0 ? 0 : Math.min(0.25, Math.max(0, t - last));
   last = t;
+  const o = oursGraphics().effective();
+  const ours = o.rainLook;
+  // our server's weather is asked for only when something here reads it (no requests with these switches off)
+  if (ours || o.skyClouds > 0) pollWeatherSource(state.weather);
   preset = forced ?? presetOf(state);
-  const ours = oursGraphics().effective().rainLook;
   const target = PRESETS[preset];
+  // with Weather: Ours off only the cover follows, and only the game's weather (the clouds' old rule); everything else rests at 0
+  const coverGoal = ours || forced !== null ? target.cover : PRESETS[gamePresetOf(state)].cover;
   for (const k of KEYS) {
-    // with Weather: Ours off only the cover follows (the clouds' old rule); everything else rests at 0
-    const goal = ours || k === 'cover' ? target[k] : 0;
+    const goal = k === 'cover' ? coverGoal : ours ? target[k] : 0;
     const v = now[k];
     now[k] = snapNext ? goal : v + (goal - v) * (1 - Math.exp(-dt / EASE[k]));
     if (Math.abs(now[k] - goal) < 0.001) now[k] = goal;

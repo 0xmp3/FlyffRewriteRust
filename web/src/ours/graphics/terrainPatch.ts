@@ -150,10 +150,12 @@ ${WET_GLSL}
   }
   // ours: our own shadow map and the cloud shadows (cloudShadow.ts), one visibility: the shadowed ground keeps (darkness of the way to)
   // its ambient share
+  float oursVisW = 1.0; // (also read by the wet ground's sun glint)
   {
     float oursVis = oursCloudLight(vOursWP);
     if (uOursSunOn > 0.5) oursVis *= oursSunVisible2(vOursSunN, vOursSun);
     if (oursVis < 1.0) S *= mix(1.0, mix(1.0, vOursShare, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVis);
+    oursVisW = oursVis;
   }
 `,
   },
@@ -202,7 +204,7 @@ ${WET_GLSL}
     stage: 'fragment',
     anchor: '  // premultiplied result of the per-layer SRCALPHA/INVSRCALPHA composite with vertex fog\n',
     mode: 'before',
-    text: '  S = oursWet(S, 1.0 - P, vOursWP, normalize(vOursTN), cameraPosition, uFogColor, uDif, uLightDir); // ours: wet ground\n',
+    text: '  S = oursWet(S, 1.0 - P, vOursWP, normalize(vOursTN), cameraPosition, uFogColor, uDif, uLightDir, oursVisW); // ours: wet ground\n',
   },
 ];
 
