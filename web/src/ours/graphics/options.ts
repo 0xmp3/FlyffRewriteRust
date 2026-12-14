@@ -53,6 +53,8 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   waterReflect: 2,
   smoothSun: true,
   modelDetail: 2,
+  objectRange: 1,
+  rangeFade: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
