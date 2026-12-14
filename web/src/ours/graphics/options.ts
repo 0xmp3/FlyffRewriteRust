@@ -67,6 +67,8 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   // confirmed 2026-12-14
   cloudShadows: true,
   cloudSea: 1,
+  // confirmed 2026-12-14 ("looks really good and makes a real difference")
+  sharpText: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
