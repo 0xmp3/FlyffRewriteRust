@@ -28,6 +28,7 @@ import { windUniforms } from '../wind';
 import { POINT_LIGHT_GLSL, pointUniforms } from '../pointLights';
 import { oursRainAmount } from './rainState';
 import { weatherChannels } from './state';
+import { oursLightningPass } from './lightning';
 
 /** Most streaks drawn (slider step 10); step n draws n / 10 of them. */
 const MAX_STREAKS = 12000;
@@ -166,6 +167,7 @@ export function oursRainHidesStock(): boolean {
 /** The weather pass: our streaks, when it rains (the amount eases them in and out). */
 export function oursRainPass(ctx: PassContext): void {
   drawn = 0;
+  oursLightningPass(ctx); // the bolt of a strike in progress (lightning.ts)
   const o = oursGraphics().effective();
   const a = oursRainAmount();
   if (!o.rainLook || a <= 0.001 || o.rainLevel <= 0) return;

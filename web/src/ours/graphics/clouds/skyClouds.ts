@@ -41,6 +41,7 @@ import { oursGraphics } from '../store';
 import { skyColor, tintOf } from '../skyLight';
 import { windUniforms } from '../wind';
 import { weatherChannels } from '../weather/state';
+import { lightningDir, lightningFlash } from '../weather/lightning';
 import type { SkyLayer } from '../../../render/sky/schedule';
 import { makePendingStrips } from './backdrop';
 import { renderNightSky } from './nightSky';
@@ -111,6 +112,7 @@ uniform float uDetail;
 // test knobs (cloudTune): cover add, density x, extinction x, light x
 uniform vec4 uTune;
 uniform float uOursDark; // ours: the weather's cloud darkness (weather/state.ts): heavier rain clouds
+uniform vec4 uOursFlash; // ours: lightning (weather/lightning.ts): direction from the camera, strength
 // temporal accumulation (Medium / High): last frame's clouds, its view-projection, how far the wind moved since
 uniform sampler2D uHistory;
 uniform mat4 uPrevViewProj;
@@ -248,6 +250,11 @@ void main() {
     }
   }
   col *= uTune.w;
+  // lightning: the clouds glow from inside, everywhere a little, toward the strike most
+  if (uOursFlash.w > 0.0) {
+    float oursToward = pow(max(dot(dir, uOursFlash.xyz), 0.0), 6.0);
+    col += uOursFlash.w * vec3(0.8, 0.85, 1.0) * (1.0 - trans) * (0.25 + 1.6 * oursToward);
+  }
   // soft clip, hue kept: a bright sunset does not burn the clouds to flat yellow
   float peak = max(col.r, max(col.g, col.b));
   col *= 1.2 / (1.0 + 0.25 * peak);
@@ -308,6 +315,7 @@ const cloudUniforms = {
   uDetail: { value: 0 },
   uTune: { value: new Vector4(0, 1, 1, 1) },
   uOursDark: { value: 0 },
+  uOursFlash: { value: new Vector4(0, 1, 0, 0) },
   uHistory: { value: null as Texture | null },
   uPrevViewProj: { value: new Matrix4() },
   uWindDelta: { value: new Vector2() },
@@ -459,6 +467,10 @@ class SkyClouds {
     // eased by the weather's cover channel (the game's weather sets its target: 0.8 clear, 0.98 rain, 0.9 snow, 1 storm)
     u.uCoverage.value = ch.cover;
     u.uOursDark.value = ch.dark;
+    const fl = lightningFlash();
+    const fd = lightningDir();
+    u.uOursFlash.value.set(fd[0], fd[1], fd[2], fl);
+    // (the history stays on during a flash: without it the raymarch's grain shows, worse than a flicker smeared over a few frames)
     u.uSteps.value = spec.steps;
     u.uLightSteps.value = spec.light;
     u.uDetail.value = spec.detail;

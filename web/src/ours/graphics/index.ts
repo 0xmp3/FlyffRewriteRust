@@ -27,6 +27,8 @@ import { puddleDebug } from './weather/puddleReflect';
 import { rainTune } from './weather/rainMood';
 import { forceWeather, weatherDebug, type WeatherPreset } from './weather/state';
 import { sourceDebug } from './weather/source';
+import { lightningDebug, lightningHold, strikeNow } from './weather/lightning';
+import { setThunderAudio, thunderDebug } from './weather/thunder';
 import { oursWetness } from './weather/rainState';
 import type { ClientContext } from '../../app/context';
 import { ALL_ON, registerOursGraphicsOptions } from './options';
@@ -53,6 +55,7 @@ export function installOursGraphics(ctx: ClientContext): void {
   installed.add(ctx);
   const store = oursGraphics();
   registerOursGraphicsOptions(ctx);
+  setThunderAudio(ctx.audio); // the thunder plays on the game's SFX bus (weather/thunder.ts)
   void fetchGate().then((g) => {
     store.setGate(g);
     if (g === 'off')
@@ -85,7 +88,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sharpText: sharpTextDebug(),
           metal: metalDebug(),
           view: viewDebug(),
-          weather: { ...weatherDebug(), source: sourceDebug() },
+          weather: { ...weatherDebug(), source: sourceDebug(), lightning: lightningDebug(), thunder: thunderDebug() },
           rain: { ...rainDebug(), wet: Math.round(oursWetness() * 1000) / 1000, puddles: puddleDebug() },
           water: waterDebug(),
           clouds: cloudsDebug(),
@@ -182,6 +185,14 @@ export function installOursGraphics(ctx: ClientContext): void {
         richTune: (white?: number, sat?: number) => richTune(white, sat),
         /** Rain test knobs: a fixed rain amount and wetness 0..1 (`null` = follow the weather). */
         rainTune: (amount?: number | null, wet?: number | null) => rainTune(amount, wet),
+        /** Lightning test: a strike now, `dist` metres away (default random; a bolt within 450 m). */
+        strike: (dist?: number) => {
+          strikeNow(dist);
+        },
+        /** Lightning test: hold every strike at `t` seconds into its flash (`null` = live), for screenshots. */
+        lightningHold: (t: number | null) => {
+          lightningHold(t);
+        },
         /** Force a weather preset (clear, overcast, rain, storm, snow; `null` = the game's weather again); `snap` skips the easing. */
         weather: (p: WeatherPreset | null, snap?: boolean) => forceWeather(p, snap),
         metalTune: (spec?: number | null, sheen?: number | null, mask?: boolean | null, floor?: number | null) =>

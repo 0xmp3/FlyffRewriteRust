@@ -15,6 +15,7 @@ import type { EnvironmentState } from '../../../render/env/environment';
 import { oursGraphics } from '../store';
 import { rainSkyGrey, rainUniforms, setRainState } from './rainState';
 import { stepWeather } from './state';
+import { stepLightning } from './lightning';
 
 /** Seconds of rain until the world is fully wet, and of no rain until it is dry. */
 const WET_SECONDS = 120;
@@ -67,11 +68,13 @@ export function oursRainMood(state: EnvironmentState, light: EnvLight): EnvLight
   rainUniforms.uOursRainTime.value = now % 1000;
   // the mood follows the overcast (rain 1, a storm darker); with a forced test amount, that amount
   const oc = forced.amount ?? ch.overcast;
+  // lightning (lightning.ts): strikes outdoors while the channel is up; the flash lights the world cold white for a moment
+  const flash = stepLightning(ch.lightning, state.lightCase === 3 && !state.indoor);
   if (oc <= 0.001 || state.lightCase !== 3) {
     rainSkyGrey.value[3] = 0;
     return light;
   }
-  const out = rainLight(light, oc);
+  const out = withFlash(rainLight(light, oc), flash);
   // the painted sky turns to the overcast's grey (a little lighter than the fog: the overcast is lit from above)
   const g = rainSkyGrey.value;
   g[0] = Math.min(1, out.fogColor[0] * 1.1);
@@ -79,6 +82,16 @@ export function oursRainMood(state: EnvironmentState, light: EnvLight): EnvLight
   g[2] = Math.min(1, out.fogColor[2] * 1.1);
   g[3] = Math.min(0.95, 0.9 * oc);
   return out;
+}
+
+/** A lightning flash `f` on top of a light: ambient and fog up in a cold white (the scene and the sky light up). */
+function withFlash(light: EnvLight, f: number): EnvLight {
+  if (f <= 0.001) return light;
+  return {
+    ...light,
+    amb: [light.amb[0] + 0.26 * f, light.amb[1] + 0.3 * f, light.amb[2] + 0.42 * f],
+    fogColor: [light.fogColor[0] + 0.14 * f, light.fogColor[1] + 0.17 * f, light.fogColor[2] + 0.26 * f],
+  };
 }
 
 /** The overcast light at overcast `a` (0..1, a storm up to 1.2). Exported for the tests. */
