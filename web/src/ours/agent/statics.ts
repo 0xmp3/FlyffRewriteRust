@@ -14,10 +14,17 @@ interface ModelLike {
 }
 
 let models: WeakRef<Map<number, ModelLike>> | null = null;
+let instance: WeakRef<object> | null = null;
 
 /** `StaticObjects`' constructor: its model map (the latest world's). */
-export function registerStatics(map: Map<number, ModelLike>): void {
+export function registerStatics(map: Map<number, ModelLike>, statics?: object): void {
   models = new WeakRef(map);
+  instance = statics ? new WeakRef(statics) : null;
+}
+
+/** The registered `StaticObjects` itself (ours/graphics/grass.ts adds its grass clumps as a land of its own), `null` before a world. */
+export function staticObjects(): unknown {
+  return instance?.deref() ?? null;
 }
 
 /** The registered model map itself (ours/graphics/pointLights.ts reads its light objects), `null` before a world. */

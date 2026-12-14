@@ -37,7 +37,8 @@ import {
 } from 'three';
 import { Matrix4, Vector3 } from 'three';
 import type { PassContext } from '../../render/passes';
-import { staticModels } from '../agent/statics';
+import { staticModels, staticObjects } from '../agent/statics';
+import { Prio } from '../../workers/priority';
 import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
 import { terrainScenes } from './terrainRef';
 import { oursGraphics } from './store';
@@ -550,6 +551,69 @@ function hash(a: number, b: number, k: number): number {
   return (h >>> 0) / 4294967296;
 }
 
+/** What the ground holds at a point (LH): its land, the grass data, the paint share and the texel to read colour and light from. */
+interface GroundAt {
+  readonly land: LandLike;
+  readonly lg: LandGrass;
+  readonly w: number;
+  readonly k0: number;
+  readonly ax: number;
+  readonly az: number;
+  readonly li: number;
+}
+
+function groundAt(
+  t: TerrainLike,
+  landsByKey: Map<string, LandLike>,
+  x: number,
+  z: number,
+  r: WebGLRenderer,
+): GroundAt | null {
+  const mpu = t.field.mpu;
+  const lx = Math.floor(x / (mpu * MAP_SIZE));
+  const lz = Math.floor(z / (mpu * MAP_SIZE));
+  const land = landsByKey.get(`${String(lx)},${String(lz)}`);
+  if (!land) return null;
+  let lg = landGrass.get(land);
+  if (lg === undefined) {
+    lg = buildLand(t, land, r);
+    if (lg) landGrass.set(land, lg);
+    else if (!land.data.layers.some((l) => isGrass(t, l.textureId))) landGrass.set(land, null);
+  }
+  if (!lg) return null;
+  // the alpha texel under the point (texel = cell * 0.875), bilinear
+  const fx = (x / mpu - lx * MAP_SIZE) * 0.875;
+  const fz = (z / mpu - lz * MAP_SIZE) * 0.875;
+  const tx = Math.min(MAP_SIZE - 2, Math.max(0, Math.floor(fx)));
+  const tz = Math.min(MAP_SIZE - 2, Math.max(0, Math.floor(fz)));
+  const ax = fx - tx;
+  const az = fz - tz;
+  const k0 = tz * MAP_SIZE + tx;
+  return { land, lg, w: bilinear(lg.w, k0, 1, 0, ax, az), k0, ax, az, li: k0 };
+}
+
+function bilinear(
+  arr: Float32Array,
+  k0: number,
+  stride: number,
+  ch: number,
+  ax: number,
+  az: number,
+): number {
+  return (
+    (arr[k0 * stride + ch] ?? 0) * (1 - ax) * (1 - az) +
+    (arr[(k0 + 1) * stride + ch] ?? 0) * ax * (1 - az) +
+    (arr[(k0 + MAP_SIZE) * stride + ch] ?? 0) * (1 - ax) * az +
+    (arr[(k0 + MAP_SIZE + 1) * stride + ch] ?? 0) * ax * az
+  );
+}
+
+/** The paint's soft edge (4 m texels) would scatter single tufts onto the stone next to a lawn: grow from 30 % grass on. */
+function growChance(w: number): number {
+  const wk = Math.min(1, Math.max(0, (w - 0.3) / 0.6));
+  return wk * wk * (3 - 2 * wk);
+}
+
 function scatter(
   t: TerrainLike,
   m: Mesh<InstancedBufferGeometry, RawShaderMaterial>,
@@ -557,7 +621,6 @@ function scatter(
   cz: number,
   r: WebGLRenderer,
 ): void {
-  const mpu = t.field.mpu;
   const step = 1 / Math.sqrt(DENSITY);
   const roots: number[] = [];
   const sizes: number[] = [];
@@ -577,42 +640,21 @@ function scatter(
       const z = (j + hash(i, j, 2)) * step;
       if ((x - cx) ** 2 + (z - cz) ** 2 > RADIUS * RADIUS) continue;
       if (blocked.has(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL))) continue;
-      const lx = Math.floor(x / (mpu * MAP_SIZE));
-      const lz = Math.floor(z / (mpu * MAP_SIZE));
-      const land = landsByKey.get(`${String(lx)},${String(lz)}`);
-      if (!land) continue;
-      let lg = landGrass.get(land);
-      if (lg === undefined) {
-        lg = buildLand(t, land, r);
-        if (lg) landGrass.set(land, lg);
-        else if (!land.data.layers.some((l) => isGrass(t, l.textureId))) landGrass.set(land, null);
-      }
-      if (!lg) continue;
-      // the alpha texel under the point (texel = cell * 0.875), bilinear
-      const fx = (x / mpu - lx * MAP_SIZE) * 0.875;
-      const fz = (z / mpu - lz * MAP_SIZE) * 0.875;
-      const tx = Math.min(MAP_SIZE - 2, Math.max(0, Math.floor(fx)));
-      const tz = Math.min(MAP_SIZE - 2, Math.max(0, Math.floor(fz)));
-      const ax = fx - tx;
-      const az = fz - tz;
-      const at = (k: number): number => tz * MAP_SIZE + tx + k;
-      const bl = (arr: Float32Array, k0: number, stride: number, ch: number): number =>
-        (arr[k0 * stride + ch] ?? 0) * (1 - ax) * (1 - az) +
-        (arr[(k0 + 1) * stride + ch] ?? 0) * ax * (1 - az) +
-        (arr[(k0 + MAP_SIZE) * stride + ch] ?? 0) * (1 - ax) * az +
-        (arr[(k0 + MAP_SIZE + 1) * stride + ch] ?? 0) * ax * az;
-      const k0 = at(0);
-      const w = bl(lg.w, k0, 1, 0);
-      // the paint's soft edge (4 m texels) would scatter single tufts onto the stone next to a lawn: grow from 30 % grass on
-      const wk = Math.min(1, Math.max(0, (w - 0.3) / 0.6));
-      if (hash(i, j, 3) >= wk * wk * (3 - 2 * wk)) continue;
+      const g0 = groundAt(t, landsByKey, x, z, r);
+      if (!g0) continue;
+      const { land, lg, w, k0, ax, az } = g0;
+      if (hash(i, j, 3) >= growChance(w)) continue;
       const y = t.field.heightAt(x, z);
       roots.push(x, y, -z, hash(i, j, 4) * Math.PI * 2);
       sizes.push(0.7 + 0.6 * hash(i, j, 5), 0.8 + 0.5 * hash(i, j, 6), hash(i, j, 7) * 6.28, 0);
       const kw = 1 / Math.max(w, 1e-3);
-      cols.push(bl(lg.c, k0, 3, 0) * kw, bl(lg.c, k0, 3, 1) * kw, bl(lg.c, k0, 3, 2) * kw);
+      cols.push(
+        bilinear(lg.c, k0, 3, 0, ax, az) * kw,
+        bilinear(lg.c, k0, 3, 1, ax, az) * kw,
+        bilinear(lg.c, k0, 3, 2, ax, az) * kw,
+      );
       const L = land.data.lightRgb;
-      const li = tz * MAP_SIZE + tx;
+      const li = g0.li;
       lms.push(
         (L[li * 3] ?? 127) / 255,
         (L[li * 3 + 1] ?? 127) / 255,
@@ -648,12 +690,163 @@ function scatter(
   tufts = n;
 }
 
-/** Every frame from our shadow pass hook: grows, moves or hides the test patch. */
+// ---- style "Game clumps": the game's own grass models (the user's idea, 2026-12-14: the lush clumps the maps place round Flaris trees)
+//
+// The same places as the blades (painted grass, not inside footprints), but each point gets one of the game's grass clump models
+// (`MaCoPrGr07` and its variants; now and then the tall `MaCoPrGr1` where the paint is full), with its own turn and size. They are drawn
+// by upstream's own static objects as a land of our own (a key outside the world, refreshed as the character moves): its model loading,
+// instancing, culling, lighting and fog, and our wind (MaCoPrGr is a plant), shadows and outlines exactly as for the clumps the maps place.
+const CLUMP_MODELS = ['MaCoPrGr07', 'MaCoPrGr07-02', 'MaCoPrGr07-03', 'MaCoPrGr07-04'];
+// the tall grass (MaCoPrGr1) is an ANIMATED mesh: upstream draws each placement on its own and builds / disposes each one per re-place
+// (measured 2026-12-14: 400 extra draw calls, a 115 ms hitch every re-place); left out
+const CLUMP_TALL = '';
+/** Clumps per square metre where the paint is full. */
+const CLUMP_DENSITY = 0.55;
+const CLUMP_RADIUS = 44;
+/** Re-place when the character moved this far (metres). */
+const CLUMP_MOVE = 6;
+/** Our land's coordinates (outside any world: negative). */
+const VX = -7;
+const VZ = -7;
+
+interface StaticsLike {
+  addLand(
+    x: number,
+    z: number,
+    p: { count: number; ids: Uint32Array; xf: Float32Array },
+    landsW: number,
+    pr: { prio: number; distance: number },
+  ): void;
+  removeLand(x: number, z: number, landsW: number): void;
+  readonly deps: {
+    readonly registry: { objectModel(i: number): { name: string; file: string | null } | null };
+  };
+}
+let clumpOwner: StaticsLike | null = null;
+let clumpIds: { clumps: number[]; tall: number } | null = null;
+let clumpLast: [number, number] | null = null;
+let clumpHeight = -1;
+let clumpCount = 0;
+/** The last re-place: ms in our scatter, ms in upstream's addLand (probe). */
+let clumpMs: [number, number] = [0, 0];
+
+/** The mdlObj indices of our clump models (looked up once by name). */
+function clumpIndices(st: StaticsLike): { clumps: number[]; tall: number } | null {
+  if (clumpIds) return clumpIds;
+  const byName = new Map<string, number>();
+  for (let i = 0; i < 4000; i++) {
+    const m = st.deps.registry.objectModel(i);
+    if (m?.file) byName.set(m.name.toLowerCase(), i);
+  }
+  const clumps = CLUMP_MODELS.map((n) => byName.get(n.toLowerCase())).filter(
+    (i): i is number => i !== undefined,
+  );
+  if (clumps.length === 0) return null;
+  clumpIds = { clumps, tall: byName.get(CLUMP_TALL.toLowerCase()) ?? -1 };
+  return clumpIds;
+}
+
+function landsWOf(t: TerrainLike): number {
+  return (t as unknown as { landsW: number }).landsW;
+}
+
+function clearClumps(t: TerrainLike | null): void {
+  if (clumpOwner && t) clumpOwner.removeLand(VX, VZ, landsWOf(t));
+  clumpLast = null;
+  clumpCount = 0;
+}
+
+function placeClumps(
+  t: TerrainLike,
+  st: StaticsLike,
+  cx: number,
+  cz: number,
+  level: number,
+  r: WebGLRenderer,
+): void {
+  const ids = clumpIndices(st);
+  if (!ids) return;
+  const tStart = performance.now();
+  const step = 1 / Math.sqrt(CLUMP_DENSITY);
+  const landsByKey = new Map<string, LandLike>();
+  for (const land of t.lands.values()) landsByKey.set(`${String(land.x)},${String(land.z)}`, land);
+  const blocked = blockedCells(t, cx, cz);
+  const rec: number[] = [];
+  const xf: number[] = [];
+  const i0 = Math.floor((cx - CLUMP_RADIUS) / step);
+  const i1 = Math.ceil((cx + CLUMP_RADIUS) / step);
+  const j0 = Math.floor((cz - CLUMP_RADIUS) / step);
+  const j1 = Math.ceil((cz + CLUMP_RADIUS) / step);
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const x = (i + hash(i, j, 11)) * step;
+      const z = (j + hash(i, j, 12)) * step;
+      if ((x - cx) ** 2 + (z - cz) ** 2 > CLUMP_RADIUS * CLUMP_RADIUS) continue;
+      if (blocked.has(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL))) continue;
+      const g0 = groundAt(t, landsByKey, x, z, r);
+      if (!g0 || hash(i, j, 13) >= growChance(g0.w)) continue;
+      const tall = ids.tall >= 0 && g0.w > 0.85 && hash(i, j, 14) < 0.06;
+      const model = tall
+        ? ids.tall
+        : (ids.clumps[Math.floor(hash(i, j, 15) * ids.clumps.length)] ?? ids.clumps[0] ?? 0);
+      // placed objects do not fade: the clumps shrink over the last third of the range instead of stopping at a hard edge (cheap to
+      // redo: a re-place costs 3-6 ms); the "Grass height" slider scales them (step 5 = as the game places them)
+      const dn = Math.hypot(x - cx, z - cz) / CLUMP_RADIUS;
+      const edge = 1 - Math.min(1, Math.max(0, (dn - 0.66) / 0.34)) ** 1.5;
+      if (edge < 0.12) continue;
+      const sc =
+        ((tall ? 0.7 : 0.75) + 0.5 * hash(i, j, 16)) * edge * (grassHeight(level) / grassHeight(5));
+      rec.push(0, model, 0xffffffff, 0);
+      xf.push(x, t.field.heightAt(x, z) - 0.02, z, hash(i, j, 17) * 360, 0, 0, sc, sc, sc, 0);
+    }
+  }
+  const n = rec.length / 4;
+  const tScatter = performance.now();
+  st.addLand(
+    VX,
+    VZ,
+    { count: n, ids: new Uint32Array(rec), xf: new Float32Array(xf) },
+    landsWOf(t),
+    { prio: Prio.Near, distance: 0 },
+  );
+  clumpCount = n;
+  clumpMs = [Math.round(tScatter - tStart), Math.round(performance.now() - tScatter)];
+}
+
+/** Every frame from our shadow pass hook: grows, moves or hides the grass (blades or the game's clumps). */
 export function updateGrass(ctx: PassContext): void {
   const o = oursGraphics().effective();
   const t = terrainScenes() as unknown as TerrainLike | null;
+  const st = staticObjects() as StaticsLike | null;
+  if (st !== clumpOwner) {
+    // a new world: its statics are new, our land there is gone with the old ones
+    clumpOwner = st;
+    clumpLast = null;
+    clumpCount = 0;
+  }
+  const clumps = o.grassTest && o.grassStyle === 1;
+  if (!clumps && clumpLast) clearClumps(t);
   if (!o.grassTest || !t || !(t.lands instanceof Map)) {
     if (mesh) mesh.visible = false;
+    return;
+  }
+  if (clumps) {
+    if (mesh) mesh.visible = false;
+    if (!st) return;
+    const look = (ctx.camera as unknown as { state?: { lookAt?: readonly number[] } }).state
+      ?.lookAt;
+    if (!look) return;
+    const cx = look[0] ?? 0;
+    const cz = look[2] ?? 0;
+    if (
+      !clumpLast ||
+      clumpHeight !== o.grassHeight ||
+      Math.hypot(cx - clumpLast[0], cz - clumpLast[1]) > CLUMP_MOVE
+    ) {
+      clumpLast = [cx, cz];
+      clumpHeight = o.grassHeight;
+      placeClumps(t, st, cx, cz, o.grassHeight, ctx.device.renderer);
+    }
     return;
   }
   const first = [...t.lands.values()][0];
@@ -680,9 +873,19 @@ export function updateGrass(ctx: PassContext): void {
 }
 
 /** Probe. */
-export function grassDebug(): { tufts: number; lands: number; grassTextures: number } {
+export function grassDebug(): {
+  tufts: number;
+  clumps: number;
+  placeMs: [number, number];
+  clumpAt: number[] | null;
+  lands: number;
+  grassTextures: number;
+} {
   return {
     tufts,
+    clumps: clumpCount,
+    placeMs: clumpMs,
+    clumpAt: clumpLast ? [Math.round(clumpLast[0]), Math.round(clumpLast[1])] : null,
     lands: [...landGrass.values()].filter(Boolean).length,
     grassTextures: [...grassIds.values()].filter(Boolean).length,
   };

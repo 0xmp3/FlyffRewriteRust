@@ -369,6 +369,23 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    {
+      kind: 'choice',
+      id: 'ours.graphics.grassStyle',
+      label: T('Grass style'),
+      tooltip: T(
+        "Blades: fine grass grown by the game. Game clumps: the game's own grass clumps, like the ones around the Flaris trees.",
+      ),
+      source: oursSource('grassStyle'),
+      choices: [
+        { value: 0, label: T('Blades') },
+        { value: 1, label: T('Game clumps') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- frameLimit.ts
     {
       kind: 'choice',
@@ -701,7 +718,11 @@ const SECTIONS: readonly {
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
-  { id: 'nature', title: 'Nature', ids: ['windSway', 'windLevel', 'grassTest', 'grassHeight'] },
+  {
+    id: 'nature',
+    title: 'Nature',
+    ids: ['windSway', 'windLevel', 'grassTest', 'grassStyle', 'grassHeight'],
+  },
   { id: 'frames', title: 'Frame rate', ids: ['frameCap', 'evenPacing', 'cameraSpan'] },
 ];
 

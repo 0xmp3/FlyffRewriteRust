@@ -251,7 +251,7 @@ export class StaticObjects {
   skipped = 0;
 
   constructor(private readonly deps: StaticDeps) {
-    registerStatics(this.models); // ours: the harness's surroundings view (ours/agent/statics.ts)
+    registerStatics(this.models, this); // ours: the harness's surroundings view, our grass clumps (ours/agent/statics.ts)
   }
 
   // ---- lands --------------------------------------------------------------------------------------------
