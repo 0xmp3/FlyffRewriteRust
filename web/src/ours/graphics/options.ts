@@ -361,6 +361,19 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- moverFade.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.moverFade',
+      label: T('Fade in monsters'),
+      tooltip: T(
+        'Monsters and other characters fade in over half a second when the server sends them (about 70-90 m away) instead of appearing at once.',
+      ),
+      source: oursSource('moverFade'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- outlines.ts
     {
       kind: 'choice',
@@ -839,7 +852,7 @@ const SECTIONS: readonly {
   {
     id: 'sharpness',
     title: 'Sharpness',
-    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade'],
+    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade', 'moverFade'],
   },
   {
     id: 'light',

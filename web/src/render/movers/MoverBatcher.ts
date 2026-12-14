@@ -47,6 +47,7 @@ import {
 import { MOVER_FLAGS, newPoseFrame, type MoverPoseFrame, type PoseSource } from './poseSource';
 import { DecorView } from '../objects/decor';
 import type { RideAssets } from './rides';
+import { oursMoverBorn, oursMoverFade } from '../../ours/graphics/moverFade'; // ours: Fade in monsters
 
 /** Why a mover is not drawn: a rule (`moverRules`), outside the view, no pose yet, or its models and textures are still loading. */
 export type EntryVerdict = DrawVerdict | 'culled' | 'noPose' | 'loading';
@@ -331,6 +332,7 @@ export class MoverBatcher {
     if (!e) {
       e = this.newEntry(id, rec);
       this.entries.set(id, e);
+      oursMoverBorn(e, f.nowMs); // ours: Fade in monsters
     }
     e.seen = frameNo;
     e.drawn = false;
@@ -478,6 +480,7 @@ export class MoverBatcher {
       this.count(st, 'loading');
       return;
     }
+    oursMoverFade(e, visual, f.nowMs, rec.isSelf); // ours: Fade in monsters (before the instancer: a faded mover is not batched)
     // meshes the instancer takes over are not draws of their own (the batches are counted once, after the loop)
     let delegated = 0;
     if (instancer) {

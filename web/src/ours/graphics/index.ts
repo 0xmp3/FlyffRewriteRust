@@ -18,6 +18,7 @@ import { outlineDebug } from './outlines';
 import { cameraTrace, frameLimitDebug } from './frameLimit';
 import { windDebug } from './wind';
 import { grassDebug } from './grass';
+import { moverFadeDebug } from './moverFade';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
@@ -71,6 +72,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           frames: frameLimitDebug(),
           wind: windDebug(),
           grass: grassDebug(),
+          moverFade: moverFadeDebug(),
           water: waterDebug(),
           clouds: cloudsDebug(),
           nightSky: nightSkyDebug(),
