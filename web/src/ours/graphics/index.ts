@@ -9,6 +9,7 @@
 import { waterDebug, waterPatchReport } from './water';
 import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
+import { richTune } from './richEffects';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
@@ -139,6 +140,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         pointModels: (grep?: string) => pointModels(grep),
         pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
         softTune: (mul: number) => softTune(mul),
+        richTune: (white?: number, sat?: number) => richTune(white, sat),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);

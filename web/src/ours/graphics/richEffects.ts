@@ -9,7 +9,8 @@
 //   - every pixel with all channels <= 1 passes through unchanged (a frame without overflow looks exactly like upstream's);
 //   - a mild overflow (max channel up to ~1.3, lit surfaces) behaves almost like upstream's per-channel clip;
 //   - a strong overflow (stacked effects) keeps its colour: the pixel is scaled down to max 1 instead of clipped per channel;
-//   - only a very hot core turns partly white, as light does.
+//   - many colours stacked add up towards grey: an overflow gets some saturation back;
+//   - only an extreme core turns a little white, as light does.
 //
 // Hooks: two `ours:` lines in `render/device.ts` (`makeTarget` takes our type; `ensureTarget` re-makes the target when it changes).
 // A device without `EXT_color_buffer_float` (no rendering into half-float) keeps the 8-bit target: the switch then does nothing.
@@ -23,11 +24,25 @@ export function frameType(renderer: WebGLRenderer): TextureDataType {
   return renderer.extensions.has('EXT_color_buffer_float') ? HalfFloatType : UnsignedByteType;
 }
 
+/** The curve's knobs (probe `richTune`): how white very hot cores turn, and the saturation given back to an overflow. */
+// tuned 2026-12-14 on the full Buff Pang stack (the user: "a bit more washed out"): white 0.5 made the core milky; 0.15 keeps it for
+// extreme cores only, saturation 0.6 gives a stack of many colours its depth back
+export const richUniforms = { uWhite: { value: 0.15 }, uSat: { value: 0.6 } };
+
+/** Probe: sets the knobs (undefined keeps one), returns them. */
+export function richTune(white?: number, sat?: number): { white: number; sat: number } {
+  if (white !== undefined) richUniforms.uWhite.value = white;
+  if (sat !== undefined) richUniforms.uSat.value = sat;
+  return { white: richUniforms.uWhite.value, sat: richUniforms.uSat.value };
+}
+
 /** The soft clip (post.ts runs it first when the world target is half-float). */
 export const SOFT_CLIP_FRAGMENT = /* glsl */ `
 precision highp float;
 precision highp sampler2D;
 uniform sampler2D uScene;
+uniform float uWhite;
+uniform float uSat;
 layout(location = 0) out highp vec4 fragColor;
 
 vec3 softClip(vec3 c) {
@@ -35,7 +50,11 @@ vec3 softClip(vec3 c) {
   if (m <= 1.0) return c;
   vec3 clipped = min(c, vec3(1.0));
   // the hue kept: scaled down to max 1; a very hot core turns partly white
-  vec3 kept = mix(c / m, vec3(1.0), 0.5 * smoothstep(2.5, 8.0, m));
+  vec3 kept = c / m;
+  // many effects of different colours add up towards grey: give the overflow back some of its saturation
+  float l = dot(kept, vec3(0.299, 0.587, 0.114));
+  kept = clamp(l + (kept - l) * (1.0 + uSat * smoothstep(1.0, 3.0, m)), 0.0, 1.0);
+  kept = mix(kept, vec3(1.0), uWhite * smoothstep(2.5, 8.0, m));
   return mix(clipped, kept, smoothstep(1.0, 1.6, m));
 }
 

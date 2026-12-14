@@ -36,7 +36,7 @@ import { updatePixelUniforms } from './pixelLight';
 import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
 import { BLOOM_COMPOSITE_FRAGMENT, bloomResult } from './bloom';
-import { SOFT_CLIP_FRAGMENT } from './richEffects';
+import { richUniforms, SOFT_CLIP_FRAGMENT } from './richEffects';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -105,7 +105,7 @@ class Post {
     glslVersion: GLSL3,
     vertexShader: VERTEX,
     fragmentShader: SOFT_CLIP_FRAGMENT,
-    uniforms: { uScene: { value: null } },
+    uniforms: { uScene: { value: null }, ...richUniforms },
     depthTest: false,
     depthWrite: false,
   });
