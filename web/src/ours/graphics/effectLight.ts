@@ -8,12 +8,13 @@
 // and skills, hits, the set-item auras of +3..+10 armour, the element fire along an enchanted blade (many short quads: one light
 // that flickers with them). A texture's colour is the average of its bright, opaque texels, read once on the GPU and cached.
 // Static world effects (fountain spray, decor) give no light (their textures are skipped; torches later, by a table), nor does
-// the click-to-move mark. By day too. The electric beams of ELEC weapons are drawn apart (`PartsFx`, one quad list per texture):
+// the click-to-move mark, nor the rain's splash rings (weather, not light: with puddles each one glinted like a lamp). By day too. The electric beams of ELEC weapons are drawn apart (`PartsFx`, one quad list per texture):
 // their quads join the same clusters, so a lightning blade lights its surroundings in its own colour and flickers with the beams.
 //
 // The effect system and PartsFx register themselves in ours/agent/sfx.ts (one `ours:` line each); their draw lists and instances
 // are read, never changed.
 
+import { XI_GEN_RAINCIRCLE01 } from '../../gen/defs/obj';
 import {
   GLSL3,
   Mesh,
@@ -141,6 +142,7 @@ const beamLights = new Map<string, TexLight | null>();
 // ---- what upstream's effect system holds (read only)
 interface InstanceLike {
   readonly dead: boolean;
+  readonly xi: number;
   readonly cls: string;
   readonly isStatic: boolean;
   readonly pos: readonly [number, number, number];
@@ -174,16 +176,25 @@ interface PartsLike {
   readonly deps: { textureOf(path: string): Texture | null };
 }
 
-/** Texture ids of static world effects and of the click-to-move mark (refreshed now and then): they give no light. */
+/** Effects that are weather, not light: the rain's splash rings (render/sky/Weather.ts). */
+const NO_LIGHT_XI = new Set<number>([XI_GEN_RAINCIRCLE01]);
+/** Their textures, kept once seen (a splash lives a moment: the refresh may find none alive). */
+const weatherTex = new Set<number>();
+
+/** Texture ids of static world effects, the click-to-move mark and weather effects (refreshed now and then): they give no light. */
 let skipTex = new Set<number>();
 let skipAge = Infinity;
 
 function refreshSkip(sys: SystemLike): void {
-  const next = new Set<number>();
+  const next = new Set<number>(weatherTex);
   for (const inst of sys.instances) {
-    if (inst.dead || !(inst.isStatic || inst.cls === 'ui')) continue;
+    if (inst.dead || !(inst.isStatic || inst.cls === 'ui' || NO_LIGHT_XI.has(inst.xi))) continue;
     for (const p of inst.proto?.parts ?? [])
-      for (const path of p.texturePaths) next.add(sys.deps.textures.idOf(path));
+      for (const path of p.texturePaths) {
+        const id = sys.deps.textures.idOf(path);
+        next.add(id);
+        if (NO_LIGHT_XI.has(inst.xi)) weatherTex.add(id);
+      }
   }
   skipTex = next;
   skipAge = 0;
