@@ -71,6 +71,8 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   sharpText: true,
   // confirmed 2026-12-15 ("this is better... this fixes it"; night checked by the user)
   charShade: true,
+  // confirmed 2026-12-15 ("now we're cooking. looks really good", after the retune)
+  metalGlint: true,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
