@@ -74,6 +74,8 @@ export const FIELDS = {
   // effectLight.ts: effects give off light
   effectLight: { default: false, check: isBool },
   effectLevel: { default: 5, check: isLevel },
+  // richEffects.ts: stacked effects keep their colour (half-float world target + soft clip)
+  richEffects: { default: false, check: isBool },
   // water.ts: W1 better water, W2 reflections (0 off, 1 low = quarter resolution, 2 high = half)
   betterWater: { default: false, check: isBool },
   waterReflect: { default: 0, check: isLevel },

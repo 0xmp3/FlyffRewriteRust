@@ -44,6 +44,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   bloom: true,
   softParticles: true,
   effectLight: true,
+  richEffects: true,
   betterWater: true,
   waterReflect: 2,
   smoothSun: true,
@@ -278,6 +279,19 @@ export function featureControls(): OptionControl[] {
         'Spells, flames and particles fade softly where they meet the ground or a wall instead of cutting a hard line.',
       ),
       source: oursSource('softParticles'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- richEffects.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.richEffects',
+      label: T('Rich effect colours'),
+      tooltip: T(
+        'Spells and auras that overlap keep their colour instead of washing out to white. Uses a little more video memory.',
+      ),
+      source: oursSource('richEffects'),
       default: false,
       persist: 'none',
       apply: 'live',
@@ -533,7 +547,11 @@ const SECTIONS: readonly {
     title: 'Shadows',
     ids: ['sunShadows', 'sunLevel', 'softShadows', 'ambientOcclusion', 'aoLevel'],
   },
-  { id: 'effects', title: 'Effects', ids: ['softParticles', 'effectLight', 'effectLevel'] },
+  {
+    id: 'effects',
+    title: 'Effects',
+    ids: ['softParticles', 'richEffects', 'effectLight', 'effectLevel'],
+  },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
 ];
 

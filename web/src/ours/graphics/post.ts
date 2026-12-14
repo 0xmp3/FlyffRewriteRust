@@ -11,6 +11,7 @@
 // are a bilinear filter of our own (four `texelFetch`).
 
 import {
+  DataUtils,
   GLSL3,
   Mesh,
   NearestFilter,
@@ -35,6 +36,7 @@ import { updatePixelUniforms } from './pixelLight';
 import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
 import { BLOOM_COMPOSITE_FRAGMENT, bloomResult } from './bloom';
+import { SOFT_CLIP_FRAGMENT } from './richEffects';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -97,6 +99,16 @@ class Post {
   private gradeTarget: WebGLRenderTarget | null = null;
   /** The frame after the glow. */
   private bloomTarget: WebGLRenderTarget | null = null;
+  /** The half-float world frame brought back into 0..1 (richEffects.ts). */
+  private clipTarget: WebGLRenderTarget | null = null;
+  private readonly softClip = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: SOFT_CLIP_FRAGMENT,
+    uniforms: { uScene: { value: null } },
+    depthTest: false,
+    depthWrite: false,
+  });
   private readonly bloomComposite = new RawShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX,
@@ -157,6 +169,17 @@ class Post {
     const o = oursGraphics().effective();
     let tex: Texture = src.texture;
     let last: WebGLRenderTarget | null = null;
+    // rich effect colours (richEffects.ts): a half-float world frame is soft-clipped into 0..1 first; everything after reads 8 bits
+    if (src.texture.type !== UnsignedByteType) {
+      this.clipTarget = sized(this.clipTarget, src.width, src.height);
+      const u = this.softClip.uniforms['uScene'];
+      if (u) u.value = tex;
+      this.quad.material = this.softClip;
+      this.renderer.setRenderTarget(this.clipTarget);
+      this.renderer.render(this.scene, this.camera);
+      tex = this.clipTarget.texture;
+      last = this.clipTarget;
+    }
     // L4: ambient occlusion (ambientOcclusion.ts) first, on the frame as upstream drew it
     const ao = aoResult(this.renderer);
     if (ao) {
@@ -275,7 +298,15 @@ function answer(
   const n = region.w * region.h * 4;
   const before = new Uint8Array(n);
   const after = new Uint8Array(n);
-  renderer.readRenderTargetPixels(src, region.x, region.y, region.w, region.h, before);
+  if (src.texture.type === UnsignedByteType)
+    renderer.readRenderTargetPixels(src, region.x, region.y, region.w, region.h, before);
+  else {
+    // a half-float world frame (richEffects.ts): read as halves, shown clamped to 8 bits
+    const f = new Uint16Array(n);
+    renderer.readRenderTargetPixels(src, region.x, region.y, region.w, region.h, f);
+    for (let i = 0; i < n; i++)
+      before[i] = Math.round(Math.min(1, Math.max(0, DataUtils.fromHalfFloat(f[i] ?? 0))) * 255);
+  }
   if (out) renderer.readRenderTargetPixels(out, region.x, region.y, region.w, region.h, after);
   else after.set(before);
   let changed = 0;
@@ -303,7 +334,8 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
   let post = posts.get(renderer);
   if (!post) {
     const o = oursGraphics().effective();
-    if (!o.fxaa && !o.ambientOcclusion && !o.colourGrade && !o.bloom) {
+    const half = src.texture.type !== UnsignedByteType; // rich effect colours: the ramp needs the soft clip
+    if (!o.fxaa && !o.ambientOcclusion && !o.colourGrade && !o.bloom && !half) {
       answer(null, renderer, src);
       return null; // nothing allocated until something is on
     }

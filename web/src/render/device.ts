@@ -11,6 +11,7 @@
 // `present` through the same LUT (section 4.3).
 
 import { postProcess } from '../ours/graphics/post'; // ours: Phase 4b post effects
+import { frameType } from '../ours/graphics/richEffects'; // ours: rich effect colours
 import {
   BufferAttribute,
   BufferGeometry,
@@ -376,6 +377,10 @@ export class RenderDevice {
   // ---- frame --------------------------------------------------------------------------------------------
 
   private ensureTarget(): WebGLRenderTarget {
+    if (this.target && this.target.texture.type !== frameType(this.renderer)) {
+      this.target.dispose(); // ours: "Rich effect colours" switched: the target is re-made in its type (ours/graphics/richEffects.ts)
+      this.target = null;
+    }
     if (!this.target) {
       // `effectiveMsaa`: the option clamped to the device (`MAX_SAMPLES`; below 2 there is no multisampling); a size that already failed
       // once stays at 0 samples until the option changes
@@ -404,7 +409,7 @@ export class RenderDevice {
   private makeTarget(samples: number): WebGLRenderTarget {
     const target = new WebGLRenderTarget(this.bufferWidth, this.bufferHeight, {
       format: RGBAFormat,
-      type: UnsignedByteType,
+      type: frameType(this.renderer), // ours: half-float with "Rich effect colours", else UnsignedByteType (ours/graphics/richEffects.ts)
       minFilter: NearestFilter,
       magFilter: NearestFilter,
       depthBuffer: true,
