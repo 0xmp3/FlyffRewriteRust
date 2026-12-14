@@ -660,14 +660,17 @@ export function updateGrass(ctx: PassContext): void {
   if (!first?.materials[0]) return;
   const m = ensureMesh(t, first.materials[0].uniforms);
   m.visible = true;
-  const cam = ctx.camera.camera.position;
+  // centred on what the camera looks at (the character), not on the camera: zoomed out, the camera stands 15-25 m back and the grass
+  // at the character's feet was already fading; turning the camera moved the whole patch (the user, 2026-12-14: grass "disappears as
+  // I walk through it / change camera angle")
+  const look = (ctx.camera as unknown as { state?: { lookAt?: readonly number[] } }).state?.lookAt;
+  const fallback = ctx.camera.camera.position;
+  const cx = look ? (look[0] ?? 0) : fallback.x;
+  const cz = look ? (look[2] ?? 0) : -fallback.z; // LH
   const u = m.material.uniforms;
-  if (u['uCam']) u['uCam'].value = [cam.x, cam.y, cam.z];
+  if (u['uCam']) u['uCam'].value = [cx, 0, -cz]; // the fade centre, THREE space
   const h = grassHeight(o.grassHeight);
   if (u['uHeight']) u['uHeight'].value = h;
-  // LH: z mirrored
-  const cx = cam.x;
-  const cz = -cam.z;
   if (Number.isNaN(lastX) || Math.hypot(cx - lastX, cz - lastZ) > MOVE || lastHeight < 0) {
     lastX = cx;
     lastZ = cz;
