@@ -288,7 +288,220 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
       const out = await compose(flags.name ?? 'tour', rows, Number(flags.scale ?? 0.3));
       return { file: out.file, rows: out.rows.map((r) => `${r.label}: ${r.changed.slice(1).join(' / ')} px changed`), seconds: Math.round((Date.now() - t0) / 100) / 10 };
     },
+
+    /**
+     * Frame times while walking (or standing with `--stand`): `perf [--spots a,b] [--ms 4000] [--extra k=v,...]` measures all
+     * upgrades off and All upgrades on (+ `--extra`, e.g. rainLook=on); `--ablate` also measures All on minus each upgrade (that key
+     * back to its off value), sorted by what it saves. `--only k1,k2` limits the ablation. Our settings are put back afterwards.
+     */
+    async perf({ flags = {} } = {}) {
+      const ms = Number(flags.ms ?? 4000);
+      const walk = flags.stand !== true;
+      const spotList = flags.spots ? String(flags.spots).split(',') : [null];
+      const extra = Object.fromEntries(parseSettings(flags.extra).map((s) => [s.key, s.value]));
+      const { was, off, on: allOn } = await presets();
+      const on = { ...allOn, ...extra };
+      const t0 = Date.now();
+      const out = { viewport: await probe(() => [innerWidth, innerHeight, devicePixelRatio]), walk, ms, spots: [] };
+      try {
+        for (const sp of spotList) {
+          const row = { spot: sp ?? (await where()) };
+          await setOurs(off);
+          row.off = await perfRun(sp, ms, walk);
+          await setOurs(on);
+          row.on = await perfRun(sp, ms, walk);
+          if (flags.ablate) {
+            const only = flags.only ? String(flags.only).split(',') : null;
+            const keys = Object.keys(on).filter((k) => JSON.stringify(on[k]) !== JSON.stringify(off[k]) && (!only || only.includes(k)));
+            const abl = [];
+            for (const k of keys) {
+              await setOurs({ ...on, [k]: off[k] });
+              const r = await perfRun(sp, ms, walk);
+              abl.push({
+                without: k,
+                gpuP50: r.gpuP50,
+                gpuP95: r.gpuP95,
+                frameP95: r.frameP95,
+                over25: r.over25,
+                savesGpuP50: row.on.gpuP50 !== null && r.gpuP50 !== null ? Math.round((row.on.gpuP50 - r.gpuP50) * 100) / 100 : null,
+                savesGpuP95: row.on.gpuP95 !== null && r.gpuP95 !== null ? Math.round((row.on.gpuP95 - r.gpuP95) * 100) / 100 : null,
+              });
+            }
+            abl.sort((a, b) => (b.savesGpuP50 ?? 0) - (a.savesGpuP50 ?? 0));
+            row.ablate = abl;
+          }
+          out.spots.push(row);
+        }
+      } finally {
+        await setOurs(was);
+      }
+      out.seconds = Math.round((Date.now() - t0) / 100) / 10;
+      return out;
+    },
+
+    /**
+     * The GPU / CPU cost of each upgrade, robust to drift (another game on the same GPU, clocks): standing, the camera fixed, it
+     * alternates All on (+ `--extra`) and All on minus one key `--reps` times (`--ms` each) and reports the median of the paired
+     * differences, sorted by cost. `perfcost [--spot name] [--cam yaw,pitch,dist] [--reps 5] [--ms 500] [--only k1,k2] [--extra k=v] [--hour 23]`
+     */
+    async perfcost({ flags = {} } = {}) {
+      const reps = Number(flags.reps ?? 5);
+      const ms = Number(flags.ms ?? 500);
+      const extra = Object.fromEntries(parseSettings(flags.extra).map((s) => [s.key, s.value]));
+      const { was, off, on: allOn } = await presets();
+      const on = { ...allOn, ...extra };
+      const t0 = Date.now();
+      if (flags.spot) {
+        await h.spot({ pos: [String(flags.spot)] });
+        const spots = JSON.parse(readFileSync(join(harnessDir, 'spots.json'), 'utf8'));
+        const pose = flags.cam ? String(flags.cam).split(',') : spots[String(flags.spot)]?.cam;
+        if (pose) await cmds.cam({ pos: pose.map(String) });
+      } else if (flags.cam) await cmds.cam({ pos: String(flags.cam).split(',') });
+      if (flags.hour !== undefined) await cmds.time({ pos: [String(flags.hour)] });
+      const med = (a) => {
+        const s = a.filter((x) => x !== null).sort((x, y) => x - y);
+        return s.length ? Math.round(s[Math.floor(s.length / 2)] * 100) / 100 : null;
+      };
+      const measure = async (patch) => {
+        await setOurs(patch);
+        await frames(20);
+        return sample(ms, false);
+      };
+      const only = flags.only ? String(flags.only).split(',') : null;
+      const keys = Object.keys(on).filter((k) => JSON.stringify(on[k]) !== JSON.stringify(off[k]) && (!only || only.includes(k)));
+      const rows = [];
+      let base = null;
+      try {
+        // the whole set, for scale
+        const tot = { gpu: [], cpu: [] };
+        for (let i = 0; i < reps; i++) {
+          const a = await measure(on);
+          const b = await measure(off);
+          tot.gpu.push(a.gpuP50 - b.gpuP50);
+          tot.cpu.push(a.cpuP50 - b.cpuP50);
+          base = { on: a, off: b };
+        }
+        rows.push({ key: 'ALL', gpuMs: med(tot.gpu), cpuMs: med(tot.cpu), spread: [Math.min(...tot.gpu), Math.max(...tot.gpu)].map((x) => Math.round(x * 100) / 100) });
+        for (const k of keys) {
+          const d = { gpu: [], cpu: [], calls: [] };
+          for (let i = 0; i < reps; i++) {
+            const a = await measure(on);
+            const b = await measure({ ...on, [k]: off[k] });
+            if (a.gpuP50 !== null && b.gpuP50 !== null) d.gpu.push(a.gpuP50 - b.gpuP50);
+            if (a.cpuP50 !== null && b.cpuP50 !== null) d.cpu.push(a.cpuP50 - b.cpuP50);
+            d.calls.push(a.drawCalls - b.drawCalls);
+          }
+          rows.push({
+            key: k,
+            gpuMs: med(d.gpu),
+            cpuMs: med(d.cpu),
+            drawCalls: med(d.calls),
+            spread: d.gpu.length ? [Math.min(...d.gpu), Math.max(...d.gpu)].map((x) => Math.round(x * 100) / 100) : null,
+          });
+        }
+      } finally {
+        await setOurs(was);
+        if (flags.hour !== undefined) await cmds.time({ pos: ['off'] });
+      }
+      rows.sort((a, b) => (b.gpuMs ?? 0) - (a.gpuMs ?? 0));
+      return {
+        at: await where(),
+        viewport: await probe(() => [innerWidth, innerHeight, devicePixelRatio]),
+        base: base && { onGpu: base.on.gpuP50, offGpu: base.off.gpuP50, onCpu: base.on.cpuP50, offCpu: base.off.cpuP50, onCalls: base.on.drawCalls, offCalls: base.off.drawCalls },
+        rows,
+        seconds: Math.round((Date.now() - t0) / 100) / 10,
+      };
+    },
   };
+
+  // ---- perf: frame times while walking ----------------------------------------------------------------------------------------
+
+  /** Samples every frame for `ms`: the rAF interval, the GPU time (`render.stats().gpuMs`, the timer query of a recent frame) and the
+   * CPU draw time; walking forward when `walk`. Returns the summary (ms). */
+  const sample = (ms, walk) =>
+    probe(
+      async ([dur, w]) => {
+        const d = window.__flyffDebug;
+        if (w) d.test.forceInput(1, dur + 200);
+        const gaps = [];
+        const gpu = [];
+        const cpu = [];
+        let calls = 0;
+        let tris = 0;
+        let n = 0;
+        await new Promise((res) => {
+          const t0 = performance.now();
+          let last = t0;
+          const step = (t) => {
+            gaps.push(t - last);
+            last = t;
+            const s = d.render.stats();
+            if (typeof s.gpuMs === 'number') gpu.push(s.gpuMs);
+            if (typeof s.cpuDrawMs === 'number') cpu.push(s.cpuDrawMs);
+            calls += s.drawCallsTotal ?? 0;
+            tris += s.triangles ?? 0;
+            n++;
+            if (t - t0 < dur) requestAnimationFrame(step);
+            else res(null);
+          };
+          requestAnimationFrame(step);
+        });
+        gaps.shift();
+        const q = (a, p) => {
+          if (!a.length) return null;
+          const s = [...a].sort((x, y) => x - y);
+          return Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))] * 100) / 100;
+        };
+        const sum = gaps.reduce((a, b) => a + b, 0);
+        return {
+          fps: Math.round((gaps.length * 1000) / Math.max(1, sum)),
+          frameP50: q(gaps, 0.5),
+          frameP95: q(gaps, 0.95),
+          frameP99: q(gaps, 0.99),
+          frameMax: q(gaps, 1),
+          over25: gaps.filter((g) => g > 25).length,
+          over50: gaps.filter((g) => g > 50).length,
+          gpuP50: q(gpu, 0.5),
+          gpuP95: q(gpu, 0.95),
+          gpuMax: q(gpu, 1),
+          cpuP50: q(cpu, 0.5),
+          cpuP95: q(cpu, 0.95),
+          drawCalls: Math.round(calls / Math.max(1, n)),
+          triangles: Math.round(tris / Math.max(1, n)),
+          frames: gaps.length,
+        };
+      },
+      [ms, walk],
+    );
+
+  /** One run: back to the spot (walks drift), warm up walking, then measure. */
+  async function perfRun(spotName, ms, walk) {
+    if (spotName) await h.spot({ pos: [spotName] });
+    await frames(10);
+    await sample(1200, walk); // warm: models, shaders, lands along the path
+    if (spotName) await h.spot({ pos: [spotName] });
+    await frames(10);
+    return sample(ms, walk);
+  }
+
+  /** Our stored settings: all on (`allOn()`, plus extras) and all off (`reset()`), read back from the page. */
+  const presets = () =>
+    probe(() => {
+      const g = window.__flyffDebug.ours.graphics;
+      const was = { ...g.state().stored };
+      g.reset();
+      const off = { ...g.state().stored };
+      g.allOn();
+      const on = { ...g.state().stored };
+      g.set(was);
+      return { was, off, on };
+    });
+  const setOurs = (patch) =>
+    probe((p) => {
+      const g = window.__flyffDebug.ours.graphics;
+      g.reset();
+      g.set(p);
+    }, patch);
 
   const fmt = (list) => list.map((s) => `${s.key}=${s.value}`).join(',');
   const where = async () => {
