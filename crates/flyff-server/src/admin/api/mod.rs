@@ -244,6 +244,7 @@ pub fn build_router(api: &ApiState) -> (Router, RouteReport) {
     r = content::mount(r);
     r = super::ws::mount(r);
     r = crate::ours::play_settings::mount(r); // ours: the Play settings store
+    r = crate::ours::weather::mount(r); // ours: force a weather (the weather source)
     router = router.merge(r.finish(api.clone(), &mut report));
     finish(router, report, &api.admin)
 }

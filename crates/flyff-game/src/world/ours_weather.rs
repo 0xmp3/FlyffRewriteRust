@@ -1,0 +1,86 @@
+//! Ours, not upstream's: the game-thread side of the weather source (`ours-weather`; `Documents\Flyff\notes\weather.md`).
+//!
+//! With `[weather] mode = "ours"` in `<home>/ours.toml` the minute job (`event::weather::minute`) runs [`minute`] instead
+//! of upstream's roll, and the GM's `/frain` and `/sr` force rain and clear. A new weather goes to every in-world player
+//! through upstream's existing messages: `EnvironmentAll{season}` (summer = rain, winter = snow, none) and
+//! `Environment{effect}`; a joining player gets the same season ([`season_at_join`]). The effect also drives the event
+//! modifier upstream ties to the weather (`lua_weather_exp`, 1.0 with the shipped Event.lua), as a roll would.
+//!
+//! In `"game"` mode (the default) or without the shared state (unit tests) every function here does nothing and
+//! returns `false` / `None`: upstream's weather runs as it is.
+//!
+//! Hooks (each marked `ours:`): `pub mod ours_weather` and two fields in `world/mod.rs`, one line in `tick.rs`, three
+//! in `event/weather.rs`, one in `world/join.rs`, one in `flyff-server/src/wiring.rs`.
+
+use crate::ctx::{GameCtx, Services};
+use crate::outbox::Audience;
+use crate::world::environment;
+use ::ours_weather::{Mode, Preset, Shared};
+use flyff_common::ObjId;
+use flyff_common::rng::GameRng;
+use flyff_proto::pb;
+use std::sync::Arc;
+
+fn ours(ctx: &GameCtx<'_>) -> Option<Arc<Shared>> {
+    ctx.worlds
+        .ours_weather
+        .as_ref()
+        .filter(|w| w.mode() == Mode::Ours)
+        .cloned()
+}
+
+/// The minute job: `true` when our schedule ran (upstream's roll is then skipped).
+pub fn minute(s: &mut Services, ctx: &mut GameCtx<'_>) -> bool {
+    let Some(w) = ours(ctx) else {
+        return false;
+    };
+    let mut draw = |n: u32| ctx.rng.event().random_below(n.max(1));
+    if let Some(p) = w.minute(&mut draw) {
+        announce(s, ctx, p);
+    }
+    true
+}
+
+/// `/frain` in our mode: rain now for 20 minutes, announced at once. `true` when handled.
+pub fn fall_rain(s: &mut Services, ctx: &mut GameCtx<'_>) -> bool {
+    force_now(s, ctx, Preset::Rain, 20)
+}
+
+/// `/sr` in our mode: clear now (the schedule goes on from a short clear spell). `true` when handled.
+pub fn stop_rain(s: &mut Services, ctx: &mut GameCtx<'_>) -> bool {
+    force_now(s, ctx, Preset::Clear, 30)
+}
+
+fn force_now(s: &mut Services, ctx: &mut GameCtx<'_>, p: Preset, minutes: u32) -> bool {
+    let Some(w) = ours(ctx) else {
+        return false;
+    };
+    w.set_now(p, minutes);
+    announce(s, ctx, p);
+    true
+}
+
+/// `EnvironmentAll` for a joining player in our mode (`None`: upstream's season table).
+pub fn season_at_join(worlds: &crate::world::Worlds) -> Option<pb::EnvironmentAll> {
+    let w = worlds
+        .ours_weather
+        .as_ref()
+        .filter(|w| w.mode() == Mode::Ours)?;
+    Some(pb::EnvironmentAll {
+        season: w.snapshot().preset.season(),
+    })
+}
+
+/// Tells every in-world player: the season, then the effect (the order the client applies them in).
+fn announce(s: &mut Services, ctx: &mut GameCtx<'_>, p: Preset) {
+    let on = p.effect();
+    ctx.broadcast(
+        None,
+        ObjId(0),
+        Audience::AllOnline,
+        pb::EnvironmentAll { season: p.season() },
+    );
+    environment::set_effect(ctx.worlds, on, String::new());
+    s.event.lua_events.set_weather_effect(on);
+    environment::broadcast_environment(ctx);
+}

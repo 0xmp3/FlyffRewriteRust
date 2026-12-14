@@ -252,7 +252,8 @@ impl JoinContributor for EnvironmentAllStep {
         out.to_session(
             cx.session,
             0,
-            season_msg(&cx.worlds.seasons, &cx.clock.local),
+            super::ours_weather::season_at_join(cx.worlds) // ours: the weather source's season
+                .unwrap_or_else(|| season_msg(&cx.worlds.seasons, &cx.clock.local)),
         );
     }
 }

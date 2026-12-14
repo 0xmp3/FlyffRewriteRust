@@ -775,6 +775,7 @@ dependencies = [
  "flyff-sim",
  "flyff-vfs",
  "iana-time-zone",
+ "ours-weather",
  "serde",
  "serde_json",
  "slotmap",
@@ -867,6 +868,7 @@ dependencies = [
  "ours-basecheck",
  "ours-settings",
  "ours-sysinfo",
+ "ours-weather",
  "parking_lot",
  "prost",
  "qrcode",
@@ -1726,6 +1728,16 @@ dependencies = [
  "flyff-server",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "ours-weather"
+version = "0.0.0-dev"
+dependencies = [
+ "ours-settings",
+ "tempfile",
+ "toml",
+ "tracing",
 ]
 
 [[package]]

@@ -5,3 +5,4 @@
 pub mod client;
 pub mod play_settings;
 pub mod view;
+pub mod weather;

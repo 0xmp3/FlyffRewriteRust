@@ -10,14 +10,15 @@
 //   wind       extra wind (wind.ts: trees and grass sway harder, cloud drift, the rain's slant)
 //   lightning  flashes (step 3 of the plan, not built yet)
 //
-// Where the weather comes from: the game's own (upstream's rain / snow kind) until our weather source exists (plan step 2); the probe
-// `ours.graphics.weather('storm')` forces a preset for tests. With "Weather: Ours" (key rainLook) off, only the clouds' cover follows
+// Where the weather comes from: the server's schedule with `[weather] mode = "ours"` (source.ts), else the game's own (upstream's
+// rain / snow kind); the probe `ours.graphics.weather('storm')` forces a preset for tests (this client only). With "Weather: Ours" (key rainLook) off, only the clouds' cover follows
 // the game's weather (as before: 0.8 clear, 0.98 rain, 0.9 snow) and every other channel stays 0.
 //
 // Imports only types and the store (import-cycle rule: wind.ts, imported by the model patch, reads this).
 
 import type { EnvironmentState } from '../../../render/env/environment';
 import { oursGraphics } from '../store';
+import { pollWeatherSource, sourcePreset } from './source';
 
 export type WeatherPreset = 'clear' | 'overcast' | 'rain' | 'storm' | 'snow';
 
@@ -56,8 +57,12 @@ export function forceWeather(p: WeatherPreset | null, snap = false): WeatherPres
   return forced;
 }
 
-/** The game's weather kind as a preset. */
+/** This frame's weather: our server schedule's (source.ts) outdoors, else the game's weather kind as a preset. */
 function presetOf(state: EnvironmentState): WeatherPreset {
+  pollWeatherSource(state.weather);
+  const ours = sourcePreset();
+  // our schedule outdoors; a continent with its own weather (Estia's envir rain) and indoor worlds keep the game's
+  if (ours !== null && !state.weatherLocked && !state.indoor) return ours;
   if (state.weather === 'rain') return 'rain';
   if (state.weather === 'snow') return 'snow';
   return 'clear';

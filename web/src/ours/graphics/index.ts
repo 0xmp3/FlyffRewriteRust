@@ -26,6 +26,7 @@ import { rainDebug } from './weather/rainStreaks';
 import { puddleDebug } from './weather/puddleReflect';
 import { rainTune } from './weather/rainMood';
 import { forceWeather, weatherDebug, type WeatherPreset } from './weather/state';
+import { sourceDebug } from './weather/source';
 import { oursWetness } from './weather/rainState';
 import type { ClientContext } from '../../app/context';
 import { ALL_ON, registerOursGraphicsOptions } from './options';
@@ -84,7 +85,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sharpText: sharpTextDebug(),
           metal: metalDebug(),
           view: viewDebug(),
-          weather: weatherDebug(),
+          weather: { ...weatherDebug(), source: sourceDebug() },
           rain: { ...rainDebug(), wet: Math.round(oursWetness() * 1000) / 1000, puddles: puddleDebug() },
           water: waterDebug(),
           clouds: cloudsDebug(),

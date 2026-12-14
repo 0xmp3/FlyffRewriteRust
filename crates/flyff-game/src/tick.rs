@@ -560,6 +560,7 @@ impl Game {
             None => Worlds::default(),
         };
         worlds.ours_widen_view(init.world.ours_view_extra); // ours: [view] range
+        worlds.ours_weather = init.world.ours_weather.clone(); // ours: the weather source
         worlds.seasons = init.world.seasons;
         // 15 §15.1: the respawn lines of every world folder (the RANK_GUARD rule reads the startup `events.pk`)
         worlds.init_respawn(

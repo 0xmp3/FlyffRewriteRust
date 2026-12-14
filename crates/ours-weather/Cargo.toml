@@ -1,0 +1,19 @@
+[package]
+name = "ours-weather"
+description = "Ours: the weather source ([weather] mode in <home>/ours.toml: the game's own roll, or our schedule of clear / overcast / rain / storm)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ours-settings = { path = "../ours-settings" }
+toml = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

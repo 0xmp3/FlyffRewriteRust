@@ -1377,7 +1377,10 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
     let router = http::router(
         http_state.clone(),
         Mounts {
-            lobby: lobby.routes.map(|r| r.merge(crate::ours::client::router(&paths.home))), // ours: /api/ours/client
+            lobby: lobby.routes.map(|r| {
+                r.merge(crate::ours::client::router(&paths.home)) // ours: /api/ours/client
+                    .merge(crate::ours::weather::router(&paths.home)) // ours: /api/ours/weather
+            }),
             gateway: Some(gateway::router(gateway_state)),
             metrics: Some(metrics_router),
             admin: Some(admin_router),

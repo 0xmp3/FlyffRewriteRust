@@ -26,6 +26,7 @@ pub const OURS_KEYS: &[(&str, &[&str])] = &[
     ("base.check", &["vs22", "off"]),
     ("graphics.upgrades", crate::ours::client::GRAPHICS_UPGRADES),
     ("view.range", crate::ours::view::RANGE_NAMES),
+    ("weather.mode", ours_weather::MODE_NAMES),
 ];
 
 /// Mounts the routes.

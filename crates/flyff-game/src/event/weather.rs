@@ -86,6 +86,9 @@ impl WeatherService {
 /// 2. Else, when the hold has run out (`now >= hold_until`, `CTimer::Over`): ONE draw decides the effect. ON arms
 ///    the hold, OFF leaves it expired. `Environment` is sent only when the effect changed.
 pub fn minute(s: &mut Services, ctx: &mut GameCtx<'_>) {
+    if crate::world::ours_weather::minute(s, ctx) {
+        return; // ours: [weather] mode = "ours" runs our schedule instead of the roll
+    }
     let now = ctx.clock.game_ms;
     if s.event.weather.authority {
         if ctx.worlds.environment.effect {
@@ -120,6 +123,9 @@ pub fn minute(s: &mut Services, ctx: &mut GameCtx<'_>) {
 /// broadcasts `Environment{true}` and releases the authority. The hold is not touched. The caller checked the GM
 /// rank (or the admin capability); a second call changes nothing.
 pub fn fall_rain(s: &mut Services, ctx: &mut GameCtx<'_>) {
+    if crate::world::ours_weather::fall_rain(s, ctx) {
+        return; // ours: rain now in our weather mode
+    }
     s.event.weather.authority = true;
     let title = title_now(s, ctx);
     environment::fall_rain(ctx, title);
@@ -131,6 +137,9 @@ pub fn fall_rain(s: &mut Services, ctx: &mut GameCtx<'_>) {
 /// in-world session in the same tick (also when the effect was off already). The hold is not touched: a natural ON
 /// period's timer keeps running and the roll resumes when it has run out.
 pub fn stop_rain(s: &mut Services, ctx: &mut GameCtx<'_>) {
+    if crate::world::ours_weather::stop_rain(s, ctx) {
+        return; // ours: clear now in our weather mode
+    }
     s.event.weather.authority = false;
     environment::stop_rain(ctx);
     s.event.lua_events.set_weather_effect(false);

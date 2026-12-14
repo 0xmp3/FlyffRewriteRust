@@ -35,6 +35,7 @@ pub mod layer;
 pub mod lifecycle;
 pub mod logout;
 pub mod object;
+pub mod ours_weather; // ours: the weather source (ours-weather)
 pub mod phases;
 pub mod region;
 pub mod replace;
@@ -107,6 +108,8 @@ pub struct WorldInit {
     pub ctrl_models: Option<Arc<flyff_sim::collision::CtrlModelSet>>,
     /// ours: extra cells around every link window (`[view] range` of `<home>/ours.toml`; 0 = the original's).
     pub ours_view_extra: i32,
+    /// ours: the weather source (`[weather] mode` of `<home>/ours.toml`; `None` = upstream's weather).
+    pub ours_weather: Option<Arc<::ours_weather::Shared>>,
 }
 
 impl std::fmt::Debug for WorldInit {
@@ -175,6 +178,8 @@ pub struct Worlds {
     pub environment: EnvironmentState,
     /// `EnvironmentEffect.txt`.
     pub seasons: SeasonTable,
+    /// ours: the weather source (`world/ours_weather.rs`); `None` = upstream's weather.
+    pub ours_weather: Option<Arc<::ours_weather::Shared>>,
     /// The server continents of Madrigal (15 §12.4).
     pub continents: Continents,
     /// The revival points of every world (15 §12.1).
