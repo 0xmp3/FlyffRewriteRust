@@ -55,6 +55,10 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   modelDetail: 2,
   objectRange: 1,
   rangeFade: true,
+  // the sky (confirmed 2026-12-14): Medium clouds (High costs more for little), our night sky, nights at their darkest
+  skyClouds: 2,
+  nightSky: 1,
+  nightDark: 10,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
