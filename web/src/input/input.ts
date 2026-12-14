@@ -52,6 +52,7 @@ import { NEXTSKILL_NONE, Targeting } from './targeting';
 import { WheelNormalizer } from './wheel';
 import { WorldClicks } from './worldClicks';
 import { REQ_USESKILL, WorldTick, type InputCore } from './worldTick';
+import { oursCameraTrace } from '../ours/graphics/frameLimit'; // ours: frame rate limiter (probe trace)
 
 /** The sim events the input layer consumes (`SimEventRecord` satisfies it). */
 export interface InputSimEvent {
@@ -552,6 +553,7 @@ export function createInput(rawDeps: InputDeps): InputInstance {
       if (st === null) return null;
       core.displayed = { pos: st.pos, lookAt: st.lookAt, up: st.up, fovDiv: st.fovDiv };
       const s = driver.subject;
+      oursCameraTrace(due, st.lookAt, s?.pos); // ours: probe trace (ours/graphics/frameLimit.ts)
       const listener = s ? s.pos : st.lookAt;
       return { listener: [listener[0], listener[1], listener[2]], yaw: st.yawDeg, camera: st };
     },

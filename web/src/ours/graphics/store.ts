@@ -84,6 +84,10 @@ export const FIELDS = {
   outlineMode: { default: 0, check: isLevel },
   // frameLimit.ts: frame rate limit, 0 = the display's rate (vsync)
   frameCap: { default: 0, check: isFrameCap },
+  // frameLimit.ts: the camera blends over the last logic step like the movers (no wobble below 60 fps); on by default
+  cameraSpan: { default: true, check: isBool },
+  // frameLimit.ts: a cap rounded to whole display frames (steady instead of alternating); on by default
+  evenPacing: { default: true, check: isBool },
   outlineWidth: { default: 5, check: isLevel },
   // worldSfx.ts: the lands' own world effects (lodestars, waterdrops, glows, gates) that V15 draws and upstream drops; on by default
   worldEffects: { default: true, check: isBool },

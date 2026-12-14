@@ -12,7 +12,7 @@ import { softPatchReport, softTune } from './softParticles';
 import { richTune } from './richEffects';
 import { worldSfxDebug } from './worldSfx';
 import { outlineDebug } from './outlines';
-import { frameLimitDebug } from './frameLimit';
+import { cameraTrace, frameLimitDebug } from './frameLimit';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
@@ -146,6 +146,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         pointModels: (grep?: string) => pointModels(grep),
         pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
         softTune: (mul: number) => softTune(mul),
+        cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {

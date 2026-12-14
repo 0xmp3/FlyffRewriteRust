@@ -341,6 +341,30 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    {
+      kind: 'check',
+      id: 'ours.graphics.evenPacing',
+      label: T('Even pacing'),
+      tooltip: T(
+        'Rounds the limit to whole screen refreshes so frames come at a steady rhythm (30 on a 165 Hz screen runs at 27.5). Without it the frames alternate and walking can look jerky.',
+      ),
+      source: oursSource('evenPacing'),
+      default: true,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'check',
+      id: 'ours.graphics.cameraSpan',
+      label: T('Smooth camera at low frame rates'),
+      tooltip: T(
+        'Below 60 frames per second the camera and the characters move in step, so walking does not wobble.',
+      ),
+      source: oursSource('cameraSpan'),
+      default: true,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- worldSfx.ts
     {
       kind: 'check',
@@ -625,7 +649,7 @@ const SECTIONS: readonly {
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
-  { id: 'frames', title: 'Frame rate', ids: ['frameCap'] },
+  { id: 'frames', title: 'Frame rate', ids: ['frameCap', 'evenPacing', 'cameraSpan'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

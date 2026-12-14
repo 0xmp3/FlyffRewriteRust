@@ -24,6 +24,7 @@ import {
   type BoundResult,
   type CameraSubject,
 } from './backCamera';
+import { oursCameraSpan } from '../../ours/graphics/frameLimit'; // ours: frame rate limiter
 
 /** The mouse speed option: `{0: 1.0, 1: 0.2, 2: 0.1}`, anything else 0.2 (`WndWorld.cpp:7764-7776`). */
 export function mouseSpeedFactor(option: number): number {
@@ -159,7 +160,10 @@ export class CameraDriver {
     if (n >= 1) {
       cam.collide(n, (eye, look) => d.checkBound(eye, look), d.noCollision());
       if (fresh || !cam.hasPose) cam.snap();
-      else cam.commit();
+      else {
+        cam.commit();
+        oursCameraSpan(cam, n); // ours: the camera blends over the last step like the movers (ours/graphics/frameLimit.ts)
+      }
     }
   }
 
