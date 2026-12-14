@@ -342,6 +342,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- grass.ts (a test: the user looks before any world-wide grass)
+    {
+      kind: 'check',
+      id: 'ours.graphics.grassTest',
+      label: T('Grass (test)'),
+      tooltip: T(
+        'A test: short grass tufts grow on painted grass around you, coloured like the ground and moving in the wind.',
+      ),
+      source: oursSource('grassTest'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.grassHeight',
+      label: T('Grass height'),
+      tooltip: T('How tall the grass tufts are.'),
+      source: oursSource('grassHeight'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- frameLimit.ts
     {
       kind: 'choice',
@@ -674,7 +700,7 @@ const SECTIONS: readonly {
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
-  { id: 'nature', title: 'Nature', ids: ['windSway', 'windLevel'] },
+  { id: 'nature', title: 'Nature', ids: ['windSway', 'windLevel', 'grassTest', 'grassHeight'] },
   { id: 'frames', title: 'Frame rate', ids: ['frameCap', 'evenPacing', 'cameraSpan'] },
 ];
 

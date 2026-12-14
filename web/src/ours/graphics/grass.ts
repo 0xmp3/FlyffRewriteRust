@@ -1,0 +1,524 @@
+// Ours, not upstream's: a grass TEST patch (the user, 2026-12-14: short tufts with a height slider, "a small test to see how that grass
+// would look before ... deciding all grass in the world needs it").
+//
+// Flyff has no grass geometry: grass is a painted ground texture (25 of the 223 `Terrain.inc` textures: `ground_lawn*`, `*Grass*`,
+// `rustia_lawn01`, ...). The test grows short tufts where those textures are painted, only within RADIUS of the camera:
+//
+//   - where: the land's own splat data (per 8 x 8-cell patch the enabled layers, the first one the base, the others blended by their
+//     128 x 128 alpha maps) composed exactly like the ground shader does, keeping the share of the grass layers: a tuft grows with that
+//     probability, so painted roads, plazas and sand stay clear and the grass thins out where the paint does;
+//   - colour: the average colour of the grass texture(s) under the root (read once per texture on the GPU), lit like the ground
+//     (`min(2 * min(tex * light, 1) * lightmap, 1)` with the ground's own light, light map and fog), darker at the root, lighter at the tip;
+//   - wind: the same wind as the trees (wind.ts: direction, rolling gusts), the blades bend with the square of their height;
+//   - each tuft: seven tapered blades, its size from the "Grass height" slider; it shrinks away towards RADIUS.
+//
+// No upstream code is touched: it runs from our per-frame hook (sunShadow.ts) and reads the terrain through our reference to it
+// (terrainRef.ts); the mesh lives in upstream's terrain scene (its pass draws the whole scene). Not yet: grass under houses and props,
+// shadows on the blades, a density setting, other worlds than the test.
+
+import {
+  BufferAttribute,
+  DoubleSide,
+  GLSL3,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Mesh,
+  NearestFilter,
+  OrthographicCamera,
+  PlaneGeometry,
+  RawShaderMaterial,
+  RGBAFormat,
+  Scene,
+  type Texture,
+  UnsignedByteType,
+  type WebGLRenderer,
+  WebGLRenderTarget,
+} from 'three';
+import type { PassContext } from '../../render/passes';
+import { terrainScenes } from './terrainRef';
+import { oursGraphics } from './store';
+import { windUniforms } from './wind';
+
+/** Metres around the camera that grow grass. */
+const RADIUS = 28;
+/** Tufts per square metre where the grass paint is full. */
+const DENSITY = 9;
+/** Re-scatter when the camera moved this far (metres). */
+const MOVE = 4;
+const MAP_SIZE = 128;
+const PATCHES = 16;
+const BLADES = 7;
+
+// ---- what upstream's terrain holds (read only)
+interface LandLike {
+  readonly x: number;
+  readonly z: number;
+  readonly data: {
+    readonly layers: readonly {
+      readonly textureId: number;
+      readonly patchMask: readonly number[];
+    }[];
+    readonly alpha: Uint8Array;
+    readonly lightRgb: Uint8Array;
+  };
+  readonly materials: readonly {
+    readonly uniforms: Record<string, { value: unknown }>;
+  }[];
+}
+interface TerrainLike {
+  readonly scene: Scene;
+  readonly field: { heightAt(x: number, z: number): number; readonly mpu: number };
+  readonly lands: Map<number, LandLike>;
+  readonly deps: {
+    readonly assets: { readonly registry: { terrainFile(id: number): string | null } };
+  };
+}
+
+/** The slider step 0..10 to the tuft height in metres (step 5 = 0.28 m). */
+export function grassHeight(level: number): number {
+  return 0.05 + 0.045 * Math.min(10, Math.max(0, Math.round(level)));
+}
+
+// ---- the average colour of a terrain texture layer (an array texture slice), read once on the GPU
+const AVG = 8;
+let avg: {
+  scene: Scene;
+  cam: OrthographicCamera;
+  mat: RawShaderMaterial;
+  rt: WebGLRenderTarget;
+  px: Uint8Array;
+} | null = null;
+const colours = new Map<string, [number, number, number] | null>();
+
+function sliceColour(
+  r: WebGLRenderer,
+  tex: Texture,
+  slice: number,
+): [number, number, number] | null {
+  const key = `${tex.uuid}#${String(slice)}`;
+  const known = colours.get(key);
+  if (known !== undefined) return known;
+  if (!avg) {
+    const mat = new RawShaderMaterial({
+      glslVersion: GLSL3,
+      vertexShader: `precision highp float;
+in vec3 position;
+void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: `precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray uArr;
+uniform float uSlice;
+layout(location = 0) out highp vec4 o;
+void main() { o = textureLod(uArr, vec3(gl_FragCoord.xy / ${AVG.toFixed(1)}, uSlice), 0.0); }`,
+      uniforms: { uArr: { value: null }, uSlice: { value: 0 } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    const scene = new Scene();
+    const q = new Mesh(new PlaneGeometry(2, 2), mat);
+    q.frustumCulled = false;
+    scene.add(q);
+    avg = {
+      scene,
+      cam: new OrthographicCamera(-1, 1, 1, -1, 0, 1),
+      mat,
+      rt: new WebGLRenderTarget(AVG, AVG, {
+        format: RGBAFormat,
+        type: UnsignedByteType,
+        minFilter: NearestFilter,
+        magFilter: NearestFilter,
+        depthBuffer: false,
+        generateMipmaps: false,
+      }),
+      px: new Uint8Array(AVG * AVG * 4),
+    };
+  }
+  const u = avg.mat.uniforms;
+  if (u['uArr']) u['uArr'].value = tex;
+  if (u['uSlice']) u['uSlice'].value = slice;
+  const prev = r.getRenderTarget();
+  r.setRenderTarget(avg.rt);
+  r.render(avg.scene, avg.cam);
+  r.readRenderTargetPixels(avg.rt, 0, 0, AVG, AVG, avg.px);
+  r.setRenderTarget(prev);
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  for (let i = 0; i < avg.px.length; i += 4) {
+    sr += avg.px[i] ?? 0;
+    sg += avg.px[i + 1] ?? 0;
+    sb += avg.px[i + 2] ?? 0;
+  }
+  const n = AVG * AVG * 255;
+  const c: [number, number, number] | null = sr + sg + sb > 0 ? [sr / n, sg / n, sb / n] : null;
+  colours.set(key, c);
+  return c;
+}
+
+// ---- per land: the grass share and colour per alpha texel (128 x 128), composed like the ground shader
+interface LandGrass {
+  readonly w: Float32Array;
+  readonly c: Float32Array;
+}
+const landGrass = new Map<LandLike, LandGrass | null>();
+const grassIds = new Map<number, boolean>();
+
+function isGrass(t: TerrainLike, id: number): boolean {
+  let g = grassIds.get(id);
+  if (g === undefined) {
+    const file = t.deps.assets.registry.terrainFile(id) ?? '';
+    g = /lawn|grass/i.test(file.split('/').pop() ?? '');
+    grassIds.set(id, g);
+  }
+  return g;
+}
+
+/** The (texture, slice) of layer `li` of a land, from its splat materials (each pass covers `uLayerCount` layers from `uLayerBase`). */
+function layerTexture(land: LandLike, li: number): { tex: Texture; slice: number } | null {
+  for (const m of land.materials) {
+    const u = m.uniforms;
+    const base = u['uLayerBase']?.value as number | undefined;
+    const count = u['uLayerCount']?.value as number | undefined;
+    if (base === undefined || count === undefined || li < base || li >= base + count) continue;
+    const bucket = Math.round(
+      (u['uLayerBucket']?.value as Float32Array | undefined)?.[li - base] ?? 0,
+    );
+    const slice = (u['uLayerSlice']?.value as Float32Array | undefined)?.[li - base] ?? 0;
+    const tex = u[`uBucket${String(bucket)}`]?.value as Texture | null | undefined;
+    return tex ? { tex, slice } : null;
+  }
+  return null;
+}
+
+function buildLand(t: TerrainLike, land: LandLike, r: WebGLRenderer): LandGrass | null {
+  const layers = land.data.layers;
+  const grassLayers = layers.map((l) => isGrass(t, l.textureId));
+  if (!grassLayers.some(Boolean)) return null;
+  // the colour of every grass layer (all must be readable, else try again later)
+  const cols: ([number, number, number] | null)[] = [];
+  for (let li = 0; li < layers.length; li++) {
+    if (!grassLayers[li]) {
+      cols.push(null);
+      continue;
+    }
+    const lt = layerTexture(land, li);
+    if (!lt) return null;
+    cols.push(sliceColour(r, lt.tex, lt.slice));
+  }
+  const N = MAP_SIZE;
+  const w = new Float32Array(N * N);
+  const c = new Float32Array(N * N * 3);
+  const A = land.data.alpha;
+  for (let tz = 0; tz < N; tz++) {
+    for (let tx = 0; tx < N; tx++) {
+      // the patch of this texel (texel = cell * 0.875, so cell = texel / 0.875)
+      const px = Math.min(PATCHES - 1, Math.floor(tx / 0.875 / 8));
+      const pz = Math.min(PATCHES - 1, Math.floor(tz / 0.875 / 8));
+      const p = pz * PATCHES + px;
+      let first = -1;
+      let gw = 0;
+      let cr = 0;
+      let cg = 0;
+      let cb = 0;
+      for (let li = 0; li < layers.length; li++) {
+        const mask = layers[li]?.patchMask[p >> 5] ?? 0;
+        if (((mask >>> (p & 31)) & 1) === 0) continue;
+        const a = first < 0 ? 1 : (A[li * N * N + tz * N + tx] ?? 0) / 255;
+        if (first < 0) first = li;
+        const col = cols[li];
+        const g = grassLayers[li] && col ? a : 0;
+        gw = gw * (1 - a) + g;
+        cr = cr * (1 - a) + (col ? col[0] * g : 0);
+        cg = cg * (1 - a) + (col ? col[1] * g : 0);
+        cb = cb * (1 - a) + (col ? col[2] * g : 0);
+      }
+      // the colour stays weighted by the grass share (premultiplied): blended between texels and divided by the blended share
+      // afterwards, so a tuft at the edge of the paint is not darkened by a neighbour without grass
+      const i = tz * N + tx;
+      w[i] = gw;
+      c[i * 3] = cr;
+      c[i * 3 + 1] = cg;
+      c[i * 3 + 2] = cb;
+    }
+  }
+  return { w, c };
+}
+
+// ---- the tuft: five tapered blades around the root, each two segments (y 0..1; x across; z the bend side)
+function tuftGeometry(): InstancedBufferGeometry {
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let b = 0; b < BLADES; b++) {
+    const ang = (b / BLADES) * Math.PI * 2 + 0.4 * b;
+    const lean = 0.18 + 0.12 * ((b * 7) % 3);
+    const off = 0.06 * (b % 2 === 0 ? 1 : -0.7);
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const h = 0.75 + (0.25 * ((b * 5) % 3)) / 2;
+    const base = pos.length / 3;
+    const rows: [number, number][] = [
+      [0, 0.05],
+      [0.55, 0.03],
+      [1, 0.0],
+    ];
+    for (const [y, half] of rows) {
+      // the blade's own frame: across (ca, sa), leaning out along (-sa, ca)
+      const out = lean * y * y + off;
+      for (const s of [-1, 1]) {
+        const ax = half * s;
+        pos.push(ca * ax - sa * out, y * h, sa * ax + ca * out);
+      }
+    }
+    idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2, base + 2, base + 3, base + 4);
+  }
+  const g = new InstancedBufferGeometry();
+  g.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  g.setIndex(idx);
+  return g;
+}
+
+const VERTEX = /* glsl */ `
+precision highp float;
+uniform mat4 modelViewMatrix;
+uniform mat4 projectionMatrix;
+uniform vec3 uDif;
+uniform vec3 uAmb;
+uniform vec3 uAmbRender;
+uniform vec3 uLightDir;
+uniform vec2 uFogRange;
+uniform vec3 uCam;
+uniform float uRadius;
+uniform float uHeight;
+uniform float uOursWind;
+uniform float uOursWindTime;
+uniform vec2 uOursWindDir;
+in vec3 position;
+in vec4 aRoot;   // x y z (THREE), yaw
+in vec4 aSize;   // height factor, width factor, phase, unused
+in vec3 aCol;    // the grass texture colour under the root
+in vec3 aLm;     // the light map under the root
+out vec3 vCol;
+out float vFog;
+void main() {
+  float y = position.y;
+  float yaw = aRoot.w;
+  float cy = cos(yaw);
+  float sy = sin(yaw);
+  vec3 p = vec3(position.x * aSize.y, y, position.z * aSize.y);
+  p = vec3(cy * p.x - sy * p.z, p.y, sy * p.x + cy * p.z);
+  // shrink away towards the edge of the patch
+  float d = length(aRoot.xz - uCam.xz);
+  float s = uHeight * aSize.x * (1.0 - smoothstep(uRadius * 0.7, uRadius, d));
+  p *= s;
+  // wind: the same as the trees (wind.ts), bending with the square of the height
+  vec2 dir = uOursWindDir;
+  float along = dot(aRoot.xz, dir);
+  float gust = 0.5 + 0.5 * sin(along * 0.08 - uOursWindTime * 0.96);
+  float str = 0.35 + max(uOursWind, 0.6) * (0.3 + 0.7 * gust * gust);
+  float osc = sin(uOursWindTime * 2.31 + aSize.z) + 0.4 * sin(uOursWindTime * 3.73 + aSize.z * 1.7);
+  p.xz += dir * (y * y) * s * 0.35 * str * (0.6 + 0.4 * osc);
+  vec3 wp = aRoot.xyz + p - vec3(0.0, 0.03, 0.0);
+  vec4 mv = modelViewMatrix * vec4(wp, 1.0);
+  gl_Position = projectionMatrix * mv;
+  // lit like the ground below it (the blade's normal taken as up): stage 0 x stage 1 x 2, darker at the root, lighter at the tip
+  vec3 light = clamp(uAmb + uAmbRender + uDif * max(0.0, -uLightDir.y), 0.0, 1.0);
+  vec3 c = min(2.0 * min(aCol * light, 1.0) * aLm, 1.0);
+  vCol = c * mix(0.62, 1.18, y);
+  vFog = clamp((uFogRange.y - length(mv.xyz)) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
+}
+`;
+
+const FRAGMENT = /* glsl */ `
+precision highp float;
+uniform vec3 uFogColor;
+in vec3 vCol;
+in float vFog;
+layout(location = 0) out highp vec4 fragColor;
+void main() {
+  fragColor = vec4(mix(uFogColor, min(vCol, 1.0), vFog), 1.0);
+}
+`;
+
+// ---- the patch
+let mesh: Mesh<InstancedBufferGeometry, RawShaderMaterial> | null = null;
+let owner: TerrainLike | null = null;
+let capacity = 0;
+let lastX = Number.NaN;
+let lastZ = Number.NaN;
+let lastHeight = -1;
+let tufts = 0;
+
+function ensureMesh(
+  t: TerrainLike,
+  envFrom: Record<string, { value: unknown }>,
+): Mesh<InstancedBufferGeometry, RawShaderMaterial> {
+  if (mesh && owner === t) return mesh;
+  if (mesh) {
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+  const g = tuftGeometry();
+  const mat = new RawShaderMaterial({
+    name: 'ours-grass',
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    // the ground's own light and fog uniforms (shared objects: they follow the hour), and the trees' wind
+    uniforms: {
+      uDif: envFrom['uDif'] ?? { value: [1, 1, 1] },
+      uAmb: envFrom['uAmb'] ?? { value: [0.5, 0.5, 0.5] },
+      uAmbRender: envFrom['uAmbRender'] ?? { value: [0, 0, 0] },
+      uLightDir: envFrom['uLightDir'] ?? { value: [0, -1, 0] },
+      uFogRange: envFrom['uFogRange'] ?? { value: [1000, 2000] },
+      uFogColor: envFrom['uFogColor'] ?? { value: [1, 1, 1] },
+      uCam: { value: [0, 0, 0] },
+      uRadius: { value: RADIUS },
+      uHeight: { value: 0.28 },
+      ...windUniforms,
+    },
+    side: DoubleSide,
+  });
+  mesh = new Mesh(g, mat);
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  mesh.name = 'ours:grass';
+  t.scene.add(mesh);
+  owner = t;
+  capacity = 0;
+  lastX = Number.NaN;
+  return mesh;
+}
+
+/** A hash of two integers to [0, 1). */
+function hash(a: number, b: number, k: number): number {
+  let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(k, 2246822519)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+function scatter(
+  t: TerrainLike,
+  m: Mesh<InstancedBufferGeometry, RawShaderMaterial>,
+  cx: number,
+  cz: number,
+  r: WebGLRenderer,
+): void {
+  const mpu = t.field.mpu;
+  const step = 1 / Math.sqrt(DENSITY);
+  const roots: number[] = [];
+  const sizes: number[] = [];
+  const cols: number[] = [];
+  const lms: number[] = [];
+  const landsByKey = new Map<string, LandLike>();
+  for (const land of t.lands.values()) landsByKey.set(`${String(land.x)},${String(land.z)}`, land);
+  // LH world coordinates (cz is the LH z)
+  const i0 = Math.floor((cx - RADIUS) / step);
+  const i1 = Math.ceil((cx + RADIUS) / step);
+  const j0 = Math.floor((cz - RADIUS) / step);
+  const j1 = Math.ceil((cz + RADIUS) / step);
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const x = (i + hash(i, j, 1)) * step;
+      const z = (j + hash(i, j, 2)) * step;
+      if ((x - cx) ** 2 + (z - cz) ** 2 > RADIUS * RADIUS) continue;
+      const lx = Math.floor(x / (mpu * MAP_SIZE));
+      const lz = Math.floor(z / (mpu * MAP_SIZE));
+      const land = landsByKey.get(`${String(lx)},${String(lz)}`);
+      if (!land) continue;
+      let lg = landGrass.get(land);
+      if (lg === undefined) {
+        lg = buildLand(t, land, r);
+        if (lg) landGrass.set(land, lg);
+        else if (!land.data.layers.some((l) => isGrass(t, l.textureId))) landGrass.set(land, null);
+      }
+      if (!lg) continue;
+      // the alpha texel under the point (texel = cell * 0.875), bilinear
+      const fx = (x / mpu - lx * MAP_SIZE) * 0.875;
+      const fz = (z / mpu - lz * MAP_SIZE) * 0.875;
+      const tx = Math.min(MAP_SIZE - 2, Math.max(0, Math.floor(fx)));
+      const tz = Math.min(MAP_SIZE - 2, Math.max(0, Math.floor(fz)));
+      const ax = fx - tx;
+      const az = fz - tz;
+      const at = (k: number): number => tz * MAP_SIZE + tx + k;
+      const bl = (arr: Float32Array, k0: number, stride: number, ch: number): number =>
+        (arr[k0 * stride + ch] ?? 0) * (1 - ax) * (1 - az) +
+        (arr[(k0 + 1) * stride + ch] ?? 0) * ax * (1 - az) +
+        (arr[(k0 + MAP_SIZE) * stride + ch] ?? 0) * (1 - ax) * az +
+        (arr[(k0 + MAP_SIZE + 1) * stride + ch] ?? 0) * ax * az;
+      const k0 = at(0);
+      const w = bl(lg.w, k0, 1, 0);
+      if (hash(i, j, 3) >= w * w) continue;
+      const y = t.field.heightAt(x, z);
+      roots.push(x, y, -z, hash(i, j, 4) * Math.PI * 2);
+      sizes.push(0.7 + 0.6 * hash(i, j, 5), 0.8 + 0.5 * hash(i, j, 6), hash(i, j, 7) * 6.28, 0);
+      const kw = 1 / Math.max(w, 1e-3);
+      cols.push(bl(lg.c, k0, 3, 0) * kw, bl(lg.c, k0, 3, 1) * kw, bl(lg.c, k0, 3, 2) * kw);
+      const L = land.data.lightRgb;
+      const li = tz * MAP_SIZE + tx;
+      lms.push(
+        (L[li * 3] ?? 127) / 255,
+        (L[li * 3 + 1] ?? 127) / 255,
+        (L[li * 3 + 2] ?? 127) / 255,
+      );
+    }
+  }
+  const n = roots.length / 4;
+  const g = m.geometry;
+  if (n > capacity) {
+    capacity = Math.max(1024, 1 << Math.ceil(Math.log2(n)));
+    g.setAttribute('aRoot', new InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+    g.setAttribute('aSize', new InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+    g.setAttribute('aCol', new InstancedBufferAttribute(new Float32Array(capacity * 3), 3));
+    g.setAttribute('aLm', new InstancedBufferAttribute(new Float32Array(capacity * 3), 3));
+  }
+  const put = (name: string, data: number[]): void => {
+    const a = g.getAttribute(name) as InstancedBufferAttribute;
+    (a.array as Float32Array).set(data);
+    a.needsUpdate = true;
+  };
+  put('aRoot', roots);
+  put('aSize', sizes);
+  put('aCol', cols);
+  put('aLm', lms);
+  g.instanceCount = n;
+  tufts = n;
+}
+
+/** Every frame from our shadow pass hook: grows, moves or hides the test patch. */
+export function updateGrass(ctx: PassContext): void {
+  const o = oursGraphics().effective();
+  const t = terrainScenes() as unknown as TerrainLike | null;
+  if (!o.grassTest || !t || !(t.lands instanceof Map)) {
+    if (mesh) mesh.visible = false;
+    return;
+  }
+  const first = [...t.lands.values()][0];
+  if (!first?.materials[0]) return;
+  const m = ensureMesh(t, first.materials[0].uniforms);
+  m.visible = true;
+  const cam = ctx.camera.camera.position;
+  const u = m.material.uniforms;
+  if (u['uCam']) u['uCam'].value = [cam.x, cam.y, cam.z];
+  const h = grassHeight(o.grassHeight);
+  if (u['uHeight']) u['uHeight'].value = h;
+  // LH: z mirrored
+  const cx = cam.x;
+  const cz = -cam.z;
+  if (Number.isNaN(lastX) || Math.hypot(cx - lastX, cz - lastZ) > MOVE || lastHeight < 0) {
+    lastX = cx;
+    lastZ = cz;
+    lastHeight = h;
+    scatter(t, m, cx, cz, ctx.device.renderer);
+  }
+}
+
+/** Probe. */
+export function grassDebug(): { tufts: number; lands: number; grassTextures: number } {
+  return {
+    tufts,
+    lands: [...landGrass.values()].filter(Boolean).length,
+    grassTextures: [...grassIds.values()].filter(Boolean).length,
+  };
+}

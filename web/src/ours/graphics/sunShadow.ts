@@ -42,6 +42,7 @@ import type { PassContext } from '../../render/passes';
 import { LAYER } from '../../render/layers';
 import { EasedDirection, EasedValue } from './ease';
 import { oursGraphics } from './store';
+import { updateGrass } from './grass';
 
 /**
  * Two cascades (L2, 2026-12-14: the user saw blocky shadows up close): a NEAR map over 32 x 32 m around the player at 1.6 cm per texel
@@ -437,6 +438,7 @@ export function setCasterUniform(u: unknown): void {
 export function oursShadowPass(ctx: PassContext): void {
   setEffectRenderer(ctx.device.renderer); // effect light reads its colours with it (effectLight.ts)
   updatePointLights(ctx.camera.position); // night lights and effect lights (pointLights.ts) follow the camera
+  updateGrass(ctx); // the grass test patch (grass.ts)
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)
   sun.render(ctx);
   waterPass(ctx); // better water and its reflection (water.ts), after the shadow map: the reflection receives shadows
