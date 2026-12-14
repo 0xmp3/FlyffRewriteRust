@@ -105,8 +105,9 @@ export const SWAY_GLSL = /* glsl */ `
       float oursN = min(oursH / 10.0, 2.0);
       oursAmp = 0.2 * oursN * oursN;
     } else {
-      // a small plant bends from the ground: about 10 cm at 1 m, capped at 1.5 m
-      oursAmp = 0.1 * min(oursH * oursH, 2.25);
+      // a small plant bends from the ground: about 7 cm at 0.5 m, 17 cm at 1 m (the user, 2026-12-14: low grass clumps barely moved
+      // with the old 0.1 h^2, 2.5 cm at 0.5 m)
+      oursAmp = 0.12 * min(oursH, 1.0) + 0.05 * min(oursH * oursH, 2.25);
     }
     vec2 oursOff = oursDir * oursAmp * oursS * (0.55 + 0.45 * oursOsc);
     pos.xz += oursOff;

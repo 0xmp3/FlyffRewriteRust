@@ -38,6 +38,8 @@ import {
 import { Matrix4, Vector3 } from 'three';
 import type { PassContext } from '../../render/passes';
 import { staticModels, staticObjects } from '../agent/statics';
+import { LAYER } from '../../render/layers';
+import { worldMatrixThree, writeInstance } from '../../render/objects/placement';
 import { Prio } from '../../workers/priority';
 import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
 import { terrainScenes } from './terrainRef';
@@ -692,23 +694,34 @@ function scatter(
 
 // ---- style "Game clumps": the game's own grass models (the user's idea, 2026-12-14: the lush clumps the maps place round Flaris trees)
 //
-// The same places as the blades (painted grass, not inside footprints), but each point gets one of the game's grass clump models
-// (`MaCoPrGr07` and its variants; now and then the tall `MaCoPrGr1` where the paint is full), with its own turn and size. They are drawn
-// by upstream's own static objects as a land of our own (a key outside the world, refreshed as the character moves): its model loading,
-// instancing, culling, lighting and fog, and our wind (MaCoPrGr is a plant), shadows and outlines exactly as for the clumps the maps place.
+// The same places as the blades (painted grass, outside footprints), thinned into patches, each point one of the game's clump models
+// (`MaCoPrGr07` and its variants) with its own turn and size. First version (2d73d26) handed them to upstream's StaticObjects as a land of
+// our own; the user found them too dense, without visible sway and "disappearing": those models carry the original's fade flag (`trans`:
+// an object between the camera and the player fades out), and as placed objects they were culled by distance and re-culled every frame
+// (walking 126-130 fps). Now we draw them OURSELVES with upstream's own geometry and material for the model (lighting, texture, fog, our
+// model patch: wind, shadows): our instanced meshes in the opaque layer of the model scene. Upstream keeps the models loaded because our
+// land of its own holds one placement per model, deep underground.
 const CLUMP_MODELS = ['MaCoPrGr07', 'MaCoPrGr07-02', 'MaCoPrGr07-03', 'MaCoPrGr07-04'];
-// the tall grass (MaCoPrGr1) is an ANIMATED mesh: upstream draws each placement on its own and builds / disposes each one per re-place
-// (measured 2026-12-14: 400 extra draw calls, a 115 ms hitch every re-place); left out
-const CLUMP_TALL = '';
-/** Clumps per square metre where the paint is full. */
-const CLUMP_DENSITY = 0.55;
+/** Clumps per square metre where the paint is full, before the patches thin them. */
+const CLUMP_DENSITY = 0.42;
 const CLUMP_RADIUS = 44;
-/** Re-place when the character moved this far (metres). */
-const CLUMP_MOVE = 6;
+/** Re-place when the character moved this far (metres): our own buffers, cheap. */
+const CLUMP_MOVE = 4;
 /** Our land's coordinates (outside any world: negative). */
 const VX = -7;
 const VZ = -7;
 
+interface GroupLike {
+  readonly lod: number;
+  readonly object: { readonly index: number };
+  readonly mesh: Mesh;
+  readonly ready: boolean;
+}
+interface ModelRecLike2 {
+  readonly state: string;
+  readonly chains: Matrix4[][];
+  readonly groups: readonly GroupLike[];
+}
 interface StaticsLike {
   addLand(
     x: number,
@@ -718,31 +731,50 @@ interface StaticsLike {
     pr: { prio: number; distance: number },
   ): void;
   removeLand(x: number, z: number, landsW: number): void;
+  readonly models: Map<number, ModelRecLike2>;
   readonly deps: {
     readonly registry: { objectModel(i: number): { name: string; file: string | null } | null };
   };
 }
+/** One clump placement: model index, LH position, yaw in degrees, scale. */
+interface Clump {
+  readonly model: number;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly s: number;
+}
+/** Our draw of one group of one clump model (it shares the group's vertex buffers and material). */
+interface ClumpDraw {
+  readonly group: GroupLike;
+  readonly mesh: Mesh<InstancedBufferGeometry>;
+  capacity: number;
+}
 let clumpOwner: StaticsLike | null = null;
-let clumpIds: { clumps: number[]; tall: number } | null = null;
+let clumpIds: number[] | null = null;
 let clumpLast: [number, number] | null = null;
 let clumpHeight = -1;
 let clumpCount = 0;
-/** The last re-place: ms in our scatter, ms in upstream's addLand (probe). */
+let clumpList: Clump[] = [];
+let clumpDirty = false;
+let anchored = false;
+const draws = new Map<GroupLike, ClumpDraw>();
+/** The last re-place: ms in our scatter, ms writing our buffers (probe). */
 let clumpMs: [number, number] = [0, 0];
 
 /** The mdlObj indices of our clump models (looked up once by name). */
-function clumpIndices(st: StaticsLike): { clumps: number[]; tall: number } | null {
+function clumpIndices(st: StaticsLike): number[] | null {
   if (clumpIds) return clumpIds;
   const byName = new Map<string, number>();
   for (let i = 0; i < 4000; i++) {
     const m = st.deps.registry.objectModel(i);
     if (m?.file) byName.set(m.name.toLowerCase(), i);
   }
-  const clumps = CLUMP_MODELS.map((n) => byName.get(n.toLowerCase())).filter(
+  const ids = CLUMP_MODELS.map((n) => byName.get(n.toLowerCase())).filter(
     (i): i is number => i !== undefined,
   );
-  if (clumps.length === 0) return null;
-  clumpIds = { clumps, tall: byName.get(CLUMP_TALL.toLowerCase()) ?? -1 };
+  clumpIds = ids.length > 0 ? ids : null;
   return clumpIds;
 }
 
@@ -750,67 +782,192 @@ function landsWOf(t: TerrainLike): number {
   return (t as unknown as { landsW: number }).landsW;
 }
 
-function clearClumps(t: TerrainLike | null): void {
-  if (clumpOwner && t) clumpOwner.removeLand(VX, VZ, landsWOf(t));
+/** Value noise in [0, 1) on a CELL-metre grid (smoothly interpolated): where the clumps gather and where they leave gaps. */
+function patchNoise(x: number, z: number, cell: number, k: number): number {
+  const fx = x / cell;
+  const fz = z / cell;
+  const ix = Math.floor(fx);
+  const iz = Math.floor(fz);
+  const ax = fx - ix;
+  const az = fz - iz;
+  const sx = ax * ax * (3 - 2 * ax);
+  const sz = az * az * (3 - 2 * az);
+  const a = hash(ix, iz, k);
+  const b = hash(ix + 1, iz, k);
+  const c = hash(ix, iz + 1, k);
+  const d = hash(ix + 1, iz + 1, k);
+  return (a * (1 - sx) + b * sx) * (1 - sz) + (c * (1 - sx) + d * sx) * sz;
+}
+
+function hideClumps(): void {
+  for (const d of draws.values()) d.mesh.visible = false;
+}
+
+function dropClumps(t: TerrainLike | null): void {
+  if (clumpOwner && t && anchored) clumpOwner.removeLand(VX, VZ, landsWOf(t));
+  anchored = false;
+  for (const d of draws.values()) {
+    d.mesh.removeFromParent();
+    d.mesh.geometry.dispose();
+  }
+  draws.clear();
   clumpLast = null;
+  clumpList = [];
   clumpCount = 0;
 }
 
-function placeClumps(
+/** One placement per clump model, deep underground, in a land of our own: upstream loads the models and keeps their materials current. */
+function anchorModels(
   t: TerrainLike,
   st: StaticsLike,
+  ids: number[],
+  cx: number,
+  cz: number,
+): void {
+  const rec: number[] = [];
+  const xf: number[] = [];
+  for (const id of ids) {
+    rec.push(0, id, 0xffffffff, 0);
+    xf.push(cx, -500, cz, 0, 0, 0, 0.01, 0.01, 0.01, 0);
+  }
+  st.addLand(
+    VX,
+    VZ,
+    { count: ids.length, ids: new Uint32Array(rec), xf: new Float32Array(xf) },
+    landsWOf(t),
+    { prio: Prio.Near, distance: 0 },
+  );
+  anchored = true;
+}
+
+function scatterClumps(
+  t: TerrainLike,
+  ids: number[],
   cx: number,
   cz: number,
   level: number,
   r: WebGLRenderer,
 ): void {
-  const ids = clumpIndices(st);
-  if (!ids) return;
-  const tStart = performance.now();
+  const t0 = performance.now();
   const step = 1 / Math.sqrt(CLUMP_DENSITY);
   const landsByKey = new Map<string, LandLike>();
   for (const land of t.lands.values()) landsByKey.set(`${String(land.x)},${String(land.z)}`, land);
   const blocked = blockedCells(t, cx, cz);
-  const rec: number[] = [];
-  const xf: number[] = [];
+  const out: Clump[] = [];
   const i0 = Math.floor((cx - CLUMP_RADIUS) / step);
   const i1 = Math.ceil((cx + CLUMP_RADIUS) / step);
   const j0 = Math.floor((cz - CLUMP_RADIUS) / step);
   const j1 = Math.ceil((cz + CLUMP_RADIUS) / step);
+  const hs = grassHeight(level) / grassHeight(5);
   for (let j = j0; j <= j1; j++) {
     for (let i = i0; i <= i1; i++) {
       const x = (i + hash(i, j, 11)) * step;
       const z = (j + hash(i, j, 12)) * step;
-      if ((x - cx) ** 2 + (z - cz) ** 2 > CLUMP_RADIUS * CLUMP_RADIUS) continue;
+      const dn = Math.hypot(x - cx, z - cz) / CLUMP_RADIUS;
+      if (dn > 1) continue;
       if (blocked.has(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL))) continue;
       const g0 = groundAt(t, landsByKey, x, z, r);
-      if (!g0 || hash(i, j, 13) >= growChance(g0.w)) continue;
-      const tall = ids.tall >= 0 && g0.w > 0.85 && hash(i, j, 14) < 0.06;
-      const model = tall
-        ? ids.tall
-        : (ids.clumps[Math.floor(hash(i, j, 15) * ids.clumps.length)] ?? ids.clumps[0] ?? 0);
-      // placed objects do not fade: the clumps shrink over the last third of the range instead of stopping at a hard edge (cheap to
-      // redo: a re-place costs 3-6 ms); the "Grass height" slider scales them (step 5 = as the game places them)
-      const dn = Math.hypot(x - cx, z - cz) / CLUMP_RADIUS;
+      if (!g0) continue;
+      // patches: clusters and gaps instead of a carpet (two noise scales)
+      const n = 0.65 * patchNoise(x, z, 7, 21) + 0.35 * patchNoise(x, z, 2.5, 22);
+      const patch = Math.min(1, Math.max(0, (n - 0.38) / 0.3));
+      if (hash(i, j, 13) >= growChance(g0.w) * patch) continue;
+      // shrink over the last third of the range (no hard edge)
       const edge = 1 - Math.min(1, Math.max(0, (dn - 0.66) / 0.34)) ** 1.5;
       if (edge < 0.12) continue;
-      const sc =
-        ((tall ? 0.7 : 0.75) + 0.5 * hash(i, j, 16)) * edge * (grassHeight(level) / grassHeight(5));
-      rec.push(0, model, 0xffffffff, 0);
-      xf.push(x, t.field.heightAt(x, z) - 0.02, z, hash(i, j, 17) * 360, 0, 0, sc, sc, sc, 0);
+      out.push({
+        model: ids[Math.floor(hash(i, j, 15) * ids.length)] ?? ids[0] ?? 0,
+        x,
+        y: t.field.heightAt(x, z) - 0.02,
+        z,
+        yaw: hash(i, j, 17) * 360,
+        s: (0.6 + 0.45 * hash(i, j, 16)) * (0.55 + 0.45 * patch) * edge * hs,
+      });
     }
   }
-  const n = rec.length / 4;
-  const tScatter = performance.now();
-  st.addLand(
-    VX,
-    VZ,
-    { count: n, ids: new Uint32Array(rec), xf: new Float32Array(xf) },
-    landsWOf(t),
-    { prio: Prio.Near, distance: 0 },
-  );
-  clumpCount = n;
-  clumpMs = [Math.round(tScatter - tStart), Math.round(performance.now() - tScatter)];
+  clumpList = out;
+  clumpCount = out.length;
+  clumpDirty = true;
+  clumpMs = [Math.round(performance.now() - t0), clumpMs[1]];
+}
+
+const clumpTmp = new Matrix4();
+const clumpOut = new Float32Array(12);
+
+/** Our instanced draws: one per ready LOD-0 group of each clump model, sharing its buffers and material; rewritten when the list changed. */
+function drawClumps(st: StaticsLike, scene: Scene): void {
+  for (const d of draws.values()) d.mesh.visible = false;
+  const t0 = performance.now();
+  const byModel = new Map<number, Clump[]>();
+  for (const c of clumpList) {
+    const l = byModel.get(c.model) ?? [];
+    l.push(c);
+    byModel.set(c.model, l);
+  }
+  let wrote = false;
+  for (const [model, list] of byModel) {
+    const rec = st.models.get(model);
+    if (rec?.state !== 'ready') continue;
+    for (const g of rec.groups) {
+      if (g.lod !== 0 || !g.ready) continue;
+      let d = draws.get(g);
+      if (!d) {
+        const src = g.mesh.geometry;
+        const geo = new InstancedBufferGeometry();
+        for (const name of ['position', 'normal', 'uv'])
+          if (src.hasAttribute(name)) geo.setAttribute(name, src.getAttribute(name));
+        if (src.index) geo.setIndex(src.index);
+        geo.setDrawRange(src.drawRange.start, src.drawRange.count);
+        // plant sway (wind.ts): every instance reads element 0
+        const sway = new InstancedBufferAttribute(new Float32Array([2]), 1);
+        sway.meshPerAttribute = 1 << 24;
+        geo.setAttribute('aOursSway', sway);
+        const m = new Mesh(geo, g.mesh.material);
+        m.frustumCulled = false;
+        m.matrixAutoUpdate = false;
+        m.name = 'ours:grass-clumps';
+        m.layers.set(LAYER.opaque);
+        scene.add(m);
+        d = { group: g, mesh: m, capacity: 0 };
+        draws.set(g, d);
+      }
+      // the material follows the group's (its texture is bound once it loads)
+      d.mesh.material = g.mesh.material;
+      if (clumpDirty || d.capacity === 0) {
+        const geo = d.mesh.geometry;
+        if (list.length > d.capacity) {
+          d.capacity = Math.max(256, 1 << Math.ceil(Math.log2(list.length)));
+          for (let k = 0; k < 3; k++)
+            geo.setAttribute(
+              `aInst${String(k)}`,
+              new InstancedBufferAttribute(new Float32Array(d.capacity * 4), 4),
+            );
+        }
+        const a = [0, 1, 2].map(
+          (k) => geo.getAttribute(`aInst${String(k)}`) as InstancedBufferAttribute,
+        );
+        const chain = rec.chains[0]?.[g.object.index];
+        list.forEach((c, i) => {
+          worldMatrixThree(
+            { pos: [c.x, c.y, c.z], angle: c.yaw, angX: 0, angZ: 0, scale: [c.s, c.s, c.s] },
+            clumpTmp,
+          );
+          if (chain) clumpTmp.multiply(chain);
+          writeInstance(clumpTmp, clumpOut, 0);
+          for (let k = 0; k < 3; k++)
+            (a[k]?.array as Float32Array).set(clumpOut.subarray(k * 4, k * 4 + 4), i * 4);
+        });
+        for (const x of a) x.needsUpdate = true;
+        geo.instanceCount = list.length;
+        wrote = true;
+      }
+      d.mesh.visible = list.length > 0;
+    }
+  }
+  if (wrote) {
+    clumpDirty = false;
+    clumpMs = [clumpMs[0], Math.round(performance.now() - t0)];
+  }
 }
 
 /** Every frame from our shadow pass hook: grows, moves or hides the grass (blades or the game's clumps). */
@@ -819,25 +976,35 @@ export function updateGrass(ctx: PassContext): void {
   const t = terrainScenes() as unknown as TerrainLike | null;
   const st = staticObjects() as StaticsLike | null;
   if (st !== clumpOwner) {
-    // a new world: its statics are new, our land there is gone with the old ones
+    // a new world: its statics are new; our land and draws belonged to the old ones
+    for (const d of draws.values()) {
+      d.mesh.removeFromParent();
+      d.mesh.geometry.dispose();
+    }
+    draws.clear();
     clumpOwner = st;
     clumpLast = null;
+    clumpList = [];
     clumpCount = 0;
+    anchored = false;
   }
   const clumps = o.grassTest && o.grassStyle === 1;
-  if (!clumps && clumpLast) clearClumps(t);
+  if (!clumps && (clumpLast || anchored)) dropClumps(t);
   if (!o.grassTest || !t || !(t.lands instanceof Map)) {
     if (mesh) mesh.visible = false;
+    hideClumps();
     return;
   }
   if (clumps) {
     if (mesh) mesh.visible = false;
     if (!st) return;
+    const ids = clumpIndices(st);
     const look = (ctx.camera as unknown as { state?: { lookAt?: readonly number[] } }).state
       ?.lookAt;
-    if (!look) return;
+    if (!look || !ids) return;
     const cx = look[0] ?? 0;
     const cz = look[2] ?? 0;
+    if (!anchored) anchorModels(t, st, ids, cx, cz);
     if (
       !clumpLast ||
       clumpHeight !== o.grassHeight ||
@@ -845,10 +1012,12 @@ export function updateGrass(ctx: PassContext): void {
     ) {
       clumpLast = [cx, cz];
       clumpHeight = o.grassHeight;
-      placeClumps(t, st, cx, cz, o.grassHeight, ctx.device.renderer);
+      scatterClumps(t, ids, cx, cz, o.grassHeight, ctx.device.renderer);
     }
+    drawClumps(st, ctx.scene);
     return;
   }
+  hideClumps();
   const first = [...t.lands.values()][0];
   if (!first?.materials[0]) return;
   const m = ensureMesh(t, first.materials[0].uniforms);
