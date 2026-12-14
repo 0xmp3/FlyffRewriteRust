@@ -31,6 +31,7 @@ import { lampOf } from './lampTable';
 import { effectLights } from './effectLight';
 import { mapLights } from './worldSfx';
 import { oursGraphics } from './store';
+import { oursNightDark } from './nightDark';
 
 /** Lights at most (the data texture's width). */
 export const MAX_LIGHTS = 512;
@@ -370,7 +371,8 @@ export function updatePointLights(camera: Vector3): void {
       lastPick = t;
       pick(camera.x, camera.z);
     }
-    const s = pointStrength(o.pointLevel) * f * BOOST;
+    // darker nights (nightDark.ts): the lamps rise a little, as eyes adapt, so their pools keep their brightness on the darker ground
+    const s = pointStrength(o.pointLevel) * f * BOOST * (1 + 0.6 * oursNightDark());
     const room = MAX_LIGHTS - Math.min(dynamic.length, MAX_LIGHTS / 4);
     for (const l of found) {
       if (frameLights.length >= room) break;

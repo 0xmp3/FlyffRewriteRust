@@ -249,6 +249,22 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- smoothSun.ts oursEnvLight
+    {
+      kind: 'slider',
+      id: 'ours.graphics.nightDark',
+      label: T('Night darkness'),
+      tooltip: T(
+        'How dark nights are: 0 as the game has them. The shade, the fog and the night sky go darker; moonlit faces and lamps keep their light.',
+      ),
+      source: oursSource('nightDark'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- L3b (pixelLight.ts)
     {
       kind: 'check',
@@ -796,6 +812,7 @@ const SECTIONS: readonly {
     ids: [
       'oneSun',
       'moonLevel',
+      'nightDark',
       'pixelLight',
       'bakedLevel',
       'pointLights',

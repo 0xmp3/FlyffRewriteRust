@@ -23,6 +23,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { oursGraphics } from '../store';
+import { DARK_SKY, oursNightDark } from '../nightDark';
 
 export const STRIP_ROWS = 64;
 
@@ -35,10 +36,11 @@ interface LayerLike {
 export function oursSkyLayer<M extends LayerLike>(m: M): M {
   m.uniforms['uOursGrad'] = { value: 0 };
   m.uniforms['uOursGradMap'] = { value: null };
+  m.uniforms['uOursDark'] = { value: 1 };
   const anchor = 'fragColor = vec4(texture(uMap, vUv).rgb, vAlpha * uWeight);';
   if (!m.fragmentShader.includes(anchor)) return m; // upstream changed the shader: the painting stays
   m.fragmentShader = m.fragmentShader
-    .replace('uniform float uWeight;', 'uniform float uWeight;\nuniform float uOursGrad;\nuniform sampler2D uOursGradMap;')
+    .replace('uniform float uWeight;', 'uniform float uWeight;\nuniform float uOursGrad;\nuniform sampler2D uOursGradMap;\nuniform float uOursDark;')
     .replace(
       anchor,
       `vec3 oursPaint = texture(uMap, vUv).rgb;
@@ -46,7 +48,7 @@ export function oursSkyLayer<M extends LayerLike>(m: M): M {
     vec3 oursG = texture(uOursGradMap, vec2(0.5, clamp(vUv.y, 0.0, 1.0))).rgb;
     oursPaint = mix(oursG, oursPaint, 0.45 * smoothstep(0.7, 0.92, vUv.y));
   }
-  fragColor = vec4(oursPaint, vAlpha * uWeight);`,
+  fragColor = vec4(oursPaint * uOursDark, vAlpha * uWeight);`,
     );
   return m;
 }
@@ -62,6 +64,9 @@ export function oursBackdrop(m: LayerLike, tex: Texture, kind: string): void {
   const grad = m.uniforms['uOursGrad'];
   const map = m.uniforms['uOursGradMap'];
   if (!grad || !map) return; // not patched (upstream changed the shader)
+  const dark = m.uniforms['uOursDark'];
+  // "Night darkness" (nightDark.ts): the night painting goes darker with the night
+  if (dark) dark.value = kind === 'night' ? 1 - DARK_SKY * oursNightDark() : 1;
   grad.value = strip ? 1 : 0;
   map.value = strip?.texture ?? null;
 }

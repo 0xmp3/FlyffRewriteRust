@@ -20,6 +20,8 @@ import { Vector3 } from 'three';
 import { EasedDirection, EasedValue } from './ease';
 import { celestialLight, setMoonStrength } from './sunShadow';
 import { oursGraphics } from './store';
+import { skySchedule } from '../../render/sky/schedule';
+import { DARK_AMBIENT, DARK_DIRECT, DARK_FOG, setNightDark } from './nightDark';
 
 /** Width of the blend around each seam, in game hours. */
 export const SEAM = 1;
@@ -52,8 +54,32 @@ export function smoothSunAngle(h: number): number {
   return nightPiece(h);
 }
 
-/** `WorldScene.update`: upstream's light, with the direction from the smooth angle when ours is on (outdoor light only). */
+// ---- Night darkness (the user, 2026-12-14: "night time reads as night, but it just isnt dark... i want to keep that moonlight look")
+//
+// A slider 0..10 (0 = as before). At night (the sky schedule's night weight, so dusk and dawn glide) the shade and the fog / clear colour
+// go darker while the direct light (the moon's, with One sun) mostly stays: moonlit faces keep their light, everything else sinks. The
+// painted night sky and our night sky darken with it (`oursNightDark`, read by clouds/backdrop.ts and clouds/nightSky.ts); the clouds
+// follow by themselves (they take the frame's ambient and fog). Night lights stand out more. Outdoor light only.
+
+/** `WorldScene.update`: upstream's light, with the direction from the smooth angle when ours is on (outdoor light only), and darker
+ * nights when "Night darkness" is up. */
 export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight {
+  const out = smoothLight(state, light);
+  const level = oursGraphics().effective().nightDark;
+  const night = state.lightCase === 3 ? (skySchedule(state.hour, state.min).layers.find((l) => l.kind === 'night')?.weight ?? 0) / 255 : 0;
+  const k = (Math.min(10, Math.max(0, level)) / 10) * night;
+  setNightDark(k);
+  if (k <= 0.001) return out;
+  const m = (c: readonly [number, number, number], f: number): [number, number, number] => [c[0] * f, c[1] * f, c[2] * f];
+  return {
+    ...out,
+    amb: m(out.amb, 1 - DARK_AMBIENT * k),
+    fogColor: m(out.fogColor, 1 - DARK_FOG * k),
+    dif: m(out.dif, 1 - DARK_DIRECT * k),
+  };
+}
+
+function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   const o = oursGraphics().effective();
   lastBody = null;
   if (!o.smoothSun && !o.oneSun) return light;

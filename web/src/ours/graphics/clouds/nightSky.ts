@@ -33,6 +33,7 @@ import type { PassContext } from '../../../render/passes';
 import type { SkyLayer } from '../../../render/sky/schedule';
 import { SKY_HORIZON } from '../skyLight';
 import { oursGraphics } from '../store';
+import { DARK_SKY, oursNightDark } from '../nightDark';
 import { cloudNoise } from './noise';
 
 /** The moon disc's angular radius (radians) and how much of upstream's moon texture the disc fills. */
@@ -63,6 +64,8 @@ uniform float uMoonTexOn;
 // auroras: strength 0..1 (0 = none tonight) and the colour scheme (0 classic green with red / purple tops, 1 red-dominant)
 uniform float uAurora;
 uniform float uAuroraHue;
+// "Night darkness": the sky's glow (base, galaxy, nebulae) goes darker; stars, moon and auroras keep their light
+uniform float uDark;
 layout(location = 0) out highp vec4 fragColor;
 
 const float MOON_R = ${MOON_RADIUS.toFixed(4)};
@@ -181,6 +184,7 @@ void main() {
   vec3 stars = starLayer(dir, 40.0, 0.55, 2.2, 1u, 1.0)
              + starLayer(dir, 110.0, 0.5, 0.9, 2u, 1.0)
              + starLayer(dir, 260.0, 0.35, 0.45, 3u, 0.4 + 2.2 * band);
+  col *= uDark;
   col += stars * vis;
   col += aurora(dir);
 
@@ -229,6 +233,7 @@ const uniforms = {
   uMoonTexOn: { value: 0 },
   uAurora: { value: 0 },
   uAuroraHue: { value: 0 },
+  uDark: { value: 1 },
 };
 
 let scene: Scene | null = null;
@@ -318,6 +323,7 @@ export function renderNightSky(ctx: PassContext, layers: readonly SkyLayer[]): v
   const a = auroraForce ?? auroraAt(Date.now());
   u.uAurora.value = a.strength;
   u.uAuroraHue.value = a.hue;
+  u.uDark.value = 1 - DARK_SKY * oursNightDark();
   ctx.device.renderLayer(scene, camera, null, false);
   drawn = true;
 }

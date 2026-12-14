@@ -113,6 +113,8 @@ export const FIELDS = {
   skyBackdrop: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
   // clouds/nightSky.ts: the night sky, 0 painted (upstream), 1 ours (stars, galaxy, moon drawn from formulas)
   nightSky: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
+  // smoothSun.ts: Night darkness, slider step 0..10 (0 = the game's nights)
+  nightDark: { default: 0, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

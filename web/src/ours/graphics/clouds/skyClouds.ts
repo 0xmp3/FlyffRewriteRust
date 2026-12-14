@@ -42,6 +42,7 @@ import { windUniforms } from '../wind';
 import type { SkyLayer } from '../../../render/sky/schedule';
 import { makePendingStrips } from './backdrop';
 import { renderNightSky } from './nightSky';
+import { oursNightDark } from '../nightDark';
 import { cloudNoise, releaseCloudNoise } from './noise';
 
 /** The slab, metres (three.js y). */
@@ -419,7 +420,7 @@ class SkyClouds {
     // the direct light is the frame's own (orange at sunset already); the shade takes a little of the hour's sky colour (its horizon
     // band, the measured colours of skyLight.ts)
     const sc = skyColor({ layers });
-    const k = 0.8 * lift;
+    const k = 0.8 * lift * (1 - 0.4 * oursNightDark()); // darker nights: moonlit clouds dim with them
     // dusk: the light table is still white at 18:00 while the painting is already pink; lean the light toward the sunset's colour by
     // the sunset layer's weight, less the more colour the frame light already has (19:00 is orange by itself)
     const sunset = layers.reduce((acc, l) => acc + (l.kind === 'sunset' ? l.weight / 255 : 0), 0);
