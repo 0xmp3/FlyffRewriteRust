@@ -10,7 +10,8 @@
 //
 // Light: upstream's frame light (`ctx.env`): the direction (with "One sun", ours: sun by day, moon by night), the diffuse colour for
 // the lit side and the ambient for the shade; the fog colour for the haze towards the horizon, so the edge of the sky stays seamless.
-// Shape drifts with the wind of `wind.ts` (direction), at a fixed speed. More cloud in rain and snow.
+// Shape drifts with the wind of `wind.ts` (direction). The weather's channels (weather/state.ts) set the cover (eased), how dark and
+// heavy the clouds are (rain clouds) and how fast they drift (storm wind).
 //
 // Hook: one `ours:` line in `render/sky/Sky.ts`'s sky pass (`oursSkyClouds`). Off = nothing drawn, no target held.
 
@@ -39,6 +40,7 @@ import type { PassContext } from '../../../render/passes';
 import { oursGraphics } from '../store';
 import { skyColor, tintOf } from '../skyLight';
 import { windUniforms } from '../wind';
+import { weatherChannels } from '../weather/state';
 import type { SkyLayer } from '../../../render/sky/schedule';
 import { makePendingStrips } from './backdrop';
 import { renderNightSky } from './nightSky';
@@ -83,12 +85,6 @@ export function duskTint(dif: readonly [number, number, number]): [number, numbe
   return [1 + (DUSK[0] - 1) * k, 1 + (DUSK[1] - 1) * k, 1 + (DUSK[2] - 1) * k];
 }
 
-/** More cloud in bad weather. */
-export function coverageFor(weather: string): number {
-  if (weather === 'rain') return 0.98;
-  if (weather === 'snow') return 0.9;
-  return 0.8;
-}
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -114,6 +110,7 @@ uniform int uLightSteps;
 uniform float uDetail;
 // test knobs (cloudTune): cover add, density x, extinction x, light x
 uniform vec4 uTune;
+uniform float uOursDark; // ours: the weather's cloud darkness (weather/state.ts): heavier rain clouds
 // temporal accumulation (Medium / High): last frame's clouds, its view-projection, how far the wind moved since
 uniform sampler2D uHistory;
 uniform mat4 uPrevViewProj;
@@ -162,7 +159,7 @@ float density(vec3 p, float detail, float cov) {
   // the noise's shape channel lies mostly in 0.55..1: spread it, then let the Worley fbm bite into it (billows)
   float base = clamp(remap(n.r, 0.55, 1.0, 0.0, 1.0), 0.0, 1.0);
   float shape = clamp(base - (1.0 - fbm) * 0.4, 0.0, 1.0) * profile(h);
-  float d = clamp((shape - (1.0 - cov)) / cov, 0.0, 1.0) * 4.0 * uTune.y;
+  float d = clamp((shape - (1.0 - cov)) / cov, 0.0, 1.0) * 4.0 * uTune.y * (1.0 + 1.5 * uOursDark);
   if (detail > 0.0 && d > 0.0) {
     vec4 e = texture(uNoise, q / 240.0 + vec3(0.0, 0.07, 0.0));
     float ef = e.g * 0.625 + e.b * 0.25 + e.a * 0.125;
@@ -310,6 +307,7 @@ const cloudUniforms = {
   uLightSteps: { value: 0 },
   uDetail: { value: 0 },
   uTune: { value: new Vector4(0, 1, 1, 1) },
+  uOursDark: { value: 0 },
   uHistory: { value: null as Texture | null },
   uPrevViewProj: { value: new Matrix4() },
   uWindDelta: { value: new Vector2() },
@@ -380,7 +378,7 @@ class SkyClouds {
     return { cloud: this.cloudScene, composite: this.compositeScene };
   }
 
-  render(ctx: PassContext, weather: string, layers: readonly SkyLayer[]): void {
+  render(ctx: PassContext, _weather: string, layers: readonly SkyLayer[]): void {
     const o = oursGraphics().effective();
     const mode = o.skyClouds;
     this.drawn = false;
@@ -422,8 +420,11 @@ class SkyClouds {
     const dt = this.lastMs > 0 ? Math.min(0.25, (now - this.lastMs) / 1000) : 0;
     this.lastMs = now;
     const wd = windUniforms.uOursWindDir.value;
-    this.wind.x = (this.wind.x + wd[0] * DRIFT * dt) % 140000;
-    this.wind.y = (this.wind.y + wd[1] * DRIFT * dt) % 140000;
+    // the weather's channels (weather/state.ts): the wind drives the clouds faster
+    const ch = weatherChannels();
+    const drift = DRIFT * (1 + 2 * ch.wind);
+    this.wind.x = (this.wind.x + wd[0] * drift * dt) % 140000;
+    this.wind.y = (this.wind.y + wd[1] * drift * dt) % 140000;
     const cam = ctx.camera.camera;
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     const u = cloudUniforms;
@@ -438,7 +439,8 @@ class SkyClouds {
     // the direct light is the frame's own (orange at sunset already); the shade takes a little of the hour's sky colour (its horizon
     // band, the measured colours of skyLight.ts)
     const sc = skyColor({ layers });
-    const k = 0.8 * lift * (1 - 0.4 * oursNightDark()); // darker nights: moonlit clouds dim with them
+    // darker nights: moonlit clouds dim with them; rain clouds take less of the light (dark grey, heavy undersides)
+    const k = 0.8 * lift * (1 - 0.4 * oursNightDark()) * (1 - 0.55 * ch.dark);
     // dusk: the light table is still white at 18:00 while the painting is already pink; lean the light toward the sunset's colour by
     // the sunset layer's weight, less the more colour the frame light already has (19:00 is orange by itself)
     const dusk = duskOf(layers, e.dif);
@@ -449,11 +451,14 @@ class SkyClouds {
     );
     const at = sc ? tintOf(sc, 0.2) : ([1, 1, 1] as const);
     const ad = (i: 0 | 1 | 2): number => at[i] * (1 + (DUSK[i] - 1) * dusk);
-    u.uAmb.value.set(e.amb[0] * ad(0), e.amb[1] * ad(1), e.amb[2] * ad(2));
+    const ka = 1 - 0.35 * ch.dark;
+    u.uAmb.value.set(e.amb[0] * ad(0) * ka, e.amb[1] * ad(1) * ka, e.amb[2] * ad(2) * ka);
     u.uFog.value.set(e.fogColor[0] * ad(0), e.fogColor[1] * ad(1), e.fogColor[2] * ad(2));
     u.uWind.value.copy(this.wind);
     u.uSize.value.set(w, h);
-    u.uCoverage.value = coverageFor(weather);
+    // eased by the weather's cover channel (the game's weather sets its target: 0.8 clear, 0.98 rain, 0.9 snow, 1 storm)
+    u.uCoverage.value = ch.cover;
+    u.uOursDark.value = ch.dark;
     u.uSteps.value = spec.steps;
     u.uLightSteps.value = spec.light;
     u.uDetail.value = spec.detail;

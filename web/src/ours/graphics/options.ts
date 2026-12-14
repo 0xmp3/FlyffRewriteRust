@@ -227,9 +227,9 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'check',
       id: 'ours.graphics.rainLook',
-      label: T('Rain: Ours'),
+      label: T('Weather: Ours'),
       tooltip: T(
-        'Dense rain streaks slanted by the wind and lit by the hour, and an overcast sky while it rains: the sun dims, the fog closes in and turns grey.',
+        'Weather that changes the whole world: heavy dark clouds, a dim sun and grey fog in rain, stronger wind, dense rain streaks slanted by the wind and lit by the hour.',
       ),
       source: oursSource('rainLook'),
       default: false,

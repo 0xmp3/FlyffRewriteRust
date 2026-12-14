@@ -16,6 +16,7 @@
 
 import { InstancedBufferAttribute, type BufferGeometry } from 'three';
 import { oursGraphics } from './store';
+import { weatherChannels } from './weather/state';
 
 const TREE =
   /^obj_(?:ma(?:co|fl)prtr\d|ma(?:da|ma)prtree(?:\d|\.)|masaprthtr|hartree|azriatree|cislandtree|esttree|rustiatree|volcane_(?:tree|zelkova)|evexmastree)/;
@@ -59,7 +60,8 @@ export function windStrength(level: number): number {
 /** Every frame (post.ts's uniform update): time, direction, strength. */
 export function updateWind(): void {
   const o = oursGraphics().effective();
-  windUniforms.uOursWind.value = o.windSway ? windStrength(o.windLevel) : 0;
+  // the weather's wind (weather/state.ts) on top: a storm makes everything sway hard
+  windUniforms.uOursWind.value = o.windSway ? windStrength(o.windLevel) * (1 + 1.5 * weatherChannels().wind) : 0;
   // every frequency in the shader is a multiple of 0.01, so the time wraps seamlessly at 200 pi seconds
   const t = (performance.now() / 1000) % (200 * Math.PI);
   windUniforms.uOursWindTime.value = t;

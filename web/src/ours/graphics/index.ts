@@ -25,6 +25,7 @@ import { viewDebug } from './viewDistance';
 import { rainDebug } from './weather/rainStreaks';
 import { puddleDebug } from './weather/puddleReflect';
 import { rainTune } from './weather/rainMood';
+import { forceWeather, weatherDebug, type WeatherPreset } from './weather/state';
 import { oursWetness } from './weather/rainState';
 import type { ClientContext } from '../../app/context';
 import { ALL_ON, registerOursGraphicsOptions } from './options';
@@ -83,6 +84,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sharpText: sharpTextDebug(),
           metal: metalDebug(),
           view: viewDebug(),
+          weather: weatherDebug(),
           rain: { ...rainDebug(), wet: Math.round(oursWetness() * 1000) / 1000, puddles: puddleDebug() },
           water: waterDebug(),
           clouds: cloudsDebug(),
@@ -179,6 +181,8 @@ export function installOursGraphics(ctx: ClientContext): void {
         richTune: (white?: number, sat?: number) => richTune(white, sat),
         /** Rain test knobs: a fixed rain amount and wetness 0..1 (`null` = follow the weather). */
         rainTune: (amount?: number | null, wet?: number | null) => rainTune(amount, wet),
+        /** Force a weather preset (clear, overcast, rain, storm, snow; `null` = the game's weather again); `snap` skips the easing. */
+        weather: (p: WeatherPreset | null, snap?: boolean) => forceWeather(p, snap),
         metalTune: (spec?: number | null, sheen?: number | null, mask?: boolean | null, floor?: number | null) =>
           metalTune(spec, sheen, mask, floor),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */

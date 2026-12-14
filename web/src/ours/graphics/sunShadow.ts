@@ -18,7 +18,7 @@ import { updatePointLights } from './pointLights';
 import { setEffectRenderer } from './effectLight';
 import { viewPasses } from './viewPasses';
 import { waterPass } from './water';
-import { oursRainAmount } from './weather/rainState';
+import { weatherChannels } from './weather/state';
 import { puddlePass } from './weather/puddleReflect';
 import {
   type Material,
@@ -348,8 +348,8 @@ class SunShadow {
     sunUniforms.uOursSunMap.value = farTarget.depthTexture ?? white;
     sunUniforms.uOursSunMapN.value = nearTarget.depthTexture ?? white;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 3 : 1.5) / SUN_MAP_SIZE;
-    // the rain's overcast (weather/rainMood.ts) softens the sun's shadows to a trace
-    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength * (1 - 0.75 * oursRainAmount());
+    // the weather's overcast (weather/state.ts) softens the sun's shadows to a trace
+    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength * (1 - 0.75 * Math.min(1, weatherChannels().overcast));
     sunUniforms.uOursSunDir.value.copy(this.dir);
     sunUniforms.uOursSunOn.value = 1;
     sunUniforms.uOursHisShadow.value = 0;

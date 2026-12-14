@@ -27,6 +27,7 @@ import { oursGraphics } from '../store';
 import { windUniforms } from '../wind';
 import { POINT_LIGHT_GLSL, pointUniforms } from '../pointLights';
 import { oursRainAmount } from './rainState';
+import { weatherChannels } from './state';
 
 /** Most streaks drawn (slider step 10); step n draws n / 10 of them. */
 const MAX_STREAKS = 12000;
@@ -174,7 +175,9 @@ export function oursRainPass(ctx: PassContext): void {
   (u['uTime'] as { value: number }).value = t;
   // the wind: wind.ts's slowly turning direction, a steady slant plus gusts
   const [dx, dz] = windUniforms.uOursWindDir.value;
-  const gust = 1.6 + 0.8 * Math.sin(t * 0.37) + 0.4 * Math.sin(t * 1.13);
+  // the weather's wind channel (state.ts) slants it further: a storm drives the rain sideways
+  const ch = weatherChannels();
+  const gust = (1.6 + 0.8 * Math.sin(t * 0.37) + 0.4 * Math.sin(t * 1.13)) * (1 + 2.5 * ch.wind);
   (u['uWind']?.value as Vector2).set(dx * gust, dz * gust);
   // metres per pixel at one metre: the streaks' minimum width
   const h = ctx.device.renderer.getDrawingBufferSize(tmp2).y || 800;
@@ -187,7 +190,8 @@ export function oursRainPass(ctx: PassContext): void {
     Math.min(1, e.fogColor[1] * 0.8 + e.dif[1] * 0.25 + 0.06),
     Math.min(1, e.fogColor[2] * 0.8 + e.dif[2] * 0.25 + 0.08),
   );
-  const n = Math.round((MAX_STREAKS * Math.min(10, o.rainLevel)) / 10);
+  // heavier in a storm (the rain channel above 1)
+  const n = Math.min(MAX_STREAKS, Math.round((MAX_STREAKS * Math.min(10, o.rainLevel) * Math.max(1, ch.rain)) / 10));
   rain.mesh.geometry.instanceCount = n;
   ctx.device.renderLayer(rain.scene, cam, null, false);
   drawn = n;
