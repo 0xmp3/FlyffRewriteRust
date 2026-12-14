@@ -60,6 +60,9 @@ uniform vec3 uHorizon;
 uniform vec3 uMoonDir;
 uniform float uMoonOn;
 uniform float uMoonTexOn;
+// auroras: strength 0..1 (0 = none tonight) and the colour scheme (0 classic green with red / purple tops, 1 red-dominant)
+uniform float uAurora;
+uniform float uAuroraHue;
 layout(location = 0) out highp vec4 fragColor;
 
 const float MOON_R = ${MOON_RADIUS.toFixed(4)};
@@ -114,6 +117,34 @@ vec3 starLayer(vec3 d, float cells, float chance, float bright, uint salt, float
   return tint * (core + glow) * mag * twinkle;
 }
 
+// auroras: curtains hanging in a band of the sky, sampled at a few heights (green low, red / purple high), streaked and rippling
+vec3 aurora(vec3 dir) {
+  if (uAurora <= 0.0 || dir.y < 0.02) return vec3(0.0);
+  float t = uTime * 0.03;
+  vec3 acc = vec3(0.0);
+  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  for (int i = 0; i < 10; i++) {
+    float hf = (float(i) + jit) / 10.0;
+    float h = 1.0 + hf * 1.8;
+    vec2 p = dir.xz * (h / dir.y);
+    float wob = texture(uNoise, vec3(p * 0.07, t * 0.15)).r - 0.5;
+    float w = p.y + 0.9 * sin(p.x * 0.33 + t) + 0.45 * sin(p.x * 0.85 - t * 1.3) + wob * 1.3;
+    float ribbon = exp(-pow((w - 1.9) / 0.2, 2.0)) + 0.7 * exp(-pow((w - 3.4) / 0.17, 2.0));
+    if (ribbon < 0.002) continue;
+    // rays: along the curtain only (they converge toward the zenith, as real ones do)
+    float sv = texture(uNoise, vec3(p.x * 2.4 + wob * 0.6, 0.37, t * 0.4)).g;
+    float streak = 0.15 + 1.2 * sv * sv;
+    float prof = smoothstep(0.0, 0.06, hf) * exp(-hf * 1.6);
+    vec3 c = mix(vec3(0.12, 1.0, 0.42), vec3(0.75, 0.12, 0.55), smoothstep(0.3, 0.85, hf));
+    vec3 red = mix(vec3(1.0, 0.16, 0.32), vec3(0.62, 0.1, 0.75), smoothstep(0.25, 0.9, hf));
+    c = mix(c, red * 1.15, uAuroraHue);
+    acc += c * ribbon * streak * prof;
+  }
+  // a slow pulse, and a softer fade at the horizon
+  float pulse = 0.75 + 0.25 * sin(uTime * 0.21) * sin(uTime * 0.13 + 1.0);
+  return acc * 0.5 * pulse * uAurora * smoothstep(0.02, 0.12, dir.y);
+}
+
 void main() {
   vec2 ndc = gl_FragCoord.xy / uSize * 2.0 - 1.0;
   vec4 far = uInvViewProj * vec4(ndc, 1.0, 1.0);
@@ -149,6 +180,7 @@ void main() {
              + starLayer(dir, 110.0, 0.5, 0.9, 2u, 1.0)
              + starLayer(dir, 260.0, 0.35, 0.45, 3u, 0.4 + 2.2 * band);
   col += stars * vis;
+  col += aurora(dir);
 
   // the moon
   if (uMoonOn > 0.5) {
@@ -193,6 +225,8 @@ const uniforms = {
   uMoonDir: { value: new Vector3(0, 1, 0) },
   uMoonOn: { value: 0 },
   uMoonTexOn: { value: 0 },
+  uAurora: { value: 0 },
+  uAuroraHue: { value: 0 },
 };
 
 let scene: Scene | null = null;
@@ -200,6 +234,36 @@ const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const viewProj = new Matrix4();
 let moon: { dir: Vector3; tex: Texture | null } | null = null;
 let drawn = false;
+/** Test knob: null = the night's own choice; a number forces the strength (0..1). */
+let auroraForce: { strength: number; hue: number } | null = null;
+
+/** Real-time windows of this length share one choice (everyone on the server sees the same sky). */
+export const AURORA_WINDOW_MS = 2 * 3600 * 1000;
+/** Share of windows with auroras, and of those with the red-dominant scheme. */
+export const AURORA_CHANCE = 1 / 3;
+export const AURORA_RED_CHANCE = 0.2;
+
+function hash01(n: number, salt: number): number {
+  let x = (Math.imul(n ^ 0x9e3779b9, 0x85ebca6b) ^ salt) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Whether there are auroras at real time `ms` (0..1, eased in and out over the window's first and last ten minutes) and their scheme. */
+export function auroraAt(ms: number): { strength: number; hue: number } {
+  const win = Math.floor(ms / AURORA_WINDOW_MS);
+  if (hash01(win, 1) >= AURORA_CHANCE) return { strength: 0, hue: 0 };
+  const into = ms - win * AURORA_WINDOW_MS;
+  const edge = 10 * 60 * 1000;
+  const k = Math.min(1, into / edge, (AURORA_WINDOW_MS - into) / edge);
+  return { strength: k * k * (3 - 2 * k), hue: hash01(win, 2) < AURORA_RED_CHANCE ? 1 : 0 };
+}
+
+/** Probe knob: force auroras (strength 0..1, hue 0 classic / 1 red); no argument = back to the night's own choice. */
+export function auroraTune(strength?: number, hue = 0): { strength: number; hue: number } | null {
+  auroraForce = strength === undefined ? null : { strength, hue };
+  return auroraForce;
+}
 
 /** `render/sky/Sky.ts` (ours: line): where upstream draws the moon this frame (its LH sky-view centre) and its texture. */
 export function oursMoonAt(centreLH: readonly [number, number, number], tex: Texture | null): void {
@@ -249,11 +313,14 @@ export function renderNightSky(ctx: PassContext, layers: readonly SkyLayer[]): v
   if (m) u.uMoonDir.value.copy(m.dir);
   u.uMoonTex.value = m?.tex ?? null;
   u.uMoonTexOn.value = m?.tex ? 1 : 0;
+  const a = auroraForce ?? auroraAt(Date.now());
+  u.uAurora.value = a.strength;
+  u.uAuroraHue.value = a.hue;
   ctx.device.renderLayer(scene, camera, null, false);
   drawn = true;
 }
 
 /** Probe. */
-export function nightSkyDebug(): { drawn: boolean; weight: number } {
-  return { drawn, weight: uniforms.uWeight.value };
+export function nightSkyDebug(): { drawn: boolean; weight: number; aurora: number; auroraHue: number } {
+  return { drawn, weight: uniforms.uWeight.value, aurora: uniforms.uAurora.value, auroraHue: uniforms.uAuroraHue.value };
 }

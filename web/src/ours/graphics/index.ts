@@ -8,7 +8,7 @@
 
 import { waterDebug, waterPatchReport } from './water';
 import { cloudsDebug, cloudTune } from './clouds/skyClouds';
-import { nightSkyDebug } from './clouds/nightSky';
+import { auroraTune, nightSkyDebug } from './clouds/nightSky';
 import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
 import { richTune } from './richEffects';
@@ -155,6 +155,7 @@ export function installOursGraphics(ctx: ClientContext): void {
         pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
         softTune: (mul: number) => softTune(mul),
         cloudTune: (cover?: number, dens?: number, sigma?: number, light?: number) => cloudTune(cover, dens, sigma, light),
+        auroraTune: (strength?: number, hue?: number) => auroraTune(strength, hue),
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
