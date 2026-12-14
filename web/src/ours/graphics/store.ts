@@ -104,6 +104,9 @@ export const FIELDS = {
   waterReflect: { default: 0, check: isLevel },
   // modelDetail.ts: how far models keep their full detail, 0 game (upstream's LOD steps), 1 far (x3), 2 full (never simpler)
   modelDetail: { default: 0, check: isLevel },
+  // objectRange.ts: how far props are drawn, 0 game (upstream), 1 far, 2 max; and the edge fade instead of the cut
+  objectRange: { default: 0, check: isLevel },
+  rangeFade: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

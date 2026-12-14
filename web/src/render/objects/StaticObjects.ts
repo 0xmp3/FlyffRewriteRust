@@ -69,6 +69,7 @@ import {
 } from '../gl/instancing';
 import { cullDistance, lodGroupFor, PROCESS_RADIUS, stepFade } from './distanceTable';
 import { oursLodKey } from '../../ours/graphics/modelDetail'; // ours: Model detail
+import { oursCullDistance, oursRangeKey, tagRange } from '../../ours/graphics/objectRange'; // ours: Object range
 import { mirrorMatrix } from '../space';
 import { DecorView, nodeLocals, type DecorSink, type NodeParent } from './decor';
 import { makeInstanced } from './instancedShader';
@@ -501,6 +502,7 @@ export class StaticObjects {
           const attrs = [0, 1, 2].map(() => createInstancedAttribute(capacity, 4));
           attrs.forEach((a, i) => g.setAttribute(`aInst${String(i)}`, a));
           tagSway(g, rec.path); // ours: trees and plants sway in the wind (ours/graphics/wind.ts)
+          tagRange(g, rec.info.distant); // ours: Object range edge fade (ours/graphics/objectRange.ts)
           g.instanceCount = 0;
           // a sphere that covers any instance: culling is done on the CPU per instance
           g.boundingSphere = new Sphere(new Vector3(), Infinity);
@@ -871,7 +873,7 @@ export class StaticObjects {
       this.castingNow = casting;
       this.applyCasterBits();
     }
-    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}${oursLodKey()}`; // ours: Model detail joins the key
+    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}${oursLodKey()}${oursRangeKey()}`; // ours: Model detail and Object range join the key
     // recomputed whenever the view changed: any element of the view-projection matrix (position, direction, FOV, aspect), no
     // thresholds (a cached set left props at the frustum edge hidden or shown wrongly, #018). An unchanged camera produces
     // identical elements, so a still camera costs nothing.
@@ -898,7 +900,7 @@ export class StaticObjects {
     this.recvPos = player ? [player[0], player[1], player[2]] : null;
     for (const rec of this.models.values()) {
       if (rec.state !== 'ready' || !rec.geometry || !rec.resident) continue;
-      const limit = cullDistance(opts.objectDistant, rec.info.distant);
+      const limit = oursCullDistance(cullDistance(opts.objectDistant, rec.info.distant), opts.objectDistant, rec.info.distant); // ours: Object range
       const perLod: ObjRec[][] = [[], [], []];
       for (const o of rec.objects) {
         // safety net of the sphere race: an object that never got its sphere gets it before the test

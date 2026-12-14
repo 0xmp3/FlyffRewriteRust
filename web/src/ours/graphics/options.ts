@@ -307,6 +307,35 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- objectRange.ts
+    {
+      kind: 'choice',
+      id: 'ours.graphics.objectRange',
+      label: T('Object range'),
+      tooltip: T(
+        'How far props are drawn. Game: as Object Range sets it (small things like mushrooms and rocks 40-70 m). Far: small things 2.5 times further. Max: 4 times, trees and houses further too.',
+      ),
+      source: oursSource('objectRange'),
+      choices: [
+        { value: 0, label: T('Game') },
+        { value: 1, label: T('Far') },
+        { value: 2, label: T('Max') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'check',
+      id: 'ours.graphics.rangeFade',
+      label: T('Fade in at the edge'),
+      tooltip: T('Props at the edge of the range dissolve in over a few steps instead of appearing at once.'),
+      source: oursSource('rangeFade'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- outlines.ts
     {
       kind: 'choice',
@@ -703,7 +732,7 @@ const SECTIONS: readonly {
   {
     id: 'sharpness',
     title: 'Sharpness',
-    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail'],
+    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade'],
   },
   {
     id: 'light',

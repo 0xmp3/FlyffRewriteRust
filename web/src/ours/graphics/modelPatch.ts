@@ -30,6 +30,7 @@ import { oursGraphics } from './store';
 import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { SWAY_GLSL, updateWind, windUniforms } from './wind';
+import { RANGE_FRAGMENT_GLSL, RANGE_VERTEX_GLSL, rangeUniforms, updateRange } from './objectRange';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
 export function rimStrength(level: number): number {
@@ -60,6 +61,7 @@ const uniforms = {
   ...pointUniforms,
   ...outlineUniforms,
   ...windUniforms,
+  ...rangeUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -72,6 +74,47 @@ interface Edit {
 }
 
 const EDITS: readonly Edit[] = [
+  // ---- Object range edge fade (objectRange.ts): instanced static objects only (they carry aOursRange = class + 1)
+  {
+    name: 'range.decl',
+    stage: 'vertex',
+    anchor: 'uniform mat3 normalMatrix;\n',
+    mode: 'after',
+    text: `#ifdef INSTANCED
+// ours: Object range edge fade (objectRange.ts)
+in float aOursRange;
+uniform vec4 uOursRangeLim;
+uniform float uOursRangeFade;
+out float vOursRangeLim;
+out float vOursRangeD;
+#endif
+`,
+  },
+  {
+    name: 'range.vertex',
+    stage: 'vertex',
+    anchor: '  vec4 mv = modelViewMatrix * vec4(pos, 1.0);\n',
+    mode: 'after',
+    text: RANGE_VERTEX_GLSL,
+  },
+  {
+    name: 'range.in',
+    stage: 'fragment',
+    anchor: 'uniform float uCaster;\n',
+    mode: 'after',
+    text: `#ifdef INSTANCED
+in float vOursRangeLim; // ours: Object range edge fade (objectRange.ts)
+in float vOursRangeD;
+#endif
+`,
+  },
+  {
+    name: 'range.fade',
+    stage: 'fragment',
+    anchor: '  fragColor = vec4(c, a);\n',
+    mode: 'before',
+    text: RANGE_FRAGMENT_GLSL,
+  },
   // ---- step 5, wind sway (wind.ts): instanced static objects only (trees and plants carry aOursSway)
   {
     name: 'wind.decl',
@@ -456,6 +499,7 @@ export function oursMaterial(
 export function updateModelUniforms(multisampled: boolean): void {
   const o = oursGraphics().effective();
   updateWind(); // the wind's time, direction and strength (wind.ts)
+  updateRange(); // the Object range limits and the edge fade (objectRange.ts)
   uniforms.uOursRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
   const on = o.alphaToCoverage && multisampled;
   uniforms.uOursA2C.value = on ? 1 : 0;
