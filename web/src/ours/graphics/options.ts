@@ -59,6 +59,9 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   skyClouds: 2,
   nightSky: 1,
   nightDark: 10,
+  // confirmed 2026-12-14
+  cloudShadows: true,
+  cloudSea: 1,
 };
 
 /** The rows of the features, in order (each feature adds its controls here). */
