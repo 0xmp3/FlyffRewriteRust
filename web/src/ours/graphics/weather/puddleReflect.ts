@@ -5,7 +5,8 @@
 // height (most puddles in view: a town square, a field); puddles on other terraces keep the sky. Only while puddles exist (wetness
 // above where they start) and the player stands outdoors in a world that rains; nothing is drawn or kept otherwise.
 //
-// The mirror is drawn with the puddles' own mirror switched off (a texture cannot be read while it is drawn into).
+// The mirror is drawn with the puddles' own mirror switched off and its texture unbound (a texture bound while it is drawn into is a
+// feedback loop: WebGL drops the draw, even when the shader never reads it).
 //
 // Hook: `oursShadowPass` (sunShadow.ts) calls `puddlePass` after the water's pass.
 
@@ -26,7 +27,10 @@ export function puddlePass(ctx: PassContext): void {
   const o = oursGraphics().effective();
   const p = rainPlayer();
   drawn = false;
+  // off AND detached while the mirror draws: a material that merely has the mirror's texture bound while drawing into it is a feedback
+  // loop, and WebGL skips the draw with GL_INVALID_OPERATION (seen by the user 2026-12-15: hundreds of console errors in rain)
   rainUniforms.uOursPudOn.value = 0;
+  rainUniforms.uOursPudRefl.value = null;
   if (!o.wetGround || oursWetness() < MIN_WET || p === null) {
     rainUniforms.uOursPudRefl.value = null;
     mirror.release();
