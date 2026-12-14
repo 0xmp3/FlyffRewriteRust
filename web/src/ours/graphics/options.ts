@@ -47,6 +47,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   richEffects: true,
   worldEffects: true,
   windSway: true,
+  grassTest: true,
   outlineMode: 2,
   betterWater: true,
   waterReflect: 2,
@@ -346,9 +347,9 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'check',
       id: 'ours.graphics.grassTest',
-      label: T('Grass (test)'),
+      label: T('Grass'),
       tooltip: T(
-        'A test: short grass tufts grow on painted grass around you, coloured like the ground and moving in the wind.',
+        'Short grass tufts grow where the ground is grassy, coloured like it, in the shade of trees and houses, moving in the wind.',
       ),
       source: oursSource('grassTest'),
       default: false,

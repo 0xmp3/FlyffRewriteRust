@@ -14,7 +14,8 @@
 //
 // No upstream code is touched: it runs from our per-frame hook (sunShadow.ts) and reads the terrain through our reference to it
 // (terrainRef.ts); the mesh lives in upstream's terrain scene (its pass draws the whole scene). Not yet: grass under houses and props,
-// shadows on the blades, a density setting, other worlds than the test.
+// a density setting. Since 2026-12-14 (the user: "proceed"): taller (0.38 m at step 5), none inside the footprints of houses and props,
+// darkened in our sun shadows.
 
 import {
   BufferAttribute,
@@ -34,7 +35,10 @@ import {
   type WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
+import { Matrix4, Vector3 } from 'three';
 import type { PassContext } from '../../render/passes';
+import { staticModels } from '../agent/statics';
+import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
 import { terrainScenes } from './terrainRef';
 import { oursGraphics } from './store';
 import { windUniforms } from './wind';
@@ -74,9 +78,9 @@ interface TerrainLike {
   };
 }
 
-/** The slider step 0..10 to the tuft height in metres (step 5 = 0.28 m). */
+/** The slider step 0..10 to the tuft height in metres (step 5 = 0.38 m; the user, 2026-12-14: "bring up the height a little"). */
 export function grassHeight(level: number): number {
-  return 0.05 + 0.045 * Math.min(10, Math.max(0, Math.round(level)));
+  return 0.08 + 0.06 * Math.min(10, Math.max(0, Math.round(level)));
 }
 
 // ---- the average colour of a terrain texture layer (an array texture slice), read once on the GPU
@@ -244,6 +248,135 @@ function buildLand(t: TerrainLike, land: LandLike, r: WebGLRenderer): LandGrass 
   return { w, c };
 }
 
+// ---- the footprints of houses and props: no grass grows inside them
+//
+// Per model once: its triangles within the lowest metre of the model (a tree: the trunk's foot, not the crown; a house: its walls; a
+// fence: posts and rails), sampled every ~0.3 m into a 0.5 m occupancy grid in model space. Per scatter: the grid cells of every placed
+// object near the camera go into a world grid, where the cell lies on the ground (a bridge over grass does not clear it).
+const CELL = 0.5;
+interface ObjGeoLike {
+  readonly index: number;
+  readonly kind: string;
+  readonly parent: { readonly kind: string; readonly index?: number };
+  readonly localTM: Matrix4;
+  readonly pick: { readonly positions: Float32Array; readonly index: Uint16Array | Uint32Array };
+}
+interface PlacedLike {
+  readonly matrix: Matrix4;
+  readonly px: number;
+  readonly pz: number;
+  readonly r: number;
+}
+interface ModelRecLike {
+  readonly path: string;
+  readonly geometry: { readonly lods: readonly (readonly ObjGeoLike[])[] } | null;
+  readonly objects: readonly PlacedLike[];
+}
+/** Per model: occupied cells in model space as x, y (the cell's lowest point), z triples; null = nothing low. */
+const footprints = new WeakMap<object, Float32Array | null>();
+
+function footprintOf(m: ModelRecLike): Float32Array | null | undefined {
+  if (footprints.has(m)) return footprints.get(m);
+  const objs = m.geometry?.lods[0];
+  if (!objs) return undefined; // not loaded yet
+  const chain: Matrix4[] = [];
+  for (const o of objs) {
+    const local = o.kind === 'rigid' ? o.localTM : new Matrix4();
+    const parent = o.parent.kind === 'object' ? chain[o.parent.index ?? -1] : undefined;
+    chain.push(parent ? parent.clone().multiply(local) : local.clone());
+  }
+  // model-space triangles
+  const tris: number[] = [];
+  let minY = Infinity;
+  const v = new Vector3();
+  for (const o of objs) {
+    const tm = chain[o.index];
+    const p = o.pick.positions;
+    const idx = o.pick.index;
+    for (let i = 0; i + 2 < idx.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        const j = (idx[i + k] ?? 0) * 3;
+        v.set(p[j] ?? 0, p[j + 1] ?? 0, p[j + 2] ?? 0);
+        if (tm) v.applyMatrix4(tm);
+        tris.push(v.x, v.y, v.z);
+        minY = Math.min(minY, v.y);
+      }
+    }
+  }
+  const cells = new Map<string, [number, number, number]>();
+  const top = minY + 1.0;
+  for (let t = 0; t + 8 < tris.length; t += 9) {
+    const ay = tris[t + 1] ?? 0;
+    const by = tris[t + 4] ?? 0;
+    const cy = tris[t + 7] ?? 0;
+    if (Math.min(ay, by, cy) > top) continue;
+    // sample the triangle about every 0.3 m (barycentric grid)
+    const ax = tris[t] ?? 0;
+    const az = tris[t + 2] ?? 0;
+    const bx = tris[t + 3] ?? 0;
+    const bz = tris[t + 5] ?? 0;
+    const cx = tris[t + 6] ?? 0;
+    const cz = tris[t + 8] ?? 0;
+    const len = Math.max(
+      Math.hypot(bx - ax, by - ay, bz - az),
+      Math.hypot(cx - ax, cy - ay, cz - az),
+      Math.hypot(cx - bx, cy - by, cz - bz),
+    );
+    const n = Math.min(40, Math.max(1, Math.ceil(len / 0.3)));
+    for (let i = 0; i <= n; i++) {
+      for (let j = 0; j <= n - i; j++) {
+        const u = i / n;
+        const w = j / n;
+        const y = ay + (by - ay) * u + (cy - ay) * w;
+        if (y > top) continue;
+        const x = ax + (bx - ax) * u + (cx - ax) * w;
+        const z = az + (bz - az) * u + (cz - az) * w;
+        const key = `${String(Math.floor(x / CELL))},${String(Math.floor(z / CELL))}`;
+        const c = cells.get(key);
+        if (!c)
+          cells.set(key, [
+            (Math.floor(x / CELL) + 0.5) * CELL,
+            y,
+            (Math.floor(z / CELL) + 0.5) * CELL,
+          ]);
+        else if (y < c[1]) c[1] = y;
+      }
+    }
+  }
+  const out = cells.size > 0 ? new Float32Array([...cells.values()].flat()) : null;
+  footprints.set(m, out);
+  return out;
+}
+
+/** The world cells (LH, CELL metres) where something stands on the ground near (cx, cz). */
+function blockedCells(t: TerrainLike, cx: number, cz: number): Set<number> {
+  const out = new Set<number>();
+  const map = staticModels() as Map<number, ModelRecLike> | null;
+  if (!map) return out;
+  const v = new Vector3();
+  for (const m of map.values()) {
+    for (const o of m.objects) {
+      // THREE space: z mirrored
+      if (Math.hypot(o.px - cx, -o.pz - cz) > RADIUS + o.r + 2) continue;
+      const fp = footprintOf(m);
+      if (!fp) continue;
+      for (let i = 0; i + 2 < fp.length; i += 3) {
+        v.set(fp[i] ?? 0, fp[i + 1] ?? 0, fp[i + 2] ?? 0).applyMatrix4(o.matrix);
+        const x = v.x;
+        const z = -v.z;
+        // only where the object's foot is near the ground (not a bridge or a sign high above it)
+        if (Math.abs(v.y - t.field.heightAt(x, z)) > 1.2) continue;
+        // the cell and its 8 neighbours (a little margin round walls and posts)
+        const gx = Math.floor(x / CELL);
+        const gz = Math.floor(z / CELL);
+        for (let dz = -1; dz <= 1; dz++)
+          for (let dx = -1; dx <= 1; dx++) out.add((gx + dx) * 65536 + (gz + dz));
+      }
+    }
+  }
+  return out;
+}
+
 // ---- the tuft: five tapered blades around the root, each two segments (y 0..1; x across; z the bend side)
 function tuftGeometry(): InstancedBufferGeometry {
   const pos: number[] = [];
@@ -292,6 +425,8 @@ uniform float uHeight;
 uniform float uOursWind;
 uniform float uOursWindTime;
 uniform vec2 uOursWindDir;
+uniform mat4 uOursSunMatrix;
+uniform mat4 uOursSunMatrixN;
 in vec3 position;
 in vec4 aRoot;   // x y z (THREE), yaw
 in vec4 aSize;   // height factor, width factor, phase, unused
@@ -299,6 +434,9 @@ in vec3 aCol;    // the grass texture colour under the root
 in vec3 aLm;     // the light map under the root
 out vec3 vCol;
 out float vFog;
+out vec3 vSun;
+out vec3 vSunN;
+out float vShare;
 void main() {
   float y = position.y;
   float yaw = aRoot.w;
@@ -323,19 +461,32 @@ void main() {
   // lit like the ground below it (the blade's normal taken as up): stage 0 x stage 1 x 2, darker at the root, lighter at the tip
   vec3 light = clamp(uAmb + uAmbRender + uDif * max(0.0, -uLightDir.y), 0.0, 1.0);
   vec3 c = min(2.0 * min(aCol * light, 1.0) * aLm, 1.0);
+  // our sun shadow at the root (lifted clear of the ground), and the share of the light a shadowed blade keeps (the ambient's)
+  vec4 sw = vec4(aRoot.xyz + vec3(0.0, 0.3, 0.0), 1.0);
+  vSun = (uOursSunMatrix * sw).xyz;
+  vSunN = (uOursSunMatrixN * sw).xyz;
+  vec3 amb = clamp(uAmb + uAmbRender, 0.0, 1.0);
+  vShare = clamp(dot(amb, vec3(0.299, 0.587, 0.114)) / max(dot(light, vec3(0.299, 0.587, 0.114)), 1e-3), 0.0, 1.0);
   vCol = c * mix(0.62, 1.18, y);
   vFog = clamp((uFogRange.y - length(mv.xyz)) / (uFogRange.y - uFogRange.x), 0.0, 1.0);
 }
 `;
 
-const FRAGMENT = /* glsl */ `
+// built on first use: sunShadow.ts imports this module, so its exports must not be read while the modules load
+const fragment = (): string => /* glsl */ `
 precision highp float;
 uniform vec3 uFogColor;
 in vec3 vCol;
 in float vFog;
+in vec3 vSun;
+in vec3 vSunN;
+in float vShare;
 layout(location = 0) out highp vec4 fragColor;
+${SUN_FRAGMENT_GLSL}
 void main() {
-  fragColor = vec4(mix(uFogColor, min(vCol, 1.0), vFog), 1.0);
+  vec3 c = min(vCol, 1.0);
+  if (uOursSunOn > 0.5) c *= mix(1.0, mix(1.0, vShare, uOursSunDark), 1.0 - oursSunVisible2(vSunN, vSun));
+  fragColor = vec4(mix(uFogColor, c, vFog), 1.0);
 }
 `;
 
@@ -363,7 +514,7 @@ function ensureMesh(
     name: 'ours-grass',
     glslVersion: GLSL3,
     vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
+    fragmentShader: fragment(),
     // the ground's own light and fog uniforms (shared objects: they follow the hour), and the trees' wind
     uniforms: {
       uDif: envFrom['uDif'] ?? { value: [1, 1, 1] },
@@ -374,8 +525,9 @@ function ensureMesh(
       uFogColor: envFrom['uFogColor'] ?? { value: [1, 1, 1] },
       uCam: { value: [0, 0, 0] },
       uRadius: { value: RADIUS },
-      uHeight: { value: 0.28 },
+      uHeight: { value: 0.38 },
       ...windUniforms,
+      ...sunUniforms,
     },
     side: DoubleSide,
   });
@@ -413,6 +565,7 @@ function scatter(
   const lms: number[] = [];
   const landsByKey = new Map<string, LandLike>();
   for (const land of t.lands.values()) landsByKey.set(`${String(land.x)},${String(land.z)}`, land);
+  const blocked = blockedCells(t, cx, cz);
   // LH world coordinates (cz is the LH z)
   const i0 = Math.floor((cx - RADIUS) / step);
   const i1 = Math.ceil((cx + RADIUS) / step);
@@ -423,6 +576,7 @@ function scatter(
       const x = (i + hash(i, j, 1)) * step;
       const z = (j + hash(i, j, 2)) * step;
       if ((x - cx) ** 2 + (z - cz) ** 2 > RADIUS * RADIUS) continue;
+      if (blocked.has(Math.floor(x / CELL) * 65536 + Math.floor(z / CELL))) continue;
       const lx = Math.floor(x / (mpu * MAP_SIZE));
       const lz = Math.floor(z / (mpu * MAP_SIZE));
       const land = landsByKey.get(`${String(lx)},${String(lz)}`);
@@ -449,7 +603,9 @@ function scatter(
         (arr[(k0 + MAP_SIZE + 1) * stride + ch] ?? 0) * ax * az;
       const k0 = at(0);
       const w = bl(lg.w, k0, 1, 0);
-      if (hash(i, j, 3) >= w * w) continue;
+      // the paint's soft edge (4 m texels) would scatter single tufts onto the stone next to a lawn: grow from 30 % grass on
+      const wk = Math.min(1, Math.max(0, (w - 0.3) / 0.6));
+      if (hash(i, j, 3) >= wk * wk * (3 - 2 * wk)) continue;
       const y = t.field.heightAt(x, z);
       roots.push(x, y, -z, hash(i, j, 4) * Math.PI * 2);
       sizes.push(0.7 + 0.6 * hash(i, j, 5), 0.8 + 0.5 * hash(i, j, 6), hash(i, j, 7) * 6.28, 0);
@@ -466,6 +622,12 @@ function scatter(
   }
   const n = roots.length / 4;
   const g = m.geometry;
+  if (n === 0) {
+    // nothing grows here (no grass paint, e.g. Darkon): no buffers needed, none written
+    g.instanceCount = 0;
+    tufts = 0;
+    return;
+  }
   if (n > capacity) {
     capacity = Math.max(1024, 1 << Math.ceil(Math.log2(n)));
     g.setAttribute('aRoot', new InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
