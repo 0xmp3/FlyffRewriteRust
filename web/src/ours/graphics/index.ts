@@ -25,6 +25,7 @@ import { viewDebug } from './viewDistance';
 import { rainDebug } from './weather/rainStreaks';
 import { puddleDebug } from './weather/puddleReflect';
 import { rainTune } from './weather/rainMood';
+import { setUpgradesCategory, upgradesCategory, upgradesPage } from './tab';
 import { forceWeather, weatherDebug, type WeatherPreset } from './weather/state';
 import { sourceDebug } from './weather/source';
 import { lightningDebug, lightningHold, strikeNow } from './weather/lightning';
@@ -111,6 +112,21 @@ export function installOursGraphics(ctx: ClientContext): void {
         /** What the "All upgrades on" button does (the user plays so). */
         allOn: () => {
           store.set(ALL_ON);
+        },
+        /** The Upgrades tab: selects a category (when given) and lists what the open page shows (null when the window is closed). */
+        tab: (category?: string) => {
+          if (category !== undefined && !setUpgradesCategory(category)) return { error: `unknown category ${category}` };
+          const page = upgradesPage();
+          if (!page) return { category: upgradesCategory(), open: false };
+          return {
+            category: upgradesCategory(),
+            open: true,
+            radios: page.header.radios.map((b) => ({ text: b.getTitle(), checked: b.getCheck() === 1, enabled: b.isWindowEnabled() })),
+            buttons: page.header.buttons.map((b) => ({ text: b.getTitle(), visible: b.isVisible() })),
+            rows: page.built.map((b) => ({ id: b.row.id.replace('ours.graphics.', ''), kind: b.row.kind, group: b.row.groupTitle })),
+            contentHeight: page.contentHeight,
+            scroll: page.scrollOffset,
+          };
         },
         /** Region of the next frame before / after our post effects: counts, and (with `show`) both crops magnified on the page. */
         peek: async (region: PeekRegion, show?: { scale?: number; keep?: string }) => {

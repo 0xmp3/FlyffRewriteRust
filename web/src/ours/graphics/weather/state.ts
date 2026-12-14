@@ -11,7 +11,7 @@
 //   lightning  flashes (step 3 of the plan, not built yet)
 //
 // Where the weather comes from: the server's schedule with `[weather] mode = "ours"` (source.ts), else the game's own (upstream's
-// rain / snow kind); the probe `ours.graphics.weather('storm')` forces a preset for tests (this client only). With "Weather: Ours" (key rainLook) off, only the clouds' cover follows
+// rain / snow kind); the probe `ours.graphics.weather('storm')` forces a preset for tests (this client only). With "Living weather" (key rainLook) off, only the clouds' cover follows
 // the game's weather (as before: 0.8 clear, 0.98 rain, 0.9 snow) and every other channel stays 0.
 //
 // Imports only types and the store (import-cycle rule: wind.ts, imported by the model patch, reads this).

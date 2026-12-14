@@ -152,10 +152,18 @@ export class OptionsAdvancedPage extends CodePage {
   #offset = 0;
   #contentHeight = 0;
   #nextId = ID_BASE;
+  /** ours: room kept free above the rows (a subclass's header); the rows and the scroll bar start below it. */
+  readonly #inset: number;
 
-  constructor(ports: () => OptionsPorts) {
+  constructor(ports: () => OptionsPorts, opts: { readonly top?: number } = {}) {
     super();
     this.#ports = ports;
+    this.#inset = opts.top ?? 0; // ours: header room of the Upgrades tab (ours/graphics/tab.ts)
+  }
+
+  /** ours: the height the rows have (the client minus the top inset). */
+  #viewHeight(): number {
+    return rectHeight(this.getClientRect(false)) - this.#inset;
   }
 
   /** The rows the page shows now (tests, the probe). */
@@ -184,7 +192,7 @@ export class OptionsAdvancedPage extends CodePage {
     const client = this.getClientRect(false);
     this.#bar = this.addControl(new ScrollBar(), ID_SCROLL, {
       l: rectWidth(client) - 15,
-      t: 0,
+      t: this.#inset, // ours: below the header
       r: rectWidth(client),
       b: rectHeight(client),
     });
@@ -273,7 +281,7 @@ export class OptionsAdvancedPage extends CodePage {
     this.#clear();
     const { items, height } = layoutAdvanced(rows);
     this.#contentHeight = height;
-    const view = rectHeight(this.getClientRect(false));
+    const view = this.#viewHeight(); // ours: minus the top inset
     const maxOffset = Math.max(0, height - view);
     this.#offset = Math.min(this.#offset, Math.ceil(maxOffset / ROW_PITCH) * ROW_PITCH);
     const bar = this.#bar;
@@ -287,8 +295,9 @@ export class OptionsAdvancedPage extends CodePage {
         bar.setScrollPos(this.#offset / ROW_PITCH);
     }
     for (const it of items) {
-      const top = it.y - this.#offset;
-      if (top < 0 || top + it.height > view) continue; // not built outside the view
+      const rel = it.y - this.#offset;
+      if (rel < 0 || rel + it.height > view) continue; // not built outside the view
+      const top = rel + this.#inset; // ours: below the header
       if (it.kind === 'title') {
         this.#label(
           it.title ?? '',
@@ -337,7 +346,8 @@ export class OptionsAdvancedPage extends CodePage {
         break;
       }
       case 'choice': {
-        this.#label(row.label, MARGIN, top + 2, LABEL_W);
+        const label = this.#label(row.label, MARGIN, top + 2, LABEL_W);
+        if (row.tooltip) label.setToolTip(row.tooltip); // ours: choices and sliders show their tooltip too
         const width = rectWidth(this.getClientRect(false)) - CONTROL_X - MARGIN - 15;
         if (row.style === 'combo' || row.choices.length > 4) {
           const c = this.#make(
@@ -370,7 +380,8 @@ export class OptionsAdvancedPage extends CodePage {
         break;
       }
       case 'slider': {
-        this.#label(row.label, MARGIN, top + 2, LABEL_W);
+        const label = this.#label(row.label, MARGIN, top + 2, LABEL_W);
+        if (row.tooltip) label.setToolTip(row.tooltip); // ours: as for choices
         slot = `adv.${row.id}`;
         const rect: Rect = { l: CONTROL_X, t: top + 3, r: CONTROL_X + SLIDER_W, b: top + 19 };
         this.addCustomCanvas(slot, rect, true);
@@ -446,7 +457,7 @@ export class OptionsAdvancedPage extends CodePage {
   // ---- scrolling ---------------------------------------------------------------------------------------------------------------
 
   #scrollTo(offset: number): void {
-    const view = rectHeight(this.getClientRect(false));
+    const view = this.#viewHeight(); // ours
     const max = Math.max(0, this.#contentHeight - view);
     const next = Math.min(Math.ceil(max / ROW_PITCH) * ROW_PITCH, Math.max(0, offset));
     if (next === this.#offset) return;
@@ -459,7 +470,7 @@ export class OptionsAdvancedPage extends CodePage {
     // the wheel goes to the page under the pointer: three rows per notch, up is negative
     const bar = this.#bar;
     if (!bar?.isVisible()) return;
-    const view = rectHeight(this.getClientRect(false));
+    const view = this.#viewHeight(); // ours
     const last = Math.max(0, Math.ceil((this.#contentHeight - view) / ROW_PITCH));
     bar.setScrollPos(Math.min(last, Math.max(0, bar.getScrollPos() - notches * 3)));
   }

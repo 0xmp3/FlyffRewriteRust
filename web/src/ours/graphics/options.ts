@@ -95,7 +95,9 @@ export function featureControls(): OptionControl[] {
       kind: 'choice',
       id: 'ours.graphics.anisotropy',
       label: T('Angle sharpness'),
-      tooltip: T('Anisotropic filtering above the Graphics setting above (which offers up to 4x).'),
+      tooltip: T(
+        'Sharper ground and walls seen at a slant: anisotropic filtering above the Texture filtering setting of the Advanced tab (which offers up to 4x).',
+      ),
       source: oursSource('anisotropy'),
       choices: [
         { value: 0, label: T('As above') },
@@ -126,7 +128,7 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.alphaToCoverage',
       label: T('Smooth cut-out edges'),
       tooltip: T(
-        'Smooth edges on leaves, hair and fences. Needs Anti-aliasing 4x (Graphics, above).',
+        'Smooth edges on leaves, hair and fences. Needs Anti-aliasing 4x (Advanced tab).',
       ),
       source: oursSource('alphaToCoverage'),
       enabled: (env) => env.store.getState().render.msaa > 0,
@@ -162,11 +164,12 @@ export function featureControls(): OptionControl[] {
       kind: 'slider',
       id: 'ours.graphics.rimLevel',
       label: T('Rim light strength'),
+      tooltip: T('How bright the light along the edges is.'),
       source: oursSource('rimLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().rimLight,
+      visible: () => oursGraphics().stored().rimLight,
       default: 4,
       persist: 'none',
       apply: 'live',
@@ -187,12 +190,13 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'slider',
       id: 'ours.graphics.charShadeLevel',
-      label: T('Character shading depth'),
+      label: T('Shading strength'),
+      tooltip: T('How deep the shade on the far side of characters goes.'),
       source: oursSource('charShadeLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().charShade,
+      visible: () => oursGraphics().stored().charShade,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -214,11 +218,12 @@ export function featureControls(): OptionControl[] {
       kind: 'slider',
       id: 'ours.graphics.metalLevel',
       label: T('Metal glint strength'),
+      tooltip: T('How bright the highlight and sheen on metal are.'),
       source: oursSource('metalLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().metalGlint,
+      visible: () => oursGraphics().stored().metalGlint,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -227,9 +232,9 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'check',
       id: 'ours.graphics.rainLook',
-      label: T('Weather: Ours'),
+      label: T('Living weather'),
       tooltip: T(
-        'Weather that changes the whole world: heavy dark clouds, a dim sun and grey fog in rain, stronger wind, dense rain streaks slanted by the wind and lit by the hour.',
+        "Weather that changes the whole world: heavy dark clouds, a dim sun and grey fog in rain, stronger wind, dense rain streaks slanted by the wind and lit by the hour, lightning and thunder in storms. (The Video tab's Weather switch is the game's own rain and snow.)",
       ),
       source: oursSource('rainLook'),
       default: false,
@@ -240,11 +245,12 @@ export function featureControls(): OptionControl[] {
       kind: 'slider',
       id: 'ours.graphics.rainLevel',
       label: T('Rain density'),
+      tooltip: T('How many rain streaks fall.'),
       source: oursSource('rainLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().rainLook,
+      visible: () => oursGraphics().stored().rainLook,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -254,7 +260,7 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.wetGround',
       label: T('Wet ground and puddles'),
       tooltip: T(
-        'Rain makes the ground and buildings darker and glossy, puddles gather on flat ground with ripples while it rains, and everything dries slowly after. Needs Rain: Ours.',
+        'Rain makes the ground and buildings darker and glossy, puddles gather on flat ground with ripples while it rains, and everything dries slowly after. Needs Living weather.',
       ),
       source: oursSource('wetGround'),
       default: false,
@@ -278,11 +284,12 @@ export function featureControls(): OptionControl[] {
       kind: 'slider',
       id: 'ours.graphics.skyLevel',
       label: T('Sky lighting strength'),
+      tooltip: T('How strongly the sky colours the shade.'),
       source: oursSource('skyLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().skyLight,
+      visible: () => oursGraphics().stored().skyLight,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -319,11 +326,12 @@ export function featureControls(): OptionControl[] {
       kind: 'slider',
       id: 'ours.graphics.sunLevel',
       label: T('Shadow darkness'),
+      tooltip: T('How dark the shadows of Shadows from everything are.'),
       source: oursSource('sunLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().sunShadows,
+      visible: () => oursGraphics().stored().sunShadows,
       default: 7,
       persist: 'none',
       apply: 'live',
@@ -352,7 +360,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
-      enabled: () => oursGraphics().stored().oneSun,
+      visible: () => oursGraphics().stored().oneSun,
       default: 6,
       persist: 'none',
       apply: 'live',
@@ -547,6 +555,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().outlineMode > 0,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -571,6 +580,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().windSway,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -597,6 +607,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().grassTest,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -606,13 +617,14 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.grassStyle',
       label: T('Grass style'),
       tooltip: T(
-        "Blades: fine grass grown by the game. Game clumps: the game's own grass clumps, like the ones around the Flaris trees.",
+        "Blades: fine grass grown by the game. Clumps: the game's own grass clumps, like the ones around the Flaris trees.",
       ),
       source: oursSource('grassStyle'),
       choices: [
         { value: 0, label: T('Blades') },
-        { value: 1, label: T('Game clumps') },
+        { value: 1, label: T('Clumps') },
       ],
+      visible: () => oursGraphics().stored().grassTest,
       style: 'radios',
       default: 0,
       persist: 'none',
@@ -657,7 +669,7 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'check',
       id: 'ours.graphics.cameraSpan',
-      label: T('Smooth camera at low frame rates'),
+      label: T('Smooth camera at low fps'),
       tooltip: T(
         'Below 60 frames per second the camera and the characters move in step, so walking does not wobble.',
       ),
@@ -706,16 +718,20 @@ export function featureControls(): OptionControl[] {
       apply: 'live',
     },
     {
-      kind: 'slider',
+      kind: 'choice',
       id: 'ours.graphics.waterReflect',
       label: T('Water reflections'),
       tooltip: T(
-        'Mirror the world in the water: 0 off, 1 low, 2 high. Drawn only while water is in view.',
+        'Mirror the world in the water, at low or high resolution. Drawn only while water is in view.',
       ),
       source: oursSource('waterReflect'),
-      steps: 2,
-      toValue: (step) => step,
-      toStep: (value) => Math.min(2, value),
+      choices: [
+        { value: 0, label: T('Off') },
+        { value: 1, label: T('Low') },
+        { value: 2, label: T('High') },
+      ],
+      style: 'radios',
+      visible: () => oursGraphics().stored().betterWater,
       default: 0,
       persist: 'none',
       apply: 'live',
@@ -773,12 +789,12 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.cloudSea',
       label: T('Cloud sea'),
       tooltip: T(
-        "Game: the two flat cloud layers around the continents. Ours: a sea of real clouds filling the void, lapping at the cliffs, lit by the sun and moon.",
+        "Classic: the game's two flat cloud layers around the continents. New: a sea of real clouds filling the void, lapping at the cliffs, lit by the sun and moon.",
       ),
       source: oursSource('cloudSea'),
       choices: [
-        { value: 0, label: T('Game') },
-        { value: 1, label: T('Ours') },
+        { value: 0, label: T('Classic') },
+        { value: 1, label: T('New') },
       ],
       style: 'radios',
       default: 0,
@@ -790,12 +806,12 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.nightSky',
       label: T('Night sky'),
       tooltip: T(
-        "Painted: the game's own night painting. Ours: a night sky drawn sharp at any resolution, with stars, a galaxy and a shining moon.",
+        "Classic: the game's own night painting. New: a night sky drawn sharp at any resolution, with stars, a galaxy and a shining moon.",
       ),
       source: oursSource('nightSky'),
       choices: [
-        { value: 0, label: T('Painted') },
-        { value: 1, label: T('Ours') },
+        { value: 0, label: T('Classic') },
+        { value: 1, label: T('New') },
       ],
       style: 'radios',
       default: 0,
@@ -824,6 +840,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().effectLight,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -848,6 +865,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().bloom,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -874,6 +892,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().colourGrade,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -894,12 +913,13 @@ export function featureControls(): OptionControl[] {
     {
       kind: 'slider',
       id: 'ours.graphics.aoLevel',
-      label: T('Ambient occlusion strength'),
+      label: T('Occlusion strength'),
       tooltip: T('How dark the occluded places get.'),
       source: oursSource('aoLevel'),
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().ambientOcclusion,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -926,6 +946,7 @@ export function featureControls(): OptionControl[] {
       steps: 10,
       toValue: (step) => step,
       toStep: (value) => value,
+      visible: () => oursGraphics().stored().pointLights,
       default: 5,
       persist: 'none',
       apply: 'live',
@@ -954,10 +975,9 @@ function controls(): OptionControl[] {
       kind: 'text',
       id: 'ours.graphics.about',
       label: T('About'),
-      text: () =>
-        allowed()
-          ? 'Additions on top of the game, each one off until you turn it on.'
-          : 'Turned off on this server (admin: Play settings, graphics.upgrades).',
+      text: () => 'Turned off on this server (admin: Play settings, graphics.upgrades).',
+      // the tab's header says the rest; this line only explains an empty tab
+      visible: () => !allowed(),
       persist: 'none',
       apply: 'live',
     },
@@ -984,68 +1004,137 @@ function controls(): OptionControl[] {
       apply: 'live',
     },
   ];
-  const rows = featureControls().map((c) => ({ ...c, visible: allowed }));
+  // the gate hides every feature row; a row's own `visible` (a slider under its switch) applies on top
+  const rows = featureControls().map(
+    (c): OptionControl => ({
+      ...c,
+      visible: (env) => allowed() && (c.visible ? c.visible(env) : true),
+    }),
+  );
   return [...head, ...rows];
 }
 
-/** The sections of our Upgrades tab: which control goes where (by its id after `ours.graphics.`), in order. */
-const SECTIONS: readonly {
+/** A section of a category: a title and its controls (by id after `ours.graphics.`), in display order. */
+export interface UpgradeSection {
   readonly id: string;
   readonly title: string;
   readonly ids: readonly string[];
-}[] = [
+}
+
+/** A category of the Upgrades tab: one radio in the tab's header, the page shows only its sections. */
+export interface UpgradeCategory {
+  readonly id: string;
+  readonly label: string;
+  readonly tooltip: string;
+  readonly sections: readonly UpgradeSection[];
+}
+
+/**
+ * The categories of our Upgrades tab (notes/options-reorg.md, 2026-12-15). Inside a section: choices first (a row each), then the
+ * switches (two per line, paired by topic), then the sliders of those switches (each shown only while its switch is on).
+ */
+export const CATEGORIES: readonly UpgradeCategory[] = [
   {
-    id: 'sharpness',
-    title: 'Sharpness',
-    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade', 'moverFade', 'viewDistance', 'viewHeight', 'sharpText'],
-  },
-  {
-    id: 'light',
-    title: 'Light',
-    ids: [
-      'oneSun',
-      'moonLevel',
-      'nightDark',
-      'pixelLight',
-      'bakedLevel',
-      'pointLights',
-      'pointLevel',
-      'colourGrade',
-      'gradeLevel',
-      'bloom',
-      'bloomLevel',
-      'smoothSun',
-      'rimLight',
-      'rimLevel',
-      'charShade',
-      'charShadeLevel',
-      'metalGlint',
-      'metalLevel',
-      'skyLight',
-      'skyLevel',
+    id: 'detail',
+    label: 'Detail',
+    tooltip: 'How far the world is drawn, and how sharp.',
+    sections: [
+      {
+        id: 'distance',
+        title: 'Distance',
+        ids: ['viewDistance', 'objectRange', 'modelDetail', 'viewHeight', 'rangeFade', 'moverFade'],
+      },
+      {
+        id: 'sharpness',
+        title: 'Sharpness',
+        ids: ['anisotropy', 'trilinear', 'fxaa', 'alphaToCoverage', 'groundDetail', 'sharpText'],
+      },
     ],
   },
   {
-    id: 'shadows',
-    title: 'Shadows',
-    ids: ['sunShadows', 'sunLevel', 'softShadows', 'ambientOcclusion', 'aoLevel'],
+    id: 'light',
+    label: 'Light',
+    tooltip: 'The sun, the moon, shadows and lamps.',
+    sections: [
+      {
+        id: 'sun',
+        title: 'Sun and moon',
+        ids: ['oneSun', 'smoothSun', 'skyLight', 'moonLevel', 'skyLevel', 'nightDark'],
+      },
+      {
+        id: 'shadows',
+        title: 'Shadows',
+        ids: ['sunShadows', 'softShadows', 'ambientOcclusion', 'sunLevel', 'aoLevel'],
+      },
+      {
+        id: 'ground',
+        title: 'Ground and lamps',
+        ids: ['pixelLight', 'pointLights', 'bakedLevel', 'pointLevel'],
+      },
+    ],
   },
   {
-    id: 'effects',
-    title: 'Effects',
-    ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
+    id: 'sky',
+    label: 'Sky',
+    tooltip: 'Clouds, the night sky and the weather.',
+    sections: [
+      {
+        id: 'sky',
+        title: 'Sky',
+        ids: ['skyClouds', 'skyBackdrop', 'nightSky', 'cloudSea', 'cloudShadows'],
+      },
+      { id: 'weather', title: 'Weather', ids: ['rainLook', 'wetGround', 'rainLevel'] },
+    ],
   },
-  { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
-  { id: 'sky', title: 'Sky', ids: ['skyClouds', 'cloudShadows', 'cloudSea', 'skyBackdrop', 'nightSky'] },
-  { id: 'weather', title: 'Weather', ids: ['rainLook', 'rainLevel', 'wetGround'] },
-  { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
   {
-    id: 'nature',
-    title: 'Nature',
-    ids: ['windSway', 'windLevel', 'grassTest', 'grassStyle', 'grassHeight'],
+    id: 'world',
+    label: 'World',
+    tooltip: 'Water, plants and the effects in the world.',
+    sections: [
+      { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
+      {
+        id: 'nature',
+        title: 'Nature',
+        ids: ['windSway', 'grassTest', 'windLevel', 'grassStyle', 'grassHeight'],
+      },
+      {
+        id: 'effects',
+        title: 'Effects',
+        ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
+      },
+    ],
   },
-  { id: 'frames', title: 'Frame rate', ids: ['frameCap', 'evenPacing', 'cameraSpan'] },
+  {
+    id: 'look',
+    label: 'Look',
+    tooltip: 'How characters, colours and edges look.',
+    sections: [
+      {
+        id: 'characters',
+        title: 'Characters',
+        ids: ['charShade', 'rimLight', 'metalGlint', 'charShadeLevel', 'rimLevel', 'metalLevel'],
+      },
+      {
+        id: 'colour',
+        title: 'Colour and outlines',
+        ids: ['outlineMode', 'colourGrade', 'bloom', 'gradeLevel', 'bloomLevel', 'outlineWidth'],
+      },
+    ],
+  },
+  {
+    id: 'frames',
+    label: 'Frame rate',
+    tooltip: 'Frame rate limit and smooth motion.',
+    sections: [
+      { id: 'frames', title: 'Frame rate', ids: ['frameCap', 'evenPacing', 'cameraSpan'] },
+    ],
+  },
 ];
+
+/** The option group id of a section (`ours.graphics.<category>.<section>`). */
+export function sectionGroupId(category: string, section: string): string {
+  return `${GROUP_ID}.${category}.${section}`;
+}
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */
 export function registerOursGraphicsOptions(ctx: ClientContext): () => void {
@@ -1061,18 +1150,22 @@ export function registerOursGraphicsOptions(ctx: ClientContext): () => void {
       controls: head,
     }),
   ];
-  SECTIONS.forEach((sec, i) => {
-    const controls = sec.ids.flatMap((k) => byId.get(k) ?? []);
-    offs.push(
-      registerOptionGroup(ctx, {
-        id: `${GROUP_ID}.${sec.id}`,
-        tab: 'advanced',
-        order: 15.1 + i / 10,
-        title: T(sec.title),
-        controls,
-      }),
-    );
-  });
+  let n = 0;
+  for (const cat of CATEGORIES) {
+    for (const sec of cat.sections) {
+      const controls = sec.ids.flatMap((k) => byId.get(k) ?? []);
+      n += 1;
+      offs.push(
+        registerOptionGroup(ctx, {
+          id: sectionGroupId(cat.id, sec.id),
+          tab: 'advanced',
+          order: 15 + n / 100,
+          title: T(sec.title),
+          controls,
+        }),
+      );
+    }
+  }
   return () => {
     for (const off of offs) off();
   };
