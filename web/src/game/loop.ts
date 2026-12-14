@@ -14,6 +14,7 @@ import type { Unsubscribe } from '../platform/visibility';
 import { FrameTimeRing, SectionTimes, SlidingSum } from './frameStats';
 import type { LoopPorts, SimFrameResult } from './ports';
 import type { TickSystems } from './tickSystems';
+import { oursSimClock } from '../ours/sync/simClock'; // ours: the sim clock fix
 
 export { FRAME_MS };
 
@@ -237,6 +238,18 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
 
     // 0. due and alpha
     const target = clientFrameAt(nowMs);
+    // ours: a new sim counts from 0, the skew carries the frames before it (ours/sync/simClock.ts)
+    const oursClock = oursSimClock(ports.sim, target);
+    if (oursClock) {
+      initialised = true;
+      simFrame = oursClock.simFrame;
+      frameSkew = oursClock.frameSkew;
+      try {
+        ports.sim.setFrameSkew(frameSkew);
+      } catch (error) {
+        fail('skew', error);
+      }
+    }
     if (!initialised) {
       initialised = true;
       simFrame = target;
