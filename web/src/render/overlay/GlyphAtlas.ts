@@ -6,6 +6,9 @@
 // kerning: `GetTextExtent`), the fixed Verdana line cells, and the 2 px outline made of eight copies of the string in
 // a fixed order and colour, drawn BEFORE the text (`CD3DFont::DrawText`, d3dfont.cpp:333-356).
 
+// ours: Sharp text (ours/graphics/sharpText.ts)
+import { sharpTextOn, strokeOutline } from '../../ours/graphics/sharpText';
+
 /** The two slots of the overlay (`FontWorld` and `m_pFontText`). */
 export type OverlayFontKey = 'world' | 'text';
 
@@ -200,8 +203,14 @@ export function drawOutlinedText(
   ctx.textBaseline = 'top';
   if (font.outline > 0) {
     const a = (argb >>> 24) & 255;
-    ctx.fillStyle = `rgba(${String(OUTLINE_RGB[0])},${String(OUTLINE_RGB[1])},${String(OUTLINE_RGB[2])},${(a / 255).toFixed(3)})`;
-    for (const [dx, dy] of outlineOffsets(font.outline)) ctx.fillText(text, x + dx, y + dy);
+    const rgba = `rgba(${String(OUTLINE_RGB[0])},${String(OUTLINE_RGB[1])},${String(OUTLINE_RGB[2])},${(a / 255).toFixed(3)})`;
+    // ours: Sharp text strokes one continuous outline instead of the eight copies
+    if ('strokeText' in ctx && sharpTextOn())
+      strokeOutline(ctx as unknown as CanvasRenderingContext2D, text, x, y, font.outline, rgba);
+    else {
+      ctx.fillStyle = rgba;
+      for (const [dx, dy] of outlineOffsets(font.outline)) ctx.fillText(text, x + dx, y + dy);
+    }
   }
   ctx.fillStyle = argbCss(argb);
   ctx.fillText(text, x, y);

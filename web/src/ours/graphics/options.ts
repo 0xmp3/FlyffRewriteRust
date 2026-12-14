@@ -379,6 +379,19 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- sharpText.ts
+    {
+      kind: 'check',
+      id: 'ours.graphics.sharpText',
+      label: T('Sharp text'),
+      tooltip: T(
+        'Outlined text (names over heads, window titles and numbers) gets one smooth outline instead of eight offset copies, which break into ghost edges when the screen or UI is scaled.',
+      ),
+      source: oursSource('sharpText'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- viewDistance.ts
     {
       kind: 'choice',
@@ -888,7 +901,7 @@ const SECTIONS: readonly {
   {
     id: 'sharpness',
     title: 'Sharpness',
-    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade', 'moverFade', 'viewDistance', 'viewHeight'],
+    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail', 'objectRange', 'rangeFade', 'moverFade', 'viewDistance', 'viewHeight', 'sharpText'],
   },
   {
     id: 'light',

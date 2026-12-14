@@ -31,6 +31,11 @@ const VIEWPORT = (() => {
   const m = /^(\d+)x(\d+)$/.exec(process.env.FLYFF_AGENT_VIEWPORT ?? '');
   return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 1280, height: 800 };
 })();
+// FLYFF_AGENT_DPR=1.5 emulates a high-DPI screen (Windows 150 % on a 4K monitor): the viewport stays in CSS px, shots come out DPR times larger
+const DPR = (() => {
+  const v = Number(process.env.FLYFF_AGENT_DPR ?? 1);
+  return Number.isFinite(v) && v > 0 ? v : 1;
+})();
 /**
  * The harness's own account (`user:` / `password:` lines in `.dev/<file>`). Never the user's: `agent-account.txt` is the account the user plays
  * on (RepackVee), and a second login kicks the first. `gfx-account.txt` is the test account `gfxtest` (made 2026-12-14 with the user's OK).
@@ -139,7 +144,7 @@ async function serve() {
 
   async function openPage() {
     if (context) await context.close().catch(() => {});
-    context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+    context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DPR });
     page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.setDefaultNavigationTimeout(30_000);
@@ -406,7 +411,7 @@ async function serve() {
       const account = /user:\s*(\S+)/.exec(txt)?.[1];
       const password = /password:\s*(\S+)/.exec(txt)?.[1];
       if (second) await second.context.close().catch(() => {});
-      const ctx2 = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: 1 });
+      const ctx2 = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DPR });
       const page2 = await ctx2.newPage();
       page2.setDefaultTimeout(8000);
       page2.setDefaultNavigationTimeout(30_000);

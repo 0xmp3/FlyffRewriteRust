@@ -6,6 +6,7 @@
 
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { argbCss, outlineOffsets } from '../../../render/overlay/GlyphAtlas';
+import { sharpOutline } from '../../../ours/graphics/sharpText'; // ours
 import { GaugeBar } from '../../../ui/controls/GaugeView';
 import { useSprite } from '../../../ui/controls/useSprite';
 import { MISSING } from '../../../ui/skin/images';
@@ -61,9 +62,14 @@ export function sameModel(a: TargetFrameModel | null, b: TargetFrameModel | null
 }
 
 function outline(rgb: string): string {
-  return outlineOffsets(1)
-    .map(([dx, dy]) => `${String(dx)}px ${String(dy)}px 0 ${rgb}`)
-    .join(',');
+  // ours: Sharp text (ours/graphics/sharpText.ts)
+  return sharpOutline(
+    1,
+    rgb,
+    outlineOffsets(1)
+      .map(([dx, dy]) => `${String(dx)}px ${String(dy)}px 0 ${rgb}`)
+      .join(','),
+  );
 }
 
 function textStyle(t: FrameText): CSSProperties {

@@ -109,6 +109,8 @@ export const FIELDS = {
   rangeFade: { default: false, check: isBool },
   // moverFade.ts: monsters and characters new to the client fade in instead of appearing at once
   moverFade: { default: false, check: isBool },
+  // sharpText.ts: continuous text outlines (names, window numbers) instead of eight offset copies that fall apart above 1x
+  sharpText: { default: false, check: isBool },
   // viewDistance.ts: 0 game (upstream's 512 m), 1 far, 2 max; and fog / props / terrain growing with the camera's height
   viewDistance: { default: 0, check: isLevel },
   viewHeight: { default: false, check: isBool },

@@ -6,6 +6,7 @@
 
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { argbCss, outlineOffsets } from '../../render/overlay/GlyphAtlas';
+import { sharpOutline } from '../../ours/graphics/sharpText'; // ours
 import { parseMarkup } from '../../ui/text/markup';
 import { Captions } from './captions';
 import type { HudState } from './hud';
@@ -16,9 +17,14 @@ const CENTRE_PITCH = 16;
 const CENTRE_CELL = 19;
 
 function outline(px: number, rgb: string): string {
-  return outlineOffsets(px)
-    .map(([dx, dy]) => `${String(dx)}px ${String(dy)}px 0 ${rgb}`)
-    .join(',');
+  // ours: Sharp text (ours/graphics/sharpText.ts)
+  return sharpOutline(
+    px,
+    rgb,
+    outlineOffsets(px)
+      .map(([dx, dy]) => `${String(dx)}px ${String(dy)}px 0 ${rgb}`)
+      .join(','),
+  );
 }
 
 /**

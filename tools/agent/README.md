@@ -73,6 +73,9 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `serverlog [N] [--grep re]` | Tail of `.dev-server.log` |
 | `scenario <name> [args]` / `scenarios` | Runs `scenarios/<name>.mjs`; pass/fail with steps, screenshot on failure. Each step is also appended to `.dev/agent/scenario.log` as it happens (`Get-Content .dev/agent/scenario.log -Wait` to follow a long run: the daemon answers nothing else while a scenario runs) |
 
+Screen setup: `FLYFF_AGENT_VIEWPORT=2560x1300` (CSS px) and `FLYFF_AGENT_DPR=1.5` (Windows 150 % on a 4K monitor, the user's setup) in the
+environment of the FIRST call (the daemon keeps them; `stop` to change). Shots come out DPR times larger.
+
 On Git Bash, a leading `/` in an argument is rewritten into a Windows path: use `gm`, not `chat /…`.
 
 ## Scenarios

@@ -8,6 +8,8 @@
 
 import type { CSSProperties } from 'react';
 import { Observable } from '../wnd/observable';
+// ours: Sharp text wraps the outline so it can switch live (ours/graphics/sharpText.ts)
+import { sharpOutline } from '../../ours/graphics/sharpText';
 
 /** The one family-name constant of the bundled fallback font (also awaited by the boot, Plan/40 §3.1 B1c). */
 export const FALLBACK_FONT_FAMILY = 'Flyff DejaVu Sans';
@@ -103,7 +105,12 @@ export function outlineShadow(outlinePx: number, color: string): string {
     [0, o],
     [o, o],
   ];
-  return offsets.map(([x, y]) => `${String(x)}px ${String(y)}px 0 ${color}`).join(', ');
+  // ours: sharpOutline returns upstream's string as the fallback of a variable Sharp text defines
+  return sharpOutline(
+    o,
+    color,
+    offsets.map(([x, y]) => `${String(x)}px ${String(y)}px 0 ${color}`).join(', '),
+  );
 }
 
 /** Faux bold of statics and group boxes (drawn at x and x + 1). */
