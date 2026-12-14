@@ -114,6 +114,21 @@ pub fn get_text(addr: SocketAddr, path: &str) -> Result<(u16, String), BotError>
     http_raw(addr, "GET", path, None)
 }
 
+/// `POST <path>` with a JSON body and an `Idempotency-Key` header (the admin routes marked `.idem()`).
+pub fn post_json_idem(
+    addr: SocketAddr,
+    path: &str,
+    body: &serde_json::Value,
+    key: &str,
+) -> Result<(u16, serde_json::Value), BotError> {
+    let header = format!("Idempotency-Key: {key}\r\n");
+    let (status, text) = http_raw_with(addr, "POST", path, Some(body), &header)?;
+    Ok((
+        status,
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+    ))
+}
+
 fn http_json(
     addr: SocketAddr,
     method: &str,
@@ -131,13 +146,24 @@ fn http_raw(
     path: &str,
     body: Option<&serde_json::Value>,
 ) -> Result<(u16, String), BotError> {
+    http_raw_with(addr, method, path, body, "")
+}
+
+/// `http_raw` with extra header lines (each ending in CRLF).
+fn http_raw_with(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+    extra: &str,
+) -> Result<(u16, String), BotError> {
     let payload = body.map(ToString::to_string).unwrap_or_default();
     let mut s = TcpStream::connect(addr).map_err(|e| BotError::Http(format!("connect: {e}")))?;
     s.set_read_timeout(Some(Duration::from_secs(30)))
         .map_err(|e| BotError::Http(e.to_string()))?;
     let req = format!(
         "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nAccept: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+         {extra}Content-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         payload.len()
     );
     s.write_all(req.as_bytes())

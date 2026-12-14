@@ -25,6 +25,7 @@ use std::collections::BTreeMap;
 pub const OURS_KEYS: &[(&str, &[&str])] = &[
     ("base.check", &["vs22", "off"]),
     ("graphics.upgrades", crate::ours::client::GRAPHICS_UPGRADES),
+    ("view.range", crate::ours::view::RANGE_NAMES),
 ];
 
 /// Mounts the routes.

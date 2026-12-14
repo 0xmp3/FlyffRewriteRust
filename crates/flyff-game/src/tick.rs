@@ -559,6 +559,7 @@ impl Game {
             Some(c) => Worlds::start(c, &data, &init.world.ticket_layers, &event_flags, &mut rng),
             None => Worlds::default(),
         };
+        worlds.ours_widen_view(init.world.ours_view_extra); // ours: [view] range
         worlds.seasons = init.world.seasons;
         // 15 §15.1: the respawn lines of every world folder (the RANK_GUARD rule reads the startup `events.pk`)
         worlds.init_respawn(

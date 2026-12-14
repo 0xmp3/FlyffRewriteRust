@@ -105,6 +105,8 @@ pub struct WorldInit {
     pub seasons: SeasonTable,
     /// The `FLYK` ctrl collision models (`ServerDerived.ctrl_models`, 24 §10.8); `None` = no ctrl collides.
     pub ctrl_models: Option<Arc<flyff_sim::collision::CtrlModelSet>>,
+    /// ours: extra cells around every link window (`[view] range` of `<home>/ours.toml`; 0 = the original's).
+    pub ours_view_extra: i32,
 }
 
 impl std::fmt::Debug for WorldInit {
@@ -243,6 +245,17 @@ impl Worlds {
             }
         }
         w
+    }
+
+    /// ours: widens the link window of every world and layer (and of layers made later) by `extra` cells:
+    /// who sees whom, the AI's wake-up, broadcasts. Called once at start, before any player joins.
+    pub fn ours_widen_view(&mut self, extra: i32) {
+        for w in self.worlds.values_mut() {
+            w.geom.radius += extra;
+            for l in w.layers.values_mut() {
+                l.grid.ours_widen(extra);
+            }
+        }
     }
 
     /// Installs the `FLYK` ctrl models: every layer's colliders pose their ctrls with them (colliders already

@@ -347,6 +347,11 @@ impl Grid {
             })
     }
 
+    /// ours: widens the window by `extra` cells (`[view] range`, `flyff-server/src/ours/view.rs`); before any player joins.
+    pub fn ours_widen(&mut self, extra: i32) {
+        self.geom.radius += extra;
+    }
+
     /// The window of `c` (15 §6.1).
     pub fn window(&self, c: CellIdx) -> CellRect {
         window(&self.geom, c)
