@@ -545,7 +545,7 @@ export class TextureCache {
       }
     }
     // ours: trilinear in place (ours/graphics/filtering.ts)
-    if (!entry.sfx)
+    if (!entry.sfx && entry.plan)
       entry.plan = refreshPlanMinFilter(this.deps.renderer, entry.gl, entry.preset, entry.plan);
     if (this.levelsNow(entry, plan) !== plan.levels.length) {
       this.reload(entry);

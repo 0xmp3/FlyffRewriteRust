@@ -6,6 +6,7 @@
 // The audio facade comes from installOursGraphics (index.ts): `setThunderAudio(ctx.audio)`.
 
 import type { Audio } from '../../../audio';
+import type { AudioApi } from '../../../game/ports';
 import { soundFilePath } from '../../../audio/tables';
 
 /** The game's sounds used (Resource/Sound). */
@@ -23,12 +24,13 @@ export function oursAudio(): Audio | null {
   return audio;
 }
 
-export function setThunderAudio(a: Audio): void {
-  audio = a;
+export function setThunderAudio(a: AudioApi): void {
+  // the context types its audio by the narrow facade; the page's real one is the full `Audio` (engine, cache), a stand-in is not
+  audio = 'engine' in a && 'cache' in a ? (a as unknown as Audio) : null;
   // warm the buffers so the first thunder is not late (they load on demand otherwise)
   for (const f of FILES) {
     const p = soundFilePath(f);
-    if (p) void a.cache?.get(p, 'prefetch');
+    if (p) void audio?.cache?.get(p, 'prefetch');
   }
 }
 
