@@ -56,10 +56,13 @@ export const DRIFT = 6;
 /** Per quality mode (1 Low, 2 Medium, 3 High): the target's share of the frame's width, march steps, light steps, detail. */
 export const MODES = {
   1: { scale: 0.25, steps: 0, light: 0, detail: 0, blur: 1 },
-  2: { scale: 0.25, steps: MEDIUM_STEPS, light: 3, detail: 0, blur: 1 },
+  2: { scale: 0.25, steps: MEDIUM_STEPS, light: 3, detail: 0, blur: 0 },
   3: { scale: 0.34, steps: HIGH_STEPS, light: 4, detail: 1, blur: 0 },
 } as const;
 export type CloudMode = keyof typeof MODES;
+
+/** The colour a dusk light leans to (pink-gold, luminance about 1). */
+const DUSK: readonly [number, number, number] = [1.35, 0.88, 0.72];
 
 /** More cloud in bad weather. */
 export function coverageFor(weather: string): number {
@@ -92,6 +95,12 @@ uniform int uLightSteps;
 uniform float uDetail;
 // test knobs (cloudTune): cover add, density x, extinction x, light x
 uniform vec4 uTune;
+// temporal accumulation (Medium / High): last frame's clouds, its view-projection, how far the wind moved since
+uniform sampler2D uHistory;
+uniform mat4 uPrevViewProj;
+uniform vec2 uWindDelta;
+uniform float uHistOn;
+uniform float uFrame;
 layout(location = 0) out highp vec4 fragColor;
 
 const float BASE = ${BASE.toFixed(1)};
@@ -158,10 +167,12 @@ void main() {
   float cosT = dot(dir, uSunDir);
   float phase = mix(hg(cosT, 0.55), hg(cosT, -0.2), 0.35) * 12.566;
   vec3 ambTop = (uAmb * 0.6 + uFog * 0.5) * 1.15;
-  vec3 ambBottom = (uAmb * 0.7 + uFog * 0.2) * 0.95;
+  vec3 ambBottom = (uAmb * 0.75 + uFog * 0.35) * 1.0;
   vec3 col = vec3(0.0);
   float trans = 1.0;
   float tFirst;
+  float tw = 0.0;
+  float tws = 0.0;
 
   if (uSteps == 0) {
     // Low: one sheet
@@ -190,7 +201,7 @@ void main() {
     float len = min(t1 - t0, 2600.0);
     float stepLen = len / float(uSteps);
     float tEnd = t0 + len;
-    float t = t0 + stepLen * ign(gl_FragCoord.xy);
+    float t = t0 + stepLen * fract(ign(gl_FragCoord.xy) + uFrame * 0.618034);
     float lstep = 70.0;
     for (int i = 0; i < 64; i++) {
       if (i >= uSteps || trans < 0.03 || t > tEnd) break;
@@ -207,24 +218,41 @@ void main() {
         }
         ld *= lstep;
         // Beer with a softer second lobe (light that scattered many times reaches deep inside)
-        float beer = max(exp(-ld * SIGMA), 0.3 * exp(-ld * SIGMA * 0.25));
+        float beer = max(exp(-ld * SIGMA), 0.5 * exp(-ld * SIGMA * 0.2));
         float powder = 1.0 - exp(-ld * SIGMA * 2.0 - d * 0.6);
         float h = clamp((p.y - BASE) / (TOP - BASE), 0.0, 1.0);
         vec3 s = uSunCol * beer * mix(1.0, powder, 0.5) * phase + mix(ambBottom, ambTop, h);
         float a = exp(-d * SIGMA * stepLen);
         col += trans * (1.0 - a) * s;
+        tw += t * trans * (1.0 - a);
+        tws += trans * (1.0 - a);
         trans *= a;
       }
       t += stepLen;
     }
   }
   col *= uTune.w;
+  // soft clip, hue kept: a bright sunset does not burn the clouds to flat yellow
+  float peak = max(col.r, max(col.g, col.b));
+  col *= 1.2 / (1.0 + 0.25 * peak);
   float alpha = 1.0 - trans;
   // haze: far clouds melt into the horizon (the fog colour, as upstream's sky)
   float haze = 1.0 - exp(-max(tFirst, 0.0) / 7000.0);
   col = mix(col, uFog * alpha, haze * 0.85);
   float fade = up * exp(-max(tFirst, 0.0) / 16000.0);
-  fragColor = vec4(col, alpha) * fade;
+  vec4 now = vec4(col, alpha) * fade;
+  if (uHistOn > 0.5) {
+    // reproject: the point the clouds of this pixel sit at, moved back by the wind, in last frame's view
+    float tr = tws > 0.001 ? tw / tws : tFirst;
+    vec3 P = uCam + dir * tr + vec3(uWindDelta.x, 0.0, uWindDelta.y);
+    vec4 c = uPrevViewProj * vec4(P, 1.0);
+    vec2 puv = c.xy / c.w * 0.5 + 0.5;
+    if (c.w > 0.0 && all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) {
+      vec4 hist = texture(uHistory, puv);
+      now = mix(hist, now, 0.12);
+    }
+  }
+  fragColor = now;
 }
 `;
 
@@ -263,6 +291,11 @@ const cloudUniforms = {
   uLightSteps: { value: 0 },
   uDetail: { value: 0 },
   uTune: { value: new Vector4(0, 1, 1, 1) },
+  uHistory: { value: null as Texture | null },
+  uPrevViewProj: { value: new Matrix4() },
+  uWindDelta: { value: new Vector2() },
+  uHistOn: { value: 0 },
+  uFrame: { value: 0 },
 };
 
 const compositeUniforms = {
@@ -273,7 +306,15 @@ const compositeUniforms = {
 };
 
 class SkyClouds {
-  private target: WebGLRenderTarget | null = null;
+  /** Two targets: this frame's clouds and last frame's (the history), swapped every frame. */
+  private targets: WebGLRenderTarget[] = [];
+  private flip = 0;
+  private histValid = false;
+  private histMode = 0;
+  private readonly prevViewProj = new Matrix4();
+  private readonly prevCam = new Vector3();
+  private readonly prevWind = new Vector2();
+  private frame = 0;
   private cloudScene: Scene | null = null;
   private compositeScene: Scene | null = null;
   private readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -335,19 +376,25 @@ class SkyClouds {
     const r = ctx.device.renderer;
     const w = Math.max(1, Math.round(ctx.device.bufferWidth * spec.scale));
     const h = Math.max(1, Math.round(ctx.device.bufferHeight * spec.scale));
-    if (!this.target) {
-      this.target = new WebGLRenderTarget(w, h, {
-        format: RGBAFormat,
-        type: HalfFloatType,
-        depthBuffer: false,
-        stencilBuffer: false,
-        minFilter: LinearFilter,
-        magFilter: LinearFilter,
-        generateMipmaps: false,
-      });
-    } else if (this.target.width !== w || this.target.height !== h) {
-      this.target.setSize(w, h);
+    if (this.targets.length === 0) {
+      const mk = (): WebGLRenderTarget =>
+        new WebGLRenderTarget(w, h, {
+          format: RGBAFormat,
+          type: HalfFloatType,
+          depthBuffer: false,
+          stencilBuffer: false,
+          minFilter: LinearFilter,
+          magFilter: LinearFilter,
+          generateMipmaps: false,
+        });
+      this.targets = [mk(), mk()];
+      this.histValid = false;
+    } else if (this.targets[0]?.width !== w || this.targets[0].height !== h) {
+      for (const t of this.targets) t.setSize(w, h);
+      this.histValid = false;
     }
+    if (this.histMode !== mode) this.histValid = false;
+    this.histMode = mode;
     this.size = [w, h];
 
     // the frame's uniforms
@@ -372,10 +419,21 @@ class SkyClouds {
     // band, the measured colours of skyLight.ts)
     const sc = skyColor({ layers });
     const k = 0.8 * lift;
-    u.uSunCol.value.set(e.dif[0] * k, e.dif[1] * k, e.dif[2] * k);
+    // dusk: the light table is still white at 18:00 while the painting is already pink; lean the light toward the sunset's colour by
+    // the sunset layer's weight, less the more colour the frame light already has (19:00 is orange by itself)
+    const sunset = layers.reduce((acc, l) => acc + (l.kind === 'sunset' ? l.weight / 255 : 0), 0);
+    const mx = Math.max(e.dif[0], e.dif[1], e.dif[2], 1e-3);
+    const sat = (mx - Math.min(e.dif[0], e.dif[1], e.dif[2])) / mx;
+    const dusk = Math.min(1, sunset) * Math.max(0, 1 - sat * 2.5) * 0.7;
+    u.uSunCol.value.set(
+      e.dif[0] * k * (1 + (DUSK[0] - 1) * dusk),
+      e.dif[1] * k * (1 + (DUSK[1] - 1) * dusk),
+      e.dif[2] * k * (1 + (DUSK[2] - 1) * dusk),
+    );
     const at = sc ? tintOf(sc, 0.2) : ([1, 1, 1] as const);
-    u.uAmb.value.set(e.amb[0] * at[0], e.amb[1] * at[1], e.amb[2] * at[2]);
-    u.uFog.value.set(e.fogColor[0], e.fogColor[1], e.fogColor[2]);
+    const ad = (i: 0 | 1 | 2): number => at[i] * (1 + (DUSK[i] - 1) * dusk);
+    u.uAmb.value.set(e.amb[0] * ad(0), e.amb[1] * ad(1), e.amb[2] * ad(2));
+    u.uFog.value.set(e.fogColor[0] * ad(0), e.fogColor[1] * ad(1), e.fogColor[2] * ad(2));
     u.uWind.value.copy(this.wind);
     u.uSize.value.set(w, h);
     u.uCoverage.value = coverageFor(weather);
@@ -383,10 +441,26 @@ class SkyClouds {
     u.uLightSteps.value = spec.light;
     u.uDetail.value = spec.detail;
 
+    // the history: only for the raymarch (Low has no grain), not after a jump (teleport) or a wind wrap
+    const dw = u.uWindDelta.value.subVectors(this.wind, this.prevWind);
+    if (u.uCam.value.distanceTo(this.prevCam) > 40 || dw.length() > 50) this.histValid = false;
+    const cur = this.targets[this.flip];
+    const prev = this.targets[1 - this.flip];
+    if (!cur || !prev) return;
+    u.uHistOn.value = this.histValid && spec.steps > 0 ? 1 : 0;
+    u.uHistory.value = prev.texture;
+    u.uPrevViewProj.value.copy(this.prevViewProj);
+    u.uFrame.value = this.frame++ % 64;
+
     const { cloud, composite } = this.scenes();
-    r.setRenderTarget(this.target);
+    r.setRenderTarget(cur);
     r.render(cloud, this.camera);
-    compositeUniforms.uClouds.value = this.target.texture;
+    this.prevViewProj.copy(this.viewProj);
+    this.prevCam.copy(u.uCam.value);
+    this.prevWind.copy(this.wind);
+    this.histValid = true;
+    this.flip = 1 - this.flip;
+    compositeUniforms.uClouds.value = cur.texture;
     compositeUniforms.uSize.value.set(ctx.device.bufferWidth, ctx.device.bufferHeight);
     compositeUniforms.uTexel.value.set(1 / w, 1 / h);
     compositeUniforms.uBlur.value = spec.blur;
@@ -395,8 +469,9 @@ class SkyClouds {
   }
 
   release(): void {
-    this.target?.dispose();
-    this.target = null;
+    for (const t of this.targets) t.dispose();
+    this.targets = [];
+    this.histValid = false;
     this.lastMs = 0;
     releaseCloudNoise();
   }
@@ -425,8 +500,23 @@ export function oursDomeShare(): number {
 }
 
 /** Probe. */
-export function cloudsDebug(): { mode: number; drawn: boolean; size: [number, number] } {
-  return { mode: clouds.mode, drawn: clouds.drawn, size: clouds.size };
+export function cloudsDebug(): {
+  mode: number;
+  drawn: boolean;
+  size: [number, number];
+  history: boolean;
+  sun: number[];
+  amb: number[];
+} {
+  const r = (v: Vector3): number[] => v.toArray().map((x) => Math.round(x * 100) / 100);
+  return {
+    mode: clouds.mode,
+    drawn: clouds.drawn,
+    size: clouds.size,
+    history: cloudUniforms.uHistOn.value > 0,
+    sun: r(cloudUniforms.uSunCol.value),
+    amb: r(cloudUniforms.uAmb.value),
+  };
 }
 
 /** Test knob (probe): cover added, density, extinction and light multipliers; no argument = as built. */
