@@ -99,16 +99,39 @@ pub fn season_at_join(worlds: &crate::world::Worlds) -> Option<pb::EnvironmentAl
     })
 }
 
-/// Tells every in-world player: the season, then the effect (the order the client applies them in).
+/// Tells every in-world player, in the order the client needs: it turns the weather OFF by "the kind of the season it holds,
+/// off" (`OnEnvironmentEffect`), so an effect that ends goes out first, under the season it was on with; then the new season;
+/// then an effect that starts. (The user, 2026-12-15: after `/frain` then `/sr` the splashes went on: the season went out
+/// first, the client tried to switch off "no weather" and the rain stayed.)
+///
+/// A change between two falling weathers of different seasons (rain <-> snow, forced only) turns off now and on at the next
+/// minute job: an off and an on in the same frame are one unchanged value to the client.
 fn announce(s: &mut Services, ctx: &mut GameCtx<'_>, p: Preset) {
+    let Some(w) = ours(ctx) else {
+        return;
+    };
+    let season = p.season();
+    let old_season = w.swap_announced_season(season);
+    let was_on = ctx.worlds.environment.effect;
     let on = p.effect();
+    if was_on && (!on || old_season != season) {
+        environment::set_effect(ctx.worlds, false, String::new());
+        s.event.lua_events.set_weather_effect(false);
+        environment::broadcast_environment(ctx);
+    }
     ctx.broadcast(
         None,
         ObjId(0),
         Audience::AllOnline,
-        pb::EnvironmentAll { season: p.season() },
+        pb::EnvironmentAll { season },
     );
-    environment::set_effect(ctx.worlds, on, String::new());
-    s.event.lua_events.set_weather_effect(on);
-    environment::broadcast_environment(ctx);
+    if on {
+        if was_on && old_season != season {
+            w.announce_next_minute();
+            return;
+        }
+        environment::set_effect(ctx.worlds, true, String::new());
+        s.event.lua_events.set_weather_effect(true);
+        environment::broadcast_environment(ctx);
+    }
 }

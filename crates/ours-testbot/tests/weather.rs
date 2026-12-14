@@ -38,6 +38,32 @@ fn environment(bot: &Bot, from: usize) -> (Vec<i32>, Vec<bool>) {
     (seasons, effects)
 }
 
+/// What the game's client draws after these messages: its rule (`weatherSim.ts` `WeatherController`, the original's
+/// `OnEnvironmentEffect`): `EnvironmentAll` only stores the season; `Environment{on}` sets the kind of the season held,
+/// `Environment{off}` clears the kind only if it is the season's kind. 0 none, 1 rain, 2 snow.
+fn client_kind(bot: &Bot) -> u8 {
+    let kind_of = |season: i32| match season {
+        2 => 1,
+        1 | 3 | 4 => 2,
+        _ => 0,
+    };
+    let (mut season, mut kind) = (0, 0);
+    for m in &bot.received {
+        match &m.msg {
+            Some(pb::server_msg::Msg::EnvironmentAll(e)) => season = e.season,
+            Some(pb::server_msg::Msg::Environment(e)) => {
+                if e.effect {
+                    kind = kind_of(season);
+                } else if kind_of(season) == kind {
+                    kind = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+    kind
+}
+
 #[test]
 fn off_by_default_upstream_weather_and_no_forcing() {
     let fake = tempfile::tempdir().unwrap();
@@ -86,6 +112,8 @@ fn our_mode_announces_a_forced_storm_and_clear_to_players() {
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["weather"], "storm");
     assert_eq!(weather_doc(&s)["weather"], "storm");
+    bot.wait_until(&s, 60, "the game's client rains", |b| client_kind(b) == 1)
+        .unwrap();
     bot.wait_until(&s, 60, "the storm announced", |b| {
         let (se, ef) = environment(b, mark);
         se.contains(&2) && ef.contains(&true)
@@ -112,5 +140,15 @@ fn our_mode_announces_a_forced_storm_and_clear_to_players() {
     })
     .unwrap();
     assert_eq!(environment(&bot, mark).0, vec![0]);
+    // the game's client stops raining (the user, 2026-12-15: splashes went on after /sr when the season went out first)
+    assert_eq!(
+        client_kind(&bot),
+        0,
+        "the rain stopped on the game's client"
+    );
+    late.wait_until(&s, 60, "the late joiner's client stops raining", |b| {
+        client_kind(b) == 0
+    })
+    .unwrap();
     assert_eq!(s.shutdown(), 0);
 }

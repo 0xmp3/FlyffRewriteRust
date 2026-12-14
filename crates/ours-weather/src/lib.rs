@@ -202,6 +202,8 @@ struct State {
     version: u64,
     /// A forced change the game thread has not announced yet.
     pending: bool,
+    /// The season the game thread announced last (`swap_announced_season`).
+    announced_season: i32,
 }
 
 /// The weather of one server.
@@ -219,6 +221,7 @@ impl Shared {
                 left: FIRST_CLEAR_MINUTES,
                 version: 0,
                 pending: false,
+                announced_season: SEASON_NONE,
             }),
         }
     }
@@ -275,6 +278,16 @@ impl Shared {
     /// admin command).
     pub fn set_now(&self, preset: Preset, minutes: u32) {
         self.set(preset, minutes, false);
+    }
+
+    /// The season the game thread announced last (0 at start); stores `season` in its place.
+    pub fn swap_announced_season(&self, season: i32) -> i32 {
+        std::mem::replace(&mut self.lock().announced_season, season)
+    }
+
+    /// The next minute job announces the current weather again (the game thread's announce split a change in two).
+    pub fn announce_next_minute(&self) {
+        self.lock().pending = true;
     }
 
     fn set(&self, preset: Preset, minutes: u32, pending: bool) {
