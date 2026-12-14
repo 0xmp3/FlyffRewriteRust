@@ -281,8 +281,8 @@ function makeLines(s: Strike, cam: Vector3): void {
 export function oursLightningPass(ctx: PassContext): void {
   const now = performance.now() / 1000;
   const e = ctx.camera.camera.matrixWorld.elements;
-  const fl = Math.hypot(e[8] ?? 0, e[10] ?? 0) || 1;
-  forward = [-(e[8] ?? 0) / fl, -(e[10] ?? 1) / fl];
+  const fl = Math.hypot(e[8], e[10]) || 1;
+  forward = [-e[8] / fl, -e[10] / fl];
   const s = strikes.find((x) => x.bolt && at(x, now) - x.t0 < 0.45);
   if (!s) return;
   const cam = ctx.camera.camera;
