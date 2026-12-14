@@ -57,6 +57,9 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   rangeFade: true,
   // confirmed 2026-12-14 ("much nicer now... less abrupt")
   moverFade: true,
+  // confirmed 2026-12-14 ("excellent, looks really good"; the user plays Max)
+  viewDistance: 2,
+  viewHeight: true,
   // the sky (confirmed 2026-12-14): Medium clouds (High costs more for little), our night sky, nights at their darkest
   skyClouds: 2,
   nightSky: 1,
