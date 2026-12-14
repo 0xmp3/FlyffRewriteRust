@@ -38,6 +38,11 @@ export function rimStrength(level: number): number {
   return 0.1 + 0.09 * Math.min(10, Math.max(0, Math.round(level)));
 }
 
+/** Character shading: how much darker the far side gets at a slider step 0..10 (0.04 per step; default 5 = 0.2). */
+export function formDepth(level: number): number {
+  return 0.04 * Math.min(10, Math.max(0, Math.round(level)));
+}
+
 interface ShaderSourceLike {
   readonly vertex: string;
   readonly fragment: string;
@@ -55,6 +60,7 @@ export const outlineUniforms = {
 const uniforms = {
   uOursA2C: { value: 0 },
   uOursRim: { value: 0 },
+  uOursForm: { value: 0 },
   ...skyUniforms,
   ...shadowUniforms,
   ...sunUniforms,
@@ -275,6 +281,9 @@ out vec3 vOursRimV;
     mode: 'after',
     text: `#if defined(GEO_SKINNED) && !defined(UNLIT)
 uniform float uOursRim; // ours: rim light strength, 0 = off
+uniform float uOursForm; // ours: character shading depth, 0 = off
+uniform vec3 uOursSkyTint; // (sky lighting's tint and switch, shared; the tint keeps its last value while sky lighting is off)
+uniform float uOursSkyLight;
 uniform vec3 uDif;
 in vec3 vOursRimN;
 in vec3 vOursRimV;
@@ -311,6 +320,21 @@ in vec3 vOursRimV;
   if (uOursPixel > 0.5) {
     float oursNdl = max(0.0, dot(normalize(vOursWN), -uLightDir));
     oursCol = clamp(vColor + uDif * (oursNdl - vOursNdlV), 0.0, 1.0);
+  }
+#endif
+#if defined(GEO_SKINNED) && !defined(UNLIT)
+  if (uOursForm > 0.0) {
+    // ours: character shading (charShade). Upstream's light min(N.L * dif + amb + 0.4, 1) sits at 1 on the whole sunlit half of a
+    // character, so bodies read flat. A soft falloff over the whole body (half-Lambert wrap, smoothstepped) keeps the sunlit peak
+    // and darkens toward the far side by up to uOursForm; it fades with the sun's strength (nights unchanged). Hair too: it scales
+    // the final light, whatever made it.
+    float oursWrap = clamp(dot(normalize(vOursWN), -uLightDir) * 0.5 + 0.5, 0.0, 1.0);
+    // the shade share: 0 in the light, 1 on the far side; a firmer band than plain half-Lambert (the light/shade edge reads)
+    float oursShade = 1.0 - smoothstep(0.2, 0.75, oursWrap);
+    oursShade *= clamp(dot(uDif, vec3(1.0 / 3.0)) / 0.6, 0.0, 1.0);
+    // the shade takes the sky's colour (skyLight.ts tint, luminance 1: cool by day, warm at sunset), as a painter's shadow does
+    vec3 oursTint = uOursSkyLight > 0.0 ? mix(vec3(1.0), uOursSkyTint * uOursSkyTint, oursShade) : vec3(1.0);
+    oursCol *= (1.0 - uOursForm * oursShade) * oursTint;
   }
 #endif
   vec3 c = t.rgb * oursCol;
@@ -509,6 +533,7 @@ export function updateModelUniforms(multisampled: boolean): void {
   updateWind(); // the wind's time, direction and strength (wind.ts)
   updateRange(); // the Object range limits and the edge fade (objectRange.ts)
   uniforms.uOursRim.value = o.rimLight ? rimStrength(o.rimLevel) : 0;
+  uniforms.uOursForm.value = o.charShade ? formDepth(o.charShadeLevel) : 0;
   const on = o.alphaToCoverage && multisampled;
   uniforms.uOursA2C.value = on ? 1 : 0;
   if (on !== coverageOn) {
@@ -522,10 +547,11 @@ export function updateModelUniforms(multisampled: boolean): void {
 }
 
 /** Probe: what the patch drives now. */
-export function modelDebug(): { a2c: number; rim: number; cutOuts: number; coverageOn: boolean } {
+export function modelDebug(): { a2c: number; rim: number; form: number; cutOuts: number; coverageOn: boolean } {
   return {
     a2c: uniforms.uOursA2C.value,
     rim: uniforms.uOursRim.value,
+    form: uniforms.uOursForm.value,
     cutOuts: cutOuts.size,
     coverageOn,
   };

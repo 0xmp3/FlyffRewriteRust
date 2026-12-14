@@ -167,6 +167,32 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- character shading (modelPatch.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.charShade',
+      label: T('Character shading'),
+      tooltip: T(
+        'Characters and monsters are shaded softly from the sunlit side to the far side, so faces, limbs and armour read with volume instead of one flat brightness.',
+      ),
+      source: oursSource('charShade'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.charShadeLevel',
+      label: T('Character shading depth'),
+      source: oursSource('charShadeLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().charShade,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 3 (skyLight.ts)
     {
       kind: 'check',
@@ -923,6 +949,8 @@ const SECTIONS: readonly {
       'smoothSun',
       'rimLight',
       'rimLevel',
+      'charShade',
+      'charShadeLevel',
       'skyLight',
       'skyLevel',
     ],
