@@ -20,7 +20,7 @@ import { windDebug } from './wind';
 import { grassDebug } from './grass';
 import { moverFadeDebug } from './moverFade';
 import { sharpTextDebug } from './sharpText';
-import { metalDebug } from './metal';
+import { metalDebug, metalTune } from './metal';
 import { viewDebug } from './viewDistance';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
@@ -168,6 +168,8 @@ export function installOursGraphics(ctx: ClientContext): void {
         auroraTune: (strength?: number, hue?: number) => auroraTune(strength, hue),
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
+        metalTune: (spec?: number | null, sheen?: number | null, mask?: boolean | null, floor?: number | null) =>
+          metalTune(spec, sheen, mask, floor),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);

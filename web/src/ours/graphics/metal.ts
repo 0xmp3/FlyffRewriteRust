@@ -28,7 +28,24 @@ import { oursGraphics } from './store';
 export const metalUniforms = {
   uOursMetal: { value: 0 },
   uOursMetalLevel: { value: 0 },
+  /** Tuning (probe `ours.graphics.metalTune`): highlight x, sheen x, mask view (1 = metal in red), night floor of the light. */
+  uOursMetalTune: { value: [1, 1, 0, 0.45] as [number, number, number, number] },
 };
+
+/** Probe: tunes the glint live (`null` keeps a value); returns the values in force. */
+export function metalTune(
+  spec?: number | null,
+  sheen?: number | null,
+  maskView?: boolean | null,
+  floor?: number | null,
+): number[] {
+  const t = metalUniforms.uOursMetalTune.value;
+  if (spec != null) t[0] = spec;
+  if (sheen != null) t[1] = sheen;
+  if (maskView != null) t[2] = maskView ? 1 : 0;
+  if (floor != null) t[3] = floor;
+  return [...t];
+}
 
 /** The strength at a slider step 0..10 (0.1 per step; default 5 = 0.5); 0 = off. */
 export function metalStrength(on: boolean, level: number): number {
@@ -90,19 +107,35 @@ export const METAL_GLSL = /* glsl */ `
     if (oursMetalM > 0.0) {
       vec3 oursN = normalize(vOursWN);
       vec3 oursV = normalize(cameraPosition - vOursWP);
+      // two-sided: a blade's back faces share the front's normals
+      if (dot(oursN, oursV) < 0.0) oursN = -oursN;
       vec3 oursL = -uLightDir;
       vec3 oursH = normalize(oursL + oursV);
       // the metal's colour: white for steel, its own (brightened) for gold
       vec3 oursTint = mix(vec3(1.0), min(t.rgb / max(oursMx, 1e-3), vec3(1.0)), oursGold);
-      float oursSpec = pow(max(dot(oursN, oursH), 0.0), 64.0) * step(0.0, dot(oursN, oursL)) * oursVisSun;
+      // the light of the sun / moon, with a floor so a moonlit blade still reads
+      float oursLl = dot(uDif, vec3(1.0 / 3.0));
+      vec3 oursLight = uDif / max(oursLl, 1e-3) * max(oursLl, uOursMetalTune.w);
+      // a broad lobe (flat low-poly blades catch it over a range of angles) and a tight sparkle
+      float oursNdh = max(dot(oursN, oursH), 0.0);
+      float oursSpec = (0.5 * pow(oursNdh, 12.0) + 1.5 * pow(oursNdh, 90.0)) * step(0.0, dot(oursN, oursL)) * oursVisSun;
+      // the sky in the reflection: a bright horizon band in the colour of the hour (with the same floor), darker above and below
       vec3 oursR = reflect(-oursV, oursN);
-      // a bright horizon band and a darker sky above / ground below: the sheen of the hour
-      float oursBand = exp(-abs(oursR.y - 0.08) * 6.0);
-      vec3 oursSheen = uFogColor * (0.25 + 0.75 * oursBand);
+      float oursBand = exp(-abs(oursR.y - 0.08) * 7.0);
+      oursBand *= oursBand;
+      vec3 oursSky = max(uFogColor, vec3(uOursMetalTune.w));
+      // edges turned away from the eye mirror more of it (fresnel)
+      float oursFres = pow(1.0 - max(dot(oursN, oursV), 0.0), 3.0);
+      // mostly dark mirror with a bright streak where it reflects the horizon: contrast reads as polish, a flat add reads as white paint
+      vec3 oursSheen = oursSky * (0.06 + 1.2 * oursBand) * (0.35 + 1.1 * oursFres);
       float oursK = oursMetalM * uOursMetalLevel;
-      c *= 1.0 - 0.3 * oursK;
-      c += oursK * oursTint * (2.2 * oursSpec * min(uDif, vec3(1.2)) + 0.35 * oursSheen * t.rgb * 1.6);
+      // less diffuse light on metal, but only as much as there is light to mirror: a night blade never turns darker than the game's
+      c *= 1.0 - 0.45 * oursK * clamp(oursLl / 0.6, 0.0, 1.0);
+      c += oursK * oursTint * (uOursMetalTune.x * 1.8 * oursSpec * oursLight + uOursMetalTune.y * 0.9 * oursSheen);
+      // at night the lamps around glint on the metal too (Night lights' grid)
+      if (uOursPLN > 0.0) c += oursK * oursTint * uOursMetalTune.x * oursPointGlint(vOursWP, oursN, oursV);
       c = min(c, vec3(1.0));
     }
+    if (uOursMetalTune.z > 0.5) c = mix(c, vec3(1.0, 0.0, 0.0), oursMetalM);
   }
 `;

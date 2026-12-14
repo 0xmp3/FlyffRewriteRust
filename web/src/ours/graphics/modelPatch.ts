@@ -462,6 +462,7 @@ uniform float uOursPixel;
 uniform vec3 uLightDir;
 uniform float uOursMetal; // ours: Metal glint (metal.ts): 1 on weapon / shield materials
 uniform float uOursMetalLevel;
+uniform vec4 uOursMetalTune;
 uniform vec3 cameraPosition;
 #ifndef GEO_SKINNED
 uniform vec3 uDif; // (the rim light declares it for skinned keys)

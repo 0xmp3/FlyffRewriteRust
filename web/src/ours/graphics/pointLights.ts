@@ -92,6 +92,29 @@ vec3 oursPointLight(vec3 wp, vec3 n) {
   }
   return sum;
 }
+// ours: Metal glint (metal.ts): the highlight of each lamp around on a shiny surface (Blinn-Phong, broad + tight), same grid
+vec3 oursPointGlint(vec3 wp, vec3 n, vec3 v) {
+  vec2 g = (wp.xz - uOursPLGrid.xy) / uOursPLGrid.z;
+  if (g.x < 0.0 || g.y < 0.0 || g.x >= uOursPLGrid.w || g.y >= uOursPLGrid.w) return vec3(0.0);
+  ivec2 cell = ivec2(g);
+  vec3 sum = vec3(0.0);
+  for (int k = 0; k < ${String(PER_CELL / 4)}; k++) {
+    vec4 ids = texelFetch(uOursPLCells, ivec2(cell.x * ${String(PER_CELL / 4)} + k, cell.y), 0);
+    for (int j = 0; j < 4; j++) {
+      float id = ids[j];
+      if (id < 0.0) return sum;
+      vec4 L = texelFetch(uOursPLData, ivec2(int(id), 0), 0);
+      vec3 col = texelFetch(uOursPLData, ivec2(int(id), 1), 0).rgb;
+      vec3 d = L.xyz - wp;
+      float dist = length(d);
+      float a = clamp(1.0 - dist / L.w, 0.0, 1.0);
+      vec3 l = d / max(dist, 1e-3);
+      float ndh = max(dot(n, normalize(l + v)), 0.0);
+      sum += col * (a * (0.6 * pow(ndh, 12.0) + 2.0 * pow(ndh, 90.0)) * step(0.0, dot(n, l)));
+    }
+  }
+  return sum;
+}
 `;
 
 function floatTexture(w: number, h: number): DataTexture {
