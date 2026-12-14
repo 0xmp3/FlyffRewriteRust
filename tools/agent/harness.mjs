@@ -26,7 +26,11 @@ const DEV = join(REPO, '.dev');
 const SHOTS = join(DEV, 'agent', 'shots');
 const BASE = (process.env.FLYFF_URL ?? 'http://127.0.0.1:5173').replace(/\/$/, '');
 const PORT = Number(process.env.FLYFF_AGENT_PORT ?? 5199);
-const VIEWPORT = { width: 1280, height: 800 };
+// FLYFF_AGENT_VIEWPORT=WxH (e.g. 3840x2160) measures at another size; shots keep it
+const VIEWPORT = (() => {
+  const m = /^(\d+)x(\d+)$/.exec(process.env.FLYFF_AGENT_VIEWPORT ?? '');
+  return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 1280, height: 800 };
+})();
 /**
  * The harness's own account (`user:` / `password:` lines in `.dev/<file>`). Never the user's: `agent-account.txt` is the account the user plays
  * on (RepackVee), and a second login kicks the first. `gfx-account.txt` is the test account `gfxtest` (made 2026-12-14 with the user's OK).
