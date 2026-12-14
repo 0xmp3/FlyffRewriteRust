@@ -37,6 +37,8 @@ import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
 import { BLOOM_COMPOSITE_FRAGMENT, bloomResult } from './bloom';
 import { richUniforms, SOFT_CLIP_FRAGMENT } from './richEffects';
+import { INK_FRAGMENT } from './outlines';
+import { viewDepth } from './viewDepth';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -99,6 +101,22 @@ class Post {
   private gradeTarget: WebGLRenderTarget | null = null;
   /** The frame after the glow. */
   private bloomTarget: WebGLRenderTarget | null = null;
+  /** The frame with the ink line (outlines.ts, mode 2). */
+  private inkTarget: WebGLRenderTarget | null = null;
+  private readonly ink = new RawShaderMaterial({
+    glslVersion: GLSL3,
+    vertexShader: VERTEX,
+    fragmentShader: INK_FRAGMENT,
+    uniforms: {
+      uScene: { value: null },
+      uDepth: { value: null },
+      uInvProj: { value: viewDepth.invProj },
+      uSize: { value: new Vector2(1, 1) },
+      uDepthSize: { value: viewDepth.size },
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
   /** The half-float world frame brought back into 0..1 (richEffects.ts). */
   private clipTarget: WebGLRenderTarget | null = null;
   private readonly softClip = new RawShaderMaterial({
@@ -232,6 +250,20 @@ class Post {
       tex = out.texture;
       last = out;
     }
+    // step 5, ink outlines "All" (outlines.ts): the ink line from our depth, last, so FXAA does not soften it
+    const depth = viewDepth.target?.depthTexture;
+    if (o.outlineMode >= 2 && depth) {
+      this.inkTarget = sized(this.inkTarget, src.width, src.height);
+      const u = this.ink.uniforms;
+      if (u['uScene']) u['uScene'].value = tex;
+      if (u['uDepth']) u['uDepth'].value = depth;
+      (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
+      this.quad.material = this.ink;
+      this.renderer.setRenderTarget(this.inkTarget);
+      this.renderer.render(this.scene, this.camera);
+      tex = this.inkTarget.texture;
+      last = this.inkTarget;
+    }
     answer(last, this.renderer, src);
     return last ? tex : null;
   }
@@ -335,7 +367,14 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
   if (!post) {
     const o = oursGraphics().effective();
     const half = src.texture.type !== UnsignedByteType; // rich effect colours: the ramp needs the soft clip
-    if (!o.fxaa && !o.ambientOcclusion && !o.colourGrade && !o.bloom && !half) {
+    if (
+      !o.fxaa &&
+      !o.ambientOcclusion &&
+      !o.colourGrade &&
+      !o.bloom &&
+      !half &&
+      o.outlineMode < 2
+    ) {
       answer(null, renderer, src);
       return null; // nothing allocated until something is on
     }

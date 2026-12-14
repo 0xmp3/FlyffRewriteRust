@@ -46,6 +46,7 @@ export const ALL_ON: Partial<OursGraphicsOptions> = {
   effectLight: true,
   richEffects: true,
   worldEffects: true,
+  outlineMode: 2,
   betterWater: true,
   waterReflect: 2,
   smoothSun: true,
@@ -281,6 +282,25 @@ export function featureControls(): OptionControl[] {
       ),
       source: oursSource('softParticles'),
       default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    // ---- outlines.ts
+    {
+      kind: 'choice',
+      id: 'ours.graphics.outlineMode',
+      label: T('Outlines'),
+      tooltip: T(
+        'Ink lines, the comic-book look. Objects: characters, monsters and solid props. All: also leaves, rocks, ridges and horizons.',
+      ),
+      source: oursSource('outlineMode'),
+      choices: [
+        { value: 0, label: T('Off') },
+        { value: 1, label: T('Objects') },
+        { value: 2, label: T('All') },
+      ],
+      style: 'radios',
+      default: 0,
       persist: 'none',
       apply: 'live',
     },
@@ -567,6 +587,7 @@ const SECTIONS: readonly {
     ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
+  { id: 'style', title: 'Style', ids: ['outlineMode'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

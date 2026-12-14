@@ -11,6 +11,7 @@ import { effectLightDebug } from './effectLight';
 import { softPatchReport, softTune } from './softParticles';
 import { richTune } from './richEffects';
 import { worldSfxDebug } from './worldSfx';
+import { outlineDebug } from './outlines';
 import type { ClientContext } from '../../app/context';
 import { registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
@@ -60,6 +61,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           points: pointDebug(),
           effectLight: effectLightDebug(),
           worldSfx: worldSfxDebug(),
+          outlines: outlineDebug(),
           water: waterDebug(),
           ao: aoDebug(),
           grade: gradeDebug(),

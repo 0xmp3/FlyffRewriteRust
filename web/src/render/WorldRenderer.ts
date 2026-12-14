@@ -30,6 +30,7 @@ import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
 import { onTextureSettings, textureOptions } from '../ours/graphics/filtering'; // ours: Phase 4b sharpness
 import { oursShadowPass } from '../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
+import { withOutlines } from '../ours/graphics/outlines'; // ours: ink outlines
 import { BossFx } from './sfx/bossFx';
 import { BoneSource } from './sfx/bonePos';
 import { SfxMeshes } from './sfx/SfxMeshes';
@@ -456,7 +457,7 @@ export class WorldRenderer implements WorldRendererApi {
       },
     });
     this.passes.register(scenePass('opaque', 'opaque', true));
-    this.passes.register(scenePass('blended', 'blended', true));
+    this.passes.register(withOutlines(scenePass('blended', 'blended', true))); // ours: then our ink outlines (ours/graphics/outlines.ts)
     this.passes.register(scenePass('translucent', 'translucent', true));
     // pass 5 (mouse-over highlight) and pass 8 (blob shadows); empty layers cost no draw call
     this.passes.register(scenePass('highlight', 'highlight', false));

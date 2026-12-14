@@ -41,6 +41,13 @@ interface ShaderSourceLike {
   readonly defines: Record<string, string | number | boolean>;
 }
 
+/** The ink outlines' uniforms (outlines.ts sets them; here, not there: outlines.ts imports upstream's MaterialFactory, which imports
+ * this module, and the cycle would read them before they exist). */
+export const outlineUniforms = {
+  uOursOutline: { value: 1 },
+  uOursViewport: { value: [1, 1] as [number, number] },
+};
+
 /** The shared uniforms our patch declares (one object each, put into every model material). */
 const uniforms = {
   uOursA2C: { value: 0 },
@@ -50,6 +57,7 @@ const uniforms = {
   ...sunUniforms,
   ...pixelUniforms,
   ...pointUniforms,
+  ...outlineUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -62,6 +70,62 @@ interface Edit {
 }
 
 const EDITS: readonly Edit[] = [
+  // ---- step 5, ink outlines (outlines.ts): compiled only into the OUTLINE twins, the model's own shader is unchanged
+  {
+    name: 'outline.uniforms',
+    stage: 'vertex',
+    anchor: 'uniform mat3 normalMatrix;\n',
+    mode: 'after',
+    text: `#ifdef OUTLINE
+// ours: ink outlines, the hull pushed out by uOursOutline pixels
+uniform float uOursOutline;
+uniform vec2 uOursViewport;
+#endif
+`,
+  },
+  {
+    name: 'outline.hull',
+    stage: 'vertex',
+    anchor: '  gl_Position = projectionMatrix * mv;\n',
+    mode: 'replace',
+    text: `#ifdef OUTLINE
+  // ours: the hull sits a few centimetres BEHIND the model (more further away, for the depth precision): the outline of one part can
+  // then not cover another part just behind it (a helmet's brim drew "glasses" over the face when zoomed out)
+  mv.xyz += normalize(mv.xyz) * (0.04 + 0.004 * length(mv.xyz));
+#endif
+  gl_Position = projectionMatrix * mv;
+#ifdef OUTLINE
+  {
+    // ours: the view-space normal (instanced draws: the mesh matrix is the identity and nrm is already in world space); the hull grows
+    // along its screen direction: the full width up to 10 m, thinner further (down to 40 %), gone between 25 and 70 m
+    vec3 oursOnv = mat3(viewMatrix) * (mat3(modelMatrix) * nrm);
+    vec2 oursOdir = (projectionMatrix * vec4(oursOnv, 0.0)).xy;
+    float oursOlen = length(oursOdir);
+    float oursOfade = (1.0 - smoothstep(25.0, 70.0, gl_Position.w)) * clamp(10.0 / gl_Position.w, 0.4, 1.0);
+    if (oursOlen > 1e-6)
+      gl_Position.xy += oursOdir / oursOlen * (2.0 * uOursOutline / uOursViewport) * gl_Position.w * oursOfade;
+  }
+#endif
+`,
+  },
+  {
+    name: 'outline.ink',
+    stage: 'fragment',
+    anchor: 'void main() {\n',
+    mode: 'after',
+    text: `#ifdef OUTLINE
+  {
+    // ours: ink outline, near-black, faded into the fog like the model
+    vec3 oursInk = vec3(0.05, 0.04, 0.06);
+  #ifdef FOG
+    oursInk = mix(uFogColor, oursInk, vFog);
+  #endif
+    fragColor = vec4(oursInk, 1.0);
+    return;
+  }
+#endif
+`,
+  },
   // ---- step 1c, smooth cut-out edges
   {
     name: 'a2c.uniform',
