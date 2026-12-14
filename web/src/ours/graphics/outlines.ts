@@ -11,8 +11,9 @@
 // The hull sits a few centimetres behind the model and thins with distance (full up to 10 m, 40 % further, gone at 25-70 m): zoomed
 // out, a helmet's brim no longer draws "glasses" over the face (the old line's fix, confirmed by the user 2026-12-11).
 //
-// Mode 2, all: the hull plus a screen-space ink line in our post chain (post.ts) from our depth pass (viewDepth.ts): a pixel clearly
-// nearer than its neighbours gets darkened, so leaves, ridges, rocks and horizons are inked too.
+// Mode 2, all: the hull plus a screen-space ink line in our post chain (post.ts) from the frame's own depth (frameDepth.ts): a pixel
+// clearly nearer than its neighbours gets darkened, so leaves, ridges, rocks and horizons are inked too. "Outline width" (0..10) scales
+// both, as on the old line.
 
 import {
   BackSide,
@@ -21,6 +22,7 @@ import {
   RawShaderMaterial,
   type Material,
   type Mesh,
+  Matrix4,
   type Object3D,
   Vector2,
 } from 'three';
@@ -104,7 +106,10 @@ function drawHulls(ctx: PassContext): void {
   // the width follows the frame's height (the device's drawing buffer)
   const size = ctx.device.renderer.getDrawingBufferSize(tmpSize);
   outlineUniforms.uOursViewport.value = [size.x, size.y];
-  outlineUniforms.uOursOutline.value = Math.max(1, (WIDTH_1080 * size.y) / 1080);
+  outlineUniforms.uOursOutline.value =
+    Math.max(1, (WIDTH_1080 * size.y) / 1080) *
+    outlineScale(oursGraphics().effective().outlineWidth);
+  inkInvProj.copy(ctx.camera.camera.projectionMatrixInverse);
   saved.length = 0;
   for (const mesh of meshes) {
     saved.push({ mask: mesh.layers.mask, material: mesh.material });
@@ -148,10 +153,25 @@ export function outlineDebug(): { mode: number; hulls: number } {
   return { mode: oursGraphics().effective().outlineMode, hulls: lastCount };
 }
 
+/** The game camera's inverse projection of this frame (the ink line turns depth into distance with it). */
+export const inkInvProj = new Matrix4();
+
+/** The width factor of a slider step 0..10: 0.5 at step 0, 1 at step 5 (as built), 1.5 at step 10 (the old line's range). */
+export function outlineScale(level: number): number {
+  return 0.5 + 0.1 * Math.min(10, Math.max(0, Math.round(level)));
+}
+
+/** The ink line's step in pixels: 1 up to 1200 lines (2 above), times the width factor. */
+export function inkStep(height: number): number {
+  const base = height > 1200 ? 2 : 1;
+  return Math.max(1, Math.round(base * outlineScale(oursGraphics().effective().outlineWidth)));
+}
+
 /**
- * Mode 2, the ink line (post.ts runs it last, after FXAA, so the lines stay crisp): from our half-res depth (viewDepth.ts) the view
- * distance of a pixel and of its four neighbours; a pixel clearly NEARER than its neighbours (the Laplacian of 1 / distance, relative
- * to its own) is the front side of an edge and gets darkened by up to 85 %, fading out 60-160 m. The sky has no line.
+ * Mode 2, the ink line (post.ts runs it last, after FXAA, so the lines stay crisp): from the frame's own full-resolution depth
+ * (frameDepth.ts) the view distance of a pixel and of its four neighbours `uStep` pixels away; a pixel clearly NEARER than its
+ * neighbours (the Laplacian of 1 / distance, relative to its own) is the front side of an edge and gets darkened by up to 85 %, fading
+ * out 60-160 m. The sky has no line. (A first version read our half-resolution depth: 2 x 2 blocks, fuzzy; the user, 2026-12-14.)
  */
 export const INK_FRAGMENT = /* glsl */ `
 precision highp float;
@@ -160,15 +180,15 @@ uniform sampler2D uScene;
 uniform sampler2D uDepth;
 uniform mat4 uInvProj;
 uniform vec2 uSize;
-uniform vec2 uDepthSize;
+uniform int uStep;
 layout(location = 0) out highp vec4 fragColor;
 
-// the view distance at a depth texel (large for the sky)
+// the view distance at a pixel (large for the sky)
 float distAt(ivec2 q) {
-  q = clamp(q, ivec2(0), ivec2(uDepthSize) - 1);
+  q = clamp(q, ivec2(0), ivec2(uSize) - 1);
   float d = texelFetch(uDepth, q, 0).r;
   if (d >= 1.0) return 1e5;
-  vec2 uv = (vec2(q) + 0.5) / uDepthSize;
+  vec2 uv = (vec2(q) + 0.5) / uSize;
   vec4 c = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return -c.z / c.w;
 }
@@ -176,11 +196,12 @@ float distAt(ivec2 q) {
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec3 col = texelFetch(uScene, p, 0).rgb;
-  ivec2 q = ivec2(vec2(p) * uDepthSize / uSize);
-  float z = distAt(q);
+  float z = distAt(p);
   if (z >= 1e4) { fragColor = vec4(col, 1.0); return; }
   float ic = 1.0 / z;
-  float lap = 4.0 * ic - (1.0 / distAt(q + ivec2(1, 0)) + 1.0 / distAt(q - ivec2(1, 0)) + 1.0 / distAt(q + ivec2(0, 1)) + 1.0 / distAt(q - ivec2(0, 1)));
+  ivec2 o = ivec2(uStep, 0);
+  ivec2 v = ivec2(0, uStep);
+  float lap = 4.0 * ic - (1.0 / distAt(p + o) + 1.0 / distAt(p - o) + 1.0 / distAt(p + v) + 1.0 / distAt(p - v));
   float ink = smoothstep(0.06, 0.18, lap / ic) * (1.0 - smoothstep(60.0, 160.0, z));
   fragColor = vec4(col * (1.0 - 0.85 * ink), 1.0);
 }

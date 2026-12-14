@@ -304,6 +304,19 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.outlineWidth',
+      label: T('Outline width'),
+      tooltip: T('How thick the ink lines are: thin at 0, as built at 5, bold at 10.'),
+      source: oursSource('outlineWidth'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- worldSfx.ts
     {
       kind: 'check',
@@ -587,7 +600,7 @@ const SECTIONS: readonly {
     ids: ['worldEffects', 'softParticles', 'richEffects', 'effectLight', 'effectLevel'],
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
-  { id: 'style', title: 'Style', ids: ['outlineMode'] },
+  { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
 ];
 
 /** Registers our groups: the head (about, all on / off) and one per section (call after upstream's shipped groups). */

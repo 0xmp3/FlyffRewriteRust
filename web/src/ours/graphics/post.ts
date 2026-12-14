@@ -37,8 +37,7 @@ import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
 import { BLOOM_COMPOSITE_FRAGMENT, bloomResult } from './bloom';
 import { richUniforms, SOFT_CLIP_FRAGMENT } from './richEffects';
-import { INK_FRAGMENT } from './outlines';
-import { viewDepth } from './viewDepth';
+import { INK_FRAGMENT, inkInvProj, inkStep } from './outlines';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -110,9 +109,9 @@ class Post {
     uniforms: {
       uScene: { value: null },
       uDepth: { value: null },
-      uInvProj: { value: viewDepth.invProj },
+      uInvProj: { value: inkInvProj },
       uSize: { value: new Vector2(1, 1) },
-      uDepthSize: { value: viewDepth.size },
+      uStep: { value: 1 },
     },
     depthTest: false,
     depthWrite: false,
@@ -251,12 +250,13 @@ class Post {
       last = out;
     }
     // step 5, ink outlines "All" (outlines.ts): the ink line from our depth, last, so FXAA does not soften it
-    const depth = viewDepth.target?.depthTexture;
+    const depth = src.depthTexture; // the frame's own, full resolution (frameDepth.ts)
     if (o.outlineMode >= 2 && depth) {
       this.inkTarget = sized(this.inkTarget, src.width, src.height);
       const u = this.ink.uniforms;
       if (u['uScene']) u['uScene'].value = tex;
       if (u['uDepth']) u['uDepth'].value = depth;
+      if (u['uStep']) u['uStep'].value = inkStep(src.height);
       (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
       this.quad.material = this.ink;
       this.renderer.setRenderTarget(this.inkTarget);
