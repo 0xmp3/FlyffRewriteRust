@@ -45,6 +45,7 @@ import { MOVER_FLAGS, newPoseFrame, type MoverPoseFrame, type PoseSource } from 
 import type { MoverVisualProp } from './registry';
 import { RideVisual, type RideAssets } from './rides';
 import { boneFromPalette, type SkeletonRender } from './skeleton';
+import { oursLodScale } from '../../ours/graphics/modelDetail'; // ours: Model detail (the LOD step factor)
 
 // ---- what the visual needs from the outside ----------------------------------------------------------------
 
@@ -289,7 +290,7 @@ export const LOD_STEP: readonly [number, number, number] = [20, 10, 5];
 /** The LOD group of a mover: the active one always 0, the others `min(2, floor(dist / d))`. */
 export function lodFor(distCamera: number, objectDetail: 0 | 1 | 2, active: boolean): number {
   if (active) return 0;
-  const step = LOD_STEP[objectDetail];
+  const step = LOD_STEP[objectDetail] * oursLodScale(); // ours: Model detail (x1 upstream, x3 far, never = full)
   const level = Math.floor(distCamera / step);
   return Math.min(2, Math.max(0, level));
 }

@@ -68,6 +68,7 @@ import {
   releaseInstancedGeometry,
 } from '../gl/instancing';
 import { cullDistance, lodGroupFor, PROCESS_RADIUS, stepFade } from './distanceTable';
+import { oursLodKey } from '../../ours/graphics/modelDetail'; // ours: Model detail
 import { mirrorMatrix } from '../space';
 import { DecorView, nodeLocals, type DecorSink, type NodeParent } from './decor';
 import { makeInstanced } from './instancedShader';
@@ -870,7 +871,7 @@ export class StaticObjects {
       this.castingNow = casting;
       this.applyCasterBits();
     }
-    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}`;
+    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}${oursLodKey()}`; // ours: Model detail joins the key
     // recomputed whenever the view changed: any element of the view-projection matrix (position, direction, FOV, aspect), no
     // thresholds (a cached set left props at the frustum edge hidden or shown wrongly, #018). An unchanged camera produces
     // identical elements, so a still camera costs nothing.

@@ -287,6 +287,25 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- modelDetail.ts
+    {
+      kind: 'choice',
+      id: 'ours.graphics.modelDetail',
+      label: T('Model detail'),
+      tooltip: T(
+        'How far trees, houses and characters keep their full detail. Game: they turn simpler a few steps away (Object Detail sets how far). Far: three times further. Full: always full detail, no swap while walking.',
+      ),
+      source: oursSource('modelDetail'),
+      choices: [
+        { value: 0, label: T('Game') },
+        { value: 1, label: T('Far') },
+        { value: 2, label: T('Full') },
+      ],
+      style: 'radios',
+      default: 0,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- outlines.ts
     {
       kind: 'choice',
@@ -683,7 +702,7 @@ const SECTIONS: readonly {
   {
     id: 'sharpness',
     title: 'Sharpness',
-    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail'],
+    ids: ['trilinear', 'anisotropy', 'fxaa', 'alphaToCoverage', 'groundDetail', 'modelDetail'],
   },
   {
     id: 'light',

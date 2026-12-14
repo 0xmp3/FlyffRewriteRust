@@ -1,6 +1,8 @@
 // Distance classes, LOD groups and the occluding-object fade of static objects (Plan/41 sections 11.4-11.6,
 // World3D.cpp:672-682, Obj.cpp:246-282 / 342-366; ref/21 section 6.3.2).
 
+import { oursLodScale } from '../../ours/graphics/modelDetail'; // ours: Model detail (the LOD step factor)
+
 /** `MD_*` view-distance classes of a model registry entry. */
 export const MD = { far: 0, mid: 1, near: 2, fix: 3 } as const;
 
@@ -34,7 +36,7 @@ export const LOD_STEP: readonly [number, number, number] = [50, 30, 15];
  */
 export function lodGroupFor(dist: number, detail: 0 | 1 | 2, indoor: boolean): number {
   if (indoor) return 0;
-  const step = LOD_STEP[detail];
+  const step = LOD_STEP[detail] * oursLodScale(); // ours: Model detail (x1 upstream, x3 far, never = full)
   return Math.min(2, Math.max(0, Math.trunc(dist / step)));
 }
 

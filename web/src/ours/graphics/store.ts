@@ -102,6 +102,8 @@ export const FIELDS = {
   // water.ts: W1 better water, W2 reflections (0 off, 1 low = quarter resolution, 2 high = half)
   betterWater: { default: false, check: isBool },
   waterReflect: { default: 0, check: isLevel },
+  // modelDetail.ts: how far models keep their full detail, 0 game (upstream's LOD steps), 1 far (x3), 2 full (never simpler)
+  modelDetail: { default: 0, check: isLevel },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;
