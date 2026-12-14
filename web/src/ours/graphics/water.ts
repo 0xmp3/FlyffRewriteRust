@@ -186,7 +186,8 @@ export function oursWater<M extends ShaderMaterialLike>(m: M): M {
 // ---- W2: the reflection
 const BIAS = new Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
-class Reflection {
+/** A planar reflection at a height (the water's, or the puddles' in weather/puddleReflect.ts). */
+export class Reflection {
   target: WebGLRenderTarget | null = null;
   readonly cam = new PerspectiveCamera();
   height = 0;
@@ -242,8 +243,21 @@ class Reflection {
     this.ran = false;
     if (!t || level <= 0) return false;
     const h = this.waterHeight(ctx, t.waterScene);
+    if (h === null) return false;
+    return this.renderAt(ctx, h, level, waterUniforms.uOursReflMatrix.value);
+  }
+
+  /**
+   * The world mirrored at y = h into the target (quarter resolution at level 1, half at 2); `matrix` gets world -> reflection uv.
+   * Nothing lower than `h + clip` is drawn (the puddles leave out the ground's small bumps around them).
+   */
+  renderAt(ctx: PassContext, h: number, level: number, matrix: Matrix4, clip = 0.02): boolean {
+    const t = terrainScenes();
+    this.ran = false;
+    if (!t || level <= 0) return false;
     const cam = ctx.camera.camera;
-    if (h === null || this.camPos.y < h) return false;
+    cam.getWorldPosition(this.camPos);
+    if (this.camPos.y < h) return false;
     this.height = h;
     const div = level >= 2 ? 2 : 4;
     const w = Math.max(1, Math.ceil(ctx.device.bufferWidth / div));
@@ -272,12 +286,12 @@ class Reflection {
     v.updateMatrixWorld(true);
     v.projectionMatrix.copy(cam.projectionMatrix);
     // the texture matrix the water reads with (world -> reflection uv)
-    waterUniforms.uOursReflMatrix.value
+    matrix
       .copy(BIAS)
       .multiply(v.projectionMatrix)
       .multiply(v.matrixWorldInverse);
     // the oblique near plane at the water (Lengyel): nothing below the water is drawn into the reflection
-    this.plane.set(new Vector3(0, 1, 0), -h - 0.02);
+    this.plane.set(new Vector3(0, 1, 0), -h - clip);
     this.plane.applyMatrix4(v.matrixWorldInverse);
     this.clip.set(
       this.plane.normal.x,

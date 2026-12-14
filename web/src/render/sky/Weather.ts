@@ -22,6 +22,8 @@ import type { RenderPass } from '../passes';
 import type { RenderOptions } from '../quality';
 import type { Vec3LH } from '../types';
 import { createFallMaterial, type FallMaterial } from './skyShaders';
+import { oursRainHidesStock, oursRainPass } from '../../ours/graphics/weather/rainStreaks'; // ours: Rain: Ours
+import { setRainPlayer } from '../../ours/graphics/weather/rainState'; // ours: the puddles' mirror height
 import type { SkyTextures } from './skyTextures';
 import { yawRight } from './skyView';
 import {
@@ -144,10 +146,12 @@ export class Weather {
   /** One drawn frame: where the player is, the billboard axes, the instance buffer. */
   update(player: Vec3LH, view: WeatherView): void {
     this.player = player;
+    setRainPlayer(player); // ours: the puddles' mirror height (ours/graphics/weather/puddleReflect.ts)
     this.drawn = null;
     this.rain.mesh.visible = false;
     this.snow.mesh.visible = false;
     if (!this.enabled || this.sim.count === 0) return;
+    if (this.controller.kind === 'rain' && oursRainHidesStock()) return; // ours: our streaks instead (ours/graphics/weather/rainStreaks.ts)
     if (this.controller.kind === 'rain' && this.sim.kind === 'rain') {
       this.right = yawRight(view.pos, view.lookAt, this.right);
       // LH -> three.js: z is negated
@@ -229,6 +233,7 @@ export class Weather {
     name: 'weather',
     enabled: true,
     render: (ctx) => {
+      oursRainPass(ctx); // ours: Rain: Ours (ours/graphics/weather/rainStreaks.ts)
       if (this.drawn === null) return;
       ctx.device.renderLayer(this.scene, ctx.camera.camera, null, false);
     },

@@ -24,6 +24,7 @@ import {
 } from 'three';
 import { oursGraphics } from '../store';
 import { DARK_SKY, oursNightDark } from '../nightDark';
+import { rainSkyGrey } from '../weather/rainState';
 
 export const STRIP_ROWS = 64;
 
@@ -37,10 +38,11 @@ export function oursSkyLayer<M extends LayerLike>(m: M): M {
   m.uniforms['uOursGrad'] = { value: 0 };
   m.uniforms['uOursGradMap'] = { value: null };
   m.uniforms['uOursDark'] = { value: 1 };
+  m.uniforms['uOursRainGrey'] = rainSkyGrey; // Rain: Ours (weather/rainMood.ts), shared
   const anchor = 'fragColor = vec4(texture(uMap, vUv).rgb, vAlpha * uWeight);';
   if (!m.fragmentShader.includes(anchor)) return m; // upstream changed the shader: the painting stays
   m.fragmentShader = m.fragmentShader
-    .replace('uniform float uWeight;', 'uniform float uWeight;\nuniform float uOursGrad;\nuniform sampler2D uOursGradMap;\nuniform float uOursDark;')
+    .replace('uniform float uWeight;', 'uniform float uWeight;\nuniform float uOursGrad;\nuniform sampler2D uOursGradMap;\nuniform float uOursDark;\nuniform vec4 uOursRainGrey;')
     .replace(
       anchor,
       `vec3 oursPaint = texture(uMap, vUv).rgb;
@@ -48,6 +50,7 @@ export function oursSkyLayer<M extends LayerLike>(m: M): M {
     vec3 oursG = texture(uOursGradMap, vec2(0.5, clamp(vUv.y, 0.0, 1.0))).rgb;
     oursPaint = mix(oursG, oursPaint, 0.45 * smoothstep(0.7, 0.92, vUv.y));
   }
+  oursPaint = mix(oursPaint, uOursRainGrey.rgb, uOursRainGrey.a); // the overcast of rain
   fragColor = vec4(oursPaint * uOursDark, vAlpha * uWeight);`,
     );
   return m;

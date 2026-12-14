@@ -132,6 +132,10 @@ export const FIELDS = {
   cloudShadows: { default: false, check: isBool },
   // clouds/cloudSea.ts: the cloud sea, 0 the game's (two flat layers), 1 ours (a slab of real cloud filling the void)
   cloudSea: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
+  // weather/: our rain (streaks, the overcast mood) and its density slider; wet surfaces and puddles after rain
+  rainLook: { default: false, check: isBool },
+  rainLevel: { default: 5, check: isLevel },
+  wetGround: { default: false, check: isBool },
 } satisfies Record<string, FieldSpec<unknown>>;
 
 export type OursGraphicsKey = keyof typeof FIELDS;

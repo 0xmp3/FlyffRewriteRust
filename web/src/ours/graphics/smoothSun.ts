@@ -13,6 +13,7 @@
 //
 // Hook: upstream's `WorldScene.update` returns `oursEnvLight(state, toEnvLight(state))` (the ours: line of step 3, extended).
 
+import { oursRainMood } from './weather/rainMood';
 import type { EnvLight } from '../../render/gl/materials/env';
 import type { EnvironmentState } from '../../render/env/environment';
 import { lightDirLH } from '../../render/env/sunMoon';
@@ -64,6 +65,10 @@ export function smoothSunAngle(h: number): number {
 /** `WorldScene.update`: upstream's light, with the direction from the smooth angle when ours is on (outdoor light only), and darker
  * nights when "Night darkness" is up. */
 export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight {
+  return oursRainMood(state, nightLight(state, light)); // the rain's overcast mood on top (weather/rainMood.ts)
+}
+
+function nightLight(state: EnvironmentState, light: EnvLight): EnvLight {
   const out = smoothLight(state, light);
   const level = oursGraphics().effective().nightDark;
   const night = state.lightCase === 3 ? (skySchedule(state.hour, state.min).layers.find((l) => l.kind === 'night')?.weight ?? 0) / 255 : 0;

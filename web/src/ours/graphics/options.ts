@@ -223,6 +223,44 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
+    // ---- weather/ (rainStreaks.ts, rainMood.ts, wetGlsl.ts)
+    {
+      kind: 'check',
+      id: 'ours.graphics.rainLook',
+      label: T('Rain: Ours'),
+      tooltip: T(
+        'Dense rain streaks slanted by the wind and lit by the hour, and an overcast sky while it rains: the sun dims, the fog closes in and turns grey.',
+      ),
+      source: oursSource('rainLook'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'slider',
+      id: 'ours.graphics.rainLevel',
+      label: T('Rain density'),
+      source: oursSource('rainLevel'),
+      steps: 10,
+      toValue: (step) => step,
+      toStep: (value) => value,
+      enabled: () => oursGraphics().stored().rainLook,
+      default: 5,
+      persist: 'none',
+      apply: 'live',
+    },
+    {
+      kind: 'check',
+      id: 'ours.graphics.wetGround',
+      label: T('Wet ground and puddles'),
+      tooltip: T(
+        'Rain makes the ground and buildings darker and glossy, puddles gather on flat ground with ripples while it rains, and everything dries slowly after. Needs Rain: Ours.',
+      ),
+      source: oursSource('wetGround'),
+      default: false,
+      persist: 'none',
+      apply: 'live',
+    },
     // ---- step 3 (skyLight.ts)
     {
       kind: 'check',
@@ -999,6 +1037,7 @@ const SECTIONS: readonly {
   },
   { id: 'water', title: 'Water', ids: ['betterWater', 'waterReflect'] },
   { id: 'sky', title: 'Sky', ids: ['skyClouds', 'cloudShadows', 'cloudSea', 'skyBackdrop', 'nightSky'] },
+  { id: 'weather', title: 'Weather', ids: ['rainLook', 'rainLevel', 'wetGround'] },
   { id: 'style', title: 'Style', ids: ['outlineMode', 'outlineWidth'] },
   {
     id: 'nature',

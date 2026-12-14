@@ -18,6 +18,8 @@ import { updatePointLights } from './pointLights';
 import { setEffectRenderer } from './effectLight';
 import { viewPasses } from './viewPasses';
 import { waterPass } from './water';
+import { oursRainAmount } from './weather/rainState';
+import { puddlePass } from './weather/puddleReflect';
 import {
   type Material,
   DataTexture,
@@ -346,7 +348,8 @@ class SunShadow {
     sunUniforms.uOursSunMap.value = farTarget.depthTexture ?? white;
     sunUniforms.uOursSunMapN.value = nearTarget.depthTexture ?? white;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 3 : 1.5) / SUN_MAP_SIZE;
-    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength;
+    // the rain's overcast (weather/rainMood.ts) softens the sun's shadows to a trace
+    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength * (1 - 0.75 * oursRainAmount());
     sunUniforms.uOursSunDir.value.copy(this.dir);
     sunUniforms.uOursSunOn.value = 1;
     sunUniforms.uOursHisShadow.value = 0;
@@ -442,6 +445,7 @@ export function oursShadowPass(ctx: PassContext): void {
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)
   sun.render(ctx);
   waterPass(ctx); // better water and its reflection (water.ts), after the shadow map: the reflection receives shadows
+  puddlePass(ctx); // the puddles' mirror (weather/puddleReflect.ts), likewise
 }
 
 /** Probe. */

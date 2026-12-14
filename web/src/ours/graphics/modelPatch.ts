@@ -32,6 +32,8 @@ import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { SWAY_GLSL, updateWind, windUniforms } from './wind';
 import { METAL_GLSL, metalUniforms, updateMetalUniforms } from './metal';
+import { WET_GLSL } from './weather/wetGlsl';
+import { rainUniforms } from './weather/rainState';
 import { RANGE_FRAGMENT_GLSL, RANGE_VERTEX_GLSL, rangeUniforms, updateRange } from './objectRange';
 
 /** The rim light's strength of a slider step 0..10: 0.1 up to 1.0; the default step 4 = 0.46 (the user, 2026-12-11: "a little stronger" than 0.3). */
@@ -72,6 +74,7 @@ const uniforms = {
   ...windUniforms,
   ...rangeUniforms,
   ...metalUniforms,
+  ...rainUniforms,
 };
 
 /** One insertion at an exact line of upstream's shader: `before` / `after` the anchor, or `replace` it. */
@@ -469,6 +472,9 @@ uniform vec3 uDif; // (the rim light declares it for skinned keys)
 #endif
 ${POINT_LIGHT_GLSL}
 #endif
+#if !defined(UNLIT) && !defined(GEO_SKINNED)
+${WET_GLSL}
+#endif
 `,
   },
   {
@@ -489,6 +495,9 @@ ${POINT_LIGHT_GLSL}
 ${METAL_GLSL}
   // ours: L3b', the night lights around (after the shadow: a lamp lights what the moon's shadow darkens)
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
+#endif
+#if !defined(UNLIT) && !defined(GEO_SKINNED)
+  c = oursWet(c, 1.0, vOursWP, normalize(vOursWN), cameraPosition, uFogColor, uDif, uLightDir); // ours: wet surfaces (weather/wetGlsl.ts)
 #endif
 `,
   },

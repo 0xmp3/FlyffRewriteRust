@@ -19,6 +19,8 @@ import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
+import { WET_GLSL } from './weather/wetGlsl';
+import { rainUniforms } from './weather/rainState';
 
 const DETAIL_STRENGTH = 0.22;
 
@@ -31,6 +33,7 @@ const uniforms = {
   ...cloudShadowUniforms,
   ...pixelUniforms,
   ...pointUniforms,
+  ...rainUniforms,
 };
 
 interface Edit {
@@ -117,6 +120,8 @@ in vec3 vOursWP;
 ${SUN_FRAGMENT_GLSL}
 ${CLOUD_SHADOW_GLSL}
 ${POINT_LIGHT_GLSL}
+uniform vec3 cameraPosition; // ours: wet ground (weather/wetGlsl.ts)
+${WET_GLSL}
 `,
   },
   {
@@ -190,6 +195,14 @@ ${POINT_LIGHT_GLSL}
     anchor: '    vec3 col = min(2.0 * min(t.rgb * vLight, 1.0) * lm, 1.0);\n',
     mode: 'replace',
     text: "    vec3 col = min(2.0 * min(t.rgb * oursLight, 1.0) * lm + t.rgb * oursPL, 1.0); // ours: L3b, L3b'\n",
+  },
+  // weather/wetGlsl.ts: wet ground and puddles (the colour is premultiplied by the pass's coverage 1 - P)
+  {
+    name: 'fragment.wet',
+    stage: 'fragment',
+    anchor: '  // premultiplied result of the per-layer SRCALPHA/INVSRCALPHA composite with vertex fog\n',
+    mode: 'before',
+    text: '  S = oursWet(S, 1.0 - P, vOursWP, normalize(vOursTN), cameraPosition, uFogColor, uDif, uLightDir); // ours: wet ground\n',
   },
 ];
 

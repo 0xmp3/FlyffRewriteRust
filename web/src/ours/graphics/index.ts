@@ -22,8 +22,12 @@ import { moverFadeDebug } from './moverFade';
 import { sharpTextDebug } from './sharpText';
 import { metalDebug, metalTune } from './metal';
 import { viewDebug } from './viewDistance';
+import { rainDebug } from './weather/rainStreaks';
+import { puddleDebug } from './weather/puddleReflect';
+import { rainTune } from './weather/rainMood';
+import { oursWetness } from './weather/rainState';
 import type { ClientContext } from '../../app/context';
-import { registerOursGraphicsOptions } from './options';
+import { ALL_ON, registerOursGraphicsOptions } from './options';
 import { snapEasing } from './ease';
 import { setBakedMid } from './pixelLight';
 import { modelDebug, patchReport } from './modelPatch';
@@ -79,6 +83,7 @@ export function installOursGraphics(ctx: ClientContext): void {
           sharpText: sharpTextDebug(),
           metal: metalDebug(),
           view: viewDebug(),
+          rain: { ...rainDebug(), wet: Math.round(oursWetness() * 1000) / 1000, puddles: puddleDebug() },
           water: waterDebug(),
           clouds: cloudsDebug(),
           nightSky: nightSkyDebug(),
@@ -95,6 +100,10 @@ export function installOursGraphics(ctx: ClientContext): void {
         },
         reset: () => {
           store.reset();
+        },
+        /** What the "All upgrades on" button does (the user plays so). */
+        allOn: () => {
+          store.set(ALL_ON);
         },
         /** Region of the next frame before / after our post effects: counts, and (with `show`) both crops magnified on the page. */
         peek: async (region: PeekRegion, show?: { scale?: number; keep?: string }) => {
@@ -168,6 +177,8 @@ export function installOursGraphics(ctx: ClientContext): void {
         auroraTune: (strength?: number, hue?: number) => auroraTune(strength, hue),
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
+        /** Rain test knobs: a fixed rain amount and wetness 0..1 (`null` = follow the weather). */
+        rainTune: (amount?: number | null, wet?: number | null) => rainTune(amount, wet),
         metalTune: (spec?: number | null, sheen?: number | null, mask?: boolean | null, floor?: number | null) =>
           metalTune(spec, sheen, mask, floor),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
