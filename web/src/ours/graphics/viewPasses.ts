@@ -5,7 +5,8 @@
 
 import type { PassContext } from '../../render/passes';
 import { aoRelease } from './ambientOcclusion';
-import { bloomRelease, drawGlow } from './bloom';
+import { bloomRelease, drawGlow, glowStrength } from './bloom';
+import { glowsNow } from './pointLights';
 import { oursGraphics } from './store';
 import { viewDepth } from './viewDepth';
 import { updateSoftParticles } from './softParticles';
@@ -21,7 +22,15 @@ export function viewPasses(ctx: PassContext, caster: { value: number } | null): 
     updateSoftParticles(null);
     return;
   }
+  // the glow only while something glows: by day upstream's night-only meshes are culled in his vertex shader, so the scene draw, the
+  // blur and the composite worked on black (review batch 3); nor at strength 0. With nothing else wanting the depth, it waits too (its
+  // target is kept: no churn at dusk)
+  const glow = o.bloom && glowStrength(o.bloomLevel) > 0 && glowsNow();
+  if (!glow && !o.ambientOcclusion && !o.softParticles && !cloudSeaWantsDepth()) {
+    updateSoftParticles(null);
+    return;
+  }
   viewDepth.draw(ctx, caster);
   updateSoftParticles(ctx);
-  if (o.bloom) drawGlow(ctx);
+  if (glow) drawGlow(ctx);
 }

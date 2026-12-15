@@ -123,8 +123,9 @@ export const gradeUniforms = {
 /** From the post stage: the uniforms of this frame, or false when the grade is off. */
 export function updateGrade(): boolean {
   const o = oursGraphics().effective();
-  if (!o.colourGrade) return false;
-  const g = mixGrade(NEUTRAL, hour === null ? NEUTRAL : gradeAt(hour), gradeStrength(o.gradeLevel));
+  // indoors (no hour) or at strength 0 the grade is neutral: no full-screen pass for nothing (review batch 3)
+  if (!o.colourGrade || hour === null || gradeStrength(o.gradeLevel) <= 0) return false;
+  const g = mixGrade(NEUTRAL, gradeAt(hour), gradeStrength(o.gradeLevel));
   gradeUniforms.uSat.value = g.sat;
   gradeUniforms.uGain.value.set(g.gain[0], g.gain[1], g.gain[2]);
   gradeUniforms.uLift.value.set(g.lift[0], g.lift[1], g.lift[2]);

@@ -265,11 +265,13 @@ class Bloom {
       const cg = (lights.data[q + 1] ?? 0) * HALO_GAIN;
       const cb = (lights.data[q + 2] ?? 0) * HALO_GAIN;
       if (cr + cg + cb < 0.01) continue;
-      this.haloPos.set(
-        [lights.data[p] ?? 0, lights.data[p + 1] ?? 0, lights.data[p + 2] ?? 0],
-        n * 3,
-      );
-      this.haloCol.set([cr, cg, cb], n * 3);
+      const h = n * 3;
+      this.haloPos[h] = lights.data[p] ?? 0;
+      this.haloPos[h + 1] = lights.data[p + 1] ?? 0;
+      this.haloPos[h + 2] = lights.data[p + 2] ?? 0;
+      this.haloCol[h] = cr;
+      this.haloCol[h + 1] = cg;
+      this.haloCol[h + 2] = cb;
       n++;
     }
     if (n > 0) {
