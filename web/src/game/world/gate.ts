@@ -17,6 +17,7 @@ import type { ClientContext } from '../../app/context';
 import type { WorldState } from '../../stores/world';
 import type { WorldStreamer } from '../../assets/land';
 import type { PoseFeeder } from '../poseFeeder';
+import { oursWarmupReady, resetWarmup } from '../../ours/graphics/warmup'; // ours: shader warm-up
 
 /** The gate waits at most this long (ms). */
 export const GATE_TIMEOUT_MS = 60_000;
@@ -51,6 +52,7 @@ export class GateController {
 
   /** A new `Loading` (enter, world change, re-attach): the gate starts over. */
   begin(): void {
+    resetWarmup(); // ours: a new Loading warms the shaders again (ours/graphics/warmup.ts)
     this.opened = false;
     this.timedOutFor = null;
     this.lastProgress = -1;
@@ -73,7 +75,8 @@ export class GateController {
     const renderOpen = rg ? rg.open : true;
     const collisionOpen = collision.ready >= collision.wanted && known;
     const windowsReady = this.ctx.ui?.windowsReady?.() ?? true;
-    const open = known && selfSpawned && collisionOpen && renderOpen && ownModel && windowsReady;
+    const ready = known && selfSpawned && collisionOpen && renderOpen && ownModel && windowsReady;
+    const open = ready && oursWarmupReady(); // ours: then the shaders compile behind the loading screen (ours/graphics/warmup.ts)
     let progress =
       0.4 * frac(terrain) + 0.2 * frac(collision) + 0.3 * (ownModel ? 1 : 0) + 0.1 * frac(statics);
     if (!known) progress = 0;

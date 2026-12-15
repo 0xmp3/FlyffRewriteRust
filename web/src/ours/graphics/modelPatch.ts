@@ -18,6 +18,8 @@
 
 import { a2cUniform } from './coverage';
 import { pinProgram } from './programPin';
+import { recordVariant } from './warmup';
+import type { ModelMaterial } from '../../render/gl/materials/MaterialFactory';
 import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
 import { skyUniforms } from './skyLight';
@@ -546,6 +548,7 @@ export function oursMaterial(
   key: MaterialKey,
 ): void {
   pinProgram(m); // its program survives the fades' material churn (programPin.ts, B8)
+  recordVariant(m as unknown as ModelMaterial); // remembered for the shader warm-up behind the loading screen (warmup.ts)
   Object.assign(m.uniforms, uniforms);
   setCasterUniform(m.uniforms['uCaster']); // upstream's shared caster switch, for our shadow pass
   registerCasterMaterial(m); // its depth offset while our pass draws it

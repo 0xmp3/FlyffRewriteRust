@@ -16,6 +16,7 @@
 
 import { updatePointLights } from './pointLights';
 import { setPinRenderer } from './programPin';
+import { setWarmContext } from './warmup';
 import { setEffectRenderer } from './effectLight';
 import { viewPasses } from './viewPasses';
 import { waterPass } from './water';
@@ -499,6 +500,7 @@ export function setCasterUniform(u: unknown): void {
 export function oursShadowPass(ctx: PassContext): void {
   setEffectRenderer(ctx.device.renderer); // effect light reads its colours with it (effectLight.ts)
   setPinRenderer(ctx.device.renderer); // the program keeper tells drawn materials apart (programPin.ts)
+  setWarmContext(ctx); // the shader warm-up behind the loading screen (warmup.ts)
   updatePointLights(ctx.camera.position); // night lights and effect lights (pointLights.ts) follow the camera
   updateGrass(ctx); // the grass test patch (grass.ts)
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)

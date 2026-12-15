@@ -15,6 +15,7 @@
 // clearly nearer than its neighbours gets darkened, so leaves, ridges, rocks and horizons are inked too. "Outline width" (0..10) scales
 // both, as on the old line.
 
+import { registerOutlineTwin } from './warmup';
 import {
   BackSide,
   FrontSide,
@@ -88,6 +89,11 @@ function twinOf(m: ModelMaterial): RawShaderMaterial {
   t = twin;
   return t;
 }
+
+// the shader warm-up makes the hull twin of each warmed model material while outlines are on (warmup.ts)
+registerOutlineTwin((m) =>
+  oursGraphics().effective().outlineMode >= 1 && outlined(m.userData.key) ? twinOf(m) : null,
+);
 
 /** Draws the hulls (from the hook after upstream's `blended` pass). */
 function drawHulls(ctx: PassContext): void {

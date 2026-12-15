@@ -53,6 +53,7 @@ import {
 import { LAYER } from '../../render/layers';
 import type { PassContext } from '../../render/passes';
 import { withoutCoverage } from './coverage';
+import { setWarmFrameTarget } from './warmup';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
 import { type TerrainLike, terrainScenes } from './terrainRef';
@@ -692,6 +693,7 @@ function shoreRelease(): void {
 
 /** `WorldScene`'s water pass, before upstream's water: copies the frame's depth for the shore (or does nothing). */
 export function oursWaterBefore(ctx: PassContext): void {
+  setWarmFrameTarget(ctx.device.renderer.getRenderTarget()); // the shader warm-up compiles against it (warmup.ts)
   const o = oursGraphics().effective();
   if (!o.betterWater || !waterNearLately()) {
     shoreRelease();

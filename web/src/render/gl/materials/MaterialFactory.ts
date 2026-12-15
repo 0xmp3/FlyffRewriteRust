@@ -11,6 +11,7 @@
 // for the InstancedMesh), hence `FrontSide`.
 
 import { oursMaterial } from '../../../ours/graphics/modelPatch'; // ours: Phase 4b
+import { registerWarmFactory } from '../../../ours/graphics/warmup'; // ours: shader warm-up
 import {
   BackSide,
   CustomBlending,
@@ -87,6 +88,7 @@ export class MaterialFactory {
 
   constructor(private readonly deps: MaterialFactoryDeps) {
     this.env = deps.env ?? createEnvUniforms(DEFAULT_ENV);
+    registerWarmFactory(this); // ours: the shader warm-up behind the loading screen (ours/graphics/warmup.ts)
   }
 
   /** Updates the shared lighting and fog (once per drawn frame). */
