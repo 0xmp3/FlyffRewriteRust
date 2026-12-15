@@ -180,7 +180,7 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.charShade',
       label: T('Character shading'),
       tooltip: T(
-        'Characters and monsters are shaded softly from the sunlit side to the far side, so faces, limbs and armour read with volume instead of one flat brightness.',
+        'Characters and monsters are shaded softly from the lit side (sun, or moon with One sun) to the far side, so faces, limbs and armour read with volume instead of one flat brightness.',
       ),
       source: oursSource('charShade'),
       default: false,

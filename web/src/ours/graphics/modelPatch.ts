@@ -251,37 +251,8 @@ uniform vec2 uOursViewport;
     text: `  fragColor = vec4(c, a * oursCov);
 `,
   },
-  // ---- step 2, rim light (skinned, lit models: players, monsters, NPCs)
-  {
-    name: 'rim.out',
-    stage: 'vertex',
-    anchor: `out float vFog;
-`,
-    mode: 'after',
-    text: `#if defined(GEO_SKINNED) && !defined(UNLIT)
-// ours: rim light, the view-space normal and the vector to the eye
-out vec3 vOursRimN;
-out vec3 vOursRimV;
-#endif
-`,
-  },
-  {
-    name: 'rim.vary',
-    stage: 'vertex',
-    anchor: `#ifdef REFLECT
-  vec3 nr = normalize(normalMatrix * nrm);`,
-    mode: 'before',
-    text: `#if defined(GEO_SKINNED) && !defined(UNLIT)
-  // ours: rim light (the palette paths carry the bone-blended normal in model space)
-  #ifdef USE_PALETTE
-  vOursRimN = mat3(viewMatrix) * (mat3(modelMatrix) * nrm);
-  #else
-  vOursRimN = normalMatrix * nrm;
-  #endif
-  vOursRimV = -mv.xyz;
-#endif
-`,
-  },
+  // ---- step 2, rim light and character shading (skinned, lit models: players, monsters, NPCs); the rim's GLSL is `rim.apply`
+  // below, after our shadow (review batch 4: it reads the world normal / position the shadow edit carries, no varyings of its own)
   {
     name: 'rim.in',
     stage: 'fragment',
@@ -294,27 +265,6 @@ uniform float uOursForm; // ours: character shading depth, 0 = off
 uniform vec3 uOursSkyTint; // (sky lighting's tint and switch, shared; the tint keeps its last value while sky lighting is off)
 uniform float uOursSkyLight;
 uniform vec3 uDif;
-in vec3 vOursRimN;
-in vec3 vOursRimV;
-#endif
-`,
-  },
-  {
-    name: 'rim.apply',
-    stage: 'fragment',
-    anchor: `#ifdef FOG
-  c = mix(uFogColor, c, vFog);
-#endif
-`,
-    mode: 'before',
-    text: `#if defined(GEO_SKINNED) && !defined(UNLIT)
-  if (uOursRim > 0.0) {
-    // ours: rim light, brightest where the surface turns away from the eye (abs: two-sided cloth lights the same), in the light of
-    // the hour mixed toward the sky / fog colour (warm at sunset, blue at night); before the fog, so it fades with it
-    float oursNdv = abs(dot(normalize(vOursRimN), normalize(vOursRimV)));
-    float oursRim = pow(1.0 - oursNdv, 3.0) * uOursRim;
-    c = min(c + oursRim * mix(min(uDif, vec3(1.0)), uFogColor, 0.5), vec3(1.0));
-  }
 #endif
 `,
   },
@@ -325,6 +275,16 @@ in vec3 vOursRimV;
     anchor: '  vec3 c = t.rgb * vColor;\n',
     mode: 'replace',
     text: `  vec3 oursCol = vColor; // ours: L3b (off = upstream's vertex light)
+#ifndef UNLIT
+  // ours: our own shadow map and the cloud shadows (cloudShadow.ts), one visibility (1 = in the sun); here, before the light, so that
+  // character shading knows it; applied in sun.apply, also read by the rim light and Metal glint
+  float oursVisSun = oursCloudLight(vOursWP);
+  if (uOursSunOn > 0.5) oursVisSun *= oursSunVisible2(vOursSunN, vOursSun);
+  // the face's own normal toward the eye (screen derivatives, in uniform control flow): tells which side of a two-sided mesh is seen,
+  // whatever the winding (mirrored nodes draw their back faces); used by the rim light and Metal glint, dropped by the compiler elsewhere
+  vec3 oursFaceN = cross(dFdx(vOursWP), dFdy(vOursWP));
+  if (dot(oursFaceN, cameraPosition - vOursWP) < 0.0) oursFaceN = -oursFaceN;
+#endif
 #if !defined(UNLIT) && !defined(HAIR)
   if (uOursPixel > 0.5) {
     // the vertex's light rebuilt with the pixel's N.L: clamp(ambient + dif x N.L), then the sky tint (review batch 3: correcting the
@@ -334,18 +294,20 @@ in vec3 vOursRimV;
   }
 #endif
 #if defined(GEO_SKINNED) && !defined(UNLIT)
-  if (uOursForm > 0.0) {
+  if (uOursForm > 0.0 && dot(uLightDir, uLightDir) > 1e-6) {
     // ours: character shading (charShade). Upstream's light min(N.L * dif + amb + 0.4, 1) sits at 1 on the whole sunlit half of a
-    // character, so bodies read flat. A soft falloff over the whole body (half-Lambert wrap, smoothstepped) keeps the sunlit peak
-    // and darkens toward the far side by up to uOursForm; it fades with the sun's strength (nights unchanged). Hair too: it scales
-    // the final light, whatever made it.
+    // character, so bodies read flat. A soft falloff over the whole body (half-Lambert wrap, smoothstepped) keeps the lit peak and
+    // darkens toward the far side by up to uOursForm; it fades with the direct light's strength (the sun's, or the moon's with One
+    // sun), and in a shadow (no direct light, no light side). Hair too: it scales the final light, whatever made it. Indoors without
+    // a light direction: nothing (review batch 4, B24).
     float oursWrap = clamp(dot(normalize(vOursWN), -uLightDir) * 0.5 + 0.5, 0.0, 1.0);
     // the shade share: 0 in the light, 1 on the far side; a firmer band than plain half-Lambert (the light/shade edge reads)
     float oursShade = 1.0 - smoothstep(0.2, 0.75, oursWrap);
-    oursShade *= clamp(dot(uDif, vec3(1.0 / 3.0)) / 0.6, 0.0, 1.0);
-    // the shade takes the sky's colour (skyLight.ts tint, luminance 1: cool by day, warm at sunset), as a painter's shadow does
+    oursShade *= clamp(dot(uDif, vec3(1.0 / 3.0)) / 0.6, 0.0, 1.0) * oursVisSun;
+    // the shade takes the sky's colour (skyLight.ts tint, luminance 1: cool by day, warm at sunset), as a painter's shadow does;
+    // per channel never above the light (the squared tint goes past 1 in its strong channel: a red far side at dusk, B22)
     vec3 oursTint = uOursSkyLight > 0.0 ? mix(vec3(1.0), uOursSkyTint * uOursSkyTint, oursShade) : vec3(1.0);
-    oursCol *= (1.0 - uOursForm * oursShade) * oursTint;
+    oursCol *= min((1.0 - uOursForm * oursShade) * oursTint, vec3(1.0));
   }
 #endif
   vec3 c = t.rgb * oursCol;
@@ -486,7 +448,7 @@ uniform float uOursMetalLevel;
 uniform vec4 uOursMetalTune;
 uniform vec3 cameraPosition;
 #ifndef GEO_SKINNED
-uniform vec3 uDif; // (the rim light declares it for skinned keys)
+uniform vec3 uDif; // (rim.in declares it for skinned keys)
 #endif
 ${POINT_LIGHT_GLSL}
 #endif
@@ -501,21 +463,39 @@ ${WET_GLSL}
     anchor: '#ifdef FOG\n  c = mix(uFogColor, c, vFog);\n#endif\n',
     mode: 'before',
     text: `#ifndef UNLIT
-  // ours: our own shadow map and the cloud shadows (cloudShadow.ts), one visibility: a shadowed surface keeps (darkness of the way to)
-  // its ambient light only
-  float oursVisSun = 1.0; // (also read by Metal glint)
-  {
-    float oursVis = oursCloudLight(vOursWP);
-    if (uOursSunOn > 0.5) oursVis *= oursSunVisible2(vOursSunN, vOursSun);
-    if (oursVis < 1.0) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVis);
-    oursVisSun = oursVis;
-  }
+  // ours: our own shadow map and the cloud shadows, one visibility (oursVisSun, from pixel.apply): a shadowed surface keeps (darkness
+  // of the way to) its ambient light only
+  if (oursVisSun < 1.0) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVisSun);
 ${METAL_GLSL}
   // ours: L3b', the night lights around (after the shadow: a lamp lights what the moon's shadow darkens)
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif
 #if !defined(UNLIT) && !defined(GEO_SKINNED)
   c = oursWet(c, 1.0, vOursWP, normalize(vOursWN), cameraPosition, uFogColor, uDif, uLightDir, oursVisSun, vOursNoPuddle); // ours: wet surfaces (weather/wetGlsl.ts)
+#endif
+`,
+  },
+  // ---- step 2, rim light: after our shadow (inserted after sun.apply's text, before the fog), so a shadow dims it evenly all round
+  {
+    name: 'rim.apply',
+    stage: 'fragment',
+    anchor: `#ifdef FOG
+  c = mix(uFogColor, c, vFog);
+#endif
+`,
+    mode: 'before',
+    text: `#if defined(GEO_SKINNED) && !defined(UNLIT)
+  if (uOursRim > 0.0) {
+    // ours: rim light, brightest where the surface turns away from the eye, in the light of the hour mixed toward the sky / fog colour
+    // (warm at sunset, blue at night); before the fog, so it fades with it. The normal is taken on the seen side of the face (two-sided
+    // cloth lights the same), and a smooth normal turned just past the outline counts as edge-on (review batch 4, B25: abs() folded
+    // it back to a weak rim). Half as bright in a shadow.
+    vec3 oursRn = normalize(vOursWN);
+    if (dot(oursRn, oursFaceN) < 0.0) oursRn = -oursRn;
+    float oursNdv = max(dot(oursRn, normalize(cameraPosition - vOursWP)), 0.0);
+    float oursRim = pow(1.0 - oursNdv, 3.0) * uOursRim * mix(0.5, 1.0, oursVisSun);
+    c = min(c + oursRim * mix(min(uDif, vec3(1.0)), uFogColor, 0.5), vec3(1.0));
+  }
 #endif
 `,
   },
