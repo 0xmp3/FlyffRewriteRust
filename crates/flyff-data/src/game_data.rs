@@ -57,7 +57,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Bump when a loader changes what it produces for the same files (part of the data fingerprint).
-pub const GAMEDATA_LOADER_VERSION: u32 = 2;
+/// ours: 3 = retail V15 (VS19) propJob rows, `AUTO_OPEN_TEST` skipped, theme atlases flat first (B83-B85).
+pub const GAMEDATA_LOADER_VERSION: u32 = 3;
 
 /// Where a source file came from (the serialisable form of `flyff_vfs::SourceRecord`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
