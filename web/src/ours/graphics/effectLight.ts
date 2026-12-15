@@ -208,7 +208,11 @@ const NO_LIGHT_XI = new Set<number>([XI_GEN_RAINCIRCLE01]);
 /** Their textures, kept once seen (a splash lives a moment: the refresh may find none alive). */
 const weatherTex = new Set<number>();
 
-/** Texture ids of static world effects, the click-to-move mark and weather effects (refreshed now and then): they give no light. */
+/**
+ * Texture ids of static world effects, the click-to-move mark and weather effects (refreshed now and then): they give no light. The
+ * quads are told apart by texture only, so a skill effect sharing a texture with a resident map effect (worldSfx.ts) gives no light
+ * either while that land is loaded (review batch 7, BUGS.md B62: a known limit).
+ */
 let skipTex = new Set<number>();
 let skipAge = Infinity;
 

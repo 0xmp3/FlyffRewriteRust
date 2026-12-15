@@ -20,7 +20,6 @@ const KEY_BASE = 0x4000_0000;
 
 interface CatalogRow {
   readonly file: string | null;
-  readonly scale: number;
   readonly distant: number;
   readonly renderFlag: number;
 }
@@ -65,8 +64,11 @@ const lights = new Map<number, MapLight[]>();
 const resident = new Map<number, PlacementData>();
 /** The lands whose effects are in the system now. */
 const shown = new Set<number>();
-let unsubscribe: (() => void) | null = null;
-const stats = { effects: 0, unknown: 0 };
+let subscribed = false;
+/** Per shown land: its effects in the system (the probe sums them). */
+const counts = new Map<number, number>();
+/** `XI_` ids met in a land with no catalog row or file (the probe; a set, so toggling does not inflate it). */
+const unknownXi = new Set<number>();
 /** The effect system the state belongs to: a new world brings a new one, and the old lands are forgotten. */
 let owner: unknown = null;
 
@@ -83,7 +85,7 @@ function show(key: number, list: PlacementData): void {
     const xi = list.ids[i * 4 + 1] ?? 0;
     const row = sys.deps.catalog.row(xi);
     if (!row?.file) {
-      stats.unknown++;
+      unknownXi.add(xi);
       continue;
     }
     const p = placementAt(list.xf, i);
@@ -103,17 +105,21 @@ function show(key: number, list: PlacementData): void {
       renderFlag: row.renderFlag,
       pos: p.pos,
       angle: p.angle,
-      scale: [p.scale[0] * row.scale, p.scale[1] * row.scale, p.scale[2] * row.scale],
+      // the land file's own scale, as V15 (an object read from a land keeps it: `CObj::SetTypeIndex` without `bInitProp` does no
+      // `ResetScale`, and `CObj` hands it to the effect model, src:_Common/Obj.cpp:321/398-417) and upstream's static effects; the
+      // catalog's model scale is not multiplied in (review batch 7)
+      scale: p.scale,
     });
   }
   sys.addStaticLand(KEY_BASE + key, items);
   shown.add(key);
   if (landLights.length > 0) lights.set(key, landLights);
-  stats.effects += items.length;
+  counts.set(key, items.length);
 }
 
 function hide(key: number): void {
   lights.delete(key);
+  counts.delete(key);
   if (!shown.delete(key)) return;
   system()?.removeStaticLand(KEY_BASE + key);
 }
@@ -128,7 +134,10 @@ function apply(): void {
 
 /** `WorldScene`: a land became ready (its key is upstream's `x + z * landsW`). */
 export function oursLandSfxReady(key: number, list: PlacementData): void {
-  unsubscribe ??= oursGraphics().subscribe(apply);
+  if (!subscribed) {
+    subscribed = true;
+    oursGraphics().subscribe(apply);
+  }
   const sys = system();
   if (sys !== owner) {
     owner = sys;
@@ -136,7 +145,12 @@ export function oursLandSfxReady(key: number, list: PlacementData): void {
     shown.clear();
     lights.clear();
   }
-  if (list.count === 0) return;
+  if (list.count === 0) {
+    // nothing of ours here: an older entry under this key (another land of the same index) must not stay (review batch 7)
+    resident.delete(key);
+    hide(key);
+    return;
+  }
   resident.set(key, list);
   hide(key);
   if (oursGraphics().effective().worldEffects) show(key, list);
@@ -148,7 +162,7 @@ export function oursLandSfxEvicted(key: number): void {
   hide(key);
 }
 
-/** Probe: lands with effects resident, shown, and the effects added since the start. */
+/** Probe: lands with effects resident, shown, the effects in the system now, and the `XI_` ids without a catalog file. */
 export function worldSfxDebug(): {
   resident: number;
   shown: number;
@@ -158,8 +172,8 @@ export function worldSfxDebug(): {
   return {
     resident: resident.size,
     shown: shown.size,
-    effects: stats.effects,
-    unknown: stats.unknown,
+    effects: [...counts.values()].reduce((a, b) => a + b, 0),
+    unknown: unknownXi.size,
   };
 }
 
