@@ -508,3 +508,31 @@ fn init_level_master_tiers_and_gp() {
         .sum();
     assert_eq!(gp(125) - gp(120), want, "stat points from 120 to 125");
 }
+
+/// B87 (second pass): retail ties only Asmodeus to the knuckle (VS19 `CBuffSkill::IsInvalid`,
+/// `CSkillInfluence::Process`); VS22 also ended Baraqijalesna when the Billposter took the knuckle off. A pure rule:
+/// no data needed.
+#[test]
+fn baraqijalesna_stays_without_a_knuckle() {
+    use flyff_common::defs::attribute::{WT_MELEE_KNUCKLE, WT_MELEE_SWD};
+    use flyff_common::defs::skill::{SI_BIL_PST_ASMODEUS, SI_BIL_PST_BARAQIJALESNA};
+    use flyff_rules::buff::{HandView, skill_buff_invalid};
+    let with = |weapon_type| HandView {
+        weapon_type,
+        ..HandView::BARE
+    };
+    for hand in [HandView::BARE, with(WT_MELEE_SWD)] {
+        assert!(
+            !skill_buff_invalid(SI_BIL_PST_BARAQIJALESNA, &hand, false),
+            "Baraqijalesna ends without a knuckle (VS22's rule)"
+        );
+        assert!(skill_buff_invalid(SI_BIL_PST_ASMODEUS, &hand, false));
+    }
+    let knuckle = with(WT_MELEE_KNUCKLE);
+    assert!(!skill_buff_invalid(
+        SI_BIL_PST_BARAQIJALESNA,
+        &knuckle,
+        false
+    ));
+    assert!(!skill_buff_invalid(SI_BIL_PST_ASMODEUS, &knuckle, false));
+}

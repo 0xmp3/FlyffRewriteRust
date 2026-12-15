@@ -139,7 +139,9 @@ pub fn skill_buff_invalid(skill: u32, hand: &HandView, better_impowerweapon: boo
         }
         SI_MER_SUP_BLAZINGSWORD | SI_MER_SUP_SWORDMASTER => hand.weapon_type != WT_MELEE_SWD,
         SI_MER_SUP_SMITEAXE | SI_MER_SUP_AXEMASTER => hand.weapon_type != WT_MELEE_AXE,
-        SI_BIL_PST_BARAQIJALESNA | SI_BIL_PST_ASMODEUS => hand.weapon_type != WT_MELEE_KNUCKLE,
+        // ours (B87): retail V15 (VS19 `buff.cpp` `IsInvalid`, `SkillInfluence.cpp`) ties only Asmodeus to the
+        // knuckle; VS22 added Baraqijalesna without a switch
+        SI_BIL_PST_ASMODEUS => hand.weapon_type != WT_MELEE_KNUCKLE,
         SI_MER_SHIELD_PROTECTION | SI_MER_SHIELD_PANBARRIER => hand.shield_kind3 != IK3_SHIELD,
         _ => false,
     }
