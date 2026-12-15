@@ -118,7 +118,11 @@ void main() { o = texture(uTex, gl_FragCoord.xy / ${SAMPLE.toFixed(1)}); }`,
       done(colourOf(px as Uint8Array));
     })
     .catch(() => {
-      done(null);
+      // a failed read (a lost context, a fence that failed) is tried again on a later sight, up to 3 times (review batch 3, second pass:
+      // one failure took that effect's light for the session)
+      const n = (failed.get(key) ?? 0) + 1;
+      failed.set(key, n);
+      if (n >= 3) done(null);
     })
     .finally(() => pending.delete(key));
   r.setRenderTarget(prev);
@@ -126,6 +130,8 @@ void main() { o = texture(uTex, gl_FragCoord.xy / ${SAMPLE.toFixed(1)}); }`,
 
 /** Effect textures whose colour is being read back (`t:<id>` / `b:<path>`). */
 const pending = new Set<string>();
+/** Failed reads per key: retried until 3. */
+const failed = new Map<string, number>();
 
 function colourOf(px: Uint8Array): TexLight | null {
   let sr = 0;

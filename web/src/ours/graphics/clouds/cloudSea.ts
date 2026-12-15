@@ -424,7 +424,9 @@ class CloudSea {
       this.release();
       return;
     }
-    const depth = viewDepth.target?.depthTexture ?? null;
+    // only a depth drawn this frame: with Glow on but paused the target is kept, and seaNear turns on after this frame's depth pass
+    // was decided (review batch 3, second pass: a stale depth cut the sea for a frame)
+    const depth = viewDepth.fresh ? (viewDepth.target?.depthTexture ?? null) : null;
     if (!updateMask(ctx.camera.position, true) || !depth || !maskAt || !seaNear) return;
     this.hidden = true;
     const w = Math.max(1, Math.round(ctx.device.bufferWidth * 0.5));

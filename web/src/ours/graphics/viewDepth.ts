@@ -42,6 +42,8 @@ class ViewDepth {
   readonly size = new Vector2();
   /** Counts the drawn frames: a consumer remembers the last one it used. */
   frame = 0;
+  /** Drawn this frame (viewPasses.ts clears it first): a kept target may be from another place or size (the cloud sea reads it). */
+  fresh = false;
   calls = 0;
 
   release(): void {

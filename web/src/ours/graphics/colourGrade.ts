@@ -121,8 +121,11 @@ export const gradeUniforms = {
 };
 
 /** From the post stage: the uniforms of this frame, or false when the grade is off. */
+let gradeOn = false;
+
 export function updateGrade(): boolean {
   const o = oursGraphics().effective();
+  gradeOn = false;
   // indoors (no hour) or at strength 0 the grade is neutral: no full-screen pass for nothing (review batch 3)
   if (!o.colourGrade || hour === null || gradeStrength(o.gradeLevel) <= 0) return false;
   const g = mixGrade(NEUTRAL, gradeAt(hour), gradeStrength(o.gradeLevel));
@@ -130,12 +133,15 @@ export function updateGrade(): boolean {
   gradeUniforms.uGain.value.set(g.gain[0], g.gain[1], g.gain[2]);
   gradeUniforms.uLift.value.set(g.lift[0], g.lift[1], g.lift[2]);
   gradeUniforms.uContrast.value = g.contrast;
+  gradeOn = true;
   return true;
 }
 
 /** Probe. */
 export function gradeDebug(): {
   hour: number | null;
+  /** false: the pass is skipped this frame (the values below are from the last frame it ran). */
+  on: boolean;
   sat: number;
   gain: number[];
   lift: number[];
@@ -144,6 +150,7 @@ export function gradeDebug(): {
   const r = (v: number): number => Math.round(v * 1000) / 1000;
   return {
     hour: hour === null ? null : r(hour),
+    on: gradeOn,
     sat: r(gradeUniforms.uSat.value),
     gain: gradeUniforms.uGain.value.toArray().map(r),
     lift: gradeUniforms.uLift.value.toArray().map(r),

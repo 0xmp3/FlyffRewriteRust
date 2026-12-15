@@ -7,7 +7,7 @@
 //
 // The user saw the scene "change abruptly" at the day / night change (2026-12-14). With this on, each piece is extended past its end and
 // the two are blended over SEAM hours centred on the seam: upstream's angle everywhere else, a gradual swing at the seams. The light
-// table (colours) is already lerped by the minute upstream; only the direction is touched. The sky's sun and moon quads keep his angle.
+// table (colours) is already lerped by the minute upstream; only the direction is touched. The sky's sun and moon quads keep his angle (with One sun they follow ours: sunShadow.ts).
 //
 // Also eased over real time (ease.ts): a continent border, where upstream switches the direction at once, turns over about a second.
 //
@@ -95,12 +95,16 @@ function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   // it was set only then, so it kept the last value after One sun went off)
   const m = moonlight(o.moonLevel);
   setMoonStrength(o.oneSun ? 0.35 + 0.6 * m : 0.55);
+  // a later switch-on eases quickly, not over the handover time (review batch 3)
+  if (!o.oneSun || state.lightCase !== 3) lastHandBody = null;
   if (!o.smoothSun && !o.oneSun) return light;
   let target = light.dirThree;
   let dif = light.dif;
   let amb = light.amb;
   const outdoor = state.lightCase === 3;
   const h = state.hour + state.min / 60 + state.sec / 3600;
+  let upY = 0; // > 0: One sun scales the direct light (below)
+  let night = 0;
   if (outdoor && o.oneSun) {
     // L3, one sun: the light comes from our sun or moon, the one the shadows and the sky's disc follow (sunShadow.ts celestialLight)
     const d = celestialLight(h, tmp, bodyDir);
@@ -108,10 +112,9 @@ function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
     // upstream's light stands almost overhead: keep flat ground as bright as his (the direct term scaled by the ratio of the two
     // lights' heights), so the sun's angle adds contrast on slopes and models instead of darkening the world. His height from the
     // smooth angle: his own jumps at 18:00 (-80 -> -7 deg), which dropped the light to ~43 % in one frame (review batch 3)
-    const upY = Math.max(0.05, -lightDirLH(smoothSunAngle(h))[1]);
-    const ourY = Math.max(0.05, -tmp.y);
-    const k = Math.min(1.4, Math.max(0.6, upY / ourY));
-    dif = [light.dif[0] * k, light.dif[1] * k, light.dif[2] * k];
+    // (scaled below, by the EASED direction's height: the target stands at 32 deg near rise and set while the eased light passes almost
+    // overhead during the handover swing, which flared flat ground for seconds; review batch 3, second pass)
+    upY = Math.max(0.05, -lightDirLH(smoothSunAngle(h))[1]);
     if (d.body !== lastHandBody) {
       // the handover (sun <-> moon): the light swings over as slowly as the shadows do (sunShadow.ts), so they keep agreeing
       if (lastHandBody !== null) handoverUntil = performance.now() + 2 * HANDOVER_EASE_MS;
@@ -120,18 +123,7 @@ function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
     lastBody = d.body;
     // moonlight (the user, 2026-12-14: "that dramatic dark night, but illuminated by the large moon"): at night the direct light is the
     // moon's own, cool blue-white, and the ambient goes darker by as much; both eased over the dusk / dawn handover
-    const night = nightness.step(d.body === 'moon' ? 1 : 0);
-    if (night > 0.001) {
-      const up = Math.max(0, -tmp.y); // the moon's height: low moon, less light
-      const lit = m * (0.4 + 0.6 * Math.min(1, up / 0.5));
-      dif = [
-        dif[0] + (MOON_COLOR[0] * lit - dif[0]) * night,
-        dif[1] + (MOON_COLOR[1] * lit - dif[1]) * night,
-        dif[2] + (MOON_COLOR[2] * lit - dif[2]) * night,
-      ];
-      const dark = 1 - 0.45 * m * night;
-      amb = [light.amb[0] * dark, light.amb[1] * dark, light.amb[2] * dark];
-    }
+    night = nightness.step(d.body === 'moon' ? 1 : 0);
   } else if (outdoor && o.smoothSun) {
     const d = lightDirLH(smoothSunAngle(h));
     target = [d[0], d[1], -d[2]];
@@ -141,6 +133,22 @@ function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   // eased over real time: a continent border (upstream blends its colours over 2 s, the direction at once) turns gradually
   const slow = o.oneSun && outdoor && performance.now() < handoverUntil;
   const dir = eased.step(target, [0, -1, 0], slow ? HANDOVER_EASE_MS : undefined);
+  if (upY > 0) {
+    const ourY = Math.max(0.05, -dir[1]);
+    const k = Math.min(1.4, Math.max(0.6, upY / ourY));
+    dif = [light.dif[0] * k, light.dif[1] * k, light.dif[2] * k];
+    if (night > 0.001) {
+      const up = Math.max(0, -dir[1]); // the moon's height: low moon, less light
+      const lit = m * (0.4 + 0.6 * Math.min(1, up / 0.5));
+      dif = [
+        dif[0] + (MOON_COLOR[0] * lit - dif[0]) * night,
+        dif[1] + (MOON_COLOR[1] * lit - dif[1]) * night,
+        dif[2] + (MOON_COLOR[2] * lit - dif[2]) * night,
+      ];
+      const dark = 1 - 0.45 * m * night;
+      amb = [light.amb[0] * dark, light.amb[1] * dark, light.amb[2] * dark];
+    }
+  }
   lastLight = { ...light, dirThree: dir, dif, amb };
   lastCalls++;
   return lastLight;

@@ -51,6 +51,9 @@ const EDGE = (CELLS * CELL) / 2 - CELL / 2;
  * strength left). A 7 m window light fades between 40 and 55 m. */
 const FADE_IN = 40;
 const FADE_OUT = EDGE - 7;
+/** The pick (5 Hz) reaches this far past the fade's end, so a light coming into range is already listed at weight 0 and fades in
+ * instead of popping in at the next pick while flying (rimFade zeroes it until then; review batch 3, second pass). */
+const PICK_MARGIN = 10;
 /** The fade of a light at horizontal distance `d` with reach `r` (1 = full, 0 = gone). */
 function rimFade(d: number, r: number): number {
   const u = Math.min(1, Math.max(0, (d + r - (FADE_IN + 7)) / (EDGE - (FADE_IN + 7))));
@@ -283,7 +286,8 @@ const tmp = new Vector3();
 let lastPick = -Infinity;
 let found: Found[] = [];
 let picked = 0;
-let cellsFull = 0;
+/** Lights that found their cell full this frame (light x cell pairs, not cells). */
+let cellOverflows = 0;
 let night = false;
 const fade = new EasedValue();
 
@@ -308,7 +312,7 @@ function pick(cx: number, cz: number): void {
         for (const l of local) {
           tmp.copy(l.p).applyMatrix4(o.matrix);
           const d = Math.hypot(tmp.x - cx, tmp.z - cz);
-          if (d + RADIUS < EDGE) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
+          if (d + RADIUS < EDGE + PICK_MARGIN) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
         }
       }
     }
@@ -316,7 +320,7 @@ function pick(cx: number, cz: number): void {
   // the map effects that light (the lodestars; worldSfx.ts)
   for (const l of mapLights()) {
     const d = Math.hypot(l.x - cx, l.z - cz);
-    if (d + l.radius < EDGE) found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
+    if (d + l.radius < EDGE + PICK_MARGIN) found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
   }
   found.sort((a, b) => a.d - b.d);
   picked = found.length;
@@ -357,7 +361,7 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
   const cells = data;
   cells.fill(-1, GRID_ROW * MAX_LIGHTS * 4);
   count.fill(0);
-  cellsFull = 0;
+  cellOverflows = 0;
   lights.forEach((l, i) => {
     // every cell whose square the light reaches. A full cell keeps the lights that give it the most (brightness x falloff at the cell's
     // nearest point), not the first ones in the list: that order follows the camera and changes at each re-pick (review batch 3: 4 m
@@ -380,7 +384,7 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
         const n = count[c] ?? 0;
         let slot = n;
         if (n >= PER_CELL) {
-          cellsFull++;
+          cellOverflows++;
           // replace the weakest, if this one gives more
           slot = 0;
           for (let k = 1; k < PER_CELL; k++)
@@ -472,7 +476,7 @@ export function pointDebug(): {
   night: boolean;
   on: number;
   nearby: number;
-  cellsFull: number;
+  cellOverflows: number;
   effects: number;
   lights: number[][];
   map: number[][];
@@ -481,7 +485,7 @@ export function pointDebug(): {
     night,
     on: pointUniforms.uOursPLN.value,
     nearby: picked,
-    cellsFull,
+    cellOverflows,
     effects: dynamicCount,
     lights: found
       .slice(0, 12)

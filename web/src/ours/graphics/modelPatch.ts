@@ -318,7 +318,7 @@ in vec3 vOursRimV;
 #endif
 `,
   },
-  // ---- L3b, per-pixel light (pixelLight.ts): the vertex's direct light corrected by the pixel's own N.L (hair is lit by its colour)
+  // ---- L3b, per-pixel light (pixelLight.ts): the light rebuilt per pixel, ambient + direct x the pixel's own N.L, times the sky tint (hair is lit by its colour)
   {
     name: 'pixel.apply',
     stage: 'fragment',

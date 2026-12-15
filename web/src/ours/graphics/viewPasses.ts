@@ -1,7 +1,8 @@
 // Ours, not upstream's: the passes from the game camera that our upgrades share, run from our shadow pass hook (sunShadow.ts) right
 // after the shadow map: the frame's depth (viewDepth.ts) while ambient occlusion, bloom or soft particles is on, then bloom's glow
 // into its colour.
-// Nothing runs (and the targets go) while both are off.
+// Nothing runs (and the targets go) while all of them are off. While only Glow is on and nothing glows, the pass waits and its target is
+// kept: `viewDepth.fresh` tells the consumers that read it every frame (the cloud sea) whether it was drawn this frame.
 
 import type { PassContext } from '../../render/passes';
 import { aoRelease } from './ambientOcclusion';
@@ -13,6 +14,7 @@ import { updateSoftParticles } from './softParticles';
 import { cloudSeaWantsDepth } from './clouds/cloudSea';
 
 export function viewPasses(ctx: PassContext, caster: { value: number } | null): void {
+  viewDepth.fresh = false;
   const o = oursGraphics().effective();
   if (!o.ambientOcclusion) aoRelease();
   if (!o.bloom) bloomRelease();
@@ -31,6 +33,7 @@ export function viewPasses(ctx: PassContext, caster: { value: number } | null): 
     return;
   }
   viewDepth.draw(ctx, caster);
+  viewDepth.fresh = true;
   updateSoftParticles(ctx);
   if (glow) drawGlow(ctx);
 }
