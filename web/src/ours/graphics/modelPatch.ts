@@ -330,8 +330,9 @@ uniform vec3 uDif;
   if (uOursSunOn > 0.5) oursVisSun *= oursSunVisible2(vOursSunN, vOursSun);
   // the face's own normal toward the eye (screen derivatives, in uniform control flow): tells which side of a two-sided mesh is seen,
   // whatever the winding (mirrored nodes draw their back faces); used by the rim light and Metal glint, dropped by the compiler elsewhere
-  vec3 oursFaceN = cross(dFdx(vOursWP), dFdy(vOursWP));
-  if (dot(oursFaceN, cameraPosition - vOursWP) < 0.0) oursFaceN = -oursFaceN;
+  // (of the camera-relative position: precise near the camera, B75)
+  vec3 oursFaceN = cross(dFdx(vOursRel), dFdy(vOursRel));
+  if (dot(oursFaceN, -vOursRel) < 0.0) oursFaceN = -oursFaceN;
 #endif
 #if !defined(UNLIT) && !defined(HAIR)
   if (uOursPixel > 0.5) {
@@ -383,8 +384,10 @@ out vec3 vOursSunN;
 out vec3 vOursSun;
 out float vOursAmbR;
 // ours: L3b per-pixel light and L3b' night lights: the world position and normal; the vertex light's ambient part and its sky tint
-// factor (per-pixel light rebuilds the light from them)
-out vec3 vOursWP;
+// factor (per-pixel light rebuilds the light from them). The position goes RELATIVE TO THE CAMERA (the fragment rebuilds the world one):
+// Flaris lies ~7000 m from the origin, where a 32-bit float steps ~0.5 mm, about a pixel on a close-up face at 4K, so derivatives of the
+// world position were quantised and the face normal from them flipped at random (B75: white rim-light speckle)
+out vec3 vOursRel;
 out vec3 vOursWN;
 out vec3 vOursAmbV;
 out vec3 vOursTintF;
@@ -463,7 +466,7 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     vec3 oursPush = oursN * (0.5 + 2.0 * oursGraze);
     vOursSun = (uOursSunMatrix * vec4(oursW.xyz + oursPush * uOursSunTexel, 1.0)).xyz;
     vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
-    vOursWP = oursW.xyz;
+    vOursRel = oursW.xyz - cameraPosition;
     vOursWN = oursN;
 #ifdef INSTANCED
     vOursNoPuddle = aOursSway.x > 0.5 ? 1.0 : 0.0;
@@ -485,7 +488,7 @@ ${CLOUD_SHADOW_GLSL}
 in vec3 vOursSun;
 in vec3 vOursSunN;
 in float vOursAmbR;
-in vec3 vOursWP;
+in vec3 vOursRel; // the position relative to the camera (B75); vOursWP below rebuilds the world position from it
 in vec3 vOursWN;
 in vec3 vOursAmbV;
 in vec3 vOursTintF;
@@ -496,6 +499,7 @@ uniform float uOursMetal; // ours: Metal glint (metal.ts): 1 on weapon / shield 
 uniform float uOursMetalLevel;
 uniform vec4 uOursMetalTune;
 uniform vec3 cameraPosition;
+#define vOursWP (vOursRel + cameraPosition)
 uniform vec3 uOursSunDir; // our shadow's light direction (Metal glint's highlight follows what blocks it)
 #ifndef GEO_SKINNED
 uniform vec3 uDif; // (rim.in declares it for skinned keys)
@@ -545,7 +549,7 @@ ${METAL_GLSL}
     // it back to a weak rim). Half as bright in a shadow.
     vec3 oursRn = normalize(vOursWN);
     if (dot(oursRn, oursFaceN) < 0.0) oursRn = -oursRn;
-    float oursNdv = max(dot(oursRn, normalize(cameraPosition - vOursWP)), 0.0);
+    float oursNdv = max(dot(oursRn, normalize(-vOursRel)), 0.0);
     float oursRim = pow(1.0 - oursNdv, 3.0) * uOursRim * mix(0.5, 1.0, oursVisSun);
     c = min(c + oursRim * mix(min(uDif, vec3(1.0)), uFogColor, 0.5), vec3(1.0));
   }

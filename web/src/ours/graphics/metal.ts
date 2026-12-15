@@ -155,7 +155,7 @@ export const METAL_GLSL = /* glsl */ `
     float oursMetalM = max(oursSteel, oursGold);
     if (oursMetalM > 0.0) {
       vec3 oursN = normalize(vOursWN);
-      vec3 oursV = normalize(cameraPosition - vOursWP);
+      vec3 oursV = normalize(-vOursRel); // the camera-relative position (modelPatch.ts, B75)
       // the normal on the seen side of the face (pixel.apply's oursFaceN): two-sided blades share the front's normals; a smooth normal
       // just past the outline is no longer flipped (B25)
       if (dot(oursN, oursFaceN) < 0.0) oursN = -oursN;
