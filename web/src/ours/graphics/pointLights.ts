@@ -44,10 +44,18 @@ const PER_CELL = 8;
 let RADIUS = 7;
 /** A test factor on the strength (`pointTune`). */
 let BOOST = 1;
-/** A light is at full strength within FADE_IN metres of the camera (horizontally) and gone at FADE_OUT (inside the grid's half size
- * minus the reach, so no light is cut by the grid's edge). */
+/** The grid's edge is at least this far from the camera (horizontally; the grid is snapped to the nearest whole cell). */
+const EDGE = (CELLS * CELL) / 2 - CELL / 2;
+/** A light is at full strength while its far rim (distance + reach) is within FADE_IN + 7 metres of the camera and gone when the rim
+ * reaches the grid's edge, so no pool is cut by it (review batch 3: the lodestars' 18 m light was cut ~60 m out with a third of its
+ * strength left). A 7 m window light fades between 40 and 55 m. */
 const FADE_IN = 40;
-const FADE_OUT = (CELLS * CELL) / 2 - 8;
+const FADE_OUT = EDGE - 7;
+/** The fade of a light at horizontal distance `d` with reach `r` (1 = full, 0 = gone). */
+function rimFade(d: number, r: number): number {
+  const u = Math.min(1, Math.max(0, (d + r - (FADE_IN + 7)) / (EDGE - (FADE_IN + 7))));
+  return 1 - u * u * (3 - 2 * u);
+}
 /** Light objects of one model closer than this merge into one light (the panes of one window). */
 const MERGE = 1.6;
 /** The light is moved this far out of its building (away from the light object's centre, horizontally): it shines on the street. */
@@ -291,14 +299,16 @@ function pick(cx: number, cz: number): void {
   if (map) {
     const reach = FADE_OUT + 20; // a placed object's pivot may lie a little away from its lights
     for (const m of map.values()) {
+      // the model's lights only once one of its objects is in reach (built lazily: building every loaded model's at once is a spike)
+      let local: LocalLight[] | null | undefined;
       for (const o of m.objects) {
         if (Math.abs(o.px - cx) > reach || Math.abs(o.pz - cz) > reach) continue;
-        const local = lightsOf(m);
+        local ??= lightsOf(m);
         if (!local) break;
         for (const l of local) {
           tmp.copy(l.p).applyMatrix4(o.matrix);
           const d = Math.hypot(tmp.x - cx, tmp.z - cz);
-          if (d < FADE_OUT) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
+          if (d + RADIUS < EDGE) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
         }
       }
     }
@@ -306,7 +316,7 @@ function pick(cx: number, cz: number): void {
   // the map effects that light (the lodestars; worldSfx.ts)
   for (const l of mapLights()) {
     const d = Math.hypot(l.x - cx, l.z - cz);
-    if (d < FADE_OUT) found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
+    if (d + l.radius < EDGE) found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
   }
   found.sort((a, b) => a.d - b.d);
   picked = found.length;
@@ -338,9 +348,9 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
     data[q + 1] = l.g;
     data[q + 2] = l.b;
   });
-  // the grid: snapped to whole cells so a cell keeps its place while the camera moves
-  const ox = Math.floor(cx / CELL - CELLS / 2) * CELL;
-  const oz = Math.floor(cz / CELL - CELLS / 2) * CELL;
+  // the grid: snapped to the nearest whole cell so a cell keeps its place while the camera moves (every edge >= EDGE away)
+  const ox = Math.round(cx / CELL - CELLS / 2) * CELL;
+  const oz = Math.round(cz / CELL - CELLS / 2) * CELL;
   const grid = pointUniforms.uOursPLGrid.value;
   grid[0] = ox;
   grid[1] = oz;
@@ -349,8 +359,11 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
   count.fill(0);
   cellsFull = 0;
   lights.forEach((l, i) => {
-    // every cell whose square the light reaches (earlier lights first: a full cell keeps them)
+    // every cell whose square the light reaches. A full cell keeps the lights that give it the most (brightness x falloff at the cell's
+    // nearest point), not the first ones in the list: that order follows the camera and changes at each re-pick (review batch 3: 4 m
+    // seams in pools and lights blinking on a lit street; 6-7 cells full at flaris-house-lights)
     const R = l.radius;
+    const bright = Math.max(l.r, l.g, l.b);
     const x0 = Math.max(0, Math.floor((l.x - R - ox) / CELL));
     const x1 = Math.min(CELLS - 1, Math.floor((l.x + R - ox) / CELL));
     const z0 = Math.max(0, Math.floor((l.z - R - oz) / CELL));
@@ -359,18 +372,26 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
       for (let gx = x0; gx <= x1; gx++) {
         const nx = Math.max(ox + gx * CELL, Math.min(l.x, ox + (gx + 1) * CELL));
         const nz = Math.max(oz + gz * CELL, Math.min(l.z, oz + (gz + 1) * CELL));
-        if (Math.hypot(l.x - nx, l.z - nz) > R) continue;
+        const dn = Math.hypot(l.x - nx, l.z - nz);
+        if (dn > R) continue;
+        const f = 1 - dn / R;
+        const score = bright * f * f;
         const c = gz * CELLS + gx;
         const n = count[c] ?? 0;
+        let slot = n;
         if (n >= PER_CELL) {
           cellsFull++;
-          continue;
-        }
-        count[c] = n + 1;
-        // texel ((gz % 8) * GRID_TEXELS + gx * PER_CELL / 4 + n / 4, GRID_ROW + gz / 8), channel n % 4
-        const tx = (gz % GRID_PER_ROW) * GRID_TEXELS + gx * (PER_CELL / 4) + (n >> 2);
+          // replace the weakest, if this one gives more
+          slot = 0;
+          for (let k = 1; k < PER_CELL; k++)
+            if ((cellScore[c * PER_CELL + k] ?? 0) < (cellScore[c * PER_CELL + slot] ?? 0)) slot = k;
+          if ((cellScore[c * PER_CELL + slot] ?? 0) >= score) continue;
+        } else count[c] = n + 1;
+        cellScore[c * PER_CELL + slot] = score;
+        // texel ((gz % 8) * GRID_TEXELS + gx * PER_CELL / 4 + slot / 4, GRID_ROW + gz / 8), channel slot % 4
+        const tx = (gz % GRID_PER_ROW) * GRID_TEXELS + gx * (PER_CELL / 4) + (slot >> 2);
         const ty = GRID_ROW + Math.floor(gz / GRID_PER_ROW);
-        cells[(ty * MAX_LIGHTS + tx) * 4 + (n & 3)] = i;
+        cells[(ty * MAX_LIGHTS + tx) * 4 + (slot & 3)] = i;
       }
     }
   });
@@ -379,6 +400,8 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
 }
 
 const count = new Uint8Array(CELLS * CELLS);
+/** Each cell slot's contribution (for keeping the strongest lights in a full cell). */
+const cellScore = new Float32Array(CELLS * CELLS * PER_CELL);
 const frameLights: FrameLight[] = [];
 /** The first `staticCount` of this frame's lights are night lights (bloom draws halos for those only). */
 let staticCount = 0;
@@ -404,15 +427,16 @@ export function updatePointLights(camera: Vector3): void {
     const room = MAX_LIGHTS - Math.min(dynamic.length, MAX_LIGHTS / 4);
     for (const l of found) {
       if (frameLights.length >= room) break;
-      // full strength near the camera, smoothly gone at FADE_OUT (from the camera of this frame: no step when the set is picked again)
-      const d = Math.hypot(l.x - camera.x, l.z - camera.z);
-      const u = Math.min(1, Math.max(0, (d - FADE_IN) / (FADE_OUT - FADE_IN)));
-      const w = (1 - u * u * (3 - 2 * u)) * s;
+      // full strength near the camera, smoothly gone before its rim reaches the grid's edge (from the camera of this frame: no step
+      // when the set is picked again)
+      const r = l.radius ?? RADIUS;
+      const w = rimFade(Math.hypot(l.x - camera.x, l.z - camera.z), r) * s;
+      if (w <= 0) continue;
       frameLights.push({
         x: l.x,
         y: l.y,
         z: l.z,
-        radius: l.radius ?? RADIUS,
+        radius: r,
         r: l.colour[0] * w,
         g: l.colour[1] * w,
         b: l.colour[2] * w,
@@ -430,6 +454,12 @@ export function updatePointLights(camera: Vector3): void {
     return;
   }
   upload(frameLights, camera.x, camera.z);
+}
+
+/** For bloom (viewPasses.ts): whether anything glows this frame: upstream's night (its night-only light meshes show) or night lights
+ * still fading out. */
+export function glowsNow(): boolean {
+  return night || staticCount > 0;
 }
 
 /** For bloom's halos (bloom.ts): this frame's NIGHT lights (data texture rows: position + reach, then colour x strength x fade). */
