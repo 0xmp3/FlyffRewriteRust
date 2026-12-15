@@ -23,6 +23,8 @@
 //! are refused. The tests use a fake.
 
 pub mod fame;
+// ours: retail's end of a solo duel (B87)
+pub mod ours_pvp_end;
 pub mod party;
 pub mod process;
 pub mod solo;

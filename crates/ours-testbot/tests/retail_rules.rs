@@ -167,3 +167,129 @@ fn level1_vagrant_bare_hand_on_aibatt() {
 /// at level 1 (`(15-12) * 4.5 + 1.1` vs `+ 1.2`, both 14), so the test takes it off.
 const EXPECTED_MIN: u32 = 2;
 const EXPECTED_MAX: u32 = 3;
+
+/// A player in the world rebuilt by GM as a level-20 Mercenary (Vagrants cannot duel); returns the bot and its
+/// player id.
+fn mercenary(server: &TestServer, account: &str, name: &str) -> (Bot, u32) {
+    let mut bot = Bot::connect(server, account).unwrap();
+    let slot = bot.create_character(server, 0, name).unwrap();
+    bot.enter_world(server, &slot).unwrap();
+    gm(server, name, "/lv mercenary 20");
+    (bot, slot.id_player)
+}
+
+fn duel_start_flags(bot: &Bot) -> Vec<i32> {
+    bot.received
+        .iter()
+        .filter_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::DuelStart(d)) => Some(d.flag),
+            _ => None,
+        })
+        .collect()
+}
+
+fn died(bot: &Bot, who: u32) -> bool {
+    bot.received
+        .iter()
+        .any(|m| m.obj_id == who && matches!(m.msg, Some(pb::server_msg::Msg::MoverDeath(_))))
+}
+
+/// B87 duels: a solo duel fought to the end never kills (VS19 `OnDied` -> `OnDiedPVP`, `DoPVPEnd` + `EndPVP`): no
+/// `MoverDeath`, the loser keeps HP above 0, the winner gets the win window (`DuelStart` 3), the loser the lose
+/// window (4), and both duels are over. VS22 (and upstream before the fix) ran a real death.
+#[test]
+fn lost_solo_duel_never_kills() {
+    let Some(res) = vs19() else { return };
+    let server = start(res);
+    let (mut a, a_player) = mercenary(&server, "duela", "DuelA");
+    let (mut b, b_player) = mercenary(&server, "duelb", "DuelB");
+    let (a_obj, b_obj) = (
+        a.spawn_self.as_ref().unwrap().0,
+        b.spawn_self.as_ref().unwrap().0,
+    );
+    // B challenges A, A accepts; the countdown ends with DuelStart 1 (the fight begins)
+    b.send(pb::client_envelope::Msg::DuelRequestReq(
+        pb::DuelRequestReq {
+            src: b_player,
+            dst: a_player,
+        },
+    ))
+    .unwrap();
+    a.wait_until(&server, 60, "the duel request", |x| {
+        x.received
+            .iter()
+            .any(|m| matches!(m.msg, Some(pb::server_msg::Msg::DuelRequestNtf(_))))
+    })
+    .unwrap();
+    a.send(pb::client_envelope::Msg::DuelYes(pb::DuelYes {
+        src: b_player,
+    }))
+    .unwrap();
+    a.wait_until(&server, 200, "the duel's start", |x| {
+        duel_start_flags(x).contains(&1)
+    })
+    .unwrap();
+    // A hits B until the duel ends (or B dies, the bug)
+    let mut swings = 0;
+    while swings < 800 {
+        b.poll().unwrap();
+        if duel_start_flags(&a).contains(&3) || died(&a, b_obj) || died(&b, b_obj) {
+            break;
+        }
+        let before = a.received.len();
+        a.send(pb::client_envelope::Msg::MeleeAttackReq(
+            pb::MeleeAttackReq {
+                atk_msg: ATK1,
+                target: b_obj,
+                param2: 0,
+                param3: 0,
+            },
+        ))
+        .unwrap();
+        swings += 1;
+        let _ = a.wait_until(&server, 60, "the swing's result", |x| {
+            x.received[before..].iter().any(|m| match &m.msg {
+                Some(pb::server_msg::Msg::Damage(d)) => d.attacker == a_obj,
+                Some(pb::server_msg::Msg::DuelStart(d)) => d.flag == 3,
+                Some(pb::server_msg::Msg::MoverDeath(_)) => m.obj_id == b_obj,
+                _ => false,
+            })
+        });
+    }
+    // let the end settle, then read both sides
+    a.wait_until(&server, 30, "settle", |_| false).ok();
+    b.poll().unwrap();
+    eprintln!(
+        "{swings} swings; A flags {:?}, B flags {:?}",
+        duel_start_flags(&a),
+        duel_start_flags(&b)
+    );
+    assert!(
+        !died(&a, b_obj) && !died(&b, b_obj),
+        "the loser died (VS22's rule)"
+    );
+    assert!(
+        duel_start_flags(&a).contains(&3),
+        "no win window for A after {swings} swings"
+    );
+    assert!(duel_start_flags(&b).contains(&4), "no lose window for B");
+    let last_hp = b
+        .received
+        .iter()
+        .rev()
+        .find_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::Damage(d)) if m.obj_id == b_obj => Some(d.hp_after),
+            _ => None,
+        })
+        .unwrap();
+    assert!(last_hp > 0, "B's HP after the last hit it saw: {last_hp}");
+    // both duels are over: another hit on B is no longer a duel hit and must not land as one
+    let duel_of = |bot: &Bot, who: u32| {
+        bot.received.iter().rev().find_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::SetDuel(s)) if s.mover_obj_id == who => Some(s.duel),
+            _ => None,
+        })
+    };
+    assert_eq!(duel_of(&a, a_obj), Some(0), "A's duel not cleared");
+    assert_eq!(duel_of(&b, b_obj), Some(0), "B's duel not cleared");
+}

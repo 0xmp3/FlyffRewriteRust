@@ -341,6 +341,19 @@ pub fn on_damage_msg(cx: &mut ArbiterCx<'_>, req: &DamageRequest) -> i32 {
                 },
             );
         }
+    } else if crate::combat::duel::ours_pvp_end::ends_duel(
+        cx.w.store.mover(d_id),
+        cx.w.store.mover(a_id),
+        a_id,
+    ) {
+        // ours: retail's solo duel end (B87): `EndPVP` keeps the loser's HP; the queue runs `OnDiedPVP`
+        new_hp = hp;
+        cx.fx.deaths.push(KillCtx {
+            victim: d_id,
+            attacker: a_id,
+            msg: objmsg::DAMAGE,
+            reflect: req.reflect,
+        });
     } else {
         let kill = KillCtx {
             victim: d_id,

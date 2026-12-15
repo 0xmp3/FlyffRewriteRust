@@ -269,6 +269,15 @@ pub fn on_died(s: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx, frame: SimF
     else {
         return;
     };
+    // ours: retail's solo duel end instead of a death (B87, `OnDied` -> `OnDiedPVP`)
+    if duel::ours_pvp_end::ends_duel(
+        ctx.worlds.mover(k.victim),
+        ctx.worlds.mover(k.attacker),
+        k.attacker,
+    ) {
+        duel::ours_pvp_end::on_died_pvp(s, ctx, k, frame);
+        return;
+    }
     let h = s.combat.death;
     (h.dps_close)(s, ctx, k);
     (h.sub_pvp)(s, ctx, k);
