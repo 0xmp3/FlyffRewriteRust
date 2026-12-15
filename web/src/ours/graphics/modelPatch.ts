@@ -194,6 +194,17 @@ in float vOursRangeD;
 // ours: ink outlines, the hull pushed out by uOursOutline pixels
 uniform float uOursOutline;
 uniform vec2 uOursViewport;
+out float vOursOfade;
+#endif
+`,
+  },
+  {
+    name: 'outline.fade',
+    stage: 'fragment',
+    anchor: 'uniform float uCaster;\n',
+    mode: 'after',
+    text: `#ifdef OUTLINE
+in float vOursOfade; // ours: ink outlines, the hull's width factor (0 = beyond its reach)
 #endif
 `,
   },
@@ -210,12 +221,15 @@ uniform vec2 uOursViewport;
   gl_Position = projectionMatrix * mv;
 #ifdef OUTLINE
   {
-    // ours: the view-space normal (instanced draws: the mesh matrix is the identity and nrm is already in world space); the hull grows
-    // along its screen direction: the full width up to 10 m, thinner further (down to 40 %), gone between 25 and 70 m
-    vec3 oursOnv = mat3(viewMatrix) * (mat3(modelMatrix) * nrm);
-    vec2 oursOdir = (projectionMatrix * vec4(oursOnv, 0.0)).xy;
+    // ours: the view-space normal (normalMatrix: the inverse transpose, right for scaled meshes too; instanced draws: the mesh matrix is
+    // the identity and nrm is already in world space); the hull grows along its direction ON SCREEN (clip units times the viewport: in
+    // pixels, else the aspect ratio skews diagonals, review batch 7): the full width up to 10 m, thinner further (down to 40 %), gone
+    // between 25 and 70 m
+    vec3 oursOnv = normalMatrix * nrm;
+    vec2 oursOdir = (projectionMatrix * vec4(oursOnv, 0.0)).xy * uOursViewport;
     float oursOlen = length(oursOdir);
     float oursOfade = (1.0 - smoothstep(25.0, 70.0, gl_Position.w)) * clamp(10.0 / gl_Position.w, 0.4, 1.0);
+    vOursOfade = oursOfade;
     if (oursOlen > 1e-6)
       gl_Position.xy += oursOdir / oursOlen * (2.0 * uOursOutline / uOursViewport) * gl_Position.w * oursOfade;
   }
@@ -229,7 +243,11 @@ uniform vec2 uOursViewport;
     mode: 'after',
     text: `#ifdef OUTLINE
   {
-    // ours: ink outline, near-black, faded into the fog like the model
+    // ours: ink outline, near-black, faded into the fog like the model. Nothing beyond the hull's reach (its width is 0 there: only the
+    // back shell would draw), and the same pixels dropped as the model's Object range dissolve: else the shell showed through its holes,
+    // far props flat dark grey (B1)
+    if (vOursOfade <= 0.0) discard;
+${RANGE_FRAGMENT_GLSL}
     vec3 oursInk = vec3(0.05, 0.04, 0.06);
   #ifdef FOG
     oursInk = mix(uFogColor, oursInk, vFog);

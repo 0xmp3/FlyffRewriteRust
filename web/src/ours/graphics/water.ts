@@ -45,14 +45,11 @@ import {
   Vector3,
   Vector4,
   WebGLRenderTarget,
-  DepthTexture,
-  NearestFilter,
-  RedFormat,
-  UnsignedIntType,
 } from 'three';
 import { LAYER } from '../../render/layers';
 import type { PassContext } from '../../render/passes';
 import { withoutCoverage } from './coverage';
+import { copyFrameDepth, releaseDepthCopy } from './frameDepth';
 import { setWarmFrameTarget } from './warmup';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
@@ -686,9 +683,7 @@ export function waterPass(ctx: PassContext, mirrorFrame = true): void {
 let shoreTarget: WebGLRenderTarget | null = null;
 
 function shoreRelease(): void {
-  shoreTarget?.depthTexture?.dispose();
-  shoreTarget?.dispose();
-  shoreTarget = null;
+  shoreTarget = releaseDepthCopy(shoreTarget);
 }
 
 /** `WorldScene`'s water pass, before upstream's water: copies the frame's depth for the shore (or does nothing). */
@@ -701,40 +696,11 @@ export function oursWaterBefore(ctx: PassContext): void {
     waterUniforms.uOursWaterDepth.value = null;
     return;
   }
-  const r = ctx.device.renderer;
-  const frame = r.getRenderTarget();
-  if (!frame) return;
-  const w = frame.width;
-  const h = frame.height;
-  if (shoreTarget?.width !== w || shoreTarget.height !== h) {
-    shoreRelease();
-    const depth = new DepthTexture(w, h, UnsignedIntType);
-    depth.minFilter = NearestFilter;
-    depth.magFilter = NearestFilter;
-    shoreTarget = new WebGLRenderTarget(w, h, {
-      format: RedFormat,
-      type: UnsignedByteType,
-      depthBuffer: true,
-      depthTexture: depth,
-      generateMipmaps: false,
-    });
-    r.setRenderTarget(shoreTarget); // three makes its framebuffer
-  }
-  const gl = r.getContext() as WebGL2RenderingContext;
-  const props = r.properties.get(frame) as { __webglMultisampledFramebuffer?: WebGLFramebuffer; __webglFramebuffer?: WebGLFramebuffer };
-  const dstProps = r.properties.get(shoreTarget) as { __webglFramebuffer?: WebGLFramebuffer };
-  const src = frame.samples > 0 ? props.__webglMultisampledFramebuffer : props.__webglFramebuffer;
-  const dst = dstProps.__webglFramebuffer;
-  if (!src || !dst) {
-    r.setRenderTarget(frame);
-    return;
-  }
-  r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, src);
-  r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst);
-  gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-  r.setRenderTarget(frame); // three binds the frame again (its cache saw the draw binding change)
+  const t = copyFrameDepth(ctx.device.renderer, shoreTarget); // one blit (frameDepth.ts)
+  if (!t) return;
+  shoreTarget = t;
   waterUniforms.uOursWaterDepthOn.value = 1;
-  waterUniforms.uOursWaterDepth.value = shoreTarget.depthTexture;
+  waterUniforms.uOursWaterDepth.value = t.depthTexture;
   waterUniforms.uOursWaterScale.value.set(1, 1);
 }
 

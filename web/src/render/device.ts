@@ -12,7 +12,6 @@
 
 import { postProcess } from '../ours/graphics/post'; // ours: Phase 4b post effects
 import { frameInternalFormat, frameType } from '../ours/graphics/richEffects'; // ours: rich effect colours
-import { frameDepthTexture, wantsFrameDepth } from '../ours/graphics/frameDepth'; // ours: ink outlines
 import {
   BufferAttribute,
   BufferGeometry,
@@ -382,8 +381,7 @@ export class RenderDevice {
     if (
       this.target &&
       (this.target.texture.type !== frameType(this.renderer) ||
-        this.target.texture.internalFormat !== frameInternalFormat(frameType(this.renderer)) ||
-        !!this.target.depthTexture !== wantsFrameDepth()) // ours: our frame needs changed (richEffects.ts, frameDepth.ts)
+        this.target.texture.internalFormat !== frameInternalFormat(frameType(this.renderer))) // ours: our frame format changed (richEffects.ts)
     ) {
       this.target.dispose(); // ours: "Rich effect colours" switched: the target is re-made in its type (ours/graphics/richEffects.ts)
       this.target = null;
@@ -421,7 +419,6 @@ export class RenderDevice {
       minFilter: NearestFilter,
       magFilter: NearestFilter,
       depthBuffer: true,
-      depthTexture: frameDepthTexture(this.bufferWidth, this.bufferHeight), // ours: ink outlines "All" (ours/graphics/frameDepth.ts)
       stencilBuffer: false,
       generateMipmaps: false,
       samples,

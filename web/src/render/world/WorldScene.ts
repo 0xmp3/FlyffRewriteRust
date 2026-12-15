@@ -8,6 +8,7 @@
 
 import { oursCloudSea, oursCloudSeaBefore } from '../../ours/graphics/clouds/cloudSea'; // ours: cloud sea
 import { oursWaterBefore } from '../../ours/graphics/water'; // ours: Better water
+import { oursInkDepth } from '../../ours/graphics/frameDepth'; // ours: ink outlines
 import { registerTerrain } from '../../ours/graphics/terrainRef'; // ours: Phase 4b
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
@@ -204,6 +205,7 @@ export class WorldScene {
         oursWaterBefore(ctx); // ours: Better water's shore depth, copied from the frame (ours/graphics/water.ts)
         ctx.device.renderLayer(this.terrain.waterScene, ctx.camera.camera, null, true);
         oursCloudSea(ctx); // ours: and draws ours over the water under them
+        oursInkDepth(ctx.device.renderer); // ours: the ink outlines' depth, before effects and fading objects (ours/graphics/frameDepth.ts)
       },
     });
     deps.passes.register({

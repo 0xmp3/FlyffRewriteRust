@@ -1,25 +1,101 @@
-// Ours, not upstream's: a full-resolution depth texture on upstream's frame target, while ink outlines "All" need it (outlines.ts).
+// Ours, not upstream's: copies of the frame's own depth, at full resolution, for the ink line of outlines "All" (outlines.ts, post.ts)
+// and for Better water's shore (water.ts).
 //
-// The ink line of mode "All" first read our half-resolution depth (viewDepth.ts): every line came out as 2 x 2 blocks, stair-stepped
-// and fuzzy (the user, 2026-12-14). The old line read the frame's own depth, as here. Upstream's target keeps its depth in a
-// renderbuffer; with a `DepthTexture` attached, three.js resolves the (multisampled) depth into it when the target is unbound, and our
-// post chain reads it. Hooks: two `ours:` lines in `render/device.ts` (`makeTarget` attaches it, `ensureTarget` re-makes the target
-// when the need changes). Without "All" the target is exactly upstream's.
+// The ink line of mode "All" first read our half-resolution depth (viewDepth.ts): every line came out as 2 x 2 blocks, stair-stepped and
+// fuzzy (the user, 2026-12-14). It then read a depth texture attached to upstream's frame target, which three resolves after every render
+// into the target: the depth of the END of the frame, with effects and the translucent pass in it, so a `trans` tree fading between the
+// camera and the player drew its leaf cards as black wire lines (BUGS.md B59). Now one blit copies the frame's depth right after the water
+// pass (one `ours:` line in `render/world/WorldScene.ts`): the opaque world, the hulls, blended blocks and the water's surface are in it,
+// effects and fading objects (passes 12 and 13) are not. Upstream's frame target is exactly his again.
 //
-// Kept apart from outlines.ts on purpose: device.ts imports this module, and outlines.ts imports upstream's material code.
+// A leaf module (three and our store only): water.ts and post.ts import it.
 
-import { DepthTexture, UnsignedIntType } from 'three';
+import {
+  DepthTexture,
+  NearestFilter,
+  RedFormat,
+  UnsignedByteType,
+  UnsignedIntType,
+  WebGLRenderTarget,
+  type WebGLRenderer,
+} from 'three';
 import { oursGraphics } from './store';
 
-/** Whether the frame target should carry a depth texture now. */
-export function wantsFrameDepth(): boolean {
-  return oursGraphics().effective().outlineMode >= 2;
+/** A depth-only target of ours (a small colour attachment: WebGL wants one) of the given size. */
+function depthTarget(w: number, h: number): WebGLRenderTarget {
+  const depth = new DepthTexture(w, h, UnsignedIntType); // DEPTH_COMPONENT24, as three's depth renderbuffer: the blit needs the same format
+  depth.minFilter = NearestFilter;
+  depth.magFilter = NearestFilter;
+  return new WebGLRenderTarget(w, h, {
+    format: RedFormat,
+    type: UnsignedByteType,
+    depthBuffer: true,
+    depthTexture: depth,
+    generateMipmaps: false,
+  });
 }
 
-/** `RenderDevice.makeTarget`: the depth texture to attach, or null (three's own default: `undefined` makes its setter throw). */
-export function frameDepthTexture(w: number, h: number): DepthTexture | null {
-  if (!wantsFrameDepth()) return null;
-  const t = new DepthTexture(w, h);
-  t.type = UnsignedIntType;
-  return t;
+/** Releases a target made by `copyFrameDepth` (its depth texture too). */
+export function releaseDepthCopy(t: WebGLRenderTarget | null): null {
+  t?.depthTexture?.dispose();
+  t?.dispose();
+  return null;
+}
+
+/**
+ * Copies the depth of the render target bound now (the frame) into `dst` (made or re-sized as needed) with one blit; returns the target,
+ * or null when there is no frame target or its framebuffer is not there yet. The frame is bound again afterwards.
+ */
+export function copyFrameDepth(r: WebGLRenderer, dst: WebGLRenderTarget | null): WebGLRenderTarget | null {
+  const frame = r.getRenderTarget();
+  if (!frame) return dst;
+  const w = frame.width;
+  const h = frame.height;
+  if (dst?.width !== w || dst.height !== h) {
+    releaseDepthCopy(dst);
+    dst = depthTarget(w, h);
+    r.setRenderTarget(dst); // three makes its framebuffer
+  }
+  const gl = r.getContext() as WebGL2RenderingContext;
+  const props = r.properties.get(frame) as { __webglMultisampledFramebuffer?: WebGLFramebuffer; __webglFramebuffer?: WebGLFramebuffer };
+  const dstProps = r.properties.get(dst) as { __webglFramebuffer?: WebGLFramebuffer };
+  const src = frame.samples > 0 ? props.__webglMultisampledFramebuffer : props.__webglFramebuffer;
+  const out = dstProps.__webglFramebuffer;
+  if (!src || !out) {
+    r.setRenderTarget(frame);
+    return null;
+  }
+  r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, src);
+  r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, out);
+  gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  r.setRenderTarget(frame); // three binds the frame again (its cache saw the draw binding change)
+  return dst;
+}
+
+// ---- the ink line's depth (outlines "All") ------------------------------------------------------------------------------------------
+
+let inkTarget: WebGLRenderTarget | null = null;
+/** Whether the copy was made THIS frame (post.ts draws no ink from an old one; reset by `inkDepthFrameEnd`). */
+let inkFresh = false;
+
+/** `WorldScene`'s water pass, after the water and our cloud sea (one `ours:` line): the ink line's depth, while outlines "All" are on. */
+export function oursInkDepth(r: WebGLRenderer): void {
+  if (oursGraphics().effective().outlineMode < 2) {
+    inkTarget = releaseDepthCopy(inkTarget);
+    inkFresh = false;
+    return;
+  }
+  const t = copyFrameDepth(r, inkTarget);
+  inkTarget = t;
+  inkFresh = t !== null;
+}
+
+/** post.ts: the depth the ink line reads this frame, or null (no copy this frame: no water pass ran, or outlines below "All"). */
+export function inkDepth(): DepthTexture | null {
+  return inkFresh ? (inkTarget?.depthTexture ?? null) : null;
+}
+
+/** post.ts, once a frame after everything is drawn. */
+export function inkDepthFrameEnd(): void {
+  inkFresh = false;
 }

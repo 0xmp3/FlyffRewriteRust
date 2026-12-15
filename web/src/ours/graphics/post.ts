@@ -29,7 +29,8 @@ import {
 } from 'three';
 import { updateModelUniforms } from './modelPatch';
 import { skyCloudsFrameEnd } from './clouds/skyClouds';
-import { cloudSeaFrameEnd } from './clouds/cloudSea';
+import { cloudSeaCover, cloudSeaFrameEnd } from './clouds/cloudSea';
+import { inkDepth, inkDepthFrameEnd } from './frameDepth';
 import { oursGraphics } from './store';
 import { updateTerrainUniforms } from './terrainPatch';
 import { updateSkyUniforms } from './skyLight';
@@ -39,7 +40,7 @@ import { AO_COMPOSITE_FRAGMENT, aoResult } from './ambientOcclusion';
 import { GRADE_FRAGMENT, gradeUniforms, updateGrade } from './colourGrade';
 import { BLOOM_COMPOSITE_FRAGMENT, bloomResult } from './bloom';
 import { richUniforms, SOFT_CLIP_FRAGMENT } from './richEffects';
-import { INK_FRAGMENT, inkInvProj, inkStep } from './outlines';
+import { INK_FRAGMENT, inkFog, inkInvProj, inkStep } from './outlines';
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -112,6 +113,9 @@ class Post {
       uScene: { value: null },
       uDepth: { value: null },
       uInvProj: { value: inkInvProj },
+      uFog: { value: inkFog },
+      uSea: { value: null },
+      uSeaOn: { value: 0 },
       uSize: { value: new Vector2(1, 1) },
       uStep: { value: 1 },
     },
@@ -264,12 +268,15 @@ class Post {
       last = out;
     }
     // step 5, ink outlines "All" (outlines.ts): the ink line from our depth, last, so FXAA does not soften it
-    const depth = src.depthTexture; // the frame's own, full resolution (frameDepth.ts)
+    const depth = inkDepth(); // the frame's own, full resolution, copied after the water (frameDepth.ts)
     if (o.outlineMode >= 2 && depth) {
       this.inkTarget = sized(this.inkTarget, src.width, src.height);
       const u = this.ink.uniforms;
       if (u['uScene']) u['uScene'].value = tex;
       if (u['uDepth']) u['uDepth'].value = depth;
+      const sea = cloudSeaCover();
+      if (u['uSea']) u['uSea'].value = sea;
+      if (u['uSeaOn']) u['uSeaOn'].value = sea ? 1 : 0;
       if (u['uStep']) u['uStep'].value = inkStep(src.height);
       (u['uSize']?.value as Vector2 | undefined)?.set(src.width, src.height);
       this.quad.material = this.ink;
@@ -277,6 +284,7 @@ class Post {
       this.renderer.render(this.scene, this.camera);
       tex = this.inkTarget.texture;
       last = this.inkTarget;
+      if (u['uSea']) u['uSea'].value = null; // not kept bound (a feedback loop when the sea draws into it next frame)
     }
     answer(last, this.renderer, src);
     return last ? tex : null;
@@ -403,5 +411,7 @@ export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Te
     post = new Post(renderer);
     posts.set(renderer, post);
   }
-  return post.process(src);
+  const out = post.process(src);
+  inkDepthFrameEnd(); // the ink's depth copy is this frame's only
+  return out;
 }

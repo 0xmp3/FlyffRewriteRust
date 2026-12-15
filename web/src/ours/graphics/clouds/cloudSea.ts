@@ -610,6 +610,11 @@ class CloudSea {
     this.drawn = true;
   }
 
+  /** The sea drawn this frame (the target just rendered), or null. */
+  cover(): Texture | null {
+    return this.drawn ? (this.targets[1 - this.flip]?.texture ?? null) : null;
+  }
+
   release(): void {
     for (const t of this.targets) t.dispose();
     this.targets = [];
@@ -633,6 +638,12 @@ export function oursCloudSeaBefore(ctx: PassContext): void {
  * fills the empty lands under its cloud layers with water at sea level (the blue floor); ours covers it. */
 export function oursCloudSea(ctx: PassContext): void {
   sea.render(ctx);
+}
+
+/** The ink line of outlines "All" (post.ts): the sea drawn THIS frame (half resolution, alpha = how much the sea covers), or null. The
+ * sea writes no depth, so the ink weakens where it covers (B60: a ground's far edge under the mist was inked through it). */
+export function cloudSeaCover(): Texture | null {
+  return sea.cover();
 }
 
 /** Whether the cloud sea needs the frame's depth (viewPasses.ts, in the shadow pass: the frame's first ask, so the gate is this frame's). */

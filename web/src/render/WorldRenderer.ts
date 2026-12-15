@@ -456,8 +456,8 @@ export class WorldRenderer implements WorldRendererApi {
         oursShadowPass(ctx); // ours: our own shadow map right after his (ours/graphics/sunShadow.ts)
       },
     });
-    this.passes.register(scenePass('opaque', 'opaque', true));
-    this.passes.register(withOutlines(scenePass('blended', 'blended', true))); // ours: then our ink outlines (ours/graphics/outlines.ts)
+    this.passes.register(withOutlines(scenePass('opaque', 'opaque', true))); // ours: then our ink outlines (ours/graphics/outlines.ts)
+    this.passes.register(scenePass('blended', 'blended', true));
     this.passes.register(scenePass('translucent', 'translucent', true));
     // pass 5 (mouse-over highlight) and pass 8 (blob shadows); empty layers cost no draw call
     this.passes.register(scenePass('highlight', 'highlight', false));
