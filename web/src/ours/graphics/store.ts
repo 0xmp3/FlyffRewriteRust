@@ -91,11 +91,11 @@ export const FIELDS = {
   // wind.ts: trees and plants sway in the wind, strength 0..10
   windSway: { default: false, check: isBool },
   windLevel: { default: 5, check: isLevel },
-  // grass.ts: the grass TEST patch (short tufts on painted grass around the camera) and its height 0..10
+  // grass.ts: grass on the painted grass ground around the character (key name from its test days) and its height 0..10
   grassTest: { default: false, check: isBool },
   grassHeight: { default: 5, check: isLevel },
   // grass.ts: 0 our blades, 1 the game's own grass clump models
-  grassStyle: { default: 0, check: isLevel },
+  grassStyle: { default: 0, check: (v: unknown): v is number => v === 0 || v === 1 },
   // frameLimit.ts: frame rate limit, 0 = the display's rate (vsync)
   frameCap: { default: 0, check: isFrameCap },
   // frameLimit.ts: the camera blends over the last logic step like the movers (no wobble below 60 fps); on by default

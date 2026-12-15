@@ -35,6 +35,7 @@ import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { SWAY_DECL_GLSL, SWAY_GLSL, swayOneUniform, updateWind, windUniforms } from './wind';
+import { CLUMP_FADE_DECL_GLSL, CLUMP_FADE_GLSL, clumpFadeUniforms } from './grassFade';
 import { METAL_GLSL, metalUniforms, updateMetalUniforms } from './metal';
 import { WET_GLSL } from './weather/wetGlsl';
 import { rainUniforms } from './weather/rainState';
@@ -76,6 +77,7 @@ const uniforms = {
   ...pointUniforms,
   ...outlineUniforms,
   ...windUniforms,
+  ...clumpFadeUniforms,
   ...rangeUniforms,
   ...metalUniforms,
   ...rainUniforms,
@@ -139,6 +141,21 @@ in float vOursRangeD;
     anchor: 'uniform mat3 normalMatrix;\n',
     mode: 'after',
     text: SWAY_DECL_GLSL,
+  },
+  // ---- our grass clumps' edge fade (grassFade.ts): before the sway (it scales the clump about its foot)
+  {
+    name: 'grass.fadeDecl',
+    stage: 'vertex',
+    anchor: 'uniform mat3 normalMatrix;\n',
+    mode: 'after',
+    text: CLUMP_FADE_DECL_GLSL,
+  },
+  {
+    name: 'grass.fade',
+    stage: 'vertex',
+    anchor: '  vec4 mv = modelViewMatrix * vec4(pos, 1.0);\n',
+    mode: 'before',
+    text: CLUMP_FADE_GLSL,
   },
   {
     name: 'wind.sway',

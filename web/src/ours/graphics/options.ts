@@ -585,13 +585,13 @@ export function featureControls(): OptionControl[] {
       persist: 'none',
       apply: 'live',
     },
-    // ---- grass.ts (a test: the user looks before any world-wide grass)
+    // ---- grass.ts
     {
       kind: 'check',
       id: 'ours.graphics.grassTest',
       label: T('Grass'),
       tooltip: T(
-        'Short grass tufts grow where the ground is grassy, coloured like it, in the shade of trees and houses, moving in the wind.',
+        'Grass grows around you where the ground is grassy: lit like the ground, in the shade of trees and houses, moving in the wind.',
       ),
       source: oursSource('grassTest'),
       default: false,
@@ -602,7 +602,7 @@ export function featureControls(): OptionControl[] {
       kind: 'slider',
       id: 'ours.graphics.grassHeight',
       label: T('Grass height'),
-      tooltip: T('How tall the grass tufts are.'),
+      tooltip: T('How tall the grass grows (blades and clumps).'),
       source: oursSource('grassHeight'),
       steps: 10,
       toValue: (step) => step,

@@ -84,12 +84,18 @@ class ViewDepth {
       if (t) {
         const prev = t.scene.overrideMaterial;
         t.scene.overrideMaterial = groundDepth;
+        // our grass blades live in that scene (grass.ts): under the plain override they would draw every tuft, uninstanced, at the
+        // world's origin (B54); the ground's depth is what this pass wants
+        const grass = t.scene.getObjectByName('ours:grass');
+        const grassShown = grass?.visible ?? false;
+        if (grass) grass.visible = false;
         try {
           cam.layers.enableAll();
           renderer.setRenderTarget(target);
           renderer.render(t.scene, cam);
         } finally {
           t.scene.overrideMaterial = prev;
+          if (grass) grass.visible = grassShown;
         }
       }
     } finally {
