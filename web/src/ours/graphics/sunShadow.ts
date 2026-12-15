@@ -79,7 +79,7 @@ const FALLBACK_H: readonly [number, number] = [-Math.SQRT1_2, -Math.SQRT1_2];
 // `render/env/sunMoon.ts`): shadows that follow it switch direction at once. Ours follow a body of our own on a smooth path instead:
 // the sun is up from SUN_RISE to SUN_SET, the moon the rest of the day; each rises in the east, stands highest at the middle of its
 // span and sets in the west, and its shadows fade in after it rises and out before it sets, so the handover happens unseen. Moon
-// shadows are weaker. Model lighting stays upstream's (only the shadows follow ours).
+// shadows are weaker. Model and ground light follow ours too while "One sun" is on (smoothSun.ts); upstream's otherwise.
 
 /** Game hours (fractional): the sun's span; the moon has the rest. */
 export const SUN_RISE = 6;
@@ -100,10 +100,15 @@ export function setMoonStrength(s: number): void {
 const FLOOR = 0.35;
 export const HANDOVER_EASE_MS = 2500;
 
-/** Where our sun or moon stands at game time `h` (0..24): the direction its light travels (three.js) and the shadows' strength. */
+/**
+ * Where our sun or moon stands at game time `h` (0..24): the direction its light travels (three.js, the tilt kept between MIN_TILT and
+ * MAX_TILT) and the shadows' strength. `bodyOut`, when given, gets the same direction without the tilt limit: where the body itself
+ * stands (the sky's disc), down to the horizon at rise and set (review batch 3: the disc hung at 32 degrees, then jumped to the other side).
+ */
 export function celestialLight(
   h: number,
   out: Vector3,
+  bodyOut?: Vector3,
 ): { strength: number; body: 'sun' | 'moon' } {
   const t = ((h % 24) + 24) % 24;
   const day = t >= SUN_RISE && t < SUN_SET;
@@ -112,14 +117,16 @@ export function celestialLight(
   const p = since / span; // 0 rising .. 1 setting
   // kept between MIN_TILT and MAX_TILT from vertical like the world light (review 2026-12-15: at rise and set it went down to 7 degrees,
   // shadows ran far past the 56 m box and casters beyond the light's near plane popped in as the camera turned)
-  const elevation = Math.min(
-    Math.PI / 2 - MIN_TILT,
-    Math.max(Math.PI / 2 - MAX_TILT, Math.sin(p * Math.PI) * MAX_ELEVATION),
-  );
+  const free = Math.sin(p * Math.PI) * MAX_ELEVATION;
+  const elevation = Math.min(Math.PI / 2 - MIN_TILT, Math.max(Math.PI / 2 - MAX_TILT, free));
   // the body's compass position: east (+x) through south (+z) to west (-x); the light travels away from it
   const az = p * Math.PI;
   const cosE = Math.cos(elevation);
   out.set(-Math.cos(az) * cosE, -Math.sin(elevation), -Math.sin(az) * cosE * 0.6).normalize();
+  if (bodyOut) {
+    const cosF = Math.cos(free);
+    bodyOut.set(-Math.cos(az) * cosF, -Math.sin(free), -Math.sin(az) * cosF * 0.6).normalize();
+  }
   const fade = FLOOR + (1 - FLOOR) * smooth(0, FADE, p) * smooth(1, 1 - FADE, p);
   return { strength: fade * (day ? 1 : MOON_STRENGTH), body: day ? 'sun' : 'moon' };
 }

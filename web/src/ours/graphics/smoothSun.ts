@@ -19,9 +19,8 @@ import type { EnvironmentState } from '../../render/env/environment';
 import { lightDirLH } from '../../render/env/sunMoon';
 import { Vector3 } from 'three';
 import { EasedDirection, EasedValue } from './ease';
-import { celestialLight, setMoonStrength } from './sunShadow';
+import { celestialLight, HANDOVER_EASE_MS, setMoonStrength } from './sunShadow';
 import { oursGraphics } from './store';
-import { skySchedule } from '../../render/sky/schedule';
 import { DARK_AMBIENT, DARK_DIRECT, DARK_FOG, setNightDark } from './nightDark';
 
 /** Width of the blend around each seam, in game hours. */
@@ -70,23 +69,32 @@ export function oursEnvLight(state: EnvironmentState, light: EnvLight): EnvLight
 
 function nightLight(state: EnvironmentState, light: EnvLight): EnvLight {
   const out = smoothLight(state, light);
-  const level = oursGraphics().effective().nightDark;
-  const night = state.lightCase === 3 ? (skySchedule(state.hour, state.min).layers.find((l) => l.kind === 'night')?.weight ?? 0) / 255 : 0;
-  const k = (Math.min(10, Math.max(0, level)) / 10) * night;
+  const level = Math.min(10, Math.max(0, oursGraphics().effective().nightDark));
+  // the frame's own sky schedule (environment.ts builds it once a frame)
+  let night = 0;
+  if (level > 0 && state.lightCase === 3) {
+    for (const l of state.sky.layers) if (l.kind === 'night') night = l.weight / 255;
+  }
+  const k = (level / 10) * night;
   setNightDark(k);
   if (k <= 0.001) return out;
-  const m = (c: readonly [number, number, number], f: number): [number, number, number] => [c[0] * f, c[1] * f, c[2] * f];
   return {
     ...out,
-    amb: m(out.amb, 1 - DARK_AMBIENT * k),
-    fogColor: m(out.fogColor, 1 - DARK_FOG * k),
-    dif: m(out.dif, 1 - DARK_DIRECT * k),
+    amb: scaled(out.amb, 1 - DARK_AMBIENT * k),
+    fogColor: scaled(out.fogColor, 1 - DARK_FOG * k),
+    dif: scaled(out.dif, 1 - DARK_DIRECT * k),
   };
 }
+
+const scaled = (c: readonly [number, number, number], f: number): [number, number, number] => [c[0] * f, c[1] * f, c[2] * f];
 
 function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   const o = oursGraphics().effective();
   lastBody = null;
+  // our moon casts shadows whatever "One sun" is (sunShadow.ts): its strength follows Moonlight only while One sun is on (review batch 3:
+  // it was set only then, so it kept the last value after One sun went off)
+  const m = moonlight(o.moonLevel);
+  setMoonStrength(o.oneSun ? 0.35 + 0.6 * m : 0.55);
   if (!o.smoothSun && !o.oneSun) return light;
   let target = light.dirThree;
   let dif = light.dif;
@@ -95,19 +103,23 @@ function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   const h = state.hour + state.min / 60 + state.sec / 3600;
   if (outdoor && o.oneSun) {
     // L3, one sun: the light comes from our sun or moon, the one the shadows and the sky's disc follow (sunShadow.ts celestialLight)
-    const d = celestialLight(h, tmp);
+    const d = celestialLight(h, tmp, bodyDir);
     target = [tmp.x, tmp.y, tmp.z];
     // upstream's light stands almost overhead: keep flat ground as bright as his (the direct term scaled by the ratio of the two
-    // lights' heights), so the sun's angle adds contrast on slopes and models instead of darkening the world
-    const upY = Math.max(0.05, -light.dirThree[1]);
+    // lights' heights), so the sun's angle adds contrast on slopes and models instead of darkening the world. His height from the
+    // smooth angle: his own jumps at 18:00 (-80 -> -7 deg), which dropped the light to ~43 % in one frame (review batch 3)
+    const upY = Math.max(0.05, -lightDirLH(smoothSunAngle(h))[1]);
     const ourY = Math.max(0.05, -tmp.y);
     const k = Math.min(1.4, Math.max(0.6, upY / ourY));
     dif = [light.dif[0] * k, light.dif[1] * k, light.dif[2] * k];
+    if (d.body !== lastHandBody) {
+      // the handover (sun <-> moon): the light swings over as slowly as the shadows do (sunShadow.ts), so they keep agreeing
+      if (lastHandBody !== null) handoverUntil = performance.now() + 2 * HANDOVER_EASE_MS;
+      lastHandBody = d.body;
+    }
     lastBody = d.body;
     // moonlight (the user, 2026-12-14: "that dramatic dark night, but illuminated by the large moon"): at night the direct light is the
     // moon's own, cool blue-white, and the ambient goes darker by as much; both eased over the dusk / dawn handover
-    const m = moonlight(o.moonLevel);
-    setMoonStrength(0.35 + 0.6 * m);
     const night = nightness.step(d.body === 'moon' ? 1 : 0);
     if (night > 0.001) {
       const up = Math.max(0, -tmp.y); // the moon's height: low moon, less light
@@ -127,22 +139,35 @@ function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   // an indoor world without a light direction keeps it (no diffuse term)
   if (Math.hypot(target[0], target[1], target[2]) < 1e-6) return light;
   // eased over real time: a continent border (upstream blends its colours over 2 s, the direction at once) turns gradually
-  const dir = eased.step(target, [0, -1, 0]);
+  const slow = o.oneSun && outdoor && performance.now() < handoverUntil;
+  const dir = eased.step(target, [0, -1, 0], slow ? HANDOVER_EASE_MS : undefined);
   lastLight = { ...light, dirThree: dir, dif, amb };
   lastCalls++;
   return lastLight;
 }
 
 const tmp = new Vector3();
+/** Where our body itself stands (no tilt limit): the sky's disc. */
+const bodyDir = new Vector3();
+let lastHandBody: 'sun' | 'moon' | null = null;
+let handoverUntil = 0;
 let lastLight: EnvLight | null = null;
 let lastCalls = 0;
 
 /** Probe: the light our hook handed out last, and how many times it ran. */
-export function lightDebug(): { calls: number; dif?: number[]; amb?: number[]; dir?: number[] } {
+export function lightDebug(): {
+  calls: number;
+  dif?: number[];
+  amb?: number[];
+  dir?: number[];
+  disc?: string | null;
+} {
   const r = (v: readonly number[]): number[] => v.map((x) => Math.round(x * 100) / 100);
+  const b = oursSkyBody();
+  const disc = b ? `${b.body} ${r(b.centre).join(',')}` : null; // the sky's sun / moon (LH sky-view metres, y = height)
   return lastLight
-    ? { calls: lastCalls, dif: r(lastLight.dif), amb: r(lastLight.amb), dir: r(lastLight.dirThree) }
-    : { calls: lastCalls };
+    ? { calls: lastCalls, dif: r(lastLight.dif), amb: r(lastLight.amb), dir: r(lastLight.dirThree), disc }
+    : { calls: lastCalls, disc };
 }
 const nightness = new EasedValue();
 
@@ -157,14 +182,14 @@ let lastBody: 'sun' | 'moon' | null = null;
 
 /**
  * `sky/Sky.ts` (ours: lines): with "One sun", where the sky draws its body: our sun or moon, LH sky-view metres at the quads' distance
- * (30), and which one; `null` = upstream's own angle and body. Follows the lighting's eased direction, so the disc, the light and the
- * shadows agree.
+ * (30), and which one; `null` = upstream's own angle and body. The body's own path (celestialLight's `bodyOut`), not the light's eased
+ * direction: that swings across the sky at the handover (review batch 3: the new moon appeared where the sun set and slid over).
  */
 export function oursSkyBody(): { body: 'sun' | 'moon'; centre: [number, number, number] } | null {
   if (!oursGraphics().effective().oneSun || lastBody === null) return null;
-  const d = eased.current();
+  const d = bodyDir;
   // the body stands opposite the light's travel; three.js -> LH mirrors z
-  return { body: lastBody, centre: [-d[0] * 30, -d[1] * 30, d[2] * 30] };
+  return { body: lastBody, centre: [-d.x * 30, -d.y * 30, d.z * 30] };
 }
 
 const eased = new EasedDirection();

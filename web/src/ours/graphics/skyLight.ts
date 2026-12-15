@@ -18,6 +18,7 @@ import { Vector3 } from 'three';
 import type { EnvironmentState } from '../../render/env/environment';
 import type { SkyKind, SkyLayers } from '../../render/sky/schedule';
 import { setShadowAmbient } from './softShadow';
+import { setNightDark } from './nightDark';
 import { setSunClock } from './sunShadow';
 import { oursGraphics } from './store';
 
@@ -82,6 +83,7 @@ let last: { sky: SkyLayers; outdoor: boolean } | null = null;
 export function oursEnvironment(state: EnvironmentState | null): void {
   last = state ? { sky: state.sky, outdoor: state.lightCase === 3 } : null;
   if (state) setShadowAmbient(state.amb);
+  else setNightDark(0); // no world (login, character select): the sky and night lights must not keep the last night's darkness
   setNightFlag(state?.night ?? false); // night lights (pointLights.ts)
   setGradeClock(state?.lightCase === 3 ? state.hour + state.min / 60 + state.sec / 3600 : null); // colour mood (colourGrade.ts)
   setSunClock(state?.lightCase === 3 ? state.hour + state.min / 60 + state.sec / 3600 : null);
