@@ -696,11 +696,15 @@ export function oursWaterBefore(ctx: PassContext): void {
     waterUniforms.uOursWaterDepth.value = null;
     return;
   }
-  const t = copyFrameDepth(ctx.device.renderer, shoreTarget); // one blit (frameDepth.ts)
-  if (!t) return;
-  shoreTarget = t;
+  const { target, copied } = copyFrameDepth(ctx.device.renderer, shoreTarget); // one blit (frameDepth.ts)
+  shoreTarget = target;
+  if (!copied || !target) {
+    waterUniforms.uOursWaterDepthOn.value = 0; // no depth this frame: not last frame's
+    waterUniforms.uOursWaterDepth.value = null;
+    return;
+  }
   waterUniforms.uOursWaterDepthOn.value = 1;
-  waterUniforms.uOursWaterDepth.value = t.depthTexture;
+  waterUniforms.uOursWaterDepth.value = target.depthTexture;
   waterUniforms.uOursWaterScale.value.set(1, 1);
 }
 

@@ -43,12 +43,16 @@ export function releaseDepthCopy(t: WebGLRenderTarget | null): null {
 }
 
 /**
- * Copies the depth of the render target bound now (the frame) into `dst` (made or re-sized as needed) with one blit; returns the target,
- * or null when there is no frame target or its framebuffer is not there yet. The frame is bound again afterwards.
+ * Copies the depth of the render target bound now (the frame) into `dst` (made or re-sized as needed) with one blit. Returns the target
+ * the caller keeps from now on (the same, a new one, or null) and whether this frame's depth is in it (not when no frame target is bound
+ * or its framebuffer is not there yet). The frame is bound again afterwards.
  */
-export function copyFrameDepth(r: WebGLRenderer, dst: WebGLRenderTarget | null): WebGLRenderTarget | null {
+export function copyFrameDepth(
+  r: WebGLRenderer,
+  dst: WebGLRenderTarget | null,
+): { target: WebGLRenderTarget | null; copied: boolean } {
   const frame = r.getRenderTarget();
-  if (!frame) return dst;
+  if (!frame) return { target: dst, copied: false };
   const w = frame.width;
   const h = frame.height;
   if (dst?.width !== w || dst.height !== h) {
@@ -63,13 +67,13 @@ export function copyFrameDepth(r: WebGLRenderer, dst: WebGLRenderTarget | null):
   const out = dstProps.__webglFramebuffer;
   if (!src || !out) {
     r.setRenderTarget(frame);
-    return null;
+    return { target: dst, copied: false };
   }
   r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, src);
   r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, out);
   gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
   r.setRenderTarget(frame); // three binds the frame again (its cache saw the draw binding change)
-  return dst;
+  return { target: dst, copied: true };
 }
 
 // ---- the ink line's depth (outlines "All") ------------------------------------------------------------------------------------------
@@ -85,9 +89,9 @@ export function oursInkDepth(r: WebGLRenderer): void {
     inkFresh = false;
     return;
   }
-  const t = copyFrameDepth(r, inkTarget);
-  inkTarget = t;
-  inkFresh = t !== null;
+  const { target, copied } = copyFrameDepth(r, inkTarget);
+  inkTarget = target;
+  inkFresh = copied;
 }
 
 /** post.ts: the depth the ink line reads this frame, or null (no copy this frame: no water pass ran, or outlines below "All"). */

@@ -143,6 +143,7 @@ export function oursLandSfxReady(key: number, list: PlacementData): void {
     owner = sys;
     resident.clear();
     shown.clear();
+    counts.clear();
     lights.clear();
   }
   if (list.count === 0) {
