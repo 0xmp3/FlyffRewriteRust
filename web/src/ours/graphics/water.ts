@@ -6,7 +6,7 @@
 //   W1 "Better water"   his animated texture stays the base, lit by the hour (dark at night like everything else); moving ripples
 //                       (a few travelling waves); the sky reflected by a fresnel term (more at grazing angles); the sun's or moon's
 //                       glint; the night lights and effect lights on the surface (our light grid); a soft shore and a deeper
-//                       colour from the water's thickness (our half-res depth holds the ground under the water: viewDepth.ts).
+//                       colour from the water's thickness (the frame's own depth, copied right before the water draws: oursWaterBefore).
 //   W2 "Reflections"    a planar reflection: the ground and the opaque world drawn once more from a camera mirrored at the water
 //                       height of the visible water, into a quarter (1) or half (2) resolution target (the long side capped at
 //                       640 / 1280: the ripples blur it anyway), read by W1 through its ripples.
@@ -45,13 +45,16 @@ import {
   Vector3,
   Vector4,
   WebGLRenderTarget,
+  DepthTexture,
+  NearestFilter,
+  RedFormat,
+  UnsignedIntType,
 } from 'three';
 import { LAYER } from '../../render/layers';
 import type { PassContext } from '../../render/passes';
 import { withoutCoverage } from './coverage';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
-import { viewDepth } from './viewDepth';
 import { type TerrainLike, terrainScenes } from './terrainRef';
 
 /** Water farther than this (metres) is not reflected (and does not trigger the reflection pass). */
@@ -610,6 +613,8 @@ function waterSeen(h: number): boolean {
 }
 /** Frames since water was last mirrored / last close and in view. */
 let sinceMirrored = 0;
+/** Whether a mirror was in use last frame (a kept mirror needs one drawn before it). */
+let lastMirrored = false;
 let sinceNear = 1e9;
 
 /** Whether water was close and in view lately (viewPasses.ts draws the shore's depth only then; a second's grace). */
@@ -617,23 +622,22 @@ export function waterNearLately(): boolean {
   return sinceNear < 60;
 }
 
-/** From our shadow pass hook, after the shadow map: the uniforms of this frame and, when it is on and water is in view, the reflection. */
-export function waterPass(ctx: PassContext): void {
+/**
+ * From our shadow pass hook, after the shadow map: the uniforms of this frame and, when it is on and water is in view, the reflection.
+ * The mirror is redrawn every second frame (`mirrorFrame`: the frames our shadow pass draws its lighter, near map, so the two
+ * alternate; 2026-12-15, the user: Better water still cost ~2.3 ms at the Flaris bridge); in between the water reads the last mirror
+ * (its texture matrix maps world points, so a frame-old mirror still lines up; under the ripples a frame's lag does not show).
+ */
+export function waterPass(ctx: PassContext, mirrorFrame = true): void {
   const o = oursGraphics().effective();
   waterUniforms.uOursWater.value = o.betterWater ? 1 : 0;
   waterUniforms.uOursTime.value = (performance.now() / 1000) % 3600;
-  // the shore needs the ground's depth (drawn while better water is on and water is near: viewPasses.ts)
-  const depth = o.betterWater ? viewDepth.target : null;
-  waterUniforms.uOursWaterDepthOn.value = depth ? 1 : 0;
-  waterUniforms.uOursWaterDepth.value = depth?.depthTexture ?? null;
+  // the shore's depth: copied from the frame right before the water draws (oursWaterBefore)
   const cam = ctx.camera.camera;
   waterUniforms.uOursWaterNearFar.value.set(cam.near, cam.far);
-  waterUniforms.uOursWaterScale.value.set(
-    viewDepth.size.x / Math.max(1, ctx.device.bufferWidth),
-    viewDepth.size.y / Math.max(1, ctx.device.bufferHeight),
-  );
   const level = o.betterWater ? o.waterReflect : 0;
   let drawn = false;
+  let kept = false;
   const t = terrainScenes();
   if (o.betterWater && t) {
     const { pick, near } = reflection.pickWater(ctx, t.waterScene, t.field);
@@ -645,22 +649,91 @@ export function waterPass(ctx: PassContext): void {
     setOccluder(t.waterScene, ask?.quads ?? null, ask?.h ?? 0);
     reflection.hidden = ask !== null && !waterSeen(ask.h);
     if (ask && !reflection.hidden) {
-      drawn = reflection.renderAt(ctx, ask.h, level, waterUniforms.uOursReflMatrix.value, 0.02, ask.quads);
+      const keep = !mirrorFrame && lastMirrored && reflection.target !== null && Math.abs(reflection.height - ask.h) < SAME_H;
+      if (keep) {
+        drawn = true;
+        kept = true;
+      } else {
+        drawn = reflection.renderAt(ctx, ask.h, level, waterUniforms.uOursReflMatrix.value, 0.02, ask.quads);
+      }
     }
   } else {
     sinceNear = 1e9;
     reflection.ran = false;
     occluder.visible = false;
   }
-  if (!drawn) {
+  if (!drawn || kept) {
     reflection.ran = false;
     reflection.calls = 0;
   }
+  lastMirrored = drawn;
   sinceMirrored = drawn ? 0 : sinceMirrored + 1;
   if (level <= 0 || sinceMirrored > RELEASE_FRAMES) reflection.release();
   waterUniforms.uOursReflOn.value = drawn ? 1 : 0;
   waterUniforms.uOursReflH.value = reflection.height;
   waterUniforms.uOursRefl.value = drawn ? (reflection.target?.texture ?? null) : null;
+}
+
+// ---- the shore's depth: a copy of the frame's own depth (2026-12-15, the user: Better water still cost ~2.3 ms at the Flaris bridge)
+//
+// The water's shore and thickness need the depth of what lies under it. That came from our half-resolution depth pass (viewDepth.ts):
+// the opaque world and the ground drawn once more (~200 draw calls; in Firefox a draw call costs much more CPU than in Chromium). The
+// frame already holds that depth when the water is drawn (upstream's water pass comes after the opaque ones): one blit copies it into a
+// depth texture of ours at full resolution, every frame water is near. viewDepth still runs for ambient occlusion, glow, soft effects
+// and the cloud sea.
+
+let shoreTarget: WebGLRenderTarget | null = null;
+
+function shoreRelease(): void {
+  shoreTarget?.depthTexture?.dispose();
+  shoreTarget?.dispose();
+  shoreTarget = null;
+}
+
+/** `WorldScene`'s water pass, before upstream's water: copies the frame's depth for the shore (or does nothing). */
+export function oursWaterBefore(ctx: PassContext): void {
+  const o = oursGraphics().effective();
+  if (!o.betterWater || !waterNearLately()) {
+    shoreRelease();
+    waterUniforms.uOursWaterDepthOn.value = 0;
+    waterUniforms.uOursWaterDepth.value = null;
+    return;
+  }
+  const r = ctx.device.renderer;
+  const frame = r.getRenderTarget();
+  if (!frame) return;
+  const w = frame.width;
+  const h = frame.height;
+  if (shoreTarget?.width !== w || shoreTarget.height !== h) {
+    shoreRelease();
+    const depth = new DepthTexture(w, h, UnsignedIntType);
+    depth.minFilter = NearestFilter;
+    depth.magFilter = NearestFilter;
+    shoreTarget = new WebGLRenderTarget(w, h, {
+      format: RedFormat,
+      type: UnsignedByteType,
+      depthBuffer: true,
+      depthTexture: depth,
+      generateMipmaps: false,
+    });
+    r.setRenderTarget(shoreTarget); // three makes its framebuffer
+  }
+  const gl = r.getContext() as WebGL2RenderingContext;
+  const props = r.properties.get(frame) as { __webglMultisampledFramebuffer?: WebGLFramebuffer; __webglFramebuffer?: WebGLFramebuffer };
+  const dstProps = r.properties.get(shoreTarget) as { __webglFramebuffer?: WebGLFramebuffer };
+  const src = frame.samples > 0 ? props.__webglMultisampledFramebuffer : props.__webglFramebuffer;
+  const dst = dstProps.__webglFramebuffer;
+  if (!src || !dst) {
+    r.setRenderTarget(frame);
+    return;
+  }
+  r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, src);
+  r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst);
+  gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+  r.setRenderTarget(frame); // three binds the frame again (its cache saw the draw binding change)
+  waterUniforms.uOursWaterDepthOn.value = 1;
+  waterUniforms.uOursWaterDepth.value = shoreTarget.depthTexture;
+  waterUniforms.uOursWaterScale.value.set(1, 1);
 }
 
 /** Probe. */

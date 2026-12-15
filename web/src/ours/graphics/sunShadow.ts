@@ -501,7 +501,9 @@ export function oursShadowPass(ctx: PassContext): void {
   updateGrass(ctx); // the grass test patch (grass.ts)
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)
   sun.render(ctx);
-  waterPass(ctx); // better water and its reflection (water.ts), after the shadow map: the reflection receives shadows
+  // better water and its reflection (water.ts), after the shadow map: the reflection receives shadows; its mirror is redrawn on the
+  // frames the near map is drawn (the lighter one), so the heavy passes alternate
+  waterPass(ctx, !sun.ran || (sun.frame & 1) === 1);
   puddlePass(ctx); // the puddles' mirror (weather/puddleReflect.ts), likewise
 }
 

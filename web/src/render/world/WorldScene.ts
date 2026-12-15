@@ -7,6 +7,7 @@
 // `tick(steps)`.
 
 import { oursCloudSea, oursCloudSeaBefore } from '../../ours/graphics/clouds/cloudSea'; // ours: cloud sea
+import { oursWaterBefore } from '../../ours/graphics/water'; // ours: Better water
 import { registerTerrain } from '../../ours/graphics/terrainRef'; // ours: Phase 4b
 import { oursEnvironment } from '../../ours/graphics/skyLight'; // ours: Phase 4b
 import { oursEnvLight } from '../../ours/graphics/smoothSun'; // ours: Phase 4b
@@ -200,6 +201,7 @@ export class WorldScene {
       enabled: true,
       render: (ctx) => {
         oursCloudSeaBefore(ctx); // ours: "Cloud sea: Ours" hides upstream's cloud layers (ours/graphics/clouds/cloudSea.ts)
+        oursWaterBefore(ctx); // ours: Better water's shore depth, copied from the frame (ours/graphics/water.ts)
         ctx.device.renderLayer(this.terrain.waterScene, ctx.camera.camera, null, true);
         oursCloudSea(ctx); // ours: and draws ours over the water under them
       },
