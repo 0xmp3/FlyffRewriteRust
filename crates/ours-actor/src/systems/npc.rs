@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 /// silently, so the module waits it out (a rule, counted in ticks; not a sleep).
 pub const THROTTLE_TICKS: u64 = 7;
 
+/// Most answers one quest talk picks.
+const MAX_ANSWERS: usize = 8;
+
 /// Most ticks an NPC may take to answer.
 const ANSWER_TICKS: u32 = 30;
 
@@ -106,7 +109,8 @@ pub fn quest(
 ) -> Result<Report, Failure> {
     let mut path: Vec<Value> = Vec::new();
     let mut r = talk(a, npc, "", 0, 0)?;
-    for _ in 0..8 {
+    // `..=`: the state after the last answer is read too
+    for answers in 0..=MAX_ANSWERS {
         let state = a
             .detail()?
             .quests
@@ -117,6 +121,9 @@ pub fn quest(
             r.settled.outcome = Outcome::Done("quest".to_owned());
             r.settled.data = json!({"npc": npc, "quest": q, "state": state, "path": path});
             return Ok(r);
+        }
+        if answers == MAX_ANSWERS {
+            break;
         }
         if !r.settled.done() {
             let key = r.settled.data["key"].as_str().unwrap_or("").to_owned();
@@ -156,7 +163,7 @@ pub fn quest(
     }
     Err(a.failure(
         "npc.quest",
-        format!("quest {q}: not done after 8 answers; path {path:?}"),
+        format!("quest {q}: not done after {MAX_ANSWERS} answers; path {path:?}"),
     ))
 }
 

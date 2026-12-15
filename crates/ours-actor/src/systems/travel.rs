@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 
 /// Most ticks a trip may take to bring the target into view.
 const TRIP_TICKS: u32 = 150;
+/// How close (x/z, world units) counts as standing at the NPC: `/goto` lands up to ~1.3 off (ground and
+/// collision), well inside the 32 m dialog range (`npc/engine.rs`).
+const ARRIVED_WITHIN: f32 = 3.0;
 
 /// Goes to the NPC with `character.inc` key (or name) `key` in the actor's world and stands where it stands, height
 /// included (the dialog range is 3D). The report's data holds `{"npc": obj_id}`.
@@ -39,6 +42,18 @@ pub fn to_npc(a: &mut Actor<'_>, key: &str) -> Result<Report, Failure> {
         })?;
         if s.outcome != Outcome::Done("arrived".to_owned()) {
             return Err(a.failure("travel.npc", format!("{k} (#{npc}) never came into view")));
+        }
+        // in view is not arrival (it may have been in view before): the server's own position decides
+        let me = a.detail()?;
+        let off = (me.x - d.x).hypot(me.z - d.z);
+        if me.world != d.world || off > ARRIVED_WITHIN {
+            return Err(a.failure(
+                "travel.npc",
+                format!(
+                    "{k} (#{npc}): still {off:.1} away (world {} vs {})",
+                    me.world, d.world
+                ),
+            ));
         }
         Ok(Settled::new(s.outcome, s.ticks, start)
             .with(json!({"npc": npc, "at": [d.x, d.y, d.z], "world": d.world})))

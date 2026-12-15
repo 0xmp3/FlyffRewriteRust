@@ -112,11 +112,7 @@ fn run_chain(a: &mut Actor<'_>, chain: &[Step]) {
             r.diff
                 .quests
                 .iter()
-                .any(|&(id, _, after)| id == q && after == Some(QS_END))
-                || must(a.detail())
-                    .quests
-                    .iter()
-                    .any(|x| x.quest == q && x.state == QS_END),
+                .any(|&(id, _, after)| id == q && after == Some(QS_END)),
             "{}: not completed at {}: {}",
             step.quest,
             step.ender,
@@ -196,6 +192,9 @@ fn verbs_by_name() {
         "no EXP from two kills: {}",
         r.to_json()
     );
+    // a GM line that did not run is a failure, not "ran"
+    let e = gm::line(&mut a, "/nosuchcommand").unwrap_err();
+    assert!(e.why.contains("Unknown command"), "{e}");
     // an unknown verb says what exists
     let e = reg.call(&mut a, "fly.moon", &json!({})).unwrap_err();
     assert!(e.why.contains("travel.npc"), "{e}");
@@ -220,7 +219,7 @@ fn tick_rate_with_awake_monsters() {
     let t = Instant::now();
     server.step(300).unwrap();
     let batched = 300.0 / t.elapsed().as_secs_f64();
-    a.drain();
+    must(a.drain());
     // out of town, where the data's own Aibatts live: in town aggressive monsters chase but never swing
     let hits = must(a.find("Aibatt"));
     let field = hits

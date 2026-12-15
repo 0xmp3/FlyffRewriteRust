@@ -23,9 +23,10 @@ fn dead(a: &Actor<'_>, target: u32, from: usize) -> bool {
         .any(|e| e.obj_id == target && matches!(e.msg, Msg::MoverDeath(_)))
 }
 
-/// Swings at `target` until it dies (inside one verb frame); `Timeout` if it outlives [`MAX_SWINGS`].
-fn swing_until_dead(a: &mut Actor<'_>, target: u32) -> Result<(u32, u32), Failure> {
-    let mark = a.log.len();
+/// Swings at `target` until it dies (inside one verb frame); fails if it outlives [`MAX_SWINGS`]. `mark`: the
+/// verb's start in the log, so a death seen before this call (or one that arrives after a swing settled on our
+/// `Damage`) counts.
+fn swing_until_dead(a: &mut Actor<'_>, target: u32, mark: usize) -> Result<(u32, u32), Failure> {
     let (mut swings, mut ticks) = (0, 0);
     while !dead(a, target, mark) {
         if swings == MAX_SWINGS {
@@ -55,7 +56,7 @@ fn swing_until_dead(a: &mut Actor<'_>, target: u32) -> Result<(u32, u32), Failur
                 .then(|| "hit".to_owned())
         })?;
         ticks += s.ticks;
-        if s.outcome == Outcome::Timeout {
+        if s.outcome == Outcome::Timeout && !dead(a, target, mark) {
             return Err(a.failure(
                 "combat.kill",
                 format!("swing {swings} at #{target} never landed"),
@@ -69,7 +70,8 @@ fn swing_until_dead(a: &mut Actor<'_>, target: u32) -> Result<(u32, u32), Failur
 pub fn kill(a: &mut Actor<'_>, target: u32) -> Result<Report, Failure> {
     a.run("combat.kill", move |a| {
         let start = a.now();
-        let (swings, ticks) = swing_until_dead(a, target)?;
+        let mark = a.log.len();
+        let (swings, ticks) = swing_until_dead(a, target, mark)?;
         Ok(
             Settled::new(Outcome::Done("target dead".to_owned()), ticks, start)
                 .with(json!({"target": target, "swings": swings})),
@@ -84,17 +86,23 @@ pub fn hunt(a: &mut Actor<'_>, mover: &str, count: u32) -> Result<Report, Failur
     a.run("combat.hunt", move |a| {
         let start = a.now();
         let mark = a.log.len();
+        // only objects that were not in view before the `/cn`, each once (a monster of the same kind walking
+        // into view, or one leaving and coming back, is not ours twice)
+        let before = a.in_view.clone();
         a.gm(&format!("/cn {mover} {count} 0"))?;
         let want = usize::try_from(count).unwrap_or(usize::MAX);
         let spawned = |ev: &[crate::Event]| -> Vec<u32> {
-            ev.iter()
-                .filter_map(|e| match &e.msg {
-                    Msg::SpawnNpc(s) if s.obj.as_ref().is_some_and(|o| o.index == prop) => {
-                        Some(e.obj_id)
-                    }
-                    _ => None,
-                })
-                .collect()
+            let mut ids: Vec<u32> = Vec::new();
+            for e in ev {
+                if let Msg::SpawnNpc(s) = &e.msg
+                    && s.obj.as_ref().is_some_and(|o| o.index == prop)
+                    && !before.contains(&e.obj_id)
+                    && !ids.contains(&e.obj_id)
+                {
+                    ids.push(e.obj_id);
+                }
+            }
+            ids
         };
         let s = a.settle(mark, SPAWN_TICKS, None, |_, ev| {
             (spawned(ev).len() >= want).then(|| "spawned".to_owned())
@@ -102,10 +110,11 @@ pub fn hunt(a: &mut Actor<'_>, mover: &str, count: u32) -> Result<Report, Failur
         if !s.done() {
             return Err(a.failure("combat.hunt", format!("{count} {mover} never showed")));
         }
-        let targets = spawned(&a.log[mark..]);
+        let mut targets = spawned(&a.log[mark..]);
+        targets.truncate(want);
         let mut ticks = s.ticks;
         for &t in &targets {
-            ticks += swing_until_dead(a, t)?.1;
+            ticks += swing_until_dead(a, t, mark)?.1;
         }
         Ok(
             Settled::new(Outcome::Done("all dead".to_owned()), ticks, start)

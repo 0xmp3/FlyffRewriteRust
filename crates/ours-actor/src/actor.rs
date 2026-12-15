@@ -224,20 +224,26 @@ impl<'h> Actor<'h> {
             .map_err(|_| self.failure("send", "the game thread is gone".to_owned()))
     }
 
-    /// Runs one tick and takes what the game sent.
+    /// Runs one tick and takes what the game sent. Fails when the game closed the session (kick, shutdown) or a
+    /// batch did not decode: a verb then says so instead of timing out.
     pub fn tick(&mut self) -> Result<(), Failure> {
         self.host
             .tick()
             .map_err(|e| Failure::new("tick", e, self.now(), Vec::new()))?;
-        self.drain();
-        Ok(())
+        self.drain()
     }
 
-    /// Decodes the sink's batches into the log (also called by [`Actor::tick`]).
-    pub fn drain(&mut self) {
+    /// Decodes the sink's batches into the log (also called by [`Actor::tick`]); fails like [`Actor::tick`].
+    pub fn drain(&mut self) -> Result<(), Failure> {
         for (tick, bytes) in self.sink.take() {
-            let Ok(batch) = pb::ServerBatch::decode(bytes.as_ref()) else {
-                continue;
+            let batch = match pb::ServerBatch::decode(bytes.as_ref()) {
+                Ok(b) => b,
+                Err(e) => {
+                    return Err(self.failure(
+                        "tick",
+                        format!("a batch of tick {tick} did not decode: {e}"),
+                    ));
+                }
             };
             for m in batch.msgs {
                 let Some(msg) = m.msg else { continue };
@@ -258,6 +264,13 @@ impl<'h> Actor<'h> {
                 });
             }
         }
+        // after the join only: `spawn` reports a refused join itself
+        if self.obj_id != 0
+            && let Some(r) = self.sink.closed()
+        {
+            return Err(self.failure("tick", format!("the game closed the session: {r:?}")));
+        }
+        Ok(())
     }
 
     /// Ticks until `stop` names a reason (looking at the events since `mark`), `idle` ticks pass with no event
@@ -344,7 +357,12 @@ impl<'h> Actor<'h> {
             .send(input)
             .map_err(|_| self.failure("gm", "the game thread is gone".to_owned()))?;
         match self.await_query(&rx)? {
-            AdminOutput::Lines(l) => Ok(l),
+            // upstream answers `Lines` for every outcome (`gm/admin.rs` `run_admin_line`): its fixed failure texts
+            // are recognised here; a handler's free-text refusal (`CmdError::Refused`) is not (B89)
+            AdminOutput::Lines(l) => match l.iter().find(|t| gm_failure_text(t)) {
+                Some(t) => Err(self.failure("gm", format!("{line}: {t}"))),
+                None => Ok(l),
+            },
             AdminOutput::Error(e) => Err(self.failure("gm", format!("{line}: {e}"))),
             AdminOutput::Failed(f) => Err(self.failure("gm", format!("{line}: {f:?}"))),
             other => Ok(vec![format!("{other:?}")]),
@@ -446,6 +464,17 @@ impl<'h> Actor<'h> {
         rx.try_recv()
             .map_err(|e| self.failure("query", format!("no answer: {e:?}")))
     }
+}
+
+/// `true` for the texts upstream's GM dispatch writes when a line did not run (`flyff-game/src/gm/mod.rs`
+/// `dispatch_line`: unknown or denied, usage, client-side, not available, no character, internal error).
+fn gm_failure_text(t: &str) -> bool {
+    t == flyff_game::gm::UNKNOWN_COMMAND
+        || t.starts_with("Usage: /")
+        || t == "client-side command"
+        || t.contains(": not available (")
+        || t.starts_with("this command needs a character")
+        || t == "internal error"
 }
 
 /// Sends `input` and ticks until its reply arrives (no actor yet).
