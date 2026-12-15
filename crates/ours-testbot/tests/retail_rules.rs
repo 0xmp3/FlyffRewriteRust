@@ -1,0 +1,169 @@
+//! Retail V15 rules on the VS19 Resource (`Documents\Flyff\notes\vs19-port-plan.md`, step 2.0): rules VS22's C++
+//! changed without a switch and upstream ported, set back to retail's (VS19's C++). Each check plays the rule
+//! through the real server with a bot where it can.
+
+#![allow(clippy::unwrap_used, clippy::print_stderr)]
+
+use flyff_proto::pb;
+use ours_testbot::{Bot, post_json};
+use ours_testkit::{TestServer, TestServerOptions, resource_vs19_from_env};
+use serde_json::json;
+use std::path::PathBuf;
+
+const MI_AIBATT1: u32 = 20;
+/// `OBJMSG_ATK1`.
+const ATK1: u32 = 29;
+const AF_MISS: u32 = 0x2;
+const AF_CRITICAL: u32 = 0xC0;
+
+fn vs19() -> Option<PathBuf> {
+    let r = resource_vs19_from_env();
+    if r.is_none() {
+        eprintln!("skipped: set FLYFF_RESOURCE_VS19 to the VS19 Resource folder to run this test");
+    }
+    r
+}
+
+fn start(resource: PathBuf) -> TestServer {
+    TestServer::start(TestServerOptions {
+        resource: Some(resource),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+/// Runs a GM line as `character` through the admin console (loopback acts as the owner).
+fn gm(server: &TestServer, character: &str, line: &str) {
+    let addr = server.addr();
+    let body = json!({"line": line, "as": character});
+    let (status, v) = server.stepping(600, || {
+        post_json(addr, "/admin/api/console", &body).unwrap()
+    });
+    assert_eq!(status, 200, "{line}: {v}");
+    assert_eq!(v["result"], "ok", "{line}: {v}");
+}
+
+/// A fresh level-1 Vagrant in the world.
+fn vagrant(server: &TestServer, account: &str, name: &str) -> Bot {
+    let mut bot = Bot::connect(server, account).unwrap();
+    let slot = bot.create_character(server, 0, name).unwrap();
+    bot.enter_world(server, &slot).unwrap();
+    bot
+}
+
+/// The object ids of the Aibatts the bot has seen spawn.
+fn aibatts(bot: &Bot) -> Vec<u32> {
+    bot.received
+        .iter()
+        .filter_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::SpawnNpc(s))
+                if s.obj.as_ref().is_some_and(|o| o.index == MI_AIBATT1) =>
+            {
+                Some(m.obj_id)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The damage of every plain hit (no miss, no critical) `attacker` dealt, in order.
+fn plain_hits(bot: &Bot, attacker: u32) -> Vec<u32> {
+    bot.received
+        .iter()
+        .filter_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::Damage(d))
+                if d.attacker == attacker && d.atk_flags & (AF_MISS | AF_CRITICAL) == 0 =>
+            {
+                Some(d.damage)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// B86: a level-1 Vagrant's bare hand (`II_WEA_HAN_HAND`, `WT_MELEE_STAFF`, ability 1..2) on retail's formula
+/// `(STR-10) * 0.8 + L * 1.1` = 5 (VS22's `(INT-12) * 0.8 + L * 1.2` = 3), so ATK 7..9 instead of 5..7. The bot hits
+/// Aibatts until it has 20 plain hits (no miss, no critical) and checks their range: 2..3 on retail, 1 on VS22's.
+#[test]
+fn level1_vagrant_bare_hand_on_aibatt() {
+    let Some(res) = vs19() else { return };
+    let server = start(res);
+    let mut bot = vagrant(&server, "retailatk", "RetailAtk");
+    let me = bot.spawn_self.as_ref().unwrap().0;
+    // a new Vagrant starts with a sword in the right hand (slot 168 + PARTS_RWEAPON): take it off
+    let inv = bot.spawn_self.as_ref().unwrap().1.self_.as_ref().unwrap();
+    let inv = inv.inventory.as_ref().unwrap();
+    let weapon = inv
+        .items
+        .iter()
+        .find(|it| {
+            inv.obj_index
+                .get(it.obj_id as usize)
+                .is_some_and(|&slot| slot == 168 + 10)
+        })
+        .expect("a starting weapon")
+        .obj_id;
+    bot.send(pb::client_envelope::Msg::DoEquipReq(pb::DoEquipReq {
+        obj_id: weapon,
+        // a worn item is named with its own part
+        part: 10,
+    }))
+    .unwrap();
+    bot.wait_until(&server, 60, "the weapon taken off", |b| {
+        b.received.iter().any(|m| {
+            matches!(&m.msg, Some(pb::server_msg::Msg::DoEquipNtf(n)) if n.obj_id == weapon && !n.equip)
+        })
+    })
+    .unwrap();
+    gm(&server, "RetailAtk", "/cn MI_AIBATT1 10 0");
+    bot.wait_until(&server, 60, "Aibatts", |b| aibatts(b).len() >= 10)
+        .unwrap();
+    let targets = aibatts(&bot);
+    let mut swings = 0;
+    'outer: for &target in &targets {
+        // one Aibatt at a time until it dies (the killing blow sends no Damage) or 12 swings
+        for _ in 0..12 {
+            if plain_hits(&bot, me).len() >= 20 {
+                break 'outer;
+            }
+            let before = bot.received.len();
+            bot.send(pb::client_envelope::Msg::MeleeAttackReq(
+                pb::MeleeAttackReq {
+                    atk_msg: ATK1,
+                    target,
+                    param2: 0,
+                    param3: 0,
+                },
+            ))
+            .unwrap();
+            swings += 1;
+            // a swing is answered by a Damage (hit or miss), or the target dies
+            let dead = std::cell::Cell::new(false);
+            let r = bot.wait_until(&server, 90, "the swing's result", |b| {
+                b.received[before..].iter().any(|m| match &m.msg {
+                    Some(pb::server_msg::Msg::Damage(d)) => d.attacker == me,
+                    Some(pb::server_msg::Msg::MoverDeath(_)) if m.obj_id == target => {
+                        dead.set(true);
+                        true
+                    }
+                    _ => false,
+                })
+            });
+            if r.is_err() || dead.get() {
+                continue 'outer;
+            }
+        }
+    }
+    let hits = plain_hits(&bot, me);
+    eprintln!("{swings} swings, plain hits: {hits:?}");
+    assert!(hits.len() >= 10, "too few plain hits: {hits:?}");
+    let max = *hits.iter().max().unwrap();
+    let min = *hits.iter().min().unwrap();
+    assert_eq!((min, max), (EXPECTED_MIN, EXPECTED_MAX), "hits {hits:?}");
+}
+
+/// Measured on retail's formula (fixed seed): 2..3 over 20 plain hits after Aibatt's defense. VS22's formula gives
+/// 1 on every hit (2026-12-16, the fix broken on purpose). With the starting sword both formulas give the same ATK
+/// at level 1 (`(15-12) * 4.5 + 1.1` vs `+ 1.2`, both 14), so the test takes it off.
+const EXPECTED_MIN: u32 = 2;
+const EXPECTED_MAX: u32 = 3;

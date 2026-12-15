@@ -826,9 +826,10 @@ fn weapon_factor(
         WT_MELEE_STAFF => Some(pick(|j| j.melee_staff)),
         WT_MELEE_STICK => Some(pick(|j| j.melee_stick)),
         WT_MELEE_KNUCKLE => Some(pick(|j| j.melee_knuckle)),
-        WT_MAGIC_WAND if cfg.wand_autoattacks => Some(pick(|j| j.magic_wand)),
-        // without `__WAND_AUTOATTACKS` the switch falls through to the yoyo formula (KEEP)
-        WT_MAGIC_WAND | WT_MELEE_YOYO => Some(pick(|j| j.melee_yoyo)),
+        // ours: retail V15 has its own wand case (VS19 `GetWeaponATK`); VS22's fall-through to the yoyo
+        // formula without `__WAND_AUTOATTACKS` is gone (B86)
+        WT_MAGIC_WAND => Some(pick(|j| j.magic_wand)),
+        WT_MELEE_YOYO => Some(pick(|j| j.melee_yoyo)),
         WT_RANGE_BOW if cfg.bowdmg_propjob => Some(pick(|j| j.melee_bow)),
         _ => None,
     }
@@ -860,22 +861,42 @@ pub fn plus_weapon_atk(inp: &StatInputs<'_>, wtype: u32) -> i32 {
     atk
 }
 
-/// `GetWeaponATK(wtype)` (`MoverAttack.cpp:445-510`): `(int)((stat - 12) * factor + L * 1.2f)` with STR for
-/// sword, axe, knuckle and yoyo, INT for staff, stick and (with `features.wand_autoattacks`) wand, DEX for the
-/// bow (`features.bowdmg_propjob`, else 0); a wand without the switch uses the yoyo formula (KEEP). Then
+/// `GetWeaponATK(wtype)` (`MoverAttack.cpp:445-510`): `(int)((stat - offset) * factor + L * per_level)`, then
 /// `+ GetPlusWeaponATK(wtype)`.
+///
+/// ours (B86, VS19 port): the formulas are retail V15's (VS19 `MoverAttack.cpp` `GetWeaponATK`): SWD
+/// `(STR-12)f + L*1.1`, AXE `(STR-12)f + L*1.2`, STAFF `(STR-10)f + L*1.1`, STICK `(STR-10)f + L*1.3`, KNUCKLE
+/// `(STR-10)f + L*1.2`, WAND `(INT-10)f + L*1.2`, YOYO `(STR-12)f + L*1.1`, BOW `((DEX-14)*4 + L*1.3 + STR*0.2)
+/// * 0.7`. VS22 changed them without a switch; only its two switched formulas stay, behind their switches:
+/// WAND `(INT-12)f + L*1.2` (`wand_autoattacks`), BOW `(DEX-12)f + L*1.2` (`bowdmg_propjob`).
 pub fn weapon_atk(inp: &StatInputs<'_>, d: &RulesData, cfg: &RulesConfig, wtype: u32) -> i32 {
-    let base = match weapon_factor(inp, d, wtype, cfg) {
-        None => 0,
-        Some(factor) => {
-            let stat_value = match wtype {
-                WT_MELEE_STAFF | WT_MELEE_STICK => get_int(inp),
-                WT_MAGIC_WAND if cfg.wand_autoattacks => get_int(inp),
-                WT_RANGE_BOW => get_dex(inp),
-                _ => get_str(inp),
-            };
-            ((stat_value.wrapping_sub(12) as f32 * factor) + (inp.level as f32 * 1.2_f32)) as i32
+    let level = inp.level as f32;
+    let base = match wtype {
+        // ours: retail's bow formula has no job factor (B86)
+        WT_RANGE_BOW if !cfg.bowdmg_propjob => {
+            (((get_dex(inp).wrapping_sub(14) as f32 * 4.0_f32)
+                + (level * 1.3_f32)
+                + (get_str(inp) as f32 * 0.2_f32))
+                * 0.7_f32) as i32
         }
+        _ => match weapon_factor(inp, d, wtype, cfg) {
+            None => 0,
+            Some(factor) => {
+                // ours: (stat, offset, per level) as retail, VS22's only behind its switches (B86)
+                let (stat_value, offset, per_level) = match wtype {
+                    WT_MELEE_SWD => (get_str(inp), 12, 1.1_f32),
+                    WT_MELEE_AXE => (get_str(inp), 12, 1.2_f32),
+                    WT_MELEE_STAFF => (get_str(inp), 10, 1.1_f32),
+                    WT_MELEE_STICK => (get_str(inp), 10, 1.3_f32),
+                    WT_MELEE_KNUCKLE => (get_str(inp), 10, 1.2_f32),
+                    WT_MAGIC_WAND if cfg.wand_autoattacks => (get_int(inp), 12, 1.2_f32),
+                    WT_MAGIC_WAND => (get_int(inp), 10, 1.2_f32),
+                    WT_RANGE_BOW => (get_dex(inp), 12, 1.2_f32),
+                    _ => (get_str(inp), 12, 1.1_f32),
+                };
+                ((stat_value.wrapping_sub(offset) as f32 * factor) + (level * per_level)) as i32
+            }
+        },
     };
     base.wrapping_add(plus_weapon_atk(inp, wtype))
 }
