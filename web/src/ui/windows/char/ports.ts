@@ -153,7 +153,7 @@ export interface StatusView {
   readonly restPoint: number;
   /** `features.remove_bt_exp = false`: the percent text of the rest bonus is drawn (the gauge always is). */
   readonly restText: boolean;
-  /** `features.improved_status`: the HP/MP/FP numbers exist; `false` shows only the EXP percent. */
+  /** `features.improved_status`. The HP/MP/FP numbers no longer depend on it (B82, `statusText.ts`: retail always draws them). */
   readonly improved: boolean;
   /** `features.exp_stop`: the EXP stop button exists. */
   readonly expStopFeature: boolean;

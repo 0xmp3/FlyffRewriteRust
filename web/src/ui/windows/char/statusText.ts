@@ -89,7 +89,10 @@ export function statusTexts(o: {
     { r: rects.mp, v: view.mp, m: view.mpMax },
     { r: rects.fp, v: view.fp, m: view.fpMax },
   ];
-  if (view.improved) {
+  // ours: B82. Retail V15 draws the HP / MP / FP numbers in both display modes with no define around them
+  // (WndField.cpp `CWndStatus::OnDraw`); upstream drew them only with `features.improved_status`, so with the repack
+  // switch off the bars had no numbers. `view.improved` no longer gates them.
+  {
     if (display === 1) {
       for (const l of lines) put(l.r.r - 90, l.r.t - gap, `${String(percentOf(l.v, l.m))}%`);
       for (const l of lines) {
