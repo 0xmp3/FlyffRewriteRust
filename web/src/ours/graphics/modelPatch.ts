@@ -17,6 +17,7 @@
 // edge would only fatten the cut-outs), so it is on only while the frame target is multisampled. Shadow casters keep the hard test.
 
 import { a2cUniform } from './coverage';
+import { pinProgram } from './programPin';
 import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
 import { skyUniforms } from './skyLight';
@@ -544,6 +545,7 @@ export function oursMaterial(
   m: Material & { uniforms: Record<string, unknown> },
   key: MaterialKey,
 ): void {
+  pinProgram(m); // its program survives the fades' material churn (programPin.ts, B8)
   Object.assign(m.uniforms, uniforms);
   setCasterUniform(m.uniforms['uCaster']); // upstream's shared caster switch, for our shadow pass
   registerCasterMaterial(m); // its depth offset while our pass draws it

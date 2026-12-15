@@ -59,7 +59,7 @@ export interface HairBinding {
 
 /** `RawShaderMaterial` with the fields the factory manages. */
 export interface ModelMaterial extends RawShaderMaterial {
-  userData: { key: MaterialKey; keyString: string; sharedId?: string };
+  userData: { key: MaterialKey; keyString: string; sharedId?: string; label?: string };
 }
 
 /** Determinant of the upper 3x3 of `m` (column-major elements). */
@@ -219,7 +219,10 @@ export class MaterialFactory {
     }
 
     const m = new RawShaderMaterial({
-      name: options.name ?? ks,
+      // ours: three.js writes the material's name into the shader source (`#define SHADER_NAME`), so a name per texture / alpha
+      // (`key#texture#alpha`) made every shared material a program of its own: ~270 ms of blocking compile each, the stutters while
+      // walking (BUGS.md B8, 2026-12-15). The name is now the program's defines; the detailed id stays in `userData.label`.
+      name: `model:${Object.keys(src.defines).sort().join(',')}`,
       glslVersion: GLSL3,
       vertexShader: src.vertex,
       fragmentShader: src.fragment,
@@ -232,7 +235,7 @@ export class MaterialFactory {
       fog: false,
       lights: false,
     }) as ModelMaterial;
-    m.userData = { key, keyString: ks };
+    m.userData = { key, keyString: ks, label: options.name ?? ks }; // ours: label (see the name above)
     oursMaterial(m, key); // ours: our model upgrades' uniforms (ours/graphics/modelPatch.ts)
     switch (key.blend) {
       case 'none':

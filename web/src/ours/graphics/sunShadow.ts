@@ -15,6 +15,7 @@
 // Needs a shadow-map setting (Video -> Shadow High or Middle). Hook: one line in upstream's `shadowMap` pass (`WorldRenderer`, ours:).
 
 import { updatePointLights } from './pointLights';
+import { setPinRenderer } from './programPin';
 import { setEffectRenderer } from './effectLight';
 import { viewPasses } from './viewPasses';
 import { waterPass } from './water';
@@ -497,6 +498,7 @@ export function setCasterUniform(u: unknown): void {
 /** The `shadowMap` pass of upstream (`WorldRenderer`): ours runs right after his. */
 export function oursShadowPass(ctx: PassContext): void {
   setEffectRenderer(ctx.device.renderer); // effect light reads its colours with it (effectLight.ts)
+  setPinRenderer(ctx.device.renderer); // the program keeper tells drawn materials apart (programPin.ts)
   updatePointLights(ctx.camera.position); // night lights and effect lights (pointLights.ts) follow the camera
   updateGrass(ctx); // the grass test patch (grass.ts)
   viewPasses(ctx, caster); // the depth from the game camera (ambient occlusion, bloom) and bloom's glow (viewPasses.ts)

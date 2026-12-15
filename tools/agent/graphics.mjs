@@ -343,6 +343,153 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
     },
 
     /**
+     * A CPU profile of the page while walking and spinning (B8): Chrome's sampling profiler over CDP for `--ms`, then the functions
+     * with the most self time (`--top` 25) and the time per script file. `--file name` also saves the raw .cpuprofile in the shots
+     * folder (open it in the browser's DevTools, Performance tab).
+     */
+    async profile({ flags = {} } = {}) {
+      const ms = Number(flags.ms ?? 8000);
+      const spin = flags.spin === undefined || flags.spin === true ? 120 : Number(flags.spin);
+      const page = getPage();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.setSamplingInterval', { interval: 200 });
+      await cdp.send('Profiler.start');
+      await probe(
+        async ([dur, sp]) => {
+          const d = window.__flyffDebug;
+          d.test.forceInput(1, dur + 200);
+          const t0 = performance.now();
+          await new Promise((res) => {
+            const step = (t) => {
+              const s = d.self()?.pos;
+              if (s && sp) d.test.setCamera({ pos: [s[0], s[1] + 1.2, s[2]], yaw: ((t - t0) / 1000) * sp, pitch: -20, dist: 12 });
+              if (t - t0 < dur) requestAnimationFrame(step);
+              else res(null);
+            };
+            requestAnimationFrame(step);
+          });
+          d.test.setCamera(null);
+        },
+        [ms, spin],
+      );
+      const { profile } = await cdp.send('Profiler.stop');
+      await cdp.detach();
+      if (flags.file) {
+        mkdirSync(shotsDir, { recursive: true });
+        writeFileSync(join(shotsDir, `${stamp()}-${flags.file}.cpuprofile`), JSON.stringify(profile));
+      }
+      // self time per node: samples x interval (timeDeltas)
+      const byId = new Map(profile.nodes.map((n) => [n.id, n]));
+      const self = new Map();
+      for (let i = 0; i < profile.samples.length; i++) {
+        const dt = (profile.timeDeltas[i] ?? 0) / 1000;
+        self.set(profile.samples[i], (self.get(profile.samples[i]) ?? 0) + dt);
+      }
+      const fn = new Map();
+      const file = new Map();
+      for (const [id, t] of self) {
+        const n = byId.get(id);
+        if (!n) continue;
+        const cf = n.callFrame;
+        const url = (cf.url || '(native)').replace(/^.*\/src\//, 'src/').replace(/\?.*$/, '');
+        const key = `${cf.functionName || '(anonymous)'}  ${url}:${cf.lineNumber + 1}`;
+        fn.set(key, (fn.get(key) ?? 0) + t);
+        file.set(url, (file.get(url) ?? 0) + t);
+      }
+      const top = (m, k) => [...m].sort((a, b) => b[1] - a[1]).slice(0, k).map(([name, t]) => `${t.toFixed(0).padStart(6)} ms  ${name}`);
+      const total = [...self.values()].reduce((a, b) => a + b, 0);
+      return { ms, totalSampledMs: Math.round(total), functions: top(fn, Number(flags.top ?? 25)), files: top(file, 15) };
+    },
+
+    /**
+     * What happens in the long frames (B8, 2026-12-15: stutters while walking and turning): walks and spins the camera (`--spin`,
+     * default 120 deg/s) for `--ms`, and for every frame longer than `--over` ms (30) records the loop's slowest sections of that
+     * iteration and what changed since the frame before: shader programs, textures, upload bytes, VRAM, lands, statics. `--set` first.
+     */
+    async hitches({ flags = {} } = {}) {
+      const ms = Number(flags.ms ?? 8000);
+      const spin = flags.spin === undefined || flags.spin === true ? 120 : Number(flags.spin);
+      const over = Number(flags.over ?? 30);
+      const list = parseSettings(flags.set);
+      return withSettings(list, async () => {
+        await frames(10);
+        return probe(
+          async ([dur, sp, ov]) => {
+            const d = window.__flyffDebug;
+            d.test.forceInput(1, dur + 200);
+            const t0 = performance.now();
+            const snap = () => {
+              const s = d.render.stats();
+              const l = d.loop();
+              return {
+                frames: s.frames,
+                programs: s.programs,
+                textures: s.textures,
+                vram: s.vramMb,
+                upload: s.uploadBytes,
+                lands: s.landsResident,
+                statics: s.visibleStatics,
+                movers: s.visibleMovers,
+                cpuDraw: s.cpuDrawMs,
+                sections: Object.fromEntries(Object.entries(l.sections ?? {}).map(([k, v]) => [k, v.last])),
+              };
+            };
+            let prev = snap();
+            let last = Number.NaN;
+            const long = [];
+            let n = 0;
+            const gaps = [];
+            await new Promise((res) => {
+              const step = (t) => {
+                const s = d.self()?.pos;
+                if (s && sp) d.test.setCamera({ pos: [s[0], s[1] + 1.2, s[2]], yaw: ((t - t0) / 1000) * sp, pitch: -20, dist: 12 });
+                const cur = snap();
+                if (cur.frames !== prev.frames) {
+                  if (!Number.isNaN(last)) {
+                    const gap = t - last;
+                    gaps.push(gap);
+                    if (gap > ov) {
+                      const secs = Object.entries(cur.sections).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${v.toFixed(1)}`);
+                      long.push({
+                        at: Math.round(t - t0),
+                        gap: Math.round(gap),
+                        slowest: secs.join(', '),
+                        cpuDraw: Math.round(cur.cpuDraw * 10) / 10,
+                        newPrograms: cur.programs - prev.programs,
+                        newTextures: cur.textures - prev.textures,
+                        uploadKb: Math.round((cur.upload ?? 0) / 1024),
+                        vramMb: Math.round((cur.vram - prev.vram) * 10) / 10,
+                        lands: cur.lands - prev.lands,
+                        statics: cur.statics - prev.statics,
+                      });
+                    }
+                  }
+                  last = t;
+                  n++;
+                }
+                prev = cur;
+                if (t - t0 < dur) requestAnimationFrame(step);
+                else res(null);
+              };
+              requestAnimationFrame(step);
+            });
+            d.test.setCamera(null);
+            const sorted = [...gaps].sort((a, b) => a - b);
+            return {
+              frames: n,
+              p50: Math.round(sorted[Math.floor(sorted.length / 2)] ?? 0),
+              p99: Math.round(sorted[Math.floor(sorted.length * 0.99)] ?? 0),
+              over: long.length,
+              long,
+            };
+          },
+          [ms, spin, over],
+        );
+      });
+    },
+
+    /**
      * The GPU / CPU cost of each upgrade, robust to drift (another game on the same GPU, clocks): standing, the camera fixed, it
      * alternates All on (+ `--extra`) and All on minus one key `--reps` times (`--ms` each) and reports the median of the paired
      * differences, sorted by cost. `perfcost [--spot name] [--cam yaw,pitch,dist] [--reps 5] [--ms 500] [--only k1,k2] [--extra k=v] [--hour 23]`

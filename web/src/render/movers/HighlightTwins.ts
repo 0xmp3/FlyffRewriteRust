@@ -25,7 +25,7 @@ import type { MoverVisual } from './MoverVisual';
 /** The additive twin of `source`: same program and uniforms, `ONE, ONE`, LEQUAL, no depth write. */
 export function highlightMaterial(source: RawShaderMaterial): RawShaderMaterial {
   const twin = new RawShaderMaterial({
-    name: `${source.name}:highlight`,
+    name: source.name, // ours: the same name, so the same program (three.js writes the name into the source; BUGS.md B8)
     glslVersion: GLSL3,
     vertexShader: source.vertexShader,
     fragmentShader: source.fragmentShader,
