@@ -327,8 +327,10 @@ in vec3 vOursRimV;
     text: `  vec3 oursCol = vColor; // ours: L3b (off = upstream's vertex light)
 #if !defined(UNLIT) && !defined(HAIR)
   if (uOursPixel > 0.5) {
+    // the vertex's light rebuilt with the pixel's N.L: clamp(ambient + dif x N.L), then the sky tint (review batch 3: correcting the
+    // vertex's CLAMPED colour by dif x (pixel - vertex N.L) darkened sunlit faces that sit at 1 and banded the light / shade edge)
     float oursNdl = max(0.0, dot(normalize(vOursWN), -uLightDir));
-    oursCol = clamp(vColor + uDif * (oursNdl - vOursNdlV), 0.0, 1.0);
+    oursCol = clamp(vOursAmbV + uDif * oursNdl, 0.0, 1.0) * vOursTintF;
   }
 #endif
 #if defined(GEO_SKINNED) && !defined(UNLIT)
@@ -370,19 +372,24 @@ uniform float uOursSunTexelN;
 out vec3 vOursSunN;
 out vec3 vOursSun;
 out float vOursAmbR;
-// ours: L3b per-pixel light and L3b' night lights: the world position and normal, and the vertex's own N.L
+// ours: L3b per-pixel light and L3b' night lights: the world position and normal; the vertex light's ambient part and its sky tint
+// factor (per-pixel light rebuilds the light from them)
 out vec3 vOursWP;
 out vec3 vOursWN;
-out float vOursNdlV;
+out vec3 vOursAmbV;
+out vec3 vOursTintF;
 // ours: wet surfaces (weather/wetGlsl.ts): 1 on trees and plants (wind sway class), which get wet but never puddles
 out float vOursNoPuddle;
 vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
   vec3 c = clamp(lit, 0.0, 1.0);
   float share = clamp(dot(amb, vec3(1.0)) / max(dot(lit, vec3(1.0)), 1e-4), 0.0, 1.0);
   vOursAmbR = share;
+  vOursAmbV = amb;
+  vOursTintF = vec3(1.0);
   if (uOursSkyLight <= 0.0) return c;
   vec3 hemi = mix(uOursGroundTint, uOursSkyTint, clamp(upY * 0.5 + 0.5, 0.0, 1.0));
-  return c * mix(vec3(1.0), hemi, share);
+  vOursTintF = mix(vec3(1.0), hemi, share);
+  return c * vOursTintF;
 }
 `,
   },
@@ -448,7 +455,6 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
     vOursWP = oursW.xyz;
     vOursWN = oursN;
-    vOursNdlV = max(0.0, dot(oursN, -uLightDir));
     vOursNoPuddle = 0.0;
 #ifdef INSTANCED
     vOursNoPuddle = aOursSway > 0.5 ? 1.0 : 0.0;
@@ -470,7 +476,8 @@ in vec3 vOursSunN;
 in float vOursAmbR;
 in vec3 vOursWP;
 in vec3 vOursWN;
-in float vOursNdlV;
+in vec3 vOursAmbV;
+in vec3 vOursTintF;
 in float vOursNoPuddle;
 uniform float uOursPixel;
 uniform vec3 uLightDir;
