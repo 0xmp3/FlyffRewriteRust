@@ -1,0 +1,21 @@
+//! One module per game system. Each has typed functions (what tests call) and a `register` that adds its verbs to
+//! a [`Registry`]. New systems (collecting, dice upgrading ...) are new modules plus one line in
+//! [`register_all`].
+//!
+//! Step 1 has what the Mercenary job chain needs: `gm`, `travel`, `npc`, `combat`. Step 2 adds movement, items,
+//! stats, party, upgrade, shop, trade and chat (`notes\harness-basics-plan.md`).
+
+use crate::verbs::Registry;
+
+pub mod combat;
+pub mod gm;
+pub mod npc;
+pub mod travel;
+
+/// Registers every system's verbs.
+pub fn register_all(r: &mut Registry) {
+    gm::register(r);
+    travel::register(r);
+    npc::register(r);
+    combat::register(r);
+}

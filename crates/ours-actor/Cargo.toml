@@ -1,0 +1,26 @@
+[package]
+name = "ours-actor"
+description = "Ours: the in-process actor (a player inside the server: decoded messages in, settle on events counted in ticks, the diff out); one module per game system, verbs registered by name"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = { workspace = true }
+flyff-common = { workspace = true }
+flyff-db = { workspace = true }
+flyff-game = { workspace = true }
+flyff-proto = { workspace = true }
+flyff-server = { path = "../flyff-server" }
+ours-testkit = { path = "../ours-testkit" }
+parking_lot = { workspace = true }
+prost = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+ours-testbot = { path = "../ours-testbot" }

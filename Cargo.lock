@@ -1683,6 +1683,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ours-actor"
+version = "0.0.0-dev"
+dependencies = [
+ "bytes",
+ "flyff-common",
+ "flyff-db",
+ "flyff-game",
+ "flyff-proto",
+ "flyff-server",
+ "ours-testbot",
+ "ours-testkit",
+ "parking_lot",
+ "prost",
+ "serde_json",
+]
+
+[[package]]
 name = "ours-basecheck"
 version = "0.0.0-dev"
 dependencies = [
