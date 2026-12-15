@@ -345,9 +345,17 @@ pub fn on_damage_msg(cx: &mut ArbiterCx<'_>, req: &DamageRequest) -> i32 {
         cx.w.store.mover(d_id),
         cx.w.store.mover(a_id),
         a_id,
-    ) {
-        // ours: retail's solo duel end (B87): `EndPVP` keeps the loser's HP; the queue runs `OnDiedPVP`
+    ) || cx
+        .w
+        .store
+        .mover(d_id)
+        .is_some_and(|m| m.combat.duel.pvp_end_queued > 0)
+    {
+        // ours: retail's solo duel end (B87): `EndPVP` keeps the loser's HP; the queue runs `OnDiedPVP` once
         new_hp = hp;
+        if let Some(m) = cx.w.store.mover_mut(d_id) {
+            m.combat.duel.pvp_end_queued = m.combat.duel.pvp_end_queued.saturating_add(1);
+        }
         cx.fx.deaths.push(KillCtx {
             victim: d_id,
             attacker: a_id,

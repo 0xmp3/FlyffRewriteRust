@@ -292,6 +292,7 @@ fn start_side(
                 next_ap: GameMs(now.0 + OPPONENT_CHECK_MS),
                 leader,
                 finishing: false,
+                pvp_end_queued: 0, // ours (B87)
                 pending: m.combat.duel.pending,
             };
             if let Some(p) = m.player_mut() {

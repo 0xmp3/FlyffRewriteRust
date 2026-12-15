@@ -145,6 +145,10 @@ pub struct DuelState {
     /// The loser of a duel result that is about to die: `do_die` lets the death through although the result
     /// already made the player invulnerable for 2 s.
     pub finishing: bool,
+    /// ours (B87): how many blows that end this player's solo duel wait in the death queue (`duel::ours_pvp_end`):
+    /// while any does, a further lethal blow is part of that end, never a death (retail decides it at once,
+    /// `OnDiedPVP`).
+    pub pvp_end_queued: u8,
     /// The request this player made and waits for (VR-050).
     pub pending: Option<DuelRequest>,
 }

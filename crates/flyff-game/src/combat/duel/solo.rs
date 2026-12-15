@@ -171,6 +171,7 @@ pub fn on_duel_yes(s: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, m: p
                 next_ap: GameMs(now.0 + OPPONENT_CHECK_MS),
                 leader: None,
                 finishing: false,
+                pvp_end_queued: 0, // ours (B87)
                 pending: None,
             };
             // `SetPosChanged(TRUE)`: the region attribute is evaluated again

@@ -269,13 +269,24 @@ pub fn on_died(s: &mut Services, ctx: &mut GameCtx<'_>, k: &KillCtx, frame: SimF
     else {
         return;
     };
-    // ours: retail's solo duel end instead of a death (B87, `OnDied` -> `OnDiedPVP`)
-    if duel::ours_pvp_end::ends_duel(
-        ctx.worlds.mover(k.victim),
-        ctx.worlds.mover(k.attacker),
-        k.attacker,
-    ) {
-        duel::ours_pvp_end::on_died_pvp(s, ctx, k, frame);
+    // ours: retail's solo duel end instead of a death (B87, `OnDied` -> `OnDiedPVP`); a queued end is never a
+    // death, also when an earlier entry of the same frame already ended the duel or the winner left meanwhile
+    let queued = ctx
+        .worlds
+        .mover_mut(k.victim)
+        .is_some_and(|v| {
+            let n = v.combat.duel.pvp_end_queued;
+            v.combat.duel.pvp_end_queued = n.saturating_sub(1);
+            n > 0
+        });
+    if queued {
+        if duel::ours_pvp_end::ends_duel(
+            ctx.worlds.mover(k.victim),
+            ctx.worlds.mover(k.attacker),
+            k.attacker,
+        ) {
+            duel::ours_pvp_end::on_died_pvp(s, ctx, k, frame);
+        }
         return;
     }
     let h = s.combat.death;
