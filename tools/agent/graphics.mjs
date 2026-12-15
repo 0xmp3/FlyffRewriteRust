@@ -492,14 +492,16 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
     /**
      * The GPU / CPU cost of each upgrade, robust to drift (another game on the same GPU, clocks): standing, the camera fixed, it
      * alternates All on (+ `--extra`) and All on minus one key `--reps` times (`--ms` each) and reports the median of the paired
-     * differences, sorted by cost. `perfcost [--spot name] [--cam yaw,pitch,dist] [--reps 5] [--ms 500] [--only k1,k2] [--extra k=v] [--hour 23]`
+     * differences, sorted by cost. `perfcost [--spot name] [--cam yaw,pitch,dist] [--reps 5] [--ms 500] [--only k1,k2] [--extra k=v] [--offval k=v] [--hour 23]`
      */
     async perfcost({ flags = {} } = {}) {
       const reps = Number(flags.reps ?? 5);
       const ms = Number(flags.ms ?? 500);
       const extra = Object.fromEntries(parseSettings(flags.extra).map((s) => [s.key, s.value]));
-      const { was, off, on: allOn } = await presets();
+      const { was, off: offBase, on: allOn } = await presets();
       const on = { ...allOn, ...extra };
+      // --offval k=v: the value a key is ablated to (for keys whose default is on, like worldEffects, or a slider: outlineWidth=2)
+      const off = { ...offBase, ...Object.fromEntries(parseSettings(flags.offval).map((s) => [s.key, s.value])) };
       const t0 = Date.now();
       if (flags.spot) {
         await h.spot({ pos: [String(flags.spot)] });
