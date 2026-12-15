@@ -290,33 +290,36 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
     },
 
     /**
-     * Frame times while walking (or standing with `--stand`): `perf [--spots a,b] [--ms 4000] [--extra k=v,...]` measures all
+     * Frame times while walking (or standing with `--stand`; `--spin [deg/s]` turns the camera around the character meanwhile, the
+     * user's stress test near water): `perf [--spots a,b] [--ms 4000] [--extra k=v,...]` measures all
      * upgrades off and All upgrades on (+ `--extra`, e.g. rainLook=on); `--ablate` also measures All on minus each upgrade (that key
      * back to its off value), sorted by what it saves. `--only k1,k2` limits the ablation. Our settings are put back afterwards.
      */
     async perf({ flags = {} } = {}) {
       const ms = Number(flags.ms ?? 4000);
       const walk = flags.stand !== true;
+      // --spin [deg/s]: the camera turns around the character while it walks (the user's test near water, 2026-12-15)
+      const spin = flags.spin === undefined ? 0 : flags.spin === true ? 120 : Number(flags.spin);
       const spotList = flags.spots ? String(flags.spots).split(',') : [null];
       const extra = Object.fromEntries(parseSettings(flags.extra).map((s) => [s.key, s.value]));
       const { was, off, on: allOn } = await presets();
       const on = { ...allOn, ...extra };
       const t0 = Date.now();
-      const out = { viewport: await probe(() => [innerWidth, innerHeight, devicePixelRatio]), walk, ms, spots: [] };
+      const out = { viewport: await probe(() => [innerWidth, innerHeight, devicePixelRatio]), walk, spin, ms, spots: [] };
       try {
         for (const sp of spotList) {
           const row = { spot: sp ?? (await where()) };
           await setOurs(off);
-          row.off = await perfRun(sp, ms, walk);
+          row.off = await perfRun(sp, ms, walk, spin);
           await setOurs(on);
-          row.on = await perfRun(sp, ms, walk);
+          row.on = await perfRun(sp, ms, walk, spin);
           if (flags.ablate) {
             const only = flags.only ? String(flags.only).split(',') : null;
             const keys = Object.keys(on).filter((k) => JSON.stringify(on[k]) !== JSON.stringify(off[k]) && (!only || only.includes(k)));
             const abl = [];
             for (const k of keys) {
               await setOurs({ ...on, [k]: off[k] });
-              const r = await perfRun(sp, ms, walk);
+              const r = await perfRun(sp, ms, walk, spin);
               abl.push({
                 without: k,
                 gpuP50: r.gpuP50,
@@ -418,11 +421,20 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
 
   /** Samples every frame for `ms`: the rAF interval, the GPU time (`render.stats().gpuMs`, the timer query of a recent frame) and the
    * CPU draw time; walking forward when `walk`. Returns the summary (ms). */
-  const sample = (ms, walk) =>
+  const sample = (ms, walk, spin = 0) =>
     probe(
-      async ([dur, w]) => {
+      async ([dur, w, sp]) => {
         const d = window.__flyffDebug;
         if (w) d.test.forceInput(1, dur + 200);
+        // the user's stress test: the camera spins around the character while it walks (sp degrees a second), pitched a little down
+        const t0spin = performance.now();
+        const spinCam = () => {
+          if (!sp) return;
+          const s = d.self()?.pos;
+          if (!s) return;
+          const yaw = ((performance.now() - t0spin) / 1000) * sp;
+          d.test.setCamera({ pos: [s[0], s[1] + 1.2, s[2]], yaw, pitch: -20, dist: 12 });
+        };
         const gaps = [];
         const gpu = [];
         const cpu = [];
@@ -435,6 +447,7 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
           let last = Number.NaN;
           let drawn = d.render.stats().frames;
           const step = (t) => {
+            spinCam();
             const s = d.render.stats();
             if (s.frames !== drawn) {
               drawn = s.frames;
@@ -475,17 +488,17 @@ export function graphicsCommands({ page: getPage, probe, h, shotsDir, harnessDir
           frames: gaps.length,
         };
       },
-      [ms, walk],
-    );
+      [ms, walk, spin],
+    ).finally(() => (spin ? probe(() => window.__flyffDebug.test.setCamera(null)) : null));
 
   /** One run: back to the spot (walks drift), warm up walking, then measure. */
-  async function perfRun(spotName, ms, walk) {
+  async function perfRun(spotName, ms, walk, spin = 0) {
     if (spotName) await h.spot({ pos: [spotName] });
     await frames(10);
-    await sample(1200, walk); // warm: models, shaders, lands along the path
+    await sample(1200, walk, spin); // warm: models, shaders, lands along the path
     if (spotName) await h.spot({ pos: [spotName] });
     await frames(10);
-    return sample(ms, walk);
+    return sample(ms, walk, spin);
   }
 
   /** Our stored settings: all on (`allOn()`, plus extras) and all off (`reset()`), read back from the page. */
