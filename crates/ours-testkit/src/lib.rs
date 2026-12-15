@@ -36,6 +36,41 @@ pub fn resource_from_env() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The environment variable that names the retail V15 (VS19) Resource folder, for the VS19 port's loader tests.
+pub const RESOURCE_VS19_ENV: &str = "FLYFF_RESOURCE_VS19";
+
+/// The VS19 Resource folder from [`RESOURCE_VS19_ENV`], when set.
+pub fn resource_vs19_from_env() -> Option<PathBuf> {
+    std::env::var_os(RESOURCE_VS19_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Returns early from a test (it passes, with a note on stderr) when [`RESOURCE_VS19_ENV`] or [`RESOURCE_ENV`] is
+/// unset; else evaluates to `(vs19, vs22)`: the two Resource folders a VS19 port loader test checks.
+#[macro_export]
+macro_rules! require_both_resources {
+    () => {
+        match (
+            $crate::resource_vs19_from_env(),
+            $crate::resource_from_env(),
+        ) {
+            (Some(a), Some(b)) => (a, b),
+            _ => {
+                #[allow(clippy::print_stderr)]
+                {
+                    eprintln!(
+                        "skipped: set {} (VS19) and {} (VS22) to run this test",
+                        $crate::RESOURCE_VS19_ENV,
+                        $crate::RESOURCE_ENV
+                    );
+                }
+                return;
+            }
+        }
+    };
+}
+
 /// Returns early from a test (it passes, with a note on stderr) when [`RESOURCE_ENV`] is unset; else evaluates
 /// to the Resource path.
 #[macro_export]

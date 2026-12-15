@@ -1,0 +1,150 @@
+//! The VS19 port's loader fixes (`Documents\Flyff\notes\vs19-port-plan.md`, session 1): each check runs on the
+//! retail V15 Resource (VS19, `FLYFF_RESOURCE_VS19`) with retail's exact values, and on VS22 (`FLYFF_RESOURCE`)
+//! unchanged. Both the server's data and what the client receives (the data bundles) are checked.
+
+#![allow(clippy::unwrap_used, clippy::print_stderr, clippy::float_cmp)]
+
+use ours_testbot::get_json;
+use ours_testkit::{TestServer, TestServerOptions, require_both_resources};
+use serde_json::Value;
+use std::path::PathBuf;
+
+fn start(resource: PathBuf) -> TestServer {
+    TestServer::start(TestServerOptions {
+        resource: Some(resource),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+/// A data bundle as the client fetches it: `/data/manifest.json`, then the bundle's file.
+fn bundle(server: &TestServer, name: &str) -> Value {
+    let (status, manifest) = get_json(server.addr(), "/data/manifest.json").unwrap();
+    assert_eq!(status, 200, "{manifest}");
+    let url = find_url(&manifest, name).unwrap_or_else(|| panic!("no bundle {name} in {manifest}"));
+    let path = url.trim_start_matches("http://").to_owned();
+    let path = if path.starts_with('/') {
+        path
+    } else {
+        format!("/data/{path}")
+    };
+    let (status, body) = get_json(server.addr(), &path).unwrap();
+    assert_eq!(status, 200, "{path}");
+    body
+}
+
+/// The file of bundle `name` in the manifest, whatever its exact shape (a map or a list of entries).
+fn find_url(manifest: &Value, name: &str) -> Option<String> {
+    let entries: Vec<&Value> = match manifest.get("bundles")? {
+        Value::Object(m) => vec![m.get(name)?],
+        Value::Array(a) => a
+            .iter()
+            .filter(|e| e.get("name").and_then(Value::as_str) == Some(name))
+            .collect(),
+        _ => return None,
+    };
+    let e = entries.first()?;
+    for key in ["url", "file", "path"] {
+        if let Some(s) = e.get(key).and_then(Value::as_str) {
+            return Some(s.to_owned());
+        }
+    }
+    e.as_str().map(str::to_owned)
+}
+
+/// `(attack_speed, max_hp, blocking, yoyo, critical, bow)` of `job` in the client's `tables` bundle.
+fn client_job(tables: &Value, job: u64) -> [f64; 6] {
+    let row = tables["data"]["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"].as_u64() == Some(job))
+        .unwrap_or_else(|| panic!("job {job} missing from the tables bundle"));
+    let p = &row["prop"];
+    let f = |k: &str| {
+        p[k].as_f64()
+            .unwrap_or_else(|| panic!("job {job} prop.{k}: {p}"))
+    };
+    [
+        f("attack_speed"),
+        f("factor_max_hp"),
+        f("blocking"),
+        f("melee_yoyo"),
+        f("critical"),
+        f("melee_bow"),
+    ]
+}
+
+/// B84: retail rows have 17 values (`... WAND, BLOCKING, YOYO, CRITICAL`), VS22's 18 (`... YOYO, BOW, BLOCK, CRITICAL`).
+#[test]
+fn job_table_reads_both_layouts() {
+    let (vs19, vs22) = require_both_resources!();
+
+    // VS19 `propJob.inc`: JOB_VAGRANT 75.0 0.9 0.3 0.3 1.0 1.2 0.5 0.5 4.5 5.5 0.8 3.0 5.0 6.0 0.2 4.2 1.0,
+    // JOB_MERCENARY 80.0 1.5 ... 6.0 0.8 4.2 1.0, JOB_KNIGHT_MASTER (16) 60.0 2.0 ... 1.0 4.2 1.0.
+    let server = start(vs19);
+    let data = server.handle().data();
+    let all = (0..32).filter(|&j| data.jobs.prop(j).is_some()).count();
+    assert_eq!(all, 32, "VS19: every job has its row");
+    let v = data.jobs.prop(0).unwrap();
+    assert_eq!(
+        (
+            v.attack_speed,
+            v.factor_max_hp,
+            v.factor_max_mp,
+            v.factor_max_fp
+        ),
+        (75.0, 0.9, 0.3, 0.3)
+    );
+    assert_eq!(
+        (
+            v.melee_swd,
+            v.melee_axe,
+            v.melee_staff,
+            v.melee_stick,
+            v.melee_knuckle,
+            v.magic_wand
+        ),
+        (4.5, 5.5, 0.8, 3.0, 5.0, 6.0)
+    );
+    assert_eq!(
+        (v.blocking, v.melee_yoyo, v.critical, v.melee_bow),
+        (0.2, 4.2, 1.0, 5.0)
+    );
+    let m = data.jobs.prop(1).unwrap();
+    assert_eq!(
+        (m.attack_speed, m.factor_def, m.blocking),
+        (80.0, 1.35, 0.8)
+    );
+    let km = data.jobs.prop(16).unwrap();
+    assert_eq!(
+        (km.attack_speed, km.factor_max_hp, km.blocking),
+        (60.0, 2.0, 1.0)
+    );
+    let tables = bundle(&server, "tables");
+    assert_eq!(client_job(&tables, 0), [75.0, 0.9, 0.2, 4.2, 1.0, 5.0]);
+    assert_eq!(client_job(&tables, 1), [80.0, 1.5, 0.8, 4.2, 1.0, 5.0]);
+    drop(data);
+    assert_eq!(server.shutdown(), 0);
+
+    // VS22 `propJob.inc` unchanged: JOB_VAGRANT 50.0 2.0 ... YOYO 5.0 BOW 5.0 BLOCK 0.0 CRITICAL 0.0,
+    // JOB_MERCENARY 75.0.
+    let server = start(vs22);
+    let data = server.handle().data();
+    let all = (0..32).filter(|&j| data.jobs.prop(j).is_some()).count();
+    assert_eq!(all, 32, "VS22: every job has its row");
+    let v = data.jobs.prop(0).unwrap();
+    assert_eq!(
+        (v.attack_speed, v.factor_max_hp, v.melee_knuckle),
+        (50.0, 2.0, 7.0)
+    );
+    assert_eq!(
+        (v.melee_yoyo, v.melee_bow, v.blocking, v.critical),
+        (5.0, 5.0, 0.0, 0.0)
+    );
+    let tables = bundle(&server, "tables");
+    assert_eq!(client_job(&tables, 0), [50.0, 2.0, 0.0, 5.0, 0.0, 5.0]);
+    assert_eq!(client_job(&tables, 1)[0], 75.0);
+    drop(data);
+    assert_eq!(server.shutdown(), 0);
+}
