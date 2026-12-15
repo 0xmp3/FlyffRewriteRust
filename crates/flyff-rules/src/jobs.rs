@@ -233,15 +233,19 @@ pub fn fill_job_block(
     true
 }
 
-/// The master skill level for a master of `level` (`InitLevel`'s overlapping chain, first match wins): 59..=72
-/// give 1, 71..=84 give 2, 83..=96 give 3, 95..=108 give 4, 107..=120 give 5, anything else 1.
+/// The master skill level for a master of `level` (`InitLevel`): 60..=71 give 1, 72..=83 give 2, 84..=95 give 3,
+/// 96..=107 give 4, 108..=119 give 5, anything else 1.
+///
+/// ours (B87): retail V15's bands (VS19 `Mover.cpp` `InitLevel`: `nLevel > 59 && nLevel < 72` ...). VS22 made them
+/// overlap (`>= 59 && <= 72` ...) without a switch, so 72 / 84 / 96 / 108 got the lower tier. **KEEP-QUIRK:** 120
+/// gives 1 in retail too (no band covers it).
 pub fn master_skill_level_for(level: i32) -> u32 {
     match level {
-        59..=72 => 1,
-        73..=84 => 2,
-        85..=96 => 3,
-        97..=108 => 4,
-        109..=120 => 5,
+        60..=71 => 1,
+        72..=83 => 2,
+        84..=95 => 3,
+        96..=107 => 4,
+        108..=119 => 5,
         _ => 1,
     }
 }
@@ -269,7 +273,7 @@ pub struct InitLevelPlan {
 
 /// The pure part of `CMover::InitLevel(job, level)` (`Mover.cpp:1598-1873`, 16 §11.3) for a player: the vagrant
 /// skills, the stat points of the levels `2..=level` (`lp_point` + 1 per level above 60 for jobs of the master
-/// and hero tiers + 12 at level 121), the `AddChangeJob` chain at levels 15 and 60, the skill points of the
+/// and hero tiers; VS22 added 12 at level 121, retail does not), the `AddChangeJob` chain at levels 15 and 60, the skill points of the
 /// final level and job ([`sp_init_for`]), and the master / hero skill levels. `level` is clamped to the rows of
 /// the EXP table (`1..=199`).
 ///
@@ -316,9 +320,7 @@ pub fn init_level_plan(
         if job >= pro_end && i > 59 {
             gp = gp.wrapping_add(1);
         }
-        if i == MAX_LEVEL {
-            gp = gp.wrapping_add(12);
-        }
+        // ours (B87): VS22's `if (i == MAX_LEVEL) m_nRemainGP += 12` is not retail's (VS19 `InitLevel`) and is gone
         if lvl == MAX_JOB_LEVEL {
             let first = if job < pro_end {
                 if job < expert_end {

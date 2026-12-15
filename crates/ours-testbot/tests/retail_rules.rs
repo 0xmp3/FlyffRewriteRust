@@ -454,3 +454,57 @@ fn bosses_can_be_knocked_back() {
         "no knock-up in {crits} criticals on a RANK_BOSS"
     );
 }
+
+/// B87 `InitLevel` (GM `/level`, job changes, fast job change): retail's master-skill bands 60..=71 -> 1, 72..=83
+/// -> 2, 84..=95 -> 3, 96..=107 -> 4, 108..=119 -> 5, else 1 (VS22: overlapping bands, 72 / 84 / 96 / 108 one tier
+/// lower), and no +12 stat points past level 120 (VS22 added them). Run on VS19's own data.
+#[test]
+fn init_level_master_tiers_and_gp() {
+    let Some(res) = vs19() else { return };
+    use flyff_common::defs::job::{JOB_BLADE_HERO, JOB_BLADE_MASTER, JTYPE_MASTER};
+    use flyff_rules::jobs::{SkillSource, init_level_plan};
+    let server = start(res);
+    let data = server.handle().data();
+    let rules = flyff_rules::RulesData::from_game_data(&data);
+    let src = SkillSource {
+        skills: &data.skills,
+        job_skills: &data.job_skills,
+    };
+    let master_levels = |level: i32| -> Vec<u32> {
+        init_level_plan(&rules, &src, JOB_BLADE_MASTER as i32, level, false)
+            .skills
+            .iter()
+            .filter(|s| {
+                src.skills
+                    .get(s.skill_id)
+                    .is_some_and(|p| p.item_kind1 == JTYPE_MASTER)
+            })
+            .map(|s| s.level)
+            .collect()
+    };
+    for (level, tier) in [
+        (60, 1),
+        (71, 1),
+        (72, 2),
+        (83, 2),
+        (84, 3),
+        (96, 4),
+        (108, 5),
+        (119, 5),
+        (120, 1),
+    ] {
+        let got = master_levels(level);
+        assert!(!got.is_empty(), "no master skills at level {level}");
+        assert!(
+            got.iter().all(|&l| l == tier),
+            "Blade Master level {level}: master skills at {got:?}, retail gives {tier}"
+        );
+    }
+    // a hero from 120 to 125: each level adds its lp_point and 1 (above 59, master / hero tier), nothing more
+    let gp =
+        |level: i32| init_level_plan(&rules, &src, JOB_BLADE_HERO as i32, level, false).stat_points;
+    let want: i32 = (121..=125)
+        .map(|l| rules.exp_row(l).map_or(0, |r| r.lp_point as i32) + 1)
+        .sum();
+    assert_eq!(gp(125) - gp(120), want, "stat points from 120 to 125");
+}
