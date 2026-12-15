@@ -89,5 +89,25 @@
       -10,
       14
     ]
+  },
+  "user-spot": {
+    "x": 6999,
+    "z": 3365,
+    "note": "the user's test spot (test2, batches 4-5): north Flaris near the bridge",
+    "cam": [
+      0,
+      -8,
+      12
+    ]
+  },
+  "user-cliff": {
+    "x": 6410,
+    "z": 3639,
+    "note": "where test2 stood 2026-12-15 (batch 6): west of Flaris toward the cloud-sea cliff",
+    "cam": [
+      0,
+      -8,
+      12
+    ]
   }
 }
