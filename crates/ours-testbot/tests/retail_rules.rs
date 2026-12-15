@@ -536,3 +536,125 @@ fn baraqijalesna_stays_without_a_knuckle() {
     ));
     assert!(!skill_buff_invalid(SI_BIL_PST_ASMODEUS, &knuckle, false));
 }
+
+/// The texts of every `DialogOps` the bot received, in order (`Say` pages and key words).
+fn dialog_texts(bot: &Bot) -> Vec<String> {
+    let mut out = Vec::new();
+    for m in &bot.received {
+        if let Some(pb::server_msg::Msg::DialogOps(d)) = &m.msg {
+            for op in &d.ops {
+                match &op.op {
+                    Some(pb::dialog_op::Op::Say(t)) => out.push(t.text.clone()),
+                    Some(pb::dialog_op::Op::AddKey(k)) | Some(pb::dialog_op::Op::AddAnswer(k)) => {
+                        out.push(format!("[{}]", k.word));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What Helena says at `#init` to a fresh level-20 Mercenary with 3,000,000 penya, no party, no guild quest.
+fn helena_init(res: PathBuf, account: &str, name: &str) -> Vec<String> {
+    // the NPC dialogs of the repo (`content/npc`), as the real homes have them (`paths.npc_scripts_dir`)
+    let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
+    let server = TestServer::start(
+        TestServerOptions {
+            resource: Some(res),
+            ..Default::default()
+        }
+        .with("paths.npc_scripts_dir", npc),
+    )
+    .unwrap();
+    let (mut bot, _) = mercenary(&server, account, name);
+    gm(&server, name, "/gg 3000000");
+    let addr = server.addr();
+    let (status, found) = server.stepping(600, || {
+        ours_testbot::get_json(addr, "/admin/api/world/find?q=MaSa_Helena").unwrap()
+    });
+    assert_eq!(status, 200, "{found}");
+    let pos = found["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|h| Some((h.get("x")?.as_f64()?, h.get("z")?.as_f64()?)))
+        .unwrap_or_else(|| panic!("Helena not found: {found}"));
+    gm(&server, name, &format!("/teleport 1 {} {}", pos.0, pos.1));
+    let helena = |b: &Bot| {
+        b.received.iter().find_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::SpawnNpc(s))
+                if s.npc
+                    .as_ref()
+                    .is_some_and(|n| n.character_key.eq_ignore_ascii_case("MaSa_Helena")) =>
+            {
+                Some(m.obj_id)
+            }
+            _ => None,
+        })
+    };
+    bot.wait_until(&server, 150, "Helena in view", |b| helena(b).is_some())
+        .unwrap();
+    let npc = helena(&bot).unwrap();
+    // stand where she stands, height included (the menu range is 3D and she may be on a floor above the ground)
+    let at = bot
+        .received
+        .iter()
+        .find_map(|m| match &m.msg {
+            Some(pb::server_msg::Msg::SpawnNpc(s)) if m.obj_id == npc => {
+                s.obj.as_ref()?.pos.clone()
+            }
+            _ => None,
+        })
+        .unwrap();
+    gm(&server, name, &format!("/goto {} {} {}", at.x, at.y, at.z));
+    bot.wait_until(&server, 30, "settle", |_| false).ok();
+    let before = bot.received.len();
+    bot.send(pb::client_envelope::Msg::ScriptDlg(pb::ScriptDlg {
+        npc_obj_id: npc,
+        key: String::new(),
+        param: 0,
+        quest_id: 0,
+    }))
+    .unwrap();
+    bot.wait_until(&server, 60, "Helena's answer", |b| {
+        b.received[before..]
+            .iter()
+            .any(|m| matches!(m.msg, Some(pb::server_msg::Msg::DialogOps(_))))
+    })
+    .unwrap_or_else(|e| {
+        let names: Vec<String> = bot
+            .received_names()
+            .into_iter()
+            .filter(|n| n != "DelObj" && n != "MoverKeyframe")
+            .collect();
+        panic!(
+            "{e:?}; last messages: {:?}",
+            &names[names.len().saturating_sub(40)..]
+        )
+    });
+    dialog_texts(&bot)
+}
+
+/// Step 2.1: guild creation needs `QUEST_CREGUILD` as in retail when the data has it (VS19), whatever
+/// `guild.create_requires_quest` says (it only matters for data without quests: VS22 keeps upstream's shim). With
+/// 3,000,000 penya and no party the shim answers "not the party leader" (the quest counts as done); with the quest
+/// required Helena launches her quest instead.
+#[test]
+fn guild_creation_needs_its_quest_on_retail_data() {
+    let Some((vs19, vs22)) = (|| Some((vs19()?, ours_testkit::resource_from_env()?)))() else {
+        eprintln!("skipped: needs FLYFF_RESOURCE_VS19 and FLYFF_RESOURCE");
+        return;
+    };
+    let leader = |t: &[String]| t.iter().any(|s| s.contains("party leader"));
+    let on19 = helena_init(vs19, "guild19", "GuildNineteen");
+    eprintln!("VS19: {on19:?}");
+    assert!(
+        !leader(&on19),
+        "VS19: the guild quest was skipped (shim): {on19:?}"
+    );
+    let on22 = helena_init(vs22, "guild22", "GuildTwentyTwo");
+    eprintln!("VS22: {on22:?}");
+    assert!(leader(&on22), "VS22: upstream's shim changed: {on22:?}");
+}

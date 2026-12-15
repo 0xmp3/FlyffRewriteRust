@@ -613,7 +613,14 @@ impl Game {
         // 19 §20.4 (WP-ECON-09): the delivery of the pending grants (poll P12 and the enter-world pass) and the
         // Helena switch of PL-149 (`guild.create_requires_quest`)
         services.grants.deliver = Some(crate::econ::grants::deliver);
-        services.npc.guild_create_requires_quest = init.cfg.guild_create_requires_quest;
+        // ours (VS19 port 2.1): retail data has the guild quest, so it is required as in retail; the switch only
+        // matters for data without it (VS22 ships no quests)
+        services.npc.guild_create_requires_quest = init.cfg.guild_create_requires_quest
+            || data
+                .quests
+                .quests
+                .get(flyff_common::defs::quest::QUEST_CREGUILD)
+                .is_some();
         // ---- quests (doc 20 §9, task quest-core): the real predicates replace the M4 `NoQuestData` (also on empty
         // data, where they behave the same), and the guild-quest regions of `propGuildQuest.inc` reach Blinkpool
         services.quest = crate::quest::QuestService::new(

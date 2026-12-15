@@ -64,14 +64,22 @@ impl Side {
 /// `IsCompleteCampusQuest`: with `gameplay.campus_requires_quest` off (the default, PL-097/PD-22) the list of
 /// required quests counts as empty; on, every quest of `Campus.lua` must be complete (the shipped quest data is
 /// empty, so no quest id resolves and nobody qualifies).
+///
+/// ours (VS19 port 2.1): the quests are also required, as in retail, when the data has every one of them (VS19);
+/// the switch only matters for data without them (VS22 ships no quests).
 fn quests_done(ctx: &GameCtx<'_>, who: PlayerRef) -> bool {
-    if !ctx.cfg.rules.gameplay.campus_requires_quest {
-        return true;
-    }
     let data = ctx.data;
     let Some(cfg) = data.lua.campus.as_ref() else {
         return true;
     };
+    let data_has_quests = !cfg.quests.is_empty()
+        && cfg
+            .quests
+            .iter()
+            .all(|q| data.quests.quests.get(q.quest).is_some());
+    if !ctx.cfg.rules.gameplay.campus_requires_quest && !data_has_quests {
+        return true;
+    }
     let Some(p) = ctx.worlds.player(who.0).and_then(|m| m.player()) else {
         return false;
     };
