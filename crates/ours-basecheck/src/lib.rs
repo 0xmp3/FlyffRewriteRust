@@ -9,8 +9,12 @@
 //!
 //! ```toml
 //! [base]
-//! check = "vs22"   # default; "off" skips the check
+//! check = "vs22"   # default; "vs19" checks retail V15 (the VS19 port, branch vs19-base); "off" skips the check
 //! ```
+//!
+//! `vs19` (2026-12-16, VS19 port step 2.2) compares with [`VS19_KEY_FILES`], the assembled retail Resource
+//! `E:\Flyff\_extracted\vs19-clean-2026-12-13\Resource`. The default stays `vs22` until the branch is merged and
+//! the homes consolidate on VS19 (`Documents\Flyff\notes\vs19-port-plan.md`, "After the merge").
 //!
 //! Hook: one call of [`run_at_start`] in `flyff_server::runtime::start`, after the data load.
 
@@ -92,14 +96,82 @@ pub const VS22_KEY_FILES: &[KeyFile] = &[
     },
 ];
 
+/// The retail V15 base (VS19), assembled 2026-12-13 (`PHASE1-NOTES.md`). Regenerate with
+/// `cargo run -p ours-basecheck -- <Resource>`.
+pub const VS19_KEY_FILES: &[KeyFile] = &[
+    KeyFile {
+        path: "define.h",
+        size: 9645,
+        sha256: "286739b924144ba5d17dfad2e1d5fe3e53da080ff8b49e84d7bac295f5d004ff",
+    },
+    KeyFile {
+        path: "defineItemkind.h",
+        size: 9352,
+        sha256: "367c44be54b5ccd42909a110b1a7278120f7171ec135781621f6d4126ec3ec99",
+    },
+    KeyFile {
+        path: "defineNeuz.h",
+        size: 39907,
+        sha256: "2de61428e4ce7e755c8caf04e9dc69a51dcf1892c88c6df7d6d7fb4c9bb572d7",
+    },
+    KeyFile {
+        path: "propItem.txt",
+        size: 2295915,
+        sha256: "c6f610a25dc91edded38c4a172e01375f248e6f648f58d21c31be424b9645114",
+    },
+    KeyFile {
+        path: "propMover.txt",
+        size: 315534,
+        sha256: "42a682eeaa32a514800cab1747d2eaf7721bf5eb4df47e8102cb8194860a75bd",
+    },
+    KeyFile {
+        path: "propSkill.txt",
+        size: 226922,
+        sha256: "ad7a7466312d3f9052528b66cf6460b63db97b100059b682a5bc3b01e2485a74",
+    },
+    KeyFile {
+        path: "propJob.inc",
+        size: 7253,
+        sha256: "b048d99df94a90db10ec3abbb283c3146552aa7fdb1bd48e284272c465d4e780",
+    },
+    KeyFile {
+        path: "character.inc",
+        size: 243678,
+        sha256: "ead9655143063641ed69c270606743e3d85ed604cbe64dbd971b9d2a85fa5dbc",
+    },
+    KeyFile {
+        path: "expTable.inc",
+        size: 26196,
+        sha256: "d7dfa108d4aba9706ef6b0d04b6a52ed04ddbdac96ab304cbb1e63b37df5586c",
+    },
+    KeyFile {
+        path: "World/WdMadrigal/WdMadrigal.rgn",
+        size: 256752,
+        sha256: "3dfb560284e7d488c068798433e81b30f10a2b7f68583edab27c0961be6e747b",
+    },
+];
+
 /// What the check compares against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CheckMode {
     /// Compare with [`VS22_KEY_FILES`] (default).
     #[default]
     Vs22,
+    /// Compare with [`VS19_KEY_FILES`] (retail V15).
+    Vs19,
     /// No check.
     Off,
+}
+
+impl CheckMode {
+    /// The key files and the name of the base, `None` for [`CheckMode::Off`].
+    pub fn base(self) -> Option<(&'static [KeyFile], &'static str)> {
+        match self {
+            CheckMode::Vs22 => Some((VS22_KEY_FILES, "VS22")),
+            CheckMode::Vs19 => Some((VS19_KEY_FILES, "VS19 (retail V15)")),
+            CheckMode::Off => None,
+        }
+    }
 }
 
 /// `[base]` of `ours.toml`.
@@ -141,11 +213,12 @@ pub fn read_mode(home: &Path) -> (CheckMode, Option<String>) {
     };
     match file.base.check.as_deref() {
         None | Some("vs22") => (CheckMode::Vs22, None),
+        Some("vs19") => (CheckMode::Vs19, None),
         Some("off") => (CheckMode::Off, None),
         Some(other) => (
             CheckMode::Vs22,
             Some(format!(
-                "{}: [base] check = \"{other}\" is not \"vs22\" or \"off\"; using \"vs22\"",
+                "{}: [base] check = \"{other}\" is not \"vs22\", \"vs19\" or \"off\"; using \"vs22\"",
                 path.display()
             )),
         ),
@@ -239,19 +312,20 @@ pub fn run_at_start(home: &Path, resource: &Path) -> Option<Report> {
     if let Some(w) = warning {
         tracing::warn!(target: TARGET, "{w}");
     }
-    if mode == CheckMode::Off {
+    let Some((table, name)) = mode.base() else {
         tracing::info!(target: TARGET, "base check off ({SETTINGS_FILE}: [base] check = \"off\")");
         return None;
-    }
-    let report = check(resource, VS22_KEY_FILES);
-    log_report(&report, resource);
+    };
+    let report = check(resource, table);
+    log_report(&report, resource, name);
     Some(report)
 }
 
-/// Logs a report: one info line when it matches, else one warning per file and a summary.
-pub fn log_report(report: &Report, resource: &Path) {
+/// Logs a report against the base called `name`: one info line when it matches, else one warning per file and a
+/// summary.
+pub fn log_report(report: &Report, resource: &Path, name: &str) {
     if report.is_match() {
-        tracing::info!(target: TARGET, files = report.files.len(), "base check: Resource is the VS22 base");
+        tracing::info!(target: TARGET, files = report.files.len(), "base check: Resource is the {name} base");
         return;
     }
     for (path, outcome) in report.mismatches() {
@@ -260,7 +334,7 @@ pub fn log_report(report: &Report, resource: &Path) {
                 tracing::warn!(target: TARGET, file = path, "base check: key file missing")
             }
             FileOutcome::Differs { size } => {
-                tracing::warn!(target: TARGET, file = path, size, "base check: key file differs from VS22")
+                tracing::warn!(target: TARGET, file = path, size, "base check: key file differs from {name}")
             }
             FileOutcome::Unreadable(e) => {
                 tracing::warn!(target: TARGET, file = path, error = %e, "base check: key file unreadable")
@@ -272,8 +346,8 @@ pub fn log_report(report: &Report, resource: &Path) {
     tracing::warn!(
         target: TARGET,
         resource = %resource.display(),
-        "base check: Resource is NOT the VS22 base ({n} of {} key files differ); this line is built and tested on VS22. \
-         Set [base] check = \"off\" in <home>/{SETTINGS_FILE} to silence this",
+        "base check: Resource is NOT the {name} base ({n} of {} key files differ); [base] check in \
+         <home>/{SETTINGS_FILE} names the base this home expects (\"vs22\", \"vs19\"), \"off\" silences this",
         report.files.len()
     );
 }
@@ -360,14 +434,10 @@ mod tests {
     #[test]
     fn settings_bad_value_warns_and_checks() {
         let home = tempfile::tempdir().unwrap();
-        fs::write(
-            home.path().join(SETTINGS_FILE),
-            "[base]\ncheck = \"vs19\"\n",
-        )
-        .unwrap();
+        fs::write(home.path().join(SETTINGS_FILE), "[base]\ncheck = \"v21\"\n").unwrap();
         let (mode, warning) = read_mode(home.path());
         assert_eq!(mode, CheckMode::Vs22);
-        assert!(warning.unwrap().contains("vs19"));
+        assert!(warning.unwrap().contains("v21"));
     }
 
     #[test]
@@ -401,5 +471,38 @@ mod tests {
         };
         let report = check(Path::new(&dir), VS22_KEY_FILES);
         assert_eq!(report.mismatches().count(), VS22_KEY_FILES.len());
+    }
+
+    #[test]
+    fn settings_vs19() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(
+            home.path().join(SETTINGS_FILE),
+            "[base]\ncheck = \"vs19\"\n",
+        )
+        .unwrap();
+        assert_eq!(read_mode(home.path()), (CheckMode::Vs19, None));
+        assert_eq!(
+            CheckMode::Vs19.base().map(|(t, _)| t.len()),
+            Some(VS19_KEY_FILES.len())
+        );
+    }
+
+    /// VS19 port step 2.2: the assembled retail Resource matches [`VS19_KEY_FILES`] and the VS22 one does not
+    /// (each half runs only with its folder set: `FLYFF_RESOURCE_VS19`, `FLYFF_RESOURCE`).
+    #[test]
+    fn real_vs19_resource_matches_vs19_only() {
+        if let Some(dir) = std::env::var_os("FLYFF_RESOURCE_VS19") {
+            let report = check(Path::new(&dir), VS19_KEY_FILES);
+            assert!(
+                report.is_match(),
+                "{:?}",
+                report.mismatches().collect::<Vec<_>>()
+            );
+        }
+        if let Some(dir) = std::env::var_os("FLYFF_RESOURCE") {
+            let report = check(Path::new(&dir), VS19_KEY_FILES);
+            assert_eq!(report.mismatches().count(), VS19_KEY_FILES.len());
+        }
     }
 }
