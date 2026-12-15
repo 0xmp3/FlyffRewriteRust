@@ -12,8 +12,9 @@
 //     its light, light map, our sun and cloud shadows, sky tint, night lights and fog), 1 = the game's own clump models (`MaCoPrGr07` x 4,
 //     drawn by us with upstream's geometry and material: the model shader's light, our shadows, wind and wetness);
 //   - wind: the trees' wind (wind.ts: direction, rolling gusts);
-//   - the edge: both shrink away over the outer part of their range, measured from the LIVE look-at point every frame, while their
-//     places are re-scattered in 4 m steps over a disc 4 m larger, so nothing appears or jumps at the edge (B38).
+//   - the edge: both dissolve in (a screen-door dither) over the outer part of their range, measured from the LIVE look-at point
+//     every frame, while their places are re-scattered in 4 m steps over a disc 4 m larger: nothing appears at once (B38) and nothing
+//     grows in front of the player (B58, a shrink did); clumps on a slope have their base sheared onto it (B57).
 //
 // No upstream code is touched: it runs from our per-frame hook (sunShadow.ts) and reads the terrain through our reference to it
 // (terrainRef.ts); the blades live in upstream's terrain scene (its pass draws the whole scene), the clumps in the model scene.
@@ -477,6 +478,7 @@ in vec3 aCol;    // the grass texture colour under the root
 in vec3 aLm;     // the light map under the root
 out vec3 vCol;
 out float vFog;
+out float vKeep;
 out vec3 vSun;
 out vec3 vSunN;
 out float vShare;
@@ -491,14 +493,16 @@ void main() {
   float sy = sin(yaw);
   vec3 p = vec3(position.x * aSize.y, y, position.z * aSize.y);
   p = vec3(cy * p.x - sy * p.z, p.y, sy * p.x + cy * p.z);
-  // shrink away towards the edge, from the live look-at point (the disc was scattered ${String(MOVE)} m wider)
+  // dissolve in towards the edge, from the live look-at point (the disc was scattered ${String(MOVE)} m wider); a shrink made the grass
+  // visibly grow in front of the player (B58)
   float d = length(aRoot.xz - uCam.xz);
-  float s = uHeight * aSize.x * (1.0 - smoothstep(${(RADIUS * 0.7).toFixed(1)}, ${RADIUS.toFixed(1)}, d));
-  if (s <= 0.0) {
+  vKeep = 1.0 - smoothstep(${(RADIUS * 0.7).toFixed(1)}, ${RADIUS.toFixed(1)}, d);
+  if (vKeep <= 0.0) {
     // past the edge (the outer ring of the scattered disc): the whole tuft collapses, no light or wind worked out for it
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
+  float s = uHeight * aSize.x;
   p *= s;
   // wind: the trees' gusts (wind.ts oursGustAt), bending with the square of the height; blades keep a breeze with the switch off; the
   // tip dips as it bends, keeping the blade's length (a storm no longer stretches blades into streaks, B44)
@@ -541,6 +545,7 @@ precision highp float;
 uniform vec3 uFogColor;
 in vec3 vCol;
 in float vFog;
+in float vKeep;
 in vec3 vSun;
 in vec3 vSunN;
 in float vShare;
@@ -548,6 +553,8 @@ in float vCloud;
 layout(location = 0) out highp vec4 fragColor;
 ${SUN_FRAGMENT_GLSL}
 void main() {
+  // the edge: a screen-door dissolve (interleaved gradient noise), as the clumps and Object range's edge
+  if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= vKeep) discard;
   vec3 c = min(vCol, 1.0);
   // one visibility from our sun shadow and the clouds, as the ground: a shadowed blade keeps (the way to) its ambient share
   float vis = vCloud;
@@ -968,6 +975,7 @@ function anchorModels(
 }
 
 const clumpTmp = new Matrix4();
+const clumpShear = new Matrix4();
 
 function scatterClumps(
   t: TerrainLike,
@@ -1005,18 +1013,25 @@ function scatterClumps(
       const patch = Math.min(1, Math.max(0, (n - 0.3) / 0.3));
       if (hash(i, j, 13) >= growChance(G.w) * patch) continue;
       const model = ids[Math.floor(hash(i, j, 15) * ids.length)] ?? ids[0] ?? 0;
-      const s = (0.6 + 0.45 * hash(i, j, 16)) * (0.55 + 0.45 * patch) * hs;
-      // the placement (LH position, yaw in degrees, scale) as a THREE matrix, once per clump; each group multiplies its chain in
+      const s = (0.6 + 0.45 * hash(i, j, 16)) * (0.55 + 0.45 * patch);
+      // the placement (LH position, yaw in degrees, scale) as a THREE matrix, once per clump; each group multiplies its chain in.
+      // Taller grass grows taller, its patch only a little wider (B57: the slider scaled the flat clump in all three directions)
+      const y = t.field.heightAt(x, z);
       worldMatrixThree(
         {
-          pos: [x, t.field.heightAt(x, z) - 0.02, z],
+          pos: [x, y - 0.02, z],
           angle: hash(i, j, 17) * 360,
           angX: 0,
           angZ: 0,
-          scale: [s, s, s],
+          scale: [s * Math.sqrt(hs), s * hs, s * Math.sqrt(hs)],
         },
         clumpTmp,
       );
+      // its base follows the slope (a shear: the blades stay upright, the flat bottom no longer hangs over the downhill side, B57)
+      const dx = (t.field.heightAt(x + 0.5, z) - t.field.heightAt(x - 0.5, z)) / 1.0; // dh / dx (x is the same in THREE)
+      const dz = -(t.field.heightAt(x, z + 0.5) - t.field.heightAt(x, z - 0.5)) / 1.0; // dh / dz in THREE (z mirrored)
+      clumpShear.set(1, 0, 0, 0, dx, 1, dz, -(dx * x + dz * -z), 0, 0, 1, 0, 0, 0, 0, 1);
+      clumpTmp.premultiply(clumpShear);
       let l = perModel.get(model);
       if (!l) perModel.set(model, (l = []));
       l.push(...clumpTmp.elements);

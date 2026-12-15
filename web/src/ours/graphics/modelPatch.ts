@@ -35,7 +35,13 @@ import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
 import { SWAY_DECL_GLSL, SWAY_GLSL, swayOneUniform, updateWind, windUniforms } from './wind';
-import { CLUMP_FADE_DECL_GLSL, CLUMP_FADE_GLSL, clumpFadeUniforms } from './grassFade';
+import {
+  CLUMP_FADE_DECL_GLSL,
+  CLUMP_FADE_FRAG_DECL_GLSL,
+  CLUMP_FADE_FRAG_GLSL,
+  CLUMP_FADE_GLSL,
+  clumpFadeUniforms,
+} from './grassFade';
 import { METAL_GLSL, metalUniforms, updateMetalUniforms } from './metal';
 import { WET_GLSL } from './weather/wetGlsl';
 import { rainUniforms } from './weather/rainState';
@@ -142,13 +148,27 @@ in float vOursRangeD;
     mode: 'after',
     text: SWAY_DECL_GLSL,
   },
-  // ---- our grass clumps' edge fade (grassFade.ts): before the sway (it scales the clump about its foot)
+  // ---- our grass clumps' edge (grassFade.ts): the keep share in the vertex (before the sway), the dissolve in the fragment
   {
     name: 'grass.fadeDecl',
     stage: 'vertex',
     anchor: 'uniform mat3 normalMatrix;\n',
     mode: 'after',
     text: CLUMP_FADE_DECL_GLSL,
+  },
+  {
+    name: 'grass.fadeIn',
+    stage: 'fragment',
+    anchor: 'uniform float uCaster;\n',
+    mode: 'after',
+    text: CLUMP_FADE_FRAG_DECL_GLSL,
+  },
+  {
+    name: 'grass.dissolve',
+    stage: 'fragment',
+    anchor: '  fragColor = vec4(c, a);\n',
+    mode: 'before',
+    text: CLUMP_FADE_FRAG_GLSL,
   },
   {
     name: 'grass.fade',
