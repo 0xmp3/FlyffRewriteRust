@@ -19,3 +19,15 @@ export function oursNightDark(): number {
 export function setNightDark(v: number): void {
   value = Math.min(1, Math.max(0, v));
 }
+
+let outdoor = false;
+
+/** Whether the frame's world is outdoors with its own sky (light case 3; set by skyLight.ts `oursEnvironment`): the cloud sea reads it
+ * (here because this module imports nothing: cloudSea.ts is reached from the shadow pass, and skyLight.ts imports that). */
+export function outdoorSky(): boolean {
+  return outdoor;
+}
+
+export function setOutdoorSky(v: boolean): void {
+  outdoor = v;
+}

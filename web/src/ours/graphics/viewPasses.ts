@@ -19,7 +19,7 @@ export function viewPasses(ctx: PassContext, caster: { value: number } | null): 
   if (!o.ambientOcclusion) aoRelease();
   if (!o.bloom) bloomRelease();
   // Better water copies the frame's own depth for its shore (water.ts oursWaterBefore): it no longer needs this pass
-  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !cloudSeaWantsDepth()) {
+  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !cloudSeaWantsDepth(ctx)) {
     viewDepth.release();
     updateSoftParticles(null);
     return;
@@ -28,7 +28,7 @@ export function viewPasses(ctx: PassContext, caster: { value: number } | null): 
   // blur and the composite worked on black (review batch 3); nor at strength 0. With nothing else wanting the depth, it waits too (its
   // target is kept: no churn at dusk)
   const glow = o.bloom && glowStrength(o.bloomLevel) > 0 && glowsNow();
-  if (!glow && !o.ambientOcclusion && !o.softParticles && !cloudSeaWantsDepth()) {
+  if (!glow && !o.ambientOcclusion && !o.softParticles && !cloudSeaWantsDepth(ctx)) {
     updateSoftParticles(null);
     return;
   }

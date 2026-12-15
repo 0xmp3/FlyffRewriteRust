@@ -3,8 +3,9 @@
 // colour (a flat blue floor). With "Cloud sea: Ours" those layers are hidden and a low slab of real cloud fills the void instead:
 //
 //   where    a mask around the camera (32 m texels, soft edges): the cloud patches of the lands that are loaded, and the land slots
-//            that have no land file at all (the void past the continents); a loaded land's ground and a land still loading are not
-//   shape    the same noise as the sky clouds (noise.ts), billows rising from a dense floor (SEA_BOTTOM) to rounded tops (SEA_TOP), so
+//            that have no land file at all (the void past the continents); a loaded land's ground is not; indoor worlds have none.
+//            Only drawn while a sea texel within the fog's reach lies in the camera's view
+//   shape    the same noise as the sky clouds (noise.ts), billows (surface 50..115 m) over a dense floor, marched from SEA_BOTTOM to SEA_TOP, so
 //            the blue floor is gone and puffs lap at the cliffs; drifting with the wind
 //   depth    rays end at the scene's depth (viewDepth.ts, half resolution): cliffs and islands cut the sea where they stand
 //   light    the frame's light like the sky clouds (sun / moon, ambient, the fog colour far off), darker nights included
@@ -14,8 +15,10 @@
 // of ours drawn, no target held.
 
 import {
+  Box3,
   CustomBlending,
   DataTexture,
+  Frustum,
   GLSL3,
   HalfFloatType,
   LinearFilter,
@@ -44,7 +47,7 @@ import { viewDepth } from '../viewDepth';
 import { windUniforms } from '../wind';
 import { cloudNoise } from './noise';
 import { duskTint } from './skyClouds';
-import { oursNightDark } from '../nightDark';
+import { oursNightDark, outdoorSky } from '../nightDark';
 
 /** The slab (metres, three.js y): a dense floor at the bottom, puffs up to the top. Upstream's layers sit at 40 and 80. */
 export const SEA_BOTTOM = -30;
@@ -54,6 +57,10 @@ export const MASK_SIZE = 96;
 export const SEA_STEPS = 28;
 /** Drift of the sea's shapes, metres per second. */
 export const SEA_DRIFT = 3;
+/** The drift's wrap: a multiple of the least common multiple (7800 m) of the noise scales the sea reads. */
+export const SEA_WIND_PERIOD = 78000;
+/** Frames without sea before its targets are released. */
+const IDLE_FRAMES = 120;
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -96,12 +103,18 @@ float viewZ(float d) {
   float n = uNearFar.x, f = uNearFar.y;
   return 2.0 * n * f / (f + n - (d * 2.0 - 1.0) * (f - n));
 }
+// the mask's square: 1 inside, fading over its last two texels to 0 outside (no straight cut where it ends, B33)
+float inSquare(vec2 xz) {
+  vec2 uv = (xz - uMaskRect.xy) / (uMaskRect.z * uMaskRect.w);
+  vec2 e = min(uv, 1.0 - uv) * uMaskRect.w; // texels to the nearest side
+  return clamp(min(e.x, e.y) * 0.5, 0.0, 1.0);
+}
 float mask(vec2 xz) {
   vec2 uv = (xz - uMaskRect.xy) / (uMaskRect.z * uMaskRect.w);
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 0.0;
-  return texture(uMask, uv).r;
+  return texture(uMask, uv).r * inSquare(xz);
 }
-// the sea's surface height here: rounded billows (two scales of the noise), 50..115 m
+// the sea's surface height here: rounded billows (two scales of the noise), 50..115 m (the march spans SEA_BOTTOM..SEA_TOP)
 float surface(vec2 q) {
   float big = texture(uNoise, vec3(q / 520.0, 0.21)).r;
   float small = texture(uNoise, vec3(q / 150.0, 0.67)).g;
@@ -115,7 +128,9 @@ float density(vec3 p, float voidPx) {
   vec3 q = p + vec3(uWind.x, 0.0, uWind.y);
   // an uneven shore: the mask's soft edge, broken by noise
   float edgeN = texture(uNoise, vec3(q.xz / 260.0, 0.6)).g;
-  float m = max(smoothstep(0.25, 0.75, mk + (edgeN - 0.5) * 0.5), voidPx);
+  // the void inside the mask's square is the mask's own (its empty land slots are 255); an empty ray adds sea only past the square
+  // (it made a solid wall from the camera on, a hard line at the horizon, B33)
+  float m = max(smoothstep(0.25, 0.75, mk + (edgeN - 0.5) * 0.5), voidPx * (1.0 - inSquare(p.xz)));
   if (m <= 0.0) return 0.0;
   // dense under the billowed surface, a few metres of soft edge (wisps from the fine noise)
   float top = surface(q.xz);
@@ -133,10 +148,11 @@ void main() {
   vec3 dir = normalize(far.xyz / far.w - uCam);
   // where the scene stops this ray (the far plane where nothing was drawn)
   float d = texture(uDepth, uv).r;
-  float tScene = d >= 0.9999 ? uNearFar.y : viewZ(d) / max(dot(dir, uFwd), 1e-3);
-  // (the march below is skipped for an inland ray: no sea at its segment's ends and middle)
-  // nothing drawn below the horizon: the void (lands with neither ground nor cloud patches, past the continents): all sea
-  float voidPx = (d >= 0.9999 && dir.y < 0.0) ? 1.0 : 0.0;
+  // nothing drawn = the cleared depth exactly (0.9999 also caught ground past ~464 m at a 512 m far plane: sea over far land, B33)
+  bool empty = d >= 1.0;
+  float tScene = empty ? uNearFar.y : viewZ(d) / max(dot(dir, uFwd), 1e-3);
+  // nothing drawn below the horizon: the void (lands with neither ground nor cloud patches, past the continents)
+  float voidPx = (empty && dir.y < 0.0) ? 1.0 : 0.0;
   // the slab along the ray
   float t0, t1;
   if (abs(dir.y) < 1e-4) { t0 = 0.0; t1 = (uCam.y > BOTTOM && uCam.y < TOP) ? 1e5 : 0.0; }
@@ -147,11 +163,17 @@ void main() {
     t1 = max(a, b);
   }
   t1 = min(t1, min(tScene, uNearFar.y));
+  // an inland ray is not marched: no sea at 9 points along its segment (3 let strips of sea between them pop in and out, B33)
   if (t1 > t0 && voidPx <= 0.0) {
     vec3 a = uCam + dir * t0;
     vec3 b = uCam + dir * t1;
-    if (mask(a.xz) + mask(b.xz) + mask(mix(a.xz, b.xz, 0.5)) <= 0.001) t1 = t0;
+    float seaAlong = 0.0;
+    for (int k = 0; k <= 8; k++) seaAlong += mask(mix(a.xz, b.xz, float(k) / 8.0));
+    if (seaAlong <= 0.001) t1 = t0;
   }
+  // no sea on this ray: nothing, and no history either (it reprojected from the camera's own position, w ~ 0: every such pixel read
+  // one and the same texel, a veil up to the horizon, B29)
+  if (t1 <= t0) { fragColor = vec4(0.0); return; }
   vec4 now = vec4(0.0);
   float tr = t0;
   if (t1 > t0) {
@@ -168,7 +190,6 @@ void main() {
       vec3 p = uCam + dir * t;
       float dn = density(p, voidPx);
       if (dn > 0.003) {
-        // light from above: how much cloud lies toward the light (two steps)
         // self-shadow: cloud between here and the light (a billow shades the valley behind it)
         float ld = density(p + uSunDir * 10.0, voidPx) + density(p + uSunDir * 28.0, voidPx);
         float beer = max(exp(-ld * 1.1), 0.25 * exp(-ld * 0.25));
@@ -201,9 +222,9 @@ void main() {
     float alpha = 1.0 - trans;
     // soft clip, hue kept (no flat white)
     col *= 1.15 / (1.0 + 0.3 * max(col.r, max(col.g, col.b)));
-    // the fog of the world over the sea, far off
+    // the fog of the world over the sea, far off: all fog past its end, as the world is (20 % of the sea showed through, B33)
     float fog = clamp((tr - uFogRange.x) / max(uFogRange.y - uFogRange.x, 1.0), 0.0, 1.0);
-    col = mix(col, uFog * alpha, fog * 0.8);
+    col = mix(col, uFog * alpha, fog);
     now = vec4(col, alpha);
   }
   if (uHistOn > 0.5) {
@@ -227,7 +248,11 @@ precision highp sampler2D;
 uniform sampler2D uSea;
 uniform vec2 uSize;
 layout(location = 0) out highp vec4 fragColor;
-void main() { fragColor = texture(uSea, gl_FragCoord.xy / uSize); }
+void main() {
+  vec4 c = texture(uSea, gl_FragCoord.xy / uSize);
+  if (c.a < 1.0 / 512.0) discard; // no sea here: no blend (B36)
+  fragColor = c;
+}
 `;
 
 const u = {
@@ -263,13 +288,23 @@ maskTex.needsUpdate = true;
 /** Three.js x / z of the mask's corner and the patch size, when it was built; the key of what it was built from. */
 let maskAt: { x: number; z: number; patch: number } | null = null;
 let maskKey = '';
-let cloudSig = '';
-const cloudPatches = new Set<string>();
-/** Whether any sea lies within reach of the camera: the fog's end (beyond it nothing shows), else the pass and its depth are skipped. */
+let cloudSig = -1;
+/** The cloud patches of the loaded lands: (LH patch x + 32768) * 65536 + (LH patch z + 32768). */
+const cloudPatches = new Set<number>();
+const patchKey = (px: number, pz: number): number => (px + 32768) * 65536 + (pz + 32768);
+/** The terrain the mask was built for (another world = another mask, B34). */
+let maskTerrain: unknown = null;
+/**
+ * The sea texels near the camera (three.js x, z of each texel's corner; within the reach plus the mask's snap when the mask was built):
+ * the frame's test of whether any of them lies in view (B35).
+ */
+let seaCells = new Float32Array(0);
+let seaCellCount = 0;
+/** Whether sea lies within reach of the camera AND in its view this frame: else the pass, its depth and its targets are skipped. */
 let seaNear = false;
 let reachM = 420;
 /** The world's fog end this frame (metres): the reach of the sea test. */
-export function setSeaReach(fogEnd: number): void {
+function setSeaReach(fogEnd: number): void {
   reachM = Math.max(128, fogEnd + 32);
 }
 
@@ -279,27 +314,42 @@ interface TerrainShape {
   readonly streamer?: { hasFile(x: number, z: number): boolean };
 }
 
-/** Rebuilds the mask around the camera when the camera moved a few patches or the loaded lands changed; hides upstream's layers. */
-function updateMask(cam: Vector3, hideUpstream: boolean): boolean {
+/** Upstream's cloud meshes of the frame (all of them, to hide; the lower layer's, to read the patches from). */
+const cloudMeshes: Mesh[] = [];
+const lowerMeshes: Mesh[] = [];
+const tmpV = new Vector3();
+
+/** Rebuilds the mask around the camera when the camera moved a few patches, the loaded lands or the world changed. */
+function updateMask(cam: Vector3): boolean {
   const t = terrainScenes() as TerrainShape | null;
   if (!t?.field || !t.streamer) return false;
+  if (t !== maskTerrain) {
+    maskTerrain = t;
+    maskKey = '';
+    cloudSig = -1;
+  }
   const { mpu, landsW, landsH } = t.field;
   const land = 128 * mpu;
   const patch = 8 * mpu;
   // the cloud patches of the loaded lands, from upstream's own cloud meshes (their quads, LH x / z); read again only when the set of
-  // meshes changes (a land loaded or dropped)
-  const found: Mesh[] = [];
+  // meshes changes (a land loaded or dropped). The signature: the count and the sum of the meshes' ids (no strings a frame, B35)
+  cloudMeshes.length = 0;
+  lowerMeshes.length = 0;
+  let sig = 0;
   t.waterScene.traverse((o) => {
     if (!o.userData['cloud'] || !(o instanceof Mesh)) return;
-    o.visible = !hideUpstream;
-    if (o.name.endsWith('-40')) found.push(o as Mesh);
+    cloudMeshes.push(o as Mesh);
+    if (o.name.endsWith('-40')) {
+      lowerMeshes.push(o as Mesh);
+      sig += o.id;
+    }
   });
-  const sig = found.map((o) => o.uuid).join(',');
+  sig = sig * 4096 + lowerMeshes.length;
   if (sig !== cloudSig) {
     cloudSig = sig;
     cloudPatches.clear();
-    const v = new Vector3();
-    for (const o of found) {
+    const v = tmpV;
+    for (const o of lowerMeshes) {
       o.updateMatrixWorld();
       const pos = o.geometry.getAttribute('position');
       for (let i = 0; i < pos.count; i += 4) {
@@ -310,12 +360,12 @@ function updateMask(cam: Vector3, hideUpstream: boolean): boolean {
           sx += v.x;
           sz += v.z;
         }
-        cloudPatches.add(`${String(Math.floor(sx / 4 / patch))},${String(Math.floor(-sz / 4 / patch))}`);
+        cloudPatches.add(patchKey(Math.floor(sx / 4 / patch), Math.floor(-sz / 4 / patch)));
       }
     }
   }
   const cloud = cloudPatches;
-  const meshes = found.length;
+  const meshes = lowerMeshes.length;
   // the mask's corner snapped to 4 patches, the camera in its middle (LH z = -three z)
   const snap = patch * 4;
   const cx = Math.floor(cam.x / snap) * snap - (MASK_SIZE / 2) * patch;
@@ -331,25 +381,67 @@ function updateMask(cam: Vector3, hideUpstream: boolean): boolean {
       const lz = Math.floor(z / land);
       let m = 0;
       if (lx < 0 || lz < 0 || lx >= landsW || lz >= landsH || !t.streamer.hasFile(lx, lz)) m = 255; // the void
-      else if (cloud.has(`${String(Math.floor(x / patch))},${String(Math.floor(z / patch))}`)) m = 255;
+      else if (cloud.has(patchKey(Math.floor(x / patch), Math.floor(z / patch)))) m = 255;
       // texel rows run along three.js z (= -LH z): row 0 at the mask's three.js corner
       maskData[(MASK_SIZE - 1 - j) * MASK_SIZE + i] = m;
     }
   }
   maskTex.needsUpdate = true;
   maskAt = { x: cx, z: -(czLH + MASK_SIZE * patch), patch };
-  // the camera's texel (LH) and whether sea lies within reach of it
+  // the sea texels within reach of the camera (plus the snap: the camera moves that far before the next rebuild), for the frame's
+  // view test (`seaInView`)
   const ci = Math.floor((cam.x - cx) / patch);
   const cj = Math.floor((-cam.z - czLH) / patch);
-  seaNear = false;
-  const reach = Math.ceil(reachM / patch);
-  for (let j = Math.max(0, cj - reach); j <= Math.min(MASK_SIZE - 1, cj + reach) && !seaNear; j++)
+  const reach = Math.ceil((reachM + snap) / patch);
+  const cap = (2 * reach + 1) * (2 * reach + 1) * 2;
+  if (seaCells.length < cap) seaCells = new Float32Array(cap);
+  seaCellCount = 0;
+  for (let j = Math.max(0, cj - reach); j <= Math.min(MASK_SIZE - 1, cj + reach); j++)
     for (let i = Math.max(0, ci - reach); i <= Math.min(MASK_SIZE - 1, ci + reach); i++)
       if ((i - ci) * (i - ci) + (j - cj) * (j - cj) <= reach * reach && (maskData[(MASK_SIZE - 1 - j) * MASK_SIZE + i] ?? 0) > 0) {
-        seaNear = true;
-        break;
+        seaCells[seaCellCount * 2] = cx + i * patch; // three.js x of the texel's corner
+        seaCells[seaCellCount * 2 + 1] = -(czLH + (j + 1) * patch); // three.js z (LH z mirrored)
+        seaCellCount++;
       }
   return true;
+}
+
+const frustum = new Frustum();
+const box = new Box3();
+const projView = new Matrix4();
+
+/** Whether a sea texel within the reach lies in the camera's view (its column of the slab against the frustum). */
+function seaInView(cam: PassContext['camera']['camera'], pos: Vector3): boolean {
+  if (!maskAt || seaCellCount === 0) return false;
+  projView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  frustum.setFromProjectionMatrix(projView);
+  const p = maskAt.patch;
+  const r2 = (reachM + p) * (reachM + p);
+  for (let k = 0; k < seaCellCount; k++) {
+    const x = seaCells[k * 2] ?? 0;
+    const z = seaCells[k * 2 + 1] ?? 0;
+    const dx = x + p / 2 - pos.x;
+    const dz = z + p / 2 - pos.z;
+    if (dx * dx + dz * dz > r2) continue;
+    box.min.set(x, SEA_BOTTOM, z);
+    box.max.set(x + p, SEA_TOP, z + p);
+    if (frustum.intersectsBox(box)) return true;
+  }
+  return false;
+}
+
+/** The frame's decision, once a frame (the shadow pass asks first for the depth, the water pass after): mask, indoors, in view. */
+let gateDone = false;
+function seaGate(ctx: PassContext): boolean {
+  if (gateDone) return seaNear;
+  gateDone = true;
+  setSeaReach(ctx.env.fogEnd);
+  seaNear =
+    oursGraphics().effective().cloudSea === 1 &&
+    outdoorSky() && // indoor worlds: their empty land slots are no sea (B34)
+    updateMask(ctx.camera.position) &&
+    seaInView(ctx.camera.camera, ctx.camera.position);
+  return seaNear;
 }
 
 // ---- the pass -------------------------------------------------------------------------------------------------------------------------
@@ -414,21 +506,31 @@ class CloudSea {
     return { sea: this.scene, composite: this.composite };
   }
 
+  /** Frames since the sea was last drawn: its targets go after IDLE_FRAMES (they stayed wherever there was no sea, ~30 MB, B35). */
+  private idle = 0;
+
+  /** Whether ours draws this frame: on, sea in view, and a depth drawn THIS frame (with Glow on but paused the target is kept;
+   * review batch 3, second pass: a stale depth cut the sea for a frame). */
+  willDraw(ctx: PassContext): boolean {
+    return seaGate(ctx) && viewDepth.fresh && viewDepth.target?.depthTexture != null && maskAt !== null;
+  }
+
   render(ctx: PassContext): void {
     this.drawn = false;
     const on = oursGraphics().effective().cloudSea === 1;
     const cam = ctx.camera.camera;
     if (!on) {
-      if (this.hidden) updateMask(ctx.camera.position, false); // upstream's layers back
+      // (upstream's terrain shows its layers again by itself every frame: nothing to put back, B34)
       this.hidden = false;
       this.release();
       return;
     }
-    // only a depth drawn this frame: with Glow on but paused the target is kept, and seaNear turns on after this frame's depth pass
-    // was decided (review batch 3, second pass: a stale depth cut the sea for a frame)
-    const depth = viewDepth.fresh ? (viewDepth.target?.depthTexture ?? null) : null;
-    if (!updateMask(ctx.camera.position, true) || !depth || !maskAt || !seaNear) return;
-    this.hidden = true;
+    const depth = viewDepth.target?.depthTexture ?? null;
+    if (!this.willDraw(ctx) || !depth || !maskAt) {
+      if (++this.idle > IDLE_FRAMES) this.release();
+      return;
+    }
+    this.idle = 0;
     const w = Math.max(1, Math.round(ctx.device.bufferWidth * 0.5));
     const h = Math.max(1, Math.round(ctx.device.bufferHeight * 0.5));
     if (this.targets.length === 0) {
@@ -452,8 +554,9 @@ class CloudSea {
     const dt = this.lastMs > 0 ? Math.min(0.25, (now - this.lastMs) / 1000) : 0;
     this.lastMs = now;
     const wd = windUniforms.uOursWindDir.value;
-    this.wind.x = (this.wind.x + wd[0] * SEA_DRIFT * dt) % 50000;
-    this.wind.y = (this.wind.y + wd[1] * SEA_DRIFT * dt) % 50000;
+    // wrapped at a multiple of every noise scale the sea reads (520, 150, 260, 60 m: lcm 7800): a wrap shows the same shapes (B31)
+    this.wind.x = (this.wind.x + wd[0] * SEA_DRIFT * dt) % SEA_WIND_PERIOD;
+    this.wind.y = (this.wind.y + wd[1] * SEA_DRIFT * dt) % SEA_WIND_PERIOD;
 
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     u.uNoise.value = cloudNoise(ctx.device.renderer);
@@ -517,12 +620,12 @@ class CloudSea {
 const maskRect = [0, 0, 0, 0];
 const sea = new CloudSea();
 
-/** `render/world/WorldScene.ts`, its water pass, before upstream draws it (ours: line): upstream's cloud layers hidden while ours is on
- * (the terrain shows them again every frame). */
+/** `render/world/WorldScene.ts`, its water pass, before upstream draws it (ours: line): upstream's cloud layers hidden when ours draws
+ * this frame (only then: hidden before ours could draw showed the blue floor for a frame, B34); the terrain shows them again every
+ * frame by itself. */
 export function oursCloudSeaBefore(ctx: PassContext): void {
-  setSeaReach(ctx.env.fogEnd);
-  const on = oursGraphics().effective().cloudSea === 1;
-  if (on || sea.hidden) updateMask(ctx.camera.position, on);
+  sea.hidden = sea.willDraw(ctx);
+  if (sea.hidden) for (const m of cloudMeshes) m.visible = false;
 }
 
 /** `render/world/WorldScene.ts`, its water pass, after upstream's water (ours: line): our cloud sea, when "Cloud sea" is Ours. Upstream
@@ -531,9 +634,14 @@ export function oursCloudSea(ctx: PassContext): void {
   sea.render(ctx);
 }
 
-/** Whether the cloud sea needs the frame's depth (viewPasses.ts). */
-export function cloudSeaWantsDepth(): boolean {
-  return oursGraphics().effective().cloudSea === 1 && seaNear;
+/** Whether the cloud sea needs the frame's depth (viewPasses.ts, in the shadow pass: the frame's first ask, so the gate is this frame's). */
+export function cloudSeaWantsDepth(ctx: PassContext): boolean {
+  return seaGate(ctx);
+}
+
+/** Our post stage, once a frame after everything is drawn (post.ts): the next frame decides afresh. */
+export function cloudSeaFrameEnd(): void {
+  gateDone = false;
 }
 
 /** Probe. */
