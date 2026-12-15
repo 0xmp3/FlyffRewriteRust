@@ -16,6 +16,7 @@
 // about one pixel; with upstream's MSAA the samples smooth it. Needs MSAA (without it the state does nothing and the shader's wider
 // edge would only fatten the cut-outs), so it is on only while the frame target is multisampled. Shadow casters keep the hard test.
 
+import { a2cUniform } from './coverage';
 import type { Material } from 'three';
 import type { MaterialKey } from '../../render/gl/materials/key';
 import { skyUniforms } from './skyLight';
@@ -61,7 +62,7 @@ export const outlineUniforms = {
 
 /** The shared uniforms our patch declares (one object each, put into every model material). */
 const uniforms = {
-  uOursA2C: { value: 0 },
+  uOursA2C: a2cUniform, // coverage.ts (shared with our mirrors)
   uOursRim: { value: 0 },
   uOursForm: { value: 0 },
   ...skyUniforms,

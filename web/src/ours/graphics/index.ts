@@ -6,7 +6,7 @@
 //
 // Installed by ONE line in `features/options/optionsModule.ts` (marked `ours:`). Probe: `window.__flyffDebug.ours.graphics`.
 
-import { waterDebug, waterPatchReport } from './water';
+import { waterCrop, waterDebug, waterPatchReport } from './water';
 import { cloudsDebug, cloudTune } from './clouds/skyClouds';
 import { auroraTune, nightSkyDebug } from './clouds/nightSky';
 import { cloudSeaDebug } from './clouds/cloudSea';
@@ -201,6 +201,8 @@ export function installOursGraphics(ctx: ClientContext): void {
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
         richFormat: (f?: 'rgba16f' | 'r11g11b10') => richFormat(f),
+        /** The water mirror's crop to the water's screen rectangle (on by default; off = the whole view, for comparing). */
+        waterCrop: (on?: boolean) => waterCrop(on),
         /** Rain test knobs: a fixed rain amount and wetness 0..1 (`null` = follow the weather). */
         rainTune: (amount?: number | null, wet?: number | null) => rainTune(amount, wet),
         /** Lightning test: a strike now, `dist` metres away (default random; a bolt within 450 m). */

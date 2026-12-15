@@ -8,6 +8,8 @@ import type { Scene } from 'three';
 export interface TerrainLike {
   readonly scene: Scene;
   readonly waterScene: Scene;
+  /** The CPU height field (LH coordinates: z positive = world -z); bilinear, 0 off the resident lands. */
+  readonly field?: { heightAt(x: number, z: number): number };
 }
 
 let terrain: WeakRef<TerrainLike> | null = null;

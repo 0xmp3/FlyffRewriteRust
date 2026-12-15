@@ -29,7 +29,7 @@ import { SPARK_TICKS } from './sfx/ParticleMng';
 import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
 import { onTextureSettings, textureOptions } from '../ours/graphics/filtering'; // ours: Phase 4b sharpness
-import { oursShadowPass } from '../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
+import { oursReplacesHisShadow, oursShadowPass } from '../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import { withOutlines } from '../ours/graphics/outlines'; // ours: ink outlines
 import { BossFx } from './sfx/bossFx';
 import { BoneSource } from './sfx/bonePos';
@@ -452,7 +452,7 @@ export class WorldRenderer implements WorldRendererApi {
       name: 'shadowMap',
       enabled: true,
       render: (ctx) => {
-        this.shadowMapRef?.render(ctx);
+        if (!oursReplacesHisShadow()) this.shadowMapRef?.render(ctx); // ours: his map is not drawn while ours replaces it
         oursShadowPass(ctx); // ours: our own shadow map right after his (ours/graphics/sunShadow.ts)
       },
     });
@@ -1356,7 +1356,7 @@ export class WorldRenderer implements WorldRendererApi {
     sm.update({ option: this.optionsState.shadow, worldId, eye: frame.camera.pos, player });
     // the terrain receives in every world with a map; the objects not in a guild house (`IsWorldGuildHouse`)
     this.worldSceneRef?.statics.setShadowReceiving(
-      sm.isRunning && sm.isReceiving && !isGuildHouseWorld(worldId),
+      sm.isRunning && sm.isReceiving && !isGuildHouseWorld(worldId) && !oursReplacesHisShadow(), // ours: no receivers of his map while ours replaces it
     );
   }
 

@@ -27,7 +27,7 @@
 
 import { registerStatics } from '../../ours/agent/statics'; // ours: the agent harness
 import { tagSway } from '../../ours/graphics/wind'; // ours: wind sway
-import { shadowKeeps } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
+import { shadowKeepKey, shadowKeeps } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import {
   InstancedBufferGeometry,
   Matrix4,
@@ -873,7 +873,7 @@ export class StaticObjects {
       this.castingNow = casting;
       this.applyCasterBits();
     }
-    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}${oursLodKey()}${oursRangeKey()}`; // ours: Model detail and Object range join the key
+    const optKey = `${String(opts.objectDistant)}${String(opts.objectDetail)}${casting ? 's' : ''}${this.receiving ? 'r' : ''}${oursLodKey()}${oursRangeKey()}${shadowKeepKey()}`; // ours: Model detail, Object range and our shadow's keep circle join the key
     // recomputed whenever the view changed: any element of the view-projection matrix (position, direction, FOV, aspect), no
     // thresholds (a cached set left props at the frustum edge hidden or shown wrongly, #018). An unchanged camera produces
     // identical elements, so a still camera costs nothing.

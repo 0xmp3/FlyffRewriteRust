@@ -39,6 +39,9 @@ import {
   UnsignedIntType,
   Vector3,
   WebGLRenderTarget,
+  LessEqualCompare,
+  LinearFilter,
+  DepthFormat,
 } from 'three';
 import type { PassContext } from '../../render/passes';
 import { LAYER } from '../../render/layers';
@@ -105,7 +108,12 @@ export function celestialLight(
   const span = day ? SUN_SET - SUN_RISE : 24 - (SUN_SET - SUN_RISE);
   const since = day ? t - SUN_RISE : (t - SUN_SET + 24) % 24;
   const p = since / span; // 0 rising .. 1 setting
-  const elevation = Math.max(0.12, Math.sin(p * Math.PI) * MAX_ELEVATION);
+  // kept between MIN_TILT and MAX_TILT from vertical like the world light (review 2026-12-15: at rise and set it went down to 7 degrees,
+  // shadows ran far past the 56 m box and casters beyond the light's near plane popped in as the camera turned)
+  const elevation = Math.min(
+    Math.PI / 2 - MIN_TILT,
+    Math.max(Math.PI / 2 - MAX_TILT, Math.sin(p * Math.PI) * MAX_ELEVATION),
+  );
   // the body's compass position: east (+x) through south (+z) to west (-x); the light travels away from it
   const az = p * Math.PI;
   const cosE = Math.cos(elevation);
@@ -138,6 +146,29 @@ export function shadowDirection(d: readonly [number, number, number], out: Vecto
 const white = new DataTexture(new Uint8Array([255]), 1, 1, RedFormat, UnsignedByteType);
 white.needsUpdate = true;
 
+/**
+ * The receivers read the maps through hardware depth comparison (`sampler2DShadow`, review 2026-12-15: 9 filtered taps instead of 16
+ * point taps, and no taps on texel borders); a shadow sampler must be bound to a depth texture with comparison, so the stand-in while
+ * no map is drawn is a 1 x 1 depth target cleared to the far plane (everything lit). Made on the first pass (it needs the renderer).
+ */
+function compareDepth(size: number): DepthTexture {
+  const d = new DepthTexture(size, size, UnsignedIntType);
+  d.compareFunction = LessEqualCompare;
+  d.minFilter = LinearFilter;
+  d.magFilter = LinearFilter;
+  return d;
+}
+/** The lit stand-in: a 1 x 1 depth texture at the far plane, compared like the maps (bound whenever no map is drawn: shadows off, before
+ * the first pass, during our own pass). An 8-bit texture on a shadow sampler fails every draw ("mismatch between texture format and
+ * sampler type"), even where the branch reading it is skipped. */
+const standIn = new DataTexture(new Uint32Array([0xffffffff]), 1, 1, DepthFormat, UnsignedIntType);
+// three applies a texture's compareFunction to any texture it uploads; only its type puts it on DepthTexture
+(standIn as unknown as { compareFunction: number }).compareFunction = LessEqualCompare;
+standIn.internalFormat = 'DEPTH_COMPONENT24'; // a sized format: three cannot derive one for a depth DataTexture
+standIn.minFilter = LinearFilter;
+standIn.magFilter = LinearFilter;
+standIn.needsUpdate = true;
+
 /** The shared uniforms (model and ground materials both get these objects). */
 export const sunUniforms = {
   /** 1 while ours draws this frame. */
@@ -145,10 +176,10 @@ export const sunUniforms = {
   /** 0 while ours is on: upstream's coverage lookup returns 1 (`softShadow.ts`). */
   uOursHisShadow: { value: 1 },
   uOursSunMatrix: { value: new Matrix4() },
-  uOursSunMap: { value: white as Texture },
+  uOursSunMap: { value: standIn as Texture },
   /** The near cascade (its own matrix, map and texel). */
   uOursSunMatrixN: { value: new Matrix4() },
-  uOursSunMapN: { value: white as Texture },
+  uOursSunMapN: { value: standIn as Texture },
   uOursSunTexelN: { value: (2 * SUN_NEAR_RANGE) / SUN_MAP_SIZE },
   /** One texel in map uv, times the filter spacing (1.5 texels, 3 with "Soft shadows"). */
   uOursSunStep: { value: 1 / SUN_MAP_SIZE },
@@ -179,9 +210,7 @@ class Cascade {
 
   ensureTarget(): WebGLRenderTarget {
     if (!this.target) {
-      const depth = new DepthTexture(SUN_MAP_SIZE, SUN_MAP_SIZE, UnsignedIntType);
-      depth.minFilter = NearestFilter;
-      depth.magFilter = NearestFilter;
+      const depth = compareDepth(SUN_MAP_SIZE);
       this.target = new WebGLRenderTarget(SUN_MAP_SIZE, SUN_MAP_SIZE, {
         depthBuffer: true,
         depthTexture: depth,
@@ -197,6 +226,7 @@ class Cascade {
     this.target?.depthTexture?.dispose();
     this.target?.dispose();
     this.target = null;
+    this.drawn = false;
   }
 
   /** Aims the camera along `dir` at `center`, snapped to whole texels so the shadows do not crawl as the player moves. */
@@ -218,18 +248,32 @@ class Cascade {
     cam.updateProjectionMatrix();
   }
 
-  /** Draws the casters into the depth target. */
+  /** The map's matrix as of its last draw (each cascade keeps its own: they are drawn on alternate frames). */
+  readonly drawnMatrix = new Matrix4();
+  drawn = false;
+
+  /** Draws the casters into the depth target (depth only: the colour attachment is never written, review 2026-12-15). */
   draw(ctx: PassContext): WebGLRenderTarget {
     const target = this.ensureTarget();
     const renderer = ctx.device.renderer;
     renderer.setRenderTarget(target);
-    renderer.clear(true, true, false);
-    ctx.device.renderTo(
-      target,
-      ctx.scene,
-      this.camera,
-      debugLayers ?? [LAYER.opaque, LAYER.casterMover],
-    );
+    renderer.clear(false, true, false);
+    const color = renderer.state.buffers.color;
+    color.setMask(false);
+    color.setLocked(true);
+    try {
+      ctx.device.renderTo(
+        target,
+        ctx.scene,
+        this.camera,
+        debugLayers ?? [LAYER.opaque, LAYER.casterMover],
+      );
+    } finally {
+      color.setLocked(false);
+      color.setMask(true);
+    }
+    this.matrix(this.drawnMatrix);
+    this.drawn = true;
     return target;
   }
 
@@ -255,6 +299,7 @@ class SunShadow {
   calls = 0;
   ran = false;
   strength = 1;
+  frame = 0;
   private readonly eased = new EasedDirection();
   private lastBody = 'sun';
   private handoverUntil = 0;
@@ -267,6 +312,11 @@ class SunShadow {
   release(): void {
     this.far.release();
     this.near.release();
+  }
+
+  /** Whether ours drew last frame (it replaces upstream's map then). */
+  get replacing(): boolean {
+    return this.ran;
   }
 
   render(ctx: PassContext): void {
@@ -290,9 +340,10 @@ class SunShadow {
       }
       sunUniforms.uOursSunOn.value = 0;
       sunUniforms.uOursHisShadow.value = 1;
-      sunUniforms.uOursSunMap.value = white;
-      sunUniforms.uOursSunMapN.value = white;
-      if (!o.sunShadows) this.release();
+      sunUniforms.uOursSunMap.value = standIn;
+      sunUniforms.uOursSunMapN.value = standIn;
+      // the maps go whenever the pass cannot run (review 2026-12-15: they stayed while the switch was on, ~64 MB)
+      this.release();
       return;
     }
     // the light's direction (three.js space): the sun's compass direction, tilted between MIN_TILT and MAX_TILT from vertical
@@ -326,27 +377,32 @@ class SunShadow {
 
     const renderer = ctx.device.renderer;
     const before = ctx.device.callsSoFar;
-    // the maps must not be sampled while they are drawn into (a feedback loop): the white stand-ins meanwhile
-    sunUniforms.uOursSunMap.value = white;
-    sunUniforms.uOursSunMapN.value = white;
+    // the maps must not be sampled while they are drawn into (a feedback loop): the lit stand-ins meanwhile
+    sunUniforms.uOursSunMap.value = standIn;
+    sunUniforms.uOursSunMapN.value = standIn;
     sunUniforms.uOursSunOn.value = 0;
     const casterU = caster;
     if (casterU) casterU.value = 1;
     setCasterOffset(true);
-    let farTarget: WebGLRenderTarget;
-    let nearTarget: WebGLRenderTarget;
+    // one cascade a frame, alternating (review 2026-12-15: half the draws; each keeps the matrix of its own draw, so a map one frame
+    // old still lines up); both on the first frame
+    this.frame++;
+    const drawFar = !this.far.drawn || !this.near.drawn || (this.frame & 1) === 0;
+    const drawNear = !this.far.drawn || !this.near.drawn || (this.frame & 1) === 1;
     try {
-      farTarget = this.far.draw(ctx);
-      nearTarget = this.near.draw(ctx);
+      if (drawFar) this.far.draw(ctx);
+      if (drawNear) this.near.draw(ctx);
     } finally {
       if (casterU) casterU.value = 0;
       setCasterOffset(false);
     }
     this.calls = ctx.device.callsSoFar - before;
-    this.far.matrix(sunUniforms.uOursSunMatrix.value);
-    this.near.matrix(sunUniforms.uOursSunMatrixN.value);
-    sunUniforms.uOursSunMap.value = farTarget.depthTexture ?? white;
-    sunUniforms.uOursSunMapN.value = nearTarget.depthTexture ?? white;
+    const farTarget = this.far.ensureTarget();
+    const nearTarget = this.near.ensureTarget();
+    sunUniforms.uOursSunMatrix.value.copy(this.far.drawnMatrix);
+    sunUniforms.uOursSunMatrixN.value.copy(this.near.drawnMatrix);
+    sunUniforms.uOursSunMap.value = farTarget.depthTexture ?? standIn;
+    sunUniforms.uOursSunMapN.value = nearTarget.depthTexture ?? standIn;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 3 : 1.5) / SUN_MAP_SIZE;
     // the weather's overcast (weather/state.ts) softens the sun's shadows to a trace
     sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength * (1 - 0.75 * Math.min(1, weatherChannels().overcast));
@@ -382,10 +438,11 @@ in vec3 position;
 out vec2 vUv;
 void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
       fragmentShader: `precision highp float;
-uniform sampler2D uMap;
+uniform highp sampler2DShadow uMap;
 in vec2 vUv;
 layout(location = 0) out highp vec4 o;
-void main() { float d = texture(uMap, vUv).r; vec3 e = fract(d * vec3(1.0, 255.0, 65025.0)); e -= e.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0); o = vec4(d >= 1.0 ? vec3(1.0) : e, 1.0); }`,
+// the map compares in hardware: its depth approximated from 64 comparisons (a debug picture)
+void main() { float d = 0.0; for (int k = 0; k < 64; k++) d += 1.0 - texture(uMap, vec3(vUv, (float(k) + 0.5) / 64.0)); d /= 64.0; o = vec4(vec3(d), 1.0); }`,
       uniforms: { uMap: { value: null } },
       depthTest: false,
       depthWrite: false,
@@ -473,27 +530,20 @@ export function sunDebug(): {
 export const SUN_FRAGMENT_GLSL = /* glsl */ `
 // ours: our own shadow map (ours/graphics/sunShadow.ts): a far cascade and a near one
 uniform float uOursSunOn;
-uniform sampler2D uOursSunMap;
-uniform sampler2D uOursSunMapN;
+uniform highp sampler2DShadow uOursSunMap;
+uniform highp sampler2DShadow uOursSunMapN;
 uniform float uOursSunStep;
 uniform float uOursSunDark;
-// bilinear PCF of one map: 4 x 4 comparisons around the point weighted by its position inside the texel (no blocky edge); uOursSunStep
-// spaces them (1.5 texels, 3 with "Soft shadows"); about 13 cm of depth bias (the depth range is 319 m)
-float oursSunMapVisible(sampler2D map, vec3 p) {
+// PCF of one map with the hardware's depth comparison: 3 x 3 taps, each a bilinear 2 x 2 comparison (smooth, no blocky edge), spaced
+// uOursSunStep (1.5 texels, 3 with "Soft shadows"); about 13 cm of depth bias (the depth range is 319 m). Was 16 point taps whose
+// weights assumed 1-texel spacing and whose outer taps sat on texel borders (speckle; review 2026-12-15).
+float oursSunMapVisible(highp sampler2DShadow map, vec3 p) {
   float z = p.z - 0.0004;
-  float size = ${String(SUN_MAP_SIZE)}.0;
-  vec2 tc = p.xy * size - 0.5;
-  vec2 f = fract(tc);
-  vec2 base = (floor(tc) + 0.5) / size;
+  // written out, not a loop: on D3D (ANGLE) a shadow lookup in a loop under per-pixel branches warns X3595 (derivatives undefined)
   float s = 0.0;
-  for (int j = -1; j <= 2; j++) {
-    float wy = j == -1 ? 1.0 - f.y : (j == 2 ? f.y : 1.0);
-    for (int i = -1; i <= 2; i++) {
-      float wx = i == -1 ? 1.0 - f.x : (i == 2 ? f.x : 1.0);
-      float d = texture(map, base + vec2(float(i), float(j)) * uOursSunStep).r;
-      s += (z > d ? 0.0 : 1.0) * wx * wy;
-    }
-  }
+  ${[-1, 0, 1]
+    .flatMap((j) => [-1, 0, 1].map((i) => `  s += textureLod(map, vec3(p.xy + vec2(${String(i)}.0, ${String(j)}.0) * uOursSunStep, z), 0.0);`))
+    .join(String.fromCharCode(10))}
   return s / 9.0;
 }
 float oursEdge(vec3 p) {
@@ -501,11 +551,14 @@ float oursEdge(vec3 p) {
 }
 // near where it covers the point, blended into far at its edge; far faded out at its own border
 float oursSunVisible2(vec3 pNear, vec3 pFar) {
+  float eN = oursEdge(pNear);
+  bool inNear = eN > 0.0 && pNear.z < 1.0;
+  // fully inside the near map: the far one would be blended away (review 2026-12-15: skip its taps)
+  if (inNear && eN >= 0.12) return oursSunMapVisible(uOursSunMapN, pNear);
   float eF = oursEdge(pFar);
   float vis = 1.0;
   if (eF > 0.0 && pFar.z < 1.0) vis = mix(1.0, oursSunMapVisible(uOursSunMap, pFar), smoothstep(0.0, 0.15, eF));
-  float eN = oursEdge(pNear);
-  if (eN > 0.0 && pNear.z < 1.0) vis = mix(vis, oursSunMapVisible(uOursSunMapN, pNear), smoothstep(0.0, 0.12, eN));
+  if (inNear) vis = mix(vis, oursSunMapVisible(uOursSunMapN, pNear), smoothstep(0.0, 0.12, eN));
   return vis;
 }
 `;
@@ -516,6 +569,18 @@ float oursSunVisible2(vec3 pNear, vec3 pFar) {
  * cascade's (half-width SUN_RANGE, any rotation: the circle through its corners). Always `false` while our shadows are off: upstream's
  * camera test exactly. Replaces the 25 m camera margin of 7f09919.
  */
+/** `StaticObjects` compaction key: changes when `shadowKeeps` turns on or off (review 2026-12-15: a switch left off-screen casters
+ * missing until the camera moved). */
+export function shadowKeepKey(): string {
+  return sun.ran && oursGraphics().effective().sunShadows ? 'k' : '';
+}
+
+/** `WorldRenderer`: ours replaces upstream's shadow map (his pass and his static receivers are skipped; review 2026-12-15: they
+ * still drew every frame though his lookup returns 1). */
+export function oursReplacesHisShadow(): boolean {
+  return sun.replacing && oursGraphics().effective().sunShadows;
+}
+
 export function shadowKeeps(cx: number, cz: number, r: number): boolean {
   if (!sun.ran || !oursGraphics().effective().sunShadows) return false;
   const reach = SUN_RANGE * Math.SQRT2 + r;
@@ -534,7 +599,9 @@ const casterMaterials = new Set<WeakRef<Material>>();
 
 /** `modelPatch.oursMaterial`: every model material. */
 export function registerCasterMaterial(m: Material): void {
-  casterMaterials.add(new WeakRef(m));
+  const ref = new WeakRef(m);
+  casterMaterials.add(ref);
+  m.addEventListener('dispose', () => casterMaterials.delete(ref)); // review 2026-12-15: pruned only after GC before
 }
 
 function setCasterOffset(on: boolean): void {

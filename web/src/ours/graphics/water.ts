@@ -8,8 +8,14 @@
 //                       glint; the night lights and effect lights on the surface (our light grid); a soft shore and a deeper
 //                       colour from the water's thickness (our half-res depth holds the ground under the water: viewDepth.ts).
 //   W2 "Reflections"    a planar reflection: the ground and the opaque world drawn once more from a camera mirrored at the water
-//                       height of the nearest visible water, into a quarter (1) or half (2) resolution target, read by W1 through
-//                       its ripples. Only on frames with water in view within REFLECT_RANGE; nothing drawn or kept otherwise.
+//                       height of the visible water, into a quarter (1) or half (2) resolution target (the long side capped at
+//                       640 / 1280: the ripples blur it anyway), read by W1 through its ripples.
+//                       Review 2026-12-15: which water is "in view" is decided per 32 m water patch (a land's water mesh spans
+//                       512 m, so its bounds were in view almost anywhere near it): the patches within REFLECT_RANGE in the
+//                       frustum, grouped by height; the height with the largest screen area is mirrored, and only when it covers
+//                       MIN_AREA of the screen. The mirror camera's projection is CROPPED to that water's screen rectangle, so it
+//                       draws only what can show in the water; other water heights show the sky (`uOursReflH`). The target goes
+//                       after RELEASE_FRAMES without water.
 //                       The method of three.js' `Reflector` (a real camera below the water looking up, an oblique near plane at
 //                       the water so nothing below it is drawn).
 //
@@ -18,13 +24,17 @@
 // Off: the shader takes upstream's exact path.
 
 import {
+  BufferAttribute,
+  BufferGeometry,
+  DoubleSide,
+  Mesh,
+  MeshBasicMaterial,
   Box3,
   Color,
   Sphere,
   Frustum,
   LinearFilter,
   Matrix4,
-  type Mesh,
   PerspectiveCamera,
   Plane,
   RGBAFormat,
@@ -38,13 +48,28 @@ import {
 } from 'three';
 import { LAYER } from '../../render/layers';
 import type { PassContext } from '../../render/passes';
+import { withoutCoverage } from './coverage';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { oursGraphics } from './store';
 import { viewDepth } from './viewDepth';
-import { terrainScenes } from './terrainRef';
+import { type TerrainLike, terrainScenes } from './terrainRef';
 
 /** Water farther than this (metres) is not reflected (and does not trigger the reflection pass). */
 const REFLECT_RANGE = 120;
+/** The smallest share of the screen the reflected water must cover for the pass to run. */
+const MIN_AREA = 0.003;
+/** The longest side of the reflection target at level 1 / 2 (pixels). */
+const CAP = [0, 640, 1280] as const;
+/** Frames without water before the reflection target is released. */
+const RELEASE_FRAMES = 120;
+/** Water patches of one height closer than this (metres) count as the same surface. */
+const SAME_H = 0.1;
+/** Probe knob: crop the mirror camera to the water (on) or draw the whole view (a check that the crop changes nothing). */
+let cropOn = true;
+export function waterCrop(on?: boolean): boolean {
+  if (on !== undefined) cropOn = on;
+  return cropOn;
+}
 
 // ---- the shader patch
 export const waterUniforms = {
@@ -53,6 +78,7 @@ export const waterUniforms = {
   uOursReflOn: { value: 0 },
   uOursRefl: { value: null as Texture | null },
   uOursReflMatrix: { value: new Matrix4() },
+  uOursReflH: { value: 0 },
   uOursWaterDepthOn: { value: 0 },
   uOursWaterDepth: { value: null as Texture | null },
   uOursWaterNearFar: { value: new Vector2(1, 1000) },
@@ -72,6 +98,7 @@ uniform float uOursTime;
 uniform float uOursReflOn;
 uniform sampler2D uOursRefl;
 uniform mat4 uOursReflMatrix;
+uniform float uOursReflH;
 uniform float uOursWaterDepthOn;
 uniform highp sampler2D uOursWaterDepth;
 uniform vec2 uOursWaterNearFar;
@@ -106,7 +133,7 @@ vec4 oursWater(vec3 base) {
   vec3 sky = min(uFogColor * 1.15 + 0.03, vec3(1.0));
   vec3 refl = sky;
   float mirrored = 0.0;
-  if (uOursReflOn > 0.5) {
+  if (uOursReflOn > 0.5 && abs(vOursW.y - uOursReflH) < 0.1) {
     vec4 pr = uOursReflMatrix * vec4(vOursW, 1.0);
     vec2 ruv = pr.xy / pr.w + N.xz * 0.035;
     vec4 r = texture(uOursRefl, ruv);
@@ -185,6 +212,106 @@ export function oursWater<M extends ShaderMaterialLike>(m: M): M {
 
 // ---- W2: the reflection
 const BIAS = new Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+const UP = new Vector3(0, 1, 0);
+
+/** One 32 m water patch in world space. */
+interface WaterQuad {
+  readonly x0: number;
+  readonly x1: number;
+  readonly z0: number;
+  readonly z1: number;
+  readonly y: number;
+}
+
+/** The patches of a water mesh in world space (the meshes never move: cached by mesh). */
+const quadCache = new WeakMap<Mesh, WaterQuad[]>();
+const corner = new Vector3();
+function quadsOf(m: Mesh): WaterQuad[] {
+  let q = quadCache.get(m);
+  if (q) return q;
+  q = [];
+  const pos = m.geometry.getAttribute('position');
+  for (let v = 0; v + 3 < pos.count; v += 4) {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    let y = 0;
+    for (let k = 0; k < 4; k++) {
+      corner.fromBufferAttribute(pos, v + k).applyMatrix4(m.matrixWorld);
+      x0 = Math.min(x0, corner.x);
+      x1 = Math.max(x1, corner.x);
+      z0 = Math.min(z0, corner.z);
+      z1 = Math.max(z1, corner.z);
+      y = corner.y;
+    }
+    q.push({ x0, x1, z0, z1, y });
+  }
+  quadCache.set(m, q);
+  return q;
+}
+
+/**
+ * Whether a patch lies under the ground (the land's water sets include patches the terrain covers: on the Flaris plaza a sixth of the
+ * view was "water" under the paving, review 2026-12-15): the ground at its corners and centre all above the water.
+ */
+function buried(q: WaterQuad, field: TerrainLike['field']): boolean {
+  if (!field) return false;
+  const above = (x: number, z: number): boolean => field.heightAt(x, -z) > q.y + 0.3;
+  const i = 1; // a metre in, so the shore's slope does not count
+  return (
+    above(q.x0 + i, q.z0 + i) &&
+    above(q.x1 - i, q.z0 + i) &&
+    above(q.x0 + i, q.z1 - i) &&
+    above(q.x1 - i, q.z1 - i) &&
+    above((q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2)
+  );
+}
+
+/** A rectangle in NDC (-1..1). */
+interface NdcRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The water to mirror this frame: its height, the patches of that height in view, their share of the screen. */
+interface WaterPick {
+  readonly h: number;
+  readonly quads: readonly WaterQuad[];
+  readonly area: number;
+}
+
+const ndc = new Vector4();
+/** The NDC rectangle of a patch seen through `viewProj`, clipped to the screen, or the whole screen when a corner is behind the camera. */
+function quadRect(q: WaterQuad, viewProj: Matrix4, out: NdcRect): NdcRect {
+  out.x0 = Infinity;
+  out.y0 = Infinity;
+  out.x1 = -Infinity;
+  out.y1 = -Infinity;
+  for (let k = 0; k < 4; k++) {
+    ndc.set(k & 1 ? q.x1 : q.x0, q.y, k & 2 ? q.z1 : q.z0, 1).applyMatrix4(viewProj);
+    if (ndc.w <= 1e-4) {
+      out.x0 = -1;
+      out.y0 = -1;
+      out.x1 = 1;
+      out.y1 = 1;
+      return out;
+    }
+    const x = ndc.x / ndc.w;
+    const y = ndc.y / ndc.w;
+    out.x0 = Math.min(out.x0, x);
+    out.x1 = Math.max(out.x1, x);
+    out.y0 = Math.min(out.y0, y);
+    out.y1 = Math.max(out.y1, y);
+  }
+  out.x0 = Math.max(-1, out.x0);
+  out.y0 = Math.max(-1, out.y0);
+  out.x1 = Math.min(1, out.x1);
+  out.y1 = Math.min(1, out.y1);
+  return out;
+}
 
 /** A planar reflection at a height (the water's, or the puddles' in weather/puddleReflect.ts). */
 export class Reflection {
@@ -193,8 +320,14 @@ export class Reflection {
   height = 0;
   calls = 0;
   ran = false;
+  /** The share of the screen the mirrored water covered (probe), and the crop of the last pass in NDC (null = whole view). */
+  area = 0;
+  crop: NdcRect | null = null;
+  /** The picked water was hidden behind what is drawn (the occlusion query): no mirror (probe). */
+  hidden = false;
   private readonly frustum = new Frustum();
   private readonly tmpM = new Matrix4();
+  private readonly viewProj = new Matrix4();
   private readonly camPos = new Vector3();
   private readonly look = new Vector3();
   private readonly up = new Vector3();
@@ -204,64 +337,93 @@ export class Reflection {
   private readonly clearScratch = new Color();
   private readonly sphere = new Sphere();
   private readonly box = new Box3();
+  private readonly rect: NdcRect = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  private readonly cropRect: NdcRect = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  private readonly cropM = new Matrix4();
 
   release(): void {
     this.target?.dispose();
     this.target = null;
   }
 
-  /** The height of the nearest water in view within REFLECT_RANGE, or null. */
-  private waterHeight(ctx: PassContext, water: Scene): number | null {
+  /**
+   * The water to mirror: the patches within REFLECT_RANGE in the frustum, grouped by height; the height with the largest screen share
+   * (null without any). `near` tells whether any water patch was close and in view (the shore's depth wants it).
+   */
+  pickWater(ctx: PassContext, water: Scene, field?: TerrainLike['field']): { pick: WaterPick | null; near: boolean } {
     const cam = ctx.camera.camera;
-    this.frustum.setFromProjectionMatrix(
-      this.tmpM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse),
-    );
+    this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.viewProj);
     cam.getWorldPosition(this.camPos);
-    let best: number | null = null;
-    let bestD = Infinity;
+    const groups: { h: number; quads: WaterQuad[]; area: number }[] = [];
+    let near = false;
     for (const o of water.children) {
       if ((o as Partial<Mesh>).isMesh !== true) continue;
       const m = o as Mesh;
       if (!m.visible || m.userData['waterSet'] === undefined) continue;
       const g = m.geometry;
       if (!g.boundingSphere) g.computeBoundingSphere();
-      if (!g.boundingBox) g.computeBoundingBox();
-      if (!g.boundingSphere || !g.boundingBox) continue;
-      // the bounds are the mesh's own: into the world
+      if (!g.boundingSphere) continue;
+      // the mesh's bounds first (cheap), then its patches
       const s = this.sphere.copy(g.boundingSphere).applyMatrix4(m.matrixWorld);
-      const d = s.center.distanceTo(this.camPos) - s.radius;
-      if (d > REFLECT_RANGE || d >= bestD) continue;
+      if (s.center.distanceTo(this.camPos) - s.radius > REFLECT_RANGE) continue;
       if (!this.frustum.intersectsSphere(s)) continue;
-      bestD = d;
-      best = this.box.copy(g.boundingBox).applyMatrix4(m.matrixWorld).max.y;
+      for (const q of quadsOf(m)) {
+        const dx = Math.max(q.x0 - this.camPos.x, 0, this.camPos.x - q.x1);
+        const dz = Math.max(q.z0 - this.camPos.z, 0, this.camPos.z - q.z1);
+        const dy = this.camPos.y - q.y;
+        if (dx * dx + dz * dz + dy * dy > REFLECT_RANGE * REFLECT_RANGE) continue;
+        this.box.min.set(q.x0, q.y - 0.01, q.z0);
+        this.box.max.set(q.x1, q.y + 0.01, q.z1);
+        if (!this.frustum.intersectsBox(this.box)) continue;
+        if (buried(q, field)) continue;
+        near = true;
+        // seen from below, a surface mirrors nothing
+        if (dy <= 0.05) continue;
+        const r = quadRect(q, this.viewProj, this.rect);
+        const a = (Math.max(0, r.x1 - r.x0) * Math.max(0, r.y1 - r.y0)) / 4;
+        let grp = groups.find((x) => Math.abs(x.h - q.y) < SAME_H);
+        if (!grp) {
+          grp = { h: q.y, quads: [], area: 0 };
+          groups.push(grp);
+        }
+        grp.quads.push(q);
+        grp.area += a;
+      }
     }
-    return best;
-  }
-
-  render(ctx: PassContext, level: number): boolean {
-    const t = terrainScenes();
-    this.ran = false;
-    if (!t || level <= 0) return false;
-    const h = this.waterHeight(ctx, t.waterScene);
-    if (h === null) return false;
-    return this.renderAt(ctx, h, level, waterUniforms.uOursReflMatrix.value);
+    let best: (typeof groups)[number] | null = null;
+    for (const g of groups) if (!best || g.area > best.area) best = g;
+    return { pick: best ? { h: best.h, quads: best.quads, area: Math.min(1, best.area) } : null, near };
   }
 
   /**
-   * The world mirrored at y = h into the target (quarter resolution at level 1, half at 2); `matrix` gets world -> reflection uv.
-   * Nothing lower than `h + clip` is drawn (the puddles leave out the ground's small bumps around them).
+   * The world mirrored at y = h into the target (quarter resolution at level 1, half at 2, capped); `matrix` gets world -> reflection
+   * uv. Nothing lower than `h + clip` is drawn (the puddles leave out the ground's small bumps around them). With `quads`, the mirror
+   * camera's view is cropped to their screen rectangle (they are on the plane, so the mirror camera sees them where the water is).
    */
-  renderAt(ctx: PassContext, h: number, level: number, matrix: Matrix4, clip = 0.02): boolean {
+  renderAt(
+    ctx: PassContext,
+    h: number,
+    level: number,
+    matrix: Matrix4,
+    clip = 0.02,
+    quads: readonly WaterQuad[] | null = null,
+  ): boolean {
     const t = terrainScenes();
     this.ran = false;
     if (!t || level <= 0) return false;
     const cam = ctx.camera.camera;
     cam.getWorldPosition(this.camPos);
-    if (this.camPos.y < h) return false;
+    // at or below the plane the oblique near plane degenerates (review 2026-12-15)
+    if (this.camPos.y < h + 0.05) return false;
     this.height = h;
     const div = level >= 2 ? 2 : 4;
-    const w = Math.max(1, Math.ceil(ctx.device.bufferWidth / div));
-    const hh = Math.max(1, Math.ceil(ctx.device.bufferHeight / div));
+    const bw = Math.max(1, Math.ceil(ctx.device.bufferWidth / div));
+    const bh = Math.max(1, Math.ceil(ctx.device.bufferHeight / div));
+    const cap = CAP[Math.min(2, level)] ?? 640;
+    const k = Math.min(1, cap / Math.max(bw, bh));
+    const w = Math.max(1, Math.round(bw * k));
+    const hh = Math.max(1, Math.round(bh * k));
     if (this.target?.width !== w || this.target.height !== hh) {
       this.release();
       this.target = new WebGLRenderTarget(w, hh, {
@@ -285,13 +447,54 @@ export class Reflection {
     v.far = cam.far;
     v.updateMatrixWorld(true);
     v.projectionMatrix.copy(cam.projectionMatrix);
+    // the crop: the water's rectangle as the mirror camera sees it (+ a margin for the ripples' shift), stretched over the target
+    this.crop = null;
+    if (cropOn && quads && quads.length > 0) {
+      this.viewProj.multiplyMatrices(v.projectionMatrix, v.matrixWorldInverse);
+      const c = this.cropRect;
+      c.x0 = 1;
+      c.y0 = 1;
+      c.x1 = -1;
+      c.y1 = -1;
+      for (const q of quads) {
+        const r = quadRect(q, this.viewProj, this.rect);
+        c.x0 = Math.min(c.x0, r.x0);
+        c.y0 = Math.min(c.y0, r.y0);
+        c.x1 = Math.max(c.x1, r.x1);
+        c.y1 = Math.max(c.y1, r.y1);
+      }
+      const M = 0.1;
+      c.x0 = Math.max(-1, c.x0 - M);
+      c.y0 = Math.max(-1, c.y0 - M);
+      c.x1 = Math.min(1, c.x1 + M);
+      c.y1 = Math.min(1, c.y1 + M);
+      // not thinner than a fifth of the view (a sliver at the edge would be stretched a lot)
+      const grow = (lo: number, hi: number): [number, number] => {
+        const need = 0.4 - (hi - lo);
+        if (need <= 0) return [lo, hi];
+        let a = lo - need / 2;
+        let b = hi + need / 2;
+        if (a < -1) [a, b] = [-1, b + (-1 - a)];
+        if (b > 1) [a, b] = [a - (b - 1), 1];
+        return [Math.max(-1, a), Math.min(1, b)];
+      };
+      [c.x0, c.x1] = grow(c.x0, c.x1);
+      [c.y0, c.y1] = grow(c.y0, c.y1);
+      if (c.x1 - c.x0 < 1.98 || c.y1 - c.y0 < 1.98) {
+        const sx = 2 / (c.x1 - c.x0);
+        const sy = 2 / (c.y1 - c.y0);
+        this.cropM.set(sx, 0, 0, -(c.x1 + c.x0) / (c.x1 - c.x0), 0, sy, 0, -(c.y1 + c.y0) / (c.y1 - c.y0), 0, 0, 1, 0, 0, 0, 0, 1);
+        v.projectionMatrix.premultiply(this.cropM);
+        this.crop = c;
+      }
+    }
     // the texture matrix the water reads with (world -> reflection uv)
     matrix
       .copy(BIAS)
       .multiply(v.projectionMatrix)
       .multiply(v.matrixWorldInverse);
     // the oblique near plane at the water (Lengyel): nothing below the water is drawn into the reflection
-    this.plane.set(new Vector3(0, 1, 0), -h - clip);
+    this.plane.set(UP, -h - clip);
     this.plane.applyMatrix4(v.matrixWorldInverse);
     this.clip.set(
       this.plane.normal.x,
@@ -312,7 +515,7 @@ export class Reflection {
     p[10] = this.clip.z + 1;
     p[14] = this.clip.w;
     v.projectionMatrixInverse.copy(v.projectionMatrix).invert();
-    // draw: the ground, then the opaque world (the sky shows where nothing was drawn: alpha 0)
+    // draw: the ground, then the opaque world (the sky shows where nothing was drawn: alpha 0); cut-outs with their hard test
     const r = ctx.device.renderer;
     const before = ctx.device.callsSoFar;
     const prevAlpha = r.getClearAlpha();
@@ -323,8 +526,11 @@ export class Reflection {
     r.setClearColor(prevColour, prevAlpha);
     v.layers.enableAll();
     r.sortObjects = true;
-    r.render(t.scene, v);
-    ctx.device.renderTo(this.target, ctx.scene, v, [LAYER.opaque]);
+    const target = this.target;
+    withoutCoverage(() => {
+      r.render(t.scene, v);
+      ctx.device.renderTo(target, ctx.scene, v, [LAYER.opaque]);
+    });
     this.calls = ctx.device.callsSoFar - before;
     this.ran = true;
     return true;
@@ -333,12 +539,90 @@ export class Reflection {
 
 const reflection = new Reflection();
 
+// ---- is the picked water really seen? (review 2026-12-15: on the Flaris plaza the land's water lies under the paving MODEL, which the
+// height field does not know). An occlusion query: an invisible copy of the picked patches is drawn first in upstream's water pass
+// (inside his water scene: no extra render, no extra MSAA resolve), depth-tested against what is already drawn; the answer (a frame or
+// two later) tells whether any of it showed. While the answer for this height is "hidden", no mirror is drawn.
+
+const OCC_MAX = 256;
+const occPositions = new Float32Array(OCC_MAX * 18);
+const occGeometry = new BufferGeometry();
+occGeometry.setAttribute('position', new BufferAttribute(occPositions, 3));
+const occMaterial = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: true, side: DoubleSide });
+const occluder = new Mesh(occGeometry, occMaterial);
+occluder.frustumCulled = false;
+occluder.renderOrder = -1000;
+occluder.visible = false;
+occluder.name = 'ours-water-occluder';
+let occGl: WebGL2RenderingContext | null = null;
+let occCurrent: WebGLQuery | null = null;
+/** Queries in flight, each with the height it asked about. */
+const occPending: { q: WebGLQuery; h: number }[] = [];
+/** The last answer: the height it was about and whether any of it showed. */
+let occAnswer: { h: number; seen: boolean } | null = null;
+occluder.onBeforeRender = () => {
+  if (!occGl || occPending.length >= 3) return;
+  occCurrent = occGl.createQuery();
+  occGl.beginQuery(occGl.ANY_SAMPLES_PASSED_CONSERVATIVE, occCurrent);
+};
+occluder.onAfterRender = () => {
+  if (!occGl || !occCurrent) return;
+  occGl.endQuery(occGl.ANY_SAMPLES_PASSED_CONSERVATIVE);
+  occPending.push({ q: occCurrent, h: occH });
+  occCurrent = null;
+};
+let occH = 0;
+
+/** Reads the finished queries (oldest first). */
+function readOcclusion(gl: WebGL2RenderingContext): void {
+  while (occPending.length > 0) {
+    const p = occPending[0];
+    if (!p || !gl.getQueryParameter(p.q, gl.QUERY_RESULT_AVAILABLE)) break;
+    occAnswer = { h: p.h, seen: Number(gl.getQueryParameter(p.q, gl.QUERY_RESULT)) > 0 };
+    gl.deleteQuery(p.q);
+    occPending.shift();
+  }
+}
+
+/** Puts the picked patches into the occluder (in upstream's water scene), or hides it. */
+function setOccluder(waterScene: Scene, quads: readonly WaterQuad[] | null, h: number): void {
+  if (occluder.parent !== waterScene) waterScene.add(occluder);
+  if (!quads || quads.length === 0) {
+    occluder.visible = false;
+    return;
+  }
+  const n = Math.min(OCC_MAX, quads.length);
+  for (let i = 0; i < n; i++) {
+    const q = quads[i];
+    if (!q) continue;
+    const y = q.y;
+    occPositions.set([q.x0, y, q.z0, q.x1, y, q.z0, q.x0, y, q.z1, q.x1, y, q.z0, q.x1, y, q.z1, q.x0, y, q.z1], i * 18);
+  }
+  occGeometry.setDrawRange(0, n * 6);
+  (occGeometry.getAttribute('position') as BufferAttribute).needsUpdate = true;
+  occH = h;
+  occluder.visible = true;
+}
+
+/** Whether the water at `h` was seen lately (unknown = yes). */
+function waterSeen(h: number): boolean {
+  return !occAnswer || Math.abs(occAnswer.h - h) >= SAME_H || occAnswer.seen;
+}
+/** Frames since water was last mirrored / last close and in view. */
+let sinceMirrored = 0;
+let sinceNear = 1e9;
+
+/** Whether water was close and in view lately (viewPasses.ts draws the shore's depth only then; a second's grace). */
+export function waterNearLately(): boolean {
+  return sinceNear < 60;
+}
+
 /** From our shadow pass hook, after the shadow map: the uniforms of this frame and, when it is on and water is in view, the reflection. */
 export function waterPass(ctx: PassContext): void {
   const o = oursGraphics().effective();
   waterUniforms.uOursWater.value = o.betterWater ? 1 : 0;
   waterUniforms.uOursTime.value = (performance.now() / 1000) % 3600;
-  // the shore needs the ground's depth (drawn while better water is on: viewPasses.ts)
+  // the shore needs the ground's depth (drawn while better water is on and water is near: viewPasses.ts)
   const depth = o.betterWater ? viewDepth.target : null;
   waterUniforms.uOursWaterDepthOn.value = depth ? 1 : 0;
   waterUniforms.uOursWaterDepth.value = depth?.depthTexture ?? null;
@@ -349,9 +633,33 @@ export function waterPass(ctx: PassContext): void {
     viewDepth.size.y / Math.max(1, ctx.device.bufferHeight),
   );
   const level = o.betterWater ? o.waterReflect : 0;
-  if (level <= 0) reflection.release();
-  const drawn = reflection.render(ctx, level);
+  let drawn = false;
+  const t = terrainScenes();
+  if (o.betterWater && t) {
+    const { pick, near } = reflection.pickWater(ctx, t.waterScene, t.field);
+    sinceNear = near ? 0 : sinceNear + 1;
+    reflection.area = pick?.area ?? 0;
+    occGl = ctx.device.renderer.getContext() as WebGL2RenderingContext;
+    readOcclusion(occGl);
+    const ask = level > 0 && pick && pick.area >= MIN_AREA ? pick : null;
+    setOccluder(t.waterScene, ask?.quads ?? null, ask?.h ?? 0);
+    reflection.hidden = ask !== null && !waterSeen(ask.h);
+    if (ask && !reflection.hidden) {
+      drawn = reflection.renderAt(ctx, ask.h, level, waterUniforms.uOursReflMatrix.value, 0.02, ask.quads);
+    }
+  } else {
+    sinceNear = 1e9;
+    reflection.ran = false;
+    occluder.visible = false;
+  }
+  if (!drawn) {
+    reflection.ran = false;
+    reflection.calls = 0;
+  }
+  sinceMirrored = drawn ? 0 : sinceMirrored + 1;
+  if (level <= 0 || sinceMirrored > RELEASE_FRAMES) reflection.release();
   waterUniforms.uOursReflOn.value = drawn ? 1 : 0;
+  waterUniforms.uOursReflH.value = reflection.height;
   waterUniforms.uOursRefl.value = drawn ? (reflection.target?.texture ?? null) : null;
 }
 
@@ -362,12 +670,21 @@ export function waterDebug(): {
   height: number;
   calls: number;
   size: number[];
+  area: number;
+  crop: number[] | null;
+  near: boolean;
+  hidden: boolean;
 } {
+  const c = reflection.crop;
   return {
     on: waterUniforms.uOursWater.value > 0,
     reflected: reflection.ran,
     height: Math.round(reflection.height * 100) / 100,
     calls: reflection.calls,
     size: reflection.target ? [reflection.target.width, reflection.target.height] : [0, 0],
+    area: Math.round(reflection.area * 1000) / 1000,
+    crop: c ? [c.x0, c.y0, c.x1, c.y1].map((x) => Math.round(x * 100) / 100) : null,
+    near: waterNearLately(),
+    hidden: reflection.hidden,
   };
 }

@@ -10,12 +10,15 @@ import { oursGraphics } from './store';
 import { viewDepth } from './viewDepth';
 import { updateSoftParticles } from './softParticles';
 import { cloudSeaWantsDepth } from './clouds/cloudSea';
+import { waterNearLately } from './water';
 
 export function viewPasses(ctx: PassContext, caster: { value: number } | null): void {
   const o = oursGraphics().effective();
   if (!o.ambientOcclusion) aoRelease();
   if (!o.bloom) bloomRelease();
-  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !o.betterWater && !cloudSeaWantsDepth()) {
+  // Better water wants the depth only while water is near (its shore; review 2026-12-15: it ran everywhere)
+  const water = o.betterWater && waterNearLately();
+  if (!o.ambientOcclusion && !o.bloom && !o.softParticles && !water && !cloudSeaWantsDepth()) {
     viewDepth.release();
     updateSoftParticles(null);
     return;
