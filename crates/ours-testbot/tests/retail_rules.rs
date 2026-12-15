@@ -293,3 +293,68 @@ fn lost_solo_duel_never_kills() {
     assert_eq!(duel_of(&a, a_obj), Some(0), "A's duel not cleared");
     assert_eq!(duel_of(&b, b_obj), Some(0), "B's duel not cleared");
 }
+
+/// The hit rate of `GenRandomOptItem` for a level-`level` monster of rank `class` over `n` rolls, and the rate the
+/// data predicts: the average over the eligible entries of `p / 3e9` (retail data) or `(p + 1) / 100` (VS22's
+/// percent data; `<=`), times 5 for a midboss on retail data.
+fn random_opt_rates(data: &flyff_data::GameData, level: i32, class: u32, n: u32) -> (f64, f64) {
+    use flyff_common::rng::Pcg32Rng;
+    use flyff_game::item::drop::RandomOptItemGen;
+    let generator = RandomOptItemGen::from_tables(&data.item_etc);
+    let hand = data
+        .item(flyff_common::defs::item::II_WEA_HAN_HAND)
+        .unwrap();
+    let mut rng = Pcg32Rng::new(7, 7);
+    let hits = (0..n)
+        .filter(|_| generator.gen_random_opt_item(level, 1.0, hand, class, &mut rng) != 0)
+        .count();
+    // the generator reads the index at `level` (KEEP-QUIRK), i.e. `index_for_level(level + 1)`
+    let last = generator.index_for_level(level + 1).unwrap();
+    let eligible = &generator.items()[..=usize::try_from(last).unwrap()];
+    let retail = generator.items().iter().any(|it| it.prob > 100);
+    let midboss = class == flyff_common::defs::attribute::RANK_MIDBOSS;
+    let expected = eligible
+        .iter()
+        .map(|it| {
+            if retail {
+                (f64::from(it.prob) / 3e9 * if midboss { 5.0 } else { 1.0 }).min(1.0)
+            } else {
+                ((f64::from(it.prob) + 1.0) / 100.0).min(1.0)
+            }
+        })
+        .sum::<f64>()
+        / eligible.len() as f64;
+    (hits as f64 / f64::from(n), expected)
+}
+
+/// B87 random-stat drops: on VS19 retail's roll (`xRandom(3000000000) < p`, a midboss's roll / 5): about 3 % for
+/// retail's level-10..60 entries (VS22's roll on this data hit every time: `xRandom(100) <= 90000000`). VS22's
+/// percent data keeps VS22's roll (about 11 %).
+#[test]
+fn random_stat_drop_odds_follow_the_data() {
+    let Some((vs19, vs22)) = (|| Some((vs19()?, ours_testkit::resource_from_env()?)))() else {
+        eprintln!("skipped: needs FLYFF_RESOURCE_VS19 and FLYFF_RESOURCE");
+        return;
+    };
+    use flyff_common::defs::attribute::{RANK_LOW, RANK_MIDBOSS};
+    let n = 200_000;
+    for (name, res, classes) in [
+        ("VS19", vs19, &[RANK_LOW, RANK_MIDBOSS][..]),
+        ("VS22", vs22, &[RANK_LOW, RANK_MIDBOSS][..]),
+    ] {
+        let server = start(res);
+        let data = server.handle().data();
+        for &class in classes {
+            let (got, want) = random_opt_rates(&data, 60, class, n);
+            eprintln!("{name} class {class}: {got:.4} (data predicts {want:.4})");
+            assert!(
+                (got - want).abs() <= want * 0.1 + 0.002,
+                "{name} class {class}: rate {got:.4}, data predicts {want:.4}"
+            );
+            assert!(
+                got < 0.5,
+                "{name} class {class}: almost every drop rolls a stat ({got:.4})"
+            );
+        }
+    }
+}

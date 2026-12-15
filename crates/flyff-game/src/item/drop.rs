@@ -63,7 +63,7 @@ use crate::mover::Mover;
 use crate::world::item_drop::ItemDrop;
 use crate::world::object::ObjectStore;
 use flyff_common::config::{Rates, RulesConfig};
-use flyff_common::defs::attribute::{DST_GIFTBOX, RANK_SUPER};
+use flyff_common::defs::attribute::{DST_GIFTBOX, RANK_MIDBOSS, RANK_SUPER}; // ours: RANK_MIDBOSS (B87)
 use flyff_common::defs::item::{
     II_COUPLE_BUFF_MIRACLE_01, II_GOLD_SEED1, II_GOLD_SEED2, II_GOLD_SEED3, II_GOLD_SEED4,
     II_SYS_SYS_LS_CHEERING, II_SYS_SYS_SCR_GET01, II_SYS_SYS_SCR_GET02, II_SYS_SYS_VOTE_THANKS,
@@ -238,6 +238,9 @@ pub struct RandomOptItemGen {
     items: Vec<RandomOptItemDef>,
     /// `m_anIndex`: entry `L - 1` is the index of the last item with level `<= L`, `-1` below the first level.
     index_by_level: [i32; MAX_MONSTER_LEVEL as usize],
+    /// ours (B87): the probabilities are on retail's `3e9` scale (any of them above 100, VS19's data) rather than
+    /// VS22's percent (its `propItemEtc.inc` rescaled them to 10 and changed the roll to `xRandom(100)`).
+    retail_scale: bool,
 }
 
 impl RandomOptItemGen {
@@ -269,9 +272,12 @@ impl RandomOptItemGen {
                 *slot = previous;
             }
         }
+        // ours: the data says which roll it was written for (B87)
+        let retail_scale = items.iter().any(|it| it.prob > 100);
         RandomOptItemGen {
             items,
             index_by_level: index,
+            retail_scale,
         }
     }
 
@@ -291,13 +297,18 @@ impl RandomOptItemGen {
         self.index_by_level.get(k).copied()
     }
 
-    /// `GenRandomOptItem(level, penalty, prop)`: the stat-option id (0 = none). Only weapons and armor roll.
+    /// `GenRandomOptItem(level, penalty, prop, class)`: the stat-option id (0 = none). Only weapons and armor roll.
     /// **KEEP-QUIRK:** the index is read at `level`, not `level - 1`.
+    ///
+    /// ours (B87): on retail data (`retail_scale`) retail V15's roll (VS19 `Project.cpp`): `xRandom(3000000000)`,
+    /// divided by 5 for a `RANK_MIDBOSS` (x5 odds), a hit when `roll < probability * penalty`. On VS22's percent
+    /// data VS22's roll as before: `xRandom(100) <= probability * penalty`, no midboss bonus.
     pub fn gen_random_opt_item(
         &self,
         level: i32,
         penalty: f32,
         prop: &ItemProp,
+        class: u32,
         rng: &mut dyn GameRng,
     ) -> i32 {
         if prop.item_kind1 != IK1_WEAPON && prop.item_kind1 != IK1_ARMOR {
@@ -313,12 +324,23 @@ impl RandomOptItemGen {
             return 0;
         }
         let pick = rng.random_below(i as u32 + 1) as usize;
-        let roll = rng.random_below(100);
+        // ours: retail's roll on retail's data (B87)
+        let roll = if self.retail_scale {
+            let r = roll_3e9(rng);
+            if class == RANK_MIDBOSS { r / 5 } else { r }
+        } else {
+            rng.random_below(100)
+        };
         let Some(def) = self.items.get(pick) else {
             return 0;
         };
         let p = (def.prob as f32 * penalty) as u32;
-        if roll <= p { def.id } else { 0 }
+        let hit = if self.retail_scale {
+            roll < p
+        } else {
+            roll <= p
+        };
+        if hit { def.id } else { 0 }
     }
 }
 
@@ -968,9 +990,13 @@ fn table_pass(
                 }
                 let mut item = Item::new(e.item, count);
                 item.endurance = i32::try_from(iprop.endurance).unwrap_or(i32::MAX);
-                let stat =
-                    cx.optgen
-                        .gen_random_opt_item(mf.level, prob_pct as f32 / 100.0, iprop, cx.rng);
+                let stat = cx.optgen.gen_random_opt_item(
+                    mf.level,
+                    prob_pct as f32 / 100.0,
+                    iprop,
+                    mf.class,
+                    cx.rng,
+                );
                 item.random_option.set_stat_id(stat as u8);
                 item.upgrade_level = i32::try_from(e.level).unwrap_or(i32::MAX);
                 item.serial = flyff_common::ItemSerial(cx.next_serial());
@@ -1160,9 +1186,13 @@ fn kind_pass(
             if r >= p {
                 continue;
             }
-            let stat =
-                cx.optgen
-                    .gen_random_opt_item(mf.level, prob_pct as f32 / 100.0, iprop, cx.rng);
+            let stat = cx.optgen.gen_random_opt_item(
+                mf.level,
+                prob_pct as f32 / 100.0,
+                iprop,
+                mf.class,
+                cx.rng,
+            );
             let mut item = Item::new(item_id, 1);
             item.upgrade_level = k;
             item.random_option.set_stat_id(stat as u8);

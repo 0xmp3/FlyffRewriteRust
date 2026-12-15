@@ -20,3 +20,8 @@ ours-testkit = { path = "../ours-testkit" }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# the retail-rule tests (tests/retail_rules.rs) call rules and data directly where a bot cannot reach them
+flyff-common = { workspace = true }
+flyff-data = { workspace = true }
+flyff-game = { workspace = true }
+flyff-rules = { workspace = true }
