@@ -104,6 +104,9 @@ mod parse {
             let as_written = canonical_or_lower(written);
             if as_written == theme {
                 vec![as_written]
+            } else if as_written.starts_with("theme/") {
+                // ours: retail's `Theme\Default\x` (VS19): the flat key first, the one `/res` serves (B83)
+                vec![theme, as_written]
             } else {
                 vec![as_written, theme]
             }

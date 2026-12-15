@@ -17,6 +17,7 @@
 pub mod fingerprint;
 pub mod index;
 pub mod lua_path;
+mod ours_theme; // ours: retail theme folders seen flat (B83)
 pub mod path;
 pub mod text;
 

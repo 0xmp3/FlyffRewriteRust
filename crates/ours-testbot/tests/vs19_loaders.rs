@@ -177,3 +177,54 @@ fn guild_siege_reads_only_the_main_server_block() {
     assert_eq!(siege_opens(&server), vec![(7, 18, 0)], "VS22 unchanged");
     assert_eq!(server.shutdown(), 0);
 }
+
+/// The texture of every atlas in the client's `ui-atlases` bundle, by the atlas's `.inc` key.
+fn atlas_textures(server: &TestServer) -> Vec<(String, String)> {
+    let b = bundle(server, "ui-atlases");
+    b["data"]["atlases"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v["texture"].as_str().unwrap_or("").to_owned()))
+        .collect()
+}
+
+/// B83: retail keeps window art and atlases in `Theme\Default\` (+ `Theme\English\`) and its `.inc` files name
+/// `Theme\Default\x`; `/res` serves only flat `theme/`. On VS19 with NO overrides every atlas must load from a flat
+/// path; VS22 (flat already) keeps the same 39 atlases on the same textures.
+#[test]
+fn theme_atlases_resolve_flat_on_both() {
+    let (vs19, vs22) = require_both_resources!();
+    let server = start(vs19);
+    let t = atlas_textures(&server);
+    assert_eq!(server.shutdown(), 0);
+    eprintln!("VS19: {} atlases", t.len());
+    for (k, tex) in &t {
+        // the two non-atlas texts of Theme/ have no texture (upstream's `atlas.rs` header)
+        let text_only = k == "theme/openning.inc" || k == "theme/texbannerlist.inc";
+        assert!(text_only || !tex.is_empty(), "VS19 {k}: no texture found");
+        assert!(
+            !tex.starts_with("theme/default/") && !tex.starts_with("theme/english/"),
+            "VS19 {k}: texture {tex} is under a folder /res never serves"
+        );
+    }
+    let get = |k: &str| t.iter().find(|(a, _)| a == k).map(|(_, b)| b.as_str());
+    assert_eq!(
+        get("theme/texdialogbox.inc"),
+        Some("theme/texdialogbox.bmp")
+    );
+    assert!(
+        get("theme/texchatemoticon.inc").is_some(),
+        "the UTF-16 emoticon atlas"
+    );
+
+    let server = start(vs22);
+    let t22 = atlas_textures(&server);
+    assert_eq!(server.shutdown(), 0);
+    assert_eq!(t22.len(), 39, "VS22: upstream's 39 atlases");
+    let get22 = |k: &str| t22.iter().find(|(a, _)| a == k).map(|(_, b)| b.as_str());
+    assert_eq!(
+        get22("theme/texdialogbox.inc"),
+        Some("theme/texdialogbox.bmp")
+    );
+}

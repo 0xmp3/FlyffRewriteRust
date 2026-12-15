@@ -146,7 +146,8 @@ impl Vfs {
         }
         let mut notes = Vec::new();
         let mut dirs = BTreeSet::new();
-        let resource = index_layer(&cfg.resource_dir, Layer::Resource, &mut notes, &mut dirs)?;
+        let mut resource = index_layer(&cfg.resource_dir, Layer::Resource, &mut notes, &mut dirs)?;
+        crate::ours_theme::add_flat_aliases(&mut resource); // ours: retail `Theme\Default\` as `theme/` (B83)
         let overrides = match &cfg.overrides_dir {
             Some(dir) if dir.is_dir() => index_layer(dir, Layer::Override, &mut notes, &mut dirs)?,
             _ => FileMap::new(),
