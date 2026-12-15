@@ -358,3 +358,99 @@ fn random_stat_drop_odds_follow_the_data() {
         }
     }
 }
+
+/// `MI_AIBATT4`, the giant Aibatt: `RANK_BOSS` in VS19's `propMover.txt`.
+const MI_AIBATT4: &str = "MI_AIBATT4";
+/// `AF_FLYING`: the hit knocked the victim up.
+const AF_FLYING: u32 = 0x1000_0000;
+
+/// B87 boss knockback: retail's `CanFlyByAttack` refuses only `SUPER`, `MATERIAL` and `MIDBOSS`, so a critical can
+/// knock a `RANK_BOSS` up (VS22 added `BOSS` to the list). A Mercenary with DEX 400 (a critical about every other
+/// hit, 15 % of them knock up) hits giant Aibatts: some hits come back with `AF_FLYING`.
+#[test]
+fn bosses_can_be_knocked_back() {
+    let Some(res) = vs19() else { return };
+    let server = start(res);
+    let (mut bot, _) = mercenary(&server, "knockback", "Knockback");
+    let me = bot.spawn_self.as_ref().unwrap().0;
+    gm(&server, "Knockback", "/stat dex 400");
+    gm(&server, "Knockback", "/ud");
+    gm(&server, "Knockback", &format!("/cn {MI_AIBATT4} 3 0"));
+    let bosses = |b: &Bot| -> Vec<u32> {
+        b.received
+            .iter()
+            .filter_map(|m| match &m.msg {
+                Some(pb::server_msg::Msg::SpawnNpc(s))
+                    if s.obj.as_ref().is_some_and(|o| o.index == 23) =>
+                {
+                    Some(m.obj_id)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    bot.wait_until(&server, 60, "giant Aibatts", |b| bosses(b).len() >= 3)
+        .unwrap();
+    let flying = |b: &Bot| {
+        b.received
+            .iter()
+            .filter(|m| {
+                matches!(&m.msg, Some(pb::server_msg::Msg::Damage(d))
+                    if d.attacker == me && d.atk_flags & AF_FLYING != 0)
+            })
+            .count()
+    };
+    let (mut swings, mut hits) = (0, 0);
+    'outer: for target in bosses(&bot) {
+        for _ in 0..150 {
+            if flying(&bot) >= 3 {
+                break 'outer;
+            }
+            let before = bot.received.len();
+            bot.send(pb::client_envelope::Msg::MeleeAttackReq(
+                pb::MeleeAttackReq {
+                    atk_msg: ATK1,
+                    target,
+                    param2: 0,
+                    param3: 0,
+                },
+            ))
+            .unwrap();
+            swings += 1;
+            let dead = std::cell::Cell::new(false);
+            let r = bot.wait_until(&server, 90, "the swing's result", |b| {
+                b.received[before..].iter().any(|m| match &m.msg {
+                    Some(pb::server_msg::Msg::Damage(d)) => d.attacker == me,
+                    Some(pb::server_msg::Msg::MoverDeath(_)) if m.obj_id == target => {
+                        dead.set(true);
+                        true
+                    }
+                    _ => false,
+                })
+            });
+            if r.is_ok() && !dead.get() {
+                hits += 1;
+            }
+            if r.is_err() || dead.get() {
+                continue 'outer;
+            }
+        }
+    }
+    let crits = bot
+        .received
+        .iter()
+        .filter(|m| {
+            matches!(&m.msg, Some(pb::server_msg::Msg::Damage(d))
+                if d.attacker == me && d.atk_flags & AF_CRITICAL != 0)
+        })
+        .count();
+    eprintln!(
+        "{swings} swings, {hits} answered, {crits} criticals, {} knock-ups",
+        flying(&bot)
+    );
+    assert!(crits >= 20, "too few criticals to judge: {crits}");
+    assert!(
+        flying(&bot) >= 1,
+        "no knock-up in {crits} criticals on a RANK_BOSS"
+    );
+}

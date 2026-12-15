@@ -4,8 +4,8 @@
 //! `DefineCommon.h`; the `CHS_*` bits, ranks and `AR_*` ids come from [`crate::consts`] (generated defines).
 
 use crate::consts::dst::{
-    AR_FAR, AR_HRANGE, AR_HWAND, AR_LONG, AR_RANGE, AR_SHORT, AR_WAND, RANK_BOSS, RANK_GUARD,
-    RANK_MATERIAL, RANK_MIDBOSS, RANK_SUPER,
+    AR_FAR, AR_HRANGE, AR_HWAND, AR_LONG, AR_RANGE, AR_SHORT, AR_WAND, RANK_GUARD, RANK_MATERIAL,
+    RANK_MIDBOSS, RANK_SUPER,
 };
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 
@@ -282,9 +282,12 @@ pub const fn wand_pays_mp(charge: u32) -> bool {
     charge == 3
 }
 
-/// Ranks that can never be knocked up (`CanFlyByAttack`): `SUPER`, `BOSS`, `MATERIAL`, `MIDBOSS`.
+/// Ranks that can never be knocked up (`CanFlyByAttack`): `SUPER`, `MATERIAL`, `MIDBOSS`.
+///
+/// ours (B87): retail V15 (VS19 `MoverAttack.cpp` `CanFlyByAttack`) lets `RANK_BOSS` be knocked up; VS22 added it
+/// to this list without a switch.
 pub const fn rank_resists_knock_up(rank: u32) -> bool {
-    matches!(rank, RANK_SUPER | RANK_BOSS | RANK_MATERIAL | RANK_MIDBOSS)
+    matches!(rank, RANK_SUPER | RANK_MATERIAL | RANK_MIDBOSS)
 }
 
 /// `RANK_GUARD` / `RANK_SUPER`: the ranks that skip the level-gap penalty when they attack
