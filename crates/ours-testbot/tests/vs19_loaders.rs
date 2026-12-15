@@ -148,3 +148,32 @@ fn job_table_reads_both_layouts() {
     drop(data);
     assert_eq!(server.shutdown(), 0);
 }
+
+/// `(day, hour, minute)` of every Guild Siege auto-open line the server loaded.
+fn siege_opens(server: &TestServer) -> Vec<(i32, i32, i32)> {
+    let data = server.handle().data();
+    data.guild
+        .combat
+        .auto_open
+        .iter()
+        .map(|l| (l.day, l.hour, l.minute))
+        .collect()
+}
+
+/// B85: the main server reads only `AUTO_OPEN_IDC`. VS19's `GuildCombat.txt` has IDC `7 18 30` and a TEST block
+/// of seven `d 17 00` lines; VS22's has IDC `7 18 00` only (the other days commented out).
+#[test]
+fn guild_siege_reads_only_the_main_server_block() {
+    let (vs19, vs22) = require_both_resources!();
+    let server = start(vs19);
+    assert_eq!(
+        siege_opens(&server),
+        vec![(7, 18, 30)],
+        "VS19: Saturday 18:30 only"
+    );
+    assert_eq!(server.handle().data().guild.combat.last_open_day, 7);
+    assert_eq!(server.shutdown(), 0);
+    let server = start(vs22);
+    assert_eq!(siege_opens(&server), vec![(7, 18, 0)], "VS22 unchanged");
+    assert_eq!(server.shutdown(), 0);
+}

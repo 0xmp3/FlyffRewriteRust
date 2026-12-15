@@ -101,7 +101,8 @@ pub struct GuildCombatSettings {
     /// `REQUESTCANCLEPERCENT`, `NOTREQUESTPERCENT`, `ITEMPENYA`, `MAX_GCSIENDITEM`) in file order; a repeated
     /// key keeps its position and takes the last value.
     pub values: IndexMap<String, i64>,
-    /// The `AUTO_OPEN_IDC` (or `AUTO_OPEN_TEST`) lines in file order (at most 7).
+    /// The `AUTO_OPEN_IDC` lines in file order (at most 7; a repeated day replaces its line). ours: the
+    /// `AUTO_OPEN_TEST` block (the test server's) is not read, as on retail's main server (B85).
     pub auto_open: Vec<GcAutoOpen>,
     /// `m_nDay`: the day of the last auto-open line (0 without one).
     pub last_open_day: i32,
@@ -181,14 +182,24 @@ mod parse {
             let word = sc.token().to_owned();
             let mut block: Option<usize> = None;
             match word.as_str() {
-                "AUTO_OPEN_IDC" | "AUTO_OPEN_TEST" => {
+                // ours: retail's main server reads only AUTO_OPEN_IDC (`#if defined(__MAINSERVER)`, VS19
+                // `eveschool.cpp`); AUTO_OPEN_TEST is the test server's. VS19 has both blocks, VS22 only IDC (B85).
+                "AUTO_OPEN_TEST" => {
+                    sc.get_token(false); // {
+                    while !sc.token().starts_with('}') && !sc.finished() {
+                        sc.get_token(false);
+                    }
+                }
+                "AUTO_OPEN_IDC" => {
                     sc.get_token(false); // {
                     sc.get_token(false);
+                    let mut lines = 0; // ours: retail counts every line read toward the 7
                     while !sc.token().starts_with('}') && !sc.finished() {
                         let day = c_atoi(sc.token().as_bytes());
                         let hour = sc.get_number_i32(false);
                         let minute = sc.get_number_i32(false);
-                        if out.auto_open.len() >= 7 {
+                        lines += 1;
+                        if lines > 7 {
                             report(
                                 &sc,
                                 DiagCode::CapacityExceeded,
@@ -212,6 +223,8 @@ mod parse {
                             );
                         } else {
                             out.last_open_day = day;
+                            // ours: a repeated day replaces its line (retail `__AutoOpen[nDay-1]`)
+                            out.auto_open.retain(|l| l.day != day);
                             out.auto_open.push(GcAutoOpen { day, hour, minute });
                         }
                         sc.get_token(false);
