@@ -207,7 +207,7 @@ export function featureControls(): OptionControl[] {
       id: 'ours.graphics.metalGlint',
       label: T('Metal glint'),
       tooltip: T(
-        'Steel and gold on weapons and shields catch the sun and the sky as they turn: a tight highlight and a sheen of the hour.',
+        "Steel and gold on players' weapons and shields catch the sun or moon, the sky and the lamps as they turn: a highlight and a sheen of the hour.",
       ),
       source: oursSource('metalGlint'),
       default: false,

@@ -447,6 +447,7 @@ uniform float uOursMetal; // ours: Metal glint (metal.ts): 1 on weapon / shield 
 uniform float uOursMetalLevel;
 uniform vec4 uOursMetalTune;
 uniform vec3 cameraPosition;
+uniform vec3 uOursSunDir; // our shadow's light direction (Metal glint's highlight follows what blocks it)
 #ifndef GEO_SKINNED
 uniform vec3 uDif; // (rim.in declares it for skinned keys)
 #endif
@@ -466,7 +467,10 @@ ${WET_GLSL}
   // ours: our own shadow map and the cloud shadows, one visibility (oursVisSun, from pixel.apply): a shadowed surface keeps (darkness
   // of the way to) its ambient light only
   if (oursVisSun < 1.0) c *= mix(1.0, mix(1.0, vOursAmbR, uOursSunOn > 0.5 ? uOursSunDark : 0.85), 1.0 - oursVisSun);
+#if !defined(INSTANCED) && !defined(HAIR) && !defined(MERGED_SLOTS)
+  // (Metal glint: only weapon / shield materials carry it; statics, hair and merged bodies never do: not compiled there, B28)
 ${METAL_GLSL}
+#endif
   // ours: L3b', the night lights around (after the shadow: a lamp lights what the moon's shadow darkens)
   if (uOursPLN > 0.0) c = min(c + t.rgb * oursPointLight(vOursWP, normalize(vOursWN)), vec3(1.0));
 #endif
