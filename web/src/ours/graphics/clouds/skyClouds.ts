@@ -443,9 +443,10 @@ class SkyClouds {
     const ch = weatherChannels();
     const drift = DRIFT * (1 + 2 * ch.wind);
     // wrapped at a common multiple of every noise scale the clouds and their shadows read (7000, 2600, 1100, 300, 240 m): a wrap
-    // shows the same pattern (it jumped to a new one, B31); float32 keeps ~0.5 m there, far below a texel of the 240 m tile
-    this.wind.x = (this.wind.x + wd[0] * drift * dt) % WIND_PERIOD;
-    this.wind.y = (this.wind.y + wd[1] * drift * dt) % WIND_PERIOD;
+    // shows the same pattern (it jumped to a new one, B31); float32 keeps ~0.5 m there, far below a texel of the 240 m tile.
+    // The shaders sample noise(p + wind): the offset runs AGAINST the wind, so the shapes drift downwind with the trees (B41)
+    this.wind.x = (this.wind.x - wd[0] * drift * dt) % WIND_PERIOD;
+    this.wind.y = (this.wind.y - wd[1] * drift * dt) % WIND_PERIOD;
     const cam = ctx.camera.camera;
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     const u = cloudUniforms;

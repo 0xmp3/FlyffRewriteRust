@@ -26,7 +26,7 @@
 //   * light objects (`ObjectMeta.light`) draw only at night (the group moves to the hidden layer by day).
 
 import { registerStatics } from '../../ours/agent/statics'; // ours: the agent harness
-import { tagSway } from '../../ours/graphics/wind'; // ours: wind sway
+import { swayInstance, tagSway } from '../../ours/graphics/wind'; // ours: wind sway
 import { shadowKeepKey, shadowKeeps } from '../../ours/graphics/sunShadow'; // ours: Phase 4b own shadow map
 import {
   InstancedBufferGeometry,
@@ -501,7 +501,7 @@ export class StaticObjects {
           g.setDrawRange(sub.start, sub.count);
           const attrs = [0, 1, 2].map(() => createInstancedAttribute(capacity, 4));
           attrs.forEach((a, i) => g.setAttribute(`aInst${String(i)}`, a));
-          tagSway(g, rec.path); // ours: trees and plants sway in the wind (ours/graphics/wind.ts)
+          tagSway(g, rec.path, rec.chains[lod]?.[obj.index]); // ours: trees and plants sway in the wind (ours/graphics/wind.ts)
           tagRange(g, rec.info.distant); // ours: Object range edge fade (ours/graphics/objectRange.ts)
           g.instanceCount = 0;
           // a sphere that covers any instance: culling is done on the CPU per instance
@@ -1223,6 +1223,7 @@ export class StaticObjects {
     }
     o.instance.root.visible = true;
     o.instance.setLod(group); // a no-op when unchanged
+    swayInstance(o.instance.root, rec.path); // ours: a tree drawn on its own sways too (ours/graphics/wind.ts)
     o.instance.setModelBlend(o.blend);
     o.instance.setReceivesShadow(receives && o.blend === 255);
     if (rec.animated && this.registerDecor(rec, o)) this.setDecorVisible(o, true);

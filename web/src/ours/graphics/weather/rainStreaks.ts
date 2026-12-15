@@ -181,7 +181,9 @@ export function oursRainPass(ctx: PassContext): void {
   const [dx, dz] = windUniforms.uOursWindDir.value;
   // the weather's wind channel (state.ts) slants it further: a storm drives the rain sideways
   const ch = weatherChannels();
-  const gust = (1.6 + 0.8 * Math.sin(t * 0.37) + 0.4 * Math.sin(t * 1.13)) * (1 + 2.5 * ch.wind);
+  // its own clock: 0.37 and 1.13 are multiples of 0.01, so it wraps seamlessly at 200 pi s (at 3600 s it jumped once an hour, B46)
+  const tg = (performance.now() / 1000) % (200 * Math.PI);
+  const gust = (1.6 + 0.8 * Math.sin(tg * 0.37) + 0.4 * Math.sin(tg * 1.13)) * (1 + 2.5 * ch.wind);
   (u['uWind']?.value as Vector2).set(dx * gust, dz * gust);
   // the field's drift: the wind of THIS frame times this frame's time (a review found uWind * uTime, which jumped metres per frame once
   // the page had run some minutes); wrapped to the box, which the shader wraps too

@@ -555,8 +555,9 @@ class CloudSea {
     this.lastMs = now;
     const wd = windUniforms.uOursWindDir.value;
     // wrapped at a multiple of every noise scale the sea reads (520, 150, 260, 60 m: lcm 7800): a wrap shows the same shapes (B31)
-    this.wind.x = (this.wind.x + wd[0] * SEA_DRIFT * dt) % SEA_WIND_PERIOD;
-    this.wind.y = (this.wind.y + wd[1] * SEA_DRIFT * dt) % SEA_WIND_PERIOD;
+    // against the wind: the shader samples noise(p + wind), so the puffs drift downwind (B41)
+    this.wind.x = (this.wind.x - wd[0] * SEA_DRIFT * dt) % SEA_WIND_PERIOD;
+    this.wind.y = (this.wind.y - wd[1] * SEA_DRIFT * dt) % SEA_WIND_PERIOD;
 
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     u.uNoise.value = cloudNoise(ctx.device.renderer);

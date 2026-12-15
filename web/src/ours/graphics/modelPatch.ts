@@ -34,7 +34,7 @@ import { oursGraphics } from './store';
 import { pixelUniforms } from './pixelLight';
 import { POINT_LIGHT_GLSL, pointUniforms } from './pointLights';
 import { CLOUD_SHADOW_GLSL, cloudShadowUniforms } from './cloudShadow';
-import { SWAY_GLSL, updateWind, windUniforms } from './wind';
+import { SWAY_DECL_GLSL, SWAY_GLSL, swayOneUniform, updateWind, windUniforms } from './wind';
 import { METAL_GLSL, metalUniforms, updateMetalUniforms } from './metal';
 import { WET_GLSL } from './weather/wetGlsl';
 import { rainUniforms } from './weather/rainState';
@@ -132,20 +132,13 @@ in float vOursRangeD;
     mode: 'before',
     text: RANGE_FRAGMENT_GLSL,
   },
-  // ---- step 5, wind sway (wind.ts): instanced static objects only (trees and plants carry aOursSway)
+  // ---- step 5, wind sway (wind.ts): instanced static trees and plants carry aOursSway; one drawn on its own gets uOursSwayOne (B42)
   {
     name: 'wind.decl',
     stage: 'vertex',
     anchor: 'uniform mat3 normalMatrix;\n',
     mode: 'after',
-    text: `#ifdef INSTANCED
-// ours: wind sway (wind.ts): 1 tree, 2 plant, 0 (the attribute's default) still
-in float aOursSway;
-uniform float uOursWind;
-uniform float uOursWindTime;
-uniform vec2 uOursWindDir;
-#endif
-`,
+    text: SWAY_DECL_GLSL,
   },
   {
     name: 'wind.sway',
@@ -417,9 +410,10 @@ vec3 oursSkyLit(vec3 lit, vec3 amb, float upY) {
     vOursSunN = (uOursSunMatrixN * vec4(oursW.xyz + oursPush * uOursSunTexelN, 1.0)).xyz;
     vOursWP = oursW.xyz;
     vOursWN = oursN;
-    vOursNoPuddle = 0.0;
 #ifdef INSTANCED
-    vOursNoPuddle = aOursSway > 0.5 ? 1.0 : 0.0;
+    vOursNoPuddle = aOursSway.x > 0.5 ? 1.0 : 0.0;
+#else
+    vOursNoPuddle = uOursSwayOne.x > 0.5 ? 1.0 : 0.0;
 #endif
   }
 #endif
@@ -541,6 +535,7 @@ export function oursMaterial(
   pinProgram(m); // its program survives the fades' material churn (programPin.ts, B8)
   recordVariant(m as unknown as ModelMaterial); // remembered for the shader warm-up behind the loading screen (warmup.ts)
   Object.assign(m.uniforms, uniforms);
+  m.uniforms['uOursSwayOne'] = swayOneUniform(); // per material: set around the draws of a tree drawn on its own (wind.ts, B42)
   setCasterUniform(m.uniforms['uCaster']); // upstream's shared caster switch, for our shadow pass
   registerCasterMaterial(m); // its depth offset while our pass draws it
   if (key.alphaTest && key.blend === 'none') {

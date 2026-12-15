@@ -44,7 +44,7 @@ import { Prio } from '../../workers/priority';
 import { SUN_FRAGMENT_GLSL, sunUniforms } from './sunShadow';
 import { terrainScenes } from './terrainRef';
 import { oursGraphics } from './store';
-import { windUniforms } from './wind';
+import { GUST_GLSL, tagSway, windUniforms } from './wind';
 
 /** Metres around the camera that grow grass. */
 const RADIUS = 28;
@@ -413,7 +413,8 @@ function tuftGeometry(): InstancedBufferGeometry {
   return g;
 }
 
-const VERTEX = /* glsl */ `
+// built on first use, like the fragment below (wind.ts's gust function)
+const vertex = (): string => /* glsl */ `
 precision highp float;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
@@ -428,6 +429,7 @@ uniform float uHeight;
 uniform float uOursWind;
 uniform float uOursWindTime;
 uniform vec2 uOursWindDir;
+uniform vec2 uOursGust;
 uniform mat4 uOursSunMatrix;
 uniform mat4 uOursSunMatrixN;
 in vec3 position;
@@ -440,6 +442,7 @@ out float vFog;
 out vec3 vSun;
 out vec3 vSunN;
 out float vShare;
+${GUST_GLSL}
 void main() {
   float y = position.y;
   float yaw = aRoot.w;
@@ -451,13 +454,15 @@ void main() {
   float d = length(aRoot.xz - uCam.xz);
   float s = uHeight * aSize.x * (1.0 - smoothstep(uRadius * 0.7, uRadius, d));
   p *= s;
-  // wind: the same as the trees (wind.ts), bending with the square of the height
+  // wind: the trees' gusts (wind.ts oursGustAt), bending with the square of the height; blades keep a breeze with the switch off; the
+  // tip dips as it bends, keeping the blade's length (a storm no longer stretches blades into streaks, B44)
   vec2 dir = uOursWindDir;
-  float along = dot(aRoot.xz, dir);
-  float gust = 0.5 + 0.5 * sin(along * 0.08 - uOursWindTime * 0.96);
+  float gust = oursGustAt(aRoot.xz);
   float str = 0.35 + max(uOursWind, 0.6) * (0.3 + 0.7 * gust * gust);
   float osc = sin(uOursWindTime * 2.31 + aSize.z) + 0.4 * sin(uOursWindTime * 3.73 + aSize.z * 1.7);
-  p.xz += dir * (y * y) * s * 0.35 * str * (0.6 + 0.4 * osc);
+  vec2 bend = dir * (y * y) * s * 0.35 * str * (0.6 + 0.4 * osc);
+  p.xz += bend;
+  p.y -= min(dot(bend, bend) / (2.0 * max(p.y, 0.02)), 0.6 * p.y);
   vec3 wp = aRoot.xyz + p - vec3(0.0, 0.03, 0.0);
   vec4 mv = modelViewMatrix * vec4(wp, 1.0);
   gl_Position = projectionMatrix * mv;
@@ -516,7 +521,7 @@ function ensureMesh(
   const mat = new RawShaderMaterial({
     name: 'ours-grass',
     glslVersion: GLSL3,
-    vertexShader: VERTEX,
+    vertexShader: vertex(),
     fragmentShader: fragment(),
     // the ground's own light and fog uniforms (shared objects: they follow the hour), and the trees' wind
     uniforms: {
@@ -921,10 +926,8 @@ function drawClumps(st: StaticsLike, scene: Scene): void {
           if (src.hasAttribute(name)) geo.setAttribute(name, src.getAttribute(name));
         if (src.index) geo.setIndex(src.index);
         geo.setDrawRange(src.drawRange.start, src.drawRange.count);
-        // plant sway (wind.ts): every instance reads element 0
-        const sway = new InstancedBufferAttribute(new Float32Array([2]), 1);
-        sway.meshPerAttribute = 1 << 24;
-        geo.setAttribute('aOursSway', sway);
+        // plant sway (wind.ts), from the model's foot (the object's node sits ~0.3 m up, B39)
+        tagSway(geo, 'obj_macoprgr07.o3d', rec.chains[0]?.[g.object.index]);
         const m = new Mesh(geo, g.mesh.material);
         m.frustumCulled = false;
         m.matrixAutoUpdate = false;
