@@ -267,8 +267,8 @@ export class WorldScene {
       this.trim(frame.nowMs);
     }
     oursEnvironment(state); // ours: sky lighting reads the frame's sky (ours/graphics/skyLight.ts)
-    // ours: a smooth sun for the lighting (ours/graphics/smoothSun.ts), then View distance's fog (ours/graphics/viewDistance.ts)
-    return state ? oursViewFog(oursEnvLight(state, toEnvLight(state)), cam, state.indoor) : null;
+    // ours: View distance's fog (ours/graphics/viewDistance.ts), then a smooth sun and the rain mood (ours/graphics/smoothSun.ts)
+    return state ? oursEnvLight(state, oursViewFog(toEnvLight(state), cam, active, state.indoor)) : null;
   }
 
   // ---- render-env (doc 41 §8.6, task render-env)

@@ -68,7 +68,7 @@ export function prefetchLands(
 ): LandKey[] {
   const edge = 128 * mpu;
   const c = landOf(pos.x, pos.z, mpu);
-  const r = visibilityRadius(mpu);
+  const r = oursLandRadius(visibilityRadius(mpu)); // ours: View distance (prefetch beyond our wider ring, B76)
   const lx = pos.x - c.x * edge;
   const lz = pos.z - c.z * edge;
   const west = lx < PREFETCH_DISTANCE;

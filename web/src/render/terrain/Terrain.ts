@@ -66,7 +66,7 @@ import {
   waterSets,
 } from './water';
 import { WaterAnimator } from './waterAnimator';
-import { oursTerrainSteps } from '../../ours/graphics/viewDistance'; // ours: View distance
+import { oursLandRadius, oursTerrainSteps } from '../../ours/graphics/viewDistance'; // ours: View distance
 
 /** The fade-in of a land that just became ready (Plan/41 9.8). */
 export const FADE_MS = 250;
@@ -603,7 +603,7 @@ export class Terrain {
         [e.mesh.originX, e.mesh.originZ],
         this.mpu,
         e.data.patchBounds,
-        oursTerrainSteps(levelRanges(opts.terrainView, this.mpu, this.indoor)), // ours: View distance
+        oursTerrainSteps(levelRanges(opts.terrainView, this.mpu, this.indoor), this.indoor), // ours: View distance
       );
     }
     this.rebuildIndices(e);
@@ -774,10 +774,10 @@ export class Terrain {
     this.lastRebuildMs = 0;
     this.streamer.update({ x: active[0], z: active[2] }, nowMs);
     const opts = this.deps.options();
-    const ranges = oursTerrainSteps(levelRanges(opts.terrainView, this.mpu, this.indoor)); // ours: View distance
+    const ranges = oursTerrainSteps(levelRanges(opts.terrainView, this.mpu, this.indoor), this.indoor); // ours: View distance
     this.rangesNow = ranges;
     const camLand = landOf(camera[0], camera[2], this.mpu);
-    const r = visibilityRadius(this.mpu);
+    const r = oursLandRadius(visibilityRadius(this.mpu), this.indoor); // ours: View distance (the extra ring is drawn too, B76)
     const drawn: LandEntity[] = [];
     for (const e of this.lands.values()) {
       const inRange = Math.abs(e.x - camLand.x) <= r && Math.abs(e.z - camLand.z) <= r;
