@@ -240,6 +240,7 @@ let scene: Scene | null = null;
 const camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
 const viewProj = new Matrix4();
 let moon: { dir: Vector3; tex: Texture | null } | null = null;
+const moonSlot: { dir: Vector3; tex: Texture | null } = { dir: new Vector3(), tex: null };
 let drawn = false;
 /** Test knob: null = the night's own choice; a number forces the strength (0..1). */
 let auroraForce: { strength: number; hue: number } | null = null;
@@ -274,8 +275,10 @@ export function auroraTune(strength?: number, hue = 0): { strength: number; hue:
 
 /** `render/sky/Sky.ts` (ours: line): where upstream draws the moon this frame (its LH sky-view centre) and its texture. */
 export function oursMoonAt(centreLH: readonly [number, number, number], tex: Texture | null): void {
-  const d = new Vector3(centreLH[0], centreLH[1], -centreLH[2]).normalize();
-  moon = { dir: d, tex };
+  // (one object reused: no allocation a frame)
+  moonSlot.dir.set(centreLH[0], centreLH[1], -centreLH[2]).normalize();
+  moonSlot.tex = tex;
+  moon = moonSlot;
 }
 
 /** From `oursSkyClouds` (the sky pass): our night sky when "Night sky" is Ours and the night layer shows. */
@@ -312,7 +315,8 @@ export function renderNightSky(ctx: PassContext, layers: readonly SkyLayer[]): v
   u.uSize.value.set(ctx.device.bufferWidth, ctx.device.bufferHeight);
   // one pixel's angle: the vertical field of view over the frame's height
   u.uPixel.value = ((cam as { fov?: number }).fov ?? 45) * (Math.PI / 180) / Math.max(1, ctx.device.bufferHeight);
-  u.uTime.value = (performance.now() / 1000) % 3600;
+  // wrapped once a day, not every hour (the auroras and twinkles snapped at each wrap, B31); float precision at a day: ~8 ms
+  u.uTime.value = (performance.now() / 1000) % 86400;
   u.uWeight.value = Math.min(1, w);
   const h = SKY_HORIZON.night;
   u.uHorizon.value.set(h[0] / 255, h[1] / 255, h[2] / 255);

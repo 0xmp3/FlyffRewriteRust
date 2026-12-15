@@ -133,6 +133,11 @@ export function makePendingStrips(renderer: WebGLRenderer): void {
     renderer.setRenderTarget(t);
     renderer.render(stripScene, stripCamera);
     strips.set(tex, t);
+    // the strip goes with its sky texture (it stayed on the GPU when upstream dropped the texture, B32)
+    tex.addEventListener('dispose', () => {
+      strips.get(tex)?.dispose();
+      strips.delete(tex);
+    });
   }
   pending.clear();
   renderer.setRenderTarget(prev);

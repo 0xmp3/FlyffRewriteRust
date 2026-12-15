@@ -28,6 +28,7 @@ import {
   WebGLRenderTarget,
 } from 'three';
 import { updateModelUniforms } from './modelPatch';
+import { skyCloudsFrameEnd } from './clouds/skyClouds';
 import { oursGraphics } from './store';
 import { updateTerrainUniforms } from './terrainPatch';
 import { updateSkyUniforms } from './skyLight';
@@ -376,6 +377,7 @@ function answer(
  * none is on (the ramp then reads upstream's target as it always did).
  */
 export function postProcess(renderer: WebGLRenderer, src: WebGLRenderTarget): Texture | null {
+  skyCloudsFrameEnd(); // the cloud shadows off when our clouds did not run this frame (indoors, a continent's sky)
   updateModelUniforms(src.samples > 0); // the next frame's model upgrades
   updateTerrainUniforms(); // and ground upgrades
   updateSkyUniforms(); // and the sky lighting of both

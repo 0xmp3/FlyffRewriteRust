@@ -2,11 +2,11 @@
 // the 200 m flight ceiling: always overhead, so they need no depth and are drawn in the sky pass, over upstream's painted sky and its
 // sun / moon (thick cloud hides the disc), under everything else.
 //
-// Drawn at low resolution into our own target, then laid over the frame (premultiplied alpha, a small blur hides the raymarch's grain):
+// Drawn at low resolution into our own target, then laid over the frame (premultiplied alpha; empty texels skipped):
 //
-//   Low     no raymarch: one sheet at SHEET_Y cut from the noise, lit by a cheap formula (2 lookups per pixel), quarter resolution
-//   Medium  raymarch at quarter resolution, MEDIUM steps + 3 towards the light
-//   High    raymarch at half resolution, HIGH steps + 5 towards the light, detail noise eroding the edges
+//   Low     no raymarch: one sheet at SHEET_Y cut from the noise, lit by a cheap formula, quarter resolution, a small blur
+//   Medium  raymarch at quarter resolution, MEDIUM steps + 3 towards the light, jittered, smoothed by the reprojected history
+//   High    raymarch at 0.34 resolution, HIGH steps + 4 towards the light, detail noise eroding the edges, history
 //
 // Light: upstream's frame light (`ctx.env`): the direction (with "One sun", ours: sun by day, moon by night), the diffuse colour for
 // the lit side and the ambient for the shade; the fog colour for the haze towards the horizon, so the edge of the sky stays seamless.
@@ -46,7 +46,7 @@ import type { SkyLayer } from '../../../render/sky/schedule';
 import { makePendingStrips } from './backdrop';
 import { renderNightSky } from './nightSky';
 import { oursNightDark } from '../nightDark';
-import { CLOUD_SHADOW_STRENGTH, cloudShadowUniforms } from '../cloudShadow';
+import { CLOUD_SHADOW_STRENGTH, cloudShadowOff, cloudShadowUniforms } from '../cloudShadow';
 import { cloudNoise, releaseCloudNoise } from './noise';
 
 /** The slab, metres (three.js y). */
@@ -58,6 +58,8 @@ export const MEDIUM_STEPS = 24;
 export const HIGH_STEPS = 36;
 /** Wind speed of the cloud shapes, metres per second. */
 export const DRIFT = 6;
+/** The wind offset's wrap: the least common multiple of the noise scales (7000, 2600, 1100, 300, 240 m). */
+export const WIND_PERIOD = 6006000;
 
 /** Per quality mode (1 Low, 2 Medium, 3 High): the target's share of the frame's width, march steps, light steps, detail. */
 export const MODES = {
@@ -182,6 +184,8 @@ void main() {
   // nothing near or below the horizon: the painting's horizon stays (and those pixels cost nothing)
   float up = smoothstep(0.02, 0.14, dir.y);
   if (up <= 0.0) { fragColor = vec4(0.0); return; }
+  // a camera above the clouds (the free camera; flight stops at 200 m) looks up into clear sky: no march behind it (B32)
+  if (uCam.y >= (uSteps == 0 ? SHEET_Y : TOP)) { fragColor = vec4(0.0); return; }
   float cosT = dot(dir, uSunDir);
   float phase = mix(hg(cosT, 0.55), hg(cosT, -0.2), 0.35) * 12.566;
   vec3 ambTop = (uAmb * 0.6 + uFog * 0.5) * 1.15;
@@ -213,7 +217,7 @@ void main() {
     col = (uSunCol * lit * phase * 0.55 + mix(ambBottom, ambTop, 0.7) * (1.0 - 0.25 * d)) * a;
     trans = 1.0 - a;
   } else {
-    float t0 = (BASE - uCam.y) / dir.y;
+    float t0 = max((BASE - uCam.y) / dir.y, 0.0); // (inside the slab: from the camera)
     float t1 = (TOP - uCam.y) / dir.y;
     tFirst = t0;
     float len = min(t1 - t0, 2600.0);
@@ -289,13 +293,16 @@ uniform float uBlur;
 layout(location = 0) out highp vec4 fragColor;
 void main() {
   vec2 uv = gl_FragCoord.xy / uSize;
-  // four bilinear taps half a cloud texel apart: a soft upscale that hides the raymarch's grain
-  if (uBlur < 0.5) { fragColor = texture(uClouds, uv); return; }
-  vec4 c = texture(uClouds, uv + vec2(-0.5, -0.5) * uTexel)
+  vec4 c;
+  // Low: four bilinear taps half a cloud texel apart, a soft upscale of its sheet (Medium / High: their history smooths the grain)
+  if (uBlur < 0.5) c = texture(uClouds, uv);
+  else c = (texture(uClouds, uv + vec2(-0.5, -0.5) * uTexel)
          + texture(uClouds, uv + vec2(0.5, -0.5) * uTexel)
          + texture(uClouds, uv + vec2(-0.5, 0.5) * uTexel)
-         + texture(uClouds, uv + vec2(0.5, 0.5) * uTexel);
-  fragColor = c * 0.25;
+         + texture(uClouds, uv + vec2(0.5, 0.5) * uTexel)) * 0.25;
+  // nothing there (below the horizon, clear sky): no blend at all (B36)
+  if (c.a < 1.0 / 512.0) discard;
+  fragColor = c;
 }
 `;
 
@@ -386,10 +393,14 @@ class SkyClouds {
     return { cloud: this.cloudScene, composite: this.compositeScene };
   }
 
-  render(ctx: PassContext, _weather: string, layers: readonly SkyLayer[]): void {
+  /** Whether `render` ran this frame (the frame's end turns the cloud shadows off when it did not: indoors, a continent's sky). */
+  ran = false;
+
+  render(ctx: PassContext, layers: readonly SkyLayer[]): void {
     const o = oursGraphics().effective();
     const mode = o.skyClouds;
     this.drawn = false;
+    this.ran = true;
     this.mode = mode;
     cloudShadowUniforms.uOursCloudShadow.value = 0; // set again below while clouds are drawn
     const dir = ctx.env.dirThree;
@@ -431,8 +442,10 @@ class SkyClouds {
     // the weather's channels (weather/state.ts): the wind drives the clouds faster
     const ch = weatherChannels();
     const drift = DRIFT * (1 + 2 * ch.wind);
-    this.wind.x = (this.wind.x + wd[0] * drift * dt) % 140000;
-    this.wind.y = (this.wind.y + wd[1] * drift * dt) % 140000;
+    // wrapped at a common multiple of every noise scale the clouds and their shadows read (7000, 2600, 1100, 300, 240 m): a wrap
+    // shows the same pattern (it jumped to a new one, B31); float32 keeps ~0.5 m there, far below a texel of the 240 m tile
+    this.wind.x = (this.wind.x + wd[0] * drift * dt) % WIND_PERIOD;
+    this.wind.y = (this.wind.y + wd[1] * drift * dt) % WIND_PERIOD;
     const cam = ctx.camera.camera;
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     const u = cloudUniforms;
@@ -482,7 +495,7 @@ class SkyClouds {
     cs.uOursCloudCover.value = u.uCoverage.value + u.uTune.value.x;
     cs.uOursCloudSunDir.value.copy(u.uSunDir.value);
 
-    // the history: only for the raymarch (Low has no grain), not after a jump (teleport) or a wind wrap
+    // the history: only for the raymarch (Low has no grain), not after a jump (teleport) or a wind wrap (once in ~11 days of play)
     const dw = u.uWindDelta.value.subVectors(this.wind, this.prevWind);
     if (u.uCam.value.distanceTo(this.prevCam) > 40 || dw.length() > 50) this.histValid = false;
     const cur = this.targets[this.flip];
@@ -522,26 +535,50 @@ const clouds = new SkyClouds();
 /** `render/sky/Sky.ts`, its sky pass (ours: line): our clouds over the painted sky, when "Sky clouds" is on (outdoor skies only). */
 export function oursSkyClouds(
   ctx: PassContext,
-  weather: string,
+  _weather: string,
   continentSky: boolean,
   layers: readonly SkyLayer[],
 ): void {
   makePendingStrips(ctx.device.renderer); // the "Sky backdrop" gradients asked for this frame (backdrop.ts)
   lastLayers = layers;
-  if (continentSky) {
-    clouds.drawn = false;
-    return; // a continent with its own sky (an override) keeps it as it is
-  }
+  continentNow = continentSky;
+  if (continentSky) return; // a continent with its own sky (an override) keeps it as it is (the frame's end tidies up, B30)
   renderNightSky(ctx, layers); // "Night sky: Ours" under the clouds (nightSky.ts)
-  clouds.render(ctx, weather, layers);
-  // the noise volume is shared with the night sky: released only when neither uses it (else it would be made again every frame)
-  const o = oursGraphics().effective();
-  if ((o.skyClouds) < 1 && o.nightSky !== 1) releaseCloudNoise();
+  clouds.render(ctx, layers);
+  releaseNoiseIfUnused();
 }
 
-/** `render/sky/Sky.ts` (ours: line): the share of upstream's cloud dome that stays (none under our clouds: they would double). */
+/** The noise volume is shared with the night sky: released only when neither uses it (else it would be made again every frame). */
+function releaseNoiseIfUnused(): void {
+  const o = oursGraphics().effective();
+  if (o.skyClouds < 1 && o.nightSky !== 1) {
+    releaseCloudNoise();
+    cloudShadowOff(true);
+  }
+}
+
+let continentNow = false;
+
+/**
+ * Our post stage, once a frame after everything is drawn (post.ts): when our clouds did not run this frame (indoors: upstream's sky pass
+ * returns before them; a continent's own sky) the cloud shadows go off, the probe says not drawn, and switched-off targets go (B30).
+ */
+export function skyCloudsFrameEnd(): void {
+  if (!clouds.ran) {
+    cloudShadowOff();
+    clouds.drawn = false;
+    if (oursGraphics().effective().skyClouds < 1) {
+      clouds.release();
+      releaseNoiseIfUnused();
+    }
+  }
+  clouds.ran = false;
+}
+
+/** `render/sky/Sky.ts` (ours: line): the share of upstream's cloud dome that stays (none under our clouds: they would double; all of it
+ * where a continent's own sky keeps ours off, B32). */
 export function oursDomeShare(): number {
-  return (oursGraphics().effective().skyClouds) > 0 ? 0 : 1;
+  return oursGraphics().effective().skyClouds > 0 && !continentNow ? 0 : 1;
 }
 
 /** Probe. */

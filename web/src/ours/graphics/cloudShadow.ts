@@ -25,6 +25,13 @@ export const cloudShadowUniforms = {
   uOursCloudSunDir: { value: new Vector3(0, 1, 0) },
 };
 
+/** No cloud shadows (no clouds drawn this frame: off, indoors, a continent's own sky, B30); `noiseGone`: the noise volume was released,
+ * so the stand-in goes back in (a disposed texture stayed bound to every model and terrain material, B32). */
+export function cloudShadowOff(noiseGone = false): void {
+  cloudShadowUniforms.uOursCloudShadow.value = 0;
+  if (noiseGone) cloudShadowUniforms.uOursCloudNoise.value = dummy;
+}
+
 /** The shadow's strength: a thick cloud takes this much of the direct light. */
 export const CLOUD_SHADOW_STRENGTH = 0.9;
 
