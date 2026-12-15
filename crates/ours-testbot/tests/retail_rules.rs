@@ -602,9 +602,7 @@ fn helena_init(res: PathBuf, account: &str, name: &str) -> Vec<String> {
         .received
         .iter()
         .find_map(|m| match &m.msg {
-            Some(pb::server_msg::Msg::SpawnNpc(s)) if m.obj_id == npc => {
-                s.obj.as_ref()?.pos.clone()
-            }
+            Some(pb::server_msg::Msg::SpawnNpc(s)) if m.obj_id == npc => s.obj.as_ref()?.pos,
             _ => None,
         })
         .unwrap();
