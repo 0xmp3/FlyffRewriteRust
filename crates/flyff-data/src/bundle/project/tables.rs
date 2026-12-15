@@ -71,6 +71,7 @@ pub fn project_tables(src: &Sources<'_>) -> Result<TablesBundle, BundleError> {
     let e = &g.exp;
     let pk = &g.pk;
     Ok(TablesBundle {
+        creation: Some(creation_ranges(g)), // ours: VS19 port
         jobs,
         job_items,
         constants: SkillPointCosts {
@@ -158,4 +159,24 @@ pub fn project_tables(src: &Sources<'_>) -> Result<TablesBundle, BundleError> {
             })
             .collect(),
     })
+}
+
+// ours: the VS19 port.
+
+/// The character-creation ranges of the loaded `defineNeuz.h` (`MAX_BASE_HAIR`, `MAX_DEFAULT_HEAD`), each
+/// falling back to the compiled (VS22) value when missing or outside `1..=` it. The server's own check is
+/// `flyff_rules::appearance::CreationLimits::from_defines` (same rule).
+fn creation_ranges(g: &crate::GameData) -> crate::bundle::types::CreationRanges {
+    use flyff_common::defs::neuz::{MAX_BASE_HAIR, MAX_DEFAULT_HEAD};
+    let pick = |name: &str, compiled: u32| {
+        g.defines
+            .get(name)
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| (1..=compiled).contains(v))
+            .unwrap_or(compiled)
+    };
+    crate::bundle::types::CreationRanges {
+        hair: pick("MAX_BASE_HAIR", MAX_BASE_HAIR),
+        head: pick("MAX_DEFAULT_HEAD", MAX_DEFAULT_HEAD),
+    }
 }

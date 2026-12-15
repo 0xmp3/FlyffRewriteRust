@@ -239,6 +239,14 @@ export interface CoupleSection {
   skill_levels: [number, number[]][];
 }
 
+/** ours: hair meshes `0..hair` and head meshes `0..head` at character creation. */
+export interface CreationRanges {
+  /** `MAX_BASE_HAIR`. */
+  hair: number;
+  /** `MAX_DEFAULT_HEAD`. */
+  head: number;
+}
+
 /** One row of `propCtrl.txt`. */
 export interface CtrlProp {
   /** t2: `CK1_*` (chest, trigger, guild house, housing, ...). */
@@ -1798,6 +1806,11 @@ export interface TablesBundle {
   constants: SkillPointCosts;
   /** The couple tables. */
   couple: CoupleSection;
+  /**
+   * ours: the character-creation ranges of the loaded data (`MAX_BASE_HAIR`, `MAX_DEFAULT_HEAD`; retail V15
+   * 5 / 5, VS22 10 / 11). Older bundles lack it (the client then uses VS22's).
+   */
+  creation: CreationRanges | null;
   /** The emote icons (`propMotion.txt`). */
   emotes: MotionProp[];
   /** The experience tables. */

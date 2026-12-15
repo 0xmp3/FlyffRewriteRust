@@ -4,7 +4,7 @@
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::float_cmp)]
 
-use ours_testbot::get_json;
+use ours_testbot::{Bot, get_json};
 use ours_testkit::{TestServer, TestServerOptions, require_both_resources};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -227,4 +227,82 @@ fn theme_atlases_resolve_flat_on_both() {
         get22("theme/texdialogbox.inc"),
         Some("theme/texdialogbox.bmp")
     );
+}
+
+/// Sends a `CreatePlayer` with `hair` / `head`; `true` when the character list then shows it.
+fn create_with(
+    bot: &mut Bot,
+    server: &TestServer,
+    slot: u32,
+    name: &str,
+    hair: u32,
+    head: u32,
+) -> bool {
+    bot.char_list = None;
+    bot.send(flyff_proto::pb::client_envelope::Msg::CreatePlayer(
+        flyff_proto::pb::CreatePlayer {
+            slot,
+            name: name.to_owned(),
+            skin_set: 0,
+            hair_mesh: hair,
+            sex: 1,
+            head_mesh: head,
+            bank_pin: "1234".to_owned(),
+        },
+    ))
+    .unwrap();
+    let want = name.to_owned();
+    bot.wait_until(server, 60, "the new character", |b| {
+        b.closed().is_some()
+            || b.char_list
+                .as_ref()
+                .is_some_and(|c| c.slots.iter().any(|s| s.name == want))
+    })
+    .is_ok()
+        && bot.closed().is_none()
+}
+
+/// Plan 1.4: character creation takes `MAX_BASE_HAIR` / `MAX_DEFAULT_HEAD` from the loaded `defineNeuz.h`
+/// (VS19 5 / 5, VS22 10 / 11): the client's `tables.creation` and the lobby's check.
+#[test]
+fn creation_ranges_come_from_the_data() {
+    let (vs19, vs22) = require_both_resources!();
+    let server = start(vs19);
+    let tables = bundle(&server, "tables");
+    assert_eq!(tables["data"]["creation"]["hair"], 5);
+    assert_eq!(tables["data"]["creation"]["head"], 5);
+    let mut bot = Bot::connect(&server, "nineteena").unwrap();
+    assert!(
+        !create_with(&mut bot, &server, 0, "HairSix", 5, 0),
+        "VS19: hair 5 refused"
+    );
+    let mut bot = Bot::connect(&server, "nineteenb").unwrap();
+    assert!(
+        !create_with(&mut bot, &server, 0, "HeadSix", 0, 5),
+        "VS19: head 5 refused"
+    );
+    let mut bot = Bot::connect(&server, "nineteenc").unwrap();
+    assert!(
+        create_with(&mut bot, &server, 0, "HairFive", 4, 4),
+        "VS19: hair 4, head 4 allowed"
+    );
+    drop(bot);
+    assert_eq!(server.shutdown(), 0);
+
+    let server = start(vs22);
+    let tables = bundle(&server, "tables");
+    assert_eq!(tables["data"]["creation"]["hair"], 10);
+    assert_eq!(tables["data"]["creation"]["head"], 11);
+    let mut bot = Bot::connect(&server, "twentytwoa").unwrap();
+    assert!(
+        create_with(&mut bot, &server, 0, "HairTen", 9, 10),
+        "VS22: hair 9, head 10 allowed"
+    );
+    let mut bot = Bot::connect(&server, "twentytwob").unwrap();
+    assert!(
+        !create_with(&mut bot, &server, 1, "HairEleven", 10, 0),
+        "VS22: hair 10 refused"
+    );
+    drop(bot);
+    assert_eq!(server.shutdown(), 0);
 }

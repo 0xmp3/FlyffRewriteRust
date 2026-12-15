@@ -45,13 +45,67 @@ pub fn validate_appearance(
     head_mesh: impl Into<u32>,
     skin_set: impl Into<u32>,
 ) -> Result<(), AppearanceError> {
+    validate_appearance_limits(
+        sex,
+        hair_mesh,
+        head_mesh,
+        skin_set,
+        CreationLimits::default(),
+    ) // ours: the limits as data (VS19 port)
+}
+
+/// ours: the character-creation ranges of the loaded data: `MAX_BASE_HAIR` and `MAX_DEFAULT_HEAD` of
+/// `defineNeuz.h` (retail V15 (VS19) 5 / 5, VS22 10 / 11). The default is the compiled VS22 pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreationLimits {
+    /// `MAX_BASE_HAIR`: hair meshes `0..hair`.
+    pub hair: u32,
+    /// `MAX_DEFAULT_HEAD`: head meshes `0..head`.
+    pub head: u32,
+}
+
+impl Default for CreationLimits {
+    fn default() -> Self {
+        Self {
+            hair: MAX_BASE_HAIR,
+            head: MAX_DEFAULT_HEAD,
+        }
+    }
+}
+
+impl CreationLimits {
+    /// From the loaded defines (`get("MAX_BASE_HAIR")`), each falling back to the compiled value when the
+    /// data lacks it or has a value outside `1..=` the compiled one (the client has models up to that).
+    pub fn from_defines(get: impl Fn(&str) -> Option<i32>) -> Self {
+        let d = Self::default();
+        let pick = |name: &str, compiled: u32| {
+            get(name)
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|v| (1..=compiled).contains(v))
+                .unwrap_or(compiled)
+        };
+        Self {
+            hair: pick("MAX_BASE_HAIR", d.hair),
+            head: pick("MAX_DEFAULT_HEAD", d.head),
+        }
+    }
+}
+
+/// ours: [`validate_appearance`] against `limits` (the data's creation ranges, not the compiled VS22 ones).
+pub fn validate_appearance_limits(
+    sex: impl Into<u32>,
+    hair_mesh: impl Into<u32>,
+    head_mesh: impl Into<u32>,
+    skin_set: impl Into<u32>,
+    limits: CreationLimits,
+) -> Result<(), AppearanceError> {
     if sex.into() > 1 {
         return Err(AppearanceError::Sex);
     }
-    if hair_mesh.into() >= MAX_BASE_HAIR {
+    if hair_mesh.into() >= limits.hair {
         return Err(AppearanceError::HairMesh);
     }
-    if head_mesh.into() >= MAX_DEFAULT_HEAD {
+    if head_mesh.into() >= limits.head {
         return Err(AppearanceError::HeadMesh);
     }
     if skin_set.into() != SKINSET_01 {

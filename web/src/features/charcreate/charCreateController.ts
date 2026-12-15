@@ -34,7 +34,8 @@ import { derivedView, localState } from '../common/view';
 
 const noEquipment = (): ReturnType<typeof starterEquipment> => new Map();
 
-/** `MAX_BASE_HAIR`, `MAX_DEFAULT_HEAD` (`defineNeuz.h:1134-1137`): hair meshes 0..9, head meshes 0..10. */
+/** `MAX_BASE_HAIR`, `MAX_DEFAULT_HEAD` (`defineNeuz.h:1134-1137`): hair meshes 0..9, head meshes 0..10. ours: the
+ * fallback when the data bundle has no `creation` ranges. */
 export const HAIR_MESHES = 10;
 export const HEAD_MESHES = 11;
 /** `SEX_FEMALE`: the initial sex of the window. */
@@ -68,6 +69,10 @@ export function createCharCreateController(
   const partsOf = (id: number): number | undefined => ctx.data?.item(id)?.parts;
 
   let subject: { sig: string; value: MoverVisualState } | null = null;
+  // ours: the creation ranges of the loaded data (`tables.creation`: retail V15 5 / 5, VS22 10 / 11); older bundles
+  // lack it and keep VS22's compiled counts (the VS19 port)
+  const hairMeshes = (): number => ctx.bundles.get('tables')?.creation?.hair ?? HAIR_MESHES;
+  const headMeshes = (): number => ctx.bundles.get('tables')?.creation?.head ?? HEAD_MESHES;
 
   const subjectNow = (): MoverVisualState => {
     const { sex, hairMesh, headMesh } = local.get();
@@ -182,10 +187,10 @@ export function createCharCreateController(
       local.set({ sex: sex === 0 ? 0 : 1 });
     },
     stepHair: (d) => {
-      local.set({ hairMesh: wrap(local.get().hairMesh + d, HAIR_MESHES) });
+      local.set({ hairMesh: wrap(local.get().hairMesh + d, hairMeshes()) });
     },
     stepHead: (d) => {
-      local.set({ headMesh: wrap(local.get().headMesh + d, HEAD_MESHES) });
+      local.set({ headMesh: wrap(local.get().headMesh + d, headMeshes()) });
     },
     ok,
     cancel: () => {
@@ -203,8 +208,8 @@ export function createCharCreateController(
       if (ui.wm.isOpen(APP_CREATE_CHAR)) return;
       local.set({
         sex: INITIAL_SEX,
-        hairMesh: random(HAIR_MESHES),
-        headMesh: random(HEAD_MESHES),
+        hairMesh: random(hairMeshes()),
+        headMesh: random(headMeshes()),
       });
       ui.wm.open(APP_CREATE_CHAR, () => new WndCreateChar(model, actions, previewPortOf(ctx)));
     },

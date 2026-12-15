@@ -15,7 +15,7 @@ use flyff_common::rt::{CloseReason, KickReason, reply_pair};
 use flyff_game::GameInput;
 use flyff_game::input::{CharOpError, CreateCharacterRequest};
 use flyff_proto::pb;
-use flyff_rules::appearance::validate_appearance;
+use flyff_rules::appearance::{CreationLimits, validate_appearance_limits}; // ours: data limits (VS19 port)
 use flyff_rules::names::validate_character_name;
 use flyff_rules::pin::validate_bank_pin;
 
@@ -82,7 +82,10 @@ impl Lobby {
             return refuse(s, lobby_error(code::DUPLICATE_SLOT, tid(TID_DIAG_0018)));
         }
         // 4: sex, hair, head and skin ranges
-        if validate_appearance(m.sex, m.hair_mesh, m.head_mesh, m.skin_set).is_err() {
+        // ours: the creation ranges of the loaded defineNeuz.h (retail 5 / 5, VS22 10 / 11)
+        let limits = CreationLimits::from_defines(|n| self.data.defines.get(n));
+        if validate_appearance_limits(m.sex, m.hair_mesh, m.head_mesh, m.skin_set, limits).is_err()
+        {
             return refuse(s, illegal_access());
         }
         // 5: the bank PIN (VR-083)
