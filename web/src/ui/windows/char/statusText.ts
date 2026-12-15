@@ -41,6 +41,12 @@ export function compactNumber(n: number): string {
   return separatorDots(n);
 }
 
+/** ours: retail's `wsprintf(buf, TID_GAME_WND_STATUS_PERCENT_POINT, n)` (`<%d>`); the bare number without the text. */
+export function pointText(template: string | undefined, n: number): string {
+  const v = String(Math.trunc(n));
+  return template?.includes('%d') ? template.replace('%d', v) : v;
+}
+
 /** `GetHitPointPercent()`: `n * 100 / max` in integer arithmetic (0 for an empty maximum). */
 export function percentOf(value: number, max: number): number {
   return max > 0 ? Math.trunc((value * 100) / max) : 0;
@@ -89,23 +95,26 @@ export function statusTexts(o: {
     { r: rects.mp, v: view.mp, m: view.mpMax },
     { r: rects.fp, v: view.fp, m: view.fpMax },
   ];
-  // ours: B82. Retail V15 draws the HP / MP / FP numbers in both display modes with no define around them
-  // (WndField.cpp `CWndStatus::OnDraw`); upstream drew them only with `features.improved_status`, so with the repack
-  // switch off the bars had no numbers. `view.improved` no longer gates them.
+  // ours: B82. Retail V15 draws the HP / MP / FP numbers in both display modes (VS19 WndField.cpp `CWndStatus::OnDraw`);
+  // the repack's `__IMPROVED_STATUS` replaced that block with its compact, dotted numbers (VS22 WndField.cpp), and
+  // upstream drew numbers only with the switch on. Off = retail's: mode 1 `<%d>` (the TID), mode 2 plain `%d`.
+  const num = (n: number): string => (view.improved ? compactNumber(n) : String(Math.trunc(n)));
+  const point = (n: number): string =>
+    view.improved ? compactNumber(n) : pointText(view.pointTemplate, n);
   {
     if (display === 1) {
       for (const l of lines) put(l.r.r - 90, l.r.t - gap, `${String(percentOf(l.v, l.m))}%`);
       for (const l of lines) {
-        const t = compactNumber(l.v);
+        const t = point(l.v);
         put(l.r.r - 17 - Math.trunc(t.length * 5.8), l.r.t - gap, t);
       }
     } else {
       for (const l of lines) {
-        const t = compactNumber(l.v);
+        const t = num(l.v);
         put(l.r.r - 82 - Math.trunc((t.length / 2) * digit), l.r.t - gap, t);
       }
       for (const l of lines) {
-        const t = compactNumber(l.m);
+        const t = num(l.m);
         put(l.r.r - 30 - Math.trunc((t.length / 2) * digit), l.r.t - gap, t);
       }
       const width = rects.hp.r - rects.hp.l;

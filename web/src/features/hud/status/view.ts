@@ -3,7 +3,10 @@
 
 import type { ClientContext } from '../../../app/context';
 import type { TextApi } from '../../../data';
-import { TID_GAME_WND_STATUS_PLAYER_INFORMATION } from '../../../gen/defs/text';
+import {
+  TID_GAME_WND_STATUS_PERCENT_POINT,
+  TID_GAME_WND_STATUS_PLAYER_INFORMATION,
+} from '../../../gen/defs/text';
 import type { StatusView } from '../../../ui/windows/char/ports';
 import type { SelfState } from '../../../stores/self';
 import { formatTid } from '../../common/text';
@@ -25,7 +28,13 @@ const NO_TEXTS: TextApi = { text: () => '', textColor: () => 0xff000000 };
 export function statusViewOf(
   s: SelfState,
   title: string,
-  f: { improved: boolean; expStop: boolean; removeBtExp: boolean; restPercent?: number },
+  f: {
+    improved: boolean;
+    expStop: boolean;
+    removeBtExp: boolean;
+    restPercent?: number;
+    pointTemplate?: string;
+  },
   subject?: unknown,
 ): StatusView {
   return {
@@ -42,6 +51,7 @@ export function statusViewOf(
     // the percent text of the rest bonus is drawn unless `features.remove_bt_exp` (`__REMOVE_BT_EXP`) is on
     restText: !f.removeBtExp,
     improved: f.improved,
+    ...(f.pointTemplate === undefined ? {} : { pointTemplate: f.pointTemplate }),
     expStopFeature: f.expStop,
     expStopped: (s.modeFlags & MODE_EXPUP_STOP) !== 0,
     ...(subject === undefined ? {} : { subject }),
@@ -72,6 +82,8 @@ export function createStatusView(ctx: ClientContext): ViewSource<StatusView> {
         expStop: f.exp_stop,
         removeBtExp: f.remove_bt_exp,
         restPercent: eventOf(ctx)?.store.getState().guildHouse.restPercent ?? 0,
+        // ours: retail's `<%d>` of display mode 1 (B82 follow-up)
+        pointTemplate: (ctx.data ?? NO_TEXTS).text(TID_GAME_WND_STATUS_PERCENT_POINT),
       },
       ctx.entities.self()?.visual,
     );

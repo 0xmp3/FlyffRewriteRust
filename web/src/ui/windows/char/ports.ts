@@ -155,6 +155,8 @@ export interface StatusView {
   readonly restText: boolean;
   /** `features.improved_status`. The HP/MP/FP numbers no longer depend on it (B82, `statusText.ts`: retail always draws them). */
   readonly improved: boolean;
+  /** ours: `TID_GAME_WND_STATUS_PERCENT_POINT` (`<%d>`), retail's value text of display mode 1 without `improved`. */
+  readonly pointTemplate?: string;
   /** `features.exp_stop`: the EXP stop button exists. */
   readonly expStopFeature: boolean;
   /** `selfStore.modeFlags & EXPUP_STOP`: the button shows its pressed frame. */
