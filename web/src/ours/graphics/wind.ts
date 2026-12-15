@@ -31,6 +31,7 @@ import {
   type BufferGeometry,
   type Material,
   type Object3D,
+  type ShaderMaterial,
 } from 'three';
 import { outdoorSky } from './nightDark';
 import { oursGraphics } from './store';
@@ -84,7 +85,7 @@ function swayUniform(material: Material): { value: Vector4 } | undefined {
 }
 
 function swayBefore(this: Object3D, ...args: unknown[]): void {
-  const material = args[4] as Material;
+  const material = args[4] as ShaderMaterial; // patched model materials (uniformsNeedUpdate)
   const u = swayUniform(material);
   const root = this.userData[ROOT] as Object3D | undefined;
   if (!u || !root) return;
@@ -94,7 +95,7 @@ function swayBefore(this: Object3D, ...args: unknown[]): void {
 }
 
 function swayAfter(this: Object3D, ...args: unknown[]): void {
-  const material = args[4] as Material;
+  const material = args[4] as ShaderMaterial; // patched model materials (uniformsNeedUpdate)
   const u = swayUniform(material);
   if (!u || u.value.x === 0) return;
   u.value.x = 0; // the material is shared: the next object drawn with it is still
