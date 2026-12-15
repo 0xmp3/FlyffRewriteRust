@@ -40,6 +40,8 @@ import { oursGraphics } from './store';
 const RADIUS = 4.5;
 /** Effects farther than this from the camera give no light. */
 const RANGE = 40;
+/** The last metres before RANGE over which an effect's light fades out. */
+const FADE = 10;
 /** Effect lights at most. */
 const MAX = 96;
 /** Lights within GROUP metres of each other (one mover's effects) share GROUP_BUDGET (in units of one full light). */
@@ -62,10 +64,14 @@ let sampler: {
   cam: OrthographicCamera;
   mat: RawShaderMaterial;
   rt: WebGLRenderTarget;
-  px: Uint8Array;
 } | null = null;
 
-function averageColour(r: WebGLRenderer, tex: Texture): TexLight | null {
+function averageColour(
+  r: WebGLRenderer,
+  tex: Texture,
+  key: string,
+  done: (light: TexLight | null) => void,
+): void {
   if (!sampler) {
     const mat = new RawShaderMaterial({
       glslVersion: GLSL3,
@@ -96,7 +102,6 @@ void main() { o = texture(uTex, gl_FragCoord.xy / ${SAMPLE.toFixed(1)}); }`,
         depthBuffer: false,
         generateMipmaps: false,
       }),
-      px: new Uint8Array(SAMPLE * SAMPLE * 4),
     };
   }
   const u = sampler.mat.uniforms['uTex'];
@@ -104,13 +109,29 @@ void main() { o = texture(uTex, gl_FragCoord.xy / ${SAMPLE.toFixed(1)}); }`,
   const prev = r.getRenderTarget();
   r.setRenderTarget(sampler.rt);
   r.render(sampler.scene, sampler.cam);
-  r.readRenderTargetPixels(sampler.rt, 0, 0, SAMPLE, SAMPLE, sampler.px);
+  // read back without waiting (review batch 3: a plain readPixels in the shadow pass stalled the frame on the GPU at the first sight
+  // of each effect, a hitch as combat starts): copied into a pixel buffer now, fetched once the GPU is past it, a frame or two later.
+  // The target can be drawn again at once (the copy is already queued)
+  pending.add(key);
+  r.readRenderTargetPixelsAsync(sampler.rt, 0, 0, SAMPLE, SAMPLE, new Uint8Array(SAMPLE * SAMPLE * 4))
+    .then((px) => {
+      done(colourOf(px as Uint8Array));
+    })
+    .catch(() => {
+      done(null);
+    })
+    .finally(() => pending.delete(key));
   r.setRenderTarget(prev);
+}
+
+/** Effect textures whose colour is being read back (`t:<id>` / `b:<path>`). */
+const pending = new Set<string>();
+
+function colourOf(px: Uint8Array): TexLight | null {
   let sr = 0;
   let sg = 0;
   let sb = 0;
   let sw = 0;
-  const px = sampler.px;
   for (let i = 0; i < px.length; i += 4) {
     const cr = (px[i] ?? 0) / 255;
     const cg = (px[i + 1] ?? 0) / 255;
@@ -275,14 +296,17 @@ export function effectLights(camera: Vector3): FrameLight[] {
     if (item.kind !== 'quads') continue;
     const run = item as QuadRunLike;
     if (skipTex.has(run.tex)) continue;
-    let tl = texLights.get(run.tex);
+    const tl = texLights.get(run.tex);
     if (tl === undefined) {
-      if (reads <= 0) continue;
+      // not read yet: start the read (its light joins once it is back)
+      const key = `t:${String(run.tex)}`;
+      if (reads <= 0 || pending.has(key)) continue;
       const tex = sys.deps.textures.textureOf(run.tex);
       if (!tex) continue;
       reads--;
-      tl = averageColour(renderer, tex);
-      texLights.set(run.tex, tl);
+      const id = run.tex;
+      averageColour(renderer, tex, key, (l) => texLights.set(id, l));
+      continue;
     }
     if (!tl) continue;
     for (let i = run.start; i < run.start + run.count; i++) {
@@ -301,14 +325,16 @@ export function effectLights(camera: Vector3): FrameLight[] {
   const parts = partsFx() as PartsLike | null;
   for (const g of parts?.groups.values() ?? []) {
     if (g.quads === 0) continue;
-    let tl = beamLights.get(g.path);
+    const tl = beamLights.get(g.path);
     if (tl === undefined) {
-      if (reads <= 0) continue;
+      const key = `b:${g.path}`;
+      if (reads <= 0 || pending.has(key)) continue;
       const tex = parts?.deps.textureOf(g.path);
       if (!tex) continue;
       reads--;
-      tl = averageColour(renderer, tex);
-      beamLights.set(g.path, tl);
+      const path = g.path;
+      averageColour(renderer, tex, key, (l) => beamLights.set(path, l));
+      continue;
     }
     if (!tl) continue;
     for (let i = 0; i < g.quads; i++) {
@@ -345,6 +371,11 @@ export function effectLights(camera: Vector3): FrameLight[] {
       if (Math.hypot(o.x / o.w - cx, o.y / o.w - cy, o.z / o.w - cz) < GROUP) near += ks[j] ?? 0;
     });
     if (near > GROUP_BUDGET) k *= GROUP_BUDGET / near;
+    // gone smoothly by RANGE metres from the camera, in a circle (review batch 3: a square box with a hard cut; the box test above
+    // stays as the cheap first cull)
+    const u = Math.min(1, Math.max(0, (Math.hypot(cx - camera.x, cz - camera.z) - (RANGE - FADE)) / FADE));
+    k *= 1 - u * u * (3 - 2 * u);
+    if (k <= 0) return;
     const peak = Math.max(c.r, c.g, c.b) || 1;
     out.push({
       x: cx,
@@ -356,10 +387,8 @@ export function effectLights(camera: Vector3): FrameLight[] {
       b: (c.b / peak) * s * k,
     });
   });
-  out.sort(
-    (a, b) =>
-      Math.hypot(a.x - camera.x, a.z - camera.z) - Math.hypot(b.x - camera.x, b.z - camera.z),
-  );
+  const d2 = (l: FrameLight): number => (l.x - camera.x) ** 2 + (l.z - camera.z) ** 2;
+  if (out.length > MAX) out.sort((a, b) => d2(a) - d2(b)); // only when some must go (pointLights takes them in any order)
   out.length = Math.min(out.length, MAX);
   return out;
 }
