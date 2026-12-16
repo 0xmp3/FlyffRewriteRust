@@ -12,7 +12,7 @@ use crate::verbs::{Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::client_envelope::Msg as Out;
 use flyff_proto::pb::server_msg::Msg;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// Ticks a request that answers nothing on success waits for a refusal.
 const QUIET: u32 = 6;
