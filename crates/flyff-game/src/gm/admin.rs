@@ -85,7 +85,18 @@ pub fn run_admin_line(
     if outcome == DispatchOutcome::NotACommand {
         out.text(UNKNOWN_COMMAND);
     }
-    AdminOutput::Lines(out.render(&ctx.data.texts))
+    let lines = out.render(&ctx.data.texts);
+    // ours: a line that did not run (unknown, denied, usage, refused ...) is an error, not plain lines, so the console
+    // says `ok: false` and the in-process actor sees it (Documents\Flyff\BUGS.md B89)
+    if outcome == DispatchOutcome::NotACommand || out.ours_failed.is_some() {
+        let why = out.ours_failed.unwrap_or("unknown");
+        return AdminOutput::Error(if lines.is_empty() {
+            why.to_owned()
+        } else {
+            lines.join("\n")
+        });
+    }
+    AdminOutput::Lines(lines)
 }
 
 /// Stores `authority` on the live avatars `targets` (the stored value of the session and of the player state, the

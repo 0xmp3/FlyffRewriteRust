@@ -108,6 +108,10 @@ impl OutLine {
 pub struct CmdOutput {
     /// In order.
     pub lines: Vec<OutLine>,
+    /// ours: why a dispatched command did not run as asked (`usage`, `refused`, `not_found`, `offline`, `error`,
+    /// `client`, `unavailable`); `None` when it ran. `run_admin_line` answers such a line as an error, so the admin
+    /// console and the in-process actor see the failure (Documents\Flyff\BUGS.md B89).
+    pub ours_failed: Option<&'static str>,
 }
 
 impl CmdOutput {

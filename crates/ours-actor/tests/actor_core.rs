@@ -91,6 +91,10 @@ fn run_chain(a: &mut Actor<'_>, chain: &[Step]) {
         let q = must(a.define(step.quest));
         let npc = travel::npc_of(&must(travel::to_npc(a, step.giver)));
         let r = must(npc::quest(a, npc, q, |s| s.is_some()));
+        eprintln!(
+            "{} accepted at {}: path {}, quests {:?}",
+            step.quest, step.giver, r.settled.data["path"], r.diff.quests
+        );
         assert!(
             r.settled.done(),
             "{}: not accepted at {}: {}",
@@ -100,6 +104,11 @@ fn run_chain(a: &mut Actor<'_>, chain: &[Step]) {
         );
         for &(mover, n) in step.kills {
             let r = must(combat::hunt(a, mover, n));
+            eprintln!(
+                "  killed {n} {mover} with real swings: {} ({:?})",
+                r.settled.data["killed"],
+                r.diff.value("exp_permille")
+            );
             assert!(r.settled.done(), "{}: {}", step.quest, r.to_json());
         }
         for &(item, n) in step.items {
@@ -118,7 +127,16 @@ fn run_chain(a: &mut Actor<'_>, chain: &[Step]) {
             step.ender,
             r.to_json()
         );
-        eprintln!("{} done (tick {})", step.quest, a.now());
+        eprintln!(
+            "{} completed at {}: path {}, quests {:?}, items {:?}, values {:?} (tick {})",
+            step.quest,
+            step.ender,
+            r.settled.data["path"],
+            r.diff.quests,
+            r.diff.items,
+            r.diff.values,
+            a.now()
+        );
     }
 }
 
@@ -195,6 +213,11 @@ fn verbs_by_name() {
     // a GM line that did not run is a failure, not "ran"
     let e = gm::line(&mut a, "/nosuchcommand").unwrap_err();
     assert!(e.why.contains("Unknown command"), "{e}");
+    // a usage error, and a handler's free-text refusal (B89: these used to come back as plain lines)
+    let e = gm::line(&mut a, "/shutdown").unwrap_err();
+    assert!(e.why.contains("Usage: /shutdown"), "{e}");
+    let e = gm::line(&mut a, "/shutdown cancel").unwrap_err();
+    assert!(e.why.contains("no shutdown is running"), "{e}");
     // an unknown verb says what exists
     let e = reg.call(&mut a, "fly.moon", &json!({})).unwrap_err();
     assert!(e.why.contains("travel.npc"), "{e}");

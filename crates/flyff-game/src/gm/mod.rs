@@ -422,6 +422,7 @@ pub fn dispatch_line(
             return DispatchOutcome::NotACommand;
         }
         cx.out.text("client-side command");
+        cx.out.ours_failed = Some("client"); // ours: B89
         return DispatchOutcome::Handled;
     }
     // 4. dropped, inactive or deferred rows
@@ -431,6 +432,7 @@ pub fn dispatch_line(
             return DispatchOutcome::NotACommand;
         }
         cx.out.text(format!("{}: not available ({r})", spec.name));
+        cx.out.ours_failed = Some("unavailable"); // ours: B89
         return DispatchOutcome::Handled;
     }
     // 6. the authority gate (VR-073); items bypass it for the whitelist when `fidelity.item_gm_commands`
@@ -446,6 +448,7 @@ pub fn dispatch_line(
         cx.out
             .text("this command needs a character: use 'as <name> ...'");
         audit::command(cx, spec, line, "refused", None);
+        cx.out.ours_failed = Some("refused"); // ours: B89
         return DispatchOutcome::Handled;
     }
     // 7. run
@@ -490,6 +493,9 @@ pub fn dispatch_line(
         }
     };
     audit::command(cx, spec, line, res, target.as_deref());
+    if res != "ok" {
+        cx.out.ours_failed = Some(res); // ours: B89
+    }
     DispatchOutcome::Handled
 }
 

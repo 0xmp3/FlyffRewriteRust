@@ -357,12 +357,8 @@ impl<'h> Actor<'h> {
             .send(input)
             .map_err(|_| self.failure("gm", "the game thread is gone".to_owned()))?;
         match self.await_query(&rx)? {
-            // upstream answers `Lines` for every outcome (`gm/admin.rs` `run_admin_line`): its fixed failure texts
-            // are recognised here; a handler's free-text refusal (`CmdError::Refused`) is not (B89)
-            AdminOutput::Lines(l) => match l.iter().find(|t| gm_failure_text(t)) {
-                Some(t) => Err(self.failure("gm", format!("{line}: {t}"))),
-                None => Ok(l),
-            },
+            // a line that did not run comes back as `Error` (the B89 hook in `gm/admin.rs`)
+            AdminOutput::Lines(l) => Ok(l),
             AdminOutput::Error(e) => Err(self.failure("gm", format!("{line}: {e}"))),
             AdminOutput::Failed(f) => Err(self.failure("gm", format!("{line}: {f:?}"))),
             other => Ok(vec![format!("{other:?}")]),
@@ -464,17 +460,6 @@ impl<'h> Actor<'h> {
         rx.try_recv()
             .map_err(|e| self.failure("query", format!("no answer: {e:?}")))
     }
-}
-
-/// `true` for the texts upstream's GM dispatch writes when a line did not run (`flyff-game/src/gm/mod.rs`
-/// `dispatch_line`: unknown or denied, usage, client-side, not available, no character, internal error).
-fn gm_failure_text(t: &str) -> bool {
-    t == flyff_game::gm::UNKNOWN_COMMAND
-        || t.starts_with("Usage: /")
-        || t == "client-side command"
-        || t.contains(": not available (")
-        || t.starts_with("this command needs a character")
-        || t == "internal error"
 }
 
 /// Sends `input` and ticks until its reply arrives (no actor yet).
