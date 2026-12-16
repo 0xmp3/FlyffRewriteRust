@@ -18,6 +18,7 @@ flyff-data = { workspace = true }
 flyff-db = { workspace = true }
 flyff-game = { workspace = true }
 flyff-proto = { workspace = true }
+flyff-sim = { workspace = true }
 ours-presets = { path = "../ours-presets" }
 parking_lot = { workspace = true }
 prost = { workspace = true }

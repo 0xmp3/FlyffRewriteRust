@@ -7,8 +7,12 @@
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
 use crate::verbs::{Arg, Kind, Registry, Verb, args};
+use flyff_common::math::Vec3;
+use flyff_game::admin::map::EntityKind;
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
+use flyff_sim::mover::SimMoverParams;
+use flyff_sim::types::MoverKind;
 use serde_json::{Value, json};
 
 /// Sim frames per tick (60 Hz frames, 15 Hz ticks).
@@ -111,7 +115,21 @@ pub fn walk_to(a: &mut Actor<'_>, x: f32, z: f32) -> Result<Report, Failure> {
     })
 }
 
-/// Walks to object `target` (`SetDestObjReq`, stop distance `range`) and settles once within `range` + 1.
+/// The body radius upstream's range rule gives a player: players keep the default box of
+/// `SimMoverParams::default_for` (only prop movers get their model's bounds, `movement/pipeline.rs` `init_mover`).
+fn player_radius() -> f32 {
+    let p = SimMoverParams::default_for(MoverKind::Player);
+    flyff_sim::bounds::radius(&p.bounds, p.scale)
+}
+
+/// Walks to object `target` (`SetDestObjReq`, stop distance `range`) and settles where the server stops it.
+///
+/// The server's own rule (`IsRangeObj`, `flyff_sim::bounds::is_range_obj`): the walker stops once the 3-D distance
+/// is below `range` (0 counts as 1) + 0.8 x both bodies' radii; a retail follow then keeps tracking the target. For
+/// a player target both radii are known (the default player box: two players stop at `range` + ~1.01), so arrival
+/// is that rule exactly. Monsters and NPCs take their radius from model bounds the actor cannot read: for them the
+/// walker standing still is taken as the server's arrival, and the answer gives the distance (an obstacle stops a
+/// walker too; it looks the same).
 /// Upstream drops a request for the target already followed (`__TRAFIC_1222`): following the same target again
 /// while still following it is silent and ends as "stopped".
 pub fn follow(a: &mut Actor<'_>, target: u32, range: f32) -> Result<Report, Failure> {
@@ -125,19 +143,40 @@ pub fn follow(a: &mut Actor<'_>, target: u32, range: f32) -> Result<Report, Fail
             start: Some(st),
         }))?;
         let t = a.inspect_object(target)?;
+        let is_player = t.kind == EntityKind::Player;
         let goal = [t.x, t.y, t.z];
         let max = (dist_xz(from, goal) * 2.0) as u32 + 30;
+        let r = player_radius();
+        let v = |p: [f32; 3]| Vec3::new(p[0], p[1], p[2]);
         let (outcome, ticks, at) = track(a, max, |a, p| {
+            if !is_player {
+                return Ok(false);
+            }
             let t = a.inspect_object(target)?;
-            Ok(dist_xz(p, [t.x, t.y, t.z]) <= range + 1.0)
+            Ok(flyff_sim::bounds::is_range_obj(
+                v([t.x, t.y, t.z]),
+                r,
+                v(p),
+                r,
+                range,
+            ))
         })?;
-        if outcome != Outcome::Done("arrived".to_owned()) {
+        let t = a.inspect_object(target)?;
+        let dist = v([t.x, t.y, t.z]).distance(v(at));
+        let arrived = outcome == Outcome::Done("arrived".to_owned());
+        if !arrived && (is_player || outcome != Outcome::Idle) {
             return Err(a.failure(
                 "move.follow",
-                format!("stopped at {at:?} short of #{target} ({outcome:?})"),
+                format!("stopped at {at:?}, {dist:.2} from #{target} ({outcome:?})"),
             ));
         }
-        Ok(Settled::new(outcome, ticks, start).with(json!({"target": target, "to": at})))
+        let outcome = if arrived {
+            outcome
+        } else {
+            Outcome::Done("stopped near".to_owned())
+        };
+        Ok(Settled::new(outcome, ticks, start)
+            .with(json!({"target": target, "to": at, "distance": (dist * 100.0).round() / 100.0})))
     })
 }
 
