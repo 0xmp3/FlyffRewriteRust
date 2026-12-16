@@ -204,11 +204,14 @@ impl Registry {
         self.verbs.get(name)
     }
 
-    /// Runs verb `name` with `args` on `actor`, after checking the arguments.
+    /// Runs verb `name` with `args` on `actor`, after checking the arguments and taking in what arrived since the
+    /// last tick (a live actor between calls, or a second actor of a test: a verb that reads the log, such as
+    /// `party.accept` looking for the invite, must see it).
     pub fn call(&self, actor: &mut Actor<'_>, name: &str, args: &Value) -> Result<Report, Failure> {
         match self.verbs.get(name) {
             Some(v) => {
                 v.check(args).map_err(|e| actor.failure(name, e))?;
+                actor.drain()?;
                 (v.run)(actor, args)
             }
             None => Err(actor.failure(

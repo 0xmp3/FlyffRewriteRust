@@ -7,7 +7,7 @@ use crate::report::{Failure, Outcome, Report, Settled};
 use crate::sink::MemSink;
 use flyff_common::gm::Authority;
 use flyff_common::rt::reply::ReplyError;
-use flyff_common::rt::{LostCause, ReplyRx, reply_pair};
+use flyff_common::rt::{KickReason, ReplyRx, reply_pair};
 use flyff_common::time::UnixTime;
 use flyff_common::{AccountId, CharacterId, SessionId};
 use flyff_db::model::account::{CreatedVia, NewAccountRecord};
@@ -196,20 +196,19 @@ impl<'h> Actor<'h> {
         Err(a.failure("spawn", "no SpawnSelf after the join".to_owned()))
     }
 
-    /// Leaves the world the way a closed tab does (`GameInput::SessionLost`): the game saves and removes the avatar.
-    /// Settles on the sink being closed, or a few ticks. Also done (without waiting) when the actor is dropped.
+    /// Leaves the world at once: the game saves and removes the avatar (`GameInput::KickAccount` with
+    /// `KickReason::GmKick`, an immediate leave). Not a lost connection (`SessionLost`): outside a safe region that
+    /// leaves the avatar standing `gameplay.timewait_close_s` (retail's logout delay, kept for players; found
+    /// 2026-12-16 by the agent's leave test). Settles on the sink being closed, or a few ticks. Also done (without
+    /// waiting) when the actor is dropped.
     pub fn leave(&mut self) -> Result<(), Failure> {
         if self.left {
             return Ok(());
         }
         self.left = true;
-        let input = GameInput::SessionLost {
-            session: self.session,
-            cause: LostCause::PeerClosed,
-        };
         self.host
             .game()
-            .send(input)
+            .send(self.kick())
             .map_err(|_| self.failure("leave", "the game thread is gone".to_owned()))?;
         for _ in 0..5 {
             self.host
@@ -221,6 +220,15 @@ impl<'h> Actor<'h> {
         }
         let _ = self.sink.take();
         Ok(())
+    }
+
+    /// The immediate leave of [`Actor::leave`].
+    fn kick(&self) -> GameInput {
+        GameInput::KickAccount {
+            account: self.account,
+            reason: KickReason::GmKick,
+            reply: None,
+        }
     }
 
     /// The host.
@@ -600,10 +608,7 @@ impl Drop for Actor<'_> {
     /// A dropped actor leaves (best effort, no waiting): its avatar does not linger in the world.
     fn drop(&mut self) {
         if !self.left {
-            let _ = self.host.game().send(GameInput::SessionLost {
-                session: self.session,
-                cause: LostCause::PeerClosed,
-            });
+            let _ = self.host.game().send(self.kick());
         }
     }
 }
