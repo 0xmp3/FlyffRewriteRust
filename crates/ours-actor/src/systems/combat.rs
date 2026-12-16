@@ -16,6 +16,8 @@ const SWING_TICKS: u32 = 60;
 const MAX_SWINGS: u32 = 40;
 /// Most ticks GM-spawned monsters may take to show.
 const SPAWN_TICKS: u32 = 60;
+/// Most ticks a cast may take (casting time included).
+const CAST_TICKS: u32 = 90;
 
 fn dead(a: &Actor<'_>, target: u32, from: usize) -> bool {
     a.log[from..]
@@ -79,40 +81,52 @@ pub fn kill(a: &mut Actor<'_>, target: u32) -> Result<Report, Failure> {
     })
 }
 
-/// Spawns `count` monsters `mover` (a define: `MI_AIBATT1`) at the actor's feet with `/cn` and kills them all.
-pub fn hunt(a: &mut Actor<'_>, mover: &str, count: u32) -> Result<Report, Failure> {
+/// Spawns `count` monsters `mover` (a define: `MI_AIBATT1`; `aggressive` 0/1) at the actor's feet with `/cn` and
+/// returns their object ids and the ticks it took: only objects that were not in view before, each once (a
+/// monster of the same kind walking into view, or one leaving and coming back, is not ours twice). Setup, not a
+/// verb frame: call it inside one or before one.
+pub fn spawn(
+    a: &mut Actor<'_>,
+    mover: &str,
+    count: u32,
+    aggressive: bool,
+) -> Result<(Vec<u32>, u32), Failure> {
     let prop = a.define(mover)?;
+    let mark = a.log.len();
+    let before = a.in_view.clone();
+    a.gm(&format!("/cn {mover} {count} {}", u8::from(aggressive)))?;
+    let want = usize::try_from(count).unwrap_or(usize::MAX);
+    let spawned = |ev: &[crate::Event]| -> Vec<u32> {
+        let mut ids: Vec<u32> = Vec::new();
+        for e in ev {
+            if let Msg::SpawnNpc(s) = &e.msg
+                && s.obj.as_ref().is_some_and(|o| o.index == prop)
+                && !before.contains(&e.obj_id)
+                && !ids.contains(&e.obj_id)
+            {
+                ids.push(e.obj_id);
+            }
+        }
+        ids
+    };
+    let s = a.settle(mark, SPAWN_TICKS, None, |_, ev| {
+        (spawned(ev).len() >= want).then(|| "spawned".to_owned())
+    })?;
+    if !s.done() {
+        return Err(a.failure("combat.spawn", format!("{count} {mover} never showed")));
+    }
+    let mut ids = spawned(&a.log[mark..]);
+    ids.truncate(want);
+    Ok((ids, s.ticks))
+}
+
+/// Spawns `count` monsters `mover` at the actor's feet ([`spawn`]) and kills them all.
+pub fn hunt(a: &mut Actor<'_>, mover: &str, count: u32) -> Result<Report, Failure> {
     let mover = mover.to_owned();
     a.run("combat.hunt", move |a| {
         let start = a.now();
         let mark = a.log.len();
-        // only objects that were not in view before the `/cn`, each once (a monster of the same kind walking
-        // into view, or one leaving and coming back, is not ours twice)
-        let before = a.in_view.clone();
-        a.gm(&format!("/cn {mover} {count} 0"))?;
-        let want = usize::try_from(count).unwrap_or(usize::MAX);
-        let spawned = |ev: &[crate::Event]| -> Vec<u32> {
-            let mut ids: Vec<u32> = Vec::new();
-            for e in ev {
-                if let Msg::SpawnNpc(s) = &e.msg
-                    && s.obj.as_ref().is_some_and(|o| o.index == prop)
-                    && !before.contains(&e.obj_id)
-                    && !ids.contains(&e.obj_id)
-                {
-                    ids.push(e.obj_id);
-                }
-            }
-            ids
-        };
-        let s = a.settle(mark, SPAWN_TICKS, None, |_, ev| {
-            (spawned(ev).len() >= want).then(|| "spawned".to_owned())
-        })?;
-        if !s.done() {
-            return Err(a.failure("combat.hunt", format!("{count} {mover} never showed")));
-        }
-        let mut targets = spawned(&a.log[mark..]);
-        targets.truncate(want);
-        let mut ticks = s.ticks;
+        let (targets, mut ticks) = spawn(a, &mover, count, false)?;
         for &t in &targets {
             ticks += swing_until_dead(a, t, mark)?.1;
         }
@@ -120,6 +134,109 @@ pub fn hunt(a: &mut Actor<'_>, mover: &str, count: u32) -> Result<Report, Failur
             Settled::new(Outcome::Done("all dead".to_owned()), ticks, start)
                 .with(json!({"killed": targets})),
         )
+    })
+}
+
+/// The 45 job-skill slots as the client was last told them (`JobChanged`, else `SpawnSelf`): skill ids by slot
+/// (`u32::MAX` = empty). The server's character detail drops empty slots, so its order is not the slot order.
+pub fn skill_slots(a: &Actor<'_>) -> Vec<u32> {
+    a.log
+        .iter()
+        .rev()
+        .find_map(|e| match &e.msg {
+            // self-only messages carry obj_id 0
+            Msg::JobChanged(j) if e.obj_id == a.obj_id || e.obj_id == 0 => Some(&j.skills),
+            Msg::SpawnSelf(s) => s.self_.as_ref().map(|p| &p.job_skills),
+            _ => None,
+        })
+        .map(|v| v.iter().map(|s| s.skill_id).collect())
+        .unwrap_or_default()
+}
+
+/// Casts skill `skill` (a define: `SI_MER_ONE_SPLMASH`) at `target`; settles on our `Damage` to it or its death.
+/// A refusal (`ClearUseSkill`: no such skill, level 0, no MP/FP, out of range ...) is a failure.
+pub fn use_skill(a: &mut Actor<'_>, skill: &str, target: u32) -> Result<Report, Failure> {
+    let id = a.define(skill)?;
+    let slots = skill_slots(a);
+    let Some(slot) = slots.iter().position(|&s| s == id) else {
+        return Err(a.failure(
+            "combat.skill",
+            format!("{skill} ({id}) is not in the job skills {slots:?}"),
+        ));
+    };
+    let skill = skill.to_owned();
+    a.run("combat.skill", move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        let me = a.obj_id;
+        a.send(pb::client_envelope::Msg::UseSkillReq(pb::UseSkillReq {
+            r#type: 0,
+            slot: u32::try_from(slot).unwrap_or(u32::MAX),
+            target,
+            use_type: 0,
+            control: false,
+        }))?;
+        let s = a.settle(mark, CAST_TICKS, None, |_, ev| {
+            ev.iter().find_map(|e| match &e.msg {
+                Msg::ClearUseSkill(_) if e.obj_id == me => Some("refused".to_owned()),
+                Msg::Damage(d) if d.attacker == me && e.obj_id == target => Some("hit".to_owned()),
+                Msg::MoverDeath(_) if e.obj_id == target => Some("target dead".to_owned()),
+                _ => None,
+            })
+        })?;
+        match &s.outcome {
+            Outcome::Done(w) if w != "refused" => {}
+            o => return Err(a.failure("combat.skill", format!("{skill} at #{target}: {o:?}"))),
+        }
+        let cast = a.log[mark..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::UseSkillNtf(_)));
+        Ok(Settled::new(s.outcome, s.ticks, start)
+            .with(json!({"skill": skill, "slot": slot, "target": target, "cast_seen": cast})))
+    })
+}
+
+/// Dies (GM `/kill <own name>`: the player hits itself) and settles on our `MoverDeath`.
+pub fn die(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    let name = a.name.clone();
+    a.run("combat.die", move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        let me = a.obj_id;
+        a.gm(&format!("/kill {name}"))?;
+        let s = a.settle(mark, 30, None, |_, ev| {
+            ev.iter()
+                .any(|e| e.obj_id == me && matches!(e.msg, Msg::MoverDeath(_)))
+                .then(|| "dead".to_owned())
+        })?;
+        if !s.done() {
+            return Err(a.failure("combat.die", "no MoverDeath for the actor".to_owned()));
+        }
+        Ok(Settled::new(s.outcome, s.ticks, start))
+    })
+}
+
+/// Revives at the lodestar (`RevivalToLodestarReq`) and settles on `RevivalToLodestarNtf` for the actor.
+pub fn revive_lodestar(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    a.run("combat.revive", move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        let me = a.obj_id;
+        a.send(pb::client_envelope::Msg::RevivalToLodestarReq(
+            pb::RevivalToLodestarReq {},
+        ))?;
+        let s = a.settle(mark, 60, None, |_, ev| {
+            ev.iter()
+                .any(|e| e.obj_id == me && matches!(e.msg, Msg::RevivalToLodestarNtf(_)))
+                .then(|| "revived".to_owned())
+        })?;
+        if !s.done() {
+            return Err(a.failure(
+                "combat.revive",
+                "no RevivalToLodestarNtf (alive already?)".to_owned(),
+            ));
+        }
+        Ok(Settled::new(s.outcome, s.ticks, start))
     })
 }
 
@@ -133,8 +250,40 @@ fn verb_hunt(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
     hunt(a, &m, args::u32_or(v, "count", 1))
 }
 
-/// Registers `combat.kill` and `combat.hunt`.
+fn verb_skill(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
+    let s = args::str(a, v, "combat.skill", "skill")?.to_owned();
+    let t = args::u32(a, v, "combat.skill", "target")?;
+    use_skill(a, &s, t)
+}
+
+fn verb_die(a: &mut Actor<'_>, _: &Value) -> Result<Report, Failure> {
+    die(a)
+}
+
+fn verb_revive(a: &mut Actor<'_>, _: &Value) -> Result<Report, Failure> {
+    revive_lodestar(a)
+}
+
+/// Registers `combat.kill`, `combat.hunt`, `combat.skill`, `combat.die` and `combat.revive`.
 pub fn register(r: &mut Registry) {
+    r.register(Verb {
+        name: "combat.skill",
+        help: "cast a job skill at a target",
+        args: "skill: a define (SI_MER_ONE_SPLMASH); target: object id",
+        run: verb_skill,
+    });
+    r.register(Verb {
+        name: "combat.die",
+        help: "die (GM /kill on the actor itself)",
+        args: "",
+        run: verb_die,
+    });
+    r.register(Verb {
+        name: "combat.revive",
+        help: "revive at the lodestar after dying",
+        args: "",
+        run: verb_revive,
+    });
     r.register(Verb {
         name: "combat.kill",
         help: "melee a target until it dies",

@@ -1,0 +1,62 @@
+//! The combat module beyond melee: a job skill on a monster, death, revival at the lodestar. VS19 data; run with
+//! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set.
+
+#![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
+
+mod common;
+
+use common::{must, start};
+use ours_actor::Actor;
+use ours_actor::systems::{combat, gm};
+
+#[test]
+fn skill_death_and_revive() {
+    let Some(server) = start() else { return };
+    let mut a = must(Actor::spawn(&server, "ActSkill"));
+    must(gm::line(&mut a, "/lv mercenary 30"));
+    must(gm::line(&mut a, "/slvAll"));
+    // in the field (the town's peace zone refuses attacks)
+    let field = must(a.find("Aibatt"))
+        .into_iter()
+        .find(|h| h.world == 1)
+        .unwrap();
+    must(gm::line(
+        &mut a,
+        &format!("/teleport 1 {} {}", field.x, field.z),
+    ));
+    let (ids, _) = must(combat::spawn(&mut a, "MI_AIBATT1", 1, false));
+    let r = must(combat::use_skill(&mut a, "SI_MER_ONE_SPLMASH", ids[0]));
+    eprintln!("skill: {} in {} ticks", r.settled.data, r.settled.ticks);
+    assert!(
+        r.settled.data["cast_seen"].as_bool().unwrap(),
+        "{}",
+        r.to_json()
+    );
+    let mp = r.diff.value("mp").or(r.diff.value("fp"));
+    assert!(
+        mp.is_some_and(|(b, a)| a < b),
+        "the skill cost nothing: {}",
+        r.to_json()
+    );
+
+    // a skill the job does not have is refused before anything is sent
+    let e = combat::use_skill(&mut a, "SI_MAG_FIRE_BOOMERANG", ids[0]).unwrap_err();
+    assert!(e.why.contains("not in the job skills"), "{e}");
+
+    let r = must(combat::die(&mut a));
+    assert_eq!(
+        r.diff.value("hp").map(|(_, h)| h),
+        Some(0),
+        "{}",
+        r.to_json()
+    );
+    let r = must(combat::revive_lodestar(&mut a));
+    eprintln!("revive: {}", r.diff.to_json());
+    let hp = r.diff.value("hp").map(|(_, h)| h).unwrap_or(0);
+    assert!(hp > 0, "no HP after the revival: {}", r.to_json());
+    assert!(
+        r.diff.moved.is_some(),
+        "not moved to the lodestar: {}",
+        r.to_json()
+    );
+}
