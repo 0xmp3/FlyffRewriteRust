@@ -19,8 +19,14 @@ help = "healing food and FP drinks"
 items = [["II_CHR_FOO_COO_REMANTIS", 20], ["II_CHR_POT_DRI_VITALX", 10]]
 
 [kit.refine]
-help = "a spare Wooden Sword, Orichalcum and protection scrolls (retail refine)"
-items = [["II_WEA_SWO_WOODEN", 1], ["II_GEN_MAT_ORICHALCUM01", 50], ["II_SYS_SYS_SCR_SMELPROT", 10]]
+help = "two spare Wooden Swords, Orichalcum and protection scrolls (retail refine)"
+# one entry per sword: a count on a weapon gives one item
+items = [
+    ["II_WEA_SWO_WOODEN", 1],
+    ["II_WEA_SWO_WOODEN", 1],
+    ["II_GEN_MAT_ORICHALCUM01", 99],
+    ["II_SYS_SYS_SCR_SMELPROT", 20],
+]
 
 [preset.fresh]
 help = "a level-1 Vagrant with an empty bag in Flaris"
@@ -67,9 +73,13 @@ kits = ["potions"]
 place = { world = 1, x = 6968.0, z = 3328.0 }
 
 [preset.smith]
-help = "a Vagrant 15 with the refine kit and gold"
+help = "a Vagrant 15 with the refine kit, food and gold"
 job = "vagrant"
 level = 15
 gold = 100000
-kits = ["refine"]
+kits = ["refine", "potions"]
 place = { world = 1, x = 6968.0, z = 3328.0 }
+
+[preset.field]
+help = "only the place: the Aibatt field south of Flaris (fights allowed), the character unchanged"
+place = { world = 1, x = 6922.0, z = 2942.0 }

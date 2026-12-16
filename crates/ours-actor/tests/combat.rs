@@ -7,23 +7,14 @@ mod common;
 
 use common::{must, start};
 use ours_actor::Actor;
-use ours_actor::systems::{combat, gm};
+use ours_actor::systems::{combat, presets};
 
 #[test]
 fn skill_death_and_revive() {
     let Some(server) = start() else { return };
     let mut a = must(Actor::spawn(&server, "ActSkill"));
-    must(gm::line(&mut a, "/lv mercenary 30"));
-    must(gm::line(&mut a, "/slvAll"));
-    // in the field (the town's peace zone refuses attacks)
-    let field = must(a.find("Aibatt"))
-        .into_iter()
-        .find(|h| h.world == 1)
-        .unwrap();
-    must(gm::line(
-        &mut a,
-        &format!("/teleport 1 {} {}", field.x, field.z),
-    ));
+    // a Mercenary 30 with every skill, in the field (the town's peace zone refuses attacks)
+    must(presets::apply(&mut a, "merc30field"));
     let (ids, _) = must(combat::spawn(&mut a, "MI_AIBATT1", 1, false));
     let r = must(combat::use_skill(&mut a, "SI_MER_ONE_SPLMASH", ids[0]));
     eprintln!("skill: {} in {} ticks", r.settled.data, r.settled.ticks);

@@ -8,14 +8,14 @@ mod common;
 use common::{must, start};
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{chat, gm, items, shop, travel};
+use ours_actor::systems::{chat, items, presets, shop, travel};
 
 #[test]
 fn buy_sell_and_a_blocking_window() {
     let Some(server) = start() else { return };
     let mut a = must(Actor::spawn(&server, "ActShop"));
-    must(gm::line(&mut a, "/gg 100000"));
-    must(gm::line(&mut a, "/ci II_CHR_FOO_COO_REMANTIS 1"));
+    // gold and food (preset vagrant15)
+    must(presets::apply(&mut a, "vagrant15"));
     // a Flaris vendor from the loaded data (the first by key that has wares)
     let data = server.handle().data();
     let mut vendors: Vec<_> = data

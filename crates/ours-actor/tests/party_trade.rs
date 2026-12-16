@@ -8,7 +8,7 @@ mod common;
 use common::{must, start};
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{combat, gm, items, party, trade};
+use ours_actor::systems::{combat, gm, items, party, presets, trade};
 
 /// `true` when `a` (drained first) received a message matching `f` since `mark`.
 fn saw(a: &mut Actor<'_>, mark: usize, f: impl Fn(&ours_actor::Event) -> bool) -> bool {
@@ -22,12 +22,8 @@ fn party_shares_a_kill() {
     let mut a = must(Actor::spawn(&server, "ActLead"));
     let mut b = must(Actor::spawn(&server, "ActMate"));
     // both in the field (no fights in town), side by side
-    let field = must(a.find("Aibatt"))
-        .into_iter()
-        .find(|h| h.world == 1)
-        .unwrap();
     for x in [&mut a, &mut b] {
-        must(gm::line(x, &format!("/teleport 1 {} {}", field.x, field.z)));
+        must(presets::apply(x, "field"));
     }
     let mb = b.log.len();
     must(party::invite(&mut a, b.character.0));

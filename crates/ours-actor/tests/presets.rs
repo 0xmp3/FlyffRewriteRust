@@ -58,7 +58,7 @@ fn a_preset_sets_a_whole_character_in_one_line() {
     // a kit on top
     let r = must(presets::kit(&mut a, "refine"));
     let ori = must(a.define("II_GEN_MAT_ORICHALCUM01"));
-    assert_eq!(r.diff.items.get(&ori), Some(&50), "{}", r.to_json());
+    assert_eq!(r.diff.items.get(&ori), Some(&99), "{}", r.to_json());
 
     // refusals: an unknown name lists the known ones; the list without a name
     let e = presets::apply(&mut a, "nosuch").unwrap_err();

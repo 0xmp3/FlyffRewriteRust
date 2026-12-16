@@ -7,7 +7,7 @@
 mod common;
 
 use common::{must, start};
-use ours_actor::systems::{gm, items, upgrade};
+use ours_actor::systems::{items, presets, upgrade};
 use ours_actor::{Actor, Outcome};
 
 fn material(a: &Actor<'_>) -> u32 {
@@ -30,12 +30,8 @@ fn refine_to(a: &mut Actor<'_>, sword: u32, to: u32) {
 fn refine_protect_and_destroy() {
     let Some(server) = start() else { return };
     let mut a = must(Actor::spawn(&server, "ActSmith"));
-    // one line per sword (a count on a weapon gives one entry)
-    must(gm::line(&mut a, "/ci II_WEA_SWO_WOODEN 1"));
-    must(gm::line(&mut a, "/ci II_WEA_SWO_WOODEN 1"));
-    must(gm::line(&mut a, "/ci II_GEN_MAT_ORICHALCUM01 99"));
-    must(gm::line(&mut a, "/ci II_SYS_SYS_SCR_SMELPROT 20"));
-    must(gm::line(&mut a, "/ci II_CHR_FOO_COO_REMANTIS 1"));
+    // two spare swords, Orichalcum, protection scrolls, food (preset smith: kits refine + potions)
+    must(presets::apply(&mut a, "smith"));
     let sword_id = must(a.define("II_WEA_SWO_WOODEN"));
     let held = items::held(&a);
     let worn = held
