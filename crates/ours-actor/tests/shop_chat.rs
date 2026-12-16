@@ -6,9 +6,11 @@
 mod common;
 
 use common::{must, start};
+use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{chat, items, presets, shop, travel};
+use ours_actor::systems::{chat, items, party, presets, shop, travel};
+use serde_json::json;
 
 #[test]
 fn buy_sell_and_a_blocking_window() {
@@ -114,4 +116,104 @@ fn say_whisper_shout() {
             .any(|e| matches!(&e.msg, Msg::Shout(s) if s.text.contains("sale at the fountain"))),
         "no shout"
     );
+}
+
+/// `chat.read`: the listener reads what was said to it (say, whisper, party) with the speaker and text, the read
+/// mark moves, a reader can wait for an answer, and a server text arrives filled in with its TID name.
+#[test]
+fn chat_read_follows_a_conversation() {
+    let Some(server) = start() else { return };
+    let mut a = must(Actor::spawn(&server, "ActSpeak"));
+    let mut b = must(Actor::spawn(&server, "ActRead"));
+    for x in [&mut a, &mut b] {
+        must(presets::apply(x, "field"));
+    }
+    must(party::invite(&mut a, b.character.0));
+    must(b.drain());
+    must(party::accept(&mut b, a.character.0));
+    // b has read nothing yet: drop what the setup brought (system lines of the presets)
+    must(chat::read(&mut b, &chat::ReadQuery::default()));
+
+    must(chat::say(&mut a, "hello there"));
+    must(chat::whisper(&mut a, "ActRead", "psst"));
+    must(chat::party(&mut a, "party time"));
+    let r = must(chat::read(&mut b, &chat::ReadQuery::default()));
+    eprintln!("b read: {r}");
+    let heard: Vec<(String, String, String)> = r["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|l| l["kind"] != "system")
+        .map(|l| {
+            (
+                l["kind"].as_str().unwrap().to_owned(),
+                l["from"].as_str().unwrap().to_owned(),
+                l["text"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let want = |k: &str, t: &str| (k.to_owned(), "ActSpeak".to_owned(), t.to_owned());
+    assert_eq!(
+        heard,
+        vec![
+            want("say", "hello there"),
+            want("whisper", "psst"),
+            want("party", "party time")
+        ],
+        "{r}"
+    );
+    // the read mark moved: nothing new
+    let r = must(chat::read(&mut b, &chat::ReadQuery::default()));
+    assert_eq!(r["lines"], json!([]), "{r}");
+    // the speaker sees its own lines marked mine
+    let r = must(chat::read(
+        &mut a,
+        &chat::ReadQuery {
+            kinds: vec!["party".into()],
+            ..Default::default()
+        },
+    ));
+    assert_eq!(r["lines"][0]["mine"], json!(true), "{r}");
+
+    // waiting for an answer: a's line is sent but not settled; b's wait ticks the server until it arrives
+    a.send(pb::client_envelope::Msg::ChatReq(pb::ChatReq {
+        text: "/p are you there".into(),
+        shortcut: false,
+    }))
+    .unwrap();
+    let r = must(chat::read(
+        &mut b,
+        &chat::ReadQuery {
+            from: Some("actspeak".into()),
+            wait_ticks: 60,
+            ..Default::default()
+        },
+    ));
+    assert_eq!(r["lines"][0]["text"], json!("are you there"), "{r}");
+    assert!(r["waited_ticks"].as_u64().unwrap() > 0, "{r}");
+
+    // a server text, filled in: the same line twice in one tick is refused (TID_GAME_CHATSAMETEXT)
+    for _ in 0..2 {
+        a.send(pb::client_envelope::Msg::ChatReq(pb::ChatReq {
+            text: "again".into(),
+            shortcut: false,
+        }))
+        .unwrap();
+    }
+    must(a.wait_ticks(3));
+    let r = must(chat::read(
+        &mut a,
+        &chat::ReadQuery {
+            kinds: vec!["system".into()],
+            ..Default::default()
+        },
+    ));
+    let same = r["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["tid_name"] == "TID_GAME_CHATSAMETEXT")
+        .unwrap_or_else(|| panic!("no same-text refusal: {r}"));
+    let text = same["text"].as_str().unwrap();
+    assert!(!text.is_empty() && text != "error", "{r}");
 }

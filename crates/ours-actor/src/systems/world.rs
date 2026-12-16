@@ -107,6 +107,13 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &Event) {
     a.ext::<View>().0.insert(e.obj_id, seen);
 }
 
+/// The name of object `id` in view (a player's or a mover's), if the actor saw it spawn.
+pub fn name_of(a: &Actor<'_>, id: u32) -> Option<String> {
+    a.ext_ref::<View>()
+        .and_then(|v| v.0.get(&id))
+        .map(|s| s.name.clone())
+}
+
 /// The objects in view, by object id.
 pub fn in_view(a: &Actor<'_>) -> Vec<(u32, Seen)> {
     a.ext_ref::<View>()
