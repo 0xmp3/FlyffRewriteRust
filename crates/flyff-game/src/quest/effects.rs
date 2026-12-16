@@ -350,16 +350,22 @@ pub fn end_quest(
     campus(svc, ctx, who, prop.end_reward_tsp, prop.end_remove_tsp);
     // 12. removals
     for slot in &prop.end_remove_items {
-        if slot.item != 0
-            && let Ok(n) = u32::try_from(slot.num)
-            && n > 0
-        {
+        // ours: a count of -1 removes every one (retail `RemoveItemA(id, -1)` = `RemoveAllItem`, `Mover.cpp:3627`;
+        // 94 VS19 quests use it); other counts below 1 remove nothing, as retail's loop (B100)
+        let n = match slot.num {
+            -1 => None,
+            n => match u32::try_from(n) {
+                Ok(n) if n > 0 => Some(n),
+                _ => continue,
+            },
+        };
+        if slot.item != 0 {
             item::ops::remove_item_by_id(
                 svc,
                 ctx,
                 who,
                 slot.item,
-                Some(n),
+                n,
                 item::ops::RemoveReason::Other("quest"),
             );
         }
