@@ -12,7 +12,9 @@ pub mod gm;
 pub mod items;
 pub mod movement;
 pub mod npc;
+pub mod party;
 pub mod stats;
+pub mod trade;
 pub mod travel;
 
 /// Registers every system's verbs.
@@ -24,4 +26,6 @@ pub fn register_all(r: &mut Registry) {
     combat::register(r);
     stats::register(r);
     items::register(r);
+    party::register(r);
+    trade::register(r);
 }
