@@ -17,12 +17,25 @@ pub fn name_matches(stored: &str, token: &str, fold: bool) -> bool {
 }
 
 /// The define named `token` (case-insensitive) when it starts with `prefix`, as an id.
-fn define_id(token: &str, prefix: &str) -> Option<u32> {
-    let upper = token.to_ascii_uppercase();
-    if !upper.starts_with(prefix) {
+///
+/// ours: the LOADED data's defines first (exact, then ignoring case), the compiled table only as the fallback. The
+/// compiled table holds the headers it was generated from (VS22) under their exact names, and the token was
+/// upper-cased for it: a mixed-case define (`MI_Toadrin01`) never matched, and a define whose value differs in the
+/// loaded data (define drift on VS19) gave the compiled value. Found by the quest harness, B97 (2026-12-16).
+fn define_id(gd: &GameData, token: &str, prefix: &str) -> Option<u32> {
+    if !token.to_ascii_uppercase().starts_with(prefix) {
         return None;
     }
-    u32::try_from(defs::lookup(&upper)?).ok()
+    let loaded = gd.defines.get(token).or_else(|| {
+        gd.defines
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(token))
+            .map(|(_, v)| v)
+    });
+    match loaded {
+        Some(v) => u32::try_from(v).ok(),
+        None => u32::try_from(defs::lookup(&token.to_ascii_uppercase())?).ok(),
+    }
 }
 
 /// The item a GM command word names: a NUMBER is an item id (it must exist), otherwise the display name
@@ -46,7 +59,7 @@ pub fn item(gd: &GameData, token: &str, is_number: bool) -> Option<u32> {
     {
         return Some(id);
     }
-    let id = define_id(token, "II_")?;
+    let id = define_id(gd, token, "II_")?;
     gd.item(id).map(|p| p.id)
 }
 
@@ -69,7 +82,7 @@ pub fn mover(gd: &GameData, token: &str, is_number: bool) -> Option<u32> {
             return Some(id);
         }
     }
-    let id = define_id(token, "MI_")?;
+    let id = define_id(gd, token, "MI_")?;
     gd.mover(id).map(|_| id)
 }
 
@@ -92,7 +105,7 @@ pub fn job(gd: &GameData, token: &str) -> Option<usize> {
             return hit;
         }
     }
-    define_id(token, "JOB_")
+    define_id(gd, token, "JOB_")
         .and_then(|v| usize::try_from(v).ok())
         .filter(|&j| j < MAX_JOB as usize)
 }

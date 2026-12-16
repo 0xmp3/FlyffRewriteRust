@@ -9,6 +9,25 @@ use common::{must, start};
 use ours_actor::Actor;
 use ours_actor::systems::{combat, presets};
 
+/// B97: GM `/cn` by a mixed-case define (`MI_Toadrin01`, mover 1050 on VS19) spawns it: the GM lookup reads the
+/// loaded data's defines (it upper-cased the token for the compiled VS22 table and spawned nothing, silently).
+#[test]
+fn cn_by_a_mixed_case_define() {
+    let Some(server) = start() else { return };
+    let mut a = must(Actor::spawn(&server, "ActCnDef"));
+    let id = must(a.define("MI_Toadrin01"));
+    for line in ["/cn MI_Toadrin01 1 0", "/cn mi_toadrin01 1 0"] {
+        let mark = a.log.len();
+        must(a.gm(line));
+        must(a.wait_ticks(5));
+        let shown = a.log[mark..].iter().any(|e| {
+            matches!(&e.msg, flyff_proto::pb::server_msg::Msg::SpawnNpc(s)
+                if s.obj.as_ref().is_some_and(|o| o.index == id))
+        });
+        assert!(shown, "{line}: no mover {id} spawned");
+    }
+}
+
 #[test]
 fn skill_death_and_revive() {
     let Some(server) = start() else { return };

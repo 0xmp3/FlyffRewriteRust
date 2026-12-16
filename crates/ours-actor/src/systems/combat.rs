@@ -94,7 +94,9 @@ pub fn spawn(
     let prop = a.define(mover)?;
     let mark = a.log.len();
     let before = a.in_view.clone();
-    a.gm(&format!("/cn {mover} {count} {}", u8::from(aggressive)))?;
+    // by the loaded data's id, never by the name: `/cn` parses names its own way (B97: a mixed-case define such as
+    // `MI_Toadrin01` once spawned nothing)
+    a.gm(&format!("/cn {prop} {count} {}", u8::from(aggressive)))?;
     let want = usize::try_from(count).unwrap_or(usize::MAX);
     let spawned = |ev: &[crate::Event]| -> Vec<u32> {
         let mut ids: Vec<u32> = Vec::new();

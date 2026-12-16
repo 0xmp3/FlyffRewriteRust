@@ -47,8 +47,19 @@ struct Run {
     drops_unproven: Vec<Value>,
 }
 
+/// Quests verified to be uncompletable in retail V15 too (the server matches retail; not a runner gap): left out of
+/// the batches with the reason. `QUEST_SCENARIO1_1` (1001): `SetEndCondState( 13 )`, and no retail NPC script or
+/// item sets state 13 (`NpcScript.cpp` never calls `SetQuestState` for it; its end item Astro Paper has no source):
+/// an unfinished scenario chain (B96, 2026-12-16).
+const RETAIL_DEAD: &[u32] = &[1001];
+
 /// What the runner does not do yet: a reason to skip, or `None` (no game time: the batches leave these out).
 pub fn unsupported(p: &QuestProp) -> Option<&'static str> {
+    if RETAIL_DEAD.contains(&p.id) {
+        return Some(
+            "cannot be completed in retail either (B96: its end state is set by no script)",
+        );
+    }
     if p.begin_cond_party != 0 || p.end_cond_party != 0 {
         return Some("party condition");
     }
