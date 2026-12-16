@@ -25,7 +25,9 @@
 mod common;
 
 use common::must;
-use flyff_common::defs::attribute::{DST_DEX, DST_FP, DST_INT, DST_MP, DST_STA, HD_DUAL, RT_TIME};
+use flyff_common::defs::attribute::{
+    DST_DEX, DST_FP, DST_INT, DST_MP, DST_STA, HD_DUAL, KT_MAGIC, RT_TIME,
+};
 use flyff_common::defs::define::WUI_NOW;
 use flyff_common::defs::itemkind::{
     IK3_BOW, IK3_ENCHANTWEAPON, IK3_MAGICBOTH, IK3_STAFF, IK3_WAND, IK3_YOBO, IK3_YOYO,
@@ -50,22 +52,37 @@ const SORTED: &[(&str, &str, &str)] = &[
         "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
     ),
     (
-        "not cast (self)",
+        "not cast (self) max refused",
         "SI_GEN_EVE_QUICKSTEP",
         "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
     ),
     (
-        "not cast (self)",
+        "not cast (self) lv1 refused",
         "SI_GEN_EVE_HASTE",
         "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
     ),
     (
-        "not cast (self)",
+        "not cast (self) max refused",
+        "SI_GEN_EVE_HASTE",
+        "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
+    ),
+    (
+        "not cast (self) lv1 refused",
         "SI_GEN_EVE_HEAPUP",
         "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
     ),
     (
-        "not cast (self)",
+        "not cast (self) max refused",
+        "SI_GEN_EVE_HEAPUP",
+        "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
+    ),
+    (
+        "not cast (self) lv1 refused",
+        "SI_GEN_EVE_ACCURACY",
+        "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
+    ),
+    (
+        "not cast (self) max refused",
         "SI_GEN_EVE_ACCURACY",
         "open: B106, the four SI_GEN_EVE_* event buffs are in the Vagrant's job skills (VS19 propSkill dwItemJob 0) and casting them is refused silently (Quick Step at level 1 casts without a buff); whether retail lets a player cast them is not settled",
     ),
@@ -75,7 +92,12 @@ const SORTED: &[(&str, &str, &str)] = &[
         "harness: IK3_ENCHANTWEAPON wants an element-upgraded weapon in hand (item 10, upgrades)",
     ),
     (
-        "not cast (attack)",
+        "not cast (attack) lv1 tid 2473",
+        "SI_ACR_YOYO_SNITCH",
+        "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
+    ),
+    (
+        "not cast (attack) max tid 2473",
         "SI_ACR_YOYO_SNITCH",
         "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
     ),
@@ -85,29 +107,79 @@ const SORTED: &[(&str, &str, &str)] = &[
         "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
     ),
     (
-        "not cast (attack)",
-        "SI_JST_YOYO_VATALSTAB",
-        "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
-    ),
-    (
-        "bare hands",
-        "SI_JST_YOYO_VATALSTAB",
-        "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
-    ),
-    (
-        "cost MP",
+        "cost MP none",
         "SI_ASS_CHEER_CIRCLEHEALING",
-        "retail: a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
+        "retail: (the finding says none: nothing paid) a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
     ),
     (
-        "cost MP",
+        "not cast (attack) max tid 632",
+        "SI_BLD_DOUBLEAX_SPRINGATTACK",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) lv1 tid 632",
+        "SI_BLD_DOUBLE_ARMORPENETRATE",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) max tid 632",
+        "SI_BLD_DOUBLE_ARMORPENETRATE",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (self) lv1 tid 632",
+        "SI_BLD_SUP_BERSERK",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (self) max tid 632",
+        "SI_BLD_SUP_BERSERK",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) lv1 tid 632",
+        "SI_BLD_DOUBLE_SONICBLADE",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) max tid 632",
+        "SI_BLD_DOUBLE_SONICBLADE",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) lv1 tid 632",
+        "SI_BLD_DOUBLE_CROSSSTRIKE",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) max tid 632",
+        "SI_BLD_DOUBLE_CROSSSTRIKE",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (attack) lv1 tid 2473",
+        "SI_JST_YOYO_VATALSTAB",
+        "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
+    ),
+    (
+        "not cast (attack) max tid 2473",
+        "SI_JST_YOYO_VATALSTAB",
+        "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
+    ),
+    (
+        "bare hands",
+        "SI_JST_YOYO_VATALSTAB",
+        "retail: DoUseSkill checks Dark Illusion first (`if( !HasBuff( BUFF_SKILL, SI_ACR_SUP_DARKILLUSION ) )` -> TID_GAME_REQ_DARK, 2473), before the weapon",
+    ),
+    (
+        "cost MP none",
         "SI_RIN_HEAL_HEALRAIN",
-        "retail: a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
+        "retail: (the finding says none: nothing paid) a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
     ),
     (
-        "cost MP",
+        "cost MP none",
         "SI_RIN_SQU_GEBURAHTIPHRETH",
-        "retail: a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
+        "retail: (the finding says none: nothing paid) a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
     ),
     (
         "no buff",
@@ -115,59 +187,64 @@ const SORTED: &[(&str, &str, &str)] = &[
         "retail: a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
     ),
     (
-        "not cast (attack)",
-        "SI_BLD_DOUBLEAX_SPRINGATTACK",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
-    ),
-    (
-        "not cast (attack)",
-        "SI_BLD_DOUBLE_ARMORPENETRATE",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
-    ),
-    (
-        "not cast (self)",
-        "SI_BLD_SUP_BERSERK",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
-    ),
-    (
-        "not cast (attack)",
-        "SI_BLD_DOUBLE_SONICBLADE",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
-    ),
-    (
-        "not cast (attack)",
-        "SI_BLD_DOUBLE_CROSSSTRIKE",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
-    ),
-    (
-        "not cast (self)",
-        "SI_BLD_MASTER_ONEHANDMASTER",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
-    ),
-    (
-        "not cast (attack)",
+        "not cast (attack) lv1 cast",
         "SI_PSY_PSY_PSYCHICWALL",
         "retail: Psychic Wall raises a wall (a ctrl) that hurts what walks into it; a standing dummy may never touch it within the window",
     ),
     (
-        "not cast (self)",
+        "not cast (attack) max cast",
+        "SI_PSY_PSY_PSYCHICWALL",
+        "retail: Psychic Wall raises a wall (a ctrl) that hurts what walks into it; a standing dummy may never touch it within the window",
+    ),
+    (
+        "not cast (self) lv1 tid 615",
         "SI_KNT_MASTER_TWOHANDMASTER",
-        "retail: at level 1 the master skill costs more than the character has (Two-Hand Master: nReqFp 500, a Knight at 120 has 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
     ),
     (
-        "not cast (self)",
+        "not cast (self) max tid 615",
+        "SI_KNT_MASTER_TWOHANDMASTER",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
+    ),
+    (
+        "not cast (self) lv1 tid 632",
+        "SI_BLD_MASTER_ONEHANDMASTER",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (self) max tid 632",
+        "SI_BLD_MASTER_ONEHANDMASTER",
+        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
+    ),
+    (
+        "not cast (self) lv1 tid 615",
         "SI_JST_MASTER_YOYOMASTER",
-        "retail: at level 1 the master skill costs more than the character has (Two-Hand Master: nReqFp 500, a Knight at 120 has 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
     ),
     (
-        "not cast (self)",
+        "not cast (self) max tid 615",
+        "SI_JST_MASTER_YOYOMASTER",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
+    ),
+    (
+        "not cast (self) lv1 tid 615",
         "SI_RAG_MASTER_BOWMASTER",
-        "retail: at level 1 the master skill costs more than the character has (Two-Hand Master: nReqFp 500, a Knight at 120 has 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
     ),
     (
-        "not cast (self)",
+        "not cast (self) max tid 615",
+        "SI_RAG_MASTER_BOWMASTER",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
+    ),
+    (
+        "not cast (self) lv1 tid 616",
         "SI_BIL_MASTER_KNUCKLEMASTER",
-        "retail: at level 1 the master skill costs more than the character has (Two-Hand Master: nReqFp 500, a Knight at 120 has 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
+    ),
+    (
+        "not cast (self) max tid 616",
+        "SI_BIL_MASTER_KNUCKLEMASTER",
+        "retail: the master skill costs 500 FP (Knuckle Master: 500 MP) at every level, more than the character has (a Knight at 120: 310 FP); DoUseSkill refuses with TID_GAME_REQFP / REQMP, the text in this finding's kind",
     ),
 ];
 
@@ -501,7 +578,16 @@ fn every_skill() {
                 };
                 if !ok {
                     log.note(
-                        &format!("not cast ({})", if attack { "attack" } else { "self" }),
+                        &format!(
+                            "not cast ({}) {} {}",
+                            if attack { "attack" } else { "self" },
+                            if lv == 1 { "lv1" } else { "max" },
+                            texts(&r)
+                                .split("tid ")
+                                .nth(1)
+                                .and_then(|t| t.split(' ').next())
+                                .map_or_else(|| got.clone(), |t| format!("tid {t}"))
+                        ),
                         &name,
                         format!(
                             "{name} lv {lv} ({}): {got}, texts {}; MP {}/{} FP {}/{} (nReqMp {} nReqFp {},                              after {:?}); seen {:?}",
@@ -550,27 +636,42 @@ fn every_skill() {
                         .min()
                 };
                 // cost
-                for (label, req, p0, dst) in [
-                    // MP is paid per shot (`OnMagicSkill`: `nReqMp /= nSkillCount` each time), so a burst pays the
-                    // per-shot share times the shots
+                // a melee skill (KT_SKILL) pays MP and FP once in DoUseSkill; a magic skill (KT_MAGIC) pays in
+                // OnMagicSkill once per shot: `nReqMp / nSkillCount` and the full FP each time
+                let shots = if s.skill_type == KT_MAGIC {
+                    add.skill_count.max(1)
+                } else {
+                    1
+                };
+                let (want_mp, want_fp) = if s.skill_type == KT_MAGIC && shots > 1 {
                     (
-                        "MP",
-                        if add.skill_count > 1 && add.req_mp > 0 {
-                            add.req_mp / add.skill_count * add.skill_count
+                        if add.req_mp > 0 {
+                            add.req_mp / shots * shots
                         } else {
                             add.req_mp
                         },
-                        d0.mp,
-                        DST_MP,
-                    ),
-                    ("FP", add.req_fp, d0.fp, DST_FP),
+                        if add.req_fp > 0 {
+                            add.req_fp * shots
+                        } else {
+                            add.req_fp
+                        },
+                    )
+                } else {
+                    (add.req_mp, add.req_fp)
+                };
+                for (label, req, p0, dst) in [
+                    ("MP", want_mp, d0.mp, DST_MP),
+                    ("FP", want_fp, d0.fp, DST_FP),
                 ] {
                     if req > 0 && req != 9_999_999 {
                         let p1 = first(dst).unwrap_or(i64::from(p0));
                         let spent = i64::from(p0) - p1;
                         if spent != i64::from(req) {
                             log.note(
-                                &format!("cost {label}"),
+                                &format!(
+                                    "cost {label} {}",
+                                    if spent == 0 { "none" } else { "wrong" }
+                                ),
                                 &name,
                                 format!(
                                     "{name} lv {lv}: {label} {p0} -> {p1} ({spent}), retail {req}"
@@ -596,8 +697,8 @@ fn every_skill() {
                         && texts(&r).contains(&format!("tid {TID_GAME_SKILLWAITTIME} "))
                     {
                         cooldowns += 1;
-                    } else if u64::from(add.cooldown) > u64::from(window) * 1000 / TPS + 2_000 {
-                        // a short cooldown may be over by the time the buff check and the heal ran
+                    } else if (a.now() - cast_tick) * 1000 / TPS < u64::from(add.cooldown) {
+                        // the recast came before the cooldown ran out (the real time since the cast, not a guess)
                         log.note(
                             "cooldown",
                             &name,
