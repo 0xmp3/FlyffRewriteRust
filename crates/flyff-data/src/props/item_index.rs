@@ -141,14 +141,16 @@ pub fn after_load_prop_item(
         if k3 == itemkind::IK3_EVENTMAIN || k3 == itemkind::IK3_BINDS {
             p.flag |= crate::props::item::IP_FLAG_BINDS;
         }
-        // __ALL_CS_PRICE / __ALL_PET_PRICE
-        if matches!(
-            k3,
-            itemkind::IK3_HAT | itemkind::IK3_CLOTH | itemkind::IK3_GLOVE | itemkind::IK3_SHOES
-        ) {
+        // __ALL_CS_PRICE / __ALL_PET_PRICE (VS22 repack); ours: 0 = off, retail V15's own price (B101)
+        if cs_item_price != 0
+            && matches!(
+                k3,
+                itemkind::IK3_HAT | itemkind::IK3_CLOTH | itemkind::IK3_GLOVE | itemkind::IK3_SHOES
+            )
+        {
             p.cost = cs_item_price;
         }
-        if k3 == itemkind::IK3_PET {
+        if pet_item_price != 0 && k3 == itemkind::IK3_PET {
             p.cost = pet_item_price;
         }
     }

@@ -13,9 +13,11 @@ pub struct DataOptions {
     /// `gameplay.max_pack_item` = 9999 (`__MAX_PACK_ITEM`; init-only, 03 §4.5): every prop with
     /// `pack_max > 1` is forced to this stack size.
     pub max_pack_item: u32,
-    /// `gameplay.all_cs_price` = 25,000,000 (`__ALL_CS_PRICE`): `cost` of `IK3_HAT/CLOTH/GLOVE/SHOES`.
+    /// `gameplay.all_cs_price` (`__ALL_CS_PRICE`): `cost` of `IK3_HAT/CLOTH/GLOVE/SHOES`; 0 keeps the data's.
+    /// ours: 0 by default, retail V15 has no such rule (B101; the VS22 repack used 25,000,000).
     pub cs_item_price: u32,
-    /// `gameplay.all_pet_price` = 25,000,000 (`__ALL_PET_PRICE`): `cost` of `IK3_PET`.
+    /// `gameplay.all_pet_price` (`__ALL_PET_PRICE`): `cost` of `IK3_PET`; 0 keeps the data's.
+    /// ours: 0 by default, as `cs_item_price` (B101).
     pub pet_item_price: u32,
     /// `gameplay.guild_rate` = 200 (`__GUILD_RATE`): divisor of every guild-level PXP requirement.
     pub guild_exp_divisor: u32,
@@ -39,8 +41,8 @@ impl Default for DataOptions {
     fn default() -> Self {
         Self {
             max_pack_item: 9_999,
-            cs_item_price: 25_000_000,
-            pet_item_price: 25_000_000,
+            cs_item_price: 0, // ours: B101
+            pet_item_price: 0,
             guild_exp_divisor: 200,
             couple_exp_divisor: 200,
             pet_speed_factor: 2.80,
