@@ -7,12 +7,14 @@
 
 use crate::verbs::Registry;
 
+pub mod chat;
 pub mod combat;
 pub mod gm;
 pub mod items;
 pub mod movement;
 pub mod npc;
 pub mod party;
+pub mod shop;
 pub mod stats;
 pub mod trade;
 pub mod travel;
@@ -30,4 +32,6 @@ pub fn register_all(r: &mut Registry) {
     party::register(r);
     trade::register(r);
     upgrade::register(r);
+    shop::register(r);
+    chat::register(r);
 }
