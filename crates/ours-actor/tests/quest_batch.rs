@@ -1,6 +1,6 @@
 //! Quests in batches, from their data (`systems::quests::run`): the quests the runner can do
 //! (`quests::unsupported` lists the rest once, by reason, in the report) sorted by their lowest level, then id, cut
-//! into batches of [`BATCH`]; batch `QUEST_BATCH` (default 1) split over `QUEST_SHARDS`
+//! into batches of [`BATCH`]; batch `QUEST_BATCH` (default 1; a range `1-7` runs those batches) split over `QUEST_SHARDS`
 //! (default 4, at most 8) shard tests. nextest runs each test in its own process with its own test server, so the
 //! shards run in parallel. Each quest runs on a fresh actor. A report per shard:
 //! `target/quest-report/batch<b>-shard<s>.json`; a summary on stderr.
@@ -34,7 +34,21 @@ fn shard(s: usize) {
     if s >= shards {
         return;
     }
-    let batch = env_num("QUEST_BATCH", 1).max(1);
+    // `QUEST_BATCH`: one batch (`3`) or a range (`1-7`)
+    let spec = std::env::var("QUEST_BATCH").unwrap_or_else(|_| "1".to_owned());
+    let (lo, hi) = match spec.split_once('-') {
+        Some((a, b)) => (a.trim().parse().unwrap_or(1), b.trim().parse().unwrap_or(1)),
+        None => {
+            let n = spec.trim().parse().unwrap_or(1);
+            (n, n)
+        }
+    };
+    let (lo, hi): (usize, usize) = (lo.max(1), hi.max(lo.max(1)));
+    let batch = if lo == hi {
+        lo.to_string()
+    } else {
+        format!("{lo}-{hi}")
+    };
     let t0 = Instant::now();
     let Some(server) = start() else { return };
     let boot = t0.elapsed();
@@ -56,12 +70,19 @@ fn shard(s: usize) {
     all.sort_unstable();
     let total = data.quests.quests.iter().count();
     let runnable = all.len();
-    let in_batch: Vec<u32> = all
-        .iter()
-        .skip((batch - 1) * BATCH)
-        .take(BATCH)
-        .map(|(_, id)| *id)
-        .collect();
+    // `QUEST_IDS=94,95`: only these quests (a rerun of failures), runnable or not; else the batch range
+    let in_batch: Vec<u32> = match std::env::var("QUEST_IDS") {
+        Ok(ids) => ids
+            .split(',')
+            .filter_map(|x| x.trim().parse().ok())
+            .collect(),
+        Err(_) => all
+            .iter()
+            .skip((lo - 1) * BATCH)
+            .take((hi - lo + 1) * BATCH)
+            .map(|(_, id)| *id)
+            .collect(),
+    };
     let mine: Vec<u32> = in_batch
         .iter()
         .enumerate()

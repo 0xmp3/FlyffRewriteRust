@@ -19,10 +19,15 @@ use std::time::Instant;
 
 /// `QS_END`: a finished quest.
 pub const QS_END: u32 = 14;
-/// The highest level a Vagrant reaches; above it the runner picks a first job.
-const VAGRANT_MAX: u32 = 15;
-/// `JOB_MERCENARY`, the first job the runner takes when a quest needs more than level 15 and names no job.
-const JOB_MERCENARY: usize = 1;
+/// A job tier the runner can set up with `/lv`, in the order it prefers them, with the highest level the tier
+/// reaches and the `/lv` legend argument: Vagrant 15, first job 60, second job 120, master 120, hero 129.
+const TIERS: [(u32, u32, &str); 5] = [
+    (flyff_common::defs::job::JTYPE_BASE, 15, ""),
+    (flyff_common::defs::job::JTYPE_EXPERT, 60, ""),
+    (flyff_common::defs::job::JTYPE_PRO, 120, ""),
+    (flyff_common::defs::job::JTYPE_MASTER, 120, " 1"),
+    (flyff_common::defs::job::JTYPE_HERO, 129, " 2"),
+];
 
 /// The verdict of one quest run, as JSON.
 #[derive(Default)]
@@ -138,28 +143,38 @@ fn state(a: &mut Actor<'_>, q: u32) -> Result<Option<u32>, Failure> {
         .map(|x| x.state))
 }
 
-/// The job and level the runner sets up for `p`: the first allowed job (a first job past level 15 when none is
-/// named), the lowest allowed level.
-fn setup_job_level(a: &Actor<'_>, p: &QuestProp) -> (String, u32) {
+/// The `/lv` line the runner sets up for `p`: the lowest allowed level, and of the allowed jobs (any job when the
+/// quest names none) the first of the lowest tier that reaches that level (a Vagrant stops at 15, a first job at 60:
+/// `/lv vagrant 20` or `/lv mercenary 85` leave the quest's level condition unmet). `None` when no allowed job
+/// reaches it.
+fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<String> {
     let level = u32::from(p.begin_cond_level_min.max(1));
-    let jobs: Vec<usize> = p
-        .begin_cond_job
-        .iter()
-        .filter_map(|j| usize::try_from(*j).ok())
-        .collect();
-    let job = match jobs.first() {
-        Some(j) => *j,
-        None if level > VAGRANT_MAX => JOB_MERCENARY,
-        None => 0,
-    };
     let data = a.host().data();
-    let name = data
-        .jobs
-        .info
-        .get(job)
-        .and_then(Option::as_ref)
-        .map_or_else(|| "vagrant".to_owned(), |j| j.name.clone());
-    (name, level)
+    let allowed: Vec<usize> = if p.begin_cond_job.is_empty() {
+        (0..data.jobs.info.len()).collect()
+    } else {
+        p.begin_cond_job
+            .iter()
+            .filter_map(|j| usize::try_from(*j).ok())
+            .collect()
+    };
+    for (tier, cap, legend) in TIERS {
+        if cap < level {
+            continue;
+        }
+        let pick = allowed.iter().find_map(|j| {
+            data.jobs
+                .info
+                .get(*j)
+                .and_then(Option::as_ref)
+                .filter(|info| info.job_type == tier)
+                .map(|info| info.name.clone())
+        });
+        if let Some(name) = pick {
+            return Some(format!("/lv {name} {level}{legend}"));
+        }
+    }
+    None
 }
 
 /// A define's name for id `id` with `prefix` (`MI_`, `II_`, `QUEST_`), or the number.
@@ -227,23 +242,47 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
     }
 
     // setup: level and job, earlier quests, items the begin needs
-    let (job, level) = setup_job_level(a, &p);
-    gm::line(a, &format!("/lv {job} {level}"))?;
-    r.stand_ins.push(format!("/lv {job} {level}"));
+    let Some(lv) = setup_line(a, &p) else {
+        return Err(a.failure(
+            "quest.run",
+            format!(
+                "no allowed job reaches level {} ({:?})",
+                p.begin_cond_level_min, p.begin_cond_job
+            ),
+        ));
+    };
+    gm::line(a, &lv)?;
+    r.stand_ins.push(lv);
     // one-hit kills: the kills still count on the server; the fight is not under test
     gm::line(a, "/ok")?;
+    // earlier quests by the condition's type (upstream `quest/predicates.rs` B1, retail's): 0 active or completed,
+    // 1 completed (and not active), 2 active and NOT completed (a scenario's sub-quests need their head running)
+    let must_end = p.begin_cond_previous_quest_type == 1;
     for prev in p.begin_cond_previous_quest.iter().filter(|x| **x != 0) {
         let prev = u32::from(*prev);
         gm::line(a, &format!("/bq {prev}"))?;
-        gm::line(a, &format!("/eq {prev}"))?;
-        if state(a, prev)? != Some(QS_END) {
+        if must_end {
+            gm::line(a, &format!("/eq {prev}"))?;
+        }
+        let st = state(a, prev)?;
+        let ok = if must_end {
+            st == Some(QS_END)
+        } else {
+            st.is_some_and(|s| s != QS_END)
+        };
+        if !ok {
             return Err(a.failure(
                 "quest.run",
-                format!("earlier quest {prev} not ended by /bq + /eq"),
+                format!(
+                    "earlier quest {prev} not {} by GM (state {st:?})",
+                    if must_end { "ended" } else { "begun" }
+                ),
             ));
         }
-        r.stand_ins
-            .push(format!("earlier quest {prev} ended by GM"));
+        r.stand_ins.push(format!(
+            "earlier quest {prev} {} by GM",
+            if must_end { "ended" } else { "begun" }
+        ));
     }
     for it in p
         .begin_cond_item

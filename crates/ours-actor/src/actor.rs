@@ -699,12 +699,20 @@ impl<'h> Actor<'h> {
 }
 
 /// Sends `input` and ticks until its reply arrives (no actor yet).
+/// How long [`wait_reply`] waits in real time: a character's creation is answered after its database commit, which
+/// is wall-clock work (a test host ticks ~1 ms apart: 60 ticks were ~60-100 ms, and a commit behind a run of saves
+/// took longer; two of 306 quest runs failed so, 2026-12-16).
+const REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn wait_reply<T>(host: &dyn Host, input: GameInput, rx: &ReplyRx<T>) -> Result<T, String> {
     host.game()
         .send(input)
         .map_err(|_| "the game thread is gone".to_owned())?;
-    for _ in 0..SETUP_TICKS {
+    let deadline = std::time::Instant::now() + REPLY_WAIT;
+    let mut ticks = 0u32;
+    loop {
         host.tick()?;
+        ticks += 1;
         match rx.try_recv() {
             Ok(v) => return Ok(v),
             Err(ReplyError::Disconnected) => {
@@ -712,8 +720,17 @@ fn wait_reply<T>(host: &dyn Host, input: GameInput, rx: &ReplyRx<T>) -> Result<T
             }
             Err(ReplyError::Empty) => {}
         }
+        if std::time::Instant::now() > deadline {
+            return Err(format!(
+                "no answer in {} s ({ticks} ticks)",
+                REPLY_WAIT.as_secs()
+            ));
+        }
+        // past the usual answer time the wait is the database's, not the game's: do not spin game time
+        if ticks > SETUP_TICKS {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
-    Err(format!("no answer in {SETUP_TICKS} ticks"))
 }
 
 impl Drop for Actor<'_> {
