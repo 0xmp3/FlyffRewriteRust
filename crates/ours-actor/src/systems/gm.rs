@@ -3,7 +3,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use serde_json::{Value, json};
 
 /// Runs `line` and settles until no event about the actor for 2 ticks (at most 30).
@@ -32,7 +32,7 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "gm.line",
         help: "run a GM command line as the actor (/lv mercenary 20, /ci <item> <n>, /cn <monster> <n> 0, /ok ...)",
-        args: "line: the command line",
+        args: const { &[Arg::req("line", Kind::Str, "the command line (/lv mercenary 20)")] },
         run: verb_line,
     });
 }

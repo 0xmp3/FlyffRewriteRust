@@ -3,7 +3,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_game::admin::map::EntityKind;
 use serde_json::{Value, json};
 
@@ -82,7 +82,7 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "travel.npc",
         help: "go to an NPC by its character.inc key (MaFl_Mustang) and stand at it",
-        args: "npc: the character.inc key or name",
+        args: const { &[Arg::req("npc", Kind::Str, "the character.inc key or name")] },
         run: verb_npc,
     });
 }

@@ -11,7 +11,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_common::defs::text::{
     TID_GAME_EQUIPPUT, TID_GAME_NOTEQUALITEM, TID_UPGRADE_FAIL, TID_UPGRADE_MAXOVER,
     TID_UPGRADE_SUCCEEFUL,
@@ -101,7 +101,16 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "upgrade.refine",
         help: "one retail refine attempt (+1) of an unworn weapon or armour with Orichalcum",
-        args: "item, material: storage ids (items.held)",
+        args: const {
+            &[
+                Arg::req(
+                    "item",
+                    Kind::Num,
+                    "storage id of the item (world.observe bag)",
+                ),
+                Arg::req("material", Kind::Num, "storage id of the material"),
+            ]
+        },
         run: verb_refine,
     });
 }

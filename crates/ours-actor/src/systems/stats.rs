@@ -4,7 +4,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -122,13 +122,20 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "stats.spend",
         help: "spend stat points on several stats at once",
-        args: "str, sta, dex, int: points to add (default 0)",
+        args: const {
+            &[
+                Arg::opt("str", Kind::Num, "points to add (default 0)"),
+                Arg::opt("sta", Kind::Num, "points to add (default 0)"),
+                Arg::opt("dex", Kind::Num, "points to add (default 0)"),
+                Arg::opt("int", Kind::Num, "points to add (default 0)"),
+            ]
+        },
         run: verb_spend,
     });
     r.register(Verb {
         name: "stats.raise",
         help: "raise one stat by one point",
-        args: "stat: str | sta | dex | int",
+        args: const { &[Arg::req("stat", Kind::Str, "str | sta | dex | int")] },
         run: verb_raise,
     });
 }

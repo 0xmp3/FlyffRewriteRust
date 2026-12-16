@@ -6,7 +6,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -110,13 +110,30 @@ pub fn leave(a: &mut Actor<'_>) -> Result<Report, Failure> {
     })
 }
 
+/// The leader (character id) of the last party invite the actor received (`PartyRequest`).
+pub fn last_invite(a: &Actor<'_>) -> Option<u32> {
+    a.log.iter().rev().find_map(|e| match &e.msg {
+        Msg::PartyRequest(r) => Some(r.leader_id),
+        _ => None,
+    })
+}
+
 fn verb_invite(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let m = args::u32(a, v, "party.invite", "character")?;
+    let m = args::character(a, v, "party.invite", "character")?;
     invite(a, m)
 }
 
 fn verb_accept(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let l = args::u32(a, v, "party.accept", "leader")?;
+    let l = if v.get("leader").is_some_and(|x| !x.is_null()) {
+        args::character(a, v, "party.accept", "leader")?
+    } else {
+        last_invite(a).ok_or_else(|| {
+            a.failure(
+                "party.accept",
+                "no party invite received (and no leader given)".to_owned(),
+            )
+        })?
+    };
     accept(a, l)
 }
 
@@ -129,19 +146,31 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "party.invite",
         help: "invite a character into the actor's party",
-        args: "character: the invited character's id",
+        args: const {
+            &[Arg::req(
+                "character",
+                Kind::Character,
+                "the invited player: character id or name (an actor or a real player)",
+            )]
+        },
         run: verb_invite,
     });
     r.register(Verb {
         name: "party.accept",
         help: "accept a party invite",
-        args: "leader: the inviting leader's character id",
+        args: const {
+            &[Arg::opt(
+                "leader",
+                Kind::Character,
+                "the inviting leader: character id or name (default: the last invite received)",
+            )]
+        },
         run: verb_accept,
     });
     r.register(Verb {
         name: "party.leave",
         help: "leave the party",
-        args: "",
+        args: &[],
         run: verb_leave,
     });
 }

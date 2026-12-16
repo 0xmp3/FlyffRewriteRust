@@ -8,7 +8,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::client_envelope::Msg as Out;
 use flyff_proto::pb::server_msg::Msg;
@@ -180,12 +180,25 @@ pub fn cancel(a: &mut Actor<'_>) -> Result<Report, Failure> {
 }
 
 fn verb_request(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let t = args::u32(a, v, "trade.request", "target")?;
+    let t = args::target(a, v, "trade.request", "target")?;
     request(a, t)
 }
 
 fn verb_accept(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let r = args::u32(a, v, "trade.accept", "requester")?;
+    let r = if v.get("requester").is_some_and(|x| !x.is_null()) {
+        args::target(a, v, "trade.accept", "requester")?
+    } else {
+        a.log
+            .iter()
+            .rev()
+            .find_map(|e| matches!(e.msg, Msg::ConfirmTradeNtf(_)).then_some(e.obj_id))
+            .ok_or_else(|| {
+                a.failure(
+                    "trade.accept",
+                    "no trade request received (and no requester given)".to_owned(),
+                )
+            })?
+    };
     accept(a, r)
 }
 
@@ -215,29 +228,47 @@ fn verb_cancel(a: &mut Actor<'_>, _: &Value) -> Result<Report, Failure> {
 
 /// Registers the trade steps.
 pub fn register(r: &mut Registry) {
-    let none = "";
+    let none: &[Arg] = &[];
     r.register(Verb {
         name: "trade.request",
         help: "ask a player to trade",
-        args: "target: object id",
+        args: const {
+            &[Arg::req(
+                "target",
+                Kind::Target,
+                "the other player: object id or name",
+            )]
+        },
         run: verb_request,
     });
     r.register(Verb {
         name: "trade.accept",
         help: "accept a trade request",
-        args: "requester: object id",
+        args: const {
+            &[Arg::opt(
+                "requester",
+                Kind::Target,
+                "the requesting player: object id or name (default: the last request received)",
+            )]
+        },
         run: verb_accept,
     });
     r.register(Verb {
         name: "trade.put",
         help: "put a held item into the trade",
-        args: "item: a define; num (default 1); slot 0..24 (default 0)",
+        args: const {
+            &[
+                Arg::req("item", Kind::Str, "a define"),
+                Arg::opt("num", Kind::Num, "how many (default 1)"),
+                Arg::opt("slot", Kind::Num, "trade slot 0..24 (default 0)"),
+            ]
+        },
         run: verb_put,
     });
     r.register(Verb {
         name: "trade.gold",
         help: "put gold into the trade",
-        args: "gold",
+        args: const { &[Arg::req("gold", Kind::Num, "how much")] },
         run: verb_gold,
     });
     r.register(Verb {

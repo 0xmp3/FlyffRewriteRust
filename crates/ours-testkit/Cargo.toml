@@ -11,7 +11,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+flume = { workspace = true }
+flyff-common = { workspace = true }
+flyff-data = { workspace = true }
+flyff-db = { workspace = true }
 flyff-game = { workspace = true }
 flyff-server = { path = "../flyff-server" }
+ours-actor = { path = "../ours-actor" } # the TestServer as an actor host (`actor_host.rs`)
 tempfile = { workspace = true }
 toml = { workspace = true }

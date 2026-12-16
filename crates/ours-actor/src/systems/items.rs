@@ -4,12 +4,13 @@
 //! inventory numbers items by slot. So this module keeps the client's model, replayed from the log: the
 //! inventory of `SpawnSelf` (storage ids, and which are worn: the last 31 slots are the equipment), then
 //! `CreateItem` (new or merged stacks), `UpdateItem` (`UI_NUM`: the count, 0 = gone) and `DoEquipNtf` (worn or
-//! not). Self-only messages arrive with `obj_id` 0.
+//! not). Self-only messages arrive with `obj_id` 0. The model is folded as events arrive ([`observe`]), so it
+//! outlives the log's ring.
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
 use crate::systems::movement;
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -39,16 +40,33 @@ pub struct Held {
     pub level: u32,
 }
 
+/// The module's state: the bag as the client knows it, by storage id.
+#[derive(Default)]
+struct Bag(BTreeMap<u32, Held>);
+
 /// The actor's items as its client knows them (see the module doc).
 pub fn held(a: &Actor<'_>) -> Vec<Held> {
+    a.ext_ref::<Bag>()
+        .map(|b| b.0.values().copied().collect())
+        .unwrap_or_default()
+}
+
+/// Folds one arriving event into the bag (`systems::observe`).
+pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
     let me = a.obj_id;
-    let mut bag: BTreeMap<u32, Held> = BTreeMap::new();
-    for e in &a.log {
+    if !matches!(
+        e.msg,
+        Msg::SpawnSelf(_) | Msg::CreateItem(_) | Msg::UpdateItem(_) | Msg::DoEquipNtf(_)
+    ) {
+        return;
+    }
+    let bag = &mut a.ext::<Bag>().0;
+    {
         match &e.msg {
             Msg::SpawnSelf(s) if e.obj_id == me => {
                 bag.clear();
                 let Some(inv) = s.self_.as_ref().and_then(|p| p.inventory.as_ref()) else {
-                    continue;
+                    return;
                 };
                 let max = inv.index.len();
                 for it in &inv.items {
@@ -70,7 +88,7 @@ pub fn held(a: &Actor<'_>) -> Vec<Held> {
                 }
             }
             Msg::CreateItem(c) if e.obj_id == 0 || e.obj_id == me => {
-                let Some(it) = &c.item else { continue };
+                let Some(it) = &c.item else { return };
                 // `nums` are each entry's NEW TOTAL (`item/container.rs` `AddPlan`): a merge sets, never adds; a
                 // new entry (or a storage id reused after a destroy) starts from the template
                 for (i, &o) in c.obj_ids.iter().enumerate() {
@@ -115,7 +133,6 @@ pub fn held(a: &Actor<'_>) -> Vec<Held> {
             _ => {}
         }
     }
-    bag.into_values().collect()
 }
 
 /// The first held item of define `item` (`II_CHR_FOO_COO_BULLHAMS`), worn or not as asked (`None` = either).
@@ -178,7 +195,6 @@ pub fn unequip(a: &mut Actor<'_>, obj_id: u32) -> Result<Report, Failure> {
     };
     let part = a
         .host()
-        .handle()
         .data()
         .item(h.item_id)
         .map(|p| p.parts)
@@ -335,35 +351,50 @@ fn verb_pickup(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
 
 /// Registers `items.equip`, `items.unequip`, `items.use`, `items.drop`, `items.pickup`.
 pub fn register(r: &mut Registry) {
-    let item = "item: a define (II_CHR_FOO_COO_BULLHAMS)";
+    const ITEM: &[Arg] = &[Arg::req(
+        "item",
+        Kind::Str,
+        "a define (II_CHR_FOO_COO_BULLHAMS)",
+    )];
     r.register(Verb {
         name: "items.equip",
         help: "wear a held item",
-        args: item,
+        args: ITEM,
         run: verb_equip,
     });
     r.register(Verb {
         name: "items.unequip",
         help: "take off a worn item",
-        args: item,
+        args: ITEM,
         run: verb_unequip,
     });
     r.register(Verb {
         name: "items.use",
         help: "use a held item (potion, food, scroll)",
-        args: item,
+        args: ITEM,
         run: verb_use,
     });
     r.register(Verb {
         name: "items.drop",
         help: "drop a held item at the actor's feet (the ground id is in the result)",
-        args: "item: a define; num (default 1)",
+        args: const {
+            &[
+                Arg::req("item", Kind::Str, "a define"),
+                Arg::opt("num", Kind::Num, "how many (default 1)"),
+            ]
+        },
         run: verb_drop,
     });
     r.register(Verb {
         name: "items.pickup",
         help: "walk to a ground item and pick it up",
-        args: "ground: the ground object id",
+        args: const {
+            &[Arg::req(
+                "ground",
+                Kind::Num,
+                "the ground item's object id (world.observe lists them)",
+            )]
+        },
         run: verb_pickup,
     });
 }

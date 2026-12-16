@@ -5,7 +5,7 @@
 use crate::actor::Actor;
 use crate::report::{Failure, Report};
 use crate::systems::gm;
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use serde_json::Value;
 
 /// Sets the actor to preset `name` (job, level, stats, skills, gold, kits, worn gear, quests, place).
@@ -40,13 +40,19 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "preset.apply",
         help: "set the actor to a preset from content/presets.toml in one tick",
-        args: "name: merc30, merc30field, vagrant15, assist30, smith, fresh ...",
+        args: const { &[Arg::req("name", Kind::Str, "merc30, merc30field, vagrant15, assist30, smith, field, fresh (GM /preset lists them)")] },
         run: verb_apply,
     });
     r.register(Verb {
         name: "preset.kit",
         help: "give the actor a kit (a set of items) from content/presets.toml",
-        args: "name: potions, refine ...",
+        args: const {
+            &[Arg::req(
+                "name",
+                Kind::Str,
+                "potions, refine (GM /kit lists them)",
+            )]
+        },
         run: verb_kit,
     });
 }

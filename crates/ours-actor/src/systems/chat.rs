@@ -5,7 +5,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -147,25 +147,30 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "chat.say",
         help: "say something to the players around",
-        args: "text",
+        args: const { &[Arg::req("text", Kind::Str, "what to say")] },
         run: verb_say,
     });
     r.register(Verb {
         name: "chat.whisper",
         help: "whisper to a character",
-        args: "to: the character name; text",
+        args: const {
+            &[
+                Arg::req("to", Kind::Str, "the character name"),
+                Arg::req("text", Kind::Str, "what to say"),
+            ]
+        },
         run: verb_whisper,
     });
     r.register(Verb {
         name: "chat.party",
         help: "say something in party chat",
-        args: "text",
+        args: const { &[Arg::req("text", Kind::Str, "what to say")] },
         run: verb_party,
     });
     r.register(Verb {
         name: "chat.shout",
         help: "shout (255 m)",
-        args: "text",
+        args: const { &[Arg::req("text", Kind::Str, "what to say")] },
         run: verb_shout,
     });
 }

@@ -3,7 +3,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -140,17 +140,27 @@ pub fn hunt(a: &mut Actor<'_>, mover: &str, count: u32) -> Result<Report, Failur
 /// The 45 job-skill slots as the client was last told them (`JobChanged`, else `SpawnSelf`): skill ids by slot
 /// (`u32::MAX` = empty). The server's character detail drops empty slots, so its order is not the slot order.
 pub fn skill_slots(a: &Actor<'_>) -> Vec<u32> {
-    a.log
-        .iter()
-        .rev()
-        .find_map(|e| match &e.msg {
-            // self-only messages carry obj_id 0
-            Msg::JobChanged(j) if e.obj_id == a.obj_id || e.obj_id == 0 => Some(&j.skills),
-            Msg::SpawnSelf(s) => s.self_.as_ref().map(|p| &p.job_skills),
-            _ => None,
-        })
-        .map(|v| v.iter().map(|s| s.skill_id).collect())
+    a.ext_ref::<SkillSlots>()
+        .map(|s| s.0.clone())
         .unwrap_or_default()
+}
+
+/// The module's state: the skill slots last told (folded as events arrive: the log is a ring).
+#[derive(Default)]
+struct SkillSlots(Vec<u32>);
+
+/// Folds one arriving event into the skill slots (`systems::observe`).
+pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
+    let slots = match &e.msg {
+        // self-only messages carry obj_id 0
+        Msg::JobChanged(j) if e.obj_id == a.obj_id || e.obj_id == 0 => &j.skills,
+        Msg::SpawnSelf(s) => match s.self_.as_ref() {
+            Some(p) => &p.job_skills,
+            None => return,
+        },
+        _ => return,
+    };
+    a.ext::<SkillSlots>().0 = slots.iter().map(|s| s.skill_id).collect();
 }
 
 /// Casts skill `skill` (a define: `SI_MER_ONE_SPLMASH`) at `target`; settles on our `Damage` to it or its death.
@@ -244,7 +254,7 @@ pub fn revive_lodestar(a: &mut Actor<'_>) -> Result<Report, Failure> {
 }
 
 fn verb_kill(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let t = args::u32(a, v, "combat.kill", "target")?;
+    let t = args::target(a, v, "combat.kill", "target")?;
     kill(a, t)
 }
 
@@ -255,7 +265,7 @@ fn verb_hunt(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
 
 fn verb_skill(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
     let s = args::str(a, v, "combat.skill", "skill")?.to_owned();
-    let t = args::u32(a, v, "combat.skill", "target")?;
+    let t = args::target(a, v, "combat.skill", "target")?;
     use_skill(a, &s, t)
 }
 
@@ -272,31 +282,55 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "combat.skill",
         help: "cast a job skill at a target",
-        args: "skill: a define (SI_MER_ONE_SPLMASH); target: object id",
+        args: const {
+            &[
+                Arg::req("skill", Kind::Str, "a define (SI_MER_ONE_SPLMASH)"),
+                Arg::req(
+                    "target",
+                    Kind::Target,
+                    "object id, or a name / define (the nearest)",
+                ),
+            ]
+        },
         run: verb_skill,
     });
     r.register(Verb {
         name: "combat.die",
         help: "die (GM /kill on the actor itself)",
-        args: "",
+        args: &[],
         run: verb_die,
     });
     r.register(Verb {
         name: "combat.revive",
         help: "revive at the lodestar after dying",
-        args: "",
+        args: &[],
         run: verb_revive,
     });
     r.register(Verb {
         name: "combat.kill",
         help: "melee a target until it dies",
-        args: "target: object id",
+        args: const {
+            &[Arg::req(
+                "target",
+                Kind::Target,
+                "object id, or a name / define (the nearest)",
+            )]
+        },
         run: verb_kill,
     });
     r.register(Verb {
         name: "combat.hunt",
         help: "spawn monsters at the actor's feet (GM /cn) and kill them all",
-        args: "monster: a define (MI_AIBATT1); count (default 1)",
+        args: const {
+            &[
+                Arg::req(
+                    "monster",
+                    Kind::Str,
+                    "a define (MI_AIBATT1): spawned by GM next to the actor",
+                ),
+                Arg::opt("count", Kind::Num, "how many (default 1)"),
+            ]
+        },
         run: verb_hunt,
     });
 }

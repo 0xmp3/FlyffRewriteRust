@@ -5,7 +5,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -28,20 +28,22 @@ pub struct Ware {
     pub num: i32,
 }
 
-/// The module's state: the log index of the open window's `OpenShopWndNtf` (`None` = no window open).
+/// The module's state: the wares of the open window (`None` = no window open). Kept here, not as a log index:
+/// the log is a ring and drops old events.
 #[derive(Default)]
 struct ShopState {
-    window: Option<usize>,
+    window: Option<Vec<Ware>>,
 }
 
 /// The wares of the window the actor has open now (empty when none: closed, or the last open failed).
 pub fn wares(a: &Actor<'_>) -> Vec<Ware> {
-    let Some(i) = a.ext_ref::<ShopState>().and_then(|s| s.window) else {
-        return Vec::new();
-    };
-    let Some(Msg::OpenShopWndNtf(w)) = a.log.get(i).map(|e| &e.msg) else {
-        return Vec::new();
-    };
+    a.ext_ref::<ShopState>()
+        .and_then(|s| s.window.clone())
+        .unwrap_or_default()
+}
+
+/// The wares of one `OpenShopWndNtf`.
+fn wares_of(w: &pb::OpenShopWndNtf) -> Vec<Ware> {
     w.tabs
         .iter()
         .enumerate()
@@ -93,10 +95,10 @@ pub fn open(a: &mut Actor<'_>, npc: u32) -> Result<Report, Failure> {
             })
         })?;
         let s = finish(a, "shop.open", s, start, mark)?;
-        let at = a.log[mark..]
-            .iter()
-            .position(|e| e.obj_id == npc && matches!(e.msg, Msg::OpenShopWndNtf(_)))
-            .map(|i| mark + i);
+        let at = a.log[mark..].iter().find_map(|e| match &e.msg {
+            Msg::OpenShopWndNtf(w) if e.obj_id == npc => Some(wares_of(w)),
+            _ => None,
+        });
         a.ext::<ShopState>().window = at;
         let n = wares(a).len();
         Ok(s.with(json!({"npc": npc, "wares": n})))
@@ -165,7 +167,7 @@ pub fn close(a: &mut Actor<'_>) -> Result<Report, Failure> {
 }
 
 fn verb_open(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let n = args::u32(a, v, "shop.open", "npc")?;
+    let n = args::target(a, v, "shop.open", "npc")?;
     open(a, n)
 }
 
@@ -194,25 +196,41 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "shop.open",
         help: "open an NPC's shop (stand near it)",
-        args: "npc: object id",
+        args: const {
+            &[Arg::req(
+                "npc",
+                Kind::Target,
+                "object id, or its character.inc key / name (the nearest)",
+            )]
+        },
         run: verb_open,
     });
     r.register(Verb {
         name: "shop.buy",
         help: "buy from the open shop window",
-        args: "item: a define; num (default 1)",
+        args: const {
+            &[
+                Arg::req("item", Kind::Str, "a define"),
+                Arg::opt("num", Kind::Num, "how many (default 1)"),
+            ]
+        },
         run: verb_buy,
     });
     r.register(Verb {
         name: "shop.sell",
         help: "sell a held item to the open shop window",
-        args: "item: a define; num (default 1)",
+        args: const {
+            &[
+                Arg::req("item", Kind::Str, "a define"),
+                Arg::opt("num", Kind::Num, "how many (default 1)"),
+            ]
+        },
         run: verb_sell,
     });
     r.register(Verb {
         name: "shop.close",
         help: "close the shop window",
-        args: "",
+        args: &[],
         run: verb_close,
     });
 }

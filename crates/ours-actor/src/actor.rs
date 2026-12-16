@@ -2,6 +2,7 @@
 
 use crate::diff::Snapshot;
 use crate::host::Host;
+use crate::log::EventLog;
 use crate::report::{Failure, Outcome, Report, Settled};
 use crate::sink::MemSink;
 use flyff_common::gm::Authority;
@@ -90,8 +91,8 @@ pub struct Actor<'h> {
     /// The avatar's object id (from `SpawnSelf`).
     pub obj_id: u32,
     sink: MemSink,
-    /// Every message received since the join, in order.
-    pub log: Vec<Event>,
+    /// The messages received since the join, in order, by absolute number (a ring: see [`EventLog`]).
+    pub log: EventLog,
     /// Objects in view (spawned and not deleted since).
     pub in_view: BTreeSet<u32>,
     /// Per-system state, keyed by type (see [`Actor::ext`]).
@@ -108,7 +109,6 @@ impl<'h> Actor<'h> {
     /// of plan step 4 runs actors on their own threads).
     pub fn spawn(host: &'h dyn Host, name: &str) -> Result<Actor<'h>, Failure> {
         let fail = |why: String| Failure::new("spawn", why, host.now(), Vec::new());
-        let h = host.handle();
         let n = NEXT_SESSION.fetch_sub(1, Ordering::Relaxed);
         // `[a-z][a-z0-9]{2,15}`: unique per process (the counter) and across processes on one home (the pid)
         let mut acct: String = format!("a{:x}{:x}", std::process::id() % 0xfff, n % 0xfff);
@@ -124,7 +124,7 @@ impl<'h> Actor<'h> {
             UnixTime(0),
             CreatedVia::Cli,
         );
-        let account = match h.persist().call_blocking(AtomicBatch::of_ops(
+        let account = match host.persist().call_blocking(AtomicBatch::of_ops(
             AtomicKind::Other("ours.actor"),
             vec![DbOp::CreateAccount(rec)],
         )) {
@@ -153,12 +153,12 @@ impl<'h> Actor<'h> {
             Err(e) => return Err(fail(format!("character {name}: {e}"))),
         };
         // the lobby's load (`charsel/enter.rs` step 6), without the HTTP login before it
-        let load = h
+        let load = host
             .persist()
             .read_blocking(move |c| queries::load_character(c, account, character))
             .map_err(|e| fail(format!("load {name}: {e}")))?;
         let session = SessionId(n);
-        let sink = MemSink::new(h.telemetry());
+        let sink = MemSink::new(host.telemetry());
         let req = JoinRequest {
             session,
             account,
@@ -167,7 +167,7 @@ impl<'h> Actor<'h> {
             sink: Box::new(sink.clone()),
             client_build: "ours-actor".to_owned(),
         };
-        h.game_sender()
+        host.game()
             .send(GameInput::Join(Box::new(req)))
             .map_err(|_| fail("the game thread is gone".to_owned()))?;
         let mut a = Actor {
@@ -178,15 +178,15 @@ impl<'h> Actor<'h> {
             session,
             obj_id: 0,
             sink,
-            log: Vec::new(),
+            log: EventLog::default(),
             in_view: BTreeSet::new(),
             ext: HashMap::new(),
             left: false,
         };
         for _ in 0..SETUP_TICKS {
             a.tick()?;
-            if let Some(e) = a.log.iter().find(|e| matches!(e.msg, Msg::SpawnSelf(_))) {
-                a.obj_id = e.obj_id;
+            // `drain` takes the avatar's id from `SpawnSelf`
+            if a.obj_id != 0 {
                 return Ok(a);
             }
             if let Some(r) = a.sink.closed() {
@@ -208,8 +208,7 @@ impl<'h> Actor<'h> {
             cause: LostCause::PeerClosed,
         };
         self.host
-            .handle()
-            .game_sender()
+            .game()
             .send(input)
             .map_err(|_| self.failure("leave", "the game thread is gone".to_owned()))?;
         for _ in 0..5 {
@@ -261,8 +260,7 @@ impl<'h> Actor<'h> {
             msg,
         };
         self.host
-            .handle()
-            .game_sender()
+            .game()
             .send(input)
             .map_err(|_| self.failure("send", "the game thread is gone".to_owned()))
     }
@@ -296,9 +294,11 @@ impl<'h> Actor<'h> {
         self.drain()
     }
 
-    /// Runs `n` ticks: for a game rule with a known period (the buff pass every 16 ticks), never as a guess.
+    /// Runs (or, live, waits) until `n` ticks have passed: for a game rule with a known period (the buff pass
+    /// every 16 ticks), never as a guess.
     pub fn wait_ticks(&mut self, n: u32) -> Result<(), Failure> {
-        for _ in 0..n {
+        let until = self.now() + u64::from(n);
+        while self.now() < until {
             self.tick()?;
         }
         Ok(())
@@ -318,6 +318,9 @@ impl<'h> Actor<'h> {
             };
             for m in batch.msgs {
                 let Some(msg) = m.msg else { continue };
+                if self.obj_id == 0 && matches!(msg, Msg::SpawnSelf(_)) {
+                    self.obj_id = m.obj_id;
+                }
                 match &msg {
                     Msg::SpawnNpc(_) | Msg::SpawnPlayer(_) | Msg::SpawnItem(_) => {
                         self.in_view.insert(m.obj_id);
@@ -328,11 +331,14 @@ impl<'h> Actor<'h> {
                     Msg::Replace(_) => self.in_view.clear(),
                     _ => {}
                 }
-                self.log.push(Event {
+                let ev = Event {
                     tick,
                     obj_id: m.obj_id,
                     msg,
-                });
+                };
+                // the modules' folded state (the bag, the skill slots): it must outlive the ring
+                crate::systems::observe(self, &ev);
+                self.log.push(ev);
             }
         }
         // after the join only: `spawn` reports a refused join itself
@@ -345,7 +351,9 @@ impl<'h> Actor<'h> {
     }
 
     /// Ticks until `stop` names a reason (looking at the events since `mark`), `idle` ticks pass with no event
-    /// about the actor itself, or `max` ticks. Never sleeps.
+    /// about the actor itself, or `max` ticks. Never sleeps on a test host; on a live one each tick waits for the
+    /// server's. Ticks are counted as `now()` deltas and idle by the events' tick stamps, so a live host that
+    /// passed two ticks in one wait counts two.
     pub fn settle(
         &mut self,
         mark: usize,
@@ -354,20 +362,28 @@ impl<'h> Actor<'h> {
         mut stop: impl FnMut(&Actor<'h>, &[Event]) -> Option<String>,
     ) -> Result<Settled, Failure> {
         let start = self.now();
-        let mut quiet = 0;
-        for t in 1..=max {
+        let mut last_mine = start;
+        loop {
             let before = self.log.len();
             self.tick()?;
+            let now = self.now();
+            let t = u32::try_from(now.saturating_sub(start))
+                .unwrap_or(u32::MAX)
+                .max(1);
             if let Some(why) = stop(self, &self.log[mark..]) {
                 return Ok(Settled::new(Outcome::Done(why), t, start));
             }
-            let mine = self.log[before..].iter().any(|e| e.obj_id == self.obj_id);
-            quiet = if mine { 0 } else { quiet + 1 };
-            if idle.is_some_and(|n| quiet >= n) {
+            let me = self.obj_id;
+            if let Some(e) = self.log[before..].iter().rev().find(|e| e.obj_id == me) {
+                last_mine = last_mine.max(e.tick);
+            }
+            if idle.is_some_and(|n| now.saturating_sub(last_mine) >= u64::from(n)) {
                 return Ok(Settled::new(Outcome::Idle, t, start));
             }
+            if t >= max {
+                return Ok(Settled::new(Outcome::Timeout, t, start));
+            }
         }
-        Ok(Settled::new(Outcome::Timeout, max, start))
     }
 
     /// The authoritative state now: character detail and inventory (one tick: both queries are answered in it).
@@ -435,8 +451,7 @@ impl<'h> Actor<'h> {
             reply,
         };
         self.host
-            .handle()
-            .game_sender()
+            .game()
             .send(input)
             .map_err(|_| self.failure("gm", "the game thread is gone".to_owned()))?;
         match self.await_query(&rx)? {
@@ -494,7 +509,6 @@ impl<'h> Actor<'h> {
     /// constants.
     pub fn define(&self, name: &str) -> Result<u32, Failure> {
         self.host
-            .handle()
             .data()
             .defines
             .value_u32(name)
@@ -539,8 +553,7 @@ impl<'h> Actor<'h> {
             op: AdminViewOp::Query { q, reply },
         };
         self.host
-            .handle()
-            .game_sender()
+            .game()
             .send(input)
             .map_err(|_| self.failure("query", "the game thread is gone".to_owned()))
     }
@@ -567,8 +580,7 @@ impl<'h> Actor<'h> {
 
 /// Sends `input` and ticks until its reply arrives (no actor yet).
 fn wait_reply<T>(host: &dyn Host, input: GameInput, rx: &ReplyRx<T>) -> Result<T, String> {
-    host.handle()
-        .game_sender()
+    host.game()
         .send(input)
         .map_err(|_| "the game thread is gone".to_owned())?;
     for _ in 0..SETUP_TICKS {
@@ -588,14 +600,10 @@ impl Drop for Actor<'_> {
     /// A dropped actor leaves (best effort, no waiting): its avatar does not linger in the world.
     fn drop(&mut self) {
         if !self.left {
-            let _ = self
-                .host
-                .handle()
-                .game_sender()
-                .send(GameInput::SessionLost {
-                    session: self.session,
-                    cause: LostCause::PeerClosed,
-                });
+            let _ = self.host.game().send(GameInput::SessionLost {
+                session: self.session,
+                cause: LostCause::PeerClosed,
+            });
         }
     }
 }

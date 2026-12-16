@@ -5,6 +5,7 @@
 //! Step 1 has what the Mercenary job chain needs: `gm`, `travel`, `npc`, `combat`. Step 2 adds movement, items,
 //! stats, party, upgrade, shop, trade and chat (`notes\harness-basics-plan.md`).
 
+use crate::actor::{Actor, Event};
 use crate::verbs::Registry;
 
 pub mod chat;
@@ -20,6 +21,16 @@ pub mod stats;
 pub mod trade;
 pub mod travel;
 pub mod upgrade;
+pub mod world;
+
+/// Folds one arriving event into the modules' own state (called by `Actor::drain` before the event enters the
+/// log, which is a ring and forgets): the bag ([`items::held`]) and the skill slots ([`combat::skill_slots`]). A
+/// module whose state must outlive the ring adds its line here.
+pub fn observe(a: &mut Actor<'_>, e: &Event) {
+    items::observe(a, e);
+    combat::observe(a, e);
+    world::fold(a, e);
+}
 
 /// Registers every system's verbs.
 pub fn register_all(r: &mut Registry) {
@@ -36,4 +47,5 @@ pub fn register_all(r: &mut Registry) {
     shop::register(r);
     chat::register(r);
     presets::register(r);
+    world::register(r);
 }

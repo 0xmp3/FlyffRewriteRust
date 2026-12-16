@@ -18,6 +18,7 @@
 pub mod actor;
 pub mod diff;
 pub mod host;
+pub mod log;
 pub mod report;
 pub mod sink;
 pub mod systems;
@@ -25,6 +26,7 @@ pub mod verbs;
 
 pub use actor::{Actor, Event, msg_name};
 pub use diff::{Diff, Snapshot};
-pub use host::Host;
+pub use host::{Host, LiveHost};
+pub use log::EventLog;
 pub use report::{Failure, Outcome, Report, Settled};
 pub use verbs::Registry;

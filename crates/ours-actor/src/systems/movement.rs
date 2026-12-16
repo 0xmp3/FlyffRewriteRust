@@ -6,7 +6,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
@@ -201,7 +201,7 @@ fn verb_walk(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
 }
 
 fn verb_follow(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let t = args::u32(a, v, "move.follow", "target")?;
+    let t = args::target(a, v, "move.follow", "target")?;
     let range = v.get("range").and_then(Value::as_f64).unwrap_or(1.0) as f32;
     follow(a, t, range)
 }
@@ -211,13 +211,23 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "move.walk",
         help: "walk (click-to-move) to a point in the actor's world",
-        args: "x, z: world coordinates",
+        args: const {
+            &[
+                Arg::req("x", Kind::Real, "world x"),
+                Arg::req("z", Kind::Real, "world z"),
+            ]
+        },
         run: verb_walk,
     });
     r.register(Verb {
         name: "move.follow",
         help: "walk to an object (player, monster, NPC) and stop near it",
-        args: "target: object id; range: stop distance (default 1)",
+        args: const {
+            &[
+                Arg::req("target", Kind::Target, "object id, or a name (the nearest)"),
+                Arg::opt("range", Kind::Num, "stop distance (default 1)"),
+            ]
+        },
         run: verb_follow,
     });
 }

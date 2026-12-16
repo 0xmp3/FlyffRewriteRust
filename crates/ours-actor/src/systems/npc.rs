@@ -3,7 +3,7 @@
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::verbs::{Registry, Verb, args};
+use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::dialog_op::Op;
 use flyff_proto::pb::server_msg::Msg;
@@ -168,7 +168,7 @@ pub fn quest(
 }
 
 fn verb_talk(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let npc = args::u32(a, v, "npc.talk", "npc")?;
+    let npc = args::target(a, v, "npc.talk", "npc")?;
     let key = v
         .get("key")
         .and_then(Value::as_str)
@@ -187,7 +187,7 @@ fn verb_talk(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
 }
 
 fn verb_quest(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
-    let npc = args::u32(a, v, "npc.quest", "npc")?;
+    let npc = args::target(a, v, "npc.quest", "npc")?;
     let q = args::u32(a, v, "npc.quest", "quest")?;
     let until = args::u32_or(v, "until_state", u32::MAX);
     quest(a, npc, q, |s| match until {
@@ -201,13 +201,28 @@ pub fn register(r: &mut Registry) {
     r.register(Verb {
         name: "npc.talk",
         help: "send one dialog request to an NPC and return its answer (ops)",
-        args: "npc: object id; key: dialog key (empty = #init); param; quest",
+        args: const {
+            &[
+                Arg::req(
+                    "npc",
+                    Kind::Target,
+                    "object id, or its character.inc key / name (the nearest)",
+                ),
+                Arg::opt("key", Kind::Str, "dialog key (empty = #init)"),
+                Arg::opt("param", Kind::Num, "the answer's param"),
+                Arg::opt("quest", Kind::Num, "the answer's quest id"),
+            ]
+        },
         run: verb_talk,
     });
     r.register(Verb {
         name: "npc.quest",
         help: "talk a quest through with an NPC like a player (accept, or complete with until_state 14)",
-        args: "npc: object id; quest: quest id; until_state: the state to reach (default: any = accepted)",
+        args: const { &[
+            Arg::req("npc", Kind::Target, "object id, or its character.inc key / name (the nearest)"),
+            Arg::req("quest", Kind::Num, "quest id"),
+            Arg::opt("until_state", Kind::Num, "the state to reach (default: any = accepted)"),
+        ] },
         run: verb_quest,
     });
 }

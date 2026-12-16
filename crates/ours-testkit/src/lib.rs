@@ -14,6 +14,8 @@
 //! Real data comes from `FLYFF_RESOURCE` (the VS22 Resource folder). A test that needs it starts with
 //! [`require_resource!`], which skips the test (passes with a note on stderr) when the variable is unset.
 
+mod actor_host;
+
 use flyff_server::data_load::DataMode;
 use flyff_server::exit::ExitStatusCode;
 use flyff_server::runtime::{
