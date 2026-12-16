@@ -25,7 +25,10 @@ pub enum FoodResult {
 /// slots with a DST: a timed item (`circle_time != NULL_ID`) is the SM-mode food (`stats::sm::use_sm_food`,
 /// WP-ITEM-21; one call per DST slot as the original, so a second slot meets the running mode); an
 /// `HP`/`MP`/`FP` slot restores `adj` through the potion rule (`point_param + adj`, the pool setter clamps);
-/// any other DST would be applied as a skill effect (ITEM-20) and is skipped.
+/// any other DST is `DoApplySkill(this, prop, NULL)`: the item applied as a skill effect, a buff for its
+/// `skill_time` (ours, B105: upstream skipped it, so the poison-immunity potion, the antidote and the
+/// gingerbread did nothing; retail calls it once per such slot, a second call only refreshes the same buff, so it
+/// is queued once).
 pub fn use_food(m: &mut Mover, env: &ItemEnv<'_>, prop: &ItemProp, fx: &mut Fx) -> FoodResult {
     let stats = env.stats();
     if prop.id == II_GEN_FOO_INS_SUPERHOTDOG {
@@ -35,6 +38,7 @@ pub fn use_food(m: &mut Mover, env: &ItemEnv<'_>, prop: &ItemProp, fx: &mut Fx) 
         }
         return FoodResult::Used;
     }
+    let mut applied = false; // ours: B105
     for i in 0..3 {
         let dst = prop.dest_param.get(i).copied().unwrap_or(NULL_ID);
         if dst == NULL_ID {
@@ -62,6 +66,13 @@ pub fn use_food(m: &mut Mover, env: &ItemEnv<'_>, prop: &ItemProp, fx: &mut Fx) 
                 fx.text(tid);
             }
             set_point_param(m, stats, dst, value, false, &mut fx.out);
+        } else if !applied {
+            // ours (B105): `DoApplySkill(this, pItemProp, NULL)`, run with the services after the row
+            applied = true;
+            fx.later(crate::item::buffitems::Later::ApplyItem {
+                target: m.id(),
+                item: prop.id,
+            });
         }
     }
     FoodResult::Used
