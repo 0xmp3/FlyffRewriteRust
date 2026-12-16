@@ -19,15 +19,21 @@ use std::time::Instant;
 
 /// `QS_END`: a finished quest.
 pub const QS_END: u32 = 14;
-/// A job tier the runner can set up with `/lv`, in the order it prefers them, with the highest level the tier
-/// reaches and the `/lv` legend argument: Vagrant 15, first job 60, second job 120, master 120, hero 129.
-const TIERS: [(u32, u32, &str); 5] = [
-    (flyff_common::defs::job::JTYPE_BASE, 15, ""),
-    (flyff_common::defs::job::JTYPE_EXPERT, 60, ""),
-    (flyff_common::defs::job::JTYPE_PRO, 120, ""),
-    (flyff_common::defs::job::JTYPE_MASTER, 120, " 1"),
-    (flyff_common::defs::job::JTYPE_HERO, 129, " 2"),
+/// A job tier the runner can set up with `/lv`, in the order it prefers them: `(job type, lowest level, highest
+/// level, /lv legend argument)`. `/lv`'s own rule (`gm/cmd/progress.rs` `level_rule`): up to 15 the character becomes
+/// a Vagrant whatever job is named, 16..=60 needs a first job, 61..=120 a second one (also at exactly 60); the
+/// legend argument skips the range check for master / hero.
+const TIERS: [(u32, u32, u32, &str); 5] = [
+    (flyff_common::defs::job::JTYPE_BASE, 1, 15, ""),
+    (flyff_common::defs::job::JTYPE_EXPERT, 16, 60, ""),
+    (flyff_common::defs::job::JTYPE_PRO, 60, 120, ""),
+    (flyff_common::defs::job::JTYPE_MASTER, 60, 120, " 1"),
+    (flyff_common::defs::job::JTYPE_HERO, 60, 129, " 2"),
 ];
+/// `/cn` spawns at most this many at once (`gm/cmd/spawn.rs` `MAX_SPAWN`): bigger kill goals are hunted in rounds.
+const SPAWN_ROUND: u32 = 100;
+/// Kill goals above this are not run (VS19 has one of 5000 Meteonykers): too long for a sweep.
+const MAX_KILLS: i32 = 1000;
 
 /// The verdict of one quest run, as JSON.
 #[derive(Default)]
@@ -76,6 +82,19 @@ pub fn unsupported(p: &QuestProp) -> Option<&'static str> {
     }
     if !p.end_cond_one_item.is_empty() {
         return Some("one-of-these-items condition");
+    }
+    // an actor is created male (sex 0) with PK value 0 and no TSP
+    if p.begin_cond_sex == 1 {
+        return Some("female characters only");
+    }
+    if p.begin_cond_pk_value != 0 {
+        return Some("PK value condition");
+    }
+    if p.begin_cond_tsp != 0 || p.end_cond_tsp != 0 {
+        return Some("TSP condition");
+    }
+    if p.end_cond_kill_npc.iter().any(|k| k.num > MAX_KILLS) {
+        return Some("kill goal above 1000");
     }
     if p.end_character.is_empty() {
         return Some("no end character (a multi-giver quest the dialogs never complete)");
@@ -147,8 +166,14 @@ fn state(a: &mut Actor<'_>, q: u32) -> Result<Option<u32>, Failure> {
 /// quest names none) the first of the lowest tier that reaches that level (a Vagrant stops at 15, a first job at 60:
 /// `/lv vagrant 20` or `/lv mercenary 85` leave the quest's level condition unmet). `None` when no allowed job
 /// reaches it.
-fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<String> {
-    let level = u32::from(p.begin_cond_level_min.max(1));
+fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<(String, usize, u32)> {
+    // the end may need more than the begin (E6: QUEST_VOLCANETELEPORT ends at 120, begins at 1): the higher one,
+    // inside the begin's range
+    let want = u32::from(p.begin_cond_level_min.max(p.end_cond_level_min).max(1));
+    let begin_max = match p.begin_cond_level_max {
+        0 => u32::MAX,
+        m => u32::from(m),
+    };
     let data = a.host().data();
     let allowed: Vec<usize> = if p.begin_cond_job.is_empty() {
         (0..data.jobs.info.len()).collect()
@@ -158,8 +183,10 @@ fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<String> {
             .filter_map(|j| usize::try_from(*j).ok())
             .collect()
     };
-    for (tier, cap, legend) in TIERS {
-        if cap < level {
+    for (tier, low, high, legend) in TIERS {
+        // a tier's own lowest level: `/lv mercenary 10` makes a Vagrant
+        let level = want.max(low);
+        if level > high || level > begin_max {
             continue;
         }
         let pick = allowed.iter().find_map(|j| {
@@ -168,13 +195,44 @@ fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<String> {
                 .get(*j)
                 .and_then(Option::as_ref)
                 .filter(|info| info.job_type == tier)
-                .map(|info| info.name.clone())
+                .map(|info| (*j, info.name.clone()))
         });
-        if let Some(name) = pick {
-            return Some(format!("/lv {name} {level}{legend}"));
+        if let Some((job, name)) = pick {
+            return Some((format!("/lv {name} {level}{legend}"), job, level));
         }
     }
     None
+}
+
+/// Puts `num` of item `id` into the bag with `/ci` and checks it is there: `/ci` caps a stack at the item's
+/// `pack_max` (so more stacks are created) and creates nothing in a full bag, both silently.
+fn give(a: &mut Actor<'_>, id: u32, num: i32) -> Result<(), Failure> {
+    let held = |a: &Actor<'_>| -> i64 {
+        crate::systems::items::held(a)
+            .iter()
+            .filter(|h| h.item_id == id && !h.worn)
+            .map(|h| i64::from(h.num))
+            .sum()
+    };
+    let item = define_of(a, "II_", id);
+    let pack = a.host().data().item(id).map_or(1, |i| i.pack_max.max(1));
+    let target = held(a) + i64::from(num);
+    for _ in 0..20 {
+        let have = held(a);
+        if have >= target {
+            return Ok(());
+        }
+        let n = u32::try_from(target - have).unwrap_or(u32::MAX).min(pack);
+        gm::line(a, &format!("/ci {item} {n}"))?;
+        a.wait_ticks(1)?;
+        if held(a) == have {
+            return Err(a.failure(
+                "quest.run",
+                format!("setup: /ci {item} {n} created nothing (bag full?)"),
+            ));
+        }
+    }
+    Err(a.failure("quest.run", format!("setup: {item} x{num} not reached")))
 }
 
 /// A define's name for id `id` with `prefix` (`MI_`, `II_`, `QUEST_`), or the number.
@@ -242,7 +300,7 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
     }
 
     // setup: level and job, earlier quests, items the begin needs
-    let Some(lv) = setup_line(a, &p) else {
+    let Some((lv, job, level)) = setup_line(a, &p) else {
         return Err(a.failure(
             "quest.run",
             format!(
@@ -252,9 +310,18 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
         ));
     };
     gm::line(a, &lv)?;
+    // `/lv` refuses with a text line only (NotExpert ...): check it took
+    let d = a.detail()?;
+    if d.level != level || usize::try_from(d.job).ok() != Some(job) {
+        return Err(a.failure(
+            "quest.run",
+            format!("setup: {lv} gave level {} job {}", d.level, d.job),
+        ));
+    }
     r.stand_ins.push(lv);
     // one-hit kills: the kills still count on the server; the fight is not under test
     gm::line(a, "/ok")?;
+    r.stand_ins.push("/ok one-hit kills".to_owned());
     // earlier quests by the condition's type (upstream `quest/predicates.rs` B1, retail's): 0 active or completed,
     // 1 completed (and not active), 2 active and NOT completed (a scenario's sub-quests need their head running)
     let must_end = p.begin_cond_previous_quest_type == 1;
@@ -290,13 +357,13 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
         .filter(|i| i.item != 0 && i.num > 0)
     {
         let item = define_of(a, "II_", it.item);
-        gm::line(a, &format!("/ci {item} {}", it.num))?;
+        give(a, it.item, it.num)?;
         r.stand_ins
             .push(format!("begin item {item} x{} by /ci", it.num));
         r.gm_items = true;
     }
 
-    // the giver: the first placed one
+    // the giver: the first placed one that offers it
     let mut begun = false;
     let mut last_err = None;
     for key in &givers {
@@ -308,10 +375,14 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
             }
         };
         r.steps.push(format!("giver {key}"));
-        let rep = npc::quest(a, npc, q, |s| s.is_some())?;
-        r.steps.push(format!("begun: {}", rep.settled.data["path"]));
-        begun = true;
-        break;
+        match npc::quest(a, npc, q, |s| s.is_some()) {
+            Ok(rep) => {
+                r.steps.push(format!("begun: {}", rep.settled.data["path"]));
+                begun = true;
+                break;
+            }
+            Err(f) => last_err = Some(f),
+        }
     }
     if !begun {
         return Err(
@@ -327,14 +398,22 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
     {
         let mover = define_of(a, "MI_", k.mover);
         let n = u32::try_from(k.num).unwrap_or(0);
-        let rep = combat::hunt(a, &mover, n)?;
-        r.steps
-            .push(format!("killed {n} {mover} in {} ticks", rep.settled.ticks));
+        // `/cn` spawns at most 100 at once: rounds
+        let mut left = n;
+        let mut ticks = 0;
+        while left > 0 {
+            let round = left.min(SPAWN_ROUND);
+            ticks += combat::hunt(a, &mover, round)?.settled.ticks;
+            left -= round;
+        }
+        r.steps.push(format!("killed {n} {mover} in {ticks} ticks"));
+        r.stand_ins
+            .push(format!("{n} {mover} spawned at the actor by /cn"));
     }
     for it in p.end_cond_item.iter().filter(|i| i.item != 0 && i.num > 0) {
         let item = define_of(a, "II_", it.item);
         let dropped = p.quest_items.iter().any(|d| d.item == it.item);
-        gm::line(a, &format!("/ci {item} {}", it.num))?;
+        give(a, it.item, it.num)?;
         r.stand_ins.push(format!(
             "end item {item} x{} by /ci{}",
             it.num,
@@ -350,6 +429,15 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
         let [l, t, rgt, b] = patrol.rect;
         let (x, z) = ((l + rgt) / 2, (t + b) / 2);
         gm::line(a, &format!("/teleport {} {x} {z}", patrol.world))?;
+        // a world change takes more than a tick: wait until the server has the actor there, then a few ticks for
+        // the patrol check
+        let want = patrol.world;
+        for _ in 0..60 {
+            if a.detail()?.world == want {
+                break;
+            }
+            a.tick()?;
+        }
         a.wait_ticks(5)?;
         r.stand_ins
             .push(format!("patrol zone by teleport ({x}, {z})"));
@@ -360,8 +448,39 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
     let npc = travel::npc_of(&travel::to_npc(a, &ender)?);
     r.steps.push(format!("ender {ender}"));
     let repeat = p.repeat;
-    let rep = npc::quest(a, npc, q, |s| s == Some(QS_END) || (repeat && s.is_none()))?;
-    r.steps.push(format!("ended: {}", rep.settled.data["path"]));
+    // a repeat quest leaves the book when it ends: that is its completion here
+    let rep = match npc::quest(a, npc, q, |s| s == Some(QS_END) || (repeat && s.is_none())) {
+        Ok(rep) => rep,
+        Err(f) => {
+            // the end needs the quest in its end state (E10, `end_state_ok`): say where it stands
+            let now = state(a, q)?;
+            let need = match p.end_cond_state {
+                0 => p.last_defined_state(),
+                s => s,
+            };
+            return Err(a.failure(
+                "quest.run",
+                format!(
+                    "the ender did not complete it: quest state {now:?}, the end needs state {need}{}; {}",
+                    if p.end_cond_state != 0 {
+                        " (SetEndCondState: something before the ender must set it)"
+                    } else {
+                        ""
+                    },
+                    f.why
+                ),
+            ));
+        }
+    };
+    r.steps.push(format!(
+        "ended: {}{}",
+        rep.settled.data["path"],
+        if repeat {
+            " (a repeat quest: completion seen as its removal from the book)"
+        } else {
+            ""
+        }
+    ));
     Ok(None)
 }
 

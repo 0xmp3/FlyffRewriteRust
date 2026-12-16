@@ -698,12 +698,12 @@ impl<'h> Actor<'h> {
     }
 }
 
-/// Sends `input` and ticks until its reply arrives (no actor yet).
 /// How long [`wait_reply`] waits in real time: a character's creation is answered after its database commit, which
 /// is wall-clock work (a test host ticks ~1 ms apart: 60 ticks were ~60-100 ms, and a commit behind a run of saves
 /// took longer; two of 306 quest runs failed so, 2026-12-16).
 const REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Sends `input` and ticks until its reply arrives (no actor yet), at most [`REPLY_WAIT`].
 fn wait_reply<T>(host: &dyn Host, input: GameInput, rx: &ReplyRx<T>) -> Result<T, String> {
     host.game()
         .send(input)

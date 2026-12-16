@@ -36,18 +36,32 @@ fn shard(s: usize) {
     }
     // `QUEST_BATCH`: one batch (`3`) or a range (`1-7`)
     let spec = std::env::var("QUEST_BATCH").unwrap_or_else(|_| "1".to_owned());
-    let (lo, hi) = match spec.split_once('-') {
-        Some((a, b)) => (a.trim().parse().unwrap_or(1), b.trim().parse().unwrap_or(1)),
-        None => {
-            let n = spec.trim().parse().unwrap_or(1);
-            (n, n)
-        }
+    // a spec that does not parse is an error, not batch 1 with a green report
+    let num = |t: &str| -> usize {
+        t.trim()
+            .parse()
+            .unwrap_or_else(|_| panic!("QUEST_BATCH={spec:?}: not a batch number or a range a-b"))
     };
-    let (lo, hi): (usize, usize) = (lo.max(1), hi.max(lo.max(1)));
-    let batch = if lo == hi {
-        lo.to_string()
-    } else {
-        format!("{lo}-{hi}")
+    let (lo, hi) = match spec.split_once('-') {
+        Some((a, b)) => (num(a), num(b)),
+        None => (num(&spec), num(&spec)),
+    };
+    assert!(
+        lo >= 1 && hi >= lo,
+        "QUEST_BATCH={spec:?}: batches start at 1, a range is low-high"
+    );
+    let ids: Option<Vec<u32>> = std::env::var("QUEST_IDS").ok().map(|v| {
+        let mut ids: Vec<u32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        // each id once: a second run would re-join the first one's saved character (not fresh)
+        let mut seen = std::collections::BTreeSet::new();
+        ids.retain(|q| seen.insert(*q));
+        ids
+    });
+    // the report's name: the batch, or `ids` for a rerun of given quests (never overwriting a batch's report)
+    let batch = match (&ids, lo == hi) {
+        (Some(_), _) => "ids".to_owned(),
+        (None, true) => lo.to_string(),
+        (None, false) => format!("{lo}-{hi}"),
     };
     let t0 = Instant::now();
     let Some(server) = start() else { return };
@@ -70,19 +84,26 @@ fn shard(s: usize) {
     all.sort_unstable();
     let total = data.quests.quests.iter().count();
     let runnable = all.len();
-    // `QUEST_IDS=94,95`: only these quests (a rerun of failures), runnable or not; else the batch range
-    let in_batch: Vec<u32> = match std::env::var("QUEST_IDS") {
-        Ok(ids) => ids
-            .split(',')
-            .filter_map(|x| x.trim().parse().ok())
-            .collect(),
-        Err(_) => all
+    // `QUEST_IDS=94,95`: only these quests (a rerun of failures); else the batch range
+    let in_batch: Vec<u32> = match &ids {
+        Some(ids) => ids.clone(),
+        None => all
             .iter()
             .skip((lo - 1) * BATCH)
             .take((hi - lo + 1) * BATCH)
             .map(|(_, id)| *id)
             .collect(),
     };
+    assert!(
+        !in_batch.is_empty(),
+        "QUEST_BATCH={spec:?} / QUEST_IDS: no quests (there are {} batches)",
+        runnable.div_ceil(BATCH)
+    );
+    // a given quest that cannot start gets the catalogue's verdict, as in a batch
+    let why_not: std::collections::BTreeMap<u32, String> = skipped_by_data
+        .iter()
+        .flat_map(|(why, qs)| qs.iter().map(move |q| (*q, why.clone())))
+        .collect();
     let mine: Vec<u32> = in_batch
         .iter()
         .enumerate()
@@ -91,6 +112,11 @@ fn shard(s: usize) {
         .collect();
     let mut results: Vec<Value> = Vec::new();
     for q in &mine {
+        if let Some(why) = why_not.get(q) {
+            eprintln!("[shard {s}] quest {q}: skipped - {why}");
+            results.push(json!({"quest": q, "verdict": "skipped", "reason": why}));
+            continue;
+        }
         let t = Instant::now();
         // a fresh actor per quest: its level, job, book and bag are the quest's own
         let mut a = match Actor::spawn(&server, &format!("Qb{q}")) {
