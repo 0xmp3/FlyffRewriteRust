@@ -59,9 +59,13 @@ pub struct Preset {
     /// One line for `/preset` without a name.
     #[serde(default)]
     pub help: String,
-    /// Empty the bag first.
+    /// Empty the bag first (worn gear included: `/InvenClear` clears all).
     #[serde(default)]
     pub clear_bag: bool,
+    /// The new-character starter kit, as a fresh character gets it: the starter gear for the character's sex,
+    /// worn, and the starter bag items (upstream's new-character template, resolved by the server).
+    #[serde(default)]
+    pub starter: bool,
     /// The job (`/level` names: vagrant, mercenary ...); needs `level`.
     pub job: Option<String>,
     /// The level; with `job`.
@@ -125,6 +129,8 @@ pub enum Step {
     BeginQuest(String),
     /// `/EndQuest` of a quest define.
     EndQuest(String),
+    /// The new-character starter kit (gear worn for the character's sex, and the bag items).
+    Starter,
 }
 
 impl Presets {
@@ -171,6 +177,9 @@ impl Presets {
         let mut out = Vec::new();
         if p.clear_bag {
             out.push(Step::Line("/InvenClear".to_owned()));
+        }
+        if p.starter {
+            out.push(Step::Starter);
         }
         if let (Some(job), Some(level)) = (&p.job, p.level) {
             out.push(Step::Line(format!("/level {job} {level}")));

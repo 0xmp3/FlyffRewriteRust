@@ -112,7 +112,11 @@ fn run(cx: &mut CmdCtx<'_, '_>, steps: &[Step]) -> Result<(), CmdError> {
                 let id = define(cx, item)?;
                 line(cx, &format!("/createitem {id} {count}"))?;
             }
-            Step::Wear(item) => wear(cx, item)?,
+            Step::Wear(item) => {
+                let id = define(cx, item)?;
+                wear(cx, id, item)?;
+            }
+            Step::Starter => starter(cx)?,
             Step::BeginQuest(q) => {
                 let id = define(cx, q)?;
                 line(cx, &format!("/BeginQuest {id}"))?;
@@ -159,10 +163,39 @@ fn in_bag(cx: &CmdCtx<'_, '_>, who: crate::ctx::PlayerRef, id: u32) -> Vec<Stora
         .collect()
 }
 
-/// Creates item `define` and wears it (the equip code of `DoEquipReq`).
-fn wear(cx: &mut CmdCtx<'_, '_>, define_name: &str) -> Result<(), CmdError> {
+/// The new-character starter kit: upstream's template (the embedded default resolved against the loaded data,
+/// what a new character gets when the home has no `new_character.toml` override; an override is not read here),
+/// the gear of the character's sex worn, the bag items given.
+fn starter(cx: &mut CmdCtx<'_, '_>) -> Result<(), CmdError> {
     let who = cx.self_player.ok_or(CmdError::NeedsSelf)?;
-    let id = define(cx, define_name)?;
+    let t = crate::persist::new_character::NewCharacterTemplate::load(None, cx.ctx.data)
+        .map_err(|e| CmdError::Internal(format!("new-character template: {e}")))?;
+    let sex = cx
+        .ctx
+        .worlds
+        .player(who.0)
+        .and_then(|m| m.player())
+        .map_or(0, |p| p.appearance.sex);
+    let gear: Vec<u32> = if sex == 0 {
+        &t.equip_male
+    } else {
+        &t.equip_female
+    }
+    .iter()
+    .map(|e| e.item)
+    .collect();
+    for b in &t.bag {
+        line(cx, &format!("/createitem {} {}", b.item, b.count))?;
+    }
+    for item in gear {
+        wear(cx, item, &format!("starter item {item}"))?;
+    }
+    Ok(())
+}
+
+/// Creates item `id` and wears it (the equip code of `DoEquipReq`); `define_name` names it in a refusal.
+fn wear(cx: &mut CmdCtx<'_, '_>, id: u32, define_name: &str) -> Result<(), CmdError> {
+    let who = cx.self_player.ok_or(CmdError::NeedsSelf)?;
     let before = in_bag(cx, who, id);
     line(cx, &format!("/createitem {id} 1"))?;
     let Some(new) = in_bag(cx, who, id)

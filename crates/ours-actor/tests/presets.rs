@@ -82,3 +82,50 @@ fn every_preset_applies_on_vs19() {
         must(a.leave());
     }
 }
+
+/// The user's play test (2026-12-16): `/preset fresh` left the character with nothing worn. Now it ends as a new
+/// character starts: the same gear worn and the same bag items as a character made right now.
+#[test]
+fn fresh_is_a_new_character_again() {
+    let Some(server) = start() else { return };
+    let kit = |a: &Actor<'_>| {
+        let mut worn: Vec<u32> = items::held(a)
+            .iter()
+            .filter(|h| h.worn)
+            .map(|h| h.item_id)
+            .collect();
+        let mut bag: Vec<(u32, i32)> = items::held(a)
+            .iter()
+            .filter(|h| !h.worn)
+            .map(|h| (h.item_id, h.num))
+            .collect();
+        worn.sort_unstable();
+        bag.sort_unstable();
+        (worn, bag)
+    };
+    let new = must(Actor::spawn(&server, "ActNew"));
+    let (new_worn, new_bag) = kit(&new);
+    assert!(
+        !new_worn.is_empty(),
+        "a new character wears its starter gear"
+    );
+
+    let mut a = must(Actor::spawn(&server, "ActFresh"));
+    must(presets::apply(&mut a, "merc30field"));
+    must(presets::apply(&mut a, "fresh"));
+    let d = must(a.detail());
+    assert_eq!((d.job, d.level), (0, 1), "a level-1 Vagrant");
+    let (worn, bag) = kit(&a);
+    assert_eq!(
+        worn, new_worn,
+        "worn gear after /preset fresh vs a new character"
+    );
+    assert_eq!(bag, new_bag, "bag after /preset fresh vs a new character");
+    // the server agrees: everything worn is in the equipment, nothing else in the bag
+    let server_bag: Vec<u32> = must(a.inventory())
+        .items
+        .iter()
+        .map(|i| i.item_id)
+        .collect();
+    assert_eq!(server_bag.len(), new_bag.len(), "server bag {server_bag:?}");
+}

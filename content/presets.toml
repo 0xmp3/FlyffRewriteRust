@@ -2,7 +2,8 @@
 # step 3). Compiled into the server (crates/ours-presets): a change here takes effect at the next build.
 #
 # A preset is a character state, applied in this order, each field optional:
-#   clear_bag = true                      empty the bag first (/InvenClear)
+#   clear_bag = true                      empty the bag first, worn gear included (/InvenClear)
+#   starter = true                        the starter kit of a new character: gear worn (by sex), bag items
 #   job, level                            /level <job> <level> (job names as /level knows them: vagrant, mercenary ...)
 #   stats = { str, sta, dex, int }        /stat <stat> <n> (the base value)
 #   skills = "all"                        /skilllevelAll
@@ -29,8 +30,9 @@ items = [
 ]
 
 [preset.fresh]
-help = "a level-1 Vagrant with an empty bag in Flaris"
+help = "a level-1 Vagrant as a new character: the starter gear worn and the starter items, in Flaris"
 clear_bag = true
+starter = true
 job = "vagrant"
 level = 1
 place = { world = 1, x = 6968.0, z = 3328.0 }
