@@ -118,11 +118,12 @@ pub fn search_items(gd: &GameData, needle: &str) -> Vec<(u32, String)> {
         return Vec::new();
     }
     // ids that have a define name containing the needle
+    // ours: the loaded defines, not the compiled VS22 table (B98, define-drift audit; like `define_id`)
     let mut by_define = std::collections::BTreeSet::new();
-    for (name, value) in defs::ALL {
+    for (name, value) in gd.defines.iter() {
         if name.starts_with("II_")
             && name.to_ascii_lowercase().contains(&needle)
-            && let Ok(id) = u32::try_from(*value)
+            && let Ok(id) = u32::try_from(value)
         {
             by_define.insert(id);
         }
