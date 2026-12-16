@@ -25,6 +25,7 @@ use flyff_common::defs::item::II_GEN_FOO_INS_SUPERHOTDOG;
 use flyff_common::defs::itemkind::{IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_ARROW};
 use flyff_common::defs::job::{JTYPE_BASE, JTYPE_EXPERT, JTYPE_HERO, JTYPE_MASTER, JTYPE_PRO};
 use flyff_common::defs::neuz::PARTS_RIDE;
+use flyff_common::defs::text::{TID_GAME_REQLEVEL, TID_GAME_WRONGJOB, TID_GAME_WRONGSEX};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
 use ours_actor::Actor;
@@ -324,16 +325,35 @@ fn every_item_equips() {
             continue;
         };
         let r = items::equip(a, h.obj_id);
+        // retail's text for each refusal (`IsEquipAble`): a refusal for another reason (a timeout, another rule)
+        // does not count as this rule working; an arrow without a bow is refused silently in retail too
+        let text = match c.why {
+            "a level short" => Some(TID_GAME_REQLEVEL),
+            "the other sex" => Some(TID_GAME_WRONGSEX),
+            "another job" => Some(TID_GAME_WRONGJOB),
+            _ => None,
+        };
+        let key = format!("{} ({})", if c.ok { "refused" } else { "worn" }, c.why);
         match (c.ok, r) {
             (true, Ok(_)) => worn += 1,
-            (false, Err(_)) => refused += 1,
+            (false, Err(f)) => match text {
+                Some(t) if !f.why.contains(&format!("tid {t} ")) => log.note(
+                    &format!("refused without its text ({})", c.why),
+                    name,
+                    format!(
+                        "{name}: {} refused, but not with tid {t}: {}",
+                        c.line, f.why
+                    ),
+                ),
+                _ => refused += 1,
+            },
             (true, Err(f)) => log.note(
-                "refused",
+                &key,
                 name,
                 format!("{name} ({}): refused to {}: {}", c.why, c.line, f.why),
             ),
             (false, Ok(_)) => log.note(
-                "worn",
+                &key,
                 name,
                 format!("{name}: worn by {} ({}), retail refuses", c.line, c.why),
             ),
@@ -490,6 +510,24 @@ fn every_consumable() {
         match (want_buff && lasting && certain, buff) {
             (true, Some(b)) => {
                 buffs += 1;
+                // what the buff does, where the detail shows it: a max-HP rate raises the maximum by that percent
+                // (retail `ApplyParam` -> `SetDestParam(DST_HP_MAX_RATE, n)`)
+                for k in 0..3 {
+                    if p.dest_param[k] == flyff_common::defs::attribute::DST_HP_MAX_RATE {
+                        let n = i64::from(p.adj_param_val[k]);
+                        let (m0, m1) = (i64::from(d0.hp_max), i64::from(d1.hp_max));
+                        let want = m0 + m0 * n / 100;
+                        if (m1 - want).abs() > 1 {
+                            log.note(
+                                "buff effect",
+                                name,
+                                format!(
+                                    "{name}: max HP {m0} -> {m1}, retail about {want} (+{n} %)"
+                                ),
+                            );
+                        }
+                    }
+                }
                 // the buff's time: the item's duration, less the few ticks since
                 let want = i64::from(p.skill_time as i32);
                 if (i64::from(b.remaining_ms) - want).abs() > 2_000 {

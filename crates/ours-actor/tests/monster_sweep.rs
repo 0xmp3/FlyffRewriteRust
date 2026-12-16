@@ -41,67 +41,67 @@ use std::time::Instant;
 /// Findings sorted by hand: `(kind, mover define, verdict)`. A verdict starts with `retail:` or `fixed:`.
 const SORTED: &[(&str, &str, &str)] = &[
     (
-        "kill",
+        "kill never landed",
         "MI_MAFL_PATROL",
         "retail: a RANK_GUARD; a non-chaotic player cannot attack it (`MoverAttack.cpp` GetHitType -> IsAttackAbleNPC, \n         `Ctrl.cpp`); its EXP and drops need a chaotic actor (item 14)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_FLBYRIGEN1",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_FLBYRIGEN2",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_FLBYRIGEN3",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_FLBYRIGEN4",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_MOTHBEE1",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_MOTHBEE2",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_MOTHBEE3",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_MOTHBEE4",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_ROCKEPELLER1",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_ROCKEPELLER2",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_ROCKEPELLER3",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
     (
-        "kill",
+        "kill never landed",
         "MI_ROCKEPELLER4",
         "retail: a flying monster; only a flying player hits it (`MoverAttack.cpp` GetHitType: bAttackerFly / \n         bDefenderFly); its EXP and drops need a flying actor (harness)",
     ),
@@ -145,7 +145,9 @@ fn kill_exp(
     m: &flyff_data::props::mover::MoverProp,
 ) -> (u32, i64) {
     // EXPFLOAT is a double; the gap factors are float literals
-    let mut f = m.exp_value as f64 * 1.0_f64;
+    // `fExpValue` is a double, but `AddExperienceKillMember` narrows the solo share to float
+    // (`float fExpValuePerson = (float)( fExpValue * ( hits / maxhits ) )`) before `AddExperienceSolo`
+    let mut f = f64::from((m.exp_value as f64 * 1.0_f64) as f32);
     let d = level as i64 - i64::from(m.level);
     if d > 0 {
         f *= f64::from(match d {
@@ -345,7 +347,13 @@ fn every_monster() {
             let gold0 = gold(&mut a);
             let mark = a.log.len();
             if let Err(f) = combat::kill(&mut a, target) {
-                log.note("kill", &name, format!("{name}: {}", f.why));
+                // the kind names the way it failed: a sorted "never landed" (flying, guard) must not hide another
+                let kind = if f.why.contains("never landed") {
+                    "kill never landed"
+                } else {
+                    "kill"
+                };
+                log.note(kind, &name, format!("{name}: {}", f.why));
                 break;
             }
             kills_done += 1;
@@ -392,7 +400,7 @@ fn every_monster() {
                     gold_seen = true;
                     let Some(g) = gold_row else {
                         log.note(
-                            "gold",
+                            "gold without DropGold",
                             &name,
                             format!("{name}: gold {gold} dropped, the table has no DropGold"),
                         );
@@ -405,14 +413,14 @@ fn every_monster() {
                     let (lo, hi) = (lo * penya_rate / 100, hi * penya_rate / 100);
                     if !(lo..=hi).contains(&gold) {
                         log.note(
-                            "gold",
+                            "gold range",
                             &name,
                             format!("{name}: gold {gold} at gap {d}, retail {lo}..={hi}"),
                         );
                     }
                     if m.flying == 0 && item != seed_for(&data, gold) {
                         log.note(
-                            "gold",
+                            "gold seed",
                             &name,
                             format!(
                                 "{name}: {gold} penya as {}, retail {}",
@@ -479,7 +487,7 @@ fn every_monster() {
                 && (table.max_item == 0 || counted < table.max_item)
             {
                 log.note(
-                    "gold",
+                    "gold missing",
                     &name,
                     format!(
                         "{name}: no gold at gap {d} ({counted} items, Maxitem {})",
@@ -489,14 +497,41 @@ fn every_monster() {
             }
             kill_rows.push(json!({"exp": got, "drops": drops.iter().map(|(i, c, g)| json!([item_name(*i), c, g])).collect::<Vec<_>>()}));
         }
-        // the near-certain entries (per kill >= 90 %) show up, at a small gap, unless `Maxitem` always cut them off
+        // some table item drops (review 2026-12-17): at a small gap a kill with NO table item has the chance
+        // prod(1 - p) over the Normal entries (`Maxitem` only stops the table after drops, so it cannot cause this);
+        // when missing in every kill is under one in a million, at least one must show up
         if sure && !kill_rows.is_empty() {
-            for e in table
+            let none: f64 = table
                 .items
                 .iter()
-                .filter(|e| e.dtype == DropType::Normal && f64::from(e.probability) >= 0.9 * 3e9)
-            {
-                if !hits.contains_key(&e.item) && table.max_item == 0 {
+                .filter(|e| e.dtype == DropType::Normal)
+                .map(|e| 1.0 - (f64::from(e.probability) / 3e9).min(1.0))
+                .product();
+            let n = i32::try_from(kill_rows.len()).unwrap_or(i32::MAX);
+            if none.powi(n) < 1e-6 && hits.is_empty() {
+                log.note(
+                    "no table item",
+                    &name,
+                    format!(
+                        "{name}: no table item in {n} kills (a kill without one: {:.2} %)",
+                        none * 100.0
+                    ),
+                );
+            }
+        }
+        // the near-certain entries (per kill >= 90 %) show up, at a small gap, unless `Maxitem` always cut them off
+        if sure && !kill_rows.is_empty() {
+            for (idx, e) in table.items.iter().enumerate().filter(|(_, e)| {
+                e.dtype == DropType::Normal && f64::from(e.probability) >= 0.9 * 3e9
+            }) {
+                // retail stops the table when `nNumber == m_dwMax`: an entry is surely reached when fewer than
+                // `Maxitem` counted entries come before it (review 2026-12-17: `Maxitem` is set on 513 of 518)
+                let before = table.items[..idx]
+                    .iter()
+                    .filter(|x| x.dtype == DropType::Normal && x.number != NULL_ID)
+                    .count();
+                let reached = table.max_item == 0 || (before as u32) < table.max_item;
+                if !hits.contains_key(&e.item) && reached {
                     log.note(
                         "missing",
                         &name,

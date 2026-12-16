@@ -27,8 +27,9 @@ pub enum FoodResult {
 /// `HP`/`MP`/`FP` slot restores `adj` through the potion rule (`point_param + adj`, the pool setter clamps);
 /// any other DST is `DoApplySkill(this, prop, NULL)`: the item applied as a skill effect, a buff for its
 /// `skill_time` (ours, B105: upstream skipped it, so the poison-immunity potion, the antidote and the
-/// gingerbread did nothing; retail calls it once per such slot, a second call only refreshes the same buff, so it
-/// is queued once).
+/// gingerbread did nothing). Retail calls it once per such slot: with a duration the second call only refreshes the
+/// same buff, so it is queued once; without one (`skill_time` unset, an instant effect) every call applies the
+/// effect again, so it is queued per slot.
 pub fn use_food(m: &mut Mover, env: &ItemEnv<'_>, prop: &ItemProp, fx: &mut Fx) -> FoodResult {
     let stats = env.stats();
     if prop.id == II_GEN_FOO_INS_SUPERHOTDOG {
@@ -66,7 +67,7 @@ pub fn use_food(m: &mut Mover, env: &ItemEnv<'_>, prop: &ItemProp, fx: &mut Fx) 
                 fx.text(tid);
             }
             set_point_param(m, stats, dst, value, false, &mut fx.out);
-        } else if !applied {
+        } else if !applied || (prop.skill_time as i32) < 0 {
             // ours (B105): `DoApplySkill(this, pItemProp, NULL)`, run with the services after the row
             applied = true;
             fx.later(crate::item::buffitems::Later::ApplyItem {
