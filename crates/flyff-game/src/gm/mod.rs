@@ -263,7 +263,8 @@ impl CommandRegistry {
     /// Builds the registry of [`table::COMMANDS`]. Every `name` and alias of every row that is not an inactive,
     /// dropped or empty entry is a key (lower-cased); a duplicate key is a programming error (unit-tested).
     pub fn build() -> CommandRegistry {
-        Self::from_specs(table::COMMANDS).unwrap_or_else(|dup| {
+        // ours: plus /preset and /kit (cmd/ours_presets.rs)
+        Self::from_specs(cmd::ours_presets::with_ours(table::COMMANDS)).unwrap_or_else(|dup| {
             tracing::error!(key = %dup, "duplicate command key in the GM table");
             CommandRegistry {
                 specs: &[],

@@ -15,6 +15,7 @@ default = []
 # the `Probe(PanicJob)` hook queues `PersistHandle::probe_write`s (WP-OPS-11).
 
 [dependencies]
+ours-presets = { path = "../ours-presets" } # ours: /preset and /kit
 ours-weather = { path = "../ours-weather" } # ours: the weather source ([weather] mode)
 flyff-common = { workspace = true, features = ["rt"] }
 flyff-vfs = { workspace = true }

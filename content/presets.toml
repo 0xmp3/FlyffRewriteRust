@@ -1,0 +1,75 @@
+# Presets and kits (ours: the test harness and the GM commands /preset and /kit; Documents\Flyff\notes\harness-basics-plan.md
+# step 3). Compiled into the server (crates/ours-presets): a change here takes effect at the next build.
+#
+# A preset is a character state, applied in this order, each field optional:
+#   clear_bag = true                      empty the bag first (/InvenClear)
+#   job, level                            /level <job> <level> (job names as /level knows them: vagrant, mercenary ...)
+#   stats = { str, sta, dex, int }        /stat <stat> <n> (the base value)
+#   skills = "all"                        /skilllevelAll
+#   gold = n                              /getgold <n>
+#   kits = ["name", ...]                  the kits' items (/createitem)
+#   wear = ["II_...", ...]                created and worn
+#   quests = { begin = [...], end = [...] }   /BeginQuest, /EndQuest by define (QUEST_...)
+#   place = { world, x, z } or { world, region }   /teleport, last
+# A kit is a list of [item define, count].
+# Names are the loaded data's defines (VS19), resolved by the server at the time of use.
+
+[kit.potions]
+help = "healing food and FP drinks"
+items = [["II_CHR_FOO_COO_REMANTIS", 20], ["II_CHR_POT_DRI_VITALX", 10]]
+
+[kit.refine]
+help = "a spare Wooden Sword, Orichalcum and protection scrolls (retail refine)"
+items = [["II_WEA_SWO_WOODEN", 1], ["II_GEN_MAT_ORICHALCUM01", 50], ["II_SYS_SYS_SCR_SMELPROT", 10]]
+
+[preset.fresh]
+help = "a level-1 Vagrant with an empty bag in Flaris"
+clear_bag = true
+job = "vagrant"
+level = 1
+place = { world = 1, x = 6968.0, z = 3328.0 }
+
+[preset.vagrant15]
+help = "a level-15 Vagrant with food and some gold in Flaris (the first job quests start here)"
+job = "vagrant"
+level = 15
+gold = 10000
+kits = ["potions"]
+place = { world = 1, x = 6968.0, z = 3328.0 }
+
+[preset.merc30]
+help = "a Mercenary 30, stats set, every skill, food and gold, in Flaris"
+job = "mercenary"
+level = 30
+stats = { str = 60, sta = 40, dex = 40, int = 15 }
+skills = "all"
+gold = 100000
+kits = ["potions"]
+place = { world = 1, x = 6968.0, z = 3328.0 }
+
+[preset.merc30field]
+help = "merc30, in the Aibatt field south of Flaris with a Long Sword worn (fights allowed: no town)"
+job = "mercenary"
+level = 30
+stats = { str = 60, sta = 40, dex = 40, int = 15 }
+skills = "all"
+gold = 100000
+kits = ["potions"]
+wear = ["II_WEA_SWO_LONG"]
+place = { world = 1, x = 6922.0, z = 2942.0 }
+
+[preset.assist30]
+help = "an Assist 30 with every skill (buffs, heals), in Flaris"
+job = "assist"
+level = 30
+skills = "all"
+kits = ["potions"]
+place = { world = 1, x = 6968.0, z = 3328.0 }
+
+[preset.smith]
+help = "a Vagrant 15 with the refine kit and gold"
+job = "vagrant"
+level = 15
+gold = 100000
+kits = ["refine"]
+place = { world = 1, x = 6968.0, z = 3328.0 }

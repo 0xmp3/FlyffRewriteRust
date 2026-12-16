@@ -14,6 +14,7 @@ pub mod items;
 pub mod movement;
 pub mod npc;
 pub mod party;
+pub mod presets;
 pub mod shop;
 pub mod stats;
 pub mod trade;
@@ -34,4 +35,5 @@ pub fn register_all(r: &mut Registry) {
     upgrade::register(r);
     shop::register(r);
     chat::register(r);
+    presets::register(r);
 }

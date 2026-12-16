@@ -15,6 +15,7 @@ pub mod items;
 pub mod maintenance;
 pub mod mode;
 pub mod move_;
+pub mod ours_presets; // ours: /preset and /kit
 pub mod party;
 pub mod pets;
 pub mod progress;
