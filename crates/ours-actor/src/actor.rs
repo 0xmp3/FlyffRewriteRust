@@ -125,6 +125,11 @@ impl<'h> Actor<'h> {
     /// ([`Actor::rejoined`] is `true`). A character of that name on a player's account is never taken: that is an
     /// error.
     pub fn spawn(host: &'h dyn Host, name: &str) -> Result<Actor<'h>, Failure> {
+        Self::spawn_as(host, name, 0)
+    }
+
+    /// [`Actor::spawn`] with the new character's sex (0 male, 1 female; a re-join keeps the saved one).
+    pub fn spawn_as(host: &'h dyn Host, name: &str, sex: u8) -> Result<Actor<'h>, Failure> {
         if let Some((account, character, saved)) = Self::find_own(host, name)? {
             // every save queued before now committed (an actor that ended without `leave`: its kick's save)
             host.persist().flush_blocking(SAVE_WAIT).map_err(|e| {
@@ -169,7 +174,7 @@ impl<'h> Actor<'h> {
             req: Box::new(CreateCharacterRequest {
                 slot: 0,
                 name: name.to_owned(),
-                sex: 0,
+                sex,
                 hair_mesh: 0,
                 head_mesh: 0,
                 skin_set: 0,
