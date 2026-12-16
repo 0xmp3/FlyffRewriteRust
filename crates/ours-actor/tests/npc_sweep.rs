@@ -178,8 +178,7 @@ fn every_npc_talks() {
         .by_key
         .iter()
         .filter_map(|(k, d)| {
-            let reachable =
-                d.menus.is_empty() || d.menus.iter().any(|m| u32::from(*m) == mmi_dialog);
+            let reachable = d.menus.is_empty() || d.menus.contains(&mmi_dialog);
             d.dialog_key.clone().map(|dk| (k.clone(), dk, reachable))
         })
         .filter(|(k, _, _)| only.as_ref().is_none_or(|o| o.contains(k)))
