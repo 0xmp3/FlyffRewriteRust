@@ -41,6 +41,10 @@ const DPR = (() => {
  * on (RepackVee), and a second login kicks the first. `gfx-account.txt` is the test account `gfxtest` (made 2026-12-14 with the user's OK).
  */
 const HARNESS_ACCOUNT_FILE = 'gfx-account.txt';
+/** The account file in use (`FLYFF_AGENT_ACCOUNT_FILE` picks another one in `.dev`). */
+const accountFileName = () => process.env.FLYFF_AGENT_ACCOUNT_FILE ?? HARNESS_ACCOUNT_FILE;
+/** How long `applet` waits for its window to show (a window may open a frame or a server answer later). */
+const APPLET_WAIT_MS = 2000;
 
 // ---- CLI -----------------------------------------------------------------------------------------------------------
 
@@ -273,7 +277,7 @@ async function serve() {
   }
 
   function testAccount() {
-    const f = join(DEV, process.env.FLYFF_AGENT_ACCOUNT_FILE ?? HARNESS_ACCOUNT_FILE);
+    const f = join(DEV, accountFileName());
     if (!existsSync(f)) return {};
     const txt = readFileSync(f, 'utf8');
     return {
@@ -288,7 +292,7 @@ async function serve() {
   const desyncs = [];
   async function adminLogin() {
     const { account, password } = testAccount();
-    if (!account || !password) throw new Error(`admin API: no credentials in .dev/${HARNESS_ACCOUNT_FILE} (the harness account, never the user's agent-account.txt)`);
+    if (!account || !password) throw new Error(`admin API: no credentials in .dev/${accountFileName()} (the harness account, never the user's agent-account.txt)`);
     const boot = await fetch(`${BASE}/api/bootstrap`).then((r) => r.json());
     const salt = boot?.auth?.md5_salt || 'kikugalanet';
     const pwhash = createHash('md5').update(salt + password).digest('hex');
@@ -391,7 +395,7 @@ async function serve() {
       const account = flags.account ?? def.account;
       const password = flags.password ?? def.password;
       const slot = Number(flags.slot ?? 0);
-      if (!account || !password) throw new Error(`no credentials: pass --account/--password or create .dev/${HARNESS_ACCOUNT_FILE} (the harness account, never the user's agent-account.txt)`);
+      if (!account || !password) throw new Error(`no credentials: pass --account/--password or create .dev/${accountFileName()} (the harness account, never the user's agent-account.txt)`);
       if ((await gameState()) === 'InGame' && !flags.force) return { note: 'already in game', ...(await h.state()) };
       // where the time goes (ms per phase, in the answer): the login, character select, the world, the assets settling
       const t0 = Date.now();
@@ -469,6 +473,8 @@ async function serve() {
      * cached, localStorage empty).
      */
     async relog(args = {}) {
+      // `openPage` replaces the MAIN page; inside `as2` the current page is the second player's
+      if (second && page === second.page) throw new Error('relog acts on the main player: call it outside as2()');
       await openPage({ fresh: Boolean(args.flags?.fresh) });
       return h.login(args);
     },
@@ -1063,15 +1069,21 @@ async function serve() {
       );
       if (!ok) throw new Error(`could not open ${pos[0]} (unknown APP name, or the UI is not up)`);
       // the start menu's answer is not proof: a name the version does not use (V15's character window is
-      // APP_CHARACTER3) is accepted and opens nothing. Is it visible now?
-      const seen = await probe((a) => {
-        const d = window.__flyffDebug;
-        const cat = d.ui?.catalog() ?? {};
+      // APP_CHARACTER3) is accepted and opens nothing. Is it visible? A window that opens late (a server answer,
+      // a lazy layout) gets up to APPLET_WAIT_MS, checked every frame
+      const visible = (a) => {
+        const cat = window.__flyffDebug.ui?.catalog() ?? {};
         const id = /^\d+$/.test(a) ? Number(a) : cat[a]?.id;
-        if (document.querySelector(`.wnd[data-app="${id}"]:not([data-visible="false"])`)) return { ok: true };
-        const stem = String(a).replace(/\d+$/, '');
-        return { ok: false, similar: Object.keys(cat).filter((n) => n !== a && n.startsWith(stem)).slice(0, 8) };
-      }, pos[0]);
+        return Boolean(document.querySelector(`.wnd[data-app="${id}"]:not([data-visible="false"])`));
+      };
+      const opened = await pageUntil(visible, pos[0], APPLET_WAIT_MS);
+      const seen = opened
+        ? { ok: true }
+        : await probe((a) => {
+            const cat = window.__flyffDebug.ui?.catalog() ?? {};
+            const stem = String(a).replace(/\d+$/, '');
+            return { ok: false, similar: Object.keys(cat).filter((n) => n !== a && n.startsWith(stem)).slice(0, 8) };
+          }, pos[0]);
       if (!seen.ok) {
         throw new Error(`${pos[0]} was accepted but no window opened${seen.similar.length ? `; similar: ${seen.similar.join(', ')}` : ''}`);
       }
@@ -1356,9 +1368,16 @@ async function serve() {
           return { rect: [r.x, r.y, r.width, r.height] };
         }, flags.app);
         if (!found.rect) throw new Error(`no visible window ${flags.app}; open: ${found.open.join(', ') || 'none'}`);
+        // the window and a few pixels around it, cut to the viewport (a window near an edge keeps its own rect)
         const [x, y, w, hgt] = found.rect;
         const m = 4;
-        clip = { x: Math.max(0, x - m), y: Math.max(0, y - m), width: w + 2 * m, height: hgt + 2 * m };
+        const vp = page.viewportSize() ?? VIEWPORT;
+        const x0 = Math.max(0, x - m);
+        const y0 = Math.max(0, y - m);
+        const x1 = Math.min(vp.width, x + w + m);
+        const y1 = Math.min(vp.height, y + hgt + m);
+        if (x1 <= x0 || y1 <= y0) throw new Error(`window ${flags.app} is off screen (${found.rect.map(Math.round).join(', ')})`);
+        clip = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
       }
       if (flags.nohud) await probe(() => window.__flyffDebug.test.hideHud(true));
       // `--css`: CSS pixels (1/DPR of the device pixels): smaller and faster at the user's DPR 1.5
@@ -1391,7 +1410,10 @@ async function serve() {
     },
 
     async scenarios() {
-      return readdirSync(join(HERE, 'scenarios')).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4));
+      // no `scenarios/` yet (the old line's were not ported): an empty list, not ENOENT
+      const dir = join(HERE, 'scenarios');
+      if (!existsSync(dir)) return [];
+      return readdirSync(dir).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4));
     },
     async scenario({ pos, flags = {} }) {
       const file = join(HERE, 'scenarios', `${pos[0]}.mjs`);
