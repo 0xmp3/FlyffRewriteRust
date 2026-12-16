@@ -105,31 +105,51 @@ pub fn open(a: &mut Actor<'_>, npc: u32) -> Result<Report, Failure> {
     })
 }
 
-/// Buys `num` of item `item_id` from the open window.
+/// Buys `num` of item `item_id` from the open window (a penya shop: `BuyItem`).
 pub fn buy(a: &mut Actor<'_>, item_id: u32, num: i32) -> Result<Report, Failure> {
+    buy_as(a, item_id, num, false)
+}
+
+/// Buys `num` of item `item_id` from the open window of a Red Chip shop (`BuyChipItem`: the chips pay).
+pub fn buy_chip(a: &mut Actor<'_>, item_id: u32, num: i32) -> Result<Report, Failure> {
+    buy_as(a, item_id, num, true)
+}
+
+fn buy_as(a: &mut Actor<'_>, item_id: u32, num: i32, chips: bool) -> Result<Report, Failure> {
+    let verb = if chips { "shop.buy_chip" } else { "shop.buy" };
     let Some(w) = wares(a).into_iter().find(|w| w.item_id == item_id) else {
         return Err(a.failure(
-            "shop.buy",
+            verb,
             format!("item {item_id} is not in the open window (is one open?)"),
         ));
     };
-    a.run("shop.buy", move |a| {
+    a.run(verb, move |a| {
         let start = a.now();
         let mark = a.log.len();
         let me = a.obj_id;
-        a.send(pb::client_envelope::Msg::BuyItem(pb::BuyItem {
-            tab: w.tab,
-            obj_id: w.obj_id,
-            num,
-            item_id,
-        }))?;
+        let msg = if chips {
+            pb::client_envelope::Msg::BuyChipItem(pb::BuyChipItem {
+                tab: w.tab,
+                obj_id: w.obj_id,
+                num,
+                item_id,
+            })
+        } else {
+            pb::client_envelope::Msg::BuyItem(pb::BuyItem {
+                tab: w.tab,
+                obj_id: w.obj_id,
+                num,
+                item_id,
+            })
+        };
+        a.send(msg)?;
         let s = a.settle(mark, 20, Some(QUIET), |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
                 Msg::CreateItem(_) if e.obj_id == 0 || e.obj_id == me => Some("bought".to_owned()),
                 _ => None,
             })
         })?;
-        Ok(finish(a, "shop.buy", s, start, mark)?.with(json!({"item": item_id, "num": num})))
+        Ok(finish(a, verb, s, start, mark)?.with(json!({"item": item_id, "num": num})))
     })
 }
 
