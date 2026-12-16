@@ -233,6 +233,14 @@ impl<'h> Actor<'h> {
         self.drain()
     }
 
+    /// Runs `n` ticks: for a game rule with a known period (the buff pass every 16 ticks), never as a guess.
+    pub fn wait_ticks(&mut self, n: u32) -> Result<(), Failure> {
+        for _ in 0..n {
+            self.tick()?;
+        }
+        Ok(())
+    }
+
     /// Decodes the sink's batches into the log (also called by [`Actor::tick`]); fails like [`Actor::tick`].
     pub fn drain(&mut self) -> Result<(), Failure> {
         for (tick, bytes) in self.sink.take() {

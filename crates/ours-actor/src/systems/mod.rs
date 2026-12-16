@@ -16,6 +16,7 @@ pub mod party;
 pub mod stats;
 pub mod trade;
 pub mod travel;
+pub mod upgrade;
 
 /// Registers every system's verbs.
 pub fn register_all(r: &mut Registry) {
@@ -28,4 +29,5 @@ pub fn register_all(r: &mut Registry) {
     items::register(r);
     party::register(r);
     trade::register(r);
+    upgrade::register(r);
 }
