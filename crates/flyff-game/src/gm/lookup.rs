@@ -118,9 +118,15 @@ pub fn search_items(gd: &GameData, needle: &str) -> Vec<(u32, String)> {
         return Vec::new();
     }
     // ids that have a define name containing the needle
-    // ours: the loaded defines, not the compiled VS22 table (B98, define-drift audit; like `define_id`)
+    // ours: the loaded defines first, the compiled VS22 table only for names the data lacks (B98, define-drift
+    // audit; the same order as `define_id`)
     let mut by_define = std::collections::BTreeSet::new();
-    for (name, value) in gd.defines.iter() {
+    let loaded = gd.defines.iter().map(|(n, v)| (n, i64::from(v as u32)));
+    let compiled = defs::ALL
+        .iter()
+        .filter(|(n, _)| gd.defines.get(n).is_none())
+        .map(|(n, v)| (*n, *v));
+    for (name, value) in loaded.chain(compiled) {
         if name.starts_with("II_")
             && name.to_ascii_lowercase().contains(&needle)
             && let Ok(id) = u32::try_from(value)

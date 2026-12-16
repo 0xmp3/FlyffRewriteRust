@@ -163,8 +163,8 @@ fn walk(dir: &Path, ext: &[&str], skip: &dyn Fn(&Path) -> bool, out: &mut Vec<Pa
     }
 }
 
-/// The files to scan: upstream's Rust crates (`crates/flyff-*/src`, not the generated `defs`) and the web
-/// client (`web/src`, not `gen`).
+/// The files to scan: every crate's `src` (upstream's `flyff-*` and our `ours-*`; not the generated `defs`)
+/// and the web client (`web/src`, not `gen`). Test files are not scanned.
 fn sources() -> Vec<PathBuf> {
     let root = repo();
     let mut out = Vec::new();
@@ -176,7 +176,7 @@ fn sources() -> Vec<PathBuf> {
     };
     for e in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with("flyff-") {
+        if name.starts_with("flyff-") || name.starts_with("ours-") {
             walk(&e.path().join("src"), &["rs"], &skip, &mut out);
         }
     }
@@ -207,13 +207,18 @@ fn compiled_defines_against_vs19() {
         }
     }
 
-    // 2. where the code uses them (identifier tokens; comment lines skipped)
+    // 2. where the code uses them (identifier tokens; `//` comment lines skipped, block comments scanned:
+    // a false positive is sorted by hand, a missed use is not seen at all)
     let root = repo();
     let mut uses: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    for f in sources() {
-        let Ok(text) = std::fs::read_to_string(&f) else {
-            continue;
-        };
+    let files = sources();
+    assert!(
+        files.len() > 1000,
+        "the scan found only {} files",
+        files.len()
+    );
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
         let rel = f
             .strip_prefix(&root)
             .unwrap_or(&f)
@@ -221,7 +226,7 @@ fn compiled_defines_against_vs19() {
             .replace('\\', "/");
         for (i, line) in text.lines().enumerate() {
             let t = line.trim_start();
-            if t.starts_with("//") || t.starts_with("/*") || t.starts_with('*') {
+            if t.starts_with("//") {
                 continue;
             }
             for tok in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
