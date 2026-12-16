@@ -142,9 +142,19 @@ async function serve() {
   let page;
   const consoleBuf = [];
 
-  async function openPage() {
-    if (context) await context.close().catch(() => {});
-    context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DPR });
+  /**
+   * A new page. `fresh`: in a new browser context too (empty HTTP cache, cookies and localStorage: a first visit);
+   * otherwise in the same context, as a player's relog in the same browser (cache and localStorage kept, session
+   * storage empty: the new page logs in anew, it does not resume). Measured 2026-12-16: a relog in a fresh context
+   * downloads the client and every asset again.
+   */
+  async function openPage({ fresh = true } = {}) {
+    if (fresh || !context) {
+      if (context) await context.close().catch(() => {});
+      context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DPR });
+    } else if (page) {
+      await page.close().catch(() => {});
+    }
     page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.setDefaultNavigationTimeout(30_000);
@@ -278,7 +288,7 @@ async function serve() {
   const desyncs = [];
   async function adminLogin() {
     const { account, password } = testAccount();
-    if (!account || !password) throw new Error('admin API: no credentials in .dev/agent-account.txt');
+    if (!account || !password) throw new Error(`admin API: no credentials in .dev/${HARNESS_ACCOUNT_FILE} (the harness account, never the user's agent-account.txt)`);
     const boot = await fetch(`${BASE}/api/bootstrap`).then((r) => r.json());
     const salt = boot?.auth?.md5_salt || 'kikugalanet';
     const pwhash = createHash('md5').update(salt + password).digest('hex');
@@ -381,23 +391,31 @@ async function serve() {
       const account = flags.account ?? def.account;
       const password = flags.password ?? def.password;
       const slot = Number(flags.slot ?? 0);
-      if (!account || !password) throw new Error('no credentials: pass --account/--password or create .dev/agent-account.txt');
+      if (!account || !password) throw new Error(`no credentials: pass --account/--password or create .dev/${HARNESS_ACCOUNT_FILE} (the harness account, never the user's agent-account.txt)`);
       if ((await gameState()) === 'InGame' && !flags.force) return { note: 'already in game', ...(await h.state()) };
+      // where the time goes (ms per phase, in the answer): the login, character select, the world, the assets settling
+      const t0 = Date.now();
+      const phases = {};
+      const mark = (name) => (phases[name] = Date.now() - t0 - Object.values(phases).reduce((a, b) => a + b, 0));
       await waitFor(async () => ['Title', 'Login', 'Boot'].includes(await gameState()) || true, 1000, 'title');
       await probe(([a, p]) => window.__flyffDebug.test.login(a, p, true), [account, password]);
       await waitFor(async () => (await gameState()) === 'CharSelect', 30_000, 'character select');
+      mark('login');
       const chars = (await probe(() => window.__flyffDebug.session())).characters;
       if (chars.length === 0) return { state: 'CharSelect', note: 'the account has no character: run `newchar --name X`, then `login`' };
       const useSlot = flags.slot !== undefined ? slot : chars[0].slot;
       await probe((s) => window.__flyffDebug.test.enterWorld(s), useSlot);
       await waitFor(async () => (await gameState()) === 'InGame', 60_000, 'InGame');
+      mark('enterWorld');
       await settle();
+      mark('assets');
       // the beta notice window covers the view of every shot
       await probe(() => window.__flyffDebug.ui?.close?.('APP_INFO_NOTICE')).catch(() => {});
       // the test character takes no damage (aggressive monsters at the test spots): /undying toggles, so only when MATCHLESS_MODE (0x1) is off
       const mode = await probe(() => window.__flyffDebug.agent?.store('self')?.modeFlags ?? 0);
       if ((mode & 1) === 0) await h.gm({ pos: ['undying'] }).catch(() => {});
-      return h.state();
+      mark('setup');
+      return { phases, ...(await h.state()) };
     },
 
     /**
@@ -445,9 +463,13 @@ async function serve() {
       second = null;
     },
 
-    /** A fresh page (empty session storage) and a new login: what a player sees after logging out and in again. */
+    /**
+     * A fresh page (empty session storage) and a new login: what a player sees after logging out and in again in
+     * the same browser (HTTP cache and localStorage kept). `--fresh`: a new browser context (a first visit: nothing
+     * cached, localStorage empty).
+     */
     async relog(args = {}) {
-      await openPage();
+      await openPage({ fresh: Boolean(args.flags?.fresh) });
       return h.login(args);
     },
 
@@ -1040,6 +1062,19 @@ async function serve() {
         { max: 400, quiet: 60, need: 'window' },
       );
       if (!ok) throw new Error(`could not open ${pos[0]} (unknown APP name, or the UI is not up)`);
+      // the start menu's answer is not proof: a name the version does not use (V15's character window is
+      // APP_CHARACTER3) is accepted and opens nothing. Is it visible now?
+      const seen = await probe((a) => {
+        const d = window.__flyffDebug;
+        const cat = d.ui?.catalog() ?? {};
+        const id = /^\d+$/.test(a) ? Number(a) : cat[a]?.id;
+        if (document.querySelector(`.wnd[data-app="${id}"]:not([data-visible="false"])`)) return { ok: true };
+        const stem = String(a).replace(/\d+$/, '');
+        return { ok: false, similar: Object.keys(cat).filter((n) => n !== a && n.startsWith(stem)).slice(0, 8) };
+      }, pos[0]);
+      if (!seen.ok) {
+        throw new Error(`${pos[0]} was accepted but no window opened${seen.similar.length ? `; similar: ${seen.similar.join(', ')}` : ''}`);
+      }
       return { opened: pos[0], effects, ui: await h.ui() };
     },
 
@@ -1301,10 +1336,35 @@ async function serve() {
       mkdirSync(SHOTS, { recursive: true });
       const name = `${new Date().toISOString().replace(/[:.]/g, '-')}${pos[0] ? `-${pos[0]}` : ''}.png`;
       const file = join(SHOTS, name);
+      // `--app X`: only that window (APP_ name, title or app id), a few pixels around it: a window check needs no
+      // whole frame (at 3840x1950 a full PNG takes ~1.9 s)
+      let clip;
+      if (flags.app !== undefined) {
+        const found = await probe((want) => {
+          const d = window.__flyffDebug;
+          const ids = Object.fromEntries(Object.entries(d.ui.catalog()).map(([n, c]) => [n, c.id]));
+          const wins = [...document.querySelectorAll('.wnd')].filter((w) => w.dataset.visible !== 'false');
+          const key = String(want);
+          const w = wins.find(
+            (w) =>
+              w.dataset.app === key ||
+              (ids[key] !== undefined && Number(w.dataset.app) === ids[key]) ||
+              (w.getAttribute('aria-label') ?? '').toLowerCase() === key.toLowerCase(),
+          );
+          if (!w) return { open: wins.map((w) => w.getAttribute('aria-label') || `app ${w.dataset.app}`) };
+          const r = w.getBoundingClientRect();
+          return { rect: [r.x, r.y, r.width, r.height] };
+        }, flags.app);
+        if (!found.rect) throw new Error(`no visible window ${flags.app}; open: ${found.open.join(', ') || 'none'}`);
+        const [x, y, w, hgt] = found.rect;
+        const m = 4;
+        clip = { x: Math.max(0, x - m), y: Math.max(0, y - m), width: w + 2 * m, height: hgt + 2 * m };
+      }
       if (flags.nohud) await probe(() => window.__flyffDebug.test.hideHud(true));
-      await page.screenshot({ path: file });
+      // `--css`: CSS pixels (1/DPR of the device pixels): smaller and faster at the user's DPR 1.5
+      await page.screenshot({ path: file, ...(clip ? { clip } : {}), ...(flags.css ? { scale: 'css' } : {}) });
       if (flags.nohud) await probe(() => window.__flyffDebug.test.hideHud(false));
-      return { file };
+      return { file, ...(clip ? { clip: Object.values(clip).map(Math.round) } : {}) };
     },
 
     async console({ pos, flags = {} }) {
