@@ -263,8 +263,24 @@ fn held_count(a: &Actor<'_>, id: u32) -> i64 {
 
 /// Kills per round while waiting for a real quest drop, and the most kills before giving up.
 const DROP_ROUND: u32 = 10;
-/// See [`DROP_ROUND`]: at 300 kills a drop of 1 % still comes with a chance of 95 %.
-pub const MAX_DROP_KILLS: u32 = 300;
+/// See [`DROP_ROUND`]: the most kills for any drop. The limit per drop is [`drop_kills`].
+pub const MAX_DROP_KILLS: u32 = 3000;
+
+/// Kills for a drop of `prob` (out of 3e9 a kill) so that a miss by bad luck happens less than once in a million
+/// (review 2026-12-17: a flat 300 missed a 1.5 % drop about 1 run in 90), in whole rounds, at most
+/// [`MAX_DROP_KILLS`].
+pub fn drop_kills(prob: u32) -> u32 {
+    let p = f64::from(prob) / 3e9;
+    if p <= 0.0 {
+        return MAX_DROP_KILLS;
+    }
+    if p >= 1.0 {
+        return DROP_ROUND;
+    }
+    let n = ((1e-6_f64).ln() / (1.0 - p).ln()).ceil();
+    let rounds = (n / f64::from(DROP_ROUND)).ceil().max(1.0);
+    ((rounds * f64::from(DROP_ROUND)) as u32).min(MAX_DROP_KILLS)
+}
 
 /// Proves quest drop `d` of item `id` from real kills: kills its monster (spawned at the actor, one-hit) in rounds
 /// until the item reaches the bag (upstream `quest/drops.rs`: straight into the killer's bag, only while the quest is
@@ -281,7 +297,8 @@ fn prove_drop(
     let item = define_of(a, "II_", id);
     let before = held_count(a, id);
     let mut kills = 0;
-    while kills < MAX_DROP_KILLS {
+    let limit = drop_kills(d.prob);
+    while kills < limit {
         if let Err(f) = combat::hunt(a, &mover, DROP_ROUND) {
             return Ok(Err(format!("could not hunt {mover}: {}", f.why)));
         }
@@ -657,7 +674,9 @@ fn run_inner(
     ));
     // what the end paid: the data's rewards and removals against the server's diff of the ender's dialog
     let c = check_rewards(a, &p, &before)?;
-    let bad = c.mismatches.clone();
+    // an extra (a change the quest table does not explain: an item, gold, EXP, skill points, a job change outside a
+    // chain end) fails too: none happens on VS19 (2026-12-17), so a new one is a server change to look at
+    let bad: Vec<String> = c.mismatches.iter().chain(&c.extras).cloned().collect();
     r.rewards = c.to_json();
     if !bad.is_empty() {
         return Err(a.failure("quest.run", format!("rewards: {}", bad.join("; "))));
@@ -856,9 +875,13 @@ fn check_rewards(
 
     // items: rewards then removals, per item id (a removal takes at most what is there)
     let mut want: BTreeMap<u32, i64> = BTreeMap::new();
+    // retail tests "owns the item" inside the loop that creates the rewards (`GetItemNum` per entry): an item an
+    // earlier entry of the same end gave counts as owned
+    let mut owned = before.items.clone();
     for e in &p.end_reward_items {
-        if applies(e, before.prog.sex, before.job, &before.items) && data.item(e.item).is_some() {
+        if applies(e, before.prog.sex, before.job, &owned) && data.item(e.item).is_some() {
             *want.entry(e.item).or_insert(0) += i64::from(e.num);
+            *owned.entry(e.item).or_insert(0) += i64::from(e.num);
         }
     }
     // retail `RemoveItemA(id, n)`: -1 removes every one (`RemoveAllItem`), other counts below 1 nothing
@@ -926,6 +949,11 @@ fn check_rewards(
             c.mismatches
                 .push(format!("gold {got:+}, the data says {lo:+}..={hi:+}"));
         }
+    } else if after_gold != before.gold {
+        c.extras.push(format!(
+            "gold {:+} (not in the quest table)",
+            after_gold - before.gold
+        ));
     }
 
     // EXP, as totals (a level-up in between keeps it comparable)
@@ -974,6 +1002,13 @@ fn check_rewards(
         } else {
             c.mismatches
                 .push(format!("exp {got:+}{lv}, the data says {lo}..={hi}"));
+        }
+    } else {
+        let got = total_exp(&data, prog.level, prog.exp)
+            - total_exp(&data, before.prog.level, before.prog.exp);
+        if got != 0 {
+            c.extras
+                .push(format!("exp {got:+} (not in the quest table)"));
         }
     }
 

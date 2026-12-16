@@ -63,6 +63,8 @@ const SORTED: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// The vendors VS19 places (of 69; 2026-12-17).
+const PLACED: usize = 44;
 /// `NULL_ID`.
 const NULL_ID: u32 = u32::MAX;
 /// `MAX_VENDOR_INVENTORY`: slots per tab.
@@ -295,7 +297,7 @@ fn every_shop() {
     let mut gold = 0_i64;
     let (mut bought, mut sold) = (0_usize, 0_usize);
     for (key, reachable) in &vendors {
-        if !quests::placed(&mut a, key).unwrap_or(false) {
+        if !quests::placed(&mut a, key).unwrap_or_else(|f| panic!("{f}")) {
             not_placed.push(key.clone());
             continue;
         }
@@ -442,6 +444,18 @@ fn every_shop() {
             match shop::sell(&mut a, held.obj_id, 1) {
                 Ok(r) if sellable(p) => {
                     sold += 1;
+                    // retail ends OnSellItem with `RemoveItem( nId, nNum )`: paid AND gone (no dupe)
+                    let left = r.diff.items.get(&w.item_id).copied().unwrap_or(0);
+                    if left != -1 {
+                        log.note(
+                            "sell",
+                            key,
+                            &name,
+                            format!(
+                                "{key} {name}: sold, but the bag changed by {left:+}, retail -1"
+                            ),
+                        );
+                    }
                     let got = r.diff.value("gold").map_or(0, |(a, b)| b - a);
                     if got != sell_price(p) {
                         log.note(
@@ -488,6 +502,15 @@ fn every_shop() {
                         if let Some(h) = held.last() {
                             match shop::sell(&mut a, h.obj_id, i32::try_from(got).unwrap_or(1)) {
                                 Ok(r) => {
+                                    let gone = r.diff.items.get(&w.item_id).copied().unwrap_or(0);
+                                    if gone != -got {
+                                        log.note(
+                                            "cap",
+                                            key,
+                                            &name,
+                                            format!("{key} {name}: {got} sold, the bag changed by {gone:+}"),
+                                        );
+                                    }
                                     let back = r.diff.value("gold").map_or(0, |(a, b)| b - a);
                                     if back != sell_price(p) * got {
                                         log.note(
@@ -558,9 +581,10 @@ fn every_shop() {
         summary["wall_ms"],
         log.found.len()
     );
+    // coverage pinned (review 2026-12-17): a spawn regression would drop shops and stay green
     assert!(
-        only.is_some() || rows.len() > 10,
-        "too few shops opened: {}",
+        only.is_some() || rows.len() == PLACED,
+        "placed vendors changed: {} opened, pinned {PLACED}; not placed: {not_placed:?}",
         rows.len()
     );
 
@@ -658,6 +682,12 @@ fn shop_rate_and_lack_of_money() {
         .rfind(|h| h.item_id == w.item_id)
         .unwrap();
     let r = must(shop::sell(&mut a, held.obj_id, 1));
+    assert_eq!(
+        r.diff.items.get(&w.item_id),
+        Some(&-1),
+        "sold but still in the bag: {}",
+        r.to_json()
+    );
     let back = r.diff.value("gold").map(|(a, b)| b - a).unwrap();
     assert_eq!(
         back,

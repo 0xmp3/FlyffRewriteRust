@@ -7,6 +7,9 @@ use ours_actor::systems::quests;
 use serde_json::{Value, json};
 use std::time::Instant;
 
+/// The VS19 quests the runner can play (305 of 585, 2026-12-16; the rest: `skipped_by_data` in the report).
+const RUNNABLE: usize = 305;
+
 /// Quests per batch.
 pub const BATCH: usize = 24;
 
@@ -73,6 +76,12 @@ pub fn shard(s: usize, prefix: &str, opts: quests::RunOptions) {
     all.sort_unstable();
     let total = data.quests.quests.iter().count();
     let runnable = all.len();
+    // coverage pinned (review 2026-12-17): a placement or preflight regression would move quests from run to
+    // skipped and stay green. A new number is a change to explain (and then pin)
+    assert_eq!(
+        runnable, RUNNABLE,
+        "runnable quests changed: {runnable}, pinned {RUNNABLE}; skipped: {skipped_by_data:?}"
+    );
     // `QUEST_IDS=94,95`: only these quests (a rerun of failures); else the batch range
     let in_batch: Vec<u32> = match &ids {
         Some(ids) => ids.clone(),

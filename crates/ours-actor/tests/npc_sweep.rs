@@ -78,12 +78,26 @@ const SORTED: &[(&str, &str, &str, &str)] = &[
 
 /// The players each NPC is asked by (scripts branch on level and job): a new Vagrant, a level-60 first job, a
 /// level-129 hero. `(name, GM setup line)`.
-const SETUPS: [(&str, Option<&str>); 3] = [
-    ("Vagrant 1", None),
-    ("Mercenary 60", Some("/lv Mercenary 60")),
-    ("Knight hero 129", Some("/lv Knight 129 2")),
+/// `(name, GM setup line, level, job)`: the level and job are checked after the line (a refused `/lv` is not
+/// reported by `gm::line`).
+const SETUPS: [(&str, Option<&str>, u32, u32); 3] = [
+    ("Vagrant 1", None, 1, flyff_common::defs::job::JOB_VAGRANT),
+    (
+        "Mercenary 60",
+        Some("/lv Mercenary 60"),
+        60,
+        flyff_common::defs::job::JOB_MERCENARY,
+    ),
+    (
+        "Knight hero 129",
+        Some("/lv Knight 129 2"),
+        129,
+        flyff_common::defs::job::JOB_KNIGHT_HERO,
+    ),
 ];
 
+/// The NPCs with a dialog that VS19 places (of 372; 2026-12-17).
+const PLACED: usize = 188;
 /// Most keys followed per NPC.
 const MAX_KEYS: usize = 40;
 /// Deepest path from `#init`.
@@ -228,30 +242,64 @@ fn every_npc_talks() {
     let mut log = Log::default();
     let mut placed = Vec::new();
     for k in &keys {
-        if quests::placed(&mut scout, &k.0).unwrap_or(false) {
+        if quests::placed(&mut scout, &k.0).unwrap_or_else(|f| panic!("{f}")) {
             placed.push(k.clone());
         } else {
             not_placed.push(k.0.clone());
         }
     }
+    // coverage pinned (review 2026-12-17): a spawn regression would drop NPCs from the sweep and stay green
+    assert!(
+        only.is_some() || placed.len() == PLACED,
+        "placed NPCs with a dialog changed: {}, pinned {PLACED}",
+        placed.len()
+    );
     let mut n = 0_usize;
-    for (setup, line) in SETUPS {
+    for (setup, line, level, job) in SETUPS {
         for (key, dialog_key, reachable) in &placed {
             n += 1;
             let t = Instant::now();
             let mut a = match Actor::spawn(&server, &format!("Npc{n}")) {
                 Ok(a) => a,
                 Err(f) => {
-                    rows.push(json!({"npc": key, "setup": setup, "error": format!("spawn: {f}")}));
+                    note(
+                        &mut log,
+                        "setup",
+                        key,
+                        setup,
+                        format!("{key} {setup}: spawn: {f}"),
+                    );
                     continue;
                 }
             };
             if let Some(line) = line
                 && let Err(f) = gm::line(&mut a, line)
             {
-                rows.push(json!({"npc": key, "setup": setup, "error": format!("setup: {f}")}));
+                note(&mut log, "setup", key, setup, format!("{key} {setup}: {f}"));
                 let _ = a.leave();
                 continue;
+            }
+            match a.detail() {
+                Ok(d) if d.level == level && d.job == job => {}
+                Ok(d) => {
+                    note(
+                        &mut log,
+                        "setup",
+                        key,
+                        setup,
+                        format!(
+                            "{key} {setup}: level {} job {} after the setup",
+                            d.level, d.job
+                        ),
+                    );
+                    let _ = a.leave();
+                    continue;
+                }
+                Err(f) => {
+                    note(&mut log, "setup", key, setup, format!("{key} {setup}: {f}"));
+                    let _ = a.leave();
+                    continue;
+                }
             }
             let npc_id = match travel::to_npc(&mut a, key) {
                 Ok(r) => travel::npc_of(&r),
@@ -359,7 +407,7 @@ fn every_npc_talks() {
     let summary = json!({
         "npcs_with_dialog": keys.len(),
         "placed": placed.len(),
-        "setups": SETUPS.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
+        "setups": SETUPS.iter().map(|(s, ..)| *s).collect::<Vec<_>>(),
         "not_placed": not_placed,
         "keys_asked": rows.iter().map(|r| r["keys"].as_u64().unwrap_or(0)).sum::<u64>(),
         "findings_by_kind": log.by_kind.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
