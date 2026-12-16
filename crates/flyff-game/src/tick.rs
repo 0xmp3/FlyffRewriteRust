@@ -334,6 +334,9 @@ pub struct StepRequest {
     pub ticks: u32,
     /// Completed after the last of the requested ticks.
     pub done: Reply<()>,
+    /// ours: ticks the tick counter jumps before the first requested tick (a time skip for tests: every deadline on
+    /// the tick clock fires at its next check). `0` = none.
+    pub ours_skip: u64,
 }
 
 /// How the loop is paced.
@@ -469,6 +472,8 @@ pub struct Game {
     driver: TickDriver,
     manual_pending: u32,
     manual_done: Option<Reply<()>>,
+    /// ours: the time skip waiting for the next manual tick ([`StepRequest::ours_skip`]).
+    ours_skip: u64,
     hook_log: Option<Vec<(Tick, Hook)>>,
 }
 
@@ -772,6 +777,7 @@ impl Game {
             driver: init.driver,
             manual_pending: 0,
             manual_done: None,
+            ours_skip: 0,
             hook_log: None,
         })
     }
@@ -880,7 +886,7 @@ impl Game {
             |epoch: Instant| u64::try_from(epoch.elapsed().as_nanos()).unwrap_or(u64::MAX);
         let mut grid = DeadlineGrid::new(elapsed_ns(epoch), self.next_tick);
         loop {
-            let n = self.next_tick;
+            let mut n = self.next_tick;
             let lag_ns = match &self.driver {
                 TickDriver::RealTime => match grid.wait(n, elapsed_ns(epoch)) {
                     Wait::Sleep(ns) => {
@@ -900,6 +906,7 @@ impl Game {
                         // The step channel closed: the owner is gone.
                         return GameExit::Shutdown;
                     }
+                    n += std::mem::take(&mut self.ours_skip); // ours: the time skip of a test (manual clock only)
                     0
                 }
             };
@@ -928,6 +935,7 @@ impl Game {
             };
             match rx.recv() {
                 Ok(req) => {
+                    self.ours_skip += req.ours_skip; // ours: the time skip
                     if req.ticks == 0 {
                         let _ = req.done.send(());
                     } else {
@@ -1536,5 +1544,25 @@ impl Game {
 /// Convenience for building a manual-driver request/response pair.
 pub fn step_request(ticks: u32) -> (StepRequest, flyff_common::rt::ReplyRx<()>) {
     let (done, rx) = reply_pair();
-    (StepRequest { ticks, done }, rx)
+    (
+        StepRequest {
+            ticks,
+            done,
+            ours_skip: 0,
+        },
+        rx,
+    )
+}
+
+/// ours: [`step_request`] for one tick after the tick counter jumped `skip` ticks (a test's time skip).
+pub fn ours_skip_request(skip: u64) -> (StepRequest, flyff_common::rt::ReplyRx<()>) {
+    let (done, rx) = reply_pair();
+    (
+        StepRequest {
+            ticks: 1,
+            done,
+            ours_skip: skip,
+        },
+        rx,
+    )
 }

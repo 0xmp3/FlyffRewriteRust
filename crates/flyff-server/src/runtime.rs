@@ -571,6 +571,17 @@ impl ServerHandle {
         rx.recv().map_err(|_| RuntimeError::GameGone)
     }
 
+    /// ours: jumps the tick counter `skip` ticks, then runs one tick (only with [`TickDriver::Manual`]): a test's
+    /// time skip; every deadline on the tick clock (buffs, respawns, cooldowns) fires at its next check.
+    pub fn ours_skip_ticks(&self, skip: u64) -> Result<(), RuntimeError> {
+        let Some(tx) = &self.step_tx else {
+            return Err(RuntimeError::NotManual);
+        };
+        let (req, rx) = flyff_game::tick::ours_skip_request(skip);
+        tx.send(req).map_err(|_| RuntimeError::GameGone)?;
+        rx.recv().map_err(|_| RuntimeError::GameGone)
+    }
+
     /// Blocks until the game loop ended (shutdown, panic, persistence failure), tears everything down
     /// and returns the process exit code.
     pub fn wait(mut self) -> ExitStatusCode {

@@ -11,6 +11,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+flyff-game = { workspace = true }
 flyff-server = { path = "../flyff-server" }
 tempfile = { workspace = true }
 toml = { workspace = true }

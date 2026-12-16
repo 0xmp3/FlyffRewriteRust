@@ -21,6 +21,7 @@ use flyff_server::runtime::{
 };
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 /// The environment variable that names the Resource folder (the same as upstream's `--resource`).
@@ -253,6 +254,8 @@ pub struct TestServer {
     handle: Option<ServerHandle>,
     home: Home,
     start_time: Duration,
+    /// The wall-clock time skipped so far ([`TestServer::skip`]).
+    skipped_ms: AtomicI64,
 }
 
 impl TestServer {
@@ -322,6 +325,7 @@ impl TestServer {
             handle: Some(handle),
             home,
             start_time: t.elapsed(),
+            skipped_ms: AtomicI64::new(0),
         })
     }
 
@@ -333,6 +337,21 @@ impl TestServer {
     /// Runs `n` game ticks (15 per game second) and returns when they are done.
     pub fn step(&self, n: u32) -> Result<(), RuntimeError> {
         self.handle().step_ticks(n)
+    }
+
+    /// Skips `ticks` ticks of game time at once, then runs one tick. Both clocks move: the tick counter jumps
+    /// (buffs, respawns, cooldowns: deadlines on the tick clock) and the wall clock moves the same time ahead (the
+    /// timed item modes `SmMode`, item expiry, daily resets: unix seconds). 15 ticks are one game second.
+    pub fn skip(&self, ticks: u64) -> Result<(), RuntimeError> {
+        let ms = i64::try_from(ticks.saturating_mul(1000) / 15).unwrap_or(i64::MAX);
+        let total = self
+            .skipped_ms
+            .fetch_add(ms, Ordering::Relaxed)
+            .saturating_add(ms);
+        self.handle()
+            .wall_clock()
+            .set_source(flyff_game::tick::WallClockSource::Offset(total));
+        self.handle().ours_skip_ticks(ticks)
     }
 
     /// Runs `f` on its own thread and steps one tick every millisecond until it returns (at most `max_ticks`

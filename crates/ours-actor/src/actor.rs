@@ -276,6 +276,26 @@ impl<'h> Actor<'h> {
         self.drain()
     }
 
+    /// Skips `ticks` ticks of game time at once (15 = one second), then runs one tick and takes what came. Both
+    /// clocks jump, so DEADLINES end without being waited out: buffs, cooldowns, wall-clock expiries. Timers counted
+    /// per pass do not move (respawns: once a second `countdown -= 1`, as retail's `CRespawner`; the online-second
+    /// item modes such as HP foods): for those use [`Actor::fast_forward`].
+    pub fn skip(&mut self, ticks: u64) -> Result<(), Failure> {
+        self.host
+            .skip(ticks)
+            .map_err(|e| Failure::new("skip", e, self.now(), Vec::new()))?;
+        self.drain()
+    }
+
+    /// Runs `ticks` real ticks in one bulk step (about 1,000-1,250 a second on this machine) and takes what came:
+    /// time for timers counted per pass (respawns, online-second item modes), where [`Actor::skip`] cannot help.
+    pub fn fast_forward(&mut self, ticks: u32) -> Result<(), Failure> {
+        self.host
+            .run_ticks(ticks)
+            .map_err(|e| Failure::new("fast_forward", e, self.now(), Vec::new()))?;
+        self.drain()
+    }
+
     /// Runs `n` ticks: for a game rule with a known period (the buff pass every 16 ticks), never as a guess.
     pub fn wait_ticks(&mut self, n: u32) -> Result<(), Failure> {
         for _ in 0..n {
