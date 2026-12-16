@@ -4,7 +4,15 @@
 //! The quest's own path stays real: the giver's and the ender's dialogs (`npc::quest`), the server's begin and end
 //! conditions, the kill counting (real swings, `combat::hunt`), the rewards. Test tools only replace what is not
 //! under test, and the verdict lists each one (`stand_ins`): the level and job set by `/lv`, earlier quests ended by
-//! `/eq`, items by `/ci` (begin items, end items, quest drops: a real drop is not proven yet), travel by teleport.
+//! `/eq`, items by `/ci` (begin items, end items, quest drops), travel by teleport.
+//!
+//! With `RunOptions::real_drops` (the `quest_items` sweep) items come the way a player gets them, where the runner
+//! can drive it: a quest drop from real kills of its monster; any other begin / end item ([`source_of`], test plan
+//! item 8) bought from a placed vendor, picked up where the world places it (a `.rgn` item respawn), or dropped by a
+//! monster's table at retail's odds ([`table_chance`]: a miss by luck under one in a million fails the run). The
+//! first piece is real, the rest of a count by `/ci`; an item with no source the runner drives stays on `/ci` with
+//! the reason named from the data (`items_gm`: another quest's reward or quest drop, a chip shop, unspawned or
+//! flying monsters ...).
 //!
 //! Verdicts: `pass` (no stand-in beyond setup and travel), `pass-with-gm` (items given), `fail` (a reason and the
 //! step), `skipped` (a condition the runner does not do yet: party, guild, pet, disguise, skills, dialogs ...).
@@ -53,6 +61,11 @@ struct Run {
     drops_unproven: Vec<Value>,
     /// What the end gave and took, checked against the data ([`check_rewards`]).
     rewards: Value,
+    /// Begin and end items that are not quest drops, got for real (`RunOptions::real_drops`): bought from a vendor
+    /// or dropped by a monster's table (test plan item 8).
+    items_real: Vec<Value>,
+    /// Begin and end items that still came by `/ci`, each with the reason no real source was driven.
+    items_gm: Vec<Value>,
 }
 
 /// Quests verified to be uncompletable in retail V15 too (the server matches retail; not a runner gap): left out of
@@ -344,6 +357,10 @@ fn to_habitat(a: &mut Actor<'_>, mover: u32) -> Result<Option<String>, Failure> 
     else {
         return Ok(None);
     };
+    // the monster's own height, read before going: `/teleport world x z` puts the actor at a height of its own (y 100
+    // at one spot, up to 15 m off the ground at others), while monsters and their drops stand on the ground, and a
+    // pick-up is a 3-D arrival (2026-12-17: 3 of 4 failed pick-ups stood within 1 m in x / z, 7-15 m off in y)
+    let y = a.inspect_object(h.obj_id).ok().map(|d| d.y);
     gm::line(a, &format!("/teleport {} {} {}", h.world, h.x, h.z))?;
     for _ in 0..60 {
         if a.detail()?.world == h.world {
@@ -352,6 +369,10 @@ fn to_habitat(a: &mut Actor<'_>, mover: u32) -> Result<Option<String>, Failure> 
         a.tick()?;
     }
     a.wait_ticks(3)?;
+    if let Some(y) = y {
+        gm::line(a, &format!("/goto {} {y} {}", h.x, h.z))?;
+        a.wait_ticks(2)?;
+    }
     Ok(Some(format!(
         "teleported to a live {} ({}, {} in world {})",
         define_of(a, "MI_", mover),
@@ -359,6 +380,620 @@ fn to_habitat(a: &mut Actor<'_>, mover: u32) -> Result<Option<String>, Failure> 
         h.z.round(),
         h.world
     )))
+}
+
+// ---- where an item comes from (test plan item 8) ----------------------------------------------------------------
+
+/// A source of an item the runner can drive for real, or why none.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// A placed penya vendor that a player can open (`MMI_TRADE`) with the item in its stock (the shop sweep proves
+    /// the stock is retail's).
+    Shop { vendor: String },
+    /// The world itself places the item on the ground (a `.rgn` respawn of `OT_ITEM`: quest items lying in a
+    /// field, retail `CRespawner`): its world, the respawn's position and its time in seconds.
+    Ground {
+        world: u32,
+        pos: [f32; 3],
+        time_s: u32,
+    },
+    /// A monster the world spawns (not flying) whose drop table has the item: the chance per kill at the actor's
+    /// level ([`table_chance`]) and the kills for a miss by luck under one in a million.
+    Table { mover: u32, chance: f64, kills: u32 },
+    /// No source the runner drives: the item stays on `/ci`, with this reason.
+    None(String),
+}
+
+/// How far from the actor a drop of its own hunt can lie (the monsters stand at its feet; retail scatters a drop
+/// +-1 m around the monster).
+const NEAR_DROP_M: f32 = 8.0;
+
+/// `OT_ITEM`: a `.rgn` respawn of an item.
+const OT_ITEM: u32 = 4;
+
+/// `NULL_ID` in a drop entry's number: one piece, not counted against `Maxitem`.
+const NULL_NUMBER: u32 = u32::MAX;
+
+/// The chance that one kill of `m` by a player of `level` drops `item` from the monster's table, written from
+/// retail `CMover::DropItem` (`_Common/Mover.cpp:7720-7850`, `__VER 15`) and `CDropItemGenerator::GetAt`
+/// (`_Common/Project.cpp:171`):
+/// - the item roll first: `xRandom(100) < nProbability * GetItemDropRateFactor` with `nProbability` 100 / 80 / 60 /
+///   30 / 10 at a level gap `d = player - monster` of <= 1 / 2 / <= 4 / <= 7 / more (the factor is 1.0 on the clean
+///   base; the few movers retail exempts from the gate only make it likelier);
+/// - then the entries in table order, each `xRandom(3e9) / fPiece < dwProbability` (piece factor 1.0): a hit of a
+///   `DROPTYPE_NORMAL` entry whose `dwNumber != NULL_ID` counts, and the table stops when the count reaches
+///   `m_dwMax` (`if( nNumber == m_dwMax ) break;`; `Maxitem` 0 never stops it);
+/// - so an entry drops with its own chance times the chance that fewer than `Maxitem` counted entries before it hit
+///   (an exact distribution over those, independent rolls). Several entries of the item: the best one (a lower
+///   bound: never claims more certainty than retail gives).
+pub fn table_chance(m: &flyff_data::props::mover::MoverProp, item: u32, level: u32) -> f64 {
+    use flyff_data::mover_ex::DropType;
+    let d = i64::from(level) - i64::from(m.level);
+    let gate = match d {
+        i64::MIN..=1 => 1.0,
+        2 => 0.8,
+        3 | 4 => 0.6,
+        5..=7 => 0.3,
+        _ => 0.1,
+    };
+    let table = &m.ex.drops;
+    let max = table.max_item as usize;
+    // dist[n]: the chance that exactly n counted entries hit so far and the table still runs (n < Maxitem)
+    let mut dist = vec![0.0_f64; max.max(1)];
+    dist[0] = 1.0;
+    let mut best = 0.0_f64;
+    for e in table.items.iter().filter(|e| e.dtype == DropType::Normal) {
+        let p = (f64::from(e.probability) / 3e9).min(1.0);
+        let reach = if max == 0 { 1.0 } else { dist.iter().sum() };
+        if e.item == item {
+            best = best.max(reach * p);
+        }
+        if max > 0 && e.number != NULL_NUMBER {
+            let mut next = vec![0.0_f64; max];
+            for (n, w) in dist.iter().enumerate() {
+                next[n] += w * (1.0 - p);
+                if n + 1 < max {
+                    next[n + 1] += w * p;
+                }
+            }
+            dist = next;
+        }
+    }
+    gate * best
+}
+
+/// Kills (in whole rounds of [`DROP_ROUND`]) for an event of chance `p` a kill to be missed by luck less than once
+/// in a million; `None` above [`MAX_DROP_KILLS`].
+fn kills_for(p: f64) -> Option<u32> {
+    if p <= 0.0 {
+        return None;
+    }
+    let n = if p >= 1.0 {
+        1.0
+    } else {
+        ((1e-6_f64).ln() / (1.0 - p).ln()).ceil()
+    };
+    let k = (n / f64::from(DROP_ROUND)).ceil().max(1.0) * f64::from(DROP_ROUND);
+    (k <= f64::from(MAX_DROP_KILLS)).then_some(k as u32)
+}
+
+/// Where a player of `level` gets item `id` for real ([`Source`]): first a placed penya vendor that sells it, then
+/// a ground item the world places, then the monster whose table gives it the best chance a kill; else the reason, named from the data (a chip shop, a
+/// vendor nobody can reach, flying or unspawned monsters, too rare, `DropKind` only, another quest's reward, an
+/// event item, or none of these).
+pub fn source_of(a: &mut Actor<'_>, id: u32, level: u32) -> Result<Source, Failure> {
+    use flyff_common::defs::neuz::MMI_TRADE;
+    let data = a.host().data();
+    // vendors
+    let mut chip = Vec::new();
+    let mut unreachable = Vec::new();
+    let mut keys: Vec<(String, bool)> = data
+        .npcs
+        .by_key
+        .iter()
+        .filter(|(_, d)| {
+            d.vendor
+                .tabs
+                .iter()
+                .any(|t| t.stock.iter().any(|s| s.item == id))
+        })
+        .map(|(k, d)| {
+            (
+                k.clone(),
+                d.vendor.vendor_type == 1 || !d.menus.contains(&MMI_TRADE),
+            )
+        })
+        .collect();
+    keys.sort();
+    for (key, odd) in &keys {
+        let def = data.npc(key);
+        if def.is_some_and(|d| d.vendor.vendor_type == 1) {
+            chip.push(key.clone());
+            continue;
+        }
+        if *odd || !placed(a, key)? {
+            unreachable.push(key.clone());
+            continue;
+        }
+        return Ok(Source::Shop {
+            vendor: key.clone(),
+        });
+    }
+    // the world's own ground items (`OT_ITEM` respawns)
+    for f in data.worlds.folders.values() {
+        if let Some(r) = f
+            .respawns
+            .iter()
+            .find(|r| r.obj_type == OT_ITEM && r.index == id)
+            && let Some(&world) = f.world_ids.first()
+        {
+            return Ok(Source::Ground {
+                world,
+                pos: r.pos,
+                time_s: r.time_s,
+            });
+        }
+    }
+    // monster tables
+    let spawned: std::collections::BTreeSet<u32> = data
+        .worlds
+        .folders
+        .values()
+        .flat_map(|f| f.respawns.iter())
+        .filter(|r| r.obj_type == 5)
+        .map(|r| r.index)
+        .collect();
+    let (mut flying, mut unspawned) = (Vec::new(), Vec::new());
+    let mut best: Option<(u32, f64)> = None;
+    for (mid, m) in data.movers.iter() {
+        if !m.ex.drops.items.iter().any(|e| e.item == id) {
+            continue;
+        }
+        if m.flying != 0 {
+            flying.push(mid);
+            continue;
+        }
+        if !spawned.contains(&mid) {
+            unspawned.push(mid);
+            continue;
+        }
+        let c = table_chance(m, id, level);
+        if c > best.map_or(0.0, |b| b.1) {
+            best = Some((mid, c));
+        }
+    }
+    if let Some((mover, chance)) = best {
+        return Ok(match kills_for(chance) {
+            Some(kills) => Source::Table {
+                mover,
+                chance,
+                kills,
+            },
+            None => Source::None(format!(
+                "drop too rare: best {} at {:.4} % a kill at level {level} (a miss under 1e-6 needs more than {} \
+                 kills)",
+                define_of(a, "MI_", mover),
+                chance * 100.0,
+                MAX_DROP_KILLS
+            )),
+        });
+    }
+    let names = |a: &Actor<'_>, ids: &[u32]| {
+        ids.iter()
+            .take(3)
+            .map(|m| define_of(a, "MI_", *m))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if !chip.is_empty() {
+        return Ok(Source::None(format!(
+            "chip shop only ({}): bought with Red Chips from the Guild Siege",
+            chip.join(", ")
+        )));
+    }
+    if !unreachable.is_empty() {
+        return Ok(Source::None(format!(
+            "sold only by vendors no player reaches (not placed, or no MMI_TRADE): {}",
+            unreachable.join(", ")
+        )));
+    }
+    if !flying.is_empty() {
+        return Ok(Source::None(format!(
+            "dropped only by flying monsters ({}): a ground player cannot hit them (a flying actor is not built)",
+            names(a, &flying)
+        )));
+    }
+    if !unspawned.is_empty() {
+        return Ok(Source::None(format!(
+            "dropped only by monsters no world spawns ({}): event, dungeon-boss or summoned monsters",
+            names(a, &unspawned)
+        )));
+    }
+    let p = data.item(id);
+    if let Some(p) = p
+        && data.movers.values().any(|m| {
+            m.ex.drops.kinds.iter().any(|k| {
+                k.ik3 == p.item_kind3
+                    && i64::from(p.item_rare) >= i64::from(k.min_uniq)
+                    && i64::from(p.item_rare) <= i64::from(k.max_uniq)
+            })
+        })
+    {
+        return Ok(Source::None(
+            "dropped only at random by kind (DropKind): no table names it".to_owned(),
+        ));
+    }
+    let dropped_for: Vec<String> = data
+        .quests
+        .quests
+        .iter()
+        .filter(|(_, o)| o.quest_items.iter().any(|d| d.item == id))
+        .map(|(qid, _)| define_of(a, "QUEST_", qid))
+        .take(3)
+        .collect();
+    if !dropped_for.is_empty() {
+        return Ok(Source::None(format!(
+            "a quest drop of another quest ({}): it drops only while that quest runs; carried over from an \
+             earlier quest of the chain, ended by GM here",
+            dropped_for.join(", ")
+        )));
+    }
+    let from_quests: Vec<String> = data
+        .quests
+        .quests
+        .iter()
+        .filter(|(_, o)| {
+            o.end_reward_items.iter().any(|e| e.item == id)
+                || o.begin_set_add_items
+                    .iter()
+                    .any(|e| e.item == id && e.num > 0)
+        })
+        .map(|(qid, _)| define_of(a, "QUEST_", qid))
+        .take(3)
+        .collect();
+    if !from_quests.is_empty() {
+        return Ok(Source::None(format!(
+            "another quest gives it ({}): an earlier quest of the chain, ended by GM here",
+            from_quests.join(", ")
+        )));
+    }
+    Ok(Source::None(
+        "no vendor, drop table or quest gives it in the data (an NPC script, an event or a crafted item?)".to_owned(),
+    ))
+}
+
+/// Gets `num` of item `id` for quest `q` the way a player would (test plan item 8): what the bag already holds
+/// counts (the begin may give it); else from its [`Source`]: a vendor sells all of them (gold by `/gg`), a monster's
+/// table drops the first one (the rest by `/ci`, as quest drops). Answers how many the bag gained for real; with
+/// no source the reason goes into the verdict's `items_gm` and the caller gives them by `/ci`. A vendor that does
+/// not sell what its stock lists, or a table drop that does not come within its kills, fails the run.
+fn acquire(
+    a: &mut Actor<'_>,
+    q: u32,
+    p: &QuestProp,
+    id: u32,
+    num: i32,
+    which: &str,
+    r: &mut Run,
+) -> Result<i64, Failure> {
+    let item = define_of(a, "II_", id);
+    let held = held_count(a, id);
+    if held >= i64::from(num) {
+        if p.begin_set_add_items
+            .iter()
+            .any(|x| x.item == id && x.num > 0)
+        {
+            r.items_real
+                .push(json!({"item": item, "num": num, "how": "given by the quest's begin", "which": which}));
+        } else {
+            r.items_gm.push(json!({"item": item, "num": num, "which": which,
+                "why": "held already: the same item came earlier in this run (a begin item by /ci)"}));
+        }
+        return Ok(i64::from(num));
+    }
+    let level = a.detail()?.level;
+    match source_of(a, id, level)? {
+        Source::Shop { vendor } => {
+            let got = buy_from(a, &vendor, id, i64::from(num) - held)?;
+            r.steps
+                .push(format!("{which} item {item}: bought {got} from {vendor}"));
+            r.stand_ins
+                .push(format!("gold for {item} from {vendor} by /gg"));
+            r.items_real.push(
+                json!({"item": item, "num": num, "how": "bought", "vendor": vendor, "which": which}),
+            );
+            Ok(held + got)
+        }
+        Source::Ground { world, pos, time_s } => {
+            let unpicked = pick_from_ground(a, id, world, pos, time_s)?;
+            let have = held_count(a, id);
+            r.stand_ins.push(format!(
+                "to the {item} ground spot by /teleport + /goto (world {world}, {:.0}, {:.0})",
+                pos[0], pos[2]
+            ));
+            r.steps.push(format!(
+                "{which} item {item}: the world's own ground item{}",
+                unpicked
+                    .as_ref()
+                    .map(|w| format!("; {w}"))
+                    .unwrap_or_default()
+            ));
+            r.items_real.push(json!({"item": item, "num": num, "how": "ground item of the world",
+                "world": world, "which": which, "picked_up": unpicked.is_none(), "unpicked": unpicked}));
+            Ok(have)
+        }
+        Source::Table {
+            mover,
+            chance,
+            kills,
+        } => {
+            let mname = define_of(a, "MI_", mover);
+            // where the actor stands first (at an NPC, height right; the monster sweep hunts every monster in one
+            // spot): a teleport into the monster's field can leave the actor at a wrong height, where swings never
+            // land (2026-12-17: 7 hunts in dungeon worlds). The field only when the hunt here fails
+            let mut res = prove_table_drop(a, q, id, &mname, chance, kills)?;
+            if let Err(why) = &res {
+                r.steps.push(format!(
+                    "{which} item {item}: no hunt where the actor stands: {why}"
+                ));
+                if let Some(went) = to_habitat(a, mover)? {
+                    r.stand_ins.push(went);
+                    res = prove_table_drop(a, q, id, &mname, chance, kills)?;
+                }
+            }
+            match res {
+                Ok(proof) => {
+                    let have = held_count(a, id);
+                    r.stand_ins
+                        .push(format!("onto the {item} drop by /goto before the pick-up"));
+                    r.steps.push(format!(
+                        "{which} item {item}: first table drop after {} kills of {mname} ({:.2} % a kill){}",
+                        proof.kills,
+                        chance * 100.0,
+                        proof
+                            .unpicked
+                            .as_ref()
+                            .map(|w| format!("; {w}"))
+                            .unwrap_or_default()
+                    ));
+                    r.items_real
+                        .push(json!({"item": item, "num": num, "how": "table drop",
+                        "monster": mname, "kills": proof.kills, "chance": chance, "which": which,
+                        "picked_up": proof.unpicked.is_none(), "unpicked": proof.unpicked}));
+                    Ok(have)
+                }
+                Err(why) => {
+                    r.items_gm
+                        .push(json!({"item": item, "num": num, "which": which,
+                        "why": format!("could not hunt {mname}: {why}")}));
+                    Ok(held)
+                }
+            }
+        }
+        Source::None(why) => {
+            r.items_gm
+                .push(json!({"item": item, "num": num, "which": which, "why": why}));
+            Ok(held)
+        }
+    }
+}
+
+/// Buys `n` of item `id` from vendor `key` (walks there, opens the shop, a stack at a time; gold granted first).
+fn buy_from(a: &mut Actor<'_>, key: &str, id: u32, n: i64) -> Result<i64, Failure> {
+    let item = define_of(a, "II_", id);
+    let (cost, pack) = a.host().data().item(id).map_or((0, 1), |p| {
+        (i64::from(p.cost), i64::from(p.pack_max.max(1)))
+    });
+    let npc = travel::npc_of(&travel::to_npc(a, key)?);
+    crate::systems::shop::open(a, npc)?;
+    if !crate::systems::shop::wares(a)
+        .iter()
+        .any(|w| w.item_id == id)
+    {
+        return Err(a.failure(
+            "quest.run",
+            format!("{key}'s stock lists {item} but its shop window has none"),
+        ));
+    }
+    let need = (cost.max(1) * n * 2 + 1000).min(i64::from(i32::MAX) / 2);
+    gm::line(a, &format!("/gg {need}"))?;
+    let start = held_count(a, id);
+    for _ in 0..50 {
+        let have = held_count(a, id) - start;
+        if have >= n {
+            break;
+        }
+        let k = i32::try_from((n - have).min(pack)).unwrap_or(1);
+        crate::systems::shop::buy(a, id, k).map_err(|f| {
+            a.failure(
+                "quest.run",
+                format!("buying {k} {item} from {key}: {}", f.why),
+            )
+        })?;
+        if held_count(a, id) - start == have {
+            return Err(a.failure(
+                "quest.run",
+                format!("buying {k} {item} from {key} gave nothing"),
+            ));
+        }
+    }
+    let _ = crate::systems::shop::close(a);
+    Ok(held_count(a, id) - start)
+}
+
+/// Goes to the spot where the world places item `id` (a `.rgn` `OT_ITEM` respawn in `world` at `pos`), waits for it
+/// to respawn when it is not lying there (respawns are counted per pass: [`Actor::fast_forward`], up to three of
+/// its `time_s`), stands on it and picks it up. `Ok(None)` picked up; `Ok(Some(why))` seen but the pick-up missed
+/// (the height rule of [`prove_table_drop`]); a failure when it never shows (the world does not place it).
+fn pick_from_ground(
+    a: &mut Actor<'_>,
+    id: u32,
+    world: u32,
+    pos: [f32; 3],
+    time_s: u32,
+) -> Result<Option<String>, Failure> {
+    use flyff_proto::pb::server_msg::Msg;
+    let item = define_of(a, "II_", id);
+    let mark = a.log.len();
+    gm::line(a, &format!("/teleport {world} {} {}", pos[0], pos[2]))?;
+    for _ in 0..60 {
+        if a.detail()?.world == world {
+            break;
+        }
+        a.tick()?;
+    }
+    gm::line(a, &format!("/goto {} {} {}", pos[0], pos[1], pos[2]))?;
+    a.wait_ticks(3)?;
+    // a respawn puts it inside the respawn's rectangle: the nearest one in view
+    let find = |a: &Actor<'_>, from: usize| -> Option<(u32, [f32; 3])> {
+        a.log[from..]
+            .iter()
+            .filter_map(|e| match &e.msg {
+                Msg::SpawnItem(s) if s.item.as_ref().is_some_and(|it| it.item_id == id) => {
+                    let p = s.obj.as_ref().and_then(|o| o.pos.as_ref())?;
+                    Some((e.obj_id, [p.x, p.y, p.z]))
+                }
+                _ => None,
+            })
+            .filter(|(g, _)| a.in_view.contains(g))
+            .min_by(|x, y| {
+                let d = |p: [f32; 3]| (p[0] - pos[0]).hypot(p[2] - pos[2]);
+                d(x.1)
+                    .partial_cmp(&d(y.1))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    };
+    let mut found = find(a, mark);
+    let mut waited = 0;
+    let wait_max = time_s.max(1) * 15 * 3;
+    while found.is_none() && waited < wait_max {
+        a.fast_forward(150)?;
+        waited += 150;
+        found = find(a, mark);
+    }
+    let Some((g, [x, y, z])) = found else {
+        return Err(a.failure(
+            "quest.run",
+            format!(
+                "{item}: the world's ground item never showed at ({:.0}, {:.0}) in world {world} ({waited} ticks, \
+                 respawn time {time_s} s)",
+                pos[0], pos[2]
+            ),
+        ));
+    };
+    let before = held_count(a, id);
+    gm::line(a, &format!("/goto {x} {y} {z}"))?;
+    a.wait_ticks(2)?;
+    Ok(match crate::systems::items::pick_up(a, g) {
+        Ok(_) if held_count(a, id) > before => None,
+        Ok(_) => Some("the pick-up settled but the bag did not grow".to_owned()),
+        Err(f) => {
+            let h = crate::systems::movement::position(a)?[1];
+            Some(format!(
+                "pick-up missed: the item lies at height {y:.1}, the actor's walk at {h:.1} ({})",
+                f.why.lines().next().unwrap_or("")
+            ))
+        }
+    })
+}
+
+/// A table drop proven by [`prove_table_drop`].
+struct TableProof {
+    /// Kills until the first drop.
+    kills: u32,
+    /// `None`: picked up into the bag; else why the pick-up could not reach it (the bag then gets it by `/ci`).
+    unpicked: Option<String>,
+}
+
+/// Kills `mover` (spawned at the actor, one-hit) in rounds until a ground item of `id` appears at the actor's feet
+/// with the actor as its owner (retail gives a monster's drop to its killer: `m_idOwn`): that ground item is the
+/// proof. Then the actor stands on it (`/goto`) and picks it up. `Ok(Ok(proof))`; `Ok(Err(why))` when the monster
+/// could not be hunted (a method problem: the caller falls back to `/ci`); a failure when `kills` kills (a miss by
+/// luck under 1e-6 at `chance` a kill) brought none.
+///
+/// The pick-up can miss for a harness reason: a server-driven walk sets the actor's height from the terrain, while
+/// a drop on an object's floor (a bridge, a deck) lies above it, and the pick-up is a 3-D arrival (2026-12-17: 3-15 m
+/// apart in 7 of 305 quests; a real client sends its own height). That piece then comes by `/ci`, the reason kept.
+fn prove_table_drop(
+    a: &mut Actor<'_>,
+    q: u32,
+    id: u32,
+    mover: &str,
+    chance: f64,
+    kills: u32,
+) -> Result<Result<TableProof, String>, Failure> {
+    use flyff_proto::pb::server_msg::Msg;
+    let item = define_of(a, "II_", id);
+    let me = a.obj_id;
+    // retail leaves a `RANK_SUPER` monster's drop without an owner (`bJJim = FALSE`: anyone may take it)
+    let super_rank = a.define("RANK_SUPER")?;
+    let ownerless_ok = a
+        .host()
+        .data()
+        .movers
+        .iter()
+        .find(|(mid, _)| define_of(a, "MI_", *mid) == mover)
+        .is_some_and(|(_, m)| m.class == super_rank);
+    let mut done = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    while done < kills {
+        let mark = a.log.len();
+        if let Err(f) = combat::hunt(a, mover, DROP_ROUND) {
+            return Ok(Err(f.why));
+        }
+        done += DROP_ROUND;
+        a.wait_ticks(2)?;
+        // only what dropped at the actor's feet (the hunt's monsters stand there): a ground item of the same kind
+        // that an earlier actor's hunt left in this field also arrives as `SpawnItem` when it comes into view
+        let at = crate::systems::movement::position(a)?;
+        let grounds: Vec<(u32, [f32; 3])> = a.log[mark..]
+            .iter()
+            .filter_map(|e| match &e.msg {
+                Msg::SpawnItem(s) if s.item.as_ref().is_some_and(|it| it.item_id == id) => {
+                    let p = s.obj.as_ref().and_then(|o| o.pos.as_ref())?;
+                    ((p.x - at[0]).hypot(p.z - at[2]) < NEAR_DROP_M)
+                        .then_some((e.obj_id, [p.x, p.y, p.z]))
+                }
+                _ => None,
+            })
+            .filter(|(g, _)| seen.insert(*g))
+            .collect();
+        for (g, [x, y, z]) in grounds {
+            // ours: the owner is the killer (an earlier hunt's leftovers belong to another actor)
+            let owner = a.inspect_object(g)?.owner;
+            if owner != me && !(ownerless_ok && owner == 0) {
+                continue;
+            }
+            let before = held_count(a, id);
+            gm::line(a, &format!("/goto {x} {y} {z}"))?;
+            a.wait_ticks(2)?;
+            let unpicked = match crate::systems::items::pick_up(a, g) {
+                Ok(_) if held_count(a, id) > before => None,
+                Ok(_) => Some("the pick-up settled but the bag did not grow".to_owned()),
+                Err(f) => {
+                    let h = crate::systems::movement::position(a)?[1];
+                    Some(format!(
+                        "pick-up missed: the drop lies at height {y:.1}, the actor's walk at {h:.1} ({})",
+                        f.why.lines().next().unwrap_or("")
+                    ))
+                }
+            };
+            return Ok(Ok(TableProof {
+                kills: done,
+                unpicked,
+            }));
+        }
+    }
+    let st = state(a, q)?;
+    let level = a.detail()?.level;
+    Err(a.failure(
+        "quest.run",
+        format!(
+            "no table drop of {item} in {done} kills of {mover} (retail {:.3} % a kill at level {level}; quest \
+             state {st:?})",
+            chance * 100.0
+        ),
+    ))
 }
 
 /// How a run gets what the quest needs beyond setup: [`Default`] is the fast sweep (end items by `/ci`).
@@ -416,6 +1051,8 @@ pub fn run_with(a: &mut Actor<'_>, q: u32, opts: RunOptions) -> Value {
         "steps": r.steps,
         "drops_proven": r.drops_proven,
         "drops_unproven": r.drops_unproven,
+        "items_real": r.items_real,
+        "items_gm": r.items_gm,
         "rewards": r.rewards,
         "ticks": a.now().saturating_sub(tick0),
         "ms": t0.elapsed().as_millis(),
@@ -507,10 +1144,18 @@ fn run_inner(
         .filter(|i| i.item != 0 && i.num > 0)
     {
         let item = define_of(a, "II_", it.item);
-        give(a, it.item, it.num)?;
-        r.stand_ins
-            .push(format!("begin item {item} x{} by /ci", it.num));
-        r.gm_items = true;
+        let got = if opts.real_drops {
+            acquire(a, q, &p, it.item, it.num, "begin", r)?
+        } else {
+            0
+        };
+        let rest = i64::from(it.num) - got;
+        if rest > 0 {
+            give(a, it.item, i32::try_from(rest).unwrap_or(i32::MAX))?;
+            r.stand_ins
+                .push(format!("begin item {item} x{rest} by /ci"));
+            r.gm_items = true;
+        }
     }
 
     // the giver: the first placed one that offers it
@@ -570,6 +1215,10 @@ fn run_inner(
             .collect();
         let drop = drops.first().copied();
         let mut have = 0;
+        if opts.real_drops && drops.is_empty() {
+            // not a quest drop: a vendor or a monster's table (test plan item 8)
+            have = acquire(a, q, &p, it.item, it.num, "end", r)?;
+        }
         if opts.real_drops && !drops.is_empty() {
             // where its monster lives, as a player would hunt it (the giver's spot may be a peace zone, or a
             // place `/cn` does not spawn): the first of the drop's monsters that lives somewhere
@@ -609,6 +1258,7 @@ fn run_inner(
                     (Some(_), true, true) => " (the rest, after a real drop)",
                     (Some(_), true, false) => " (a quest drop: its monster could not be hunted)",
                     (Some(_), false, _) => " (a quest drop: no real drop proven)",
+                    (None, true, true) => " (the rest, after a real one)",
                     (None, _, _) => "",
                 }
             ));
@@ -1152,4 +1802,88 @@ pub fn register(r: &mut Registry) {
         args: const { &[Arg::req("quest", Kind::Num, "the quest id")] },
         run: verb_run,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{kills_for, table_chance};
+    use flyff_data::mover_ex::{DropItem, DropType};
+    use flyff_data::props::mover::MoverProp;
+
+    fn entry(item: u32, probability: u32, number: u32) -> DropItem {
+        DropItem {
+            dtype: DropType::Normal,
+            item,
+            probability,
+            level: 0,
+            number,
+            number2: 0,
+        }
+    }
+
+    fn mover(level: u32, max_item: u32, items: Vec<DropItem>) -> MoverProp {
+        let mut m = MoverProp {
+            level,
+            ..Default::default()
+        };
+        m.ex.drops.max_item = max_item;
+        m.ex.drops.items = items;
+        m
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn table_chance_follows_retail_drop_item() {
+        // half a chance each; the item third in the table
+        let half = 1_500_000_000;
+        let items = vec![entry(1, half, 1), entry(2, half, 1), entry(9, half, 1)];
+        // no Maxitem: its own chance
+        assert!(close(
+            table_chance(&mover(10, 0, items.clone()), 9, 10),
+            0.5
+        ));
+        // Maxitem 1: reached only when neither earlier entry hit (1/4)
+        assert!(close(
+            table_chance(&mover(10, 1, items.clone()), 9, 10),
+            0.125
+        ));
+        // Maxitem 2: reached unless both hit (3/4)
+        assert!(close(
+            table_chance(&mover(10, 2, items.clone()), 9, 10),
+            0.375
+        ));
+        // a NULL_ID number does not count against Maxitem
+        let free = vec![entry(1, half, u32::MAX), entry(9, half, 1)];
+        assert!(close(table_chance(&mover(10, 1, free), 9, 10), 0.5));
+        // the level gate: a gap of 2 / 4 / 7 / 8 = 80 / 60 / 30 / 10 %; at or below 1, certain
+        let one = vec![entry(9, 3_000_000_000, 1)];
+        for (lv, want) in [
+            (5, 1.0),
+            (11, 1.0),
+            (12, 0.8),
+            (14, 0.6),
+            (17, 0.3),
+            (18, 0.1),
+        ] {
+            assert!(
+                close(table_chance(&mover(10, 0, one.clone()), 9, lv), want),
+                "level {lv}"
+            );
+        }
+        // not in the table
+        assert!(close(table_chance(&mover(10, 0, one), 7, 10), 0.0));
+    }
+
+    #[test]
+    fn kills_for_a_miss_under_one_in_a_million() {
+        // 50 %: 20 kills miss with 2^-20 < 1e-6
+        assert_eq!(kills_for(0.5), Some(20));
+        assert_eq!(kills_for(1.0), Some(10));
+        assert_eq!(kills_for(0.0), None);
+        // 0.1 %: ~13,800 kills, above the cap
+        assert_eq!(kills_for(0.001), None);
+    }
 }

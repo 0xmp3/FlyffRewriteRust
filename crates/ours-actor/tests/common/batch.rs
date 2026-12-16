@@ -141,7 +141,38 @@ pub fn shard(s: usize, prefix: &str, opts: quests::RunOptions) {
         results.push(v);
     }
     let count = |verdict: &str| results.iter().filter(|v| v["verdict"] == verdict).count();
+    // test plan item 8: begin / end items got for real by how, and what stays on `/ci` by reason (the reason's
+    // first clause: the kind of source missing)
+    let mut items_real: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut items_gm: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for v in &results {
+        for x in v["items_real"].as_array().into_iter().flatten() {
+            let how = x["how"].as_str().unwrap_or("?");
+            let how = if x["picked_up"] == false {
+                format!("{how} (seen on the ground, the pick-up missed: the bag by /ci)")
+            } else {
+                how.to_owned()
+            };
+            *items_real.entry(how).or_default() += 1;
+        }
+        for x in v["items_gm"].as_array().into_iter().flatten() {
+            let why = x["why"].as_str().unwrap_or("?");
+            let kind = why
+                .split([':', '('])
+                .next()
+                .unwrap_or(why)
+                .trim()
+                .to_owned();
+            items_gm.entry(kind).or_default().push(format!(
+                "{} {}",
+                v["quest"],
+                x["item"].as_str().unwrap_or("?")
+            ));
+        }
+    }
     let summary = json!({
+        "items_real": items_real,
+        "items_gm_by_reason": items_gm.iter().map(|(k, v)| (k.clone(), json!({"count": v.len(), "quest_items": v}))).collect::<serde_json::Map<_, _>>(),
         "batch": batch,
         "mode": prefix,
         "real_drops": opts.real_drops,
@@ -179,6 +210,17 @@ pub fn shard(s: usize, prefix: &str, opts: quests::RunOptions) {
         summary["skipped"],
         summary["server_start_ms"],
         summary["wall_ms"]
+    );
+    // test plan item 8: every item left on `/ci` has a reason named from the data; the generic one means a source
+    // the runner does not know yet (2026-12-17: none left)
+    let unexplained: Vec<&String> = items_gm
+        .iter()
+        .filter(|(k, _)| k.starts_with("no vendor, drop table or quest gives it"))
+        .flat_map(|(_, v)| v)
+        .collect();
+    assert!(
+        unexplained.is_empty(),
+        "items on /ci without a named source (report {file}): {unexplained:?}"
     );
     // the baseline is 0 fails (2026-12-16, rewards checked): a fail is a regression, not a line in the JSON only
     let failed: Vec<String> = results
