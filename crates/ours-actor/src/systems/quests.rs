@@ -656,7 +656,7 @@ fn run_inner(
         }
     ));
     // what the end paid: the data's rewards and removals against the server's diff of the ender's dialog
-    let c = check_rewards(a, &p, &before, &rep)?;
+    let c = check_rewards(a, &p, &before)?;
     let bad = c.mismatches.clone();
     r.rewards = c.to_json();
     if !bad.is_empty() {
@@ -725,22 +725,81 @@ fn total_exp(data: &flyff_data::GameData, level: u32, exp: i64) -> i64 {
         + exp
 }
 
-/// The EXP a grant of `n` really adds (retail `CMover::AddExperience`, `_Common/MoverParam.cpp`, `__VER 15`): a
-/// master or hero gets half (`__ANGEL_EXPERIENCE`, every grant, quest rewards too); a Vagrant at level 15 and a first
-/// job at level 60 gain nothing (the job's cap: `m_nExp1 = 0`). The higher caps (120 / 129) clamp the level instead
-/// and are not reached by the runner's setups.
-fn retail_exp(job_type: u32, level: u32, n: i64) -> i64 {
+/// `(level, exp)` after retail `CMover::AddExperience(n, .., bMultiPly = FALSE)` (`_Common/MoverParam.cpp`,
+/// `__VER 15`; a quest reward: no factor, no angel buff on a runner's actor), step by step as the C++:
+/// - a master or hero gets half, at EVERY call: the level-up's recursive call halves the overflow again;
+/// - at the job's cap (a Vagrant at 15, a first job at 60) the EXP inside the level is reset to 0 and nothing is
+///   gained (`m_nExp1 = 0; return TRUE`), so a grant that crosses the cap loses its overflow;
+/// - a second job / master past 120, a hero past 129: the level is clamped and EXP stops one short of the next level;
+/// - a level-up keeps the overflow (`nExptmp`) and grants it again through the recursive call.
+fn retail_add_exp(
+    data: &flyff_data::GameData,
+    job_type: u32,
+    level: u32,
+    exp: i64,
+    n: i64,
+) -> (u32, i64) {
     use flyff_common::defs::job::{
-        JTYPE_BASE, JTYPE_EXPERT, JTYPE_HERO, JTYPE_MASTER, MAX_EXP_LEVEL, MAX_JOB_LEVEL,
+        JTYPE_BASE, JTYPE_EXPERT, JTYPE_HERO, JTYPE_MASTER, JTYPE_PRO, MAX_EXP_LEVEL,
+        MAX_JOB_LEVEL, MAX_LEGEND_LEVEL, MAX_LEVEL,
     };
-    let n = if job_type == JTYPE_MASTER || job_type == JTYPE_HERO {
-        n / 2
-    } else {
-        n
+    let need = |l: u32| {
+        data.exp
+            .character
+            .get(l as usize)
+            .map_or(i64::MAX, |r| r.exp1)
     };
-    let capped = (job_type == JTYPE_BASE && level >= MAX_JOB_LEVEL)
-        || (job_type == JTYPE_EXPERT && level >= MAX_JOB_LEVEL + MAX_EXP_LEVEL);
-    if capped { 0 } else { n }
+    let legend = job_type == JTYPE_MASTER || job_type == JTYPE_HERO;
+    let hero = job_type == JTYPE_HERO;
+    let (mut level, mut exp, mut n) = (level, exp, n);
+    // the recursion as a loop (each pass is one call; at most one level per pass)
+    for _ in 0..1000 {
+        if n <= 0 {
+            break;
+        }
+        if legend {
+            n /= 2;
+        }
+        if (job_type == JTYPE_BASE && level >= MAX_JOB_LEVEL)
+            || (job_type == JTYPE_EXPERT && level >= MAX_JOB_LEVEL + MAX_EXP_LEVEL)
+        {
+            return (level, 0);
+        }
+        if (job_type == JTYPE_PRO || job_type == JTYPE_MASTER) && level > MAX_LEVEL {
+            return (MAX_LEVEL, exp);
+        }
+        if hero && level > MAX_LEGEND_LEVEL {
+            return (MAX_LEGEND_LEVEL, exp);
+        }
+        let next = level + 1;
+        exp += n;
+        if exp < need(next) {
+            return (level, exp);
+        }
+        if hero && next > MAX_LEGEND_LEVEL {
+            return (MAX_LEGEND_LEVEL, need(next) - 1);
+        }
+        if !hero && next > MAX_LEVEL {
+            return (MAX_LEVEL, need(next) - 1);
+        }
+        let over = exp - need(next);
+        exp = 0;
+        level = next;
+        if (job_type == JTYPE_BASE && level > MAX_JOB_LEVEL)
+            || (job_type == JTYPE_EXPERT && level > MAX_JOB_LEVEL + MAX_EXP_LEVEL)
+        {
+            // `bLevelUp = FALSE`: the level is set back and the overflow dropped
+            return (level - 1, 0);
+        }
+        if (job_type == JTYPE_PRO || job_type == JTYPE_MASTER) && level > MAX_LEVEL {
+            return (MAX_LEVEL, need(next) - 1);
+        }
+        if hero && level > MAX_LEGEND_LEVEL {
+            return (MAX_LEGEND_LEVEL, need(next) - 1);
+        }
+        n = over;
+    }
+    (level, exp)
 }
 
 /// Whether a reward entry applies: retail `__EndQuest` (`_Common/ScriptHelper.cpp:259-292`, written from the C++,
@@ -767,16 +826,31 @@ fn applies(
 
 /// What the end of quest `p` must give and take (retail `__EndQuest`, `ScriptHelper.cpp:243-465`, in its order:
 /// reward items, pet level-up, gold, EXP, skill points, PK, teleport, campus points, removed items, removed gold,
-/// removed quests), checked against `rep`, the diff of the ender's dialog. Gold and EXP are rolled in `min..=max`.
+/// removed quests), checked over the whole end (before the ender's first talk -> after its last). Gold and EXP are
+/// rolled in `min..=max`.
 fn check_rewards(
     a: &mut Actor<'_>,
     p: &QuestProp,
     before: &Before,
-    rep: &Report,
 ) -> Result<RewardCheck, Failure> {
     let data = a.host().data();
     let mut c = RewardCheck::default();
-    let after = a.detail()?;
+    if before.prog.level == 0 {
+        return Err(a.failure(
+            "quest.run",
+            "rewards: the actor's own spawn was never folded (no level / EXP to compare)"
+                .to_owned(),
+        ));
+    }
+    // the whole end (every talk with the ender), not only the last talk's diff
+    let after_s = a.snapshot()?;
+    let after_items = after_s.items();
+    let after_gold = after_s
+        .values()
+        .iter()
+        .find(|(k, _)| *k == "gold")
+        .map_or(0, |(_, v)| *v);
+    let after = after_s.detail;
     let prog = stats::progress(a);
     let name = |id: u32| define_of(a, "II_", id);
 
@@ -787,22 +861,35 @@ fn check_rewards(
             *want.entry(e.item).or_insert(0) += i64::from(e.num);
         }
     }
+    // retail `RemoveItemA(id, n)`: -1 removes every one (`RemoveAllItem`), other counts below 1 nothing
     for slot in p
         .end_remove_items
         .iter()
-        .filter(|s| s.item != 0 && s.num > 0)
+        .filter(|s| s.item != 0 && (s.num > 0 || s.num == -1))
     {
-        let have = before.items.get(&slot.item).copied().unwrap_or(0)
-            + want.get(&slot.item).copied().unwrap_or(0);
-        *want.entry(slot.item).or_insert(0) -= i64::from(slot.num).min(have.max(0));
+        let have = (before.items.get(&slot.item).copied().unwrap_or(0)
+            + want.get(&slot.item).copied().unwrap_or(0))
+        .max(0);
+        let take = if slot.num == -1 {
+            have
+        } else {
+            i64::from(slot.num).min(have)
+        };
+        *want.entry(slot.item).or_insert(0) -= take;
     }
+    let got_of = |id: u32| {
+        after_items.get(&id).copied().unwrap_or(0) - before.items.get(&id).copied().unwrap_or(0)
+    };
     let mut ids: Vec<u32> = want.keys().copied().collect();
-    ids.extend(rep.diff.items.keys().copied());
+    ids.extend(before.items.keys().chain(after_items.keys()).copied());
     ids.sort_unstable();
     ids.dedup();
     for id in ids {
         let w = want.get(&id).copied().unwrap_or(0);
-        let got = rep.diff.items.get(&id).copied().unwrap_or(0);
+        let got = got_of(id);
+        if got == 0 && !want.contains_key(&id) {
+            continue;
+        }
         let line = format!("{} {got:+}", name(id));
         if !want.contains_key(&id) {
             c.extras
@@ -826,9 +913,13 @@ fn check_rewards(
         } else {
             (0, 0)
         };
-        let rem = |gain: i64| i64::from(p.end_remove_gold).max(0).min(before.gold + gain);
-        let got = rep.diff.value("gold").map_or(0, |(x, y)| y - x);
-        let (lo, hi) = (lo - rem(lo), hi - rem(hi));
+        // retail `__RemoveGold(n)` = `AddGold(-n)`: the total clamped to 0..=INT_MAX (a negative n adds)
+        let end = |gain: i64| {
+            (before.gold + gain - i64::from(p.end_remove_gold)).clamp(0, i64::from(i32::MAX))
+                - before.gold
+        };
+        let got = after_gold - before.gold;
+        let (lo, hi) = (end(lo), end(hi));
         if (lo..=hi).contains(&got) {
             c.checked.push(format!("gold {got:+}"));
         } else {
@@ -846,7 +937,11 @@ fn check_rewards(
             .get(usize::try_from(before.job).unwrap_or(usize::MAX))
             .and_then(Option::as_ref)
             .map_or(u32::MAX, |j| j.job_type);
-        let rule = |n: i64| retail_exp(jtype, before.prog.level, n);
+        let base = total_exp(&data, before.prog.level, before.prog.exp);
+        let rule = |n: i64| {
+            let (l, e) = retail_add_exp(&data, jtype, before.prog.level, before.prog.exp, n);
+            total_exp(&data, l, e) - base
+        };
         let (lo, hi) = {
             let (a1, b1) = (
                 i64::from(p.end_reward_exp_min),
@@ -863,14 +958,14 @@ fn check_rewards(
         };
         let ruled = if lo == i64::from(p.end_reward_exp_min.min(p.end_reward_exp_max)) {
             String::new()
-        } else if lo == 0 {
+        } else if lo <= 0 {
             format!(
-                " (the data's {}: none at the job's level cap, retail)",
+                " (the data's {}: none at the job's level cap, retail AddExperience)",
                 p.end_reward_exp_min
             )
         } else {
             format!(
-                " (the data's {}: halved for master / hero, retail)",
+                " (the data's {}: halved for master / hero or capped, retail AddExperience)",
                 p.end_reward_exp_min
             )
         };
@@ -970,7 +1065,9 @@ fn check_rewards(
             .and_then(Option::as_ref)
             .map_or_else(|| j.to_string(), |i| i.name.clone())
     };
-    match rep.diff.value("job") {
+    let job_change = (i64::from(before.job) != i64::from(after.job))
+        .then(|| (i64::from(before.job), i64::from(after.job)));
+    match job_change {
         Some((x, y)) => {
             let from_old = data
                 .jobs
