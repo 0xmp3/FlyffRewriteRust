@@ -737,7 +737,7 @@ impl RewardCheck {
 }
 
 /// The total EXP of `level` + `exp` (the levels below summed from `expCharacter`: `next_exp(l)` is row `l + 1`).
-fn total_exp(data: &flyff_data::GameData, level: u32, exp: i64) -> i64 {
+pub fn total_exp(data: &flyff_data::GameData, level: u32, exp: i64) -> i64 {
     (1..level)
         .map(|l| data.exp.character.get(l as usize + 1).map_or(0, |r| r.exp1))
         .sum::<i64>()
@@ -751,7 +751,7 @@ fn total_exp(data: &flyff_data::GameData, level: u32, exp: i64) -> i64 {
 ///   gained (`m_nExp1 = 0; return TRUE`), so a grant that crosses the cap loses its overflow;
 /// - a second job / master past 120, a hero past 129: the level is clamped and EXP stops one short of the next level;
 /// - a level-up keeps the overflow (`nExptmp`) and grants it again through the recursive call.
-fn retail_add_exp(
+pub fn retail_add_exp(
     data: &flyff_data::GameData,
     job_type: u32,
     level: u32,
