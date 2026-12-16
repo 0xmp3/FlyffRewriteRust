@@ -23,8 +23,6 @@ use serde_json::{Value, json};
 /// The pacing in ticks: 600 ms is 9 ticks of 1/15 s, counted from the tick that HANDLED the previous attempt
 /// (the one after the send), plus one for rounding: 11 from the send.
 pub const PACE_TICKS: u64 = 11;
-/// `UpdateItem.param` for the upgrade level.
-const UI_AO: i32 = 3;
 /// `UpdateItem.param` for a count.
 const UI_NUM: i32 = 0;
 
@@ -33,16 +31,13 @@ struct UpgradeState {
     last: Option<u64>,
 }
 
-/// The upgrade level of held item `obj_id` as the client was last told (0 when never upgraded).
+/// The upgrade level of held item `obj_id` as its client knows it (`items::held`: the item's own
+/// `ability_option`, then `UpdateItem{UI_AO}`; 0 when not held).
 pub fn level(a: &Actor<'_>, obj_id: u32) -> u32 {
-    a.log
+    crate::systems::items::held(a)
         .iter()
-        .rev()
-        .find_map(|e| match &e.msg {
-            Msg::UpdateItem(u) if u.obj_id == obj_id && u.param == UI_AO => Some(u.value),
-            _ => None,
-        })
-        .unwrap_or(0)
+        .find(|h| h.obj_id == obj_id)
+        .map_or(0, |h| h.level)
 }
 
 /// One refine attempt of `item` with `material` (storage ids). `Done("success" | "failed" | "destroyed")` with
@@ -69,7 +64,8 @@ pub fn refine(a: &mut Actor<'_>, item: u32, material: u32) -> Result<Report, Fai
                     TID_UPGRADE_MAXOVER => "refused: at the cap".to_owned(),
                     TID_GAME_EQUIPPUT => "refused: worn".to_owned(),
                     TID_GAME_NOTEQUALITEM => "refused: not a material for it".to_owned(),
-                    other => format!("refused: tid {other}"),
+                    // an unrelated text (a buff ending ...) is not the answer: keep waiting
+                    _ => return None,
                 }),
                 _ => None,
             })

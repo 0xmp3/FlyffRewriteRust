@@ -14,16 +14,26 @@ use serde_json::{Value, json};
 /// Ticks a request that answers nothing on success waits for a refusal.
 const QUIET: u32 = 6;
 
+/// The hard refusals (party messages). Texts end only the invite, whose success is silence.
 fn refusal(e: &crate::Event) -> Option<String> {
     match &e.msg {
         Msg::PartyRequestCancel(c) => Some(format!("refused: PartyRequestCancel mode {}", c.mode)),
         Msg::ErrorParty(c) => Some(format!("refused: ErrorParty {c:?}")),
-        Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
         _ => None,
     }
 }
 
-/// Invites the character `member` (a character id) into the actor's party (a new one when it has none).
+/// [`refusal`] or any text: for the invite, where nothing else is expected.
+fn refusal_or_text(e: &crate::Event) -> Option<String> {
+    refusal(e).or_else(|| match &e.msg {
+        Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
+        _ => None,
+    })
+}
+
+/// Invites the character `member` (a character id) into the actor's party (a new one when it has none). The
+/// leader gets nothing on success, and some refusals are silent too (yourself, a duel): "sent (unconfirmed)" means
+/// no refusal came; the member's log (`PartyRequest`) confirms.
 pub fn invite(a: &mut Actor<'_>, member: u32) -> Result<Report, Failure> {
     a.run("party.invite", move |a| {
         let start = a.now();
@@ -32,14 +42,18 @@ pub fn invite(a: &mut Actor<'_>, member: u32) -> Result<Report, Failure> {
             member_id: member,
             troupe: false,
         }))?;
-        let s = a.settle(mark, QUIET, None, |_, ev| ev.iter().find_map(refusal))?;
+        let s = a.settle(mark, QUIET, None, |_, ev| {
+            ev.iter().find_map(refusal_or_text)
+        })?;
         if let Outcome::Done(why) = s.outcome {
             return Err(a.failure("party.invite", format!("character {member}: {why}")));
         }
-        Ok(
-            Settled::new(Outcome::Done("sent".to_owned()), s.ticks, start)
-                .with(json!({"member": member})),
+        Ok(Settled::new(
+            Outcome::Done("sent (unconfirmed)".to_owned()),
+            s.ticks,
+            start,
         )
+        .with(json!({"member": member})))
     })
 }
 

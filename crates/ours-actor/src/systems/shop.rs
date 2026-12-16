@@ -28,15 +28,22 @@ pub struct Ware {
     pub num: i32,
 }
 
-/// The wares of the last shop window the actor opened.
+/// The module's state: the log index of the open window's `OpenShopWndNtf` (`None` = no window open).
+#[derive(Default)]
+struct ShopState {
+    window: Option<usize>,
+}
+
+/// The wares of the window the actor has open now (empty when none: closed, or the last open failed).
 pub fn wares(a: &Actor<'_>) -> Vec<Ware> {
-    let Some(tabs) = a.log.iter().rev().find_map(|e| match &e.msg {
-        Msg::OpenShopWndNtf(w) => Some(&w.tabs),
-        _ => None,
-    }) else {
+    let Some(i) = a.ext_ref::<ShopState>().and_then(|s| s.window) else {
         return Vec::new();
     };
-    tabs.iter()
+    let Some(Msg::OpenShopWndNtf(w)) = a.log.get(i).map(|e| &e.msg) else {
+        return Vec::new();
+    };
+    w.tabs
+        .iter()
         .enumerate()
         .flat_map(|(t, c)| {
             c.items.iter().map(move |i| Ware {
@@ -49,23 +56,25 @@ pub fn wares(a: &Actor<'_>) -> Vec<Ware> {
         .collect()
 }
 
-fn refusal(e: &crate::Event) -> Option<String> {
-    match &e.msg {
-        Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
-        _ => None,
+/// Success or a failure that gives the texts seen as its reason (texts never end a settle here: an unrelated text
+/// must not turn a success into a refusal; `TID_GAME_LACKMONEY` etc. show up as the reason).
+fn finish(
+    a: &mut Actor<'_>,
+    verb: &str,
+    s: Settled,
+    start: u64,
+    mark: usize,
+) -> Result<Settled, Failure> {
+    if s.done() {
+        return Ok(Settled::new(s.outcome, s.ticks, start));
     }
-}
-
-fn finish(a: &mut Actor<'_>, verb: &str, s: Settled, start: u64) -> Result<Settled, Failure> {
-    match &s.outcome {
-        Outcome::Done(w) if !w.starts_with("refused") => {
-            Ok(Settled::new(s.outcome, s.ticks, start))
-        }
-        Outcome::Idle | Outcome::Timeout => {
-            Err(a.failure(verb, "refused silently (nothing came back)".to_owned()))
-        }
-        o => Err(a.failure(verb, format!("{o:?}"))),
-    }
+    let texts = a.texts_since(mark);
+    let why = if texts.is_empty() {
+        "refused silently (nothing came back)".to_owned()
+    } else {
+        format!("refused: texts {texts:?}")
+    };
+    Err(a.failure(verb, format!("{why} ({:?})", s.outcome)))
 }
 
 /// Opens the shop of NPC `npc` (object id; stand near it first: `travel::to_npc`).
@@ -76,13 +85,19 @@ pub fn open(a: &mut Actor<'_>, npc: u32) -> Result<Report, Failure> {
         a.send(pb::client_envelope::Msg::OpenShopWndReq(
             pb::OpenShopWndReq { npc_obj_id: npc },
         ))?;
+        a.ext::<ShopState>().window = None;
         let s = a.settle(mark, 20, Some(QUIET), |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
                 Msg::OpenShopWndNtf(_) if e.obj_id == npc => Some("open".to_owned()),
-                _ => refusal(e),
+                _ => None,
             })
         })?;
-        let s = finish(a, "shop.open", s, start)?;
+        let s = finish(a, "shop.open", s, start, mark)?;
+        let at = a.log[mark..]
+            .iter()
+            .position(|e| e.obj_id == npc && matches!(e.msg, Msg::OpenShopWndNtf(_)))
+            .map(|i| mark + i);
+        a.ext::<ShopState>().window = at;
         let n = wares(a).len();
         Ok(s.with(json!({"npc": npc, "wares": n})))
     })
@@ -93,7 +108,7 @@ pub fn buy(a: &mut Actor<'_>, item_id: u32, num: i32) -> Result<Report, Failure>
     let Some(w) = wares(a).into_iter().find(|w| w.item_id == item_id) else {
         return Err(a.failure(
             "shop.buy",
-            format!("item {item_id} is not in the open window"),
+            format!("item {item_id} is not in the open window (is one open?)"),
         ));
     };
     a.run("shop.buy", move |a| {
@@ -109,10 +124,10 @@ pub fn buy(a: &mut Actor<'_>, item_id: u32, num: i32) -> Result<Report, Failure>
         let s = a.settle(mark, 20, Some(QUIET), |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
                 Msg::CreateItem(_) if e.obj_id == 0 || e.obj_id == me => Some("bought".to_owned()),
-                _ => refusal(e),
+                _ => None,
             })
         })?;
-        Ok(finish(a, "shop.buy", s, start)?.with(json!({"item": item_id, "num": num})))
+        Ok(finish(a, "shop.buy", s, start, mark)?.with(json!({"item": item_id, "num": num})))
     })
 }
 
@@ -125,13 +140,16 @@ pub fn sell(a: &mut Actor<'_>, obj_id: u32, num: i32) -> Result<Report, Failure>
             obj_id,
             num,
         }))?;
+        let me = a.obj_id;
         let s = a.settle(mark, 20, Some(QUIET), |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
-                Msg::SetPointParam(p) if p.dst == DST_GOLD => Some("sold".to_owned()),
-                _ => refusal(e),
+                Msg::SetPointParam(p) if p.dst == DST_GOLD && e.obj_id == me => {
+                    Some("sold".to_owned())
+                }
+                _ => None,
             })
         })?;
-        Ok(finish(a, "shop.sell", s, start)?.with(json!({"obj_id": obj_id, "num": num})))
+        Ok(finish(a, "shop.sell", s, start, mark)?.with(json!({"obj_id": obj_id, "num": num})))
     })
 }
 
@@ -140,6 +158,7 @@ pub fn close(a: &mut Actor<'_>) -> Result<Report, Failure> {
     a.run("shop.close", move |a| {
         let start = a.now();
         a.send(pb::client_envelope::Msg::CloseShopWnd(pb::CloseShopWnd {}))?;
+        a.ext::<ShopState>().window = None;
         a.tick()?;
         Ok(Settled::new(Outcome::Done("closed".to_owned()), 1, start))
     })

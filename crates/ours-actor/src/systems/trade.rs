@@ -17,18 +17,21 @@ use serde_json::Value;
 /// Ticks a request that answers nothing on success waits for a refusal.
 const QUIET: u32 = 6;
 
+/// The hard refusals of a trade step (its own messages). Texts are not among them: an unrelated text must not turn
+/// a success into a refusal; they are the reason given when the success does not come.
 fn refusal(e: &crate::Event) -> Option<String> {
     match &e.msg {
         Msg::TradeCancelNtf(c) => Some(format!("refused: TradeCancelNtf mode {}", c.mode)),
         Msg::ConfirmTradeCancelNtf(_) => Some("refused: declined".to_owned()),
         Msg::TradePutError(_) => Some("refused: TradePutError".to_owned()),
-        Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
         _ => None,
     }
 }
 
-/// Sends `msg` and settles on `done` (a success event name), a refusal, or silence (`quiet_ok`: silence is the
-/// success of a request the other side answers).
+/// Sends `msg` and settles on `done` (a success event) or a hard refusal. `quiet_ok`: success shows only on the
+/// other side (the request): the step waits a fixed [`QUIET`] ticks for a refusal (any text counts as one here,
+/// nothing else is expected) and then reports "sent (unconfirmed)": a silent refusal (a busy or duelling target)
+/// looks the same, so check the other side's log (`ConfirmTradeNtf`).
 fn step(
     a: &mut Actor<'_>,
     verb: &'static str,
@@ -40,6 +43,24 @@ fn step(
         let start = a.now();
         let mark = a.log.len();
         a.send(msg)?;
+        if quiet_ok {
+            let s = a.settle(mark, QUIET, None, |_, ev| {
+                ev.iter().find_map(|e| {
+                    refusal(e).or_else(|| match &e.msg {
+                        Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
+                        _ => None,
+                    })
+                })
+            })?;
+            if let Outcome::Done(why) = s.outcome {
+                return Err(a.failure(verb, why));
+            }
+            return Ok(Settled::new(
+                Outcome::Done("sent (unconfirmed)".to_owned()),
+                s.ticks,
+                start,
+            ));
+        }
         let s = a.settle(mark, 30, Some(QUIET), |_, ev| {
             ev.iter().find_map(|e| done(e).or_else(|| refusal(e)))
         })?;
@@ -47,12 +68,10 @@ fn step(
             Outcome::Done(w) if !w.starts_with("refused") => {
                 Ok(Settled::new(s.outcome, s.ticks, start))
             }
-            Outcome::Idle if quiet_ok => Ok(Settled::new(
-                Outcome::Done("sent".to_owned()),
-                s.ticks,
-                start,
-            )),
-            o => Err(a.failure(verb, format!("{o:?}"))),
+            o => {
+                let texts = a.texts_since(mark);
+                Err(a.failure(verb, format!("{o:?}; texts {texts:?}")))
+            }
         }
     })
 }

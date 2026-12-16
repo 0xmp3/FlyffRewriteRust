@@ -29,7 +29,10 @@ pub fn position(a: &mut Actor<'_>) -> Result<[f32; 3], Failure> {
     Ok([d.x, d.y, d.z])
 }
 
-/// A client stamp for a message the game handles in the next tick: its first frame, the actor's position now.
+/// A client stamp for a message the game handles in the next tick: the actor's position now, and a frame at or past
+/// the handling tick's first frame. Upstream clamps the stamp into `[now - 37, now]` (`convert_stamp`), so this
+/// always lands on `now`: "the client did this right now", which is what an actor means. (A session clock offset
+/// would shift it; actors have none.)
 fn stamp(a: &Actor<'_>, at: [f32; 3]) -> pb::ClientStamp {
     let frame = (a.now() + 1) * FRAMES_PER_TICK;
     pb::ClientStamp {
@@ -55,11 +58,14 @@ fn track(
     max: u32,
     mut arrived: impl FnMut(&mut Actor<'_>, [f32; 3]) -> Result<bool, Failure>,
 ) -> Result<(Outcome, u32, [f32; 3]), Failure> {
+    // ticks are counted on the game clock: each position query costs one, and `arrived` may query too
+    let t0 = a.now();
     let mut last = position(a)?;
-    let (mut still, mut ticks) = (0, 1);
+    let mut still = 0;
+    let mut ticks = 0;
     while ticks < max {
-        let p = position(a)?; // one tick each
-        ticks += 1;
+        let p = position(a)?;
+        ticks = u32::try_from(a.now() - t0).unwrap_or(u32::MAX);
         if arrived(a, p)? {
             return Ok((Outcome::Done("arrived".to_owned()), ticks, p));
         }
@@ -106,6 +112,8 @@ pub fn walk_to(a: &mut Actor<'_>, x: f32, z: f32) -> Result<Report, Failure> {
 }
 
 /// Walks to object `target` (`SetDestObjReq`, stop distance `range`) and settles once within `range` + 1.
+/// Upstream drops a request for the target already followed (`__TRAFIC_1222`): following the same target again
+/// while still following it is silent and ends as "stopped".
 pub fn follow(a: &mut Actor<'_>, target: u32, range: f32) -> Result<Report, Failure> {
     a.run("move.follow", move |a| {
         let start = a.now();

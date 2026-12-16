@@ -3,7 +3,7 @@
 //! (`SetStatLevel` to the players around; a refusal is silent).
 
 use crate::actor::Actor;
-use crate::report::{Failure, Outcome, Report, Settled};
+use crate::report::{Failure, Report, Settled};
 use crate::verbs::{Registry, Verb, args};
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
@@ -18,28 +18,43 @@ pub const DEX: i32 = 102;
 /// INT.
 pub const INT: i32 = 103;
 
-/// Spends stat points: `[str, sta, dex, int]` added at once. A refusal (more than the points left, a negative
-/// value) is a failure with the server's text id.
+/// Spends stat points: `[str, sta, dex, int]` added at once. Applied = `SetState` to self with the points left
+/// lowered by the sum; a refusal (more than the points left, a negative value, nothing) is silent upstream
+/// (`stats/points.rs` `modify_status`), so silence fails as "refused silently".
 pub fn spend(a: &mut Actor<'_>, add: [i32; 4]) -> Result<Report, Failure> {
+    let left = i64::from(a.detail()?.stat_points);
+    let sum: i64 = add.iter().map(|&n| i64::from(n)).sum();
     a.run("stats.spend", move |a| {
         let start = a.now();
         let mark = a.log.len();
+        let me = a.obj_id;
         a.send(pb::client_envelope::Msg::ModifyStatus(pb::ModifyStatus {
             str: add[0],
             sta: add[1],
             dex: add[2],
             int: add[3],
         }))?;
-        let s = a.settle(mark, 20, None, |_, ev| {
+        let s = a.settle(mark, 20, Some(8), |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
-                Msg::SetState(_) => Some("applied".to_owned()),
-                Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
+                // this spend's own SetState: the points left went down by the sum
+                Msg::SetState(st)
+                    if (e.obj_id == 0 || e.obj_id == me)
+                        && i64::from(st.remain_gp) == left - sum =>
+                {
+                    Some("applied".to_owned())
+                }
                 _ => None,
             })
         })?;
-        match &s.outcome {
-            Outcome::Done(w) if w == "applied" => {}
-            o => return Err(a.failure("stats.spend", format!("{add:?}: {o:?}"))),
+        if !s.done() {
+            let texts = a.texts_since(mark);
+            return Err(a.failure(
+                "stats.spend",
+                format!(
+                    "{add:?} with {left} points: refused silently ({:?}); texts {texts:?}",
+                    s.outcome
+                ),
+            ));
         }
         Ok(Settled::new(s.outcome, s.ticks, start).with(json!({"add": add})))
     })

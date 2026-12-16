@@ -39,6 +39,11 @@ fn skill_death_and_revive() {
         r.to_json()
     );
 
+    // a cast the server refuses (an attack skill at the caster itself) comes back as a refusal, not a timeout
+    let me = a.obj_id;
+    let e = combat::use_skill(&mut a, "SI_MER_ONE_SPLMASH", me).unwrap_err();
+    assert!(e.why.contains("refused"), "{e}");
+
     // a skill the job does not have is refused before anything is sent
     let e = combat::use_skill(&mut a, "SI_MAG_FIRE_BOOMERANG", ids[0]).unwrap_err();
     assert!(e.why.contains("not in the job skills"), "{e}");

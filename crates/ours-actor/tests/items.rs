@@ -42,6 +42,17 @@ fn equip_use_drop_and_pick_up() {
     must(gm::line(&mut a, "/ci II_CHR_FOO_COO_REMANTIS 3"));
     let food = must(items::find(&a, "II_CHR_FOO_COO_REMANTIS", Some(false)));
     assert_eq!(food.num, 3, "{food:?}");
+    // a merge into the stack: `CreateItem` carries the new total (3 + 2 = 5, not 3 + 5)
+    must(gm::line(&mut a, "/ci II_CHR_FOO_COO_REMANTIS 2"));
+    let merged = must(items::find(&a, "II_CHR_FOO_COO_REMANTIS", Some(false)));
+    assert_eq!((merged.obj_id, merged.num), (food.obj_id, 5), "{merged:?}");
+    let on_server: i32 = must(a.inventory())
+        .items
+        .iter()
+        .filter(|i| i.item_id == food.item_id)
+        .map(|i| i.num)
+        .sum();
+    assert_eq!(on_server, 5, "the server's count");
     must(combat::die(&mut a));
     must(combat::revive_lodestar(&mut a));
     let r = must(items::use_item(&mut a, food.obj_id));
@@ -66,13 +77,21 @@ fn equip_use_drop_and_pick_up() {
         r.to_json()
     );
     must(gm::line(&mut a, "/le 16 0"));
-    let r = must(items::drop(&mut a, food.obj_id, 1));
+    // the 3 left (5 - 1 eaten - 1 destroyed) on the ground as one stack
+    let r = must(items::drop(&mut a, food.obj_id, 3));
     let ground = u32::try_from(r.settled.data["ground"].as_u64().expect("no ground item")).unwrap();
     assert!(
         items::find(&a, "II_CHR_FOO_COO_REMANTIS", None).is_err(),
-        "the last one is gone from the bag"
+        "the last ones are gone from the bag"
     );
+    // step away first: the pick-up walks there (no idle rule while walking)
+    let p = must(ours_actor::systems::movement::position(&mut a));
+    must(ours_actor::systems::movement::walk_to(
+        &mut a,
+        p[0] + 10.0,
+        p[2],
+    ));
     let r = must(items::pick_up(&mut a, ground));
-    assert_eq!(r.diff.items.get(&food.item_id), Some(&1), "{}", r.to_json());
+    assert_eq!(r.diff.items.get(&food.item_id), Some(&3), "{}", r.to_json());
     assert!(!a.in_view.contains(&ground), "still on the ground");
 }

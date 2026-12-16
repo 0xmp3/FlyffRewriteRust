@@ -44,7 +44,9 @@ pub fn to_npc(a: &mut Actor<'_>, key: &str) -> Result<Report, Failure> {
             return Err(a.failure("travel.npc", format!("{k} (#{npc}) never came into view")));
         }
         // in view is not arrival (it may have been in view before): the server's own position decides
+        // against where the NPC is NOW (it may wander), and in its world
         let me = a.detail()?;
+        let d = a.inspect_object(npc)?;
         let off = (me.x - d.x).hypot(me.z - d.z);
         if me.world != d.world || off > ARRIVED_WITHIN {
             return Err(a.failure(

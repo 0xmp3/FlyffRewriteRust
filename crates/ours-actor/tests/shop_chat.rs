@@ -63,8 +63,10 @@ fn buy_sell_and_a_blocking_window() {
     assert!(e.why.contains("refused"), "{e}");
     must(shop::close(&mut a));
     must(items::use_item(&mut a, food));
-    // buying with the window closed is refused (no window)
-    assert!(shop::buy(&mut a, ware.item_id, 1).is_err());
+    // closed: no window, no wares; buying is refused before anything is sent
+    assert!(shop::wares(&a).is_empty(), "wares of a closed window");
+    let e = shop::buy(&mut a, ware.item_id, 1).unwrap_err();
+    assert!(e.why.contains("is one open"), "{e}");
 }
 
 #[test]
@@ -98,6 +100,11 @@ fn say_whisper_shout() {
     let e = chat::party(&mut a, "anyone?").unwrap_err();
     assert!(e.why.contains("ErrorParty"), "no party: {e}");
 
+    // three paced lines in a row, and the same text again: none is dropped, no flood ban (two lines 700..1000 ms
+    // apart would ban for 180 s)
+    for line in ["one", "two", "three", "three"] {
+        must(chat::say(&mut a, line));
+    }
     let mb = b.log.len();
     must(chat::shout(&mut a, "sale at the fountain"));
     must(b.drain());

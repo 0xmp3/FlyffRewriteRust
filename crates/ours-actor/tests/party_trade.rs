@@ -127,15 +127,28 @@ fn trade_food_for_gold_and_a_cancel() {
         "a still holds the food"
     );
 
-    // a second trade, cancelled: nothing moves
+    // a second trade with an item in it, cancelled: nothing moves, and the other side is told
+    must(gm::line(&mut b, "/ci II_CHR_FOO_COO_REMANTIS 1"));
+    let mine = must(items::find(&b, "II_CHR_FOO_COO_REMANTIS", None));
     must(trade::request(&mut b, a.obj_id));
     must(trade::accept(&mut a, b.obj_id));
-    let r = must(trade::cancel(&mut a));
+    must(trade::put(&mut b, 0, mine.obj_id, 1));
+    let ma = a.log.len();
+    must(trade::cancel(&mut b));
+    must(a.drain());
     assert!(
-        r.diff.items.is_empty() && r.diff.value("gold").is_none(),
-        "{}",
-        r.to_json()
+        a.log[ma..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::TradeCancelNtf(_))),
+        "a not told of the cancel"
     );
+    let still = must(b.inventory())
+        .items
+        .iter()
+        .filter(|i| i.item_id == food.item_id)
+        .map(|i| i.num)
+        .sum::<i32>();
+    assert_eq!(still, 3, "b's Remantis after the cancel (2 traded + 1)");
     // OK with no trade running is refused
     assert!(trade::ok(&mut a).is_err());
 }

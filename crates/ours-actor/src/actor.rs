@@ -5,7 +5,8 @@ use crate::host::Host;
 use crate::report::{Failure, Outcome, Report, Settled};
 use crate::sink::MemSink;
 use flyff_common::gm::Authority;
-use flyff_common::rt::{ReplyRx, reply_pair};
+use flyff_common::rt::reply::ReplyError;
+use flyff_common::rt::{LostCause, ReplyRx, reply_pair};
 use flyff_common::time::UnixTime;
 use flyff_common::{AccountId, CharacterId, SessionId};
 use flyff_db::model::account::{CreatedVia, NewAccountRecord};
@@ -95,16 +96,22 @@ pub struct Actor<'h> {
     pub in_view: BTreeSet<u32>,
     /// Per-system state, keyed by type (see [`Actor::ext`]).
     ext: HashMap<TypeId, Box<dyn Any + Send>>,
+    /// The session was ended ([`Actor::leave`]).
+    left: bool,
 }
 
 impl<'h> Actor<'h> {
     /// Creates an account and a character `name` (a new Vagrant at the data's start), and joins the world.
+    ///
+    /// Blocks the calling thread on the database (`call_blocking`, `read_blocking`) and on game ticks: call it from
+    /// a test thread or a dedicated worker, never from the game thread or an async runtime worker (the live MCP host
+    /// of plan step 4 runs actors on their own threads).
     pub fn spawn(host: &'h dyn Host, name: &str) -> Result<Actor<'h>, Failure> {
         let fail = |why: String| Failure::new("spawn", why, host.now(), Vec::new());
         let h = host.handle();
         let n = NEXT_SESSION.fetch_sub(1, Ordering::Relaxed);
-        // `[a-z][a-z0-9]{2,15}`, unique per process
-        let mut acct: String = format!("ac{}", n % 100_000);
+        // `[a-z][a-z0-9]{2,15}`: unique per process (the counter) and across processes on one home (the pid)
+        let mut acct: String = format!("a{:x}{:x}", std::process::id() % 0xfff, n % 0xfff);
         acct.extend(
             name.chars()
                 .filter(char::is_ascii_alphanumeric)
@@ -174,6 +181,7 @@ impl<'h> Actor<'h> {
             log: Vec::new(),
             in_view: BTreeSet::new(),
             ext: HashMap::new(),
+            left: false,
         };
         for _ in 0..SETUP_TICKS {
             a.tick()?;
@@ -186,6 +194,34 @@ impl<'h> Actor<'h> {
             }
         }
         Err(a.failure("spawn", "no SpawnSelf after the join".to_owned()))
+    }
+
+    /// Leaves the world the way a closed tab does (`GameInput::SessionLost`): the game saves and removes the avatar.
+    /// Settles on the sink being closed, or a few ticks. Also done (without waiting) when the actor is dropped.
+    pub fn leave(&mut self) -> Result<(), Failure> {
+        if self.left {
+            return Ok(());
+        }
+        self.left = true;
+        let input = GameInput::SessionLost {
+            session: self.session,
+            cause: LostCause::PeerClosed,
+        };
+        self.host
+            .handle()
+            .game_sender()
+            .send(input)
+            .map_err(|_| self.failure("leave", "the game thread is gone".to_owned()))?;
+        for _ in 0..5 {
+            self.host
+                .tick()
+                .map_err(|e| Failure::new("leave", e, self.now(), Vec::new()))?;
+            if self.sink.closed().is_some() {
+                break;
+            }
+        }
+        let _ = self.sink.take();
+        Ok(())
     }
 
     /// The host.
@@ -209,6 +245,13 @@ impl<'h> Actor<'h> {
             Some(t) => t,
             None => unreachable!("keyed by its own TypeId"),
         }
+    }
+
+    /// Per-system state of type `T`, if the system created it (a read for functions that only borrow the actor).
+    pub fn ext_ref<T: Any + Send>(&self) -> Option<&T> {
+        self.ext
+            .get(&TypeId::of::<T>())
+            .and_then(|b| b.downcast_ref::<T>())
     }
 
     /// Queues one client message (handled in the next tick).
@@ -311,20 +354,29 @@ impl<'h> Actor<'h> {
     pub fn snapshot(&mut self) -> Result<Snapshot, Failure> {
         let (a, ra) = reply_pair();
         let (b, rb) = reply_pair();
+        let (c, rc) = reply_pair();
         self.queue_query(AdminQuery::InspectCharacter(self.character), a)?;
-        self.queue_query(
-            AdminQuery::Containers {
-                character: self.character,
-                container: ContainerLoc::Inventory,
-            },
-            b,
-        )?;
-        let (detail, inv) = (self.await_query(&ra)?, self.await_query(&rb)?);
-        match (detail, inv) {
-            (AdminQueryResult::Character(d), AdminQueryResult::Container(c)) => {
-                Ok(Snapshot::new(*d, *c))
-            }
-            (d, c) => Err(self.failure("snapshot", format!("answered {d:?} / {c:?}"))),
+        for (container, reply) in [(ContainerLoc::Inventory, b), (ContainerLoc::Equipment, c)] {
+            self.queue_query(
+                AdminQuery::Containers {
+                    character: self.character,
+                    container,
+                },
+                reply,
+            )?;
+        }
+        let (detail, inv, worn) = (
+            self.await_query(&ra)?,
+            self.await_query(&rb)?,
+            self.await_query(&rc)?,
+        );
+        match (detail, inv, worn) {
+            (
+                AdminQueryResult::Character(d),
+                AdminQueryResult::Container(i),
+                AdminQueryResult::Container(w),
+            ) => Ok(Snapshot::new(*d, *i, *w)),
+            (d, i, w) => Err(self.failure("snapshot", format!("answered {d:?} / {i:?} / {w:?}"))),
         }
     }
 
@@ -337,11 +389,14 @@ impl<'h> Actor<'h> {
         let before = self.snapshot()?;
         let mark = self.log.len();
         let settled = act(self)?;
+        // the after-snapshot is answered at the start of the next tick (the state at the end of the act); the
+        // events of that tick come after it, so the diff's messages stop here
+        let end = self.log.len();
         let after = self.snapshot()?;
         Ok(Report::new(
             verb,
             settled,
-            before.diff(&after, &self.log[mark..], self.obj_id),
+            before.diff(&after, &self.log[mark..end], self.obj_id),
         ))
     }
 
@@ -426,6 +481,19 @@ impl<'h> Actor<'h> {
             .ok_or_else(|| self.failure("define", format!("no define {name}")))
     }
 
+    /// The texts shown to the actor since log index `mark` (`DefinedText` by id and arguments, free `Text`): the
+    /// reason to give when an expected answer did not come.
+    pub fn texts_since(&self, mark: usize) -> Vec<String> {
+        self.log[mark.min(self.log.len())..]
+            .iter()
+            .filter_map(|e| match &e.msg {
+                Msg::DefinedText(t) => Some(format!("tid {} {:?}", t.tid, t.args)),
+                Msg::Text(t) => Some(t.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A failure of `verb`, with the last messages as evidence.
     pub fn failure(&self, verb: &str, why: String) -> Failure {
         let last = self
@@ -457,11 +525,18 @@ impl<'h> Actor<'h> {
             .map_err(|_| self.failure("query", "the game thread is gone".to_owned()))
     }
 
-    /// Ticks until the reply on `rx` is there.
+    /// Ticks until the reply on `rx` is there; a reply the game dropped (`Disconnected`) fails at once.
     fn await_query<T>(&mut self, rx: &ReplyRx<T>) -> Result<T, Failure> {
         for _ in 0..SETUP_TICKS {
-            if let Ok(v) = rx.try_recv() {
-                return Ok(v);
+            match rx.try_recv() {
+                Ok(v) => return Ok(v),
+                Err(ReplyError::Disconnected) => {
+                    return Err(self.failure(
+                        "query",
+                        "the game dropped the request unanswered".to_owned(),
+                    ));
+                }
+                Err(ReplyError::Empty) => {}
             }
             self.tick()?;
         }
@@ -478,9 +553,29 @@ fn wait_reply<T>(host: &dyn Host, input: GameInput, rx: &ReplyRx<T>) -> Result<T
         .map_err(|_| "the game thread is gone".to_owned())?;
     for _ in 0..SETUP_TICKS {
         host.tick()?;
-        if let Ok(v) = rx.try_recv() {
-            return Ok(v);
+        match rx.try_recv() {
+            Ok(v) => return Ok(v),
+            Err(ReplyError::Disconnected) => {
+                return Err("the game dropped the request unanswered".to_owned());
+            }
+            Err(ReplyError::Empty) => {}
         }
     }
     Err(format!("no answer in {SETUP_TICKS} ticks"))
+}
+
+impl Drop for Actor<'_> {
+    /// A dropped actor leaves (best effort, no waiting): its avatar does not linger in the world.
+    fn drop(&mut self) {
+        if !self.left {
+            let _ = self
+                .host
+                .handle()
+                .game_sender()
+                .send(GameInput::SessionLost {
+                    session: self.session,
+                    cause: LostCause::PeerClosed,
+                });
+        }
+    }
 }

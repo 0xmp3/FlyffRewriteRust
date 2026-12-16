@@ -16,10 +16,7 @@ fn spend_raise_and_refusals() {
     // a new Vagrant has no points: both ways are refused
     assert!(stats::raise(&mut a, stats::STR).is_err());
     let e = stats::spend(&mut a, [1, 0, 0, 0]).unwrap_err();
-    assert!(
-        e.why.contains("refused") || e.why.contains("Timeout"),
-        "{e}"
-    );
+    assert!(e.why.contains("refused silently"), "{e}");
 
     must(gm::line(&mut a, "/lv mercenary 20"));
     let pts = must(a.detail()).stat_points;

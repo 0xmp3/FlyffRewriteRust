@@ -178,7 +178,10 @@ pub fn use_skill(a: &mut Actor<'_>, skill: &str, target: u32) -> Result<Report, 
         }))?;
         let s = a.settle(mark, CAST_TICKS, None, |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
-                Msg::ClearUseSkill(_) if e.obj_id == me => Some("refused".to_owned()),
+                // self-only: obj_id 0
+                Msg::ClearUseSkill(_) if e.obj_id == me || e.obj_id == 0 => {
+                    Some("refused".to_owned())
+                }
                 Msg::Damage(d) if d.attacker == me && e.obj_id == target => Some("hit".to_owned()),
                 Msg::MoverDeath(_) if e.obj_id == target => Some("target dead".to_owned()),
                 _ => None,
@@ -190,7 +193,7 @@ pub fn use_skill(a: &mut Actor<'_>, skill: &str, target: u32) -> Result<Report, 
         }
         let cast = a.log[mark..]
             .iter()
-            .any(|e| matches!(e.msg, Msg::UseSkillNtf(_)));
+            .any(|e| (e.obj_id == me || e.obj_id == 0) && matches!(e.msg, Msg::UseSkillNtf(_)));
         Ok(Settled::new(s.outcome, s.ticks, start)
             .with(json!({"skill": skill, "slot": slot, "target": target, "cast_seen": cast})))
     })

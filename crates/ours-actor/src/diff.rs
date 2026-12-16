@@ -14,12 +14,22 @@ pub struct Snapshot {
     pub detail: CharacterDetail,
     /// The inventory (items and gold).
     pub inventory: ContainerSnapshot,
+    /// The worn equipment (so wearing or taking off an item is no item gain or loss).
+    pub equipment: ContainerSnapshot,
 }
 
 impl Snapshot {
     /// A snapshot.
-    pub fn new(detail: CharacterDetail, inventory: ContainerSnapshot) -> Self {
-        Self { detail, inventory }
+    pub fn new(
+        detail: CharacterDetail,
+        inventory: ContainerSnapshot,
+        equipment: ContainerSnapshot,
+    ) -> Self {
+        Self {
+            detail,
+            inventory,
+            equipment,
+        }
     }
 
     /// The named values a diff compares.
@@ -48,10 +58,10 @@ impl Snapshot {
         ]
     }
 
-    /// Item id -> count carried.
+    /// Item id -> count carried, bag and worn together.
     pub fn items(&self) -> BTreeMap<u32, i64> {
         let mut m = BTreeMap::new();
-        for i in &self.inventory.items {
+        for i in self.inventory.items.iter().chain(&self.equipment.items) {
             *m.entry(i.item_id).or_insert(0) += i64::from(i.num.max(1));
         }
         m

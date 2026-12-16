@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 const EQUIP_SLOTS: usize = 31;
 /// `UpdateItem.param` for a count.
 const UI_NUM: i32 = 0;
+/// `UpdateItem.param` for the upgrade level.
+const UI_AO: i32 = 3;
 /// Ticks of silence after which a request counts as refused (most refusals send nothing).
 const QUIET: u32 = 8;
 
@@ -33,6 +35,8 @@ pub struct Held {
     pub num: i32,
     /// Worn.
     pub worn: bool,
+    /// Upgrade level (`ability_option`; `UpdateItem{UI_AO}` changes it).
+    pub level: u32,
 }
 
 /// The actor's items as its client knows them (see the module doc).
@@ -60,22 +64,35 @@ pub fn held(a: &Actor<'_>) -> Vec<Held> {
                             item_id: it.item_id,
                             num: it.num.max(1),
                             worn,
+                            level: u32::try_from(it.ability_option).unwrap_or(0),
                         },
                     );
                 }
             }
             Msg::CreateItem(c) if e.obj_id == 0 || e.obj_id == me => {
                 let Some(it) = &c.item else { continue };
+                // `nums` are each entry's NEW TOTAL (`item/container.rs` `AddPlan`): a merge sets, never adds; a
+                // new entry (or a storage id reused after a destroy) starts from the template
                 for (i, &o) in c.obj_ids.iter().enumerate() {
                     let n = c.nums.get(i).copied().unwrap_or(1).max(1);
+                    let merge = bag.get(&o).is_some_and(|h| h.item_id == it.item_id);
                     let h = bag.entry(o).or_insert(Held {
                         obj_id: o,
                         item_id: it.item_id,
                         num: 0,
                         worn: false,
+                        level: 0,
                     });
-                    h.item_id = it.item_id;
-                    h.num = h.num.max(0) + n;
+                    if !merge {
+                        *h = Held {
+                            obj_id: o,
+                            item_id: it.item_id,
+                            num: 0,
+                            worn: false,
+                            level: u32::try_from(it.ability_option).unwrap_or(0),
+                        };
+                    }
+                    h.num = n;
                 }
             }
             Msg::UpdateItem(u) if (e.obj_id == 0 || e.obj_id == me) && u.param == UI_NUM => {
@@ -83,6 +100,11 @@ pub fn held(a: &Actor<'_>) -> Vec<Held> {
                     bag.remove(&u.obj_id);
                 } else if let Some(h) = bag.get_mut(&u.obj_id) {
                     h.num = i32::try_from(u.value).unwrap_or(i32::MAX);
+                }
+            }
+            Msg::UpdateItem(u) if (e.obj_id == 0 || e.obj_id == me) && u.param == UI_AO => {
+                if let Some(h) = bag.get_mut(&u.obj_id) {
+                    h.level = u.value;
                 }
             }
             Msg::DoEquipNtf(d) if e.obj_id == me => {
@@ -105,42 +127,44 @@ pub fn find(a: &Actor<'_>, item: &str, worn: Option<bool>) -> Result<Held, Failu
         .ok_or_else(|| a.failure("items", format!("no {item} ({id}) held (worn: {worn:?})")))
 }
 
-/// A refusal text or silence ends a request as a failure; `done` names the success event.
+/// Settles a request on `done` (its success event). Texts never end it (an unrelated text must not turn a success
+/// into a refusal); with no success after `idle` quiet ticks (most refusals are silent) or `max`, it fails and gives
+/// the texts seen as the reason. `idle` is `None` when the actor gets nothing while it works (walking to an item).
 fn settle_request(
     a: &mut Actor<'_>,
     verb: &str,
     mark: usize,
     max: u32,
+    idle: Option<u32>,
     done: impl Fn(&crate::Event) -> Option<String>,
 ) -> Result<Settled, Failure> {
     let start = a.now();
-    let s = a.settle(mark, max, Some(QUIET), |_, ev| {
-        ev.iter().find_map(|e| {
-            done(e).or_else(|| match &e.msg {
-                Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
-                _ => None,
-            })
-        })
-    })?;
-    match &s.outcome {
-        Outcome::Done(w) if !w.starts_with("refused") => {
-            Ok(Settled::new(s.outcome, s.ticks, start))
-        }
-        Outcome::Idle => Err(a.failure(verb, "refused silently (nothing came back)".to_owned())),
-        o => Err(a.failure(verb, format!("{o:?}"))),
+    let s = a.settle(mark, max, idle, |_, ev| ev.iter().find_map(&done))?;
+    if s.done() {
+        return Ok(Settled::new(s.outcome, s.ticks, start));
     }
+    let texts = a.texts_since(mark);
+    let why = if texts.is_empty() {
+        "refused silently (nothing came back)".to_owned()
+    } else {
+        format!("refused: texts {texts:?}")
+    };
+    Err(a.failure(verb, format!("{why} ({:?})", s.outcome)))
 }
 
 /// Wears the held item `obj_id` (its part from the item); settles on `DoEquipNtf`.
 pub fn equip(a: &mut Actor<'_>, obj_id: u32) -> Result<Report, Failure> {
     a.run("items.equip", move |a| {
         let mark = a.log.len();
+        let me = a.obj_id;
         a.send(pb::client_envelope::Msg::DoEquipReq(pb::DoEquipReq {
             obj_id,
             part: -1,
         }))?;
-        let s = settle_request(a, "items.equip", mark, 20, |e| match &e.msg {
-            Msg::DoEquipNtf(d) if d.obj_id == obj_id && d.equip => Some("worn".to_owned()),
+        let s = settle_request(a, "items.equip", mark, 20, Some(QUIET), |e| match &e.msg {
+            Msg::DoEquipNtf(d) if e.obj_id == me && d.obj_id == obj_id && d.equip => {
+                Some("worn".to_owned())
+            }
             _ => None,
         })?;
         Ok(s.with(json!({"obj_id": obj_id})))
@@ -161,13 +185,18 @@ pub fn unequip(a: &mut Actor<'_>, obj_id: u32) -> Result<Report, Failure> {
         .ok_or_else(|| a.failure("items.unequip", format!("no item data for {}", h.item_id)))?;
     a.run("items.unequip", move |a| {
         let mark = a.log.len();
+        let me = a.obj_id;
         a.send(pb::client_envelope::Msg::DoEquipReq(pb::DoEquipReq {
             obj_id,
             part: i32::try_from(part).unwrap_or(-1),
         }))?;
-        let s = settle_request(a, "items.unequip", mark, 20, |e| match &e.msg {
-            Msg::DoEquipNtf(d) if d.obj_id == obj_id && !d.equip => Some("taken off".to_owned()),
-            _ => None,
+        let s = settle_request(a, "items.unequip", mark, 20, Some(QUIET), |e| {
+            match &e.msg {
+                Msg::DoEquipNtf(d) if e.obj_id == me && d.obj_id == obj_id && !d.equip => {
+                    Some("taken off".to_owned())
+                }
+                _ => None,
+            }
         })?;
         Ok(s.with(json!({"obj_id": obj_id, "part": part})))
     })
@@ -182,7 +211,7 @@ pub fn use_item(a: &mut Actor<'_>, obj_id: u32) -> Result<Report, Failure> {
             target: u32::MAX,
             part: -1,
         }))?;
-        let s = settle_request(a, "items.use", mark, 20, |e| match &e.msg {
+        let s = settle_request(a, "items.use", mark, 20, Some(QUIET), |e| match &e.msg {
             Msg::UpdateItem(u) if u.obj_id == obj_id => Some("used".to_owned()),
             _ => None,
         })?;
@@ -207,7 +236,7 @@ pub fn drop(a: &mut Actor<'_>, obj_id: u32, num: i32) -> Result<Report, Failure>
                 z: at[2],
             }),
         }))?;
-        let s = settle_request(a, "items.drop", mark, 20, |e| match &e.msg {
+        let s = settle_request(a, "items.drop", mark, 20, Some(QUIET), |e| match &e.msg {
             Msg::SpawnItem(_) if !before.contains(&e.obj_id) => Some("on the ground".to_owned()),
             _ => None,
         });
@@ -255,13 +284,21 @@ pub fn pick_up(a: &mut Actor<'_>, ground: u32) -> Result<Report, Failure> {
             }),
         }))?;
         let me = a.obj_id;
-        let s = settle_request(a, "items.pickup", mark, 60, |e| match &e.msg {
+        // no idle rule: the walker gets nothing while it walks (the move relay excludes the mover)
+        let s = settle_request(a, "items.pickup", mark, 90, None, |e| match &e.msg {
             Msg::CreateItem(_) if e.obj_id == 0 || e.obj_id == me => Some("picked up".to_owned()),
             Msg::SetPointParam(p) if p.dst == 10000 && e.obj_id == me => {
                 Some("picked up gold".to_owned())
             }
             _ => None,
         })?;
+        // and the ground item's `DelObj` (it may come a tick later)
+        for _ in 0..5 {
+            if !a.in_view.contains(&ground) {
+                break;
+            }
+            a.tick()?;
+        }
         Ok(s.with(json!({"ground": ground})))
     })
 }
