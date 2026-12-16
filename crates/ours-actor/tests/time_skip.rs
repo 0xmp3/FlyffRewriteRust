@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{must, start};
+use common::must;
 use flyff_game::admin::{AdminQuery, AdminQueryResult};
 use ours_actor::Actor;
 use ours_actor::systems::{combat, gm};
@@ -21,7 +21,11 @@ fn alive(a: &mut Actor<'_>) -> u32 {
 
 #[test]
 fn skip_ends_buffs_fast_forward_respawns() {
-    let Some(server) = start() else { return };
+    // `/AroundBuff` is a repack GM tool (`features.around_buff`, off on the clean base): on for this test only
+    let Some(server) = common::start_with(&[("features.around_buff", toml::Value::Boolean(true))])
+    else {
+        return;
+    };
     let mut a = must(Actor::spawn(&server, "ActSkip"));
 
     // skill buffs (GM /AroundBuff casts the GM buff set on the players around): deadlines on the tick clock

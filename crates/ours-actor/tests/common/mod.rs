@@ -24,8 +24,14 @@ pub fn start_with(keys: &[(&str, toml::Value)]) -> Option<TestServer> {
         resource: Some(res),
         ..Default::default()
     }
-    .with("paths.npc_scripts_dir", npc)
-    .with("features.fast_jobchange", false);
+    .with("paths.npc_scripts_dir", npc);
+    // the clean V15 base as the user plays it (`homes\vs19-clean`): every repack `[features]` switch off
+    // (upstream's defaults are the VS22 repack's, mostly on; DECISIONS 2026-12-16 "mostly off is the direction")
+    for k in flyff_common::config::KEY_REGISTRY {
+        if k.section == "features" && k.ty == "bool" {
+            o = o.with(k.key, false);
+        }
+    }
     for (k, v) in keys {
         o = o.with(k, v.clone());
     }
