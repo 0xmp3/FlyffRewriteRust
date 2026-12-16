@@ -28,37 +28,42 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-/// Findings sorted by hand (2026-12-16): `(kind, npc key, verdict)`. A verdict starts with `retail:` (retail V15
+/// Findings sorted by hand (2026-12-17): `(kind, npc key, dialog key asked, verdict)`. A verdict starts with `retail:` (retail V15
 /// does the same: its data or its C++), `unreachable:` (no player can open this dialog) or `fixed:`, and says why.
 /// Any other finding fails the test; a sorted one that no longer happens is stale and fails too.
-const SORTED: &[(&str, &str, &str)] = &[
+const SORTED: &[(&str, &str, &str, &str)] = &[
     (
         "noscript",
         "mafl_colinse",
+        "#init",
         "unreachable: the collecting manager's menus are MMI_COLLECT01 / 02 / TRADE, no MMI_DIALOG; retail: its \
          m_szDialog MaFl_Colinse.txt has no function in NpcScript.cpp either",
     ),
     (
         "noscript",
         "mafl_kingaide",
+        "#init",
         "unreachable: the lord's aide offers only the MMI_LORD_* windows, no MMI_DIALOG; retail: no script for it \
          in NpcScript.cpp",
     ),
     (
         "noscript",
         "mafl_heavenman",
+        "#init",
         "unreachable: no MMI_DIALOG in its menus; retail: m_szDialog MaFl_HEAVENMAN.txt has no function in \
          NpcScript.cpp",
     ),
     (
         "noscript",
         "mafl_kawibawibo",
+        "#init",
         "unreachable: no MMI_DIALOG in its menus; retail: m_szDialog MaFl_Kawibawibo.txt has no script (retail's \
          are mafl_kawibawibo01 / 03, bound to other NPCs)",
     ),
     (
         "silent",
         "npc_door",
+        "#init",
         "unreachable: no MMI_DIALOG in its menus; retail: mafl_Door_* are registered with capital letters, so \
          retail's own dispatch never calls them (upstream's KEEP-QUIRK D20-05: the transpile keeps them \
          unreachable)",
@@ -66,6 +71,7 @@ const SORTED: &[(&str, &str, &str)] = &[
     (
         "silent",
         "npc_guildhouse_door",
+        "#init",
         "unreachable: as npc_door (the same script mafl_door, never dispatched in retail)",
     ),
 ];
@@ -149,13 +155,44 @@ fn ask(
 /// The keys an answer offers (not the quest buttons, not exits).
 fn offered(ops: &[flyff_proto::pb::DialogOp]) -> Vec<(String, u32, u32)> {
     ops.iter()
-        .filter_map(|op| match &op.op {
+        .flat_map(|op| match &op.op {
             Some(Op::AddKey(k)) | Some(Op::AddAnswer(k)) if k.quest_id == 0 => {
-                Some((k.key.clone(), k.param, k.quest_id))
+                vec![(k.key.clone(), k.param, k.quest_id)]
             }
-            _ => None,
+            // `[Word][Key]` links in a text: the server offers them too (`OfferKind::Link`); its own parser, the
+            // client's rule (`CWndDialog::ParsingString`)
+            Some(Op::Say(t)) | Some(Op::SayQuest(t)) => {
+                flyff_game::npc::session::parse_links(&t.text)
+                    .into_iter()
+                    .map(|(_, key)| (key, 0, 0))
+                    .collect()
+            }
+            _ => Vec::new(),
         })
         .collect()
+}
+
+/// The findings so far: `(kind, npc, key)` once each, the lines for the report, and the lines by kind.
+#[derive(Default)]
+struct Log {
+    seen: BTreeSet<(String, String, String)>,
+    found: Vec<(String, String, String, String)>,
+    by_kind: BTreeMap<String, Vec<String>>,
+}
+
+/// Notes one finding (once per kind, NPC and key).
+fn note(log: &mut Log, kind: &str, npc: &str, key: &str, line: String) {
+    if log
+        .seen
+        .insert((kind.to_owned(), npc.to_owned(), key.to_owned()))
+    {
+        log.by_kind
+            .entry(kind.to_owned())
+            .or_default()
+            .push(line.clone());
+        log.found
+            .push((kind.to_owned(), npc.to_owned(), key.to_owned(), line));
+    }
 }
 
 #[test]
@@ -188,9 +225,7 @@ fn every_npc_talks() {
     let mut scout = Actor::spawn(&server, "NpcScout").unwrap_or_else(|f| panic!("{f}"));
     let mut not_placed = Vec::new();
     let mut rows: Vec<Value> = Vec::new();
-    let mut findings: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // (kind, npc, line) of every finding, for the sorted check
-    let mut found: Vec<(String, String, String)> = Vec::new();
+    let mut log = Log::default();
     let mut placed = Vec::new();
     for k in &keys {
         if quests::placed(&mut scout, &k.0).unwrap_or(false) {
@@ -199,7 +234,6 @@ fn every_npc_talks() {
             not_placed.push(k.0.clone());
         }
     }
-    let mut seen_findings: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut n = 0_usize;
     for (setup, line) in SETUPS {
         for (key, dialog_key, reachable) in &placed {
@@ -222,17 +256,14 @@ fn every_npc_talks() {
             let npc_id = match travel::to_npc(&mut a, key) {
                 Ok(r) => travel::npc_of(&r),
                 Err(f) => {
-                    findings
-                        .entry("travel".into())
-                        .or_default()
-                        .push(format!("{key}: {}", f.why));
+                    note(&mut log, "travel", key, "", format!("{key}: {}", f.why));
                     rows.push(json!({"npc": key, "error": format!("travel: {}", f.why)}));
                     let _ = a.leave();
                     continue;
                 }
             };
             // depth-first over the offered keys; each visit replays its path from #init
-            let mut visited: BTreeSet<String> = BTreeSet::new();
+            let mut visited: BTreeSet<(String, u32)> = BTreeSet::new();
             let mut todo: Vec<Vec<(String, u32, u32)>> = vec![Vec::new()];
             let mut steps: Vec<Value> = Vec::new();
             while let Some(path) = todo.pop() {
@@ -244,43 +275,29 @@ fn every_npc_talks() {
                     Ok(s) => s,
                     Err(e) => {
                         steps.push(json!({"key": label, "result": "replay failed", "why": e}));
-                        if seen_findings.insert((
-                            "replay failed".into(),
-                            key.clone(),
-                            label.clone(),
-                        )) {
-                            found.push((
-                                "replay failed".into(),
-                                key.clone(),
-                                format!("{key} {label}: {e}"),
-                            ));
-                        }
-                        findings
-                            .entry("replay failed".into())
-                            .or_default()
-                            .push(format!("{key} {label}: {e}"));
+                        note(
+                            &mut log,
+                            "replay failed",
+                            key,
+                            &label,
+                            format!("{key} {label}: {e}"),
+                        );
                         continue;
                     }
                 };
-                if step.result != "ok"
-                    && seen_findings.insert((step.result.clone(), key.clone(), label.clone()))
-                {
-                    found.push((
-                        step.result.clone(),
-                        key.clone(),
-                        format!("{key} ({dialog_key}) {label}"),
-                    ));
-                    findings
-                        .entry(step.result.clone())
-                        .or_default()
-                        .push(format!(
-                            "{key} ({dialog_key}) {label}{}",
-                            if *reachable {
-                                ""
-                            } else {
-                                " [no player can open it: no MMI_DIALOG]"
-                            }
-                        ));
+                if step.result != "ok" {
+                    let unreachable = if *reachable {
+                        ""
+                    } else {
+                        " [no player can open it: no MMI_DIALOG]"
+                    };
+                    note(
+                        &mut log,
+                        &step.result,
+                        key,
+                        &label,
+                        format!("{key} ({dialog_key}) {label}{unreachable}"),
+                    );
                 }
                 let next = offered(&step.ops);
                 steps.push(json!({
@@ -289,15 +306,42 @@ fn every_npc_talks() {
                     "ops": npc::ops_json(&step.ops),
                     "messages": step.messages,
                 }));
-                if path.len() < MAX_DEPTH {
-                    for k in next.into_iter().rev() {
-                        if visited.insert(k.0.clone()) {
-                            let mut p = path.clone();
-                            p.push(k);
-                            todo.push(p);
-                        }
+                let fresh: Vec<_> = next
+                    .into_iter()
+                    .filter(|k| !visited.contains(&(k.0.clone(), k.1)))
+                    .collect();
+                if path.len() >= MAX_DEPTH {
+                    if !fresh.is_empty() {
+                        note(
+                            &mut log,
+                            "truncated",
+                            key,
+                            &label,
+                            format!(
+                                "{key} {label}: {} keys deeper than {MAX_DEPTH} not asked",
+                                fresh.len()
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                for k in fresh.into_iter().rev() {
+                    // a key with another param is another button (AddAnswer menus)
+                    if visited.insert((k.0.clone(), k.1)) {
+                        let mut p = path.clone();
+                        p.push(k);
+                        todo.push(p);
                     }
                 }
+            }
+            if !todo.is_empty() {
+                note(
+                    &mut log,
+                    "truncated",
+                    key,
+                    "MAX_KEYS",
+                    format!("{key}: {} keys left after {MAX_KEYS}", todo.len()),
+                );
             }
             rows.push(json!({
                 "npc": key,
@@ -318,8 +362,8 @@ fn every_npc_talks() {
         "setups": SETUPS.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
         "not_placed": not_placed,
         "keys_asked": rows.iter().map(|r| r["keys"].as_u64().unwrap_or(0)).sum::<u64>(),
-        "findings_by_kind": findings.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
-        "findings": findings,
+        "findings_by_kind": log.by_kind.iter().map(|(k, v)| (k.clone(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
+        "findings": log.by_kind,
         "wall_ms": t0.elapsed().as_millis(),
         "npcs": rows,
     });
@@ -337,24 +381,40 @@ fn every_npc_talks() {
     );
 
     // every finding must be sorted; a sorted one that no longer happens is stale
-    for (_, _, v) in SORTED {
+    // the `unreachable:` verdicts are checked against the data: the NPC must really have no MMI_DIALOG
+    for (_, sn, sk, v) in SORTED {
         assert!(
             ["retail:", "unreachable:", "fixed:"]
                 .iter()
                 .any(|p| v.starts_with(p)),
             "a verdict starts with retail: / unreachable: / fixed: ({v})"
         );
+        if v.starts_with("unreachable:") {
+            assert!(
+                placed.iter().all(|(k, _, r)| k != sn || !*r),
+                "{sn} {sk}: sorted as unreachable, but its menus now offer MMI_DIALOG"
+            );
+        }
     }
-    let unsorted: Vec<&str> = found
+    let unsorted: Vec<&str> = log
+        .found
         .iter()
-        .filter(|(k, n, _)| !SORTED.iter().any(|(sk, sn, _)| sk == k && sn == n))
-        .map(|(_, _, line)| line.as_str())
+        .filter(|(k, n, key, _)| {
+            !SORTED
+                .iter()
+                .any(|(sk, sn, skey, _)| sk == k && sn == n && skey == key)
+        })
+        .map(|(_, _, _, line)| line.as_str())
         .collect();
     let stale: Vec<String> = SORTED
         .iter()
-        .filter(|(_, sn, _)| only.as_ref().is_none_or(|o| o.contains(*sn)))
-        .filter(|(sk, sn, _)| !found.iter().any(|(k, n, _)| k == sk && n == sn))
-        .map(|(k, n, _)| format!("{k} {n}"))
+        .filter(|(_, sn, _, _)| only.as_ref().is_none_or(|o| o.contains(*sn)))
+        .filter(|(sk, sn, skey, _)| {
+            !log.found
+                .iter()
+                .any(|(k, n, key, _)| k == sk && n == sn && key == skey)
+        })
+        .map(|(k, n, key, _)| format!("{k} {n} {key}"))
         .collect();
     assert!(stale.is_empty(), "sorted but no longer found: {stale:?}");
     assert!(
