@@ -1697,6 +1697,7 @@ dependencies = [
  "parking_lot",
  "prost",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

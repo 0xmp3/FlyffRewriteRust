@@ -1,0 +1,215 @@
+//! Movement without a client sim. Player movement is client-authoritative upstream (`flyff-game/src/movement/
+//! player.rs`): a click-to-move (`DestPosReq`, `SetDestObjReq`) is an intent the server's own copy then walks out
+//! frame by frame, so the actor sends the intent and watches the server's position (`InspectObject`) each tick.
+//! Key-driven poses (`PlayerMoveState`: jump, flight steering) are relayed to observers; the actor reports them
+//! as an observer sees them.
+
+use crate::actor::Actor;
+use crate::report::{Failure, Outcome, Report, Settled};
+use crate::verbs::{Registry, Verb, args};
+use flyff_proto::pb;
+use flyff_proto::pb::server_msg::Msg;
+use serde_json::{Value, json};
+
+/// Sim frames per tick (60 Hz frames, 15 Hz ticks).
+const FRAMES_PER_TICK: u64 = 4;
+/// `OBJSTA_STAND`.
+pub const OBJSTA_STAND: u32 = 0x0000_0001;
+/// `OBJSTA_SJUMP1`: the take-off of a standing jump.
+pub const OBJSTA_SJUMP1: u32 = 0x0000_5000;
+/// How close (x/z) counts as arrived.
+const ARRIVED_WITHIN: f32 = 0.5;
+/// Ticks without moving that count as stopped.
+const STILL_TICKS: u32 = 3;
+
+/// The actor's position on the server, height included.
+pub fn position(a: &mut Actor<'_>) -> Result<[f32; 3], Failure> {
+    let me = a.obj_id;
+    let d = a.inspect_object(me)?;
+    Ok([d.x, d.y, d.z])
+}
+
+/// A client stamp for a message the game handles in the next tick: its first frame, the actor's position now.
+fn stamp(a: &Actor<'_>, at: [f32; 3]) -> pb::ClientStamp {
+    let frame = (a.now() + 1) * FRAMES_PER_TICK;
+    pb::ClientStamp {
+        client_frame: u32::try_from(frame).unwrap_or(u32::MAX),
+        pos: Some(pb::Vec3 {
+            x: at[0],
+            y: at[1],
+            z: at[2],
+        }),
+        angle: 0.0,
+        state: OBJSTA_STAND,
+        state_flags: 0,
+    }
+}
+
+fn dist_xz(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+/// Polls the server position each tick until `arrived(pos)`, or it stops moving for [`STILL_TICKS`], or `max`.
+fn track(
+    a: &mut Actor<'_>,
+    max: u32,
+    mut arrived: impl FnMut(&mut Actor<'_>, [f32; 3]) -> Result<bool, Failure>,
+) -> Result<(Outcome, u32, [f32; 3]), Failure> {
+    let mut last = position(a)?;
+    let (mut still, mut ticks) = (0, 1);
+    while ticks < max {
+        let p = position(a)?; // one tick each
+        ticks += 1;
+        if arrived(a, p)? {
+            return Ok((Outcome::Done("arrived".to_owned()), ticks, p));
+        }
+        still = if dist_xz(p, last) < 0.01 {
+            still + 1
+        } else {
+            0
+        };
+        last = p;
+        if still >= STILL_TICKS {
+            return Ok((Outcome::Idle, ticks, p));
+        }
+    }
+    Ok((Outcome::Timeout, ticks, last))
+}
+
+/// Walks (click-to-move) to `(x, z)` and settles on arrival; a walk that stops short is a failure that says
+/// where it stopped.
+pub fn walk_to(a: &mut Actor<'_>, x: f32, z: f32) -> Result<Report, Failure> {
+    a.run("move.walk", move |a| {
+        let start = a.now();
+        let from = position(a)?;
+        let dest = [x, from[1], z];
+        let st = stamp(a, from);
+        a.send(pb::client_envelope::Msg::DestPosReq(pb::DestPosReq {
+            pos: Some(pb::Vec3 { x, y: from[1], z }),
+            forward: true,
+            start: Some(st),
+        }))?;
+        // a generous budget: ~1 world unit per tick at walking speed, plus the start
+        let max = (dist_xz(from, dest) * 2.0) as u32 + 30;
+        let (outcome, ticks, at) = track(a, max, |_, p| Ok(dist_xz(p, dest) <= ARRIVED_WITHIN))?;
+        if outcome != Outcome::Done("arrived".to_owned()) {
+            return Err(a.failure(
+                "move.walk",
+                format!(
+                    "stopped at {at:?}, {:.1} short of ({x}, {z}) ({outcome:?})",
+                    dist_xz(at, dest)
+                ),
+            ));
+        }
+        Ok(Settled::new(outcome, ticks, start).with(json!({"from": from, "to": at})))
+    })
+}
+
+/// Walks to object `target` (`SetDestObjReq`, stop distance `range`) and settles once within `range` + 1.
+pub fn follow(a: &mut Actor<'_>, target: u32, range: f32) -> Result<Report, Failure> {
+    a.run("move.follow", move |a| {
+        let start = a.now();
+        let from = position(a)?;
+        let st = stamp(a, from);
+        a.send(pb::client_envelope::Msg::SetDestObjReq(pb::SetDestObjReq {
+            target_obj_id: target,
+            range,
+            start: Some(st),
+        }))?;
+        let t = a.inspect_object(target)?;
+        let goal = [t.x, t.y, t.z];
+        let max = (dist_xz(from, goal) * 2.0) as u32 + 30;
+        let (outcome, ticks, at) = track(a, max, |a, p| {
+            let t = a.inspect_object(target)?;
+            Ok(dist_xz(p, [t.x, t.y, t.z]) <= range + 1.0)
+        })?;
+        if outcome != Outcome::Done("arrived".to_owned()) {
+            return Err(a.failure(
+                "move.follow",
+                format!("stopped at {at:?} short of #{target} ({outcome:?})"),
+            ));
+        }
+        Ok(Settled::new(outcome, ticks, start).with(json!({"target": target, "to": at})))
+    })
+}
+
+/// Jumps on the spot (a `BEHAVIOR` pose with `OBJSTA_SJUMP1`). The server relays it to the players around;
+/// `observer` (another actor near by) settles on seeing it, so the report is the observer's view.
+pub fn jump(a: &mut Actor<'_>, observer: &mut Actor<'_>) -> Result<Report, Failure> {
+    let me = a.obj_id;
+    let at = position(a)?;
+    // sent inside the observer's frame (after its before-snapshot tick), so the mark is taken before the relay
+    observer.run("move.jump", move |o| {
+        let start = o.now();
+        let mark = o.log.len();
+        let frame = (a.now() + 1) * FRAMES_PER_TICK;
+        a.send(pb::client_envelope::Msg::PlayerMoveState(
+            pb::PlayerMoveState {
+                reason: pb::MoveReason::Behavior as i32,
+                pos: Some(pb::Vec3 {
+                    x: at[0],
+                    y: at[1],
+                    z: at[2],
+                }),
+                delta: Some(pb::Vec3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                }),
+                state: OBJSTA_STAND | OBJSTA_SJUMP1,
+                client_frame: u32::try_from(frame).unwrap_or(u32::MAX),
+                ..Default::default()
+            },
+        ))?;
+        let s = o.settle(mark, 30, None, |_, ev| {
+            ev.iter()
+                .any(|e| {
+                    e.obj_id == me
+                        && matches!(&e.msg, Msg::MoverStateNtf(n)
+                            if n.state & OBJSTA_SJUMP1 == OBJSTA_SJUMP1)
+                })
+                .then(|| "seen jumping".to_owned())
+        })?;
+        if !s.done() {
+            return Err(o.failure(
+                "move.jump",
+                format!("#{me}'s jump never reached the observer"),
+            ));
+        }
+        Ok(Settled::new(s.outcome, s.ticks, start).with(json!({"jumper": me})))
+    })
+}
+
+fn verb_walk(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
+    let x = v.get("x").and_then(Value::as_f64);
+    let z = v.get("z").and_then(Value::as_f64);
+    match (x, z) {
+        (Some(x), Some(z)) => walk_to(a, x as f32, z as f32),
+        _ => Err(a.failure(
+            "move.walk",
+            "arguments x and z (numbers) are missing".to_owned(),
+        )),
+    }
+}
+
+fn verb_follow(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
+    let t = args::u32(a, v, "move.follow", "target")?;
+    let range = v.get("range").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+    follow(a, t, range)
+}
+
+/// Registers `move.walk` and `move.follow` (`move::jump` needs two actors: typed only).
+pub fn register(r: &mut Registry) {
+    r.register(Verb {
+        name: "move.walk",
+        help: "walk (click-to-move) to a point in the actor's world",
+        args: "x, z: world coordinates",
+        run: verb_walk,
+    });
+    r.register(Verb {
+        name: "move.follow",
+        help: "walk to an object (player, monster, NPC) and stop near it",
+        args: "target: object id; range: stop distance (default 1)",
+        run: verb_follow,
+    });
+}

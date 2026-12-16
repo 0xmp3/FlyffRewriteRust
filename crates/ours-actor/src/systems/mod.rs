@@ -9,12 +9,14 @@ use crate::verbs::Registry;
 
 pub mod combat;
 pub mod gm;
+pub mod movement;
 pub mod npc;
 pub mod travel;
 
 /// Registers every system's verbs.
 pub fn register_all(r: &mut Registry) {
     gm::register(r);
+    movement::register(r);
     travel::register(r);
     npc::register(r);
     combat::register(r);
