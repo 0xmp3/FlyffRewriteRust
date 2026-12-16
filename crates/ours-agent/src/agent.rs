@@ -90,7 +90,7 @@ impl Agent {
             ),
             tool(
                 "actor_leave",
-                "Take an actor out of the world (the game saves it, like a closed tab).",
+                "Take an actor out of the world at once (the game saves it; no logout delay).",
                 json!({"type": "object", "properties": {"actor": actor_arg}, "required": ["actor"]}),
             ),
             tool(
