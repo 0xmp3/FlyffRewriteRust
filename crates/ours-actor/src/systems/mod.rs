@@ -9,6 +9,7 @@ use crate::verbs::Registry;
 
 pub mod combat;
 pub mod gm;
+pub mod items;
 pub mod movement;
 pub mod npc;
 pub mod stats;
@@ -22,4 +23,5 @@ pub fn register_all(r: &mut Registry) {
     npc::register(r);
     combat::register(r);
     stats::register(r);
+    items::register(r);
 }
