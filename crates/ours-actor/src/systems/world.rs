@@ -32,8 +32,48 @@ pub struct Seen {
 #[derive(Default)]
 struct View(BTreeMap<u32, Seen>);
 
+/// The movers' scales as spawned (`ObjCommon.scale_x100`), the actor's own included; `None` once a `SetScale`
+/// changed one (its effect on the server's scale is not modelled here).
+#[derive(Default)]
+struct Scales(BTreeMap<u32, Option<f32>>);
+
+/// The scale of mover `id` (the actor's own too) as the server spawned it, `None` when unknown or changed since.
+pub fn scale_of(a: &Actor<'_>, id: u32) -> Option<f32> {
+    a.ext_ref::<Scales>()
+        .and_then(|s| s.0.get(&id).copied().flatten())
+}
+
+fn fold_scale(a: &mut Actor<'_>, e: &Event) {
+    let spawned = |o: Option<&flyff_proto::pb::ObjCommon>| {
+        o.map(|o| o.scale_x100 as f32 / 100.0).filter(|s| *s > 0.0)
+    };
+    let me = a.obj_id;
+    let s = &mut a.ext::<Scales>().0;
+    match &e.msg {
+        Msg::SpawnSelf(m) => {
+            s.insert(e.obj_id, spawned(m.obj.as_ref()));
+        }
+        Msg::SpawnPlayer(m) => {
+            s.insert(e.obj_id, spawned(m.obj.as_ref()));
+        }
+        Msg::SpawnNpc(m) => {
+            s.insert(e.obj_id, spawned(m.obj.as_ref()));
+        }
+        // self-only messages carry obj_id 0
+        Msg::SetScale(_) => {
+            s.insert(if e.obj_id == 0 { me } else { e.obj_id }, None);
+        }
+        Msg::DelObj(_) => {
+            s.remove(&e.obj_id);
+        }
+        Msg::Replace(_) => s.retain(|id, _| *id == me),
+        _ => {}
+    }
+}
+
 /// Folds one arriving event into the view (`systems::observe`).
 pub(crate) fn fold(a: &mut Actor<'_>, e: &Event) {
+    fold_scale(a, e);
     let seen = match &e.msg {
         Msg::SpawnPlayer(s) => {
             let p = s.obj.as_ref().and_then(|o| o.pos.as_ref());

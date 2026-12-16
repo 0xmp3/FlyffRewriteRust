@@ -53,6 +53,12 @@ impl MemSink {
     pub fn closed(&self) -> Option<CloseReason> {
         *self.0.closed.lock()
     }
+
+    /// The game holds no copy of this sink any more. A refused join (`refuse_join`: already online, shutting
+    /// down ...) only drops the sink it was given, without `close`: this is how the actor sees that.
+    pub fn released(&self) -> bool {
+        Arc::strong_count(&self.0) == 1
+    }
 }
 
 impl SessionSink for MemSink {

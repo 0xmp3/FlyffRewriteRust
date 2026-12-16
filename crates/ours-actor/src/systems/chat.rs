@@ -123,6 +123,8 @@ pub fn shout(a: &mut Actor<'_>, text: &str) -> Result<Report, Failure> {
 pub const KEEP_LINES: usize = 500;
 /// Live ticks per second (`chat.read`'s `wait_s`).
 const TICKS_PER_S: u32 = 15;
+/// The longest `chat.read` wait: the actor's thread is busy for it (a tool call cannot be cancelled).
+pub const MAX_WAIT_S: u32 = 300;
 
 /// One line the actor received: chat (say, whisper, party, shout, message) or a system line (the server's texts,
 /// notices, captions), folded as it arrives so it outlives the event log's ring.
@@ -161,6 +163,18 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &crate::Event) {
     let line = |kind, from: &str, to: &str, text: &str| {
         (kind, from.to_owned(), to.to_owned(), text.to_owned(), None)
     };
+    // a server text by its define, filled in when read (the TID numbers are the loaded data's)
+    let data = a.host().data();
+    let text_of = |name: &str, args: Vec<String>| {
+        let tid = data.defines.get(name).unwrap_or(-1);
+        (
+            "system",
+            String::new(),
+            String::new(),
+            String::new(),
+            Some((tid, args)),
+        )
+    };
     let (kind, from, to, text, tid) = match &e.msg {
         Msg::ChatNtf(c) => {
             let from = if e.obj_id == me {
@@ -169,17 +183,41 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &crate::Event) {
                 crate::systems::world::name_of(a, e.obj_id)
                     .unwrap_or_else(|| format!("#{}", e.obj_id))
             };
-            line("say", &from, "", &c.text)
+            // a leading `/` or `!` is a speech balloon or an emoticon (NPCs, monsters), not a chat-log line
+            let kind = if c.text.starts_with(['/', '!']) {
+                "balloon"
+            } else {
+                "say"
+            };
+            line(kind, &from, "", &c.text)
         }
         Msg::Whisper(w) => line("whisper", &w.from, &w.to, &w.text),
         Msg::PartyChat(p) => line("party", &p.name, "", &p.text),
+        Msg::GuildChat(g) => line("guild", &g.name, "", &g.text),
         Msg::Shout(s) => line("shout", &s.name, "", &s.text),
+        // `search` set: the whisper's / message's target is not online (the server's answer, no text)
+        Msg::Say(s) if s.search != 0 => line("system", "", &s.to, "the player is not online"),
         Msg::Say(s) => line("message", &s.from, &s.to, &s.text),
         Msg::ReturnSay(r) => match r.flag {
             1 => line("system", "", "", &r.text),
-            2 => line("system", "", "", "you cannot message yourself"),
-            _ => line("system", "", "", &format!("no player named {}", r.text)),
+            2 => text_of("TID_GAME_MSGNOTTRANSELF", Vec::new()),
+            _ => text_of("TID_GAME_MSGNOTEXIST", vec![r.text.clone()]),
         },
+        // a request refused by the other player (`chat.proto` BlockNtf: whisper, messenger, trade ...)
+        Msg::BlockNtf(b) => {
+            let name = match b.gu {
+                1 => "TID_GAME_MSGCHATDENY",
+                2 => "TID_GAME_MSGDENY",
+                3 => "TID_GAME_TRADEDENY",
+                4 => "TID_GAME_REPAIR_NOTTRADE",
+                5 => "TID_GAME_YETTRADE",
+                6 => "TID_GAME_YETFRIEND",
+                7 => "TID_GAME_YETPARTY",
+                8 => "TID_GAME_TRADELIMITPC",
+                _ => "",
+            };
+            text_of(name, vec![b.name.clone()])
+        }
         Msg::DefinedText(t) => (
             "system",
             String::new(),
@@ -216,33 +254,62 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &crate::Event) {
     }
 }
 
-/// `GETTEXT` with its `%s` / `%d` ... filled by `args` in order (what the client shows).
-fn fill(template: &str, args: &[String]) -> String {
-    let mut out = String::new();
-    let mut args = args.iter();
-    let mut chars = template.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '%' {
-            out.push(c);
-            continue;
-        }
-        if chars.peek() == Some(&'%') {
-            chars.next();
-            out.push('%');
-            continue;
-        }
-        // flags, width, precision, length: `%-3d`, `%.1f`, `%ld`
-        while chars
-            .peek()
-            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ' ' | 'l' | 'h'))
-        {
-            chars.next();
-        }
-        match chars.next() {
-            Some(_) => out.push_str(args.next().map_or("", String::as_str)),
-            None => out.push('%'),
+/// The length of a conversion at the start of `s` (just after a `%`), as the client's `formatTemplate` matches it
+/// (`web/src/features/common/text.ts`: `%(?:%|[-+ #0]*\d*(?:\.\d+)?(?:I64|ll|l|h)?[sducfxXi])`), or `None` when
+/// the `%` starts no conversion (the client then leaves it as text: "50% off").
+fn conversion_len(s: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while s.get(i).is_some_and(|c| b"-+ #0".contains(c)) {
+        i += 1;
+    }
+    while s.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    if s.get(i) == Some(&b'.') && s.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+        while s.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
         }
     }
+    for len in [&b"I64"[..], b"ll", b"l", b"h"] {
+        if s[i..].starts_with(len) {
+            i += len.len();
+            break;
+        }
+    }
+    s.get(i)
+        .is_some_and(|c| b"sducfxXi".contains(c))
+        .then_some(i + 1)
+}
+
+/// `GETTEXT` with its `%s` / `%d` ... filled by `args` in order, exactly as the client's `formatTemplate` does
+/// (`%%` is `%`; a missing argument is empty; a `%` that starts no conversion stays).
+fn fill(template: &str, args: &[String]) -> String {
+    let b = template.as_bytes();
+    let mut out = String::new();
+    let mut args = args.iter();
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        if b[i] != b'%' {
+            i += 1;
+            continue;
+        }
+        let rest = &b[i + 1..];
+        let (n, with) = if rest.first() == Some(&b'%') {
+            (1, "%")
+        } else if let Some(n) = conversion_len(rest) {
+            (n, args.next().map_or("", String::as_str))
+        } else {
+            i += 1;
+            continue;
+        };
+        // `%` and the conversion are ASCII: the slices stay on char boundaries
+        out.push_str(&template[from..i]);
+        out.push_str(with);
+        i += 1 + n;
+        from = i;
+    }
+    out.push_str(&template[from..]);
     out
 }
 
@@ -271,7 +338,8 @@ impl ReadQuery {
 }
 
 /// The lines received since `q.since` (or the last read) that match, oldest first, as JSON, waiting up to
-/// `q.wait_ticks` for one from someone else when none is there. Moves the read mark to the newest line.
+/// `q.wait_ticks` for one from someone else when none is there. An unfiltered read moves the read mark to the
+/// newest line; a read by kind or speaker leaves it (the lines it skipped stay unread for the next plain read).
 pub fn read(a: &mut Actor<'_>, q: &ReadQuery) -> Result<Value, Failure> {
     a.drain()?;
     let since = q
@@ -281,14 +349,13 @@ pub fn read(a: &mut Actor<'_>, q: &ReadQuery) -> Result<Value, Failure> {
         a.ext_ref::<ChatLog>()
             .is_some_and(|l| l.lines.iter().any(|l| !l.mine && q.wants(since, l)))
     };
-    let mut waited = 0;
-    if q.wait_ticks > 0 && !heard(a) {
-        let mark = a.log.len();
-        let s = a.settle(mark, q.wait_ticks, None, |a, _| {
-            heard(a).then(|| "heard".to_owned())
-        })?;
-        waited = s.ticks;
+    // the wait reads the folded chat log, not the event log: a long wait on a busy map outlives the event ring
+    let start = a.now();
+    let end = start + u64::from(q.wait_ticks.min(MAX_WAIT_S * TICKS_PER_S));
+    while !heard(a) && a.now() < end {
+        a.tick()?;
     }
+    let waited = a.now() - start;
     let data = a.host().data();
     let log = a.ext::<ChatLog>();
     let oldest = log.lines.front().map_or(log.last + 1, |l| l.seq);
@@ -318,7 +385,9 @@ pub fn read(a: &mut Actor<'_>, q: &ReadQuery) -> Result<Value, Failure> {
             j
         })
         .collect();
-    log.read = log.last;
+    if q.kinds.is_empty() && q.from.is_none() {
+        log.read = log.read.max(log.last);
+    }
     Ok(json!({
         "lines": lines,
         "next": log.last,
@@ -341,10 +410,16 @@ fn verb_read(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
             .unwrap_or_default()
     };
     let q = ReadQuery {
-        since: v.get("since").and_then(Value::as_u64),
+        // numbers may come as floats from a JSON client (`2.0`, `0.5`)
+        since: v
+            .get("since")
+            .and_then(Value::as_f64)
+            .map(|s| s.max(0.0) as u64),
         kinds: list("kinds"),
         from: v.get("from").and_then(Value::as_str).map(str::to_owned),
-        wait_ticks: args::u32_or(v, "wait_s", 0).saturating_mul(TICKS_PER_S),
+        wait_ticks: v.get("wait_s").and_then(Value::as_f64).map_or(0, |s| {
+            (s.clamp(0.0, f64::from(MAX_WAIT_S)) * f64::from(TICKS_PER_S)).ceil() as u32
+        }),
     };
     let r = read(a, &q)?;
     let n = r["lines"].as_array().map_or(0, Vec::len);
@@ -439,5 +514,11 @@ mod tests {
         assert_eq!(fill("%-3d%% of %.1f", &a(&["7", "2.5"])), "7% of 2.5");
         assert_eq!(fill("missing %s", &[]), "missing ");
         assert_eq!(fill("ends with %", &[]), "ends with %");
+        // as the client: a `%` that starts no conversion stays text and takes no argument
+        assert_eq!(fill("50% off for %s", &a(&["you"])), "50% off for you");
+        assert_eq!(fill("100%.", &a(&["x"])), "100%.");
+        assert_eq!(fill("%I64d gold, %lld", &a(&["5", "6"])), "5 gold, 6");
+        assert_eq!(fill("%#x", &a(&["ff"])), "ff");
+        assert_eq!(fill("Ünïcode %s ✓", &a(&["ok"])), "Ünïcode ok ✓");
     }
 }

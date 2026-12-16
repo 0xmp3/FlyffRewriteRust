@@ -30,13 +30,44 @@ fn walk_follow_and_jump() {
     // b follows a (both start at the same spawn point, now 12 apart)
     let r = must(movement::follow(&mut b, a.obj_id, 1.0));
     eprintln!("follow: {} ticks, {}", r.settled.ticks, r.settled.data);
-    let (pa, pb) = (
-        must(movement::position(&mut a)),
-        must(movement::position(&mut b)),
+    assert_eq!(
+        r.settled.outcome,
+        ours_actor::Outcome::Done("arrived".into())
     );
+    // the server's rule: range 1 + 0.8 x (0.633 + 0.633) = 2.013 (both scale 1); a walker stops within one step
+    // (~0.4 m a tick) inside it
+    let d = r.settled.data["distance"].as_f64().unwrap();
     assert!(
-        (pa[0] - pb[0]).hypot(pa[2] - pb[2]) <= 2.0,
-        "b not at a: {pa:?} {pb:?}"
+        (1.5..2.02).contains(&d),
+        "stopped at {d}, not just inside 2.013"
+    );
+
+    // the same target again while following it: upstream sends nothing (duplicate), still arrived
+    let r = must(movement::follow(&mut b, a.obj_id, 1.0));
+    assert!(
+        r.settled.data["distance"].as_f64().unwrap() < 2.02,
+        "{}",
+        r.to_json()
+    );
+
+    // a long walk (60 m+): the budget holds at walking speed; 70 m takes a out of b's view
+    let r = must(movement::walk_to(&mut a, from[0] + 12.0, from[2] + 70.0));
+    eprintln!("walk 70: {} ticks", r.settled.ticks);
+    // b still follows a (a retail follow keeps tracking; it trailed a until a left its view), so the same follow
+    // again is a duplicate upstream drops: b does not move, and the verb says so instead of "stopped near"
+    let e = movement::follow(&mut b, a.obj_id, 1.0).unwrap_err();
+    assert!(e.why.contains("Idle"), "{e}");
+    // a walk clears b's follow; a fresh follow of a target out of view at the start: its scale is learnt on the
+    // way, the server's rule applies
+    let pb = must(movement::position(&mut b));
+    must(movement::walk_to(&mut b, pb[0] + 2.0, pb[2]));
+    let r = must(movement::follow(&mut b, a.obj_id, 1.0));
+    eprintln!("far follow: {} ticks, {}", r.settled.ticks, r.settled.data);
+    assert_eq!(
+        r.settled.outcome,
+        ours_actor::Outcome::Done("arrived".into()),
+        "{}",
+        r.to_json()
     );
 
     // a jumps; b sees it

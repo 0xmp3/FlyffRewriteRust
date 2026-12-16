@@ -99,8 +99,7 @@ pub fn walk_to(a: &mut Actor<'_>, x: f32, z: f32) -> Result<Report, Failure> {
             forward: true,
             start: Some(st),
         }))?;
-        // a generous budget: ~1 world unit per tick at walking speed, plus the start
-        let max = (dist_xz(from, dest) * 2.0) as u32 + 30;
+        let max = budget(dist_xz(from, dest));
         let (outcome, ticks, at) = track(a, max, |_, p| Ok(dist_xz(p, dest) <= ARRIVED_WITHIN))?;
         if outcome != Outcome::Done("arrived".to_owned()) {
             return Err(a.failure(
@@ -115,23 +114,35 @@ pub fn walk_to(a: &mut Actor<'_>, x: f32, z: f32) -> Result<Report, Failure> {
     })
 }
 
-/// The body radius upstream's range rule gives a player: players keep the default box of
-/// `SimMoverParams::default_for` (only prop movers get their model's bounds, `movement/pipeline.rs` `init_mover`).
-fn player_radius() -> f32 {
-    let p = SimMoverParams::default_for(MoverKind::Player);
-    flyff_sim::bounds::radius(&p.bounds, p.scale)
+/// Ticks a walk of `dist` may take: walking speed is ~2.5 ticks a metre (measured live 2026-12-16: 15 m in 38
+/// ticks, 40 m in 99), so 4 a metre plus the start. A walker that stops ends `track` early anyway.
+fn budget(dist: f32) -> u32 {
+    (dist * 4.0) as u32 + 60
 }
+
+/// The body radius upstream's range rule gives a player of `scale`: players keep the default box of
+/// `SimMoverParams::default_for` (only prop movers get their model's bounds, `movement/pipeline.rs` `init_mover`),
+/// times the mover's scale (`construct.rs`: the character's saved scale).
+fn player_radius(scale: f32) -> f32 {
+    let p = SimMoverParams::default_for(MoverKind::Player);
+    flyff_sim::bounds::radius(&p.bounds, scale)
+}
+
+/// The largest body radius assumed for a monster or NPC (whose model radius the actor cannot read): a walker that
+/// stopped farther than `range` + 0.8 x (its own radius + this) did not arrive (it was blocked, or never walked).
+pub const MOVER_RADIUS_CAP: f32 = 6.0;
 
 /// Walks to object `target` (`SetDestObjReq`, stop distance `range`) and settles where the server stops it.
 ///
 /// The server's own rule (`IsRangeObj`, `flyff_sim::bounds::is_range_obj`): the walker stops once the 3-D distance
 /// is below `range` (0 counts as 1) + 0.8 x both bodies' radii; a retail follow then keeps tracking the target. For
-/// a player target both radii are known (the default player box: two players stop at `range` + ~1.01), so arrival
-/// is that rule exactly. Monsters and NPCs take their radius from model bounds the actor cannot read: for them the
-/// walker standing still is taken as the server's arrival, and the answer gives the distance (an obstacle stops a
-/// walker too; it looks the same).
+/// a player target both radii are known (the default player box times each one's spawn scale: two players of scale
+/// 1 stop at `range` + ~1.01), so arrival is that rule exactly. Monsters and NPCs take their radius from model bounds
+/// the actor cannot read (and a scale changed by `SetScale` is not modelled): for them the walker standing still is
+/// the server's arrival if it stands within the rule with [`MOVER_RADIUS_CAP`] for the target ("stopped near",
+/// with the distance); farther away it was blocked or never walked: a failure.
 /// Upstream drops a request for the target already followed (`__TRAFIC_1222`): following the same target again
-/// while still following it is silent and ends as "stopped".
+/// while still following it sends nothing; the walker stays where it is.
 pub fn follow(a: &mut Actor<'_>, target: u32, range: f32) -> Result<Report, Failure> {
     a.run("move.follow", move |a| {
         let start = a.now();
@@ -143,28 +154,39 @@ pub fn follow(a: &mut Actor<'_>, target: u32, range: f32) -> Result<Report, Fail
             start: Some(st),
         }))?;
         let t = a.inspect_object(target)?;
-        let is_player = t.kind == EntityKind::Player;
         let goal = [t.x, t.y, t.z];
-        let max = (dist_xz(from, goal) * 2.0) as u32 + 30;
-        let r = player_radius();
+        let max = budget(dist_xz(from, goal));
+        let me = a.obj_id;
+        let is_player = t.kind == EntityKind::Player;
+        // both radii known: the server's rule exactly. Read as it goes: a target out of view at the start (no
+        // spawn seen yet, so no scale) comes into view on the way
+        let radii = move |a: &Actor<'_>| {
+            let mine = crate::systems::world::scale_of(a, me).map(player_radius);
+            let theirs = is_player
+                .then(|| crate::systems::world::scale_of(a, target).map(player_radius))
+                .flatten();
+            mine.zip(theirs)
+        };
         let v = |p: [f32; 3]| Vec3::new(p[0], p[1], p[2]);
         let (outcome, ticks, at) = track(a, max, |a, p| {
-            if !is_player {
+            let Some((rs, rt)) = radii(a) else {
                 return Ok(false);
-            }
+            };
             let t = a.inspect_object(target)?;
             Ok(flyff_sim::bounds::is_range_obj(
                 v([t.x, t.y, t.z]),
-                r,
+                rt,
                 v(p),
-                r,
+                rs,
                 range,
             ))
         })?;
         let t = a.inspect_object(target)?;
         let dist = v([t.x, t.y, t.z]).distance(v(at));
         let arrived = outcome == Outcome::Done("arrived".to_owned());
-        if !arrived && (is_player || outcome != Outcome::Idle) {
+        let mine = crate::systems::world::scale_of(a, me).map_or(player_radius(1.0), player_radius);
+        let near = 0.8 * (mine + MOVER_RADIUS_CAP) + if range == 0.0 { 1.0 } else { range };
+        if !arrived && (radii(a).is_some() || outcome != Outcome::Idle || dist >= near) {
             return Err(a.failure(
                 "move.follow",
                 format!("stopped at {at:?}, {dist:.2} from #{target} ({outcome:?})"),

@@ -165,6 +165,54 @@ fn chat_read_follows_a_conversation() {
     // the read mark moved: nothing new
     let r = must(chat::read(&mut b, &chat::ReadQuery::default()));
     assert_eq!(r["lines"], json!([]), "{r}");
+    // a read by kind leaves the mark: the say it skipped comes with the next plain read
+    must(chat::say(&mut a, "one more"));
+    must(chat::whisper(&mut a, "ActRead", "and a secret"));
+    let r = must(chat::read(
+        &mut b,
+        &chat::ReadQuery {
+            kinds: vec!["whisper".into()],
+            ..Default::default()
+        },
+    ));
+    assert_eq!(r["lines"].as_array().unwrap().len(), 1, "{r}");
+    let r = must(chat::read(&mut b, &chat::ReadQuery::default()));
+    let texts: Vec<_> = r["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts, ["one more", "and a secret"], "{r}");
+
+    // a whisper to a character that exists but is offline: a labelled system line, not a blank chat line
+    let mut gone = must(Actor::spawn(&server, "ActGone"));
+    must(gone.leave());
+    drop(gone);
+    assert!(chat::whisper(&mut a, "ActGone", "hello?").is_err());
+    let r = must(chat::read(
+        &mut a,
+        &chat::ReadQuery {
+            kinds: vec!["system".into()],
+            ..Default::default()
+        },
+    ));
+    assert!(
+        r["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["text"] == "the player is not online"),
+        "{r}"
+    );
+    assert!(
+        r["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|l| l["text"] != ""),
+        "a blank line: {r}"
+    );
     // the speaker sees its own lines marked mine
     let r = must(chat::read(
         &mut a,

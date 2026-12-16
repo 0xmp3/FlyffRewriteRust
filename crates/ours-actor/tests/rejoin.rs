@@ -37,6 +37,20 @@ fn an_actor_comes_back_as_itself() {
     );
 }
 
+/// A second spawn of a name whose actor is online is refused (`AlreadyOnline`), and the actor that is there stays.
+#[test]
+fn a_second_spawn_never_kicks_the_actor_online() {
+    let Some(server) = start() else { return };
+    let mut a = must(Actor::spawn(&server, "ActTwice"));
+    let e = Actor::spawn(&server, "ActTwice")
+        .err()
+        .expect("joined twice");
+    assert!(e.why.contains("refused"), "{e}");
+    // still in the world: it can act, and its session is open
+    must(a.wait_ticks(5));
+    must(ours_actor::systems::chat::say(&mut a, "still here"));
+}
+
 #[test]
 fn a_players_character_is_never_taken() {
     let Some(server) = start() else { return };

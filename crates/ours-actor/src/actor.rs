@@ -37,8 +37,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// [`Actor::spawn`] tells an actor's character from a player's before re-joining one.
 pub const ACTOR_ACCOUNT_MARK: &str = "ours-actor: no password login";
 
-/// How long [`Actor::leave`] waits for the final save to be committed.
-const LEAVE_SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long [`Actor::leave`] and a re-join wait for queued saves to be committed (upstream's `flush_blocking`: a
+/// barrier behind everything queued before it).
+const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(u64::MAX / 2);
 
@@ -125,6 +126,15 @@ impl<'h> Actor<'h> {
     /// error.
     pub fn spawn(host: &'h dyn Host, name: &str) -> Result<Actor<'h>, Failure> {
         if let Some((account, character, saved)) = Self::find_own(host, name)? {
+            // every save queued before now committed (an actor that ended without `leave`: its kick's save)
+            host.persist().flush_blocking(SAVE_WAIT).map_err(|e| {
+                Failure::new(
+                    "spawn",
+                    format!("saves before the re-join: {e}"),
+                    host.now(),
+                    Vec::new(),
+                )
+            })?;
             let mut a = Self::enter(host, &saved, account, character)?;
             a.rejoined = true;
             return Ok(a);
@@ -262,8 +272,20 @@ impl<'h> Actor<'h> {
             if a.obj_id != 0 {
                 return Ok(a);
             }
-            if let Some(r) = a.sink.closed() {
-                return Err(a.failure("spawn", format!("join refused: {r:?}")));
+            let refused = match a.sink.closed() {
+                Some(r) => Some(format!("{r:?}")),
+                // the game dropped the sink without closing it (`refuse_join`; the account is online, the server
+                // is stopping ...)
+                None => a
+                    .sink
+                    .released()
+                    .then(|| "the game dropped the session (already online?)".to_owned()),
+            };
+            if let Some(r) = refused {
+                // refused: nobody joined, so the drop must not kick the account (a refused re-join of a character
+                // that is online would kick the avatar that is there)
+                a.left = true;
+                return Err(a.failure("spawn", format!("join refused: {r}")));
             }
         }
         Err(a.failure("spawn", "no SpawnSelf after the join".to_owned()))
@@ -279,8 +301,6 @@ impl<'h> Actor<'h> {
             return Ok(());
         }
         self.left = true;
-        let persist = self.host.persist();
-        let saved_before = persist.flushed_gen(self.account);
         self.host
             .game()
             .send(self.kick())
@@ -294,23 +314,13 @@ impl<'h> Actor<'h> {
             }
         }
         let _ = self.sink.take();
-        // the leave's final snapshot (`finish_leave`: always a new generation for a live, untainted player) is
-        // committed by the database writer later; wait for it as the lobby does before the next login, so a
-        // re-join reads what the actor had, not the save before
-        let deadline = std::time::Instant::now() + LEAVE_SAVE_WAIT;
-        while persist.flushed_gen(self.account) <= saved_before {
-            if std::time::Instant::now() > deadline {
-                return Err(self.failure(
-                    "leave",
-                    format!(
-                        "the final save was not committed in {} s",
-                        LEAVE_SAVE_WAIT.as_secs()
-                    ),
-                ));
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        Ok(())
+        // the leave's final snapshot (`finish_leave`, queued in the tick that closed the session) is committed by
+        // the database writer later; wait for it as the lobby does before the next login, so a re-join reads what
+        // the actor had, not the save before
+        self.host
+            .persist()
+            .flush_blocking(SAVE_WAIT)
+            .map_err(|e| self.failure("leave", format!("the final save: {e}")))
     }
 
     /// The immediate leave of [`Actor::leave`].
