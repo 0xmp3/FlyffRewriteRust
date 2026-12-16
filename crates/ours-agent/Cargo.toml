@@ -20,5 +20,6 @@ toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+flyff-server = { path = "../flyff-server" } # the hook's test (a dev cycle: flyff-server depends on this crate)
 ours-testkit = { path = "../ours-testkit" }
 tempfile = { workspace = true }

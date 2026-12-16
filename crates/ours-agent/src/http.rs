@@ -86,7 +86,11 @@ fn accept_loop(listener: &TcpListener, stop: &AtomicBool, agent: &Arc<Agent>, po
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let Ok(stream) = conn else { continue };
+        let Ok(stream) = conn else {
+            // a persistent accept error (out of handles) must not spin a core
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        };
         let a = Arc::clone(agent);
         let _ = std::thread::Builder::new()
             .name("ours-agent-conn".to_owned())
@@ -102,9 +106,19 @@ fn accept_loop(listener: &TcpListener, stop: &AtomicBool, agent: &Arc<Agent>, po
 struct Request {
     method: String,
     path: String,
+    /// `HTTP/1.0` closes after the answer unless it asks for keep-alive.
+    http10: bool,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// A request this server cannot frame (chunked body, bad or too large `Content-Length`, huge headers): answered
+    /// with this status and the connection closed, so the stream never desyncs.
+    refused: Option<(u16, &'static str)>,
 }
+
+/// The longest request or header line.
+const MAX_LINE: u64 = 8 * 1024;
+/// The most header lines.
+const MAX_HEADERS: usize = 100;
 
 impl Request {
     fn header(&self, name: &str) -> Option<&str> {
@@ -117,16 +131,22 @@ impl Request {
 
 fn serve_conn(stream: TcpStream, agent: &Agent, port: u16) -> std::io::Result<()> {
     stream.set_read_timeout(Some(IDLE))?;
+    // one write per answer, sent at once (no Nagle wait for the client's delayed ACK)
+    stream.set_nodelay(true)?;
     let mut out = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     loop {
         let Some(req) = read_request(&mut reader)? else {
             return Ok(());
         };
-        let close = req
-            .header("connection")
-            .is_some_and(|v| v.eq_ignore_ascii_case("close"));
-        let (status, body) = handle(&req, agent, port);
+        let conn = req.header("connection").unwrap_or("");
+        let close = req.refused.is_some()
+            || conn.eq_ignore_ascii_case("close")
+            || (req.http10 && !conn.eq_ignore_ascii_case("keep-alive"));
+        let (status, body) = match req.refused {
+            Some((st, why)) => (st, Some(json!({"error": why}).to_string())),
+            None => handle(&req, agent, port),
+        };
         write_response(&mut out, status, body.as_deref(), close)?;
         if close {
             return Ok(());
@@ -134,44 +154,92 @@ fn serve_conn(stream: TcpStream, agent: &Agent, port: u16) -> std::io::Result<()
     }
 }
 
-fn read_request(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Request>> {
+/// One line of at most [`MAX_LINE`] bytes; `None` at the end of the stream, `Some(None)` for a longer line.
+fn read_line(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Option<String>>> {
     let mut line = String::new();
-    if r.read_line(&mut line)? == 0 {
+    let n = r.by_ref().take(MAX_LINE).read_line(&mut line)?;
+    if n == 0 {
         return Ok(None);
     }
+    if !line.ends_with('\n') && n as u64 >= MAX_LINE {
+        return Ok(Some(None));
+    }
+    Ok(Some(Some(line)))
+}
+
+fn read_request(r: &mut BufReader<TcpStream>) -> std::io::Result<Option<Request>> {
+    let mut req = Request {
+        method: String::new(),
+        path: String::new(),
+        http10: false,
+        headers: Vec::new(),
+        body: Vec::new(),
+        refused: None,
+    };
+    let line = match read_line(r)? {
+        None => return Ok(None),
+        Some(None) => {
+            req.refused = Some((431, "request line too long"));
+            return Ok(Some(req));
+        }
+        Some(Some(l)) => l,
+    };
     let mut parts = line.split_whitespace();
-    let method = parts.next().unwrap_or_default().to_owned();
-    let path = parts.next().unwrap_or_default().to_owned();
-    let mut headers = Vec::new();
+    req.method = parts.next().unwrap_or_default().to_owned();
+    req.path = parts.next().unwrap_or_default().to_owned();
+    req.http10 = parts.next() == Some("HTTP/1.0");
     let mut len = 0usize;
     loop {
-        let mut h = String::new();
-        if r.read_line(&mut h)? == 0 {
-            return Ok(None);
-        }
+        let h = match read_line(r)? {
+            None => return Ok(None),
+            Some(None) => {
+                req.refused = Some((431, "header line too long"));
+                return Ok(Some(req));
+            }
+            Some(Some(h)) => h,
+        };
         let h = h.trim_end();
         if h.is_empty() {
             break;
         }
+        if req.headers.len() >= MAX_HEADERS {
+            req.refused = Some((431, "too many headers"));
+            return Ok(Some(req));
+        }
         if let Some((k, v)) = h.split_once(':') {
             let (k, v) = (k.trim().to_owned(), v.trim().to_owned());
             if k.eq_ignore_ascii_case("content-length") {
-                len = v.parse().unwrap_or(0);
+                match v.parse() {
+                    Ok(n) => len = n,
+                    Err(_) => req.refused = Some((400, "bad Content-Length")),
+                }
             }
-            headers.push((k, v));
+            if k.eq_ignore_ascii_case("transfer-encoding") {
+                req.refused = Some((
+                    501,
+                    "Transfer-Encoding is not supported: send Content-Length",
+                ));
+            }
+            req.headers.push((k, v));
         }
     }
-    if len > MAX_BODY {
-        return Err(std::io::Error::other("request body too large"));
+    if req.refused.is_some() {
+        return Ok(Some(req));
     }
-    let mut body = vec![0; len];
-    r.read_exact(&mut body)?;
-    Ok(Some(Request {
-        method,
-        path,
-        headers,
-        body,
-    }))
+    if len > MAX_BODY {
+        req.refused = Some((413, "request body too large (1 MB at most)"));
+        return Ok(Some(req));
+    }
+    if req
+        .header("expect")
+        .is_some_and(|e| e.eq_ignore_ascii_case("100-continue"))
+    {
+        let mut out = r.get_ref().try_clone()?;
+        out.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    req.body = vec![0; len];
+    r.read_exact(&mut req.body)?;
+    Ok(Some(req))
 }
 
 fn write_response(
@@ -187,6 +255,9 @@ fn write_response(
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Content Too Large",
+        431 => "Request Header Fields Too Large",
+        501 => "Not Implemented",
         _ => "Error",
     };
     let body = body.unwrap_or("");
@@ -204,8 +275,8 @@ fn write_response(
         head.push_str("Connection: close\r\n");
     }
     head.push_str("\r\n");
+    head.push_str(body);
     out.write_all(head.as_bytes())?;
-    out.write_all(body.as_bytes())?;
     out.flush()
 }
 
@@ -222,8 +293,13 @@ fn loopback_origin(origin: &str) -> bool {
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://"))
         .unwrap_or("");
-    let host = rest.rsplit_once(':').map_or(rest, |(h, _)| h);
-    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    // `[::1]` and `[::1]:5173`: the brackets end the host; otherwise the host ends at the port's colon
+    let host = if rest.starts_with('[') {
+        rest.find(']').map_or(rest, |i| &rest[..=i])
+    } else {
+        rest.split(':').next().unwrap_or(rest)
+    };
+    host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]")
 }
 
 fn handle(req: &Request, agent: &Agent, port: u16) -> (u16, Option<String>) {
@@ -274,7 +350,8 @@ fn handle(req: &Request, agent: &Agent, port: u16) -> (u16, Option<String>) {
 /// One JSON-RPC message; `None` for a notification (no answer).
 pub fn rpc(m: &Value, agent: &Agent) -> Option<Value> {
     let id = m.get("id")?.clone();
-    let method = m.get("method").and_then(Value::as_str).unwrap_or("");
+    // a JSON-RPC response from the client (this server sends no requests): nothing to answer
+    let method = m.get("method").and_then(Value::as_str)?;
     let params = m.get("params").cloned().unwrap_or(Value::Null);
     let result = match method {
         "initialize" => {

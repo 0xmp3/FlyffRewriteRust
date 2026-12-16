@@ -19,12 +19,15 @@ use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long a spawn may take (the join; a live server's DB write).
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long one verb may take on a live server (a long hunt is game time: 15 ticks a second).
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long [`Agent::leave_all`] waits for all actors together.
+const LEAVE_ALL_WAIT: Duration = Duration::from_secs(3);
 
 /// One tool call's answer.
 #[derive(Clone, Debug)]
@@ -56,6 +59,8 @@ pub struct Agent {
     host: Arc<dyn Host + Send + Sync>,
     registry: Arc<Registry>,
     actors: Mutex<BTreeMap<String, Arc<ActorThread>>>,
+    /// Set by [`Agent::leave_all`]: no new actors (the server is stopping).
+    closed: AtomicBool,
 }
 
 impl Agent {
@@ -65,6 +70,7 @@ impl Agent {
             host,
             registry: Arc::new(Registry::with_all()),
             actors: Mutex::new(BTreeMap::new()),
+            closed: AtomicBool::new(false),
         }
     }
 
@@ -111,8 +117,10 @@ impl Agent {
             if let Some(p) = schema.get_mut("properties").and_then(Value::as_object_mut) {
                 p.insert("actor".to_owned(), actor_arg.clone());
             }
-            if let Some(r) = schema.get_mut("required").and_then(Value::as_array_mut) {
-                r.insert(0, json!("actor"));
+            // a verb without required arguments has no `required` list: the actor is required in every verb tool
+            match schema.get_mut("required").and_then(Value::as_array_mut) {
+                Some(r) => r.insert(0, json!("actor")),
+                None => schema["required"] = json!(["actor"]),
             }
             let names = v
                 .args
@@ -163,10 +171,20 @@ impl Agent {
     }
 
     /// Every actor leaves (the server is stopping, or a test ends).
+    ///
+    /// Closes the agent first (a spawn in flight or on another connection leaves again at once), then asks every
+    /// actor to leave and only then waits: at most [`LEAVE_ALL_WAIT`] for all together, not per actor.
     pub fn leave_all(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         let all: Vec<_> = std::mem::take(&mut *self.actors.lock())
             .into_values()
             .collect();
+        let waits: Vec<_> = all.iter().filter_map(|t| t.begin_leave()).collect();
+        let deadline = Instant::now() + LEAVE_ALL_WAIT;
+        for rx in waits {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let _ = rx.recv_timeout(left);
+        }
         drop(all);
     }
 
@@ -225,10 +243,17 @@ impl Agent {
         let Some(name) = args.get("name").and_then(Value::as_str) else {
             return ToolResult::err("argument name (the new character's name) is missing");
         };
-        if let Some(t) = self.actors.lock().get(name)
-            && t.alive()
+        if self.closed.load(Ordering::SeqCst) {
+            return ToolResult::err("the server is stopping: no new actors");
+        }
+        // names are matched without case everywhere (`actor()`), so here too
+        if let Some((k, _)) = self
+            .actors
+            .lock()
+            .iter()
+            .find(|(k, t)| k.eq_ignore_ascii_case(name) && t.alive())
         {
-            return ToolResult::err(format!("{name} is already an actor of this agent"));
+            return ToolResult::err(format!("{k} is already an actor of this agent"));
         }
         let t = match ActorThread::spawn(
             Arc::clone(&self.host),
@@ -248,6 +273,12 @@ impl Agent {
         self.actors
             .lock()
             .insert(ident.name.clone(), Arc::clone(&t));
+        // closed while this spawn was joining: take it out again (leave_all has already run)
+        if self.closed.load(Ordering::SeqCst) {
+            self.actors.lock().remove(&ident.name);
+            let _ = t.leave(Duration::from_secs(2));
+            return ToolResult::err("the server is stopping: no new actors");
+        }
         let mut steps = Vec::new();
         let at = json!({"actor": ident.name});
         if let Some(p) = args.get("preset").and_then(Value::as_str) {
@@ -306,8 +337,12 @@ impl Agent {
             Ok(t) => t,
             Err(e) => return e,
         };
-        self.actors.lock().remove(&t.ident.name);
+        // answered first, removed after: a leave queued behind a long verb that times out keeps the actor listed
+        // (and addressable) until it really left
         let (value, is_error) = t.leave(CALL_TIMEOUT);
+        if !is_error || !t.alive() {
+            self.actors.lock().remove(&t.ident.name);
+        }
         ToolResult { value, is_error }
     }
 }

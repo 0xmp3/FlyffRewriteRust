@@ -1710,6 +1710,7 @@ name = "ours-agent"
 version = "0.0.0-dev"
 dependencies = [
  "flume",
+ "flyff-server",
  "ours-actor",
  "ours-testkit",
  "parking_lot",

@@ -73,6 +73,15 @@ impl Config {
         let Some(sec) = table.get("agent") else {
             return (Self::default(), None);
         };
+        if !sec.is_table() {
+            return (
+                Self::default(),
+                Some(format!(
+                    "[agent] in {} is not a section ({sec}); agent off",
+                    path.display()
+                )),
+            );
+        }
         let mut c = Self::default();
         let mut warn = None;
         match sec.get("on") {
@@ -119,6 +128,9 @@ mod tests {
                 port: 8123
             }
         );
+        w("agent = 5\n");
+        let (c, warn) = Config::read(dir.path());
+        assert!(!c.on && warn.is_some());
         w("[agent]\non = \"yes\"\n");
         let (c, warn) = Config::read(dir.path());
         assert!(!c.on && warn.is_some());

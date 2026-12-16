@@ -93,6 +93,15 @@ impl ActorThread {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
     }
 
+    /// Asks the thread to leave without waiting; the receiver gets the answer (`None` if the thread has ended).
+    pub fn begin_leave(&self) -> Option<flume::Receiver<Answer>> {
+        if self.left.swap(true, Ordering::Relaxed) {
+            return None;
+        }
+        let (reply, rx) = flume::bounded(1);
+        self.tx.send(Cmd::Leave { reply }).ok().map(|()| rx)
+    }
+
     /// Takes the actor out of the world and ends its thread.
     pub fn leave(&self, timeout: Duration) -> Answer {
         let a = self.ask(|reply| Cmd::Leave { reply }, timeout);

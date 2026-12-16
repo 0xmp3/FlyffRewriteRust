@@ -68,6 +68,14 @@ fn tools_two_actors_a_party_by_name() {
         invite["inputSchema"]["required"],
         json!(["actor", "character"])
     );
+    // every verb is a tool (world.observe as `observe`), plus actor_spawn / list / leave
+    assert_eq!(
+        tools.len(),
+        ours_actor::Registry::with_all().verbs().count() + 3
+    );
+    // a verb without arguments still requires its actor
+    let leave = tools.iter().find(|t| t["name"] == "party_leave").unwrap();
+    assert_eq!(leave["inputSchema"]["required"], json!(["actor"]));
 
     // two actors; the second stands next to the first (in the field: the preset)
     let a = ok(
@@ -110,6 +118,11 @@ fn tools_two_actors_a_party_by_name() {
     eprintln!("accept: {}", r["diff"]);
     assert_eq!(r["result"], "joined");
     assert_eq!(r["diff"]["values"][0][0], "party", "{r:#}");
+    // that invite is used: a second accept without a leader finds no open invite
+    assert!(
+        err(&agent, "party_accept", json!({"actor": "ToolMate"}))
+            .contains("no party invite received"),
+    );
 
     // observe: in a party, the other actor near
     let o = ok(&agent, "observe", json!({"actor": "ToolLead", "near": 5}));
@@ -120,8 +133,8 @@ fn tools_two_actors_a_party_by_name() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|n| n["name"] == "ToolMate"),
-        "{o:#}"
+            .any(|n| n["name"] == "ToolMate" && n["character_id"] == b["character_id"]),
+        "observe lists ToolMate with its character id: {o:#}"
     );
 
     // leave: gone from the list and from the world
@@ -136,6 +149,29 @@ fn tools_two_actors_a_party_by_name() {
         )
         .contains("no online player named")
     );
+
+    // an actor whose session the SERVER ends (a GM /out) ends its own thread on its next idle drain (100 ms)
+    ok(
+        &agent,
+        "actor_spawn",
+        json!({"name": "ToolOut", "near": "ToolLead"}),
+    );
+    ok(
+        &agent,
+        "gm_line",
+        json!({"actor": "ToolLead", "line": "/out ToolOut"}),
+    );
+    let gone = (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let l = ok(&agent, "actor_list", json!({}));
+        l["actors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["actor"] == "ToolOut" && x["in_world"] == false)
+    });
+    assert!(gone, "ToolOut's thread did not end after the kick");
+    assert!(err(&agent, "observe", json!({"actor": "ToolOut"})).contains("has left"));
 }
 
 /// A minimal HTTP/1.1 client: one request, the status and the body.
@@ -258,11 +294,56 @@ fn mcp_over_http() {
     assert!(out.starts_with("HTTP/1.1 403"), "{out}");
     assert_eq!(request(addr, "GET", &h, "").0, 405);
 
-    drop(mcp);
-    // the actor left with the server: a fresh agent finds nobody named HttpOne online
+    // raw requests: framing this server cannot follow is refused (and closed), loopback origins pass
+    let raw = |head: &str, body: &str| {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.write_all(format!("{head}\r\n\r\n{body}").as_bytes())
+            .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let out = raw(
+        &format!("POST /mcp HTTP/1.1\r\nHost: {h}\r\nTransfer-Encoding: chunked"),
+        "0\r\n\r\n",
+    );
+    assert!(out.starts_with("HTTP/1.1 501"), "chunked: {out}");
+    let out = raw(
+        &format!("POST /mcp HTTP/1.1\r\nHost: {h}\r\nContent-Length: 2000000"),
+        "",
+    );
+    assert!(out.starts_with("HTTP/1.1 413"), "too large: {out}");
+    for origin in ["http://[::1]", "http://localhost:5173", "http://127.0.0.1"] {
+        let out = raw(
+            &format!(
+                "POST /mcp HTTP/1.1\r\nHost: {h}\r\nOrigin: {origin}\r\nContent-Length: {}\r\nConnection: close",
+                ping.len()
+            ),
+            &ping,
+        );
+        assert!(out.starts_with("HTTP/1.1 200"), "{origin}: {out}");
+    }
+    // HTTP/1.0 without keep-alive: answered, then closed (read_to_string returns)
+    let out = raw(
+        &format!(
+            "POST /mcp HTTP/1.0\r\nHost: {h}\r\nContent-Length: {}",
+            ping.len()
+        ),
+        &ping,
+    );
+    assert!(out.starts_with("HTTP/1.1 200"), "1.0: {out}");
+
+    // a second agent: HttpOne is online and reachable now ...
     let host: Arc<dyn Host + Send + Sync> = server.clone();
     let check = Agent::new(host);
     ok(&check, "actor_spawn", json!({"name": "HttpCheck"}));
+    ok(
+        &check,
+        "travel_player",
+        json!({"actor": "HttpCheck", "player": "HttpOne"}),
+    );
+    // ... and gone once the MCP server is dropped (its actors leave with it)
+    drop(mcp);
     let e = err(
         &check,
         "travel_player",
