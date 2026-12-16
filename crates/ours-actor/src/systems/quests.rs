@@ -41,6 +41,10 @@ struct Run {
     stand_ins: Vec<String>,
     steps: Vec<String>,
     gm_items: bool,
+    /// Quest drops proven from real kills (`RunOptions::real_drops`).
+    drops_proven: Vec<Value>,
+    /// Quest drops the runner could not hunt (a method problem; the items came by `/ci`).
+    drops_unproven: Vec<Value>,
 }
 
 /// What the runner does not do yet: a reason to skip, or `None` (no game time: the batches leave these out).
@@ -207,13 +211,7 @@ fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<(String, usize, u32)> {
 /// Puts `num` of item `id` into the bag with `/ci` and checks it is there: `/ci` caps a stack at the item's
 /// `pack_max` (so more stacks are created) and creates nothing in a full bag, both silently.
 fn give(a: &mut Actor<'_>, id: u32, num: i32) -> Result<(), Failure> {
-    let held = |a: &Actor<'_>| -> i64 {
-        crate::systems::items::held(a)
-            .iter()
-            .filter(|h| h.item_id == id && !h.worn)
-            .map(|h| i64::from(h.num))
-            .sum()
-    };
+    let held = |a: &Actor<'_>| held_count(a, id);
     let item = define_of(a, "II_", id);
     let pack = a.host().data().item(id).map_or(1, |i| i.pack_max.max(1));
     let target = held(a) + i64::from(num);
@@ -235,6 +233,105 @@ fn give(a: &mut Actor<'_>, id: u32, num: i32) -> Result<(), Failure> {
     Err(a.failure("quest.run", format!("setup: {item} x{num} not reached")))
 }
 
+/// How many of item `id` the bag holds (not worn).
+fn held_count(a: &Actor<'_>, id: u32) -> i64 {
+    crate::systems::items::held(a)
+        .iter()
+        .filter(|h| h.item_id == id && !h.worn)
+        .map(|h| i64::from(h.num))
+        .sum()
+}
+
+/// Kills per round while waiting for a real quest drop, and the most kills before giving up.
+const DROP_ROUND: u32 = 10;
+/// See [`DROP_ROUND`]: at 300 kills a drop of 1 % still comes with a chance of 95 %.
+pub const MAX_DROP_KILLS: u32 = 300;
+
+/// Proves quest drop `d` of item `id` from real kills: kills its monster (spawned at the actor, one-hit) in rounds
+/// until the item reaches the bag (upstream `quest/drops.rs`: straight into the killer's bag, only while the quest is
+/// at exactly the entry's state; not scaled by the drop rate). Answers `Ok(Ok(kills))`, `Ok(Err(why))` when the runner
+/// could not hunt the monster at all (a method problem, not the quest's: the caller notes it and falls back), or a
+/// failure when the kills came and the drop did not (the chance and the quest's state in the reason).
+fn prove_drop(
+    a: &mut Actor<'_>,
+    q: u32,
+    id: u32,
+    d: &flyff_data::quest::QuestItemDef,
+) -> Result<Result<u32, String>, Failure> {
+    let mover = define_of(a, "MI_", d.mover);
+    let item = define_of(a, "II_", id);
+    let before = held_count(a, id);
+    let mut kills = 0;
+    while kills < MAX_DROP_KILLS {
+        if let Err(f) = combat::hunt(a, &mover, DROP_ROUND) {
+            return Ok(Err(format!("could not hunt {mover}: {}", f.why)));
+        }
+        kills += DROP_ROUND;
+        a.wait_ticks(1)?;
+        if held_count(a, id) > before {
+            return Ok(Ok(kills));
+        }
+    }
+    let st = state(a, q)?;
+    Err(a.failure(
+        "quest.run",
+        format!(
+            "no real drop of {item} in {kills} kills of {mover} (chance {:.2} % a kill; the drop needs the quest at \
+             state {}, it is at {st:?})",
+            f64::from(d.prob) / 3e7,
+            d.state
+        ),
+    ))
+}
+
+/// Teleports next to a live monster `mover` (the server's search, nearest in the actor's world first) and waits
+/// for the world change; `Some(stand-in text)`, or `None` when none lives anywhere (the caller hunts where it is).
+fn to_habitat(a: &mut Actor<'_>, mover: u32) -> Result<Option<String>, Failure> {
+    let Some(name) = a.host().data().mover(mover).map(|m| m.name.clone()) else {
+        return Ok(None);
+    };
+    let me = a.detail()?;
+    let hits = a.find(&name)?;
+    let Some(h) = hits
+        .iter()
+        .filter(|h| h.kind == flyff_game::admin::map::EntityKind::Monster && h.prop == mover)
+        .min_by(|x, y| {
+            let d = |h: &&flyff_game::admin::queries::world::FindHit| {
+                (
+                    u8::from(h.world != me.world),
+                    (h.x - me.x).hypot(h.z - me.z),
+                )
+            };
+            d(x).partial_cmp(&d(y)).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .cloned()
+    else {
+        return Ok(None);
+    };
+    gm::line(a, &format!("/teleport {} {} {}", h.world, h.x, h.z))?;
+    for _ in 0..60 {
+        if a.detail()?.world == h.world {
+            break;
+        }
+        a.tick()?;
+    }
+    a.wait_ticks(3)?;
+    Ok(Some(format!(
+        "teleported to a live {} ({}, {} in world {})",
+        define_of(a, "MI_", mover),
+        h.x.round(),
+        h.z.round(),
+        h.world
+    )))
+}
+
+/// How a run gets what the quest needs beyond setup: [`Default`] is the fast sweep (end items by `/ci`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RunOptions {
+    /// Quest drops proven from real kills (the first one; the rest by `/ci`): the `quest-items` mode.
+    pub real_drops: bool,
+}
+
 /// A define's name for id `id` with `prefix` (`MI_`, `II_`, `QUEST_`), or the number.
 fn define_of(a: &Actor<'_>, prefix: &str, id: u32) -> String {
     i32::try_from(id)
@@ -252,10 +349,15 @@ fn define_of(a: &Actor<'_>, prefix: &str, id: u32) -> String {
 /// Plays quest `q` on actor `a` (a fresh actor is best: its level, job and book are set up here) and answers the
 /// verdict. Never a `Failure`: a broken step is a `fail` verdict that says which step and why.
 pub fn run(a: &mut Actor<'_>, q: u32) -> Value {
+    run_with(a, q, RunOptions::default())
+}
+
+/// [`run`] with options (`RunOptions::real_drops`: quest drops from real kills).
+pub fn run_with(a: &mut Actor<'_>, q: u32, opts: RunOptions) -> Value {
     let t0 = Instant::now();
     let tick0 = a.now();
     let mut r = Run::default();
-    let res = run_inner(a, q, &mut r);
+    let res = run_inner(a, q, &mut r, opts);
     let data = a.host().data();
     let title = data
         .quests
@@ -276,6 +378,8 @@ pub fn run(a: &mut Actor<'_>, q: u32) -> Value {
         "verdict": verdict,
         "stand_ins": r.stand_ins,
         "steps": r.steps,
+        "drops_proven": r.drops_proven,
+        "drops_unproven": r.drops_unproven,
         "ticks": a.now().saturating_sub(tick0),
         "ms": t0.elapsed().as_millis(),
     });
@@ -286,7 +390,12 @@ pub fn run(a: &mut Actor<'_>, q: u32) -> Value {
 }
 
 /// The run's steps; `Ok(Some(reason))` = skipped, `Err` = failed.
-fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, Failure> {
+fn run_inner(
+    a: &mut Actor<'_>,
+    q: u32,
+    r: &mut Run,
+    opts: RunOptions,
+) -> Result<Option<String>, Failure> {
     let data = a.host().data();
     let Some(p) = data.quests.quests.get(q).cloned() else {
         return Ok(Some(format!("no quest {q} in the data")));
@@ -322,6 +431,10 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
     // one-hit kills: the kills still count on the server; the fight is not under test
     gm::line(a, "/ok")?;
     r.stand_ins.push("/ok one-hit kills".to_owned());
+    // undying: a hunt in a monster's own field stands among live aggressive monsters (a dead actor's swings never
+    // land); `/ud` sets MATCHLESS (no toggle)
+    gm::line(a, "/ud")?;
+    r.stand_ins.push("/ud undying".to_owned());
     // earlier quests by the condition's type (upstream `quest/predicates.rs` B1, retail's): 0 active or completed,
     // 1 completed (and not active), 2 active and NOT completed (a scenario's sub-quests need their head running)
     let must_end = p.begin_cond_previous_quest_type == 1;
@@ -412,18 +525,58 @@ fn run_inner(a: &mut Actor<'_>, q: u32, r: &mut Run) -> Result<Option<String>, F
     }
     for it in p.end_cond_item.iter().filter(|i| i.item != 0 && i.num > 0) {
         let item = define_of(a, "II_", it.item);
-        let dropped = p.quest_items.iter().any(|d| d.item == it.item);
-        give(a, it.item, it.num)?;
-        r.stand_ins.push(format!(
-            "end item {item} x{} by /ci{}",
-            it.num,
-            if dropped {
-                " (a quest drop: no real drop proven)"
-            } else {
-                ""
+        let drops: Vec<_> = p
+            .quest_items
+            .iter()
+            .filter(|d| d.item == it.item)
+            .copied()
+            .collect();
+        let drop = drops.first().copied();
+        let mut have = 0;
+        if opts.real_drops && !drops.is_empty() {
+            // where its monster lives, as a player would hunt it (the giver's spot may be a peace zone, or a
+            // place `/cn` does not spawn): the first of the drop's monsters that lives somewhere
+            let mut chosen = drops[0];
+            for d in &drops {
+                if let Some(went) = to_habitat(a, d.mover)? {
+                    r.stand_ins.push(went);
+                    chosen = *d;
+                    break;
+                }
             }
-        ));
-        r.gm_items = true;
+            let mover = define_of(a, "MI_", chosen.mover);
+            match prove_drop(a, q, it.item, &chosen)? {
+                Ok(kills) => {
+                    have = held_count(a, it.item);
+                    r.steps.push(format!(
+                        "{item}: first real drop after {kills} kills of {mover} ({have} held)"
+                    ));
+                    r.drops_proven.push(
+                        json!({"item": item, "monster": mover, "kills": kills, "held": have}),
+                    );
+                }
+                Err(why) => {
+                    r.steps
+                        .push(format!("{item}: drop not provable here: {why}"));
+                    r.drops_unproven
+                        .push(json!({"item": item, "monster": mover, "why": why}));
+                }
+            }
+        }
+        let rest = i64::from(it.num) - have;
+        if rest > 0 {
+            give(a, it.item, i32::try_from(rest).unwrap_or(i32::MAX))?;
+            r.stand_ins.push(format!(
+                "end item {item} x{rest} by /ci{}",
+                match (&drop, opts.real_drops, have > 0) {
+                    (Some(_), true, true) => " (the rest, after a real drop)",
+                    (Some(_), true, false) => " (a quest drop: its monster could not be hunted)",
+                    (Some(_), false, _) => " (a quest drop: no real drop proven)",
+                    (None, _, _) => "",
+                }
+            ));
+            r.gm_items = true;
+        }
     }
     if let Some(patrol) = &p.end_cond_patrol {
         let [l, t, rgt, b] = patrol.rect;

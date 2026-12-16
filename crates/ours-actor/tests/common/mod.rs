@@ -3,6 +3,8 @@
 
 #![allow(dead_code, clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
+pub mod batch;
+
 use ours_actor::Failure;
 use ours_testkit::{TestServer, TestServerOptions, resource_vs19_from_env};
 
