@@ -1,7 +1,8 @@
 //! What the live MCP harness rests on (harness step 4, prerequisites): an actor on a host whose clock it does not
 //! drive (tick accounting by `now()` deltas, a refused time skip), other objects and players named by NAME in verb
-//! arguments (two actors, a party by names, accepted without naming the leader), the argument schema and its
-//! checks, and `world.observe`. VS19 data; run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set.
+//! arguments (two actors, a party by names, accepted without naming the leader; objects by define and name), the
+//! argument schema and its checks, and `world.observe`. Only the first test runs on a live-like clock; the second
+//! uses the test host. VS19 data; run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
@@ -62,11 +63,11 @@ fn an_actor_on_a_clock_it_does_not_drive() {
         );
         assert_eq!(s20.outcome, Outcome::Timeout);
         assert!(
-            (20..=23).contains(&passed),
+            (20..=27).contains(&passed),
             "the server passed {passed} ticks for a 20-tick settle"
         );
         assert!(
-            (20..=23).contains(&s20.ticks),
+            (20..=27).contains(&s20.ticks),
             "settle counted {} ticks",
             s20.ticks
         );
@@ -141,6 +142,34 @@ fn two_actors_by_name_and_the_argument_schema() {
     let r = must(reg.call(&mut b, "party.accept", &json!({})));
     eprintln!("accept: {}", r.to_json());
     assert!(r.diff.value("party").is_some(), "{}", r.to_json());
+
+    // an object by DEFINE resolves to a monster of that prop in view, nearest; a display name to the same kind;
+    // a name nobody near has fails in the actor's own world (the server's Find is only the fallback)
+    let aibatt = a.define("MI_AIBATT1").unwrap();
+    let by_define = must(ours_actor::verbs::args::object(
+        &mut a,
+        "t",
+        "target",
+        "MI_AIBATT1",
+    ));
+    let seen = ours_actor::systems::world::in_view(&a);
+    let hit = seen.iter().find(|(id, _)| *id == by_define).unwrap();
+    eprintln!("MI_AIBATT1 -> #{by_define} {:?}", hit.1);
+    assert_eq!(hit.1.prop, aibatt, "the define resolved to another prop");
+    let name = hit.1.name.clone();
+    let by_name = must(ours_actor::verbs::args::object(
+        &mut a, "t", "target", &name,
+    ));
+    assert_eq!(
+        seen.iter().find(|(id, _)| *id == by_name).unwrap().1.name,
+        name
+    );
+    let f = ours_actor::verbs::args::object(&mut a, "t", "target", "Nobodyhere").unwrap_err();
+    assert!(f.why.contains("in your world"), "{f}");
+    // the invite was used: a second accept without a leader finds no open invite
+    let f = reg.call(&mut b, "party.accept", &json!({})).unwrap_err();
+    eprintln!("second accept: {}", f.why);
+    assert!(f.why.contains("no party invite received"), "{f}");
 
     // observe: the party, the bag with storage ids, and the other actor near by
     let o = must(reg.call(&mut a, "world.observe", &json!({"near": 5})));

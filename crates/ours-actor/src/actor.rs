@@ -372,6 +372,17 @@ impl<'h> Actor<'h> {
         let start = self.now();
         let mut last_mine = start;
         loop {
+            // the ring dropped events of this settle (more than `EventLog::KEEP` since the mark): say so, never
+            // judge on half a window
+            if mark < self.log.lost_before() {
+                return Err(self.failure(
+                    "settle",
+                    format!(
+                        "the event log dropped events since mark {mark} (kept from {}): the settle ran too long",
+                        self.log.lost_before()
+                    ),
+                ));
+            }
             let before = self.log.len();
             self.tick()?;
             let now = self.now();

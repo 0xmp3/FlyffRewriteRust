@@ -225,7 +225,7 @@ pub fn register(r: &mut Registry) {
         args: const {
             &[
                 Arg::req("target", Kind::Target, "object id, or a name (the nearest)"),
-                Arg::opt("range", Kind::Num, "stop distance (default 1)"),
+                Arg::opt("range", Kind::Real, "stop distance (default 1)"),
             ]
         },
         run: verb_follow,

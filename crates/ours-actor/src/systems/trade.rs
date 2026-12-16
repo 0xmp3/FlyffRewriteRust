@@ -188,10 +188,22 @@ fn verb_accept(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
     let r = if v.get("requester").is_some_and(|x| !x.is_null()) {
         args::target(a, v, "trade.accept", "requester")?
     } else {
+        // only a request still open: none once a trade opened or a request was cancelled after it, none older
+        // than the request's life (`gameplay.invite_ttl_s`)
+        let oldest = a
+            .now()
+            .saturating_sub(crate::systems::party::INVITE_TTL_TICKS);
         a.log
             .iter()
             .rev()
-            .find_map(|e| matches!(e.msg, Msg::ConfirmTradeNtf(_)).then_some(e.obj_id))
+            .find_map(|e| match e.msg {
+                Msg::TradeNtf(_) | Msg::TradeCancelNtf(_) | Msg::ConfirmTradeCancelNtf(_) => {
+                    Some(None)
+                }
+                Msg::ConfirmTradeNtf(_) => Some((e.tick >= oldest).then_some(e.obj_id)),
+                _ => None,
+            })
+            .flatten()
             .ok_or_else(|| {
                 a.failure(
                     "trade.accept",

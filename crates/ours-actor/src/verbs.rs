@@ -114,7 +114,12 @@ impl Verb {
                 required.push(json!(a.name));
             }
         }
-        json!({"type": "object", "properties": props, "required": required})
+        // an empty `required` is left out (valid either way; some schema checkers dislike the empty list)
+        if required.is_empty() {
+            json!({"type": "object", "properties": props})
+        } else {
+            json!({"type": "object", "properties": props, "required": required})
+        }
     }
 
     /// Checks `v` against the arguments: an object, every required one there with the right kind, no unknown
@@ -263,7 +268,7 @@ pub mod args {
                 .ok_or_else(|| a.failure(verb, format!("argument {key}: {n} is not an object id"))),
             Some(Value::String(s)) => {
                 let s = s.clone();
-                nearest(a, verb, key, &s, false).map(|h| h.obj_id)
+                object(a, verb, key, &s)
             }
             _ => Err(a.failure(
                 verb,
@@ -291,6 +296,70 @@ pub mod args {
                 verb,
                 format!("argument {key} (a character id or a name) is missing"),
             )),
+        }
+    }
+
+    /// The object named `name` nearest the actor. First what the actor SEES (its own world and layer, no cap):
+    /// a define (`MI_AIBATT1`, `II_...`) matches by prop / item id, else the display name or the NPC key, exact
+    /// before partial (case ignored). Only when nothing in view matches: the server's `Find`, kept to the actor's
+    /// world and layer (it stops at 50 hits, players first, so it is the fallback, not the source). Not found: the
+    /// error lists what is near.
+    pub fn object(a: &mut Actor<'_>, verb: &str, key: &str, name: &str) -> Result<u32, Failure> {
+        use crate::systems::world::{Seen, in_view};
+        let me = a.detail()?;
+        let looks_define = name.len() > 3
+            && name.as_bytes()[2] == b'_'
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        let prop = looks_define
+            .then(|| a.host().data().defines.value_u32(name))
+            .flatten();
+        let lower = name.to_lowercase();
+        let dist = |s: &Seen| (s.x - me.x).powi(2) + (s.z - me.z).powi(2);
+        let view: Vec<(u32, Seen)> = in_view(a);
+        let pick = |want: &dyn Fn(&Seen) -> bool| {
+            view.iter()
+                .filter(|(_, s)| want(s))
+                .min_by(|x, y| dist(&x.1).total_cmp(&dist(&y.1)))
+                .map(|(id, _)| *id)
+        };
+        let found = match prop {
+            Some(p) => pick(&|s: &Seen| s.kind != "player" && s.prop == p),
+            None => pick(&|s: &Seen| {
+                s.name.eq_ignore_ascii_case(name) || s.key.eq_ignore_ascii_case(name)
+            })
+            .or_else(|| pick(&|s: &Seen| s.name.to_lowercase().contains(&lower))),
+        };
+        if let Some(id) = found {
+            return Ok(id);
+        }
+        // not in view: the server's Find, in the actor's world and layer only
+        let hits: Vec<FindHit> = a
+            .find(name)?
+            .into_iter()
+            .filter(|h| h.obj_id != a.obj_id && h.world == me.world && h.layer == me.layer)
+            .collect();
+        let fdist = |h: &FindHit| (h.x - me.x).powi(2) + (h.z - me.z).powi(2);
+        let best = hits
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case(name))
+            .min_by(|x, y| fdist(x).total_cmp(&fdist(y)))
+            .or_else(|| hits.iter().min_by(|x, y| fdist(x).total_cmp(&fdist(y))));
+        match best {
+            Some(h) => Ok(h.obj_id),
+            None => {
+                let near = crate::systems::world::near_names(a, (me.x, me.z), 12).join(", ");
+                let what = if prop.is_some() {
+                    "in view (by define)"
+                } else {
+                    "in your world"
+                };
+                Err(a.failure(
+                    verb,
+                    format!("argument {key}: no object named {name:?} {what}; near you: {near}"),
+                ))
+            }
         }
     }
 

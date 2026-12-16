@@ -18,6 +18,10 @@ pub struct Seen {
     pub name: String,
     /// The NPC's `character.inc` key, empty otherwise.
     pub key: String,
+    /// The mover's prop id (NPCs, monsters) or the item id; 0 for players.
+    pub prop: u32,
+    /// A player's character id (what `Kind::Character` arguments take as a number); 0 otherwise.
+    pub character_id: u32,
     /// Where it was when it came into view (movers move: a hint, not a live position).
     pub x: f32,
     /// See `x`.
@@ -41,6 +45,8 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &Event) {
                     .map(|p| p.name.clone())
                     .unwrap_or_default(),
                 key: String::new(),
+                prop: 0,
+                character_id: s.player.as_ref().map_or(0, |p| p.id_player),
                 x: p.map_or(0.0, |p| p.x),
                 z: p.map_or(0.0, |p| p.z),
             }
@@ -63,6 +69,8 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &Event) {
                     .as_ref()
                     .map(|n| n.character_key.clone())
                     .unwrap_or_default(),
+                prop,
+                character_id: 0,
                 x: p.map_or(0.0, |p| p.x),
                 z: p.map_or(0.0, |p| p.z),
             }
@@ -80,6 +88,8 @@ pub(crate) fn fold(a: &mut Actor<'_>, e: &Event) {
                 kind: "item",
                 name,
                 key: String::new(),
+                prop: id,
+                character_id: 0,
                 x: p.map_or(0.0, |p| p.x),
                 z: p.map_or(0.0, |p| p.z),
             }
@@ -155,7 +165,7 @@ pub fn observe(a: &mut Actor<'_>, near_n: usize) -> Result<Value, Failure> {
     let near: Vec<Value> = near(a, pos, near_n)
         .into_iter()
         .map(|(id, s, dist)| {
-            json!({"obj_id": id, "kind": s.kind, "name": s.name, "key": s.key, "x": s.x, "z": s.z, "dist": (dist * 10.0).round() / 10.0})
+            json!({"obj_id": id, "kind": s.kind, "name": s.name, "key": s.key, "prop": s.prop, "character_id": s.character_id, "x": s.x, "z": s.z, "dist": (dist * 10.0).round() / 10.0})
         })
         .collect();
     Ok(json!({

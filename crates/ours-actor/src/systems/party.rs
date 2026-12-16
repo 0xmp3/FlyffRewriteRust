@@ -111,12 +111,24 @@ pub fn leave(a: &mut Actor<'_>) -> Result<Report, Failure> {
 }
 
 /// The leader (character id) of the last party invite the actor received (`PartyRequest`).
+/// Only an invite still OPEN counts: none once a later `PartyMember` changed our party (accepted, joined elsewhere,
+/// left), and none older than the invite's life (`gameplay.invite_ttl_s`, 60 s by default: [`INVITE_TTL_TICKS`]).
 pub fn last_invite(a: &Actor<'_>) -> Option<u32> {
-    a.log.iter().rev().find_map(|e| match &e.msg {
-        Msg::PartyRequest(r) => Some(r.leader_id),
-        _ => None,
-    })
+    let me = a.character.0;
+    let oldest = a.now().saturating_sub(INVITE_TTL_TICKS);
+    for e in a.log.iter().rev() {
+        match &e.msg {
+            Msg::PartyMember(p) if p.changed == me => return None,
+            Msg::PartyRequest(r) if e.tick >= oldest => return Some(r.leader_id),
+            Msg::PartyRequest(_) => return None,
+            _ => {}
+        }
+    }
+    None
 }
+
+/// An invite's life in ticks (`gameplay.invite_ttl_s` = 60 s by default, 15 ticks a second; party and trade).
+pub const INVITE_TTL_TICKS: u64 = 60 * 15;
 
 fn verb_invite(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
     let m = args::character(a, v, "party.invite", "character")?;
