@@ -30,6 +30,7 @@ pub mod world;
 pub fn observe(a: &mut Actor<'_>, e: &Event) {
     items::observe(a, e);
     combat::observe(a, e);
+    stats::observe(a, e);
     world::fold(a, e);
     // after the view: a speaker who spawned in the same batch is named
     chat::fold(a, e);

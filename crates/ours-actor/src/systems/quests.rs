@@ -8,13 +8,19 @@
 //!
 //! Verdicts: `pass` (no stand-in beyond setup and travel), `pass-with-gm` (items given), `fail` (a reason and the
 //! step), `skipped` (a condition the runner does not do yet: party, guild, pet, disguise, skills, dialogs ...).
+//!
+//! The end is checked for what it PAYS (test plan item 2, [`check_rewards`]): reward and removed items, gold, EXP
+//! (exact, with retail's master / hero half and job-level caps), skill points, PK, teleport, removed quests and the
+//! job change at the end of each job chain, all from the quest data and retail's `__EndQuest`, against the server's
+//! diff of the ender's dialog. A mismatch fails the run; the verdict's `rewards` lists checked / unchecked / extras.
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
-use crate::systems::{combat, gm, npc, travel};
+use crate::systems::{combat, gm, npc, stats, travel};
 use crate::verbs::{Arg, Kind, Registry, Verb, args};
 use flyff_data::quest::QuestProp;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 /// `QS_END`: a finished quest.
@@ -45,6 +51,8 @@ struct Run {
     drops_proven: Vec<Value>,
     /// Quest drops the runner could not hunt (a method problem; the items came by `/ci`).
     drops_unproven: Vec<Value>,
+    /// What the end gave and took, checked against the data ([`check_rewards`]).
+    rewards: Value,
 }
 
 /// Quests verified to be uncompletable in retail V15 too (the server matches retail; not a runner gap): left out of
@@ -391,6 +399,7 @@ pub fn run_with(a: &mut Actor<'_>, q: u32, opts: RunOptions) -> Value {
         "steps": r.steps,
         "drops_proven": r.drops_proven,
         "drops_unproven": r.drops_unproven,
+        "rewards": r.rewards,
         "ticks": a.now().saturating_sub(tick0),
         "ms": t0.elapsed().as_millis(),
     });
@@ -612,6 +621,7 @@ fn run_inner(
     let npc = travel::npc_of(&travel::to_npc(a, &ender)?);
     r.steps.push(format!("ender {ender}"));
     let repeat = p.repeat;
+    let before = Before::take(a)?;
     // a repeat quest leaves the book when it ends: that is its completion here
     let rep = match npc::quest(a, npc, q, |s| s == Some(QS_END) || (repeat && s.is_none())) {
         Ok(rep) => rep,
@@ -645,7 +655,347 @@ fn run_inner(
             ""
         }
     ));
+    // what the end paid: the data's rewards and removals against the server's diff of the ender's dialog
+    let c = check_rewards(a, &p, &before, &rep)?;
+    let bad = c.mismatches.clone();
+    r.rewards = c.to_json();
+    if !bad.is_empty() {
+        return Err(a.failure("quest.run", format!("rewards: {}", bad.join("; "))));
+    }
     Ok(None)
+}
+
+// ---- the rewards ------------------------------------------------------------------------------------------------
+
+/// The actor just before the ender's dialog: what the reward rules read (sex, job, items owned) and the EXACT EXP
+/// (`stats::progress`; the admin detail has only a permille).
+struct Before {
+    prog: stats::Progress,
+    job: i32,
+    items: BTreeMap<u32, i64>,
+    gold: i64,
+}
+
+impl Before {
+    fn take(a: &mut Actor<'_>) -> Result<Before, Failure> {
+        let s = a.snapshot()?;
+        let gold = s
+            .values()
+            .iter()
+            .find(|(k, _)| *k == "gold")
+            .map_or(0, |(_, v)| *v);
+        Ok(Before {
+            prog: stats::progress(a),
+            job: i32::try_from(s.detail.job).unwrap_or(-1),
+            items: s.items(),
+            gold,
+        })
+    }
+}
+
+/// The reward check of one end ([`check_rewards`]).
+#[derive(Default)]
+struct RewardCheck {
+    /// What was checked and matched (one line each).
+    checked: Vec<String>,
+    /// What the data asks for and the end did not do (the run fails).
+    mismatches: Vec<String>,
+    /// What the data asks for and the runner cannot see here (with why).
+    unchecked: Vec<String>,
+    /// Changes the quest table does not explain (the NPC script's own: a job change, script items): sorted by hand.
+    extras: Vec<String>,
+}
+
+impl RewardCheck {
+    fn to_json(&self) -> Value {
+        json!({
+            "checked": self.checked,
+            "mismatches": self.mismatches,
+            "unchecked": self.unchecked,
+            "extras": self.extras,
+        })
+    }
+}
+
+/// The total EXP of `level` + `exp` (the levels below summed from `expCharacter`: `next_exp(l)` is row `l + 1`).
+fn total_exp(data: &flyff_data::GameData, level: u32, exp: i64) -> i64 {
+    (1..level)
+        .map(|l| data.exp.character.get(l as usize + 1).map_or(0, |r| r.exp1))
+        .sum::<i64>()
+        + exp
+}
+
+/// The EXP a grant of `n` really adds (retail `CMover::AddExperience`, `_Common/MoverParam.cpp`, `__VER 15`): a
+/// master or hero gets half (`__ANGEL_EXPERIENCE`, every grant, quest rewards too); a Vagrant at level 15 and a first
+/// job at level 60 gain nothing (the job's cap: `m_nExp1 = 0`). The higher caps (120 / 129) clamp the level instead
+/// and are not reached by the runner's setups.
+fn retail_exp(job_type: u32, level: u32, n: i64) -> i64 {
+    use flyff_common::defs::job::{
+        JTYPE_BASE, JTYPE_EXPERT, JTYPE_HERO, JTYPE_MASTER, MAX_EXP_LEVEL, MAX_JOB_LEVEL,
+    };
+    let n = if job_type == JTYPE_MASTER || job_type == JTYPE_HERO {
+        n / 2
+    } else {
+        n
+    };
+    let capped = (job_type == JTYPE_BASE && level >= MAX_JOB_LEVEL)
+        || (job_type == JTYPE_EXPERT && level >= MAX_JOB_LEVEL + MAX_EXP_LEVEL);
+    if capped { 0 } else { n }
+}
+
+/// Whether a reward entry applies: retail `__EndQuest` (`_Common/ScriptHelper.cpp:259-292`, written from the C++,
+/// not from upstream's `quest/effects.rs`): the sex is -1 or the player's; type 0 = a job (-1 any), type 1 = an item
+/// the player owns (-1 any); and an item index.
+fn applies(
+    e: &flyff_data::quest::QuestPropItem,
+    sex: u32,
+    job: i32,
+    owned: &BTreeMap<u32, i64>,
+) -> bool {
+    let sex_ok = e.sex == -1 || i64::from(e.sex) == i64::from(sex);
+    let who_ok = match e.kind {
+        0 => e.job_or_item == -1 || e.job_or_item == job,
+        1 => {
+            e.job_or_item == -1
+                || u32::try_from(e.job_or_item)
+                    .is_ok_and(|id| owned.get(&id).copied().unwrap_or(0) > 0)
+        }
+        _ => false,
+    };
+    sex_ok && who_ok && e.item != 0
+}
+
+/// What the end of quest `p` must give and take (retail `__EndQuest`, `ScriptHelper.cpp:243-465`, in its order:
+/// reward items, pet level-up, gold, EXP, skill points, PK, teleport, campus points, removed items, removed gold,
+/// removed quests), checked against `rep`, the diff of the ender's dialog. Gold and EXP are rolled in `min..=max`.
+fn check_rewards(
+    a: &mut Actor<'_>,
+    p: &QuestProp,
+    before: &Before,
+    rep: &Report,
+) -> Result<RewardCheck, Failure> {
+    let data = a.host().data();
+    let mut c = RewardCheck::default();
+    let after = a.detail()?;
+    let prog = stats::progress(a);
+    let name = |id: u32| define_of(a, "II_", id);
+
+    // items: rewards then removals, per item id (a removal takes at most what is there)
+    let mut want: BTreeMap<u32, i64> = BTreeMap::new();
+    for e in &p.end_reward_items {
+        if applies(e, before.prog.sex, before.job, &before.items) && data.item(e.item).is_some() {
+            *want.entry(e.item).or_insert(0) += i64::from(e.num);
+        }
+    }
+    for slot in p
+        .end_remove_items
+        .iter()
+        .filter(|s| s.item != 0 && s.num > 0)
+    {
+        let have = before.items.get(&slot.item).copied().unwrap_or(0)
+            + want.get(&slot.item).copied().unwrap_or(0);
+        *want.entry(slot.item).or_insert(0) -= i64::from(slot.num).min(have.max(0));
+    }
+    let mut ids: Vec<u32> = want.keys().copied().collect();
+    ids.extend(rep.diff.items.keys().copied());
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        let w = want.get(&id).copied().unwrap_or(0);
+        let got = rep.diff.items.get(&id).copied().unwrap_or(0);
+        let line = format!("{} {got:+}", name(id));
+        if !want.contains_key(&id) {
+            c.extras
+                .push(format!("item {line} (not in the quest table)"));
+        } else if w == got {
+            c.checked.push(format!("item {line}"));
+        } else {
+            c.mismatches
+                .push(format!("item {} {got:+}, the data says {w:+}", name(id)));
+        }
+    }
+
+    // gold: the roll minus the removal (clamped to what is there)
+    if p.end_reward_gold_min != 0 || p.end_remove_gold != 0 {
+        let (lo, hi) = if p.end_reward_gold_min != 0 {
+            let (a1, b1) = (
+                i64::from(p.end_reward_gold_min),
+                i64::from(p.end_reward_gold_max),
+            );
+            (a1.min(b1), a1.max(b1))
+        } else {
+            (0, 0)
+        };
+        let rem = |gain: i64| i64::from(p.end_remove_gold).max(0).min(before.gold + gain);
+        let got = rep.diff.value("gold").map_or(0, |(x, y)| y - x);
+        let (lo, hi) = (lo - rem(lo), hi - rem(hi));
+        if (lo..=hi).contains(&got) {
+            c.checked.push(format!("gold {got:+}"));
+        } else {
+            c.mismatches
+                .push(format!("gold {got:+}, the data says {lo:+}..={hi:+}"));
+        }
+    }
+
+    // EXP, as totals (a level-up in between keeps it comparable)
+    let levelled = prog.level != before.prog.level;
+    if p.end_reward_exp_min != 0 {
+        let jtype = data
+            .jobs
+            .info
+            .get(usize::try_from(before.job).unwrap_or(usize::MAX))
+            .and_then(Option::as_ref)
+            .map_or(u32::MAX, |j| j.job_type);
+        let rule = |n: i64| retail_exp(jtype, before.prog.level, n);
+        let (lo, hi) = {
+            let (a1, b1) = (
+                i64::from(p.end_reward_exp_min),
+                i64::from(p.end_reward_exp_max),
+            );
+            (rule(a1.min(b1)), rule(a1.max(b1)))
+        };
+        let got = total_exp(&data, prog.level, prog.exp)
+            - total_exp(&data, before.prog.level, before.prog.exp);
+        let lv = if levelled {
+            format!(" (level {} -> {})", before.prog.level, prog.level)
+        } else {
+            String::new()
+        };
+        let ruled = if lo == i64::from(p.end_reward_exp_min.min(p.end_reward_exp_max)) {
+            String::new()
+        } else if lo == 0 {
+            format!(
+                " (the data's {}: none at the job's level cap, retail)",
+                p.end_reward_exp_min
+            )
+        } else {
+            format!(
+                " (the data's {}: halved for master / hero, retail)",
+                p.end_reward_exp_min
+            )
+        };
+        if (lo..=hi).contains(&got) {
+            c.checked.push(format!("exp {got:+}{lv}{ruled}"));
+        } else {
+            c.mismatches
+                .push(format!("exp {got:+}{lv}, the data says {lo}..={hi}"));
+        }
+    }
+
+    // skill points: only comparable without a level-up (a level gives its own points)
+    let sp = prog.skill_point - before.prog.skill_point;
+    if p.end_reward_skill_point != 0 {
+        if levelled {
+            c.unchecked.push(format!(
+                "skill points {sp:+} (the data gives {}; a level-up in between adds its own)",
+                p.end_reward_skill_point
+            ));
+        } else if sp == p.end_reward_skill_point {
+            c.checked.push(format!("skill points {sp:+}"));
+        } else {
+            c.mismatches.push(format!(
+                "skill points {sp:+}, the data says {:+}",
+                p.end_reward_skill_point
+            ));
+        }
+    } else if sp != 0 && !levelled {
+        c.extras
+            .push(format!("skill points {sp:+} (not in the quest table)"));
+    }
+
+    // PK: retail only when min <= max, the value falls by the roll, not below 0
+    if p.end_reward_pk_value_min != 0 || p.end_reward_pk_value_max != 0 {
+        if before.prog.pk_value == 0 {
+            c.unchecked
+                .push("PK value (already 0: nothing to lower)".to_owned());
+        } else if p.end_reward_pk_value_min <= p.end_reward_pk_value_max {
+            let lo = (before.prog.pk_value - p.end_reward_pk_value_max).max(0);
+            let hi = (before.prog.pk_value - p.end_reward_pk_value_min).max(0);
+            if (lo..=hi).contains(&prog.pk_value) {
+                c.checked.push(format!("PK value {}", prog.pk_value));
+            } else {
+                c.mismatches.push(format!(
+                    "PK value {} -> {}, the data says {lo}..={hi}",
+                    before.prog.pk_value, prog.pk_value
+                ));
+            }
+        }
+    }
+
+    // teleport
+    if p.end_reward_teleport != 0 {
+        let [x, _, z] = p.end_reward_teleport_pos;
+        let d = (after.x - x).hypot(after.z - z);
+        if after.world == p.end_reward_teleport && d < 3.0 {
+            c.checked.push(format!(
+                "teleport to world {} ({x}, {z})",
+                p.end_reward_teleport
+            ));
+        } else {
+            c.mismatches.push(format!(
+                "teleport: world {} at ({}, {}), the data says world {} ({x}, {z})",
+                after.world, after.x, after.z, p.end_reward_teleport
+            ));
+        }
+    }
+
+    // other quests removed (done or running)
+    for other in p.end_remove_quests.iter().filter(|q| **q > 0) {
+        let other = *other as u32;
+        if after.quests.iter().any(|s| s.quest == other) {
+            c.mismatches.push(format!(
+                "quest {other} still in the book, the data removes it"
+            ));
+        } else {
+            c.checked.push(format!("quest {other} removed"));
+        }
+    }
+
+    // what the runner cannot see here
+    if p.end_reward_pet_levelup {
+        c.unchecked.push("pet level-up (no pet)".to_owned());
+    }
+    if p.end_reward_tsp != 0 || p.end_remove_tsp != 0 {
+        c.unchecked.push("campus points (no campus)".to_owned());
+    }
+    // the job change: the NPC script's, not the table's. The last quest of each first-job chain (`QUEST_VOC*_TRN3`)
+    // and second-job chain (`QUEST_HERO*_TRN5`) must change the job to one whose `dwJobBase` is the old job
+    let define = define_of(a, "QUEST_", p.id);
+    let chain_end = (define.starts_with("QUEST_VOC") && define.ends_with("_TRN3"))
+        || (define.starts_with("QUEST_HERO") && define.ends_with("_TRN5"));
+    let job_name = |j: i64| {
+        data.jobs
+            .info
+            .get(usize::try_from(j).unwrap_or(usize::MAX))
+            .and_then(Option::as_ref)
+            .map_or_else(|| j.to_string(), |i| i.name.clone())
+    };
+    match rep.diff.value("job") {
+        Some((x, y)) => {
+            let from_old = data
+                .jobs
+                .info
+                .get(usize::try_from(y).unwrap_or(usize::MAX))
+                .and_then(Option::as_ref)
+                .is_some_and(|i| i64::from(i.job_base) == x);
+            let line = format!("job {} -> {} (the NPC script)", job_name(x), job_name(y));
+            if !chain_end {
+                c.extras.push(line);
+            } else if from_old {
+                c.checked.push(line);
+            } else {
+                c.mismatches.push(format!(
+                    "{line}: the new job does not advance from the old one"
+                ));
+            }
+        }
+        None if chain_end => c.mismatches.push(format!(
+            "no job change, the last quest of a job chain changes it (job stays {})",
+            job_name(i64::from(before.job))
+        )),
+        None => {}
+    }
+    Ok(c)
 }
 
 fn verb_run(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {

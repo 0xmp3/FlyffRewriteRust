@@ -9,6 +9,60 @@ use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use serde_json::{Value, json};
 
+/// What the server last told the client about its progress, folded as the messages arrive (`systems::observe`):
+/// the EXACT EXP (the admin detail has only a permille), level, skill points, PK value and sex. From `SpawnSelf`,
+/// `SetExperience` (every EXP / level / skill-point change, `/lv` too) and `PkRelation{PkValue}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// `GetExp1()`: the EXP inside the current level.
+    pub exp: i64,
+    /// The level.
+    pub level: u32,
+    /// The unspent skill points.
+    pub skill_point: i32,
+    /// The PK value.
+    pub pk_value: i32,
+    /// 0 male, 1 female.
+    pub sex: u32,
+}
+
+/// The folded [`Progress`] (default before the actor's own spawn arrived).
+pub fn progress(a: &Actor<'_>) -> Progress {
+    a.ext_ref::<Progress>().copied().unwrap_or_default()
+}
+
+/// Folds one arriving event into [`Progress`] (`systems::observe`).
+pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
+    let me = a.obj_id;
+    let mine = e.obj_id == 0 || e.obj_id == me;
+    match &e.msg {
+        Msg::SpawnSelf(s) if e.obj_id == me => {
+            let p = a.ext::<Progress>();
+            if let Some(pl) = &s.player {
+                p.level = pl.level;
+                p.pk_value = pl.pk_value;
+                p.sex = pl.sex;
+            }
+            if let Some(sf) = &s.self_ {
+                p.exp = sf.exp;
+                p.skill_point = sf.skill_point;
+            }
+        }
+        Msg::SetExperience(x) if mine => {
+            let p = a.ext::<Progress>();
+            p.exp = x.exp;
+            p.level = x.level;
+            p.skill_point = x.skill_point;
+        }
+        Msg::PkRelation(r) if mine => {
+            if let Some(pb::pk_relation::Sub::PkValue(v)) = &r.sub {
+                a.ext::<Progress>().pk_value = v.pk_value;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `IncStatLevel.stat_id` values.
 pub const STR: i32 = 100;
 /// STA.

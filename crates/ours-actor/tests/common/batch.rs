@@ -171,4 +171,28 @@ pub fn shard(s: usize, prefix: &str, opts: quests::RunOptions) {
         summary["server_start_ms"],
         summary["wall_ms"]
     );
+    // the baseline is 0 fails (2026-12-16, rewards checked): a fail is a regression, not a line in the JSON only
+    let failed: Vec<String> = results
+        .iter()
+        .filter(|v| v["verdict"] == "fail")
+        .map(|v| {
+            format!(
+                "{} {}: {}",
+                v["quest"],
+                v["define"].as_str().unwrap_or(""),
+                v["reason"]
+                    .as_str()
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+            )
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "{} quest(s) failed (report {file}):\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
 }
