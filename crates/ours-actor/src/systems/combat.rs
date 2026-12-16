@@ -211,6 +211,65 @@ pub fn use_skill(a: &mut Actor<'_>, skill: &str, target: u32) -> Result<Report, 
     })
 }
 
+/// Casts job skill `skill` (an id) at `target` and reports what came back, a refusal included (no failure for it):
+/// the outcome is `"refused"` (`ClearUseSkill`; the report's `texts` say why), `"hit"` (our `Damage` to the
+/// target), `"target dead"`, or `"cast"` (our `UseSkillNtf` with nothing else within `settle_ticks`: a buff or a
+/// self skill). For sweeps that expect refusals; [`use_skill`] is the plain verb.
+pub fn cast(
+    a: &mut Actor<'_>,
+    skill: u32,
+    target: u32,
+    settle_ticks: u32,
+) -> Result<Report, Failure> {
+    let slots = skill_slots(a);
+    let Some(slot) = slots.iter().position(|&s| s == skill) else {
+        return Err(a.failure(
+            "combat.cast",
+            format!("skill {skill} is not in the job skills {slots:?}"),
+        ));
+    };
+    a.run("combat.cast", move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        let me = a.obj_id;
+        a.send(pb::client_envelope::Msg::UseSkillReq(pb::UseSkillReq {
+            r#type: 0,
+            slot: u32::try_from(slot).unwrap_or(u32::MAX),
+            target,
+            use_type: 0,
+            control: false,
+        }))?;
+        let s = a.settle(mark, settle_ticks, None, |_, ev| {
+            ev.iter().find_map(|e| match &e.msg {
+                Msg::ClearUseSkill(_) if e.obj_id == me || e.obj_id == 0 => {
+                    Some("refused".to_owned())
+                }
+                Msg::Damage(d) if d.attacker == me && e.obj_id == target && target != me => {
+                    Some("hit".to_owned())
+                }
+                Msg::MoverDeath(_) if e.obj_id == target && target != me => {
+                    Some("target dead".to_owned())
+                }
+                _ => None,
+            })
+        })?;
+        let cast = a.log[mark..]
+            .iter()
+            .any(|e| (e.obj_id == me || e.obj_id == 0) && matches!(e.msg, Msg::UseSkillNtf(_)));
+        let outcome = match s.outcome {
+            Outcome::Timeout if cast => Outcome::Done("cast".to_owned()),
+            o => o,
+        };
+        Ok(Settled::new(outcome, s.ticks, start).with(json!({
+            "skill": skill,
+            "slot": slot,
+            "target": target,
+            "cast_seen": cast,
+            "texts": a.texts_since(mark),
+        })))
+    })
+}
+
 /// Dies (GM `/kill <own name>`: the player hits itself) and settles on our `MoverDeath`.
 pub fn die(a: &mut Actor<'_>) -> Result<Report, Failure> {
     let name = a.name.clone();
