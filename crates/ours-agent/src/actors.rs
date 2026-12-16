@@ -46,6 +46,8 @@ pub struct Ident {
     pub character_id: u32,
     /// The account id.
     pub account_id: u32,
+    /// Joined as an existing actor character (saved level, items, quests), not a new one.
+    pub rejoined: bool,
 }
 
 /// The agent's side of an actor thread.
@@ -177,6 +179,7 @@ fn run(
         obj_id: a.obj_id,
         character_id: a.character.0,
         account_id: a.account.0,
+        rejoined: a.rejoined,
     }));
     tracing::info!(target: crate::TARGET, actor = name, obj = a.obj_id, "actor joined");
     loop {

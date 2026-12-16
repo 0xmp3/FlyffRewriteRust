@@ -10,7 +10,9 @@ use flyff_common::rt::reply::ReplyError;
 use flyff_common::rt::{KickReason, ReplyRx, reply_pair};
 use flyff_common::time::UnixTime;
 use flyff_common::{AccountId, CharacterId, SessionId};
+use flyff_db::admin::CharacterSearch;
 use flyff_db::model::account::{CreatedVia, NewAccountRecord};
+use flyff_db::model::character::CharacterState;
 use flyff_db::ops::{AtomicBatch, AtomicKind, AtomicOutcome, DbOp};
 use flyff_db::queries;
 use flyff_game::GameInput;
@@ -31,6 +33,13 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Actor sessions count down from the top of the id space, far from the gateway's (which count up from 1).
+/// The password hash of every actor account: no login can match it (not a PHC string), and it is how
+/// [`Actor::spawn`] tells an actor's character from a player's before re-joining one.
+pub const ACTOR_ACCOUNT_MARK: &str = "ours-actor: no password login";
+
+/// How long [`Actor::leave`] waits for the final save to be committed.
+const LEAVE_SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(u64::MAX / 2);
 
 /// Ticks a join, a character create or a query may take before it counts as failed.
@@ -99,6 +108,8 @@ pub struct Actor<'h> {
     ext: HashMap<TypeId, Box<dyn Any + Send>>,
     /// The session was ended ([`Actor::leave`]).
     left: bool,
+    /// [`Actor::spawn`] joined as an existing actor character (saved level, items, quests) instead of a new one.
+    pub rejoined: bool,
 }
 
 impl<'h> Actor<'h> {
@@ -107,7 +118,17 @@ impl<'h> Actor<'h> {
     /// Blocks the calling thread on the database (`call_blocking`, `read_blocking`) and on game ticks: call it from
     /// a test thread or a dedicated worker, never from the game thread or an async runtime worker (the live MCP host
     /// of plan step 4 runs actors on their own threads).
+    ///
+    /// **Re-join:** when an actor character named `name` already exists on this home (an earlier spawn, before a
+    /// leave or a server restart), the actor joins as it instead, with its level, items and quests as saved
+    /// ([`Actor::rejoined`] is `true`). A character of that name on a player's account is never taken: that is an
+    /// error.
     pub fn spawn(host: &'h dyn Host, name: &str) -> Result<Actor<'h>, Failure> {
+        if let Some((account, character, saved)) = Self::find_own(host, name)? {
+            let mut a = Self::enter(host, &saved, account, character)?;
+            a.rejoined = true;
+            return Ok(a);
+        }
         let fail = |why: String| Failure::new("spawn", why, host.now(), Vec::new());
         let n = NEXT_SESSION.fetch_sub(1, Ordering::Relaxed);
         // `[a-z][a-z0-9]{2,15}`: unique per process (the counter) and across processes on one home (the pid)
@@ -120,7 +141,7 @@ impl<'h> Actor<'h> {
         acct.truncate(16);
         let rec = NewAccountRecord::new(
             acct.clone(),
-            "ours-actor: no password login",
+            ACTOR_ACCOUNT_MARK,
             UnixTime(0),
             CreatedVia::Cli,
         );
@@ -152,6 +173,57 @@ impl<'h> Actor<'h> {
             Ok(Err(e)) => return Err(fail(format!("character {name}: {e}"))),
             Err(e) => return Err(fail(format!("character {name}: {e}"))),
         };
+        Self::enter(host, name, account, character)
+    }
+
+    /// The active character named `name` (no case) if it belongs to an actor account: its account, id and saved
+    /// name. `None` when no such character exists; an error when a player's account owns it.
+    fn find_own(
+        host: &'h dyn Host,
+        name: &str,
+    ) -> Result<Option<(AccountId, CharacterId, String)>, Failure> {
+        let fail = |why: String| Failure::new("spawn", why, host.now(), Vec::new());
+        let now = UnixTime(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+        );
+        let hits = host
+            .persist()
+            .admin_search_characters_blocking(CharacterSearch::ranked(name, now, 10))
+            .map_err(|e| fail(format!("looking up {name}: {e}")))?;
+        let Some(hit) = hits
+            .items
+            .into_iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name) && h.state == CharacterState::Active)
+        else {
+            return Ok(None);
+        };
+        let owner = hit.account_id;
+        let account = host
+            .persist()
+            .read_blocking(move |c| queries::account_by_id(c, owner))
+            .map_err(|e| fail(format!("the account of {name}: {e}")))?;
+        match account {
+            Some(a) if a.password_hash == ACTOR_ACCOUNT_MARK => {
+                Ok(Some((hit.account_id, hit.id, hit.name)))
+            }
+            _ => Err(fail(format!(
+                "the name {} belongs to a player's character (account {}), not an actor's: choose another name",
+                hit.name, hit.account_name
+            ))),
+        }
+    }
+
+    /// Joins the world as `character` of `account` (the lobby's load and `GameInput::Join`, without HTTP).
+    fn enter(
+        host: &'h dyn Host,
+        name: &str,
+        account: AccountId,
+        character: CharacterId,
+    ) -> Result<Actor<'h>, Failure> {
+        let fail = |why: String| Failure::new("spawn", why, host.now(), Vec::new());
+        let n = NEXT_SESSION.fetch_sub(1, Ordering::Relaxed);
         // the lobby's load (`charsel/enter.rs` step 6), without the HTTP login before it
         let load = host
             .persist()
@@ -182,6 +254,7 @@ impl<'h> Actor<'h> {
             in_view: BTreeSet::new(),
             ext: HashMap::new(),
             left: false,
+            rejoined: false,
         };
         for _ in 0..SETUP_TICKS {
             a.tick()?;
@@ -206,6 +279,8 @@ impl<'h> Actor<'h> {
             return Ok(());
         }
         self.left = true;
+        let persist = self.host.persist();
+        let saved_before = persist.flushed_gen(self.account);
         self.host
             .game()
             .send(self.kick())
@@ -219,6 +294,22 @@ impl<'h> Actor<'h> {
             }
         }
         let _ = self.sink.take();
+        // the leave's final snapshot (`finish_leave`: always a new generation for a live, untainted player) is
+        // committed by the database writer later; wait for it as the lobby does before the next login, so a
+        // re-join reads what the actor had, not the save before
+        let deadline = std::time::Instant::now() + LEAVE_SAVE_WAIT;
+        while persist.flushed_gen(self.account) <= saved_before {
+            if std::time::Instant::now() > deadline {
+                return Err(self.failure(
+                    "leave",
+                    format!(
+                        "the final save was not committed in {} s",
+                        LEAVE_SAVE_WAIT.as_secs()
+                    ),
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         Ok(())
     }
 

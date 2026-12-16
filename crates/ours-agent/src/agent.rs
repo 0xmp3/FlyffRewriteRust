@@ -80,11 +80,12 @@ impl Agent {
         let mut out = vec![
             tool(
                 "actor_spawn",
-                "Put a new actor into the world: a real player with no client (new account + Vagrant at the start). \
-                 Optionally apply a preset (merc30, merc30field, vagrant15, assist30, smith, field, fresh) and then \
+                "Put an actor into the world: a real player with no client (new account + Vagrant at the start). \
+                 A name an earlier actor used on this home re-joins as that character (saved level, items, quests; \
+                 the answer says rejoined); a player's character is never taken. Optionally apply a preset (merc30, merc30field, vagrant15, assist30, smith, field, fresh) and then \
                  stand next to an online player. Answers who it is and where.",
                 json!({"type": "object", "properties": {
-                    "name": {"type": "string", "description": "character name (letters and digits; must be free)"},
+                    "name": {"type": "string", "description": "character name (letters and digits): free, or an earlier actor's to re-join it"},
                     "preset": {"type": "string", "description": "a preset of content/presets.toml, applied first"},
                     "near": {"type": "string", "description": "an online player's name: stand next to them (after the preset)"}
                 }, "required": ["name"]}),
@@ -312,6 +313,7 @@ impl Agent {
             "obj_id": ident.obj_id,
             "character_id": ident.character_id,
             "account_id": ident.account_id,
+            "rejoined": ident.rejoined,
             "steps": steps,
         }))
     }
