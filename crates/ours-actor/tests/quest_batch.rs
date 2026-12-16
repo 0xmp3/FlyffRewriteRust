@@ -103,7 +103,9 @@ fn shard(s: usize) {
         "quests_total": total,
         "runnable": runnable,
         "batches": runnable.div_ceil(BATCH),
+        // by reason: how many, and which (to follow up a reason)
         "not_runnable_yet": skipped_by_data.iter().map(|(k, v)| (k.to_string(), json!(v.len()))).collect::<serde_json::Map<_, _>>(),
+        "not_runnable_ids": skipped_by_data.iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),
         "batch_quests": in_batch,
         "ran": results.len(),
         "pass": count("pass"),
