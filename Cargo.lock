@@ -866,6 +866,8 @@ dependencies = [
  "libc",
  "mimalloc",
  "mime_guess",
+ "ours-actor",
+ "ours-agent",
  "ours-basecheck",
  "ours-settings",
  "ours-sysinfo",
@@ -1701,6 +1703,20 @@ dependencies = [
  "prost",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "ours-agent"
+version = "0.0.0-dev"
+dependencies = [
+ "flume",
+ "ours-actor",
+ "ours-testkit",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "tracing",
 ]
 
 [[package]]

@@ -538,6 +538,7 @@ fn cmd_serve(cli: &Cli) -> ExitStatusCode {
 
     match runtime::start(opts) {
         Ok(server) => {
+            let _agent = crate::ours::agent::start(&server); // ours: the live MCP harness ([agent] in ours.toml)
             // the whole stop may take `countdown + 90 s`; a stuck step must not hang it forever (10 §15.2 step 6)
             let watchdog = crate::shutdown::StopWatchdog::spawn(
                 server.coordinator().clone(),
