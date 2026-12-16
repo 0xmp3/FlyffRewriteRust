@@ -213,9 +213,14 @@ pub fn shard(s: usize, prefix: &str, opts: quests::RunOptions) {
     );
     // test plan item 8: every item left on `/ci` has a reason named from the data; the generic one means a source
     // the runner does not know yet (2026-12-17: none left)
+    // a hunt that failed would hide a monster the server cannot spawn or kill behind `/ci`: it fails too (review
+    // 2026-12-17)
     let unexplained: Vec<&String> = items_gm
         .iter()
-        .filter(|(k, _)| k.starts_with("no vendor, drop table or quest gives it"))
+        .filter(|(k, _)| {
+            k.starts_with("no vendor, drop table or quest gives it")
+                || k.starts_with("could not hunt")
+        })
         .flat_map(|(_, v)| v)
         .collect();
     assert!(
