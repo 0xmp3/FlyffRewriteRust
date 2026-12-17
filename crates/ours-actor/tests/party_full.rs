@@ -470,6 +470,14 @@ fn check_kill(
             }
         })
         .collect();
+    // a given hitter must really have hit (a miss is a Damage of 0): else the case it stands for (two attackers,
+    // the option bonus) silently degrades to one (review of item 12)
+    if let Some(h) = hitter {
+        assert!(
+            hits[h] > 0,
+            "{what}: the hitter's swings all missed: {hits:?}"
+        );
+    }
     let grants = expect(&before, &hits);
     // the evidence: who was granted what, and the party after
     eprintln!(
@@ -758,7 +766,10 @@ fn advanced_party_contribution_points_and_skills() {
     );
     must(party::change_troup(&mut v[0].a, "Troupers"));
     settle(&mut v);
-    all_see(&v, "advanced", |p| p.advanced && p.name == "Troupers");
+    // the name is not checked from `PartyChangeTroup`: retail sends the OLD name there and the new one in
+    // `PartyChangeName` (`DPCacheSrvr.cpp` OnPartyChangeTroup: `SendPartyChangeTroup(.., m_sParty)` before the
+    // `strcpy`), upstream the new one in both (B110)
+    all_see(&v, "advanced", |p| p.advanced);
     ignored(party::exp_mode(&mut v[1].a, 1), "EXP mode by a member");
     must(party::exp_mode(&mut v[0].a, 1));
     settle(&mut v);

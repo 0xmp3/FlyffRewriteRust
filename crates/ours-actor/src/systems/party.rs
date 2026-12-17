@@ -302,12 +302,17 @@ pub fn skill(a: &mut Actor<'_>, skill: i32) -> Result<Report, Failure> {
         a,
         "party.skill",
         pb::client_envelope::Msg::PartySkillUse(pb::PartySkillUse { skill }),
-        |e| match &e.msg {
-            Msg::SetPartyMode(m) if m.on => Some(format!("mode {} on", m.mode)),
-            Msg::PartySkillCall(_) => Some("call".to_owned()),
-            Msg::PartySkillBlitz(_) => Some("blitz".to_owned()),
-            Msg::PartySkillRetreat(_) => Some("retreat".to_owned()),
-            Msg::PartySkillSphereCircle(_) => Some("sphere circle".to_owned()),
+        // only the answer of THIS skill (review of item 12): `ST_CALL` 1, `ST_BLITZ` 2, `ST_RETREAT` 3,
+        // `ST_SPHERECIRCLE` 4 are instant; `ST_LINKATTACK` 5 .. `ST_GIFTBOX` 8 switch on `PARTY_LINKATTACK_MODE` 0
+        // .. `PARTY_GIFTBOX_MODE` 3
+        move |e| match (&e.msg, skill) {
+            (Msg::SetPartyMode(m), 5..=8) if m.on && m.mode == skill - 5 => {
+                Some(format!("mode {} on", m.mode))
+            }
+            (Msg::PartySkillCall(_), 1) => Some("call".to_owned()),
+            (Msg::PartySkillBlitz(_), 2) => Some("blitz".to_owned()),
+            (Msg::PartySkillRetreat(_), 3) => Some("retreat".to_owned()),
+            (Msg::PartySkillSphereCircle(_), 4) => Some("sphere circle".to_owned()),
             _ => None,
         },
         json!({"skill": skill}),
@@ -318,6 +323,10 @@ pub fn skill(a: &mut Actor<'_>, skill: i32) -> Result<Report, Failure> {
 /// item share rule decides who got it (the picker's own `CreateItem` is no proof here). A pickup that leaves the
 /// item lying (no room, no right to it) is a `Failure` with the texts that came.
 pub fn loot(a: &mut Actor<'_>, ground: u32) -> Result<Report, Failure> {
+    // a wrong or already gone id would read as "gone" at once (review of item 12)
+    if !a.in_view.contains(&ground) {
+        return Err(a.failure("party.loot", format!("#{ground} is not in view")));
+    }
     let at = super::movement::position(a)?;
     a.run("party.loot", move |a| {
         let start = a.now();
@@ -339,8 +348,11 @@ pub fn loot(a: &mut Actor<'_>, ground: u32) -> Result<Report, Failure> {
             }),
         }))?;
         // no idle rule: the walker gets nothing while it walks
-        let s = a.settle(mark, 90, None, |a, _| {
-            (!a.in_view.contains(&ground)).then(|| "gone from the ground".to_owned())
+        // the item's own `DelObj`, not only "not in view" (a `Replace` clears the view)
+        let s = a.settle(mark, 90, None, |_, ev| {
+            ev.iter()
+                .any(|e| e.obj_id == ground && matches!(e.msg, Msg::DelObj(_)))
+                .then(|| "gone from the ground".to_owned())
         })?;
         if !s.done() {
             return Err(a.failure(
