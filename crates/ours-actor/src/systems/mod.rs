@@ -11,6 +11,7 @@ use crate::verbs::Registry;
 pub mod campus;
 pub mod chat;
 pub mod combat;
+pub mod friends;
 pub mod gm;
 pub mod items;
 pub mod movement;
@@ -34,6 +35,7 @@ pub fn observe(a: &mut Actor<'_>, e: &Event) {
     stats::observe(a, e);
     party::observe(a, e);
     campus::observe(a, e);
+    friends::observe(a, e);
     world::fold(a, e);
     // after the view: a speaker who spawned in the same batch is named
     chat::fold(a, e);
@@ -50,6 +52,7 @@ pub fn register_all(r: &mut Registry) {
     items::register(r);
     party::register(r);
     campus::register(r);
+    friends::register(r);
     trade::register(r);
     upgrade::register(r);
     shop::register(r);
