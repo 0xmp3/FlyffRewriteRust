@@ -318,6 +318,14 @@ impl<'h> Actor<'h> {
                 break;
             }
         }
+        // a session that did not close has no final save to wait for: a re-join would read an older one (review of
+        // item 17)
+        if self.sink.closed().is_none() {
+            return Err(self.failure(
+                "leave",
+                "the session did not close within 5 ticks of the kick".to_owned(),
+            ));
+        }
         let _ = self.sink.take();
         // the leave's final snapshot (`finish_leave`, queued in the tick that closed the session) is committed by
         // the database writer later; wait for it as the lobby does before the next login, so a re-join reads what

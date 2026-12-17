@@ -39,11 +39,14 @@ struct Saved {
     buffs: Vec<(u32, u32)>,
     pools: [u32; 3],
     world: u32,
+    /// x and z to a tenth of a metre.
     pos: (i32, i32),
     gold: i64,
     /// `(item, count, worn, upgrade level)`, sorted.
     items: Vec<(u32, i32, bool, u32)>,
-    party: bool,
+    party: u32,
+    /// The pool maxima (not compared: the check that a pool is below its maximum).
+    max: [u32; 3],
 }
 
 fn saved(a: &mut Actor<'_>) -> (Saved, BTreeMap<u32, u32>) {
@@ -75,10 +78,11 @@ fn saved(a: &mut Actor<'_>) -> (Saved, BTreeMap<u32, u32>) {
             buffs: d.buffs.iter().map(|b| (b.buff, b.level)).collect(),
             pools: [d.hp, d.mp, d.fp],
             world: d.world,
-            pos: (d.x.round() as i32, d.z.round() as i32),
+            pos: ((d.x * 10.0).round() as i32, (d.z * 10.0).round() as i32),
             gold,
             items: held,
-            party: d.party_id != 0,
+            party: d.party_id,
+            max: [d.hp_max, d.mp_max, d.fp_max],
         },
         times,
     )
@@ -127,8 +131,35 @@ fn a_full_state_survives_leave_and_rejoin() {
 
     let (before, before_times) = saved(&mut a);
     eprintln!("before: {before:?}");
+    // every setup step took (review of item 17: a step that silently did nothing compares empty with empty)
     assert!(before.exp > 0, "no EXP in the bar");
-    assert!(before.party, "not in a party");
+    assert_ne!(before.party, 0, "not in a party");
+    assert_eq!((before.level, before.job), (30, 1), "/lv mercenary 30");
+    assert_eq!(before.gold, 123_456, "/gg");
+    assert!(
+        before.skills.values().all(|l| *l > 0) && before.skills.len() > 10,
+        "/skilllevelAll"
+    );
+    assert_eq!(
+        before.stats,
+        [18, 17, 16, 16],
+        "the spent stats (15 + [3, 2, 1, 1])"
+    );
+    for (id, n) in [("II_CHR_POT_DRI_VITALX", 7), ("II_CHR_FOO_COO_BULLHAMS", 3)] {
+        let id = must(a.define(id));
+        assert!(
+            before.items.iter().any(|x| x.0 == id && x.1 == n),
+            "/ci {id} {n}"
+        );
+    }
+    assert!(before.items.iter().any(|x| x.2), "nothing worn");
+    assert!(
+        before.pools.iter().zip(&before.max).any(|(v, m)| v < m),
+        "every pool full: a re-join that refills them would pass ({:?} of {:?})",
+        before.pools,
+        before.max
+    );
+    assert_eq!(before.pos, (69710, 33300), "the teleport");
     assert!(!before.buffs.is_empty(), "no buff");
     assert!(before.quests.len() >= 2, "{:?}", before.quests);
 
@@ -165,6 +196,7 @@ fn a_full_state_survives_leave_and_rejoin() {
         ("gold", before.gold != after.gold),
         ("items", before.items != after.items),
         ("party", before.party != after.party),
+        ("pool maxima", before.max != after.max),
     ]
     .iter()
     .filter(|(_, d)| *d)
