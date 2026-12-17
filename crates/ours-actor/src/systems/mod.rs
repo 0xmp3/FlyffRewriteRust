@@ -6,14 +6,20 @@
 //! stats, party, upgrade, shop, trade and chat (`notes\harness-basics-plan.md`).
 
 use crate::actor::{Actor, Event};
+use crate::report::{Failure, Outcome, Report, Settled};
 use crate::verbs::Registry;
+use flyff_proto::pb::client_envelope::Msg as Out;
+use flyff_proto::pb::server_msg::Msg;
+use serde_json::json;
 
+pub mod bank;
 pub mod campus;
 pub mod chat;
 pub mod combat;
 pub mod friends;
 pub mod gm;
 pub mod items;
+pub mod mail;
 pub mod movement;
 pub mod npc;
 pub mod party;
@@ -24,6 +30,7 @@ pub mod stats;
 pub mod trade;
 pub mod travel;
 pub mod upgrade;
+pub mod vendor;
 pub mod world;
 
 /// Folds one arriving event into the modules' own state (called by `Actor::drain` before the event enters the
@@ -41,8 +48,42 @@ pub fn observe(a: &mut Actor<'_>, e: &Event) {
     chat::fold(a, e);
 }
 
+/// One request whose answers vary (the bank, mail, stalls): sends `msg` and collects what came back about the
+/// actor in the next `quiet` ticks (the server answers in the tick that handles the request). `Done("answered")`
+/// when anything came back, else `Idle` (a silent drop). Data: `texts` (the `DefinedText` tids) and `events` (the
+/// other messages' names); a test reads the messages themselves from the log after a mark it took before.
+pub fn exchange(a: &mut Actor<'_>, verb: &str, msg: Out, quiet: u32) -> Result<Report, Failure> {
+    a.run(verb, move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        a.send(msg)?;
+        let s = a.settle(mark, quiet, None, |_, _| None)?;
+        let me = a.obj_id;
+        let mut texts = Vec::new();
+        let mut events = Vec::new();
+        for e in &a.log[mark..] {
+            if e.obj_id != 0 && e.obj_id != me {
+                continue;
+            }
+            match &e.msg {
+                Msg::DefinedText(t) => texts.push(t.tid),
+                _ => events.push(e.name()),
+            }
+        }
+        let outcome = if texts.is_empty() && events.is_empty() {
+            Outcome::Idle
+        } else {
+            Outcome::Done("answered".to_owned())
+        };
+        Ok(Settled::new(outcome, s.ticks, start).with(json!({"texts": texts, "events": events})))
+    })
+}
+
 /// Registers every system's verbs.
 pub fn register_all(r: &mut Registry) {
+    bank::register(r);
+    mail::register(r);
+    vendor::register(r);
     gm::register(r);
     movement::register(r);
     travel::register(r);
