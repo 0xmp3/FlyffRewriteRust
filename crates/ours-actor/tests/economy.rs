@@ -37,7 +37,6 @@
 mod common;
 
 use common::must;
-use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::systems::{bank, gm, items, mail, travel, vendor};
 use ours_actor::{Actor, Report};
@@ -240,7 +239,14 @@ fn mail_postage_fee_and_expiry() {
     must(travel::to_npc(&mut a, "MaFl_Postbox"));
     // to oneself
     let r = must(mail::send(&mut a, &me, None, 1000, "self"));
-    eprintln!("self: {}", r.to_json());
+    // retail `AddDiagText( prj.GetText( TID_GAME_MSGSELFSENDERROR ) )`: a text line, not a defined text
+    let tid = must(a.define("TID_GAME_MSGSELFSENDERROR"));
+    let want = a.host().data().texts.get(tid).to_owned();
+    assert!(
+        !want.is_empty() && r.diff.texts.contains(&want),
+        "no TID_GAME_MSGSELFSENDERROR line ({want:?}): {}",
+        r.to_json()
+    );
     assert_eq!(gold(&mut a), g, "a mail to oneself took penya");
 
     // the axe and 10,000 penya: the axe, 10,000 and the postage of 500 leave
@@ -294,10 +300,24 @@ fn mail_postage_fee_and_expiry() {
     );
 
     // past 15 days: the third mail is gone (the expiry runs every 60 s)
-    must(b.skip(DAY_TICKS * 5));
+    // still there at 10.5 days, after an expiry pass (every 60 s, counted in passes: fast-forward) ...
     must(b.fast_forward(1_000));
     must(mail::mailbox(&mut b));
     let mails = mail::last_box(&b).unwrap();
+    assert!(
+        mails.iter().any(|m| m.mail_id == third),
+        "the third mail gone at 10.5 days: {mails:?}"
+    );
+    // ... gone past 15
+    must(b.skip(DAY_TICKS * 5));
+    must(b.fast_forward(1_000));
+    let mark = b.log.len();
+    must(mail::mailbox(&mut b));
+    let mails = find(&b, mark, |x| match x {
+        Msg::QueryMailBoxNtf(n) => Some(n.mails.clone()),
+        _ => None,
+    })
+    .expect("no fresh mailbox");
     assert!(
         mails.iter().all(|m| m.mail_id != third),
         "the third mail outlived 15 days: {mails:?}"
@@ -317,11 +337,14 @@ fn a_stall_and_a_buyer() {
 
     // near an NPC: refused
     must(travel::to_npc(&mut s, "MaFl_Postbox"));
+    let m = s.log.len();
     let r = must(vendor::register_item(&mut s, 0, food, 3, 400));
+    assert!(said(&s, &r, "TID_GAME_NPC_RADIUS"), "{}", r.to_json());
     assert!(
-        said(&s, &r, "TID_GAME_NPC_RADIUS") || r.to_json().to_string().contains("NPC_RADIUS"),
-        "{}",
-        r.to_json()
+        find(&s, m, |x| matches!(x, Msg::RegisterPVendorItemNtf(_))
+            .then_some(()))
+        .is_none(),
+        "registered near an NPC"
     );
 
     // in the field, both of them
@@ -379,14 +402,18 @@ fn trade_full_bag_and_gold_cap() {
     };
     let mut a = spawn(&server, "EcoTradeA");
     let mut b = spawn(&server, "EcoTradeB");
-    must(gm::line(&mut a, &format!("/ci {AXE} 1")));
+    // two axes (`/ci` of a weapon makes one a line)
+    for _ in 0..2 {
+        must(gm::line(&mut a, &format!("/ci {AXE} 1")));
+    }
+    assert_eq!(count(&a, AXE), 2);
     must(gm::line(&mut a, "/gg 10000"));
     let axe = obj(&a, AXE);
-
-    // b's bag full: the trade is cancelled at the last confirm, nothing moves
-    for _ in 0..60 {
-        must(gm::line(&mut b, "/ci II_WEA_SWO_WOODEN 1"));
-    }
+    let consented = |a: &Actor<'_>, m: usize| {
+        a.log[m..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::TradeConsent(_)))
+    };
     let run = |a: &mut Actor<'_>, b: &mut Actor<'_>, put: &dyn Fn(&mut Actor<'_>)| {
         must(trade::request(a, b.obj_id));
         must(b.drain());
@@ -402,13 +429,23 @@ fn trade_full_bag_and_gold_cap() {
             .iter()
             .any(|e| matches!(e.msg, Msg::TradeCancelNtf(_)))
     };
+    // the control: an axe and 1,000 penya to a b with room and penya to spare go through
+    let m = a.log.len();
     let cancelled = run(&mut a, &mut b, &|a: &mut Actor<'_>| {
         must(trade::put(a, 0, axe, 1));
+        must(trade::put_gold(a, 1_000));
     });
-    assert!(cancelled, "a full bag did not cancel the trade");
-    assert_eq!(count(&a, AXE), 1, "the axe left");
+    assert!(
+        !cancelled && consented(&a, m),
+        "the control trade did not go through"
+    );
+    assert_eq!(
+        (count(&a, AXE), count(&b, AXE)),
+        (1, 1),
+        "the axe did not move"
+    );
 
-    // b's penya at the cap: a's 1,000 would overflow it
+    // b's penya at the cap (bag roomy): a's 1,000 would overflow it
     let bg = gold(&mut b);
     must(gm::line(&mut b, &format!("/gg {}", 2_147_483_000 - bg)));
     let bg = gold(&mut b);
@@ -419,5 +456,20 @@ fn trade_full_bag_and_gold_cap() {
     });
     assert!(cancelled, "an overflowing trade was not cancelled");
     assert_eq!((gold(&mut a), gold(&mut b)), (ag, bg), "penya moved");
-    let _ = pb::Mail::default();
+
+    // b's bag full: the trade is cancelled at the last confirm, nothing moves (upstream checks twice: the slot
+    // rule of `commit.rs` step 4 and the move itself, so breaking one of them alone still cancels)
+    let inv = must(b.inventory());
+    let free = inv.capacity as usize - inv.items.len();
+    for _ in 0..free {
+        must(gm::line(&mut b, "/ci II_WEA_SWO_WOODEN 1"));
+    }
+    let inv = must(b.inventory());
+    assert_eq!(inv.items.len(), inv.capacity as usize, "b's bag not full");
+    let axe = obj(&a, AXE);
+    let cancelled = run(&mut a, &mut b, &|a: &mut Actor<'_>| {
+        must(trade::put(a, 0, axe, 1));
+    });
+    assert!(cancelled, "a full bag did not cancel the trade");
+    assert_eq!((count(&a, AXE), count(&b, AXE)), (1, 1), "the axe moved");
 }
