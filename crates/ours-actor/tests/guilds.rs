@@ -849,6 +849,9 @@ fn guild_house() {
     assert_eq!(str_told(&mut hal, hm1), -plus);
 
     // ---- upkeep: under 35 days in all ----
+    // half a day on (the test clock stands still between skips): 6.5 days left, so 29 more total 35 (refused,
+    // `nTotalDays >= MAX_UPKEEP_DAY`) where a limit of 36 would take them
+    must(gus.skip(DAY_TICKS / 2));
     let mark = gus.log.len();
     let upkeep = |days: u32| pb::GhFntrInfo {
         item_id: days,
