@@ -18,7 +18,7 @@
 //! - **Expiry** (`ProcessExpiredFurniture`, `:422`, the database's timer): a piece past `tKeepTime` is deleted
 //!   (installed ones lose their ctrl and buff), the owner gets the list entry removed.
 //!
-//! Stand-ins, named: `/ci` (the furniture), `Actor::skip` (the 30 days of keep time). Not covered: wall / floor
+//! Stand-ins, named: `/ci` (the furniture), `Actor::skip` (the keep time: 7 days for the first bed, 12 hours for the second). Not covered: wall / floor
 //! papers, the 99-piece limit, the visitable list, the GM's remove-all.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
@@ -276,8 +276,11 @@ fn furniture_rooms_visits_and_expiry() {
     assert!(!has_buff(&mut owner, bed_a), "A's effect gone");
     let (_, told) = setup(&mut owner, bed_b, true);
     assert_eq!(told, vec![true], "B installed once A is off");
-    let (_, told) = setup(&mut owner, bed_a, true);
-    assert!(told.is_empty(), "A refused again with B in");
+    let (m, told) = setup(&mut owner, bed_a, true);
+    assert!(
+        told.is_empty() && tids(&owner, m).contains(&install_fail),
+        "A refused again with B in: INSTALL_FAIL02"
+    );
     let (_, told) = setup(&mut owner, bed_b, false);
     let (_, told2) = setup(&mut owner, bed_a, true);
     assert!(told == vec![false] && told2 == vec![true], "A back in");
@@ -337,8 +340,17 @@ fn furniture_rooms_visits_and_expiry() {
     );
     checks += 4;
 
-    // 6. expiry: past dwAbilityMin minutes the pieces go, the installed one with its effect
+    // 6. expiry: past dwAbilityMin minutes the pieces go, the installed one with its effect (still there just
+    //    before: its own buff time does not end it first)
     let m = owner.log.len();
+    must(owner.skip(u64::try_from(minutes * 60 * 15 - 15 * 180).unwrap()));
+    // the expiry runs on a pass once a minute (counted, not a deadline): let one run, 1 min 50 s before the end
+    must(owner.fast_forward(15 * 70));
+    assert!(
+        has_buff(&mut owner, bed_a),
+        "A's effect under two minutes before its keep time ends, after an expiry pass"
+    );
+    let minutes = 2;
     must(owner.skip(u64::try_from(minutes * 60 * 15 + 15 * 60).unwrap()));
     must(owner.fast_forward(15 * 70));
     let l = list_msgs(&owner, m);
@@ -351,6 +363,6 @@ fn furniture_rooms_visits_and_expiry() {
         !has_buff(&mut owner, bed_a),
         "the expired bed's effect gone"
     );
-    checks += 2;
-    assert_eq!(checks, 20, "checks made");
+    checks += 3;
+    assert_eq!(checks, 21, "checks made");
 }
