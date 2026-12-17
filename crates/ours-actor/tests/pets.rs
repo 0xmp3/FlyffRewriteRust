@@ -356,7 +356,7 @@ fn a_system_pet_from_its_egg() {
     let step = inc.increment[0];
     // the pass counter runs since the login (`m_nCount`), not since the hatch: an earlier tick may have come
     assert!(
-        exps.len() == 2 && exps[0] % step == 0 && exps[1] == exps[0] + step,
+        exps.len() == 2 && exps[0].is_multiple_of(step) && exps[1] == exps[0] + step,
         "IncrementExp(D) {step} twice in 2,049 passes: {exps:?}"
     );
     let pet_exp = exps[1];
