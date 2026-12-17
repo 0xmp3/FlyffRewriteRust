@@ -20,6 +20,7 @@ pub mod friends;
 pub mod gm;
 pub mod guild;
 pub mod items;
+pub mod lord;
 pub mod mail;
 pub mod movement;
 pub mod npc;
@@ -87,6 +88,7 @@ pub fn register_all(r: &mut Registry) {
     vendor::register(r);
     gm::register(r);
     guild::register(r);
+    lord::register(r);
     movement::register(r);
     travel::register(r);
     npc::register(r);
