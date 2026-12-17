@@ -72,6 +72,13 @@ fn the_str_title_by_its_counter() {
     );
     let e = friends::select_title(&mut a, 6).unwrap_err();
     assert!(e.why.contains("ignored"), "{e}");
+    // a late acceptance of the refused title would satisfy the next selection: none may come (review of item 30)
+    must(a.wait_ticks(15));
+    let me = a.obj_id;
+    assert!(
+        !friends::view(&a).titles.contains(&(me, 6)),
+        "the title was taken one short, late"
+    );
     // the need reached: taken, and seen by a player near by
     must(stats::spend(&mut a, [1, 0, 0, 0]));
     must(a.wait_ticks(2));
@@ -79,7 +86,6 @@ fn the_str_title_by_its_counter() {
     let mb = b.log.len();
     must(friends::select_title(&mut a, 6));
     must(b.drain());
-    let me = a.obj_id;
     assert!(
         b.log[mb..].iter().any(|e| e.obj_id == me
             && matches!(&e.msg, flyff_proto::pb::server_msg::Msg::HonorChangeAck(h) if h.id == 6)),

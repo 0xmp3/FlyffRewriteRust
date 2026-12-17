@@ -48,6 +48,7 @@ pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
         Msg::AddFriendRequestNtf(n) if own => {
             a.ext::<FriendsView>().requests.insert(0, n.requester)
         }
+        // `state` is not read: an unblock also sends a join (review of item 30)
         Msg::AddFriendJoin(n) if own => set_presence(a.ext::<FriendsView>(), n.id_friend, true),
         Msg::AddFriendLogout(n) if own => set_presence(a.ext::<FriendsView>(), n.id_friend, false),
         Msg::HonorListAck(h) if own => a.ext::<FriendsView>().honor = h.counters.clone(),
@@ -58,6 +59,8 @@ pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
 }
 
 /// Asks the online character `target` to be a friend; the request is silent for the asker on success.
+/// Retail also drops some requests silently (an offline target, a duel, already friends): "sent (unconfirmed)"
+/// means no refusal came; the target's `requests` confirm.
 pub fn request(a: &mut Actor<'_>, target: u32) -> Result<Report, Failure> {
     a.run("friends.request", move |a| {
         let start = a.now();
@@ -109,7 +112,8 @@ pub fn accept(a: &mut Actor<'_>, requester: u32) -> Result<Report, Failure> {
 }
 
 /// Selects honor title `id` (`-1` = none); settles on the actor's own `HonorChangeAck` with that id. A refused
-/// selection is silent (retail): a `Failure` "ignored".
+/// selection is silent (retail): a `Failure` "ignored" (a stalled server reads the same: prove the path works with
+/// an accepted selection).
 pub fn select_title(a: &mut Actor<'_>, id: i32) -> Result<Report, Failure> {
     a.run("friends.select_title", move |a| {
         let start = a.now();
