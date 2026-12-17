@@ -20,6 +20,8 @@ pub struct Progress {
     pub level: u32,
     /// The unspent skill points.
     pub skill_point: i32,
+    /// `m_nSkillLevel`: every skill point ever granted (retail `AddSkillPoint` caps it per job).
+    pub skill_level: i32,
     /// The PK value.
     pub pk_value: i32,
     /// 0 male, 1 female.
@@ -46,6 +48,7 @@ pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
             if let Some(sf) = &s.self_ {
                 p.exp = sf.exp;
                 p.skill_point = sf.skill_point;
+                p.skill_level = sf.skill_level;
             }
         }
         Msg::SetExperience(x) if mine => {
@@ -53,6 +56,7 @@ pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
             p.exp = x.exp;
             p.level = x.level;
             p.skill_point = x.skill_point;
+            p.skill_level = x.skill_level;
         }
         Msg::PkRelation(r) if mine => {
             if let Some(pb::pk_relation::Sub::PkValue(v)) = &r.sub {

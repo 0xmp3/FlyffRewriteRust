@@ -66,6 +66,8 @@ struct Run {
     items_real: Vec<Value>,
     /// Begin and end items that still came by `/ci`, each with the reason no real source was driven.
     items_gm: Vec<Value>,
+    /// A quest of a chain (`RunOptions::chain`): an item held at the start came from earlier in the chain.
+    chain: bool,
 }
 
 /// Quests verified to be uncompletable in retail V15 too (the server matches retail; not a runner gap): left out of
@@ -712,6 +714,10 @@ fn acquire(
         {
             r.items_real
                 .push(json!({"item": item, "num": num, "how": "given by the quest's begin", "which": which}));
+        } else if r.chain {
+            r.items_real
+                .push(json!({"item": item, "num": num, "which": which,
+                "how": "held: from earlier in the chain (that quest's report says how it came)"}));
         } else {
             r.items_gm.push(json!({"item": item, "num": num, "which": which,
                 "why": "held already: the same item came earlier in this run (a begin item by /ci, or a GM-ended \
@@ -1068,6 +1074,11 @@ fn prove_table_drop(
 pub struct RunOptions {
     /// Quest drops proven from real kills (the first one; the rest by `/ci`): the `quest-items` mode.
     pub real_drops: bool,
+    /// One quest of a CHAIN on one character (test plan item 9): nothing is set up for the begin. The level, the
+    /// job, the earlier quests and the begin items must already be what the begin asks for (the chain's earlier
+    /// quests gave them); a gap fails the run as "chain: ...". `/ok` and `/ud` stay (the fight is not under test).
+    /// The EXP condition (master / hero) is the chain's to reach, so it is not a skip here.
+    pub chain: bool,
 }
 
 /// A define's name for id `id` with `prefix` (`MI_`, `II_`, `QUEST_`), or the number.
@@ -1094,7 +1105,10 @@ pub fn run(a: &mut Actor<'_>, q: u32) -> Value {
 pub fn run_with(a: &mut Actor<'_>, q: u32, opts: RunOptions) -> Value {
     let t0 = Instant::now();
     let tick0 = a.now();
-    let mut r = Run::default();
+    let mut r = Run {
+        chain: opts.chain,
+        ..Run::default()
+    };
     let res = run_inner(a, q, &mut r, opts);
     let data = a.host().data();
     let title = data
@@ -1142,13 +1156,96 @@ fn run_inner(
         return Ok(Some(format!("no quest {q} in the data")));
     };
     if let Some(why) = unsupported(&p) {
-        return Ok(Some(why.to_owned()));
+        // a chain reaches the master / hero EXP condition itself (the chain test)
+        if !(opts.chain && why == "EXP condition") {
+            return Ok(Some(why.to_owned()));
+        }
     }
     let givers = givers(a, q);
     if givers.is_empty() {
         return Err(a.failure("quest.run", "no NPC gives it (quest_src)".to_owned()));
     }
 
+    if opts.chain {
+        chain_begin_state(a, &p)?;
+        gm::line(a, "/ok")?;
+        r.stand_ins.push("/ok one-hit kills".to_owned());
+        gm::line(a, "/ud")?;
+        r.stand_ins.push("/ud undying".to_owned());
+    } else {
+        setup(a, q, &p, r, opts)?;
+    }
+    begin_and_end(a, q, &p, r, opts, &givers)
+}
+
+/// A chain's quest begins on the state the earlier quests left (`RunOptions::chain`): the begin's level range and
+/// job, the earlier quests in their wanted state, the begin items held. Fails with what is missing, nothing set up.
+fn chain_begin_state(a: &mut Actor<'_>, p: &QuestProp) -> Result<(), Failure> {
+    let d = a.detail()?;
+    let mut gaps = Vec::new();
+    let lo = u32::from(p.begin_cond_level_min);
+    let hi = match p.begin_cond_level_max {
+        0 => u32::MAX,
+        m => u32::from(m),
+    };
+    if d.level < lo || d.level > hi {
+        gaps.push(format!("level {} outside the begin's {lo}..={hi}", d.level));
+    }
+    if !p.begin_cond_job.is_empty() && !p.begin_cond_job.iter().any(|j| *j as u32 == d.job) {
+        gaps.push(format!(
+            "job {} not among the begin's {:?}",
+            d.job, p.begin_cond_job
+        ));
+    }
+    // the earlier quests by the condition's type (upstream `quest/predicates.rs` B1, retail's): 0 in the book
+    // (running or done), 1 done, 2 running and not done
+    let kind = p.begin_cond_previous_quest_type;
+    for prev in p.begin_cond_previous_quest.iter().filter(|x| **x != 0) {
+        let prev = u32::from(*prev);
+        let st = d.quests.iter().find(|x| x.quest == prev).map(|x| x.state);
+        let (ok, want) = match kind {
+            1 => (st == Some(QS_END), "done"),
+            2 => (st.is_some_and(|s| s != QS_END), "running"),
+            0 => (st.is_some(), "in the book"),
+            _ => (false, "of a known condition type"),
+        };
+        if !ok {
+            gaps.push(format!(
+                "earlier quest {} not {want} (state {st:?}, condition type {kind})",
+                define_of(a, "QUEST_", prev)
+            ));
+        }
+    }
+    for it in p
+        .begin_cond_item
+        .iter()
+        .filter(|i| i.item != 0 && i.num > 0)
+    {
+        let have = held_count(a, it.item);
+        if have < i64::from(it.num) {
+            gaps.push(format!(
+                "begin item {} x{} not held ({have})",
+                define_of(a, "II_", it.item),
+                it.num
+            ));
+        }
+    }
+    if gaps.is_empty() {
+        Ok(())
+    } else {
+        Err(a.failure("quest.run", format!("chain: {}", gaps.join("; "))))
+    }
+}
+
+/// The setup of a quest on its own (not a chain): level and job by `/lv`, earlier quests by GM, begin items.
+fn setup(
+    a: &mut Actor<'_>,
+    q: u32,
+    p: &QuestProp,
+    r: &mut Run,
+    opts: RunOptions,
+) -> Result<(), Failure> {
+    let p = p.clone();
     // setup: level and job, earlier quests, items the begin needs
     let Some((lv, job, level)) = setup_line(a, &p) else {
         return Err(a.failure(
@@ -1224,11 +1321,23 @@ fn run_inner(
             r.gm_items = true;
         }
     }
+    Ok(())
+}
 
+/// The giver, the end conditions the runner does, the ender, and the reward check.
+fn begin_and_end(
+    a: &mut Actor<'_>,
+    q: u32,
+    p: &QuestProp,
+    r: &mut Run,
+    opts: RunOptions,
+    givers: &[String],
+) -> Result<Option<String>, Failure> {
+    let p = p.clone();
     // the giver: the first placed one that offers it
     let mut begun = false;
     let mut last_err = None;
-    for key in &givers {
+    for key in givers {
         let npc = match travel::to_npc(a, key) {
             Ok(rep) => travel::npc_of(&rep),
             Err(f) => {
@@ -1541,6 +1650,41 @@ pub fn retail_add_exp(
     (level, exp)
 }
 
+/// The skill points retail `CMover::AddSkillPoint(n)` (`_Common/Mover.cpp:9201`, `__VER 15`) grants a player of
+/// `job` who was granted `skill_level` (`m_nSkillLevel`) so far: the total ever granted is capped at the job's
+/// maximum (`nMaxPoint = 1280; // 최대인 JOB_ELEMENTOR 꺼로 설정함`, and for a pro (`IsPro()`): Knight / Blade 870,
+/// Jester / Ranger 910, Ringmaster 902, Billposter / Psykeeper 950); `if( m_nSkillLevel >= nMaxPoint ) return;`,
+/// else at most what is left.
+pub fn retail_add_skill_point(
+    data: &flyff_data::GameData,
+    job: i32,
+    skill_level: i32,
+    n: i32,
+) -> i32 {
+    use flyff_common::defs::job::JTYPE_PRO;
+    let pro = data
+        .jobs
+        .info
+        .get(usize::try_from(job).unwrap_or(usize::MAX))
+        .and_then(Option::as_ref)
+        .is_some_and(|j| j.job_type == JTYPE_PRO);
+    let max = if pro {
+        match job {
+            6 | 7 => 870,   // JOB_KNIGHT, JOB_BLADE
+            8 | 9 => 910,   // JOB_JESTER, JOB_RANGER
+            10 => 902,      // JOB_RINGMASTER
+            11 | 12 => 950, // JOB_BILLPOSTER, JOB_PSYCHIKEEPER
+            _ => 1280,
+        }
+    } else {
+        1280
+    };
+    if skill_level >= max {
+        return 0;
+    }
+    n.min(max - skill_level)
+}
+
 /// Whether a reward entry applies: retail `__EndQuest` (`_Common/ScriptHelper.cpp:259-292`, written from the C++,
 /// not from upstream's `quest/effects.rs`): the sex is -1 or the player's; type 0 = a job (-1 any), type 1 = an item
 /// the player owns (-1 any); and an item index.
@@ -1676,9 +1820,20 @@ fn check_rewards(
         ));
     }
 
+    // the master / hero ends: the NPC script changes the job and SETS the level (`mada_redrobegirl_8`:
+    // `SetLevel(60)` / `SetLevel(121)`; retail `CMover::SetLevel` = `m_nLevel = n; m_nExp1 = 0`, no points): the
+    // level and EXP are the job chain test's to check, the skill points stay exact (no level-up gave any)
+    let define = define_of(a, "QUEST_", p.id);
+    let legend_end = define == "QUEST_MASTER" || define == "QUEST_HERO";
+    let script_level = legend_end && after.job != before.job as u32;
     // EXP, as totals (a level-up in between keeps it comparable)
-    let levelled = prog.level != before.prog.level;
-    if p.end_reward_exp_min != 0 {
+    let levelled = prog.level != before.prog.level && !script_level;
+    if script_level {
+        c.unchecked.push(format!(
+            "level {} -> {} and EXP set by the NPC script (SetLevel; the job chain test checks them)",
+            before.prog.level, prog.level
+        ));
+    } else if p.end_reward_exp_min != 0 {
         let jtype = data
             .jobs
             .info
@@ -1735,17 +1890,30 @@ fn check_rewards(
     // skill points: only comparable without a level-up (a level gives its own points)
     let sp = prog.skill_point - before.prog.skill_point;
     if p.end_reward_skill_point != 0 {
+        let want = retail_add_skill_point(
+            &data,
+            before.job,
+            before.prog.skill_level,
+            p.end_reward_skill_point,
+        );
+        let capped = if want == p.end_reward_skill_point {
+            String::new()
+        } else {
+            format!(
+                " (the data's {:+}, capped: {} granted before, retail AddSkillPoint)",
+                p.end_reward_skill_point, before.prog.skill_level
+            )
+        };
         if levelled {
             c.unchecked.push(format!(
                 "skill points {sp:+} (the data gives {}; a level-up in between adds its own)",
                 p.end_reward_skill_point
             ));
-        } else if sp == p.end_reward_skill_point {
-            c.checked.push(format!("skill points {sp:+}"));
+        } else if sp == want {
+            c.checked.push(format!("skill points {sp:+}{capped}"));
         } else {
             c.mismatches.push(format!(
-                "skill points {sp:+}, the data says {:+}",
-                p.end_reward_skill_point
+                "skill points {sp:+}, the data says {want:+}{capped}"
             ));
         }
     } else if sp != 0 && !levelled {
@@ -1813,16 +1981,21 @@ fn check_rewards(
         c.unchecked.push("campus points (no campus)".to_owned());
     }
     // the job change: the NPC script's, not the table's. The last quest of each first-job chain (`QUEST_VOC*_TRN3`)
-    // and second-job chain (`QUEST_HERO*_TRN5`) must change the job to one whose `dwJobBase` is the old job
-    let define = define_of(a, "QUEST_", p.id);
+    // and second-job chain (`QUEST_HERO*_TRN5`), and the master and hero quests, must change the job to one whose
+    // `dwJobBase` is the old job
     let chain_end = (define.starts_with("QUEST_VOC") && define.ends_with("_TRN3"))
-        || (define.starts_with("QUEST_HERO") && define.ends_with("_TRN5"));
+        || (define.starts_with("QUEST_HERO") && define.ends_with("_TRN5"))
+        || legend_end;
     let job_name = |j: i64| {
         data.jobs
             .info
             .get(usize::try_from(j).unwrap_or(usize::MAX))
             .and_then(Option::as_ref)
-            .map_or_else(|| j.to_string(), |i| i.name.clone())
+            .map_or_else(
+                || j.to_string(),
+                // a master or hero has its pro's name: the id tells them apart
+                |i| format!("{} ({j})", i.name),
+            )
     };
     let job_change = (i64::from(before.job) != i64::from(after.job))
         .then(|| (i64::from(before.job), i64::from(after.job)));

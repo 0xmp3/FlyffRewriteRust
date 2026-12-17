@@ -19,7 +19,14 @@ mod common;
 use ours_actor::systems::quests::RunOptions;
 
 fn shard(s: usize) {
-    common::batch::shard(s, "items-batch", RunOptions { real_drops: true });
+    common::batch::shard(
+        s,
+        "items-batch",
+        RunOptions {
+            real_drops: true,
+            ..RunOptions::default()
+        },
+    );
 }
 
 #[test]
