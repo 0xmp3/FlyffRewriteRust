@@ -471,4 +471,21 @@ pub fn register(r: &mut Registry) {
             remove_attribute(a, i)
         },
     });
+    r.register(Verb {
+        name: "upgrade.change_attribute",
+        help: "the element change scroll (II_SYS_SYS_SCR_SOKCHANG) to element 1..5",
+        args: const {
+            &[
+                Arg::req("item", Kind::Num, "storage id of the item"),
+                Arg::req("scroll", Kind::Num, "storage id of the change scroll"),
+                Arg::req("attribute", Kind::Num, "the new element (1..5)"),
+            ]
+        },
+        run: |a, v| {
+            let i = args::u32(a, v, "upgrade.change_attribute", "item")?;
+            let s = args::u32(a, v, "upgrade.change_attribute", "scroll")?;
+            let e = args::u32(a, v, "upgrade.change_attribute", "attribute")?;
+            change_attribute(a, i, s, e as i32)
+        },
+    });
 }

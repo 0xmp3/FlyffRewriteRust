@@ -46,8 +46,10 @@
 //! Stand-ins, named: `/ci` (items), `/gg` (penya), `/ritem` (an item's element, element level and `+N`: the levels
 //! a long run of rolls would reach). `gameplay.upgrade_min_interval_ms` 0 (upstream's own pacing, PL-076; not
 //! retail) only in the test with the wire statistic. Not covered: the unprotected piercing failure (destroys),
-//! the unprotected ultimate failures, the accessory and collector refines, the safe element / piercing paths,
-//! the item-transy and level-down scrolls, `SMELPROT2`.
+//! the unprotected ultimate failures, a SUCCESSFUL general -> unique change (2 %: only its failure branch is
+//! reached), the ultimate gem slots an ultimate refine past +5 opens, the accessory and collector refines, the
+//! safe element / piercing paths, the item-transy and level-down scrolls, `SMELPROT2`. The legacy refine's
+//! unprotected destruction is `tests/upgrade.rs`'s.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test upgrade_full`.
@@ -451,14 +453,21 @@ fn legacy_refine_to_the_cap() {
     ci(&mut a, SHINING, 1);
     ci(&mut a, "II_SYS_SYS_SCR_SUPERSMELTING", 8);
     ci(&mut a, "II_SYS_SYS_SCR_SMELPROT", 2);
+    ci(&mut a, "II_SYS_SYS_SCR_SMELTING", 2);
     let w = obj(&a, GENERAL);
     let super_id = must(a.define("II_SYS_SYS_SCR_SUPERSMELTING"));
     let prot_id = must(a.define("II_SYS_SYS_SCR_SMELPROT"));
 
     // +0 .. +7 with SUPERSMELTING: a sure thing each time, the scroll used
+    let smelting_id = must(a.define("II_SYS_SYS_SCR_SMELTING"));
     for lv in 0..7 {
         let o1 = obj(&a, "II_SYS_SYS_SCR_SUPERSMELTING");
         must(items::use_item(&mut a, o1));
+        if lv == 6 {
+            // SMELTING at +6 is taken too ("if( *pAbilityOption < 7 )")
+            let s = obj(&a, "II_SYS_SYS_SCR_SMELTING");
+            must(items::use_item(&mut a, s));
+        }
         assert!(
             buffs(&mut a).contains(&super_id),
             "+{lv}: no SUPERSMELTING buff"
@@ -475,10 +484,9 @@ fn legacy_refine_to_the_cap() {
         assert_eq!(used(&a, &r, ORI), -1, "+{lv}: one Orichalcum");
         // the used buff goes at the next buff pass (16 ticks); a new scroll before is refused as the same buff
         must(a.wait_ticks(17));
-        assert!(
-            !buffs(&mut a).contains(&super_id),
-            "+{lv}: SUPERSMELTING not taken"
-        );
+        let b = buffs(&mut a);
+        assert!(!b.contains(&super_id), "+{lv}: SUPERSMELTING not taken");
+        assert!(!b.contains(&smelting_id), "+{lv}: SMELTING not taken");
     }
 
     // at +7: SUPERSMELTING stays (only below 7), SMELPROT is taken; a protected failure keeps the item
@@ -486,11 +494,14 @@ fn legacy_refine_to_the_cap() {
     must(items::use_item(&mut a, o3));
     let o4 = obj(&a, "II_SYS_SYS_SCR_SMELPROT");
     must(items::use_item(&mut a, o4));
+    let s = obj(&a, "II_SYS_SYS_SCR_SMELTING");
+    must(items::use_item(&mut a, s));
     let o5 = obj(&a, ORI);
     let r = must(upgrade::refine(&mut a, w, o5));
     must(a.wait_ticks(17));
     let b = buffs(&mut a);
     assert!(b.contains(&super_id), "+7 took the SUPERSMELTING: {b:?}");
+    assert!(b.contains(&smelting_id), "+7 took the SMELTING: {b:?}");
     assert!(!b.contains(&prot_id), "+7 kept the SMELPROT: {b:?}");
     assert!(
         items::held(&a).iter().any(|h| h.obj_id == w),
@@ -538,7 +549,8 @@ fn safe_refine_and_its_odds() {
     };
     let mut a = spawn(&server, "UpgSafe");
     upgrade::set_pace(&mut a, 1);
-    const N: u32 = 1000;
+    // 4,000 rolls: 3.5 sd (0.0275) around retail's 0.4501 leaves out the no-penalty 0.5001 (review of item 10)
+    const N: u32 = 4000;
     ci(&mut a, GENERAL, 1);
     ci(&mut a, ORI, N + 20);
     ci(&mut a, "II_SYS_SYS_SCR_SMELPROT", N + 20);
@@ -631,11 +643,11 @@ fn safe_refine_and_its_odds() {
     let rate = f64::from(wins) / f64::from(N);
     let sd = (chance * (1.0 - chance) / f64::from(N)).sqrt();
     eprintln!(
-        "safe +3 -> +4: {wins} / {N} = {rate:.3}; the file's p {p} -> {chance:.4} (5 sd = {:.3})",
-        5.0 * sd
+        "safe +3 -> +4: {wins} / {N} = {rate:.3}; the file's p {p} -> {chance:.4} (3.5 sd = {:.3})",
+        3.5 * sd
     );
     assert!(
-        (rate - chance).abs() < 5.0 * sd,
+        (rate - chance).abs() < 3.5 * sd,
         "+3 succeeded {rate:.3}, retail's odds {chance:.4} (p {p})"
     );
 }
@@ -649,9 +661,9 @@ fn element_and_piercing() {
     let mut a = spawn(&server, "UpgElem");
     must(gm::line(&mut a, "/gg 30000000"));
     ci(&mut a, GENERAL, 1);
-    ci(&mut a, "II_GEN_MAT_ELE_FLAME", 4);
+    ci(&mut a, "II_GEN_MAT_ELE_FLAME", 9);
     ci(&mut a, "II_GEN_MAT_ELE_RIVER", 1);
-    ci(&mut a, "II_SYS_SYS_SCR_SOKCHANG", 2);
+    ci(&mut a, "II_SYS_SYS_SCR_SOKCHANG", 3);
     let w = obj(&a, GENERAL);
     let fire = value(&a, &prop("II_GEN_MAT_ELE_FLAME", "eItemType"));
     let water = value(&a, &prop("II_GEN_MAT_ELE_RIVER", "eItemType"));
@@ -665,6 +677,12 @@ fn element_and_piercing() {
         (10_000, 10_000),
         "the first two element levels are sure"
     );
+
+    // the change scroll on an item without an element: TID_GAME_NOTELEMENT, the scroll kept
+    let sc = obj(&a, "II_SYS_SYS_SCR_SOKCHANG");
+    let r = must(upgrade::change_attribute(&mut a, w, sc, water as i32));
+    assert!(has_text(&a, &r, "TID_GAME_NOTELEMENT"), "{}", r.to_json());
+    assert_eq!(used(&a, &r, "II_SYS_SYS_SCR_SOKCHANG"), 0);
 
     // two sure levels of fire
     for lv in 0..2 {
@@ -733,6 +751,38 @@ fn element_and_piercing() {
     assert!(has_text(&a, &r, "TID_UPGRADE_MAXOVER"), "{}", r.to_json());
     assert_eq!(used(&a, &r, "II_GEN_MAT_ELE_FLAME"), 0);
 
+    // an unprotected failure from level 3 destroys the item ("if( *pAbilityOption >= 3 ) ... RemoveItem"):
+    // at level 15 the chance is (tAttribute[16] + 1) / 10000, so five tries all succeeding is < 1e-6
+    const SPARE: &str = "II_WEA_AXE_EXHOUST";
+    assert!(
+        l.attribute[&16] <= 1_000,
+        "tAttribute[16] {}",
+        l.attribute[&16]
+    );
+    let mut seen = Vec::new();
+    ci(&mut a, SPARE, 1);
+    let x = obj(&a, SPARE);
+    loop {
+        // back to level 15 after a success
+        ritem(&mut a, x, fire, 15, 0);
+        let card = obj(&a, "II_GEN_MAT_ELE_FLAME");
+        let r = must(upgrade::enchant(&mut a, x, card));
+        assert_eq!(used(&a, &r, "II_GEN_MAT_ELE_FLAME"), -1, "{}", r.to_json());
+        if has_text(&a, &r, "TID_UPGRADE_FAIL") {
+            assert_eq!(
+                count(&a, SPARE),
+                0,
+                "an unprotected failure at 15 kept the item"
+            );
+            seen.push("destroyed");
+            break;
+        }
+        assert!(has_text(&a, &r, "TID_UPGRADE_SUCCEEFUL"), "{}", r.to_json());
+        seen.push("success");
+        assert!(seen.len() < 5, "{seen:?}");
+    }
+    eprintln!("element at 15 unprotected: {seen:?}");
+
     // ---- piercing a suit
     const SUIT_CARD: &str = "II_GEN_MAT_ELE_MAGMA"; // IK3_SOCKETCARD
     const WEAPON_CARD: &str = "II_GEN_MAT_ELE_CANDLEA"; // IK3_SOCKETCARD2
@@ -756,10 +806,15 @@ fn element_and_piercing() {
         "{}",
         r.to_json()
     );
-    // protected attempts until the first socket (chance (tSuitProb[1] + 1) / 10000; 9 misses in a row < 1e-6)
-    assert!(l.suit[0] >= 7_900, "tSuitProb[1] {}", l.suit[0]);
+    // protected attempts until two sockets (tSuitProb[1] 8000, [2] 5000: 30 tries all short of two < 1e-6)
+    assert!(
+        l.suit[0] >= 7_900 && l.suit[1] >= 4_900,
+        "tSuitProb {:?}",
+        l.suit
+    );
     let mut tries = Vec::new();
-    loop {
+    let mut have = 0;
+    while have < 2 {
         let g = gold(&mut a);
         let o29 = obj(&a, MOON);
         let o30 = obj(&a, "II_SYS_SYS_SCR_PIEPROT");
@@ -778,17 +833,22 @@ fn element_and_piercing() {
             .card_item_ids
             .len();
         if has_text(&a, &r, "TID_MMI_PIERCINGSUCCESS") {
-            assert_eq!(size, 1);
+            have += 1;
+            assert_eq!(size, have);
             tries.push("success");
-            break;
+        } else {
+            assert!(has_text(&a, &r, "TID_MMI_PIERCINGFAIL"), "{}", r.to_json());
+            assert_eq!(size, have, "a protected failure changed the sockets");
+            tries.push("failed");
         }
-        assert!(has_text(&a, &r, "TID_MMI_PIERCINGFAIL"), "{}", r.to_json());
-        assert_eq!(size, 0);
-        tries.push("failed");
-        assert!(tries.len() < 9, "{tries:?}");
+        assert!(tries.len() < 30, "{tries:?}");
     }
-    eprintln!("first socket: {tries:?}");
-    // a weapon card into a suit: refused; the suit card goes in; a second finds no free socket
+    eprintln!("two sockets: {tries:?}");
+    // a weapon card into a suit: refused; two suit cards go in; a third finds no free socket; removal takes the
+    // LAST card (retail loops from `GetPiercingSize() - 1` down)
+    const SUIT_CARD2: &str = "II_GEN_MAT_ELE_VOLCANO"; // IK3_SOCKETCARD too
+    assert_eq!(prop(SUIT_CARD2, "dwItemKind3"), "IK3_SOCKETCARD");
+    ci(&mut a, SUIT_CARD2, 1);
     let o31 = obj(&a, WEAPON_CARD);
     let r = must(upgrade::pierce(&mut a, s, o31));
     assert!(
@@ -804,7 +864,10 @@ fn element_and_piercing() {
         .piercing
         .unwrap_or_default()
         .card_item_ids;
-    assert_eq!(cards, vec![must(a.define(SUIT_CARD))]);
+    assert_eq!(cards, vec![must(a.define(SUIT_CARD)), 0]);
+    let c2 = obj(&a, SUIT_CARD2);
+    let r = must(upgrade::pierce(&mut a, s, c2));
+    assert_eq!(used(&a, &r, SUIT_CARD2), -1, "{}", r.to_json());
     let o33 = obj(&a, SUIT_CARD);
     let r = must(upgrade::pierce(&mut a, s, o33));
     assert!(
@@ -828,7 +891,17 @@ fn element_and_piercing() {
         .piercing
         .unwrap_or_default()
         .card_item_ids;
-    assert_eq!(cards, vec![0], "the socket after removal");
+    assert_eq!(
+        cards,
+        vec![must(a.define(SUIT_CARD)), 0],
+        "the last card goes, the first stays"
+    );
+    let r = must(upgrade::piercing_remove(&mut a, s));
+    assert!(
+        has_text(&a, &r, "TID_GAME_REMOVE_PIERCING_SUCCESS"),
+        "{}",
+        r.to_json()
+    );
     let r = must(upgrade::piercing_remove(&mut a, s));
     assert!(
         has_text(&a, &r, "TID_GAME_REMOVE_PIERCING_ERROR"),
@@ -1028,7 +1101,7 @@ fn blessing_and_ultimate() {
     // gem slots of the ultimate: none at +0, two at +7 (`upgrade - 5`); a set takes one of the gem's abilities
     let ugem = gem_of(ultimate_lv);
     ci(&mut a, ULTIMATE, 1);
-    ci(&mut a, &ugem, 8);
+    ci(&mut a, &ugem, 14);
     let uw = obj(&a, ULTIMATE);
     let o45 = obj(&a, &ugem);
     let r = must(upgrade::ultimate(
@@ -1044,8 +1117,9 @@ fn blessing_and_ultimate() {
     ritem(&mut a, uw, 0, 0, 7);
     let abilities: Vec<u32> = kinds[&ugem].iter().map(|k| must(a.define(k))).collect();
     let mut tries = 0;
-    loop {
-        // SET_GEM 900,000 of 1,000,000: 6 misses in a row < 1e-6
+    let mut set = 0;
+    while set < 2 {
+        // SET_GEM 900,000 of 1,000,000: fewer than 2 in 12 tries < 1e-9
         tries += 1;
         let o46 = obj(&a, &ugem);
         let r = must(upgrade::ultimate(
@@ -1058,18 +1132,24 @@ fn blessing_and_ultimate() {
             .piercing
             .unwrap_or_default()
             .ultimate_gem_ids;
+        assert_eq!(slots.len(), 2, "slots at +7: {slots:?}");
         if ult_result(&r).0 == 0 {
-            assert_eq!(slots.len(), 2, "slots at +7: {slots:?}");
             assert!(
-                abilities.contains(&slots[0]),
+                abilities.contains(&slots[set]),
                 "{slots:?} not one of {ugem}'s {abilities:?}"
             );
-            break;
+            set += 1;
+        } else {
+            assert_eq!(ult_result(&r).0, 1);
         }
-        assert_eq!(ult_result(&r).0, 1);
-        assert!(tries < 7, "set gem never took");
+        assert!(tries < 12, "set gem took {set} in {tries}");
     }
-    // removal with a Moonstone (REMOVE_GEM 1,000,000): the gem out
+    let before = elem(&mut a, ULTIMATE)
+        .unwrap()
+        .piercing
+        .unwrap_or_default()
+        .ultimate_gem_ids;
+    // removal with a Moonstone (REMOVE_GEM 1,000,000): the LAST gem out, the first stays
     assert_eq!(u.remove_gem, 1_000_000);
     ci(&mut a, MOON, 1);
     let o47 = obj(&a, MOON);
@@ -1088,7 +1168,40 @@ fn blessing_and_ultimate() {
         .piercing
         .unwrap_or_default()
         .ultimate_gem_ids;
-    assert!(slots.iter().all(|g| *g == 0), "{slots:?}");
+    assert_eq!(slots, vec![before[0], 0], "removed from {before:?}");
+
+    // the safe ultimate refine (`SmeltSafetyUltimate`, SMELPROT3 as an item): at +0 the chance is
+    // ULTIMATE_ENCHANT[1] / 1e6 (11.1 %); 120 failures in a row < 1e-6. A failure keeps the weapon and its +N.
+    ritem(&mut a, uw, 0, 0, 0);
+    let p1 = u.enchant[&1];
+    assert!(p1 >= 100_000, "ULTIMATE_ENCHANT 1 = {p1}");
+    ci(&mut a, SHINING, 120);
+    ci(&mut a, "II_SYS_SYS_SCR_SMELPROT3", 120);
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let (sh, pr) = (obj(&a, SHINING), obj(&a, "II_SYS_SYS_SCR_SMELPROT3"));
+        let r = must(upgrade::safe(&mut a, uw, sh, pr, None));
+        assert_eq!(
+            (
+                used(&a, &r, SHINING),
+                used(&a, &r, "II_SYS_SYS_SCR_SMELPROT3")
+            ),
+            (-1, -1),
+            "{}",
+            r.to_json()
+        );
+        match smelt(&r) {
+            1 => {
+                assert_eq!(upgrade::level(&a, uw), 1, "a safe ultimate success");
+                break;
+            }
+            2 => assert_eq!(upgrade::level(&a, uw), 0, "a safe ultimate failure"),
+            o => panic!("answer {o}: {}", r.to_json()),
+        }
+        assert!(tries < 120, "no success in {tries}");
+    }
+    eprintln!("safe ultimate +0 -> +1 after {tries}");
 
     // the ultimate refine: under SMELPROT3 the weapon stays; at +10 MAXOVER, the Shining kept
     ci(&mut a, SHINING, 2);
