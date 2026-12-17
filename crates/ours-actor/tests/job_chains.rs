@@ -53,8 +53,8 @@
 //! changes without it have something to keep.
 //!
 //! Report: `target/job-chain-report/<path>.json`. BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test job_chains`. Replaces the four first-job
-//! chains of `ours-testbot/tests/vs19_quests.rs` (the WebSocket bot).
+//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test job_chains`. Replaced the four first-job
+//! chains of `ours-testbot/tests/vs19_quests.rs` (the WebSocket bot; removed 2026-12-17).
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 

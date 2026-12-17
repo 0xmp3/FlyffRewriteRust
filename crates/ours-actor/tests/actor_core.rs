@@ -1,6 +1,7 @@
 //! Step 1 of `Documents\Flyff\notes\harness-basics-plan.md`: the actor core, proven on the Mercenary job chain
-//! (VS19 data, `fast_jobchange` off; the same chain as `ours-testbot/tests/vs19_quests.rs`, which runs it on the
-//! WebSocket bot) and a tick-rate measurement with awake monsters around.
+//! (VS19 data, `fast_jobchange` off; the chain the removed `ours-testbot/tests/vs19_quests.rs` ran on the WebSocket
+//! bot; every job chain is in `job_chains.rs` since 2026-12-17) and a tick-rate measurement with awake monsters
+//! around.
 //!
 //! Run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set (the tests skip silently without VS19).
 
