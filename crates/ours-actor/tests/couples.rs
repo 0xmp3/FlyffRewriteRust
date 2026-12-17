@@ -359,10 +359,15 @@ fn propose_accept_levels_and_decouple() {
 
     // 6. couple EXP: +1 per 61 passes of the higher id only, both told; in 2 x 61 + 1 passes: 2 or 3 ticks
     let (mut gained_r, mut gained_j) = (Vec::new(), Vec::new());
+    let mut at: Vec<u64> = Vec::new();
     for _ in 0..(2 * TICK_PASSES + 16) / 160 + 1 {
         let (mr, mj) = (romeo.log.len(), juliet.log.len());
         must(romeo.fast_forward(160));
         must(juliet.drain());
+        at.extend(romeo.log[mr..].iter().filter_map(|e| match &e.msg {
+            Msg::AddCoupleExperience(_) => Some(e.tick),
+            _ => None,
+        }));
         for (a, m, v) in [(&romeo, mr, &mut gained_r), (&juliet, mj, &mut gained_j)] {
             v.extend(a.log[m..].iter().filter_map(|e| match &e.msg {
                 Msg::AddCoupleExperience(x) => Some(x.exp),
@@ -370,6 +375,11 @@ fn propose_accept_levels_and_decouple() {
             }));
         }
     }
+    // exactly 61 calls of the once-a-second pass apart (review of item 22: 60 or 62 would pass a count)
+    assert!(
+        at.windows(2).all(|w| w[1] - w[0] == u64::from(TICK_PASSES)),
+        "{TICK_PASSES} ticks between two couple ticks: {at:?}"
+    );
     eprintln!(
         "couple EXP in {} passes: Romeo {gained_r:?}, Juliet {gained_j:?}",
         2 * TICK_PASSES + 16
@@ -382,7 +392,8 @@ fn propose_accept_levels_and_decouple() {
     let exp_now = i32::try_from(gained_r.len()).unwrap();
     checks += 2;
 
-    // 7. levels 2..6: /NextCoupleLevel adds `couple.inc` Level[n] - exp; no couple buff below level 6
+    // 7. levels 2..21 (the top): /NextCoupleLevel adds `couple.inc` Level[n] - exp (a natural +1 may come in
+    //    between: counted); the couple buffs of a level at the next pass, the old set gone (levels 1, 6, 11, 21)
     let buff_ids: Vec<u32> = (0..inc.kinds.len())
         .flat_map(|k| (0..5).map(move |n| (k, n)))
         .filter_map(|(k, n)| {
@@ -390,93 +401,125 @@ fn propose_accept_levels_and_decouple() {
             Some(base + n)
         })
         .collect();
-    must(romeo.wait_ticks(20));
-    assert!(
-        couple_buffs(&mut romeo, &buff_ids).is_empty(),
-        "level 1 has no couple buff"
-    );
-    let mut exp = exp_now;
-    for level in 2..=6 {
-        let need = inc.level[usize::try_from(level - 1).unwrap()];
-        let (mr, mj) = (romeo.log.len(), juliet.log.len());
-        must(gm::line(&mut romeo, "/NextCoupleLevel"));
-        must(romeo.wait_ticks(3));
-        must(juliet.drain());
-        for (a, m) in [(&romeo, mr), (&juliet, mj)] {
-            let got: Vec<i32> = a.log[m..]
-                .iter()
-                .filter_map(|e| match &e.msg {
-                    Msg::AddCoupleExperience(x) => Some(x.exp),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(
-                got,
-                vec![need - exp],
-                "level {level}: Level[{level}] {need} - {exp}"
-            );
-        }
-        exp = need;
-        checks += 1;
-    }
-    // the buffs of level 6 at the next pass (the EXP took them off)
-    must(romeo.wait_ticks(20));
-    must(juliet.wait_ticks(1));
-    let want: Vec<u32> = {
+    let gdata = server.handle().data();
+    let set_of = |level: i32| -> Vec<u32> {
         let mut v: Vec<u32> = inc
-            .buffs(6)
+            .buffs(level)
             .iter()
             .map(|s| {
                 let (kind, n) = s.split_once('+').unwrap();
-                romeo.define(kind).unwrap() + n.parse::<u32>().unwrap()
+                gdata.defines.value_u32(kind).unwrap() + n.parse::<u32>().unwrap()
             })
             .collect();
         v.sort_unstable();
         v
     };
-    assert!(!want.is_empty(), "couple.inc gives level 6 a buff");
-    assert_eq!(
-        couple_buffs(&mut romeo, &buff_ids),
-        want,
-        "Romeo's couple buffs at level 6"
+    must(romeo.wait_ticks(20));
+    assert!(
+        couple_buffs(&mut romeo, &buff_ids).is_empty(),
+        "level 1 has no couple buff"
     );
-    assert_eq!(
-        couple_buffs(&mut juliet, &buff_ids),
-        want,
-        "Juliet's couple buffs at level 6"
+    let grants = |a: &Actor<'_>, m: usize| -> Vec<i32> {
+        a.log[m..]
+            .iter()
+            .filter_map(|e| match &e.msg {
+                Msg::AddCoupleExperience(x) => Some(x.exp),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut exp = exp_now;
+    let top = 21;
+    for level in 2..=top {
+        let need = inc.level[usize::try_from(level - 1).unwrap()];
+        let (mr, mj) = (romeo.log.len(), juliet.log.len());
+        must(gm::line(&mut romeo, "/NextCoupleLevel"));
+        must(romeo.wait_ticks(3));
+        must(juliet.drain());
+        let (gr, gj) = (grants(&romeo, mr), grants(&juliet, mj));
+        assert_eq!(gr, gj, "level {level}: both told the same");
+        let mut e = exp;
+        let mut jumped = false;
+        for x in &gr {
+            if *x == need - e && !jumped {
+                jumped = true;
+            } else {
+                assert_eq!(
+                    *x, 1,
+                    "level {level}: only a natural tick besides the jump: {gr:?}"
+                );
+                e += 1;
+            }
+        }
+        assert!(
+            jumped,
+            "level {level}: Level[{level}] {need} - {exp} in {gr:?}"
+        );
+        exp = need;
+        checks += 1;
+        if [6, 11, top].contains(&level) {
+            must(romeo.wait_ticks(20));
+            must(juliet.wait_ticks(1));
+            let want = set_of(level);
+            assert!(!want.is_empty(), "couple.inc gives level {level} a buff");
+            assert_eq!(
+                couple_buffs(&mut romeo, &buff_ids),
+                want,
+                "Romeo's couple buffs at level {level}"
+            );
+            assert_eq!(
+                couple_buffs(&mut juliet, &buff_ids),
+                want,
+                "Juliet's couple buffs at level {level}"
+            );
+            checks += 2;
+        }
+    }
+    assert_ne!(
+        set_of(6),
+        set_of(11),
+        "the set changes between 6 and 11 (old buffs taken off)"
     );
-    checks += 2;
+    let want = set_of(top);
 
-    // 8. the level rewards (levels 2..6) by mail, each member
+    // 8. the level rewards (levels 2..21) by mail: rows of the member's sex or both, with count and flags
+    let mut sexed = 0;
     for (who, a) in [("Romeo", &mut romeo), ("Juliet", &mut juliet)] {
         let m = a.log.len();
         must(a.send(pb::client_envelope::Msg::QueryMailBoxReq(
             pb::QueryMailBoxReq {},
         )));
         must(a.wait_ticks(5));
-        let mails: Vec<(u32, u32)> = a.log[m..]
+        let mut got: Vec<(u32, u32, u32)> = a.log[m..]
             .iter()
             .filter_map(|e| match &e.msg {
                 Msg::QueryMailBoxNtf(n) => Some(n.mails.clone()),
                 _ => None,
             })
             .flatten()
-            .filter_map(|mail| mail.item.map(|it| (it.item_id, it.num as u32)))
+            .filter_map(|mail| mail.item.map(|it| (it.item_id, it.num as u32, it.flag)))
             .collect();
-        let mut got = mails.clone();
         got.sort_unstable();
-        let mut want: Vec<(u32, u32)> = inc
+        let rows: Vec<_> = inc
             .items
             .iter()
-            .filter(|(lv, _)| (2..=6).contains(lv))
+            .filter(|(lv, _)| (2..=top).contains(lv))
             .flat_map(|(_, rows)| rows.clone())
+            .collect();
+        sexed += rows.iter().filter(|r| r.1 != 2).count();
+        let mut want: Vec<(u32, u32, u32)> = rows
+            .iter()
             .filter(|r| r.1 == 2 || (r.1 == 0) == (who == "Romeo"))
-            .map(|r| (a.define(&r.0).unwrap(), r.4))
+            .map(|r| (a.define(&r.0).unwrap(), r.4, r.2))
             .collect();
         want.sort_unstable();
-        assert_eq!(got, want, "{who}'s couple-level mails (item, count)");
+        assert_eq!(got, want, "{who}'s couple-level mails (item, count, flags)");
         checks += 1;
     }
+    assert!(
+        sexed > 0,
+        "couple.inc has rows for one sex up to level {top}"
+    );
 
     // 9. the partner offline: the buffs go; back online (a re-join): CoupleNtf, the buffs come back
     must(juliet.leave());
@@ -528,5 +571,5 @@ fn propose_accept_levels_and_decouple() {
         "no buff after decoupling"
     );
     checks += 3;
-    assert_eq!(checks, 32, "checks made");
+    assert_eq!(checks, 51, "checks made");
 }
