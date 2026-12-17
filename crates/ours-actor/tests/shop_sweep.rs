@@ -48,7 +48,7 @@ const SORTED: &[(&str, &str, &str, &str)] = &[
          twin keeps it); retail's OnOpenShopWnd checks no menu, so only a hand-made request opens it",
     ),
     (
-        "buy",
+        "buy tid 4109",
         "mafl_secretroom_east",
         "II_CHP_RED",
         "retail: Red Chips in the secret-room shop are occupation-shop items (`__OCCUPATION_SHOPITEM`, on in VS19's \
@@ -56,7 +56,7 @@ const SORTED: &[(&str, &str, &str, &str)] = &[
          TID_GAME_SECRETROOM_STORE_BUY (4109); the owning guild's purchase belongs to items 24 / 28",
     ),
     (
-        "buy",
+        "buy tid 4109",
         "mada_secretroom_west",
         "II_CHP_RED",
         "retail: as mafl_secretroom_east's Red Chips (occupation-shop item, 4109 for a guildless buyer)",
@@ -387,7 +387,19 @@ fn every_shop() {
             let r = match r {
                 Ok(r) => r,
                 Err(f) => {
-                    log.note("buy", key, &name, format!("{key} {name}: {}", f.why));
+                    // the kind names the text the refusal came with, so a sorted refusal cannot hide another one
+                    // (tier-1 review, 2026-12-17: the Red Chips' verdict claimed 4109 without checking it)
+                    let tid: String = f
+                        .why
+                        .split_once("tid ")
+                        .map(|(_, t)| t.chars().take_while(char::is_ascii_digit).collect())
+                        .unwrap_or_default();
+                    let kind = if tid.is_empty() {
+                        "buy".to_owned()
+                    } else {
+                        format!("buy tid {tid}")
+                    };
+                    log.note(&kind, key, &name, format!("{key} {name}: {}", f.why));
                     continue;
                 }
             };
@@ -476,7 +488,19 @@ fn every_shop() {
                 Err(f) if sellable(p) => {
                     log.note("sell", key, &name, format!("{key} {name}: {}", f.why))
                 }
-                Err(_) => {}
+                // a refused sale keeps the item (tier-1 review: any error passed before)
+                Err(_) => {
+                    if !items::held(&a).iter().any(|h| h.obj_id == held.obj_id) {
+                        log.note(
+                            "unsellable",
+                            key,
+                            &name,
+                            format!(
+                                "{key} {name}: the sale was refused, but the item left the bag"
+                            ),
+                        );
+                    }
+                }
             }
             // the stack cap, once per shop: ask for more than a stack, get one stack, sell it whole
             if !capped
@@ -726,5 +750,71 @@ fn fashion_and_pets_keep_their_retail_price() {
     assert!(
         rewritten.is_empty(),
         "fashion / pet items at the repack's 25,000,000: {rewritten:?}"
+    );
+}
+
+/// B107, retail `__PERIN_BUY_BUG` (VS19 WORLDSERVER `VersionCommon.h:197`, `DPSrvr.cpp:2898`): a penya purchase
+/// within 500 ms of the last one is dropped silently, and the dropped one does not restart the 500 ms.
+#[test]
+fn a_second_purchase_within_500_ms_is_dropped() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let data = server.handle().data();
+    let mut a = must(Actor::spawn(&server, "ShopTwice"));
+    must(gm::line(&mut a, "/gg 10000000"));
+    let mut keys: Vec<&String> = data
+        .npcs
+        .by_key
+        .iter()
+        .filter(|(k, d)| k.starts_with("mafl_") && d.is_vendor() && d.vendor.vendor_type == 0)
+        .map(|(k, _)| k)
+        .collect();
+    keys.sort();
+    let key = keys
+        .into_iter()
+        .find(|k| quests::placed(&mut a, k).unwrap_or(false))
+        .expect("a placed Flaris penya vendor");
+    let npc = travel::npc_of(&must(travel::to_npc(&mut a, key)));
+    must(shop::open(&mut a, npc));
+    let w = shop::wares(&a)
+        .into_iter()
+        .find(|w| {
+            data.items
+                .get(w.item_id)
+                .is_some_and(|p| p.cost > 0 && p.cost < 100_000)
+        })
+        .expect("a ware under 100,000 penya");
+    let count = |a: &Actor<'_>| {
+        items::held(a)
+            .iter()
+            .filter(|h| h.item_id == w.item_id)
+            .map(|h| i64::from(h.num))
+            .sum::<i64>()
+    };
+    must(shop::buy(&mut a, w.item_id, 1));
+    let after_first = count(&a);
+    // a second click two ticks (133 ms) later, sent by hand (`shop::buy` waits the 500 ms out)
+    must(a.wait_ticks(2));
+    must(a.send(flyff_proto::pb::client_envelope::Msg::BuyItem(
+        flyff_proto::pb::BuyItem {
+            tab: w.tab,
+            obj_id: w.obj_id,
+            num: 1,
+            item_id: w.item_id,
+        },
+    )));
+    must(a.wait_ticks(4));
+    assert_eq!(
+        count(&a),
+        after_first,
+        "a purchase 133 ms after the last one was sold (retail drops it)"
+    );
+    // past the 500 ms of the first purchase (the dropped one did not restart them): sold
+    must(shop::buy(&mut a, w.item_id, 1));
+    assert_eq!(
+        count(&a),
+        after_first + 1,
+        "a purchase after 500 ms was dropped"
     );
 }

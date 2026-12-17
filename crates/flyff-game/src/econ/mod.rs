@@ -76,6 +76,9 @@ pub struct EconState {
     pub mail_last_send: Option<flyff_common::GameMs>,
     /// The game time of the last accepted `QueryMailBoxReq` (VR-029).
     pub mail_last_query: Option<flyff_common::GameMs>,
+    // ours: retail's `__PERIN_BUY_BUG` (B107)
+    /// `m_dwLastBuyItemTick`: the game time of the last penya purchase that got past the price checks.
+    pub last_buy: Option<flyff_common::GameMs>,
     /// `m_vtInfo.VendorIsVendor()`: the player has a personal shop open (ECON-04).
     pub vending: bool,
     /// The personal shop of the player: title, registered slots (Plan/19 §9.1, WP-ECON-04). `vending` is kept in

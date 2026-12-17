@@ -280,6 +280,10 @@ pub fn on_buy_chip(
     );
 }
 
+// ours: B107
+/// Retail `__PERIN_BUY_BUG`: the least time between two penya purchases (`m_dwLastBuyItemTick + 500`).
+pub const BUY_INTERVAL_MS: u64 = 500;
+
 /// The four fields of `BuyItem` / `BuyChipItem`.
 #[derive(Clone, Copy, Debug)]
 struct Request {
@@ -380,6 +384,15 @@ fn judge_purchase(
             if total <= 0 || total > GOLD_MAX || gold < total {
                 return Verdict::Ignore;
             }
+            // ours: retail `OnBuyItem` under `__PERIN_BUY_BUG` (on in VS19's WORLDSERVER VersionCommon.h:197,
+            // DPSrvr.cpp:2898): a purchase within 500 ms of the last one that got this far is dropped silently (an
+            // anti-dupe rule; the time is set on the commit below) (B107)
+            if p.econ
+                .last_buy
+                .is_some_and(|t| ctx.clock.game_ms.0.saturating_sub(t.0) < BUY_INTERVAL_MS)
+            {
+                return Verdict::Ignore;
+            }
             let mut item = entry.clone();
             item.count = num as u16;
             item.serial = flyff_common::ItemSerial(0);
@@ -462,6 +475,13 @@ fn buy(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, cur: Currency,
         Verdict::Ignore => return,
         Verdict::Text(tid) => fx.text(tid),
         Verdict::Buy { item, num, pay } => {
+            // ours: B107, `m_dwLastBuyItemTick = GetTickCount()` before `CreateItem` (penya purchases only)
+            let now_ms = ctx.clock.game_ms;
+            if matches!(pay, Pay::Penya { .. })
+                && let Some(p) = ctx.player_mut(who).and_then(|m| m.player_mut())
+            {
+                p.econ.last_buy = Some(now_ms);
+            }
             {
                 let Services { serials, event, .. } = &mut *svc;
                 let mut src = CtxSerials::new(serials, ctx.persist, ctx.tickets);

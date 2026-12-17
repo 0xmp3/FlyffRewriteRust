@@ -33,7 +33,13 @@ pub struct Ware {
 #[derive(Default)]
 struct ShopState {
     window: Option<Vec<Ware>>,
+    /// The tick of the last penya purchase sent.
+    last_buy: Option<u64>,
 }
+
+/// Ticks between two penya purchases: retail drops one within 500 ms of the last (`__PERIN_BUY_BUG`, B107); 8 ticks
+/// at 15 a second are 533 ms.
+pub const BUY_TICKS: u64 = 8;
 
 /// The wares of the window the actor has open now (empty when none: closed, or the last open failed).
 pub fn wares(a: &Actor<'_>) -> Vec<Ware> {
@@ -124,9 +130,19 @@ fn buy_as(a: &mut Actor<'_>, item_id: u32, num: i32, chips: bool) -> Result<Repo
         ));
     };
     a.run(verb, move |a| {
+        // retail drops a penya purchase within 500 ms of the last one (`__PERIN_BUY_BUG`, B107): wait it out like a
+        // player's second click
+        if !chips && let Some(last) = a.ext::<ShopState>().last_buy {
+            while a.now() < last + BUY_TICKS {
+                a.tick()?;
+            }
+        }
         let start = a.now();
         let mark = a.log.len();
         let me = a.obj_id;
+        if !chips {
+            a.ext::<ShopState>().last_buy = Some(a.now());
+        }
         let msg = if chips {
             pb::client_envelope::Msg::BuyChipItem(pb::BuyChipItem {
                 tab: w.tab,
