@@ -4,7 +4,7 @@
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::item::container::StorageId;
 use crate::item::fx::Fx;
-use crate::item::handlers::{equip_toggle, is_dropable};
+use crate::item::handlers::is_dropable;
 use crate::item::loot::GroundItemMeta;
 use crate::item::ops::{RemoveReason, core as ops};
 use crate::world::ItemDrop;
@@ -90,7 +90,18 @@ pub fn drop_random_item(
                         .map(|slot| u32::from(slot) - u32::from(inv.index_num()))
                 })
                 .map_or(0, |part| part as i32);
-            equip_toggle(s, ctx, who, id, part);
+            // ours: unequip past the death gates, as retail's `DoEquip` runs before the HP of 0 (B114)
+            let facts = crate::item::handlers::equip_facts(ctx, who);
+            let core = s.items.handle();
+            let env = core.env(ctx.clock.unix_ms.to_unix_time());
+            let mut fx = Fx::new();
+            if let Some(m) = ctx.worlds.player_mut(victim)
+                && let Ok(plan) =
+                    crate::stats::equip::plan_unequip_as(m, &env, part as u32, &facts, true)
+            {
+                crate::stats::equip::commit(m, &env, &plan, &mut fx.out);
+            }
+            fx.flush(s, ctx, who);
         }
         if drop_item(s, ctx, who, id) {
             return true;

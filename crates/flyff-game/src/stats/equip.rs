@@ -270,8 +270,22 @@ pub fn plan_unequip(
     part: u32,
     facts: &EquipFacts,
 ) -> Result<EquipPlan, EquipDenied> {
+    plan_unequip_as(m, env, part, facts, false)
+}
+
+/// ours: [`plan_unequip`] for the PK drop of a dying chaotic player (`dying`): retail runs `SubPK` inside `OnDied`
+/// before `EndPVP` commits the HP of 0 and before `DoDie`, so `DoEquip`'s `IsDie()` passes there; here the HP is
+/// committed first, so the death gates are skipped for that one caller (B114).
+pub fn plan_unequip_as(
+    m: &Mover,
+    env: &ItemEnv<'_>,
+    part: u32,
+    facts: &EquipFacts,
+    dying: bool,
+) -> Result<EquipPlan, EquipDenied> {
     let p = m.player().ok_or_else(EquipDenied::silent)?;
-    if m.sim.act.state.is_die() || m.sim.act.state.is_act_attack() || m.mv.hp <= 0 {
+    let dead = m.sim.act.state.is_die() || m.mv.hp <= 0;
+    if (dead && !dying) || m.sim.act.state.is_act_attack() {
         return Err(EquipDenied::silent());
     }
     let id = p

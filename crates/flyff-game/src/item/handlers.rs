@@ -47,6 +47,13 @@ pub fn equip_facts(ctx: &GameCtx<'_>, who: PlayerRef) -> EquipFacts {
     let mut f = EquipFacts::default();
     let Some(m) = ctx.player(who) else { return f };
     f.flight_level = flight_level(m.mv.level);
+    // ours: retail's chaotic ride rule (`MoverEquip.cpp:1546`, `!Propensity.nFly` -> `TID_GAME_CHAOTIC_NOT_FLY`);
+    // the planner checked `chaotic_nofly` but nothing set it (B113)
+    f.chaotic_nofly = crate::combat::pvp::chaotic_restriction(
+        m,
+        &ctx.data.pk,
+        crate::combat::pvp::Restriction::Fly,
+    );
     if let Some(s) = ctx.worlds.statics_of(who.0) {
         f.fly_allowed = s.settings.fly;
         f.terrain = s.height_attr(m.core.pos.x, m.core.pos.z);
