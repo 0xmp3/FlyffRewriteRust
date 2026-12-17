@@ -473,8 +473,18 @@ fn a_chaotic_player() {
         "enough to drop"
     );
     must(gm::line(&mut b, "/ok"));
+    // A dies fighting back, mid-swing: retail's `DoEquip` / `IsUnEquipAble` have no attack gate (review of item 14)
+    must(gm::line(&mut a, "/noonekill"));
     must(a.drain());
     let (ma, mb) = (a.log.len(), b.log.len());
+    must(a.send(pb::client_envelope::Msg::MeleeAttackReq(
+        pb::MeleeAttackReq {
+            atk_msg: combat::ATK1,
+            target: ib,
+            param2: 0,
+            param3: 0,
+        },
+    )));
     must(combat::kill(&mut b, ia));
     wait(&mut b, &mut a, 5);
     let after = items::held(&a);

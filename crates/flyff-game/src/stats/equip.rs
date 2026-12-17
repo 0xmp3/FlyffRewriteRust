@@ -284,8 +284,9 @@ pub fn plan_unequip_as(
     dying: bool,
 ) -> Result<EquipPlan, EquipDenied> {
     let p = m.player().ok_or_else(EquipDenied::silent)?;
-    let dead = m.sim.act.state.is_die() || m.mv.hp <= 0;
-    if (dead && !dying) || m.sim.act.state.is_act_attack() {
+    // retail's `DoEquip` / `IsUnEquipAble` have no attack gate: a victim killed mid-swing still drops (review)
+    let busy = m.sim.act.state.is_die() || m.mv.hp <= 0 || m.sim.act.state.is_act_attack();
+    if busy && !dying {
         return Err(EquipDenied::silent());
     }
     let id = p
