@@ -137,8 +137,10 @@ const KEEP_DAYS: f64 = 15.0;
 /// then grows by an eighth of the price per day.
 pub fn mail_storage_fee(cost: i32, elapsed_s: i64) -> i32 {
     let elapsed = elapsed_s.max(0) as f64;
-    let days = elapsed / 86_400.0;
-    let hours = elapsed / 3_600.0;
+    // ours: whole days and hours, as retail's `COleDateTimeSpan::GetTotalDays` / `GetTotalHours` (`post.cpp:79`,
+    // `:83`); the fractional values charged a day early (B117)
+    let days = (elapsed / 86_400.0).floor();
+    let hours = (elapsed / 3_600.0).floor();
     let n_day = (16.0 - days) as i32;
     let keep_h = (360.0 - hours).max(0.0) as u32;
     // 360 hours = KEEP_DAYS * 24
