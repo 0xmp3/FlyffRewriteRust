@@ -131,8 +131,17 @@ fn overwrite_by_level_and_time() {
         "level 8: {left} ms, retail {t8}"
     );
 
-    // 5. past its time it ends (on the buff pass)
-    must(a.skip(u64::try_from(left).unwrap() * TPS / 1000 + TPS));
+    // 5. still there 30 s before its end (not dropped early), then past its time it ends (on the buff pass)
+    let early = u64::try_from(left - 30_000).unwrap();
+    must(a.skip(early * TPS / 1000));
+    let (lv, near_end) =
+        buff(&mut a, key).expect("the buff ended early (retail: Timeover is now - inst >= total)");
+    assert_eq!(lv, 8);
+    assert!(
+        (25_000..=31_000).contains(&near_end),
+        "30 s before the end: {near_end} ms left"
+    );
+    must(a.skip(u64::try_from(near_end).unwrap() * TPS / 1000 + TPS));
     must(a.wait_ticks(2 * TPS as u32));
     assert!(buff(&mut a, key).is_none(), "the buff outlived its time");
     eprintln!("Blazing Sword times: level 3 {t3}, 5 {t5}, 8 {t8} ms; every overwrite as retail");
