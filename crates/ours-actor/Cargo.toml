@@ -27,6 +27,7 @@ serde_json = { workspace = true }
 # no flyff-server here: the server hosts actors itself (ours-agent), so the actor must not depend on it; the
 # TestServer's `Host` impl lives in ours-testkit
 [dev-dependencies]
+flyff-rules = { workspace = true }
 ours-testkit = { path = "../ours-testkit" }
 ours-testbot = { path = "../ours-testbot" }
 toml = { workspace = true }

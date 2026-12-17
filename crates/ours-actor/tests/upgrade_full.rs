@@ -1,0 +1,1117 @@
+//! Upgrades in full (test coverage plan, item 10): the refine odds, the legacy refine to the +10 cap with the
+//! smelting / protection scrolls, the safe refine (`SmeltSafetyReq`) and a wire check of its roll, element cards
+//! (upgrade, change, removal), piercing (sockets, cards, removal), blessing and awakening scrolls, and ultimate
+//! weapons (Shining Orichalcum, gems, the general -> unique change, gem slots, the ultimate refine).
+//!
+//! Every expectation is written from retail V15's C++ (VS19 `Source`, quoted below) and Resource files this test
+//! reads itself (`ItemUpgrade.lua`, `Ultimate_UltimateWeapon.txt`, `Ultimate_GemAbility.txt`, `propItem.txt`),
+//! never from upstream's port (`flyff-game/src/item/upgrade/*`, `item/piercing`, `item/ultimate`). Upstream's
+//! LOADED tables are what the first test checks (the subject), against the files.
+//!
+//! Retail (`WORLDSERVER/ItemUpgrade.cpp`, `_Common/UltimateWeapon.cpp`, `WORLDSERVER/DPSrvr.cpp`):
+//! - **Odds** (`GetGeneralEnchantProb`, `:1106`): `tGeneral[ao + 1]`, and "if( ::GetLanguage() != LANG_KOR &&
+//!   nAbilityOption >= 3 ) nProb = (int)( (float)nProb * 0.9f )"; the cap is the table's size
+//!   (`GetMaxGeneralEnchantSize`). Element `tAttribute[lv + 1].nProb` (no penalty); piercing `tSuitProb` /
+//!   `tWeaponProb[size + 1]` (`GetSizeProb`). Rolls `xRandom( 10000 ) > nPercent` fail, so the chance is
+//!   `(p + 1) / 10000`.
+//! - **Legacy refine** (`EnchantGeneral`, `:960`): an ultimate weapon or a material other than Orichalcum01 ->
+//!   `TID_GAME_NOTEQUALITEM`; at the cap -> `TID_UPGRADE_MAXOVER` (nothing used); `SMELPROT` is taken whenever
+//!   present; `SMELTING` (+1000) and `SUPERSMELTING` (+10000) "if( *pAbilityOption < 7 )" only, else kept.
+//! - **Safe refine** (`SmeltSafetyGeneral`, `:471`): a protection that is not `SMELPROT` -> 0 (nothing used); at
+//!   the cap -> 3 (nothing used); a smelting scroll is used (+1000) only below +7; material and protection always
+//!   used; 1 success, 2 failure (the level stays).
+//! - **Element** (`EnchantAttribute`, `:1120`): another element -> `TID_UPGRADE_ERROR_TWOELEMENT`; at the cap
+//!   (20) -> `TID_UPGRADE_MAXOVER`; success sets `UI_IR` to the card's `eItemType` and `UI_RAO` + 1.
+//!   `ChangeAttribute` (`:1287`): the same element -> `TID_GAME_NOCHANGE_SAME_ATTRIBUTE`; else `UI_IR` and the
+//!   scroll used. `OnRemoveAttribute` (DPSrvr `:5962`): 100,000 penya, element and level 0, `AddRemoveAttribute`.
+//! - **Piercing** (`OnPiercingSize` `:119`, `OnPiercing` `:263`, `OnPiercingRemove` `:337`): a material other than
+//!   Moonstone -> `TID_SBEVE_NOTUSEITEM`; 100,000 penya, Moonstone and the protection used; failure keeps a
+//!   protected item (`TID_MMI_PIERCINGFAIL`); success `TID_MMI_PIERCINGSUCCESS`, size + 1. A card of the other
+//!   kind -> `TID_UPGRADE_ERROR_WRONGUPLEVEL`; no free socket -> `TID_PIERCING_ERROR_NOPIERCING`. Removal: the
+//!   LAST card, 1,000,000 penya, the card is lost; none -> `TID_GAME_REMOVE_PIERCING_ERROR`.
+//! - **Blessing / awakening** (`OnDoUseItemTarget` `:5470`, `DoUseItemTarget_GenRandomOption` `:11578`,
+//!   `GetRandomOptionKind`): cloth / cloak / fashion parts take blessing, body / weapon / shield / hand / foot /
+//!   cap take awakening; a mismatch answers the call's mismatch text (blessing: `TID_GAME_USE_BLESSEDNESS_INFO`,
+//!   awakening: `TID_GAME_INVALID_TARGET_ITEM`); an awakened item refuses a second awakening
+//!   (`TID_GAME_AWAKE_OR_BLESSEDNESS01`), a blessing overwrites; 1..3 options (`DetermineRandomOptionSize`); the
+//!   scroll is used only when it took.
+//! - **Ultimate** (`UltimateWeapon.cpp`): `MakeItem` five Orichalcum + five Moonstone -> one Shining Orichalcum, a
+//!   count short -> `ULTIMATE_CANCEL`; `MakeGem` the level's gem (`LEVEL_GEM`), `MAKE_GEM[ao]` odds and count
+//!   (general / unique), the weapon used; `TransWeapon` a unique not at +10 -> cancel, a gem of another level ->
+//!   cancel, else gem and Shining used, success = `dwReferTarget1`, failure without `SMELPROT3` = the weapon lost;
+//!   `SetGem` no free slot (`upgrade - 5`) -> `TID_GAME_ULTIMATE_GEMSPACE`; the slot gets one of the gem's ability
+//!   items; `RemoveGem` with Moonstone takes the last gem; `EnchantWeapon` at +10 -> `TID_UPGRADE_MAXOVER` (the
+//!   Shining kept), else Shining used, a failure keeps the weapon under `SMELPROT3`.
+//!
+//! Stand-ins, named: `/ci` (items), `/gg` (penya), `/ritem` (an item's element, element level and `+N`: the levels
+//! a long run of rolls would reach). `gameplay.upgrade_min_interval_ms` 0 (upstream's own pacing, PL-076; not
+//! retail) only in the test with the wire statistic. Not covered: the unprotected piercing failure (destroys),
+//! the unprotected ultimate failures, the accessory and collector refines, the safe element / piercing paths,
+//! the item-transy and level-down scrolls, `SMELPROT2`.
+//!
+//! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
+//! --test upgrade_full`.
+
+#![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
+
+mod common;
+
+use common::must;
+use flyff_proto::pb;
+use flyff_rules::item::refine::UpgradeTables;
+use ours_actor::systems::{gm, items, upgrade};
+use ours_actor::{Actor, Outcome, Report};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+const GENERAL: &str = "II_WEA_AXE_BONEBAR";
+const UNIQUE: &str = "II_WEA_AXE_SUHO";
+const ULTIMATE: &str = "II_WEA_AXE_SUHOUM";
+const SUIT: &str = "II_ARM_F_ELE_SUIT02";
+const CLOAK: &str = "II_ARM_S_CLO_CLOCK01";
+const ORI: &str = "II_GEN_MAT_ORICHALCUM01";
+const SHINING: &str = "II_GEN_MAT_ORICHALCUM02";
+const MOON: &str = "II_GEN_MAT_MOONSTONE";
+
+// ---- the Resource files, read by the test ----------------------------------------------------------------------
+
+fn res(file: &str) -> String {
+    let dir = std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19");
+    let b = std::fs::read(PathBuf::from(dir).join(file)).unwrap();
+    // EUC-KR / ASCII: the numbers and names are ASCII
+    String::from_utf8_lossy(&b).replace('\r', "")
+}
+
+fn no_comments(s: &str) -> String {
+    s.lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .map(|l| l.split("--").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn numbers(s: &str) -> Vec<i32> {
+    s.split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter(|t| !t.is_empty() && *t != "-")
+        .map(|t| t.parse().unwrap())
+        .collect()
+}
+
+/// `ItemUpgrade.lua`: `tGeneral`, `tSuitProb`, `tWeaponProb` and `AddAttribute( n, nProb, ... )` (prob by level).
+struct Lua {
+    general: Vec<i32>,
+    suit: Vec<i32>,
+    weapon: Vec<i32>,
+    attribute: BTreeMap<i32, i32>,
+}
+
+fn lua() -> Lua {
+    let s = no_comments(&res("ItemUpgrade.lua"));
+    let table = |name: &str| {
+        let at = s
+            .find(&format!("{name} ="))
+            .unwrap_or_else(|| panic!("no {name}"));
+        let open = at + s[at..].find('{').unwrap();
+        let close = open + s[open..].find('}').unwrap();
+        numbers(&s[open..close])
+    };
+    let mut attribute = BTreeMap::new();
+    for l in s
+        .lines()
+        .filter(|l| l.trim_start().starts_with("AddAttribute("))
+    {
+        let n = numbers(l);
+        attribute.insert(n[0], n[1]);
+    }
+    Lua {
+        general: table("tGeneral"),
+        suit: table("tSuitProb"),
+        weapon: table("tWeaponProb"),
+        attribute,
+    }
+}
+
+/// `Ultimate_UltimateWeapon.txt` (`Load_UltimateWeapon`).
+struct Ult {
+    set_gem: i32,
+    remove_gem: i32,
+    gen2uni: i32,
+    uni2ulti: i32,
+    /// `ao -> [general prob, general num, unique prob, unique num]`
+    make_gem: BTreeMap<i32, [i32; 4]>,
+    enchant: BTreeMap<i32, i32>,
+}
+
+fn ult() -> Ult {
+    let s = no_comments(&res("Ultimate_UltimateWeapon.txt"));
+    let one = |k: &str| {
+        let l = s
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(k))
+            .unwrap();
+        // the value after the key (`GENERAL2UNIQUE` has a digit in its name)
+        l.split_whitespace().nth(1).unwrap().parse::<i32>().unwrap()
+    };
+    let block = |k: &str| -> Vec<Vec<i32>> {
+        let at = s.find(k).unwrap();
+        let open = at + s[at..].find('{').unwrap();
+        let close = open + s[open..].find('}').unwrap();
+        s[open + 1..close]
+            .lines()
+            .map(numbers)
+            .filter(|n| !n.is_empty())
+            .collect()
+    };
+    Ult {
+        set_gem: one("SET_GEM"),
+        remove_gem: one("REMOVE_GEM"),
+        gen2uni: one("GENERAL2UNIQUE"),
+        uni2ulti: one("UNIQUE2ULTIMATE"),
+        make_gem: block("MAKE_GEM")
+            .into_iter()
+            .map(|r| (r[0], [r[1], r[2], r[3], r[4]]))
+            .collect(),
+        enchant: block("ULTIMATE_ENCHANT")
+            .into_iter()
+            .map(|r| (r[0], r[1]))
+            .collect(),
+    }
+}
+
+/// `Ultimate_GemAbility.txt`: `LEVEL_GEM` rows `(gem, min, max)` and, per gem, its ability items (`ABILITY`).
+type GemLevels = Vec<(String, i32, i32)>;
+
+fn gem_ability() -> (GemLevels, BTreeMap<String, Vec<String>>) {
+    let s = no_comments(&res("Ultimate_GemAbility.txt"));
+    let at = s.find("LEVEL_GEM").unwrap();
+    let open = at + s[at..].find('{').unwrap();
+    let close = open + s[open..].find('}').unwrap();
+    let levels = s[open + 1..close]
+        .lines()
+        .filter_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            (t.len() == 3).then(|| {
+                (
+                    t[0].to_owned(),
+                    t[1].parse().unwrap(),
+                    t[2].parse().unwrap(),
+                )
+            })
+        })
+        .collect();
+    let mut kinds: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for l in s[..at].lines() {
+        let t: Vec<&str> = l.split_whitespace().collect();
+        if t.len() == 7 && t[0].starts_with("II_") && t[1].starts_with("II_") {
+            kinds
+                .entry(t[0].to_owned())
+                .or_default()
+                .push(t[1].to_owned());
+        }
+    }
+    (levels, kinds)
+}
+
+/// `propItem.txt` column `col` of item `item` (by the header's names).
+fn prop(item: &str, col: &str) -> String {
+    let s = res("propItem.txt");
+    let header: Vec<&str> = s
+        .lines()
+        .find(|l| l.contains("dwAbilityMin"))
+        .unwrap()
+        .split('\t')
+        .collect();
+    let c = header
+        .iter()
+        .position(|h| h.trim().trim_start_matches("//") == col)
+        .unwrap_or_else(|| panic!("no column {col}"));
+    let row: Vec<&str> = s
+        .lines()
+        .map(|l| l.split('\t').collect::<Vec<_>>())
+        .find(|r| r.get(1).is_some_and(|n| n.trim() == item))
+        .unwrap_or_else(|| panic!("no {item}"));
+    row[c].trim().to_owned()
+}
+
+/// A `propItem.txt` value that is a number or a define name.
+fn value(a: &Actor<'_>, v: &str) -> u32 {
+    v.parse::<u32>().unwrap_or_else(|_| must(a.define(v)))
+}
+
+/// Retail `GetGeneralEnchantProb( ao )`.
+fn general_prob(l: &Lua, ao: i32) -> i32 {
+    let p = usize::try_from(ao)
+        .ok()
+        .and_then(|i| l.general.get(i))
+        .copied()
+        .unwrap_or(0);
+    if ao >= 3 {
+        (p as f32 * 0.9_f32) as i32
+    } else {
+        p
+    }
+}
+
+// ---- reading the actor --------------------------------------------------------------------------------------------
+
+fn obj(a: &Actor<'_>, name: &str) -> u32 {
+    must(items::find(a, name, Some(false))).obj_id
+}
+
+fn count(a: &Actor<'_>, name: &str) -> i32 {
+    let id = must(a.define(name));
+    items::held(a)
+        .iter()
+        .filter(|h| h.item_id == id && !h.worn)
+        .map(|h| h.num)
+        .sum()
+}
+
+/// The server's own record of the one held item of kind `name` (admin `Containers`: element, sockets, options).
+fn elem(a: &mut Actor<'_>, name: &str) -> Option<pb::ItemElem> {
+    let id = must(a.define(name));
+    let inv = must(a.inventory());
+    let mut it = inv.items.into_iter().filter(|e| e.item_id == id);
+    let e = it.next();
+    assert!(it.next().is_none(), "two {name} in the bag");
+    e
+}
+
+fn gold(a: &mut Actor<'_>) -> i64 {
+    must(a.inventory()).gold as i64
+}
+
+fn ci(a: &mut Actor<'_>, name: &str, n: u32) {
+    let before = count(a, name);
+    must(gm::line(a, &format!("/ci {name} {n}")));
+    assert_eq!(count(a, name), before + n as i32, "/ci {name} {n}");
+}
+
+fn ritem(a: &mut Actor<'_>, obj: u32, elem: u32, elem_lv: u32, ao: u32) {
+    must(gm::line(a, &format!("/ritem {obj} {elem} {elem_lv} {ao}")));
+}
+
+fn tid(a: &Actor<'_>, name: &str) -> u64 {
+    u64::from(must(a.define(name)))
+}
+
+fn texts(r: &Report) -> Vec<u64> {
+    r.settled.data["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect()
+}
+
+fn has_text(a: &Actor<'_>, r: &Report, name: &str) -> bool {
+    texts(r).contains(&tid(a, name))
+}
+
+/// The item count change of a report, by name.
+fn used(a: &Actor<'_>, r: &Report, name: &str) -> i64 {
+    r.diff
+        .items
+        .get(&must(a.define(name)))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn smelt(r: &Report) -> u64 {
+    r.settled.data["smelt"].as_u64().unwrap_or(u64::MAX)
+}
+
+fn ult_result(r: &Report) -> (i64, i64) {
+    let u = &r.settled.data["ultimate"];
+    (
+        u["result"].as_i64().unwrap_or(-1),
+        u["num"].as_i64().unwrap_or(0),
+    )
+}
+
+/// The buffs on the actor now (item buffs by item id).
+fn buffs(a: &mut Actor<'_>) -> Vec<u32> {
+    must(a.detail()).buffs.iter().map(|b| b.buff).collect()
+}
+
+/// Retail `GetRandomOptionSize`: the options packed from bit 8 in 18-bit pieces.
+fn option_count(id: i64) -> usize {
+    (0..3)
+        .take_while(|i| (id >> (8 + 18 * i)) & 0x3FFFF != 0)
+        .count()
+}
+
+fn spawn<'h>(server: &'h ours_testkit::TestServer, name: &str) -> Actor<'h> {
+    let mut a = must(Actor::spawn(server, name));
+    must(gm::line(&mut a, "/lv mercenary 60"));
+    a
+}
+
+// ---- the tests ------------------------------------------------------------------------------------------------------
+
+/// Upstream's loaded tables (the subject) against the files: refine, element, piercing, ultimate odds, the gems.
+#[test]
+fn odds_and_tables_as_retail() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let a = must(Actor::spawn(&server, "UpgOdds"));
+    let data = server.handle().data();
+    let t = UpgradeTables::from_data(
+        data.lua.item_upgrade.as_ref(),
+        &data.accessory,
+        &data.collecting,
+    );
+    let l = lua();
+    assert_eq!(t.max_general(), l.general.len() as i32, "the +N cap");
+    for ao in 0..=11 {
+        assert_eq!(t.general_prob(ao), general_prob(&l, ao), "general at +{ao}");
+    }
+    assert_eq!(
+        t.max_attribute(),
+        l.attribute.len() as i32,
+        "the element cap"
+    );
+    for lv in 0..=21 {
+        let want = l.attribute.get(&(lv + 1)).copied().unwrap_or(0);
+        assert_eq!(t.attribute_prob(lv), want, "element at {lv}");
+    }
+    for size in 0..=10 {
+        let s = l.suit.get(size as usize).copied().unwrap_or(0);
+        let w = l.weapon.get(size as usize).copied().unwrap_or(0);
+        assert_eq!(t.piercing_size_prob(true, size), s, "suit socket {size}");
+        assert_eq!(t.piercing_size_prob(false, size), w, "weapon socket {size}");
+    }
+    let u = ult();
+    let d = &data.ultimate;
+    assert_eq!(
+        (d.set_gem, d.remove_gem, d.general2unique, d.unique2ultimate),
+        (
+            u.set_gem as u32,
+            u.remove_gem as u32,
+            u.gen2uni as u32,
+            u.uni2ulti as u32
+        ),
+        "the ultimate odds"
+    );
+    let make: BTreeMap<i32, [i32; 4]> = d
+        .make_gem
+        .iter()
+        .map(|r| {
+            (
+                r.ability_option,
+                [
+                    r.general_prob as i32,
+                    r.general_num,
+                    r.unique_prob as i32,
+                    r.unique_num,
+                ],
+            )
+        })
+        .collect();
+    assert_eq!(make, u.make_gem, "MAKE_GEM");
+    let ench: BTreeMap<i32, i32> = d.enchant.iter().copied().collect();
+    assert_eq!(ench, u.enchant, "ULTIMATE_ENCHANT");
+    let (levels, kinds) = gem_ability();
+    let loaded: Vec<(u32, i32, i32)> = d
+        .level_gem
+        .iter()
+        .map(|g| (g.item, g.min_level, g.max_level))
+        .collect();
+    let want: Vec<(u32, i32, i32)> = levels
+        .iter()
+        .map(|(n, lo, hi)| (must(a.define(n)), *lo, *hi))
+        .collect();
+    assert_eq!(loaded, want, "LEVEL_GEM");
+    assert!(
+        kinds.len() == levels.len() && kinds.values().all(|k| k.len() >= 5),
+        "ABILITY rows {kinds:?}"
+    );
+    eprintln!(
+        "odds: general {:?} -> with the penalty {:?}; element {} levels; ultimate {:?}",
+        l.general,
+        (0..10).map(|ao| general_prob(&l, ao)).collect::<Vec<_>>(),
+        l.attribute.len(),
+        u.enchant
+    );
+}
+
+/// The legacy refine: `SUPERSMELTING` makes +0..+6 certain, the smelting scrolls are kept from +7, `SMELPROT` is
+/// taken whenever present, the cap and the refusals.
+#[test]
+fn legacy_refine_to_the_cap() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgLegacy");
+    ci(&mut a, GENERAL, 1);
+    ci(&mut a, ULTIMATE, 1);
+    ci(&mut a, ORI, 20);
+    ci(&mut a, SHINING, 1);
+    ci(&mut a, "II_SYS_SYS_SCR_SUPERSMELTING", 8);
+    ci(&mut a, "II_SYS_SYS_SCR_SMELPROT", 2);
+    let w = obj(&a, GENERAL);
+    let super_id = must(a.define("II_SYS_SYS_SCR_SUPERSMELTING"));
+    let prot_id = must(a.define("II_SYS_SYS_SCR_SMELPROT"));
+
+    // +0 .. +7 with SUPERSMELTING: a sure thing each time, the scroll used
+    for lv in 0..7 {
+        let o1 = obj(&a, "II_SYS_SYS_SCR_SUPERSMELTING");
+        must(items::use_item(&mut a, o1));
+        assert!(
+            buffs(&mut a).contains(&super_id),
+            "+{lv}: no SUPERSMELTING buff"
+        );
+        let o2 = obj(&a, ORI);
+        let r = must(upgrade::refine(&mut a, w, o2));
+        assert_eq!(
+            r.settled.outcome,
+            Outcome::Done("success".into()),
+            "+{lv} with SUPERSMELTING: {}",
+            r.to_json()
+        );
+        assert_eq!(upgrade::level(&a, w), lv + 1);
+        assert_eq!(used(&a, &r, ORI), -1, "+{lv}: one Orichalcum");
+        // the used buff goes at the next buff pass (16 ticks); a new scroll before is refused as the same buff
+        must(a.wait_ticks(17));
+        assert!(
+            !buffs(&mut a).contains(&super_id),
+            "+{lv}: SUPERSMELTING not taken"
+        );
+    }
+
+    // at +7: SUPERSMELTING stays (only below 7), SMELPROT is taken; a protected failure keeps the item
+    let o3 = obj(&a, "II_SYS_SYS_SCR_SUPERSMELTING");
+    must(items::use_item(&mut a, o3));
+    let o4 = obj(&a, "II_SYS_SYS_SCR_SMELPROT");
+    must(items::use_item(&mut a, o4));
+    let o5 = obj(&a, ORI);
+    let r = must(upgrade::refine(&mut a, w, o5));
+    must(a.wait_ticks(17));
+    let b = buffs(&mut a);
+    assert!(b.contains(&super_id), "+7 took the SUPERSMELTING: {b:?}");
+    assert!(!b.contains(&prot_id), "+7 kept the SMELPROT: {b:?}");
+    assert!(
+        items::held(&a).iter().any(|h| h.obj_id == w),
+        "a protected attempt lost the axe: {}",
+        r.to_json()
+    );
+    eprintln!("+7 protected: {:?}", r.settled.outcome);
+
+    // the cap: +10 answers MAXOVER and uses nothing
+    ritem(&mut a, w, 0, 0, 10);
+    assert_eq!(upgrade::level(&a, w), 10, "/ritem to +10");
+    let before = count(&a, ORI);
+    let o6 = obj(&a, ORI);
+    let e = upgrade::refine(&mut a, w, o6).unwrap_err();
+    assert!(e.why.contains("at the cap"), "{e}");
+    assert_eq!(count(&a, ORI), before, "MAXOVER used Orichalcum");
+
+    // refusals: an ultimate weapon, Shining Orichalcum as the material
+    let o7 = obj(&a, ULTIMATE);
+    let o8 = obj(&a, ORI);
+    let r = must(upgrade::enchant(&mut a, o7, o8));
+    assert!(
+        has_text(&a, &r, "TID_GAME_NOTEQUALITEM"),
+        "ultimate: {}",
+        r.to_json()
+    );
+    ritem(&mut a, w, 0, 0, 2);
+    let o9 = obj(&a, SHINING);
+    let r = must(upgrade::enchant(&mut a, w, o9));
+    assert!(
+        has_text(&a, &r, "TID_GAME_NOTEQUALITEM"),
+        "Shining: {}",
+        r.to_json()
+    );
+    assert_eq!((used(&a, &r, SHINING), upgrade::level(&a, w)), (0, 2));
+}
+
+/// The safe refine: what is used when, the answer bytes, and the server's roll at +3 against the file's odds.
+#[test]
+fn safe_refine_and_its_odds() {
+    let Some(server) =
+        common::start_with(&[("gameplay.upgrade_min_interval_ms", toml::Value::Integer(0))])
+    else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgSafe");
+    upgrade::set_pace(&mut a, 1);
+    const N: u32 = 1000;
+    ci(&mut a, GENERAL, 1);
+    ci(&mut a, ORI, N + 20);
+    ci(&mut a, "II_SYS_SYS_SCR_SMELPROT", N + 20);
+    ci(&mut a, "II_SYS_SYS_SCR_SMELTING", 2);
+    ci(&mut a, "II_SYS_SYS_SCR_PIEPROT", 1);
+    let w = obj(&a, GENERAL);
+    let prot = |a: &Actor<'_>| obj(a, "II_SYS_SYS_SCR_SMELPROT");
+
+    // the wrong protection: 0, nothing used
+    let o10 = obj(&a, ORI);
+    let o11 = obj(&a, "II_SYS_SYS_SCR_PIEPROT");
+    let r = must(upgrade::safe(&mut a, w, o10, o11, None));
+    assert_eq!(smelt(&r), 0, "{}", r.to_json());
+    assert!(
+        r.diff.items.is_empty(),
+        "a refused safe refine used {:?}",
+        r.diff.items
+    );
+
+    // +0 with a smelting scroll: sure, all three used
+    let o12 = obj(&a, ORI);
+    let o13 = prot(&a);
+    let o14 = obj(&a, "II_SYS_SYS_SCR_SMELTING");
+    let r = must(upgrade::safe(&mut a, w, o12, o13, Some(o14)));
+    assert_eq!(smelt(&r), 1, "{}", r.to_json());
+    assert_eq!(
+        (
+            used(&a, &r, ORI),
+            used(&a, &r, "II_SYS_SYS_SCR_SMELPROT"),
+            used(&a, &r, "II_SYS_SYS_SCR_SMELTING")
+        ),
+        (-1, -1, -1)
+    );
+    assert_eq!(upgrade::level(&a, w), 1);
+
+    // +7 with a smelting scroll: the scroll is kept (only below 7), the rest used
+    ritem(&mut a, w, 0, 0, 7);
+    let o15 = obj(&a, ORI);
+    let o16 = prot(&a);
+    let o17 = obj(&a, "II_SYS_SYS_SCR_SMELTING");
+    let r = must(upgrade::safe(&mut a, w, o15, o16, Some(o17)));
+    assert!(matches!(smelt(&r), 1 | 2), "{}", r.to_json());
+    assert_eq!(
+        (
+            used(&a, &r, ORI),
+            used(&a, &r, "II_SYS_SYS_SCR_SMELPROT"),
+            used(&a, &r, "II_SYS_SYS_SCR_SMELTING")
+        ),
+        (-1, -1, 0),
+        "{}",
+        r.to_json()
+    );
+
+    // the cap: 3, nothing used
+    ritem(&mut a, w, 0, 0, 10);
+    let o18 = obj(&a, ORI);
+    let o19 = prot(&a);
+    let r = must(upgrade::safe(&mut a, w, o18, o19, None));
+    assert_eq!(smelt(&r), 3, "{}", r.to_json());
+    assert!(
+        r.diff.items.is_empty(),
+        "at the cap used {:?}",
+        r.diff.items
+    );
+
+    // the roll: N attempts at +3, a failure keeps the level
+    let l = lua();
+    let p = general_prob(&l, 3);
+    let chance = f64::from(p + 1) / 10_000.0;
+    ritem(&mut a, w, 0, 0, 3);
+    let mut wins = 0_u32;
+    for i in 0..N {
+        let o20 = obj(&a, ORI);
+        let o21 = prot(&a);
+        let r = must(upgrade::safe(&mut a, w, o20, o21, None));
+        match smelt(&r) {
+            1 => {
+                wins += 1;
+                assert_eq!(upgrade::level(&a, w), 4, "attempt {i}");
+                ritem(&mut a, w, 0, 0, 3);
+            }
+            2 => assert_eq!(
+                upgrade::level(&a, w),
+                3,
+                "a safe failure changed the level ({i})"
+            ),
+            o => panic!("attempt {i}: answer {o} {}", r.to_json()),
+        }
+    }
+    let rate = f64::from(wins) / f64::from(N);
+    let sd = (chance * (1.0 - chance) / f64::from(N)).sqrt();
+    eprintln!(
+        "safe +3 -> +4: {wins} / {N} = {rate:.3}; the file's p {p} -> {chance:.4} (5 sd = {:.3})",
+        5.0 * sd
+    );
+    assert!(
+        (rate - chance).abs() < 5.0 * sd,
+        "+3 succeeded {rate:.3}, retail's odds {chance:.4} (p {p})"
+    );
+}
+
+/// Element cards, the element change and removal; sockets, cards and their removal.
+#[test]
+fn element_and_piercing() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgElem");
+    must(gm::line(&mut a, "/gg 30000000"));
+    ci(&mut a, GENERAL, 1);
+    ci(&mut a, "II_GEN_MAT_ELE_FLAME", 4);
+    ci(&mut a, "II_GEN_MAT_ELE_RIVER", 1);
+    ci(&mut a, "II_SYS_SYS_SCR_SOKCHANG", 2);
+    let w = obj(&a, GENERAL);
+    let fire = value(&a, &prop("II_GEN_MAT_ELE_FLAME", "eItemType"));
+    let water = value(&a, &prop("II_GEN_MAT_ELE_RIVER", "eItemType"));
+    assert!(
+        fire != 0 && water != 0 && fire != water,
+        "eItemType {fire} {water}"
+    );
+    let l = lua();
+    assert_eq!(
+        (l.attribute[&1], l.attribute[&2]),
+        (10_000, 10_000),
+        "the first two element levels are sure"
+    );
+
+    // two sure levels of fire
+    for lv in 0..2 {
+        let o22 = obj(&a, "II_GEN_MAT_ELE_FLAME");
+        let r = must(upgrade::enchant(&mut a, w, o22));
+        assert!(
+            has_text(&a, &r, "TID_UPGRADE_SUCCEEFUL"),
+            "fire {lv}: {}",
+            r.to_json()
+        );
+        assert_eq!(used(&a, &r, "II_GEN_MAT_ELE_FLAME"), -1);
+        let e = elem(&mut a, GENERAL).unwrap();
+        assert_eq!((e.item_resist, e.resist_ability_option), (fire, lv + 1));
+    }
+    // another element: refused, the card kept
+    let o23 = obj(&a, "II_GEN_MAT_ELE_RIVER");
+    let r = must(upgrade::enchant(&mut a, w, o23));
+    assert!(
+        has_text(&a, &r, "TID_UPGRADE_ERROR_TWOELEMENT"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(used(&a, &r, "II_GEN_MAT_ELE_RIVER"), 0);
+
+    // the change scroll: to water (used), to water again (refused, kept)
+    let o24 = obj(&a, "II_SYS_SYS_SCR_SOKCHANG");
+    let r = must(upgrade::change_attribute(&mut a, w, o24, water as i32));
+    assert_eq!(
+        used(&a, &r, "II_SYS_SYS_SCR_SOKCHANG"),
+        -1,
+        "{}",
+        r.to_json()
+    );
+    let e = elem(&mut a, GENERAL).unwrap();
+    assert_eq!(
+        (e.item_resist, e.resist_ability_option),
+        (water, 2),
+        "changed, level kept"
+    );
+    let o25 = obj(&a, "II_SYS_SYS_SCR_SOKCHANG");
+    let r = must(upgrade::change_attribute(&mut a, w, o25, water as i32));
+    assert!(
+        has_text(&a, &r, "TID_GAME_NOCHANGE_SAME_ATTRIBUTE"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(used(&a, &r, "II_SYS_SYS_SCR_SOKCHANG"), 0);
+
+    // removal: 100,000 penya, element and level 0
+    let g = gold(&mut a);
+    let r = must(upgrade::remove_attribute(&mut a, w));
+    assert_eq!(
+        r.settled.data["remove_attribute"],
+        Value::Bool(true),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(gold(&mut a), g - 100_000);
+    let e = elem(&mut a, GENERAL).unwrap();
+    assert_eq!((e.item_resist, e.resist_ability_option), (0, 0));
+
+    // the element cap: 20 answers MAXOVER, the card kept
+    ritem(&mut a, w, fire, l.attribute.len() as u32, 0);
+    let o26 = obj(&a, "II_GEN_MAT_ELE_FLAME");
+    let r = must(upgrade::enchant(&mut a, w, o26));
+    assert!(has_text(&a, &r, "TID_UPGRADE_MAXOVER"), "{}", r.to_json());
+    assert_eq!(used(&a, &r, "II_GEN_MAT_ELE_FLAME"), 0);
+
+    // ---- piercing a suit
+    const SUIT_CARD: &str = "II_GEN_MAT_ELE_MAGMA"; // IK3_SOCKETCARD
+    const WEAPON_CARD: &str = "II_GEN_MAT_ELE_CANDLEA"; // IK3_SOCKETCARD2
+    assert_eq!(prop(SUIT_CARD, "dwItemKind3"), "IK3_SOCKETCARD");
+    assert_eq!(prop(WEAPON_CARD, "dwItemKind3"), "IK3_SOCKETCARD2");
+    ci(&mut a, SUIT, 1);
+    ci(&mut a, MOON, 12);
+    ci(&mut a, "II_SYS_SYS_SCR_PIEPROT", 12);
+    ci(&mut a, ORI, 1);
+    ci(&mut a, SUIT_CARD, 2);
+    ci(&mut a, WEAPON_CARD, 1);
+    let s = obj(&a, SUIT);
+    // not a Moonstone: refused, nothing taken
+    let g = gold(&mut a);
+    let o27 = obj(&a, ORI);
+    let o28 = obj(&a, "II_SYS_SYS_SCR_PIEPROT");
+    let r = must(upgrade::piercing_size(&mut a, s, o27, Some(o28)));
+    assert!(has_text(&a, &r, "TID_SBEVE_NOTUSEITEM"), "{}", r.to_json());
+    assert!(
+        r.diff.items.is_empty() && gold(&mut a) == g,
+        "{}",
+        r.to_json()
+    );
+    // protected attempts until the first socket (chance (tSuitProb[1] + 1) / 10000; 9 misses in a row < 1e-6)
+    assert!(l.suit[0] >= 7_900, "tSuitProb[1] {}", l.suit[0]);
+    let mut tries = Vec::new();
+    loop {
+        let g = gold(&mut a);
+        let o29 = obj(&a, MOON);
+        let o30 = obj(&a, "II_SYS_SYS_SCR_PIEPROT");
+        let r = must(upgrade::piercing_size(&mut a, s, o29, Some(o30)));
+        assert_eq!(gold(&mut a), g - 100_000, "the socket's penya");
+        assert_eq!(
+            (used(&a, &r, MOON), used(&a, &r, "II_SYS_SYS_SCR_PIEPROT")),
+            (-1, -1),
+            "{}",
+            r.to_json()
+        );
+        let size = elem(&mut a, SUIT)
+            .expect("a protected suit was lost")
+            .piercing
+            .unwrap_or_default()
+            .card_item_ids
+            .len();
+        if has_text(&a, &r, "TID_MMI_PIERCINGSUCCESS") {
+            assert_eq!(size, 1);
+            tries.push("success");
+            break;
+        }
+        assert!(has_text(&a, &r, "TID_MMI_PIERCINGFAIL"), "{}", r.to_json());
+        assert_eq!(size, 0);
+        tries.push("failed");
+        assert!(tries.len() < 9, "{tries:?}");
+    }
+    eprintln!("first socket: {tries:?}");
+    // a weapon card into a suit: refused; the suit card goes in; a second finds no free socket
+    let o31 = obj(&a, WEAPON_CARD);
+    let r = must(upgrade::pierce(&mut a, s, o31));
+    assert!(
+        has_text(&a, &r, "TID_UPGRADE_ERROR_WRONGUPLEVEL"),
+        "{}",
+        r.to_json()
+    );
+    let o32 = obj(&a, SUIT_CARD);
+    let r = must(upgrade::pierce(&mut a, s, o32));
+    assert_eq!(used(&a, &r, SUIT_CARD), -1, "{}", r.to_json());
+    let cards = elem(&mut a, SUIT)
+        .unwrap()
+        .piercing
+        .unwrap_or_default()
+        .card_item_ids;
+    assert_eq!(cards, vec![must(a.define(SUIT_CARD))]);
+    let o33 = obj(&a, SUIT_CARD);
+    let r = must(upgrade::pierce(&mut a, s, o33));
+    assert!(
+        has_text(&a, &r, "TID_PIERCING_ERROR_NOPIERCING"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(used(&a, &r, SUIT_CARD), 0);
+    // removal: 1,000,000 penya, the card is lost, the socket stays
+    let g = gold(&mut a);
+    let r = must(upgrade::piercing_remove(&mut a, s));
+    assert!(
+        has_text(&a, &r, "TID_GAME_REMOVE_PIERCING_SUCCESS"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(gold(&mut a), g - 1_000_000);
+    assert_eq!(used(&a, &r, SUIT_CARD), 0, "the card came back");
+    let cards = elem(&mut a, SUIT)
+        .unwrap()
+        .piercing
+        .unwrap_or_default()
+        .card_item_ids;
+    assert_eq!(cards, vec![0], "the socket after removal");
+    let r = must(upgrade::piercing_remove(&mut a, s));
+    assert!(
+        has_text(&a, &r, "TID_GAME_REMOVE_PIERCING_ERROR"),
+        "{}",
+        r.to_json()
+    );
+}
+
+/// Blessing and awakening scrolls; the ultimate weapon's requests.
+#[test]
+fn blessing_and_ultimate() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgUlti");
+    const BLESS: &str = "II_SYS_SYS_SCR_BLESSEDNESS";
+    const AWAKE: &str = "II_SYS_SYS_SCR_AWAKE";
+    ci(&mut a, CLOAK, 1);
+    ci(&mut a, "II_WEA_SWO_WOODEN", 1);
+    ci(&mut a, BLESS, 3);
+    ci(&mut a, AWAKE, 3);
+    let cloak = obj(&a, CLOAK);
+    let sword = obj(&a, "II_WEA_SWO_WOODEN");
+    let options = |a: &mut Actor<'_>, item: u32| {
+        let id = must(a.define(if item == cloak {
+            CLOAK
+        } else {
+            "II_WEA_SWO_WOODEN"
+        }));
+        must(a.inventory())
+            .items
+            .into_iter()
+            .filter(|e| e.item_id == id)
+            .map(|e| e.random_opt_item_id)
+            .max_by_key(|o| option_count(*o))
+            .unwrap()
+    };
+    // blessing on a weapon: the mismatch text, the scroll kept
+    let o34 = obj(&a, BLESS);
+    let r = must(upgrade::use_on(&mut a, o34, sword));
+    assert!(
+        has_text(&a, &r, "TID_GAME_USE_BLESSEDNESS_INFO"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(used(&a, &r, BLESS), 0);
+    // on the cloak: 1..3 options, used; again: overwritten (a blessing needs no cancel)
+    for n in 0..2 {
+        let o35 = obj(&a, BLESS);
+        let r = must(upgrade::use_on(&mut a, o35, cloak));
+        assert_eq!(used(&a, &r, BLESS), -1, "blessing {n}: {}", r.to_json());
+        let o = options(&mut a, cloak);
+        assert!((1..=3).contains(&option_count(o)), "blessing {n}: {o:#x}");
+    }
+    // awakening on the cloak: the mismatch text; on the sword: 1..3 options; a second one refused
+    let o36 = obj(&a, AWAKE);
+    let r = must(upgrade::use_on(&mut a, o36, cloak));
+    assert!(
+        has_text(&a, &r, "TID_GAME_INVALID_TARGET_ITEM"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(used(&a, &r, AWAKE), 0);
+    let o37 = obj(&a, AWAKE);
+    let r = must(upgrade::use_on(&mut a, o37, sword));
+    assert_eq!(used(&a, &r, AWAKE), -1, "{}", r.to_json());
+    let o = options(&mut a, sword);
+    assert!((1..=3).contains(&option_count(o)), "awakening {o:#x}");
+    let o38 = obj(&a, AWAKE);
+    let r = must(upgrade::use_on(&mut a, o38, sword));
+    assert!(
+        has_text(&a, &r, "TID_GAME_AWAKE_OR_BLESSEDNESS01"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!(
+        (used(&a, &r, AWAKE), options(&mut a, sword)),
+        (0, o),
+        "a second awakening changed it"
+    );
+
+    // ---- ultimate
+    let u = ult();
+    let (levels, kinds) = gem_ability();
+    let gem_of = |lv: i32| {
+        levels
+            .iter()
+            .find(|(_, lo, hi)| (*lo..=*hi).contains(&lv))
+            .map(|g| g.0.clone())
+            .unwrap()
+    };
+    // Shining Orichalcum: five Moonstone named while four are held is a cancel, five and five make one
+    ci(&mut a, ORI, 5);
+    ci(&mut a, MOON, 4);
+    let (o, m) = (obj(&a, ORI), obj(&a, MOON));
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::MakeItem(vec![o, o, o, o, o, m, m, m, m, m]),
+    ));
+    assert_eq!(ult_result(&r).0, 2, "{}", r.to_json());
+    assert!(r.diff.items.is_empty());
+    ci(&mut a, MOON, 1);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::MakeItem(vec![o, o, o, o, o, m, m, m, m, m]),
+    ));
+    assert_eq!(ult_result(&r).0, 0, "{}", r.to_json());
+    assert_eq!(
+        (used(&a, &r, ORI), used(&a, &r, MOON), used(&a, &r, SHINING)),
+        (-5, -5, 1)
+    );
+
+    // gems: a general weapon at +6 and a unique at +5 are certain (MAKE_GEM's 1,000,000), the weapon used
+    let general_lv: i32 = prop(GENERAL, "dwLimitLevel1").parse().unwrap();
+    let unique_lv: i32 = prop(UNIQUE, "dwLimitLevel1").parse().unwrap();
+    let ultimate_lv: i32 = prop(ULTIMATE, "dwLimitLevel1").parse().unwrap();
+    for (weapon, ao, row) in [(GENERAL, 6, 0), (UNIQUE, 5, 2)] {
+        let [prob, num] = [u.make_gem[&ao][row], u.make_gem[&ao][row + 1]];
+        assert_eq!(prob, 1_000_000, "MAKE_GEM {ao}");
+        ci(&mut a, weapon, 1);
+        let w = obj(&a, weapon);
+        ritem(&mut a, w, 0, 0, ao as u32);
+        let lv = if weapon == GENERAL {
+            general_lv
+        } else {
+            unique_lv
+        };
+        let gem = gem_of(lv);
+        let r = must(upgrade::ultimate(&mut a, upgrade::UltimateOp::MakeGem(w)));
+        assert_eq!(
+            ult_result(&r),
+            (0, i64::from(num)),
+            "{weapon} +{ao}: {}",
+            r.to_json()
+        );
+        assert_eq!(
+            (used(&a, &r, weapon), used(&a, &r, &gem)),
+            (-1, i64::from(num)),
+            "{}",
+            r.to_json()
+        );
+    }
+
+    // the change: a unique not at +10, a gem of another level: cancel, nothing used
+    let gem = gem_of(general_lv);
+    let other = levels
+        .iter()
+        .map(|g| g.0.clone())
+        .find(|g| *g != gem)
+        .unwrap();
+    ci(&mut a, UNIQUE, 1);
+    ci(&mut a, &other, 1);
+    ci(&mut a, GENERAL, 1);
+    let (uw, gw) = (obj(&a, UNIQUE), obj(&a, GENERAL));
+    ritem(&mut a, uw, 0, 0, 3);
+    let o39 = obj(&a, &gem_of(unique_lv));
+    let o40 = obj(&a, SHINING);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::TransWeapon(uw, o39, o40),
+    ));
+    assert_eq!(ult_result(&r).0, 2, "unique +3: {}", r.to_json());
+    let o41 = obj(&a, &other);
+    let o42 = obj(&a, SHINING);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::TransWeapon(gw, o41, o42),
+    ));
+    assert_eq!(ult_result(&r).0, 2, "a {other}: {}", r.to_json());
+    assert!(r.diff.items.is_empty(), "{}", r.to_json());
+    // a real try: gem and Shining used; success = the unique (`dwReferTarget1`), failure = the axe lost
+    let target = value(&a, &prop(GENERAL, "dwReferTarget1"));
+    assert_eq!(target, must(a.define(UNIQUE)), "BONEBAR -> SUHO");
+    let uniques = count(&a, UNIQUE);
+    let o43 = obj(&a, &gem);
+    let o44 = obj(&a, SHINING);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::TransWeapon(gw, o43, o44),
+    ));
+    assert_eq!(
+        (
+            used(&a, &r, &gem),
+            used(&a, &r, SHINING),
+            used(&a, &r, GENERAL)
+        ),
+        (-1, -1, -1),
+        "{}",
+        r.to_json()
+    );
+    match ult_result(&r).0 {
+        0 => assert_eq!(count(&a, UNIQUE), uniques + 1, "success without the unique"),
+        1 => assert_eq!(count(&a, UNIQUE), uniques, "failure made a unique"),
+        o => panic!("trans weapon answered {o}"),
+    }
+
+    // gem slots of the ultimate: none at +0, two at +7 (`upgrade - 5`); a set takes one of the gem's abilities
+    let ugem = gem_of(ultimate_lv);
+    ci(&mut a, ULTIMATE, 1);
+    ci(&mut a, &ugem, 8);
+    let uw = obj(&a, ULTIMATE);
+    let o45 = obj(&a, &ugem);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::SetGem(uw, o45),
+    ));
+    assert!(
+        has_text(&a, &r, "TID_GAME_ULTIMATE_GEMSPACE"),
+        "{}",
+        r.to_json()
+    );
+    assert_eq!((ult_result(&r).0, used(&a, &r, &ugem)), (2, 0));
+    ritem(&mut a, uw, 0, 0, 7);
+    let abilities: Vec<u32> = kinds[&ugem].iter().map(|k| must(a.define(k))).collect();
+    let mut tries = 0;
+    loop {
+        // SET_GEM 900,000 of 1,000,000: 6 misses in a row < 1e-6
+        tries += 1;
+        let o46 = obj(&a, &ugem);
+        let r = must(upgrade::ultimate(
+            &mut a,
+            upgrade::UltimateOp::SetGem(uw, o46),
+        ));
+        assert_eq!(used(&a, &r, &ugem), -1, "{}", r.to_json());
+        let slots = elem(&mut a, ULTIMATE)
+            .unwrap()
+            .piercing
+            .unwrap_or_default()
+            .ultimate_gem_ids;
+        if ult_result(&r).0 == 0 {
+            assert_eq!(slots.len(), 2, "slots at +7: {slots:?}");
+            assert!(
+                abilities.contains(&slots[0]),
+                "{slots:?} not one of {ugem}'s {abilities:?}"
+            );
+            break;
+        }
+        assert_eq!(ult_result(&r).0, 1);
+        assert!(tries < 7, "set gem never took");
+    }
+    // removal with a Moonstone (REMOVE_GEM 1,000,000): the gem out
+    assert_eq!(u.remove_gem, 1_000_000);
+    ci(&mut a, MOON, 1);
+    let o47 = obj(&a, MOON);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::RemoveGem(uw, o47),
+    ));
+    assert_eq!(
+        (ult_result(&r).0, used(&a, &r, MOON)),
+        (0, -1),
+        "{}",
+        r.to_json()
+    );
+    let slots = elem(&mut a, ULTIMATE)
+        .unwrap()
+        .piercing
+        .unwrap_or_default()
+        .ultimate_gem_ids;
+    assert!(slots.iter().all(|g| *g == 0), "{slots:?}");
+
+    // the ultimate refine: under SMELPROT3 the weapon stays; at +10 MAXOVER, the Shining kept
+    ci(&mut a, SHINING, 2);
+    ci(&mut a, "II_SYS_SYS_SCR_SMELPROT3", 1);
+    let o48 = obj(&a, "II_SYS_SYS_SCR_SMELPROT3");
+    must(items::use_item(&mut a, o48));
+    let o49 = obj(&a, SHINING);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::EnchantWeapon(uw, o49),
+    ));
+    assert_eq!(used(&a, &r, SHINING), -1, "{}", r.to_json());
+    assert!(matches!(ult_result(&r).0, 0 | 1), "{}", r.to_json());
+    assert!(
+        elem(&mut a, ULTIMATE).is_some(),
+        "the ultimate was lost under SMELPROT3"
+    );
+    ritem(&mut a, uw, 0, 0, 10);
+    let o50 = obj(&a, SHINING);
+    let r = must(upgrade::ultimate(
+        &mut a,
+        upgrade::UltimateOp::EnchantWeapon(uw, o50),
+    ));
+    assert!(has_text(&a, &r, "TID_UPGRADE_MAXOVER"), "{}", r.to_json());
+    assert_eq!((ult_result(&r).0, used(&a, &r, SHINING)), (2, 0));
+}

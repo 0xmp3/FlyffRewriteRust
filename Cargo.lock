@@ -1696,6 +1696,7 @@ dependencies = [
  "flyff-db",
  "flyff-game",
  "flyff-proto",
+ "flyff-rules",
  "flyff-sim",
  "ours-presets",
  "ours-testbot",
