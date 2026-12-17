@@ -101,14 +101,22 @@ fn restate_scrolls() {
         "the scroll was used up"
     );
 
-    // a Knight 60 and a hero 125: all four back to 15, the points rebuilt, the pools full
+    // a Knight 60, a master 100 (+1 a level above 59, no +12) and a hero 125: all four back to 15, the points
+    // rebuilt, the pools full again (FP lowered first by a Blazing Sword: a refill is seen)
     for (name, line, level, legend, hero) in [
         ("RestateKn", "/lv knight 60", 60, false, false),
+        ("RestateMa", "/lv knight 100 1", 100, true, false),
         ("RestateHe", "/lv knight 125 2", 125, true, true),
     ] {
         let mut a = must(Actor::spawn(&server, name));
         must(gm::line(&mut a, line));
         must(stats::spend(&mut a, [5, 4, 3, 2]));
+        must(gm::line(&mut a, "/skilllevelAll"));
+        let blaze = must(a.define("SI_MER_SUP_BLAZINGSWORD"));
+        let me = a.obj_id;
+        must(combat::cast(&mut a, blaze, me, 60));
+        let low = must(a.detail());
+        assert!(low.fp < low.fp_max, "{line}: FP not lowered");
         must(use_new(&mut a, "II_CHR_SYS_SCR_RESTATE"));
         must(a.wait_ticks(3));
         let d = must(a.detail());
@@ -135,7 +143,16 @@ fn restate_scrolls() {
     must(use_new(&mut s, "II_CHR_SYS_SCR_RESTATE_STR"));
     must(s.wait_ticks(3));
     let d = must(s.detail());
-    assert_eq!([d.str, d.sta], [15, b.sta], "RESTATE_STR");
+    assert_eq!(
+        [d.str, d.sta, d.dex, d.int],
+        [15, b.sta, b.dex, b.int],
+        "RESTATE_STR"
+    );
+    assert_eq!(
+        held(&s, must(s.define("II_CHR_SYS_SCR_RESTATE_STR"))),
+        0,
+        "the scroll was not used up"
+    );
     assert_eq!(d.stat_points, b.stat_points + 7, "RESTATE_STR's points");
 }
 
