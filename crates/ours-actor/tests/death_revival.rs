@@ -41,8 +41,8 @@ use ours_testkit::TestServer;
 const EXP_MONSTER: &str = "MI_SKELWOLF";
 
 /// Coverage, pinned: lodestar deaths at rate 1 and at rate 100 (one band each), the clamp case included.
-const LODESTAR_LOW: usize = 6;
-const LODESTAR_HIGH: usize = 4;
+const LODESTAR_LOW: usize = 8;
+const LODESTAR_HIGH: usize = 5;
 
 /// A Resource file as text (EUC-KR / ASCII here: the rows read are ASCII), `/* */` comments removed.
 fn resource_text(file: &str) -> String {
@@ -89,9 +89,26 @@ fn dec_exp_rate(level: u32) -> f32 {
     v as f32 / 10000.0
 }
 
+/// `nExp1` of `expTable.inc`'s `expCharacter` row `level` (rows `EXP PXP GP LimEXP // level`), read here, not from
+/// the server's loaded table (review of item 15).
+fn exp1_of(level: u32) -> i64 {
+    let text = resource_text("expTable.inc");
+    let start = text.find("expCharacter").expect("no expCharacter");
+    let body = &text[start..];
+    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
+    body.lines()
+        .find_map(|l| {
+            let (vals, lv) = l.split_once("//")?;
+            let lv: u32 = lv.trim().split_whitespace().next()?.parse().ok()?;
+            let first: i64 = vals.split_whitespace().next()?.parse().ok()?;
+            (lv == level).then_some(first)
+        })
+        .unwrap_or_else(|| panic!("no expCharacter row {level}"))
+}
+
 /// `DecExperiencePercent`: `(EXPINTEGER)(nExp1[level+1] * fPercent)`.
-fn dec_exp(a: &Actor<'_>, level: u32, percent: f32) -> i64 {
-    let need = a.host().data().exp.character[level as usize + 1].exp1;
+fn dec_exp(_a: &Actor<'_>, level: u32, percent: f32) -> i64 {
+    let need = exp1_of(level + 1);
     ((need as f32) * percent) as i64
 }
 
@@ -215,7 +232,9 @@ fn lodestar_penalty_by_level() {
         ("/lv vagrant 10", 10, false),
         ("/lv mercenary 20", 20, false),
         ("/lv mercenary 25", 25, false),
+        ("/lv mercenary 29", 29, false),
         ("/lv mercenary 45", 45, false),
+        ("/lv mercenary 59", 59, false),
         ("/lv knight 65", 65, false),
         ("/lv knight 115", 115, true),
     ];
@@ -232,6 +251,7 @@ fn lodestar_penalty_high_levels() {
         return;
     };
     let cases = [
+        ("/lv knight 89", 89),
         ("/lv knight 95", 95),
         ("/lv knight 105", 105),
         ("/lv knight 115", 115),
@@ -331,13 +351,7 @@ fn scroll_and_resurrection_skill() {
     die(&mut v);
     let mark = v.log.len();
     let target = v.obj_id;
-    let r = combat::cast(&mut h, res, target, 60);
-    eprintln!(
-        "resurrection cast: {:?}",
-        r.as_ref()
-            .map(|r| r.settled.outcome.clone())
-            .map_err(|f| f.why.clone())
-    );
+    must(combat::cast(&mut h, res, target, 60));
     must(v.drain());
     must(combat::accept_resurrection(&mut v, mark));
     // the HP is the skill's `ApplyParam`, not checked here: only EXP (and alive)

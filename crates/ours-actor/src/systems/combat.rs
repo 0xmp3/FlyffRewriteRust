@@ -333,21 +333,39 @@ pub fn revive_scroll(a: &mut Actor<'_>) -> Result<Report, Failure> {
                 "no RevivalNtf (no scroll, or alive?)".to_owned(),
             ));
         }
+        // retail sends the notice before the pools and the scroll's removal: a few ticks, then alive
+        a.wait_ticks(3)?;
+        if a.detail()?.hp == 0 {
+            return Err(a.failure(
+                "combat.revive_scroll",
+                "RevivalNtf came but the actor is still at 0 HP".to_owned(),
+            ));
+        }
         Ok(Settled::new(s.outcome, s.ticks, start))
     })
 }
 
 /// Accepts a resurrection offered by another player's skill: waits for the offer (`ResurrectionMessage`, which
 /// may already be in the log since `since`), answers `ResurrectionOk` (retail `OnResurrectionOK`) and settles on
-/// the actor's `Resurrection`.
+/// the actor's `Resurrection`, then waits a few ticks: retail sends `Resurrection` BEFORE `ApplyParam` and the EXP
+/// loss (`OnResurrectionOK`), so the state is read after them.
 pub fn accept_resurrection(a: &mut Actor<'_>, since: usize) -> Result<Report, Failure> {
     a.run("combat.accept_resurrection", move |a| {
         let start = a.now();
-        let offered = |ev: &[crate::Event]| {
-            ev.iter()
-                .any(|e| matches!(e.msg, Msg::ResurrectionMessage(_)))
+        let me = a.obj_id;
+        // an offer to this actor (self-only: obj_id 0 or ours)
+        let offered = move |ev: &[crate::Event]| {
+            ev.iter().any(|e| {
+                (e.obj_id == 0 || e.obj_id == me) && matches!(e.msg, Msg::ResurrectionMessage(_))
+            })
         };
-        if !offered(&a.log[since.min(a.log.len())..]) {
+        if since > a.log.len() {
+            return Err(a.failure(
+                "combat.accept_resurrection",
+                format!("log mark {since} past the log ({})", a.log.len()),
+            ));
+        }
+        if !offered(&a.log[since..]) {
             let mark = a.log.len();
             let s = a.settle(mark, 60, None, |_, ev| {
                 offered(ev).then(|| "offered".to_owned())
@@ -360,7 +378,6 @@ pub fn accept_resurrection(a: &mut Actor<'_>, since: usize) -> Result<Report, Fa
             }
         }
         let mark = a.log.len();
-        let me = a.obj_id;
         a.send(pb::client_envelope::Msg::ResurrectionOk(
             pb::ResurrectionOk {},
         ))?;
@@ -375,6 +392,7 @@ pub fn accept_resurrection(a: &mut Actor<'_>, since: usize) -> Result<Report, Fa
                 "no Resurrection after ResurrectionOk".to_owned(),
             ));
         }
+        a.wait_ticks(3)?;
         Ok(Settled::new(s.outcome, s.ticks, start))
     })
 }
