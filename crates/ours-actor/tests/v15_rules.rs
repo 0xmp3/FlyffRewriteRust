@@ -94,10 +94,7 @@ fn restate_scrolls() {
     must(gm::line(&mut z, "/lv knight 60"));
     let tid = must(z.define("TID_GAME_DONOTUSE_RESTATE"));
     let e = use_new(&mut z, "II_CHR_SYS_SCR_RESTATE").unwrap_err();
-    assert!(
-        e.why.contains(&format!("tid {tid}")) || e.why.contains("refused"),
-        "{e}"
-    );
+    assert!(e.why.contains(&format!("tid {tid} ")), "{e}");
     assert_eq!(
         held(&z, must(z.define("II_CHR_SYS_SCR_RESTATE"))),
         1,
