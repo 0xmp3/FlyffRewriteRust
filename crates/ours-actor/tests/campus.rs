@@ -8,6 +8,7 @@
 //! - `SetLevelUpReward` on each real level-up of the pupil: `GetReward( pUser->GetLevel() )` (`Campus.lua`
 //!   `SetCampusReward( level, master, pupil )`: 15 1 1, 40 1 2, 60 1 2, 75 2 5) to the master and the pupil, and at
 //!   `COMPLETE_PUPIL_LEVEL` (75) `SendRemoveCampusMember`: the pupil graduates and the campus ends.
+//!
 //! `Campus.lua` is read by this test. Stand-ins: `/lv` for the levels (it runs `InitLevel`: no level-up reward),
 //! `/bq` + `/eq` for the master's quest, real kills of `MI_SKELWOLF` for each rewarded level-up (until the level
 //! ticks over: one step).

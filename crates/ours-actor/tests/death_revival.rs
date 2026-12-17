@@ -99,7 +99,7 @@ fn exp1_of(level: u32) -> i64 {
     body.lines()
         .find_map(|l| {
             let (vals, lv) = l.split_once("//")?;
-            let lv: u32 = lv.trim().split_whitespace().next()?.parse().ok()?;
+            let lv: u32 = lv.split_whitespace().next()?.parse().ok()?;
             let first: i64 = vals.split_whitespace().next()?.parse().ok()?;
             (lv == level).then_some(first)
         })

@@ -205,8 +205,10 @@ fn resource_text(file: &str) -> String {
     let b = std::fs::read(std::path::Path::new(&dir).join(file)).unwrap();
     if b.starts_with(&[0xff, 0xfe]) {
         let u: Vec<u16> = b[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         String::from_utf16_lossy(&u)
     } else {
