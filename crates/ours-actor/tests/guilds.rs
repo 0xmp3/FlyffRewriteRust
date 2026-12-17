@@ -285,6 +285,13 @@ fn helena_create(leader: &mut Actor<'_>, lines: &[String]) -> (Vec<String>, Vec<
     (init, says(leader, mark))
 }
 
+/// Whether an NPC answered `a` with at least one dialog op since `mark`.
+fn answered(a: &Actor<'_>, mark: usize) -> bool {
+    a.log[mark..]
+        .iter()
+        .any(|e| matches!(&e.msg, Msg::DialogOps(d) if !d.ops.is_empty()))
+}
+
 /// A guild founded the retail way (the quest done by GM, 3,000,000 penya, a party of three at Helena): returns its
 /// id; the leader is the master.
 fn found<'s>(leader: &mut Actor<'s>, a: &mut Actor<'s>, b: &mut Actor<'s>) -> GuildId {
@@ -314,7 +321,11 @@ fn create_invite_ranks_leave() {
     let mut bob = must(Actor::spawn(&server, "Bob"));
     let mut cid = must(Actor::spawn(&server, "Cid"));
     let mut dee = must(Actor::spawn(&server, "Dee"));
-    for a in [&mut leo, &mut ann, &mut bob, &mut cid, &mut dee] {
+    let mut eve = must(Actor::spawn(&server, "Eve"));
+    let mut fay = must(Actor::spawn(&server, "Fay"));
+    for a in [
+        &mut leo, &mut ann, &mut bob, &mut cid, &mut dee, &mut eve, &mut fay,
+    ] {
         must(presets::apply(a, "merc30"));
     }
     let q = must(leo.define("QUEST_CREGUILD"));
@@ -323,8 +334,10 @@ fn create_invite_ranks_leave() {
 
     // ---- creation: the quest, then the party of three ----
     party_of(&mut leo, &mut [&mut ann]);
+    let mark = leo.log.len();
     let (init, said) = helena_create(&mut leo, &lines);
     eprintln!("no quest: #init {init:?}");
+    assert!(answered(&leo, mark), "Helena answered (LaunchQuest)");
     assert!(
         said.is_empty() && !init.contains(&lines[863]) && !init.contains(&lines[864]),
         "no guild quest: LaunchQuest, no creation offered: {init:?} {said:?}"
@@ -339,6 +352,17 @@ fn create_invite_ranks_leave() {
     );
     assert_eq!(gold(&mut leo), 3_000_000, "nothing taken");
     party_of(&mut leo, &mut [&mut bob]);
+    // the penya gate: `GetPlayerGold() >= 3000000`, else LaunchQuest
+    set_gold(&mut leo, 2_999_999);
+    let mark = leo.log.len();
+    let (init, said) = helena_create(&mut leo, &lines);
+    assert!(answered(&leo, mark), "Helena answered");
+    assert!(
+        said.is_empty() && !init.contains(&lines[864]) && !init.contains(&lines[863]),
+        "2,999,999 penya: no creation offered: {init:?} {said:?}"
+    );
+    assert_eq!(guild_of(&mut leo, leo_c), None);
+    set_gold(&mut leo, 3_000_000);
     let (init, said) = helena_create(&mut leo, &lines);
     assert!(
         init.contains(&lines[864]),
@@ -423,6 +447,20 @@ fn create_invite_ranks_leave() {
         Some(GuildRank::Rookie),
         "Bob's rank unchanged"
     );
+    let mark = ann.log.len();
+    must(guild::member_level(&mut ann, leo_c, 2));
+    assert!(
+        tids(&ann, mark).contains(&tid(&ann, "TID_GAME_GUILDAPPOVER")),
+        "a kingpin on the master: {:?}",
+        tids(&ann, mark)
+    );
+    assert_eq!(rank(&detail(&mut leo, g), &leo), Some(GuildRank::Master));
+    must(guild::authority(&mut ann, [0xFF; 5]));
+    assert_eq!(
+        detail(&mut leo, g).powers,
+        [0xFF, 0, 0, 0, PF_INVITATION],
+        "a non-master's authority is ignored"
+    );
 
     // ---- leaving and kicks ----
     let mark = leo.log.len();
@@ -437,6 +475,29 @@ fn create_invite_ranks_leave() {
     must(guild::remove(&mut bob, bob_c));
     assert_eq!(guild_of(&mut leo, bob.character.0), None, "left");
     assert_eq!(guild_of(&mut leo, leo_c), Some(g), "the master stays");
+
+    // ---- IsPartyGuild: no creation with a member in a guild or in the cooldown ----
+    let eq = format!("/eq {q}");
+    gm(&mut eve, &format!("/bq {q}"));
+    gm(&mut eve, &eq);
+    set_gold(&mut eve, 3_000_000);
+    party_of(&mut eve, &mut [&mut fay, &mut dee]);
+    let (init, said) = helena_create(&mut eve, &lines);
+    assert!(
+        init.contains(&lines[863]) && said.is_empty(),
+        "a member in a guild: Say( 863 ): {init:?} {said:?}"
+    );
+    must(party::leave(&mut dee));
+    party_of(&mut eve, &mut [&mut cid]);
+    let (init, said) = helena_create(&mut eve, &lines);
+    assert!(
+        init.contains(&lines[863]) && said.is_empty(),
+        "a member in the rejoin cooldown: Say( 863 ): {init:?} {said:?}"
+    );
+    assert_eq!(gold(&mut eve), 3_000_000, "nothing taken");
+    let eve_c = eve.character.0;
+    assert_eq!(guild_of(&mut eve, eve_c), None);
+    must(party::leave(&mut cid));
 
     // ---- the rejoin cooldown: two days ----
     let notinclude = tid(&leo, "TID_GAME_GUILDNOTINCLUDE");
@@ -454,11 +515,21 @@ fn create_invite_ranks_leave() {
         }
         joined
     };
-    assert!(!try_rejoin(&mut leo, &mut bob), "at once");
+    for x in [&mut bob, &mut cid] {
+        assert!(
+            !try_rejoin(&mut leo, x),
+            "{} at once (left / kicked)",
+            x.name
+        );
+    }
     must(leo.skip(DAY_TICKS * 2 - 15 * 3_600));
-    assert!(!try_rejoin(&mut leo, &mut bob), "after 47 h");
+    for x in [&mut bob, &mut cid] {
+        assert!(!try_rejoin(&mut leo, x), "{} after 47 h", x.name);
+    }
     must(leo.skip(15 * 7_200));
-    assert!(try_rejoin(&mut leo, &mut bob), "after 49 h");
+    for x in [&mut bob, &mut cid] {
+        assert!(try_rejoin(&mut leo, x), "{} after 49 h", x.name);
+    }
     assert_eq!(rank(&detail(&mut leo, g), &bob), Some(GuildRank::Rookie));
     let _ = server;
 }
@@ -670,14 +741,24 @@ fn guild_house() {
     level_up(&mut gus, 2);
 
     let buy = |a: &mut Actor<'_>, want: &str| {
+        let before = gold(a);
         let mark = a.log.len();
         must(guild::house_buy(a));
         let t = tids(a, mark);
         assert!(t.contains(&tid(a, want)), "{want}: {t:?}");
+        if want != "TID_GAME_GUILDHOUSE_PURCHASE" {
+            assert_eq!(gold(a), before, "{want}: nothing taken");
+        }
     };
     for a in [&mut gus, &mut hal] {
         must(travel::to_npc(a, "MaFl_GUILDHOUSESALE"));
     }
+    let mark = gus.log.len();
+    must(guild::house_enter(&mut gus));
+    assert!(
+        tids(&gus, mark).contains(&tid(&gus, "TID_GAME_GUILDHOUSE_ENTER_HAVE")),
+        "no house to enter"
+    );
     set_gold(&mut gus, 100_000_000);
     buy(&mut hal, "TID_GAME_GUILDHOUSE_BUY_MASTER");
     buy(&mut gus, "TID_GAME_GUILDHOUSE_BUY_LEVEL");
@@ -719,6 +800,7 @@ fn guild_house() {
     must(guild::house_enter(&mut gus));
     assert_eq!(must(gus.detail()).world, 1, "away from the NPC: silent");
     must(travel::to_npc(&mut gus, "MaFl_GUILDHOUSESALE"));
+    let at_npc = must(gus.detail());
     must(guild::house_enter(&mut gus));
     must(gus.wait_ticks(5));
     let d = must(gus.detail());
@@ -783,11 +865,49 @@ fn guild_house() {
     );
     assert_eq!(detail(&mut gus, g).house.unwrap().days_left, Some(10));
 
+    // ---- a rookie (powers 0): no upkeep (TAX_LEVEL), no list-up (INSIDE_INSTALL_LEVEL) ----
+    set_gold(&mut hal, 10_000_000);
+    let mark = hal.log.len();
+    must(guild::house_packet(&mut hal, GH_UPKEEP, 0, upkeep(1)));
+    assert!(tids(&hal, mark).contains(&tid(&hal, "TID_GAME_GUILDHOUSE_TAX_LEVEL")));
+    assert_eq!(gold(&mut hal), 10_000_000, "a rookie pays nothing");
+    assert_eq!(detail(&mut gus, g).house.unwrap().days_left, Some(10));
+    gm(&mut hal, &format!("/ci {BED} 1"));
+    let hbed = must(items::find(&hal, BED, Some(false)));
+    let mark = hal.log.len();
+    let _ = items::use_item(&mut hal, hbed.obj_id); // refused: a text
+    must(hal.wait_ticks(3));
+    assert!(
+        tids(&hal, mark).contains(&tid(&hal, "TID_GAME_GUILDHOUSE_INSIDE_INSTALL_LEVEL")),
+        "a rookie lists nothing: {:?}",
+        tids(&hal, mark)
+    );
+    assert_eq!(count_of(&mut hal, BED), 1, "the rookie keeps the bed");
+    assert_eq!(detail(&mut gus, g).house.unwrap().furniture_listed, 2);
+
     // ---- out, and back by the comeback scroll (from Madrigal only) ----
     must(guild::house_go_out(&mut gus));
     must(gus.wait_ticks(5));
-    assert_eq!(must(gus.detail()).world, 1, "out to Madrigal");
-    gm(&mut gus, "/ci II_SYS_TICKET_GUILDHOUSE_COMEBACK01 1");
+    let d = must(gus.detail());
+    assert_eq!(d.world, 1, "out to Madrigal");
+    assert!(
+        (d.x - at_npc.x).abs() < 1.0 && (d.z - at_npc.z).abs() < 1.0,
+        "back where he entered (SetMarkingPos): {} {} vs {} {}",
+        d.x,
+        d.z,
+        at_npc.x,
+        at_npc.z
+    );
+    // set up from outside the house: refused silently
+    let gm2 = gus.log.len();
+    must(guild::house_packet(&mut gus, GH_SETUP, 1, info(true)));
+    assert_eq!(
+        detail(&mut gus, g).house.unwrap().furniture_installed,
+        1,
+        "not from Madrigal"
+    );
+    assert_eq!(str_told(&mut gus, gm2), 0);
+    gm(&mut gus, "/ci II_SYS_TICKET_GUILDHOUSE_COMEBACK01 2");
     let scroll = must(items::find(
         &gus,
         "II_SYS_TICKET_GUILDHOUSE_COMEBACK01",
@@ -800,9 +920,28 @@ fn guild_house() {
         gh_world,
         "the scroll takes him in"
     );
+    assert_eq!(
+        count_of(&mut gus, "II_SYS_TICKET_GUILDHOUSE_COMEBACK01"),
+        1,
+        "one scroll used"
+    );
+    let scroll = must(items::find(
+        &gus,
+        "II_SYS_TICKET_GUILDHOUSE_COMEBACK01",
+        Some(false),
+    ));
+    let mark = gus.log.len();
+    let _ = items::use_item(&mut gus, scroll.obj_id); // refused: a text
+    must(gus.wait_ticks(5));
     assert!(
-        items::find(&gus, "II_SYS_TICKET_GUILDHOUSE_COMEBACK01", Some(false)).is_err(),
-        "the scroll is used"
+        tids(&gus, mark).contains(&tid(&gus, "TID_GAME_GUILDHOUSE_COMEBACK_ERROR01")),
+        "the scroll outside Madrigal: {:?}",
+        tids(&gus, mark)
+    );
+    assert_eq!(
+        count_of(&mut gus, "II_SYS_TICKET_GUILDHOUSE_COMEBACK01"),
+        1,
+        "kept"
     );
     must(guild::house_go_out(&mut gus));
     must(gus.wait_ticks(5));

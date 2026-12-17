@@ -245,6 +245,74 @@ pub fn register(r: &mut Registry) {
         },
     });
     r.register(Verb {
+        name: "guild.member_level",
+        help: "sets a member's rank (0 master .. 4 rookie)",
+        args: const {
+            &[
+                Arg::req("player", Kind::Num, "the member's character id"),
+                Arg::req("rank", Kind::Num, "0..4"),
+            ]
+        },
+        run: |a, v| {
+            let p = args::u32(a, v, "guild.member_level", "player")?;
+            let r = args::u32(a, v, "guild.member_level", "rank")?;
+            member_level(a, p, i32::try_from(r).unwrap_or(i32::MAX))
+        },
+    });
+    r.register(Verb {
+        name: "guild.set_name",
+        help: "the master names an unnamed guild",
+        args: const { &[Arg::req("name", Kind::Str, "the guild name")] },
+        run: |a, v| {
+            let n = args::str(a, v, "guild.set_name", "name")?.to_owned();
+            set_name(a, &n)
+        },
+    });
+    r.register(Verb {
+        name: "guild.bank_open",
+        help: "opens the guild bank window",
+        args: &[],
+        run: |a, _| bank_open(a),
+    });
+    r.register(Verb {
+        name: "guild.bank_put",
+        help: "puts a held item (storage id) into the guild bank (at a guild banker)",
+        args: const {
+            &[
+                Arg::req("item", Kind::Num, "the storage id"),
+                Arg::req("count", Kind::Num, "how many"),
+            ]
+        },
+        run: |a, v| {
+            let i = args::u32(a, v, "guild.bank_put", "item")?;
+            let c = args::u32(a, v, "guild.bank_put", "count")?;
+            bank_put(a, i, c)
+        },
+    });
+    r.register(Verb {
+        name: "guild.bank_get",
+        help: "takes an item (mode 1, the bank's id) or penya (mode 0) from the guild bank",
+        args: const {
+            &[
+                Arg::req("item", Kind::Num, "the bank's storage id (0 for penya)"),
+                Arg::req("count", Kind::Num, "how many, or the penya"),
+                Arg::req("mode", Kind::Num, "1 item, 0 penya"),
+            ]
+        },
+        run: |a, v| {
+            let i = args::u32(a, v, "guild.bank_get", "item")?;
+            let c = args::u32(a, v, "guild.bank_get", "count")?;
+            let m = args::u32(a, v, "guild.bank_get", "mode")?;
+            bank_get(a, i, c, m)
+        },
+    });
+    r.register(Verb {
+        name: "guild.house_buy",
+        help: "buys the guild house (the master, at the guild house NPC)",
+        args: &[],
+        run: |a, _| house_buy(a),
+    });
+    r.register(Verb {
         name: "guild.house_enter",
         help: "enters the guild house (at the guild house NPC)",
         args: &[],
