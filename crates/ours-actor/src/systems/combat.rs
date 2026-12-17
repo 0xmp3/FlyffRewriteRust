@@ -314,6 +314,71 @@ pub fn revive_lodestar(a: &mut Actor<'_>) -> Result<Report, Failure> {
     })
 }
 
+/// Revives in place with a Resurrection scroll (`RevivalReq`, retail `OnRevival`) and settles on `RevivalNtf` for
+/// the actor. Without a scroll the server answers nothing: a failure.
+pub fn revive_scroll(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    a.run("combat.revive_scroll", move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        let me = a.obj_id;
+        a.send(pb::client_envelope::Msg::RevivalReq(pb::RevivalReq {}))?;
+        let s = a.settle(mark, 60, None, |_, ev| {
+            ev.iter()
+                .any(|e| e.obj_id == me && matches!(e.msg, Msg::RevivalNtf(_)))
+                .then(|| "revived".to_owned())
+        })?;
+        if !s.done() {
+            return Err(a.failure(
+                "combat.revive_scroll",
+                "no RevivalNtf (no scroll, or alive?)".to_owned(),
+            ));
+        }
+        Ok(Settled::new(s.outcome, s.ticks, start))
+    })
+}
+
+/// Accepts a resurrection offered by another player's skill: waits for the offer (`ResurrectionMessage`, which
+/// may already be in the log since `since`), answers `ResurrectionOk` (retail `OnResurrectionOK`) and settles on
+/// the actor's `Resurrection`.
+pub fn accept_resurrection(a: &mut Actor<'_>, since: usize) -> Result<Report, Failure> {
+    a.run("combat.accept_resurrection", move |a| {
+        let start = a.now();
+        let offered = |ev: &[crate::Event]| {
+            ev.iter()
+                .any(|e| matches!(e.msg, Msg::ResurrectionMessage(_)))
+        };
+        if !offered(&a.log[since.min(a.log.len())..]) {
+            let mark = a.log.len();
+            let s = a.settle(mark, 60, None, |_, ev| {
+                offered(ev).then(|| "offered".to_owned())
+            })?;
+            if !s.done() {
+                return Err(a.failure(
+                    "combat.accept_resurrection",
+                    "no ResurrectionMessage (no offer)".to_owned(),
+                ));
+            }
+        }
+        let mark = a.log.len();
+        let me = a.obj_id;
+        a.send(pb::client_envelope::Msg::ResurrectionOk(
+            pb::ResurrectionOk {},
+        ))?;
+        let s = a.settle(mark, 60, None, |_, ev| {
+            ev.iter()
+                .any(|e| e.obj_id == me && matches!(e.msg, Msg::Resurrection(_)))
+                .then(|| "resurrected".to_owned())
+        })?;
+        if !s.done() {
+            return Err(a.failure(
+                "combat.accept_resurrection",
+                "no Resurrection after ResurrectionOk".to_owned(),
+            ));
+        }
+        Ok(Settled::new(s.outcome, s.ticks, start))
+    })
+}
+
 fn verb_kill(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
     let t = args::target(a, v, "combat.kill", "target")?;
     kill(a, t)
