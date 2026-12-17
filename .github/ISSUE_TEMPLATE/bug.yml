@@ -1,0 +1,41 @@
+name: Bug
+description: Something behaves differently from retail V15, or breaks.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you saw, where (map, NPC, window), which home and branch.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What retail V15 does
+      description: The evidence (VS19 C++ file / function, Resource file), or "unknown, needs research".
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: Steps, or the test / actor verb that shows it.
+  - type: textarea
+    id: lead
+    attributes:
+      label: Lead
+      description: Where in the code it probably comes from, if known.
+  - type: dropdown
+    id: caught
+    attributes:
+      label: Caught by
+      options:
+        - user play test
+        - user reading a diff
+        - a test / sweep
+        - CI
+        - review agent
+        - self-review
+    validations:
+      required: true
