@@ -19,7 +19,8 @@ pub struct DataOptions {
     /// `gameplay.all_pet_price` (`__ALL_PET_PRICE`): `cost` of `IK3_PET`; 0 keeps the data's.
     /// ours: 0 by default, as `cs_item_price` (B101).
     pub pet_item_price: u32,
-    /// `gameplay.guild_rate` = 200 (`__GUILD_RATE`): divisor of every guild-level PXP requirement.
+    /// `gameplay.guild_rate` (default 1 = retail V15; the VS22 repack's `__GUILD_RATE` is 200): divisor of every
+    /// guild-level PXP requirement.
     pub guild_exp_divisor: u32,
     /// `gameplay.couple_rate` = 200 (`__COUPLE_RATE`): divisor of every couple-level EXP requirement.
     pub couple_exp_divisor: i32,

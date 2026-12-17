@@ -159,7 +159,7 @@ export interface ClientGameplay {
   enchant_time_s: number;
   /** divisor of every couple-level EXP requirement (ServerCommon.h:161 __COUPLE_RATE) */
   couple_rate: number;
-  /** divisor of every guild-level PXP requirement (ServerCommon.h:162 __GUILD_RATE) */
+  /** divisor of every guild-level PXP requirement (1 = retail V15: VS19 has no __GUILD_RATE; the VS22 repack's ServerCommon.h sets 200) (ServerCommon.h:162 __GUILD_RATE) */
   guild_rate: number;
   /** block cap % (ServerCommon.h:165) */
   max_block_value: number;
@@ -414,7 +414,7 @@ export const DEFAULT_CLIENT_FEATURES: ClientFeatureConfig = {
     "max_name_letters": 16,
     "enchant_time_s": 1,
     "couple_rate": 200,
-    "guild_rate": 200,
+    "guild_rate": 1,
     "max_block_value": 75,
     "max_block_value_gw": 75,
     "set_max_speed": 150,

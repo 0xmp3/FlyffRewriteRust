@@ -27,7 +27,8 @@
 //!   m_nItemNum` points. `CGuild::AddContribution` (`_Common/guild.cpp:582`): when the pool reaches BOTH the next
 //!   level's points and penya (`expTable.inc` `expCompanyTest`), both are taken off and the level rises (an `if`:
 //!   one level per contribution). VS19 has no `__GUILD_RATE` (VS22's `ServerCommon.h:162` adds a divisor 200):
-//!   this test runs `gameplay.guild_rate` 1 (B104).
+//!   upstream's `gameplay.guild_rate` defaults to 1 since 2026-12-18 (B104; it was VS22's 200): the test runs the
+//!   default.
 //! - **The guild bank** (`OnPutItemGuildBank` / `OnGetItemGuildBank`, `DPSrvr.cpp:3528` / `:3617`): only near an
 //!   `MMI_GUILDBANKING` NPC (or inside the guild house), silent otherwise; items in (mode 1); out by a rank with
 //!   `PF_ITEM`; penya out (mode 0) by a rank with `PF_PENYA`, at most the pool, and the taker's `m_nGiveGold` drops by
@@ -312,7 +313,7 @@ fn found<'s>(leader: &mut Actor<'s>, a: &mut Actor<'s>, b: &mut Actor<'s>) -> Gu
 
 #[test]
 fn create_invite_ranks_leave() {
-    let Some(server) = common::start_with(&[("gameplay.guild_rate", 1.into())]) else {
+    let Some(server) = common::start() else {
         return;
     };
     let lines = dialog();
@@ -536,7 +537,7 @@ fn create_invite_ranks_leave() {
 
 #[test]
 fn contributions_levels_and_bank() {
-    let Some(server) = common::start_with(&[("gameplay.guild_rate", 1.into())]) else {
+    let Some(server) = common::start() else {
         return;
     };
     let mut kai = must(Actor::spawn(&server, "Kai"));
@@ -694,7 +695,7 @@ fn contributions_levels_and_bank() {
 
 #[test]
 fn guild_house() {
-    let Some(server) = common::start_with(&[("gameplay.guild_rate", 1.into())]) else {
+    let Some(server) = common::start() else {
         return;
     };
     let mut gus = must(Actor::spawn(&server, "Gus"));

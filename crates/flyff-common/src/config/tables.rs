@@ -135,7 +135,7 @@ config_tables! {
         enchant_time_s: u32 = 1; Startup Both client -; "ServerCommon.h:158 ENCHANT_TIME"; "45-client-game-screens"; None; "client wait before an upgrade is sent (cosmetic)";
         guild_kill_contri: u32 = 25; Startup Server - -; "ServerCommon.h:160"; "21-social-systems"; None; "guild contribution (PXP) per kill by a member";
         couple_rate: u32 = 200; Startup Both client -; "ServerCommon.h:161 __COUPLE_RATE"; "21-social-systems"; None; "divisor of every couple-level EXP requirement";
-        guild_rate: u32 = 200; Startup Both client -; "ServerCommon.h:162 __GUILD_RATE"; "21-social-systems"; None; "divisor of every guild-level PXP requirement";
+        guild_rate: u32 = 1; Startup Both client -; "ServerCommon.h:162 __GUILD_RATE"; "21-social-systems"; None; "divisor of every guild-level PXP requirement (1 = retail V15: VS19 has no __GUILD_RATE; the VS22 repack's ServerCommon.h sets 200)";
         pet_base_exp: f32 = 50.0; Startup Server - -; "ServerCommon.h:163"; "19-items-and-economy"; None; "base pet EXP per kill (features.sys_petleveling_mobkill)";
         max_block_value: u32 = 75; Startup Both client -; "ServerCommon.h:165"; "17-combat-skills-buffs"; None; "block cap %";
         max_block_value_gw: u32 = 75; Startup Both client -; "ServerCommon.h:166"; "17-combat-skills-buffs"; None; "block cap % in guild war";

@@ -638,9 +638,10 @@
 ## divisor of every couple-level EXP requirement
 ## Legacy: ServerCommon.h:161 __COUPLE_RATE. Owner: doc 21. Restart required.
 # couple_rate = 200
-## divisor of every guild-level PXP requirement
+## divisor of every guild-level PXP requirement (1 = retail V15: VS19 has no __GUILD_RATE; the VS22
+## repack's ServerCommon.h sets 200)
 ## Legacy: ServerCommon.h:162 __GUILD_RATE. Owner: doc 21. Restart required.
-# guild_rate = 200
+# guild_rate = 1
 ## base pet EXP per kill (features.sys_petleveling_mobkill)
 ## Legacy: ServerCommon.h:163. Owner: doc 19. Restart required.
 # pet_base_exp = 50.0
