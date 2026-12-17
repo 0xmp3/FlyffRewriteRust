@@ -405,6 +405,10 @@ pub enum Source {
 /// +-1 m around the monster).
 const NEAR_DROP_M: f32 = 8.0;
 
+/// How far from its `.rgn` position the world's ground item can lie (VS19's item respawn rectangles are at most a few
+/// tens of metres across).
+const GROUND_SPOT_M: f32 = 40.0;
+
 /// `OT_ITEM`: a `.rgn` respawn of an item.
 const OT_ITEM: u32 = 4;
 
@@ -895,6 +899,9 @@ fn pick_from_ground(
                 _ => None,
             })
             .filter(|(g, _)| a.in_view.contains(g))
+            // near its respawn spot (the respawn's rectangle is a few metres): an ownerless drop elsewhere in view is
+            // not the world's item (tier-1 review, 2026-12-17)
+            .filter(|(_, p)| (p[0] - pos[0]).hypot(p[2] - pos[2]) < GROUND_SPOT_M)
             .collect();
         let d = |p: [f32; 3]| (p[0] - pos[0]).hypot(p[2] - pos[2]);
         v.sort_by(|x, y| {
@@ -1403,6 +1410,8 @@ struct Before {
     job: i32,
     items: BTreeMap<u32, i64>,
     gold: i64,
+    /// The quests in the book (a removal is checked only for a quest that was there).
+    quests: Vec<u32>,
 }
 
 impl Before {
@@ -1418,6 +1427,7 @@ impl Before {
             job: i32::try_from(s.detail.job).unwrap_or(-1),
             items: s.items(),
             gold,
+            quests: s.detail.quests.iter().map(|x| x.quest).collect(),
         })
     }
 }
@@ -1782,7 +1792,11 @@ fn check_rewards(
     // other quests removed (done or running)
     for other in p.end_remove_quests.iter().filter(|q| **q > 0) {
         let other = *other as u32;
-        if after.quests.iter().any(|s| s.quest == other) {
+        // a quest never in the book proves nothing (tier-1 review, 2026-12-17)
+        if !before.quests.contains(&other) {
+            c.unchecked
+                .push(format!("quest {other} removed (it was not in the book)"));
+        } else if after.quests.iter().any(|s| s.quest == other) {
             c.mismatches.push(format!(
                 "quest {other} still in the book, the data removes it"
             ));

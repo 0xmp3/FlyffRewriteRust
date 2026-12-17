@@ -251,6 +251,11 @@ const SORTED: &[(&str, &str, &str)] = &[
 const NULL_ID: u32 = u32::MAX;
 /// Game ticks per second.
 const TPS: u64 = 15;
+/// Coverage pins of the whole sweep (VS19, 2026-12-17): casts, exact costs, cooldowns refused, buffs timed and ended,
+/// bare-handed refusals, cooldowns released (checked at the max level only).
+const PINS: (u32, u32, u32, u32, u32, u32) = (1523, 1471, 305, 448, 585, 150);
+/// How far a count may fall below its pin (run-to-run timing moved one cast between kinds).
+const PIN_SLACK: u32 = 3;
 /// The monster attack skills are tried on.
 const DUMMY: &str = "MI_AIBATT1";
 
@@ -481,6 +486,7 @@ fn every_skill() {
     let mut rows: Vec<Value> = Vec::new();
     let (mut casts, mut costs, mut cooldowns, mut buffs, mut weapons) =
         (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
+    let mut released = 0_u32;
     let jobs: Vec<u32> = (0..data.jobs.info.len() as u32)
         .filter(|j| setup(&data, *j).is_some())
         .filter(|j| {
@@ -516,7 +522,9 @@ fn every_skill() {
                 );
                 continue;
             }
-            for lv in [1, s.expert_max.max(1)] {
+            for (li, lv) in [1, s.expert_max.max(1)].into_iter().enumerate() {
+                // a cooldown refused on this level, checked for its release at the end of the level
+                let mut release_due: Option<u32> = None;
                 let Some(add) = data.add_skill(s.sub_define, lv) else {
                     log.note(
                         "data",
@@ -697,6 +705,7 @@ fn every_skill() {
                         && texts(&r).contains(&format!("tid {TID_GAME_SKILLWAITTIME} "))
                     {
                         cooldowns += 1;
+                        release_due = Some(add.cooldown);
                     } else if (a.now() - cast_tick) * 1000 / TPS < u64::from(add.cooldown) {
                         // the recast came before the cooldown ran out (the real time since the cast, not a guess)
                         log.note(
@@ -771,6 +780,34 @@ fn every_skill() {
                         }
                     }
                 }
+                // the cooldown is released too: a full cooldown after the refusal, the recast is not refused for
+                // waiting (tier-1 review, 2026-12-17: a cooldown that never ended passed). At the max level only and
+                // last, so the recast (its buff, its arrows, its new cooldown) cannot disturb another check; its own
+                // cooldown is skipped after it
+                if let Some(cd) = release_due.take().filter(|_| li == 1) {
+                    must(a.skip(u64::from(cd) * TPS / 1000 + TPS));
+                    must(gm::line(&mut a, "/heal"));
+                    let target = if attack {
+                        combat::spawn(&mut a, DUMMY, 1, false)
+                            .map(|(t, _)| t[0])
+                            .unwrap_or(target)
+                    } else {
+                        me
+                    };
+                    let r = must(combat::cast(&mut a, sid, target, 20));
+                    if texts(&r).contains(&format!("tid {TID_GAME_SKILLWAITTIME} ")) {
+                        log.note(
+                            "cooldown kept",
+                            &name,
+                            format!(
+                                "{name} lv {lv}: still refused a second after its {cd} ms cooldown"
+                            ),
+                        );
+                    } else {
+                        released += 1;
+                    }
+                    must(a.skip(u64::from(cd) * TPS / 1000 + TPS));
+                }
             }
             // back to its maximum: a later skill may need it as a prerequisite (`dwReSkill1/2`)
             let _ = gm::line(
@@ -812,7 +849,7 @@ fn every_skill() {
         let _ = a.leave();
     }
     let summary = json!({
-        "casts": casts, "costs": costs, "cooldowns": cooldowns, "buffs": buffs, "weapon_refusals": weapons,
+        "casts": casts, "costs": costs, "cooldowns": cooldowns, "cooldowns_released": released, "buffs": buffs, "weapon_refusals": weapons,
         "findings": log.found.iter().map(|f| &f.2).collect::<Vec<_>>(),
         "wall_ms": t0.elapsed().as_millis(),
         "jobs": rows,
@@ -850,6 +887,19 @@ fn every_skill() {
         .map(|(k, n, _)| format!("{k} {n}"))
         .collect();
     assert!(stale.is_empty(), "sorted but no longer found: {stale:?}");
+    // coverage pinned (tier-1 review, 2026-12-17): the skills come from the slots the server grants, so a skill it
+    // stopped granting, or a check that stopped running, would stay green without these
+    // floors, not exact: two runs of the same code differed by one cast (1523 / 1522 casts, 305 / 304 cooldowns, 448 /
+    // 449 buffs; a timing edge, lead in HANDOFF), and a broken check drops far more than 3
+    if only.is_none() {
+        let got = [casts, costs, cooldowns, buffs, weapons, released];
+        let pins = [PINS.0, PINS.1, PINS.2, PINS.3, PINS.4, PINS.5];
+        assert!(
+            got.iter().zip(pins).all(|(g, p)| *g + PIN_SLACK >= p),
+            "coverage fell (casts, costs, cooldowns, buffs, bare-handed refusals, cooldowns released): {got:?}, pinned \
+             {pins:?} (slack {PIN_SLACK}); explain it, then re-pin"
+        );
+    }
     assert!(
         unsorted.is_empty(),
         "{} unsorted findings:\n{}",

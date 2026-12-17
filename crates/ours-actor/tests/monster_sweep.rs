@@ -1,8 +1,8 @@
 //! Every monster (test coverage plan, item 5).
 //!
 //! Every monster the world spawns (the mover respawns of every world folder's `.rgn`), one at a time: an actor at
-//! the monster's level plus a gap that cycles 0 / 1 / 3 / 5 (every branch of retail's level-gap rules) spawns
-//! [`KILLS`] of it with `/cn`, kills each (`/ok` one-hit kills, `/ud` undying) and checks, against rules written in
+//! the monster's level plus a gap that cycles 0 / 1 / 2 / 3 / 4 / 5 / 7 / 9 (every branch of retail's level-gap
+//! rules) spawns [`KILLS`] of it with `/cn`, kills each (`/ok` one-hit kills, `/ud` undying) and checks, against rules written in
 //! this file from retail V15's C++ (VS19 `Source`):
 //! - **model**: the client can draw it (`MakeModelName`: the `.o3d`, and the `.chr` of an animated mesh, exist in
 //!   `Resource\Model`);
@@ -38,8 +38,27 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-/// Findings sorted by hand: `(kind, mover define, verdict)`. A verdict starts with `retail:` or `fixed:`.
+/// Findings sorted by hand: `(kind, mover define, verdict)`. A verdict starts with `retail:`, `fixed:` or `open:`
+/// (filed in BUGS.md, not settled).
 const SORTED: &[(&str, &str, &str)] = &[
+    (
+        "over Maxitem",
+        "MI_SHUHAMMA4",
+        "open: B108, one kill's table pass gave more counted items than Maxitem (one generate call, one pass); not \
+         settled",
+    ),
+    (
+        "over Maxitem",
+        "MI_KIMERADON5",
+        "open: B108, one kill's table pass gave more counted items than Maxitem (one generate call, one pass); not \
+         settled",
+    ),
+    (
+        "over Maxitem",
+        "MI_Hatsalra04",
+        "open: B108, one kill's table pass gave more counted items than Maxitem (4 MEATSALAD from 3 entries); not \
+         settled",
+    ),
     (
         "kill never landed",
         "MI_MAFL_PATROL",
@@ -111,8 +130,9 @@ const SORTED: &[(&str, &str, &str)] = &[
 const MONSTERS: usize = 479;
 /// Kills per monster.
 const KILLS: u32 = 8;
-/// The level gaps cycled over the monsters (player level - monster level).
-const GAPS: [i32; 4] = [0, 1, 3, 5];
+/// The level gaps cycled over the monsters (player level - monster level): every branch of retail's gate and penya
+/// rate (<= 1, 2, 3-4, 5-7, 8+; tier-1 review, 2026-12-17: 2 and 8+ were reached only by accident).
+const GAPS: [i32; 8] = [0, 1, 2, 3, 4, 5, 7, 9];
 /// `NULL_ID`.
 const NULL_ID: u32 = u32::MAX;
 /// `OT_MOVER`.
@@ -357,7 +377,25 @@ fn every_monster() {
                 break;
             }
             kills_done += 1;
-            let _ = a.wait_ticks(3);
+            // the kill's drops, all of them: until no ground item has come for 5 ticks (tier-1 review fixes,
+            // 2026-12-17: a flat 3 ticks let one kill's late drops count for the next, which then showed 6 table
+            // items against Maxitem 5 and the kill before only its gold)
+            let mut quiet = 0;
+            for _ in 0..60 {
+                let before = a.log.len();
+                let _ = a.wait_ticks(1);
+                if a.log[before..]
+                    .iter()
+                    .any(|e| matches!(e.msg, Msg::SpawnItem(_)))
+                {
+                    quiet = 0;
+                } else {
+                    quiet += 1;
+                    if quiet >= 5 {
+                        break;
+                    }
+                }
+            }
             // EXP
             let p1 = stats::progress(&a);
             let (wl, we) = kill_exp(&data, jtype, p0.level, p0.exp, m);
@@ -480,6 +518,17 @@ fn every_monster() {
                     );
                 }
             }
+            // `Maxitem` is an upper bound too: retail stops the table when the counted drops reach it
+            if table.max_item > 0 && counted > table.max_item {
+                log.note(
+                    "over Maxitem",
+                    &name,
+                    format!(
+                        "{name}: {counted} counted drops in one kill, retail stops at Maxitem {}",
+                        table.max_item
+                    ),
+                );
+            }
             // gold is certain at a small gap, unless `Maxitem` stopped the table before the gold row
             if sure
                 && gold_row.is_some()
@@ -578,7 +627,9 @@ fn every_monster() {
 
     for (_, _, v) in SORTED {
         assert!(
-            ["retail:", "fixed:"].iter().any(|p| v.starts_with(p)),
+            ["retail:", "fixed:", "open:"]
+                .iter()
+                .any(|p| v.starts_with(p)),
             "verdict: {v}"
         );
     }

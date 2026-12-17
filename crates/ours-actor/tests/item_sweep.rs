@@ -380,7 +380,29 @@ fn every_item_equips() {
         t0.elapsed().as_millis()
     );
     log.check(only.as_ref());
+    // coverage pinned (tier-1 review, 2026-12-17): a broken setup rule or kind constant would move items into
+    // `no_setup` or out of the list and stay green; every try must end worn or refused with retail's text
+    if only.is_none() {
+        assert_eq!(
+            (equippable, cases.len(), no_setup.len()),
+            (EQUIPPABLE, TRIES, NO_SETUP),
+            "coverage changed: (equippable, tries, without a setup); explain it, then re-pin"
+        );
+        assert_eq!(
+            (worn + refused) as usize,
+            cases.len(),
+            "tries that ended neither worn nor refused as retail"
+        );
+    }
 }
+
+/// Coverage pins of `every_item_equips` (VS19, 2026-12-17): equippable items (rides aside), tries, items without a
+/// player that may wear them.
+const EQUIPPABLE: usize = 2728;
+const TRIES: usize = 7770;
+const NO_SETUP: usize = 0;
+/// Coverage pin of `every_consumable`: foods, potions and refreshers checked.
+const CONSUMABLES: usize = 96;
 
 #[test]
 fn every_consumable() {
@@ -576,4 +598,11 @@ fn every_consumable() {
         t0.elapsed().as_millis()
     );
     log.check(only.as_ref());
+    if only.is_none() {
+        assert_eq!(
+            (list.len(), used as usize),
+            (CONSUMABLES, CONSUMABLES),
+            "consumables changed (listed, used): explain it, then re-pin"
+        );
+    }
 }

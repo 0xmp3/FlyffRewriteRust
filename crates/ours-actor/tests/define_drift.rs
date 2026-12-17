@@ -206,6 +206,47 @@ fn compiled_defines_against_vs19() {
             Some(_) => {}
         }
     }
+    // the "harmless" verdicts of the three bound drifts rest on the loaded data staying inside VS22's compiled
+    // bound: checked here, so a data change cannot make them wrong unseen (tier-1 review, 2026-12-17)
+    let compiled = |n: &str| {
+        defs::ALL
+            .iter()
+            .find(|(k, _)| *k == n)
+            .map(|(_, v)| *v)
+            .unwrap()
+    };
+    let max_dst = loaded
+        .iter()
+        .filter(|(n, v)| n.starts_with("DST_") && *v >= 0 && *v < 10_000)
+        .map(|(_, v)| i64::from(v))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_dst < compiled("MAX_ADJPARAMARY"),
+        "a VS19 DST index {max_dst} is outside VS22's MAX_ADJPARAMARY: the SORTED verdict is wrong now"
+    );
+    let max_kind3 = gd
+        .items
+        .values()
+        // unset kinds are NULL_ID (-1), not an index
+        .filter(|p| p.item_kind3 != u32::MAX)
+        .map(|p| i64::from(p.item_kind3))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_kind3 < compiled("MAX_ITEM_KIND3"),
+        "a VS19 item kind3 {max_kind3} is outside VS22's MAX_ITEM_KIND3: the SORTED verdict is wrong now"
+    );
+    let max_menu = gd
+        .npcs
+        .iter()
+        .flat_map(|d| d.menus.iter().map(|m| i64::from(*m)))
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_menu < compiled("MAX_MOVER_MENU"),
+        "a VS19 NPC menu {max_menu} is outside VS22's MAX_MOVER_MENU: the SORTED verdict is wrong now"
+    );
 
     // 2. where the code uses them (identifier tokens; `//` comment lines skipped, block comments scanned:
     // a false positive is sorted by hand, a missed use is not seen at all)

@@ -251,4 +251,56 @@ pub fn shard(s: usize, prefix: &str, opts: quests::RunOptions) {
         failed.len(),
         failed.join("\n")
     );
+    // what the run proved, pinned for the batch ranges the user runs (tier-1 review, 2026-12-17): a regression in
+    // `/cn`, the habitat search or the item sources would move proof to `/ci` and stay green otherwise. A single
+    // quest-drop proof that fails to come is a fail above; one the runner could not hunt is an unproven drop
+    let job_changes = results
+        .iter()
+        .flat_map(|v| {
+            v["rewards"]["checked"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter(|c| c.as_str().is_some_and(|c| c.starts_with("job ")))
+        .count();
+    let real_total: usize = items_real.values().sum();
+    let unpicked = results
+        .iter()
+        .flat_map(|v| v["items_real"].as_array().cloned().unwrap_or_default())
+        .filter(|x| x["picked_up"] == false)
+        .count();
+    if ids.is_none() && shards == 1 {
+        // (range, job changes, quest drops proven, other items real)
+        const PINS: [(&str, usize, usize, usize); 3] = [
+            ("1-7", 12, 50, 76),
+            ("8-13", 0, 13, 96),
+            ("1-13", 12, 63, 172),
+        ];
+        if let Some(&(_, jobs, drops, real)) = PINS.iter().find(|p| p.0 == batch) {
+            let got = (
+                job_changes,
+                summary["drops_proven"].as_u64().unwrap_or(0) as usize,
+                if opts.real_drops { real_total } else { 0 },
+            );
+            let want = (
+                jobs,
+                if opts.real_drops { drops } else { 0 },
+                if opts.real_drops { real } else { 0 },
+            );
+            assert_eq!(
+                got, want,
+                "coverage changed (job changes, quest drops proven, items real): explain it, then re-pin (report {file})"
+            );
+        }
+    }
+    assert_eq!(
+        summary["drops_unproven"].as_u64(),
+        Some(0),
+        "quest drops the runner could not hunt (report {file})"
+    );
+    assert_eq!(
+        unpicked, 0,
+        "real drops seen but not picked up (report {file})"
+    );
 }
