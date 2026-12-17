@@ -58,9 +58,11 @@ jobs:
         run: cargo build --profile fasttest -p flyff-server --bin flyff
 
       - name: clippy (our crates, warnings are errors)
+        # --no-deps: lint only the named ours-* crates. Without it clippy also lints the
+        # workspace crates they depend on (upstream's flyff-game ...), whose style is not ours to change.
         run: |
           pkgs=$(ls -d crates/ours-* | xargs -n1 basename | sed 's/^/-p /' | tr '\n' ' ')
-          cargo clippy --profile fasttest $pkgs --all-targets -- -D warnings
+          cargo clippy --profile fasttest $pkgs --all-targets -- --no-deps -D warnings
 
       - name: Tests without game data (data tests skip, OURS_ALLOW_SKIP=1)
         run: cargo nextest run --cargo-profile fasttest --workspace --no-fail-fast
@@ -84,7 +86,9 @@ jobs:
           node-version: 24
 
       - name: Pinned tools (wasm-bindgen, cargo-deny) into .tools/
-        run: cargo xtask tools install
+        # --apt: also the system tools (musl-gcc). The tool check fails on any missing tool,
+        # even one this job does not use (musl is only for the release build).
+        run: cargo xtask tools install --apt
 
       - name: WASM rules for the client (the web typecheck imports them)
         run: cargo xtask build-wasm --dev
