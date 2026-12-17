@@ -76,7 +76,8 @@ fn master_pupil_rewards_and_graduation() {
     // without the campus quest the master is refused (TID_GAME_TS_NOTQUEST)
     let notquest = must(m.define("TID_GAME_TS_NOTQUEST"));
     let e = campus::invite(&mut m, p.character.0).unwrap_err();
-    assert!(e.why.contains(&format!("tid {notquest}")), "{e}");
+    // exactly that text: a substring match would let tid 123 pass for 12 (review of item 29)
+    assert!(e.why.ends_with(&format!("refused: tid {notquest}")), "{e}");
 
     // with it: invite, accept
     let q = must(m.define("QUEST_SCE_MDRIGALTEACHER5"));
@@ -130,4 +131,10 @@ fn master_pupil_rewards_and_graduation() {
     must(m.drain());
     assert_eq!(campus::view(&p).id, 0, "the pupil did not graduate at 75");
     assert_eq!(campus::view(&m).id, 0, "the master's campus did not end");
+    // graduation charges nothing (retail's REMOVE_CAMPUS_POINT is only for a removal by hand)
+    assert_eq!(
+        (campus::view(&m).points, campus::view(&p).points),
+        (want_m, want_p),
+        "points changed by the graduation"
+    );
 }
