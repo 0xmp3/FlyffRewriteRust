@@ -242,6 +242,11 @@ fn setup_line(a: &Actor<'_>, p: &QuestProp) -> Option<(String, usize, u32)> {
     None
 }
 
+/// The item ids this actor ever got by `/ci` from the runner: in a chain, an item held at a quest's start counts
+/// as real only if none of it came by `/ci` (review of item 9).
+#[derive(Default)]
+struct GmGiven(std::collections::BTreeSet<u32>);
+
 /// Puts `num` of item `id` into the bag with `/ci` and checks it is there: `/ci` caps a stack at the item's
 /// `pack_max` (so more stacks are created) and creates nothing in a full bag, both silently.
 fn give(a: &mut Actor<'_>, id: u32, num: i32) -> Result<(), Failure> {
@@ -256,6 +261,7 @@ fn give(a: &mut Actor<'_>, id: u32, num: i32) -> Result<(), Failure> {
         }
         let n = u32::try_from(target - have).unwrap_or(u32::MAX).min(pack);
         gm::line(a, &format!("/ci {item} {n}"))?;
+        a.ext::<GmGiven>().0.insert(id);
         a.wait_ticks(1)?;
         if held(a) == have {
             return Err(a.failure(
@@ -714,10 +720,13 @@ fn acquire(
         {
             r.items_real
                 .push(json!({"item": item, "num": num, "how": "given by the quest's begin", "which": which}));
+        } else if r.chain && !a.ext_ref::<GmGiven>().is_some_and(|g| g.0.contains(&id)) {
+            r.items_real.push(json!({"item": item, "num": num, "which": which,
+                "how": "held: an earlier quest of the chain gave it (no /ci of it on this actor)"}));
         } else if r.chain {
-            r.items_real
+            r.items_gm
                 .push(json!({"item": item, "num": num, "which": which,
-                "how": "held: from earlier in the chain (that quest's report says how it came)"}));
+                "why": "held: came by /ci earlier in the chain"}));
         } else {
             r.items_gm.push(json!({"item": item, "num": num, "which": which,
                 "why": "held already: the same item came earlier in this run (a begin item by /ci, or a GM-ended \
@@ -1155,11 +1164,18 @@ fn run_inner(
     let Some(p) = data.quests.quests.get(q).cloned() else {
         return Ok(Some(format!("no quest {q} in the data")));
     };
-    if let Some(why) = unsupported(&p) {
-        // a chain reaches the master / hero EXP condition itself (the chain test)
-        if !(opts.chain && why == "EXP condition") {
-            return Ok(Some(why.to_owned()));
-        }
+    // a chain reaches the master / hero EXP condition itself (the chain test): only that reason is lifted, every
+    // other one still skips (`unsupported` answers the first reason only: test without the EXP condition)
+    let check = if opts.chain {
+        let mut c = p.clone();
+        c.end_cond_exp_percent_min = 0;
+        c.end_cond_exp_percent_max = 0;
+        c
+    } else {
+        p.clone()
+    };
+    if let Some(why) = unsupported(&check) {
+        return Ok(Some(why.to_owned()));
     }
     let givers = givers(a, q);
     if givers.is_empty() {
@@ -1183,12 +1199,12 @@ fn run_inner(
 fn chain_begin_state(a: &mut Actor<'_>, p: &QuestProp) -> Result<(), Failure> {
     let d = a.detail()?;
     let mut gaps = Vec::new();
-    let lo = u32::from(p.begin_cond_level_min);
-    let hi = match p.begin_cond_level_max {
-        0 => u32::MAX,
-        m => u32::from(m),
-    };
-    if d.level < lo || d.level > hi {
+    // retail `__IsBeginQuestCondition` ("레벨"): `LevelMin == 0 || (level >= min && level <= max)`
+    let (lo, hi) = (
+        u32::from(p.begin_cond_level_min),
+        u32::from(p.begin_cond_level_max),
+    );
+    if lo != 0 && (d.level < lo || d.level > hi) {
         gaps.push(format!("level {} outside the begin's {lo}..={hi}", d.level));
     }
     if !p.begin_cond_job.is_empty() && !p.begin_cond_job.iter().any(|j| *j as u32 == d.job) {

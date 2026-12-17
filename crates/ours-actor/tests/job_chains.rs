@@ -198,31 +198,83 @@ fn state(a: &mut Actor<'_>) -> State {
     }
 }
 
-/// Retail's maxima (`GetMaxOrigin*Point`) for `job` at `level` with STA / INT, in float as the C++.
+/// A file of VS19's Resource as text: UTF-16 with a BOM (`propSkill.txt`) or EUC-KR / ASCII (`propJob.inc`: the
+/// rows read here are ASCII).
+fn resource_text(file: &str) -> String {
+    let dir = std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19");
+    let b = std::fs::read(std::path::Path::new(&dir).join(file)).unwrap();
+    if b.starts_with(&[0xff, 0xfe]) {
+        let u: Vec<u16> = b[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&u)
+    } else {
+        String::from_utf8_lossy(&b).into_owned()
+    }
+}
+
+/// A job's define name (`JOB_KNIGHT`) from the loaded defines (the names, not the tables under test).
+fn job_define(a: &Actor<'_>, job: u32) -> String {
+    a.host()
+        .data()
+        .defines
+        .name_of("JOB_", job as i32)
+        .unwrap_or_else(|| panic!("no JOB_ define for {job}"))
+        .to_owned()
+}
+
+/// Retail's maxima (`GetMaxOrigin*Point`) for `job` at `level` with STA / INT, in float as the C++. The job's
+/// factors are read from `propJob.inc` here, not from the server's loaded table (review 2026-12-17: a loader
+/// mis-parse would fool both sides): a row `JOB_X  AttackSpeed MaxHP MaxMP MaxFP ...`.
 fn retail_max(a: &Actor<'_>, job: u32, level: u32, sta: u32, int: u32) -> [u32; 3] {
-    let data = a.host().data();
-    let jp = data.jobs.props[job as usize]
-        .as_ref()
-        .unwrap_or_else(|| panic!("no propJob row for job {job}"));
+    let name = job_define(a, job);
+    let text = resource_text("propJob.inc");
+    let row: Vec<f32> = text
+        .lines()
+        .map(str::split_whitespace)
+        .find_map(|mut w| {
+            (w.next() == Some(name.as_str())).then(|| w.map(|x| x.parse().unwrap()).collect())
+        })
+        .unwrap_or_else(|| panic!("no propJob.inc row for {name}"));
+    let (f_hp, f_mp, f_fp) = (row[1], row[2], row[3]);
     let (lv, sta, int) = (level as f32, sta as f32, int as f32);
-    let ha = (jp.factor_max_hp * lv) / 2.0;
+    let ha = (f_hp * lv) / 2.0;
     let hb = ha * ((lv + 1.0) / 4.0) * (1.0 + sta / 50.0) + (sta * 10.0);
     let hp = (hb + 80.0) as i32;
-    let f = jp.factor_max_mp;
+    let f = f_mp;
     let mp = (((((lv * 2.0) + (int * 8.0)) * f) + 22.0) + (int * f)) as i32;
-    let f = jp.factor_max_fp;
+    let f = f_fp;
     let fp = ((((lv * 2.0) + (sta * 6.0)) * f) + (sta * f)) as i32;
     [hp as u32, mp as u32, fp as u32]
 }
 
-/// `prj.m_aJobSkill[job]`: the skills of `job`, sorted by `dwReqDisLV`.
+/// `prj.m_aJobSkill[job]`: the skills of `job`, sorted by `dwReqDisLV`, read from `propSkill.txt` here (not the
+/// server's loaded table): `LoadPropItem` keeps rows with `nVer <= __VER` (15); `LoadSkill` takes those with
+/// `dwItemKind1 != JTYPE_COMMON` and `dwItemKind2 == job`. Columns: 1 `ver`, 2 `dwID`, 6 `dwItemKind1`, 7
+/// `dwItemKind2`, 71 `dwReqDisLV`. The ids come from the loaded defines (names, not the table under test).
 fn job_skills(a: &Actor<'_>, job: u32) -> Vec<(u32, u32)> {
     let data = a.host().data();
-    let mut v: Vec<(u32, u32)> = data
-        .skills
-        .values()
-        .filter(|s| s.item_kind1 != JTYPE_COMMON && s.item_kind2 == job)
-        .map(|s| (s.id, s.req_dis_lv))
+    let name = job_define(a, job);
+    let common = data
+        .defines
+        .name_of("JTYPE_", JTYPE_COMMON as i32)
+        .unwrap_or("JTYPE_COMMON")
+        .to_owned();
+    let text = resource_text("propSkill.txt");
+    let mut v: Vec<(u32, u32)> = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .map(|l| l.split('\t').map(str::trim).collect::<Vec<_>>())
+        .filter(|c| c.len() > 70 && c[0].parse::<u32>().is_ok_and(|v| v <= 15))
+        .filter(|c| c[5] != common && c[6] == name)
+        .map(|c| {
+            let id = data
+                .defines
+                .value_u32(c[1])
+                .unwrap_or_else(|| panic!("no define {}", c[1]));
+            (id, c[70].parse().unwrap_or(0))
+        })
         .collect();
     v.sort_by_key(|&(_, lv)| lv);
     v
@@ -465,6 +517,20 @@ fn chain_quest(a: &mut Actor<'_>, name: &str, log: &mut Vec<Value>) -> u32 {
         "{name}: {}",
         serde_json::to_string_pretty(&v).unwrap()
     );
+    // a chain quest's stand-ins are only the fight (`/ok`, `/ud`, kills spawned by `/cn`), travel to a monster's
+    // field, and the rest of an END item count by `/ci`: never a setup (`/lv`, an earlier quest by GM, a begin
+    // item by `/ci`) (review of item 9)
+    for s in v["stand_ins"].as_array().unwrap() {
+        let s = s.as_str().unwrap();
+        let allowed = s.starts_with("/ok ")
+            || s.starts_with("/ud ")
+            || s.contains(" spawned at the actor by /cn")
+            || s.starts_with("end item ")
+            || s.starts_with("patrol zone by teleport")
+            || s.contains("teleport")
+            || s.contains("by /goto");
+        assert!(allowed, "{name}: a stand-in a chain must not need: {s}");
+    }
     // the quest is done and in the book
     let st = must(a.detail())
         .quests
