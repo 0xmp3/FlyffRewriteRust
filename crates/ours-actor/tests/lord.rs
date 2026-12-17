@@ -334,11 +334,26 @@ fn election_on_the_calendar() {
     );
     must(lord::deposit(&mut ace, 110_000_000));
     assert_eq!(gold(&mut ace), 90_000_000, "only the raise leaves");
-    for a in [&mut bea, &mut cal] {
-        set_gold(a, 100_000_000);
-        must(lord::deposit(a, 100_000_000));
-        assert_eq!(gold(a), 0);
-    }
+    // a short purse: E002 (`GetGold() < iDeposit`); then Bea outbids Ace LATER (deposit order and candidacy order
+    // disagree: the vote's tie-break must use the candidacy time); a few seconds between the candidacies (the test
+    // clock moves only by skips)
+    must(ace.skip(5 * SEC));
+    set_gold(&mut bea, 99_999_999);
+    let mark = bea.log.len();
+    must(lord::deposit(&mut bea, 100_000_000));
+    refused(
+        &mut bea,
+        mark,
+        99_999_999,
+        "TID_GAME_ELECTION_ADD_DEPOSIT_E002",
+    );
+    set_gold(&mut bea, 120_000_000);
+    must(lord::deposit(&mut bea, 120_000_000));
+    assert_eq!(gold(&mut bea), 0);
+    must(ace.skip(5 * SEC));
+    set_gold(&mut cal, 100_000_000);
+    must(lord::deposit(&mut cal, 100_000_000));
+    assert_eq!(gold(&mut cal), 0);
     let c: Vec<(u32, i64)> = panel(&mut ace)
         .election
         .candidates
@@ -348,11 +363,11 @@ fn election_on_the_calendar() {
     assert_eq!(
         c,
         vec![
+            (bea.character.0, 120_000_000),
             (ace.character.0, 110_000_000),
-            (bea.character.0, 100_000_000),
             (cal.character.0, 100_000_000)
         ],
-        "by deposit, equal deposits the earlier first"
+        "by deposit (DepositCompare)"
     );
     let mark = ace.log.len();
     must(lord::pledge(&mut ace, "Peace"));
@@ -362,6 +377,13 @@ fn election_on_the_calendar() {
         90_000_000,
         "TID_GAME_ELECTION_SET_PLEDGE_E003",
     );
+    let pl = panel(&mut ace);
+    let c = pl
+        .election
+        .candidates
+        .iter()
+        .find(|c| c.character.id == ace.character.0);
+    assert_eq!(c.unwrap().pledge, "", "no pledge stored");
     let mark = vot.log.len();
     must(lord::vote(&mut vot, cal.character.0));
     refused(
@@ -370,6 +392,7 @@ fn election_on_the_calendar() {
         200_000_000,
         "TID_GAME_ELECTION_INC_VOTE_E002",
     );
+    assert_eq!(panel(&mut ace).election.voters, 0, "no vote counted");
 
     // ---- the vote ----
     must(ace.skip(u64::try_from(el.candidacy_s).unwrap() * SEC));
@@ -385,6 +408,11 @@ fn election_on_the_calendar() {
     );
     must(lord::pledge(&mut ace, "Peace"));
     assert_eq!(gold(&mut ace), 90_000_000, "the first pledge is free");
+    set_gold(&mut ace, 999_999);
+    let mark = ace.log.len();
+    must(lord::pledge(&mut ace, "War"));
+    refused(&mut ace, mark, 999_999, "TID_GAME_ELECTION_SET_PLEDGE_E002");
+    set_gold(&mut ace, 90_000_000);
     must(lord::pledge(&mut ace, "War"));
     assert_eq!(gold(&mut ace), 89_000_000, "a second costs nSetPledgeCost");
     let mark = low.log.len();
@@ -393,6 +421,11 @@ fn election_on_the_calendar() {
     let mark = vot.log.len();
     must(lord::vote(&mut vot, low.character.0));
     assert!(tids(&vot, mark).contains(&tid(&vot, "TID_GAME_ELECTION_INC_VOTE_E001")));
+    assert_eq!(
+        panel(&mut ace).election.voters,
+        0,
+        "E003, E001: no vote counted"
+    );
     must(lord::vote(&mut vot, cal.character.0));
     must(lord::vote(&mut vo2, cal.character.0));
     let mark = vot.log.len();
@@ -436,12 +469,13 @@ fn election_on_the_calendar() {
         el.days * 86_400_000,
         "the next begin: begin + nDays"
     );
-    // ranks after the vote: Cal (2 votes), then Ace and Bea (0 votes, Ace's candidacy first)
+    // ranks after the vote: Cal (2 votes), then Ace and Bea (0 votes: Ace's candidacy first, although Bea's
+    // deposit is higher)
     let perin = must(cal.define("II_SYS_SYS_SCR_PERIN"));
     for (who, deposit, rank) in [
         (&mut cal, 100_000_000_i64, 0_usize),
         (&mut ace, 110_000_000, 1),
-        (&mut bea, 100_000_000, 2),
+        (&mut bea, 120_000_000, 2),
     ] {
         let rate = el.rates[rank];
         let back = (deposit / 100) as f32 * (rate * 100.0);
@@ -477,6 +511,13 @@ fn election_on_the_calendar() {
             let mut want: Vec<u32> = el.items_male.iter().map(|n| must(who.define(n))).collect();
             want.sort_unstable();
             assert_eq!(ids, want, "the lord's items (male list)");
+            for m in mails
+                .iter()
+                .filter(|m| m.item.as_ref().is_some_and(|i| i.item_id != perin))
+            {
+                let keep = m.item.as_ref().unwrap().keep_time_at - m.created_at;
+                assert!((keep - 1_209_600).abs() < 60, "kept 14 days: {keep} s");
+            }
         }
     }
     let _ = server;
@@ -644,6 +685,7 @@ fn lord_events_and_skills() {
         "a new event: eTick minutes"
     );
     let (mut ev_passes, mut cd_passes) = (0, 0);
+    let mut last_pass: Option<u64> = None;
     for _ in 0..(E_TICK + 10) {
         // one timer pass (P4 every 900 ticks): run until either clock moves
         let mut moved = false;
@@ -663,6 +705,15 @@ fn lord_events_and_skills() {
                     cd_passes += 1;
                     assert_eq!(now.1, cd - 1, "the cooldown loses one minute a pass");
                 }
+                let t = kim.now();
+                if let Some(l) = last_pass {
+                    assert_eq!(
+                        t - l,
+                        MINUTE,
+                        "one timer pass a minute (CreateDbHandler( MIN( 1 ) ))"
+                    );
+                }
+                last_pass = Some(t);
                 (ev, cd) = now;
                 moved = true;
                 break;
@@ -695,5 +746,19 @@ fn lord_events_and_skills() {
         cheer_cool,
         "used again: the cooldown restarts"
     );
+
+    // ---- a new lord is set: every cooldown is reset (`EndVote`: `m_pLord->ResetSkill()`) ----
+    must(kim.gm("/content lord next"));
+    set_gold(&mut kim, 100_000_000);
+    must(lord::deposit(&mut kim, 100_000_000));
+    must(kim.gm("/content lord next"));
+    must(kim.gm("/content lord next"));
+    let p = panel(&mut kim);
+    assert_eq!(
+        p.lord.as_ref().map(|l| l.id),
+        Some(kim.character.0),
+        "setup: Kim lord again"
+    );
+    assert_eq!(state(&p).1, 0, "ResetSkill");
     let _ = server;
 }

@@ -103,6 +103,34 @@ pub fn register(r: &mut Registry) {
         },
     });
     r.register(Verb {
+        name: "lord.pledge",
+        help: "sets the candidate's pledge (the vote phase; a second costs 1,000,000)",
+        args: const { &[Arg::req("pledge", Kind::Str, "the pledge text")] },
+        run: |a, v| {
+            let t = args::str(a, v, "lord.pledge", "pledge")?.to_owned();
+            pledge(a, &t)
+        },
+    });
+    r.register(Verb {
+        name: "lord.event",
+        help: "the lord starts a lord event (rows of lordevent.inc; at the lord's aide)",
+        args: const {
+            &[
+                Arg::req("exp", Kind::Num, "the EXP row"),
+                Arg::req("item", Kind::Num, "the drop row"),
+            ]
+        },
+        run: |a, v| {
+            let e = args::u32(a, v, "lord.event", "exp")?;
+            let i = args::u32(a, v, "lord.event", "item")?;
+            event(
+                a,
+                i32::try_from(e).unwrap_or(i32::MAX),
+                i32::try_from(i).unwrap_or(i32::MAX),
+            )
+        },
+    });
+    r.register(Verb {
         name: "lord.vote",
         help: "votes for a candidate (a character id; at the lord's aide)",
         args: const {
