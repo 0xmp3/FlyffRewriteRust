@@ -314,7 +314,9 @@ export function renderNightSky(ctx: PassContext, layers: readonly SkyLayer[]): v
   u.uCam.value.copy(ctx.camera.position);
   u.uSize.value.set(ctx.device.bufferWidth, ctx.device.bufferHeight);
   // one pixel's angle: the vertical field of view over the frame's height
-  u.uPixel.value = ((cam as { fov?: number }).fov ?? 45) * (Math.PI / 180) / Math.max(1, ctx.device.bufferHeight);
+  u.uPixel.value =
+    (((cam as { fov?: number }).fov ?? 45) * (Math.PI / 180)) /
+    Math.max(1, ctx.device.bufferHeight);
   // wrapped once a day, not every hour (the auroras and twinkles snapped at each wrap, B31); float precision at a day: ~8 ms
   u.uTime.value = (performance.now() / 1000) % 86400;
   u.uWeight.value = Math.min(1, w);
@@ -333,6 +335,16 @@ export function renderNightSky(ctx: PassContext, layers: readonly SkyLayer[]): v
 }
 
 /** Probe. */
-export function nightSkyDebug(): { drawn: boolean; weight: number; aurora: number; auroraHue: number } {
-  return { drawn, weight: uniforms.uWeight.value, aurora: uniforms.uAurora.value, auroraHue: uniforms.uAuroraHue.value };
+export function nightSkyDebug(): {
+  drawn: boolean;
+  weight: number;
+  aurora: number;
+  auroraHue: number;
+} {
+  return {
+    drawn,
+    weight: uniforms.uWeight.value,
+    aurora: uniforms.uAurora.value,
+    auroraHue: uniforms.uAuroraHue.value,
+  };
 }

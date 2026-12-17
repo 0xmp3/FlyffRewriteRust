@@ -45,7 +45,10 @@ export function rangeFor(option: 0 | 1 | 2, distant: number, mode: number): numb
   const c = Math.min(3, Math.max(0, Math.trunc(distant)));
   // viewDistance.ts: + the camera's height above the ground ("See far when high"), capped below our far plane
   const cap = Math.max(RANGE_CAP, propCap());
-  return Math.min(Math.max(base, base * (rangeScale(mode)[c] ?? 1)) + propAllowance(), Math.max(base, cap));
+  return Math.min(
+    Math.max(base, base * (rangeScale(mode)[c] ?? 1)) + propAllowance(),
+    Math.max(base, cap),
+  );
 }
 
 /** The fade band of a limit: the last 20 %, at least 10 m (the shader uses the same rule). */
@@ -67,7 +70,9 @@ let lastOption: 0 | 1 | 2 = 1;
 export function oursCullDistance(base: number, option: 0 | 1 | 2, distant: number): number {
   lastOption = option;
   const mode = oursGraphics().effective().objectRange;
-  return mode === OBJECT_RANGE.game && propAllowance() <= 0 ? base : rangeFor(option, distant, mode);
+  return mode === OBJECT_RANGE.game && propAllowance() <= 0
+    ? base
+    : rangeFor(option, distant, mode);
 }
 
 /** Part of `StaticObjects`' option key: a change of the range regroups even with a still camera. */

@@ -41,13 +41,16 @@ let sinceEstimate = 0;
 /** Estimates in a row below the current rate. */
 let lowerRun = 0;
 const LOWER_HOLD = 60;
-const COMMON_HZ = [30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 170, 180, 200, 240, 280, 360] as const;
+const COMMON_HZ = [
+  30, 48, 50, 60, 72, 75, 85, 90, 100, 120, 144, 165, 170, 180, 200, 240, 280, 360,
+] as const;
 
 /** The common rate within 3 % of `hz`, else `hz` rounded. */
 export function snapHz(hz: number): number {
   let best: number | null = null;
   for (const c of COMMON_HZ) {
-    if (Math.abs(hz - c) <= c * 0.03 && (best === null || Math.abs(hz - c) < Math.abs(hz - best))) best = c;
+    if (Math.abs(hz - c) <= c * 0.03 && (best === null || Math.abs(hz - c) < Math.abs(hz - best)))
+      best = c;
   }
   return best ?? Math.round(hz);
 }

@@ -67,7 +67,10 @@ export function tagSway(g: BufferGeometry, modelPath: string, chain?: Matrix4): 
   const c = swayClass(modelPath);
   if (c === 0) return;
   const e = chain ? inv.copy(chain).invert().elements : null;
-  const a = new InstancedBufferAttribute(new Float32Array([c, e?.[12] ?? 0, e?.[13] ?? 0, e?.[14] ?? 0]), 4);
+  const a = new InstancedBufferAttribute(
+    new Float32Array([c, e?.[12] ?? 0, e?.[13] ?? 0, e?.[14] ?? 0]),
+    4,
+  );
   a.meshPerAttribute = 1 << 24; // every instance reads element 0 (kept when the group grows: gl/instancing.ts, B43)
   g.setAttribute('aOursSway', a);
   tagged++;
@@ -79,9 +82,8 @@ const ROOT = 'oursSwayRoot';
 const CLASS = 'oursSwayClass';
 
 function swayUniform(material: Material): { value: Vector4 } | undefined {
-  return (material as Material & { uniforms?: Record<string, { value: Vector4 } | undefined> }).uniforms?.[
-    'uOursSwayOne'
-  ];
+  return (material as Material & { uniforms?: Record<string, { value: Vector4 } | undefined> })
+    .uniforms?.['uOursSwayOne'];
 }
 
 function swayBefore(this: Object3D, ...args: unknown[]): void {
@@ -155,7 +157,9 @@ export function updateWind(): void {
   const o = oursGraphics().effective();
   // the weather's wind (weather/state.ts) on top: a storm makes everything sway hard; none indoors
   windUniforms.uOursWind.value =
-    o.windSway && outdoorSky() ? windSaturate(windStrength(o.windLevel) * (1 + 1.5 * weatherChannels().wind)) : 0;
+    o.windSway && outdoorSky()
+      ? windSaturate(windStrength(o.windLevel) * (1 + 1.5 * weatherChannels().wind))
+      : 0;
   // every frequency in the shader is a multiple of 0.01, so the time wraps seamlessly at 200 pi seconds
   const now = performance.now() / 1000;
   const t = now % (200 * Math.PI);

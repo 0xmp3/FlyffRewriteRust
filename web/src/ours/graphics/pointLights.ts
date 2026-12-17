@@ -312,7 +312,8 @@ function pick(cx: number, cz: number): void {
         for (const l of local) {
           tmp.copy(l.p).applyMatrix4(o.matrix);
           const d = Math.hypot(tmp.x - cx, tmp.z - cz);
-          if (d + RADIUS < EDGE + PICK_MARGIN) found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
+          if (d + RADIUS < EDGE + PICK_MARGIN)
+            found.push({ x: tmp.x, y: tmp.y, z: tmp.z, d, colour: l.colour });
         }
       }
     }
@@ -320,7 +321,8 @@ function pick(cx: number, cz: number): void {
   // the map effects that light (the lodestars; worldSfx.ts)
   for (const l of mapLights()) {
     const d = Math.hypot(l.x - cx, l.z - cz);
-    if (d + l.radius < EDGE + PICK_MARGIN) found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
+    if (d + l.radius < EDGE + PICK_MARGIN)
+      found.push({ x: l.x, y: l.y, z: l.z, d, colour: l.colour, radius: l.radius });
   }
   found.sort((a, b) => a.d - b.d);
   picked = found.length;
@@ -388,7 +390,8 @@ function upload(lights: readonly FrameLight[], cx: number, cz: number): void {
           // replace the weakest, if this one gives more
           slot = 0;
           for (let k = 1; k < PER_CELL; k++)
-            if ((cellScore[c * PER_CELL + k] ?? 0) < (cellScore[c * PER_CELL + slot] ?? 0)) slot = k;
+            if ((cellScore[c * PER_CELL + k] ?? 0) < (cellScore[c * PER_CELL + slot] ?? 0))
+              slot = k;
           if ((cellScore[c * PER_CELL + slot] ?? 0) >= score) continue;
         } else count[c] = n + 1;
         cellScore[c * PER_CELL + slot] = score;

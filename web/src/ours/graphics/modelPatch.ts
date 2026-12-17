@@ -627,7 +627,13 @@ export function updateModelUniforms(multisampled: boolean): void {
 }
 
 /** Probe: what the patch drives now. */
-export function modelDebug(): { a2c: number; rim: number; form: number; cutOuts: number; coverageOn: boolean } {
+export function modelDebug(): {
+  a2c: number;
+  rim: number;
+  form: number;
+  cutOuts: number;
+  coverageOn: boolean;
+} {
   return {
     a2c: uniforms.uOursA2C.value,
     rim: uniforms.uOursRim.value,

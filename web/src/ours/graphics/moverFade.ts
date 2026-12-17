@@ -41,7 +41,12 @@ const touched = new WeakSet<object>();
 const dbg = { started: 0, fadingCalls: 0, skippedKnown: 0, minFade: 255 };
 
 /** `ours.graphics.state().moverFade`. */
-export function moverFadeDebug(): { started: number; fadingCalls: number; skippedKnown: number; minFade: number } {
+export function moverFadeDebug(): {
+  started: number;
+  fadingCalls: number;
+  skippedKnown: number;
+  minFade: number;
+} {
   return { ...dbg };
 }
 

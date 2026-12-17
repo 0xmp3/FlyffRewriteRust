@@ -900,7 +900,11 @@ export class StaticObjects {
     this.recvPos = player ? [player[0], player[1], player[2]] : null;
     for (const rec of this.models.values()) {
       if (rec.state !== 'ready' || !rec.geometry || !rec.resident) continue;
-      const limit = oursCullDistance(cullDistance(opts.objectDistant, rec.info.distant), opts.objectDistant, rec.info.distant); // ours: Object range
+      const limit = oursCullDistance(
+        cullDistance(opts.objectDistant, rec.info.distant),
+        opts.objectDistant,
+        rec.info.distant,
+      ); // ours: Object range
       const perLod: ObjRec[][] = [[], [], []];
       for (const o of rec.objects) {
         // safety net of the sphere race: an object that never got its sphere gets it before the test

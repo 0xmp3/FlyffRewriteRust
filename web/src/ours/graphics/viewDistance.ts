@@ -40,7 +40,13 @@ export interface ViewProfile {
   readonly extraLands: number;
 }
 
-const GAME: ViewProfile = Object.freeze({ far: BASE_FAR, fogStartMin: 0, fogEndMin: 0, terrainScale: 1, extraLands: 0 });
+const GAME: ViewProfile = Object.freeze({
+  far: BASE_FAR,
+  fogStartMin: 0,
+  fogEndMin: 0,
+  terrainScale: 1,
+  extraLands: 0,
+});
 const PROFILES: readonly ViewProfile[] = [
   GAME,
   Object.freeze({ far: 1024, fogStartMin: 120, fogEndMin: 700, terrainScale: 2, extraLands: 1 }),
@@ -95,7 +101,10 @@ export function fogFor(start: number, end: number, mode: number, height: number)
 function easeHeight(raw: number): void {
   const now = performance.now();
   const dt = (now - easedAt) / 1000;
-  eased = Number.isFinite(dt) && dt >= 0 && dt < 1 ? eased + (raw - eased) * (1 - Math.exp(-dt / HEIGHT_TAU_S)) : raw;
+  eased =
+    Number.isFinite(dt) && dt >= 0 && dt < 1
+      ? eased + (raw - eased) * (1 - Math.exp(-dt / HEIGHT_TAU_S))
+      : raw;
   easedAt = now;
 }
 
@@ -103,13 +112,22 @@ function easeHeight(raw: number): void {
  * `WorldScene.update`: the frame's fog through our view distance, BEFORE the rain mood (which then closes it in, B77). Indoor worlds
  * and Game on the ground: unchanged. `active` = the own mover (LH), whose ground the height is measured from (B78).
  */
-export function oursViewFog(light: EnvLight, cameraPos: readonly number[], active: readonly number[], isIndoor: boolean): EnvLight {
+export function oursViewFog(
+  light: EnvLight,
+  cameraPos: readonly number[],
+  active: readonly number[],
+  isIndoor: boolean,
+): EnvLight {
   cameraY = cameraPos[1] ?? Number.NaN;
   indoor = isIndoor;
   const on = oursGraphics().effective().viewHeight && !indoor;
   const g = on ? sim?.deref()?.landHeight(active[0] ?? 0, active[2] ?? 0) : undefined;
   ownGround = g !== undefined && Number.isFinite(g) ? g : Number.NaN;
-  easeHeight(on && Number.isFinite(ownGround) && Number.isFinite(cameraY) ? Math.max(0, cameraY - ownGround) : 0);
+  easeHeight(
+    on && Number.isFinite(ownGround) && Number.isFinite(cameraY)
+      ? Math.max(0, cameraY - ownGround)
+      : 0,
+  );
   const mode = oursGraphics().effective().viewDistance;
   const h = viewerHeight();
   if (indoor || (mode === VIEW_DISTANCE.game && h <= 0)) {
@@ -130,9 +148,15 @@ export function oursFarPlane(base: number): number {
  * `Terrain`: the detail steps scaled by the mode or the height, whichever reaches further (B79: multiplied, Max at 250 m gave x8.9),
  * in quarter steps with hysteresis (a bobbing camera at a step's edge would rebuild every drawn land's indices each flip).
  */
-export function oursTerrainSteps(r: readonly [number, number, number], isIndoor: boolean): readonly [number, number, number] {
+export function oursTerrainSteps(
+  r: readonly [number, number, number],
+  isIndoor: boolean,
+): readonly [number, number, number] {
   if (isIndoor) return r;
-  const raw = Math.max(profileOf(oursGraphics().effective().viewDistance).terrainScale, 1 + viewerHeight() / 128);
+  const raw = Math.max(
+    profileOf(oursGraphics().effective().viewDistance).terrainScale,
+    1 + viewerHeight() / 128,
+  );
   if (Math.abs(raw - stepK) >= 0.2) stepK = Math.max(1, Math.round(raw * 4) / 4);
   return stepK === 1 ? r : [r[0] * stepK, r[1] * stepK, r[2] * stepK];
 }
@@ -154,6 +178,20 @@ export function propCap(): number {
 }
 
 /** `ours.graphics.state().view`. */
-export function viewDebug(): { far: number; height: number; ownGround: number; cameraY: number; indoor: boolean; steps: number } {
-  return { far: oursFarPlane(BASE_FAR), height: viewerHeight(), ownGround, cameraY, indoor, steps: stepK };
+export function viewDebug(): {
+  far: number;
+  height: number;
+  ownGround: number;
+  cameraY: number;
+  indoor: boolean;
+  steps: number;
+} {
+  return {
+    far: oursFarPlane(BASE_FAR),
+    height: viewerHeight(),
+    ownGround,
+    cameraY,
+    indoor,
+    steps: stepK,
+  };
 }

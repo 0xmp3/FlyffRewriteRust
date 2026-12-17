@@ -93,7 +93,10 @@ export function growInstanced(
     }
     // ours: a per-group constant read by every instance (wind sway, Object range: `meshPerAttribute` 1 << 24) keeps its value (B43)
     if (a.meshPerAttribute >= 1 << 20) {
-      next.setAttribute(name, new InstancedBufferAttribute(a.array.slice(), a.itemSize, a.normalized, a.meshPerAttribute));
+      next.setAttribute(
+        name,
+        new InstancedBufferAttribute(a.array.slice(), a.itemSize, a.normalized, a.meshPerAttribute),
+      );
       continue;
     }
     const Ctor = a.array.constructor as new (length: number) => TypedArray;

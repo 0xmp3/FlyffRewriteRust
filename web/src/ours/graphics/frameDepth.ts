@@ -61,7 +61,10 @@ export function copyFrameDepth(
     r.setRenderTarget(dst); // three makes its framebuffer
   }
   const gl = r.getContext() as WebGL2RenderingContext;
-  const props = r.properties.get(frame) as { __webglMultisampledFramebuffer?: WebGLFramebuffer; __webglFramebuffer?: WebGLFramebuffer };
+  const props = r.properties.get(frame) as {
+    __webglMultisampledFramebuffer?: WebGLFramebuffer;
+    __webglFramebuffer?: WebGLFramebuffer;
+  };
   const dstProps = r.properties.get(dst) as { __webglFramebuffer?: WebGLFramebuffer };
   const src = frame.samples > 0 ? props.__webglMultisampledFramebuffer : props.__webglFramebuffer;
   const out = dstProps.__webglFramebuffer;

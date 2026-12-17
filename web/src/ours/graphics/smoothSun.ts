@@ -86,7 +86,11 @@ function nightLight(state: EnvironmentState, light: EnvLight): EnvLight {
   };
 }
 
-const scaled = (c: readonly [number, number, number], f: number): [number, number, number] => [c[0] * f, c[1] * f, c[2] * f];
+const scaled = (c: readonly [number, number, number], f: number): [number, number, number] => [
+  c[0] * f,
+  c[1] * f,
+  c[2] * f,
+];
 
 function smoothLight(state: EnvironmentState, light: EnvLight): EnvLight {
   const o = oursGraphics().effective();
@@ -174,7 +178,13 @@ export function lightDebug(): {
   const b = oursSkyBody();
   const disc = b ? `${b.body} ${r(b.centre).join(',')}` : null; // the sky's sun / moon (LH sky-view metres, y = height)
   return lastLight
-    ? { calls: lastCalls, dif: r(lastLight.dif), amb: r(lastLight.amb), dir: r(lastLight.dirThree), disc }
+    ? {
+        calls: lastCalls,
+        dif: r(lastLight.dif),
+        amb: r(lastLight.amb),
+        dir: r(lastLight.dirThree),
+        disc,
+      }
     : { calls: lastCalls, disc };
 }
 const nightness = new EasedValue();

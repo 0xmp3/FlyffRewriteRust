@@ -256,7 +256,11 @@ function jag(
 function makeLines(s: Strike, cam: Vector3): void {
   const x = cam.x + s.dir[0] * s.dist;
   const z = cam.z + s.dir[1] * s.dist;
-  const top: [number, number, number] = [x + (rand() - 0.5) * 60, cam.y + BOLT_TOP, z + (rand() - 0.5) * 60];
+  const top: [number, number, number] = [
+    x + (rand() - 0.5) * 60,
+    cam.y + BOLT_TOP,
+    z + (rand() - 0.5) * 60,
+  ];
   const ground: [number, number, number] = [x, cam.y - 40, z];
   const main: [number, number, number][] = [top];
   jag(top, ground, 6, 0.5, main);
@@ -355,7 +359,12 @@ export function oursLightningPass(ctx: PassContext): void {
 }
 
 /** Probe. */
-export function lightningDebug(): { strikes: number; pending: number; flash: number; nextIn: number | null } {
+export function lightningDebug(): {
+  strikes: number;
+  pending: number;
+  flash: number;
+  nextIn: number | null;
+} {
   const now = performance.now() / 1000;
   return {
     strikes: count,

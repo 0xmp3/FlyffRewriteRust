@@ -39,7 +39,11 @@ function ask(): void {
     .then(async (res) => {
       if (!res.ok) return;
       const d = (await res.json()) as { mode?: unknown; weather?: unknown; version?: unknown };
-      if ((d.mode === 'game' || d.mode === 'ours') && typeof d.weather === 'string' && PRESETS.includes(d.weather))
+      if (
+        (d.mode === 'game' || d.mode === 'ours') &&
+        typeof d.weather === 'string' &&
+        PRESETS.includes(d.weather)
+      )
         doc = {
           mode: d.mode,
           weather: d.weather as WeatherPreset,
@@ -76,6 +80,16 @@ export function sourcePreset(): WeatherPreset | null {
 }
 
 /** Probe. */
-export function sourceDebug(): { mode: string | null; weather: string | null; version: number | null; answers: number } {
-  return { mode: doc?.mode ?? null, weather: doc?.weather ?? null, version: doc?.version ?? null, answers };
+export function sourceDebug(): {
+  mode: string | null;
+  weather: string | null;
+  version: number | null;
+  answers: number;
+} {
+  return {
+    mode: doc?.mode ?? null,
+    weather: doc?.weather ?? null,
+    version: doc?.version ?? null,
+    answers,
+  };
 }

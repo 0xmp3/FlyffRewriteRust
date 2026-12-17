@@ -42,7 +42,10 @@ let last = -1;
 /** Test overrides (probe `ours.graphics.rainTune`): a fixed amount / wetness, `null` = follow the weather. */
 const forced: { amount: number | null; wet: number | null } = { amount: null, wet: null };
 
-export function rainTune(a?: number | null, w?: number | null): { amount: number | null; wet: number | null } {
+export function rainTune(
+  a?: number | null,
+  w?: number | null,
+): { amount: number | null; wet: number | null } {
   if (a !== undefined) forced.amount = a;
   if (w !== undefined) forced.wet = w;
   return { ...forced };
@@ -93,7 +96,11 @@ function withFlash(light: EnvLight, f: number): EnvLight {
   return {
     ...light,
     amb: [light.amb[0] + 0.26 * f, light.amb[1] + 0.3 * f, light.amb[2] + 0.42 * f],
-    fogColor: [light.fogColor[0] + 0.14 * f, light.fogColor[1] + 0.17 * f, light.fogColor[2] + 0.26 * f],
+    fogColor: [
+      light.fogColor[0] + 0.14 * f,
+      light.fogColor[1] + 0.17 * f,
+      light.fogColor[2] + 0.26 * f,
+    ],
   };
 }
 
@@ -109,7 +116,8 @@ export function rainLight(light: EnvLight, a: number): EnvLight {
   for (let i = 0; i < 3; i++) {
     const g = RAIN_GREY[i] ?? 1;
     amb[i] = mix(light.amb[i] ?? 0, ambL * g, MOOD.ambientGrey * a) * (1 - MOOD.ambientDark * a);
-    fog[i] = mix(light.fogColor[i] ?? 0, fogL * g * 0.85, MOOD.fogGrey * a) * (1 - MOOD.fogDark * a);
+    fog[i] =
+      mix(light.fogColor[i] ?? 0, fogL * g * 0.85, MOOD.fogGrey * a) * (1 - MOOD.fogDark * a);
     dif[i] = (light.dif[i] ?? 0) * (1 - MOOD.direct * a);
   }
   return {

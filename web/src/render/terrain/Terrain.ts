@@ -774,7 +774,10 @@ export class Terrain {
     this.lastRebuildMs = 0;
     this.streamer.update({ x: active[0], z: active[2] }, nowMs);
     const opts = this.deps.options();
-    const ranges = oursTerrainSteps(levelRanges(opts.terrainView, this.mpu, this.indoor), this.indoor); // ours: View distance
+    const ranges = oursTerrainSteps(
+      levelRanges(opts.terrainView, this.mpu, this.indoor),
+      this.indoor,
+    ); // ours: View distance
     this.rangesNow = ranges;
     const camLand = landOf(camera[0], camera[2], this.mpu);
     const r = oursLandRadius(visibilityRadius(this.mpu), this.indoor); // ours: View distance (the extra ring is drawn too, B76)

@@ -40,7 +40,14 @@ export const PRESETS: Readonly<Record<WeatherPreset, Readonly<WeatherChannels>>>
 };
 
 /** Seconds of each channel's easing (time constant): the sky turns slowly, the rain starts quicker. */
-const EASE: Readonly<WeatherChannels> = { cover: 10, dark: 10, overcast: 8, rain: 4, wind: 8, lightning: 3 };
+const EASE: Readonly<WeatherChannels> = {
+  cover: 10,
+  dark: 10,
+  overcast: 8,
+  rain: 4,
+  wind: 8,
+  lightning: 3,
+};
 
 const KEYS = Object.keys(EASE) as (keyof WeatherChannels)[];
 
@@ -101,7 +108,11 @@ export function weatherChannels(): Readonly<WeatherChannels> {
 }
 
 /** Probe. */
-export function weatherDebug(): { preset: WeatherPreset; forced: WeatherPreset | null; channels: WeatherChannels } {
+export function weatherDebug(): {
+  preset: WeatherPreset;
+  forced: WeatherPreset | null;
+  channels: WeatherChannels;
+} {
   const r = (x: number): number => Math.round(x * 1000) / 1000;
   const c = { ...now };
   for (const k of KEYS) c[k] = r(c[k]);
