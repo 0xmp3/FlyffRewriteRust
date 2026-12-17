@@ -1,16 +1,18 @@
 //! Tax (test coverage plan, item 24): the weekly tax change without a continent owner, and what shops charge then,
 //! against retail V15's C++ (VS19 `Source`, `__TAX`, `__VER >= 12`).
 //!
-//! A continent's rates come from the Secret Room's winning guild (items 13 / 28, M): `CTax::SetNextSecretRoomGuild`
-//! (`_Common/Tax.cpp:319`) marks the entry unset (`bSetTaxRate = FALSE`) only for a real winner: `if( dwGuildId ==
-//! NULL_ID ) // 점령길드가 없는 경우 세율을 설정한 것으로 한다. taxInfo->bSetTaxRate = TRUE;`, and a new entry starts
-//! set (`__TAXINFO()`: `bSetTaxRate = TRUE;`, `Tax.h:75`). `SetChangeNextTax` (`:231`) then gives a SET entry its next
-//! rates, zero without a winner (`nTaxRate = nNextTaxRate`); `MinTaxRate` (5, `Tax.lua`) only goes to a winner who
-//! set nothing. So with no winner, retail's change leaves both rates at 0 and shops untaxed
-//! (`GetPurchaseTaxRate` = `nTaxRate * 0.1f * 0.1f` = 0).
+//! A continent's rates come from the Secret Room's winning guild (items 13 / 28, M). A new entry starts set
+//! (`__TAXINFO()`: `bSetTaxRate = TRUE;`, `Tax.h:75`; an empty DB stores just that, `LoadTaxInfo` ~742), and only
+//! `CTax::SetNextSecretRoomGuild` with a real winner clears it (`Tax.cpp:333`; its only caller is the Secret Room's
+//! `MONSTER_WIN` branch, `SecretRoom.cpp:1236`, so its `NULL_ID` branch is never reached in V15; brief review,
+//! 2026-12-17). `SetChangeNextTax` (`:231`) then gives a SET entry its next rates, zero without a winner (`nTaxRate =
+//! nNextTaxRate`); `MinTaxRate` (5, `Tax.lua`) only goes to a winner who set nothing. So with no winner, retail's
+//! change leaves both rates at 0 and shops untaxed (`GetPurchaseTaxRate` = `nTaxRate * 0.1f * 0.1f` = 0). Upstream
+//! reaches the same state by another path (`event/tax/mod.rs`: `rate_set = guild.is_none()`).
 //!
 //! Checked: the change runs (GM `/TaxApplyNow`, retail's `SetApplyTaxRateNow`: the round moves on), East and West
-//! stay 0 / 0 and set, and a Flaris vendor's buy and sell prices are the same before and after. The taxed prices
+//! stay 0 / 0 and set, and a Flaris vendor's buy and sell prices are the same before and after (weak on its own:
+//! the rates were 0 before too; the state line is the real check). The taxed prices
 //! (`nCost + (int)( nCost * rate )` on a buy, `cost / 4 - (int)( .. * rate )` on a sale) need a winner: with item 28.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
@@ -93,6 +95,11 @@ fn the_change_without_an_owner_leaves_shops_untaxed() {
     };
     assert_eq!(round(&s1), round(&s0) + 1, "the change did not run");
     for cont in ["East", "West"] {
+        // a fresh server starts set, ownerless, 0 / 0 (else the check after the change proves less)
+        assert!(
+            s0.contains(&format!("{cont} none 0/0 next none set")),
+            "{cont} at the start: {s0}"
+        );
         assert!(
             s1.contains(&format!("{cont} none 0/0 next none set")),
             "{cont} after the change without a winner: {s1} (retail: 0 / 0, set)"
