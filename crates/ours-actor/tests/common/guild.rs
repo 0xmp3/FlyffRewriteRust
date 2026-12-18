@@ -204,12 +204,16 @@ pub fn found<'s>(
     g
 }
 
+/// The gem the setups contribute: level 135, worth `(135 + 1) / 2` = 68 points a piece (guild level 20 needs
+/// 717,178 points in all; the 1-point Twinklestone would take 7,000 GM lines a guild).
+pub const GEM: &str = "II_GEN_GEM_GEM_DEVILPIECE";
+
 /// The master raises guild `g` by ONE level to `lv` (`CGuild::AddContribution`: one level per contribution, when
 /// the pool reaches both the points and the penya of `expCompanyTest` row `lv`): gems for the points, then the
 /// penya. Asserted.
 pub fn level_up(master: &mut Actor<'_>, g: GuildId, lv: usize) {
     let (pxp, pen, _) = company()[lv - 1];
-    let gem = "II_GEN_GEM_GEM_TWINKLESTONE";
+    let gem = GEM;
     let per = gem_points(gem, 1);
     let have = detail(master, g).row.pxp;
     let want = pxp.saturating_sub(have).div_ceil(per);
