@@ -19,26 +19,26 @@
 //!   `OutGuildCombat` (`:468`): a mail to the master with `MulDiv( dwPenya, m_nRequestCanclePercent, 100 )` penya
 //!   (`REQUESTCANCLEPERCENT`), the entry inactive with penya 0.
 //! - **The opening** (`Process`, `:2751`, once a second): on the `AUTO_OPEN_IDC` weekday (1..7 = Sunday..Saturday),
-//!   hour and minute, with enough guilds `GuildCombatOpen` (`:1686`), else `SendSystem( TID_GAME_GUILDCOMBAT_NEXT_COMBAT
-//!   )` and `..._ENJOY`.
+//!   hour and minute, `if( (int)( m_vecGuildCombatMem.size() ) >= m_nMinGuild )` (every entry that ever bid, cancelled
+//!   ones too) `GuildCombatOpen` (`:1686`), else `SendSystem( TID_GAME_GUILDCOMBAT_NEXT_COMBAT )` and `..._ENJOY`.
 //!
 //! The server runs with `server.timezone = "UTC"` and a frozen wall clock (`WallClockSource::Fixed`, moved by hand), so
 //! the weekly opening is crossed on purpose; `events.guild_combat` is on by default (VS19's `WorldServer.ini` lists
 //! `GUILDCOMBAT`).
 //!
 //! Upstream's choices kept (not retail, accepted): a bid and a cancel commit in one database batch (VR-018); no NPC is
-//! needed to bid (Plan/21 OQ13); the opening counts only ACTIVE bids toward `MINJOINGUILDSIZE` (retail's `__S_BUG_GC`
-//! branch counts `m_vecGuildCombatMem.size()`, cancelled entries too); the server refuses what retail refused only
+//! needed to bid (Plan/21 OQ13); the server refuses what retail refused only
 //! in its client: dissolving a guild with an active bid (`CWndGuildDisMiss`, `TID_GAME_GUILDCOMBAT_NOT_DISSOLVE_GUILD`)
 //! and leaving / kicking while the siege runs (`WndGuildTabMember.cpp:647`, `TID_GAME_GUILDCOMBAT_NOT_LEAVE_GUILD`).
-//! Open, the user's call: B124 (a siege nobody enters mails no not-admitted refund, as retail).
+//! Open, the user's call: B124 (a siege nobody enters mails no not-admitted refund, as retail); B125 (upstream counts
+//! only ACTIVE bids toward `MINJOINGUILDSIZE`, retail every entry: the second Saturday of `bids_cancel_ranking`
+//! asserts upstream's choice, the first one a case where both agree).
 //!
 //! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci` (gems, `common::guild::GEM`), `Actor::skip` (the
 //! siege's timeline, tick clock). Not covered (the second half, issue #26): the line-up, the entry, the fight, the
-//! points, the result with its 98 % refund, the rewards; also the opening's minimum counted with cancelled bids
-//! (upstream's kept choice above) and the 1:1 combat tenderer refusal (item 28).
+//! points, the result with its 98 % refund, the rewards; also the 1:1 combat tenderer refusal (item 28).
 //!
-//! Breaks (`tools/breaks.py` sets `siege_bid`, `siege_open`): 20 / 20 red at their check.
+//! Breaks (`tools/breaks.py` sets `siege_bid`, `siege_open`): 25 / 25 red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test guild_siege`.
@@ -251,7 +251,53 @@ fn mailed_gold(a: &mut Actor<'_>) -> Vec<u32> {
         .collect()
 }
 
-/// The bid and its refusals, the cancel, the ranking with ties, and a Saturday with too few guilds.
+/// Moves the clock to the `AUTO_OPEN_IDC` day (of next week when `next_week`) ten seconds before the opening minute,
+/// then ten seconds past it, and returns the system notices `out` got across the boundary.
+fn saturday(
+    clock: &mut Clock,
+    out: &mut Actor<'_>,
+    open: (i64, i64, i64),
+    next_week: bool,
+) -> Vec<String> {
+    let (d, h, m) = open;
+    if next_week {
+        clock.ms += 7 * DAY_MS;
+    }
+    clock.set(d, h, m - 1, 50);
+    must(out.wait_ticks(30));
+    must(out.drain());
+    let omark = out.log.len();
+    clock.set(d, h, m, 10);
+    must(out.wait_ticks(30));
+    must(out.drain());
+    out.log[omark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::SystemNotice(n) => Some(n.text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bid window `a` (a master) is shown: (prize, its bid, the minimum).
+fn bid_window(a: &mut Actor<'_>) -> (i64, u32, u32) {
+    let mark = a.log.len();
+    must(siege::window(a));
+    a.log[mark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::GuildCombat(g) => match &g.sub {
+                Some(pb::guild_combat::Sub::GcInWindow(w)) => Some((w.prize, w.my_bid, w.min_bid)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .last()
+        .expect("a GC_IN_WINDOW")
+}
+
+/// The bid and its refusals, the cancel, the ranking with ties, the bid window, and two Saturdays with too few
+/// guilds (one as retail, one under upstream's FIX).
 #[test]
 fn bids_cancel_ranking() {
     let Some(server) = start() else { return };
@@ -290,8 +336,13 @@ fn bids_cancel_ranking() {
         "CLOSE_STATE at start"
     );
 
-    // ---- the bid's refusals, in retail's order ----
+    // ---- the cancel's refusals, before any bid ----
     let leader = text(ria, "TID_GAME_GUILDCOMBAT_NOT_GUILD_LEADER", &[]);
+    refused_line(ria, 1, &leader, siege::cancel);
+    let notapp = text(cal, "TID_GAME_GUILDCOMBAT_NOTAPP", &[]);
+    refused_line(cal, 1, &notapp, siege::cancel);
+
+    // ---- the bid's refusals, in retail's order ----
     refused_line(ria, 2, &leader, |a| siege::bid(a, base));
     refused_line(&mut out, 2, &leader, |a| siege::bid(a, base));
     set_gold(wes, u64::from(base));
@@ -316,68 +367,102 @@ fn bids_cancel_ranking() {
     let mark = rex.log.len();
     must(siege::bid(rex, 2_147_483_648));
     assert!(lines(rex, mark).is_empty() && tids(rex, mark).is_empty());
+    assert_eq!(gold(rex), 150_000_000, "above INT_MAX: no penya moved");
     assert!(ranking(rex).is_empty(), "no bid yet");
 
-    // ---- the bid: the penya leaves the master; a raise takes only the difference ----
+    // ---- Bears bid FIRST: the guild founded later (a higher id) is the first entry ----
+    assert!(
+        rg.0 < bg.0,
+        "setup: Ravens' id is lower, so a tie by id would put Ravens first"
+    );
+    let raise = base + 20_000_000;
+    set_gold(cal, u64::from(raise));
+    must(siege::bid(cal, raise));
+    assert_eq!(ranking(rex), vec![(bg.0, raise)]);
+
+    // ---- Rex's bid: the penya leaves the master; a raise takes only the difference ----
     must(siege::bid(rex, base));
     assert_eq!(gold(rex), 150_000_000 - u64::from(base));
-    assert_eq!(ranking(rex), vec![(rg.0, base)]);
+    assert_eq!(ranking(rex), vec![(bg.0, raise), (rg.0, base)]);
     let same = text(
         rex,
         "TID_GAME_GUILDCOMBAT_REQUEST_PENYA",
         &[&base.to_string()],
     );
     refused_line(rex, 2, &same, |a| siege::bid(a, base));
-    let raise = base + 20_000_000;
     must(siege::bid(rex, raise));
     assert_eq!(
         gold(rex),
         150_000_000 - u64::from(raise),
         "a raise takes only the difference"
     );
+    assert_eq!(
+        ranking(rex),
+        vec![(bg.0, raise), (rg.0, raise)],
+        "the same penya: Bears (first bid) before Ravens (lower id)"
+    );
 
-    // ---- the cancel's refusals ----
-    refused_line(ria, 1, &leader, siege::cancel);
-    let notapp = text(cal, "TID_GAME_GUILDCOMBAT_NOTAPP", &[]);
-    refused_line(cal, 1, &notapp, siege::cancel);
+    // ---- Saturday with two entries (fewer than MINJOINGUILDSIZE, retail and upstream agree): no opening ----
+    let (d, h, m) = gc.open;
+    assert_eq!(
+        saturday(&mut clock, &mut out, gc.open, false),
+        vec![
+            text(&out, "TID_GAME_GUILDCOMBAT_NEXT_COMBAT", &[]),
+            text(&out, "TID_GAME_GUILDCOMBAT_ENJOY", &[])
+        ],
+        "two entries at {d} {h}:{m}: no siege this week"
+    );
+    assert_eq!(must(siege::panel(rex)).state_code, 1, "still closed");
 
-    // ---- the ranking: penya first; the same penya after the guilds already there ----
-    set_gold(cal, u64::from(raise));
-    must(siege::bid(cal, raise));
+    // ---- the ranking: the same penya after the entries already there, three ways tied ----
+    // first-bid order Bears, Ravens, Wolves differs from the id order both ways (Ravens < Wolves < Bears)
+    assert!(
+        rg.0 < wg.0 && wg.0 < bg.0,
+        "setup: the ids Ravens < Wolves < Bears"
+    );
     level_to(wes, wg, lv);
-    set_gold(wes, 150_000_000);
-    must(siege::bid(wes, 150_000_000));
-    let want = vec![(wg.0, 150_000_000), (rg.0, raise), (bg.0, raise)];
+    set_gold(wes, u64::from(raise));
+    must(siege::bid(wes, raise));
+    let want = vec![(bg.0, raise), (rg.0, raise), (wg.0, raise)];
     assert_eq!(
         ranking(rex),
         want,
-        "Wolves 150M, then Ravens (first) and Bears (later) at the same penya"
+        "three at the same penya: first-bid order"
     );
     assert_eq!(
         status_names(&mut out),
-        vec!["Wolves", "Ravens", "Bears"],
+        vec!["Bears", "Ravens", "Wolves"],
         "the window's ranking"
     );
+    // the bid window (`OnGCApp` GC_IN_WINDOW: `GetPrizePenya( 2 )` = the top MAXJOINGUILDSIZE bids summed,
+    // `GetRequstPenya`, `m_nJoinPanya`)
+    let prize = 3 * i64::from(raise);
+    assert_eq!(bid_window(rex), (prize, raise, base), "Rex's window");
 
-    // ---- the cancel: 80 % by mail to the master; a second one NOTAPP; a new bid keeps the first place ----
+    // ---- the cancel: 80 % by mail; a second one NOTAPP; a new bid keeps the first-bid place ----
     let refund = (i64::from(raise) * gc.cancel_percent / 100) as u32; // MulDiv, exact here
-    let before = gold(rex);
-    must(siege::cancel(rex));
-    assert_eq!(gold(rex), before, "the refund comes by mail");
-    assert_eq!(ranking(rex), vec![(wg.0, 150_000_000), (bg.0, raise)]);
+    let before = gold(cal);
+    must(siege::cancel(cal));
+    assert_eq!(gold(cal), before, "the refund comes by mail");
+    assert_eq!(ranking(rex), vec![(rg.0, raise), (wg.0, raise)]);
     assert!(
-        mailed_gold(rex).contains(&refund),
-        "Rex mailed {refund}: {:?}",
-        mailed_gold(rex)
+        mailed_gold(cal).contains(&refund),
+        "Cal mailed {refund}: {:?}",
+        mailed_gold(cal)
     );
-    refused_line(rex, 1, &notapp, siege::cancel);
-    set_gold(rex, u64::from(raise));
-    must(siege::bid(rex, raise));
-    assert_eq!(gold(rex), 0, "after a cancel the whole bid is taken again");
+    assert_eq!(
+        bid_window(cal),
+        (2 * i64::from(raise), 0, base),
+        "after the cancel: Cal's bid 0, out of the prize"
+    );
+    refused_line(cal, 1, &notapp, siege::cancel);
+    set_gold(cal, u64::from(raise));
+    must(siege::bid(cal, raise));
+    assert_eq!(gold(cal), 0, "after a cancel the whole bid is taken again");
     assert_eq!(
         ranking(rex),
         want,
-        "Ravens bid before Bears: still first at the same penya"
+        "Bears bid first: still first at the same penya after a cancel and a new bid"
     );
 
     // ---- closed: a bidder may still invite ----
@@ -391,31 +476,20 @@ fn bids_cancel_ranking() {
         "a bidder invites while the siege is closed"
     );
 
-    // ---- Saturday with too few guilds: no opening, two notices ----
+    // ---- next Saturday, three entries but one active: upstream's FIX ----
+    // retail `Process` (`:2774`, `__S_BUG_GC`): `if( (int)( m_vecGuildCombatMem.size() ) >= m_nMinGuild )
+    // GuildCombatOpen();` counts the cancelled entries too, so retail OPENS here (3 >= 3); upstream counts active
+    // bids only and does not (B125, the user's call). This asserts upstream's choice.
     must(siege::cancel(cal));
     must(siege::cancel(wes));
     assert_eq!(ranking(rex).len(), 1);
-    let (d, h, m) = gc.open;
-    clock.set(d, h, m - 1, 50);
-    must(out.wait_ticks(30));
-    let omark = out.log.len();
-    clock.set(d, h, m, 10);
-    must(out.wait_ticks(30));
-    must(out.drain());
-    let notices: Vec<String> = out.log[omark..]
-        .iter()
-        .filter_map(|e| match &e.msg {
-            Msg::SystemNotice(n) => Some(n.text.clone()),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        notices,
+        saturday(&mut clock, &mut out, gc.open, true),
         vec![
             text(&out, "TID_GAME_GUILDCOMBAT_NEXT_COMBAT", &[]),
             text(&out, "TID_GAME_GUILDCOMBAT_ENJOY", &[])
         ],
-        "one active bidder at {d} {h}:{m}: no siege this week"
+        "upstream's FIX (B125): three entries, one active: no siege (retail would open)"
     );
     assert_eq!(must(siege::panel(rex)).state_code, 1, "still closed");
 
@@ -591,6 +665,9 @@ fn opening_locks_and_refunds() {
     refused_line(&mut guilds[ninth][0], 2, &end, |a| siege::bid(a, raise));
     let not_use = text(&out, "TID_GAME_GUILDCOMBAT_NOT_USE", &[]);
     refused_line(&mut guilds[0][0], 1, &not_use, siege::cancel);
+    // retail checks `bRequest` before the state: a guild without an active bid gets NOTAPP even while it runs
+    let notapp = text(&out, "TID_GAME_GUILDCOMBAT_NOTAPP", &[]);
+    refused_line(&mut guilds[last][0], 1, &notapp, siege::cancel);
     let locked = tid(&out, "TID_GAME_GUILDCOMBAT_NOT_INVITATION_GUILD");
     for i in [0, ninth] {
         let master = &mut guilds[i][0];
@@ -637,7 +714,7 @@ fn opening_locks_and_refunds() {
         "a guild without an active bid invites"
     );
 
-    // ---- nobody enters: the siege closes early; the result mails the refunds ----
+    // ---- nobody enters: the siege closes early, with no result and so no refund mails (B124) ----
     let mut closed = false;
     for _ in 0..150 {
         must(out.skip(60 * 15));
