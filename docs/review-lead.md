@@ -28,8 +28,15 @@ The user opens a session and says to be the review lead. Then the lead:
    ```
    python -I tools/ci/pr_watch.py --skip <pr>@<sha> ...
    ```
-   Pass `--skip` for every review still running (its PR at the sha the author has pushed since) and every
-   PR the lead parked, else the watcher returns at once with the same event.
+   Pass `--skip` for every PR the lead already knows about, else the watcher returns at once with the
+   same event and the lead loops without waiting:
+   - a review still running, at any head the author pushed since (`<pr>@<new head>`);
+   - a review **queued** behind the two-reviewer cap (`<pr>@<head>`: it has no "Reviewing" comment yet,
+     so it still reads as `new_pr`);
+   - a PR the lead parked (`<pr>`).
+
+   The lead's review and verdict go in one comment (step 3); the watcher reads the sha from its
+   `## Review of <sha>` line too, so a missing "Reviewing" marker does not make the PR look unreviewed.
 2. **Handle each event** in the JSON it prints:
    - **`new_pr`, `new_head`:** post `` 🔍 Reviewing `<head, 7 chars>` now. `` on the PR, then start a
      background subagent (`Agent`, `model: "sonnet"`, `run_in_background: true`) with the reviewer brief

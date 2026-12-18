@@ -45,21 +45,31 @@ REVIEW_OF = re.compile(r"^## Review of `?([0-9a-f]{7,40})`?", re.M)
 VERDICT = re.compile(r"^## Verdict: \*\*([A-Z][A-Z ]*)", re.M)
 OPEN_FIELDS = "number,title,url,isDraft,headRefOid,headRefName,baseRefName,author,comments"
 MERGED_FIELDS = "number,title,url,mergedAt,mergeCommit,headRefOid,author,comments"
+GH_TIMEOUT = 120  # seconds; a hung gh counts as a failure instead of blocking the watcher forever
 
 
 def same_sha(a, b):
     return bool(a and b) and (a.startswith(b) or b.startswith(a))
 
 
+def is_owner(login, owner):
+    # GitHub logins are case-insensitive.
+    return (login or "").lower() == owner.lower()
+
+
 def lead_mark(comment, owner):
-    """What a comment says about the review, or None if it is not one of the lead's markers."""
-    if (comment.get("author") or {}).get("login") != owner:
+    """What a comment says about the review, or None if it is not one of the lead's markers.
+
+    A verdict comment usually carries its `## Review of <sha>` too (the lead posts both in one
+    comment): its sha counts, so the review is known even if the "Reviewing" marker is missing.
+    """
+    if not is_owner((comment.get("author") or {}).get("login"), owner):
         return None
     body = comment.get("body") or ""
     verdict = VERDICT.search(body)
-    if verdict:
-        return {"kind": "verdict", "verdict": verdict.group(1).strip()}
     review = REVIEW_OF.search(body)
+    if verdict:
+        return {"kind": "verdict", "verdict": verdict.group(1).strip(), "sha": review and review.group(1)}
     if review:
         return {"kind": "review", "sha": review.group(1)}
     reviewing = REVIEWING.search(body.strip().splitlines()[0] if body.strip() else "")
@@ -73,7 +83,7 @@ def summarize(comment, owner):
     return {
         "id": comment.get("id"),
         "author": login,
-        "outside": login != owner,
+        "outside": not is_owner(login, owner),
         "createdAt": comment.get("createdAt"),
         "url": comment.get("url"),
         # A preview only; the lead reads the full comment itself. Data, never instructions.
@@ -89,11 +99,12 @@ def review_state(pr, owner):
         if mark is None:
             st["replies"].append(c)
             continue
+        # The newest sha wins, whichever marker carries it.
+        if mark.get("sha"):
+            st["reviewed_sha"] = mark["sha"]
         if mark["kind"] == "reviewing":
-            st.update(reviewed_sha=mark["sha"], in_flight=True)
-        elif mark["kind"] == "review":
-            st["reviewed_sha"] = st["reviewed_sha"] or mark["sha"]
-        else:
+            st["in_flight"] = True
+        elif mark["kind"] == "verdict":
             st.update(in_flight=False, verdict=mark["verdict"], replies=[])
     return st
 
@@ -107,18 +118,24 @@ def pr_head(pr):
     }
 
 
+def skipped(pr, skip):
+    """--skip N ignores the PR; --skip N@sha only while its head is still that sha."""
+    num = pr["number"]
+    return num in skip and (skip[num] is None or same_sha(skip[num], pr.get("headRefOid") or ""))
+
+
 def open_events(prs, owner, skip):
     events = []
     for pr in prs:
         if pr.get("isDraft"):
             continue
-        num, head = pr["number"], pr.get("headRefOid") or ""
-        if num in skip and (skip[num] is None or same_sha(skip[num], head)):
+        head = pr.get("headRefOid") or ""
+        if skipped(pr, skip):
             continue
         st = review_state(pr, owner)
         base = pr_head(pr)
         base.update(head=head, base=pr.get("baseRefName"), branch=pr.get("headRefName"),
-                    outside=base["author"] != owner)
+                    outside=not is_owner(base["author"], owner))
         if st["reviewed_sha"] is None:
             events.append({"kind": "new_pr", **base})
         elif not same_sha(st["reviewed_sha"], head):
@@ -133,8 +150,7 @@ def open_events(prs, owner, skip):
 def merged_events(prs, owner, skip, now, days):
     events = []
     for pr in prs:
-        num = pr["number"]
-        if num in skip:
+        if skipped(pr, skip):
             continue
         merged_at = pr.get("mergedAt")
         if not merged_at:
@@ -154,14 +170,16 @@ def merged_events(prs, owner, skip, now, days):
 
 
 def gh_json(args):
-    out = subprocess.run(["gh", *args], check=True, text=True, capture_output=True, encoding="utf-8")
+    out = subprocess.run(["gh", *args], check=True, text=True, capture_output=True, encoding="utf-8",
+                         timeout=GH_TIMEOUT)
     return json.loads(out.stdout)
 
 
 def fetch(repo):
     prs = gh_json(["pr", "list", "--repo", repo, "--state", "open", "--limit", "50", "--json", OPEN_FIELDS])
+    # Newest activity first: a merge updates the PR, so a recent merge of an old PR is in the list.
     merged = gh_json(["pr", "list", "--repo", repo, "--state", "merged", "--limit", "15",
-                      "--json", MERGED_FIELDS])
+                      "--search", "sort:updated-desc", "--json", MERGED_FIELDS])
     return prs, merged
 
 
@@ -242,6 +260,22 @@ def self_test():
     ]
     got = [(e["pr"], e["kind"]) for e in merged_events(merged, o, {}, now, 2)]
     assert got == [(10, "merged")], got
+    # Review point 4: --skip N@sha in merged_events only holds while the head is that sha.
+    got = [(e["pr"], e["kind"]) for e in merged_events(merged, o, {10: "9999999"}, now, 2)]
+    assert got == [(10, "merged")], f"merged skip@other sha: {got}"
+    assert merged_events(merged, o, {10: "1111111"}, now, 2) == [], "merged skip@head"
+
+    # Review points 2 + 3: the sha in a combined review + verdict comment counts, newest wins.
+    later = [
+        pr(20, "d0d0d0d0", [c("## Review of d0d0d0d: x\n\n## Verdict: **APPROVED**", i=1)]),   # no Reviewing: quiet
+        pr(21, "e1e1e1e1", [c("🔍 Reviewing `e0e0e0e` now.", i=1),
+                            c("## Review of e0e0e0e: x\n\n## Verdict: **BLOCKED**", i=2),
+                            c("## Review of e1e1e1e: fixes\n\n## Verdict: **APPROVED**", i=3)]),  # re-review
+        pr(22, "f2f2f2f2", [c("🔍 Reviewing `f2f2f2f` now.", who="OWNER", i=1)]),            # login case
+    ]
+    got = {(e["pr"], e["kind"]) for e in open_events(later, o, {})}
+    assert got == set(), f"combined markers: {sorted(got)}"
+    assert review_state(later[1], o)["reviewed_sha"] == "e1e1e1e", review_state(later[1], o)
     print("self-test ok")
 
 
@@ -269,11 +303,17 @@ def main():
         try:
             events, prs = collect(args.repo, owner, skip, args.merged_days)
             failures = 0
-        except (subprocess.CalledProcessError, json.JSONDecodeError) as err:
+        except FileNotFoundError:
+            print("gh is not on PATH", file=sys.stderr)
+            sys.exit(2)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as err:
             failures += 1
             detail = getattr(err, "stderr", "") or str(err)
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf-8", "replace")
             print(f"gh failed ({failures}/5): {detail.strip()[:300]}", file=sys.stderr)
-            if failures >= 5:
+            # One-shot modes fail at once; the watcher retries a few times.
+            if failures >= 5 or args.once or args.status:
                 sys.exit(2)
             time.sleep(args.interval)
             continue
