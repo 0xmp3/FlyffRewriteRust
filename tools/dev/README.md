@@ -152,6 +152,17 @@ when five sessions had already gone past the old 1..4, one by making up `slot-5`
 Turning it off: delete the `rustc-wrapper` line in `~/.cargo/config.toml`. On Linux the same settings apply, with
 sccache's config in `~/.config/sccache/config`.
 
+## The break driver's targets (`worktrees\.breaks`, #77)
+
+The break driver (`Documents\Flyff\tools\breaks.py`, outside the repo) builds its guarded code in its own
+**incremental** target per slot folder, `worktrees\.breaks\slot-N`, never in the slot's `target\`: the session's
+own build stays untouched, and the target outlives `slots.py remove`, so the next PR in that slot starts warm
+(measured on `housing`, under load: 234 s plus a ~5 min rebuild of `flyff-game` afterwards in the slot's own target,
+67 s in its own). `slots.py` only looks at `slot-N` names and ignores the folder. **Disk:** ~5.4 GB per slot that ran
+breaks (slot-2 after two sets, 2026-12-19). Cleanup: a target whose slot folder is gone and unused for
+7 days goes at the driver's next run, all of those at once when the drive has under 50 GB free, and
+`python -I tools/breaks.py --clean` by hand.
+
 ## Not covered
 
 - CI has its own cache setup (`.github/workflows/ci.yml`, #32): `rust-cache` for dependencies, sccache through the
