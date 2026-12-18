@@ -1,0 +1,65 @@
+#!/bin/sh
+# Pre-commit: formatting of what is being committed, the same rules as CI (.github/workflows/ci.yml).
+#   - Rust: rustfmt on staged .rs files under crates/ours-* only (upstream's files keep their own formatting).
+#   - Web:  prettier on staged files under web/ (prettier's own .prettierignore applies).
+# Checks the STAGED content (what the commit will hold), never rewrites anything, prints the fix.
+# Switch on once per checkout:  git config core.hooksPath tools/hooks
+# Emergency bypass:             git commit --no-verify   (CI still checks the PR)
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+fail=0
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$staged" ] && exit 0
+
+# ---- Rust: each staged blob through rustfmt on stdin, output compared with the blob ----
+# (Not `--check`: on stdin rustfmt 1.10 prints the diff but exits 0. A blob rustfmt cannot parse counts as bad.)
+rs_bad=""
+for f in $(printf '%s\n' "$staged" | grep -E '^crates/ours-[^/]+/.*\.rs$'); do
+    blob=$(git show ":$f")
+    if ! fmt=$(printf '%s\n' "$blob" | rustfmt --edition 2024 --emit stdout 2>/dev/null) || [ "$blob" != "$fmt" ]; then
+        rs_bad="$rs_bad $f"
+    fi
+done
+if [ -n "$rs_bad" ]; then
+    echo "pre-commit: rustfmt would change:"
+    for f in $rs_bad; do echo "  $f"; done
+    echo "  fix: rustfmt --edition 2024$rs_bad   (then git add them again)"
+    fail=1
+fi
+
+# ---- Web: prettier ----
+# Files whose working copy equals the staged copy are checked in one prettier run (fast).
+# A file with unstaged edits on top is checked from its staged blob, so the check is about the commit.
+web=$(printf '%s\n' "$staged" | grep -E '^web/' | sed 's#^web/##')
+if [ -n "$web" ]; then
+    partial=$(git diff --name-only -- web | sed 's#^web/##')
+    whole=""
+    part=""
+    for f in $web; do
+        if printf '%s\n' "$partial" | grep -qxF "$f"; then part="$part $f"; else whole="$whole $f"; fi
+    done
+    web_bad=""
+    if [ -n "$whole" ]; then
+        # --list-different prints the files that would change; ignored / unknown files are skipped.
+        out=$(cd web && corepack pnpm exec prettier --list-different --ignore-unknown $whole 2>/dev/null)
+        [ -n "$out" ] && web_bad="$out"
+    fi
+    for f in $part; do
+        blob=$(git show ":web/$f")
+        fmt=$(printf '%s\n' "$blob" | (cd web && corepack pnpm exec prettier --stdin-filepath "$f" 2>/dev/null)) || continue
+        [ "$blob" != "$fmt" ] && web_bad="$web_bad
+$f"
+    done
+    web_bad=$(printf '%s\n' "$web_bad" | sed '/^$/d')
+    if [ -n "$web_bad" ]; then
+        echo "pre-commit: prettier would change:"
+        printf '%s\n' "$web_bad" | sed 's#^#  web/#'
+        echo "  fix: cd web && corepack pnpm exec prettier --write $(printf '%s ' $web_bad)  (then git add them again)"
+        fail=1
+    fi
+fi
+
+[ "$fail" -eq 0 ] || echo "pre-commit: commit stopped (bypass in an emergency: git commit --no-verify)"
+exit $fail
