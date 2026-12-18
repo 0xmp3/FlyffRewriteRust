@@ -899,7 +899,8 @@
 ## block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block
 ## Legacy: ServerCommon.h:42 __IMPROVED_BLOCK_CALCULATION. Owner: doc 17. Restart required.
 # improved_block_calculation = false
-## pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets
+## pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets; the eat pet a
+## teleport dismissed is summoned again at the new place (SavedEatPetId, #56)
 ## Legacy: ServerCommon.h:43 __IMPROVED_PETS. Owner: doc 18/19. Restart required.
 # improved_pets = false
 ## Spirit Bomb without MP-percent scaling

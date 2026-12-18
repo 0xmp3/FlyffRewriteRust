@@ -11,7 +11,8 @@
 //!   the replace `DoUseItem` of the saved pet): with `features.improved_pets` the pet comes back at the new place.
 //!
 //! Stand-ins, named: `/ci` (the pet item), `/teleport <world> <x> <z>` (a GM `Replace`, the same path as every
-//! teleport). Not covered: the 32 m re-summon without a teleport (no verb leaves a pet 32 m behind without one), and
+//! teleport): near and far in Madrigal, and a world change into the Flaris dungeon (`WI_DUNGEON_FL_MAS`, at the
+//! camera point of its `DuFlMas.wld`, 849 / 686). Not covered: the 32 m re-summon without a teleport (no verb leaves a pet 32 m behind without one), and
 //! `features.reactivate_eatpet`'s VS22 extras (NPC kill, Tele16 window), whose code #56 does not change.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
@@ -32,6 +33,9 @@ const PET_ITEM: &str = "II_PET_DOG1";
 /// How long the test waits for a re-summon that must (or must not) come: the eat-pet pass runs every tick, the
 /// replace one tick later; 20 ticks is ample.
 const WAIT: u32 = 20;
+
+/// The world change's target: `WI_DUNGEON_FL_MAS` at the camera point of `World/DuFlMas/DuFlMas.wld`.
+const DUNGEON: (&str, f32, f32) = ("WI_DUNGEON_FL_MAS", 849.0, 686.0);
 
 /// The object ids of the movers of prop `link` that spawned for the actor since `mark`.
 fn pet_spawns(a: &Actor<'_>, mark: usize, link: u32) -> Vec<u32> {
@@ -70,15 +74,28 @@ fn summon(a: &mut Actor<'_>) -> (u32, u32, u32) {
     (held.obj_id, link, spawned[0])
 }
 
-/// A GM teleport to `(x, z)` of world 1 (`/teleport 1 x z`, `CMover::Replace`).
-fn teleport(a: &mut Actor<'_>, x: f32, z: f32) {
-    must(gm::line(a, &format!("/teleport 1 {x:.0} {z:.0}")));
+/// A GM teleport to `(x, z)` of `world` (`/teleport world x z`, `CMover::Replace`).
+fn teleport(a: &mut Actor<'_>, world: u32, x: f32, z: f32) {
+    must(gm::line(a, &format!("/teleport {world} {x:.0} {z:.0}")));
     must(a.wait_ticks(3));
+    let d = must(a.detail());
     let at = must(movement::position(a));
     assert!(
-        (at[0] - x).abs() < 2.0 && (at[2] - z).abs() < 2.0,
-        "the teleport to ({x}, {z}) arrived at {at:?}"
+        d.world == world && (at[0] - x).abs() < 2.0 && (at[2] - z).abs() < 2.0,
+        "the teleport to world {world} ({x}, {z}) arrived in world {} at {at:?}",
+        d.world
     );
+}
+
+/// The three teleports of both tests: `(what, world, x, z)`, near (10 m) and far (200 m) in Madrigal from `start`,
+/// then the world change.
+fn targets(a: &Actor<'_>, start: [f32; 3]) -> Vec<(&'static str, u32, f32, f32)> {
+    let dungeon = must(a.define(DUNGEON.0));
+    vec![
+        ("a near teleport", 1, start[0] + 10.0, start[2]),
+        ("a far teleport", 1, start[0] + 200.0, start[2]),
+        ("a world change", dungeon, DUNGEON.1, DUNGEON.2),
+    ]
 }
 
 #[test]
@@ -90,37 +107,25 @@ fn a_teleport_dismisses_the_eat_pet_for_good() {
     must(presets::apply(&mut a, "merc30field"));
     let start = must(movement::position(&mut a));
 
-    // 1. a teleport 10 m away (inside 32 m): retail dismisses in `Replace` all the same, and nothing re-summons
-    let (_, link, pet) = summon(&mut a);
-    let mark = a.log.len();
-    teleport(&mut a, start[0] + 10.0, start[2]);
-    must(a.wait_ticks(WAIT));
-    assert!(
-        !alive(&mut a, pet),
-        "a near teleport dismisses the eat pet (Mover.cpp:2239)"
-    );
-    let back = pet_spawns(&a, mark, link);
-    assert!(
-        back.is_empty(),
-        "retail does not summon the pet again after a teleport: {back:?}"
-    );
+    // 1-3. a teleport 10 m away (inside 32 m: retail dismisses in `Replace` all the same), 200 m away (before #56
+    // the 32 m check brought it back) and into another world: dismissed each time, and nothing re-summons it
+    for (what, world, x, z) in targets(&a, start) {
+        let (_, link, pet) = summon(&mut a);
+        let mark = a.log.len();
+        teleport(&mut a, world, x, z);
+        must(a.wait_ticks(WAIT));
+        assert!(
+            !alive(&mut a, pet),
+            "{what} dismisses the eat pet (Mover.cpp:2239)"
+        );
+        let back = pet_spawns(&a, mark, link);
+        assert!(
+            back.is_empty(),
+            "retail does not summon the pet again after {what}: {back:?}"
+        );
+    }
 
-    // 2. a teleport 200 m away: dismissed, not re-summoned (before #56 the 32 m check brought it back)
-    let (_, link, pet) = summon(&mut a);
-    let mark = a.log.len();
-    teleport(&mut a, start[0] + 200.0, start[2]);
-    must(a.wait_ticks(WAIT));
-    assert!(
-        !alive(&mut a, pet),
-        "a far teleport dismisses the eat pet (Mover.cpp:2239)"
-    );
-    let back = pet_spawns(&a, mark, link);
-    assert!(
-        back.is_empty(),
-        "retail does not summon the pet again after a far teleport: {back:?}"
-    );
-
-    // 3. the owner can summon it again by hand
+    // 4. the owner can summon it again by hand
     let (_, _, again) = summon(&mut a);
     assert!(alive(&mut a, again), "the pet summoned again by hand");
 }
@@ -138,26 +143,23 @@ fn improved_pets_brings_it_back_after_a_teleport() {
 
     // VS22's `SavedEatPetId`: the pet is dismissed in `Replace` and used again after it, at the new place
     let (_, link, mut pet) = summon(&mut a);
-    for (step, dx) in [(1, 10.0_f32), (2, 200.0)] {
+    for (what, world, x, z) in targets(&a, start) {
         let mark = a.log.len();
-        teleport(&mut a, start[0] + dx, start[2]);
+        teleport(&mut a, world, x, z);
         must(a.wait_ticks(WAIT));
-        assert!(
-            !alive(&mut a, pet),
-            "step {step}: the old pet mover is gone"
-        );
+        assert!(!alive(&mut a, pet), "{what}: the old pet mover is gone");
         let back = pet_spawns(&a, mark, link);
         assert_eq!(
             back.len(),
             1,
-            "step {step}: with improved_pets the pet comes back once after the teleport: {back:?}"
+            "{what}: with improved_pets the pet comes back once: {back:?}"
         );
         let new = back[0];
-        assert!(alive(&mut a, new), "step {step}: the new pet lives");
+        assert!(alive(&mut a, new), "{what}: the new pet lives");
         let d = must(a.inspect_object(new));
         assert!(
-            (d.x - (start[0] + dx)).abs() < 10.0 && (d.z - start[2]).abs() < 10.0,
-            "step {step}: the pet came back at the owner ({}, {}), not at the old place",
+            (d.x - x).abs() < 10.0 && (d.z - z).abs() < 10.0,
+            "{what}: the pet came back at the owner ({}, {}), not at the old place",
             d.x,
             d.z
         );

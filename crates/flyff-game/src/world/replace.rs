@@ -125,9 +125,9 @@ impl Worlds {
             // accepted teleport dismisses the eat pet. The dismissal needs the item system, so the player is
             // marked and the next eat-pet pass (`item::pets::eat`, the tick or the AI's request) carries it out.
             if let Some(p) = m.player_mut()
-                && p.items.summoned_eat_pet.is_some()
+                && let Some((_, pet)) = p.items.summoned_eat_pet
             {
-                p.items.eat_pet_replaced = true;
+                p.items.eat_pet_replaced = Some(pet);
             }
         }
         if let Some(c) = self.store.core_mut(mover) {

@@ -58,7 +58,9 @@ impl PetWorld for EatPetWorld {
             // only this pet: a stale request must not tear down a newer summon
             if summoned(m).is_some_and(|(_, p)| p == pet) {
                 let item = summoned(m).map(|(i, _)| i);
-                let replaced = m.player().is_some_and(|p| p.items.eat_pet_replaced);
+                let replaced = m
+                    .player()
+                    .is_some_and(|p| p.items.eat_pet_replaced == Some(pet));
                 let reactivate = why == Dismiss::OutOfArea && (!replaced || improved);
                 inactivate(m, &cx, &mut fx);
                 if reactivate && let Some(p) = m.player_mut() {

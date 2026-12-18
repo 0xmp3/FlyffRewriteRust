@@ -183,7 +183,7 @@ pub fn inactivate(m: &mut Mover, cx: &BuffCx<'_>, fx: &mut Fx) -> Option<ObjId> 
     let data = cx.data();
     let p = m.player_mut()?;
     // a pending teleport dismissal (#56) is done by this one
-    p.items.eat_pet_replaced = false;
+    p.items.eat_pet_replaced = None;
     let (item_id, pet) = p.items.summoned_eat_pet.take()?;
     let item = m
         .player()
@@ -228,6 +228,8 @@ pub fn on_summoned(m: &mut Mover, cx: &BuffCx<'_>, item: StorageId, pet: ObjId, 
         .collect();
     if let Some(p) = m.player_mut() {
         p.items.summoned_eat_pet = Some((item, pet));
+        // a mark of an earlier pet (#56) is never this one's
+        p.items.eat_pet_replaced = None;
     }
     // SetItem: the EatPet awakening and the active skill of the item
     if !lines.is_empty() {

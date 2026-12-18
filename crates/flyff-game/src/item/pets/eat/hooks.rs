@@ -158,12 +158,15 @@ pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
             resummon(svc, ctx, who, item);
         }
         // 2. the teleport
-        let replaced = ctx
+        let marked = ctx
             .worlds
-            .player(id)
-            .and_then(|m| m.player())
-            .is_some_and(|p| p.items.eat_pet_replaced);
-        if replaced && let Some((item, _)) = ctx.worlds.player(id).and_then(summoned) {
+            .player_mut(id)
+            .and_then(|m| m.player_mut())
+            .and_then(|p| p.items.eat_pet_replaced.take());
+        if let Some(marked) = marked
+            && let Some((item, pet)) = ctx.worlds.player(id).and_then(summoned)
+            && pet == marked
+        {
             dismiss(svc, ctx, who);
             if improved && let Some(p) = ctx.worlds.player_mut(id).and_then(|m| m.player_mut()) {
                 p.items.saved_eat_pet = Some(item);
