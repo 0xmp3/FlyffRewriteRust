@@ -458,6 +458,7 @@ mod tests {
             return Some(dir);
         }
         if std::env::var_os("OURS_ALLOW_SKIP").is_some_and(|v| !v.is_empty()) {
+            // tools/ci/test_counts.py parses this line (CI's skipped count, #10): keep its shape.
             eprintln!("skipped: {var} is not set (OURS_ALLOW_SKIP allows the skip)");
             return None;
         }

@@ -1,0 +1,14 @@
+# nextest settings. The default profile (local runs, tools/ci/data_tests.py) is nextest's own default:
+# nothing here changes it.
+
+# CI's profile (`cargo nextest run --profile ci`, .github/workflows/ci.yml). It writes a JUnit report
+# that keeps the output of passing tests too, because a skipped data test passes: only its stderr line
+# "skipped: <VAR> is not set (...)" (ours_testkit::skip_or_fail) tells it apart. tools/ci/test_counts.py
+# reads the report and puts "X ran, N data tests skipped" into the job summary (#10).
+[profile.ci]
+fail-fast = false
+
+[profile.ci.junit]
+# Relative to target/nextest/ci/.
+path = "junit.xml"
+store-success-output = true
