@@ -29,6 +29,11 @@ import sys
 import tempfile
 import time
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 # How many slots, and the free disk a new one needs (#42, 2026-12-18). A slot's target/ grows to ~10-20 GB with
 # the data tests; 8 live slots fit the PC's disk many times over. The CPU is the real limit: every cargo build
 # uses all cores, and several sessions building at once slow each other down (README, "How many slots").
@@ -63,21 +68,70 @@ def git(*args, cwd=None, check=True):
 # `git worktree list` / `prune` read every worktree's admin folder (.git/worktrees/slot-N). While another session
 # is inside `git worktree add` for a slot, that folder is half made: its `locked` file exists while git sets it
 # up and is then deleted, so a concurrent reader can see it and fail to read it ("fatal: failed to read
-# '.git/worktrees/slot-1/locked': No such file or directory", #62, CI run 50350922888). That is transient: retry.
-TRANSIENT_GIT = "failed to read"
+# '.git/worktrees/slot-1/locked': No such file or directory", #62, CI run 50350922888). And `git worktree prune`
+# deletes .git/worktrees itself when it is empty, so an `add` creating the first entry in it at that moment fails
+# ("fatal: could not create directory of '.git/worktrees/slot-1'", 1 run in 1000 of the race loop on Windows,
+# #62). Likewise a `list` while the last worktree goes and git deletes .git/worktrees: "fatal: Invalid path
+# '.git/worktrees': No such file or directory". All transient: retry. A stress test (a `list` loop while another
+# process adds and removes a worktree, 60 s on Linux) failed 252 of 55045 lists with plain git, among them #62's
+# "locked" error 9 times.
+TRANSIENT_GIT = ("failed to read", "could not create directory", "Invalid path")
 GIT_RETRIES = 5
+
+
+def transient(stderr):
+    return any(t in stderr for t in TRANSIENT_GIT)
 
 
 def git_retry(*args, cwd=None):
     """`git` for the commands that read every worktree, retried while another session's `add` is mid-way (#62)."""
     for attempt in range(GIT_RETRIES):
         r = git(*args, cwd=cwd, check=False)
-        if r.returncode == 0 or TRANSIENT_GIT not in r.stderr or attempt == GIT_RETRIES - 1:
+        if r.returncode == 0 or not transient(r.stderr) or attempt == GIT_RETRIES - 1:
             break
         time.sleep(0.1 * (attempt + 1))
     if r.returncode != 0:
         sys.exit(f"git {' '.join(args)} failed:\n{r.stderr.strip()}")
     return r
+
+
+LOCK_WAIT_S = 120
+
+
+@contextlib.contextmanager
+def slots_lock(wt):
+    """One slots.py at a time changes worktrees (prune, take a slot, remove one), across sessions (#62).
+    Without it, git's own cleanup of a failed `git worktree add` (it deletes the folder it was given) let another
+    session claim that folder, and the first session's retry then deleted the other's claim: two sessions in one
+    slot, one worktree gone (1 run in 300 of the race loop on Linux once adds were retried). An OS file lock
+    (`.slots.lock` beside the slots): the OS releases it when a process dies, so it never goes stale. Reads
+    (`git worktree list`) stay outside it and retry instead (git_retry)."""
+    os.makedirs(wt, exist_ok=True)
+    f = open(os.path.join(wt, ".slots.lock"), "a+")
+    deadline = time.time() + LOCK_WAIT_S
+    try:
+        while True:
+            try:
+                if os.name == "nt":
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    sys.exit(f"another slots.py has held {f.name} for {LOCK_WAIT_S} s: ask the user")
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f, fcntl.LOCK_UN)
+    finally:
+        f.close()
 
 
 def main_checkout():
@@ -249,9 +303,9 @@ def take(main, wt, slot, base):
     `git worktree add` also accepts an EMPTY existing folder, so two sessions racing for one path could both
     "succeed" in it (seen in this script's own race test). Git itself can also trip over a worktree another
     session is adding at that moment ("failed to read .git/worktrees/slot-1/commondir", 1 run in 15 of the race
-    test): that is retried, twice. Any other failure gives the folder back and stops."""
+    test), or a `prune` removing an empty .git/worktrees under it (#62): that is retried, GIT_RETRIES times. Any other failure gives the folder back and stops."""
     os.makedirs(wt, exist_ok=True)
-    for attempt in range(3):
+    for attempt in range(GIT_RETRIES):
         try:
             os.mkdir(slot["path"])
         except FileExistsError:
@@ -261,7 +315,7 @@ def take(main, wt, slot, base):
             return True
         remove_folder(slot["path"])
         git("worktree", "prune", cwd=main, check=False)
-        if "failed to read" not in r.stderr or attempt == 2:
+        if not transient(r.stderr) or attempt == GIT_RETRIES - 1:
             sys.exit(f"git worktree add {slot['path']} failed:\n{r.stderr.strip()}")
         time.sleep(0.5 * (attempt + 1))
     return False
@@ -296,8 +350,9 @@ def cmd_add(args):
     if branch_exists(main, args.branch):
         sys.exit(f"a branch named {args.branch} exists already (its slot: `status`): pick another name, or remove "
                  f"the old slot first (`remove N --delete-branch`)")
-    git_retry("worktree", "prune", cwd=main)  # a slot folder deleted by hand is still registered: free it (F2)
-    clean_empty_leftovers(scan(main, wt))
+    with slots_lock(wt):
+        git_retry("worktree", "prune", cwd=main)  # a slot folder deleted by hand is still registered: free it (F2)
+        clean_empty_leftovers(scan(main, wt))
     rows = scan(main, wt)
     slot = first_free(rows)
     while slot:
@@ -306,7 +361,9 @@ def cmd_add(args):
             print(f"only {gb:.0f} GB free on the worktrees' drive (a slot needs {MIN_FREE_GB} GB): ask the user, "
                   f"and check for slots left over after a merge (`status`).", file=sys.stderr)
             sys.exit(EXIT_LOW_DISK)
-        if take(main, wt, slot, args.base):
+        with slots_lock(wt):
+            got = take(main, wt, slot, args.base)
+        if got:
             break
         print(f"{slot['name']} was just taken by another session: trying the next", file=sys.stderr)
         rows = scan(main, wt)
@@ -320,7 +377,8 @@ def cmd_add(args):
     # its slot back instead of keeping a worktree without its branch
     r = git("switch", "-c", args.branch, cwd=slot["path"], check=False)
     if r.returncode != 0:
-        remove_slot(main, slot["path"])
+        with slots_lock(wt):
+            remove_slot(main, slot["path"])
         sys.exit(f"could not create branch {args.branch} in {slot['name']} (slot given back):\n{r.stderr.strip()}")
     if slot["name"] not in load_records(wt):
         print(f"note: {slot['name']} was never prebuilt here: its first build is slow once (~5-7 min)")
@@ -332,7 +390,8 @@ def cmd_prebuild(args):
     wt = worktrees_dir(main)
     if args.base.startswith("origin/"):
         git("fetch", "origin", cwd=main)
-    git_retry("worktree", "prune", cwd=main)
+    with slots_lock(wt):
+        git_retry("worktree", "prune", cwd=main)
     rows = scan(main, wt)
     rec = load_records(wt)
     if args.slots:
@@ -352,7 +411,9 @@ def cmd_prebuild(args):
     env = dict(os.environ)
     env.pop("CARGO_TARGET_DIR", None)  # the slot's own target/, as a session builds it
     for r in want:
-        if not take(main, wt, r, args.base):
+        with slots_lock(wt):
+            got = take(main, wt, r, args.base)
+        if not got:
             print(f"{r['name']}: taken by another session meanwhile, skipped (prebuild it once it is free)")
             continue
         print(f"{r['name']}: worktree at {args.base}, building ...", flush=True)
@@ -367,7 +428,8 @@ def cmd_prebuild(args):
                     break
         finally:
             secs = round(time.time() - t0)
-            remove_slot(main, r["path"])  # the build lives on in sccache, keyed by this path; target/ goes
+            with slots_lock(wt):
+                remove_slot(main, r["path"])  # the build lives on in sccache, keyed by this path; target/ goes
         if ok:
             head = git("rev-parse", "--short", args.base, cwd=main).stdout.strip()
             rec = load_records(wt)  # another prebuild may have written meanwhile
@@ -409,7 +471,8 @@ def cmd_remove(args):
     # the branch does not depend on the folder: whatever happens to the folder, the branch is still deleted (#63)
     failed = None
     try:
-        gone = remove_slot(main, r["path"])
+        with slots_lock(wt):
+            gone = remove_slot(main, r["path"])
     except (OSError, SystemExit) as e:
         gone, failed = False, e
     if failed is None:
@@ -419,7 +482,8 @@ def cmd_remove(args):
     kept = False
     if args.delete_branch and r["branch"] and r["branch"] != "(detached)":
         kept = not delete_branch(main, r["branch"])
-    clean_empty_leftovers(scan(main, wt))
+    with slots_lock(wt):
+        clean_empty_leftovers(scan(main, wt))
     if failed is not None:
         sys.exit(f"could not remove {r['name']} ({r['path']}): {failed}")
     if kept:
