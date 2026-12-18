@@ -232,6 +232,8 @@ fn kawi_npc() -> (f32, f32) {
 /// `MaFl_FINDWORD`, `MaFl_FIVESYSTEM`, `MaFl_REASSEMBLE` (1 to 3 metres east of it), and `character.inc` without
 /// `MaFl_FIVESYSTEM`'s `SetOutput( false )`.
 fn stand_in_server(tag: &str) -> Option<TestServer> {
+    // no game data: skip (or fail) before reading any Resource file
+    ours_testkit::needs_resource_vs19()?;
     let dir = std::env::temp_dir().join(format!("ours-events-games-{}-{tag}", std::process::id()));
     let wdir = dir.join("World").join("WdVolcaneYellow");
     std::fs::create_dir_all(&wdir).unwrap();

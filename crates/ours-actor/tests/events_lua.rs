@@ -120,6 +120,8 @@ fn at(y: i64, mo: i64, d: i64, h: i64, mi: i64, s: i64) -> i64 {
 
 /// A server on retail's data with the test events in an overrides folder (Event.lua = retail's file + [`TEST_EVENTS`]).
 fn start_with_events(tag: &str) -> Option<TestServer> {
+    // no game data: skip (or fail) before reading any Resource file
+    ours_testkit::needs_resource_vs19()?;
     let dir = std::env::temp_dir().join(format!("ours-events-lua-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut lua = std::fs::read(resource().join("Event.lua")).expect("retail Event.lua");
