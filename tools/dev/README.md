@@ -22,12 +22,28 @@ python -I tools/dev/slots.py add fix/42-something      # git fetch, the first fr
 # ... work, PR, merge ...
 python -I tools/dev/slots.py remove 2 --delete-branch  # the folder goes (long paths too); the NAME is reused next time
 python -I tools/dev/slots.py prebuild                  # once per PC: warm every slot never built (below)
+python -I tools/dev/slots.py --self-test               # its tests (a throwaway repo, races included; CI runs them)
 ```
+
+Options: `add --base REF` (default `origin/vs19-base`), `prebuild [N ...] [--base REF]`, `remove N --force` (also
+with uncommitted changes, which are lost). `remove --delete-branch` deletes the branch only when git calls it
+merged or its tip is on a remote branch (a PR merged on GitHub); a branch with commits nowhere else is **kept**
+(exit 1), to push or delete by hand.
 
 **When every slot is taken** (`add` exits 2), or the drive has less than 50 GB free (exit 3): a session does not
 make up `slot-9` and does not poll. It asks the user: wait for a merge, free a slot that is done, or raise the limit
-(`MAX_SLOTS` / `MIN_FREE_GB` at the top of `slots.py`). `status` also shows a `leftover` folder (git no longer knows
-it, the folder is still there) and any slot above the limit.
+(`MAX_SLOTS` / `MIN_FREE_GB` at the top of `slots.py`). Exit 1 is an error, e.g. the branch exists already (no slot
+is touched then).
+
+What `status` shows per slot: `taken` (branch), `free`, `stale` (git still lists it, its folder was deleted by
+hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` skips it, `remove N` cleans it),
+and `OVER THE LIMIT` for a slot above `MAX_SLOTS`.
+
+**Several sessions at once:** `add` claims a slot by creating its folder (atomic), then adds the worktree
+**detached** and makes the branch inside it. A session that loses a slot to another moves on to the next free one
+and leaves no branch behind; two sessions asking for the same branch name: one gets it, the other gives its slot
+back (exit 1). Plain `git worktree add` is not safe for this: it accepts an empty existing folder, so two sessions
+could both land in the same path.
 
 The same by hand: `git fetch origin`, `git worktree list`, `git worktree add ../worktrees/slot-2 -b <branch>
 origin/vs19-base`, and after the merge `git worktree remove --force ../worktrees/slot-2`.
@@ -70,7 +86,8 @@ in the key, but not those bytes (tested: the `flyff-server` bin alone still took
   worktree, builds the server binary and every test target (`cargo test --workspace --no-run`), then removes the
   worktree again. The build stays in sccache under that path; `worktrees\.slots.json` records it (`status` shows
   it). Measured 2026-12-18 (server binary + every test target, other sessions building at the same time):
-  slot-6 prebuilt in 657 s, then a new worktree in slot-6 at the same commit built in **164 s**. `prebuild`
+  slot-6 prebuilt in 657 s, slot-8 in 881 s, then a new worktree in slot-6 at the same commit built in
+  **164 s**. `prebuild`
   checks each slot again right before it takes it: a session that grabs a slot meanwhile wins, and that slot is
   skipped (it happened with slot-7 on the first run).
 - **Disk:** ~2–20 GB per *active* worktree (its `target\`: 1.6–7.9 GB for the slots in use on 2026-12-18, more

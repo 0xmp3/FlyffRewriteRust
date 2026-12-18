@@ -8,21 +8,25 @@ Usage (from the main checkout or any slot):
     python -I tools/dev/slots.py status                      # every slot: taken by which branch, prebuilt, free disk
     python -I tools/dev/slots.py add <branch> [--base REF]   # fetch, take the first free slot, make the branch there
     python -I tools/dev/slots.py prebuild [N ...]            # warm free slots never built (or the given ones)
-    python -I tools/dev/slots.py remove <N> [--delete-branch]  # after the merge: the folder goes, the name stays
+    python -I tools/dev/slots.py remove <N> [--delete-branch] [--force]  # after the merge: folder goes, name stays
 
-`add` exit codes: 0 = done (prints the path on the last line), 2 = every slot is taken, 3 = too little free disk.
-On 2 or 3 a session does NOT make up `slot-<N+1>` and does not poll: it asks the user (wait, free a slot, or raise
-the limit). `--self-test` checks the pure helpers.
+`add` exit codes: 0 = done (prints the path on the last line), 1 = an error (e.g. the branch exists already),
+2 = every slot is taken, 3 = too little free disk. On 2 or 3 a session does NOT make up `slot-<N+1>` and does not
+poll: it asks the user (wait, free a slot, or raise the limit). `--self-test` checks the helpers, then runs the
+commands against a throwaway repository (parallel `add` races included).
 """
 
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 # How many slots, and the free disk a new one needs (#42, 2026-12-18). A slot's target/ grows to ~10-20 GB with
@@ -31,6 +35,7 @@ import time
 MAX_SLOTS = 8
 MIN_FREE_GB = 50
 
+EXIT_ERROR = 1
 EXIT_ALL_TAKEN = 2
 EXIT_LOW_DISK = 3
 
@@ -44,6 +49,9 @@ PREBUILD = [
 
 SLOT_NAME = re.compile(r"^slot-(\d+)$")
 
+# Tests only (--self-test): a throwaway repository's main checkout instead of the one this file lives in.
+MAIN_ENV = "SLOTS_TEST_MAIN_CHECKOUT"
+
 
 def git(*args, cwd=None, check=True):
     r = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
@@ -54,13 +62,15 @@ def git(*args, cwd=None, check=True):
 
 def main_checkout():
     """The main checkout's folder, also when run from a slot: git's common dir is the main checkout's .git."""
+    if os.environ.get(MAIN_ENV):
+        return os.environ[MAIN_ENV]
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir",
                  cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
     return os.path.dirname(os.path.normpath(common))
 
 
-def worktrees_dir():
-    return os.path.join(os.path.dirname(main_checkout()), "worktrees")
+def worktrees_dir(main):
+    return os.path.join(os.path.dirname(main), "worktrees")
 
 
 def norm(p):
@@ -87,10 +97,14 @@ def parse_worktree_list(text):
     return out
 
 
-def slots(wt_dir, worktrees, max_slots=MAX_SLOTS):
-    """Every slot 1..max (plus any higher one that exists), with who holds it. A slot is free only when git does
-    not know it AND its folder is gone: a leftover folder (a failed remove) must be cleaned first."""
-    by_path = {norm(w["path"]): w for w in worktrees if not w["prunable"]}
+def slots(wt_dir, worktrees, max_slots=None):
+    """Every slot 1..max (plus any higher one that exists), with who holds it:
+    taken    git knows it and its folder is there
+    stale    git still knows it, its folder is gone (deleted by hand): `git worktree prune` frees it (`add` does)
+    leftover a folder git no longer knows (a failed remove): `remove N` cleans it before reuse
+    free     neither"""
+    max_slots = MAX_SLOTS if max_slots is None else max_slots
+    by_path = {norm(w["path"]): w for w in worktrees}
     names = {f"slot-{n}" for n in range(1, max_slots + 1)}
     if os.path.isdir(wt_dir):
         names |= {d for d in os.listdir(wt_dir) if SLOT_NAME.match(d)}
@@ -104,10 +118,12 @@ def slots(wt_dir, worktrees, max_slots=MAX_SLOTS):
         path = os.path.join(wt_dir, name)
         w = by_path.get(norm(path))
         exists = os.path.isdir(path)
-        if w:
+        if w and w["prunable"]:
+            state = "stale"
+        elif w:
             state = "taken"
         elif exists:
-            state = "leftover"  # a folder git no longer knows: remove it (`remove N`) before reuse
+            state = "leftover"
         else:
             state = "free"
         rows.append({"n": n, "name": name, "path": path, "state": state, "branch": w and w["branch"],
@@ -115,7 +131,8 @@ def slots(wt_dir, worktrees, max_slots=MAX_SLOTS):
     return rows
 
 
-def first_free(rows, max_slots=MAX_SLOTS):
+def first_free(rows, max_slots=None):
+    max_slots = MAX_SLOTS if max_slots is None else max_slots
     for r in rows:
         if r["state"] == "free" and r["n"] <= max_slots:
             return r
@@ -174,22 +191,41 @@ def scan(main, wt):
     return slots(wt, parse_worktree_list(git("worktree", "list", "--porcelain", cwd=main).stdout))
 
 
-def take(main, wt, slot, add_args):
-    """`git worktree add <slot> ...`. Another session may take the same slot between our look and this call
-    (2026-12-18: one took slot-7 while `prebuild` was still building slot-6): then git refuses, the slot is no
-    longer free, and this returns False. Any other failure stops."""
-    r = git("worktree", "add", slot["path"], *add_args, cwd=main, check=False)
-    if r.returncode == 0:
-        return True
-    now = next((x for x in scan(main, wt) if x["name"] == slot["name"]), None)
-    if now and now["state"] != "free":
-        return False
-    sys.exit(f"git worktree add {slot['path']} failed:\n{r.stderr.strip()}")
+def take(main, wt, slot, base):
+    """`git worktree add --detach <slot> <base>`. Another session may take the same slot between our look and
+    this call (2026-12-18: one took slot-7 while `prebuild` was still building slot-6): then git refuses, the slot
+    is no longer free, and this returns False. Detached on purpose: a branch made here (`-b`) would be created
+    even when the slot is lost, and the retry on the next slot would then find it taken (PR #47's review, F1).
+    The slot is claimed by creating its folder first (`os.mkdir` is atomic): git alone is not enough, because
+    `git worktree add` also accepts an EMPTY existing folder, so two sessions racing for one path could both
+    "succeed" in it (seen in this script's own race test). Git itself can also trip over a worktree another
+    session is adding at that moment ("failed to read .git/worktrees/slot-1/commondir", 1 run in 15 of the race
+    test): that is retried, twice. Any other failure gives the folder back and stops."""
+    os.makedirs(wt, exist_ok=True)
+    for attempt in range(3):
+        try:
+            os.mkdir(slot["path"])
+        except FileExistsError:
+            return False
+        r = git("worktree", "add", "--detach", slot["path"], base, cwd=main, check=False)
+        if r.returncode == 0:
+            return True
+        remove_folder(slot["path"])
+        git("worktree", "prune", cwd=main, check=False)
+        if "failed to read" not in r.stderr or attempt == 2:
+            sys.exit(f"git worktree add {slot['path']} failed:\n{r.stderr.strip()}")
+        time.sleep(0.5 * (attempt + 1))
+    return False
+
+
+def branch_exists(main, branch):
+    return git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=main, check=False).returncode == 0
 
 
 # ------------------------------------------------------------------ commands
 def cmd_status(_args):
-    main, wt = main_checkout(), worktrees_dir()
+    main = main_checkout()
+    wt = worktrees_dir(main)
     rows = scan(main, wt)
     rec = load_records(wt)
     print(f"slots in {wt} (limit {MAX_SLOTS}; a new one needs {MIN_FREE_GB} GB free, {free_gb(wt):.0f} GB free now)")
@@ -204,8 +240,14 @@ def cmd_status(_args):
 
 
 def cmd_add(args):
-    main, wt = main_checkout(), worktrees_dir()
-    git("fetch", "origin", cwd=main)
+    main = main_checkout()
+    wt = worktrees_dir(main)
+    if args.base.startswith("origin/"):
+        git("fetch", "origin", cwd=main)
+    if branch_exists(main, args.branch):
+        sys.exit(f"a branch named {args.branch} exists already (its slot: `status`): pick another name, or remove "
+                 f"the old slot first (`remove N --delete-branch`)")
+    git("worktree", "prune", cwd=main)  # a slot folder deleted by hand is still registered: free it (F2)
     rows = scan(main, wt)
     slot = first_free(rows)
     while slot:
@@ -214,7 +256,7 @@ def cmd_add(args):
             print(f"only {gb:.0f} GB free on the worktrees' drive (a slot needs {MIN_FREE_GB} GB): ask the user, "
                   f"and check for slots left over after a merge (`status`).", file=sys.stderr)
             sys.exit(EXIT_LOW_DISK)
-        if take(main, wt, slot, ["-b", args.branch, args.base]):
+        if take(main, wt, slot, args.base):
             break
         print(f"{slot['name']} was just taken by another session: trying the next", file=sys.stderr)
         rows = scan(main, wt)
@@ -224,14 +266,23 @@ def cmd_add(args):
         print(f"every slot is taken ({taken}). Do not make up slot-{MAX_SLOTS + 1} and do not poll: ask the user "
               f"(wait for a merge, free a slot, or raise MAX_SLOTS in tools/dev/slots.py).", file=sys.stderr)
         sys.exit(EXIT_ALL_TAKEN)
+    # the branch only now, inside the slot we hold: a session racing us with the SAME name loses here, and gives
+    # its slot back instead of keeping a worktree without its branch
+    r = git("switch", "-c", args.branch, cwd=slot["path"], check=False)
+    if r.returncode != 0:
+        remove_slot(main, slot["path"])
+        sys.exit(f"could not create branch {args.branch} in {slot['name']} (slot given back):\n{r.stderr.strip()}")
     if slot["name"] not in load_records(wt):
         print(f"note: {slot['name']} was never prebuilt here: its first build is slow once (~5-7 min)")
     print(slot["path"])
 
 
 def cmd_prebuild(args):
-    main, wt = main_checkout(), worktrees_dir()
-    git("fetch", "origin", cwd=main)
+    main = main_checkout()
+    wt = worktrees_dir(main)
+    if args.base.startswith("origin/"):
+        git("fetch", "origin", cwd=main)
+    git("worktree", "prune", cwd=main)
     rows = scan(main, wt)
     rec = load_records(wt)
     if args.slots:
@@ -251,7 +302,7 @@ def cmd_prebuild(args):
     env = dict(os.environ)
     env.pop("CARGO_TARGET_DIR", None)  # the slot's own target/, as a session builds it
     for r in want:
-        if not take(main, wt, r, ["--detach", args.base]):
+        if not take(main, wt, r, args.base):
             print(f"{r['name']}: taken by another session meanwhile, skipped (prebuild it once it is free)")
             continue
         print(f"{r['name']}: worktree at {args.base}, building ...", flush=True)
@@ -275,8 +326,26 @@ def cmd_prebuild(args):
         print(f"{r['name']}: {'prebuilt' if ok else 'FAILED'} in {secs} s", flush=True)
 
 
+def delete_branch(main, branch):
+    """`git branch -d` when git calls it merged. Otherwise only when its tip is on a remote branch (a PR merged by
+    squash or merge commit leaves the local branch "unmerged", yet the work is on GitHub). A branch with commits
+    nowhere else is kept (PR #47's review, F3). Returns whether it was deleted."""
+    if git("branch", "-d", branch, cwd=main, check=False).returncode == 0:
+        print(f"deleted branch {branch} (merged)")
+        return True
+    remotes = git("branch", "-r", "--contains", f"refs/heads/{branch}", cwd=main, check=False).stdout.split()
+    if remotes:
+        git("branch", "-D", branch, cwd=main)
+        print(f"deleted branch {branch} (its tip is on {', '.join(remotes)})")
+        return True
+    print(f"KEPT branch {branch}: it has commits that are neither merged nor pushed. Push it, or delete it by hand "
+          f"(`git branch -D {branch}`) if they are not needed.", file=sys.stderr)
+    return False
+
+
 def cmd_remove(args):
-    main, wt = main_checkout(), worktrees_dir()
+    main = main_checkout()
+    wt = worktrees_dir(main)
     rows = scan(main, wt)
     r = next((r for r in rows if r["n"] == args.slot), None)
     if not r or r["state"] == "free":
@@ -290,10 +359,12 @@ def cmd_remove(args):
     remove_slot(main, r["path"])
     print(f"{r['name']} removed ({r['branch'] or r['state']})")
     if args.delete_branch and r["branch"] and r["branch"] != "(detached)":
-        print(git("branch", "-D", r["branch"], cwd=main).stdout.strip())
+        if not delete_branch(main, r["branch"]):
+            sys.exit(EXIT_ERROR)
 
 
-def self_test():
+# ------------------------------------------------------------------ tests
+def self_test_helpers():
     text = ("worktree C:/x/FlyffRewriteRust\nHEAD aaa\nbranch refs/heads/vs19-base\n\n"
             "worktree C:/x/worktrees/slot-1\nHEAD bbb\nbranch refs/heads/fix/1-a\n\n"
             "worktree C:/x/worktrees/slot-3\nHEAD ccc\ndetached\n\n"
@@ -305,13 +376,116 @@ def self_test():
     assert wts[4]["prunable"] and not wts[1]["prunable"]
     rows = slots("C:/x/worktrees", wts, max_slots=4)  # the folder does not exist here: only git's view
     got = {r["name"]: (r["state"], r["over_limit"]) for r in rows}
-    assert got == {"slot-1": ("taken", False), "slot-2": ("free", False), "slot-3": ("taken", False),
+    assert got == {"slot-1": ("taken", False), "slot-2": ("stale", False), "slot-3": ("taken", False),
                    "slot-4": ("free", False), "slot-9": ("taken", True)}, got
-    assert first_free(rows, 4)["name"] == "slot-2"
+    assert first_free(rows, 4)["name"] == "slot-4"
     full = [dict(r, state="taken") for r in rows]
     assert first_free(full, 4) is None
     # a free slot above the limit is never handed out
     assert first_free([{"n": 5, "name": "slot-5", "state": "free"}], 4) is None
+
+
+def self_test_repo():
+    """The commands against a throwaway repository: <tmp>/main (the main checkout) and <tmp>/worktrees."""
+    me = os.path.abspath(__file__)
+    tmp = tempfile.mkdtemp(prefix="slots-test-")
+    main = os.path.join(tmp, "main")
+    wt = os.path.join(tmp, "worktrees")
+    env = dict(os.environ, **{MAIN_ENV: main})
+
+    def g(*args, cwd=main):
+        return git("-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
+
+    def run(*args, cwd=tmp):
+        """The script itself, as a session runs it: (exit code, stdout + stderr)."""
+        r = subprocess.run([sys.executable, "-I", me, *args], cwd=cwd, env=env, text=True, capture_output=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def state():
+        """The slots in use (this process's limit is the real one: free rows are left out)."""
+        return {r["name"]: (r["state"], r["branch"]) for r in scan(main, wt) if r["state"] != "free"}
+
+    def parallel(*arg_lists):
+        procs = [subprocess.Popen([sys.executable, "-I", me, *a], cwd=tmp, env=env, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for a in arg_lists]
+        return [(p.wait(), p.stdout.read()) for p in procs]
+
+    def branches():
+        return set(g("branch", "--format=%(refname:short)").stdout.split())
+
+    try:
+        os.makedirs(main)
+        g("init", "-q", "-b", "base")
+        with open(os.path.join(main, "f.txt"), "w", encoding="utf-8") as f:
+            f.write("x\n")
+        g("add", "f.txt")
+        g("commit", "-q", "-m", "first")
+        # the slot limit for this test: 3 (the script reads MAX_SLOTS from its own file, so pass it through a copy)
+        src = io.open(me, encoding="utf-8").read()
+        assert "\nMAX_SLOTS = 8\n" in src
+        me = os.path.join(tmp, "slots3.py")
+        io.open(me, "w", encoding="utf-8", newline="").write(src.replace("\nMAX_SLOTS = 8\n", "\nMAX_SLOTS = 3\n"))
+        os.environ[MAIN_ENV] = main  # scan() below runs in this process
+        try:
+            # F1: three sessions race for the slots at once: all three get one, no branch left over
+            res = parallel(["add", "r/1", "--base", "base"], ["add", "r/2", "--base", "base"],
+                           ["add", "r/3", "--base", "base"])
+            assert all(code == 0 for code, _ in res), res
+            assert sorted(state().values()) == [("taken", "r/1"), ("taken", "r/2"), ("taken", "r/3")], state()
+            # all taken: exit 2, no slot-4, no branch made
+            code, out = run("add", "r/4", "--base", "base")
+            assert code == EXIT_ALL_TAKEN and "ask the user" in out, (code, out)
+            assert "slot-4" not in state() and "r/4" not in branches(), (state(), branches())
+            # slots freed by remove (merged branches: -d works) are reused; which branch got which slot is random
+            held = {name: b for name, (_, b) in state().items()}
+            for n in (2, 3):
+                code, out = run("remove", str(n), "--delete-branch")
+                assert code == 0 and held[f"slot-{n}"] not in branches(), (code, out)
+            b1 = held["slot-1"]
+            # two sessions race with the SAME branch name: one wins, the loser gives its slot back
+            res = parallel(["add", "same", "--base", "base"], ["add", "same", "--base", "base"])
+            assert sorted(code for code, _ in res) == [0, 1], res
+            assert [v for v in state().values() if v[1] == "same"] == [("taken", "same")], state()
+            assert len(state()) == 2, state()  # slot-1's branch + same: the loser's slot is free again
+            # the branch exists already: refused before any slot is touched
+            before = state()
+            code, out = run("add", b1, "--base", "base")
+            assert code == 1 and "exists already" in out and state() == before, (code, out, state())
+            # F2: a slot folder deleted by hand (git still lists it): `stale`, and `add` frees and reuses it
+            slot1 = os.path.join(wt, "slot-1")
+            remove_folder(slot1)
+            assert state()["slot-1"][0] == "stale", state()
+            code, out = run("add", "s/1", "--base", "base")
+            assert code == 0 and out.strip().endswith("slot-1"), (code, out)
+            # a leftover folder (git does not know it) is skipped, and `remove` cleans it
+            run("remove", "1", "--force")
+            os.makedirs(slot1)
+            assert state()["slot-1"] == ("leftover", None), state()
+            code, out = run("add", "s/2", "--base", "base")
+            assert code == 0 and not out.strip().endswith("slot-1"), (code, out)
+            s2 = out.strip().splitlines()[-1]
+            code, out = run("remove", "1")
+            assert code == 0 and not os.path.exists(slot1), (code, out)
+            # F3: an unpushed, unmerged commit keeps its branch (exit 1); the slot itself goes
+            with open(os.path.join(s2, "g.txt"), "w", encoding="utf-8") as f:
+                f.write("y\n")
+            g("add", "g.txt", cwd=s2)
+            g("commit", "-q", "-m", "work", cwd=s2)
+            n2 = os.path.basename(s2).removeprefix("slot-")
+            code, out = run("remove", n2, "--delete-branch")
+            assert code == 1 and "KEPT branch s/2" in out and "s/2" in branches(), (code, out)
+            assert os.path.basename(s2) not in state(), state()
+        finally:
+            os.environ.pop(MAIN_ENV, None)
+    finally:
+        with contextlib.suppress(OSError):
+            shutil.rmtree(tmp, onexc=lambda f, p, e: (os.chmod(p, 0o700), f(p))) if sys.version_info >= (3, 12) \
+                else shutil.rmtree(tmp, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
+
+
+def self_test():
+    self_test_helpers()
+    self_test_repo()
     print("slots self-test: ok")
 
 
@@ -332,7 +506,8 @@ def main():
     p.set_defaults(fn=cmd_prebuild)
     r = sub.add_parser("remove")
     r.add_argument("slot", type=int)
-    r.add_argument("--delete-branch", action="store_true", help="also delete the slot's local branch (git branch -D)")
+    r.add_argument("--delete-branch", action="store_true",
+                   help="also delete the slot's local branch, if merged or on a remote (else it is kept, exit 1)")
     r.add_argument("--force", action="store_true", help="remove even with uncommitted changes")
     r.set_defaults(fn=cmd_remove)
     args = ap.parse_args()
