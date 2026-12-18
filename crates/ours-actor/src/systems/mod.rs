@@ -16,6 +16,7 @@ pub mod bank;
 pub mod campus;
 pub mod chat;
 pub mod combat;
+pub mod events;
 pub mod friends;
 pub mod gm;
 pub mod guild;
@@ -101,6 +102,7 @@ pub fn register_all(r: &mut Registry) {
     items::register(r);
     party::register(r);
     campus::register(r);
+    events::register(r);
     friends::register(r);
     trade::register(r);
     upgrade::register(r);
