@@ -6,6 +6,9 @@ background **Sonnet subagent**, checks what comes back and posts the verdict its
 runs only while the user's PC and that session are on: no GitHub Action, no secrets, and the data tests
 stay local.
 
+The author's side, acting on these verdicts, is [`pr-author.md`](pr-author.md): the author session waits
+on `pr_watch.py --author <pr>` and answers each verdict without being nudged.
+
 The PR thread is the only state. The watcher reads the lead's markers from it, so a lead that restarts
 loses nothing:
 
