@@ -175,7 +175,8 @@ def slots(wt_dir, worktrees, max_slots=None):
     """Every slot 1..max (plus any higher one that exists), with who holds it:
     taken    git knows it and its folder is there
     stale    git still knows it, its folder is gone (deleted by hand): `git worktree prune` frees it (`add` does)
-    leftover a folder git no longer knows (a failed remove): `remove N` cleans it before reuse
+    leftover a folder git no longer knows (a failed remove): `add` / `remove` delete an EMPTY one silently once
+             nothing holds it (#63); one with files in it only `remove N` cleans
     free     neither"""
     max_slots = MAX_SLOTS if max_slots is None else max_slots
     by_path = {norm(w["path"]): w for w in worktrees}
@@ -303,7 +304,8 @@ def take(main, wt, slot, base):
     `git worktree add` also accepts an EMPTY existing folder, so two sessions racing for one path could both
     "succeed" in it (seen in this script's own race test). Git itself can also trip over a worktree another
     session is adding at that moment ("failed to read .git/worktrees/slot-1/commondir", 1 run in 15 of the race
-    test), or a `prune` removing an empty .git/worktrees under it (#62): that is retried, GIT_RETRIES times. Any other failure gives the folder back and stops."""
+    test), or a `prune` removing an empty .git/worktrees under it (#62): that is retried, GIT_RETRIES times.
+    Any other failure gives the folder back and stops."""
     os.makedirs(wt, exist_ok=True)
     for attempt in range(GIT_RETRIES):
         try:
@@ -468,12 +470,13 @@ def cmd_remove(args):
         dirty = git("status", "--porcelain", cwd=r["path"]).stdout.strip()
         if dirty and not args.force:
             sys.exit(f"{r['name']} has uncommitted changes (--force throws them away):\n{dirty}")
-    # the branch does not depend on the folder: whatever happens to the folder, the branch is still deleted (#63)
+    # the branch does not depend on the folder: whatever happens to the folder, the branch is still deleted (#63).
+    # Only a folder error is caught: a lock timeout or a failing git stops here (PR #68's review, point 3)
     failed = None
     try:
         with slots_lock(wt):
             gone = remove_slot(main, r["path"])
-    except (OSError, SystemExit) as e:
+    except OSError as e:
         gone, failed = False, e
     if failed is None:
         print(f"{r['name']} removed ({r['branch'] or r['state']})")
@@ -678,6 +681,26 @@ def self_test_repo():
             assert code == 1 and "could not remove" in out and "deleted branch h/2" in out, (code, out)
             assert "h/2" not in branches(), branches()
             run("remove", name[5:], "--force")
+            # #63: a PermissionError on a folder that is NOT empty (a held file inside) is no "empty folder
+            # held": it stops `remove` with exit 1 and the reason, nothing swallowed (PR #68's review, point 2)
+            code, out = run("add", "h/3", "--base", "base")
+            assert code == 0, (code, out)
+            held = out.strip().splitlines()[-1]
+            real_rmtree = shutil.rmtree
+
+            def held_file_rmtree(*_a, **_kw):  # stops at once: everything stays, as with a file held open
+                raise PermissionError(13, "The process cannot access the file (test)", held)
+
+            shutil.rmtree = held_file_rmtree
+            try:
+                with held_folder(held):
+                    code, out = call(cmd_remove, argparse.Namespace(slot=int(os.path.basename(held)[5:]),
+                                                                    delete_branch=True, force=False))
+            finally:
+                shutil.rmtree = real_rmtree
+            assert code == 1 and "could not remove" in out and "still held" not in out, (code, out)
+            assert os.listdir(held), held
+            run("remove", os.path.basename(held)[5:], "--force", "--delete-branch")
         finally:
             os.environ.pop(MAIN_ENV, None)
     finally:
@@ -686,8 +709,74 @@ def self_test_repo():
                 else shutil.rmtree(tmp, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
 
 
+def self_test_retry_lock():
+    """#62, deterministic (PR #68's review, point 1): git_retry against a fake git, and slots_lock held by another
+    process. The race loops show the same in numbers, but no single run of them can fail reliably."""
+    real_git, real_sleep = globals()["git"], time.sleep
+    calls = []
+
+    def fake_git(*args, cwd=None, check=True):
+        calls.append(args)
+        err = errors.pop(0) if errors else ""
+        return subprocess.CompletedProcess(["git", *args], 1 if err else 0, "ok", err)
+
+    globals()["git"], time.sleep = fake_git, lambda _s: None
+    try:
+        # transient errors, fewer than GIT_RETRIES: retried until git answers
+        errors = ["fatal: failed to read '.git/worktrees/slot-1/locked': No such file or directory",
+                  "fatal: Invalid path '/x/.git/worktrees': No such file or directory",
+                  "fatal: could not create directory of '.git/worktrees/slot-1'"]
+        r = git_retry("worktree", "list")
+        assert r.returncode == 0 and r.stdout == "ok" and len(calls) == 4, (r, calls)
+        # a transient error that never goes away: surfaced after GIT_RETRIES tries, not swallowed
+        calls.clear()
+        errors = ["fatal: failed to read '.git/worktrees/slot-1/locked': No such file or directory"] * 99
+        try:
+            git_retry("worktree", "list")
+            raise AssertionError("a persistent error was swallowed")
+        except SystemExit as e:
+            assert "locked" in str(e) and len(calls) == GIT_RETRIES, (e, calls)
+        # any other error: no retry at all
+        calls.clear()
+        errors = ["fatal: not a git repository"]
+        try:
+            git_retry("worktree", "list")
+            raise AssertionError("an error was swallowed")
+        except SystemExit:
+            assert len(calls) == 1, calls
+    finally:
+        globals()["git"], time.sleep = real_git, real_sleep
+
+    # the lock: held by another process, slots_lock waits until it is released
+    me = os.path.abspath(__file__)
+    tmp = tempfile.mkdtemp(prefix="slots-lock-")
+    try:
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             "import importlib.util, sys, time\n"
+             f"spec = importlib.util.spec_from_file_location('slots_holder', {me!r})\n"
+             "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+             f"with m.slots_lock({tmp!r}):\n"
+             "    print('held', flush=True); time.sleep(1.5)\n"],
+            stdout=subprocess.PIPE, text=True)
+        assert holder.stdout.readline().strip() == "held"
+        t0 = time.time()
+        with slots_lock(tmp):
+            waited = time.time() - t0
+        holder.wait()
+        assert waited >= 1.0, f"slots_lock did not wait for the other process ({waited:.2f} s)"
+        # and once the holder is gone, it is free at once
+        t0 = time.time()
+        with slots_lock(tmp):
+            pass
+        assert time.time() - t0 < 0.5
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def self_test():
     self_test_helpers()
+    self_test_retry_lock()
     self_test_repo()
     print("slots self-test: ok")
 
