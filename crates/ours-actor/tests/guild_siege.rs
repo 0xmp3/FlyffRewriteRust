@@ -5,10 +5,11 @@
 //!
 //! Retail (`_Common/eveschool.cpp`, `CGuildCombat`; `__S_BUG_GC` is on in VS19's `WORLDSERVER/VersionCommon.h:62`):
 //! - **The bid** (`CDPSrvr::OnGCApp`, `WORLDSERVER/DPSrvr.cpp:7467`: not the master -> `AddDiagText(
-//!   TID_GAME_GUILDCOMBAT_NOT_GUILD_LEADER )`, a message box; then `GuildCombatRequest`, `:816`), in order: `m_nState != CLOSE_STATE` -> `AddDiagText( TID_GAME_GUILDCOMBAT_REQUESTEND )`; `pGuild->m_nLevel <
-//!   m_nGuildLevel` -> `TID_GAME_GUILDCOMBAT_REQUEST_LEVEL` formatted with the level (`GUILDLEVEL`); `dwPenya > INT_MAX`
-//!   -> nothing; `dwPenya < m_nJoinPanya` -> `REQUEST_BASEPENYA` with `JOINPENYA` and `AddText( TID_GAME_LACKMONEY )`;
-//!   `dwPenya <= dwExistingPenya` -> `REQUEST_PENYA` with `dwPenya`; gold short of `dwPenya - dwExistingPenya` ->
+//!   TID_GAME_GUILDCOMBAT_NOT_GUILD_LEADER )`, a message box; then `GuildCombatRequest`, `:816`), in order: `m_nState
+//!   != CLOSE_STATE` -> `AddDiagText( TID_GAME_GUILDCOMBAT_REQUESTEND )`; `pGuild->m_nLevel < m_nGuildLevel` ->
+//!   `TID_GAME_GUILDCOMBAT_REQUEST_LEVEL` formatted with the level (`GUILDLEVEL`); `dwPenya > INT_MAX` -> nothing;
+//!   `dwPenya < m_nJoinPanya` -> `REQUEST_BASEPENYA` with `JOINPENYA` and `AddText( TID_GAME_LACKMONEY )`; `dwPenya <=
+//!   dwExistingPenya` -> `REQUEST_PENYA` with `dwPenya`; gold short of `dwPenya - dwExistingPenya` ->
 //!   `REQUEST_NOTPENYA`; else only the difference leaves the master (`AddGold( -(dwPenya - dwExistingPenya) )`).
 //! - **The ranking** (`SetRequestRanking`, `:1735`): active entries by penya, highest first; an entry with the same
 //!   penya goes AFTER the ones already there, walked in `m_vecGuildCombatMem` order, the order of each guild's FIRST
@@ -30,9 +31,10 @@
 //! needed to bid (Plan/21 OQ13); the server refuses what retail refused only
 //! in its client: dissolving a guild with an active bid (`CWndGuildDisMiss`, `TID_GAME_GUILDCOMBAT_NOT_DISSOLVE_GUILD`)
 //! and leaving / kicking while the siege runs (`WndGuildTabMember.cpp:647`, `TID_GAME_GUILDCOMBAT_NOT_LEAVE_GUILD`).
-//! Kept, the user's decision 2026-12-18 (#29): B125, upstream counts only ACTIVE bids toward `MINJOINGUILDSIZE`,
-//! retail every entry (the second Saturday of `bids_cancel_ranking` asserts upstream's choice, the first one a case
-//! where both agree). Open, the user's call: B124 (a siege nobody enters mails no not-admitted refund, as retail).
+//! Kept, the user's decisions of 2026-12-18: B125 (#29), upstream counts only ACTIVE bids toward
+//! `MINJOINGUILDSIZE`, retail every entry (the second Saturday of `bids_cancel_ranking` asserts upstream's choice, the
+//! first one a case where both agree); B124 (#27), a siege nobody enters mails no not-admitted refund, as retail and
+//! upstream (`opening_locks_and_refunds`).
 //!
 //! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci` (gems, `common::guild::GEM`), `Actor::skip` (the
 //! siege's timeline, tick clock). Not covered (the second half, issue #26): the line-up, the entry, the fight, the
@@ -552,7 +554,8 @@ fn gc_states(a: &mut Actor<'_>, mark: usize) -> Vec<i32> {
 /// `ProcessCommand`, `:2864`, turns into 200 on its jump to `GM_COLSE_STATE`); the close (`GuildCombatCloseTeleport`,
 /// `:1630`) sends the result, and with it the not-admitted refunds (`SendGuildCombatResult`,
 /// `WORLDSERVER/DPDatabaseClient.cpp:461`), only `if( m_nStopWar != 200 )`: a siege nobody enters mails nothing, the
-/// not-admitted bid is lost (B124). The 98 % refund of a siege that reaches its result is the second half's.
+/// not-admitted bid is lost (B124, kept as retail: the user's decision 2026-12-18, #27). The 98 % refund of a siege
+/// that reaches its result is the second half's.
 #[test]
 fn opening_locks_and_refunds() {
     let Some(server) = start() else { return };
@@ -728,7 +731,8 @@ fn opening_locks_and_refunds() {
     assert!(closed, "the siege closed again within 150 minutes");
     must(out.wait_ticks(30));
     // retail: the early close leaves `m_nStopWar` at 200, and `GuildCombatCloseTeleport` sends the result only `if(
-    // m_nStopWar != 200 )`: no result, so the not-admitted bid is NOT refunded either (B124, the user's call)
+    // m_nStopWar != 200 )`: no result, so the not-admitted bid is NOT refunded either (B124: kept, the user's
+    // decision 2026-12-18, #27)
     assert!(
         mailed_gold(&mut guilds[ninth][0]).is_empty(),
         "the 9th: no result, no refund (retail)"
