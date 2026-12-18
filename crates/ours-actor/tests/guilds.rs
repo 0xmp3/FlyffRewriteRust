@@ -56,11 +56,11 @@
 //! log, a full guild bank, the rest points, the `INSTALL_KIND` / `FUR_INSTALL_LEVEL` refusals, furniture expiry.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test guilds`.
+//! -E 'test(/^guilds::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_common::GuildId;

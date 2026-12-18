@@ -20,12 +20,12 @@
 //! VS19's `Event.lua` has no live event (only the commented sample): every event factor is 1.0.
 //! Findings are sorted by hand in [`SORTED`]; any other fails the test, a sorted one no longer found is stale.
 //! Report: `target/monster-report/sweep.json`. BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test monster_sweep`. `MONSTERS=MI_A,MI_B` runs only
-//! those.
+//! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^monster_sweep::/)'`. `MONSTERS=MI_A,MI_B`
+//! runs only those.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_common::defs::item::{II_GOLD_SEED1, II_GOLD_SEED2, II_GOLD_SEED3, II_GOLD_SEED4};

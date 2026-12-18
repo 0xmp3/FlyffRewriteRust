@@ -6,12 +6,12 @@
 //! `target/quest-report/batch<b>-shard<s>.json`; a summary on stderr.
 //!
 //! VS19 data; run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test quest_batch --no-capture`.
+//! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^quest_batch::/)' --no-capture`.
 //! Not part of the targeted tests of other changes (it is a sweep): filter it out there.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use ours_actor::systems::quests::RunOptions;
 

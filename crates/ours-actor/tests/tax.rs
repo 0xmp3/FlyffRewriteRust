@@ -16,11 +16,11 @@
 //! (`nCost + (int)( nCost * rate )` on a buy, `cost / 4 - (int)( .. * rate )` on a sale) need a winner: with item 28.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test tax`.
+//! -E 'test(/^tax::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use ours_actor::Actor;

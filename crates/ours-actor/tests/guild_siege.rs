@@ -43,11 +43,11 @@
 //! Breaks (`tools/breaks.py` sets `siege_bid`, `siege_open`): 25 / 25 red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test guild_siege`.
+//! -E 'test(/^guild_siege::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::guild::{found, gold, guild_of, join, level_to, set_gold, tid, tids};
 use common::must;

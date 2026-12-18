@@ -30,11 +30,11 @@
 //! offline player, the mailbox's 50-mail cap, unregistering stall goods, a stall's close on death.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test economy`.
+//! -E 'test(/^economy::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_proto::pb::server_msg::Msg;

@@ -53,11 +53,11 @@
 //! member out of range. Monsters are spawned by `/cn` at the leader's feet in the Aibatt field.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test party_full`.
+//! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^party_full::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_common::defs::itemkind::IK1_GOLD;

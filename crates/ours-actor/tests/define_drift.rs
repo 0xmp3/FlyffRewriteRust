@@ -10,11 +10,11 @@
 //! fails on any USED drift that is not sorted in [`SORTED`] with a verdict. A report with every hit
 //! (file:line) is written to `target/define-drift/report.json`.
 //!
-//! Run: `cargo nextest run --cargo-profile fasttest -p ours-actor --test define_drift` (both Resources).
+//! Run: `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^define_drift::/)'` (both Resources).
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use flyff_common::defs;
 use std::collections::{BTreeMap, HashMap};

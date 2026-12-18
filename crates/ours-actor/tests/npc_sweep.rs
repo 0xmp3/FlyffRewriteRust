@@ -13,12 +13,12 @@
 //! - `rejected` / `range` / `throttled`: the request never ran (a runner problem, or the key was not offered).
 //!
 //! Report: `target/npc-report/sweep.json`. VS19 data; BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test npc_sweep`. A sweep: filter it out of
-//! targeted runs (`-E 'not binary(npc_sweep)'`). `NPC_KEYS=a,b` runs only those NPCs.
+//! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^npc_sweep::/)'`. A sweep: filter it out of
+//! targeted runs (`-E 'not test(/^npc_sweep::/)'`). `NPC_KEYS=a,b` runs only those NPCs.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use flyff_proto::pb::dialog_op::Op;
 use ours_actor::Actor;

@@ -17,12 +17,12 @@
 //!
 //! Findings are sorted by hand in [`SORTED`]; any other fails the test, and a sorted one that no longer happens is
 //! stale. Report: `target/shop-report/sweep.json`. VS19 data; BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `cargo nextest run --cargo-profile fasttest -p ours-actor --test shop_sweep`. `SHOP_KEYS=a,b` runs only those
-//! vendors.
+//! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^shop_sweep::/)'`. `SHOP_KEYS=a,b` runs only
+//! those vendors.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_common::defs::item::{II_CHP_RED, II_SYS_SYS_SCR_PERIN, II_SYS_SYS_SCR_SEALCHARACTER};

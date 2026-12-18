@@ -13,11 +13,11 @@
 //!
 //! Findings are sorted by hand in [`SORTED`]; any other fails, a sorted one no longer found is stale. Reports:
 //! `target/item-report/`. BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile
-//! fasttest -p ours-actor --test item_sweep`. `ITEMS=II_A,II_B` runs only those.
+//! fasttest -p ours-actor -E 'test(/^item_sweep::/)'`. `ITEMS=II_A,II_B` runs only those.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_common::defs::attribute::{DST_FP, DST_HP, DST_MP};
