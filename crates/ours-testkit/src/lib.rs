@@ -65,6 +65,7 @@ pub const ALLOW_SKIP_ENV: &str = "OURS_ALLOW_SKIP";
 #[allow(clippy::print_stderr)]
 pub fn skip_or_fail<T>(missing: &str) -> Option<T> {
     if std::env::var_os(ALLOW_SKIP_ENV).is_some_and(|v| !v.is_empty()) {
+        // tools/ci/test_counts.py parses this line (CI's skipped count, #10): keep its shape.
         eprintln!("skipped: {missing} is not set ({ALLOW_SKIP_ENV} allows the skip)");
         None
     } else {

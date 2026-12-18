@@ -81,7 +81,9 @@ jobs:
       - name: Test counts (ran vs. data tests skipped; nextest counts a skip as passed)
         # Runs after a red test step too, so the summary still says what ran.
         if: ${{ !cancelled() && hashFiles('target/nextest/ci/junit.xml') != '' }}
-        run: python3 tools/ci/test_counts.py target/nextest/ci/junit.xml
+        run: |
+          python3 tools/ci/test_counts.py --self-test
+          python3 tools/ci/test_counts.py target/nextest/ci/junit.xml
 
       - name: Doctests (nextest does not run them; 3 in flyff-game on 2026-12-18)
         run: cargo test --profile fasttest --doc --workspace
