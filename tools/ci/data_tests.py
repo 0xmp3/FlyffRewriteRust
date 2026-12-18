@@ -86,6 +86,11 @@ def main():
         cmd += ["-p", p]
     if args.test:
         cmd += ["-E", test_filter(args.test)]
+        # ours-testkit keeps one binary per file (smoke.rs alone), so its tests carry no `<file>::` prefix: a
+        # `-t` filter selects none of them, and the run still passes on the other packages (PR #37's review).
+        if "ours-testkit" in packages:
+            print("warning: -t filters by test file module (`<file>::`); ours-testkit's tests have none, so none "
+                  "of them run here. Run it without -t.", file=sys.stderr, flush=True)
     what = " ".join(f"-p {p}" for p in packages) + "".join(f" --test {t}" for t in args.test)
     # A narrowed run says so in the status, so a reviewer sees what the tick covers (PR #1's review).
     scope = "SUBSET" if args.test else "ALL"
