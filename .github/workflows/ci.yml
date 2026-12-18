@@ -29,13 +29,18 @@ jobs:
     name: rust (build, lint, data-free tests)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      # sccache keeps compiled workspace crates (upstream's flyff-* and our ours-*) between runs in
+      # the GitHub Actions cache; rust-cache below only keeps dependencies (#32). Needs
+      # CARGO_INCREMENTAL=0 (set above): incremental crates cannot be cached.
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
-      - name: Free disk space (the runner ships ~20 GB of unused SDKs)
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
+      # No disk cleanup (#32): it took 69-247 s, and the runner had 87 GB free before it (145 GB disk,
+      # 2026-12-18). "Disk after the build" at the end keeps an eye on it.
       - uses: actions/checkout@v4
+
+      - uses: mozilla-actions/sccache-action@v0.0.9
 
       - name: Toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
@@ -88,6 +93,12 @@ jobs:
       - name: Doctests (nextest does not run them; 3 in flyff-game on 2026-12-18)
         run: cargo test --profile fasttest --doc --workspace
 
+      - name: Disk after the build, cache hits (#32)
+        if: ${{ !cancelled() }}
+        run: |
+          df -h /
+          sccache --show-stats
+
   web:
     name: web (wasm, typecheck, lint, format)
     runs-on: ubuntu-latest
@@ -105,6 +116,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+
+      - name: Cache of the pinned tools (.tools/)
+        # Compiling them took 5-6 min per run (#32). The key follows Cargo.lock (wasm-bindgen's pin)
+        # and tools.rs (the other versions); xtask still checks every version and reinstalls a
+        # mismatch, so a stale cache costs time, never correctness.
+        uses: actions/cache@v4
+        with:
+          path: .tools
+          key: tools-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'xtask/src/tools.rs') }}
 
       - name: Pinned tools (wasm-bindgen, cargo-deny) into .tools/
         # --apt: also the system tools (musl-gcc). The tool check fails on any missing tool,
