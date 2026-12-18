@@ -7,17 +7,14 @@
 
 use ours_actor::Host;
 use ours_agent::{Agent, AgentServer};
-use ours_testkit::{TestServer, TestServerOptions, resource_vs19_from_env};
+use ours_testkit::{TestServer, TestServerOptions};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
 
 fn start() -> Option<Arc<TestServer>> {
-    let Some(res) = resource_vs19_from_env() else {
-        eprintln!("skipped: set FLYFF_RESOURCE_VS19 (and FLYFF_RESOURCE) to run this test");
-        return None;
-    };
+    let res = ours_testkit::needs_resource_vs19()?;
     let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
     let o = TestServerOptions {
         resource: Some(res),

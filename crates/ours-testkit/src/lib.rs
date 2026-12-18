@@ -49,48 +49,70 @@ pub fn resource_vs19_from_env() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Returns early from a test (it passes, with a note on stderr) when [`RESOURCE_VS19_ENV`] or [`RESOURCE_ENV`] is
-/// unset; else evaluates to `(vs19, vs22)`: the two Resource folders a VS19 port loader test checks.
+/// The environment variable that lets a test without its game data skip instead of fail. CI sets it on purpose
+/// (no game data on its runners); `tools/ci/data_tests.py` refuses to run with it.
+pub const ALLOW_SKIP_ENV: &str = "OURS_ALLOW_SKIP";
+
+/// What a test does when the game data it needs (`missing`, e.g. `"FLYFF_RESOURCE_VS19"`) is not set: it FAILS,
+/// unless [`ALLOW_SKIP_ENV`] is set, then it skips (`None`, a note on stderr).
+///
+/// A skip that counts as a pass hid debug runs and would turn every sweep green with a misspelled variable
+/// (2026-12-16 / 12-17, then #3, 2026-12-18): a test that cannot run says so.
+///
+/// # Panics
+/// When `missing` is not set and skipping is not allowed: that is the point.
+#[allow(clippy::print_stderr)]
+pub fn skip_or_fail<T>(missing: &str) -> Option<T> {
+    if std::env::var_os(ALLOW_SKIP_ENV).is_some_and(|v| !v.is_empty()) {
+        eprintln!("skipped: {missing} is not set ({ALLOW_SKIP_ENV} allows the skip)");
+        None
+    } else {
+        panic!(
+            "{missing} is not set: this test needs game data (set {ALLOW_SKIP_ENV}=1 to skip instead)"
+        )
+    }
+}
+
+/// The VS22 Resource folder ([`RESOURCE_ENV`]), or [`skip_or_fail`].
+pub fn needs_resource() -> Option<PathBuf> {
+    resource_from_env().or_else(|| skip_or_fail(RESOURCE_ENV))
+}
+
+/// The VS19 Resource folder ([`RESOURCE_VS19_ENV`]), or [`skip_or_fail`].
+pub fn needs_resource_vs19() -> Option<PathBuf> {
+    resource_vs19_from_env().or_else(|| skip_or_fail(RESOURCE_VS19_ENV))
+}
+
+/// Both Resource folders, `(vs19, vs22)`, or [`skip_or_fail`] naming the missing one(s).
+pub fn needs_both() -> Option<(PathBuf, PathBuf)> {
+    match (resource_vs19_from_env(), resource_from_env()) {
+        (Some(a), Some(b)) => Some((a, b)),
+        (None, Some(_)) => skip_or_fail(RESOURCE_VS19_ENV),
+        (Some(_), None) => skip_or_fail(RESOURCE_ENV),
+        (None, None) => skip_or_fail(&format!("{RESOURCE_VS19_ENV} and {RESOURCE_ENV}")),
+    }
+}
+
+/// Evaluates to `(vs19, vs22)`, the two Resource folders a VS19 port loader test checks; without them the test
+/// fails, or returns early (a skip) when [`ALLOW_SKIP_ENV`] is set ([`needs_both`]).
 #[macro_export]
 macro_rules! require_both_resources {
     () => {
-        match (
-            $crate::resource_vs19_from_env(),
-            $crate::resource_from_env(),
-        ) {
-            (Some(a), Some(b)) => (a, b),
-            _ => {
-                #[allow(clippy::print_stderr)]
-                {
-                    eprintln!(
-                        "skipped: set {} (VS19) and {} (VS22) to run this test",
-                        $crate::RESOURCE_VS19_ENV,
-                        $crate::RESOURCE_ENV
-                    );
-                }
-                return;
-            }
+        match $crate::needs_both() {
+            Some(both) => both,
+            None => return,
         }
     };
 }
 
-/// Returns early from a test (it passes, with a note on stderr) when [`RESOURCE_ENV`] is unset; else evaluates
-/// to the Resource path.
+/// Evaluates to the VS22 Resource path; without it the test fails, or returns early (a skip) when
+/// [`ALLOW_SKIP_ENV`] is set ([`needs_resource`]).
 #[macro_export]
 macro_rules! require_resource {
     () => {
-        match $crate::resource_from_env() {
+        match $crate::needs_resource() {
             Some(p) => p,
-            None => {
-                #[allow(clippy::print_stderr)]
-                {
-                    eprintln!(
-                        "skipped: set {} to the VS22 Resource folder to run this test",
-                        $crate::RESOURCE_ENV
-                    );
-                }
-                return;
-            }
+            None => return,
         }
     };
 }

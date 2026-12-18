@@ -6,7 +6,7 @@
 
 use flyff_proto::pb;
 use ours_testbot::{Bot, post_json};
-use ours_testkit::{TestServer, TestServerOptions, resource_vs19_from_env};
+use ours_testkit::{TestServer, TestServerOptions};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -17,11 +17,7 @@ const AF_MISS: u32 = 0x2;
 const AF_CRITICAL: u32 = 0xC0;
 
 fn vs19() -> Option<PathBuf> {
-    let r = resource_vs19_from_env();
-    if r.is_none() {
-        eprintln!("skipped: set FLYFF_RESOURCE_VS19 to the VS19 Resource folder to run this test");
-    }
-    r
+    ours_testkit::needs_resource_vs19()
 }
 
 fn start(resource: PathBuf) -> TestServer {
@@ -332,8 +328,7 @@ fn random_opt_rates(data: &flyff_data::GameData, level: i32, class: u32, n: u32)
 /// percent data keeps VS22's roll (about 11 %).
 #[test]
 fn random_stat_drop_odds_follow_the_data() {
-    let Some((vs19, vs22)) = (|| Some((vs19()?, ours_testkit::resource_from_env()?)))() else {
-        eprintln!("skipped: needs FLYFF_RESOURCE_VS19 and FLYFF_RESOURCE");
+    let Some((vs19, vs22)) = ours_testkit::needs_both() else {
         return;
     };
     use flyff_common::defs::attribute::{RANK_LOW, RANK_MIDBOSS};
@@ -641,8 +636,7 @@ fn helena_init(res: PathBuf, account: &str, name: &str) -> Vec<String> {
 /// required Helena launches her quest instead.
 #[test]
 fn guild_creation_needs_its_quest_on_retail_data() {
-    let Some((vs19, vs22)) = (|| Some((vs19()?, ours_testkit::resource_from_env()?)))() else {
-        eprintln!("skipped: needs FLYFF_RESOURCE_VS19 and FLYFF_RESOURCE");
+    let Some((vs19, vs22)) = ours_testkit::needs_both() else {
         return;
     };
     let leader = |t: &[String]| t.iter().any(|s| s.contains("party leader"));

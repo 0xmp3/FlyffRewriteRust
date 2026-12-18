@@ -6,7 +6,7 @@
 pub mod batch;
 
 use ours_actor::Failure;
-use ours_testkit::{TestServer, TestServerOptions, resource_vs19_from_env};
+use ours_testkit::{TestServer, TestServerOptions};
 
 /// A VS19 server, or `None` (the test skips) without `FLYFF_RESOURCE_VS19`.
 pub fn start() -> Option<TestServer> {
@@ -15,16 +15,9 @@ pub fn start() -> Option<TestServer> {
 
 /// [`start`] with more config keys.
 pub fn start_with(keys: &[(&str, toml::Value)]) -> Option<TestServer> {
-    let Some(res) = resource_vs19_from_env() else {
-        // a skip reported as a pass hid three debug runs (2026-12-16) and would turn every sweep green: it fails,
-        // unless skipping is asked for (tier-1 review, 2026-12-17)
-        assert!(
-            std::env::var_os("OURS_ALLOW_SKIP").is_some(),
-            "FLYFF_RESOURCE_VS19 is not set: this test needs VS19 data (set OURS_ALLOW_SKIP=1 to skip instead)"
-        );
-        eprintln!("skipped: set FLYFF_RESOURCE_VS19 (and FLYFF_RESOURCE) to run this test");
-        return None;
-    };
+    // a skip reported as a pass hid three debug runs (2026-12-16) and would turn every sweep green: it fails,
+    // unless skipping is asked for (tier-1 review, 2026-12-17; the rule moved into ours-testkit with #3)
+    let res = ours_testkit::needs_resource_vs19()?;
     let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
     let mut o = TestServerOptions {
         resource: Some(res),
