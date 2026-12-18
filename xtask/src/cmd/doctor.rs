@@ -5,6 +5,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use crate::build_id;
+use crate::hooks;
 use crate::proc::{Ctx, Run};
 use crate::tools;
 use anyhow::{Result, bail};
@@ -142,6 +143,7 @@ pub fn run(ctx: &Ctx) -> Result<()> {
         }
         None => println!("free disk space  unknown"),
     }
+    hooks::report(ctx); // ours: issue #7
     println!();
     if ok {
         println!("doctor: OK");

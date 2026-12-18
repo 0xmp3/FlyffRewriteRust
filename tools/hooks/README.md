@@ -10,11 +10,22 @@
 It checks the **staged** content (what the commit will hold), changes nothing, and prints the command that fixes it.
 It runs for every commit in the checkout, whoever makes it (a person or an agent session).
 
-Switch it on once per checkout:
+Switch it on once per clone (git never runs a repository's hooks by itself):
+
+```sh
+cargo xtask tools install
+```
+
+It sets `core.hooksPath` to `tools/hooks` when it is unset. When it already points somewhere else, it leaves that
+value alone and prints a warning with the command below. `cargo xtask doctor` shows the state (on / off /
+points elsewhere). The manual way, as a fallback:
 
 ```sh
 git config core.hooksPath tools/hooks
 ```
+
+Worktrees share the clone's `.git/config`, so a worktree (`git worktree add`) of a clone that has it is already on;
+only a fresh clone needs the step.
 
 Bypass in an emergency: `git commit --no-verify`. CI still checks the PR, so a bypass only moves the failure there.
 
