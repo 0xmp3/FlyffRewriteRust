@@ -75,7 +75,13 @@ jobs:
           cargo clippy --profile fasttest $pkgs --all-targets -- --no-deps -D warnings
 
       - name: Tests without game data (data tests skip, OURS_ALLOW_SKIP=1)
-        run: cargo nextest run --cargo-profile fasttest --workspace --no-fail-fast
+        # --profile ci (.config/nextest.toml): also writes target/nextest/ci/junit.xml with every test's output.
+        run: cargo nextest run --cargo-profile fasttest --profile ci --workspace --no-fail-fast
+
+      - name: Test counts (ran vs. data tests skipped; nextest counts a skip as passed)
+        # Runs after a red test step too, so the summary still says what ran.
+        if: ${{ !cancelled() && hashFiles('target/nextest/ci/junit.xml') != '' }}
+        run: python3 tools/ci/test_counts.py target/nextest/ci/junit.xml
 
       - name: Doctests (nextest does not run them; 3 in flyff-game on 2026-12-18)
         run: cargo test --profile fasttest --doc --workspace
