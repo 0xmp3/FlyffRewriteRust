@@ -40,7 +40,8 @@ pub struct Config {
     /// Serve the MCP harness.
     pub on: bool,
     /// The port on 127.0.0.1; 0 = any free port, picked by the system when the server binds (tests: no window in
-    /// which another process can take a port chosen earlier).
+    /// which another process can take a port chosen earlier). Tools such as `tools/mcp/call.py` assume a fixed
+    /// port: with 0 they need the port from the log line (`--port`).
     pub port: u16,
 }
 
