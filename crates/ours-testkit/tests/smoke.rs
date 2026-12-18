@@ -54,6 +54,38 @@ fn empty_data_server_starts_without_resource_content() {
     assert_eq!(server.shutdown(), 0);
 }
 
+/// #77: a test server does not prewarm the web client's derived assets (gzip / DDS / PNG of the Resource
+/// files): no test reads them, and in a fresh checkout every parallel test server re-ran the prewarm (~165 s per
+/// test in a break run). With the prewarm on, `res-gz/` fills within the first second of a fresh cache.
+#[test]
+fn no_asset_prewarm() {
+    let resource = require_resource!();
+    let cache = tempfile::tempdir().unwrap();
+    let server = TestServer::start(TestServerOptions {
+        resource: Some(resource),
+        cache: Cache::At(cache.path().to_path_buf()),
+        ..Default::default()
+    })
+    .unwrap();
+    server.step(30).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let gz = cache.path().join("res-gz");
+    let built = walk_files(&gz);
+    assert_eq!(server.shutdown(), 0);
+    assert_eq!(built, 0, "prewarmed files in {}", gz.display());
+}
+
+fn walk_files(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |rd| {
+        rd.flatten()
+            .map(|e| {
+                let p = e.path();
+                if p.is_dir() { walk_files(&p) } else { 1 }
+            })
+            .sum()
+    })
+}
+
 /// Measurement, by hand: does a shared `paths.cache_dir` make the next start cheaper?
 /// `cargo test --profile fasttest -p ours-testkit --test smoke shared_cache -- --ignored --nocapture`
 #[test]
