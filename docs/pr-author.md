@@ -12,16 +12,22 @@ account (`0xmp3`), so the watcher tells them apart by the lead's markers alone:
 | --- | --- |
 | `` 🔍 Reviewing `<sha>` now. `` | the lead started a review: wait |
 | `## Review of <sha>: <topic>` + `## Verdict: **X**` | the verdict on `<sha>`: act on it |
-| anything else by the owner | the author's own reply: never wakes the author watcher |
+| first line `The review's points are in …`, `## Fixes for the review of …` or `Reply to the review of …` | the author's reply: the verdict before it is handled |
+| anything else by the owner | ignored (wakes nothing, settles nothing) |
 
-**So an author comment never starts a line with `## Review of`, `## Verdict:` or `🔍 Reviewing`.** Write
-`## Fixes for the review of <sha>` as the heading, and quote a verdict inline or behind `> `. Otherwise
-the watcher reads the line as one of the lead's markers.
+**So an author comment never starts a line with `## Review of`, `## Verdict:` or `🔍 Reviewing`**, except
+inside a code fence or behind `> `: the watcher skips those. Otherwise the watcher reads the line as one
+of the lead's markers. **And the reply's first line is one of the three openings above**, otherwise the
+verdict stays unhandled and the watcher reports it again at once.
+
+The lead depends on this too: a lead note without a verdict (for example "CI is green now") settles
+nothing, so the author is still woken by the verdict before it. `review-lead.md` already has the matching
+rule: every lead round ends in a verdict.
 
 ## The watcher
 
 ```
-python -I tools/ci/pr_watch.py --author <pr> [--seen <comment id or url>] ...
+python -I tools/ci/pr_watch.py --author <pr> [--seen <comment id or url>] [--timeout <minutes>]
 ```
 
 Run it with `run_in_background` and wait for its exit notification. **Never poll it.** It checks the PR
@@ -29,9 +35,10 @@ every 60 s and exits with one JSON event:
 
 | Event | When |
 | --- | --- |
-| `verdict` | the lead's newest verdict is on the **current head** and not handled yet. It carries `verdict`, `reviewed` (sha), `comment_id`, `comment_url`. |
+| `verdict` | the lead's newest verdict is on the **current head** and not handled yet. It carries `verdict`, `reviewed` (sha), `rounds` (the BLOCKED / CHANGES SUGGESTED verdicts so far), `comment_id`, `comment_url`. |
 | `merged` | the PR is merged; carries `mergeCommit` |
 | `closed` | the PR was closed without a merge |
+| `timeout` | `--timeout` minutes passed and nothing else happened |
 
 The watcher stays quiet for:
 - a PR with no verdict yet, or a review in flight;
@@ -39,9 +46,12 @@ The watcher stays quiet for:
 - the author's own replies;
 - any comment by anyone else.
 
-A verdict counts as **handled** in two cases: an owner comment without a marker follows it (the author's
-reply), or its id or url is passed with `--seen`. Exit 2 means `gh` failed 5 times in a row: check
-`gh auth status` and the network, then start it again.
+A verdict counts as **handled** in two cases: the author's reply (one of the three openings) follows it,
+or its id or url is passed with `--seen`. `--seen` is not stored anywhere: a restarted watcher without it
+reports a handled APPROVED again. Pass every handled id each time.
+
+Exit 2 means `gh` failed 5 times in a row. Check `gh auth status` and the network, then start it again
+**once**. A second exit 2 in a row: stop and tell the user.
 
 ## The loop
 
@@ -62,13 +72,16 @@ reply), or its id or url is passed with `--seen`. Exit 2 means `gh` failed 5 tim
         >
         > Verified: ... Not verified: ...
 
-        Pushback only, no commit: same comment without the first line. The lead answers it with a new
-        verdict.
+        Pushback only, no commit: open with ``Reply to the review of `<sha>`: no new commit. Per point:``
+        instead. The lead answers it with a new verdict.
      4. Back to 1. With a fix commit the old verdict is on an older sha; with a reply only, the reply
         marks it handled. Either way, no `--seen` needed.
-   - **`verdict` APPROVED:** do nothing; the lead merges on APPROVED with green CI. Start the watcher
-     again with `--seen <comment_id>` and wait for `merged`. Never merge yourself, even if the lead's merge
-     fails. If the lead says on the PR why it failed (head moved, CI red), handle that, or tell the user.
+   - **`verdict` APPROVED:** the lead merges on APPROVED with green CI. Look once at
+     `gh pr checks <pr> --repo 0xmp3/FlyffRewriteRust`: a failing check needs a fix (a commit on top, which
+     starts a new review round). Otherwise start the watcher again with `--seen <comment_id> --timeout 120`
+     and wait for `merged`. On `timeout`, read the thread and the checks once. A lead note saying why
+     the merge failed (head moved, CI red) is for you to handle. With nothing there, the lead is probably
+     offline: tell the user and stop. Never merge yourself.
    - **`verdict` MERGED** (posted just before `merged` is seen): treat it like `merged`.
    - **`merged`:** release the slot and stop:
      ```
@@ -82,8 +95,8 @@ reply), or its id or url is passed with `--seen`. Exit 2 means `gh` failed 5 tim
 
 ## Limits (stop and ask the user)
 
-- **3 rounds:** after a third BLOCKED / CHANGES SUGGESTED verdict on one PR, stop. Count the verdict
-  comments on the thread. Tell the user what is still open.
+- **3 rounds:** when a `verdict` event has `rounds` 3 or more (three BLOCKED / CHANGES SUGGESTED verdicts
+  on one PR; APPROVED, MERGED and other verdicts don't count), stop. Tell the user what is still open.
 - **A finding that needs the user's decision:** stop and ask, with your recommendation. That covers a
   `needs-decision` label, retail vs. custom, the data source, or a balance or developer decision.
 - **Never** merge, approve your own PR, post a `## Verdict:` line, or edit the lead's comments.
