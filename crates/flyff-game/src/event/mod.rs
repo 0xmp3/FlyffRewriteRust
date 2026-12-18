@@ -63,6 +63,8 @@ pub use gifts::on_level_up;
 pub use guild_house::{GhFurniture, GhOp, GuildHouse, GuildHouseService};
 // ---- housing (WP-EVENT-16) ----
 pub use housing::{Housing, HousingItem, HousingService};
+// ours: B123, the instance destroy of a deleted party
+pub use instance::on_party_deleted;
 pub use instance::{
     DungeonState, InstanceDungeonService, InstanceWorldSet, PortalOutcome, on_party_left,
 };

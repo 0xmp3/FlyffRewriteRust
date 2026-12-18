@@ -29,12 +29,19 @@
 //! Stand-ins, named: `/lv <job> <n>` (levels, `/lv knight 70 1` a master), `/teleport 1 x z` near a portal and `/goto
 //! x z` onto it (a step the region pass sees), `Actor::skip` (the cooldown's clock), `/ci` (the disguise item).
 //!
-//! Not covered (yet; issue #18 is M): the stages and the boss (`SetInstanceDungeonKill`, `SetNextState`), the
-//! dungeon cap of 40 (`TID_GAME_INSTANCE_MAX`), the logout / re-login inside, a party's dissolution (B123), the
-//! 3-minute kick of a party leaver, the death and its revival out, the other four dungeons' entries, the continents
-//! Harmonin and Estia, the channel refusal (`TID_GAME_INSTANCE_CHANNEL`: one channel here), retail's create round
-//! trip (the first entry only asks the core server for the copy and moves the player on a later region pass:
-//! upstream's `fidelity.instance_enter_immediate`, default on, enters at once), the push-back distance.
+//! - **Stages** (`SetInstanceDungeonKill`, `SetNextState`, `CreateMonster`): see `stages_to_the_boss`.
+//! - **A party deleted** (fewer than two members): `CPartyMng::DeleteParty` destroys its copies
+//!   (`DestroyAllDungeonByDungeonID`), the occupants are driven out: see `a_dissolved_party_loses_its_copy`.
+//!   Upstream kept the copy (B123, fixed in `event/instance/leave.rs` `on_party_deleted`, `ours:` lines).
+//!
+//! Not covered (yet; issue #18 is M): the dungeon cap of 40 (`TID_GAME_INSTANCE_MAX`), the logout / re-login
+//! inside, the 3-minute kick of a party leaver, the death and its revival out, the entries of Ominous (Hero),
+//! Catacombs and The Savage Wilds, the continents Harmonin and Estia, the channel refusal
+//! (`TID_GAME_INSTANCE_CHANNEL`: one channel here), retail's create round trip (the first entry only asks the core
+//! server for the copy and moves the player on a later region pass: upstream's `fidelity.instance_enter_immediate`,
+//! default on, enters at once), the push-back distance, the delete of a party whose last online member logs out
+//! (the second `ours:` call, `social/party/mod.rs` `on_logout`: written from `DPCoreClient.cpp:1080-1095`, not
+//! driven by a test).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test instance_dungeons`.
@@ -47,7 +54,7 @@ use common::must;
 use flyff_game::admin::queries::content::instances::{InstanceRow, InstancesPanel};
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{instance, items, party};
+use ours_actor::systems::{combat, instance, items, party, world};
 
 /// Ticks in one second, minute.
 const SEC: u64 = 15;
@@ -65,8 +72,10 @@ fn text(file: &str) -> String {
     let b = std::fs::read(resource().join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
     if b.starts_with(&[0xff, 0xfe]) {
         let u: Vec<u16> = b[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
             .collect();
         String::from_utf16_lossy(&u)
     } else {
@@ -99,8 +108,8 @@ struct Dungeon {
     min_level: u32,
     max_level: u32,
     cool_ms: u64,
-    /// (state 0 / 1 / 2, `MI_*`)
-    monsters: Vec<(u32, String)>,
+    /// (state 0 / 1 / 2, `MI_*`, x, z)
+    monsters: Vec<(u32, String, f32, f32)>,
 }
 
 /// `nMaxInstanceDungeon` and the dungeons.
@@ -166,7 +175,12 @@ fn dungeons() -> (u32, Vec<Dungeon>) {
                     "ID_BOSS" => 2,
                     o => panic!("state {o}"),
                 };
-                d.monsters.push((state, a[1].clone()));
+                d.monsters.push((
+                    state,
+                    a[1].clone(),
+                    a[3].parse().unwrap(),
+                    a[5].parse().unwrap(),
+                ));
             } else if l.starts_with("SetTeleportPos") {
                 panic!(
                     "a SetTeleportPos is live in PartyDungeon.lua: this test assumes the portal's position"
@@ -508,7 +522,7 @@ fn entry_rules_and_cooldown() {
     // cooldown would leave 19)
     let total = ominous.cool_ms / 60_000;
     assert_eq!(
-        (m, s >= 30 && s < 60),
+        (m, (30..60).contains(&s)),
         (total - 16, true),
         "the time left from the first entry: {args:?}"
     );
@@ -539,4 +553,225 @@ fn entry_rules_and_cooldown() {
         "fresh: {r:?}"
     );
     let _ = max;
+}
+
+/// The objects of prop `mover` in `a`'s view, nearest `(x, z)` first.
+fn seen_of(a: &mut Actor<'_>, mover: &str, x: f32, z: f32) -> Vec<(u32, f32)> {
+    let prop = must(a.define(mover));
+    let mut v: Vec<(u32, f32)> = world::in_view(a)
+        .into_iter()
+        .filter(|(_, s)| s.kind == "npc" && s.prop == prop)
+        .map(|(id, s)| (id, ((s.x - x).powi(2) + (s.z - z).powi(2)).sqrt()))
+        .collect();
+    v.sort_by(|a, b| a.1.total_cmp(&b.1));
+    v
+}
+
+/// Goes to `(x, z)` inside the dungeon (`/goto`, same world and layer) and returns the `mover` standing there
+/// (within 5 m of the script's position: the stage's own spawn).
+fn stage_monster(a: &mut Actor<'_>, mover: &str, x: f32, z: f32) -> u32 {
+    must(a.gm(&format!("/goto {x} {z}")));
+    must(a.wait_ticks(3));
+    let v = seen_of(a, mover, x, z);
+    match v.first() {
+        Some(&(id, d)) if d < 5.0 => id,
+        _ => panic!(
+            "{mover} not spawned at ({x}, {z}): {v:?}; near: {:?}",
+            world::near_names(a, (x, z), 8)
+        ),
+    }
+}
+
+fn state_name(s: u32) -> &'static str {
+    ["normal", "mid_boss", "boss"][s as usize]
+}
+
+/// The stages (`SetInstanceDungeonKill`, `InstanceDungeonBase.cpp:779-791`; `SetNextState`, `:459-493`;
+/// `CreateMonster`, `:590-621`; the first state skips stages without monsters, `CreateDungeonLayer` `:131-135`):
+/// a player's kill of a monster of the CURRENT stage counts; at the stage's `SetMonster` count the next stage
+/// spawns its monsters (no `SetTeleportPos` in the data: nobody is moved); after the boss nothing more happens
+/// (`SetNextState`'s `else`: a log line only, no reward, no kick).
+#[test]
+fn stages_to_the_boss() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let (_, list) = dungeons();
+    let mut ann = must(Actor::spawn(&server, "Ann"));
+    let mut ben = must(Actor::spawn(&server, "Ben"));
+    for a in [&mut ann, &mut ben] {
+        level(a, "/lv mercenary 60", 60);
+    }
+    let madrigal = portals("World/WdMadrigal/WdMadrigal.rgn");
+    let p1 = party_of(&mut [&mut ann, &mut ben]);
+    must(ann.gm("/ud"));
+    must(ann.gm("/ok")); // one-hit kills: the kills are the player's own swings
+
+    // the first state of each dungeon skips the stages without monsters (Rustia: none at ID_NORMAL)
+    for d in &list {
+        let first = (0..=2)
+            .find(|s| d.monsters.iter().any(|m| m.0 == *s))
+            .unwrap();
+        eprintln!("{}: first state {}", d.world_name, state_name(first));
+    }
+    let rustia = list
+        .iter()
+        .find(|d| d.world_name == "WI_INSTANCE_RUSTIA")
+        .unwrap();
+    assert!(
+        !rustia.monsters.iter().any(|m| m.0 == 0),
+        "the data: Rustia has no ID_NORMAL monsters"
+    );
+    let w_rustia = must(ann.define("WI_INSTANCE_RUSTIA"));
+    let p_rustia = *madrigal.iter().find(|p| p.tele_world == w_rustia).unwrap();
+    enters(&mut ben, &p_rustia);
+    let r = row(&panel(&mut ann), w_rustia, p1).expect("P1's Rustia");
+    assert_eq!(
+        r.state, "mid_boss",
+        "Rustia starts at its first stage with monsters: {r:?}"
+    );
+    let exit_r = *portals("World/DuRustia/DuRustia.rgn")
+        .iter()
+        .find(|p| p.tele_world == MADRIGAL)
+        .expect("Rustia's exit");
+    leaves(&mut ben, &exit_r);
+
+    // ---- Ominous, stage by stage ----
+    let ominous = list
+        .iter()
+        .find(|d| d.world_name == "WI_INSTANCE_OMINOUS")
+        .unwrap()
+        .clone();
+    let w = must(ann.define("WI_INSTANCE_OMINOUS"));
+    let p_ominous = *madrigal.iter().find(|p| p.tele_world == w).unwrap();
+    enters(&mut ann, &p_ominous);
+    let layer = place(&mut ann).1;
+
+    // a kill of a monster of no stage counts nothing (`IsNowStateMonster`): an Aibatt spawned in the copy
+    let stage_props: Vec<u32> = ominous
+        .monsters
+        .iter()
+        .map(|m| must(ann.define(&m.1)))
+        .collect();
+    let other_name = "MI_AIBATT1";
+    assert!(
+        !stage_props.contains(&must(ann.define(other_name))),
+        "setup: no stage monster"
+    );
+    let (ids, _) = must(combat::spawn(&mut ann, other_name, 1, false));
+    must(combat::kill(&mut ann, ids[0]));
+    let r = row(&panel(&mut ann), w, p1).unwrap();
+    assert_eq!(
+        (r.state, r.kill_count),
+        ("normal", 0),
+        "{other_name} is no stage monster: {r:?}"
+    );
+
+    for stage in 0..=2u32 {
+        let mons: Vec<_> = ominous
+            .monsters
+            .iter()
+            .filter(|m| m.0 == stage)
+            .cloned()
+            .collect();
+        assert!(!mons.is_empty(), "Ominous has every stage");
+        for (i, (_, mover, x, z)) in mons.iter().enumerate() {
+            let r = row(&panel(&mut ann), w, p1).unwrap();
+            assert_eq!(
+                (r.state, r.kill_count),
+                (state_name(stage), u32::try_from(i).unwrap()),
+                "before {mover}: {r:?}"
+            );
+            let id = stage_monster(&mut ann, mover, *x, *z);
+            must(combat::kill(&mut ann, id));
+            must(ann.wait_ticks(2));
+        }
+        let (wd, l, _) = place(&mut ann);
+        assert_eq!((wd, l), (w, layer), "nobody moved at a stage change");
+        let r = row(&panel(&mut ann), w, p1).expect("the copy stays");
+        if stage < 2 {
+            assert_eq!(
+                (r.state, r.kill_count),
+                (state_name(stage + 1), 0),
+                "after the {} stage: {r:?}",
+                state_name(stage)
+            );
+            // the next stage's monsters stand at their script positions (checked when the loop reaches them)
+        } else {
+            eprintln!("after the boss: {r:?}");
+        }
+    }
+    // ---- after the boss: nothing more spawns, nobody is moved, the copy stays ----
+    let mark = ann.log.len();
+    must(ann.wait_ticks(30));
+    let spawned: Vec<u32> = ann.log[mark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::SpawnNpc(s) => s.obj.as_ref().map(|o| o.index),
+            _ => None,
+        })
+        .filter(|p| stage_props.contains(p))
+        .collect();
+    assert!(
+        spawned.is_empty(),
+        "no stage monster after the boss: {spawned:?}"
+    );
+    assert_eq!(place(&mut ann).0, w, "no kick after the boss");
+    assert!(row(&panel(&mut ann), w, p1).is_some(), "the copy stays");
+}
+
+/// B123: a party that dissolves while a member stands in its copy. Retail `CDPCoreClient::OnRemovePartyMember`
+/// (`WORLDSERVER/DPCoreClient.cpp:933-956`): fewer than two members -> `CPartyMng::DeleteParty` ->
+/// `CInstanceDungeonParty::DestroyAllDungeonByDungeonID( uPartyId )` (`_Common/party.cpp:950-954`) ->
+/// `DestroyDungeon` (the layer invalidated, `ResetDungeonCoolTimeInfo`) -> the layer's `DriveOut` -> `GoOut` (the
+/// marking position, `InstanceDungeonBase.cpp:1009-1012`).
+#[test]
+fn a_dissolved_party_loses_its_copy() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut ann = must(Actor::spawn(&server, "Ann"));
+    let mut ben = must(Actor::spawn(&server, "Ben"));
+    for a in [&mut ann, &mut ben] {
+        level(a, "/lv mercenary 60", 60);
+    }
+    let w = must(ann.define("WI_INSTANCE_OMINOUS"));
+    let madrigal = portals("World/WdMadrigal/WdMadrigal.rgn");
+    let p_ominous = *madrigal.iter().find(|p| p.tele_world == w).unwrap();
+    let exit = *portals("World/DuOminous/DuOminous.rgn")
+        .iter()
+        .find(|p| p.tele_world == MADRIGAL)
+        .unwrap();
+    let p1 = party_of(&mut [&mut ann, &mut ben]);
+    enters(&mut ann, &p_ominous);
+    assert!(row(&panel(&mut ann), w, p1).is_some(), "setup: the copy");
+
+    // Ben (outside) leaves: two members become one, the party is deleted
+    must(party::leave(&mut ben));
+    must(ann.drain());
+    assert_eq!(place(&mut ann).2, 0, "setup: the party is gone for Ann too");
+    must(ann.wait_ticks(5));
+    assert!(
+        row(&panel(&mut ann), w, p1).is_none(),
+        "the dissolved party's copy is destroyed: {:?}",
+        panel(&mut ann)
+    );
+    // the layer drives its occupants out to their marking position (the exit portal's target)
+    let mut out = false;
+    for _ in 0..60 {
+        must(ann.wait_ticks(1));
+        if place(&mut ann).0 == exit.tele_world {
+            out = true;
+            break;
+        }
+    }
+    let d = must(ann.detail());
+    assert!(
+        out && (d.x - exit.tele[0]).abs() < 1.0 && (d.z - exit.tele[2]).abs() < 1.0,
+        "Ann driven out to the exit's target {:?}: world {} ({}, {})",
+        exit.tele,
+        d.world,
+        d.x,
+        d.z
+    );
 }

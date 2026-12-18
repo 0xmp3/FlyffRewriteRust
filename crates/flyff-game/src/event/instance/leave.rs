@@ -179,6 +179,29 @@ pub fn go_out(_svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
     go_out_worlds(ctx.worlds, who.0);
 }
 
+/// ours: B123 (issue #18). `CPartyMng::DeleteParty` -> `CInstanceDungeonParty::DestroyAllDungeonByDungeonID(
+/// uPartyId )` (`_Common/party.cpp:950-954`; called when a party falls under two members,
+/// `WORLDSERVER/DPCoreClient.cpp:933-956`, or is removed, `:1080-1095`): every copy of the deleted party is destroyed
+/// as after the last leave ([`destroy`]: the layer invalidated, its occupants driven out to their marking position,
+/// the cooldowns no longer bound to the party). Upstream kept the copy: the remaining member stayed inside a copy
+/// of no party that still counted against `nMaxInstanceDungeon`.
+pub fn on_party_deleted(svc: &mut Services, ctx: &mut GameCtx<'_>, party: PartyId) {
+    let Some(layer) = layer_of(party) else {
+        return;
+    };
+    let worlds: Vec<WorldId> = svc
+        .event
+        .instances
+        .instances
+        .keys()
+        .filter(|(_, p)| *p == party)
+        .map(|(w, _)| *w)
+        .collect();
+    for world in worlds {
+        destroy(svc, ctx, None, world, party, layer);
+    }
+}
+
 /// `CParty::DeleteMember` -> `SetPartyLeaveTime(c)`: the removed member of a party who is online and stands in a
 /// dungeon world gets three minutes (a second removal re-arms the timer). Only the removed member (KEEP: the remaining
 /// member of a dissolved party gets no timer).
