@@ -18,11 +18,12 @@
 //! - **The teleporter** (`#if __VER >= 15 // __TELEPORTER`, `DPSrvr.cpp:12134-12158` `OnTeleporterReq`): the
 //!   named NPC must exist, an `MMI_TELEPORTER` NPC must be near (as above), `nIndex` inside its `AddTeleport( x, z )`
 //!   list (`Project.cpp:3170`), then `REPLACE( WI_WORLD_MADRIGAL, (x, 0, z), REPLACE_NORMAL, nDefaultLayer )`, free.
-//!   In V15 the only teleporter NPCs are guild-house furniture: `II_GHOU_FUR_NPC_TELEPORTER`'s `szTextFile` is
-//!   `MaFl_TELEPORTER` (propItem.txt), standing at `CGuildHouseSmall::GetTeleporterPos()` (80, 100, 75)
-//!   (`_Common/GuildHouse.h:212`). Retail reads `vector[nIndex]` for a negative index (no check: undefined);
-//!   upstream refuses it (VR-004, a FIX kept). The same "any key" quirk: near `MaFl_TELEPORTER`, the veteran
-//!   teleporter's key gives its 14 destinations.
+//!   In V15 the only teleporter NPCs are guild-house furniture (`IK3_TELEPORTER`, one installed at a time):
+//!   `II_GHOU_FUR_NPC_TELEPORTER` (`MaFl_TELEPORTER`, 6 destinations, every new house has it) and
+//!   `II_GHOU_FUR_NPC_TELEPORTER03_VAT` (`MaFl_TELEPORTER_3VETERAN`, 14), both forced to
+//!   `CGuildHouseSmall::GetTeleporterPos()` (80, 100, 75) (`_Common/GuildHouse.h:212`). Retail reads
+//!   `vector[nIndex]` for a negative index (no check: undefined); upstream refuses it (VR-004, a FIX kept). The
+//!   same "any key" quirk, both ways: near either teleporter, the other's key gives the other's destinations.
 //!
 //! - **Item transy** (`__SYS_ITEMTRANSY`, `WORLDSERVER/ItemUpgrade.cpp:1422` `OnItemTransy`, `:1489`
 //!   `RunItemTransy`): a target that is not usable is dropped; a worn one answers `TID_GAME_EQUIPPUT` (before the
@@ -50,7 +51,10 @@
 //!
 //! **Breaks that cannot go red** (named so nobody re-tries them): `ReStateOneLow`'s `>=` as `>` (at 65 both branches
 //! give 15 and 50); scroll A taking 61..70 (no VS19 armour has a limit there: 60, then 71); the transy's `dwParts`
-//! test alone (no VS19 pair differs only in parts).
+//! test alone (no VS19 pair differs only in parts), its unisex (`dwItemSex` not MALE / FEMALE) test alone (no
+//! unisex armour has a twin of the same stats) and a `dwLimitLevel1` of "=" on armour (no armour pair has it: the
+//! fashion pair's "=" is covered, passing scroll B); the `_LOW` INT scroll's MP refill (its own INT drop clamps MP
+//! to the lower maximum either way).
 //!
 //! **Not covered:** the NPC buff's expert-range skip (no VS19 row is outside its skill's range: asserted, so a data
 //! change shows); transy of an item in a trade (`GetExtra()`), an empty target slot, sockets / cards / awakening
@@ -60,8 +64,11 @@
 //! zone, disguised, with a pet, chaotic (`pvp_karma.rs` covers the broom), sitting, `fFlightSpeed` (the
 //! `__HACK_1023` packet check has no field in upstream's protocol).
 //!
-//! Stand-ins (named): `/lv <job> <n>`, `/ci`, `/skilllevel`, and `/content gh give <guild>` (upstream's GM grant of
-//! a house: the purchase itself is item 13's).
+//! Stand-ins (named): `/lv <job> <n>`, `/ci`, `/skilllevel`, `/stat int` (room in the MP pool), `/kill` (room in
+//! the HP pool), and `/content gh give <guild>` (upstream's GM grant of a house: the purchase itself is item 13's).
+//!
+//! Upstream's `__BUFF_PANG_UPDATE` class buffs (a VS22 repack switch, `features.buff_pang_update`, not in retail
+//! V15) are off here: every `[features]` switch is.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^v15_systems::/)'`.
@@ -83,6 +90,11 @@ const TPS: u64 = 15;
 const BUFF_SKILL: u32 = 1;
 /// `WI_WORLD_MADRIGAL`.
 const MADRIGAL: u32 = 1;
+/// `CGuildHouseSmall::GetTeleporterPos()` (`_Common/GuildHouse.h:212`).
+const TELE_POS: (f32, f32, f32) = (80.0, 100.0, 75.0);
+/// `GuildHousePacketReq` ops: SETUP, REMOVE.
+const GH_SETUP: i32 = 2;
+const GH_REMOVE: i32 = 3;
 
 fn resource() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19"))
@@ -336,71 +348,92 @@ fn npc_buffs() {
     must(tia.wait_ticks(2));
     assert_rows_given(&mut tia, &helper, "the top level");
 
-    // ---- the cheer conflicts, both ways ----
+    // ---- the cheer conflicts: all four pairs (`SI_GEN_EVE_X` / `SI_ASS_CHEER_X`), both ways ----
+    // MaFl_Helper's four rows are exactly the four event buffs of the conflict lists
+    let pairs: Vec<(String, String)> = helper
+        .iter()
+        .map(|r| {
+            let x = r
+                .skill
+                .strip_prefix("SI_GEN_EVE_")
+                .unwrap_or_else(|| panic!("{}: not an event buff", r.skill));
+            (r.skill.clone(), format!("SI_ASS_CHEER_{x}"))
+        })
+        .collect();
+    let mut cheers: Vec<&str> = pairs.iter().map(|p| p.1.as_str()).collect();
+    cheers.sort_unstable();
+    assert_eq!(
+        cheers,
+        [
+            "SI_ASS_CHEER_ACCURACY",
+            "SI_ASS_CHEER_HASTE",
+            "SI_ASS_CHEER_HEAPUP",
+            "SI_ASS_CHEER_QUICKSTEP"
+        ],
+        "retail's four pairs (`OnNPCBuff`, `MoverSkill.cpp:376-386`)"
+    );
     let mut asa = must(Actor::spawn(&server, "Asa"));
-    gm(&mut asa, "/lv assist 30");
+    gm(&mut asa, "/lv assist 60");
     gm(&mut asa, "/ci II_WEA_CHEE_PLIM 1");
     let stick = must(items::find(&asa, "II_WEA_CHEE_PLIM", Some(false)));
     must(items::equip(&mut asa, stick.obj_id));
-    let haste = must(asa.define("SI_ASS_CHEER_HASTE"));
-    // the prerequisites (`dwReSkill1` / `dwReSkillLevel1`) at their top, then haste itself at 5
+    // the prerequisites (`dwReSkill1` / `dwReSkillLevel1`) at their top, then each cheer at 5
     gm(&mut asa, "/skilllevelAll");
-    gm(&mut asa, &format!("/skilllevel {haste} 5"));
+    for (_, cheer) in &pairs {
+        let id = must(asa.define(cheer));
+        gm(&mut asa, &format!("/skilllevel {id} 5"));
+    }
     must(travel::to_npc(&mut asa, "MaFl_Helper_ver12"));
-    // 1) a cheer on a player who has the event buff: refused, the TARGET hears FAILED
+    // 1) a cheer on a player who has the event buff: refused, the TARGET hears FAILED (each pair)
     let nia_id = nia.obj_id;
-    must(nia.drain());
-    let nmark = nia.log.len();
-    let r = must(combat::cast(&mut asa, haste, nia_id, 60));
-    must(nia.drain());
-    eprintln!("cheer on an event buff: {}", r.to_json());
-    assert!(
-        buff(&mut nia, "SI_ASS_CHEER_HASTE").is_none(),
-        "the cheer did not take"
-    );
-    assert!(
-        tids(&nia, nmark).contains(&failed_tid(&nia)),
-        "the target hears NPCBUFF_FAILED: {:?}",
-        texts(&nia, nmark)
-    );
-    // control: the same cast on a player without the event buff takes
-    let mut bo = must(Actor::spawn(&server, "Bo"));
-    gm(&mut bo, "/lv mercenary 20");
-    must(travel::to_npc(&mut bo, "MaFl_Helper_ver12"));
-    let bo_id = bo.obj_id;
-    let r = must(combat::cast(&mut asa, haste, bo_id, 60));
-    must(bo.wait_ticks(2));
-    assert_eq!(
-        buff(&mut bo, "SI_ASS_CHEER_HASTE").map(|b| b.0),
-        Some(5),
-        "control: the cheer takes ({})",
-        r.to_json()
-    );
-    // 2) the event buff on a player who has the cheer: that row FAILED, the others given
-    let mark = bo.log.len();
-    npc_buff(&mut bo, "MaFl_Helper");
-    must(bo.wait_ticks(2));
-    let t = texts(&bo, mark);
-    assert_eq!(
-        t.iter().filter(|(id, _)| *id == failed_tid(&bo)).count(),
-        1,
-        "one FAILED: {t:?}"
-    );
-    assert!(
-        buff(&mut bo, "SI_GEN_EVE_HASTE").is_none(),
-        "no event haste"
-    );
-    assert_eq!(
-        buff(&mut bo, "SI_ASS_CHEER_HASTE").map(|b| b.0),
-        Some(5),
-        "the cheer stays"
-    );
-    let others: Vec<BuffRow> = helper
-        .iter()
-        .filter(|r| r.skill != "SI_GEN_EVE_HASTE")
-        .cloned()
-        .collect();
-    assert_rows_given(&mut bo, &others, "beside a cheer");
+    for (_, cheer) in &pairs {
+        let id = must(asa.define(cheer));
+        must(nia.drain());
+        let nmark = nia.log.len();
+        let r = must(combat::cast(&mut asa, id, nia_id, 60));
+        must(nia.drain());
+        eprintln!("{cheer} on an event buff: {}", r.to_json());
+        assert!(buff(&mut nia, cheer).is_none(), "{cheer}: did not take");
+        assert!(
+            tids(&nia, nmark).contains(&failed_tid(&nia)),
+            "{cheer}: the target hears NPCBUFF_FAILED: {:?}",
+            texts(&nia, nmark)
+        );
+    }
+    // 2) per pair: the cheer on a player without the event buff takes (the control of 1); then the NPC's event
+    // buffs: that pair's row FAILED, the cheer stays, the other three given
+    for (k, (eve, cheer)) in pairs.iter().enumerate() {
+        let mut bo = must(Actor::spawn(&server, &format!("Bo{k}")));
+        gm(&mut bo, "/lv mercenary 20");
+        must(travel::to_npc(&mut bo, "MaFl_Helper_ver12"));
+        let bo_id = bo.obj_id;
+        let id = must(asa.define(cheer));
+        let r = must(combat::cast(&mut asa, id, bo_id, 60));
+        must(bo.wait_ticks(2));
+        assert_eq!(
+            buff(&mut bo, cheer).map(|b| b.0),
+            Some(5),
+            "control: {cheer} takes ({})",
+            r.to_json()
+        );
+        let mark = bo.log.len();
+        npc_buff(&mut bo, "MaFl_Helper");
+        must(bo.wait_ticks(2));
+        let t = texts(&bo, mark);
+        assert_eq!(
+            t.iter().filter(|(id, _)| *id == failed_tid(&bo)).count(),
+            1,
+            "{cheer}: one FAILED: {t:?}"
+        );
+        assert!(buff(&mut bo, eve).is_none(), "{cheer}: no {eve}");
+        assert_eq!(
+            buff(&mut bo, cheer).map(|b| b.0),
+            Some(5),
+            "{cheer}: the cheer stays"
+        );
+        let others: Vec<BuffRow> = helper.iter().filter(|r| &r.skill != eve).cloned().collect();
+        assert_rows_given(&mut bo, &others, &format!("beside {cheer}"));
+    }
 
     // ---- MaFl_Helper_ver12: nine Assist buffs up to level 60, LEVELLIMIT at 61 ----
     let mut cal = must(Actor::spawn(&server, "Cal"));
@@ -534,11 +567,24 @@ fn guild_house_teleporter() {
         teleporter(&mut gus, k, i);
         assert_eq!(at(&mut gus), here, "{why}: stays");
     }
-    // 40 m from the teleporter, still inside the house
-    gm(&mut gus, "/goto 122 100 75");
+    // the edge of `MAX_LEN_MOVER_MENU` (32 m, 3-D, `LengthSq < 1024`): 31 m goes, 33 m stays
+    let dist = |a: &mut Actor<'_>| {
+        let p = must(a.inspect_object(a.obj_id));
+        ((p.x - TELE_POS.0).powi(2) + (p.y - TELE_POS.1).powi(2) + (p.z - TELE_POS.2).powi(2))
+            .sqrt()
+    };
+    gm(&mut gus, "/goto 113 100 75");
     let far = at(&mut gus);
+    let d = dist(&mut gus);
+    assert!((32.5..34.0).contains(&d), "setup: 33 m, is {d}");
     teleporter(&mut gus, &key, 0);
-    assert_eq!(at(&mut gus), far, "40 m away: stays");
+    assert_eq!(at(&mut gus), far, "33 m away: stays");
+    gm(&mut gus, "/goto 111 100 75");
+    let d = dist(&mut gus);
+    assert!((30.0..31.5).contains(&d), "setup: 31 m, is {d}");
+    teleporter(&mut gus, &key, 0);
+    let (w, l, _, _) = at(&mut gus);
+    assert_eq!((w, l), (MADRIGAL, 0), "31 m away: goes");
     // in Madrigal, no teleporter near: stays
     gm(&mut hal, "/teleport 1 6925 2995");
     let out = at(&mut hal);
@@ -558,6 +604,70 @@ fn guild_house_teleporter() {
     assert!(
         (px - x).abs() < 1.0 && (pz - z).abs() < 1.0,
         "the veteran's key: ({px}, {pz}) not ({x}, {z})"
+    );
+
+    // ---- the veteran teleporter furniture: listed by use, the normal one removed, the veteran set up (forced to
+    // the teleporter's point, one teleporter at a time: kind3 max 1); then its own 14 destinations ----
+    let vet_item = "II_GHOU_FUR_NPC_TELEPORTER03_VAT";
+    let vet_key = prop(vet_item, "szTextFile").trim_matches('"').to_owned();
+    assert_eq!(
+        vet_key, "MaFl_TELEPORTER_3VETERAN",
+        "the veteran furniture's NPC"
+    );
+    assert_eq!(prop(vet_item, "dwItemKind3"), "IK3_TELEPORTER");
+    enter(&mut gus);
+    gm(&mut gus, &format!("/ci {vet_item} 1"));
+    let fur = must(items::find(&gus, vet_item, Some(false)));
+    must(items::use_item(&mut gus, fur.obj_id));
+    must(gus.wait_ticks(3));
+    let house = |a: &mut Actor<'_>| must(guild::detail(a, g)).house.unwrap();
+    assert_eq!(house(&mut gus).furniture_listed, 2, "setup: listed");
+    let info = |item: &str, a: &mut Actor<'_>| pb::GhFntrInfo {
+        item_id: must(a.define(item)),
+        setup: true,
+        pos: Some(pb::Vec3 {
+            x: TELE_POS.0,
+            y: TELE_POS.1,
+            z: TELE_POS.2,
+        }),
+        angle: 0.0,
+        ..Default::default()
+    };
+    let normal_info = info("II_GHOU_FUR_NPC_TELEPORTER", &mut gus);
+    must(guild::house_packet(&mut gus, GH_REMOVE, 0, normal_info));
+    let vet_info = info(vet_item, &mut gus);
+    must(guild::house_packet(&mut gus, GH_SETUP, 1, vet_info));
+    assert_eq!(
+        house(&mut gus).furniture_installed,
+        1,
+        "setup: the veteran alone"
+    );
+    for (i, &(x, z)) in veteran.iter().enumerate() {
+        enter(&mut gus);
+        let r = teleporter(&mut gus, &vet_key, i32::try_from(i).unwrap());
+        let (w, l, px, pz) = at(&mut gus);
+        assert_eq!(
+            (w, l),
+            (MADRIGAL, 0),
+            "veteran {i}: Madrigal ({})",
+            r.to_json()
+        );
+        assert!(
+            (px - x).abs() < 1.0 && (pz - z).abs() < 1.0,
+            "veteran {i}: ({px}, {pz}) not ({x}, {z})"
+        );
+    }
+    // past its list, and the any-key quirk the other way: the normal key near the veteran
+    enter(&mut gus);
+    let here = at(&mut gus);
+    teleporter(&mut gus, &vet_key, i32::try_from(veteran.len()).unwrap());
+    assert_eq!(at(&mut gus), here, "veteran: past the list stays");
+    let (x, z) = dest[0];
+    teleporter(&mut gus, &key, 0);
+    let (w, _, px, pz) = at(&mut gus);
+    assert!(
+        w == MADRIGAL && (px - x).abs() < 1.0 && (pz - z).abs() < 1.0,
+        "the normal key near the veteran: ({px}, {pz}) not ({x}, {z})"
     );
 }
 
@@ -751,6 +861,7 @@ fn item_transy() {
         (7, 2, 5),
         "3: setup +7, element 2 at 5"
     );
+    assert_ne!(before.serial, 0, "3: setup: a serial to keep");
     gm(&mut a, &format!("/ci {A} 1"));
     must(a.wait_ticks(2));
     let s = held_id(&a, A);
@@ -861,7 +972,20 @@ fn item_transy() {
         prop(level_only.0, "dwItemSex"),
         prop(level_only.1, "dwItemSex")
     );
+    // not armour: a fashion pair, a twin in every other field, its `dwLimitLevel1` "=" (NULL_ID) passing scroll B's
+    // `< 61` test, so only `IK2_ARMOR / IK2_ARMORETC` refuses it
+    let fashion = ("II_ARM_M_CLO_CAT01SUIT", "II_ARM_F_CLO_CAT01SUIT");
+    assert_pair(fashion.0, fashion.1);
+    assert_eq!(prop(fashion.0, "dwItemKind2"), "IK2_CLOTH");
+    assert_eq!(
+        (
+            prop(fashion.0, "dwLimitLevel1"),
+            prop(fashion.1, "dwLimitLevel1")
+        ),
+        ("=".to_owned(), "=".to_owned())
+    );
     for (why, item, scroll, change) in [
+        ("not armour", fashion.0, B, fashion.1),
         ("the same sex", same_sex.0, B, same_sex.1),
         ("another item level only", level_only.0, A, level_only.1),
         ("the same id", low.0, A, low.0),
@@ -980,15 +1104,33 @@ fn restate_low() {
             let mut add = [0i32; 4];
             add[i] = i32::try_from(raise).unwrap();
             must(stats::spend(&mut a, add));
-            // FP lowered first, so the refill is seen
+            // every pool lowered first, so the refill is seen: MP by a higher INT (`/stat` keeps the pools, the
+            // maximum grows; not for the INT scroll, whose own drop clamps MP), HP by a death and a Resurrection
+            // scroll (20 %), FP by a skill
+            if i != 3 {
+                let int = must(a.detail()).int;
+                gm(&mut a, &format!("/stat int {}", int + 100));
+            }
+            must(combat::die(&mut a));
+            gm(&mut a, "/ci II_SYS_SYS_SCR_RESURRECTION 1");
+            must(combat::revive_scroll(&mut a));
             gm(&mut a, "/skilllevelAll");
             let blaze = must(a.define("SI_MER_SUP_BLAZINGSWORD"));
             let me = a.obj_id;
             must(combat::cast(&mut a, blaze, me, 60));
             let (s0, p0) = stats_of(&mut a);
             assert_eq!(s0[i], 15 + raise, "{scroll}: setup");
-            let low_fp = must(a.detail());
-            assert!(low_fp.fp < low_fp.fp_max, "{scroll}: FP not lowered");
+            let low = must(a.detail());
+            assert!(
+                low.hp < low.hp_max && low.fp < low.fp_max && (i == 3 || low.mp < low.mp_max),
+                "{scroll}: setup: pools not lowered: HP {}/{} MP {}/{} FP {}/{}",
+                low.hp,
+                low.hp_max,
+                low.mp,
+                low.mp_max,
+                low.fp,
+                low.fp_max
+            );
             let t = use_one(&mut a, scroll);
             let (s1, p1) = stats_of(&mut a);
             let (want, back) = low_rule(15 + raise);
@@ -1259,18 +1401,45 @@ fn ticket_worlds() {
     }
 
     // ---- T13: without a ticket (a GM's teleport) the pass throws anybody out ----
+    // by the `Replace` messages, never a fixed tick count: the pass runs every 16 ticks and may come at once
     let mut g = must(Actor::spawn(&server, "TkGm"));
+    let mark = g.log.len();
     gm(&mut g, &format!("/teleport {kworld} {kx} {kz}"));
+    assert!(
+        replaced_into(&mut g, mark, kworld, 5 * TPS as u32),
+        "T13: setup: the teleport landed in Kebaras"
+    );
+    let mark = g
+        .log
+        .iter()
+        .rposition(|e| matches!(&e.msg, pb::server_msg::Msg::Replace(r) if r.world_id == kworld))
+        .unwrap()
+        + 1;
+    // within two passes (32 ticks) after the arrival
+    assert!(
+        replaced_into(&mut g, mark, MADRIGAL, 40),
+        "T13: thrown out to Madrigal"
+    );
     must(g.wait_ticks(3));
-    let first = place(&mut g).0;
-    must(g.wait_ticks(40));
     let p = place(&mut g);
-    eprintln!("GM teleport: first {first}, then {p:?}");
-    assert_eq!(first, kworld, "T13: setup: the teleport landed in Kebaras");
     assert!(
         near(p, home.0, home.1, home.2, home.3),
-        "T13: thrown out: {p:?}"
+        "T13: thrown out to the spot: {p:?}"
     );
+}
+
+/// Whether a `Replace` of `a` into `world` is in the log since `mark`, waiting up to `max` ticks for it.
+fn replaced_into(a: &mut Actor<'_>, mark: usize, world: u32, max: u32) -> bool {
+    let me = a.obj_id;
+    let s = must(a.settle(mark, max, None, |_, ev| {
+        ev.iter()
+            .any(|e| {
+                (e.obj_id == 0 || e.obj_id == me)
+                    && matches!(&e.msg, pb::server_msg::Msg::Replace(r) if r.world_id == world)
+            })
+            .then(|| "replaced".to_owned())
+    }));
+    s.done()
 }
 
 /// Puts on the ride `item` (`DoEquipReq`): `"worn"` or `"tid N"`, or `"silent"` when nothing came in 20 s. The
@@ -1291,6 +1460,14 @@ fn ride(a: &mut Actor<'_>, obj_id: u32) -> String {
     }));
     match s.outcome {
         ours_actor::Outcome::Done(w) => w,
+        // a refusal after the cast vs a request that never arrived: the cast's `StateModeNtf` ON (flag 0) shows
+        // the server took it
+        _ if a.log[mark..].iter().any(|e| {
+            e.obj_id == me && matches!(&e.msg, pb::server_msg::Msg::StateModeNtf(m) if m.flag == 0)
+        }) =>
+        {
+            "cast, then silent".to_owned()
+        }
         _ => "silent".to_owned(),
     }
 }
@@ -1341,7 +1518,11 @@ fn wings() {
     gm(&mut a, &format!("/ci {} 1", wings[1]));
     must(a.wait_ticks(2));
     let w2 = held_id(&a, &wings[1]);
-    assert_eq!(ride(&mut a, w2), "silent", "a second ride");
+    assert_eq!(
+        ride(&mut a, w2),
+        "cast, then silent",
+        "a second ride: cast, then refused"
+    );
     assert!(
         items::find(&a, &wings[0], Some(true)).is_ok(),
         "the first stays worn"
