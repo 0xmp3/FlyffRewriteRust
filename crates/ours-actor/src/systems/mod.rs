@@ -28,6 +28,7 @@ pub mod party;
 pub mod presets;
 pub mod quests;
 pub mod shop;
+pub mod siege;
 pub mod stats;
 pub mod trade;
 pub mod travel;
@@ -89,6 +90,7 @@ pub fn register_all(r: &mut Registry) {
     gm::register(r);
     guild::register(r);
     lord::register(r);
+    siege::register(r);
     movement::register(r);
     travel::register(r);
     npc::register(r);
