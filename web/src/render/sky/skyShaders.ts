@@ -136,22 +136,25 @@ export type LayerMaterial = RawShaderMaterial & { readonly uniforms: LayerUnifor
 
 /** One layer of the cylinder or the dome: alpha blended, no depth. */
 export function createLayerMaterial(name: string): LayerMaterial {
-  return oursSkyLayer(new RawShaderMaterial({ // ours: "Sky backdrop" (ours/graphics/clouds/backdrop.ts)
-    name,
-    glslVersion: GLSL3,
-    vertexShader: LAYER_VERTEX,
-    fragmentShader: LAYER_FRAGMENT,
-    uniforms: {
-      uMap: { value: null },
-      uWeight: { value: 1 },
-      uUvOffset: { value: new Vector2(0, 0) },
-    },
-    side: DoubleSide,
-    transparent: true,
-    blending: NormalBlending,
-    depthTest: false,
-    depthWrite: false,
-  })) as LayerMaterial;
+  return oursSkyLayer(
+    new RawShaderMaterial({
+      // ours: "Sky backdrop" (ours/graphics/clouds/backdrop.ts)
+      name,
+      glslVersion: GLSL3,
+      vertexShader: LAYER_VERTEX,
+      fragmentShader: LAYER_FRAGMENT,
+      uniforms: {
+        uMap: { value: null },
+        uWeight: { value: 1 },
+        uUvOffset: { value: new Vector2(0, 0) },
+      },
+      side: DoubleSide,
+      transparent: true,
+      blending: NormalBlending,
+      depthTest: false,
+      depthWrite: false,
+    }),
+  ) as LayerMaterial;
 }
 
 /** `ONE / ONE` (the sun disk), `SRCALPHA / ONE` (the moon) or `SRCALPHA / INVSRCALPHA` (glow, flares). */

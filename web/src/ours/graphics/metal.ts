@@ -66,7 +66,10 @@ let created = 0;
 let live = 0;
 
 /** The shared pool of rigid metal materials by key, texture and 8-bit alpha (as `MaterialFactory.shared`), per factory. */
-const pools = new WeakMap<MaterialFactory, Map<string, { material: ModelMaterial; refs: number }>>();
+const pools = new WeakMap<
+  MaterialFactory,
+  Map<string, { material: ModelMaterial; refs: number }>
+>();
 
 /** A new metal material (`uOursMetal` = 1); `dispose` counted. */
 function makeMetal(

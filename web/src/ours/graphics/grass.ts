@@ -214,7 +214,8 @@ function layerTexture(land: LandLike, li: number): { tex: Texture; slice: number
 /** The layers the land's splat passes draw (upstream leaves out layers whose texture failed, and those beyond 64). */
 function drawnLayers(land: LandLike): number {
   let n = 0;
-  for (const m of land.materials) n += (m.uniforms['uLayerCount']?.value as number | undefined) ?? 0;
+  for (const m of land.materials)
+    n += (m.uniforms['uLayerCount']?.value as number | undefined) ?? 0;
   return n;
 }
 
@@ -1047,14 +1048,21 @@ function scatterClumps(
 const clumpOut = new Float32Array(12);
 
 /** Our instanced geometry for a group of a clump model: the group's own vertex buffers, index and draw range, our instance buffers. */
-function clumpGeometry(src: BufferGeometry, capacity: number, chain: Matrix4 | undefined): InstancedBufferGeometry {
+function clumpGeometry(
+  src: BufferGeometry,
+  capacity: number,
+  chain: Matrix4 | undefined,
+): InstancedBufferGeometry {
   const geo = new InstancedBufferGeometry();
   for (const name of ['position', 'normal', 'uv'])
     if (src.hasAttribute(name)) geo.setAttribute(name, src.getAttribute(name));
   if (src.index) geo.setIndex(src.index);
   geo.setDrawRange(src.drawRange.start, src.drawRange.count);
   for (let k = 0; k < 3; k++)
-    geo.setAttribute(`aInst${String(k)}`, new InstancedBufferAttribute(new Float32Array(capacity * 4), 4));
+    geo.setAttribute(
+      `aInst${String(k)}`,
+      new InstancedBufferAttribute(new Float32Array(capacity * 4), 4),
+    );
   // plant sway (wind.ts) from the model's foot, class 3 = a plant whose edge fades (grassFade.ts)
   tagSway(geo, 'obj_macoprgr07.o3d', chain);
   const sway = geo.getAttribute('aOursSway') as InstancedBufferAttribute | undefined;
@@ -1064,7 +1072,12 @@ function clumpGeometry(src: BufferGeometry, capacity: number, chain: Matrix4 | u
   if (range)
     geo.setAttribute(
       'aOursRange',
-      new InstancedBufferAttribute(range.array.slice(), range.itemSize, range.normalized, range.meshPerAttribute),
+      new InstancedBufferAttribute(
+        range.array.slice(),
+        range.itemSize,
+        range.normalized,
+        range.meshPerAttribute,
+      ),
     );
   geo.instanceCount = 0;
   return geo;
@@ -1105,7 +1118,9 @@ function drawClumps(st: StaticsLike, scene: Scene): void {
         }
         const geo = d.mesh.geometry;
         const a = [0, 1, 2].map(
-          (k) => (geo.getAttribute(`aInst${String(k)}`) as InstancedBufferAttribute).array as Float32Array,
+          (k) =>
+            (geo.getAttribute(`aInst${String(k)}`) as InstancedBufferAttribute)
+              .array as Float32Array,
         );
         for (let i = 0; i < n; i++) {
           clumpTmp.fromArray(placed, i * 16);

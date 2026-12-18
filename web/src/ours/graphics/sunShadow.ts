@@ -414,7 +414,8 @@ class SunShadow {
     sunUniforms.uOursSunMapN.value = nearTarget.depthTexture ?? standIn;
     sunUniforms.uOursSunStep.value = (o.softShadows ? 3 : 1.5) / SUN_MAP_SIZE;
     // the weather's overcast (weather/state.ts) softens the sun's shadows to a trace
-    sunUniforms.uOursSunDark.value = sunDarkness(o.sunLevel) * strength * (1 - 0.75 * Math.min(1, weatherChannels().overcast));
+    sunUniforms.uOursSunDark.value =
+      sunDarkness(o.sunLevel) * strength * (1 - 0.75 * Math.min(1, weatherChannels().overcast));
     sunUniforms.uOursSunDir.value.copy(this.dir);
     sunUniforms.uOursSunOn.value = 1;
     sunUniforms.uOursHisShadow.value = 0;
@@ -555,7 +556,12 @@ float oursSunMapVisible(highp sampler2DShadow map, vec3 p) {
   // written out, not a loop: on D3D (ANGLE) a shadow lookup in a loop under per-pixel branches warns X3595 (derivatives undefined)
   float s = 0.0;
   ${[-1, 0, 1]
-    .flatMap((j) => [-1, 0, 1].map((i) => `  s += textureLod(map, vec3(p.xy + vec2(${String(i)}.0, ${String(j)}.0) * uOursSunStep, z), 0.0);`))
+    .flatMap((j) =>
+      [-1, 0, 1].map(
+        (i) =>
+          `  s += textureLod(map, vec3(p.xy + vec2(${String(i)}.0, ${String(j)}.0) * uOursSunStep, z), 0.0);`,
+      ),
+    )
     .join(String.fromCharCode(10))}
   return s / 9.0;
 }

@@ -190,7 +190,10 @@ class Post {
 
   /** Frees the targets of stages whose switch is off (review 2026-12-15: ~30 MB each at 4K stayed allocated after a switch went
    * off). By the switch, not by "skipped this frame", so a stage that pauses (no glow by day) does not churn its target. */
-  private releaseOff(o: ReturnType<ReturnType<typeof oursGraphics>['effective']>, src: WebGLRenderTarget): void {
+  private releaseOff(
+    o: ReturnType<ReturnType<typeof oursGraphics>['effective']>,
+    src: WebGLRenderTarget,
+  ): void {
     if (src.texture.type === UnsignedByteType) this.clipTarget = release(this.clipTarget);
     if (!o.ambientOcclusion) this.aoTarget = release(this.aoTarget);
     if (!o.bloom) this.bloomTarget = release(this.bloomTarget);

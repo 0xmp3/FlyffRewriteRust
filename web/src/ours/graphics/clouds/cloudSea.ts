@@ -310,7 +310,12 @@ function setSeaReach(fogEnd: number): void {
 
 interface TerrainShape {
   readonly waterScene: Scene;
-  readonly field?: { readonly mpu: number; readonly landsW: number; readonly landsH: number; hasLand(x: number, z: number): boolean };
+  readonly field?: {
+    readonly mpu: number;
+    readonly landsW: number;
+    readonly landsH: number;
+    hasLand(x: number, z: number): boolean;
+  };
   readonly streamer?: { hasFile(x: number, z: number): boolean };
 }
 
@@ -380,7 +385,8 @@ function updateMask(cam: Vector3): boolean {
       const lx = Math.floor(x / land);
       const lz = Math.floor(z / land);
       let m = 0;
-      if (lx < 0 || lz < 0 || lx >= landsW || lz >= landsH || !t.streamer.hasFile(lx, lz)) m = 255; // the void
+      if (lx < 0 || lz < 0 || lx >= landsW || lz >= landsH || !t.streamer.hasFile(lx, lz))
+        m = 255; // the void
       else if (cloud.has(patchKey(Math.floor(x / patch), Math.floor(z / patch)))) m = 255;
       // texel rows run along three.js z (= -LH z): row 0 at the mask's three.js corner
       maskData[(MASK_SIZE - 1 - j) * MASK_SIZE + i] = m;
@@ -398,7 +404,10 @@ function updateMask(cam: Vector3): boolean {
   seaCellCount = 0;
   for (let j = Math.max(0, cj - reach); j <= Math.min(MASK_SIZE - 1, cj + reach); j++)
     for (let i = Math.max(0, ci - reach); i <= Math.min(MASK_SIZE - 1, ci + reach); i++)
-      if ((i - ci) * (i - ci) + (j - cj) * (j - cj) <= reach * reach && (maskData[(MASK_SIZE - 1 - j) * MASK_SIZE + i] ?? 0) > 0) {
+      if (
+        (i - ci) * (i - ci) + (j - cj) * (j - cj) <= reach * reach &&
+        (maskData[(MASK_SIZE - 1 - j) * MASK_SIZE + i] ?? 0) > 0
+      ) {
         seaCells[seaCellCount * 2] = cx + i * patch; // three.js x of the texel's corner
         seaCells[seaCellCount * 2 + 1] = -(czLH + (j + 1) * patch); // three.js z (LH z mirrored)
         seaCellCount++;
@@ -512,7 +521,9 @@ class CloudSea {
   /** Whether ours draws this frame: on, sea in view, and a depth drawn THIS frame (with Glow on but paused the target is kept;
    * review batch 3, second pass: a stale depth cut the sea for a frame). */
   willDraw(ctx: PassContext): boolean {
-    return seaGate(ctx) && viewDepth.fresh && viewDepth.target?.depthTexture != null && maskAt !== null;
+    return (
+      seaGate(ctx) && viewDepth.fresh && viewDepth.target?.depthTexture != null && maskAt !== null
+    );
   }
 
   render(ctx: PassContext): void {
@@ -657,6 +668,11 @@ export function cloudSeaFrameEnd(): void {
 }
 
 /** Probe. */
-export function cloudSeaDebug(): { drawn: boolean; hidden: boolean; near: boolean; mask: number[] } {
+export function cloudSeaDebug(): {
+  drawn: boolean;
+  hidden: boolean;
+  near: boolean;
+  mask: number[];
+} {
   return { drawn: sea.drawn, hidden: sea.hidden, near: seaNear, mask: [...maskRect] };
 }

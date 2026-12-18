@@ -127,9 +127,7 @@ export function featureControls(): OptionControl[] {
       kind: 'check',
       id: 'ours.graphics.alphaToCoverage',
       label: T('Smooth cut-out edges'),
-      tooltip: T(
-        'Smooth edges on leaves, hair and fences. Needs Anti-aliasing 4x (Advanced tab).',
-      ),
+      tooltip: T('Smooth edges on leaves, hair and fences. Needs Anti-aliasing 4x (Advanced tab).'),
       source: oursSource('alphaToCoverage'),
       enabled: (env) => env.store.getState().render.msaa > 0,
       default: false,
@@ -464,7 +462,9 @@ export function featureControls(): OptionControl[] {
       kind: 'check',
       id: 'ours.graphics.rangeFade',
       label: T('Fade in at the edge'),
-      tooltip: T('Props at the edge of the range dissolve in over a few steps instead of appearing at once.'),
+      tooltip: T(
+        'Props at the edge of the range dissolve in over a few steps instead of appearing at once.',
+      ),
       source: oursSource('rangeFade'),
       default: false,
       persist: 'none',
@@ -777,9 +777,11 @@ export function featureControls(): OptionControl[] {
       kind: 'check',
       id: 'ours.graphics.cloudShadows',
       label: T('Cloud shadows'),
-      tooltip: T('The sky clouds cast soft shadows that drift over the land with them. Needs Sky clouds.'),
+      tooltip: T(
+        'The sky clouds cast soft shadows that drift over the land with them. Needs Sky clouds.',
+      ),
       source: oursSource('cloudShadows'),
-      enabled: () => (oursGraphics().stored().skyClouds) > 0,
+      enabled: () => oursGraphics().stored().skyClouds > 0,
       default: false,
       persist: 'none',
       apply: 'live',
@@ -1005,12 +1007,10 @@ function controls(): OptionControl[] {
     },
   ];
   // the gate hides every feature row; a row's own `visible` (a slider under its switch) applies on top
-  const rows = featureControls().map(
-    (c): OptionControl => ({
-      ...c,
-      visible: (env) => allowed() && (c.visible ? c.visible(env) : true),
-    }),
-  );
+  const rows = featureControls().map((c): OptionControl => ({
+    ...c,
+    visible: (env) => allowed() && (c.visible ? c.visible(env) : true),
+  }));
   return [...head, ...rows];
 }
 

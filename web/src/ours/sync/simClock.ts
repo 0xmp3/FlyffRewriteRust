@@ -39,7 +39,10 @@ let lastSkew = 0;
  * The loop's iteration: `null` when nothing changes, else the new `{ simFrame: 0, frameSkew: target }` for a sim the loop has not
  * stepped before (the first sim of the page, then the wasm sim that replaces it, then any later replacement).
  */
-export function oursSimClock(sim: unknown, target: number): { simFrame: number; frameSkew: number } | null {
+export function oursSimClock(
+  sim: unknown,
+  target: number,
+): { simFrame: number; frameSkew: number } | null {
   if (!simClockFixOn() || sim === stepped) return null;
   stepped = sim;
   resets++;

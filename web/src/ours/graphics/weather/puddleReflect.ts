@@ -77,7 +77,12 @@ export function puddlePass(ctx: PassContext): void {
 }
 
 /** Probe. */
-export function puddleDebug(): { mirrored: boolean; height: number; feet: number | null; calls: number } {
+export function puddleDebug(): {
+  mirrored: boolean;
+  height: number;
+  feet: number | null;
+  calls: number;
+} {
   const p = rainPlayer();
   return {
     mirrored: drawn,

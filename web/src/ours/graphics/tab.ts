@@ -128,7 +128,10 @@ export class UpgradesPage extends OptionsAdvancedPage {
     // each radio as wide as its label (the 14 px box + ~7 px a letter), the room left spread as even gaps
     const width = rectWidth(this.getClientRect(false)) - 16;
     const widths = CATEGORIES.map((c) => 22 + c.label.length * 7);
-    const gap = Math.max(4, Math.floor((width - widths.reduce((a, w) => a + w, 0)) / Math.max(1, CATEGORIES.length - 1)));
+    const gap = Math.max(
+      4,
+      Math.floor((width - widths.reduce((a, w) => a + w, 0)) / Math.max(1, CATEGORIES.length - 1)),
+    );
     let x = 8;
     this.#radios = CATEGORIES.map((c, i) => {
       const w = widths[i] ?? 60;

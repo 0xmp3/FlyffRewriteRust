@@ -12,6 +12,7 @@
 //! - **Equipment binding** (`__EQUIP_BIND`, v14): an item with `IP_FLAG_EQUIP_BIND` (0x04) binds when worn
 //!   (`MoverEquip.cpp` ~1778: `pItemElem->SetFlag( CItemElem::binds )`), and a bound item cannot be traded
 //!   (`CVTInfo::TradeSetItem2`: `if( IsBinds() ) return TID_GAME_CANNOTTRADE_ITEM`).
+//!
 //! The level table (`expTable.inc`'s `GP` column) is read by this test.
 //!
 //! Not covered (the plan's list, other items): wings, the teleporter, ticket worlds, NPC buffs, item transy, vis pets
@@ -39,7 +40,7 @@ fn exp_row(level: u32) -> (i64, i32) {
     body.lines()
         .find_map(|l| {
             let (vals, lv) = l.split_once("//")?;
-            let lv: u32 = lv.trim().split_whitespace().next()?.parse().ok()?;
+            let lv: u32 = lv.split_whitespace().next()?.parse().ok()?;
             let v: Vec<i64> = vals
                 .split_whitespace()
                 .filter_map(|x| x.parse().ok())

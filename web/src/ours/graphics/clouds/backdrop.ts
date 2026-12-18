@@ -42,7 +42,10 @@ export function oursSkyLayer<M extends LayerLike>(m: M): M {
   const anchor = 'fragColor = vec4(texture(uMap, vUv).rgb, vAlpha * uWeight);';
   if (!m.fragmentShader.includes(anchor)) return m; // upstream changed the shader: the painting stays
   m.fragmentShader = m.fragmentShader
-    .replace('uniform float uWeight;', 'uniform float uWeight;\nuniform float uOursGrad;\nuniform sampler2D uOursGradMap;\nuniform float uOursDark;\nuniform vec4 uOursRainGrey;')
+    .replace(
+      'uniform float uWeight;',
+      'uniform float uWeight;\nuniform float uOursGrad;\nuniform sampler2D uOursGradMap;\nuniform float uOursDark;\nuniform vec4 uOursRainGrey;',
+    )
     .replace(
       anchor,
       `vec3 oursPaint = texture(uMap, vUv).rgb;

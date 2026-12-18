@@ -1,0 +1,45 @@
+name: Task
+description: A planned piece of work (test-plan item, feature, tooling).
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What is true when this is done.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence / source
+      description: Retail files and functions, or the developer decision it rests on.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and non-goals
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - retail correction
+        - custom feature (behind a switch)
+        - tests / harness
+        - tooling / docs
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files likely touched
+      description: Parallel sessions must not share files, so list them.
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test plan
+      description: Which tests prove it; which checks get broken on purpose.
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size
+      options: ["S (1 session)", "M (2-3 sessions)", "L (3-5 sessions)", "XL (5+)"]

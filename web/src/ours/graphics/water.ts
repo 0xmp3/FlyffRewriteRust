@@ -351,7 +351,11 @@ export class Reflection {
    * The water to mirror: the patches within REFLECT_RANGE in the frustum, grouped by height; the height with the largest screen share
    * (null without any). `near` tells whether any water patch was close and in view (the shore's depth wants it).
    */
-  pickWater(ctx: PassContext, water: Scene, field?: TerrainLike['field']): { pick: WaterPick | null; near: boolean } {
+  pickWater(
+    ctx: PassContext,
+    water: Scene,
+    field?: TerrainLike['field'],
+  ): { pick: WaterPick | null; near: boolean } {
     const cam = ctx.camera.camera;
     this.viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.viewProj);
@@ -394,7 +398,10 @@ export class Reflection {
     }
     let best: (typeof groups)[number] | null = null;
     for (const g of groups) if (!best || g.area > best.area) best = g;
-    return { pick: best ? { h: best.h, quads: best.quads, area: Math.min(1, best.area) } : null, near };
+    return {
+      pick: best ? { h: best.h, quads: best.quads, area: Math.min(1, best.area) } : null,
+      near,
+    };
   }
 
   /**
@@ -484,16 +491,30 @@ export class Reflection {
       if (c.x1 - c.x0 < 1.98 || c.y1 - c.y0 < 1.98) {
         const sx = 2 / (c.x1 - c.x0);
         const sy = 2 / (c.y1 - c.y0);
-        this.cropM.set(sx, 0, 0, -(c.x1 + c.x0) / (c.x1 - c.x0), 0, sy, 0, -(c.y1 + c.y0) / (c.y1 - c.y0), 0, 0, 1, 0, 0, 0, 0, 1);
+        this.cropM.set(
+          sx,
+          0,
+          0,
+          -(c.x1 + c.x0) / (c.x1 - c.x0),
+          0,
+          sy,
+          0,
+          -(c.y1 + c.y0) / (c.y1 - c.y0),
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+        );
         v.projectionMatrix.premultiply(this.cropM);
         this.crop = c;
       }
     }
     // the texture matrix the water reads with (world -> reflection uv)
-    matrix
-      .copy(BIAS)
-      .multiply(v.projectionMatrix)
-      .multiply(v.matrixWorldInverse);
+    matrix.copy(BIAS).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
     // the oblique near plane at the water (Lengyel): nothing below the water is drawn into the reflection
     this.plane.set(UP, -h - clip);
     this.plane.applyMatrix4(v.matrixWorldInverse);
@@ -549,7 +570,12 @@ const OCC_MAX = 256;
 const occPositions = new Float32Array(OCC_MAX * 18);
 const occGeometry = new BufferGeometry();
 occGeometry.setAttribute('position', new BufferAttribute(occPositions, 3));
-const occMaterial = new MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: true, side: DoubleSide });
+const occMaterial = new MeshBasicMaterial({
+  colorWrite: false,
+  depthWrite: false,
+  depthTest: true,
+  side: DoubleSide,
+});
 const occluder = new Mesh(occGeometry, occMaterial);
 occluder.frustumCulled = false;
 occluder.renderOrder = -1000;
@@ -597,7 +623,10 @@ function setOccluder(waterScene: Scene, quads: readonly WaterQuad[] | null, h: n
     const q = quads[i];
     if (!q) continue;
     const y = q.y;
-    occPositions.set([q.x0, y, q.z0, q.x1, y, q.z0, q.x0, y, q.z1, q.x1, y, q.z0, q.x1, y, q.z1, q.x0, y, q.z1], i * 18);
+    occPositions.set(
+      [q.x0, y, q.z0, q.x1, y, q.z0, q.x0, y, q.z1, q.x1, y, q.z0, q.x1, y, q.z1, q.x0, y, q.z1],
+      i * 18,
+    );
   }
   occGeometry.setDrawRange(0, n * 6);
   (occGeometry.getAttribute('position') as BufferAttribute).needsUpdate = true;
@@ -647,12 +676,23 @@ export function waterPass(ctx: PassContext, mirrorFrame = true): void {
     setOccluder(t.waterScene, ask?.quads ?? null, ask?.h ?? 0);
     reflection.hidden = ask !== null && !waterSeen(ask.h);
     if (ask && !reflection.hidden) {
-      const keep = !mirrorFrame && lastMirrored && reflection.target !== null && Math.abs(reflection.height - ask.h) < SAME_H;
+      const keep =
+        !mirrorFrame &&
+        lastMirrored &&
+        reflection.target !== null &&
+        Math.abs(reflection.height - ask.h) < SAME_H;
       if (keep) {
         drawn = true;
         kept = true;
       } else {
-        drawn = reflection.renderAt(ctx, ask.h, level, waterUniforms.uOursReflMatrix.value, 0.02, ask.quads);
+        drawn = reflection.renderAt(
+          ctx,
+          ask.h,
+          level,
+          waterUniforms.uOursReflMatrix.value,
+          0.02,
+          ask.quads,
+        );
       }
     }
   } else {

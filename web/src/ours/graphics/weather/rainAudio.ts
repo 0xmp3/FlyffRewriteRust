@@ -143,7 +143,17 @@ function build(ctx: AudioContext, bus: AudioNode): Graph {
   s3.start(t);
   s4.start(t);
   s5.start(t, 3.11);
-  return { ctx, sources: [s1, s2, s3, s4, s5], hiss, body, drops, wind, whistle, windBand, whistleBand };
+  return {
+    ctx,
+    sources: [s1, s2, s3, s4, s5],
+    hiss,
+    body,
+    drops,
+    wind,
+    whistle,
+    windBand,
+    whistleBand,
+  };
 }
 
 function stop(g: Graph): void {
@@ -185,7 +195,10 @@ export function stepRainAudio(rain: number, wind: number): void {
   // gusts: slow swells from three unrelated periods (no repeat you can hear); the band's centre rises with the gust (a howl)
   const gust = Math.max(
     0.15,
-    0.55 + 0.25 * Math.sin(now * 0.23) + 0.15 * Math.sin(now * 0.61 + 1.3) + 0.1 * Math.sin(now * 1.7 + 0.4),
+    0.55 +
+      0.25 * Math.sin(now * 0.23) +
+      0.15 * Math.sin(now * 0.61 + 1.3) +
+      0.1 * Math.sin(now * 1.7 + 0.4),
   );
   if (w > 0.01) {
     g.windBand.frequency.setTargetAtTime(220 + 420 * gust + 60 * Math.sin(now * 0.37), now, 0.4);
@@ -207,12 +220,21 @@ export function stepRainAudio(rain: number, wind: number): void {
 }
 
 /** Probe. */
-export function rainAudioDebug(): { playing: boolean; wind: boolean; levels: Record<string, number> } {
+export function rainAudioDebug(): {
+  playing: boolean;
+  wind: boolean;
+  levels: Record<string, number>;
+} {
   const r = (x: number): number => Math.round(x * 1000) / 1000;
   return {
     playing: graph !== null,
     wind: last.wind > 0.001,
-    levels: { hiss: r(last.hiss), body: r(last.body), drops: r(last.drops), wind: r(last.wind), whistle: r(last.whistle) },
+    levels: {
+      hiss: r(last.hiss),
+      body: r(last.body),
+      drops: r(last.drops),
+      wind: r(last.wind),
+      whistle: r(last.whistle),
+    },
   };
 }
-

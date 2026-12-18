@@ -115,7 +115,10 @@ let frames = 0;
 function build(): Rain {
   const g = new InstancedBufferGeometry();
   // two triangles: x across, y along
-  g.setAttribute('position', new BufferAttribute(new Float32Array([-0.5, 0, 0.5, 0, 0.5, 1, -0.5, 1]), 2));
+  g.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-0.5, 0, 0.5, 0, 0.5, 1, -0.5, 1]), 2),
+  );
   g.setIndex([0, 1, 2, 0, 2, 3]);
   const seeds = new Float32Array(MAX_STREAKS * 4);
   // a fixed sequence (the same rain every session; no Math.random in a picture we compare)
@@ -205,7 +208,10 @@ export function oursRainPass(ctx: PassContext): void {
     Math.min(1, e.fogColor[2] * 0.8 + e.dif[2] * 0.25 + 0.08),
   );
   // heavier in a storm (the rain channel above 1)
-  const n = Math.min(MAX_STREAKS, Math.round((MAX_STREAKS * Math.min(10, o.rainLevel) * Math.max(1, ch.rain)) / 10));
+  const n = Math.min(
+    MAX_STREAKS,
+    Math.round((MAX_STREAKS * Math.min(10, o.rainLevel) * Math.max(1, ch.rain)) / 10),
+  );
   rain.mesh.geometry.instanceCount = n;
   ctx.device.renderLayer(rain.scene, cam, null, false);
   drawn = n;

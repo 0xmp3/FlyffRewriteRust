@@ -73,7 +73,10 @@ export type CloudMode = keyof typeof MODES;
 const DUSK: readonly [number, number, number] = [1.35, 0.88, 0.72];
 
 /** 0..1: how far a cloud's light leans to DUSK now (the sunset layer's weight, less when the frame light already has colour). */
-export function duskOf(layers: readonly SkyLayer[], dif: readonly [number, number, number]): number {
+export function duskOf(
+  layers: readonly SkyLayer[],
+  dif: readonly [number, number, number],
+): number {
   const sunset = layers.reduce((acc, l) => acc + (l.kind === 'sunset' ? l.weight / 255 : 0), 0);
   const mx = Math.max(dif[0], dif[1], dif[2], 1e-3);
   const sat = (mx - Math.min(dif[0], dif[1], dif[2])) / mx;
@@ -87,7 +90,6 @@ export function duskTint(dif: readonly [number, number, number]): [number, numbe
   const k = duskOf(lastLayers, dif);
   return [1 + (DUSK[0] - 1) * k, 1 + (DUSK[1] - 1) * k, 1 + (DUSK[2] - 1) * k];
 }
-
 
 const VERTEX = /* glsl */ `
 precision highp float;
@@ -388,7 +390,12 @@ class SkyClouds {
         return s;
       };
       this.cloudScene = mk('ours-sky-clouds', CLOUD_FRAGMENT, cloudUniforms, false);
-      this.compositeScene = mk('ours-sky-clouds-composite', COMPOSITE_FRAGMENT, compositeUniforms, true);
+      this.compositeScene = mk(
+        'ours-sky-clouds-composite',
+        COMPOSITE_FRAGMENT,
+        compositeUniforms,
+        true,
+      );
     }
     return { cloud: this.cloudScene, composite: this.compositeScene };
   }

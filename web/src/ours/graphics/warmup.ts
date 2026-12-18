@@ -192,8 +192,14 @@ export function resetWarmup(): void {
 }
 
 /** Probe. */
-export function warmupDebug(): { phase: string; remembered: number; variants: number; materials: number; ms: number; timedOut: boolean } {
+export function warmupDebug(): {
+  phase: string;
+  remembered: number;
+  variants: number;
+  materials: number;
+  ms: number;
+  timedOut: boolean;
+} {
   load();
   return { phase: state.phase, remembered: recipes.size, ...report };
 }
-

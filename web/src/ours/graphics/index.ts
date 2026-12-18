@@ -91,8 +91,18 @@ export function installOursGraphics(ctx: ClientContext): void {
           sharpText: sharpTextDebug(),
           metal: metalDebug(),
           view: viewDebug(),
-          weather: { ...weatherDebug(), source: sourceDebug(), lightning: lightningDebug(), thunder: thunderDebug(), sound: rainAudioDebug() },
-          rain: { ...rainDebug(), wet: Math.round(oursWetness() * 1000) / 1000, puddles: puddleDebug() },
+          weather: {
+            ...weatherDebug(),
+            source: sourceDebug(),
+            lightning: lightningDebug(),
+            thunder: thunderDebug(),
+            sound: rainAudioDebug(),
+          },
+          rain: {
+            ...rainDebug(),
+            wet: Math.round(oursWetness() * 1000) / 1000,
+            puddles: puddleDebug(),
+          },
           water: waterDebug(),
           clouds: cloudsDebug(),
           nightSky: nightSkyDebug(),
@@ -116,15 +126,27 @@ export function installOursGraphics(ctx: ClientContext): void {
         },
         /** The Upgrades tab: selects a category (when given) and lists what the open page shows (null when the window is closed). */
         tab: (category?: string) => {
-          if (category !== undefined && !setUpgradesCategory(category)) return { error: `unknown category ${category}` };
+          if (category !== undefined && !setUpgradesCategory(category))
+            return { error: `unknown category ${category}` };
           const page = upgradesPage();
           if (!page) return { category: upgradesCategory(), open: false };
           return {
             category: upgradesCategory(),
             open: true,
-            radios: page.header.radios.map((b) => ({ text: b.getTitle(), checked: b.getCheck() === 1, enabled: b.isWindowEnabled() })),
-            buttons: page.header.buttons.map((b) => ({ text: b.getTitle(), visible: b.isVisible() })),
-            rows: page.built.map((b) => ({ id: b.row.id.replace('ours.graphics.', ''), kind: b.row.kind, group: b.row.groupTitle })),
+            radios: page.header.radios.map((b) => ({
+              text: b.getTitle(),
+              checked: b.getCheck() === 1,
+              enabled: b.isWindowEnabled(),
+            })),
+            buttons: page.header.buttons.map((b) => ({
+              text: b.getTitle(),
+              visible: b.isVisible(),
+            })),
+            rows: page.built.map((b) => ({
+              id: b.row.id.replace('ours.graphics.', ''),
+              kind: b.row.kind,
+              group: b.row.groupTitle,
+            })),
             contentHeight: page.contentHeight,
             scroll: page.scrollOffset,
           };
@@ -197,7 +219,8 @@ export function installOursGraphics(ctx: ClientContext): void {
         pointModels: (grep?: string) => pointModels(grep),
         pointTune: (radius?: number, boost?: number) => pointTune(radius, boost),
         softTune: (mul: number) => softTune(mul),
-        cloudTune: (cover?: number, dens?: number, sigma?: number, light?: number) => cloudTune(cover, dens, sigma, light),
+        cloudTune: (cover?: number, dens?: number, sigma?: number, light?: number) =>
+          cloudTune(cover, dens, sigma, light),
         auroraTune: (strength?: number, hue?: number) => auroraTune(strength, hue),
         cameraTrace: (frames?: number) => cameraTrace(frames),
         richTune: (white?: number, sat?: number) => richTune(white, sat),
@@ -218,8 +241,12 @@ export function installOursGraphics(ctx: ClientContext): void {
         },
         /** Force a weather preset (clear, overcast, rain, storm, snow; `null` = the game's weather again); `snap` skips the easing. */
         weather: (p: WeatherPreset | null, snap?: boolean) => forceWeather(p, snap),
-        metalTune: (spec?: number | null, sheen?: number | null, mask?: boolean | null, floor?: number | null) =>
-          metalTune(spec, sheen, mask, floor),
+        metalTune: (
+          spec?: number | null,
+          sheen?: number | null,
+          mask?: boolean | null,
+          floor?: number | null,
+        ) => metalTune(spec, sheen, mask, floor),
         /** Debug: draw only these three.js layers into our shadow map (`null` = normal). */
         sunLayers: (l: number[] | null) => {
           setSunDebugLayers(l);

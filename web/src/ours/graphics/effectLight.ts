@@ -113,7 +113,14 @@ void main() { o = texture(uTex, gl_FragCoord.xy / ${SAMPLE.toFixed(1)}); }`,
   // of each effect, a hitch as combat starts): copied into a pixel buffer now, fetched once the GPU is past it, a frame or two later.
   // The target can be drawn again at once (the copy is already queued)
   pending.add(key);
-  r.readRenderTargetPixelsAsync(sampler.rt, 0, 0, SAMPLE, SAMPLE, new Uint8Array(SAMPLE * SAMPLE * 4))
+  r.readRenderTargetPixelsAsync(
+    sampler.rt,
+    0,
+    0,
+    SAMPLE,
+    SAMPLE,
+    new Uint8Array(SAMPLE * SAMPLE * 4),
+  )
     .then((px) => {
       done(colourOf(px as Uint8Array));
     })
@@ -383,7 +390,10 @@ export function effectLights(camera: Vector3): FrameLight[] {
     if (near > GROUP_BUDGET) k *= GROUP_BUDGET / near;
     // gone smoothly by RANGE metres from the camera, in a circle (review batch 3: a square box with a hard cut; the box test above
     // stays as the cheap first cull)
-    const u = Math.min(1, Math.max(0, (Math.hypot(cx - camera.x, cz - camera.z) - (RANGE - FADE)) / FADE));
+    const u = Math.min(
+      1,
+      Math.max(0, (Math.hypot(cx - camera.x, cz - camera.z) - (RANGE - FADE)) / FADE),
+    );
     k *= 1 - u * u * (3 - 2 * u);
     if (k <= 0) return;
     const peak = Math.max(c.r, c.g, c.b) || 1;

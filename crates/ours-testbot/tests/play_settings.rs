@@ -59,7 +59,15 @@ fn without_settings_the_server_is_upstream_as_is() {
     let (status, doc) = get_json(s.addr(), "/admin/api/ours/play-settings").unwrap();
     assert_eq!(status, 200, "{doc}");
     assert_eq!(doc["settings"], json!({}));
-    assert_eq!(doc["restart_available"], false, "no launcher in a test");
+    // The test server runs in this process, so it sees this process's supervisor: none on a developer's PC, systemd
+    // on a Linux CI runner (`INVOCATION_ID`). Same variables as upstream's `detect_supervisor`.
+    let supervised = ["NOTIFY_SOCKET", "INVOCATION_ID", "OURS_LAUNCHER"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()));
+    assert_eq!(
+        doc["restart_available"], supervised,
+        "restart offered only under a supervisor"
+    );
     // The value without the page: upstream's own (upstream's config route reports `default: null` for it).
     assert_eq!(doc["base"]["features.no_quake"], true, "{doc}");
     assert_eq!(s.shutdown(), 0);
