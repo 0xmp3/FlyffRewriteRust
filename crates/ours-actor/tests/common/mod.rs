@@ -5,6 +5,7 @@
 
 pub mod batch;
 pub mod guild;
+pub mod siege;
 
 use ours_actor::Failure;
 use ours_testkit::{TestServer, TestServerOptions};
