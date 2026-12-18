@@ -38,7 +38,10 @@ mod progress;
 
 pub use entry::{PortalOutcome, on_portal};
 pub(crate) use leave::admin_close;
-pub use leave::{go_out, go_out_worlds, on_logout, on_party_left, on_replace, process};
+// ours: `on_party_deleted` (B123)
+pub use leave::{
+    go_out, go_out_worlds, on_logout, on_party_deleted, on_party_left, on_replace, process,
+};
 pub use progress::on_npc_killed;
 
 use crate::event::hooks::WorldNotes;
