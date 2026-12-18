@@ -19,6 +19,7 @@ pub mod combat;
 pub mod friends;
 pub mod gm;
 pub mod guild;
+pub mod instance;
 pub mod items;
 pub mod lord;
 pub mod mail;
@@ -88,6 +89,7 @@ pub fn register_all(r: &mut Registry) {
     vendor::register(r);
     gm::register(r);
     guild::register(r);
+    instance::register(r);
     lord::register(r);
     movement::register(r);
     travel::register(r);
