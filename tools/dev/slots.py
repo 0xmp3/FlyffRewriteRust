@@ -6,14 +6,23 @@ session makes up a name of its own, and warms new ones once, up front.
 
 Usage (from the main checkout or any slot):
     python -I tools/dev/slots.py status                      # every slot: taken by which branch, prebuilt, free disk
-    python -I tools/dev/slots.py add <branch> [--base REF]   # fetch, take the first free slot, make the branch there
+    python -I tools/dev/slots.py add <branch> [--base REF] [--holder NAME] [--role author|review-lead]
+                                                             # fetch, take the first free slot, make the branch there,
+                                                             # mark the slot as this session's (.slot-owner)
+    python -I tools/dev/slots.py claim <N> [--holder NAME] [--role author|review-lead] [--force]
+                                                             # mark (or renew) a slot as this session's
     python -I tools/dev/slots.py prebuild [N ...]            # warm free slots never built (or the given ones)
-    python -I tools/dev/slots.py remove <N> [--delete-branch] [--force]  # after the merge: folder goes, name stays
+    python -I tools/dev/slots.py remove <N> [--delete-branch] [--force] [--release-lead]
+                                                             # after the merge: folder goes, name stays
 
 `add` exit codes: 0 = done (prints the path on the last line), 1 = an error (e.g. the branch exists already),
 2 = every slot is taken, 3 = too little free disk. On 2 or 3 a session does NOT make up `slot-<N+1>` and does not
 poll: it asks the user (wait, free a slot, or raise the limit). `--self-test` checks the helpers, then runs the
 commands against a throwaway repository (parallel `add` races included).
+
+Slot owners (#65): `remove` refuses a slot another running session holds (exit 4, the holder named), needs `--force`
+for one whose holder has ended, and never removes a slot marked `review-lead` unless the lead itself releases it
+(`--release-lead`). A slot without a marker (made before #65) is removed as before. Remove only the slot you took.
 """
 
 import argparse
@@ -34,10 +43,12 @@ if os.name == "nt":
 else:
     import fcntl
 
-# How many slots, and the free disk a new one needs (#42, 2026-12-18). A slot's target/ grows to ~10-20 GB with
-# the data tests; 8 live slots fit the PC's disk many times over. The CPU is the real limit: every cargo build
-# uses all cores, and several sessions building at once slow each other down (README, "How many slots").
-MAX_SLOTS = 8
+# How many slots, and the free disk a new one needs (#42, 2026-12-18; 8 -> 16 on 2026-12-19, #65: parallel and
+# nested sessions ran out of slots). A slot's target/ grows to ~10-20 GB with the data tests; on 2026-12-19 all
+# worktrees together used 15.2 GB with 416 GB free, and MIN_FREE_GB still stops a new slot on a full drive. The CPU
+# is the real limit: every cargo build uses all cores, and several sessions building at once slow each other down
+# (README, "How many slots").
+MAX_SLOTS = 16
 MIN_FREE_GB = 50
 
 EXIT_ERROR = 1
@@ -327,6 +338,217 @@ def branch_exists(main, branch):
     return git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=main, check=False).returncode == 0
 
 
+# ------------------------------------------------------------------ slot owners (#65)
+# Who holds a slot. `add` writes OWNER_FILE into the slot (git-ignored): the holder's name and role, the pid of the
+# session's own long-lived process (the nearest `claude` ancestor: a session's shell and this script come and go per
+# command), that process's start time (so a reused pid does not count as the holder) and timestamps. `remove` reads
+# it: a slot held by another running session is refused, a dead holder's slot needs --force, and a slot marked
+# `review-lead` is never removed by anyone but the lead itself (`--release-lead`), --force or not. On 2026-12-18 an
+# author session removed the lead's slot after promising not to; a rule in prose was not enough (#65).
+OWNER_FILE = ".slot-owner"
+LEAD = "review-lead"
+ROLES = ("author", LEAD)
+# Tests, or a session run outside Claude: the pid that holds the slot ("none" = no pid; liveness by timestamp).
+SESSION_PID_ENV = "SLOTS_SESSION_PID"
+SESSION_EXES = {"claude.exe", "claude"}
+# A marker without a pid (no `claude` ancestor found) counts as live this long after it was written or renewed.
+PIDLESS_HOURS = 12
+EXIT_HELD = 4
+
+
+def process_table():
+    """{pid: (parent pid, executable name)} of every process, or {} where it cannot be read."""
+    table = {}
+    if os.name == "nt":
+        import ctypes
+        import ctypes.wintypes as w
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("th32ProcessID", w.DWORD),
+                        ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", w.DWORD), ("cntThreads", w.DWORD),
+                        ("th32ParentProcessID", w.DWORD), ("pcPriClassBase", ctypes.c_long), ("dwFlags", w.DWORD),
+                        ("szExeFile", ctypes.c_wchar * 260)]
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateToolhelp32Snapshot.restype = w.HANDLE
+        snap = k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+        if not snap or snap == w.HANDLE(-1).value:
+            return table
+        try:
+            e = Entry()
+            e.dwSize = ctypes.sizeof(Entry)
+            ok = k.Process32FirstW(snap, ctypes.byref(e))
+            while ok:
+                table[e.th32ProcessID] = (e.th32ParentProcessID, e.szExeFile)
+                ok = k.Process32NextW(snap, ctypes.byref(e))
+        finally:
+            k.CloseHandle(snap)
+        return table
+    with contextlib.suppress(OSError):
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            with contextlib.suppress(OSError, ValueError, IndexError):
+                with open(f"/proc/{d}/stat", encoding="utf-8", errors="replace") as f:
+                    stat = f.read()
+                name = stat[stat.index("(") + 1:stat.rindex(")")]
+                table[int(d)] = (int(stat[stat.rindex(")") + 2:].split()[1]), name)
+    return table
+
+
+def process_started(pid):
+    """(running, start time or None). Start time: an opaque number that differs when the pid is reused."""
+    if not pid or pid <= 0:
+        return False, None
+    if os.name == "nt":
+        import ctypes
+        import ctypes.wintypes as w
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.OpenProcess.restype = w.HANDLE
+        h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            # 5 = access denied: it exists (another user's or an elevated process); anything else: gone
+            return ctypes.get_last_error() == 5, None
+        try:
+            code = w.DWORD()
+            if k.GetExitCodeProcess(h, ctypes.byref(code)) and code.value != 259:  # STILL_ACTIVE
+                return False, None
+            c, x, kt, u = w.FILETIME(), w.FILETIME(), w.FILETIME(), w.FILETIME()
+            if k.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(x), ctypes.byref(kt), ctypes.byref(u)):
+                return True, (c.dwHighDateTime << 32) | c.dwLowDateTime
+            return True, None
+        finally:
+            k.CloseHandle(h)
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as f:
+            stat = f.read()
+        return True, int(stat[stat.rindex(")") + 2:].split()[19])  # field 22: starttime
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False, None
+    except PermissionError:
+        return True, None
+    except OSError:
+        return False, None
+    return True, None
+
+
+def session_pid():
+    """The pid of this session's own long-lived process: SLOTS_SESSION_PID if set, else the nearest `claude`
+    ancestor of this process, else None."""
+    env = os.environ.get(SESSION_PID_ENV)
+    if env is not None:
+        return None if env.strip().lower() in ("", "none") else int(env)
+    table = process_table()
+    pid, seen = os.getpid(), set()
+    while pid in table and pid not in seen:
+        seen.add(pid)
+        parent, name = table[pid]
+        if pid != os.getpid() and name.lower() in SESSION_EXES:
+            return pid
+        pid = parent
+    return None
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def owner_path(slot_path):
+    return os.path.join(slot_path, OWNER_FILE)
+
+
+def read_owner(slot_path):
+    """The slot's marker, None when it has none. An unreadable marker still counts as held (by an unknown,
+    ended holder): it needs --force, and --force never passes one that mentions the lead."""
+    try:
+        with open(owner_path(slot_path), encoding="utf-8") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raw = str(e)
+    try:
+        m = json.loads(raw)
+        if isinstance(m, dict) and isinstance(m.get("holder"), str):
+            return m
+    except ValueError:
+        pass
+    return {"holder": "(unreadable marker)", "role": LEAD if LEAD in raw else "author", "pid": None,
+            "started": None, "renewed": None}
+
+
+def write_owner(slot_path, holder, role, pid, branch):
+    old = read_owner(slot_path) or {}
+    running, started = process_started(pid) if pid else (False, None)
+    m = {"holder": holder, "role": role, "pid": pid, "started": started if running else None, "branch": branch,
+         "since": old.get("since") if old.get("pid") == pid and old.get("since") else now_iso(),
+         "renewed": now_iso()}
+    tmp = owner_path(slot_path) + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        json.dump(m, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, owner_path(slot_path))
+    return m
+
+
+def holder_alive(m, now=None):
+    """A marker with a pid: alive while that process runs (and is the same process: start time). Without a pid:
+    alive for PIDLESS_HOURS after it was written or last renewed (`claim`)."""
+    if m.get("pid"):
+        running, started = process_started(m["pid"])
+        return running and (m.get("started") is None or started is None or started == m["started"])
+    try:
+        renewed = datetime.datetime.fromisoformat(m.get("renewed") or "")
+    except (TypeError, ValueError):
+        return False
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return now - renewed < datetime.timedelta(hours=PIDLESS_HOURS)
+
+
+def is_mine(m, holder=None):
+    """Whether the caller holds the slot: the same session process; for a marker without a pid, the same holder
+    name (`--holder`)."""
+    if m.get("pid"):
+        me = session_pid()
+        return me == m["pid"] and holder_alive(m)
+    return holder is not None and holder == m.get("holder")
+
+
+def describe(m):
+    alive = holder_alive(m)
+    pid = f"pid {m['pid']} {'running' if alive else 'ended'}" if m.get("pid") else \
+        f"no pid, {'renewed recently' if alive else 'not renewed for ' + str(PIDLESS_HOURS) + ' h'}"
+    return f"{m.get('holder')} ({m.get('role') or 'author'}, {pid}, since {m.get('since') or '?'})"
+
+
+def owner_refusal(m, *, holder=None, force=False, release_lead=False):
+    """Why the caller may not remove (or take over) a slot with this marker, or None when it may."""
+    if m is None:
+        return None  # older slots, no marker: today's behaviour
+    mine = is_mine(m, holder)
+    if m.get("role") == LEAD:
+        if mine and release_lead:
+            return None
+        if mine:
+            return (f"this is your own review-lead slot ({describe(m)}): release it with --release-lead")
+        return (f"this is the review lead's slot ({describe(m)}): no other session removes it, not even with "
+                f"--force. Only the lead releases it (`remove N --release-lead` from its own session); if the lead "
+                f"is gone for good, the user deletes {OWNER_FILE} in the slot by hand.")
+    if mine:
+        return None
+    if holder_alive(m):
+        return (f"held by a running session: {describe(m)}. Remove only the slot you took yourself; "
+                f"ask the user if this one must go.")
+    if not force:
+        return (f"held by {describe(m)}, whose session has ended. --force removes it (check first that its "
+                f"branch is pushed or merged).")
+    return None
+
+
 # ------------------------------------------------------------------ commands
 def cmd_status(_args):
     main = main_checkout()
@@ -339,7 +561,11 @@ def cmd_status(_args):
         warm = f"prebuilt {pre['date']} ({pre['seconds']} s)" if pre else ""
         who = r["branch"] or ""
         flag = "  OVER THE LIMIT" if r["over_limit"] else ""
+        m = read_owner(r["path"]) if r["state"] in ("taken", "leftover") else None
+        holder = f"held by {describe(m)}" if m else ("no owner marker" if r["state"] == "taken" else "")
         print(f"  {r['name']:<8} {r['state']:<9} {who:<40} {warm}{flag}")
+        if holder:
+            print(f"           {holder}")
     free = first_free(rows)
     print(f"next: {free['name'] if free else 'none free: ask the user (never make up slot-N+1)'}")
 
@@ -382,9 +608,42 @@ def cmd_add(args):
         with slots_lock(wt):
             remove_slot(main, slot["path"])
         sys.exit(f"could not create branch {args.branch} in {slot['name']} (slot given back):\n{r.stderr.strip()}")
+    m = write_owner(slot["path"], args.holder or args.branch, args.role, session_pid(), args.branch)
+    if not m["pid"]:
+        print(f"note: no session process found (no `claude` ancestor, {SESSION_PID_ENV} unset): the slot counts as "
+              f"held for {PIDLESS_HOURS} h; renew it with `claim {slot['n']} --holder {m['holder']}`")
     if slot["name"] not in load_records(wt):
         print(f"note: {slot['name']} was never prebuilt here: its first build is slow once (~5-7 min)")
     print(slot["path"])
+
+
+def cmd_claim(args):
+    """Mark a slot as this session's, or renew its marker: the lead marking the slot it runs from, a session
+    whose slot predates #65, or a holder without a pid renewing. Another session's marker is not taken over while
+    its holder runs; an ended holder's only with --force; a review lead's only by a new review lead (--role
+    review-lead --force)."""
+    main = main_checkout()
+    wt = worktrees_dir(main)
+    r = next((r for r in scan(main, wt) if r["n"] == args.slot), None)
+    if not r or r["state"] != "taken":
+        sys.exit(f"slot-{args.slot} is not a worktree in use (`status`): only a taken slot can be claimed")
+    with slots_lock(wt):
+        m = read_owner(r["path"])
+        if m and not is_mine(m, args.holder):
+            if m.get("role") == LEAD and not (args.role == LEAD and args.force and not holder_alive(m)):
+                print(f"refused: slot-{args.slot} is the review lead's slot ({describe(m)}). Only a new review "
+                      f"lead takes over an ended lead's slot (--role {LEAD} --force).", file=sys.stderr)
+                sys.exit(EXIT_HELD)
+            if m.get("role") != LEAD and holder_alive(m):
+                print(f"refused: slot-{args.slot} is held by a running session: {describe(m)}", file=sys.stderr)
+                sys.exit(EXIT_HELD)
+            if m.get("role") != LEAD and not args.force:
+                print(f"refused: slot-{args.slot} is held by {describe(m)}, whose session has ended: --force takes "
+                      f"it over", file=sys.stderr)
+                sys.exit(EXIT_HELD)
+        holder = args.holder or (m["holder"] if m and is_mine(m, args.holder) else r["branch"])
+        m = write_owner(r["path"], holder, args.role, session_pid(), r["branch"])
+    print(f"slot-{args.slot} held by {describe(m)}")
 
 
 def cmd_prebuild(args):
@@ -466,8 +725,16 @@ def cmd_remove(args):
         sys.exit(f"slot-{args.slot} is not in use")
     if (norm(os.getcwd()) + os.sep).startswith(norm(r["path"]) + os.sep):
         sys.exit("run this from outside the slot (the main checkout): a shell inside it holds the folder")
+    # #65: who holds it. Checked before anything is touched; a slot without a marker (older slots) goes as before
+    m = read_owner(r["path"]) if r["state"] in ("taken", "leftover") else None
+    why = owner_refusal(m, holder=getattr(args, "holder", None), force=args.force,
+                        release_lead=getattr(args, "release_lead", False))
+    if why:
+        print(f"refused: {r['name']} ({r['branch'] or r['state']}) is not removed: {why}", file=sys.stderr)
+        sys.exit(EXIT_HELD)
     if r["state"] == "taken":
-        dirty = git("status", "--porcelain", cwd=r["path"]).stdout.strip()
+        dirty = "\n".join(line for line in git("status", "--porcelain", cwd=r["path"]).stdout.splitlines()
+                          if line[3:].strip('"') not in (OWNER_FILE, OWNER_FILE + ".tmp")).strip()
         if dirty and not args.force:
             sys.exit(f"{r['name']} has uncommitted changes (--force throws them away):\n{dirty}")
     # the branch does not depend on the folder: whatever happens to the folder, the branch is still deleted (#63).
@@ -560,7 +827,22 @@ def self_test_repo():
     tmp = tempfile.mkdtemp(prefix="slots-test-")
     main = os.path.join(tmp, "main")
     wt = os.path.join(tmp, "worktrees")
-    env = dict(os.environ, **{MAIN_ENV: main})
+    # every command below runs as one session (this process), unless a case says otherwise (run_as)
+    env = dict(os.environ, **{MAIN_ENV: main, SESSION_PID_ENV: str(os.getpid())})
+
+    def run_as(pid, *args):
+        """The script as another session (pid: its session process) would run it."""
+        r = subprocess.run([sys.executable, "-I", me, *args], cwd=tmp, env=dict(env, **{SESSION_PID_ENV: str(pid)}),
+                           text=True, capture_output=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def sleeper():
+        """A stand-in for another session's process: alive until killed."""
+        return subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(600)"])
+
+    def end(p):
+        p.kill()
+        p.wait()
 
     def g(*args, cwd=main):
         return git("-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
@@ -591,10 +873,13 @@ def self_test_repo():
         g("commit", "-q", "-m", "first")
         # the slot limit for this test: 3 (the script reads MAX_SLOTS from its own file, so pass it through a copy)
         src = io.open(me, encoding="utf-8").read()
-        assert "\nMAX_SLOTS = 8\n" in src
+        limit = re.compile(r"\nMAX_SLOTS = \d+\n")
+        assert len(limit.findall(src)) == 1, limit.findall(src)
         me = os.path.join(tmp, "slots3.py")
-        io.open(me, "w", encoding="utf-8", newline="").write(src.replace("\nMAX_SLOTS = 8\n", "\nMAX_SLOTS = 3\n"))
+        io.open(me, "w", encoding="utf-8", newline="").write(limit.sub("\nMAX_SLOTS = 3\n", src))
         os.environ[MAIN_ENV] = main  # scan() below runs in this process
+        old_pid_env = os.environ.get(SESSION_PID_ENV)
+        os.environ[SESSION_PID_ENV] = str(os.getpid())  # and so does cmd_remove through call()
         try:
             # F1: three sessions race for the slots at once: all three get one, no branch left over
             res = parallel(["add", "r/1", "--base", "base"], ["add", "r/2", "--base", "base"],
@@ -701,12 +986,146 @@ def self_test_repo():
             assert code == 1 and "could not remove" in out and "still held" not in out, (code, out)
             assert os.listdir(held), held
             run("remove", os.path.basename(held)[5:], "--force", "--delete-branch")
+            self_test_owners(run, run_as, sleeper, end, state, branches, wt)
         finally:
             os.environ.pop(MAIN_ENV, None)
+            if old_pid_env is None:
+                os.environ.pop(SESSION_PID_ENV, None)
+            else:
+                os.environ[SESSION_PID_ENV] = old_pid_env
     finally:
         with contextlib.suppress(OSError):
             shutil.rmtree(tmp, onexc=lambda f, p, e: (os.chmod(p, 0o700), f(p))) if sys.version_info >= (3, 12) \
                 else shutil.rmtree(tmp, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
+
+
+def self_test_owner_helpers():
+    """#65: liveness and refusals on markers made by hand."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+    hours = datetime.timedelta(hours=PIDLESS_HOURS)
+    # without a pid: alive while renewed recently
+    assert holder_alive({"pid": None, "renewed": now.isoformat()})
+    assert not holder_alive({"pid": None, "renewed": (now - hours - hours / 10).isoformat()})
+    assert not holder_alive({"pid": None, "renewed": None})
+    # with a pid: alive while that very process runs; a reused pid (another start time) is not the holder
+    running, started = process_started(os.getpid())
+    assert running, "this process does not look alive"
+    assert holder_alive({"pid": os.getpid(), "started": started})
+    if started is not None:
+        assert not holder_alive({"pid": os.getpid(), "started": started + 1})
+    p = subprocess.Popen([sys.executable, "-I", "-c", "pass"])
+    p.wait()
+    assert not process_started(p.pid)[0] or p.pid == os.getpid(), "an ended process looks alive"
+    # the session pid comes from SLOTS_SESSION_PID when set ("none": no pid)
+    old = os.environ.get(SESSION_PID_ENV)
+    try:
+        os.environ[SESSION_PID_ENV] = "1234"
+        assert session_pid() == 1234
+        os.environ[SESSION_PID_ENV] = "none"
+        assert session_pid() is None
+    finally:
+        os.environ.pop(SESSION_PID_ENV, None) if old is None else os.environ.__setitem__(SESSION_PID_ENV, old)
+    # an unreadable marker still holds the slot: --force for an ordinary one, never for one naming the lead
+    tmp = tempfile.mkdtemp(prefix="slots-owner-")
+    try:
+        with open(owner_path(tmp), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        m = read_owner(tmp)
+        assert m["role"] == "author" and owner_refusal(m) and owner_refusal(m, force=True) is None, m
+        with open(owner_path(tmp), "w", encoding="utf-8") as f:
+            f.write('{"role": "review-lead", broken')
+        m = read_owner(tmp)
+        assert m["role"] == LEAD and owner_refusal(m, force=True, release_lead=True), m
+        assert read_owner(os.path.join(tmp, "nowhere")) is None
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def self_test_owners(run, run_as, sleeper, end, state, branches, wt):
+    """#65 against the throwaway repository: who may remove (or claim) a slot."""
+    def slot_of(out):
+        path = out.strip().splitlines()[-1]
+        return path, os.path.basename(path)[5:]
+
+    for name in list(state()):  # start with no slot in use
+        run("remove", name[5:], "--force")
+    assert state() == {}, state()
+    other, lead, bystander = sleeper(), sleeper(), sleeper()
+    try:
+        # `add` writes the marker: holder, role, the session's pid and its start time
+        code, out = run_as(other.pid, "add", "o/1", "--base", "base", "--holder", "author-of-o1")
+        assert code == 0, (code, out)
+        path, n = slot_of(out)
+        m = read_owner(path)
+        assert (m["holder"], m["role"], m["pid"], m["branch"]) == ("author-of-o1", "author", other.pid, "o/1"), m
+        assert m["started"] is not None or os.name != "nt", m
+        # `status` names the holder
+        code, out = run("status")
+        assert code == 0 and f"held by author-of-o1 (author, pid {other.pid} running" in out, out
+        # a running holder: refused for another session, --force or not; the holder is named, nothing is touched
+        for extra in ([], ["--force"]):
+            code, out = run("remove", n, "--delete-branch", *extra)
+            assert code == EXIT_HELD and "author-of-o1" in out and "running" in out, (extra, code, out)
+            assert state()[f"slot-{n}"] == ("taken", "o/1") and "o/1" in branches(), state()
+        code, out = run("claim", n, "--force")
+        assert code == EXIT_HELD and "running" in out, (code, out)
+        # the holder removes its own slot (its marker is not "uncommitted work": no --force needed)
+        code, out = run_as(other.pid, "remove", n, "--delete-branch")
+        assert code == 0 and f"slot-{n}" not in state() and "o/1" not in branches(), (code, out)
+        # an ended holder: refused without --force, removed with it
+        code, out = run_as(other.pid, "add", "o/2", "--base", "base")
+        path, n = slot_of(out)
+        end(other)
+        code, out = run("remove", n, "--delete-branch")
+        assert code == EXIT_HELD and "ended" in out and "--force" in out, (code, out)
+        assert state()[f"slot-{n}"] == ("taken", "o/2"), state()
+        code, out = run("remove", n, "--force", "--delete-branch")
+        assert code == 0 and f"slot-{n}" not in state() and "o/2" not in branches(), (code, out)
+        # the review lead's slot: refused for every other session, running or ended, whatever the flags
+        code, out = run_as(lead.pid, "add", "l/1", "--base", "base", "--holder", "lead", "--role", LEAD)
+        assert code == 0, (code, out)
+        path, n = slot_of(out)
+        for extra in ([], ["--force"], ["--release-lead"], ["--force", "--release-lead"]):
+            code, out = run("remove", n, *extra)
+            assert code == EXIT_HELD and "review lead's slot" in out, (extra, code, out)
+        # the lead itself: only with --release-lead
+        code, out = run_as(lead.pid, "remove", n)
+        assert code == EXIT_HELD and "--release-lead" in out, (code, out)
+        end(lead)
+        for extra in ([], ["--force"], ["--force", "--release-lead"]):
+            code, out = run("remove", n, *extra)
+            assert code == EXIT_HELD and "review lead's slot" in out, (extra, code, out)
+        assert state()[f"slot-{n}"] == ("taken", "l/1"), state()
+        # an ended lead's slot: not taken over as an author, nor by a lead without --force; a new lead with it
+        for extra in (["--force"], ["--role", LEAD]):
+            code, out = run("claim", n, *extra)
+            assert code == EXIT_HELD and "review lead's slot" in out, (extra, code, out)
+        code, out = run("claim", n, "--role", LEAD, "--force", "--holder", "lead-2")
+        assert code == 0 and "lead-2" in out, (code, out)
+        code, out = run("remove", n, "--release-lead", "--delete-branch")
+        assert code == 0 and f"slot-{n}" not in state(), (code, out)
+        # a slot without a marker (made before #65): today's behaviour, also for another session
+        code, out = run("add", "o/3", "--base", "base")
+        path, n = slot_of(out)
+        os.remove(owner_path(path))
+        code, out = run("status")
+        assert "no owner marker" in out, out
+        code, out = run_as(bystander.pid, "remove", n, "--delete-branch")
+        assert code == 0 and f"slot-{n}" not in state(), (code, out)
+        # a marker without a pid (no session process found): held while renewed, released by its holder name
+        code, out = run_as("none", "add", "o/4", "--base", "base", "--holder", "human")
+        assert code == 0 and "no session process found" in out, (code, out)
+        path, n = slot_of(out)
+        code, out = run("remove", n)
+        assert code == EXIT_HELD and "renewed recently" in out, (code, out)
+        code, out = run_as("none", "claim", n, "--holder", "human")
+        assert code == 0 and "human" in out, (code, out)
+        code, out = run_as("none", "remove", n, "--holder", "human", "--delete-branch")
+        assert code == 0 and f"slot-{n}" not in state(), (code, out)
+    finally:
+        for p in (other, lead, bystander):
+            if p.poll() is None:
+                end(p)
 
 
 def self_test_retry_lock():
@@ -776,6 +1195,7 @@ def self_test_retry_lock():
 
 def self_test():
     self_test_helpers()
+    self_test_owner_helpers()
     self_test_retry_lock()
     self_test_repo()
     print("slots self-test: ok")
@@ -791,7 +1211,15 @@ def main():
     a = sub.add_parser("add")
     a.add_argument("branch")
     a.add_argument("--base", default="origin/vs19-base")
+    a.add_argument("--holder", help="who holds the slot (default: the branch name)")
+    a.add_argument("--role", choices=ROLES, default="author")
     a.set_defaults(fn=cmd_add)
+    c = sub.add_parser("claim")
+    c.add_argument("slot", type=int)
+    c.add_argument("--holder", help="who holds the slot (default: the current holder if it is you, else the branch)")
+    c.add_argument("--role", choices=ROLES, default="author")
+    c.add_argument("--force", action="store_true", help="take over a slot whose holder's session has ended")
+    c.set_defaults(fn=cmd_claim)
     p = sub.add_parser("prebuild")
     p.add_argument("slots", nargs="*", type=int, help="slot numbers (default: every free slot never prebuilt)")
     p.add_argument("--base", default="origin/vs19-base")
@@ -800,7 +1228,12 @@ def main():
     r.add_argument("slot", type=int)
     r.add_argument("--delete-branch", action="store_true",
                    help="also delete the slot's local branch, if merged or on a remote (else it is kept, exit 1)")
-    r.add_argument("--force", action="store_true", help="remove even with uncommitted changes")
+    r.add_argument("--force", action="store_true",
+                   help="remove even with uncommitted changes, or a slot whose holder's session has ended (never a "
+                        "running holder's, never the review lead's)")
+    r.add_argument("--release-lead", action="store_true",
+                   help="the review lead releasing its own slot (only from the lead's own session)")
+    r.add_argument("--holder", help="your holder name, for a marker without a pid (see `status`)")
     r.set_defaults(fn=cmd_remove)
     args = ap.parse_args()
     args.fn(args)

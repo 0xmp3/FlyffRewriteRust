@@ -27,7 +27,17 @@ The user opens a session and says to be the review lead. Then the lead:
 1. `python -I tools/ci/pr_watch.py --status`: one line per open PR. A review **IN FLIGHT** from an earlier
    lead has no one working on it any more: start it again (step 2 of the loop, without a second
    "Reviewing" comment if the sha is the same).
-2. Starts the loop.
+2. Makes sure no other session can pull the watcher's script away (#65: on 2026-12-18 an author session
+   ran `slots.py remove 5` on the lead's slot, and the watcher died with `can't open file`). Either:
+   - **run the watcher from a copy outside the worktrees** (the usual way since then): copy
+     `tools/ci/pr_watch.py` to a folder of its own (not under `worktrees\`) and start that copy; or
+   - **mark the slot it runs from as the lead's**, from that session:
+     `python -I tools/dev/slots.py claim <N> --role review-lead --holder review-lead` (or `add <branch>
+     --role review-lead`). `slots.py remove` then refuses that slot to every other session, `--force` or
+     not. The lead releases it itself, from its own session: `remove <N> --release-lead`. If the lead
+     session is gone for good, a new lead takes the slot over with `claim <N> --role review-lead --force`,
+     or the user deletes the slot's `.slot-owner` by hand.
+3. Starts the loop.
 
 ## The loop
 
