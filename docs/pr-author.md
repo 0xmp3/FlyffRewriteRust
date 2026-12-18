@@ -100,6 +100,15 @@ Exit 2 means `gh` failed 5 times in a row. Check `gh auth status` and the networ
      never inside the slot it removes. If the main checkout has no `tools/dev/slots.py` yet, run the slot's
      copy by its path. It deletes the local branch only (once merged or pushed); the remote branch stays. Update `HANDOFF.md` if the task
      needs it, then report: PR, merge commit, follow-ups.
+     **The session's own working directory must leave the slot first** (#63). A `cd` only moves the shell:
+     the Claude desktop app itself still holds the slot folder as the session's working directory once the
+     session worked there. Move the session back to the main checkout first (in the desktop app:
+     `mcp__ccd_directory__change_directory` with the main checkout's path; it takes effect when the turn
+     ends, so run `remove` in the next turn). If a process still holds the folder, Windows refuses to delete
+     it (**`WinError 32`**, "being used by another process"): `remove` then prints `note: the worktree is
+     removed, but its empty folder ... is still held` and exits 0. That is not a failure: the worktree is
+     unregistered and the branch is deleted; only the empty folder stays (`status` shows it as `leftover`),
+     and the next `add` or `remove` deletes it once nothing holds it. Don't delete it by hand, don't retry.
    - **`closed`:** stop and tell the user. Keep the slot and branch until the user decides.
 
 ## Limits (stop and ask the user)

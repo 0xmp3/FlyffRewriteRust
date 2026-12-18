@@ -36,7 +36,9 @@ make up `slot-9` and does not poll. It asks the user: wait for a merge, free a s
 is touched then).
 
 What `status` shows per slot: `taken` (branch), `free`, `stale` (git still lists it, its folder was deleted by
-hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` skips it, `remove N` cleans it),
+hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` and `remove` delete an EMPTY one silently once nothing holds
+it, e.g. after a `remove` whose folder was still a session's working directory, WinError 32, #63; one with files
+in it `add` skips and `remove N` cleans),
 and `OVER THE LIMIT` for a slot above `MAX_SLOTS`.
 
 **Several sessions at once:** `add` claims a slot by creating its folder (atomic), then adds the worktree

@@ -60,6 +60,26 @@ def git(*args, cwd=None, check=True):
     return r
 
 
+# `git worktree list` / `prune` read every worktree's admin folder (.git/worktrees/slot-N). While another session
+# is inside `git worktree add` for a slot, that folder is half made: its `locked` file exists while git sets it
+# up and is then deleted, so a concurrent reader can see it and fail to read it ("fatal: failed to read
+# '.git/worktrees/slot-1/locked': No such file or directory", #62, CI run 50350922888). That is transient: retry.
+TRANSIENT_GIT = "failed to read"
+GIT_RETRIES = 5
+
+
+def git_retry(*args, cwd=None):
+    """`git` for the commands that read every worktree, retried while another session's `add` is mid-way (#62)."""
+    for attempt in range(GIT_RETRIES):
+        r = git(*args, cwd=cwd, check=False)
+        if r.returncode == 0 or TRANSIENT_GIT not in r.stderr or attempt == GIT_RETRIES - 1:
+            break
+        time.sleep(0.1 * (attempt + 1))
+    if r.returncode != 0:
+        sys.exit(f"git {' '.join(args)} failed:\n{r.stderr.strip()}")
+    return r
+
+
 def main_checkout():
     """The main checkout's folder, also when run from a slot: git's common dir is the main checkout's .git."""
     if os.environ.get(MAIN_ENV):
@@ -166,9 +186,11 @@ def save_records(wt_dir, rec):
 
 def remove_folder(path):
     """`git worktree remove` fails on Windows once web/node_modules holds paths over 260 characters: delete the
-    folder through the long-path prefix instead (README), then git prunes its record."""
+    folder through the long-path prefix instead (README), then git prunes its record.
+    Returns False when everything inside is gone but the EMPTY folder itself is held by another process (#63:
+    WinError 32, a Code session whose working directory is still the slot). Any other failure raises."""
     if not os.path.exists(path):
-        return
+        return True
     target = path
     if os.name == "nt":
         target = "\\\\?\\" + os.path.abspath(path)
@@ -177,18 +199,45 @@ def remove_folder(path):
         os.chmod(p, 0o700)  # read-only files (git objects) refuse deletion on Windows
         func(p)
 
-    shutil.rmtree(target, onexc=onerror) if sys.version_info >= (3, 12) else shutil.rmtree(target, onerror=onerror)
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target, onexc=onerror)
+        else:
+            shutil.rmtree(target, onerror=onerror)
+    except PermissionError:
+        if os.path.isdir(path) and not os.listdir(path):
+            return False
+        raise
+    return True
+
+
+def held_note(path):
+    return (f"note: the worktree is removed, but its empty folder {path} is still held by another process (a "
+            f"session's working directory?) and stays as a `leftover`; a later `add` or `remove` deletes it once "
+            f"it is free (docs/pr-author.md, \"WinError 32\")")
 
 
 def remove_slot(main, path):
+    """The worktree and its folder. Returns False when only the empty folder is left, held by another process."""
     r = git("worktree", "remove", "--force", path, cwd=main, check=False)
-    if r.returncode != 0:
-        remove_folder(path)
-    git("worktree", "prune", cwd=main)
+    try:
+        gone = r.returncode == 0 or remove_folder(path)
+    finally:
+        git_retry("worktree", "prune", cwd=main)  # unregister it even when the folder could not be deleted
+    return gone
+
+
+def clean_empty_leftovers(rows):
+    """Empty `leftover` slot folders (a remove whose folder was held, #63) go silently once nothing holds them.
+    A leftover with files in it is left to `remove N`: it may hold someone's work."""
+    for r in rows:
+        if r["state"] == "leftover":
+            with contextlib.suppress(OSError):  # still held, or not empty: os.rmdir only takes an empty folder
+                os.rmdir(r["path"])
 
 
 def scan(main, wt):
-    return slots(wt, parse_worktree_list(git("worktree", "list", "--porcelain", cwd=main).stdout))
+    return slots(wt, parse_worktree_list(git_retry("worktree", "list", "--porcelain", cwd=main).stdout))
 
 
 def take(main, wt, slot, base):
@@ -247,7 +296,8 @@ def cmd_add(args):
     if branch_exists(main, args.branch):
         sys.exit(f"a branch named {args.branch} exists already (its slot: `status`): pick another name, or remove "
                  f"the old slot first (`remove N --delete-branch`)")
-    git("worktree", "prune", cwd=main)  # a slot folder deleted by hand is still registered: free it (F2)
+    git_retry("worktree", "prune", cwd=main)  # a slot folder deleted by hand is still registered: free it (F2)
+    clean_empty_leftovers(scan(main, wt))
     rows = scan(main, wt)
     slot = first_free(rows)
     while slot:
@@ -282,7 +332,7 @@ def cmd_prebuild(args):
     wt = worktrees_dir(main)
     if args.base.startswith("origin/"):
         git("fetch", "origin", cwd=main)
-    git("worktree", "prune", cwd=main)
+    git_retry("worktree", "prune", cwd=main)
     rows = scan(main, wt)
     rec = load_records(wt)
     if args.slots:
@@ -356,11 +406,24 @@ def cmd_remove(args):
         dirty = git("status", "--porcelain", cwd=r["path"]).stdout.strip()
         if dirty and not args.force:
             sys.exit(f"{r['name']} has uncommitted changes (--force throws them away):\n{dirty}")
-    remove_slot(main, r["path"])
-    print(f"{r['name']} removed ({r['branch'] or r['state']})")
+    # the branch does not depend on the folder: whatever happens to the folder, the branch is still deleted (#63)
+    failed = None
+    try:
+        gone = remove_slot(main, r["path"])
+    except (OSError, SystemExit) as e:
+        gone, failed = False, e
+    if failed is None:
+        print(f"{r['name']} removed ({r['branch'] or r['state']})")
+        if not gone:
+            print(held_note(r["path"]), file=sys.stderr)
+    kept = False
     if args.delete_branch and r["branch"] and r["branch"] != "(detached)":
-        if not delete_branch(main, r["branch"]):
-            sys.exit(EXIT_ERROR)
+        kept = not delete_branch(main, r["branch"])
+    clean_empty_leftovers(scan(main, wt))
+    if failed is not None:
+        sys.exit(f"could not remove {r['name']} ({r['path']}): {failed}")
+    if kept:
+        sys.exit(EXIT_ERROR)
 
 
 # ------------------------------------------------------------------ tests
@@ -383,6 +446,45 @@ def self_test_helpers():
     assert first_free(full, 4) is None
     # a free slot above the limit is never handed out
     assert first_free([{"n": 5, "name": "slot-5", "state": "free"}], 4) is None
+
+
+@contextlib.contextmanager
+def held_folder(path):
+    """Tests only (#63): `path` behaves as if another process held it, like a Code session's working directory on
+    Windows. `git worktree remove` fails, and the rmdir of the (by then empty) folder raises WinError 32."""
+    real_git, real_rmdir = globals()["git"], os.rmdir
+
+    def fake_git(*args, **kw):
+        if args[:2] == ("worktree", "remove"):
+            return subprocess.CompletedProcess(["git", *args], 1, "", f"error: failed to delete '{path}': "
+                                               "Permission denied")
+        return real_git(*args, **kw)
+
+    def fake_rmdir(p, *args, **kw):
+        if not kw.get("dir_fd") and norm(str(p).removeprefix("\\\\?\\")) == norm(path):
+            raise PermissionError(13, "The process cannot access the file because it is being used by another "
+                                      "process", str(p), 32)
+        return real_rmdir(p, *args, **kw)
+
+    globals()["git"], os.rmdir = fake_git, fake_rmdir
+    try:
+        yield
+    finally:
+        globals()["git"], os.rmdir = real_git, real_rmdir
+
+
+def call(fn, args):
+    """A command in this process: (exit code, stdout + stderr)."""
+    buf = io.StringIO()
+    code = 0
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            fn(args)
+        except SystemExit as e:
+            code = e.code if isinstance(e.code, int) else 1
+            if not isinstance(e.code, int) and e.code is not None:
+                print(e.code, file=buf)
+    return code, buf.getvalue()
 
 
 def self_test_repo():
@@ -457,9 +559,12 @@ def self_test_repo():
             assert state()["slot-1"][0] == "stale", state()
             code, out = run("add", "s/1", "--base", "base")
             assert code == 0 and out.strip().endswith("slot-1"), (code, out)
-            # a leftover folder (git does not know it) is skipped, and `remove` cleans it
+            # a leftover folder with files in it (git does not know it) is skipped, and `remove` cleans it (an
+            # EMPTY leftover is cleaned by `add` itself: the #63 case below)
             run("remove", "1", "--force")
             os.makedirs(slot1)
+            with open(os.path.join(slot1, "left.txt"), "w", encoding="utf-8") as f:
+                f.write("z\n")
             assert state()["slot-1"] == ("leftover", None), state()
             code, out = run("add", "s/2", "--base", "base")
             assert code == 0 and not out.strip().endswith("slot-1"), (code, out)
@@ -475,6 +580,40 @@ def self_test_repo():
             code, out = run("remove", n2, "--delete-branch")
             assert code == 1 and "KEPT branch s/2" in out and "s/2" in branches(), (code, out)
             assert os.path.basename(s2) not in state(), state()
+            # #63: another process holds the slot folder (a session's working directory, WinError 32): git cannot
+            # remove the worktree, its contents go, the final rmdir of the empty folder fails. The worktree is
+            # still unregistered, the branch still deleted, the empty folder stays as a `leftover`, and the next
+            # `add` deletes it silently (and may reuse the slot)
+            code, out = run("add", "h/1", "--base", "base")
+            assert code == 0, (code, out)
+            held = out.strip().splitlines()[-1]
+            with held_folder(held):
+                code, out = call(cmd_remove, argparse.Namespace(slot=int(os.path.basename(held)[5:]),
+                                                                delete_branch=True, force=False))
+            name = os.path.basename(held)
+            assert code == 0 and "still held by another process" in out and "deleted branch h/1" in out, (code, out)
+            assert "h/1" not in branches(), branches()
+            assert os.path.isdir(held) and not os.listdir(held) and state()[name] == ("leftover", None), state()
+            code, out = run("add", "h/2", "--base", "base")
+            assert code == 0 and state()[name] == ("taken", "h/2") and out.strip().endswith(name), (code, out)
+            # #63: any other failure of the folder removal stops `remove` (exit 1, said why), but the branch
+            # does not depend on the folder: it is still deleted
+            real_remove_folder = globals()["remove_folder"]
+
+            def broken_remove_folder(path):  # got part of the way (the worktree's .git file), then failed on a file
+                os.remove(os.path.join(path, ".git"))
+                raise OSError(5, "Access is denied (test)")
+
+            globals()["remove_folder"] = broken_remove_folder
+            try:
+                with held_folder(held):
+                    code, out = call(cmd_remove, argparse.Namespace(slot=int(name[5:]), delete_branch=True,
+                                                                    force=False))
+            finally:
+                globals()["remove_folder"] = real_remove_folder
+            assert code == 1 and "could not remove" in out and "deleted branch h/2" in out, (code, out)
+            assert "h/2" not in branches(), branches()
+            run("remove", name[5:], "--force")
         finally:
             os.environ.pop(MAIN_ENV, None)
     finally:
