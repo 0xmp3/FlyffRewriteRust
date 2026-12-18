@@ -121,6 +121,14 @@ impl Worlds {
             m.sim.clear_dest();
             m.sim.clear_dest_angle();
             m.sim.cmd.act = OBJACT_NONE;
+            // ours (#56): retail V15's `InactivateEatPet()` here (`Mover.cpp:2239`, `#if __VER >= 15`): every
+            // accepted teleport dismisses the eat pet. The dismissal needs the item system, so the player is
+            // marked and the next eat-pet pass (`item::pets::eat`, the tick or the AI's request) carries it out.
+            if let Some(p) = m.player_mut()
+                && p.items.summoned_eat_pet.is_some()
+            {
+                p.items.eat_pet_replaced = true;
+            }
         }
         if let Some(c) = self.store.core_mut(mover) {
             c.pending_relink = false;

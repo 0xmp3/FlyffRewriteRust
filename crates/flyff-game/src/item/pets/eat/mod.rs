@@ -12,15 +12,17 @@
 //!   `VisPetActivate{item, pet}` ([`super::vis`]);
 //! * **dismissal** ([`inactivate`]): the vis DSTs, the awakening lines and the skill buff go, `VisPetActivate{NULL}`
 //!   follows for a vis pet, the mover is deleted. The eat pet is dismissed when it is used again (a second eat pet
-//!   too: the toggle looks only at the handle), the owner rides, teleports with the Tele16 window
-//!   ([`dismiss`]), is killed by an NPC (`features.reactivate_eatpet`), logs out, or the item expires. The AI asks for
-//!   it when the owner dies or the pet is farther than 32 m ([`world::EatPetWorld`]).
+//!   too: the toggle looks only at the handle), the owner rides, teleports (any accepted `Replace`, retail V15's
+//!   `Mover.cpp:2239`: [`tick`] does it for the mark `Worlds::replace` sets), logs out, or the item expires; with
+//!   `features.reactivate_eatpet` (VS22's extras, off in retail) also when the owner is killed by an NPC or opens
+//!   the Tele16 window. The AI asks for it when the owner dies or the pet is farther than 32 m
+//!   ([`world::EatPetWorld`]).
 //!
-//! `features.reactivate_eatpet` re-summons a pet that was left more than 32 m behind (the owner teleported, a
-//! blink wing, a fall) at the owner's new position: the AI's request and [`tick`] both remember the item in
-//! `PlayerItems.saved_eat_pet` and the next pass of [`tick`] uses it again (`SavedEatPetId` / `DoUseItem` of the
-//! original; the explicit `before_teleport` / `after_teleport` calls of the plan are not needed because the pet's
-//! distance is checked every tick - a teleport within 32 m leaves the pet where it is and it runs to its owner).
+//! Retail V15 re-summons a pet that was left more than 32 m behind without a teleport (`User.cpp:553`, under
+//! `#if __VER >= 15`; plain code since #56): the AI's request and [`tick`] both remember the item in
+//! `PlayerItems.saved_eat_pet` and the next pass of [`tick`] uses it again (`DoUseItem` of the original). A pet
+//! dismissed by a teleport stays dismissed, as in retail, unless `features.improved_pets` is on: VS22's
+//! `SavedEatPetId` (`Mover.cpp` `Replace`, `World.cpp:1682`) summons it again after the teleport.
 //!
 //! | piece | content |
 //! |---|---|
@@ -179,7 +181,10 @@ pub fn inactivate_and_remove(m: &mut Mover, cx: &BuffCx<'_>, fx: &mut Fx) {
 /// nothing but clear the handle when the mover was already gone; here the effects are always reverted.
 pub fn inactivate(m: &mut Mover, cx: &BuffCx<'_>, fx: &mut Fx) -> Option<ObjId> {
     let data = cx.data();
-    let (item_id, pet) = m.player_mut()?.items.summoned_eat_pet.take()?;
+    let p = m.player_mut()?;
+    // a pending teleport dismissal (#56) is done by this one
+    p.items.eat_pet_replaced = false;
+    let (item_id, pet) = p.items.summoned_eat_pet.take()?;
     let item = m
         .player()
         .and_then(|p| p.items.inventory.get_at_id(item_id))

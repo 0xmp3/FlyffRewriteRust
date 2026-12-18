@@ -5,8 +5,9 @@
 //!
 //! ours (#53, the user 2026-12-19): the `[features]` defaults are retail V15's. A switch whose define exists only in
 //! the VS22 repack's `ServerCommon.h` (not in VS19's retail C++) defaults to `false`; a home on VS22 data opts in
-//! with its own `[features]` block. The one retail row is `reactivate_eatpet` (VS19 runs its code under
-//! `#if __VER >= 15`). `crates/ours-actor/tests/retail_defaults.rs` holds the rule.
+//! with its own `[features]` block. `reactivate_eatpet` is the one define VS19 knows: its retail part (VS19 runs it
+//! under `#if __VER >= 15`) is plain code since #56, the row keeps only VS22's extras and is off too.
+//! `crates/ours-actor/tests/retail_defaults.rs` holds the rule.
 //!
 //! Row syntax: `name: Type = default ; Class Side client|- reserved|- ; "legacy" ; "owner" ; ledger ; "doc" ;`
 //! (`client` = the C flag, `reserved` = accepted but not implemented). `SimFlags` collects the rows whose
@@ -95,7 +96,7 @@ config_tables! {
         pvp_points_per_kill: bool = false; Startup Server - -; "ServerCommon.h:77 __PVP_POINTS_PER_KILL"; "17-combat-skills-buffs"; None; "+1 fame per GW / GC / arena kill";
         quick_sell: bool = false; Startup Both client -; "ServerCommon.h:78 __QUICK_SELL"; "19-items-and-economy"; None; "quick sell (QUICKSELL 0xAA000003)";
         randomoption_retry: bool = false; Startup Both client -; "ServerCommon.h:79 __RANDOMOPTION_RETRY"; "19-items-and-economy"; None; "Scroll of Augmentation (0xAA000004)";
-        reactivate_eatpet: bool = true; Startup Server - -; "ServerCommon.h:80 __REACTIVATE_EATPET"; "19-items-and-economy"; None; "eat pet removed before teleport, re-summoned after; the one retail row: VS19 runs this code under `#if __VER >= 15` (User.cpp, Mover.cpp), so it defaults on (#53)";
+        reactivate_eatpet: bool = false; Startup Server - -; "ServerCommon.h:80 __REACTIVATE_EATPET"; "19-items-and-economy"; None; "VS22's extras only: a player killed by an NPC loses his eat pet, system pet and egg at once; the Tele16 window dismisses the eat pet. Retail's part (the 32 m re-summon, the dismissal on every teleport) is always on (#56)";
         remove_bt_exp: bool = false; Startup Client client -; "ServerCommon.h:81 __REMOVE_BT_EXP"; "45-client-game-screens"; None; "BT EXP % hidden in character status";
         remove_guild_cooldown: bool = false; Startup Server - -; "ServerCommon.h:82 __REMOVE_GUILD_COOLDOWN"; "21-social-systems"; None; "no 2-day guild rejoin cooldown";
         remove_max_recover_rate: bool = false; Startup Both client -; "ServerCommon.h:83 __REMOVE_MAX_RECOVER_RATE"; "16-movers-stats-progression"; None; "potions always heal their full value";

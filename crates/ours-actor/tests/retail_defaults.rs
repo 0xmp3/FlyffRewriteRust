@@ -27,10 +27,12 @@ use std::path::{Path, PathBuf};
 /// The `[features]` defines that VS19's retail C++ knows: `(define, retail default, evidence)`.
 const IN_RETAIL: &[(&str, bool, &str)] = &[(
     "__REACTIVATE_EATPET",
-    true,
-    "VS19 WORLDSERVER/VersionCommon.h:218 has the define commented out, but its code runs under `#if __VER >= 15 \
+    false,
+    "VS19 WORLDSERVER/VersionCommon.h:218 has the define commented out; its retail code runs under `#if __VER >= 15 \
      // __REACTIVATE_EATPET` (WORLDSERVER/User.cpp:553, the 32 m re-summon; _Common/Mover.cpp:2239, the dismissal \
-     on Replace), and World.cpp:1623 keeps the old dismissal for `__VER < 15` only: retail V15 has it on",
+     on Replace) and is plain code since #56 (`eat_pet_retail.rs`). The switch keeps only VS22's additions \
+     (_Common/Mover.cpp:5376 the NPC-kill dismissal, DPSrvr.cpp:13244 the Tele16 dismissal; World.cpp:1623 the \
+     world-change dismissal, which VS19 keeps for `__VER < 15` only): retail V15 has them off",
 )];
 
 /// The environment variable that names VS19's C++ `Source` folder.

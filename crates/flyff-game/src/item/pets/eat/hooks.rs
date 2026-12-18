@@ -110,8 +110,9 @@ pub fn change_sfx(svc: &mut Services, ctx: &mut GameCtx<'_>, player: ObjId, sfx:
     }
 }
 
-/// `CMover::DoDie` step 5 for the eat pet (`__REACTIVATE_EATPET`): a player killed by an NPC dismisses his pet. A
-/// player killed by another player is covered by the pet's own AI (it sees the dead owner).
+/// `CMover::DoDie` step 5 for the eat pet (`__REACTIVATE_EATPET`, VS22's `Mover.cpp:5376`; not in retail V15):
+/// with `features.reactivate_eatpet` a player killed by an NPC dismisses his pet at once. Otherwise, and for a
+/// player killed by another player, the pet's own AI dismisses it (it sees the dead owner).
 pub fn on_owner_killed(svc: &mut Services, ctx: &mut GameCtx<'_>, victim: ObjId) {
     if svc.items.handle().cfg.reactivate_eatpet {
         dismiss(svc, ctx, PlayerRef(victim));
@@ -122,11 +123,15 @@ pub fn on_owner_killed(svc: &mut Services, ctx: &mut GameCtx<'_>, victim: ObjId)
 ///
 /// 1. the pet saved by a dismissal that wants it back (`SavedEatPetId`, [`PlayerItems::saved_eat_pet`](crate::item::PlayerItems))
 ///    is summoned again, if its item is still a usable eat pet and the owner lives;
-/// 2. `features.reactivate_eatpet`: a pet farther than 32 m, in another world or layer, is dismissed and summoned
+/// 2. a teleport was accepted (`CMover::Replace`, `Mover.cpp:2239`, `__VER >= 15`; marked by `Worlds::replace`):
+///    the pet is dismissed and stays dismissed, as in retail V15; with `features.improved_pets` it is remembered
+///    for step 1 of the next pass (VS22's `SavedEatPetId`, `World.cpp:1682`), so it comes back after the teleport;
+/// 3. retail's re-summon (`User.cpp:553`, `__VER >= 15`; plain code since #56, before that
+///    `features.reactivate_eatpet`): a pet farther than 32 m, in another world or layer, is dismissed and summoned
 ///    again at the owner; a pet whose mover is gone is dismissed (its effects would leak);
-/// 3. every 16 ticks (`(tick + id) % 16 == 0`) the expired charms of a vis pet are removed (`ProcessVisPet`).
+/// 4. every 16 ticks (`(tick + id) % 16 == 0`) the expired charms of a vis pet are removed (`ProcessVisPet`).
 pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
-    let reactivate = svc.items.handle().cfg.reactivate_eatpet;
+    let improved = svc.items.handle().cfg.improved_pets;
     let tick = ctx.clock.tick.0;
     let due: Vec<ObjId> = ctx
         .sessions
@@ -152,17 +157,29 @@ pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
         if let Some(item) = saved {
             resummon(svc, ctx, who, item);
         }
-        // 2. the pet left behind
+        // 2. the teleport
+        let replaced = ctx
+            .worlds
+            .player(id)
+            .and_then(|m| m.player())
+            .is_some_and(|p| p.items.eat_pet_replaced);
+        if replaced && let Some((item, _)) = ctx.worlds.player(id).and_then(summoned) {
+            dismiss(svc, ctx, who);
+            if improved && let Some(p) = ctx.worlds.player_mut(id).and_then(|m| m.player_mut()) {
+                p.items.saved_eat_pet = Some(item);
+            }
+        }
+        // 3. the pet left behind
         if let Some((item, pet)) = ctx.worlds.player(id).and_then(summoned) {
             let alive = ctx.worlds.mover(pet).is_some_and(|m| !m.core.deleted);
             if !alive {
                 dismiss(svc, ctx, who);
-            } else if reactivate && !in_area(ctx, id, pet) {
+            } else if !in_area(ctx, id, pet) {
                 dismiss(svc, ctx, who);
                 resummon(svc, ctx, who, item);
             }
         }
-        // 3. the vis pet
+        // 4. the vis pet
         if (tick.wrapping_add(u64::from(id.0))) % 16 == 0 {
             with_player(svc, ctx, who, |m, cx, _, fx| {
                 super::super::vis::process(m, cx, fx);

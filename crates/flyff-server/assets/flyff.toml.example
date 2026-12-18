@@ -1014,10 +1014,11 @@
 ## Scroll of Augmentation (0xAA000004)
 ## Legacy: ServerCommon.h:79 __RANDOMOPTION_RETRY. Owner: doc 19. Restart required.
 # randomoption_retry = false
-## eat pet removed before teleport, re-summoned after; the one retail row: VS19 runs this code
-## under `#if __VER >= 15` (User.cpp, Mover.cpp), so it defaults on (#53)
+## VS22's extras only: a player killed by an NPC loses his eat pet, system pet and egg at once; the
+## Tele16 window dismisses the eat pet. Retail's part (the 32 m re-summon, the dismissal on every
+## teleport) is always on (#56)
 ## Legacy: ServerCommon.h:80 __REACTIVATE_EATPET. Owner: doc 19. Restart required.
-# reactivate_eatpet = true
+# reactivate_eatpet = false
 ## BT EXP % hidden in character status
 ## Legacy: ServerCommon.h:81 __REMOVE_BT_EXP. Owner: doc 45. Restart required.
 # remove_bt_exp = false

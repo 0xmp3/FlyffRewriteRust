@@ -45,17 +45,21 @@ impl PetWorld for EatPetWorld {
 
     /// `owner.InactivateEatPet()` in the world phase: the effects of the pet are taken off the owner (messages
     /// through the sink) and the pet mover is deleted. A pet that is merely out of range (and not the owner's
-    /// death) is remembered for the re-summon of `features.reactivate_eatpet` (`SavedEatPetId`): the next pass of
-    /// [`tick`](super::tick) summons it again at the owner's position.
+    /// death) is remembered for retail's re-summon (`User.cpp:553`, `__VER >= 15`; `SavedEatPetId`): the next pass
+    /// of [`tick`](super::tick) summons it again at the owner's position. A pet left behind by a teleport is not:
+    /// retail dismisses it in `CMover::Replace` for good (#56); only `features.improved_pets` brings it back
+    /// (VS22's `SavedEatPetId`, `World.cpp:1682`).
     fn inactivate(&mut self, ctx: &mut FrameCtx<'_>, owner: ObjId, pet: ObjId, why: Dismiss) {
         // the world phase has no wall clock; the dismissal reads none
         let cx = BuffCx::new(self.core.env(UnixTime(0)), ctx.now);
-        let reactivate = self.core.cfg.reactivate_eatpet && why == Dismiss::OutOfArea;
+        let improved = self.core.cfg.improved_pets;
         let mut fx = Fx::new();
         if let Some(m) = ctx.store.mover_mut(owner) {
             // only this pet: a stale request must not tear down a newer summon
             if summoned(m).is_some_and(|(_, p)| p == pet) {
                 let item = summoned(m).map(|(i, _)| i);
+                let replaced = m.player().is_some_and(|p| p.items.eat_pet_replaced);
+                let reactivate = why == Dismiss::OutOfArea && (!replaced || improved);
                 inactivate(m, &cx, &mut fx);
                 if reactivate && let Some(p) = m.player_mut() {
                     p.items.saved_eat_pet = item;
