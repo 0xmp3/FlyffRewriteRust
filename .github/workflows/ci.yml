@@ -10,10 +10,11 @@ on:
     branches: [vs19-base, main]
   workflow_dispatch:
 
-# A newer push to the same branch cancels the older run.
+# A newer push to the same PR cancels the older run. Pushes to vs19-base / main (merges) are never
+# cancelled: every merge commit keeps its own CI result.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -45,7 +46,16 @@ jobs:
 
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest,cargo-deny
+
+      - name: cargo-deny (bans, licenses, sources; deny.toml)
+        run: cargo deny check bans licenses sources
+
+      - name: cargo-deny advisories (known vulnerabilities; reported, not blocking yet)
+        # Upstream's lock file has open advisories (2026-12-18: sqlite, serde_json, chrono ...):
+        # visible here for the security sweep, blocking once that sweep has dealt with them.
+        continue-on-error: true
+        run: cargo deny check advisories
 
       - name: rustfmt (our crates only; upstream's files keep their own formatting)
         run: |
