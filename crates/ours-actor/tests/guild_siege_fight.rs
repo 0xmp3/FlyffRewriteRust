@@ -64,7 +64,7 @@
 //! `v3Pos`, a crash: upstream counts it as random), the order of `GC_PLAYERPOINT` (the client sorts), 1:1 guild
 //! combat (item 28).
 //!
-//! Breaks (`tools/breaks.py` set `siege_fight`): see the PR.
+//! Breaks (`tools/breaks.py` sets `siege_fight`, `siege_result`): 56 / 56 red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test guild_siege_fight`.
@@ -73,13 +73,14 @@
 
 mod common;
 
-use common::guild::{count_of, gm, set_gold, tid, tids};
+use common::guild::{count_of, detail, gm, rank, set_gold, tid, tids};
 use common::must;
 use common::siege::{
     Clock, Settings, TPS, gc_states, gcs, guild_at, lines, mailed_gold, notices, ranking, spawn,
     start, text, war_states,
 };
 use flyff_common::GuildId;
+use flyff_game::social::guild::GuildRank;
 use flyff_proto::pb::guild_combat::{GcLogRealtime, Sub};
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
@@ -429,6 +430,11 @@ fn lineup_entry_waves_and_points() {
     let bg = guild_at(&mut bears, "Bears", lv);
     let kip_c = ravens[1].character.0;
     must(guild::member_level(&mut ravens[0], kip_c, 1));
+    assert_eq!(
+        rank(&detail(&mut ravens[0], rg), &ravens[1]),
+        Some(GuildRank::Kingpin),
+        "setup: Kip a kingpin"
+    );
     gm(&mut ravens[6], "/lv mercenary 29");
     assert_eq!(must(ravens[6].detail()).level, 29, "setup: Rio level 29");
     let id = |a: &Actor<'_>| a.character.0;
@@ -461,8 +467,15 @@ fn lineup_entry_waves_and_points() {
     assert!(selects(rex, mark).is_empty());
 
     // ---- the opening, 100 -> 101 ----
+    // closed: anybody may watch (`GuildCombatEnter`: `CLOSE_STATE` -> `JoinObserver`, KEEP)
+    let mark = enter(&mut out);
+    assert!(near(place(&mut out), OBSERVER), "closed: Outis watches");
+    assert!(lines(&out, mark).contains(&(1, text(&out, "TID_GAME_GUILDCOMBAT_WELCOME", &[]))));
     let t100 = open(&mut clock, &mut out, &gc, false);
     let t101 = cross(&mut clock, &mut out, &gc, 100, 101, t100);
+    // NOTENTER_COUNT_STATE empties the siege world (`ProcessCommand`: `ReplaceWorld( WI_WORLD_GUILDWAR, ..)`)
+    must(out.wait_ticks(5));
+    assert_ne!(place(&mut out).0, GW, "101: everybody sent home");
 
     // ---- the line-up's refusals ----
     let fail = tid(&out, "TID_GAME_GUILDCOMBAT_CANNOT_MAKEUP_FAIL");
@@ -1008,8 +1021,9 @@ fn result_rewards_and_streak() {
                 "kill {k} of G{v}m0"
             );
             if v == 1 && k == lives - 1 {
-                // Guild1 out, but two guilds still have lives: on
-                must(a.wait_ticks(5));
+                // Guild1 out, but two guilds still have lives: on (two script passes later too)
+                must(a.wait_ticks(u32::try_from(2 * TPS).unwrap()));
+                assert_eq!(state(&mut out), 2, "still WAR_STATE");
                 assert_eq!(war(&mut out), 104, "Guild0 and Guild2 still fight");
             }
         }
@@ -1029,6 +1043,15 @@ fn result_rewards_and_streak() {
         .0;
     assert!(gc_states(&mut out, 0).contains(&3), "COMPLET_CLOSE_STATE");
     let _ = omark;
+    // COMPLET_CLOSE_STATE: nobody gets in (`GuildCombatEnter`: `AddText( NOT_OPEN )`)
+    let not_open = tid(&out, "TID_GAME_GUILDCOMBAT_NOT_OPEN");
+    let mark = enter(&mut guilds[3][0]);
+    assert_eq!(state(&mut out), 3, "setup: still COMPLET_CLOSE_STATE");
+    assert!(
+        tids(&guilds[3][0], mark).contains(&not_open),
+        "COMPLET_CLOSE: NOT_OPEN"
+    );
+    assert_ne!(place(&mut guilds[3][0]).0, GW, "COMPLET_CLOSE: not let in");
     let marks: Vec<usize> = guilds
         .iter_mut()
         .map(|g| {
