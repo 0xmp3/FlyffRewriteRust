@@ -7,16 +7,7 @@
 
 use ours_testkit::{TestServer, TestServerOptions, resource_from_env, resource_vs19_from_env};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-
-/// A port that was free a moment ago.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+use std::net::TcpStream;
 
 fn tools_list(port: u16) -> String {
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
@@ -51,12 +42,14 @@ fn the_switch_in_the_servers_own_home() {
     write("[base]\ncheck = \"off\"\n");
     assert!(flyff_server::ours::agent::start(server.handle()).is_none());
 
-    // on, on a free port: MCP answers there with the tool list
-    let port = free_port();
-    write(&format!("[agent]\non = true\nport = {port}\n"));
+    // on, port 0: the hook binds and the system picks a free port at that moment. (Issue #5: the test once picked a
+    // free port itself, closed it and wrote it here; under parallel load another process could take it before the
+    // hook bound it, and the "taken" warning below fired in the "on" step.)
+    write("[agent]\non = true\nport = 0\n");
     let mcp =
         flyff_server::ours::agent::start(server.handle()).expect("switched on, yet no server");
-    assert_eq!(mcp.addr().port(), port);
+    let port = mcp.addr().port();
+    assert_ne!(port, 0);
     let out = tools_list(port);
     assert!(
         out.starts_with("HTTP/1.1 200") && out.contains("actor_spawn"),
@@ -64,10 +57,19 @@ fn the_switch_in_the_servers_own_home() {
     );
     eprintln!("on: serving on {port}");
 
-    // the port taken (by the server above): a warning, no second server, nothing refused
+    // the configured port taken (held by `mcp` above until its drop below): a warning, no second server, nothing
+    // refused. Only a port this test holds is ever written as a number, so nobody else can free or take it.
+    write(&format!("[agent]\non = true\nport = {port}\n"));
     assert!(flyff_server::ours::agent::start(server.handle()).is_none());
 
+    // ... and it was the configured port that failed, not the hook: port 0 again serves a second one beside it
+    write("[agent]\non = true\nport = 0\n");
+    let second = flyff_server::ours::agent::start(server.handle())
+        .expect("a free port, yet no second server");
+    assert_ne!(second.addr().port(), port);
+
     // switched off again: none
+    drop(second);
     drop(mcp);
     write("[agent]\non = false\n");
     assert!(flyff_server::ours::agent::start(server.handle()).is_none());

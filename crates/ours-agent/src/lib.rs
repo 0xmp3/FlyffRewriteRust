@@ -33,13 +33,14 @@ pub const DEFAULT_PORT: u16 = 8090;
 /// ```toml
 /// [agent]
 /// on = true      # default false: no MCP server
-/// port = 8090    # default 8090; 127.0.0.1 only
+/// port = 8090    # default 8090; 127.0.0.1 only; 0 = any free port (the log line names it)
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Serve the MCP harness.
     pub on: bool,
-    /// The port on 127.0.0.1.
+    /// The port on 127.0.0.1; 0 = any free port, picked by the system when the server binds (tests: no window in
+    /// which another process can take a port chosen earlier).
     pub port: u16,
 }
 
@@ -91,7 +92,7 @@ impl Config {
         }
         match sec.get("port") {
             None => {}
-            Some(toml::Value::Integer(p)) if (1..=65535).contains(p) => {
+            Some(toml::Value::Integer(p)) if (0..=65535).contains(p) => {
                 c.port = u16::try_from(*p).unwrap_or(DEFAULT_PORT);
             }
             Some(v) => {
@@ -128,6 +129,14 @@ mod tests {
                 port: 8123
             }
         );
+        w("[agent]\non = true\nport = 0\n");
+        assert_eq!(
+            Config::read(dir.path()),
+            (Config { on: true, port: 0 }, None)
+        );
+        w("[agent]\non = true\nport = 65536\n");
+        let (c, warn) = Config::read(dir.path());
+        assert!(c.on && c.port == DEFAULT_PORT && warn.is_some());
         w("agent = 5\n");
         let (c, warn) = Config::read(dir.path());
         assert!(!c.on && warn.is_some());
