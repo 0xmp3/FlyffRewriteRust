@@ -1,8 +1,10 @@
 # Flyff V15 server configuration (flyff.toml).
 #
-# Every key is optional: an empty file (or a file with everything commented out) reproduces this repack,
+# Every key is optional: an empty file (or a file with everything commented out) gives the built-in defaults,
 # and later changes of a default take effect after an upgrade. Lines of the form "# key = value" show the
 # built-in default; remove the leading "# " to change a value.
+# [features] defaults are retail V15's: every switch of the VS22 repack's ServerCommon.h is off. A server on
+# the repack's data turns on the ones its data needs (fast_jobchange, no_arrows_poster, addshopitem).
 #
 # Precedence (later wins): built-in defaults, this file, environment variables FLYFF__SECTION__KEY
 # (for example FLYFF__NET__BIND=127.0.0.1:9000; arrays as TOML: FLYFF__NET__ALLOWED_ORIGINS='["http://a:1"]'),
@@ -774,82 +776,82 @@
 [features]
 ## target bar extra info and job icons
 ## Legacy: ServerCommon.h:4 __ADDITIONAL_TARGET_INFO. Owner: doc 45. Restart required.
-# additional_target_info = true
+# additional_target_info = false
 ## AddShopItem(slot, item[, price]) in character.inc honoured; price overrides dwCost globally
 ## (KQ-10)
 ## Legacy: ServerCommon.h:5 __ADDSHOPITEM. Ledger: KQ-10. Owner: doc 14/19. Restart required.
-# addshopitem = true
+# addshopitem = false
 ## GM /arb buffs players within 7 m
 ## Legacy: ServerCommon.h:6 __AROUND_BUFF. Owner: doc 23. Restart required.
-# around_buff = true
+# around_buff = false
 ## gold > 2 100 000 000 → 21 Perins
 ## Legacy: ServerCommon.h:7 __AUTO_PERIN_CONVERTER. Owner: doc 19. Restart required.
-# auto_perin_converter = true
+# auto_perin_converter = false
 ## job skills set to dwExpertMax on job change
 ## Legacy: ServerCommon.h:8 __AUTO_SKILL_MAX. Owner: doc 16. Restart required.
-# auto_skill_max = true
+# auto_skill_max = false
 ## armour +N bonus 4th column = DST_ATKPOWER_RATE (not DST_ADDMAGIC)
 ## Legacy: ServerCommon.h:9 __BETTER_ARMOR_BONUS. Owner: doc 16. Restart required.
-# better_armor_bonus = true
+# better_armor_bonus = false
 ## skills usable while Berserk
 ## Legacy: ServerCommon.h:10 __BETTER_BERSERK. Owner: doc 17. Restart required.
-# better_berserk = true
+# better_berserk = false
 ## buff timers as H/M/S
 ## Legacy: ServerCommon.h:11 __BETTER_BUFF_DISPLAY. Owner: doc 45. Restart required.
-# better_buff_display = true
+# better_buff_display = false
 ## Holy Cross (CHS_DOUBLE) not consumed by a hit
 ## Legacy: ServerCommon.h:12 __BETTER_HOLYCROSS. Owner: doc 17. Restart required.
-# better_holycross = true
+# better_holycross = false
 ## ClockWorks boss tweaks (no level penalty; ATK3 handling); client: MI_LOADCLOCKWORK laser/charge
 ## visuals, landing quake and sound path (18 Q14, 44 OQ11)
 ## Legacy: ServerCommon.h:13 __BETTER_CLOCKWORK_ALPHA. Owner: doc 18/41/44. Restart required.
-# better_clockwork_alpha = true
+# better_clockwork_alpha = false
 ## Miracle couple buff stats from propItem; hard-coded ×1.05 drop removed
 ## Legacy: ServerCommon.h:14 __BETTER_COUPLEBUFFS. Owner: doc 21. Restart required.
-# better_couplebuffs = true
+# better_couplebuffs = false
 ## Impower Weapon without element weapon
 ## Legacy: ServerCommon.h:15 __BETTER_IMPOWERWEAPON. Owner: doc 17. Restart required.
-# better_impowerweapon = true
+# better_impowerweapon = false
 ## Link Attack ×1.8 for every member
 ## Legacy: ServerCommon.h:16 __BETTER_LINK_ATTACK. Owner: doc 17/21. Restart required.
-# better_link_attack = true
+# better_link_attack = false
 ## active mover keeps its destination after a collision/jump (MoverActEvent.cpp:2000)
 ## Legacy: ServerCommon.h:17 __BETTER_MOVEMENT. Owner: doc 31. Restart required.
-# better_movement = true
+# better_movement = false
 ## auto safe-upgrade window, PRIME_SMELT 0x70057054, u16 item ids
 ## Legacy: ServerCommon.h:18 __BETTER_SAFE_UPGRADES. Owner: doc 19/45. Restart required.
-# better_safe_upgrades = true
+# better_safe_upgrades = false
 ## pockets 18/42/42 (vanilla 6/24/24)
 ## Init-only: recorded in the database when it is created; a different value later refuses to
 ## start. Legacy: ServerCommon.h:19 __BIGGER_POCKET. Owner: doc 19/13. Restart required.
-# bigger_pocket = true
+# bigger_pocket = false
 ## bow ATK = (DEX−12)·fMeleeBOW + Lv·1.2 (propJob BOW column)
 ## Legacy: ServerCommon.h:20 __BOWDMG_PROPJOB. Owner: doc 16. Restart required.
-# bowdmg_propjob = true
+# bowdmg_propjob = false
 ## NPC buffer gives class-specific 30 min buffs
 ## Legacy: ServerCommon.h:21 __BUFF_PANG_UPDATE. Owner: doc 17. Restart required.
-# buff_pang_update = true
+# buff_pang_update = false
 ## cleaner start menu
 ## Legacy: ServerCommon.h:22 __CLEAN_START_MENU. Owner: doc 42. Restart required.
-# clean_start_menu = true
+# clean_start_menu = false
 ## thousands separators on damage numbers
 ## Legacy: ServerCommon.h:23 __DAMAGE_SPACE. Owner: doc 41. Restart required.
-# damage_space = true
+# damage_space = false
 ## the client shout code is compiled (16 C16-4): for every processed mover wearing
 ## II_ARM_M/F_CHR_DARKVADER01HAT, when its frame counter satisfies count & 131071 == 0 and
 ## rand(100) > 50, the **local** client sends /s + TID_GAME_FATHER/TID_GAME_MOTHER as its own
 ## player (KQ-33); false ⇒ never
 ## Legacy: ServerCommon.h:24 __DARKVADOR. Ledger: KQ-33. Owner: doc 16/45. Restart required.
-# darkvador = true
+# darkvador = false
 ## DPS meter (DPS_UPDATE 0x8903, DPSProp.txt)
 ## Legacy: ServerCommon.h:25 __DPS_METER. Owner: doc 17/45. Restart required.
-# dps_meter = true
+# dps_meter = false
 ## gear dropped by monsters is pre-awakened/blessed
 ## Legacy: ServerCommon.h:26 __DROP_AWAKED_ITEMS. Owner: doc 19. Restart required.
-# drop_awaked_items = true
+# drop_awaked_items = false
 ## player toggle MODE_EXPUP_STOP (EXP_STOP 0xAA000010)
 ## Legacy: ServerCommon.h:27 __EXP_STOP. Owner: doc 16. Restart required.
-# exp_stop = true
+# exp_stop = false
 ## farm-bot window — not built in v1 (PL-141, PD-04); true ⇒ startup warning
 ## Reserved: not implemented in v1; true logs a warning and behaves as false. Legacy:
 ## ServerCommon.h:28 __FARM_BOT. Ledger: PL-141. Owner: doc 45. Restart required.
@@ -857,192 +859,193 @@
 ## projectile speeds 0.4/0.7/0.45 per frame (else 0.2/…/0.25): server projectile sim + client
 ## visuals
 ## Legacy: ServerCommon.h:29 __FASTER_PROJECTILES. Owner: doc 17/41. Restart required.
-# faster_projectiles = true
+# faster_projectiles = false
 ## instant job change (UPDATE_JOB 0xAA000001)
 ## Legacy: ServerCommon.h:30 __FAST_JOBCHANGE. Owner: doc 16/45. Restart required.
-# fast_jobchange = true
+# fast_jobchange = false
 ## skip login-window animation
 ## Legacy: ServerCommon.h:31 __FAST_LOGIN. Owner: doc 45. Restart required.
-# fast_login = true
+# fast_login = false
 ## F-Tool key auto-presser — not built in v1 (PL-140, PD-04)
 ## Reserved: not implemented in v1; true logs a warning and behaves as false. Legacy:
 ## ServerCommon.h:33 __FTOOL. Ledger: PL-140. Owner: doc 45. Restart required.
 # ftool = false
 ## same-sex couples allowed
 ## Legacy: ServerCommon.h:34 __GAY_AND_LESBIAN. Owner: doc 21. Restart required.
-# gay_and_lesbian = true
+# gay_and_lesbian = false
 ## guild-level buffs from guildbuff.inc
 ## Legacy: ServerCommon.h:35 __GUILD_BUFFS. Owner: doc 21. Restart required.
-# guild_buffs = true
+# guild_buffs = false
 ## guild name colour by guild level
 ## Legacy: ServerCommon.h:36 __GUILD_COLOR. Owner: doc 41. Restart required.
-# guild_color = true
+# guild_color = false
 ## DST_HEAL +adj every 3 s (vanilla: set every 6 s)
 ## Legacy: ServerCommon.h:37 __HEAL_OVER_TIME. Owner: doc 17. Restart required.
-# heal_over_time = true
+# heal_over_time = false
 ## hide 5 costume parts (HIDE_COAT 0xAA000007 / 0x8900)
 ## Legacy: ServerCommon.h:38 __HIDE_FASHION. Owner: doc 19. Restart required.
-# hide_fashion = true
+# hide_fashion = false
 ## option to hide pets and make them untargetable
 ## Legacy: ServerCommon.h:39 __HIDE_PETS. Owner: doc 45. Restart required.
-# hide_pets = true
+# hide_pets = false
 ## Holy Cross caster gets 1 GC point when the target dies
 ## Legacy: ServerCommon.h:40 __HOLYCROSS_SUPPORT_GW. Owner: doc 21. Restart required.
-# holycross_support_gw = true
+# holycross_support_gw = false
 ## option to hide NPC speech: true offers the option "ignore NPC dialogue" (default off) and
 ## honours it; false hides the option and an NPC always speaks (the define adds the option, its
 ## check box and the two tests in OnChat)
 ## Legacy: ServerCommon.h:41 __IGNORE_NPC_DIALOGUE. Owner: doc 45. Restart required.
-# ignore_npc_dialogue = true
+# ignore_npc_dialogue = false
 ## block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block
 ## Legacy: ServerCommon.h:42 __IMPROVED_BLOCK_CALCULATION. Owner: doc 17. Restart required.
-# improved_block_calculation = true
+# improved_block_calculation = false
 ## pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets
 ## Legacy: ServerCommon.h:43 __IMPROVED_PETS. Owner: doc 18/19. Restart required.
-# improved_pets = true
+# improved_pets = false
 ## Spirit Bomb without MP-percent scaling
 ## Legacy: ServerCommon.h:44 __IMPROVED_SPIRITBOMB. Owner: doc 17. Restart required.
-# improved_spiritbomb = true
+# improved_spiritbomb = false
 ## status-bar formatting
 ## Legacy: ServerCommon.h:45 __IMPROVED_STATUS. Owner: doc 45. Restart required.
-# improved_status = true
+# improved_status = false
 ## higher stat-scroll chances; stat-option drop 25 %
 ## Legacy: ServerCommon.h:46 __IMPROVED_STAT_SCROLL. Owner: doc 19. Restart required.
-# improved_stat_scroll = true
+# improved_stat_scroll = false
 ## UI shows only main stats on ultimate gems (data-driven)
 ## Legacy: ServerCommon.h:47 __IMPROVED_ULTI_GEMS. Owner: doc 45. Restart required.
-# improved_ulti_gems = true
+# improved_ulti_gems = false
 ## 168 bag slots (vanilla 42)
 ## Init-only: recorded in the database when it is created; a different value later refuses to
 ## start. Legacy: ServerCommon.h:48 __INVENTORY_168. Owner: doc 19/13. Restart required.
-# inventory_168 = true
+# inventory_168 = false
 ## inventory sort (SORT_INVENTORY 0xAA000002)
 ## Legacy: ServerCommon.h:49 __INVENTORY_SORTING. Owner: doc 19. Restart required.
-# inventory_sorting = true
+# inventory_sorting = false
 ## item amount in tooltips
 ## Legacy: ServerCommon.h:50 __ITEM_COUNT_TOOLTIP. Owner: doc 42. Restart required.
-# item_count_tooltip = true
+# item_count_tooltip = false
 ## DST_MELEE_STEALHP also for magic and skills
 ## Legacy: ServerCommon.h:51 __MAGIC_STEAL_HP. Owner: doc 17. Restart required.
-# magic_steal_hp = true
+# magic_steal_hp = false
 ## max awakening shown red
 ## Legacy: ServerCommon.h:52 __MAX_AWAKE_COLOR. Owner: doc 42. Restart required.
-# max_awake_color = true
+# max_awake_color = false
 ## item model viewer (right click)
 ## Legacy: ServerCommon.h:53 __MODEL_VIEW. Owner: doc 45. Restart required.
-# model_view = true
+# model_view = false
 ## party buffs after special kills (MonsterBuffs.inc)
 ## Legacy: ServerCommon.h:54 __MONSTER_BUFFS. Owner: doc 17. Restart required.
-# monster_buffs = true
+# monster_buffs = false
 ## pickup collects identical stackables within 30 m (packet 0xAA000006 is a server no-op)
 ## Legacy: ServerCommon.h:55 __MULTIPLE_ITEM_PICKER. Owner: doc 19. Restart required.
-# multiple_item_picker = true
+# multiple_item_picker = false
 ## minimap markers for bosses/giants
 ## Legacy: ServerCommon.h:56 __NAVIGATOR_INDICATOR. Owner: doc 45. Restart required.
-# navigator_indicator = true
+# navigator_indicator = false
 ## font colours
 ## Legacy: ServerCommon.h:57 __NEW_FONT_COLOR. Owner: doc 42. Restart required.
-# new_font_color = true
+# new_font_color = false
 ## RM Blessing grants a DST_IGNORE_DMG shield
 ## Legacy: ServerCommon.h:58 __NEW_SKILL_ATTRIBUTE. Owner: doc 17. Restart required.
-# new_skill_attribute = true
+# new_skill_attribute = false
 ## arrows, charms, posters not consumed
 ## Legacy: ServerCommon.h:59 __NO_ARROWS_POSTER. Owner: doc 17/19. Restart required.
-# no_arrows_poster = true
+# no_arrows_poster = false
 ## Asalraalaikum uses the normal magic formula, no MP drain
 ## Legacy: ServerCommon.h:60 __NO_ASAL_MP. Owner: doc 17. Restart required.
-# no_asal_mp = true
+# no_asal_mp = false
 ## couple proposal cooldown 0 (vanilla 86 400 s)
 ## Legacy: ServerCommon.h:61 __NO_COUPLE_CD. Owner: doc 21. Restart required.
-# no_couple_cd = true
+# no_couple_cd = false
 ## RESERVED, nothing to switch (D-024): true is the repack value and what the client always does,
 ## the guide pang system is removed; the guide windows (APP_GUIDE, APP_GUIDE_SELECTION,
 ## APP_GUIDE_TEXT, APP_INFOPANG, APP_TUTORIAL_VIEW) are not built in v1 (F-256 DROP), so false has
 ## nothing to bring back and changes nothing
 ## Legacy: ServerCommon.h:62 __NO_GUIDESYSTEM. Owner: doc 45. Restart required.
-# no_guidesystem = true
+# no_guidesystem = false
 ## Hit of Penya costs no penya
 ## Legacy: ServerCommon.h:63 __NO_HOP_COST. Owner: doc 17. Restart required.
-# no_hop_cost = true
+# no_hop_cost = false
 ## no party join in GW/GC1:1 maps or GC state 1
 ## Legacy: ServerCommon.h:64 __NO_PARTY_GW_JOIN. Owner: doc 21. Restart required.
-# no_party_gw_join = true
+# no_party_gw_join = false
 ## pets never die (GetLife() = 1)
 ## Legacy: ServerCommon.h:65 __NO_PET_LIFE. Owner: doc 19. Restart required.
-# no_pet_life = true
+# no_pet_life = false
 ## gear not pierceable; card effects on gear not applied (see PL-070)
 ## Legacy: ServerCommon.h:66 __NO_PIERCING. Ledger: PL-070. Owner: doc 19. Restart required.
-# no_piercing = true
+# no_piercing = false
 ## no camera shake
 ## Legacy: ServerCommon.h:67 __NO_QUAKE. Owner: doc 43. Restart required.
-# no_quake = true
+# no_quake = false
 ## no Q hotkey
 ## Legacy: ServerCommon.h:68 __NO_QUEST_BUTTON. Owner: doc 43. Restart required.
-# no_quest_button = true
+# no_quest_button = false
 ## dwDmgShift knock-back disabled for all skills
 ## Legacy: ServerCommon.h:69 __NO_YOYO_KNOCKBACK. Owner: doc 17. Restart required.
-# no_yoyo_knockback = true
+# no_yoyo_knockback = false
 ## only helmet/suit/gloves/boots awakeable
 ## Legacy: ServerCommon.h:70 __ONLY_ARMOR_AWAKES. Owner: doc 19. Restart required.
-# only_armor_awakes = true
+# only_armor_awakes = false
 ## solo kills by party members still add party points
 ## Legacy: ServerCommon.h:71 __PARTY_EXP_SOLO. Owner: doc 21. Restart required.
-# party_exp_solo = true
+# party_exp_solo = false
 ## party finder (0xAA000008/9, 0x8901/0x8902)
 ## Legacy: ServerCommon.h:72 __PARTY_FIND. Owner: doc 21/45. Restart required.
-# party_find = true
+# party_find = false
 ## all pockets permanent and free
 ## Legacy: ServerCommon.h:73 __PERM_EXTRABAGS. Owner: doc 19. Restart required.
-# perm_extrabags = true
+# perm_extrabags = false
 ## "pet tamer's mistake" re-levels the pet immediately
 ## Legacy: ServerCommon.h:74 __PET_AUTO_LEVEL_UP. Owner: doc 19. Restart required.
-# pet_auto_level_up = true
+# pet_auto_level_up = false
 ## pet loot filter (PETFILTER 0xAA000011)
 ## Legacy: ServerCommon.h:75 __PET_FILTER. Owner: doc 19/18. Restart required.
-# pet_filter = true
+# pet_filter = false
 ## any player may start lord events (max gameplay.max_lord_event)
 ## Legacy: ServerCommon.h:76 __PLAYER_LORDEVENT. Owner: doc 22. Restart required.
-# player_lordevent = true
+# player_lordevent = false
 ## +1 fame per GW / GC / arena kill
 ## Legacy: ServerCommon.h:77 __PVP_POINTS_PER_KILL. Owner: doc 17. Restart required.
-# pvp_points_per_kill = true
+# pvp_points_per_kill = false
 ## quick sell (QUICKSELL 0xAA000003)
 ## Legacy: ServerCommon.h:78 __QUICK_SELL. Owner: doc 19. Restart required.
-# quick_sell = true
+# quick_sell = false
 ## Scroll of Augmentation (0xAA000004)
 ## Legacy: ServerCommon.h:79 __RANDOMOPTION_RETRY. Owner: doc 19. Restart required.
-# randomoption_retry = true
-## eat pet removed before teleport, re-summoned after
+# randomoption_retry = false
+## eat pet removed before teleport, re-summoned after; the one retail row: VS19 runs this code
+## under `#if __VER >= 15` (User.cpp, Mover.cpp), so it defaults on (#53)
 ## Legacy: ServerCommon.h:80 __REACTIVATE_EATPET. Owner: doc 19. Restart required.
 # reactivate_eatpet = true
 ## BT EXP % hidden in character status
 ## Legacy: ServerCommon.h:81 __REMOVE_BT_EXP. Owner: doc 45. Restart required.
-# remove_bt_exp = true
+# remove_bt_exp = false
 ## no 2-day guild rejoin cooldown
 ## Legacy: ServerCommon.h:82 __REMOVE_GUILD_COOLDOWN. Owner: doc 21. Restart required.
-# remove_guild_cooldown = true
+# remove_guild_cooldown = false
 ## potions always heal their full value
 ## Legacy: ServerCommon.h:83 __REMOVE_MAX_RECOVER_RATE. Owner: doc 16. Restart required.
-# remove_max_recover_rate = true
+# remove_max_recover_rate = false
 ## RM hero skill casts all assist/RM buffs at max level
 ## Legacy: ServerCommon.h:84 __RM_HERO_SKILL. Owner: doc 17. Restart required.
-# rm_hero_skill = true
+# rm_hero_skill = false
 ## run animation on character select
 ## Legacy: ServerCommon.h:85 __RUN_ON_CHARSELECT. Owner: doc 45. Restart required.
-# run_on_charselect = true
+# run_on_charselect = false
 ## lord vote UI shows vote counts
 ## Legacy: ServerCommon.h:87 __SELECT_LORD. Owner: doc 45. Restart required.
-# select_lord = true
+# select_lord = false
 ## GM grants from the config list merged with the DB (PL-036)
 ## Legacy: ServerCommon.h:88 __SERVERS_AUTHORIZE. Ledger: PL-036. Owner: doc 12/23. Restart
 ## required.
-# servers_authorize = true
+# servers_authorize = false
 ## monster drop table iterated in random order
 ## Legacy: ServerCommon.h:89 __SHUFFLE_DROP. Owner: doc 19. Restart required.
-# shuffle_drop = true
+# shuffle_drop = false
 ## DST_SPELL_RATE also speeds melee/range skill animations
 ## Legacy: ServerCommon.h:90 __SPEED_CAST. Owner: doc 17/31. Restart required.
-# speed_cast = true
+# speed_cast = false
 ## yo-yo autoattacks hit everything within 5 m of the target at full damage (the repack's splash);
 ## default off by owner decision (bug #007): every weapon autoattack hits only its target; client:
 ## while on, no generic hit sound for yo-yo autoattacks (44 OQ11)
@@ -1050,35 +1053,35 @@
 # splash_autoattacks = false
 ## extra stats in the character window
 ## Legacy: ServerCommon.h:92 __STATISTICS. Owner: doc 45. Restart required.
-# statistics = true
+# statistics = false
 ## pets gain gameplay.pet_base_exp per kill, auto-hatch; per-minute pet EXP and egg feeding
 ## disabled
 ## Legacy: ServerCommon.h:93 __SYS_PETLEVELING_MOBKILL. Owner: doc 19. Restart required.
-# sys_petleveling_mobkill = true
+# sys_petleveling_mobkill = false
 ## target persists after a kill (AoE)
 ## Legacy: ServerCommon.h:94 __TARGETSAVE. Owner: doc 43. Restart required.
-# targetsave = true
+# targetsave = false
 ## teleport window from teleport16.inc (TELE16 0xAA000005)
 ## Legacy: ServerCommon.h:95 __TELEPORTATION_SYSTEM. Owner: doc 15/45. Restart required.
-# teleportation_system = true
+# teleportation_system = false
 ## colourful character trails
 ## Legacy: ServerCommon.h:96 __TRAILS. Owner: doc 41. Restart required.
-# trails = true
+# trails = false
 ## RESERVED, no visible effect (D-024): the define places the start menu at the left edge of the
 ## taskbar window, without it at x = 0 for the taskbar position (the original fixes m_nPosition =
 ## TASKBAR_BOTTOM and the taskbar is the full device width), the same place; the rewritten taskbar
 ## is always at the bottom, full width, so both values open the menu at x = 0
 ## Legacy: ServerCommon.h:97 __UPDATE_TASKBAR. Owner: doc 42. Restart required.
-# update_taskbar = true
+# update_taskbar = false
 ## job-coloured level-up SFX
 ## Legacy: ServerCommon.h:98 __V21_LEVELUP_SFX. Owner: doc 41. Restart required.
-# v21_levelup_sfx = true
+# v21_levelup_sfx = false
 ## wand ATK = (INT−12)·fMagicWAND + Lv·1.2, charge multiplier 1.0
 ## Legacy: ServerCommon.h:99 __WAND_AUTOATTACKS. Owner: doc 17. Restart required.
-# wand_autoattacks = true
+# wand_autoattacks = false
 ## gameplay.welcome_messages sent at login
 ## Legacy: ServerCommon.h:100 __WELCOME_NOTICE. Owner: doc 23. Restart required.
-# welcome_notice = true
+# welcome_notice = false
 ## Reserved, not implemented in v1: inactive in this repack
 ## Reserved: not implemented in v1; true logs a warning and behaves as false. Legacy:
 ## ServerCommon.h:102 __ELEMENTAL_UPGRADE_BONUS. Owner: doc 03. Restart required.
@@ -1105,34 +1108,34 @@
 # remove_pve_block = false
 ## wand crit bonus uses the attacker's DST_CRITICAL_BONUS
 ## Legacy: ServerCommon.h:109 __AF_MAGIC_FIX. Owner: doc 17. Restart required.
-# af_magic_fix = true
+# af_magic_fix = false
 ## bow approach range = AR_WAND (15 m) instead of the item range (MoverMsg.cpp:477)
 ## Legacy: ServerCommon.h:110 __ATTACK_RANGE_CODE. Owner: doc 31. Restart required.
-# attack_range_code = true
+# attack_range_code = false
 ## block outcome table (PvP block 75 % ⇒ ×0; monster→player ×0.7)
 ## Legacy: ServerCommon.h:111 __DMGCORRECT. Owner: doc 17. Restart required.
-# dmgcorrect = true
+# dmgcorrect = false
 ## same-element bonus only when skill element ≠ none
 ## Legacy: ServerCommon.h:112 __ELEMENT_FIX. Owner: doc 17. Restart required.
-# element_fix = true
+# element_fix = false
 ## HP/MP/FP getters clamp to current max
 ## Legacy: ServerCommon.h:113 __FIX_GET_HP_MP_FP_POINT. Owner: doc 16. Restart required.
-# fix_get_hp_mp_fp_point = true
+# fix_get_hp_mp_fp_point = false
 ## stop before a ranged attack; abort when out of range (MoverMove.cpp:233-246,
 ## MoverSkill.cpp:3323)
 ## Legacy: ServerCommon.h:114 __FIX_RANGER_ROLLER. Owner: doc 31. Restart required.
-# fix_ranger_roller = true
+# fix_ranger_roller = false
 ## Hit of Penya without extra ×destData scaling
 ## Legacy: ServerCommon.h:116 __HOP_SCALING_FIX. Owner: doc 17. Restart required.
-# hop_scaling_fix = true
+# hop_scaling_fix = false
 ## wrong-password lock 1 s / 5 s instead of 15 s / 15 min (PL-031)
 ## Legacy: ServerCommon.h:123 __WRONG_PW_FIX. Ledger: PL-031. Owner: doc 12. Restart required.
-# wrong_pw_fix = true
+# wrong_pw_fix = false
 ## yo-yo SFX uses the equipped weapon mesh: true copies the model of the thrower's right-hand
 ## weapon into part 0 of the flying yo-yo effect (CreateSfxYoYo), false keeps the mesh the effect
 ## brings
 ## Legacy: ServerCommon.h:124 __YOYO_MODEL_FIX. Owner: doc 41. Restart required.
-# yoyo_model_fix = true
+# yoyo_model_fix = false
 
 [fidelity]
 ## Which animation frames count as a hit: "legacy" = floor(frameCur) rule (original), "window" =
