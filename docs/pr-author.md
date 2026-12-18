@@ -16,9 +16,16 @@ account (`0xmp3`), so the watcher tells them apart by the lead's markers alone:
 | anything else by the owner | ignored (wakes nothing, settles nothing) |
 
 **So an author comment never starts a line with `## Review of`, `## Verdict:` or `🔍 Reviewing`**, except
-inside a code fence or behind `> `: the watcher skips those. Otherwise the watcher reads the line as one
-of the lead's markers. **And the reply's first line is one of the three openings above**, otherwise the
-verdict stays unhandled and the watcher reports it again at once.
+inside a closed code fence or behind `> `: the watcher skips those. Otherwise the watcher reads the line as
+one of the lead's markers. A fence closes only on a line of the same character (`` ` `` or `~`), at least
+as long as the opener; an **unclosed fence counts as plain text**. (A comment whose first line is one of
+the three reply openings is never read as a marker, whatever it holds.)
+
+**And the reply's first line is one of the three openings above, exactly** (case, wording, the `## ` only
+where shown). With any other first line (`**Reply to …**`, `reply to the review of …`) the verdict stays
+unhandled, and the watcher reports it again at once: after a pushback with no commit that is a loop. If
+it happened, don't post a second reply: restart the watcher with `--seen <comment_id>` of that verdict
+(from the event), so the restarted watcher skips it and waits for the lead's answer.
 
 The lead depends on this too: a lead note without a verdict (for example "CI is green now") settles
 nothing, so the author is still woken by the verdict before it. `review-lead.md` already has the matching
@@ -75,7 +82,9 @@ Exit 2 means `gh` failed 5 times in a row. Check `gh auth status` and the networ
         Pushback only, no commit: open with ``Reply to the review of `<sha>`: no new commit. Per point:``
         instead. The lead answers it with a new verdict.
      4. Back to 1. With a fix commit the old verdict is on an older sha; with a reply only, the reply
-        marks it handled. Either way, no `--seen` needed.
+        marks it handled. Either way, no `--seen` needed, as long as the reply opens exactly as shown.
+        If the watcher reports the same `comment_id` again right after your reply, the opening was
+        off: restart it with `--seen <comment_id>` (see the openings rule above), don't reply again.
    - **`verdict` APPROVED:** the lead merges on APPROVED with green CI. Look once at
      `gh pr checks <pr> --repo 0xmp3/FlyffRewriteRust`: a failing check needs a fix (a commit on top, which
      starts a new review round). Otherwise start the watcher again with `--seen <comment_id> --timeout 120`

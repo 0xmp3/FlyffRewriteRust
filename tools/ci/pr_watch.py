@@ -45,6 +45,8 @@ Exit codes: 0 = events printed (or --once / --status / --self-test done), 2 = gh
 """
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -70,21 +72,38 @@ def is_owner(login, owner):
     return (login or "").lower() == owner.lower()
 
 
+FENCE = re.compile(r"(`{3,}|~{3,})")
+
+
+def fence_closer(line, opener):
+    """True when `line` closes a fence opened by `opener`: the same character, at least as long, alone."""
+    s = line.strip()
+    return len(s) >= len(opener) and s == opener[0] * len(s)
+
+
 def unquoted(body):
-    """The body without fenced code blocks and `>` quotes: a marker quoted there is not one (#55 review)."""
-    out, fence = [], None
-    for line in body.replace("\r", "").split("\n"):
+    """The body without fenced code blocks and `>` quotes: a marker quoted there is not one (#55 review).
+
+    A fence closes only on a line of the same character, at least as long as the opener (a ```` fence
+    holds ``` lines). An unclosed fence is plain text: a stray ``` must not hide a verdict after it
+    (#58), which would be a silent missed wake.
+    """
+    lines = body.replace("\r", "").split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        line = lines[i]
         s = line.lstrip()
-        if fence:
-            if s.startswith(fence):
-                fence = None
-            continue
-        if s.startswith("```") or s.startswith("~~~"):
-            fence = s[:3]
-            continue
-        if s.startswith(">"):
+        opener = FENCE.match(s)
+        if opener:
+            end = next((j for j in range(i + 1, len(lines)) if fence_closer(lines[j], opener.group(1))), None)
+            if end is not None:
+                i = end + 1
+                continue
+        elif s.startswith(">"):
+            i += 1
             continue
         out.append(line)
+        i += 1
     return "\n".join(out)
 
 
@@ -96,6 +115,10 @@ def lead_mark(comment, owner):
     Markers inside code fences or `>` quotes do not count (an author quoting a verdict).
     """
     if not is_owner((comment.get("author") or {}).get("login"), owner):
+        return None
+    # An author reply is never a marker, whatever it quotes: with an unclosed fence read as plain
+    # text (#58), a stray verdict copy in the reply would otherwise wake its own author.
+    if author_reply(comment, owner):
         return None
     body = unquoted(comment.get("body") or "")
     verdict = VERDICT.search(body)
@@ -289,6 +312,40 @@ def collect(repo, owner, skip, days):
     return open_events(prs, owner, skip) + merged_events(merged, owner, skip, now, days), prs
 
 
+def watch(poll, *, interval, once=False, timeout=None, author=None, clock=time.monotonic, sleep=time.sleep):
+    """Call `poll()` (-> events, prs) every `interval` s until it has events; return (events, prs).
+
+    `once`: return after the first successful poll, events or not. `timeout` (minutes): return a
+    `timeout` event once that much time passed with no events. `clock` and `sleep` are injectable
+    for the self-test. Exits 2 when gh fails 5 times in a row (at once with `once`).
+    """
+    deadline = clock() + timeout * 60 if timeout else None
+    failures = 0
+    while True:
+        try:
+            events, prs = poll()
+            failures = 0
+        except FileNotFoundError:
+            print("gh is not on PATH", file=sys.stderr)
+            sys.exit(2)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as err:
+            failures += 1
+            detail = getattr(err, "stderr", "") or str(err)
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf-8", "replace")
+            print(f"gh failed ({failures}/5): {detail.strip()[:300]}", file=sys.stderr)
+            # One-shot modes fail at once; the watcher retries a few times.
+            if failures >= 5 or once:
+                sys.exit(2)
+            sleep(interval)
+            continue
+        if not events and deadline is not None and clock() >= deadline:
+            events = [{"kind": "timeout", "pr": author, "minutes": timeout}]
+        if events or once:
+            return events, prs
+        sleep(interval)
+
+
 def parse_skip(values):
     skip = {}
     for v in values:
@@ -401,6 +458,23 @@ def self_test():
     assert kind(apr("a0a0a0a0", blocked + [c(fenced, i=3)])) is None, "the author's reply with a fenced verdict"
     assert lead_mark(c("x\n```\n## Verdict: **APPROVED**\n```"), o) is None, "a fenced verdict is no marker"
     assert lead_mark(c("x\n> ## Verdict: **APPROVED**"), o) is None, "a quoted verdict is no marker"
+    # The `>` skip matters for the unanchored Reviewing marker (the ## regexes are anchored anyway).
+    assert lead_mark(c("> 🔍 Reviewing `a0a0a0a` now.\n\nquoting the lead"), o) is None, \
+        "a quoted Reviewing marker is no marker"
+    # #58: fences close only on the same character, at least as long; an unclosed fence is plain text.
+    stray = "Note.\n\n```\nstray fence\n\n## Review of a0a0a0a: x\n\n## Verdict: **APPROVED**"
+    assert (lead_mark(c(stray), o) or {}).get("verdict") == "APPROVED", "a verdict after an unclosed fence"
+    assert lead_mark(c("x\n````\n```\n## Verdict: **APPROVED**\n```\n````"), o) is None, \
+        "a ``` line inside a ```` fence does not close it"
+    assert lead_mark(c("x\n~~~\n```\n## Verdict: **APPROVED**\n~~~"), o) is None, \
+        "a ``` line inside a ~~~ fence does not close it"
+    assert lead_mark(c("x\n```\n```python\n## Verdict: **APPROVED**\n```"), o) is None, \
+        "a closer carries no info string"
+    assert lead_mark(c("```\ncode\n```\n## Verdict: **BLOCKED**\r\n"), o)["verdict"] == "BLOCKED", \
+        "a verdict after a closed fence"
+    unclosed_reply = "Reply to the review of `a0a0a0a`:\n\n```\n## Review of a0a0a0a: x\n## Verdict: **BLOCKED**\n"
+    assert kind(apr("a0a0a0a0", blocked + [c(unclosed_reply, i=3)])) is None, \
+        "the author's reply with an unclosed fenced verdict"
     assert lead_mark(c("## Review of a0a0a0a: x\n## Verdict: **APPROVED**", who="stranger"), o) is None, \
         "lead_mark: a stranger's verdict"
     assert kind(apr("a0a0a0a0", blocked[:1] + [c("## Verdict: **APPROVED**", who="stranger", i=2)])) is None, \
@@ -423,6 +497,41 @@ def self_test():
                          mergeCommit={"oid": "m30"}), o)
     assert (m["kind"], m.get("mergeCommit")) == ("merged", "m30"), f"merged with its merge commit: {m}"
     assert kind(apr("c2c2c2c2", rereview, state="CLOSED")) == ("closed", None), "closed"
+
+    # #58: --timeout, on a fake clock (no real sleeping).
+    def run(results, **kw):
+        t, polls = [0.0], []
+
+        def poll():
+            polls.append(t[0])
+            r = results[len(polls) - 1] if len(polls) <= len(results) else []
+            if isinstance(r, Exception):
+                raise r
+            return r, ["prs"]
+
+        def sleep(s):
+            t[0] += s
+            assert t[0] < 24 * 3600, f"watch never returned (polls: {len(polls)})"
+
+        events, _ = watch(poll, interval=60, clock=lambda: t[0], sleep=sleep, **kw)
+        return events, polls
+
+    events, polls = run([], timeout=5, author=30)
+    assert events == [{"kind": "timeout", "pr": 30, "minutes": 5}], f"timeout event: {events}"
+    assert polls == [0, 60, 120, 180, 240, 300], f"timeout after 5 min of polls: {polls}"
+    events, polls = run([[], [{"kind": "merged"}]], timeout=5, author=30)
+    assert (events, len(polls)) == ([{"kind": "merged"}], 2), "an event before the deadline wins"
+    events, polls = run([], once=True)
+    assert (events, polls) == ([], [0]), "--once without --timeout returns at once"
+    gh_down = subprocess.CalledProcessError(1, "gh", stderr="down")
+    with contextlib.redirect_stderr(io.StringIO()):
+        events, polls = run([gh_down, []], timeout=1, author=30)
+        assert (events[0]["kind"], polls) == ("timeout", [0, 60]), "a gh failure is retried, then the timeout"
+        try:
+            run([gh_down] * 5, timeout=60, author=30)
+            raise AssertionError("5 gh failures in a row must exit 2")
+        except SystemExit as err:
+            assert err.code == 2, err.code
     print("self-test ok")
 
 
@@ -452,45 +561,25 @@ def main():
             ap.error("--skip is for the lead's watcher; in author mode use --seen")
     elif args.seen or args.timeout:
         ap.error("--seen and --timeout need --author")
-    deadline = time.monotonic() + args.timeout * 60 if args.timeout else None
 
     if args.self_test:
         self_test()
         return
     owner = args.owner or args.repo.split("/")[0]
     skip = parse_skip(args.skip)
-    failures = 0
-    while True:
-        try:
-            if args.author is not None:
-                events, prs = collect_author(args.repo, owner, args.author, set(args.seen))
-            else:
-                events, prs = collect(args.repo, owner, skip, args.merged_days)
-            failures = 0
-        except FileNotFoundError:
-            print("gh is not on PATH", file=sys.stderr)
-            sys.exit(2)
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as err:
-            failures += 1
-            detail = getattr(err, "stderr", "") or str(err)
-            if isinstance(detail, bytes):
-                detail = detail.decode("utf-8", "replace")
-            print(f"gh failed ({failures}/5): {detail.strip()[:300]}", file=sys.stderr)
-            # One-shot modes fail at once; the watcher retries a few times.
-            if failures >= 5 or args.once or args.status:
-                sys.exit(2)
-            time.sleep(args.interval)
-            continue
-        if args.status:
-            status(prs, owner)
-            return
-        if not events and deadline is not None and time.monotonic() >= deadline:
-            events = [{"kind": "timeout", "pr": args.author, "minutes": args.timeout}]
-        if events or args.once:
-            print(json.dumps({"checkedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                              "events": events}, indent=2, ensure_ascii=False))
-            return
-        time.sleep(args.interval)
+
+    def poll():
+        if args.author is not None:
+            return collect_author(args.repo, owner, args.author, set(args.seen))
+        return collect(args.repo, owner, skip, args.merged_days)
+
+    events, prs = watch(poll, interval=args.interval, once=args.once or args.status,
+                        timeout=args.timeout, author=args.author)
+    if args.status:
+        status(prs, owner)
+        return
+    print(json.dumps({"checkedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                      "events": events}, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
