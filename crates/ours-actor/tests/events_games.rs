@@ -1199,12 +1199,14 @@ fn quiz_runs_its_rounds_and_mails_the_winner() {
             _ => None,
         })
         .collect();
+    // ten notices, one a minute (`tick > cycle`, cycle = +60 s): the first reads 10, or 11 when it ran at exactly
+    // 10:00 left (then the next, strictly over a minute later, reads 9); the rest count 9 down to 1
     let first = minutes.first().copied().unwrap_or(0);
     assert!(first == left || first == left + 1, "{minutes:?}");
     assert_eq!(
-        minutes,
-        (1..=first).rev().collect::<Vec<_>>(),
-        "one PRE_NOTICE1 a minute"
+        minutes[1..],
+        (1..left).rev().collect::<Vec<_>>(),
+        "one PRE_NOTICE1 a minute: {minutes:?}"
     );
     let mark = late.log.len();
     must(quiz_enter(&mut late));
