@@ -36,14 +36,20 @@ make up `slot-9` and does not poll. It asks the user: wait for a merge, free a s
 is touched then).
 
 What `status` shows per slot: `taken` (branch), `free`, `stale` (git still lists it, its folder was deleted by
-hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` skips it, `remove N` cleans it),
+hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` and `remove` delete an EMPTY one silently once nothing holds
+it, e.g. after a `remove` whose folder was still a session's working directory, WinError 32, #63; one with files
+in it `add` skips and `remove N` cleans),
 and `OVER THE LIMIT` for a slot above `MAX_SLOTS`.
 
 **Several sessions at once:** `add` claims a slot by creating its folder (atomic), then adds the worktree
 **detached** and makes the branch inside it. A session that loses a slot to another moves on to the next free one
 and leaves no branch behind; two sessions asking for the same branch name: one gets it, the other gives its slot
 back (exit 1). Plain `git worktree add` is not safe for this: it accepts an empty existing folder, so two sessions
-could both land in the same path.
+could both land in the same path. Since #62 every change to the worktrees (prune, taking a slot, removing one) runs
+under one OS file lock, `worktrees/.slots.lock` (the OS releases it if a process dies, so it never goes stale; a
+wait over 2 min stops with a message): a failed `git worktree add` deletes its own folder, and without the lock
+another session could claim that folder in between, then lose it to the first one's retry. Reads (`git worktree
+list`) stay outside the lock and retry git's transient "failed to read .git/worktrees/slot-N/..." instead.
 
 The same by hand: `git fetch origin`, `git worktree list`, `git worktree add ../worktrees/slot-2 -b <branch>
 origin/vs19-base`, and after the merge `git worktree remove --force ../worktrees/slot-2`.
