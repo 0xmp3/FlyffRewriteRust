@@ -1,6 +1,8 @@
 """Calls the live MCP harness (ours-agent) from a shell, without registering it as an MCP server anywhere.
 
 The server must run with [agent] on = true in <home>/ours.toml (port 8090 unless [agent] port says otherwise).
+[agent] port = 0 (any free port) is meant for tests: this script does not find that port by itself. Read it from
+the server log line "MCP harness on http://127.0.0.1:<port>/mcp" and pass it with --port.
 
     python -I tools/mcp/call.py --list                       every tool with its arguments
     python -I tools/mcp/call.py actor_spawn '{"name": "Buddy", "near": "MyChar"}'
