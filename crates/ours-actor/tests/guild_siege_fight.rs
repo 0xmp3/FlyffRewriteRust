@@ -66,12 +66,12 @@
 //!
 //! Breaks (`tools/breaks.py` sets `siege_fight`, `siege_result`): 56 / 56 red at their check.
 //!
-//! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test guild_siege_fight`.
+//! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E
+//! 'test(/^guild_siege_fight::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::guild::{count_of, detail, gm, rank, set_gold, tid, tids};
 use common::must;

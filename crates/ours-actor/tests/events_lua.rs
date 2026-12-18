@@ -50,12 +50,12 @@
 //! factors, the shop factors, the auto notice, a gift into a full bag (the mail path), a gift for a level regained
 //! after a death, event 531's window edges and the bit past 62, what persists over a server restart.
 //!
-//! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test events_lua`.
+//! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E
+//! 'test(/^events_lua::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::guild::count_of;
 use common::must;

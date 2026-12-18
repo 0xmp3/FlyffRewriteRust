@@ -16,7 +16,10 @@ mod couples;
 mod death_revival;
 mod define_drift;
 mod economy;
+mod events_games;
+mod events_lua;
 mod guild_siege;
+mod guild_siege_fight;
 mod guild_war;
 mod guilds;
 mod honor_friends;
@@ -50,3 +53,29 @@ mod upgrade;
 mod upgrade_full;
 mod v15_rules;
 mod v15_systems;
+
+/// Every file in `tests/` is a `mod` of this binary: with `autotests = false` cargo never finds a file alone, so a
+/// file without its line compiles nowhere and its tests silently never run (`events_lua` and `guild_siege_fight`,
+/// merged after #34 in the old per-file layout, did not run until #39 caught it).
+#[test]
+fn every_test_file_is_a_module() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let main = std::fs::read_to_string(dir.join("main.rs")).expect("main.rs");
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("tests/") {
+        let path = entry.expect("entry").path();
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if path.extension().is_some_and(|e| e == "rs")
+            && stem != "main"
+            && !main.contains(&format!("\nmod {stem};"))
+        {
+            missing.push(stem.to_owned());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "tests/ files with no `mod` line in main.rs (they never run): {missing:?}"
+    );
+}
