@@ -27,6 +27,9 @@ git config core.hooksPath tools/hooks
 Worktrees share the clone's `.git/config`, so a worktree (`git worktree add`) of a clone that has it is already on;
 only a fresh clone needs the step.
 
+**Setting up a new PC** for parallel sessions (sccache, worktree slots, non-incremental worktree builds): see
+[`tools/dev/README.md`](../dev/README.md).
+
 Bypass in an emergency: `git commit --no-verify`. CI still checks the PR, so a bypass only moves the failure there.
 
 After changing the hook, run its cases (clean tree needed; every probe is restored):
