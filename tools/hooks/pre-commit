@@ -41,14 +41,24 @@ if [ -n "$web" ]; then
         if printf '%s\n' "$partial" | grep -qxF "$f"; then part="$part $f"; else whole="$whole $f"; fi
     done
     web_bad=""
+    # A prettier that cannot run must not read as "all formatted" (fail closed, like the data tests).
     if [ -n "$whole" ]; then
-        # --list-different prints the files that would change; ignored / unknown files are skipped.
+        # --list-different prints the files that would change (exit 1); exit 2 = prettier itself failed.
         out=$(cd web && corepack pnpm exec prettier --list-different --ignore-unknown $whole 2>/dev/null)
+        code=$?
+        if [ "$code" -ge 2 ] || { [ "$code" -ne 0 ] && [ -z "$out" ]; }; then
+            echo "pre-commit: prettier failed (exit $code): a syntax error in a staged web file, or corepack / node not on PATH"
+            fail=1
+        fi
         [ -n "$out" ] && web_bad="$out"
     fi
     for f in $part; do
         blob=$(git show ":web/$f")
-        fmt=$(printf '%s\n' "$blob" | (cd web && corepack pnpm exec prettier --stdin-filepath "$f" 2>/dev/null)) || continue
+        if ! fmt=$(printf '%s\n' "$blob" | (cd web && corepack pnpm exec prettier --stdin-filepath "$f" 2>/dev/null)); then
+            echo "pre-commit: prettier could not format web/$f (not installed, or a syntax error)"
+            fail=1
+            continue
+        fi
         [ "$blob" != "$fmt" ] && web_bad="$web_bad
 $f"
     done
