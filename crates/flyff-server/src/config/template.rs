@@ -128,9 +128,11 @@ pub fn generate_template() -> String {
     out.push_str(
         "# Flyff V15 server configuration (flyff.toml).\n\
          #\n\
-         # Every key is optional: an empty file (or a file with everything commented out) reproduces this repack,\n\
+         # Every key is optional: an empty file (or a file with everything commented out) gives the built-in defaults,\n\
          # and later changes of a default take effect after an upgrade. Lines of the form \"# key = value\" show the\n\
          # built-in default; remove the leading \"# \" to change a value.\n\
+         # [features] defaults are retail V15's: every switch of the VS22 repack's ServerCommon.h is off. A server on\n\
+         # the repack's data turns on the ones its data needs (fast_jobchange, no_arrows_poster, addshopitem).\n\
          #\n\
          # Precedence (later wins): built-in defaults, this file, environment variables FLYFF__SECTION__KEY\n\
          # (for example FLYFF__NET__BIND=127.0.0.1:9000; arrays as TOML: FLYFF__NET__ALLOWED_ORIGINS='[\"http://a:1\"]'),\n\
