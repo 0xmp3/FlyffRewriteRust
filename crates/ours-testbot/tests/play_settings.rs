@@ -68,8 +68,9 @@ fn without_settings_the_server_is_upstream_as_is() {
         doc["restart_available"], supervised,
         "restart offered only under a supervisor"
     );
-    // The value without the page: upstream's own (upstream's config route reports `default: null` for it).
-    assert_eq!(doc["base"]["features.no_quake"], true, "{doc}");
+    // The value without the page: the built-in default, retail's `false` since #53 (upstream's config route
+    // reports `default: null` for it).
+    assert_eq!(doc["base"]["features.no_quake"], false, "{doc}");
     assert_eq!(s.shutdown(), 0);
 }
 
@@ -79,17 +80,17 @@ fn settings_file_values_are_in_force_at_start() {
         None,
         &[(
             "settings.toml",
-            "\"features.no_quake\" = false\n\"rates.monster_exp\" = 3.0\n",
+            "\"features.no_quake\" = true\n\"rates.monster_exp\" = 3.0\n",
         )],
     );
     let r = row(&s, "features.no_quake");
-    assert_eq!(r["value"], false, "{r}");
+    assert_eq!(r["value"], true, "{r}");
     assert_eq!(r["source"], "options", "{r}");
     let r = row(&s, "rates.monster_exp");
     assert_eq!(r["value"].as_f64(), Some(3.0), "{r}");
-    // Without the page it would be upstream's value, not the start-time override.
+    // Without the page it would be the built-in default (retail's `false`, #53), not the start-time override.
     let (_, doc) = get_json(s.addr(), "/admin/api/ours/play-settings").unwrap();
-    assert_eq!(doc["base"]["features.no_quake"], true, "{doc}");
+    assert_eq!(doc["base"]["features.no_quake"], false, "{doc}");
     assert_eq!(s.shutdown(), 0);
 }
 
@@ -156,7 +157,7 @@ fn the_api_checks_before_it_writes() {
 fn a_restart_key_saved_on_the_page_is_in_force_at_the_next_start() {
     let home = tempfile::tempdir().unwrap();
     let (s, _r) = server(Some(home.path()), &[]);
-    let (status, doc) = put(s.addr(), json!({"set": {"features.no_quake": false}}));
+    let (status, doc) = put(s.addr(), json!({"set": {"features.no_quake": true}}));
     assert_eq!(status, 200, "{doc}");
     // Still upstream's value until the restart.
     assert_eq!(row(&s, "features.no_quake")["source"], "default");
@@ -166,7 +167,7 @@ fn a_restart_key_saved_on_the_page_is_in_force_at_the_next_start() {
     let r = row(&s, "features.no_quake");
     assert_eq!(
         (r["value"].clone(), r["source"].clone()),
-        (json!(false), json!("options")),
+        (json!(true), json!("options")),
         "{r}"
     );
     assert_eq!(s.shutdown(), 0);

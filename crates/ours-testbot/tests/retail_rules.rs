@@ -94,7 +94,8 @@ fn level1_vagrant_bare_hand_on_aibatt() {
     let server = start(res);
     let mut bot = vagrant(&server, "retailatk", "RetailAtk");
     let me = bot.spawn_self.as_ref().unwrap().0;
-    // a new Vagrant starts with a sword in the right hand (slot 168 + PARTS_RWEAPON): take it off
+    // a new Vagrant starts with a sword in the right hand (slot 42 + PARTS_RWEAPON: retail's MAX_INVENTORY,
+    // `features.inventory_168` is off by default since #53): take it off
     let inv = bot.spawn_self.as_ref().unwrap().1.self_.as_ref().unwrap();
     let inv = inv.inventory.as_ref().unwrap();
     let weapon = inv
@@ -103,7 +104,7 @@ fn level1_vagrant_bare_hand_on_aibatt() {
         .find(|it| {
             inv.obj_index
                 .get(it.obj_id as usize)
-                .is_some_and(|&slot| slot == 168 + 10)
+                .is_some_and(|&slot| slot == 42 + 10)
         })
         .expect("a starting weapon")
         .obj_id;

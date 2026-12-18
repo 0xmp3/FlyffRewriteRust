@@ -72,7 +72,7 @@ fn repack_switches_default_off() {
         let want = IN_RETAIL
             .iter()
             .find(|(d, _, _)| d == define)
-            .map_or(false, |(_, v, _)| *v);
+            .is_some_and(|(_, v, _)| *v);
         if value != want {
             let why = if IN_RETAIL.iter().any(|(d, _, _)| d == define) {
                 "retail V15 has this value (IN_RETAIL)"
