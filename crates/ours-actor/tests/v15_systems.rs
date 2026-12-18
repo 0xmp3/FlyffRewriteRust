@@ -24,6 +24,42 @@
 //!   upstream refuses it (VR-004, a FIX kept). The same "any key" quirk: near `MaFl_TELEPORTER`, the veteran
 //!   teleporter's key gives its 14 destinations.
 //!
+//! - **Item transy** (`__SYS_ITEMTRANSY`, `WORLDSERVER/ItemUpgrade.cpp:1422` `OnItemTransy`, `:1489`
+//!   `RunItemTransy`): a target that is not usable is dropped; a worn one answers `TID_GAME_EQUIPPUT` (before the
+//!   cash test); `bCash == FALSE` (the NPC menu) does nothing in V15 (`__ITEMTRANSY_PENYA` is commented out);
+//!   the scroll must be `II_CHR_SYS_SCR_ITEMTRANSY_A` (target `dwLimitLevel1 <= 60`) or `_B` (`>= 61`); the twin
+//!   must be armour of the other sex with the same kinds, job, hands, parts, level, abilities and attack speed
+//!   (no set rule); then `ItemElemSend = *target`, the new id, `m_nHitPoint = new dwEndurance`,
+//!   `TID_GAME_ITEM_TRANSY_SUCCESS "old" "new"`, the scroll used. Every refusal is silent.
+//! - **The `_LOW` restate scrolls** (`__ADD_RESTATE_LOW`, `_Common/MoverSkill.cpp:2763-2808`,
+//!   `_Common/Mover.cpp:2035` `ReStateOneLow`): the stat at 15 -> `TID_GAME_DONOTUSE_RESTATE`, the scroll kept;
+//!   else `v >= RESTATE_LOW + 15` (65) loses 50, a lower one goes to 15; the points back, HP / MP / FP full.
+//! - **Ticket worlds** (`__SYS_TICKET`, `__AZRIA_1023`, `WORLDSERVER/User.cpp:3358-3429` `DoUseItemTicket`, the
+//!   16-tick pass `:412-436`): used only through `DoUseItemInput` (the layer text; a plain use does nothing); a
+//!   running ticket buff: another ticket -> `TID_GAME_MUST_STOP_OTHER_TICKET`, the same one leaves to Madrigal
+//!   (6971.984, 3336.884) layer 0; else on the first use a started ticket of the same world ->
+//!   `TID_GAME_LIMITED_USE`, otherwise the keep time starts (`dwAbilityMin` minutes); the layer `atoi` must lie
+//!   in `-nExpand ..= 0` (`layer.inc`), then the item buff and the row's spot (`ticket.inc`). The pass throws out
+//!   anybody in a ticket world without a running ticket (a GM too). Upstream's FIX kept: the layer is checked
+//!   BEFORE the keep time starts (retail started it and then dropped the bad layer).
+//! - **Wings** (`#if __VER >= 14 // __WING_ITEM`): every use of the switch is CLIENT code (rendering, motions);
+//!   on the server a wing is a plain `PARTS_RIDE` (`IK3_WING`): `IsEquipAble`'s ride rules (`MoverEquip.cpp:1490`):
+//!   flight level 1 (player level 20) else `TID_GAME_USEAIRCRAFT`, no job / sex / level of its own, a second ride
+//!   refused (`DoEquip`). The refusal comes after the ride's cast: retail's earlier `IsUseItemReadyTime` check is
+//!   called only by the client.
+//!
+//! **Breaks that cannot go red** (named so nobody re-tries them): `ReStateOneLow`'s `>=` as `>` (at 65 both branches
+//! give 15 and 50); scroll A taking 61..70 (no VS19 armour has a limit there: 60, then 71); the transy's `dwParts`
+//! test alone (no VS19 pair differs only in parts).
+//!
+//! **Not covered:** the NPC buff's expert-range skip (no VS19 row is outside its skill's range: asserted, so a data
+//! change shows); transy of an item in a trade (`GetExtra()`), an empty target slot, sockets / cards / awakening
+//! carried over (only upgrade, element, serial, flags, random option, keep time checked); tickets for a 1:1 guild
+//! combat or rainbow race entrant (their own systems), Cisland's tickets (the same code, other rows), a relog
+//! inside, the ticket buff's own time, upstream's GM chat line (D-006, an addition); wings in a no-fly world or
+//! zone, disguised, with a pet, chaotic (`pvp_karma.rs` covers the broom), sitting, `fFlightSpeed` (the
+//! `__HACK_1023` packet check has no field in upstream's protocol).
+//!
 //! Stand-ins (named): `/lv <job> <n>`, `/ci`, `/skilllevel`, and `/content gh give <guild>` (upstream's GM grant of
 //! a house: the purchase itself is item 13's).
 //!
@@ -787,28 +823,74 @@ fn item_transy() {
     assert_eq!(must(a.inventory()).gold, gold, "5: no penya");
     clear(&mut a);
 
-    // ---- 6. a twin that is not one: silent, nothing used ----
-    let target = must(a.define(low.0));
-    for (why, change) in [
-        ("the same sex", must(a.define("II_ARM_M_VAG_BOOTS02"))),
-        ("the same id", target),
-        ("another level", must(a.define("II_ARM_F_VAG_BOOTS02"))),
-        ("another part", must(a.define("II_ARM_F_VAG_SUIT01"))),
-        ("no such item", u32::MAX),
-        ("a weapon", must(a.define("II_WEA_AXE_RODNEY"))),
+    // ---- 6. a twin that is not one: silent, nothing used; each case differs from a real twin in ONE thing ----
+    let same_sex = ("II_ARM_M_RAG_BOOTS_SET_18", "II_ARM_M_RAG_BOOTS06");
+    let level_only = ("II_ARM_M_VAG_BOOTS02", "II_ARM_F_VAG_BOOTS04");
+    for col in [
+        "dwItemKind3",
+        "dwParts",
+        "dwItemLV",
+        "dwAbilityMin",
+        "dwAbilityMax",
     ] {
-        let (t, s) = fresh(&mut a, low.0, A);
+        assert_eq!(
+            prop(same_sex.0, col),
+            prop(same_sex.1, col),
+            "same sex: {col}"
+        );
+    }
+    assert_eq!(prop(same_sex.0, "dwItemSex"), prop(same_sex.1, "dwItemSex"));
+    for col in [
+        "dwItemKind3",
+        "dwParts",
+        "dwAbilityMin",
+        "dwAbilityMax",
+        "dwItemJob",
+    ] {
+        assert_eq!(
+            prop(level_only.0, col),
+            prop(level_only.1, col),
+            "level only: {col}"
+        );
+    }
+    assert_ne!(
+        prop(level_only.0, "dwItemLV"),
+        prop(level_only.1, "dwItemLV")
+    );
+    assert_ne!(
+        prop(level_only.0, "dwItemSex"),
+        prop(level_only.1, "dwItemSex")
+    );
+    for (why, item, scroll, change) in [
+        ("the same sex", same_sex.0, B, same_sex.1),
+        ("another item level only", level_only.0, A, level_only.1),
+        ("the same id", low.0, A, low.0),
+        ("another part", low.0, A, "II_ARM_F_VAG_SUIT01"),
+        ("a weapon", low.0, A, "II_WEA_AXE_RODNEY"),
+    ] {
+        let (t, s) = fresh(&mut a, item, scroll);
+        let change = must(a.define(change));
         let mark = a.log.len();
         transy(&mut a, t, s, change, true);
         must(a.wait_ticks(2));
         assert!(texts(&a, mark).is_empty(), "6: {why}: silent");
         assert_eq!(
-            (count(&mut a, low.0), count(&mut a, A)),
+            (count(&mut a, item), count(&mut a, scroll)),
             (1, 1),
             "6: {why}: nothing"
         );
         clear(&mut a);
     }
+    // no such item
+    let (t, s) = fresh(&mut a, low.0, A);
+    transy(&mut a, t, s, u32::MAX, true);
+    must(a.wait_ticks(2));
+    assert_eq!(
+        (count(&mut a, low.0), count(&mut a, A)),
+        (1, 1),
+        "6: no such item"
+    );
+    clear(&mut a);
     // ---- 7. another scroll in the scroll's place: silent ----
     let (t, _) = fresh(&mut a, low.0, A);
     gm(&mut a, "/ci II_CHR_SYS_SCR_RESTATE 1");
@@ -1184,6 +1266,7 @@ fn ticket_worlds() {
     must(g.wait_ticks(40));
     let p = place(&mut g);
     eprintln!("GM teleport: first {first}, then {p:?}");
+    assert_eq!(first, kworld, "T13: setup: the teleport landed in Kebaras");
     assert!(
         near(p, home.0, home.1, home.2, home.3),
         "T13: thrown out: {p:?}"
@@ -1241,6 +1324,7 @@ fn wings() {
     let mut a = must(Actor::spawn(&server, "Wing19"));
     must(presets::apply(&mut a, "merc30field"));
     gm(&mut a, "/lv mercenary 19");
+    assert_eq!(must(a.detail()).level, 19, "setup: level 19");
     gm(&mut a, &format!("/ci {} 1", wings[0]));
     must(a.wait_ticks(2));
     let w = held_id(&a, &wings[0]);
@@ -1250,6 +1334,7 @@ fn wings() {
         "level 19: not worn"
     );
     gm(&mut a, "/lv mercenary 20");
+    assert_eq!(must(a.detail()).level, 20, "setup: level 20");
     assert_eq!(ride(&mut a, w), "worn", "level 20");
 
     // ---- a second ride on a worn one: silent, the first stays ----
