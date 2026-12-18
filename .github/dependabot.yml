@@ -1,0 +1,19 @@
+# Dependabot proposes bumps for the SHA-pinned actions in .github/workflows/ (#35).
+# Only GitHub Actions: cargo and pnpm updates stay manual (upstream owns Cargo.lock and the web lock file).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: vs19-base
+    schedule:
+      interval: weekly
+    # A new release waits two weeks before Dependabot proposes it: a compromised tag is
+    # usually found and pulled within days.
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+    labels: [tooling]
