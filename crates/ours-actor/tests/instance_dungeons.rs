@@ -34,14 +34,18 @@
 //!   (`DestroyAllDungeonByDungeonID`), the occupants are driven out: see `a_dissolved_party_loses_its_copy`.
 //!   Upstream kept the copy (B123, fixed in `event/instance/leave.rs` `on_party_deleted`, `ours:` lines).
 //!
-//! Not covered (yet; issue #18 is M): the dungeon cap of 40 (`TID_GAME_INSTANCE_MAX`), the logout / re-login
-//! inside, the 3-minute kick of a party leaver, the death and its revival out, the entries of Ominous (Hero),
-//! Catacombs and The Savage Wilds, the continents Harmonin and Estia, the channel refusal
-//! (`TID_GAME_INSTANCE_CHANNEL`: one channel here), retail's create round trip (the first entry only asks the core
-//! server for the copy and moves the player on a later region pass: upstream's `fidelity.instance_enter_immediate`,
-//! default on, enters at once), the push-back distance, the delete of a party whose last online member logs out
-//! (the second `ours:` call, `social/party/mod.rs` `on_logout`: written from `DPCoreClient.cpp:1080-1095`, not
-//! driven by a test).
+//! - **The other ways out, the cap, every dungeon, the continents:** `ways_out` (a logout inside, a party leaver's
+//!   three minutes, a death), `the_dungeon_cap`, `every_dungeon_entry`, `the_continents_spawn` (their own notes).
+//!
+//! Not covered: the channel refusal (`TID_GAME_INSTANCE_CHANNEL`: one channel here); retail's create round trip
+//! (the first entry only asks the core server for the copy and moves the player on a later region pass: upstream's
+//! `fidelity.instance_enter_immediate`, default on, enters at once); the push-back distance of a refusal; a flying
+//! player on a portal; the delete of a party whose last online member logs out (the second `ours:` call,
+//! `social/party/mod.rs` `on_logout`, written from `DPCoreClient.cpp:1040-1095`, not driven by a test); a second
+//! removal re-arming the leaver's three minutes; the cooldown expiry purge (`UpdateDungeonCoolTimeInfo`, every 10th
+//! update: not observable by a player); the boss skills (`MonsterSkill.lua`) and the dungeon monsters' aggro range
+//! (`AIMonster.cpp`); what persists over a server restart (nothing in retail: the core server's memory; the test
+//! server cannot restart on its home); the continents' own rules (`GetContinentIndex` and friends: names, revival).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test instance_dungeons`.
@@ -774,4 +778,365 @@ fn a_dissolved_party_loses_its_copy() {
         d.x,
         d.z
     );
+}
+
+/// The rectangle of the `.rgn` `region3` whose key (field 19) is `key` (a revival region: `"harmonin"`).
+fn region_rect(rgn: &str, key: &str) -> [f32; 4] {
+    let want = format!("\"{key}\"");
+    text(rgn)
+        .lines()
+        .filter(|l| l.trim_start().starts_with("region3"))
+        .find_map(|l| {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            (t[19] == want).then(|| {
+                let f = |i: usize| -> f32 { t[i].parse().unwrap() };
+                [f(15), f(16), f(17), f(18)]
+            })
+        })
+        .unwrap_or_else(|| panic!("no region {key} in {rgn}"))
+}
+
+/// The other ways out:
+/// - **A logout inside** (`CUserMng::DestroyPlayer`, `WORLDSERVER/User.cpp:4143-4159`: `GoOut`, which leaves the
+///   copy; `CDPDatabaseClient::OnJoin`, `DPDatabaseClient.cpp:989-1008, 1235-1241`: never placed in a dungeon world,
+///   `GoOut` to the marking position): the copy counts one less; the re-join is outside at the marking position, the
+///   exit portal's target nearest the entry (`SetLeaveMarkingPos`, `InstanceDungeonBase.cpp:715-738`).
+/// - **A member leaving the party inside** (`CParty::DeleteMember` -> `SetPartyLeaveTime`, three minutes;
+///   `CInstanceDungeonParty::Process`, `InstanceDungeonParty.cpp:74-97`: when due and the layer is not his party's,
+///   `GoOut`): out after three minutes, not before; the members stay.
+/// - **A death** (no dungeon code: the lodestar revival goes to the world's `revival` key, `"harmonin"` in
+///   `DuOminous.wld`, a region of Madrigal; that replace out of a dungeon world is a leave, `Mover.cpp:2278-2286`).
+#[test]
+fn ways_out() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut ann = must(Actor::spawn(&server, "Ann"));
+    let mut ben = must(Actor::spawn(&server, "Ben"));
+    let mut cal = must(Actor::spawn(&server, "Cal"));
+    for a in [&mut ann, &mut ben, &mut cal] {
+        level(a, "/lv mercenary 60", 60);
+    }
+    let w = must(ann.define("WI_INSTANCE_OMINOUS"));
+    let madrigal = portals("World/WdMadrigal/WdMadrigal.rgn");
+    let p_ominous = *madrigal.iter().find(|p| p.tele_world == w).unwrap();
+    let exit = *portals("World/DuOminous/DuOminous.rgn")
+        .iter()
+        .find(|p| p.tele_world == MADRIGAL)
+        .unwrap();
+    let wld = text("World/DuOminous/DuOminous.wld");
+    assert!(
+        wld.lines().any(|l| l.trim() == "revival 1 \"harmonin\""),
+        "the data: DuOminous revives at \"harmonin\""
+    );
+    let harmonin = region_rect("World/WdMadrigal/WdMadrigal.rgn", "harmonin");
+    let p1 = party_of(&mut [&mut ann, &mut ben, &mut cal]);
+    for a in [&mut ann, &mut ben, &mut cal] {
+        enters(a, &p_ominous);
+    }
+    assert_eq!(row(&panel(&mut ann), w, p1).unwrap().player_count, 3);
+
+    // ---- a logout inside: counted out; the re-join is outside at the marking position ----
+    must(ann.leave());
+    drop(ann);
+    must(ben.wait_ticks(2));
+    assert_eq!(
+        row(&panel(&mut ben), w, p1).unwrap().player_count,
+        2,
+        "the logout counted as a leave"
+    );
+    let mut ann = must(Actor::spawn(&server, "Ann"));
+    assert!(ann.rejoined, "setup: Ann re-joined");
+    must(ann.wait_ticks(5));
+    let d = must(ann.detail());
+    assert_eq!(
+        (d.world, d.layer),
+        (exit.tele_world, 0),
+        "re-joined outside, not in the dungeon"
+    );
+    assert!(
+        (d.x - exit.tele[0]).abs() < 1.0 && (d.z - exit.tele[2]).abs() < 1.0,
+        "at the marking position {:?}: ({}, {})",
+        exit.tele,
+        d.x,
+        d.z
+    );
+
+    // ---- a member leaves the party inside: three minutes, then out; the others stay ----
+    must(party::leave(&mut ben));
+    assert_eq!(place(&mut ben).2, 0, "setup: Ben left the party");
+    assert_eq!(place(&mut cal).2, p1, "setup: the party stays (Ann, Cal)");
+    must(ben.skip(170 * SEC));
+    must(ben.wait_ticks(2 * u32::try_from(SEC).unwrap()));
+    assert_eq!(
+        place(&mut ben).0,
+        w,
+        "Ben still inside before three minutes"
+    );
+    must(ben.skip(15 * SEC));
+    must(ben.wait_ticks(2 * u32::try_from(SEC).unwrap()));
+    let d = must(ben.detail());
+    assert_eq!(
+        (d.world, d.layer),
+        (exit.tele_world, 0),
+        "Ben out after three minutes"
+    );
+    assert!(
+        (d.x - exit.tele[0]).abs() < 1.0 && (d.z - exit.tele[2]).abs() < 1.0,
+        "to his marking position: ({}, {})",
+        d.x,
+        d.z
+    );
+    assert_eq!(place(&mut cal).0, w, "Cal, still a member, stays");
+    assert_eq!(
+        row(&panel(&mut cal), w, p1).unwrap().player_count,
+        1,
+        "Ben's kick counted"
+    );
+
+    // ---- a death: the lodestar revival goes to Madrigal's harmonin region, a leave (the last: destroyed) ----
+    must(combat::die(&mut cal));
+    must(combat::revive_lodestar(&mut cal));
+    must(cal.wait_ticks(3));
+    let d = must(cal.detail());
+    assert_eq!(
+        (d.world, d.layer),
+        (MADRIGAL, 0),
+        "revived out of the dungeon"
+    );
+    assert!(
+        d.x >= harmonin[0] - 1.0
+            && d.x <= harmonin[2] + 1.0
+            && d.z >= harmonin[1] - 1.0
+            && d.z <= harmonin[3] + 1.0,
+        "in the harmonin region {harmonin:?}: ({}, {})",
+        d.x,
+        d.z
+    );
+    assert!(
+        row(&panel(&mut cal), w, p1).is_none(),
+        "the last one out: the copy destroyed"
+    );
+}
+
+/// The cap (`TeleportToDungeon`, `InstanceDungeonBase.cpp:688-699`): a copy that does not exist yet is made only
+/// while the copies of EVERY dungeon number less than `nMaxInstanceDungeon` (`m_nIDLayerNum`, one per created layer,
+/// `CreateDungeonLayer` / `DestroyDungeonLayer`), else `TID_GAME_INSTANCE_MAX`; a member of a party whose copy
+/// exists still gets in; a destroyed copy frees a place.
+#[test]
+fn the_dungeon_cap() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let (max, _) = dungeons();
+    let first = must(Actor::spawn(&server, "CapProbe"));
+    let w = must(first.define("WI_INSTANCE_OMINOUS"));
+    let w_rustia = must(first.define("WI_INSTANCE_RUSTIA"));
+    drop(first);
+    let madrigal = portals("World/WdMadrigal/WdMadrigal.rgn");
+    let p_ominous = *madrigal.iter().find(|p| p.tele_world == w).unwrap();
+    let p_rustia = *madrigal.iter().find(|p| p.tele_world == w_rustia).unwrap();
+    let exit = *portals("World/DuOminous/DuOminous.rgn")
+        .iter()
+        .find(|p| p.tele_world == MADRIGAL)
+        .unwrap();
+    // max parties of two; the first half into Ominous, the rest into Rustia (the cap counts every dungeon)
+    let mut v: Vec<(Actor<'_>, Actor<'_>)> = Vec::new();
+    for i in 0..=max {
+        let mut a = must(Actor::spawn(&server, &format!("Cap{i}a")));
+        let mut b = must(Actor::spawn(&server, &format!("Cap{i}b")));
+        level(&mut a, "/lv mercenary 60", 60);
+        party_of(&mut [&mut a, &mut b]);
+        v.push((a, b));
+    }
+    for (i, (a, _)) in v.iter_mut().enumerate().take(max as usize) {
+        let p = if i % 2 == 0 { &p_ominous } else { &p_rustia };
+        enters(a, p);
+    }
+    assert_eq!(
+        panel(&mut v[0].0).rows.len(),
+        max as usize,
+        "{max} copies standing"
+    );
+    // one more party: refused at either dungeon
+    let (last, _) = v.last_mut().unwrap();
+    refused(last, &p_ominous, "TID_GAME_INSTANCE_MAX", None);
+    refused(last, &p_rustia, "TID_GAME_INSTANCE_MAX", None);
+    // a member of a party whose copy stands still gets in (no new copy)
+    enters(&mut v[0].1, &p_ominous);
+    // a destroyed copy frees a place
+    leaves(&mut v[0].1, &exit);
+    leaves(&mut v[0].0, &exit);
+    must(v[0].0.wait_ticks(2));
+    assert_eq!(
+        panel(&mut v[0].0).rows.len(),
+        max as usize - 1,
+        "one destroyed"
+    );
+    let (last, _) = v.last_mut().unwrap();
+    enters(last, &p_ominous);
+    assert_eq!(panel(last).rows.len(), max as usize, "full again");
+}
+
+/// The polygon (x, z) of the continent `name` in `World/WdMadrigal/WdMadrigal.wld.cnt`.
+fn continent(name: &str) -> Vec<(f32, f32)> {
+    let s = text("World/WdMadrigal/WdMadrigal.wld.cnt");
+    let mut cur: Option<String> = None;
+    let mut v = Vec::new();
+    for l in s.lines().map(str::trim) {
+        if let Some(n) = l.strip_prefix("C_name ") {
+            cur = Some(n.trim().to_owned());
+        } else if l == "Continent END" {
+            if cur.as_deref() == Some(name) {
+                return v;
+            }
+            cur = None;
+            v.clear();
+        } else if let Some(r) = l.strip_prefix("VERTEX ")
+            && cur.as_deref() == Some(name)
+        {
+            let t: Vec<f32> = r.split_whitespace().map(|x| x.parse().unwrap()).collect();
+            v.push((t[0], t[2]));
+        }
+    }
+    panic!("no continent {name}")
+}
+
+fn inside(poly: &[(f32, f32)], x: f32, z: f32) -> bool {
+    let mut c = false;
+    let n = poly.len();
+    for i in 0..n {
+        let (xi, zi) = poly[i];
+        let (xj, zj) = poly[(i + n - 1) % n];
+        if (zi > z) != (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi {
+            c = !c;
+        }
+    }
+    c
+}
+
+/// The continents of v14 / v15 (`__NEW_CONTINENT` Harmonin, `__NEW_CONTINENT15` Estia): areas of Madrigal
+/// (`ContinentDef.h`: `CONT_HARMONIN` 243, `CONT_ESTIA` 4; their polygons in `WdMadrigal.wld.cnt`, loaded by
+/// `CContinent::Init`), not worlds of their own. What a player meets there is the world's own `.rgn` respawns: every
+/// mover respawn (`respawn* 5 <mover>`) of `WdMadrigal.rgn` whose spot lies inside the polygon, one check per kind
+/// of monster: the actor goes to the respawn's area and a monster of that kind stands there (the world spawns it,
+/// no `/cn`). With `events.pk` on as VS19's `WorldServer.ini` lists it (B112, the user's home): the guards
+/// (`MI_MAFL_PATROL`, `RANK_GUARD`) of these regions spawn only on a PK server (non-KOR rule, upstream's
+/// `world/respawn.rs`).
+#[test]
+fn the_continents_spawn() {
+    let Some(server) = common::start_with(&[("events.pk", toml::Value::Boolean(true))]) else {
+        return;
+    };
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    must(a.gm("/ud"));
+    let rgn = text("World/WdMadrigal/WdMadrigal.rgn");
+    for name in ["Harmonin", "Estia"] {
+        let poly = continent(name);
+        // (prop, centre x, centre z, rect) of the mover respawns inside
+        let mut seen_props: Vec<u32> = Vec::new();
+        let mut spots: Vec<(u32, [f32; 4])> = Vec::new();
+        for l in rgn.lines().map(str::trim) {
+            let t: Vec<&str> = l.split_whitespace().collect();
+            if !t.first().is_some_and(|k| k.starts_with("respawn")) || t[1] != "5" {
+                continue;
+            }
+            let f = |i: usize| -> f32 { t[i].parse().unwrap() };
+            let (prop, x, z) = (t[2].parse::<u32>().unwrap(), f(3), f(5));
+            if inside(&poly, x, z) && !seen_props.contains(&prop) {
+                seen_props.push(prop);
+                spots.push((prop, [f(9), f(10), f(11), f(12)]));
+            }
+        }
+        eprintln!("{name}: {} kinds of monster respawn inside", spots.len());
+        assert!(!spots.is_empty(), "the data: {name} has respawns");
+        let mut missing = Vec::new();
+        for (prop, r) in &spots {
+            // the respawn's area on a 40 m grid (a single monster may stand anywhere in it)
+            let grid = |lo: f32, hi: f32| -> Vec<f32> {
+                let mut v = vec![lo + (hi - lo).min(40.0) / 2.0];
+                while *v.last().unwrap() + 40.0 < hi {
+                    v.push(v.last().unwrap() + 40.0);
+                }
+                v
+            };
+            let mut found = false;
+            'area: for x in grid(r[0], r[2]) {
+                for z in grid(r[1], r[3]) {
+                    must(a.gm(&format!("/teleport {MADRIGAL} {x} {z}")));
+                    must(a.wait_ticks(u32::try_from(SEC).unwrap()));
+                    if world::in_view(&a)
+                        .iter()
+                        .any(|(_, s)| s.kind == "npc" && s.prop == *prop)
+                    {
+                        found = true;
+                        break 'area;
+                    }
+                }
+            }
+            if !found {
+                let c = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                missing.push((*prop, *r, world::near_names(&a, c, 6)));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "{name}: not met where they respawn: {missing:?}"
+        );
+    }
+}
+
+/// Every dungeon of `PartyDungeon.lua` by its Madrigal portal: a party member of the first class bit the dungeon
+/// allows (normal: a Mercenary 60; master: `/lv knight 70 1`; hero: `/lv knight 125 2`), at a level in its range,
+/// enters its party's copy, which starts at the first stage with monsters (`CreateDungeonLayer`,
+/// `InstanceDungeonBase.cpp:131-135`); the copy's state is upstream's panel's.
+#[test]
+fn every_dungeon_entry() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let (_, list) = dungeons();
+    let madrigal = portals("World/WdMadrigal/WdMadrigal.rgn");
+    assert_eq!(list.len(), 5, "the data: five dungeons");
+    for (i, d) in list.iter().enumerate() {
+        let mut a = must(Actor::spawn(&server, &format!("Dun{i}a")));
+        let mut b = must(Actor::spawn(&server, &format!("Dun{i}b")));
+        let (line, job, lv) = if d.class & 1 != 0 {
+            ("/lv mercenary 60", "JOB_MERCENARY", 60)
+        } else if d.class & 2 != 0 {
+            ("/lv knight 70 1", "JOB_KNIGHT_MASTER", 70)
+        } else {
+            ("/lv knight 125 2", "JOB_KNIGHT_HERO", 125)
+        };
+        must(a.gm(line));
+        let det = must(a.detail());
+        assert_eq!(
+            (det.job, det.level),
+            (must(a.define(job)), lv),
+            "setup: {line}"
+        );
+        assert!(
+            (d.min_level..=d.max_level).contains(&lv),
+            "setup: {lv} in {}'s range",
+            d.world_name
+        );
+        let party = party_of(&mut [&mut a, &mut b]);
+        let w = must(a.define(&d.world_name));
+        let p = *madrigal
+            .iter()
+            .find(|p| p.tele_world == w)
+            .unwrap_or_else(|| panic!("no Madrigal portal into {}", d.world_name));
+        enters(&mut a, &p);
+        let first = (0..=2)
+            .find(|s| d.monsters.iter().any(|m| m.0 == *s))
+            .unwrap();
+        let r = row(&panel(&mut a), w, party).expect("the copy");
+        assert_eq!(
+            (r.state, r.player_count),
+            (state_name(first), 1),
+            "{}: {r:?}",
+            d.world_name
+        );
+        eprintln!("{} entered by {job} {lv}: {}", d.world_name, r.state);
+    }
 }
