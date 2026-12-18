@@ -5,6 +5,7 @@
 
 mod build_id;
 mod cmd;
+mod hooks; // ours: tools/hooks via core.hooksPath (issue #7)
 mod meta;
 mod proc;
 mod tools;

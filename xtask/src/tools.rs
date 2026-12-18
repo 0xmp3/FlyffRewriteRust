@@ -10,6 +10,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use crate::build_id;
+use crate::hooks;
 use crate::proc::{Ctx, Run};
 use anyhow::{Result, bail};
 
@@ -385,8 +386,13 @@ pub fn cmd_path(ctx: &Ctx) {
     println!("{}", ctx.tools_bin().display());
 }
 
-/// `tools install [--apt]`: installs what can be installed automatically into `.tools/`.
+/// `tools install [--apt]`: installs what can be installed automatically into `.tools/`, and
+/// switches the repo's git hooks on when `core.hooksPath` is unset (ours, issue #7).
 pub fn cmd_install(ctx: &Ctx, apt: bool) -> Result<()> {
+    // ours: first, so a tool that fails to install below does not skip it.
+    if let Err(e) = hooks::install(ctx) {
+        println!("WARNING git hooks: not checked: {e:#}");
+    }
     std::fs::create_dir_all(ctx.tools_bin())?;
     let rows = check_all(ctx);
     let mut failed = Vec::new();
