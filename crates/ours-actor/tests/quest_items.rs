@@ -9,12 +9,13 @@
 //!
 //! Not the default yet (the user, 2026-12-16: compare its time with the fast sweep first). VS19 data; BOTH
 //! `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
-//! `QUEST_SHARDS=1 QUEST_BATCH=1-7 cargo nextest run --cargo-profile fasttest -p ours-actor --test quest_items`.
+//! `QUEST_SHARDS=1 QUEST_BATCH=1-7 cargo nextest run --cargo-profile fasttest -p ours-actor
+//! -E 'test(/^quest_items::/)'`.
 //! Not part of the targeted tests of other changes (a sweep): filter it out there.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use ours_actor::systems::quests::RunOptions;
 

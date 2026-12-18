@@ -30,11 +30,11 @@
 //! owner's death by a monster, the tamer items, the feed pocket, eat pets, vis pets, the pet quests.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test pets`.
+//! -E 'test(/^pets::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_proto::pb;

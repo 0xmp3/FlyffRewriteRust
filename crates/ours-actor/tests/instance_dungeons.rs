@@ -49,11 +49,11 @@
 //! server cannot restart on its home); the continents' own rules (`GetContinentIndex` and friends: names, revival).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test instance_dungeons`.
+//! -E 'test(/^instance_dungeons::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_game::admin::queries::content::instances::{InstanceRow, InstancesPanel};

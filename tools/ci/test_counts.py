@@ -43,7 +43,20 @@ def self_test():
         assert m and m.group(1) == want, (text, m and m.group(1))
     for text in ("the test skipped: FLYFF_RESOURCE is not set (", "skipped 12 game s in 0.3s"):
         assert not SKIP_LINE.search(text), text
+    for (suite, test), want in {
+        ("ours-actor::all", "guilds::found_and_join"): "ours-actor::all guilds",
+        ("ours-actor::all", "common::batch::tests::x"): "ours-actor::all common",
+        ("ours-testkit::smoke", "boots"): "ours-testkit::smoke",
+    }.items():
+        assert file_of(suite, test) == want, (suite, test, file_of(suite, test))
     print("test_counts self-test: ok")
+
+
+def file_of(suite, test):
+    """Where a test lives, for the per-file list: the binary, plus the test's first module when it has one.
+    Since #34 an ours-* crate builds ONE test binary whose modules are the old files (`ours-actor::all` +
+    `guilds::found_and_join` -> `ours-actor::all guilds`); a binary per file reads as before."""
+    return f"{suite} {test.split('::', 1)[0]}" if "::" in test else suite
 
 
 def output_of(case):
@@ -89,7 +102,7 @@ def main():
 
     ran = total - len(skipped)
     by_var = collections.Counter(var for _, _, var in skipped)
-    by_suite = collections.Counter(suite for suite, _, _ in skipped)
+    by_file = collections.Counter(file_of(suite, test) for suite, test, _ in skipped)
 
     headline = (f"{ran} tests ran ({ran - failed} passed, {failed} failed), "
                 f"{len(skipped)} data tests skipped (run locally: tools/ci/data_tests.py)")
@@ -108,8 +121,8 @@ def main():
                       "status `data-tests`):", ""]
             # One bucket per message: a test needing both folders is its own "A and B" bucket.
             lines += [f"- `{var}` not set: {n}" for var, n in sorted(by_var.items())]
-            lines += ["", "<details><summary>Skipped per test binary</summary>", ""]
-            lines += [f"- `{suite}`: {n}" for suite, n in sorted(by_suite.items())]
+            lines += ["", "<details><summary>Skipped per test file</summary>", ""]
+            lines += [f"- `{where}`: {n}" for where, n in sorted(by_file.items())]
             lines += ["", "</details>"]
         if unparsed:
             lines += ["", f"**Warning:** {len(unparsed)} tests print a skip line `test_counts.py` does not "

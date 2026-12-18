@@ -1,5 +1,6 @@
-//! Shared by the actor's test files: one VS19 test server per file (with the repo's NPC scripts and retail job
-//! changes), and `must` that prints a `Failure` with its evidence.
+//! Shared by the actor's test files (modules of the one test binary, `tests/main.rs`): `start()` gives a test its
+//! own VS19 test server (with the repo's NPC scripts and retail job changes), and `must` prints a `Failure` with
+//! its evidence.
 
 #![allow(dead_code, clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 

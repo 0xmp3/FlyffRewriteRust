@@ -23,12 +23,12 @@
 //!
 //! Findings are sorted by hand in [`SORTED`] (`(kind, skill define, verdict)`); any other fails, a sorted one no
 //! longer found is stale. Report: `target/skill-report/sweep.json`. BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE`
-//! set: `cargo nextest run --cargo-profile fasttest -p ours-actor --test skill_sweep`. `JOBS=Knight,Ringmaster` runs
-//! only those (`/lv` names).
+//! set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^skill_sweep::/)'`.
+//! `JOBS=Knight,Ringmaster` runs only those (`/lv` names).
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use flyff_common::defs::attribute::{

@@ -72,11 +72,11 @@
 //! then `fights`), the second check is never reached.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test guild_war`.
+//! -E 'test(/^guild_war::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::guild::{detail, found, gm, guild_of, invited, join, level_to, rank, tid, tids};
 use common::must;

@@ -9,6 +9,11 @@ Usage (from the repo root, both data paths set):
     python -I tools/ci/data_tests.py --package ours-agent
     python -I tools/ci/data_tests.py --dry-run --test guilds     # run, report nothing
 
+`--test <file>` names a test FILE (`tests/guilds.rs` -> `guilds`). Since #34 each ours-* crate builds ONE
+test binary (`tests/main.rs`, the files are its modules), so the file is a nextest filter, not cargo's
+`--test`: `test(/^guilds::/)`. (No `binary(=x)` half for a crate with one binary per file: nextest refuses a
+filter that names no binary. ours-testkit, the one crate left with a single file, runs whole with `-p`.)
+
 Rules:
 - The working tree must be clean: the status is attached to a commit, so it must be what ran.
 - The commit must be pushed: GitHub can only show a status on a commit it has.
@@ -38,12 +43,21 @@ def set_status(sha, state, description):
     ])
 
 
+def test_filter(files):
+    """The nextest filter for these test files: modules of the crate's one test binary (`guilds::...`, #34).
+    A name that matches nothing fails the run (nextest: no tests to run), so a typo cannot pass green."""
+    for f in files:
+        if not f.isidentifier():
+            sys.exit(f"--test {f!r}: a test file name (tests/<name>.rs), letters, digits and _ only")
+    return " or ".join(f"test(/^{f}::/)" for f in files)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", "-p", action="append", default=[],
                     help="cargo package (default: ours-actor)")
     ap.add_argument("--test", "-t", action="append", default=[],
-                    help="integration test file name (repeatable); none = all of the package")
+                    help="test file name, e.g. guilds for tests/guilds.rs (repeatable); none = all of the package")
     ap.add_argument("--dry-run", action="store_true", help="run, but report nothing to GitHub")
     args = ap.parse_args()
 
@@ -70,8 +84,8 @@ def main():
     cmd = ["cargo", "nextest", "run", "--cargo-profile", "fasttest"]
     for p in packages:
         cmd += ["-p", p]
-    for t in args.test:
-        cmd += ["--test", t]
+    if args.test:
+        cmd += ["-E", test_filter(args.test)]
     what = " ".join(f"-p {p}" for p in packages) + "".join(f" --test {t}" for t in args.test)
     # A narrowed run says so in the status, so a reviewer sees what the tick covers (PR #1's review).
     scope = "SUBSET" if args.test else "ALL"

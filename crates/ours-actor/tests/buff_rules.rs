@@ -14,11 +14,11 @@
 //! `propSkillAdd.csv` by the test (column 32). Time moves by `Actor::skip` (both clocks jump; a buff is a deadline).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
-//! --test buff_rules`.
+//! -E 'test(/^buff_rules::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
-mod common;
+use crate::common;
 
 use common::must;
 use ours_actor::Actor;
