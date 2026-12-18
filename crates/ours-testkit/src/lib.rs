@@ -337,6 +337,13 @@ impl TestServer {
                 toml::Value::String(cache.display().to_string()),
             ));
         }
+        // ours (#77): no background prewarm of the web client's derived assets (gzip / DDS / PNG of ~3,200
+        // Resource files). A test server never serves the client; a request still builds what it needs on demand
+        // (`/data`, `/gen`). With the prewarm on, every test server in a fresh checkout re-ran it (a shutdown drops
+        // its queued jobs), four in parallel took ~165 s each in a break run, and it doubled the tick time
+        // (housing: 15.6 s -> 7.7 s). A test that wants it sets `assets.prewarm` back with `with()`.
+        so.config_overrides
+            .push(("assets.prewarm".to_owned(), toml::Value::Boolean(false)));
         so.config_overrides.extend(opts.config);
         let t = Instant::now();
         let handle = runtime::start(so)?;
