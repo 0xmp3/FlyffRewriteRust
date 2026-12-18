@@ -1,4 +1,4 @@
-# Local build cache and worktree slots (#17)
+# Local build cache and worktree slots (#17, #42)
 
 How a developer PC is set up so that every parallel session (one issue = one branch = one worktree = one PR)
 builds fast. Nothing here is in the repo's own cargo config: CI and other clones don't need it.
@@ -12,19 +12,45 @@ builds fast. Nothing here is in the repo's own cargo config: CI and other clones
 | `[cache.disk] size` (40 GiB) | sccache's own config: `%APPDATA%\Mozilla\sccache\config\config` | the default is 10 GiB; an `[env]` line in the cargo config does **not** reach the sccache server |
 | `[build] incremental = false` | `<parent of the checkout>\worktrees\.cargo\config.toml` | sccache can't cache incrementally built crates; cargo reads this file for every worktree below `worktrees\`, and the main checkout (not below it) keeps incremental builds |
 
-Plus one rule: **worktrees are reused slots**, `worktrees\slot-1`, `slot-2`, … (the first free one), never a new
+Plus one rule: **worktrees are reused slots**, `worktrees\slot-1` … `slot-8` (the first free one), never a new
 folder name per issue. The issue number lives in the branch name (`fix/5-...`), the claim comment and the board.
+`slots.py` (next to this file, #42) hands them out:
 
 ```powershell
-git fetch origin
-git worktree list                     # which slots are taken, and by which branch
-git worktree add ../worktrees/slot-2 -b fix/42-something origin/vs19-base
+python -I tools/dev/slots.py status                    # every slot: free / taken by which branch, prebuilt, free disk
+python -I tools/dev/slots.py add fix/42-something      # git fetch, the first free slot, the branch off origin/vs19-base
 # ... work, PR, merge ...
-git worktree remove --force ../worktrees/slot-2   # the folder goes; the slot's NAME is reused next time
+python -I tools/dev/slots.py remove 2 --delete-branch  # the folder goes (long paths too); the NAME is reused next time
+python -I tools/dev/slots.py prebuild                  # once per PC: warm every slot never built (below)
+python -I tools/dev/slots.py --self-test               # its tests (a throwaway repo, races included; CI runs them)
 ```
 
+Options: `add --base REF` (default `origin/vs19-base`), `prebuild [N ...] [--base REF]`, `remove N --force` (also
+with uncommitted changes, which are lost). `remove --delete-branch` deletes the branch only when git calls it
+merged or its tip is on a remote branch (a PR merged on GitHub); a branch with commits nowhere else is **kept**
+(exit 1), to push or delete by hand.
+
+**When every slot is taken** (`add` exits 2), or the drive has less than 50 GB free (exit 3): a session does not
+make up `slot-9` and does not poll. It asks the user: wait for a merge, free a slot that is done, or raise the limit
+(`MAX_SLOTS` / `MIN_FREE_GB` at the top of `slots.py`). Exit 1 is an error, e.g. the branch exists already (no slot
+is touched then).
+
+What `status` shows per slot: `taken` (branch), `free`, `stale` (git still lists it, its folder was deleted by
+hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` skips it, `remove N` cleans it),
+and `OVER THE LIMIT` for a slot above `MAX_SLOTS`.
+
+**Several sessions at once:** `add` claims a slot by creating its folder (atomic), then adds the worktree
+**detached** and makes the branch inside it. A session that loses a slot to another moves on to the next free one
+and leaves no branch behind; two sessions asking for the same branch name: one gets it, the other gives its slot
+back (exit 1). Plain `git worktree add` is not safe for this: it accepts an empty existing folder, so two sessions
+could both land in the same path.
+
+The same by hand: `git fetch origin`, `git worktree list`, `git worktree add ../worktrees/slot-2 -b <branch>
+origin/vs19-base`, and after the merge `git worktree remove --force ../worktrees/slot-2`.
+
 On Windows, `git worktree remove` fails once the slot has a `web\node_modules` (pnpm): paths longer than 260
-characters. Then remove the folder through the long-path prefix and let git forget it:
+characters. `slots.py remove` falls back to this by itself; by hand, remove the folder through the long-path prefix
+and let git forget it:
 
 ```powershell
 Remove-Item -LiteralPath "\\?\C:\Users\<you>\Documents\Flyff\worktrees\slot-2" -Recurse -Force
@@ -51,12 +77,23 @@ in the key, but not those bytes (tested: the `flyff-server` bin alone still took
 
 ## How many slots
 
-Slots are only names: a fifth or tenth slot is `slot-5`, `slot-10`. What each one costs:
+**The limit is 8** (#42, 2026-12-18: five sessions in parallel had already gone past the old 1..4, one by making up
+`slot-5`), and a new slot needs 50 GB free on the drive. Slots are only names; what each one costs:
 
 - **A first build** in a slot that has never been used: ~7 min (403 s measured, with the cache already warm from
   other folders: the C crates and everything above them rebuild), once. Every later worktree in that slot: ~1.7 min.
-- **Disk:** ~10 GB per *active* worktree (its `target\`), freed when it's removed. The sccache cache is shared and
-  capped at 40 GiB.
+  **`slots.py prebuild` pays it up front**, outside any PR: for each free slot never built it makes a detached
+  worktree, builds the server binary and every test target (`cargo test --workspace --no-run`), then removes the
+  worktree again. The build stays in sccache under that path; `worktrees\.slots.json` records it (`status` shows
+  it). Measured 2026-12-18 (server binary + every test target, other sessions building at the same time):
+  slot-6 prebuilt in 657 s, slot-8 in 881 s, then a new worktree in slot-6 at the same commit built in
+  **164 s**. `prebuild`
+  checks each slot again right before it takes it: a session that grabs a slot meanwhile wins, and that slot is
+  skipped (it happened with slot-7 on the first run).
+- **Disk:** ~2–20 GB per *active* worktree (its `target\`: 1.6–7.9 GB for the slots in use on 2026-12-18, more
+  after the data tests), freed when it's removed: removing the slot after the merge is what keeps the disk from
+  filling (the main checkout's own `target\` once reached 95 GB). The sccache cache is shared and capped at 40 GiB
+  (2.2 GB used on 2026-12-18, after five slots); every slot path adds its own copy of the crates above the C code.
 - **The real limit is the PC, not the slot count:** every cargo build uses all CPU cores. Sessions don't build all
   the time (they read, write, wait for CI or review), but several building at once slow each other down. Raise the
   number of slots when there are more parallel sessions; move work to cloud sessions when the PC is the bottleneck.
