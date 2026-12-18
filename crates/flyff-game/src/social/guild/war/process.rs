@@ -12,7 +12,7 @@ use flyff_db::DbOp;
 ///
 /// 1. the orphans (stored wars that could not be loaded) and the wars of a guild that no longer exists end as a
 ///    draw, points untouched, so that no running row and no lock outlives a guild (an extension of the plan);
-/// 2. a war whose two hours are over (`now_s >= started_at + 7200`, `now_s = clock.unix_ms / 1000`) ends by the timeout
+/// 2. a war whose two hours are over (`now_s > started_at + 7200`, `now_s = clock.unix_ms / 1000`) ends by the timeout
 ///    rule: the master who was absent longer loses, equal: the side with more deaths loses, equal: a draw. In the
 ///    second of the timeout nobody gets an increment;
 /// 3. otherwise every side whose master is not online in the directory gets `absent_s + 1` (once per SECOND and war,

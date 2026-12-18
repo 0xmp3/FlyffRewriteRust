@@ -4,6 +4,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
 pub mod batch;
+pub mod guild;
 
 use ours_actor::Failure;
 use ours_testkit::{TestServer, TestServerOptions};
