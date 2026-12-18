@@ -5,8 +5,9 @@
 //!
 //! ours (#53, the user 2026-12-19): the `[features]` defaults are retail V15's. A switch whose define exists only in
 //! the VS22 repack's `ServerCommon.h` (not in VS19's retail C++) defaults to `false`; a home on VS22 data opts in
-//! with its own `[features]` block. The one retail row is `reactivate_eatpet` (VS19 runs its code under
-//! `#if __VER >= 15`). `crates/ours-actor/tests/retail_defaults.rs` holds the rule.
+//! with its own `[features]` block. `reactivate_eatpet` is the one define VS19 knows: its retail part (VS19 runs it
+//! under `#if __VER >= 15`) is plain code since #56, the row keeps only VS22's extras and is off too.
+//! `crates/ours-actor/tests/retail_defaults.rs` holds the rule.
 //!
 //! Row syntax: `name: Type = default ; Class Side client|- reserved|- ; "legacy" ; "owner" ; ledger ; "doc" ;`
 //! (`client` = the C flag, `reserved` = accepted but not implemented). `SimFlags` collects the rows whose
@@ -58,7 +59,7 @@ config_tables! {
         holycross_support_gw: bool = false; Startup Server - -; "ServerCommon.h:40 __HOLYCROSS_SUPPORT_GW"; "21-social-systems"; None; "Holy Cross caster gets 1 GC point when the target dies";
         ignore_npc_dialogue: bool = false; Startup Client client -; "ServerCommon.h:41 __IGNORE_NPC_DIALOGUE"; "45-client-game-screens"; None; "option to hide NPC speech: true offers the option \"ignore NPC dialogue\" (default off) and honours it; false hides the option and an NPC always speaks (the define adds the option, its check box and the two tests in OnChat)";
         improved_block_calculation: bool = false; Startup Both client -; "ServerCommon.h:42 __IMPROVED_BLOCK_CALCULATION"; "17-combat-skills-buffs"; None; "block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block";
-        improved_pets: bool = false; Startup Sim client -; "ServerCommon.h:43 __IMPROVED_PETS"; "18-movement-and-ai/19-items-and-economy"; None; "pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets";
+        improved_pets: bool = false; Startup Sim client -; "ServerCommon.h:43 __IMPROVED_PETS"; "18-movement-and-ai/19-items-and-economy"; None; "pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets; the eat pet a teleport dismissed is summoned again at the new place (SavedEatPetId, #56)";
         improved_spiritbomb: bool = false; Startup Server - -; "ServerCommon.h:44 __IMPROVED_SPIRITBOMB"; "17-combat-skills-buffs"; None; "Spirit Bomb without MP-percent scaling";
         improved_status: bool = false; Startup Client client -; "ServerCommon.h:45 __IMPROVED_STATUS"; "45-client-game-screens"; None; "status-bar formatting";
         improved_stat_scroll: bool = false; Startup Server - -; "ServerCommon.h:46 __IMPROVED_STAT_SCROLL"; "19-items-and-economy"; None; "higher stat-scroll chances; stat-option drop 25 %";
@@ -95,7 +96,7 @@ config_tables! {
         pvp_points_per_kill: bool = false; Startup Server - -; "ServerCommon.h:77 __PVP_POINTS_PER_KILL"; "17-combat-skills-buffs"; None; "+1 fame per GW / GC / arena kill";
         quick_sell: bool = false; Startup Both client -; "ServerCommon.h:78 __QUICK_SELL"; "19-items-and-economy"; None; "quick sell (QUICKSELL 0xAA000003)";
         randomoption_retry: bool = false; Startup Both client -; "ServerCommon.h:79 __RANDOMOPTION_RETRY"; "19-items-and-economy"; None; "Scroll of Augmentation (0xAA000004)";
-        reactivate_eatpet: bool = true; Startup Server - -; "ServerCommon.h:80 __REACTIVATE_EATPET"; "19-items-and-economy"; None; "eat pet removed before teleport, re-summoned after; the one retail row: VS19 runs this code under `#if __VER >= 15` (User.cpp, Mover.cpp), so it defaults on (#53)";
+        reactivate_eatpet: bool = false; Startup Server - -; "ServerCommon.h:80 __REACTIVATE_EATPET"; "19-items-and-economy"; None; "VS22's extras only: a player killed by an NPC loses his eat pet, system pet and egg at once; the Tele16 window dismisses the eat pet. Retail's part (the 32 m re-summon, the dismissal on every teleport) is always on (#56)";
         remove_bt_exp: bool = false; Startup Client client -; "ServerCommon.h:81 __REMOVE_BT_EXP"; "45-client-game-screens"; None; "BT EXP % hidden in character status";
         remove_guild_cooldown: bool = false; Startup Server - -; "ServerCommon.h:82 __REMOVE_GUILD_COOLDOWN"; "21-social-systems"; None; "no 2-day guild rejoin cooldown";
         remove_max_recover_rate: bool = false; Startup Both client -; "ServerCommon.h:83 __REMOVE_MAX_RECOVER_RATE"; "16-movers-stats-progression"; None; "potions always heal their full value";

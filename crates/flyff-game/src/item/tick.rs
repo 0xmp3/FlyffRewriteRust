@@ -23,7 +23,8 @@ pub fn process(svc: &mut Services, ctx: &mut GameCtx<'_>) {
     super::ticket::tick(svc, ctx);
     // `ProcessPet`: the summoned system pets' bonus, energy and life (every 16 ticks per player; ITEM-16)
     super::pets::system::tick(svc, ctx);
-    // the eat pets: the pet left behind, the re-summon, the expired charms of a vis pet (every 16 ticks; ITEM-18)
+    // the eat pets: the re-summon, the teleport dismissal, the pet left behind (every tick), the expired charms of a
+    // vis pet (every 16 ticks; ITEM-18)
     super::pets::eat::tick(svc, ctx);
     // the instant-bank NPCs whose 180 s are up (`ProcInstantBanker`; ITEM-09)
     for id in svc.items.take_due_instant_banks(ctx.clock.game_ms) {

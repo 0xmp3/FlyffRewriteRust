@@ -28,9 +28,9 @@ pub fn start_with(keys: &[(&str, toml::Value)]) -> Option<TestServer> {
         ..Default::default()
     }
     .with("paths.npc_scripts_dir", npc);
-    // the `[features]` defaults are retail V15's since #53 (every repack switch off, `reactivate_eatpet` on as in
-    // retail; `retail_defaults.rs`): no override here. Until #53 this loop set every switch off, retail's
-    // `reactivate_eatpet` too.
+    // the `[features]` defaults are retail V15's since #53 (every repack switch off; `retail_defaults.rs`): no
+    // override here. Until #53 this loop set every switch off, `reactivate_eatpet` too, which then also held
+    // retail's eat-pet re-summon (plain code since #56).
     for (k, v) in keys {
         o = o.with(k, v.clone());
     }

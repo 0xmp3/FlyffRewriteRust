@@ -15,6 +15,7 @@ mod combat;
 mod couples;
 mod death_revival;
 mod define_drift;
+mod eat_pet_retail;
 mod economy;
 mod guild_siege;
 mod guild_war;

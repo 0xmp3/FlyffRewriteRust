@@ -95,9 +95,13 @@ pub struct PlayerItems {
     pub pet_obj_id: Option<u16>,
     /// The summoned eat pet: its item and the spawned mover (runtime).
     pub summoned_eat_pet: Option<(StorageId, ObjId)>,
-    /// `savedEatPetId`: the eat pet item a dismissal wants summoned again (`features.reactivate_eatpet`; runtime,
-    /// used by `item::pets::eat::tick`).
+    /// `savedEatPetId`: the eat pet item a dismissal wants summoned again (the retail 32 m re-summon, or VS22's
+    /// re-summon after a teleport with `features.improved_pets`; runtime, used by `item::pets::eat::tick`).
     pub saved_eat_pet: Option<StorageId>,
+    /// ours (#56): the eat pet mover that was out when a teleport was accepted (`CMover::Replace`, `Mover.cpp:2239`
+    /// under `__VER >= 15`): the next eat-pet pass dismisses that pet (runtime, set by `Worlds::replace`). It names
+    /// the mover, so a mark left behind by a dismissal that did not clear it never touches a later summon.
+    pub eat_pet_replaced: Option<ObjId>,
     /// The active ticket item (runtime).
     pub active_ticket: Option<StorageId>,
     /// The active timed feed pocket item (runtime).
@@ -153,6 +157,7 @@ impl PlayerItems {
             pet_obj_id: None,
             summoned_eat_pet: None,
             saved_eat_pet: None,
+            eat_pet_replaced: None,
             active_ticket: None,
             active_feed_pocket: None,
             cooldowns: CooldownTimers::default(),
@@ -243,6 +248,7 @@ impl PlayerItems {
                 pet_obj_id: load.row.summoned_pet_obj_id,
                 summoned_eat_pet: None,
                 saved_eat_pet: None,
+                eat_pet_replaced: None,
                 active_ticket: None,
                 active_feed_pocket: None,
                 cooldowns: CooldownTimers::default(),

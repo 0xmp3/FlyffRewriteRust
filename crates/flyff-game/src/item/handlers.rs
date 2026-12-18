@@ -285,6 +285,8 @@ fn dismiss_pets(m: &mut Mover, env: &ItemEnv<'_>, now: flyff_common::GameMs, fx:
     crate::item::pets::system::release(m, &crate::buff::BuffCx::new(*env, now), fx);
     if let Some(p) = m.player_mut() {
         p.items.summoned_eat_pet = None;
+        // ours (#56): a pending teleport dismissal ends with the pet
+        p.items.eat_pet_replaced = None;
     }
 }
 

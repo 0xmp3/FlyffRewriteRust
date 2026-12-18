@@ -138,7 +138,7 @@ impl Default for Tele16Rules {
     fn default() -> Self {
         Self {
             enabled: true,
-            reactivate_eatpet: true,
+            reactivate_eatpet: false,
         }
     }
 }

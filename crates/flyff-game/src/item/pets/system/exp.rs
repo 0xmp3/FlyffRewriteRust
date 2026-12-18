@@ -133,8 +133,8 @@ pub fn level_up(
 /// `DoDie` step 5 for the summoned system pet: a player killed by a monster or an NPC (the caller checks that)
 /// loses a life of a pet above grade egg - the pet is whole again with its next life, or dies (life, energy and
 /// EXP 0, the item `EXPIRED`) - and the pet is released; `PetState` follows the release. With
-/// `features.no_pet_life` nothing is lost. With `features.reactivate_eatpet` a pet that is still summoned is
-/// released anyway. The eat pet's part of the step is `pets::eat`'s.
+/// `features.no_pet_life` nothing is lost. With `features.reactivate_eatpet` (VS22's `Mover.cpp:5376`, not in
+/// retail V15) a pet that is still summoned is released anyway. The eat pet's part of the step is `pets::eat`'s.
 pub fn on_owner_killed(m: &mut Mover, cx: &BuffCx<'_>, fx: &mut Fx) {
     let data = cx.data();
     let cfg = cx.cfg();

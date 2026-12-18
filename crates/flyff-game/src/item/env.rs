@@ -58,7 +58,7 @@ pub struct ItemConfig {
     /// `features.sys_petleveling_mobkill`: the pets gain EXP by kills; the per-minute EXP and the feeding of
     /// eggs are off (19 §13.3).
     pub sys_petleveling_mobkill: bool,
-    /// `features.reactivate_eatpet`: a killed owner's pets are dismissed (19 §13.5).
+    /// `features.reactivate_eatpet` (VS22's extras, #56): a player killed by an NPC loses his pets at once (19 §13.5).
     pub reactivate_eatpet: bool,
     /// `features.pet_filter`: the pet loot filter (19 §6.8).
     pub pet_filter: bool,

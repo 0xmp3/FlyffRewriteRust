@@ -58,7 +58,7 @@ export interface ClientFeatures {
   ignore_npc_dialogue: boolean;
   /** block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block (ServerCommon.h:42 __IMPROVED_BLOCK_CALCULATION) */
   improved_block_calculation: boolean;
-  /** pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets (ServerCommon.h:43 __IMPROVED_PETS) */
+  /** pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets; the eat pet a teleport dismissed is summoned again at the new place (SavedEatPetId, #56) (ServerCommon.h:43 __IMPROVED_PETS) */
   improved_pets: boolean;
   /** status-bar formatting (ServerCommon.h:45 __IMPROVED_STATUS) */
   improved_status: boolean;
