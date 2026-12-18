@@ -58,8 +58,18 @@ itself end after every command) with its start time, and timestamps. `remove` re
 not take over a running holder's slot, an ended holder's only with `--force`, and an ended lead's only as a new
 lead (`--role review-lead --force`). If no `claude` process is found (a plain terminal), the marker has no pid
 and counts as held for 12 h after the last `add` / `claim`; its holder removes it with `--holder <name>`. If a
-lead is gone for good, the user deletes the slot's `.slot-owner` by hand. Tests run as another session with
-`SLOTS_SESSION_PID=<pid>` (`none`: no pid).
+lead is gone for good, the user deletes the slot's `.slot-owner` by hand.
+
+Limits, said plainly: the marker is a guard against mistakes, not a lock against a session that wants past it.
+- **`SLOTS_SESSION_PID=<pid>`** (`none`: no pid) is the self-test's hook to run as another session. It decides
+  who the caller is, so it **bypasses the owner check**: never set it in a session.
+- **Without a `claude` process** (a plain terminal; and on Linux / macOS if the CLI shows up as `node`, not checked
+  there yet) the marker has no pid, and the holder is known only by `--holder`, which defaults to the branch name
+  and can be guessed.
+- **Pid reuse** is caught by the process's start time; when that can't be read (another user's process), a
+  running pid counts as the holder (the safe side).
+- `add` writes the marker and `remove` reads it under the same lock as the slot changes, so `remove` never sees a
+  new slot before its marker exists.
 
 **Several sessions at once:** `add` claims a slot by creating its folder (atomic), then adds the worktree
 **detached** and makes the branch inside it. A session that loses a slot to another moves on to the next free one

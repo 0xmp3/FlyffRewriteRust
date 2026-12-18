@@ -295,7 +295,9 @@ def remove_slot(main, path):
 
 def clean_empty_leftovers(rows):
     """Empty `leftover` slot folders (a remove whose folder was held, #63) go silently once nothing holds them.
-    A leftover with files in it is left to `remove N`: it may hold someone's work."""
+    A leftover with files in it is left to `remove N`: it may hold someone's work. That includes a held slot's
+    `.slot-owner` (#65): the marker inside the folder is what keeps a live holder's folder from going here. Keep
+    this an `os.rmdir` (empty folders only), never an rmtree."""
     for r in rows:
         if r["state"] == "leftover":
             with contextlib.suppress(OSError):  # still held, or not empty: os.rmdir only takes an empty folder
@@ -441,7 +443,16 @@ def session_pid():
     ancestor of this process, else None."""
     env = os.environ.get(SESSION_PID_ENV)
     if env is not None:
-        return None if env.strip().lower() in ("", "none") else int(env)
+        # a test hook: it decides who the caller is, so it also passes the owner check. Never set it in a session
+        if env.strip().lower() in ("", "none"):
+            return None
+        try:
+            pid = int(env)
+        except ValueError:
+            pid = 0
+        if pid <= 0:
+            sys.exit(f"{SESSION_PID_ENV}={env!r} is not a pid (a positive number, or `none`)")
+        return pid
     table = process_table()
     pid, seen = os.getpid(), set()
     while pid in table and pid not in seen:
@@ -497,7 +508,9 @@ def write_owner(slot_path, holder, role, pid, branch):
 
 def holder_alive(m, now=None):
     """A marker with a pid: alive while that process runs (and is the same process: start time). Without a pid:
-    alive for PIDLESS_HOURS after it was written or last renewed (`claim`)."""
+    alive for PIDLESS_HOURS after it was written or last renewed (`claim`). When either start time is unknown
+    (not readable, e.g. another user's process) a running pid counts as alive: the safe side, but then a reused
+    pid is not told apart from the holder (PR #76's review)."""
     if m.get("pid"):
         running, started = process_started(m["pid"])
         return running and (m.get("started") is None or started is None or started == m["started"])
@@ -591,6 +604,8 @@ def cmd_add(args):
             sys.exit(EXIT_LOW_DISK)
         with slots_lock(wt):
             got = take(main, wt, slot, args.base)
+            if got:  # marked inside the lock: `remove` checks under it too, so it never sees the slot unmarked
+                owner = write_owner(slot["path"], args.holder or args.branch, args.role, session_pid(), args.branch)
         if got:
             break
         print(f"{slot['name']} was just taken by another session: trying the next", file=sys.stderr)
@@ -608,10 +623,9 @@ def cmd_add(args):
         with slots_lock(wt):
             remove_slot(main, slot["path"])
         sys.exit(f"could not create branch {args.branch} in {slot['name']} (slot given back):\n{r.stderr.strip()}")
-    m = write_owner(slot["path"], args.holder or args.branch, args.role, session_pid(), args.branch)
-    if not m["pid"]:
+    if not owner["pid"]:
         print(f"note: no session process found (no `claude` ancestor, {SESSION_PID_ENV} unset): the slot counts as "
-              f"held for {PIDLESS_HOURS} h; renew it with `claim {slot['n']} --holder {m['holder']}`")
+              f"held for {PIDLESS_HOURS} h; renew it with `claim {slot['n']} --holder {owner['holder']}`")
     if slot["name"] not in load_records(wt):
         print(f"note: {slot['name']} was never prebuilt here: its first build is slow once (~5-7 min)")
     print(slot["path"])
@@ -725,23 +739,24 @@ def cmd_remove(args):
         sys.exit(f"slot-{args.slot} is not in use")
     if (norm(os.getcwd()) + os.sep).startswith(norm(r["path"]) + os.sep):
         sys.exit("run this from outside the slot (the main checkout): a shell inside it holds the folder")
-    # #65: who holds it. Checked before anything is touched; a slot without a marker (older slots) goes as before
-    m = read_owner(r["path"]) if r["state"] in ("taken", "leftover") else None
-    why = owner_refusal(m, holder=getattr(args, "holder", None), force=args.force,
-                        release_lead=getattr(args, "release_lead", False))
-    if why:
-        print(f"refused: {r['name']} ({r['branch'] or r['state']}) is not removed: {why}", file=sys.stderr)
-        sys.exit(EXIT_HELD)
-    if r["state"] == "taken":
-        dirty = "\n".join(line for line in git("status", "--porcelain", cwd=r["path"]).stdout.splitlines()
-                          if line[3:].strip('"') not in (OWNER_FILE, OWNER_FILE + ".tmp")).strip()
-        if dirty and not args.force:
-            sys.exit(f"{r['name']} has uncommitted changes (--force throws them away):\n{dirty}")
     # the branch does not depend on the folder: whatever happens to the folder, the branch is still deleted (#63).
     # Only a folder error is caught: a lock timeout or a failing git stops here (PR #68's review, point 3)
     failed = None
     try:
         with slots_lock(wt):
+            # #65: who holds it, under the same lock as `add` writing its marker (PR #76's review), before
+            # anything is touched; a slot without a marker (older slots) goes as before
+            m = read_owner(r["path"]) if r["state"] in ("taken", "leftover") else None
+            why = owner_refusal(m, holder=getattr(args, "holder", None), force=args.force,
+                                release_lead=getattr(args, "release_lead", False))
+            if why:
+                print(f"refused: {r['name']} ({r['branch'] or r['state']}) is not removed: {why}", file=sys.stderr)
+                sys.exit(EXIT_HELD)
+            if r["state"] == "taken":
+                dirty = "\n".join(line for line in git("status", "--porcelain", cwd=r["path"]).stdout.splitlines()
+                                  if line[3:].strip('"') not in (OWNER_FILE, OWNER_FILE + ".tmp")).strip()
+                if dirty and not args.force:
+                    sys.exit(f"{r['name']} has uncommitted changes (--force throws them away):\n{dirty}")
             gone = remove_slot(main, r["path"])
     except OSError as e:
         gone, failed = False, e
@@ -780,6 +795,8 @@ def self_test_helpers():
     assert first_free(full, 4) is None
     # a free slot above the limit is never handed out
     assert first_free([{"n": 5, "name": "slot-5", "state": "free"}], 4) is None
+    # the limit (#65, 2026-12-19: 8 -> 16; README "How many slots")
+    assert MAX_SLOTS == 16, MAX_SLOTS
 
 
 @contextlib.contextmanager
@@ -1023,6 +1040,13 @@ def self_test_owner_helpers():
         assert session_pid() == 1234
         os.environ[SESSION_PID_ENV] = "none"
         assert session_pid() is None
+        for bad in ("abc", "-3", "0"):  # a clear stop, no traceback, no pid made up
+            os.environ[SESSION_PID_ENV] = bad
+            try:
+                session_pid()
+                raise AssertionError(f"{SESSION_PID_ENV}={bad!r} was accepted")
+            except SystemExit as e:
+                assert "is not a pid" in str(e), e
     finally:
         os.environ.pop(SESSION_PID_ENV, None) if old is None else os.environ.__setitem__(SESSION_PID_ENV, old)
     # an unreadable marker still holds the slot: --force for an ordinary one, never for one naming the lead
@@ -1122,6 +1146,28 @@ def self_test_owners(run, run_as, sleeper, end, state, branches, wt):
         assert code == 0 and "human" in out, (code, out)
         code, out = run_as("none", "remove", n, "--holder", "human", "--delete-branch")
         assert code == 0 and f"slot-{n}" not in state(), (code, out)
+        # a leftover (a folder git no longer knows) holding a live holder's marker: the empty-leftover cleanup of
+        # `add` and `remove` keeps it (the marker makes it non-empty), and `remove N` of it is refused (PR #76's
+        # review, point 1)
+        left = os.path.join(wt, "slot-3")
+        os.makedirs(left)
+        bystander_m = None
+        os.environ[SESSION_PID_ENV] = str(bystander.pid)
+        try:
+            bystander_m = write_owner(left, "lost-but-alive", "author", session_pid(), "gone/1")
+        finally:
+            os.environ[SESSION_PID_ENV] = str(os.getpid())
+        assert state()["slot-3"] == ("leftover", None) and bystander_m["pid"] == bystander.pid, state()
+        code, out = run("add", "o/5", "--base", "base")
+        assert code == 0 and not out.strip().endswith("slot-3"), (code, out)
+        _, n5 = slot_of(out)
+        code, out = run("remove", n5, "--delete-branch")
+        assert code == 0, (code, out)
+        assert os.path.isfile(owner_path(left)) and state()["slot-3"] == ("leftover", None), state()
+        code, out = run("remove", "3")
+        assert code == EXIT_HELD and "lost-but-alive" in out and os.path.isfile(owner_path(left)), (code, out)
+        code, out = run_as(bystander.pid, "remove", "3")
+        assert code == 0 and "slot-3" not in state() and not os.path.exists(left), (code, out, state())
     finally:
         for p in (other, lead, bystander):
             if p.poll() is None:
