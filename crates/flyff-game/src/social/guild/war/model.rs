@@ -259,15 +259,15 @@ impl GuildWar {
         self.side(role).guild
     }
 
-    /// The unix second from which the timeout rule applies (`started_at + 2 h`).
+    /// The unix second after which the timeout rule applies (`started_at + 2 h`).
     pub fn ends_at(&self) -> i64 {
         self.started_at.0.saturating_add(WAR_DURATION_S)
     }
 
-    /// `true` once `now_s` (wall-clock seconds) has reached [`GuildWar::ends_at`] (21 §6.3: `>=`, one second earlier
-    /// than the original's strict `>`).
+    /// `true` once `now_s` (wall-clock seconds) has passed [`GuildWar::ends_at`].
+    // ours: retail's strict `GetEndTime() < time` (`guildwar.cpp:68`; was `>=`, a second early: B121)
     pub fn timed_out(&self, now_s: i64) -> bool {
-        now_s >= self.ends_at()
+        now_s > self.ends_at()
     }
 
     /// The result of the timeout rule (`OnWarTimeout`): the side whose master was absent longer loses; equal

@@ -1,13 +1,14 @@
-//! Guilds and the guild house (test plan item 13; v15 `__GUILD_HOUSE`, the small house only): invite, accept, leave
-//! or kick, ranks, authority, the first name, contributions, the guild bank, and the guild house (buy, enter, go
-//! out, its furniture and upkeep packets). Retail `WORLDSERVER/DPSrvr.cpp` (`InviteCompany`, `OnGuildContribution`,
-//! the guild bank), `CORESERVER/DPCacheSrvr.cpp` (members, ranks, authority), `_Common/GuildHouse.cpp`; upstream
-//! `flyff-game/src/social/guild`, `event/guild_house`.
+//! Guilds, the guild house and the guild war (test plan items 13 and 33; v15 `__GUILD_HOUSE`, the small house only):
+//! invite, accept, leave or kick, ranks, classes, authority, a new master, the first name, the logo, dissolving,
+//! contributions, the guild bank, the guild house (buy, enter, go out, its furniture and upkeep packets) and the war
+//! (declare, accept, surrender, truce). Retail `WORLDSERVER/DPSrvr.cpp` (`InviteCompany`, `OnGuildContribution`, the
+//! guild bank), `CORESERVER/DPCacheSrvr.cpp` (members, ranks, authority, the war), `_Common/GuildHouse.cpp`; upstream
+//! `flyff-game/src/social/guild` (`war/` for the war), `event/guild_house`.
 //!
 //! Every request is one [`exchange`]: it sends and collects what came back for a few quiet ticks (`texts`, `events`);
 //! a refusal is a `DefinedText`, many successes are silent for the sender. Ids are **character ids** (`id_player`,
-//! the inviter), except `invite`'s target (an object id) and the bank's / bag's storage ids. Reading the guild:
-//! [`of`] and [`detail`] (upstream's read-only admin queries, answered in the next tick).
+//! the inviter), except `invite`'s target (an object id), the bank's / bag's storage ids and the war's guild ids.
+//! Reading the guild: [`of`] and [`detail`] (upstream's read-only admin queries, answered in the next tick).
 
 use crate::actor::Actor;
 use crate::report::{Failure, Report};
@@ -186,6 +187,102 @@ pub fn house_packet(
     )
 }
 
+/// `DestroyGuildReq`: the master dissolves the guild.
+pub fn destroy(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.destroy",
+        Out::DestroyGuildReq(pb::DestroyGuildReq {}),
+        QUIET,
+    )
+}
+
+/// `GuildClassReq{up, id_player}`: raises (`up`) or lowers a member's class within the rank.
+pub fn class(a: &mut Actor<'_>, id_player: u32, up: bool) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.class",
+        Out::GuildClassReq(pb::GuildClassReq { up, id_player }),
+        QUIET,
+    )
+}
+
+/// `ChgMasterReq{new_master}`: the master hands the guild to the member `new_master` (a character id).
+pub fn change_master(a: &mut Actor<'_>, new_master: u32) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.change_master",
+        Out::ChgMasterReq(pb::ChgMasterReq { new_master }),
+        QUIET,
+    )
+}
+
+/// `GuildLogoReq{logo}`: the master sets the guild logo.
+pub fn logo(a: &mut Actor<'_>, logo: u32) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.logo",
+        Out::GuildLogoReq(pb::GuildLogoReq { logo }),
+        QUIET,
+    )
+}
+
+/// `DeclGuildWarReq{target_name}`: the master declares war on the guild named `target` (its master gets
+/// `DeclGuildWarNtf`; the declarer hears nothing on success).
+pub fn war_declare(a: &mut Actor<'_>, target: &str) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.war_declare",
+        Out::DeclGuildWarReq(pb::DeclGuildWarReq {
+            target_name: target.to_owned(),
+        }),
+        QUIET,
+    )
+}
+
+/// `AcptGuildWarReq{id_decl_guild}`: the master accepts the declaration of the guild `decl_guild` (everybody gets
+/// `AcptGuildWarNtf`, the members' neighbours `SetWar`).
+pub fn war_accept(a: &mut Actor<'_>, decl_guild: u32) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.war_accept",
+        Out::AcptGuildWarReq(pb::AcptGuildWarReq {
+            id_decl_guild: decl_guild,
+        }),
+        QUIET,
+    )
+}
+
+/// `SurrenderReq`: the actor gives up the war of its guild (`SurrenderNtf` to both guilds).
+pub fn war_surrender(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.war_surrender",
+        Out::SurrenderReq(pb::SurrenderReq {}),
+        QUIET,
+    )
+}
+
+/// `QueryTruceReq`: the master proposes a truce (the enemy master gets `QueryTruceNtf`).
+pub fn war_query_truce(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.war_query_truce",
+        Out::QueryTruceReq(pb::QueryTruceReq {}),
+        QUIET,
+    )
+}
+
+/// `AcptTruce`: the master accepts the enemy master's truce (the war ends as `WR_TRUCE`).
+pub fn war_accept_truce(a: &mut Actor<'_>) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "guild.war_accept_truce",
+        Out::AcptTruce(pb::AcptTruce {}),
+        QUIET,
+    )
+}
+
 /// The guild of character `c`, if any (upstream's `GuildList` filtered by member).
 pub fn of(a: &mut Actor<'_>, c: u32) -> Result<Option<GuildId>, Failure> {
     let f = GuildFilter {
@@ -323,5 +420,86 @@ pub fn register(r: &mut Registry) {
         help: "leaves the guild house",
         args: &[],
         run: |a, _| house_go_out(a),
+    });
+    r.register(Verb {
+        name: "guild.destroy",
+        help: "the master dissolves the guild",
+        args: &[],
+        run: |a, _| destroy(a),
+    });
+    r.register(Verb {
+        name: "guild.class",
+        help: "raises (up 1) or lowers (up 0) a member's class within the rank",
+        args: const {
+            &[
+                Arg::req("player", Kind::Num, "the member's character id"),
+                Arg::req("up", Kind::Num, "1 raise, 0 lower"),
+            ]
+        },
+        run: |a, v| {
+            let p = args::u32(a, v, "guild.class", "player")?;
+            let up = args::u32(a, v, "guild.class", "up")?;
+            class(a, p, up != 0)
+        },
+    });
+    r.register(Verb {
+        name: "guild.change_master",
+        help: "the master hands the guild to a member",
+        args: const {
+            &[Arg::req(
+                "player",
+                Kind::Num,
+                "the new master's character id",
+            )]
+        },
+        run: |a, v| {
+            let p = args::u32(a, v, "guild.change_master", "player")?;
+            change_master(a, p)
+        },
+    });
+    r.register(Verb {
+        name: "guild.logo",
+        help: "the master sets the guild logo (guild level 2+)",
+        args: const { &[Arg::req("logo", Kind::Num, "the logo number")] },
+        run: |a, v| {
+            let l = args::u32(a, v, "guild.logo", "logo")?;
+            logo(a, l)
+        },
+    });
+    r.register(Verb {
+        name: "guild.war_declare",
+        help: "the master declares war on a guild by name",
+        args: const { &[Arg::req("guild", Kind::Str, "the target guild's name")] },
+        run: |a, v| {
+            let n = args::str(a, v, "guild.war_declare", "guild")?.to_owned();
+            war_declare(a, &n)
+        },
+    });
+    r.register(Verb {
+        name: "guild.war_accept",
+        help: "the master accepts a war declaration",
+        args: const { &[Arg::req("guild", Kind::Num, "the declaring guild's id")] },
+        run: |a, v| {
+            let g = args::u32(a, v, "guild.war_accept", "guild")?;
+            war_accept(a, g)
+        },
+    });
+    r.register(Verb {
+        name: "guild.war_surrender",
+        help: "gives up the guild's war",
+        args: &[],
+        run: |a, _| war_surrender(a),
+    });
+    r.register(Verb {
+        name: "guild.war_query_truce",
+        help: "the master proposes a truce to the enemy master",
+        args: &[],
+        run: |a, _| war_query_truce(a),
+    });
+    r.register(Verb {
+        name: "guild.war_accept_truce",
+        help: "the master accepts the enemy master's truce",
+        args: &[],
+        run: |a, _| war_accept_truce(a),
     });
 }
