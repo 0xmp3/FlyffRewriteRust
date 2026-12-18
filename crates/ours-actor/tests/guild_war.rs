@@ -67,6 +67,10 @@
 //! upstream; the C++ tree does not define it), the absence counter as the client sees it at login (retail's world
 //! copy never counts it), a war over a server restart, the war world `WI_WORLD_GUILDWAR` (that is the siege).
 //!
+//! Breaks (`tools/breaks.py` sets `war_decl`, `war_kill`, `war_time`): 44 / 45 red at their check. The green one,
+//! a second surrender counted, cannot be observed: upstream refuses it twice (the player's war flag is already 0,
+//! then `fights`), the second check is never reached.
+//!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test guild_war`.
 
@@ -225,7 +229,8 @@ fn start_war(decl: &mut Actor<'_>, acpt: &mut Actor<'_>, name: &str, decl_g: Gui
     started[0]
 }
 
-/// One melee swing of `a` at `target`: whether it landed (a `Damage` from `a` on `target`) within 45 ticks.
+/// One melee swing of `a` at `target`: whether it landed (a `Damage` from `a` on `target`, or the target's death:
+/// under `/ok` a one-hit kill may come without a `Damage`; review of the breaks) within 45 ticks.
 fn landed(a: &mut Actor<'_>, target: u32) -> bool {
     let me = a.obj_id;
     let mark = a.log.len();
@@ -237,7 +242,11 @@ fn landed(a: &mut Actor<'_>, target: u32) -> bool {
     })));
     let s = must(a.settle(mark, 45, None, |_, ev| {
         ev.iter()
-            .any(|e| e.obj_id == target && matches!(&e.msg, Msg::Damage(d) if d.attacker == me))
+            .any(|e| {
+                e.obj_id == target
+                    && (matches!(&e.msg, Msg::Damage(d) if d.attacker == me)
+                        || matches!(&e.msg, Msg::MoverDeath(_)))
+            })
             .then(|| "hit".to_owned())
     }));
     s.done()
@@ -740,16 +749,16 @@ fn kills_surrenders_and_points() {
     assert_eq!(surrenders(rex, cmark[0]), seven, "Rex told of each");
     assert_eq!(surrenders(wes, cmark[1]), seven, "Wes told of each");
     assert_eq!(war_of(rex, rg), Some((war, wg)), "7 of 10: still at war");
+    assert!(
+        !landed(rex, wolves[1].obj_id),
+        "a surrendered member is no target"
+    );
     refused(
         &mut wolves[1],
         "TID_GAME_GUILDWARNOETC",
         guild::war_surrender,
     );
     refused(&mut out, "TID_GAME_GUILDWARNOETC", guild::war_surrender);
-    assert!(
-        !landed(rex, wolves[1].obj_id),
-        "a surrendered member is no target"
-    );
     // a member logging in gets the war with its counters
     let name = away(&server, &mut wolves[0], "StandIn1");
     back(&server, &mut wolves[0], &name);
