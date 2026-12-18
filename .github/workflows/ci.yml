@@ -72,6 +72,9 @@ jobs:
       - name: Worktree slot tool self-test (tools/dev/slots.py, #42)
         run: python3 tools/dev/slots.py --self-test
 
+      - name: PR watcher self-test, lead and author modes (tools/ci/pr_watch.py, #40, #54)
+        run: python3 tools/ci/pr_watch.py --self-test
+
       - name: Build the server
         run: cargo build --profile fasttest -p flyff-server --bin flyff
 
