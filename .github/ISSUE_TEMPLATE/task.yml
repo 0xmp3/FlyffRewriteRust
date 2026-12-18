@@ -5,7 +5,7 @@ body:
     id: goal
     attributes:
       label: Goal
-      description: What is true when this is done.
+      description: What this achieves and why, in a few sentences. The checklist goes under "Done when".
     validations:
       required: true
   - type: textarea
@@ -38,8 +38,21 @@ body:
     attributes:
       label: Test plan
       description: Which tests prove it; which checks get broken on purpose.
-  - type: dropdown
-    id: size
+  - type: textarea
+    id: done
     attributes:
-      label: Size
-      options: ["S (1 session)", "M (2-3 sessions)", "L (3-5 sessions)", "XL (5+)"]
+      label: Done when
+      description: >-
+        The concrete, checkable things that exist when this is finished (files, tests green, issues filed,
+        PR merged). This is the stop condition, not a time budget.
+      placeholder: |
+        - [ ] ...
+        - [ ] PR merged
+    validations:
+      required: true
+  - type: textarea
+    id: parts
+    attributes:
+      label: Parts
+      description: >-
+        Pieces that can run independently (each could be its own session). Leave empty if it is one piece.
