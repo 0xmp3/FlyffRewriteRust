@@ -11,8 +11,9 @@
 //! * no logging subscriber, no signal handlers;
 //! * the environment ignored (`FLYFF__*` of the shell never leaks in).
 //!
-//! Real data comes from `FLYFF_RESOURCE` (the VS22 Resource folder). A test that needs it starts with
-//! [`require_resource!`], which skips the test (passes with a note on stderr) when the variable is unset.
+//! Real data comes from `FLYFF_RESOURCE` (the VS22 Resource folder) and `FLYFF_RESOURCE_VS19` (retail VS19). A test
+//! that needs it uses [`needs_resource`] / [`needs_resource_vs19`] / [`needs_both`] or [`require_resource!`]: without
+//! the data it FAILS, unless `OURS_ALLOW_SKIP` is set, then it skips ([`skip_or_fail`], #3).
 
 mod actor_host;
 

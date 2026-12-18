@@ -8,7 +8,8 @@ pub mod batch;
 use ours_actor::Failure;
 use ours_testkit::{TestServer, TestServerOptions};
 
-/// A VS19 server, or `None` (the test skips) without `FLYFF_RESOURCE_VS19`.
+/// A VS19 server. Without `FLYFF_RESOURCE_VS19` the test fails, or gets `None` (a skip) when `OURS_ALLOW_SKIP` is
+/// set (`ours_testkit::needs_resource_vs19`).
 pub fn start() -> Option<TestServer> {
     start_with(&[])
 }

@@ -449,10 +449,27 @@ mod tests {
         assert!(warning.is_some());
     }
 
-    /// The real base: runs only with `FLYFF_RESOURCE` set (the VS22 Resource folder).
+    /// The data folder in `var`; without it the test FAILS, unless `OURS_ALLOW_SKIP` is set (then `None`: a
+    /// skip). The rule of `ours_testkit::skip_or_fail` (#3), inline: a dev-dependency on `ours-testkit` would
+    /// pull in the server, which itself depends on this crate.
+    #[allow(clippy::print_stderr)]
+    fn data_dir(var: &str) -> Option<std::ffi::OsString> {
+        if let Some(dir) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            return Some(dir);
+        }
+        if std::env::var_os("OURS_ALLOW_SKIP").is_some_and(|v| !v.is_empty()) {
+            eprintln!("skipped: {var} is not set (OURS_ALLOW_SKIP allows the skip)");
+            return None;
+        }
+        panic!(
+            "{var} is not set: this test needs game data (set OURS_ALLOW_SKIP=1 to skip instead)"
+        )
+    }
+
+    /// The real base: the VS22 Resource folder (`FLYFF_RESOURCE`) matches.
     #[test]
     fn real_vs22_resource_matches() {
-        let Some(dir) = std::env::var_os("FLYFF_RESOURCE") else {
+        let Some(dir) = data_dir("FLYFF_RESOURCE") else {
             return;
         };
         let report = check(Path::new(&dir), VS22_KEY_FILES);
@@ -463,10 +480,11 @@ mod tests {
         );
     }
 
-    /// The retail VS19 folder must show as "not VS22": runs only with `OURS_VS19_RESOURCE` set.
+    /// The retail VS19 folder (`FLYFF_RESOURCE_VS19`) must show as "not VS22". (It read `OURS_VS19_RESOURCE`
+    /// until #3's review, a name set nowhere: this test had never run.)
     #[test]
     fn real_vs19_resource_is_not_vs22() {
-        let Some(dir) = std::env::var_os("OURS_VS19_RESOURCE") else {
+        let Some(dir) = data_dir("FLYFF_RESOURCE_VS19") else {
             return;
         };
         let report = check(Path::new(&dir), VS22_KEY_FILES);
@@ -489,20 +507,21 @@ mod tests {
     }
 
     /// VS19 port step 2.2: the assembled retail Resource matches [`VS19_KEY_FILES`] and the VS22 one does not
-    /// (each half runs only with its folder set: `FLYFF_RESOURCE_VS19`, `FLYFF_RESOURCE`).
+    /// (both folders: `FLYFF_RESOURCE_VS19`, `FLYFF_RESOURCE`).
     #[test]
     fn real_vs19_resource_matches_vs19_only() {
-        if let Some(dir) = std::env::var_os("FLYFF_RESOURCE_VS19") {
-            let report = check(Path::new(&dir), VS19_KEY_FILES);
-            assert!(
-                report.is_match(),
-                "{:?}",
-                report.mismatches().collect::<Vec<_>>()
-            );
-        }
-        if let Some(dir) = std::env::var_os("FLYFF_RESOURCE") {
-            let report = check(Path::new(&dir), VS19_KEY_FILES);
-            assert_eq!(report.mismatches().count(), VS19_KEY_FILES.len());
-        }
+        let (Some(vs19), Some(vs22)) =
+            (data_dir("FLYFF_RESOURCE_VS19"), data_dir("FLYFF_RESOURCE"))
+        else {
+            return;
+        };
+        let report = check(Path::new(&vs19), VS19_KEY_FILES);
+        assert!(
+            report.is_match(),
+            "{:?}",
+            report.mismatches().collect::<Vec<_>>()
+        );
+        let report = check(Path::new(&vs22), VS19_KEY_FILES);
+        assert_eq!(report.mismatches().count(), VS19_KEY_FILES.len());
     }
 }

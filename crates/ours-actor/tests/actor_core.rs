@@ -3,7 +3,8 @@
 //! bot; every job chain is in `job_chains.rs` since 2026-12-17) and a tick-rate measurement with awake monsters
 //! around.
 //!
-//! Run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set (the tests skip silently without VS19).
+//! Run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set (without VS19 the tests fail, unless
+//! `OURS_ALLOW_SKIP` is set: then they skip).
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
