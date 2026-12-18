@@ -12,8 +12,14 @@
 //!   (`SetCoolTime` / `GetReuseDelay`);
 //! - **buff**: a lasting self skill (`dwSkillTime > 0`) leaves the buff `BUFF_SKILL` of the skill for `dwSkillTime`
 //!   plus the stat bonus of `SubReferTime` (`MoverActEvent.cpp`: `RT_TIME` refers, `refer/10 * stat + level *
-//!   stat/50`), gone after a time skip past it;
+//!   stat/50`), gone after a time skip past it and one whole buff pass;
 //! - **weapon**: a skill with a `dwLinkKind` is refused bare-handed with `TID_GAME_WRONGITEM`.
+//!
+//! **Time:** buffs end only on the mover's own buff pass, every 16 ticks with the mover's id as its phase
+//! (`buff/tick.rs`, retail's `(m_nCount & 15) == 0`), and a time skip runs ONE tick after the jump: whatever ran out in
+//! a skip is still on until that pass, so every skip here that must leave a buff gone is followed by a whole pass
+//! ([`BUFF_PASS`] ticks). Which tick a check lands on moves from run to run (a character's creation waits on the
+//! database in real time), so a wait shorter than the pass is a flaky test, not a slow one (issue #8).
 //!
 //! Findings are sorted by hand in [`SORTED`] (`(kind, skill define, verdict)`); any other fails, a sorted one no
 //! longer found is stale. Report: `target/skill-report/sweep.json`. BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE`
@@ -36,6 +42,8 @@ use flyff_common::defs::job::{JTYPE_BASE, JTYPE_EXPERT, JTYPE_HERO, JTYPE_MASTER
 use flyff_common::defs::text::{TID_GAME_SKILLWAITTIME, TID_GAME_WRONGITEM};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
+use flyff_game::buff::BUFF_SKILL;
+use flyff_game::buff::tick::PERIOD as BUFF_PASS;
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::systems::{combat, gm, items};
 use ours_actor::{Actor, Outcome, Report};
@@ -110,11 +118,6 @@ const SORTED: &[(&str, &str, &str)] = &[
         "cost MP none",
         "SI_ASS_CHEER_CIRCLEHEALING",
         "retail: (the finding says none: nothing paid) a party (EXT_TROUPE) skill without a party succeeds on nobody, and OnMagicSkill pays only `if( bSuccess )` (MoverActEvent.cpp): no cost, no buff",
-    ),
-    (
-        "not cast (attack) max tid 632",
-        "SI_BLD_DOUBLEAX_SPRINGATTACK",
-        "harness: a dual-wield skill (dwHanded HD_DUAL, or the Blade's one-hand master) needs the second weapon in the left hand; the actor's equip names no part, so the server swaps the right hand (TID_GAME_WRONGITEM)",
     ),
     (
         "not cast (attack) lv1 tid 632",
@@ -251,10 +254,13 @@ const SORTED: &[(&str, &str, &str)] = &[
 const NULL_ID: u32 = u32::MAX;
 /// Game ticks per second.
 const TPS: u64 = 15;
-/// Coverage pins of the whole sweep (VS19, 2026-12-17): casts, exact costs, cooldowns refused, buffs timed and ended,
-/// bare-handed refusals, cooldowns released (checked at the max level only).
-const PINS: (u32, u32, u32, u32, u32, u32) = (1523, 1471, 305, 448, 585, 150);
-/// How far a count may fall below its pin (run-to-run timing moved one cast between kinds).
+/// Coverage pins of the whole sweep (VS19; re-pinned 2026-12-18, issue #8): casts, exact costs, cooldowns refused,
+/// buffs timed and ended, bare-handed refusals, cooldowns released (checked at the max level only). Up from 1523 /
+/// 1471: with the whole buff pass the clean start holds, so Spring Attack lv 10 casts (its first equip was refused
+/// silently in the ticks right after the skip; the fresh character the sweep fell back to wore one axe) and the
+/// `nReqMp 9999999` hero skills are no longer refused now and then.
+const PINS: (u32, u32, u32, u32, u32, u32) = (1526, 1474, 305, 448, 585, 150);
+/// How far a count may fall below its pin (what still moves from run to run: see the pin check).
 const PIN_SLACK: u32 = 3;
 /// The monster attack skills are tried on.
 const DUMMY: &str = "MI_AIBATT1";
@@ -533,8 +539,11 @@ fn every_skill() {
                     );
                     continue;
                 };
-                // a clean start: cooldowns and buffs of the last skill over, the bag empty, full points
+                // a clean start: cooldowns and buffs of the last skill over, the bag empty, full points. The buffs
+                // end on the pass after the skip: without it `/heal` filled MP to a buffed max that dropped right
+                // after (MP 1078/808), and a `nReqMp 9999999` skill, which wants MP at its max, was refused (#8)
                 must(a.skip(TPS * 1200));
+                must(a.wait_ticks(BUFF_PASS as u32));
                 must(gm::line(&mut a, "/InvenClear"));
                 // a weapon that will not go on: a state an earlier skill left (a cheer, a dual setup); a fresh
                 // character of the job tries once more, so a failure that stays is the item's or the server's
@@ -573,6 +582,31 @@ fn every_skill() {
                 };
                 let window = u32::try_from(cast_ms * TPS / 1000 + 45).unwrap_or(90);
                 let d0 = must(a.detail());
+                // the clean start holds: a leak shows here by name, not later as a refusal or a cost
+                if d0
+                    .buffs
+                    .iter()
+                    .any(|b| b.buff >> 16 == u32::from(BUFF_SKILL))
+                    || d0.mp != d0.mp_max
+                    || d0.fp != d0.fp_max
+                {
+                    log.note(
+                        "unclean start",
+                        &name,
+                        format!(
+                            "{name} lv {lv}: MP {}/{} FP {}/{}, skill buffs {:?}",
+                            d0.mp,
+                            d0.mp_max,
+                            d0.fp,
+                            d0.fp_max,
+                            d0.buffs
+                                .iter()
+                                .filter(|b| b.buff >> 16 == u32::from(BUFF_SKILL))
+                                .map(|b| (sname(b.buff & 0xFFFF), b.remaining_ms))
+                                .collect::<Vec<_>>()
+                        ),
+                    );
+                }
                 let mark = a.log.len();
                 let r = must(combat::cast(&mut a, sid, target, window));
                 let got = outcome(&r);
@@ -620,6 +654,7 @@ fn every_skill() {
                 casts += 1;
                 let _ = a.wait_ticks(5);
                 let d1 = must(a.detail());
+                let d1_tick = a.now();
                 // the cast's tick, and the points right after it: the first MP / FP message of the window (standing
                 // regeneration adds points back a few seconds later, so the detail after the window cannot tell)
                 let cast_tick = a.log[mark..]
@@ -739,7 +774,8 @@ fn every_skill() {
                     let want = i64::from(add.skill_time)
                         + refer(s.refer_target1, s.refer_stat1, s.refer_value1)
                         + refer(s.refer_target2, s.refer_stat2, s.refer_value2);
-                    let ran_now = i64::try_from((a.now() - cast_tick) * 1000 / TPS).unwrap_or(0);
+                    // the time the buff had run when `d1` read it (not now: the cooldown recast came since)
+                    let ran_now = i64::try_from((d1_tick - cast_tick) * 1000 / TPS).unwrap_or(0);
                     match d1.buffs.iter().find(|b| b.buff == key) {
                         // a buff shorter than the cast's window is over by the check
                         None if want - ran_now < 1_000 => {}
@@ -754,8 +790,7 @@ fn every_skill() {
                         Some(b) => {
                             buffs += 1;
                             // the buff has run since the cast: allow that, and no more than half a second over
-                            let ran =
-                                i64::try_from((a.now() - cast_tick) * 1000 / TPS).unwrap_or(0);
+                            let ran = ran_now;
                             let left = i64::from(b.remaining_ms);
                             if left > want + 500 || left < want - ran - 1_500 {
                                 log.note(
@@ -767,9 +802,17 @@ fn every_skill() {
                                     ),
                                 );
                             }
-                            // buffs end on the once-a-second buff pass: two seconds after the skip
-                            must(a.skip(u64::from(b.remaining_ms) * TPS / 1000 + TPS));
-                            let _ = a.wait_ticks(2 * TPS as u32);
+                            // its end, by the buff as it stands now, not as `d1` saw it: a cooldown shorter than
+                            // the time since the cast let the recast above cast again and refresh it (Blessing lv
+                            // 5, 500 ms: `d1` said 0 ms left, the refreshed buff was still on at the check, #8).
+                            // A second past its time, then a whole buff pass
+                            let left = must(a.detail())
+                                .buffs
+                                .iter()
+                                .find(|b| b.buff == key)
+                                .map_or(0, |b| b.remaining_ms);
+                            must(a.skip(u64::from(left) * TPS / 1000 + TPS));
+                            must(a.wait_ticks(BUFF_PASS as u32));
                             if must(a.detail()).buffs.iter().any(|b| b.buff == key) {
                                 log.note(
                                     "buff stays",
@@ -817,6 +860,7 @@ fn every_skill() {
             // bare-handed: refused with the weapon text
             if s.link_kind != NULL_ID {
                 must(a.skip(TPS * 1200));
+                must(a.wait_ticks(BUFF_PASS as u32));
                 must(gm::line(&mut a, "/InvenClear"));
                 must(gm::line(&mut a, "/heal"));
                 let attack = s.evildoing < 0 && s.use_chance != WUI_NOW;
@@ -889,8 +933,10 @@ fn every_skill() {
     assert!(stale.is_empty(), "sorted but no longer found: {stale:?}");
     // coverage pinned (tier-1 review, 2026-12-17): the skills come from the slots the server grants, so a skill it
     // stopped granting, or a check that stopped running, would stay green without these
-    // floors, not exact: two runs of the same code differed by one cast (1523 / 1522 casts, 305 / 304 cooldowns, 448 /
-    // 449 buffs; a timing edge, lead in HANDOFF), and a broken check drops far more than 3
+    // floors, not exact, and what still moves (2026-12-18, 6 runs after #8): Psychic Wall at its max level hits the
+    // standing dummy for one of the three Psykeeper jobs in some runs (1526 / 1527 casts, its sorted `retail:` row),
+    // and a buff shorter than the cast's window is still listed at the read after the cast or already gone, by where
+    // the buff pass falls (448-450 buffs); a broken check drops far more than 3
     if only.is_none() {
         let got = [casts, costs, cooldowns, buffs, weapons, released];
         let pins = [PINS.0, PINS.1, PINS.2, PINS.3, PINS.4, PINS.5];
