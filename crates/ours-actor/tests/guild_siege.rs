@@ -33,8 +33,12 @@
 //! and leaving / kicking while the siege runs (`WndGuildTabMember.cpp:647`, `TID_GAME_GUILDCOMBAT_NOT_LEAVE_GUILD`).
 //! Open, the user's call: B124 (a siege nobody enters mails no not-admitted refund, as retail).
 //!
-//! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci` (gems, `common::guild::GEM`). Not covered (second
-//! half, its own issue): the line-up, the entry, the fight, the points, the result and the rewards.
+//! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci` (gems, `common::guild::GEM`), `Actor::skip` (the
+//! siege's timeline, tick clock). Not covered (the second half, issue #26): the line-up, the entry, the fight, the
+//! points, the result with its 98 % refund, the rewards; also the opening's minimum counted with cancelled bids
+//! (upstream's kept choice above) and the 1:1 combat tenderer refusal (item 28).
+//!
+//! Breaks (`tools/breaks.py` sets `siege_bid`, `siege_open`): 20 / 20 red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! --test guild_siege`.
