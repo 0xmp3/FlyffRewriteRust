@@ -15,6 +15,9 @@ const MI_AIBATT1: u32 = 20;
 const ATK1: u32 = 29;
 const AF_MISS: u32 = 0x2;
 const AF_CRITICAL: u32 = 0xC0;
+/// `AF_BLOCKING` (`ActionMover.h`): a monster's block, 5 % of hits (`GetBlockFactor`, `xRandom(100) >= 95`),
+/// damage x 0.1, so 0 for a bare hand's 2..3.
+const AF_BLOCKING: u32 = 0x1000;
 
 fn vs19() -> Option<PathBuf> {
     let r = resource_vs19_from_env();
@@ -66,13 +69,14 @@ fn aibatts(bot: &Bot) -> Vec<u32> {
         .collect()
 }
 
-/// The damage of every plain hit (no miss, no critical) `attacker` dealt, in order.
+/// The damage of every plain hit (no miss, no critical, no block) `attacker` dealt, in order.
 fn plain_hits(bot: &Bot, attacker: u32) -> Vec<u32> {
     bot.received
         .iter()
         .filter_map(|m| match &m.msg {
             Some(pb::server_msg::Msg::Damage(d))
-                if d.attacker == attacker && d.atk_flags & (AF_MISS | AF_CRITICAL) == 0 =>
+                if d.attacker == attacker
+                    && d.atk_flags & (AF_MISS | AF_CRITICAL | AF_BLOCKING) == 0 =>
             {
                 Some(d.damage)
             }
@@ -83,7 +87,11 @@ fn plain_hits(bot: &Bot, attacker: u32) -> Vec<u32> {
 
 /// B86: a level-1 Vagrant's bare hand (`II_WEA_HAN_HAND`, `WT_MELEE_STAFF`, ability 1..2) on retail's formula
 /// `(STR-10) * 0.8 + L * 1.1` = 5 (VS22's `(INT-12) * 0.8 + L * 1.2` = 3), so ATK 7..9 instead of 5..7. The bot hits
-/// Aibatts until it has 20 plain hits (no miss, no critical) and checks their range: 2..3 on retail, 1 on VS22's.
+/// Aibatts until it has `PLAIN_HITS` plain hits (no miss, no critical, no block) and checks their range: 2..3 on
+/// retail, 1 on VS22's. Retail's ATK is `xRandom(min, max)` = `[min, max)` (`xUtil.cpp`), two values, so 2 and 3
+/// each come half the time: one of them missing from `PLAIN_HITS` = 24 hits is `2 * 0.5^24` = 1.2e-7. A swing is
+/// plain at 96 % hit x 99 % no critical (`DEX / 10` = 1 %) x 95 % no block = 90 %: fewer than 24 in the at most
+/// 120 swings (10 Aibatts x 12) is far below 1e-6.
 #[test]
 fn level1_vagrant_bare_hand_on_aibatt() {
     let Some(res) = vs19() else { return };
@@ -123,7 +131,7 @@ fn level1_vagrant_bare_hand_on_aibatt() {
     'outer: for &target in &targets {
         // one Aibatt at a time until it dies (the killing blow sends no Damage) or 12 swings
         for _ in 0..12 {
-            if plain_hits(&bot, me).len() >= 20 {
+            if plain_hits(&bot, me).len() >= PLAIN_HITS {
                 break 'outer;
             }
             let before = bot.received.len();
@@ -156,7 +164,7 @@ fn level1_vagrant_bare_hand_on_aibatt() {
     }
     let hits = plain_hits(&bot, me);
     eprintln!("{swings} swings, plain hits: {hits:?}");
-    assert!(hits.len() >= 10, "too few plain hits: {hits:?}");
+    assert!(hits.len() >= PLAIN_HITS, "too few plain hits: {hits:?}");
     let max = *hits.iter().max().unwrap();
     let min = *hits.iter().min().unwrap();
     assert_eq!((min, max), (EXPECTED_MIN, EXPECTED_MAX), "hits {hits:?}");
@@ -167,6 +175,8 @@ fn level1_vagrant_bare_hand_on_aibatt() {
 /// at level 1 (`(15-12) * 4.5 + 1.1` vs `+ 1.2`, both 14), so the test takes it off.
 const EXPECTED_MIN: u32 = 2;
 const EXPECTED_MAX: u32 = 3;
+/// Plain hits before judging the range (`level1_vagrant_bare_hand_on_aibatt`): both values seen but at 1.2e-7.
+const PLAIN_HITS: usize = 24;
 
 /// A player in the world rebuilt by GM as a level-20 Mercenary (Vagrants cannot duel); returns the bot and its
 /// player id.
@@ -365,8 +375,25 @@ const MI_AIBATT4: &str = "MI_AIBATT4";
 const AF_FLYING: u32 = 0x1000_0000;
 
 /// B87 boss knockback: retail's `CanFlyByAttack` refuses only `SUPER`, `MATERIAL` and `MIDBOSS`, so a critical can
-/// knock a `RANK_BOSS` up (VS22 added `BOSS` to the list). A Mercenary with DEX 400 (a critical about every other
-/// hit, 15 % of them knock up) hits giant Aibatts: some hits come back with `AF_FLYING`.
+/// knock a `RANK_BOSS` up (VS22 added `BOSS` to the list). A level-20 Mercenary with DEX 400 hits giant Aibatts
+/// until one hit comes back with `AF_FLYING`.
+///
+/// Retail's odds for this attacker (VS19 `MoverAttack.cpp`), which size the bounds below:
+/// - hit: `GetAttackResult`, player vs monster, `HR = DEX` = 400 against the giant Aibatt's `dwER` 9 and level 5
+///   (`propMover.txt`): `(400 * 1.6 / 409) * 1.5 * (20 * 1.2 / 25) * 100` = 225, capped at 96 %;
+/// - critical: `IsCriticalAttack` (one roll per generic hit, in `GetHitPower`): `xRandom(100) < GetCriticalProb()`,
+///   `DEX / 10 * fCritical` = 40 * 1.0 (`propJob.inc`, `JOB_MERCENARY`) = 40 %; so 38.4 % of swings;
+/// - knock-up: `GetHitPower` under `__FLYBYATTACK0608` (V15): a critical flies at `xRandom(100) < 15` when the
+///   victim `CanFlyByAttack()` (not while already flying: the loop stops at the first knock-up, so every critical
+///   before it was on a grounded boss).
+///
+/// Bounds (each chance failure under 1e-6): no knock-up in `KNOCKUP_CRITS` criticals is `0.85^200` = 7.7e-15 on
+/// retail's 15 %, and still 5e-7 at 7 %: upstream measured lower than retail here (2026-12-18, fixed seed, 399
+/// swings: 167 criticals = 41.9 %, 12 knock-ups = 7.2 % of them; 9 % of the criticals at least 10 swings after a
+/// knock-up; 5 runs' first knock-up after 13, 4, 3, 45, 14 criticals), filed as a lead, not settled. VS22's rule never
+/// knocks a boss up: the test fails there. Fewer than `KNOCKUP_CRITS` criticals in `MAX_SWINGS` swings is
+/// `P(Binomial(800, 0.384) < 200)` = 3.6e-16, so hitting `MAX_SWINGS` means the critical chance changed.
+/// Not covered: the knock-up odds themselves (one knock-up is the claim), `MIDBOSS` / `SUPER` refusing.
 #[test]
 fn bosses_can_be_knocked_back() {
     let Some(res) = vs19() else { return };
@@ -400,60 +427,81 @@ fn bosses_can_be_knocked_back() {
             })
             .count()
     };
+    let crits = |b: &Bot| {
+        b.received
+            .iter()
+            .filter(|m| {
+                matches!(&m.msg, Some(pb::server_msg::Msg::Damage(d))
+                    if d.attacker == me && d.atk_flags & AF_CRITICAL != 0)
+            })
+            .count()
+    };
+    // bosses left behind: killed (the killing blow sends no Damage) or a swing that got no answer
+    let mut done = std::collections::HashSet::new();
     let (mut swings, mut hits) = (0, 0);
-    'outer: for target in bosses(&bot) {
-        for _ in 0..150 {
-            if flying(&bot) >= 3 {
-                break 'outer;
-            }
-            let before = bot.received.len();
-            bot.send(pb::client_envelope::Msg::MeleeAttackReq(
-                pb::MeleeAttackReq {
-                    atk_msg: ATK1,
-                    target,
-                    param2: 0,
-                    param3: 0,
-                },
-            ))
+    while flying(&bot) == 0 && crits(&bot) < KNOCKUP_CRITS {
+        assert!(
+            swings < MAX_SWINGS,
+            "only {} criticals in {swings} swings ({hits} answered): retail's chance is 38.4 % a swing, \
+             fewer than {KNOCKUP_CRITS} in {MAX_SWINGS} is 4e-16",
+            crits(&bot)
+        );
+        let Some(target) = bosses(&bot).into_iter().find(|t| !done.contains(t)) else {
+            // all spawned bosses are done: spawn more (bounded by `MAX_SWINGS` above)
+            let seen = bosses(&bot).len();
+            gm(&server, "Knockback", &format!("/cn {MI_AIBATT4} 3 0"));
+            bot.wait_until(&server, 60, "more giant Aibatts", |b| {
+                bosses(b).len() >= seen + 3
+            })
             .unwrap();
-            swings += 1;
-            let dead = std::cell::Cell::new(false);
-            let r = bot.wait_until(&server, 90, "the swing's result", |b| {
-                b.received[before..].iter().any(|m| match &m.msg {
-                    Some(pb::server_msg::Msg::Damage(d)) => d.attacker == me,
-                    Some(pb::server_msg::Msg::MoverDeath(_)) if m.obj_id == target => {
-                        dead.set(true);
-                        true
-                    }
-                    _ => false,
-                })
-            });
-            if r.is_ok() && !dead.get() {
-                hits += 1;
-            }
-            if r.is_err() || dead.get() {
-                continue 'outer;
-            }
+            continue;
+        };
+        let before = bot.received.len();
+        bot.send(pb::client_envelope::Msg::MeleeAttackReq(
+            pb::MeleeAttackReq {
+                atk_msg: ATK1,
+                target,
+                param2: 0,
+                param3: 0,
+            },
+        ))
+        .unwrap();
+        swings += 1;
+        let dead = std::cell::Cell::new(false);
+        let r = bot.wait_until(&server, 90, "the swing's result", |b| {
+            b.received[before..].iter().any(|m| match &m.msg {
+                Some(pb::server_msg::Msg::Damage(d)) => d.attacker == me,
+                Some(pb::server_msg::Msg::MoverDeath(_)) if m.obj_id == target => {
+                    dead.set(true);
+                    true
+                }
+                _ => false,
+            })
+        });
+        if r.is_ok() && !dead.get() {
+            hits += 1;
+        }
+        if r.is_err() || dead.get() {
+            done.insert(target);
         }
     }
-    let crits = bot
-        .received
-        .iter()
-        .filter(|m| {
-            matches!(&m.msg, Some(pb::server_msg::Msg::Damage(d))
-                if d.attacker == me && d.atk_flags & AF_CRITICAL != 0)
-        })
-        .count();
+    let crits = crits(&bot);
     eprintln!(
-        "{swings} swings, {hits} answered, {crits} criticals, {} knock-ups",
-        flying(&bot)
+        "{swings} swings, {hits} answered, {crits} criticals, {} knock-ups, {} bosses done",
+        flying(&bot),
+        done.len()
     );
-    assert!(crits >= 20, "too few criticals to judge: {crits}");
     assert!(
         flying(&bot) >= 1,
-        "no knock-up in {crits} criticals on a RANK_BOSS"
+        "no knock-up in {crits} criticals on a RANK_BOSS (retail: 15 % each, none in {KNOCKUP_CRITS} is 8e-15)"
     );
 }
+
+/// Criticals after which "no knock-up" fails: `0.85^200` = 7.7e-15 on retail's 15 %, 5e-7 at the 7 % measured
+/// upstream (`bosses_can_be_knocked_back`).
+const KNOCKUP_CRITS: usize = 200;
+/// Swings after which "too few criticals" fails: `P(Binomial(800, 0.384) < 200)` = 3.6e-16 on retail's 38.4 %.
+const MAX_SWINGS: u32 = 800;
 
 /// B87 `InitLevel` (GM `/level`, job changes, fast job change): retail's master-skill bands 60..=71 -> 1, 72..=83
 /// -> 2, 84..=95 -> 3, 96..=107 -> 4, 108..=119 -> 5, else 1 (VS22: overlapping bands, 72 / 84 / 96 / 108 one tier
