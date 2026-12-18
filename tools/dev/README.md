@@ -158,10 +158,17 @@ The break driver (`Documents\Flyff\tools\breaks.py`, outside the repo) builds it
 **incremental** target per slot folder, `worktrees\.breaks\slot-N`, never in the slot's `target\`: the session's
 own build stays untouched, and the target outlives `slots.py remove`, so the next PR in that slot starts warm
 (measured on `housing`, under load: 234 s plus a ~5 min rebuild of `flyff-game` afterwards in the slot's own target,
-67 s in its own). `slots.py` only looks at `slot-N` names and ignores the folder. **Disk:** ~5.4 GB per slot that ran
-breaks (slot-2 after two sets, 2026-12-19). Cleanup: a target whose slot folder is gone and unused for
-7 days goes at the driver's next run, all of those at once when the drive has under 50 GB free, and
-`python -I tools/breaks.py --clean` by hand.
+67 s in its own). **The first run per slot folder pays one full build** (~5-8 min under load; 278 s measured),
+every later one only the guarded crates. `slots.py` only looks at `slot-N` names and ignores the folder. **Disk:**
+~5.4 GB per slot that ran breaks (slot-2 after two sets, 2026-12-19). Cleanup: a target whose checkout folder is
+gone (the one its `.last-run` names) and unused for 7 days goes at the driver's next run, all of those at once when
+the drive has under 50 GB free, and `python -I tools/breaks.py --clean` by hand; a live slot's target is never
+removed.
+
+**Don't build in the slot while the driver runs** (no `cargo check`, clippy or tests there): the guards are in the
+slot's files then. The driver puts the files' old mtimes back after a run, so a build from that window would be
+trusted afterwards; it notices a build in the slot's `target\` since the run started, keeps new mtimes instead
+(the next build recompiles) and says so, but the build made meanwhile still tested guarded code.
 
 ## Not covered
 
