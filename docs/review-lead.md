@@ -48,7 +48,7 @@ The user opens a session and says to be the review lead. Then the lead:
    Pass `--skip` for every PR the lead already knows about, else the watcher returns at once with the
    same event and the lead loops without waiting:
    - a review still running, at any head the author pushed since (`<pr>@<new head>`);
-   - a review **queued** behind the two-reviewer cap (`<pr>@<head>`: it has no "Reviewing" comment yet,
+   - a review **queued** behind the three-reviewer cap (`<pr>@<head>`: it has no "Reviewing" comment yet,
      so it still reads as `new_pr`);
    - a PR the lead parked (`<pr>`).
 
@@ -57,7 +57,9 @@ The user opens a session and says to be the review lead. Then the lead:
 2. **Handle each event** in the JSON it prints:
    - **`new_pr`, `new_head`:** post `` 🔍 Reviewing `<head, 7 chars>` now. `` on the PR, then start a
      background subagent (`Agent`, `model: "sonnet"`, `run_in_background: true`) with the reviewer brief
-     below. No more than **two reviewers at once** (each builds the workspace); queue the rest. A
+     below. No more than **three reviewers at once** (each builds the workspace); queue the rest. Three
+     is the sweet spot (the user, 2026-12-19, raised from two): more and the lead is flooded with
+     reports. A
      `new_head` with `in_flight: true` means the author pushed during a review: let the running review
      finish, skip `<pr>@<new head>` until then, and the next round reviews the new head.
    - **`reply`** (comments after a verdict, no new commit): the lead reads them itself, checks the point
