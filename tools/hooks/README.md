@@ -18,5 +18,14 @@ git config core.hooksPath tools/hooks
 
 Bypass in an emergency: `git commit --no-verify`. CI still checks the PR, so a bypass only moves the failure there.
 
+After changing the hook, run its cases (clean tree needed; every probe is restored):
+
+```sh
+sh tools/hooks/test-pre-commit.sh
+```
+
+It stages probe files (mis-formatted, unparsable, missing / extra final newline, upstream vs ours, unknown file types,
+partial staging, no node on PATH) and checks pass / stop for each.
+
 Not in the hook: clippy and tests (minutes, not seconds). CI runs those; data tests run with
 `tools/ci/data_tests.py`.

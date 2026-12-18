@@ -5,6 +5,10 @@
 # Checks the STAGED content (what the commit will hold), never rewrites anything, prints the fix.
 # Switch on once per checkout:  git config core.hooksPath tools/hooks
 # Emergency bypass:             git commit --no-verify   (CI still checks the PR)
+#
+# Contents are compared as files, byte for byte (cmp), never through shell variables: a command substitution
+# drops every trailing newline, so "no final newline" or "extra blank lines at the end" would compare equal
+# while CI's --check rejects them (review of PR #4).
 
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
@@ -13,12 +17,20 @@ fail=0
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -z "$staged" ] && exit 0
 
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
 # ---- Rust: each staged blob through rustfmt on stdin, output compared with the blob ----
-# (Not `--check`: on stdin rustfmt 1.10 prints the diff but exits 0. A blob rustfmt cannot parse counts as bad.)
+# (Not `--check`: on stdin rustfmt 1.10 prints the diff but exits 0. A blob rustfmt cannot parse counts as bad,
+# with rustfmt's own error shown.)
 rs_bad=""
 for f in $(printf '%s\n' "$staged" | grep -E '^crates/ours-[^/]+/.*\.rs$'); do
-    blob=$(git show ":$f")
-    if ! fmt=$(printf '%s\n' "$blob" | rustfmt --edition 2024 --emit stdout 2>/dev/null) || [ "$blob" != "$fmt" ]; then
+    git show ":$f" > "$tmp/in" || { rs_bad="$rs_bad $f"; continue; }
+    if ! rustfmt --edition 2024 --emit stdout < "$tmp/in" > "$tmp/out" 2> "$tmp/err"; then
+        echo "pre-commit: rustfmt could not parse $f:"
+        sed 's/^/    /' "$tmp/err" | head -20
+        rs_bad="$rs_bad $f"
+    elif ! cmp -s "$tmp/in" "$tmp/out"; then
         rs_bad="$rs_bad $f"
     fi
 done
@@ -32,6 +44,7 @@ fi
 # ---- Web: prettier ----
 # Files whose working copy equals the staged copy are checked in one prettier run (fast).
 # A file with unstaged edits on top is checked from its staged blob, so the check is about the commit.
+# A prettier that cannot run must not read as "all formatted" (fail closed, like the data tests).
 web=$(printf '%s\n' "$staged" | grep -E '^web/' | sed 's#^web/##')
 if [ -n "$web" ]; then
     partial=$(git diff --name-only -- web | sed 's#^web/##')
@@ -41,25 +54,29 @@ if [ -n "$web" ]; then
         if printf '%s\n' "$partial" | grep -qxF "$f"; then part="$part $f"; else whole="$whole $f"; fi
     done
     web_bad=""
-    # A prettier that cannot run must not read as "all formatted" (fail closed, like the data tests).
     if [ -n "$whole" ]; then
         # --list-different prints the files that would change (exit 1); exit 2 = prettier itself failed.
-        out=$(cd web && corepack pnpm exec prettier --list-different --ignore-unknown $whole 2>/dev/null)
+        out=$(cd web && corepack pnpm exec prettier --list-different --ignore-unknown $whole 2> "$tmp/err")
         code=$?
         if [ "$code" -ge 2 ] || { [ "$code" -ne 0 ] && [ -z "$out" ]; }; then
-            echo "pre-commit: prettier failed (exit $code): a syntax error in a staged web file, or corepack / node not on PATH"
+            echo "pre-commit: prettier failed (exit $code): a syntax error in a staged web file, or corepack / node not on PATH:"
+            sed 's/^/    /' "$tmp/err" | head -20
             fail=1
         fi
         [ -n "$out" ] && web_bad="$out"
     fi
     for f in $part; do
-        blob=$(git show ":web/$f")
-        if ! fmt=$(printf '%s\n' "$blob" | (cd web && corepack pnpm exec prettier --stdin-filepath "$f" 2>/dev/null)); then
-            echo "pre-commit: prettier could not format web/$f (not installed, or a syntax error)"
+        git show ":web/$f" > "$tmp/in" || continue
+        if ! (cd web && corepack pnpm exec prettier --ignore-unknown --stdin-filepath "$f") < "$tmp/in" > "$tmp/out" 2> "$tmp/err"; then
+            echo "pre-commit: prettier could not format web/$f:"
+            sed 's/^/    /' "$tmp/err" | head -20
             fail=1
             continue
         fi
-        [ "$blob" != "$fmt" ] && web_bad="$web_bad
+        # An unknown file type comes back EMPTY with exit 0 under --ignore-unknown (measured, prettier 3.9):
+        # nothing to check. An ignored file comes back unchanged.
+        [ -s "$tmp/in" ] && [ ! -s "$tmp/out" ] && continue
+        cmp -s "$tmp/in" "$tmp/out" || web_bad="$web_bad
 $f"
     done
     web_bad=$(printf '%s\n' "$web_bad" | sed '/^$/d')
