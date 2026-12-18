@@ -30,9 +30,9 @@
 //! needed to bid (Plan/21 OQ13); the server refuses what retail refused only
 //! in its client: dissolving a guild with an active bid (`CWndGuildDisMiss`, `TID_GAME_GUILDCOMBAT_NOT_DISSOLVE_GUILD`)
 //! and leaving / kicking while the siege runs (`WndGuildTabMember.cpp:647`, `TID_GAME_GUILDCOMBAT_NOT_LEAVE_GUILD`).
-//! Open, the user's call: B124 (a siege nobody enters mails no not-admitted refund, as retail); B125 (upstream counts
-//! only ACTIVE bids toward `MINJOINGUILDSIZE`, retail every entry: the second Saturday of `bids_cancel_ranking`
-//! asserts upstream's choice, the first one a case where both agree).
+//! Kept, the user's decision 2026-12-18 (#29): B125, upstream counts only ACTIVE bids toward `MINJOINGUILDSIZE`,
+//! retail every entry (the second Saturday of `bids_cancel_ranking` asserts upstream's choice, the first one a case
+//! where both agree). Open, the user's call: B124 (a siege nobody enters mails no not-admitted refund, as retail).
 //!
 //! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci` (gems, `common::guild::GEM`), `Actor::skip` (the
 //! siege's timeline, tick clock). Not covered (the second half, issue #26): the line-up, the entry, the fight, the
@@ -479,7 +479,7 @@ fn bids_cancel_ranking() {
     // ---- next Saturday, three entries but one active: upstream's FIX ----
     // retail `Process` (`:2774`, `__S_BUG_GC`): `if( (int)( m_vecGuildCombatMem.size() ) >= m_nMinGuild )
     // GuildCombatOpen();` counts the cancelled entries too, so retail OPENS here (3 >= 3); upstream counts active
-    // bids only and does not (B125, the user's call). This asserts upstream's choice.
+    // bids only and does not (B125: kept, the user's decision 2026-12-18, #29). This asserts upstream's choice.
     must(siege::cancel(cal));
     must(siege::cancel(wes));
     assert_eq!(ranking(rex).len(), 1);
@@ -489,7 +489,7 @@ fn bids_cancel_ranking() {
             text(&out, "TID_GAME_GUILDCOMBAT_NEXT_COMBAT", &[]),
             text(&out, "TID_GAME_GUILDCOMBAT_ENJOY", &[])
         ],
-        "upstream's FIX (B125): three entries, one active: no siege (retail would open)"
+        "upstream's FIX (B125, kept 2026-12-18, #29): three entries, one active: no siege (retail would open)"
     );
     assert_eq!(must(siege::panel(rex)).state_code, 1, "still closed");
 
