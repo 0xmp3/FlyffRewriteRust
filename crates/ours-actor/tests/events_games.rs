@@ -231,10 +231,15 @@ fn kawi_npc() -> (f32, f32) {
 /// The stand-in overrides: `WdVolcaneYellow.dyo` with three copies of `MaFl_KAWIBAWIBO`'s record keyed
 /// `MaFl_FINDWORD`, `MaFl_FIVESYSTEM`, `MaFl_REASSEMBLE` (1 to 3 metres east of it), and `character.inc` without
 /// `MaFl_FIVESYSTEM`'s `SetOutput( false )`.
-fn stand_in_server(tag: &str) -> Option<TestServer> {
+fn stand_in_server(tag: &str) -> Option<StandIn> {
     // no game data: skip (or fail) before reading any Resource file
     ours_testkit::needs_resource_vs19()?;
     let dir = std::env::temp_dir().join(format!("ours-events-games-{}-{tag}", std::process::id()));
+    // owns the folder from here: removed when the test ends, also after a failed setup
+    let mut guard = StandIn {
+        server: None,
+        dir: dir.clone(),
+    };
     let wdir = dir.join("World").join("WdVolcaneYellow");
     std::fs::create_dir_all(&wdir).unwrap();
     let dyo = std::fs::read(dyo_path("WdVolcaneYellow")).unwrap();
@@ -284,7 +289,31 @@ fn stand_in_server(tag: &str) -> Option<TestServer> {
     std::fs::write(dir.join("character.inc"), bytes).unwrap();
 
     let path = dir.display().to_string().replace('\\', "/");
-    common::start_with(&[("paths.overrides_dir", toml::Value::String(path))])
+    guard.server = Some(common::start_with(&[(
+        "paths.overrides_dir",
+        toml::Value::String(path),
+    )])?);
+    Some(guard)
+}
+
+/// A stand-in server and its overrides folder in `%TEMP%`: the server stops first, then the folder goes.
+struct StandIn {
+    server: Option<TestServer>,
+    dir: PathBuf,
+}
+
+impl std::ops::Deref for StandIn {
+    type Target = TestServer;
+    fn deref(&self) -> &TestServer {
+        self.server.as_ref().unwrap()
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        drop(self.server.take());
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 /// A player standing at the stand-in NPCs, `penya` in the wallet.
@@ -1067,6 +1096,21 @@ fn phase(
     panic!("{what} never came: {:?}", quiz_since(a, m));
 }
 
+/// Ticks `a` one tick at a time, 20 ms of real time apart, until `seen` holds; fails after 30 s of real time.
+/// For database work (a read the open waits for, a mail write): never a fixed wait in ticks (testing.md §1). The
+/// pause keeps game time close to real time meanwhile (one tick of 66 ms per 20 ms).
+fn until_real(a: &mut Actor<'_>, what: &str, mut seen: impl FnMut(&mut Actor<'_>) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !seen(a) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{what}: not seen in 30 s"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        must(a.wait_ticks(1));
+    }
+}
+
 fn imported(server: &TestServer, questions: &[QuizQuestionRecord]) {
     let db = server.home().join(&DbConfig::default().path);
     let report =
@@ -1138,8 +1182,13 @@ fn quiz_runs_its_rounds_and_mails_the_winner() {
     let mark_b = b.log.len();
     let mark_late = late.log.len();
     must(a.gm("/qeo"));
-    must(a.wait_ticks(2 * SEC));
-    must(b.drain());
+    // the open waits for its question read (a database read): until the first notice reaches B
+    until_real(&mut a, "the quiz open notice", |_| {
+        must(b.drain());
+        quiz_since(&b, mark_b)
+            .iter()
+            .any(|s| matches!(s, QuizSeen::Notice { .. }))
+    });
     let notices: Vec<QuizSeen> = quiz_since(&b, mark_b);
     eprintln!("open: {notices:?}");
     // `remain / MIN(1) + 1`: 11 when the notice runs in the very tick the open lands (the open waits for its
@@ -1363,18 +1412,23 @@ fn quiz_runs_its_rounds_and_mails_the_winner() {
 
     // the prize: a mail to the winner only
     let prize_id = tid(&a, &prize);
-    must(a.wait_ticks(3 * SEC));
+    let title = text(&a, "TID_GAME_QUIZ_PRIZEITEM_TITLE");
     let mails = |p: &mut Actor<'_>| {
         must(mail::mailbox(p));
         mail::last_box(p).unwrap_or_default()
     };
-    let won = mails(&mut a);
+    // the prize mail is a database write: until it is in the box (any mail at all, then checked)
+    let mut won = Vec::new();
+    until_real(&mut a, "the prize mail", |p| {
+        won = mails(p);
+        !won.is_empty()
+    });
     assert!(
         won.iter().any(|m| m
             .item
             .as_ref()
             .is_some_and(|i| (i.item_id, i.num) == (prize_id, 1))
-            && m.title == text(&a, "TID_GAME_QUIZ_PRIZEITEM_TITLE")),
+            && m.title == title),
         "{prize} x1 by mail, TID_GAME_QUIZ_PRIZEITEM_TITLE: {won:?}"
     );
     for p in [&mut b, &mut c, &mut late] {
