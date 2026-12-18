@@ -259,7 +259,7 @@ impl GuildWar {
         self.side(role).guild
     }
 
-    /// The unix second from which the timeout rule applies (`started_at + 2 h`).
+    /// The unix second after which the timeout rule applies (`started_at + 2 h`).
     pub fn ends_at(&self) -> i64 {
         self.started_at.0.saturating_add(WAR_DURATION_S)
     }

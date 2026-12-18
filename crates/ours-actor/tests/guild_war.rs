@@ -77,7 +77,9 @@ mod common;
 use common::guild::{detail, found, gm, guild_of, invited, join, level_to, rank, tid, tids};
 use common::must;
 use flyff_common::GuildId;
+use flyff_common::UnixMs;
 use flyff_game::social::guild::GuildRank;
+use flyff_game::tick::WallClockSource;
 use flyff_proto::pb;
 use flyff_proto::pb::client_envelope::Msg as Out;
 use flyff_proto::pb::server_msg::Msg;
@@ -777,6 +779,13 @@ fn kills_surrenders_and_points() {
     assert_eq!(rec(rex, rg), (1, 0, pr));
     assert_eq!(rec(rex, wg), (0, 1, pw));
     assert_eq!(war_of(rex, rg), None);
+    // the end clears every member (`Result`'s clean-up: `m_idWar = 0`, `AddSetWar( pUser, 0 )`): no more fighting
+    let rex_obj = rex.obj_id;
+    assert_eq!(set_wars(rex, 0, rex_obj).last(), Some(&0), "Rex: SetWar 0");
+    assert!(
+        !landed(rex, wolves[0].obj_id),
+        "after the war: no hit in town on a Wolf who never surrendered"
+    );
     eprintln!("war {war}: Ravens won by 8 surrenders of 10: {pr} / {pw}");
 
     // ---- war 2: the declarer's master killed: the acceptor wins at once ----
@@ -851,15 +860,28 @@ fn timeout_absence_deaths_draw() {
     }
     let (mut pr, mut pw) = (0, 0);
     let pass = |a: &mut Actor<'_>| must(a.wait_ticks(2 * TPS as u32));
+    // the wall clock frozen on a whole second and moved by hand: `Actor::skip` puts an offset on the RUNNING system
+    // clock, so "exactly 2 h" would land anywhere inside a second (review of item 33a)
+    let wall = server.handle().wall_clock();
+    let mut clock = (wall.now_ms().0 / 1000 + 1) * 1000;
+    wall.set_source(WallClockSource::Fixed(UnixMs(clock)));
+    must(out.wait_ticks(2));
+    let mut ahead = |s: i64| {
+        clock += s * 1000;
+        assert!(
+            wall.set_manual_ms(UnixMs(clock)),
+            "setup: the clock is manual"
+        );
+    };
 
     // ---- a draw, on the second ----
     let war = start_war(&mut s.ravens[0], &mut s.wolves[0], "Wolves", rg);
     let mark = out.log.len();
-    must(out.skip(WAR_S * TPS));
+    ahead(WAR_S as i64);
     pass(&mut out);
     assert!(ends(&mut out, mark).is_empty(), "at exactly 2 h: still on");
     assert_eq!(war_of(&mut out, rg), Some((war, wg)));
-    must(out.skip(TPS));
+    ahead(1);
     pass(&mut out);
     assert_eq!(ends(&mut out, mark), vec![(war, 0, 0, WR_DRAW)]);
     assert_eq!(
@@ -885,7 +907,7 @@ fn timeout_absence_deaths_draw() {
     back(&server, &mut s.ravens[0], &rex);
     back(&server, &mut s.wolves[0], &wes);
     let mark = out.log.len();
-    must(out.skip(WAR_S * TPS + TPS));
+    ahead(WAR_S as i64 + 1);
     pass(&mut out);
     let (r, w) = retail_points(pr, pw);
     (pr, pw) = (r, w);
@@ -901,7 +923,7 @@ fn timeout_absence_deaths_draw() {
     let w2 = s.wolves[2].obj_id;
     must(combat::kill(&mut s.ravens[1], w2));
     let mark = out.log.len();
-    must(out.skip(WAR_S * TPS + TPS));
+    ahead(WAR_S as i64 + 1);
     pass(&mut out);
     let (r, w) = retail_points(pr, pw);
     (pr, pw) = (r, w);

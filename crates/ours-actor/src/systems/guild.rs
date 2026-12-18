@@ -422,6 +422,51 @@ pub fn register(r: &mut Registry) {
         run: |a, _| house_go_out(a),
     });
     r.register(Verb {
+        name: "guild.destroy",
+        help: "the master dissolves the guild",
+        args: &[],
+        run: |a, _| destroy(a),
+    });
+    r.register(Verb {
+        name: "guild.class",
+        help: "raises (up 1) or lowers (up 0) a member's class within the rank",
+        args: const {
+            &[
+                Arg::req("player", Kind::Num, "the member's character id"),
+                Arg::req("up", Kind::Num, "1 raise, 0 lower"),
+            ]
+        },
+        run: |a, v| {
+            let p = args::u32(a, v, "guild.class", "player")?;
+            let up = args::u32(a, v, "guild.class", "up")?;
+            class(a, p, up != 0)
+        },
+    });
+    r.register(Verb {
+        name: "guild.change_master",
+        help: "the master hands the guild to a member",
+        args: const {
+            &[Arg::req(
+                "player",
+                Kind::Num,
+                "the new master's character id",
+            )]
+        },
+        run: |a, v| {
+            let p = args::u32(a, v, "guild.change_master", "player")?;
+            change_master(a, p)
+        },
+    });
+    r.register(Verb {
+        name: "guild.logo",
+        help: "the master sets the guild logo (guild level 2+)",
+        args: const { &[Arg::req("logo", Kind::Num, "the logo number")] },
+        run: |a, v| {
+            let l = args::u32(a, v, "guild.logo", "logo")?;
+            logo(a, l)
+        },
+    });
+    r.register(Verb {
         name: "guild.war_declare",
         help: "the master declares war on a guild by name",
         args: const { &[Arg::req("guild", Kind::Str, "the target guild's name")] },
