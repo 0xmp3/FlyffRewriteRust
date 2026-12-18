@@ -91,7 +91,7 @@ def main():
         if "ours-testkit" in packages:
             print("warning: -t filters by test file module (`<file>::`); ours-testkit's tests have none, so none "
                   "of them run here. Run it without -t.", file=sys.stderr, flush=True)
-    what = " ".join(f"-p {p}" for p in packages) + "".join(f" --test {t}" for t in args.test)
+    what = " ".join(f"-p {p}" for p in packages) + "".join(f" -t {t}" for t in args.test)
     # A narrowed run says so in the status, so a reviewer sees what the tick covers (PR #1's review).
     scope = "SUBSET" if args.test else "ALL"
 
