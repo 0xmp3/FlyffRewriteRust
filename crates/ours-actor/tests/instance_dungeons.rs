@@ -671,6 +671,8 @@ fn stages_to_the_boss() {
         "{other_name} is no stage monster: {r:?}"
     );
 
+    // the log mark before the boss's kill and the boss's id: what spawns from its death on is checked after
+    let mut boss: Option<(usize, u32)> = None;
     for stage in 0..=2u32 {
         let mons: Vec<_> = ominous
             .monsters
@@ -687,6 +689,9 @@ fn stages_to_the_boss() {
                 "before {mover}: {r:?}"
             );
             let id = stage_monster(&mut ann, mover, *x, *z);
+            if stage == 2 {
+                boss = Some((ann.log.len(), id));
+            }
             must(combat::kill(&mut ann, id));
             must(ann.wait_ticks(2));
         }
@@ -706,10 +711,11 @@ fn stages_to_the_boss() {
         }
     }
     // ---- after the boss: nothing more spawns, nobody is moved, the copy stays ----
-    let mark = ann.log.len();
+    let (mark, boss_id) = boss.expect("the boss was killed");
     must(ann.wait_ticks(30));
     let spawned: Vec<u32> = ann.log[mark..]
         .iter()
+        .filter(|e| e.obj_id != boss_id)
         .filter_map(|e| match &e.msg {
             Msg::SpawnNpc(s) => s.obj.as_ref().map(|o| o.index),
             _ => None,
