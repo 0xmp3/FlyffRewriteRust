@@ -16,7 +16,7 @@ use std::time::Instant;
 const FIELD: [f32; 2] = [6925.0, 2995.0];
 
 fn server(range: Option<&str>) -> Option<TestServer> {
-    let resource = ours_testkit::resource_from_env()?;
+    let resource = ours_testkit::needs_resource()?;
     let mut home_files = Vec::new();
     if let Some(r) = range {
         home_files.push(("ours.toml".to_owned(), format!("[view]\nrange = \"{r}\"\n")));
@@ -184,8 +184,7 @@ fn report(name: &str, r: &Run) {
 #[test]
 fn wider_ranges_spawn_more_and_cost_more() {
     let Some(game) = run(None) else {
-        eprintln!("skipped: set FLYFF_RESOURCE");
-        return;
+        return; // skipped, allowed by OURS_ALLOW_SKIP (needs_resource)
     };
     let far = run(Some("far")).unwrap();
     let max = run(Some("max")).unwrap();

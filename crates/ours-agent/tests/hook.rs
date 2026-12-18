@@ -33,8 +33,10 @@ fn tools_list(port: u16) -> String {
 
 #[test]
 fn the_switch_in_the_servers_own_home() {
-    let Some(res) = resource_vs19_from_env().or_else(resource_from_env) else {
-        eprintln!("skipped: set FLYFF_RESOURCE_VS19 (and FLYFF_RESOURCE) to run this test");
+    let Some(res) = resource_vs19_from_env()
+        .or_else(resource_from_env)
+        .or_else(|| ours_testkit::skip_or_fail("FLYFF_RESOURCE_VS19 or FLYFF_RESOURCE"))
+    else {
         return;
     };
     let server = TestServer::start(TestServerOptions {

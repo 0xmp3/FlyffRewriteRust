@@ -3,13 +3,14 @@
 //! bot; every job chain is in `job_chains.rs` since 2026-12-17) and a tick-rate measurement with awake monsters
 //! around.
 //!
-//! Run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set (the tests skip silently without VS19).
+//! Run with BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set (without VS19 the tests fail, unless
+//! `OURS_ALLOW_SKIP` is set: then they skip).
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
 use ours_actor::systems::{combat, gm, npc, travel};
 use ours_actor::{Actor, Failure, Registry};
-use ours_testkit::{TestServer, TestServerOptions, resource_vs19_from_env};
+use ours_testkit::{TestServer, TestServerOptions};
 use serde_json::json;
 use std::time::Instant;
 
@@ -19,10 +20,7 @@ const QS_END: u32 = 14;
 const JOB_MERCENARY: u32 = 1;
 
 fn start() -> Option<TestServer> {
-    let Some(res) = resource_vs19_from_env() else {
-        eprintln!("skipped: set FLYFF_RESOURCE_VS19 (and FLYFF_RESOURCE) to run this test");
-        return None;
-    };
+    let res = ours_testkit::needs_resource_vs19()?;
     // the NPC dialogs of the repo (`content/npc`), as the real homes have them
     let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
     Some(
