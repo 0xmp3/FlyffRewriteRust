@@ -12,15 +12,15 @@ builds fast. Nothing here is in the repo's own cargo config: CI and other clones
 | `[cache.disk] size` (40 GiB) | sccache's own config: `%APPDATA%\Mozilla\sccache\config\config` | the default is 10 GiB; an `[env]` line in the cargo config does **not** reach the sccache server |
 | `[build] incremental = false` | `<parent of the checkout>\worktrees\.cargo\config.toml` | sccache can't cache incrementally built crates; cargo reads this file for every worktree below `worktrees\`, and the main checkout (not below it) keeps incremental builds |
 
-Plus one rule: **worktrees are reused slots**, `worktrees\slot-1` … `slot-8` (the first free one), never a new
+Plus one rule: **worktrees are reused slots**, `worktrees\slot-1` … `slot-16` (the first free one), never a new
 folder name per issue. The issue number lives in the branch name (`fix/5-...`), the claim comment and the board.
 `slots.py` (next to this file, #42) hands them out:
 
 ```powershell
-python -I tools/dev/slots.py status                    # every slot: free / taken by which branch, prebuilt, free disk
-python -I tools/dev/slots.py add fix/42-something      # git fetch, the first free slot, the branch off origin/vs19-base
+python -I tools/dev/slots.py status                    # every slot: free / taken by which branch and holder, prebuilt, free disk
+python -I tools/dev/slots.py add fix/42-something      # git fetch, the first free slot, the branch off origin/vs19-base, marked yours
 # ... work, PR, merge ...
-python -I tools/dev/slots.py remove 2 --delete-branch  # the folder goes (long paths too); the NAME is reused next time
+python -I tools/dev/slots.py remove 2 --delete-branch  # YOUR slot only: the folder goes (long paths too); the NAME is reused
 python -I tools/dev/slots.py prebuild                  # once per PC: warm every slot never built (below)
 python -I tools/dev/slots.py --self-test               # its tests (a throwaway repo, races included; CI runs them)
 ```
@@ -31,7 +31,7 @@ merged or its tip is on a remote branch (a PR merged on GitHub); a branch with c
 (exit 1), to push or delete by hand.
 
 **When every slot is taken** (`add` exits 2), or the drive has less than 50 GB free (exit 3): a session does not
-make up `slot-9` and does not poll. It asks the user: wait for a merge, free a slot that is done, or raise the limit
+make up `slot-17` and does not poll. It asks the user: wait for a merge, free a slot that is done, or raise the limit
 (`MAX_SLOTS` / `MIN_FREE_GB` at the top of `slots.py`). Exit 1 is an error, e.g. the branch exists already (no slot
 is touched then).
 
@@ -39,7 +39,37 @@ What `status` shows per slot: `taken` (branch), `free`, `stale` (git still lists
 hand: `add` prunes and reuses it), `leftover` (a folder git no longer knows: `add` and `remove` delete an EMPTY one silently once nothing holds
 it, e.g. after a `remove` whose folder was still a session's working directory, WinError 32, #63; one with files
 in it `add` skips and `remove N` cleans),
-and `OVER THE LIMIT` for a slot above `MAX_SLOTS`.
+and `OVER THE LIMIT` for a slot above `MAX_SLOTS`. Under each taken slot: its holder, or `no owner marker`.
+
+**Who holds a slot (#65).** On 2026-12-18 a session ran `remove 5` on the review lead's slot after promising the
+user it would not; the lead's watcher lost its script. So the tool enforces it now. `add` writes `.slot-owner`
+into the slot (git-ignored): the holder (`--holder`, default the branch name), the role (`--role author`, or
+`review-lead`), the pid of the session's own process (the nearest `claude` ancestor: the shell and `slots.py`
+itself end after every command) with its start time, and timestamps. `remove` reads it:
+
+| The slot | Another session's `remove` | The holder's own `remove` |
+| --- | --- | --- |
+| held by a running session | refused (exit 4, the holder named), `--force` too | done |
+| its holder's session has ended | refused without `--force`, done with it | done |
+| marked `review-lead` | refused, always, `--force` or not, running or ended | only with `--release-lead` |
+| no marker (made before #65) | as before | as before |
+
+`claim N` marks a slot that is already yours (one made before #65, or the lead's) or renews the marker; it does
+not take over a running holder's slot, an ended holder's only with `--force`, and an ended lead's only as a new
+lead (`--role review-lead --force`). If no `claude` process is found (a plain terminal), the marker has no pid
+and counts as held for 12 h after the last `add` / `claim`; its holder removes it with `--holder <name>`. If a
+lead is gone for good, the user deletes the slot's `.slot-owner` by hand.
+
+Limits, said plainly: the marker is a guard against mistakes, not a lock against a session that wants past it.
+- **`SLOTS_SESSION_PID=<pid>`** (`none`: no pid) is the self-test's hook to run as another session. It decides
+  who the caller is, so it **bypasses the owner check**: never set it in a session.
+- **Without a `claude` process** (a plain terminal; and on Linux / macOS if the CLI shows up as `node`, not checked
+  there yet) the marker has no pid, and the holder is known only by `--holder`, which defaults to the branch name
+  and can be guessed.
+- **Pid reuse** is caught by the process's start time; when that can't be read (another user's process), a
+  running pid counts as the holder (the safe side).
+- `add` writes the marker and `remove` reads it under the same lock as the slot changes, so `remove` never sees a
+  new slot before its marker exists.
 
 **Several sessions at once:** `add` claims a slot by creating its folder (atomic), then adds the worktree
 **detached** and makes the branch inside it. A session that loses a slot to another moves on to the next free one
@@ -83,8 +113,9 @@ in the key, but not those bytes (tested: the `flyff-server` bin alone still took
 
 ## How many slots
 
-**The limit is 8** (#42, 2026-12-18: five sessions in parallel had already gone past the old 1..4, one by making up
-`slot-5`), and a new slot needs 50 GB free on the drive. Slots are only names; what each one costs:
+**The limit is 16** (#65, 2026-12-19: parallel and nested sessions ran out of the 8 that #42 set on 2026-12-18,
+when five sessions had already gone past the old 1..4, one by making up `slot-5`), and a new slot still needs
+50 GB free on the drive (all worktrees together used 15.2 GB on 2026-12-19, with 416 GB free). Slots are only names; what each one costs:
 
 - **A first build** in a slot that has never been used: ~7 min (403 s measured, with the cache already warm from
   other folders: the C crates and everything above them rebuild), once. Every later worktree in that slot: ~1.7 min.
@@ -101,8 +132,9 @@ in the key, but not those bytes (tested: the `flyff-server` bin alone still took
   filling (the main checkout's own `target\` once reached 95 GB). The sccache cache is shared and capped at 40 GiB
   (2.2 GB used on 2026-12-18, after five slots); every slot path adds its own copy of the crates above the C code.
 - **The real limit is the PC, not the slot count:** every cargo build uses all CPU cores. Sessions don't build all
-  the time (they read, write, wait for CI or review), but several building at once slow each other down. Raise the
-  number of slots when there are more parallel sessions; move work to cloud sessions when the PC is the bottleneck.
+  the time (they read, write, wait for CI or review), but several building at once slow each other down. 16 slots
+  is room for sessions waiting on CI or review, not 16 builds at once: move work to cloud sessions when the PC is
+  the bottleneck.
 
 ## Setting up a PC
 

@@ -92,7 +92,11 @@ Exit 2 means `gh` failed 5 times in a row. Check `gh auth status` and the networ
      the merge failed (head moved, CI red) is for you to handle. With nothing there, the lead is probably
      offline: tell the user and stop. Never merge yourself.
    - **`verdict` MERGED** (posted just before `merged` is seen): treat it like `merged`.
-   - **`merged`:** release the slot and stop:
+   - **`merged`:** release **your own** slot and stop. Never remove a slot you didn't take: `slots.py`
+     refuses one held by another running session (exit 4, the holder named), wants `--force` for an
+     ended holder's, and never removes the review lead's (#65). A refusal means you have the wrong
+     number: check `status` (your slot shows your branch and holder); never reach for `--force` to get
+     past it. A slot you took before #65 has no marker: `claim <N>` marks it as yours.
      ```
      python -I tools/dev/slots.py remove <N> --delete-branch
      ```

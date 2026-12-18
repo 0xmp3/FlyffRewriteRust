@@ -89,3 +89,7 @@ __pycache__/
 *.py[cod]
 .venv/
 .pytest_cache/
+
+# tools/dev/slots.py: who holds a worktree slot (#65)
+/.slot-owner
+/.slot-owner.tmp
