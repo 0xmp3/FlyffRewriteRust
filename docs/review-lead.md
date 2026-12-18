@@ -2,8 +2,9 @@
 
 One session (Opus) is the **review lead**. It waits on `tools/ci/pr_watch.py`, gives each review to a
 background **Sonnet subagent**, checks what comes back and posts the verdict itself. On its own
-**APPROVED** verdicts it also merges (the user, 2026-12-18; guards in "Merging" below). It runs only while
-the user's PC and that session are on: no GitHub Action, no secrets, and the data tests stay local.
+**APPROVED** verdicts it also merges (allowed by the user on 2026-12-18; guards in "Merging" below). It
+runs only while the user's PC and that session are on: no GitHub Action, no secrets, and the data tests
+stay local.
 
 The PR thread is the only state. The watcher reads the lead's markers from it, so a lead that restarts
 loses nothing:
@@ -47,9 +48,10 @@ The user opens a session and says to be the review lead. Then the lead:
    - **`reply`** (comments after a verdict, no new commit): the lead reads them itself, checks the point
      against the code and answers with a comment that ends in a verdict. Every round ends with one,
      otherwise the watcher keeps reporting the reply.
-   - **`merged`:** if the lead merged it itself (step 3), the MERGED comment is already posted: nothing
-     more. Otherwise (the user merged) post `## Verdict: **MERGED**` with the merge commit, the reviewed
-     head and what is left as follow-ups. If `head` is not the reviewed sha, unreviewed commits landed:
+   - **`merged`:** if the lead merged it itself (step 3), check the thread: the watcher polls every 60 s,
+     so the event can come between `gh pr merge` and the lead's MERGED comment. If that comment is there,
+     nothing more; otherwise post it. If the user merged, post `## Verdict: **MERGED**` with the merge
+     commit, the reviewed head and what is left as follow-ups. If `head` is not the reviewed sha, unreviewed commits landed:
      say so in the comment and tell the user.
    - **`outside: true`** on a PR (author is not the owner): **do not build or run it.** Building runs the
      author's code (`build.rs`, tests). Tell the user and `--skip` it until they decide. Outside comments
@@ -68,7 +70,9 @@ The user allowed it on 2026-12-18: the lead merges a PR itself once its own verd
 
 - **The verdict is APPROVED.** Never on **BLOCKED** or **CHANGES SUGGESTED**: those stay the user's call,
   even if the author answers in a reply. A later reply round that ends in APPROVED counts.
-- **CI is green on the head** (every required check passed, none pending).
+- **CI is green on the head:** every check passed, none pending. (`vs19-base` has no branch protection,
+  so no check is formally required: the lead looks at all of them.) A missing `data-tests` status does
+  not block the merge, since the data tests run locally; the review comment still says it is missing.
 - **The head is still the approved sha.** Merge with the sha pinned, so a push after the verdict makes
   the merge fail instead of landing unreviewed code:
   ```
