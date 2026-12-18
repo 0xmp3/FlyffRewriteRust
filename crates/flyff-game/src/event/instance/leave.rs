@@ -185,20 +185,41 @@ pub fn go_out(_svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
 /// as after the last leave ([`destroy`]: the layer invalidated, its occupants driven out to their marking position,
 /// the cooldowns no longer bound to the party). Upstream kept the copy: the remaining member stayed inside a copy
 /// of no party that still counted against `nMaxInstanceDungeon`.
-pub fn on_party_deleted(svc: &mut Services, ctx: &mut GameCtx<'_>, party: PartyId) {
+///
+/// Every such destroy is audited like a last-leave destroy (`instance.destroy`; retail logs each destroyed layer,
+/// `DestroyDungeonLayer` -> `SendLogInstanceDungeon( .., 'R' )`): by `by` (a member of the party who is online),
+/// else without a player context.
+pub fn on_party_deleted(
+    svc: &mut Services,
+    ctx: &mut GameCtx<'_>,
+    party: PartyId,
+    by: Option<ObjId>,
+) {
     let Some(layer) = layer_of(party) else {
         return;
     };
-    let worlds: Vec<WorldId> = svc
+    let copies: Vec<(WorldId, i32, i32)> = svc
         .event
         .instances
         .instances
-        .keys()
-        .filter(|(_, p)| *p == party)
-        .map(|(w, _)| *w)
+        .iter()
+        .filter(|((_, p), _)| *p == party)
+        .map(|((w, _), i)| (*w, i.state.kind(), i.player_count))
         .collect();
-    for world in worlds {
-        destroy(svc, ctx, None, world, party, layer);
+    for (world, state, players) in copies {
+        destroy(svc, ctx, by, world, party, layer);
+        if by.is_none() {
+            ctx.audit.emit(flyff_db::AuditEvent::new(
+                INSTANCE_DESTROY,
+                serde_json::json!({
+                    "world": world.0,
+                    "layer": layer.0,
+                    "party": party.0,
+                    "state": state,
+                    "players": players,
+                }),
+            ));
+        }
     }
 }
 

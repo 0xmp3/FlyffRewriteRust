@@ -8,7 +8,8 @@
 //! - **Entry** has no request: `CMover::ProcessRegion` (`_Common/Mover.cpp:2876-2888`) sees a walking (not flying)
 //!   player in a portal region whose tele world is a dungeon world and calls `CInstanceDungeonHelper::
 //!   EnteranceDungeon` (`_Common/InstanceDungeonBase.cpp:977-994`); a refusal pushes the player 0.5 back out.
-//! - **The refusals, in order:** no party -> `TID_GAME_INSTANCE_PARTY` (`InstanceDungeonParty.cpp:38-46`); the class
+//! - **The refusals, in order** (the order pinned where two causes meet: class before level, level before the
+//!   disguise; the cooldown and the cap after them are not pinned): no party -> `TID_GAME_INSTANCE_PARTY` (`InstanceDungeonParty.cpp:38-46`); the class
 //!   bit (`GetLegendChar`: normal 1, master 2, hero 4) not in `SetClass` -> `TID_GAME_INSTANCE_CLASS`, else a level
 //!   outside `SetLevel` -> `TID_GAME_INSTANCE_LEVEL "%d %d"` (`CheckClassLevel`, `:508-537`); an `IK3_TEXT_DISGUISE`
 //!   buff -> `TID_GAME_INSTANCE_DISGUISE02` (`TeleportToDungeon`, `:629-633`); a cooldown of THIS world bound to
@@ -300,6 +301,19 @@ fn refused(a: &mut Actor<'_>, portal: &Portal, want: &str, args: Option<&[String
     );
 }
 
+/// Expects `want` and NOT `not` (a second cause that is checked later): the order of two refusals.
+fn refused_first(a: &mut Actor<'_>, portal: &Portal, want: &str, not: &str) {
+    near(a, portal);
+    let (world, t) = step(a, portal);
+    let (w, n) = (tid(a, want), tid(a, not));
+    assert!(
+        t.iter().any(|(x, _)| *x == w) && !t.iter().any(|(x, _)| *x == n),
+        "{}: {want} before {not}, got {t:?}",
+        a.name
+    );
+    assert_eq!(world, MADRIGAL, "{}: stays out", a.name);
+}
+
 /// Expects `a` to enter `portal`'s dungeon on its party's layer, near the portal's tele position.
 fn enters(a: &mut Actor<'_>, portal: &Portal) {
     near(a, portal);
@@ -405,6 +419,7 @@ fn entry_rules_and_cooldown() {
     let mut dis = must(Actor::spawn(&server, "Dis"));
     let mut cid = must(Actor::spawn(&server, "Cid"));
     let mut dee = must(Actor::spawn(&server, "Dee"));
+    let mut mhi = must(Actor::spawn(&server, "Mhi"));
     for a in [&mut ann, &mut ben, &mut sol, &mut dis, &mut cid, &mut dee] {
         level(a, "/lv mercenary 60", 60);
     }
@@ -420,6 +435,14 @@ fn entry_rules_and_cooldown() {
         must(mas.define("JOB_KNIGHT_MASTER")),
         "setup: Mas a master"
     );
+    // a master ABOVE Rustia's maximum: two causes, for the order of `CheckClassLevel`
+    must(mhi.gm(&format!("/lv knight {} 1", rustia.max_level + 1)));
+    let d = must(mhi.detail());
+    assert_eq!(
+        (d.job, d.level),
+        (must(mhi.define("JOB_KNIGHT_MASTER")), rustia.max_level + 1),
+        "setup: Mhi a master above Rustia's maximum"
+    );
 
     // ---- no party: TID_GAME_INSTANCE_PARTY ----
     assert_eq!(place(&mut sol).2, 0, "setup: Sol in no party");
@@ -430,7 +453,7 @@ fn entry_rules_and_cooldown() {
     );
 
     // one party for every other refusal, so each has one cause
-    let p1 = party_of(&mut [&mut ann, &mut ben, &mut mas, &mut old, &mut dis]);
+    let p1 = party_of(&mut [&mut ann, &mut ben, &mut mas, &mut old, &mut dis, &mut mhi]);
 
     // ---- the class bit: a master at a CLASS_NORMAL dungeon ----
     refused(&mut mas, &p_ominous, "TID_GAME_INSTANCE_CLASS", None);
@@ -447,6 +470,25 @@ fn entry_rules_and_cooldown() {
     must(items::use_item(&mut dis, item.obj_id));
     must(dis.wait_ticks(2));
     refused(&mut dis, &p_ominous, "TID_GAME_INSTANCE_DISGUISE02", None);
+
+    // ---- the order, where two causes meet (`CheckClassLevel` class first, then level; `TeleportToDungeon` the
+    // disguise after `CheckClassLevel`) ----
+    refused_first(
+        &mut mhi,
+        &p_rustia,
+        "TID_GAME_INSTANCE_CLASS",
+        "TID_GAME_INSTANCE_LEVEL",
+    );
+    must(old.gm("/ci II_SYS_SYS_GM_DIS_AIBATT1 1"));
+    let item = must(items::find(&old, "II_SYS_SYS_GM_DIS_AIBATT1", None));
+    must(items::use_item(&mut old, item.obj_id));
+    must(old.wait_ticks(2));
+    refused_first(
+        &mut old,
+        &p_rustia,
+        "TID_GAME_INSTANCE_LEVEL",
+        "TID_GAME_INSTANCE_DISGUISE02",
+    );
     assert!(
         panel(&mut ann).rows.is_empty(),
         "no copy made for the refusals"
@@ -784,6 +826,41 @@ fn a_dissolved_party_loses_its_copy() {
         d.x,
         d.z
     );
+
+    // the destroy is audited like any other (`DestroyDungeonLayer` logs each destroyed layer), here by Ben, the
+    // member whose leave dissolved the party
+    let dir = server.home().join("logs/audit");
+    assert!(
+        flyff_db::audit::sync_dir(&dir, std::time::Duration::from_secs(5)),
+        "the audit writer answered"
+    );
+    let lines: Vec<serde_json::Value> = flyff_db::audit::read_lines(&dir)
+        .iter()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter(|v: &serde_json::Value| {
+            v["ev"] == "instance.destroy" && v["data"]["party"] == serde_json::json!(p1)
+        })
+        .collect();
+    assert_eq!(
+        lines.len(),
+        1,
+        "one instance.destroy for P1's copy: {lines:?}"
+    );
+    assert_eq!(
+        lines[0]["chr"],
+        serde_json::json!(ben.character.0),
+        "by Ben: {:?}",
+        lines[0]
+    );
+
+    // the destroy keeps the cooldowns (`ResetDungeonCoolTimeInfo` only unbinds them from the party): Ann's binds her
+    // next party. The unbinding itself cannot be seen here: it matters only to the same party, and a deleted party's
+    // id never comes back (the party counter only goes up); `entry_rules_and_cooldown` sees it after a last leave.
+    let p2 = party_of(&mut [&mut ann, &mut ben]);
+    assert_ne!(p2, p1, "setup: a new party");
+    refused(&mut ann, &p_ominous, "TID_GAME_INSTANCE_COOLTIME", None);
+    // the control: Ben never entered, no cooldown
+    enters(&mut ben, &p_ominous);
 }
 
 /// The rectangle of the `.rgn` `region3` whose key (field 19) is `key` (a revival region: `"harmonin"`).

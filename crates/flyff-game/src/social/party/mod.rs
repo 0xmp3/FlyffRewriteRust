@@ -113,7 +113,9 @@ pub fn remove_member(
     // doc 22 §8 (task instances): `CParty::DeleteMember` starts the 3-minute kick of a leaver who stands in a dungeon
     crate::event::on_party_left(svc, ctx, removed, party_id);
     if removal.dissolved {
-        crate::event::on_party_deleted(svc, ctx, party_id); // ours: B123, `DeleteParty` destroys the party's dungeons
+        // ours: B123, `DeleteParty` destroys the party's dungeons (audited by the removed member, else one left online)
+        let by = removed_obj.or_else(|| removal.former.iter().find_map(|m| m.obj));
+        crate::event::on_party_deleted(svc, ctx, party_id, by);
     }
     if removal.dissolved {
         for m in &removal.former {
@@ -214,7 +216,7 @@ pub fn on_logout(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
                 // nobody online: the party is deleted at once (a duel in progress ends first)
                 crate::combat::duel::on_party_dissolved(svc, ctx, party_id);
                 svc.social.party.delete(party_id);
-                crate::event::on_party_deleted(svc, ctx, party_id); // ours: B123, `DeleteParty` destroys the party's dungeons
+                crate::event::on_party_deleted(svc, ctx, party_id, Some(who.0)); // ours: B123, `DeleteParty` destroys the party's dungeons
                 return;
             }
         }
