@@ -6,6 +6,7 @@
 
 pub mod batch;
 pub mod guild;
+pub mod secret_room;
 pub mod siege;
 
 use ours_actor::Failure;

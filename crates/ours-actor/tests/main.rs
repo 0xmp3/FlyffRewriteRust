@@ -45,6 +45,7 @@ mod quest_items;
 mod rainbow_race;
 mod rejoin;
 mod retail_defaults;
+mod secret_room;
 mod shop_chat;
 mod shop_sweep;
 mod skill_sweep;
