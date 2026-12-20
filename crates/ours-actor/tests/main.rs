@@ -42,6 +42,7 @@ mod presets;
 mod pvp_karma;
 mod quest_batch;
 mod quest_items;
+mod rainbow_race;
 mod rejoin;
 mod retail_defaults;
 mod secret_room;
