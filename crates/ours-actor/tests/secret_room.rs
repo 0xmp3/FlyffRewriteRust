@@ -21,10 +21,11 @@
 //!   not the master -> `ISNOTGUILDMASTER`; no bid on this side -> `NOTENDERGUILD` (`"\"%s\""`, the side's name);
 //!   `(int)( nPenya - ( nPenya * (float)( CancelReturnRate / 100.0f ) ) )` single precision; `GetGold() + nPenya <
 //!   0` (an int overflow) -> `TID_GAME_LACKSPACE`; else into the purse, `CANCELRETURN( "%d" )`, the row `'C'`.
-//! - **The opening** (`Process` `SRMNG_CLOSE`: `CheckOpenTime`, `OpenTime` of the Lua, to the second; `SecretRoomOpen`,
+//! - **The opening** (`Process` `SRMNG_CLOSE`: `CheckOpenTime`, `OpenTime` of the Lua, to the second, checked closed
+//!   one second before and open one second after; `SecretRoomOpen`,
 //!   `:335`): per side with at least `MinGuildNum` bids the caption `CONTOPEN( side )` and `SecretRoomContOpen`
 //!   (`:952`): the ranks past `MaxGuildNum` get `DropoutReturnRate`'s refund by mail
-//!   (`RETURNPENYA_POST_TITLE` / `_SUBSTANCE`; `MAX_MAILTITLE` 32, `_Common/post.h:10`, keeps 31 bytes),
+//!   (`RETURNPENYA_POST_TITLE` / `_SUBSTANCE`, which retail loses: see upstream's choices below),
 //!   `TENDERFAILED` when online, the row `'F'`; none open -> the caption `NOTOPEN`. One second later `SRMNG_LINEUP`
 //!   for `LineUpTime`, told to every online master of an admitted guild (`SendNowState( 3, remain )`). While not
 //!   `CLOSE` a bidding guild may not invite (`CDPSrvr::IsInviteAbleGuild`, `DPSrvr.cpp:9898`:
@@ -62,12 +63,18 @@
 //! near (VR-012; retail checks none); the way out works only in the rooms and the hunting ground (VR-062; retail
 //! teleports from anywhere); a line-up with a non-member is dropped silently (VR-065; retail checked the levels and
 //! that SOME guild's master was listed); each guild spawns from its own queue (PL-102; retail's `nCount` shrank for
-//! every later guild once one guild's row ran low: equal while the guilds keep pace, as here).
+//! every later guild once one guild's row ran low: equal while the guilds keep pace, as here); the drop-out mail
+//! keeps its title cut to 31 bytes and its text (FIX of an original bug: the world server sends the 37-byte
+//! `RETURNPENYA_POST_TITLE` whole, the database server's `ar.ReadString( m_szTitle, MAX_MAILTITLE )`
+//! (`_Database/DbManager.cpp:6083`, `MAX_MAILTITLE` 32, `_Common/post.h:10`) meets a string longer than its buffer:
+//! `CAr::ReadString` (`_Network/Misc/Src/ar.cpp:109`) zero-fills it and skips to the end of the archive, so the
+//! text read next is empty too: retail's mail carries only the penya).
 //!
 //! Stand-ins, named: `/gg` (purses), `/bq` + `/eq QUEST_CREGUILD`, `/ci` (guilds), `/lv mercenary 29` (below the
 //! line-up level), `/lv mercenary 120` + `/ok` + `/ud` (the killer: one-hit kills of level-100+ monsters), `/cn` (a
 //! monster not on the list), `/teleport` (away from the NPC), `Actor::skip` (the script's times), `Actor::leave`
-//! (logouts), the wall clock set by hand (UTC, frozen; running for the fights). Not covered: a login during the
+//! (logouts), the wall clock set by hand (`server.timezone` UTC standing in for retail's local `os.date`; frozen,
+//! running for the fights). Not covered: who hears a rival guild's kills (the hundred runs after the rivals failed), a login during the
 //! line-up or the entrance (`GetAllInfo`'s other branches), the aggressiveness of the boss rows (`bRed`), a tender
 //! kept over a server restart, the GM commands `/sropen`, `/srnext`, `/srclose`, the bid of a guild that is gone.
 //!
@@ -422,11 +429,17 @@ fn dropout_lineup_entry_timeout() {
     );
     let bx = mail::last_box(&guilds[ninth][0]).unwrap();
     let m = bx.iter().find(|m| m.gold > 0).unwrap();
-    // `MAX_MAILTITLE` 32 (`_Common/post.h:10`): the title keeps 31 bytes
+    // upstream's FIX: the title cut to 31 bytes and the text kept; retail's database server reads the 37-byte title
+    // into `MAX_MAILTITLE` 32 with `CAr::ReadString`, which zero-fills both title and text (see the header)
     let cut: String = title.chars().take(31).collect();
     assert_eq!(
         (m.title.as_str(), m.text.trim()),
-        (cut.as_str(), body.trim())
+        (cut.as_str(), body.trim()),
+        "upstream's FIX: retail's mail has an empty title and text"
+    );
+    assert!(
+        title.len() > 31,
+        "setup: the title is longer than MAX_MAILTITLE - 1"
     );
     assert_eq!(stored(&out, round, CONT_EAST, gids[ninth]), Stored::Failed);
     assert_eq!(stored(&out, round, CONT_EAST, gids[0]), Stored::Tendered);

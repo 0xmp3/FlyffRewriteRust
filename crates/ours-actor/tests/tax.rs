@@ -34,7 +34,7 @@
 //!   (the BOOKING's continent: the lord's share uses `TaxSecretRoomRate`, KEEP-QUIRK).
 //! - **The payout** (`CheckPayTime` at `PayTime` `00:00`; `PayTaxToPost`, `Tax.cpp:653`): for each owned entry ONE mail
 //!   per kind (sales, purchase, and for the East and the lord admission), even an empty one, to the owning guild's
-//!   master (the lord himself for `CONT_ALL`); the title `TID_GAME_TAX_PAY_<KIND>_TITLE( side )` (31 bytes kept);
+//!   master (the lord himself for `CONT_ALL`); the title `TID_GAME_TAX_PAY_<KIND>_TITLE( side )`;
 //!   the counters start again.
 //! - **The occupation shop** (`__OCCUPATION_SHOPITEM`, on in `WORLDSERVER/VersionCommon.h:168`; `Tax.lua`
 //!   `AddOccupationShopItem( "II_CHP_RED" )`): only the guild that owns the buyer's area buys it
@@ -42,8 +42,13 @@
 //!   (`OnTeleportSecretRoomDungeon`, `DPSrvr.cpp:11325`): the area's owner only, else `NOENTRANCE_1`; the marking
 //!   place is the spot left.
 //!
-//! Stand-ins, named: `SecretRoom.lua` with one monster of each kind (an overrides folder; the run on retail's
-//! hundred is `secret_room.rs`), `/lv knight 70 1` + `/content lord` (a lord by the GM's steps), `/lv mercenary 120`,
+//! Upstream's choice kept: the weekly change skips its payout when today's daily payout already ran and nothing was
+//! booked since (`change.rs`, avoids empty duplicate mails; retail's GM `/TaxApplyNow` pays again:
+//! `SetApplyTaxRateNow` -> `CheckChangeTime( FALSE, TRUE )`, `Tax.cpp:378`). Not exercised here (no forced change).
+//!
+//! Stand-ins, named: `SecretRoom.lua` with one monster of each kind and `Tax.lua` with the lord's two rates 5 lower
+//! (an overrides folder; the run on retail's hundred is `secret_room.rs`), `server.timezone` UTC (retail's local
+//! `os.date`), `/lv knight 70 1` + `/content lord` (a lord by the GM's steps), `/lv mercenary 120`,
 //! `/ok` and `/ud`, `/gg`, the wall clock set by hand. Not covered: the admission (VS19 places no `MMI_HEAVEN_TOWER`
 //! NPC: `MaFl_PrepaidCard` is in `character.inc`, not in `WdMadrigal.dyo`), a share of 100,000,000 or more (the
 //! Perin in the mail), a change put off by the lord election's vote, `GetEarningRate`'s lord rates (unused in V15),
@@ -165,12 +170,9 @@ fn share(tax: i64, earning: i32) -> i64 {
     (tax as f32 * factor(earning)) as i64
 }
 
-/// `Tax.lua`, read here: (MinTaxRate, MaxTaxRate, TaxSecretRoomRate, TaxLordRate, AdmissionSecretRoomRate,
+/// A `Tax.lua` text, read here: (MinTaxRate, MaxTaxRate, TaxSecretRoomRate, TaxLordRate, AdmissionSecretRoomRate,
 /// AdmissionLordRate, the occupation items).
-fn tax_lua() -> (i32, i32, i32, i32, i32, i32, Vec<String>) {
-    let dir = std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19");
-    let b = std::fs::read(std::path::Path::new(&dir).join("Tax.lua")).unwrap();
-    let s = String::from_utf8_lossy(&b).into_owned();
+fn tax_lua(s: &str) -> (i32, i32, i32, i32, i32, i32, Vec<String>) {
     let lines: Vec<&str> = s
         .lines()
         .map(|l| l.split("--").next().unwrap().trim())
@@ -202,8 +204,10 @@ fn tax_lua() -> (i32, i32, i32, i32, i32, i32, Vec<String>) {
 }
 
 /// A server whose `SecretRoom.lua` is retail's with one monster of each kind (an overrides folder): the whole run
-/// on retail's hundred is `secret_room.rs`; here only its winner matters.
-fn start_short() -> Option<(TestServer, Script)> {
+/// on retail's hundred is `secret_room.rs`; here only its winner matters. Its `Tax.lua` is retail's with the lord's
+/// two rates 5 lower (VS19 has every earning rate at 45: the lord's share would not show which rate it took). Returns
+/// the `Tax.lua` text in force.
+fn start_short() -> Option<(TestServer, Script, String)> {
     ours_testkit::needs_resource_vs19()?;
     let dir = std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19");
     let b = std::fs::read(std::path::Path::new(&dir).join("SecretRoom.lua")).unwrap();
@@ -226,12 +230,24 @@ fn start_short() -> Option<(TestServer, Script)> {
     let out = std::env::temp_dir().join(format!("ours-tax-sr-{}", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
     std::fs::write(out.join("SecretRoom.lua"), lua).unwrap();
+    let b = std::fs::read(std::path::Path::new(&dir).join("Tax.lua")).unwrap();
+    let retail_tax = String::from_utf8_lossy(&b).into_owned();
+    let (.., lord, _, adm_lord, _) = tax_lua(&retail_tax);
+    let tax: String = retail_tax
+        .lines()
+        .map(|l| match l.split('=').next().map(str::trim) {
+            Some("TaxLordRate") => format!("TaxLordRate = {}\n", lord - 5),
+            Some("AdmissionLordRate") => format!("AdmissionLordRate = {}\n", adm_lord - 5),
+            _ => format!("{l}\n"),
+        })
+        .collect();
+    std::fs::write(out.join("Tax.lua"), &tax).unwrap();
     let path = out.display().to_string().replace('\\', "/");
     let server = common::start_with(&[
         ("server.timezone", toml::Value::String("UTC".to_owned())),
         ("paths.overrides_dir", toml::Value::String(path)),
     ])?;
-    Some((server, short))
+    Some((server, short, tax))
 }
 
 /// The entry of `area` (`east`, `west`, `all`) in upstream's tax panel.
@@ -296,7 +312,7 @@ fn mails(a: &mut Actor<'_>) -> Vec<(String, u32)> {
         .collect()
 }
 
-/// A title as it lands: `MAX_MAILTITLE` 32 (`_Common/post.h:10`) keeps 31 bytes.
+/// A title as it lands (the tax titles are 21-24 bytes, under `MAX_MAILTITLE` 32: kept whole; the cut is only a guard).
 fn titled(a: &Actor<'_>, name: &str, cont: &str) -> String {
     let c = text(a, cont, &[]);
     text(a, name, &[&c]).chars().take(31).collect()
@@ -372,10 +388,14 @@ fn vendor(a: &mut Actor<'_>, server: &TestServer, prefix: &str) -> (String, u32,
 /// guild only; a week without a winner leaves both sides untaxed and empties the hunting ground.
 #[test]
 fn the_winners_set_the_tax() {
-    let Some((server, sr)) = start_short() else {
+    let Some((server, sr, tax)) = start_short() else {
         return;
     };
-    let (min_rate, max_rate, guild_rate, lord_rate, adm_rate, adm_lord, occupation) = tax_lua();
+    let (min_rate, max_rate, guild_rate, lord_rate, adm_rate, adm_lord, occupation) = tax_lua(&tax);
+    assert!(
+        lord_rate != guild_rate && adm_lord != adm_rate,
+        "setup: the lord's rates differ"
+    );
     assert_eq!(occupation, vec!["II_CHP_RED".to_owned()]);
     let mut clock = Clock::freeze(&server);
     let mut east = trio(&server, "Eas");
@@ -482,6 +502,21 @@ fn the_winners_set_the_tax() {
         max_rate + 1,
     ));
     unchanged(&mut pat);
+    // `SetNextTaxRate`'s other two bounds
+    must(secret_room::set_tax(
+        &mut east[0],
+        CONT_EAST,
+        max_rate + 1,
+        17,
+    ));
+    unchanged(&mut pat);
+    must(secret_room::set_tax(
+        &mut east[0],
+        CONT_EAST,
+        12,
+        min_rate - 1,
+    ));
+    unchanged(&mut pat);
     must(secret_room::set_tax(&mut east[0], CONT_WEST, 12, 17));
     assert!(!entry(&mut pat, "west").rate_set, "not its side");
     must(secret_room::set_tax(&mut east[0], 0xff, 12, 17));
@@ -501,11 +536,20 @@ fn the_winners_set_the_tax() {
     assert_eq!(kind(&mut pat, "east", "purchase"), (0, 17, 0, 0));
 
     // ---- the login asks a master who has not chosen, not one who has ----
-    for (v, want) in [(&mut west, vec![CONT_WEST]), (&mut east, vec![])] {
-        let name = v[0].name.clone();
-        must(v[0].leave());
-        v[0] = must(Actor::spawn(&server, &name));
-        assert_eq!(asked(&mut v[0], 0), want, "{name} at the login");
+    for (west_side, i, want) in [
+        (true, 0, vec![CONT_WEST]),
+        (true, 2, vec![]),
+        (false, 0, vec![]),
+    ] {
+        let v = if west_side { &mut west } else { &mut east };
+        let name = v[i].name.clone();
+        must(v[i].leave());
+        v[i] = must(Actor::spawn(&server, &name));
+        assert_eq!(
+            asked(&mut v[i], 0),
+            want,
+            "{name} at the login (a member is never asked)"
+        );
     }
 
     // ---- before the change: no tax, no occupation ----

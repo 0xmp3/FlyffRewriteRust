@@ -376,26 +376,22 @@ pub fn run(clock: &Clock) {
         .set_source(WallClockSource::Offset(clock.ms - now));
 }
 
-/// Moves the frozen clock across the next `at` (day 1..7 = Sunday..Saturday, hour, minute) after it: ten seconds
-/// before it (asserted still `Close`), then ten seconds past it, two seconds of ticks each (wall jobs run in the
-/// one-second slot).
+/// Moves the frozen clock across the next `at` (day 1..7 = Sunday..Saturday, hour, minute) after it: one second
+/// before it (asserted still `Close`, two seconds of ticks on a frozen clock), then one second past it, two seconds of
+/// ticks (wall jobs run in the one-second slot).
 pub fn cross(clock: &mut Clock, out: &mut Actor<'_>, at: (i64, i64, i64)) {
     let (d, h, m) = at;
     // 1970-01-04 00:00 UTC was a Sunday
     let week = 7 * DAY_MS;
     let in_week = (clock.ms - 3 * DAY_MS).rem_euclid(week);
-    let target = ((d - 1) * 24 + h) * 3_600_000 + m * 60_000 + 10_000;
+    let target = ((d - 1) * 24 + h) * 3_600_000 + m * 60_000 + 1_000;
     let ahead = (target - in_week).rem_euclid(week);
-    let ahead = if ahead <= 20_000 { ahead + week } else { ahead };
-    clock.ms += ahead - 20_000;
+    let ahead = if ahead <= 2_000 { ahead + week } else { ahead };
+    clock.ms += ahead - 2_000;
     clock.refreeze(0);
     must(out.wait_ticks(30));
-    assert_eq!(
-        panel(out).state,
-        "Close",
-        "closed ten seconds before {at:?}"
-    );
-    clock.ms += 20_000;
+    assert_eq!(panel(out).state, "Close", "closed a second before {at:?}");
+    clock.ms += 2_000;
     clock.refreeze(0);
     must(out.wait_ticks(30));
 }
