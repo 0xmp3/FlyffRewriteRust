@@ -31,7 +31,7 @@
 //!   rank and is told the zero state at the next login (`DPDatabaseClient.cpp:1209`).
 //! - **The teleport block** (`IsEntry`: racing and not finished) = `TID_GAME_RAINBOWRACE_NOTELEPORT`: blink wings
 //!   (`MoverSkill.cpp:1769`), Hero Return (`:400`), the couple ring, either side (`:3861`), tickets (`User.cpp:3382`), the
-//!   friend summon, either side (`DPSrvr.cpp:7924`; its answer tells both), the party summon's leader (`:8142`) and the
+//!   friend summon's request, either side (`DPSrvr.cpp:7924`; its answer `OnSummonFriendConfirm` checks nothing), the party summon's leader (`:8142`) and the
 //!   answering member (`:8313`).
 //!
 //! The server runs with `server.timezone = "UTC"`. Stand-ins, named: the wall clock is set by hand (frozen, except where
@@ -41,7 +41,9 @@
 //!
 //! Upstream FIXes, checked as such: the race's NPC in reach for every request but a game's plays (retail checked no
 //! distance); no play before the race starts; an answer before any question, a typing play without its three texts and a
-//! card outside the deck are ignored (retail: 0 was a right answer, a read past the vector, `MP_FALSE`).
+//! card outside the deck are ignored (retail: 0 was a right answer, a read past the vector, `MP_FALSE`); a racer answering a friend
+//! summon asked before the race is refused and both are told (retail teleported the racer out of the race: a hole in
+//! the race's own block).
 //!
 //! Not covered: a GM applying while closed (actors are players), the `/lua` reload, what a server restart keeps (the
 //! test server cannot restart on its home: the applicants, the previous ranking), a race that ends on another day than
@@ -1222,7 +1224,22 @@ fn the_games_by_the_thousand() {
     share("draw", hits[MP_FALSE as usize], n, 0.34, 0.36);
     share("loss", hits[MP_FAIL as usize], n, 0.33, 0.35);
 
-    // dice
+    // dice: the first target (drawn when the game is made) and the later ones
+    let n = 30_000;
+    let mut first = BTreeMap::new();
+    for _ in 0..n {
+        let mut g = games::new_game(RaceGameId::Diceplay, rng);
+        *first
+            .entry(step(&mut g, rng, &open).remove(0).1)
+            .or_insert(0) += 1;
+    }
+    assert_eq!(
+        first.keys().copied().collect::<Vec<i32>>(),
+        Vec::from_iter(2..=12)
+    );
+    for (t, c) in first {
+        share(&format!("first target {t}"), c, n, 1.0 / 11.0, 1.0 / 9.0);
+    }
     let n = 40_000;
     let mut g = games::new_game(RaceGameId::Diceplay, rng);
     let mut target = step(&mut g, rng, &open).remove(0).1;
@@ -1495,6 +1512,35 @@ fn a_racer_cannot_teleport() {
     }
     give(&mut g, FRIEND);
 
+    // the others go elsewhere: a summon or a ring moves visibly
+    for (a, key) in [(&mut n, "MaFl_Martinyc"), (&mut g, "MaFl_Boboku")] {
+        must(a.drain());
+        must(travel::to_npc(a, key));
+    }
+    // `IsEntry` is the race only: before it an applicant's ring and wing still work
+    gm(&mut r, &format!("/ci {WING} 2"));
+    must(r.wait_ticks(2));
+    let applicant_moves = |r: &mut Actor<'_>, n: &mut Actor<'_>, when: &str| {
+        must(travel::to_npc(r, START));
+        let home = place(r);
+        let ring = held(r, RING);
+        let t = act(r, use_msg(ring));
+        assert!(
+            near(place(r), place(n)),
+            "{when}: the ring of an applicant: {t:?}"
+        );
+        must(travel::to_npc(r, START));
+        let wings = count_of(r, WING);
+        let wing = held(r, WING);
+        let t = act(r, use_msg(wing));
+        assert!(
+            !near(place(r), home),
+            "{when}: the wing of an applicant: {t:?}"
+        );
+        assert_eq!(count_of(r, WING), wings - 1, "{when}: the wing used");
+        must(travel::to_npc(r, START));
+    };
+
     gm(&mut r, "/content rr application");
     let complete = refused(&r, "TID_GAME_RAINBOWRACE_APPLICATION_COMPLETE");
     for a in [&mut r, &mut m] {
@@ -1502,17 +1548,17 @@ fn a_racer_cannot_teleport() {
         assert_eq!(ask(a, RainbowReq::Apply), complete, "{}", a.name);
     }
     assert_eq!((gold(&mut r), gold(&mut m)), (1, 0), "the fee on a Friday");
+    must(n.drain());
+    applicant_moves(&mut r, &mut n, "Application");
     gm(&mut r, "/content rr open");
     secs(&mut r, 2);
     gm(&mut r, "/rrnext");
     secs(&mut r, 2);
     assert_eq!(state(&mut r), "Ready");
+    must(n.drain());
+    applicant_moves(&mut r, &mut n, "Ready");
+    assert_eq!(state(&mut r), "Ready");
 
-    // the others go elsewhere: a summon or a ring moves visibly
-    for (a, key) in [(&mut n, "MaFl_Martinyc"), (&mut g, "MaFl_Boboku")] {
-        must(a.drain());
-        must(travel::to_npc(a, key));
-    }
     // a summon asked before the race, answered in it
     let summon = |a: &Actor<'_>, to: &str| {
         Out::SummonFriend(pb::SummonFriend {
@@ -1571,9 +1617,9 @@ fn a_racer_cannot_teleport() {
     assert_eq!(act(&mut g, msg), no, "a racer is summoned");
     must(n.drain());
     let at_n = n.log.len();
-    assert_eq!(act(&mut r, friend_yes.clone()), no, "a racer answers");
+    assert_eq!(act(&mut r, friend_yes.clone()), no, "FIX: a racer answers");
     must(n.drain());
-    assert_eq!(tids(&n, at_n), no, "the summoner is told too");
+    assert_eq!(tids(&n, at_n), no, "FIX: the summoner is told too");
     let msg = party_msg(&r);
     assert_eq!(act(&mut r, msg), no, "a racing leader");
     // the free leader may; the racing member may not answer
