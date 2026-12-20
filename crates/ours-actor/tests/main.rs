@@ -44,6 +44,7 @@ mod quest_batch;
 mod quest_items;
 mod rejoin;
 mod retail_defaults;
+mod secret_room;
 mod shop_chat;
 mod shop_sweep;
 mod skill_sweep;
