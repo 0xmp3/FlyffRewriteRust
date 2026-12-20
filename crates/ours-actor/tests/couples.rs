@@ -47,6 +47,9 @@ use ours_actor::systems::{gm, presets};
 /// Passes of a player between two couple ticks: 61 calls of the once-a-second pass (16 ticks).
 const TICK_PASSES: u32 = 61 * 16;
 
+/// Ticks between two once-a-second passes of one player.
+const PASS: u64 = 16;
+
 /// `couple.inc`: the `Level` totals (index = level - 1), `Item` rows by level `(item define, sex, flags, life, num)`,
 /// `SkillKind` defines and `SkillLevel` rows `(level, [kind levels])`.
 struct CoupleInc {
@@ -207,6 +210,36 @@ fn couple_buffs(a: &mut Actor<'_>, ids: &[u32]) -> Vec<u32> {
         .collect();
     v.sort_unstable();
     v
+}
+
+/// Waits until `a` wears `want`, at most two passes after the last couple EXP it heard. Any couple EXP, the natural
+/// +1 too, takes the buffs off, and they come back in two steps (issue #81: a single read can fall in between):
+/// `RemoveIk3Buffs` only marks them, the buff pass deletes the marked ones (`IBuff::Process`: `GetRemove()`,
+/// `buff.cpp:181`), and the first couple pass after that finds none (`!HasBuffByIk3`) and applies the set. Until then
+/// `a` may be bare, but never wears another set.
+fn wears(a: &mut Actor<'_>, ids: &[u32], want: &[u32], what: &str) {
+    loop {
+        let now = couple_buffs(a, ids);
+        let exp = a.log[a.log.lost_before()..]
+            .iter()
+            .rev()
+            .find(|e| matches!(e.msg, Msg::AddCoupleExperience(_)))
+            .expect("a couple EXP before the buffs")
+            .tick;
+        if now == want {
+            eprintln!("{what}: worn {} ticks after the couple EXP", a.now() - exp);
+            return;
+        }
+        assert!(
+            now.is_empty(),
+            "{what}: {now:?}, not {want:?}: the old set goes with the EXP"
+        );
+        assert!(
+            a.now() <= exp + 2 * PASS,
+            "{what}: none at tick {}, two passes after the couple EXP of tick {exp}",
+            a.now()
+        );
+    }
 }
 
 #[test]
@@ -390,6 +423,8 @@ fn propose_accept_levels_and_decouple() {
     );
     assert_eq!(gained_r, gained_j, "both members told");
     let exp_now = i32::try_from(gained_r.len()).unwrap();
+    // every couple EXP from here on is counted, whatever waits come between two levels
+    let (mut seen_r, mut seen_j) = (romeo.log.len(), juliet.log.len());
     checks += 2;
 
     // 7. levels 2..21 (the top): /NextCoupleLevel adds `couple.inc` Level[n] - exp (a natural +1 may come in
@@ -432,17 +467,18 @@ fn propose_accept_levels_and_decouple() {
     let top = 21;
     for level in 2..=top {
         let need = inc.level[usize::try_from(level - 1).unwrap()];
-        let (mr, mj) = (romeo.log.len(), juliet.log.len());
         must(gm::line(&mut romeo, "/NextCoupleLevel"));
         must(romeo.wait_ticks(3));
         must(juliet.drain());
-        let (gr, gj) = (grants(&romeo, mr), grants(&juliet, mj));
+        let (gr, gj) = (grants(&romeo, seen_r), grants(&juliet, seen_j));
+        (seen_r, seen_j) = (romeo.log.len(), juliet.log.len());
         assert_eq!(gr, gj, "level {level}: both told the same");
         let mut e = exp;
         let mut jumped = false;
         for x in &gr {
             if *x == need - e && !jumped {
                 jumped = true;
+                e = need;
             } else {
                 assert_eq!(
                     *x, 1,
@@ -455,24 +491,36 @@ fn propose_accept_levels_and_decouple() {
             jumped,
             "level {level}: Level[{level}] {need} - {exp} in {gr:?}"
         );
-        exp = need;
+        exp = e;
         checks += 1;
         if [6, 11, top].contains(&level) {
-            must(romeo.wait_ticks(20));
-            must(juliet.wait_ticks(1));
             let want = set_of(level);
             assert!(!want.is_empty(), "couple.inc gives level {level} a buff");
-            assert_eq!(
-                couple_buffs(&mut romeo, &buff_ids),
-                want,
-                "Romeo's couple buffs at level {level}"
-            );
-            assert_eq!(
-                couple_buffs(&mut juliet, &buff_ids),
-                want,
-                "Juliet's couple buffs at level {level}"
-            );
+            for (who, a) in [("Romeo", &mut romeo), ("Juliet", &mut juliet)] {
+                wears(a, &buff_ids, &want, &format!("{who}, level {level}"));
+            }
             checks += 2;
+            if level == 11 {
+                // the gap itself, on purpose: the natural +1 of Juliet (the higher id) takes the worn buffs off
+                // both, each gets them back within two passes
+                let m = juliet.log.len();
+                for _ in 0..=TICK_PASSES {
+                    if !grants(&juliet, m).is_empty() {
+                        break;
+                    }
+                    must(juliet.wait_ticks(1));
+                }
+                assert_eq!(grants(&juliet, m), [1], "the natural +1");
+                assert!(
+                    couple_buffs(&mut juliet, &buff_ids).is_empty(),
+                    "the +1 takes Juliet's buffs off"
+                );
+                must(romeo.drain());
+                for (who, a) in [("Romeo", &mut romeo), ("Juliet", &mut juliet)] {
+                    wears(a, &buff_ids, &want, &format!("{who}, after the +1"));
+                }
+                checks += 2;
+            }
         }
     }
     assert_ne!(
@@ -571,5 +619,5 @@ fn propose_accept_levels_and_decouple() {
         "no buff after decoupling"
     );
     checks += 3;
-    assert_eq!(checks, 51, "checks made");
+    assert_eq!(checks, 53, "checks made");
 }
