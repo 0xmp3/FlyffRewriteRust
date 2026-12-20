@@ -71,7 +71,7 @@
 //! line-up or the entrance (`GetAllInfo`'s other branches), the aggressiveness of the boss rows (`bRed`), a tender
 //! kept over a server restart, the GM commands `/sropen`, `/srnext`, `/srclose`, the bid of a guild that is gone.
 //!
-//! Breaks (`tools/breaks.py` sets `sr_bids`, `sr_lineup`, `sr_run`): BREAKS.
+//! Breaks (`tools/breaks.py` sets `sr_bids`, `sr_lineup`, `sr_run`): 69 / 69 red at their check (19 + 29 + 21).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E
 //! 'test(/^secret_room::/)'`.
@@ -226,7 +226,8 @@ fn bids_ranking_cancel() {
     set_gold(rex, 23_456_788);
     refused(rex, more, &[], |a| secret_room::tender(a, base));
     refused(rex, short, &[], |a| secret_room::tender(a, high));
-    set_gold(rex, 23_456_789);
+    // a purse larger than the difference: only the difference leaves it
+    set_gold(rex, 33_456_789);
     bid(rex, high, 23_456_789);
     assert_eq!(
         ranking(rex, CONT_EAST),
@@ -244,7 +245,7 @@ fn bids_ranking_cancel() {
     assert_eq!(view(cal), (high, 1, left, vec![bg.0, rg.0]), "Bears' view");
     assert_eq!(view(ria), (high, 2, left, vec![bg.0, rg.0]), "a member's");
     assert_eq!(view(&mut out), (0, 0, left, vec![bg.0, rg.0]), "outside");
-    set_gold(rex, 1);
+    set_gold(rex, 1_000);
     bid(rex, high + 1, 1);
     assert_eq!(
         view(rex),

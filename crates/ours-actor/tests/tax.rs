@@ -49,6 +49,8 @@
 //! Perin in the mail), a change put off by the lord election's vote, `GetEarningRate`'s lord rates (unused in V15),
 //! the East NPC's shop (retail's `character.inc` has `//AddMenu( MMI_TRADE )`).
 //!
+//! Breaks of the winners' part (`tools/breaks.py` set `tax_sr`): 21 / 21 red at their check.
+//!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^tax::/)'`.
 
@@ -330,10 +332,11 @@ fn cost_of(a: &Actor<'_>, id: u32) -> i32 {
 }
 
 /// A vendor whose key starts with `prefix` and its dearest stackable ware (several pieces in one purchase), one whose
-/// quarter is odd first (the float and the integer division both show): (key, item, `propItem.txt`'s cost).
+/// cost is no multiple of 100 and whose quarter is odd first (the truncated taxes and the integer division show):
+/// (key, item, `propItem.txt`'s cost).
 fn vendor(a: &mut Actor<'_>, server: &TestServer, prefix: &str) -> (String, u32, i32) {
     let data = server.handle().data();
-    let mut best: Option<(bool, u32, String, u32)> = None;
+    let mut best: Option<((bool, bool), u32, String, u32)> = None;
     for (k, n) in &data.npcs.by_key {
         if !k.to_ascii_lowercase().starts_with(prefix) {
             continue;
@@ -344,7 +347,8 @@ fn vendor(a: &mut Actor<'_>, server: &TestServer, prefix: &str) -> (String, u32,
                 if p.pack_max <= 1 {
                     continue;
                 }
-                let c = (p.cost % 8 != 0, p.cost, k.clone(), e.item);
+                let odd = (p.cost % 100 != 0, p.cost % 8 != 0);
+                let c = (odd, p.cost, k.clone(), e.item);
                 if best.as_ref().is_none_or(|b| (c.0, c.1) > (b.0, b.1)) {
                     best = Some(c);
                 }
@@ -549,6 +553,11 @@ fn the_winners_set_the_tax() {
     must(shop::open(&mut pat, npc));
     let (paid, got) = trade(&mut pat, fitem, 3);
     let (bt, st) = (book(fcost, 17), book(fcost / 4, 12));
+    let frac = |v: i32, r: i32| (v as f32 * factor(r)).fract() != 0.0;
+    assert!(
+        frac(fcost, 17) && frac(fcost / 4, 12),
+        "setup: {fcost}'s taxes show the truncation"
+    );
     assert_eq!(
         (paid, got),
         (3 * i64::from(fcost + bt), i64::from(fcost / 4 - st)),
