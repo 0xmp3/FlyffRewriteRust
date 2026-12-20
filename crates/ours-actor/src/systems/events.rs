@@ -2,12 +2,15 @@
 //! (`EventLuaDesc`: 1 started, 0 ended, 2 at login), the attendance bits (`CallTheRoll`), upstream's admin
 //! events panel (the script families, the Lua events, the running list, the cached modifiers), the four NPC
 //! mini-games (`__EVE_MINIGAME`: the ten client requests, the `MiniGame` answers) and the quiz (`__QUIZ`: the entrance,
-//! the zone teleports, what the quiz tells its players).
+//! the zone teleports, what the quiz tells its players) and the rainbow race (`__RAINBOW_RACE`: the five client requests,
+//! the race state and game answers, upstream's admin panel).
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
 use crate::verbs::{Arg, Kind, Registry, Verb, args};
-use flyff_game::admin::queries::content::{ContentPanel, PanelBody, events::EventsPanel};
+use flyff_game::admin::queries::content::{
+    ContentPanel, PanelBody, events::EventsPanel, rainbow::RainbowPanel,
+};
 use flyff_game::admin::queries::{AdminQuery, AdminQueryResult};
 use flyff_proto::pb;
 use flyff_proto::pb::mini_game::Sub;
@@ -218,6 +221,195 @@ pub fn quiz_zone(a: &mut Actor<'_>, zone: i32) -> Result<(), Failure> {
     Ok(())
 }
 
+/// One rainbow race request (`DPSrvr.cpp` `OnRainbowRacePrevRankingOpenWnd` .. `OnRainbowRaceReqFinish`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RainbowReq {
+    /// `RAINBOWRACE_PREVRANKING_OPENWND`: the previous ranking.
+    PrevRanking,
+    /// `RAINBOWRACE_APPLICATION_OPENWND`: the number of applicants.
+    ApplicationWindow,
+    /// `RAINBOWRACE_APPLICATION`: apply (the fee of the day).
+    Apply,
+    /// `RAINBOWRACE_REQ_FINISH`: report after the seventh game.
+    Finish,
+    /// `RAINBOWRACE_MINIGAME_PACKET` (`__MINIGAME_PACKET`, with `data` `__MINIGAME_EXT_PACKET`).
+    Game {
+        /// The game's bit (`1 << RMG_*`).
+        game: u32,
+        /// `MP_*`.
+        state: i32,
+        /// `nParam1`.
+        p1: i32,
+        /// `nParam2`.
+        p2: i32,
+        /// The texts of an ext packet.
+        data: Option<Vec<String>>,
+    },
+}
+
+impl RainbowReq {
+    fn msg(self) -> pb::client_envelope::Msg {
+        use pb::client_envelope::Msg as C;
+        match self {
+            RainbowReq::PrevRanking => {
+                C::RainbowRacePrevRankingOpenWndReq(pb::RainbowRacePrevRankingOpenWndReq {})
+            }
+            RainbowReq::ApplicationWindow => {
+                C::RainbowRaceApplicationOpenWndReq(pb::RainbowRaceApplicationOpenWndReq {})
+            }
+            RainbowReq::Apply => C::RainbowRaceApplication(pb::RainbowRaceApplication {}),
+            RainbowReq::Finish => C::RainbowRaceReqFinish(pb::RainbowRaceReqFinish {}),
+            RainbowReq::Game {
+                game,
+                state,
+                p1,
+                p2,
+                data,
+            } => C::RainbowRaceMiniGamePacket(pb::RainbowRaceMiniGamePacket {
+                ext: data.is_some(),
+                packet: Some(pb::MiniGamePacket {
+                    now_game: game,
+                    state,
+                    param1: p1,
+                    param2: p2,
+                }),
+                data: data.unwrap_or_default(),
+            }),
+        }
+    }
+}
+
+/// What the rainbow race told a player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RainbowSeen {
+    /// `RAINBOWRACE_APPLICATION_OPENWND`: how many applied.
+    Applicants(i32),
+    /// `RAINBOWRACE_PREVRANKING_OPENWND`: the previous ranking (character ids).
+    PrevRanking(Vec<u32>),
+    /// `RAINBOWRACE_NOWSTATE` (`CRainbowRace::Serialize`).
+    State {
+        /// The bit of the current game.
+        now: u32,
+        /// The bits of the completed games.
+        done: u32,
+        /// The milliseconds left.
+        remain_ms: u32,
+    },
+    /// `RAINBOWRACE_MINIGAMESTATE`, with `data` `RAINBOWRACE_MINIGAMEEXTSTATE`.
+    Game {
+        /// The game's bit.
+        game: u32,
+        /// `MP_*`.
+        state: i32,
+        /// `nParam1`.
+        p1: i32,
+        /// `nParam2`.
+        p2: i32,
+        /// The texts of an ext packet.
+        data: Option<Vec<String>>,
+    },
+}
+
+fn rainbow_game(p: pb::MiniGamePacket, data: Option<Vec<String>>) -> RainbowSeen {
+    RainbowSeen::Game {
+        game: p.now_game,
+        state: p.state,
+        p1: p.param1,
+        p2: p.param2,
+        data,
+    }
+}
+
+/// The rainbow race messages since `mark`, in arrival order.
+pub fn rainbow_since(a: &Actor<'_>, mark: usize) -> Vec<RainbowSeen> {
+    a.log[mark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::RainbowRaceApplicationOpenWndNtf(m) => Some(RainbowSeen::Applicants(m.applicants)),
+            Msg::RainbowRacePrevRankingOpenWndNtf(m) => {
+                Some(RainbowSeen::PrevRanking(m.id_players.clone()))
+            }
+            Msg::RainbowRaceNowState(m) => {
+                let r = m.race.unwrap_or_default();
+                Some(RainbowSeen::State {
+                    now: r.now_game,
+                    done: r.completed_mask,
+                    remain_ms: r.remain_ms,
+                })
+            }
+            Msg::RainbowRaceMiniGameState(m) => {
+                Some(rainbow_game(m.packet.unwrap_or_default(), None))
+            }
+            Msg::RainbowRaceMiniGameExtState(m) => {
+                let x = m.packet.clone().unwrap_or_default();
+                Some(rainbow_game(x.packet.unwrap_or_default(), Some(x.data)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sends one rainbow race request and returns the race messages of the next ticks (a refusal is a text, read it from
+/// the log; some are silent).
+pub fn rainbow(a: &mut Actor<'_>, req: RainbowReq) -> Result<Vec<RainbowSeen>, Failure> {
+    let mark = a.log.len();
+    a.send(req.msg())?;
+    a.settle(mark, ANSWER_TICKS, None, |_, _| None)?;
+    Ok(rainbow_since(a, mark))
+}
+
+/// Upstream's admin rainbow-race panel.
+pub fn rainbow_panel(a: &mut Actor<'_>) -> Result<RainbowPanel, Failure> {
+    match a.query(AdminQuery::Content(ContentPanel::RainbowRace))? {
+        AdminQueryResult::Content(v) => match v.body {
+            PanelBody::RainbowRace(p) => Ok(p),
+            other => Err(a.failure("rainbow.panel", format!("{other:?}"))),
+        },
+        other => Err(a.failure("rainbow.panel", format!("{other:?}"))),
+    }
+}
+
+fn verb_rainbow(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
+    const VERB: &str = "rainbow.request";
+    let kind = args::str(a, v, VERB, "request")?.to_owned();
+    let n = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_i64)
+            .and_then(|n| i32::try_from(n).ok())
+            .unwrap_or(0)
+    };
+    let req = match kind.as_str() {
+        "prev_ranking" => RainbowReq::PrevRanking,
+        "application_window" => RainbowReq::ApplicationWindow,
+        "apply" => RainbowReq::Apply,
+        "finish" => RainbowReq::Finish,
+        "game" => RainbowReq::Game {
+            game: u32::try_from(n("game")).unwrap_or(0),
+            state: n("state"),
+            p1: n("p1"),
+            p2: n("p2"),
+            data: v
+                .get("texts")
+                .and_then(Value::as_str)
+                .map(|t| t.split(',').map(str::to_owned).collect()),
+        },
+        other => return Err(a.failure(VERB, format!("unknown request {other}"))),
+    };
+    a.run(VERB, move |a| {
+        let start = a.now();
+        let mark = a.log.len();
+        let seen: Vec<String> = rainbow(a, req)?.iter().map(|s| format!("{s:?}")).collect();
+        let texts = a.texts_since(mark);
+        let outcome = if seen.is_empty() && texts.is_empty() {
+            Outcome::Idle
+        } else {
+            Outcome::Done("answered".to_owned())
+        };
+        Ok(Settled::new(outcome, ANSWER_TICKS, start)
+            .with(json!({ "rainbow": seen, "texts": texts })))
+    })
+}
+
 fn verb_minigame(a: &mut Actor<'_>, v: &Value) -> Result<Report, Failure> {
     const VERB: &str = "minigame.request";
     let kind = args::str(a, v, VERB, "request")?.to_owned();
@@ -315,6 +507,22 @@ pub fn register(r: &mut Registry) {
             let z = i32::try_from(args::u32(a, v, "quiz.zone", "zone")?).unwrap_or(0);
             verb_quiz(a, "quiz.zone", Some(z))
         },
+    });
+    r.register(Verb {
+        name: "rainbow.request",
+        help: "one rainbow race request (its NPC in reach): prev_ranking, application_window, apply, finish, game (a \
+               mini-game packet); what the race answered and the texts",
+        args: const {
+            &[
+                Arg::req("request", Kind::Str, "which request (apply, game ...)"),
+                Arg::opt("game", Kind::Num, "game: the game's bit (1 rock-paper-scissors .. 64 ladder)"),
+                Arg::opt("state", Kind::Num, "game: 1 opens the window, 2 plays, 5 the time ran out"),
+                Arg::opt("p1", Kind::Num, "game: the first number (an answer, a time, a card)"),
+                Arg::opt("p2", Kind::Num, "game: the second number (a card)"),
+                Arg::opt("texts", Kind::Str, "game: the typed texts, comma separated"),
+            ]
+        },
+        run: verb_rainbow,
     });
     r.register(Verb {
         name: "events.panel",
