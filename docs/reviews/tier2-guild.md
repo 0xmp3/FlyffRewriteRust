@@ -17,8 +17,8 @@ Reviewed on `origin/vs19-base` at 4241e95, 2026-12-21. Nothing was fixed here: e
 - **Run** (`FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set, `--cargo-profile fasttest`): `guilds`, `lord`, `housing`
   and `tax` once (7/7 green), then `guilds`, `lord`, `housing` as **three copies at the same time** (6/6 green in
   each copy). No flake seen. `lord::lord_events_and_skills` took 340 s in the first run and about 350 s in the
-  parallel runs against ~48 s in the plan: the PC was building other slots at the time; a test that has no timeout of
-  its own but is this sensitive to load is worth watching.
+  parallel runs against ~48 s in the plan: the PC was building other slots at the time. Not reproduced on a quiet
+  machine, so no issue: if it does reproduce when quiet, it is one (a test this sensitive to load can hang a run).
 - **Breaks:** the sets `guild_life`, `guild_econ`, `guild_house`, `lord_el`, `lord_ev`, `housing` of
   `tools/breaks.py` were re-run in this worktree (`BREAKS_ROOT`); results below. The reviewers also read each
   replacement against the upstream text at HEAD: each sits at the code it names. Breaks for the new findings were
@@ -124,9 +124,14 @@ busy, so a set takes 20-40 min):
 | --- | --- |
 | `guild_life` | 17 / 17 red at their check, baseline green |
 | `guild_econ` | 9 / 9 red, baseline green |
-| `guild_house`, `lord_el`, `lord_ev`, `housing` | BREAKS_PENDING |
+| `guild_house` | 22 / 22 red, baseline green |
+| `lord_el` | 18 red, 1 green: "later candidacy first" (`DepositCompare`'s tie-break, known unobservable, see #95); baseline green |
+| `lord_ev` | 14 / 14 red, baseline green |
+| `housing` | 9 / 9 red, baseline green |
 
-A green break among the finished sets would be a finding about the break first; none occurred.
+89 red, 1 green (the known one), every red at the targeted check's panic line. The driver ran the baseline first in
+each set, green each time. Under load a whole set took 20-40 min.
+The one green break is the documented unobservable tie-break, not a new finding.
 
 ## What could not be checked
 
@@ -134,5 +139,7 @@ A green break among the finished sets would be a finding about the break first; 
   cooldown, upkeep revival details, the text of the lord refund mails.
 - `WorldServer.ini` of a real retail server (whether `GUILDBANK` is on); the client windows; the NPC coordinates in
   `WdMadrigal.dyo`.
-- Whether `Actor::skip` advances the game clock or the wall clock for every pass (the tests only work if it does).
+- `Actor::skip` jumps both the game and the wall clock (`actor.rs:399-402`), so deadlines end, but timers counted per
+  pass do not move; the tests that need per-pass time use `fast_forward`. What this means for each check was read per
+  test, not re-proved.
 - Persistence over a server restart for all three items: the test server cannot restart on its home.
