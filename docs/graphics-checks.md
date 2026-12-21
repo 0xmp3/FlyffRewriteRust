@@ -10,12 +10,12 @@ back then.
 
 | Part | What must hold |
 | --- | --- |
-| `upstream` | Every upgrade off draws what upstream's own client draws: 14 views (plaza, field, pond, lamps, sky, cliff, from 150 m up, Saint Morning) at several hours |
+| `upstream` | Every upgrade off draws what upstream's own client draws: 7 views looking down (the Flaris plaza at 12, 18 and 23 h; 150 m above it at 12 and 23 h; Saint Morning at 12 and 20 h). Not the field, pond, lit house, sky or cliff: what moves there differs between two visits of upstream's own client (below) |
 | `toggle` | Every setting, switched in game: on changes the picture, off gives the old picture back |
-| `timing` | The settings no still picture shows: the frame limit, the fade of new monsters |
+| `timing` | The settings no still picture shows: the frame limit (capped at 30), even pacing (the rate the limiter aims at, on vs off), the smooth camera (at 30 fps, walking: the camera against the character wobbles more without it), the fade of new monsters |
 | `combos` | All on / all off, and the groups that share state (clouds + cloud shadows + cloud sea, night sky + night darkness, view distance + see far when high ...), on and off in both orders |
 | `options` | The Upgrades tab: every setting has a row, and a real click on it arrives (check boxes switch, every radio, sliders move a step each way, the two buttons); the frame-rate list is set through the store only |
-| `reload` | Every setting survives a reload; all off after all on draws what an untouched browser draws |
+| `reload` | Every setting survives a reload; all off after all on draws what two untouched browsers draw (compared like `upstream`) |
 | `console` | Five areas at day and night, walking, all off and all on (storm included): no error or warning upstream's client does not have |
 
 A new setting without an entry in the scenario's `SETTINGS` fails the check.
@@ -29,8 +29,12 @@ How it compares (`tools/agent/clock.mjs`, `tools/agent/pixels.mjs`):
 - **Other characters are left out.** The server moves monsters, NPCs and birds whatever the page's clock does: their boxes (the
   overlay's for the near ones, a 2.4 x 3 m box projected through the test camera for the far ones) are masked. The own character is
   compared (rim light, shading and metal glint show on it).
-- **Toggle, combos, reload: exact.** Off again must give back the picture from before, every pixel (tolerance 3 colour steps; 12 in
-  the cloud group, whose clouds are dithered over frames and settle a few steps apart).
+- **Toggle and combos: exact, within the same page.** Off again must give back the picture from before, every compared pixel
+  (tolerance 3 colour steps; in the cloud group 12, and up to 100 pixels beyond it: its clouds are dithered over frames and settle a
+  few steps apart, now and then a handful of pixels further). What is left
+  out (moving pixels, other characters' boxes) may be at most 40 % of the picture, so a leftover cannot hide there.
+- **Reload: like upstream.** A new page is a new visit, so the reload pictures are compared like the upstream part (below): its first
+  five views, the same masks, at most 0.3 % of the compared pixels.
 - **Off = upstream: coarse, by design.** Upstream's water, painted sky, cloud layers and animated models move with every frame drawn,
   not with the clock, so two visits of upstream's own client never agree there; monsters and birds move on the server. The views
   look down at ground, props and buildings; what moves between two upstream visits is masked with an 8-pixel margin, and so is every
@@ -61,6 +65,9 @@ $env:FLYFF_DEV_PORT = '8184'; cd web; node node_modules/vite/bin/vite.js --port 
 $env:FLYFF_DEV_PORT = '8184'; node tools/agent/upstream-web.mjs --port 5185
 ```
 
+The scenario refuses to run against :5173 / :8080, the ports of the user's game (it logs in, spawns monsters and creates items),
+unless `--user-ports` is passed.
+
 ```powershell
 $env:FLYFF_URL = 'http://127.0.0.1:5184'; $env:FLYFF_AGENT_PORT = '5299'; node tools/agent/harness.mjs scenario graphics-switches
 ```
@@ -69,7 +76,8 @@ $env:FLYFF_URL = 'http://127.0.0.1:5184'; $env:FLYFF_AGENT_PORT = '5299'; node t
 
 ## The 60 fps record (2026-12-15)
 
-Copied from the review's notes; **not measured again** for #84. The budget is 60 fps, 16.7 ms a frame: the user plays capped at 60.
+Copied from the review's notes; **not measured again** for #84. The budget is 60 fps, 16.7 ms a frame: the user plays capped at 60
+since the end of the review (2026-12-15); the 120 and 60 fps "in play" readings of batches 2 and 5 were taken uncapped, before that.
 
 How it was measured: the harness at 3840x1950 (2560x1300 at DPR 1.5, the user's 4K setup), shadow maps and MSAA 4x on, an AMD Radeon
 RX 9070 XT on a 165 Hz display. `perf --spin` walks while the camera spins, the hardest case. Runs of different batches don't compare

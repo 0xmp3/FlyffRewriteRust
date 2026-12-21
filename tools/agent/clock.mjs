@@ -7,7 +7,8 @@
 //
 // The clock never runs backwards: the client's simulation counts 60 Hz frames from it, and a clock that went back stalls the sim until
 // the real time caught up (2026-12-21: the character stopped following the server's teleports). So `freeze(ms)` only moves forward (a
-// jump ahead looks like a tab that was hidden, which the client handles), and after `thaw` the clock keeps the lead it was given.
+// jump ahead looks like a tab that was hidden, which the client handles), and `thaw` lets it run on from where it stood: from then on it
+// is ahead of the real clock by a jump it was given, or behind by the time it stood still (harmless: it only has to run forward).
 //
 // `Math.random` becomes a seeded sequence when `seed` is called (eye blinks, particle jitter). Not before a login: the client draws ids from
 // it, and the same sequence in a second visit left upstream's client on its loading screen (2026-12-21).

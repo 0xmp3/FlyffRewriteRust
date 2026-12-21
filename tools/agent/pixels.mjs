@@ -49,6 +49,12 @@ export function decodePng(buf) {
   return { width, height, channels, data };
 }
 
+/** Every picture the same size: else every pixel would read as "left out" and a comparison could pass on nothing. */
+function sameSize(imgs) {
+  const [a] = imgs;
+  for (const b of imgs) if (b.width !== a.width || b.height !== a.height) throw new Error(`pictures of different sizes: ${a.width}x${a.height} and ${b.width}x${b.height}`);
+}
+
 /** How two screenshots differ: the pixels whose largest channel difference is over `tolerance`, and the largest difference anywhere. */
 export function diffPng(a, b, tolerance = 0) {
   if (a.equals(b)) return { changed: 0, max: 0 };
@@ -73,6 +79,7 @@ export function diffPng(a, b, tolerance = 0) {
 export function stableDiff(as, bs, tolerance = 0, rects = []) {
   const p = as.map(decodePng);
   const q = bs.map(decodePng);
+  sameSize([...p, ...q]);
   const { width, height, channels: ca } = p[0];
   const cb = q[0].channels;
   const near = (x, y) => Math.max(Math.abs(x[0] - y[0]), Math.abs(x[1] - y[1]), Math.abs(x[2] - y[2])) <= tolerance;
@@ -111,6 +118,7 @@ export function stableDiff(as, bs, tolerance = 0, rects = []) {
 export function maskedDiff(refs, others, tolerance = 0, radius = 8, rects = []) {
   const p = refs.map(decodePng);
   const q = others.map(decodePng);
+  sameSize([...p, ...q]);
   const { width, height, channels: cp } = p[0];
   const cq = q[0].channels;
   const px = (img, c, i) => img.data.subarray(i * c, i * c + 3);

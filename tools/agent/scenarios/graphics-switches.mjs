@@ -19,6 +19,9 @@ import { diffPng, maskedDiff, stableDiff } from '../pixels.mjs';
 const UPSTREAM = 'http://127.0.0.1:5185';
 /** Colour steps (of 255) a pixel may differ by: the clouds are dithered over frames and settle to within a step or two. */
 const TOLERANCE = 3;
+/** The share of a picture the exact checks may leave out (moving pixels, other characters' boxes; the crowded plaza masks ~30 %):
+ * beyond it a leftover could hide there, so the check fails. The upstream and reload checks compare at least 60 % likewise. */
+const UNSTABLE_MAX = 0.4;
 
 // ---- what each setting needs to show ------------------------------------------------------------------------------------------
 // `on`: the value that must change the picture (default: true, or 10 / 0 for a slider away from its default); `with`: settings it
@@ -106,6 +109,7 @@ const SETTINGS = {
   wetGround: { view: 'plaza', weather: 'rain', with: { rainLook: true }, wet: true },
   // timing only
   frameCap: { state: true, on: 30 },
+  // both on by default: switched OFF and back (timingPart)
   evenPacing: { state: true, on: false },
   cameraSpan: { state: true, on: false },
   moverFade: { state: true },
@@ -113,8 +117,10 @@ const SETTINGS = {
 
 /** The groups that share state: every member, and the order they are switched in does not matter. */
 const COMBOS = [
-  // the clouds are dithered over frames: switched on in another order they settle a few colour steps apart
-  { name: 'sky clouds + cloud shadows + cloud sea', view: 'cliff', set: { skyClouds: 2, cloudShadows: true, cloudSea: 1 }, tolerance: 12 },
+  // the clouds are dithered over frames: switched on in another order they settle a few colour steps apart, and now and then a
+  // handful of pixels further (4 px at 16 steps once, 2026-12-21): up to `slack` pixels may differ. A real leftover is far more (the
+  // painted dome left hidden: 357,000 px)
+  { name: 'sky clouds + cloud shadows + cloud sea', view: 'cliff', set: { skyClouds: 2, cloudShadows: true, cloudSea: 1 }, tolerance: 12, slack: 100 },
   { name: 'night sky + night darkness', view: 'skyNight', set: { nightSky: 1, nightDark: 10 } },
   { name: 'view distance + see far when high', view: 'high', set: { viewDistance: 2, viewHeight: true } },
   { name: 'object range + edge fade', view: 'plaza', set: { objectRange: 1, rangeFade: true } },
@@ -123,26 +129,37 @@ const COMBOS = [
   { name: 'rich effects + glow + outlines', view: 'lamps', set: { richEffects: true, bloom: true, outlineMode: 2 } },
 ];
 
-/** A GM command; once in a while the chat box does not take the focus at once: once more after an Escape. */
+/**
+ * The chat box takes the focus by a click into its edit line: that also closes a menu or a dialog that held the focus (an NPC's dialog
+ * a walk opened, the start menu; an Escape could open the start menu itself, 2026-12-21).
+ */
+async function focusChat(h) {
+  const input = h.page.locator('.wnd[aria-label="Chatting"] input, .wnd[aria-label="Chatting"] textarea').filter({ visible: true }).first();
+  if (await input.count()) await input.click({ force: true }).catch(() => {});
+  await h.sleep(300);
+}
+
+/** A GM command; once in a while the chat box does not take the focus at once: once more after a click into it. */
 async function gm(h, ...words) {
   return h.gm({ pos: words }).catch(async () => {
-    await h.page.keyboard.press('Escape');
-    await h.sleep(500);
+    await focusChat(h);
     return h.gm({ pos: words });
   });
 }
 
-/** A GM teleport to a spot; a dialog a walk opened (an NPC's) or a slow chat box can hold the focus: Escape, once more. */
+/** A GM teleport to a spot; a dialog a walk opened (an NPC's), the start menu or a slow chat box can hold the focus: once more. */
 async function travel(h, spot) {
   return h.spot({ pos: [spot] }).catch(async () => {
-    await h.page.keyboard.press('Escape');
-    await h.page.keyboard.press('Escape');
-    await h.sleep(500);
+    await focusChat(h);
     return h.spot({ pos: [spot] });
   });
 }
 
 export default async function graphicsSwitches(h, { flags = {} }) {
+  // it logs in, spawns monsters and creates items: never on the user's game (:5173 / :8080) unless asked with --user-ports
+  const here = new URL(h.page.url()).port;
+  if (['5173', '8080'].includes(here) && !flags['user-ports'])
+    throw new Error(`the harness points at :${here}, the user's game: run it on a test home (FLYFF_URL, docs/graphics-checks.md) or pass --user-ports`);
   const parts = flags.parts ? String(flags.parts).split(',') : ['upstream', 'toggle', 'timing', 'combos', 'options', 'reload', 'console'];
   const only = flags.only ? new Set(String(flags.only).split(',')) : null;
   const upstream = flags.upstream ?? UPSTREAM;
@@ -485,7 +502,8 @@ async function toggleOne(ctx, set, key, s, all, attempt = 1) {
     }
     result.toggle[key] = row;
     check(row.on.changed > 50, `${key}: on shows`, row);
-    check(row.back.changed === 0, `${key}: off leaves nothing`, row);
+    // what is left out (moving pixels, other characters' boxes) cannot hide a leftover: at most UNSTABLE_MAX of the picture
+    check(row.back.changed === 0 && row.back.unstable <= UNSTABLE_MAX * 1280 * 800, `${key}: off leaves nothing`, row);
     // the pictures of a leftover, to look at (.dev/agent/shots)
     if (row.back.changed > 0 || row.on.changed <= 50) for (const [n, x] of [['before', a], ['on', b], ['after', c]]) await h.savePng(`toggle-${key}-${n}`, x.png);
   }
@@ -586,7 +604,7 @@ async function combosPart({ step, h, ev, stand, shoot, diff, reset, set, stored,
     await ev(() => window.__flyffDebug.ours.graphics.snap());
     const c = await shoot();
     const row = { on: diff(a, b), back: diff(a, c) };
-    note(`all on, all off: ${v}`, row, row.on.changed > 50 && row.back.changed === 0, { before: a, after: c });
+    note(`all on, all off: ${v}`, row, row.on.changed > 50 && row.back.changed === 0 && row.back.unstable <= UNSTABLE_MAX * 1280 * 800, { before: a, after: c });
   });
   for (const c of COMBOS) await step(c.name, async () => {
     const keys = Object.keys(c.set);
@@ -611,7 +629,8 @@ async function combosPart({ step, h, ev, stand, shoot, diff, reset, set, stored,
     const [on1, off1, on2, off2] = full;
     const t = c.tolerance ?? TOLERANCE;
     const row = { shows: diff(a, on1, t), orders: diff(on1, on2, t), back: [diff(a, off1, t), diff(a, off2, t)] };
-    note(c.name, row, row.shows.changed > 50 && row.orders.changed === 0 && row.back.every((d) => d.changed === 0));
+    const slack = c.slack ?? 0;
+    note(c.name, row, row.shows.changed > 50 && row.orders.changed <= slack && row.back.every((d) => d.changed <= slack && d.unstable <= UNSTABLE_MAX * 1280 * 800));
     // each member off while the others stay = the others alone
     for (const k of keys) {
       const others = Object.fromEntries(Object.entries(c.set).filter(([n]) => n !== k));
@@ -623,7 +642,7 @@ async function combosPart({ step, h, ev, stand, shoot, diff, reset, set, stored,
       await set({ [k]: all[k] });
       const after = await shoot();
       const d = diff(alone, after, c.tolerance ?? TOLERANCE);
-      note(`${c.name}: ${k} off, the others on`, { back: d }, d.changed === 0);
+      note(`${c.name}: ${k} off, the others on`, { back: d }, d.changed <= (c.slack ?? 0) && d.unstable <= UNSTABLE_MAX * 1280 * 800);
     }
   });
   await reset();
@@ -775,6 +794,42 @@ async function timingPart({ h, ev, reset, set, stand, check, result }) {
   await set({ frameCap: 0 });
   const back = await fps3();
   check(Math.max(...capped) <= 31 && Math.max(...back) > 40, 'frameCap: 30 caps the frames, off frees them', { free, capped, back });
+  // even pacing (on by default): at a cap the display's rate does not divide, it rounds the aim down to whole display frames
+  const pacing = () => ev(() => window.__flyffDebug.ours.graphics.state().frames);
+  const hz = (await pacing()).displayHz;
+  const cap = [30, 60, 90, 120, 144].find((c) => c < hz && Math.abs(hz / c - Math.round(hz / c)) > 0.05) ?? 90;
+  await set({ frameCap: cap });
+  await h.sleep(500);
+  const evenOn = (await pacing()).paced;
+  await set({ evenPacing: false });
+  await h.sleep(500);
+  const evenOff = (await pacing()).paced;
+  await set({ evenPacing: true });
+  await h.sleep(500);
+  const evenBack = (await pacing()).paced;
+  await set({ frameCap: 0 });
+  check(evenOn < evenOff && Math.abs(evenOff - cap) < 1 && evenBack === evenOn, 'evenPacing: off aims at the cap itself, on again rounds it down', { hz, cap, evenOn, evenOff, evenBack });
+
+  // smooth camera at low fps (on by default): at 30 fps, walking, the camera's look-at against the character wobbles more without it
+  const wobble = async () => {
+    await ev(() => window.__flyffDebug.test.forceInput(1, 3500));
+    await h.sleep(700);
+    await ev(() => window.__flyffDebug.ours.graphics.cameraTrace(60));
+    await h.sleep(2500);
+    const t = await ev(() => window.__flyffDebug.ours.graphics.cameraTrace(0));
+    // the offset's spread along the walk (frame to frame): the character sliding against the camera
+    const d = t.slice(1).map((r, i) => Math.hypot(r[1] - t[i][1], r[2] - t[i][2]));
+    return Math.round((d.reduce((a, b) => a + b, 0) / Math.max(1, d.length)) * 1000) / 1000;
+  };
+  await set({ frameCap: 30 });
+  const spanOn = await wobble();
+  await set({ cameraSpan: false });
+  const spanOff = await wobble();
+  await set({ cameraSpan: true });
+  const spanBack = await wobble();
+  await set({ frameCap: 0 });
+  check(spanOff > 1.5 * spanOn && spanOff > 1.5 * spanBack, 'cameraSpan: off, the camera wobbles against the walking character; on again, it does not', { spanOn, spanOff, spanBack });
+
   // fade in monsters: new monsters fade with it on, none without it
   const started = () => ev(() => window.__flyffDebug.ours.graphics.state().moverFade.started);
   // three monsters spawned next to the character, the game's camera on them
@@ -791,7 +846,7 @@ async function timingPart({ h, ev, reset, set, stand, check, result }) {
   await set({ moverFade: false });
   const offAgain = await visit();
   check(offFades === 0 && onFades > 0 && offAgain === 0, 'moverFade: new characters fade only while it is on', { offFades, onFades, offAgain });
-  result.timing = { free, capped, back, offFades, onFades, offAgain };
+  result.timing = { free, capped, back, evenOn, evenOff, evenBack, spanOn, spanOff, spanBack, offFades, onFades, offAgain };
 }
 
 // ---- a reload ----------------------------------------------------------------------------------------------------------------------
