@@ -1,5 +1,5 @@
-// Ours, not upstream's: a frame rate limiter (the user, 2026-12-14: 30 / 60 / 90 / 120 / 144 / 165 / 240, "and vsync"; their display is a
-// 165 Hz OLED).
+// Ours, not upstream's: a frame rate limiter (the user, 2026-12-14: 30 / 60 / 90 / 120 / 144 / 165 / 240, "and vsync"). The examples
+// below use a 165 Hz display, a common high-refresh rate.
 //
 // Upstream's game loop runs once per `requestAnimationFrame`, which the browser always syncs to the display: that IS vsync, and it cannot
 // be turned off in a browser (frames beyond the refresh rate would never be shown). So "Display (vsync)" is the default and the caps lie
