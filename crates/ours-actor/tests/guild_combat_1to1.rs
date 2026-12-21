@@ -68,7 +68,7 @@
 //! after a server restart, the dialogs and menus of the two managers (the client's), tickets, return scrolls, stalls
 //! and the friend summon inside an arena, an event switched off while it runs, the GM commands.
 //!
-//! Breaks (`tools/breaks.py` sets `gc1_tender`, `gc1_match`, `gc1_pairs`).
+//! Breaks (`tools/breaks.py` sets `gc1_tender`, `gc1_match`, `gc1_pairs`): 124 / 124 red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E
 //! 'test(/^guild_combat_1to1::/)'`.
@@ -459,8 +459,14 @@ fn timed(
     let len = u64::try_from(ms).unwrap() / 1000 * TPS;
     let k = mark(a);
     let now = a.now();
-    assert!(began + len - TPS >= now, "the timer before {code} is over");
-    clock.skip(a, began + len - TPS - now);
+    assert!(
+        began + len - 2 * TPS >= now,
+        "the timer before {code} is over"
+    );
+    // a skip runs ONE tick at its end: a deadline that passed inside the jump would only fire after it. So the jump
+    // stops two seconds short and the last-but-one second runs tick by tick: an early deadline fires there.
+    clock.skip(a, began + len - 2 * TPS - now);
+    must(a.wait_ticks(u32::try_from(TPS).unwrap()));
     assert!(
         states(a, k).iter().all(|(_, s)| s.state != code),
         "{}: {code} a second before its {ms} ms",
@@ -480,7 +486,9 @@ fn timed(
 fn phase(clock: &mut Clock, a: &mut Actor<'_>, began: u64, ms: i32, from: i32, to: i32) -> u64 {
     let len = u64::try_from(ms).unwrap() / 1000 * TPS;
     let now = a.now();
-    clock.skip(a, began + len - TPS - now);
+    // as in `timed`: the last-but-one second tick by tick
+    clock.skip(a, began + len - 2 * TPS - now);
+    must(a.wait_ticks(u32::try_from(TPS).unwrap()));
     assert_eq!(state(a), from, "{from} a second before its {ms} ms");
     for _ in 0..3 * TPS {
         must(a.tick());
@@ -925,11 +933,13 @@ fn lineup_rounds_result_and_chips() {
     let s = Script::read();
     let mut clock = Clock::freeze(&server);
     let lv = s.guild_level;
-    // Ravens: Rex the master (does not fight), Kip a kingpin, the rookies, Low (level 29)
+    // Ravens: Rex the master (does not fight), Kip a kingpin, the rookies, Low (level 29), four more rookies (so that
+    // more than MaxJoinPlayer fighters can all be valid members)
     let mut ravens = crew(
         &server,
         &[
-            "Rex", "Kip", "Rae", "Rob", "Roy", "Ryn", "Ray", "Rio", "Low",
+            "Rex", "Kip", "Rae", "Rob", "Roy", "Ryn", "Ray", "Rio", "Low", "Rhi", "Rua", "Rud",
+            "Rye",
         ],
     );
     let mut wolves = crew(&server, &["Wes", "Wil", "Wyn", "Wat", "Wob", "Wiz"]);
@@ -1001,12 +1011,15 @@ fn lineup_rounds_result_and_chips() {
     refused(rex, lowmin, &[&min_s], |a| {
         gc1to1::lineup(a, &fighters[..s.min_players - 1])
     });
+    // members of level 30 or more only, the master among them: refused for the number alone
     let many: Vec<u32> = r
         .iter()
-        .chain(&w)
-        .copied()
+        .enumerate()
+        .filter(|(i, _)| *i != 8)
+        .map(|(_, c)| *c)
         .take(s.max_players + 1)
         .collect();
+    assert_eq!(many.len(), s.max_players + 1, "setup: enough Ravens");
     silent(rex, "more than MaxJoinPlayer", |a| gc1to1::lineup(a, &many));
     let mut with_low = fighters.clone();
     with_low.push(r[8]);
