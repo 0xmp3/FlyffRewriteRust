@@ -146,6 +146,8 @@ export function installOursGraphics(ctx: ClientContext): void {
               id: b.row.id.replace('ours.graphics.', ''),
               kind: b.row.kind,
               group: b.row.groupTitle,
+              label: b.row.label,
+              choices: b.row.choices.map((c) => c.label),
             })),
             contentHeight: page.contentHeight,
             scroll: page.scrollOffset,
