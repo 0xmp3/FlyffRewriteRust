@@ -1,4 +1,4 @@
-// Ours, not upstream's: L4 of the lighting plan (Documents/Flyff/notes/phase4b-graphics.md, "Lighting engine"): ambient occlusion.
+// Ours, not upstream's: L4 of the lighting plan (notes/phase4b-graphics.md, "Lighting engine"): ambient occlusion.
 //
 // Corners, the foot of a wall, the ground under a bench or a fence and the folds of a model get a little darker: the light from the
 // sky reaches them less. The original has none; its painted textures carry some, so it stays subtle (the old line's note: "subtle or

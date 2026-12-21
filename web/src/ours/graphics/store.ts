@@ -1,4 +1,4 @@
-// Ours, not upstream's: the settings of our graphics upgrades (Phase 4b, `Documents\Flyff\notes\phase4b-graphics.md`).
+// Ours, not upstream's: the settings of our graphics upgrades (Phase 4b, `notes/phase4b-graphics.md`).
 //
 // They live in their OWN storage key, never in upstream's options store (`flyff.options.v1`): upstream's schema, sanitiser, presets
 // and tier rule never see them, so upstream's Low / Medium / High stay exactly as they are and the tier never turns "Custom" because

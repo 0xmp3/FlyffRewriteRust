@@ -18,6 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, write
 import { createServer, request as httpRequest } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CLOCK_INIT } from './clock.mjs';
 import { graphicsCommands } from './graphics.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -145,6 +146,8 @@ async function serve() {
   let second = null; // the second player of `second()` / `as2()`: { context, page }
   let page;
   const consoleBuf = [];
+  /** Scenarios that want every console line, not the last 500 (`h.onConsole`). */
+  const consoleListeners = new Set();
 
   /**
    * A new page. `fresh`: in a new browser context too (empty HTTP cache, cookies and localStorage: a first visit);
@@ -152,10 +155,11 @@ async function serve() {
    * storage empty: the new page logs in anew, it does not resume). Measured 2026-12-16: a relog in a fresh context
    * downloads the client and every asset again.
    */
-  async function openPage({ fresh = true } = {}) {
+  async function openPage({ fresh = true, base = BASE } = {}) {
     if (fresh || !context) {
       if (context) await context.close().catch(() => {});
       context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: DPR });
+      await context.addInitScript(CLOCK_INIT); // `freeze` / `thaw` (clock.mjs)
     } else if (page) {
       await page.close().catch(() => {});
     }
@@ -165,11 +169,13 @@ async function serve() {
     page.on('console', (m) => pushConsole(m.type(), m.text()));
     page.on('pageerror', (e) => pushConsole('pageerror', String(e?.stack ?? e)));
     // `/index.html`: the Vite dev proxy forwards `/?e2e=1` to the Rust server (only a bare `/` is served by Vite)
-    await page.goto(`${BASE}/index.html?e2e=1`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${base}/index.html?e2e=1`, { waitUntil: 'domcontentloaded' });
     await waitFor(() => page.evaluate(() => typeof window.__flyffDebug?.state === 'function'), 30_000, 'probe');
   }
   function pushConsole(type, text) {
-    consoleBuf.push({ t: new Date().toISOString().slice(11, 23), type, text: text.slice(0, 2000) });
+    const row = { t: new Date().toISOString().slice(11, 23), type, text: text.slice(0, 2000) };
+    consoleBuf.push(row);
+    for (const fn of consoleListeners) fn(row);
     if (consoleBuf.length > 500) consoleBuf.splice(0, consoleBuf.length - 500);
   }
 
@@ -379,6 +385,35 @@ async function serve() {
     /** The admin API for scenarios: `h.admin('PUT', '/admin/api/events/pk', { state: 0 })` (staff session). */
     admin(method, path, body) {
       return adminCall(method, path, body);
+    },
+
+    /** Scenario helper: a first visit (new browser context) of the client served at `base` (default: ours), without a login. */
+    async openAt(base) {
+      await openPage({ fresh: true, base: base?.replace(/\/$/, '') });
+      return { url: page.url() };
+    },
+
+    /** Scenario helper: writes a PNG into the shots folder; returns its path. */
+    savePng(name, buf) {
+      mkdirSync(SHOTS, { recursive: true });
+      const file = join(SHOTS, `${new Date().toISOString().replace(/[:.]/g, '-')}-${name}.png`);
+      writeFileSync(file, buf);
+      return file;
+    },
+
+    /** Scenario helper: `fn` gets every console line from now on; returns the function that stops it. */
+    onConsole(fn) {
+      consoleListeners.add(fn);
+      return () => consoleListeners.delete(fn);
+    },
+
+    /** Stops the client's clock (at `ms` of the page's time, default now): it keeps drawing, but nothing moves (clock.mjs). */
+    async freeze({ pos = [] } = {}) {
+      return { frozen: await probe((t) => window.__oursClock.freeze(t ?? undefined), pos[0] === undefined ? null : Number(pos[0])) };
+    },
+    async thaw() {
+      await probe(() => window.__oursClock.thaw());
+      return { frozen: null };
     },
 
     async status() {

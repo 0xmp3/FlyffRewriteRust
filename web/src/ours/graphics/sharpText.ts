@@ -1,5 +1,5 @@
 // Ours, not upstream's: "Sharp text" (the user, 2026-12-14: names and window numbers looked soft and a little pixelated at 4K;
-// notes in Documents\Flyff\notes\sharp-text.md).
+// notes in notes/sharp-text.md).
 //
 // The cause is the OUTLINE, not the glyph resolution: the original (`CD3DFont::DrawText`, d3dfont.cpp:333-356) outlines a string by
 // drawing it eight times offset by +-2 px. At 1x the antialiased 1.3 px Verdana strokes nearly close the gaps; at a device pixel ratio

@@ -40,7 +40,7 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `motion [--frames 6] [--ms 200] [--set ...]` | Walks forward (or `--key none`) under a fixed camera, a frame every `ms`: one strip, each frame against the one before (dancing / crawling shadows show as extra change) |
 | `tour --set <k=v,...> [--spots a,b] [--hours 10,18,23] [--motion]` | Every spot x hour: teleport, the spot's `cam`, clock, compare (+3 walking frames): one contact sheet. 3 spots x 3 hours with motion: ~31 s |
 | `perf [--spots a,b] [--ms 4000] [--stand] [--spin [deg/s]] [--extra k=v] [--ablate]` | `--spin`: the camera turns around the character while it walks (the user's stress test near water; the hardest case for mirrors and shadow maps). Walks with the game camera, samples every frame: fps, frame p50/p95/p99/max, frames over 25/50 ms, GPU (`gpuMs`) and CPU draw ms, draw calls; all upgrades off vs All on. `--ablate` is noisy: prefer `perfcost` |
-| `perfcost [--spot s] [--cam yaw,pitch,dist] [--hour h] [--reps 4] [--only k1,k2] [--offval k=v]` | Cost of each upgrade: standing, alternates All on and All on minus one key (`--offval` sets the value a key is ablated to: keys on by default such as `worldEffects=off`, or a slider such as `outlineWidth=2`), median of the paired GPU / CPU / draw-call differences (robust to another game on the GPU). Measure at `--cam 0,-8,12` (a horizon), after `set render.shadow=0,render.msaa=4`; `Documents/Flyff/notes/graphics-review.md` |
+| `perfcost [--spot s] [--cam yaw,pitch,dist] [--hour h] [--reps 4] [--only k1,k2] [--offval k=v]` | Cost of each upgrade: standing, alternates All on and All on minus one key (`--offval` sets the value a key is ablated to: keys on by default such as `worldEffects=off`, or a slider such as `outlineWidth=2`), median of the paired GPU / CPU / draw-call differences (robust to another game on the GPU). Measure at `--cam 0,-8,12` (a horizon), after `set render.shadow=0,render.msaa=4`; `notes/graphics-review.md` |
 | `login [--slot N] [--force]` | Logs in and enters the world, waits until assets settle, returns `state` and `phases` (ms: login, enterWorld, assets, setup) |
 | `relog [--fresh]` | A new page + login in the same browser (HTTP cache and localStorage kept, session storage empty: a real relog; the server reloads the character), ~6 s. Settings kept in localStorage (options, UI scale, keymap, our graphics upgrades set by `set`) carry over: use `--fresh` for defaults. `--fresh`: a new browser context too (a first visit, nothing cached), ~7 s |
 | `reload` | Reloads the page and waits for the resumed session (a player's F5) |
@@ -71,6 +71,7 @@ The first call starts the daemon (one Edge page, kept between calls); `stop` end
 | `eval "d.agent.sfx(281)"` | Plays an effect (`XI_*` id) on the own character like a buff: effect tests without a skill or GM right (281 = Patience: a column and a ring). Graphics test knobs: `d.ours.graphics.softTune(30)`, `pointTune(r, boost)`, `bakedMid(v)` |
 | `shot [name] [--nohud] [--app X] [--css]` | PNG of the page into `.dev/agent/shots/` (the viewport times DPR). `--app X`: only window X (`APP_` name, title or app id; an unknown one lists what is open), 0.3 s at 4K instead of 1.9; `--css`: CSS pixels (1/DPR) |
 | `console [N] [--errors]` | Browser console lines |
+| `freeze [ms]` / `thaw` | Stops the client's clock (it keeps drawing, nothing moves: pictures compare pixel by pixel) / lets it run on. The clock never runs backwards: `freeze ms` only moves it forward (`clock.mjs`) |
 | `sends [N]` | Last messages the client sent to the server |
 | `serverlog [N] [--grep re]` | Tail of `.dev-server.log` |
 | `scenario <name> [args]` / `scenarios` | Runs `scenarios/<name>.mjs`; pass/fail with steps, screenshot on failure. Each step is also appended to `.dev/agent/scenario.log` as it happens (`Get-Content .dev/agent/scenario.log -Wait` to follow a long run: the daemon answers nothing else while a scenario runs) |
@@ -90,7 +91,7 @@ playing things through run without a browser, much faster:
 - **The live MCP harness** (`crates/ours-agent`, in-game tests on a running home with `[agent] on`): actors that
   spawn next to a player, walk, fight, party, chat and read what they heard. `python -I tools/mcp/call.py --list`.
 
-Plan and history: `Documents/Flyff/notes/harness-basics-plan.md` (outside the repo).
+Plan and history: `notes/harness-basics-plan.md` (outside the repo).
 
 **A window check in under a second** (measured 2026-12-16 at the user's size, 2560x1300 at DPR 1.5): `applet
 APP_INVENTORY` 0.3 s, then `shot inv --app APP_INVENTORY` 0.3 s (only that window; a full 4K frame is ~1.9 s, `--css`
@@ -106,6 +107,14 @@ pos })` in `scenarios/<name>.mjs`, using the commands above as `h.login()`, `h.s
 plus `h.log(msg, data)` and `h.page` (Playwright); throwing fails it. Two-player helpers: `h.second({ file, name })`
 (a second player in its own browser context), `h.as2(fn)`, `h.closeSecond()`; the admin API: `h.admin(method, path,
 body)`.
+
+## The graphics switch check
+
+`scenario graphics-switches` checks the switches of our graphics upgrades: off = upstream's own client, every setting on and off in
+game, the groups that share state, the Upgrades tab, a reload and the console. How to run it (our client, upstream's client from
+`upstream-web.mjs`, a test home on other ports): `docs/graphics-checks.md`. Scenario helpers it added: `h.openAt(url)` (a first visit of
+another client), `h.onConsole(fn)` (every console line), `h.freeze()` / `h.thaw()`; `pixels.mjs` compares PNGs in Node (`diffPng`, and
+`stableDiff`, which leaves out what still moves with the clock stopped).
 
 ## Finding things
 

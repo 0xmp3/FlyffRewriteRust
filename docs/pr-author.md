@@ -100,7 +100,7 @@ Exit 2 means `gh` failed 5 times in a row. Check `gh auth status` and the networ
      ```
      python -I tools/dev/slots.py remove <N> --delete-branch
      ```
-     Run it with the working directory in the main checkout (`C:\Users\Neo\Documents\Flyff\FlyffRewriteRust`),
+     Run it with the working directory in the main checkout (`<repo>`),
      never inside the slot it removes. If the main checkout has no `tools/dev/slots.py` yet, run the slot's
      copy by its path. It deletes the local branch only (once merged or pushed); the remote branch stays. Update `HANDOFF.md` if the task
      needs it, then report: PR, merge commit, follow-ups.

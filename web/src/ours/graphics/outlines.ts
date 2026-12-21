@@ -1,5 +1,5 @@
 // Ours, not upstream's: ink outlines, the "comic book" look (the user, 2026-12-14: "definitely need"; built and confirmed on the old line
-// 2026-12-11, "excellent", also in the snow; archive-old-line/notes/graphics.md, "Part 2b").
+// 2026-12-11, "excellent", also in the snow; the old line's notes/graphics.md, "Part 2b").
 //
 // Mode 1, objects: an inverted hull. Right after upstream's `opaque` pass (one `ours:` line in `WorldRenderer.ts` wraps it), every
 // solid model mesh in view is drawn once more with an OUTLINE twin of its own material: the back faces, each vertex pushed out along

@@ -1,4 +1,4 @@
-// Ours, not upstream's: L3b of the lighting plan (Documents/Flyff/notes/phase4b-graphics.md, "Lighting engine").
+// Ours, not upstream's: L3b of the lighting plan (notes/phase4b-graphics.md, "Lighting engine").
 //
 //   per-pixel light   the direct light of the sun computed per pixel from the surface's normal instead of per vertex (the ground
 //                     first); with One sun the light comes from our sun, so the ground's shading follows it smoothly

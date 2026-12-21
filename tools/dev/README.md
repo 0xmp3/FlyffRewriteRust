@@ -89,7 +89,7 @@ characters. `slots.py remove` falls back to this by itself; by hand, remove the 
 and let git forget it:
 
 ```powershell
-Remove-Item -LiteralPath "\\?\C:\Users\<you>\Documents\Flyff\worktrees\slot-2" -Recurse -Force
+Remove-Item -LiteralPath "\\?\<parent of the main checkout>\worktrees\slot-2" -Recurse -Force
 git worktree prune
 ```
 

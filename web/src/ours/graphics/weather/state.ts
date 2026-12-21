@@ -1,4 +1,4 @@
-// Ours, not upstream's: the weather as CHANNELS (notes in Documents\Flyff\notes\weather.md, "Plan: weathers tied together").
+// Ours, not upstream's: the weather as CHANNELS (notes in notes/weather.md, "Plan: weathers tied together").
 //
 // The rule that keeps the weathers simple: every system reads channels, never a weather kind. A weather is only a preset of channel
 // targets; the channels ease toward them over seconds, so a shower comes and goes and a storm builds up.

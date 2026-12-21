@@ -1,4 +1,4 @@
-//! Ours, not upstream's: the game-thread side of the weather source (`ours-weather`; `Documents\Flyff\notes\weather.md`).
+//! Ours, not upstream's: the game-thread side of the weather source (`ours-weather`; `notes/weather.md`).
 //!
 //! With `[weather] mode = "ours"` in `<home>/ours.toml` the minute job (`event::weather::minute`) runs [`minute`] instead
 //! of upstream's roll, and the GM's `/frain` and `/sr` force rain and clear. A new weather goes to every in-world player

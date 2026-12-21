@@ -1,4 +1,4 @@
-# Presets and kits (ours: the test harness and the GM commands /preset and /kit; Documents\Flyff\notes\harness-basics-plan.md
+# Presets and kits (ours: the test harness and the GM commands /preset and /kit; notes/harness-basics-plan.md
 # step 3). Compiled into the server (crates/ours-presets): a change here takes effect at the next build.
 #
 # A preset is a character state, applied in this order, each field optional:

@@ -1,4 +1,4 @@
-// Ours, not upstream's: the graphics upgrades of Phase 4b (`Documents\Flyff\notes\phase4b-graphics.md`).
+// Ours, not upstream's: the graphics upgrades of Phase 4b (`notes/phase4b-graphics.md`).
 //
 //   store.ts     our settings (own storage key, all off by default) and the server gate (`GET /api/ours/client`)
 //   options.ts   the "Graphics upgrades" group of Options -> Advanced
@@ -146,6 +146,8 @@ export function installOursGraphics(ctx: ClientContext): void {
               id: b.row.id.replace('ours.graphics.', ''),
               kind: b.row.kind,
               group: b.row.groupTitle,
+              label: b.row.label,
+              choices: b.row.choices.map((c) => c.label),
             })),
             contentHeight: page.contentHeight,
             scroll: page.scrollOffset,

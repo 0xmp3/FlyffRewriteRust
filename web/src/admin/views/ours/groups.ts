@@ -1,5 +1,5 @@
-// Ours, not upstream's: the groups of the Play settings page (Phase 4a, Documents/Flyff/notes/phase4a-admin.md). The repack
-// switches (`[features]`) by area, as listed in Documents/Flyff/notes/base-vs22.md; a `features.*` key missing here lands in
+// Ours, not upstream's: the groups of the Play settings page (Phase 4a, notes/phase4a-admin.md). The repack
+// switches (`[features]`) by area, as listed in notes/base-vs22.md; a `features.*` key missing here lands in
 // "Other repack switches", so a new upstream switch still shows.
 
 export interface Group {

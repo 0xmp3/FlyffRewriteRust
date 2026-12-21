@@ -1,4 +1,4 @@
-// Ours: the harness's graphics tools (Phase 4b, `Documents\Flyff\notes\harness.md` step 2). Merged into the harness commands by
+// Ours: the harness's graphics tools (Phase 4b, `notes/harness.md` step 2). Merged into the harness commands by
 // `harness.mjs` (`Object.assign(h, graphicsCommands(...))`), so scenarios use them as `h.compare(...)` too.
 //
 //   set <k=v,...>                 our upgrades (`sunShadows=on`, `sunLevel=7`) and upstream options by path (`render.shadow=0`)

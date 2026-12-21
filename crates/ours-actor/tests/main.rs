@@ -19,6 +19,7 @@ mod eat_pet_retail;
 mod economy;
 mod events_games;
 mod events_lua;
+mod guild_combat_1to1;
 mod guild_siege;
 mod guild_siege_fight;
 mod guild_war;

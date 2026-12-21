@@ -1,5 +1,5 @@
 // Ours, not upstream's: "Fade in monsters" (the user, 2026-12-14: "the only thing that pops in now are monsters"; design and numbers in
-// Documents\Flyff\notes\pop-in.md).
+// notes/pop-in.md).
 //
 // The server sends a mover only inside the player's link window (2 cells of 32 m: it arrives 64-96 m out), and the fog starts at 70 m,
 // so a monster appeared at once, almost unfogged. Upstream already has the fade of the original's plan (`MoverVisual.setFade`, a faded
