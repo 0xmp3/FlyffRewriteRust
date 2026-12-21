@@ -1,4 +1,4 @@
-// Ours, not upstream's: where the weather comes from, the client side (plan step 2; notes in Documents\Flyff\notes\weather.md).
+// Ours, not upstream's: where the weather comes from, the client side (plan step 2; notes in notes/weather.md).
 //
 // The server's `[weather] mode` (`<home>/ours.toml`): "game" = upstream's weather (the rain / snow kind its messages carry);
 // "ours" = our schedule (`ours-weather`), whose exact weather (overcast, storm: the old messages cannot say these) is read from

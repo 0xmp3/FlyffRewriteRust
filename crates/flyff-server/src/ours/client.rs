@@ -4,7 +4,7 @@
 //!
 //! * `graphics.upgrades`: `"allowed"` (default: each player may turn on our graphics upgrades in Options -> Advanced,
 //!   every upgrade starts off) or `"off"` (the client hides them and ignores what a player stored). Phase 4b,
-//!   `Documents\Flyff\notes\phase4b-graphics.md`.
+//!   `notes/phase4b-graphics.md`.
 //!
 //! Hooked in by one line in `runtime.rs` that merges [`router`] into the lobby routes (marked `ours:`).
 

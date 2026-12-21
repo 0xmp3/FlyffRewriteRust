@@ -87,7 +87,7 @@ pub fn run_admin_line(
     }
     let lines = out.render(&ctx.data.texts);
     // ours: a line that did not run (unknown, denied, usage, refused ...) is an error, not plain lines, so the console
-    // says `ok: false` and the in-process actor sees it (Documents\Flyff\BUGS.md B89)
+    // says `ok: false` and the in-process actor sees it (BUGS.md B89)
     if outcome == DispatchOutcome::NotACommand || out.ours_failed.is_some() {
         let why = out.ours_failed.unwrap_or("unknown");
         return AdminOutput::Error(if lines.is_empty() {

@@ -1,4 +1,4 @@
-// Ours, not upstream's: "Rain: Ours", the rain streaks (notes in Documents\Flyff\notes\weather.md).
+// Ours, not upstream's: "Rain: Ours", the rain streaks (notes in notes/weather.md).
 //
 // Upstream's rain (render/sky/Weather.ts, the original's SkyBox.cpp) is 300 grey quads 1 cm x 2 m in a 25 m box around the player,
 // simulated on the CPU. Ours is drawn entirely on the GPU: up to 12 000 streaks in a box around the camera, each falling at its own

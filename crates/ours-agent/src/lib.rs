@@ -1,4 +1,4 @@
-//! `ours-agent`: the live MCP harness (`Documents\Flyff\notes\harness-basics-plan.md`, step 4).
+//! `ours-agent`: the live MCP harness (`notes/harness-basics-plan.md`, step 4).
 //!
 //! The actors of `ours-actor` inside the RUNNING server, driven as MCP tools: an MCP client (Claude Code, the
 //! `tools/mcp/call.py` helper) spawns actors (real players with no client), sends their verbs and gets back how each

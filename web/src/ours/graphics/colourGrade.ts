@@ -1,4 +1,4 @@
-// Ours, not upstream's: L4 of the lighting plan (Documents/Flyff/notes/phase4b-graphics.md, "Lighting engine"): colour grading.
+// Ours, not upstream's: L4 of the lighting plan (notes/phase4b-graphics.md, "Lighting engine"): colour grading.
 //
 // A gentle mood per hour, on the finished frame (post stage, after the ambient occlusion, before FXAA): a pink-gold dawn, a clear
 // slightly richer day, a golden evening, a blue dusk and a cool, a little desaturated night. Outdoors only (indoors and dungeons

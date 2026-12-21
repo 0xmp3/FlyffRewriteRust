@@ -1,4 +1,4 @@
-//! `ours-testkit`: the test kit for our additions (Phase 3, `Documents\Flyff\notes\phase3-tests.md`).
+//! `ours-testkit`: the test kit for our additions (Phase 3, `notes/phase3-tests.md`).
 //!
 //! Ours, not upstream's. We test only what we add; upstream's own code is covered by the author's suite.
 //!

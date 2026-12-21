@@ -1,4 +1,4 @@
-// Ours, not upstream's: L3b' of the lighting plan (Documents/Flyff/notes/phase4b-graphics.md, "Lighting engine"): night lights.
+// Ours, not upstream's: L3b' of the lighting plan (notes/phase4b-graphics.md, "Lighting engine"): night lights.
 //
 // The data already marks the lit windows, lanterns and lamps: a GMOBJECT with the light bit (`ObjectMeta.light`) is drawn additively
 // at night only (upstream's `NIGHT_ONLY`, the glow in a Flaris window). It lights nothing around it. With "Night lights" on, every

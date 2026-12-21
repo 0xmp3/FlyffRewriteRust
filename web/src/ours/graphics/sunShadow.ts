@@ -1,6 +1,6 @@
 // Ours, not upstream's: our own shadow map ("sun shadows", Phase 4b step 4b; the user's pick 2026-12-14). Upstream's projected shadow is
 // the original's COVERAGE map (no depth): a surface is shaded whether it is in front of or behind a caster, so only a few objects near the
-// player may receive, and only flagged objects cast (`Documents\Flyff\notes\phase4b-graphics.md`, "Shadows"). Ours is a DEPTH map:
+// player may receive, and only flagged objects cast (`notes/phase4b-graphics.md`, "Shadows"). Ours is a DEPTH map:
 //
 //   * the light looks along the sun's (or moon's) direction of the hour (`env.dirThree`), kept at least ~25 degrees above the horizon so
 //     dawn and dusk do not stretch shadows across the map; an orthographic box of RANGE metres around the player, snapped to whole texels

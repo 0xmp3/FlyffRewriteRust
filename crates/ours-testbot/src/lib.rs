@@ -1,5 +1,5 @@
 //! `ours-testbot`: a headless client for the tests of our additions (Phase 3,
-//! `Documents\Flyff\notes\phase3-tests.md`).
+//! `notes/phase3-tests.md`).
 //!
 //! Ours, not upstream's. It talks to the server exactly like the web client: `POST /api/register`,
 //! `POST /api/login` (the password as `md5(salt + password)`), then the WebSocket `/ws` with upstream's protobuf

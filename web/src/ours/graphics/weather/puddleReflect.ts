@@ -1,4 +1,4 @@
-// Ours, not upstream's: the puddles' mirror (part of "Wet ground and puddles"; notes in Documents\Flyff\notes\weather.md).
+// Ours, not upstream's: the puddles' mirror (part of "Wet ground and puddles"; notes in notes/weather.md).
 //
 // Puddles that only reflect a sky colour read as grey paint. This draws the world mirrored at the height of the ground under the player
 // (water.ts's planar reflection, quarter resolution), and the puddle shader (wetGlsl.ts) reads it where a puddle lies at about that

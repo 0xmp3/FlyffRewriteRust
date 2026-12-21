@@ -1,5 +1,5 @@
 //! `ours-basecheck`: says loudly at start when `Resource/` is not the base this line is built on, VS22 (the
-//! author's repack, `E:\Flyff\_extracted\vs22-fresh-2026-12-13\V15 - Stable Base\Resource`).
+//! author's repack, "V15 - Stable Base"; the tests read it from `FLYFF_RESOURCE`).
 //!
 //! Ours, not upstream's. It only reads and warns, it never refuses a start and never changes data: a different
 //! Resource is the user's call. Ten key files are compared by size and SHA-256 with [`VS22_KEY_FILES`]; each of
@@ -13,8 +13,8 @@
 //! ```
 //!
 //! `vs19` (2026-12-16, VS19 port step 2.2) compares with [`VS19_KEY_FILES`], the assembled retail Resource
-//! `E:\Flyff\_extracted\vs19-clean-2026-12-13\Resource`. The default stays `vs22` until the branch is merged and
-//! the homes consolidate on VS19 (`Documents\Flyff\notes\vs19-port-plan.md`, "After the merge").
+//! (the tests read it from `FLYFF_RESOURCE_VS19`). The default stays `vs22` until the branch is merged and
+//! the homes consolidate on VS19 (`notes/vs19-port-plan.md`, "After the merge").
 //!
 //! Hook: one call of [`run_at_start`] in `flyff_server::runtime::start`, after the data load.
 

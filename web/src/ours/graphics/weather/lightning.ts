@@ -1,4 +1,4 @@
-// Ours, not upstream's: lightning and thunder (plan step 3; notes in Documents\Flyff\notes\weather.md). The original game has no
+// Ours, not upstream's: lightning and thunder (plan step 3; notes in notes/weather.md). The original game has no
 // weather lightning (its thunder art is a small map effect), so this is freestyled.
 //
 // Driven by the weather's `lightning` channel (state.ts: the storm preset). While it is up, strikes come every few seconds (6-20 s at

@@ -1,4 +1,4 @@
-//! The weather source's routes (`ours-weather`; `Documents\Flyff\notes\weather.md`).
+//! The weather source's routes (`ours-weather`; `notes/weather.md`).
 //!
 //! * `GET /api/ours/weather` (public, like `/api/ours/client`): `{mode, weather, minutes_left, version}`. The web client
 //!   asks at login, every ~20 s and when upstream's `Environment` message arrives (`web/src/ours/graphics/weather/

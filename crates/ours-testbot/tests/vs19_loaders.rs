@@ -1,4 +1,4 @@
-//! The VS19 port's loader fixes (`Documents\Flyff\notes\vs19-port-plan.md`, session 1): each check runs on the
+//! The VS19 port's loader fixes (`notes/vs19-port-plan.md`, session 1): each check runs on the
 //! retail V15 Resource (VS19, `FLYFF_RESOURCE_VS19`) with retail's exact values, and on VS22 (`FLYFF_RESOURCE`)
 //! unchanged. Both the server's data and what the client receives (the data bundles) are checked.
 
