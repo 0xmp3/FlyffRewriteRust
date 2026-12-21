@@ -18,6 +18,7 @@ pub mod chat;
 pub mod combat;
 pub mod events;
 pub mod friends;
+pub mod gc1to1;
 pub mod gm;
 pub mod guild;
 pub mod instance;
@@ -96,6 +97,7 @@ pub fn register_all(r: &mut Registry) {
     lord::register(r);
     secret_room::register(r);
     siege::register(r);
+    gc1to1::register(r);
     movement::register(r);
     travel::register(r);
     npc::register(r);
