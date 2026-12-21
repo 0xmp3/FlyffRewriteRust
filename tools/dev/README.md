@@ -154,7 +154,7 @@ sccache's config in `~/.config/sccache/config`.
 
 ## The break driver's targets (`worktrees\.breaks`, #77)
 
-The break driver (`Documents\Flyff\tools\breaks.py`, outside the repo) builds its guarded code in its own
+The break driver ([`tools/breaks/`](../breaks/README.md)) builds its guarded code in its own
 **incremental** target per slot folder, `worktrees\.breaks\slot-N`, never in the slot's `target\`: the session's
 own build stays untouched, and the target outlives `slots.py remove`, so the next PR in that slot starts warm
 (measured on `housing`, under load: 234 s plus a ~5 min rebuild of `flyff-game` afterwards in the slot's own target,
@@ -162,7 +162,7 @@ own build stays untouched, and the target outlives `slots.py remove`, so the nex
 every later one only the guarded crates. `slots.py` only looks at `slot-N` names and ignores the folder. **Disk:**
 ~5.4 GB per slot that ran breaks (slot-2 after two sets, 2026-12-19). Cleanup: a target whose checkout folder is
 gone (the one its `.last-run` names) and unused for 7 days goes at the driver's next run, all of those at once when
-the drive has under 50 GB free, and `python -I tools/breaks.py --clean` by hand; a live slot's target is never
+the drive has under 50 GB free, and `python -I tools/breaks/breaks.py --clean` by hand; a live slot's target is never
 removed.
 
 **Don't build in the slot while the driver runs** (no `cargo check`, clippy or tests there): the guards are in the
