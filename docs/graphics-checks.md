@@ -27,7 +27,7 @@ How it compares (`tools/agent/clock.mjs`, `tools/agent/pixels.mjs`):
 - **A view is photographed until it no longer changes**, then three more times. A pixel counts only where each side's pictures agree
   with each other: a sparkle or an eye blink that animates without the clock is left out (`stableDiff`).
 - **Other characters are left out.** The server moves monsters, NPCs and birds whatever the page's clock does: their boxes (the
-  overlay's for the near ones, a 5 x 5 m box projected through the test camera for the far ones) are masked. The own character is
+  overlay's for the near ones, a 2.4 x 3 m box projected through the test camera for the far ones) are masked. The own character is
   compared (rim light, shading and metal glint show on it).
 - **Toggle, combos, reload: exact.** Off again must give back the picture from before, every pixel (tolerance 3 colour steps; 12 in
   the cloud group, whose clouds are dithered over frames and settle a few steps apart).
