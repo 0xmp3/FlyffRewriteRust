@@ -79,13 +79,13 @@ $env:FLYFF_URL = 'http://127.0.0.1:5184'; $env:FLYFF_AGENT_PORT = '5299'; node t
 Copied from the review's notes; **not measured again** for #84. The budget is 60 fps, 16.7 ms a frame: the user plays capped at 60
 since the end of the review (2026-12-15); the 120 and 60 fps "in play" readings of batches 2 and 5 were taken uncapped, before that.
 
-How it was measured: the harness at 3840x1950 (2560x1300 at DPR 1.5, the user's 4K setup), shadow maps and MSAA 4x on, an AMD Radeon
-RX 9070 XT on a 165 Hz display. `perf --spin` walks while the camera spins, the hardest case. Runs of different batches don't compare
+How it was measured: the harness at 3840x1950 (2560x1300 at DPR 1.5, a 4K window), shadow maps and MSAA 4x on, a current high-end
+desktop GPU on a high-refresh display. `perf --spin` walks while the camera spins, the hardest case. Runs of different batches don't compare
 with each other: the user's game and other load shared the GPU.
 
 | Batch | Commits | Spots | All upgrades on |
 | --- | --- | --- | --- |
-| 1 sharpness, pacing, ranges | 78400af, 6cd7381 | Flaris plaza, noon, walking | 125 fps (all off: 165); GPU 6.7 ms, CPU 5.9 ms |
+| 1 sharpness, pacing, ranges | 78400af, 6cd7381 | Flaris plaza, noon, walking | 125 fps (all off: the display's full rate); GPU 6.7 ms, CPU 5.9 ms |
 | 2 shadows, water | 4b6f813, 08b5647 | plaza; bridge pond | GPU 6.2 -> 5.1 ms; 10.4 -> 6.0 ms. The user in play: 120 fps |
 | 3 light | 4e65e7a..4d05c4b, f509798 | bridge pond | 96 fps noon, 95 night; no frame over 25 ms |
 | 4 characters | 7cba40a, ea58b99 | bridge pond; user-spot (6999, 3365) | 61 noon / 65 night; 68 / 66 (measured before the fixes, on a busy GPU; the three features themselves within noise) |
