@@ -1,4 +1,4 @@
-//! Retail V15 rules on the VS19 Resource (`Documents\Flyff\notes\vs19-port-plan.md`, step 2.0): rules VS22's C++
+//! Retail V15 rules on the VS19 Resource (`notes/vs19-port-plan.md`, step 2.0): rules VS22's C++
 //! changed without a switch and upstream ported, set back to retail's (VS19's C++). Each check plays the rule
 //! through the real server with a bot where it can.
 

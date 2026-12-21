@@ -1,5 +1,5 @@
 // Ours, not upstream's: better water (W1) and water reflections (W2) (the user, 2026-12-14, the pond under the Flaris bridge: "the
-// water looks outdated and nothings really reflected"; Documents/Flyff/notes/phase4b-graphics.md, "Water and reflections").
+// water looks outdated and nothings really reflected"; notes/phase4b-graphics.md, "Water and reflections").
 //
 // Upstream's water is the original's: flat quads at each patch's water height, an animated texture, unlit, alpha 0.52.
 //

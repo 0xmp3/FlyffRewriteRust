@@ -1,4 +1,4 @@
-//! ours: `/preset <name>` and `/kit <name>` (Documents\Flyff\notes\harness-basics-plan.md, step 3): a character state
+//! ours: `/preset <name>` and `/kit <name>` (notes/harness-basics-plan.md, step 3): a character state
 //! or an item set from `content/presets.toml` (crate `ours-presets`, compiled in), applied in ONE command, so in one
 //! tick: each step runs upstream's own command (`/level`, `/stat`, `/skilllevelAll`, `/getgold`, `/createitem`,
 //! `/BeginQuest`, `/EndQuest`, `/teleport`) through the normal dispatch; worn gear is created and put on with the

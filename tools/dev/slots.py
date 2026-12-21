@@ -56,7 +56,7 @@ EXIT_ALL_TAKEN = 2
 EXIT_LOW_DISK = 3
 
 # What a session builds, so a prebuilt slot has every library crate in sccache for its path: the server binary
-# (`start-flyff.ps1`, `cargo xtask dev`) and every test target (CI's `nextest run --workspace`, the data tests).
+# (the launcher script, `cargo xtask dev`) and every test target (CI's `nextest run --workspace`, the data tests).
 # Binaries and test executables are never cached (sccache: crate-type bin): only their link remains per session.
 PREBUILD = [
     ["cargo", "build", "--profile", "fasttest", "-p", "flyff-server", "--bin", "flyff"],

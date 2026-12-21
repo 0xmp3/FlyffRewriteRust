@@ -1,4 +1,4 @@
-//! Ours, not upstream's: the weather source (`Documents\Flyff\notes\weather.md`, plan step 2).
+//! Ours, not upstream's: the weather source (`notes/weather.md`, plan step 2).
 //!
 //! VS22's `EnvironmentEffect.txt` is a single `0`, so upstream's weather (the original's `CEnvironment`: a minute job rolls
 //! the rain *effect*, the season table decides rain or snow) never shows anything. `<home>/ours.toml`:

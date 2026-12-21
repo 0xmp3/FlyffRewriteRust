@@ -1,5 +1,5 @@
 //! `ours-settings`: the store behind the Play settings page of the admin console (Phase 4a,
-//! `Documents\Flyff\notes\phase4a-admin.md`).
+//! `notes/phase4a-admin.md`).
 //!
 //! Ours, not upstream's. Two files in the server home, neither in git, neither read by tests (fresh homes):
 //!

@@ -1,5 +1,5 @@
 //! `ours-actor`: a player inside the server process, for tests, the live MCP harness and later the playerbots
-//! (`Documents\Flyff\notes\harness-basics-plan.md`, step 1).
+//! (`notes/harness-basics-plan.md`, step 1).
 //!
 //! An [`Actor`] joins upstream's game thread the way the lobby does (`GameInput::Join`), but with an in-memory
 //! [`sink::MemSink`] instead of a WebSocket, and sends decoded client messages (`GameInput::Client`). There is no

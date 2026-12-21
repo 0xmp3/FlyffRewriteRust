@@ -1,5 +1,5 @@
 // Ours, not upstream's: "Metal glint" (the user, 2026-12-15: "making weapons actually feel/look like weapons"; notes in
-// Documents\Flyff\notes\metal-glint.md).
+// notes/metal-glint.md).
 //
 // The data has no metal flag for weapons: `XE_REFLECT` (a sphere-map reflection) is set by the original only on shields with
 // `nReflect > 0` (`CMover::Render`), and the .o3d materials carry no specular. So the metal is read from the texture, per pixel, on the

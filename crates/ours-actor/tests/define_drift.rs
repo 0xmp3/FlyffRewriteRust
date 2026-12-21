@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 /// `fixed:` (the code reads the loaded value where it matters; the compiled constant stays as a fallback
 /// or bound, so the scan still sees it) or `retail data:` (a K row in BUGS.md), and says why. "No VS19 id
 /// collides" was checked against VS19's headers (same prefix, same value: none, except per-window WIDC
-/// ids, which only matter inside their own window). "Off on VS19" = the switch in `homes/vs19-clean`.
+/// ids, which only matter inside their own window). "Off on VS19" = the switch in the VS19 home's config.
 const SORTED: &[(&str, &str)] = &[
     // VS19 defines these with another value
     (

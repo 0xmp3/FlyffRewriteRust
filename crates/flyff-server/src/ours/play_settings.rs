@@ -1,4 +1,4 @@
-//! The store routes of the Play settings page (Phase 4a, `Documents\Flyff\notes\phase4a-admin.md`).
+//! The store routes of the Play settings page (Phase 4a, `notes/phase4a-admin.md`).
 //!
 //! * `GET /admin/api/ours/play-settings`: the contents of `<home>/settings.toml` (upstream keys) and `<home>/ours.toml`
 //!   (our switches), where they live, and whether a restart is offered (a supervisor: systemd or our launcher).

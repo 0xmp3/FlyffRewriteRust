@@ -79,7 +79,7 @@ pub fn detect_supervisor(get: impl Fn(&str) -> Option<String>) -> Option<&'stati
     if set("NOTIFY_SOCKET") || set("INVOCATION_ID") {
         Some("systemd")
     } else if set("OURS_LAUNCHER") {
-        // ours: our launcher (Documents\Flyff\start-flyff.ps1) starts the server again on exit code 69 (RESTART)
+        // ours: our launcher script (outside the repo) starts the server again on exit code 69 (RESTART)
         Some("ours-launcher")
     } else {
         None

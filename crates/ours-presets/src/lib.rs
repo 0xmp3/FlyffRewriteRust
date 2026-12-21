@@ -1,5 +1,5 @@
 //! `ours-presets`: presets (character states) and kits (item sets) for the test actor and the GM commands
-//! `/preset` and `/kit` (`Documents\Flyff\notes\harness-basics-plan.md`, step 3).
+//! `/preset` and `/kit` (`notes/harness-basics-plan.md`, step 3).
 //!
 //! The file is the repo's `content/presets.toml`, compiled in ([`builtin`]): always there, in tests and in every
 //! home. A preset becomes ordered [`Step`]s; names stay the data's defines (`II_...`, `QUEST_...`) and are resolved by

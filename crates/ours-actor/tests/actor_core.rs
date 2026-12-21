@@ -1,4 +1,4 @@
-//! Step 1 of `Documents\Flyff\notes\harness-basics-plan.md`: the actor core, proven on the Mercenary job chain
+//! Step 1 of `notes/harness-basics-plan.md`: the actor core, proven on the Mercenary job chain
 //! (VS19 data, `fast_jobchange` off; the chain the removed `ours-testbot/tests/vs19_quests.rs` ran on the WebSocket
 //! bot; every job chain is in `job_chains.rs` since 2026-12-17) and a tick-rate measurement with awake monsters
 //! around.

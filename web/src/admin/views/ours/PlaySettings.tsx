@@ -1,10 +1,10 @@
-// Ours, not upstream's: Server -> Play settings (Phase 4a, Documents/Flyff/notes/phase4a-admin.md). The settings a person
+// Ours, not upstream's: Server -> Play settings (Phase 4a, notes/phase4a-admin.md). The settings a person
 // changes between play sessions, without editing flyff.toml: the rates, the repack switches by area, our own switches.
 //
 // Values and sources come from upstream's `GET /admin/api/config`. A change is stored in <home>/settings.toml (ours.toml for
 // our switches) through `PUT /admin/api/ours/play-settings`, which checks it with the server's own loader first. Live keys
 // (the rates) also apply at once through upstream's `PUT /admin/api/config/{key}`; the rest apply at the next start.
-// Restart: upstream's `POST /admin/api/shutdown {restart}`, offered when a supervisor (our launcher, start-flyff.ps1) runs
+// Restart: upstream's `POST /admin/api/shutdown {restart}`, offered when a supervisor (our launcher script) runs
 // the server.
 import { useMemo, useState } from 'react';
 import { mutation, rest } from '../../api/rest';

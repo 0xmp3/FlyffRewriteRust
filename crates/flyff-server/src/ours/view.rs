@@ -6,7 +6,7 @@
 //!
 //! The window is also who hears local chat, which monsters are awake, the party skill range (`IsNearPC`) and
 //! every broadcast's audience, so a wider one changes play a little and costs bandwidth and AI time
-//! (`Documents\Flyff\notes\pop-in.md`). Hooked in by one line in `wiring.rs` (`build_world_init`).
+//! (`notes/pop-in.md`). Hooked in by one line in `wiring.rs` (`build_world_init`).
 
 use std::path::Path;
 

@@ -1,5 +1,5 @@
 // Ours, not upstream's: the weather's mood and the wetness over time (the user, 2026-12-15: "making the stock rain look good"; notes in
-// Documents\Flyff\notes\weather.md).
+// notes/weather.md).
 //
 // Upstream draws its rain under the same bright sun as a clear day. With "Weather: Ours" the world turns overcast with the weather's
 // overcast channel (state.ts: rain 1, a storm 1.2): the direct light drops, the ambient greys, the fog closes in and turns rain-grey;

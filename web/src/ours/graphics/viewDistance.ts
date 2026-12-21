@@ -1,5 +1,5 @@
 // Ours, not upstream's: "View distance" and "See far when high" (the user, 2026-12-14: draw distance after the pop-in; measurements,
-// shots and options in Documents\Flyff\notes\draw-distance.md; graphics review batch 8, 2026-12-15: B76-B80).
+// shots and options in notes/draw-distance.md; graphics review batch 8, 2026-12-15: B76-B80).
 //
 // Upstream, like the original client: far plane 512 m, Madrigal fog 70 -> 400 m, terrain detail steps 128 / 256 / 512 m (Terrain view
 // Medium, MPU 4), 3 x 3 lands of 512 m resident and drawn, props cut per class from the camera in 3-D. From the ground the fog hides
