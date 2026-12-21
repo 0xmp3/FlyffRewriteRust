@@ -56,7 +56,10 @@
 //! Upstream's choices kept (accepted as fixes): a line-up with a non-member or with a fighter twice is refused silently
 //! (retail took any id); `TeleportToNpc` only for a living fighter (retail: anybody, free); only the death of the fighter
 //! whose round runs counts (retail re-ran the check for any member's death); the siege's BID is refused too, not only its
-//! window; a tenderer may not dissolve the guild, nor lose a member while the event runs (retail: its client only); the
+//! window; a tenderer may not lose a member while the event runs (retail: its client only) and may not dissolve the guild
+//! (upstream's own rule: retail has none, its client checks only the siege's `m_bRequest`, `WndGuildTabInfo.cpp:75`); any
+//! killer counts for a fighter's death (retail queued only deaths by a player, `CWorld::OnDie`); `TeleportToStage` drops a
+//! dead fighter silently (retail teleported anyone); the
 //! time to the opening comes from the schedule (the Lua's `GetRemainNextTime` answers the same outside the opening minute);
 //! `CANNOT_PARTY` / `_TRADE` / `_FRIENDADD` come as a `DefinedText` of the same text (retail `AddText`); a k-th fighter
 //! beyond the line-up is id 0 (retail `NULL_ID`).
@@ -64,11 +67,11 @@
 //! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci`, `/lv` (a level 29), `/ok` (one-hit kills), `/goto`
 //! (`travel::to_player`, the exit portal), `Actor::skip` (the event's timers, the tick clock), `Actor::leave` (the logout).
 //! Not covered: more than one life (`PlayerLife` is 1, so "more lives left" at the time up cannot happen), how evenly the
-//! pairing draws, two equal tenders in the SAME second (upstream: the lower guild id; retail: the first), the state
+//! pairing draws, two equal tenders in the SAME second (upstream: the lower guild id; retail: the first; issue #128, B165), the state
 //! after a server restart, the dialogs and menus of the two managers (the client's), tickets, return scrolls, stalls
 //! and the friend summon inside an arena, an event switched off while it runs, the GM commands.
 //!
-//! Breaks (`tools/breaks.py` sets `gc1_tender`, `gc1_match`, `gc1_pairs`): 124 / 124 red at their check.
+//! Breaks (`tools/breaks.py` sets `gc1_tender`, `gc1_match`, `gc1_pairs`): 126 / 126 red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E
 //! 'test(/^guild_combat_1to1::/)'`.
@@ -1175,6 +1178,37 @@ fn lineup_rounds_result_and_chips() {
     }
     assert_eq!(count_of(kip, "II_SYS_BLI_TWO_TOWNBLINKWING"), 1, "not used");
     assert_eq!(place(kip).0, ARENA_0);
+    // which side: retail's `InviteParty` asks for the INVITEE only (`pUser` is the member, `DPSrvr.cpp:9761`), a friend
+    // request for either side (`:1521`)
+    let (kip_c, out_c) = (kip.character.0, out.character.0);
+    for (what, name) in [
+        ("party", "TID_GAME_GUILDCOMBAT_CANNOT_PARTY"),
+        ("friend", "TID_GAME_GUILDCOMBAT_CANNOT_FRIENDADD"),
+    ] {
+        let t = tid(&out, name);
+        let k = mark(&mut out);
+        // a refusal text comes back as the verb's failure: the text is what is checked
+        let _ = if what == "party" {
+            party::invite(&mut out, kip_c)
+        } else {
+            friends::request(&mut out, kip_c)
+        };
+        must(out.wait_ticks(3));
+        assert_eq!(
+            defined(&mut out, k),
+            vec![(t, Vec::new())],
+            "an outsider's {what} request to a fighter"
+        );
+    }
+    let k = mark(&mut out);
+    must(party::invite(kip, out_c));
+    assert!(
+        pick(&mut out, k, |m| matches!(m, Msg::PartyRequest(_))
+            .then_some(()))
+        .len()
+            == 1,
+        "a fighter may invite an outsider (retail checks the invitee only)"
+    );
 
     // ---- the war: round 1, Kip kills Wes ----
     let [k_kip, k_rae, k_wes] = [
@@ -1268,6 +1302,7 @@ fn lineup_rounds_result_and_chips() {
     must(wes.wait_ticks(5));
     let d = must(wes.detail());
     assert_eq!((d.world, d.hp), (ARENA_0, d.hp_max), "full HP, still there");
+    // (no EXP lost holds through `m_bLastPK` in any PvP death too: only the full HP shows `m_bGuildCombat`)
     assert_eq!(stats::progress(wes).exp, wes_exp, "no EXP lost");
 
     // ---- round 2: Rae and Wil let the time run out ----
