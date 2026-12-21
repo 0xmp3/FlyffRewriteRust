@@ -1,0 +1,53 @@
+"""Break sets for crates/ours-actor/tests/events_lua.rs (format: ../README.md)."""
+from paths import G
+
+SETS = {
+    # item 32a, Lua events and attendance (events_lua.rs, issue #38)
+    "events_win": ("events_lua", "lua_events_follow_their_windows", [
+        ("kill EXP ignores the Lua factor", G + "stats/progression.rs",
+         "        lua_event: events.lua_exp(),", "        lua_event: 1.0,"),
+        ("no +1 ATK quirk", G + "event/lua_events.rs",
+         "        m.lua_attack = scripts.attack_power();", "        m.lua_attack = scripts.attack_power() - 1;"),
+        ("gold factor lost", G + "event/lua_events.rs",
+         "        m.lua_gold = scripts.gold_drop_factor();", "        m.lua_gold = 1.0;"),
+        ("start / end state swapped", G + "event/desc.rs",
+         "            desc_msg(i32::from(c.running), &c.desc),", "            desc_msg(i32::from(!c.running), &c.desc),"),
+        ("login: running events not sent", G + "event/desc.rs",
+         "            out.to_session(cx.session, 0, desc_msg(2, &d));", "            let _ = (&d, &out);"),
+        ("gift text without quotes", G + "event/gifts.rs",
+         "                vec![format!(\"\\\"{name}\\\"\")],", "                vec![name.clone()],"),
+        ("gift for the next level", G + "stats/progression.rs",
+         "        level_up_gift(svc, ctx, who, step.level);", "        level_up_gift(svc, ctx, who, step.level + 1);"),
+    ]),
+    "events_keep": ("events_lua", "keep_connect_mails_while_its_event_runs", [
+        ("keep-connect after half the time", G + "event/desc.rs",
+         "        .saturating_add(u64::from(keep_ms));", "        .saturating_add(u64::from(keep_ms / 2));"),
+        ("keep-connect count never restarts", G + "event/desc.rs",
+         "        p.misc.keep_connect_tick = cx.now;\n        board.queue_keep_connect(p.ident.character_id);",
+         "        board.queue_keep_connect(p.ident.character_id);"),
+        ("keep-connect mail titled", G + "event/lua_events.rs",
+         "s.econ.mail.send_system_with_id(who, \"\", \"\", Some(it), 0);",
+         "s.econ.mail.send_system_with_id(who, \"x\", \"\", Some(it), 0);"),
+        ("no 90 s resend", G + "event/desc.rs",
+         "        for d in self.latest.iter() {\n            cx.out.to_self(desc_msg(2, d));",
+         "        for d in self.latest.iter().take(0) {\n            cx.out.to_self(desc_msg(2, d));"),
+    ]),
+    "events_roll": ("events_lua", "attendance_pays_daily_and_on_milestones", [
+        ("level 15 rolled", G + "event/generic/attendance.rs",
+         "                level >= ATTENDANCE_MIN_LEVEL && bits & (1_i64 << bit) == 0",
+         "                level >= ATTENDANCE_MIN_LEVEL - 1 && bits & (1_i64 << bit) == 0"),
+        ("same day paid twice", G + "event/generic/attendance.rs",
+         "                level >= ATTENDANCE_MIN_LEVEL && bits & (1_i64 << bit) == 0",
+         "                level >= ATTENDANCE_MIN_LEVEL"),
+        ("59 minutes pay", G + "event/generic/attendance.rs",
+         "        if minutes < ATTENDANCE_MINUTES {", "        if minutes < ATTENDANCE_MINUTES - 1 {"),
+        ("new day restarts at 0", G + "event/generic/attendance.rs",
+         "            p.misc.attendance_minutes = 1;", "            p.misc.attendance_minutes = 0;"),
+        ("event 531 off counts", G + "event/generic/attendance.rs",
+         "    if s.event.flags.get(ATTENDANCE_EVENT) == 0 {", "    if false && s.event.flags.get(ATTENDANCE_EVENT) == 0 {"),
+        ("milestone of the next count", G + "event/generic/attendance.rs",
+         "    for (item_id, n) in rewards(count) {", "    for (item_id, n) in rewards(count + 1) {"),
+        ("mail text count + 1", G + "event/generic/attendance.rs",
+         "Arg::D(i64::from(count))", "Arg::D(i64::from(count + 1))"),
+    ]),
+}

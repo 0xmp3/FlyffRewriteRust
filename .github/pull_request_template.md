@@ -21,7 +21,7 @@ Fixes #
 - [ ] Tests with VS19 data green: the `data-tests` status on the head commit. Command run (the status says
       `ALL` or `SUBSET`; a subset must cover the test files this PR touches or depends on):
       `python -I tools/ci/data_tests.py ...`
-- [ ] Every new check broken once on purpose and seen red (`tools/breaks.py` set: `...`)
+- [ ] Every new check broken once on purpose and seen red (`tools/breaks/` set: `...`)
 - [ ] Our code in `ours-*` crates; upstream touched only by short `ours:` lines
 - [ ] Client change looked at on screen (or: not looked at, said here)
 - [ ] Review: brief from `review-brief.md`, findings fixed or listed below
