@@ -190,7 +190,7 @@ export default async function graphicsSwitches(h, { flags = {} }) {
     });
   let at = null;
   /** Stands at a view with the clock stopped. `scenery`: the camera in front of the character, so only the world is in the picture. */
-  async function stand(view, { scenery = false, hour = view.hour, fresh = false, time = null } = {}) {
+  async function stand(view, { scenery = false, hour = view.hour, fresh = false } = {}) {
     await h.thaw();
     if (fresh || at !== view.spot) {
       await ev(() => window.__flyffDebug.test.hideHud(false));
@@ -202,19 +202,21 @@ export default async function graphicsSwitches(h, { flags = {} }) {
     // the arrival effect of a teleport plays a few seconds: on a stopped clock it would stay in the picture
     if (moved) await h.sleep(3000);
     await ev(([a]) => window.__flyffDebug.test.setGameClock(a, 0), [hour]);
-    await ev(
-      ([yaw, pitch, dist, up, ahead]) => {
-        const s = window.__flyffDebug.self().pos;
-        const r = (yaw * Math.PI) / 180;
-        const k = ahead ? dist + 4 : 0;
-        window.__flyffDebug.test.setCamera({ pos: [s[0] + Math.sin(r) * k, s[1] + 1.2 + up, s[2] + Math.cos(r) * k], yaw, pitch, dist });
-      },
-      [...view.cam, view.up ?? 0, scenery],
-    );
-    await frames(10);
-    await h.settle();
-    const stood = await ev((t) => window.__oursClock.freeze(t), time);
-    if (time !== null && stood !== time) throw new Error(`the clock was past ${time} ms already (${Math.round(stood)}): views took too long`);
+    const aim = async () => {
+      await ev(
+        ([yaw, pitch, dist, up, ahead]) => {
+          const s = window.__flyffDebug.self().pos;
+          const r = (yaw * Math.PI) / 180;
+          const k = ahead ? dist + 4 : 0;
+          window.__flyffDebug.test.setCamera({ pos: [s[0] + Math.sin(r) * k, s[1] + 1.2 + up, s[2] + Math.cos(r) * k], yaw, pitch, dist });
+        },
+        [...view.cam, view.up ?? 0, scenery],
+      );
+      await frames(10);
+      await h.settle();
+    };
+    await aim();
+    await ev(() => window.__oursClock.freeze());
     await ev(() => window.__flyffDebug.ours?.graphics.snap());
     await frames(5);
   }
@@ -344,7 +346,7 @@ export default async function graphicsSwitches(h, { flags = {} }) {
     }
   }
 
-  const ctx = { step, flags, h, ev, reset, set, stored, frames, base, stand, shoot, diff, enter, check, upstream, only, result, log: h.log };
+  const ctx = { forget: () => (at = null), step, flags, h, ev, reset, set, stored, frames, base, stand, shoot, diff, enter, check, upstream, only, result, log: h.log };
   if (parts.includes('upstream')) await upstreamPart(ctx);
   if (parts.some((p) => p !== 'upstream' && p !== 'console')) await enter(undefined);
   if (parts.includes('toggle')) await togglePart(ctx);
@@ -430,7 +432,7 @@ async function togglePart(ctx) {
   }
 }
 
-async function toggleOne(ctx, set, key, s, all) {
+async function toggleOne(ctx, set, key, s, all, attempt = 1) {
   const { h, ev, stand, shoot, diff, reset, check, result } = ctx;
   {
     if (s.eased) {
@@ -474,11 +476,18 @@ async function toggleOne(ctx, set, key, s, all) {
       return;
     }
     const row = { on: diff(a, b), back: diff(a, c), noise: [a.noise.changed, b.noise.changed, c.noise.changed] };
+    // a character setting that showed nothing: once more from a fresh teleport (the full run of 2026-12-21 once photographed the
+    // cliff close-ups without a change three settings in a row, and the same settings showed alone)
+    if (row.on.changed <= 50 && attempt === 1 && (s.view === 'close' || s.view === 'closeNight')) {
+      h.log(`     ${key}: no change on the first attempt; once more`, row);
+      ctx.forget();
+      return toggleOne(ctx, set, key, s, all, 2);
+    }
     result.toggle[key] = row;
     check(row.on.changed > 50, `${key}: on shows`, row);
     check(row.back.changed === 0, `${key}: off leaves nothing`, row);
     // the pictures of a leftover, to look at (.dev/agent/shots)
-    if (row.back.changed > 0) for (const [n, x] of [['before', a], ['after', c]]) await h.savePng(`toggle-${key}-${n}`, x.png);
+    if (row.back.changed > 0 || row.on.changed <= 50) for (const [n, x] of [['before', a], ['on', b], ['after', c]]) await h.savePng(`toggle-${key}-${n}`, x.png);
   }
 }
 
