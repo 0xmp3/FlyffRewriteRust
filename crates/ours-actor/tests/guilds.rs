@@ -17,7 +17,7 @@
 //!   `TID_GAME_COMACCEPTKINGPIN`. Accepting (`CDPCacheSrvr::OnAddGuildMember`, `CORESERVER/DPCacheSrvr.cpp:1245`):
 //!   `tCurrent < pPlayer->m_tGuildMember` -> `TID_GAME_GUILDNOTINCLUDE` to both; else a `GUD_ROOKIE`.
 //! - **`IsPartyGuild`** (`_Common/ScriptLib.cpp:738`): 1 for a party member in a guild, 2 for one whose `m_tGuildMember`
-//!   is still ahead; Helena creates only at 0, so a party without such a member is served.
+//!   is still ahead, 1 for one who is offline; Helena creates only at 0, so a party without such a member is served.
 //! - **Authority** (`OnGuildAuthority`, `:1527`): the master writes `m_adwPower[5]`.
 //! - **Powers** (`CGuild::IsCmdCap`, `_Common/guild.h:330`: `m_adwPower[ nMemberLv ] & dwPower`): `PF_MEMBERLEVEL`
 //!   for ranks, `PF_LEVEL` for classes (`OnGuildClass`, `DPCacheSrvr.cpp:1640`), both else
@@ -31,6 +31,9 @@
 //! - **A new master** (`OnChgMaster`, `:1719`): `!pPlayer2` (offline) or himself -> nothing; one of the two not in the
 //!   guild -> `TID_GAME_COMLEAVENOCOM`; only the master's request counts (silent otherwise). The old master becomes
 //!   `GUD_ROOKIE`, the new one `GUD_MASTER`, both `m_nClass = 0`; every online member is told (`SendChgMaster`).
+//!   Not reproduced: with `TID_GAME_COMLEAVENOCOM` retail also sets the asker's own `m_idGuild` to 0 (`:1741`), so after
+//!   naming an online outsider a master's next request finds no guild either. Here he keeps his guild; the test asks for
+//!   the outsider last, so nothing after it rests on the difference.
 //! - **Dissolving** (`OnDestroyGuild`, `:1185`): no guild -> `TID_GAME_COMNOHAVECOM`, not the master ->
 //!   `TID_GAME_COMDELNOTKINGPIN`; else the guild is removed and every member waits two days. The online ones are set
 //!   there (`:1229`), the offline ones by the database: `Database/1. Database.sql`, procedure `GUILD_STR`, `D1` sets
@@ -617,6 +620,16 @@ fn create_invite_ranks_leave() {
         init.contains(&lines[864]),
         "a clean third member: Say( 864 ), the creation is offered: {init:?}"
     );
+    // the same party with Gil offline
+    must(gil.leave());
+    drop(gil);
+    let (init, said) = helena_create(&mut eve, &lines);
+    assert!(
+        init.contains(&lines[863]) && said.is_empty(),
+        "an offline member: Say( 863 ): {init:?} {said:?}"
+    );
+    let mut gil = must(Actor::spawn(&server, "Gil"));
+    must(gil.wait_ticks(2));
     must(party::leave(&mut gil));
     party_of(&mut eve, &mut [&mut cid]);
 
@@ -756,9 +769,22 @@ fn contributions_levels_and_bank() {
     while gems > 0 {
         let n = gems.min(99);
         gm(&mut kai, &format!("/ci {g1} {n}"));
+        must(lia.drain());
+        let (kmark, lmark) = (kai.log.len(), lia.log.len());
         must(guild::contribute(&mut kai, 0, true));
         assert_eq!(count_of(&mut kai, g1), 0, "{n} {g1} given");
         points += gem_points(g1, n);
+        let told = pb::GuildContributionNtf {
+            id_guild: g.0,
+            id_player: kai.character.0,
+            pxp_delta: gem_points(g1, n),
+            penya_delta: 0,
+            guild_pxp: points,
+            guild_penya: 0,
+            guild_level: 2,
+        };
+        assert_eq!(told_contributions(&mut kai, kmark), [told], "a gem gift");
+        assert_eq!(told_contributions(&mut lia, lmark), [told], "Lia hears it");
         gems -= n;
     }
     assert_eq!(pools(&mut kai, g), (2, 0, points), "points alone: no level");
@@ -982,18 +1008,15 @@ fn a_new_master() {
     assert_eq!(of(&d, max_c), (GuildRank::Supporter, 1, true), "setup");
     let members = d.members.clone();
 
-    // ---- refused: not the master, an outsider, himself ----
+    // ---- not the master, or himself: nothing happens, without a word ----
+    let mark = lia.log.len();
     must(guild::change_master(&mut lia, max_c));
+    assert_eq!(tids(&lia, mark), [0_u32; 0], "a rookie's request: silent");
     assert_eq!(detail(&mut kai, g).members, members, "a rookie's request");
     let mark = kai.log.len();
-    must(guild::change_master(&mut kai, ned.character.0));
-    assert!(
-        tids(&kai, mark).contains(&tid(&kai, "TID_GAME_COMLEAVENOCOM")),
-        "somebody outside the guild: {:?}",
-        tids(&kai, mark)
-    );
     must(guild::change_master(&mut kai, kai_c));
-    assert_eq!(detail(&mut kai, g).members, members, "an outsider, himself");
+    assert_eq!(tids(&kai, mark), [0_u32; 0], "himself: silent");
+    assert_eq!(detail(&mut kai, g).members, members, "himself");
 
     // ---- Max offline: nothing happens; back online the same request goes through ----
     must(max.leave());
@@ -1014,6 +1037,8 @@ fn a_new_master() {
     must(max.wait_ticks(2));
     assert_eq!(max.character.0, max_c, "setup: the same Max");
     must(lia.drain());
+    must(ned.drain());
+    let nmark = ned.log.len();
     let marks = [kai.log.len(), lia.log.len(), max.log.len()];
     must(guild::change_master(&mut kai, max_c));
     let d = detail(&mut kai, g);
@@ -1037,6 +1062,13 @@ fn a_new_master() {
             a.name
         );
     }
+    must(ned.drain());
+    assert!(
+        !ned.log[nmark..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::ChgMasterNtf(_))),
+        "Ned, outside the guild, hears nothing"
+    );
 
     // ---- the rights moved with the rank ----
     let mark = kai.log.len();
@@ -1051,6 +1083,17 @@ fn a_new_master() {
     assert_eq!(detail(&mut kai, g).powers, [0xFF, 0, 0, 0, 0]);
     must(guild::authority(&mut max, power));
     assert_eq!(detail(&mut kai, g).powers, power, "the new master's word");
+
+    // ---- an online player outside the guild: refused (last, see the header) ----
+    let members = detail(&mut kai, g).members;
+    let mark = max.log.len();
+    must(guild::change_master(&mut max, ned.character.0));
+    assert!(
+        tids(&max, mark).contains(&tid(&max, "TID_GAME_COMLEAVENOCOM")),
+        "somebody outside the guild: {:?}",
+        tids(&max, mark)
+    );
+    assert_eq!(detail(&mut kai, g).members, members, "an outsider");
     let _ = server;
 }
 
