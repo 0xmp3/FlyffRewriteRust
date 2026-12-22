@@ -226,8 +226,10 @@ impl Body {
         let Some(sink) = self.login.sink() else {
             return Ok(());
         };
-        let batches = sink.take();
+        let sink = sink.clone();
+        // the position first: a batch that comes in between is newer
         let mut fix = self.take_fix();
+        let batches = sink.take();
         for (tick, bytes) in batches {
             // asked at the start of a tick: newer than all messages of the ticks before, older than those of its own
             if let (Some((at, d)), Some(eyes)) = (&fix, &mut self.eyes)

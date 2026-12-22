@@ -746,6 +746,107 @@ fn it_never_waits_for_the_server() {
     assert!(t.elapsed() < DB_LIMIT, "it waited: {:?}", t.elapsed());
 }
 
+/// A body whose join waits in the game's inbox: the server has not ticked since.
+fn asked_to_join(server: &TestServer, who: (AccountId, CharacterId)) -> Body {
+    let mut body = Body::join(parts(server), who.0, who.1);
+    let t = Instant::now();
+    while server.handle().game_sender().is_empty() {
+        assert_eq!(body.step(), Stage::Joining);
+        assert!(t.elapsed() < DB_LIMIT, "it never asked");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    body
+}
+
+/// Steps the body without a tick of the server until it is out, at most `limit` of real time.
+fn out_without_ticks(body: &mut Body, limit: Duration, what: &str) -> Out {
+    let t = Instant::now();
+    loop {
+        if let Stage::Out(why) = body.step() {
+            return why;
+        }
+        assert!(t.elapsed() < limit, "{what}: still {:?}", body.stage());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The server stops under bodies in every state: none is left waiting for ticks that never come.
+#[test]
+fn it_ends_when_the_server_stops_under_it() {
+    let Some(server) = start() else { return };
+    let who: Vec<_> = ["Bodystopa", "Bodystopb", "Bodystopc", "Bodystopd"]
+        .into_iter()
+        .map(|n| character(&server, n))
+        .collect();
+    let there = joined(&server, who[0]);
+    let mut leaving = joined(&server, who[1]);
+    // no tick from here on
+    leaving.leave();
+    let mut joining = Body::join(parts(&server), who[2].0, who[2].1);
+    let mut both = Body::join(parts(&server), who[3].0, who[3].1);
+    for _ in 0..200 {
+        assert_eq!(joining.step(), Stage::Joining);
+        assert_eq!(both.step(), Stage::Joining);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    both.leave();
+    server.shutdown();
+    let limit = Duration::from_secs(5);
+    for (what, mut body) in [
+        ("in the world", there),
+        ("leaving", leaving),
+        ("joining", joining),
+        ("leaving while it joins", both),
+    ] {
+        let why = out_without_ticks(&mut body, limit, what);
+        eprintln!("{what}: {why:?}");
+        assert_ne!(why, Out::Left, "{what}: nobody can tell that it is saved");
+    }
+}
+
+/// The server is there but stands still: the wait ends in real time.
+#[test]
+fn it_gives_up_on_a_server_that_stands_still() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodystill");
+    let other = character(&server, "Bodystall");
+    let mut leaving = joined(&server, who);
+    let mut joining = asked_to_join(&server, other);
+    leaving.leave();
+    let limit = Duration::from_secs(20);
+    let why = out_without_ticks(&mut leaving, limit, "leaving");
+    assert!(matches!(why, Out::NotSaved(_)), "{why:?}");
+    let why = out_without_ticks(&mut joining, limit, "joining");
+    assert!(matches!(why, Out::Refused(_)), "{why:?}");
+}
+
+/// A body that goes before its join is answered: whoever is online on the account stays, and it does not.
+#[test]
+fn leaving_an_unanswered_join_harms_nobody() {
+    let Some(server) = start() else { return };
+    let mut there = Actor::spawn(&server, "Bodyfirst").unwrap();
+    let who = (there.account, there.character);
+    let mut second = asked_to_join(&server, who);
+    second.leave();
+    assert_eq!(second.stage(), Stage::Leaving);
+    assert_eq!(settle(&server, &mut second), Stage::Out(Out::Left));
+    drop(asked_to_join(&server, who));
+    there.wait_ticks(5).unwrap();
+    assert!(there.detail().unwrap().online);
+    there.leave().unwrap();
+
+    // nobody else there: it comes in and goes again
+    let mut alone = asked_to_join(&server, who);
+    alone.leave();
+    assert_eq!(settle(&server, &mut alone), Stage::Out(Out::Left));
+    let AdminQueryResult::Character(d) =
+        ask(&server, vec![AdminQuery::InspectCharacter(who.1)]).remove(0)
+    else {
+        panic!("no answer");
+    };
+    assert!(!d.online, "it stayed behind");
+}
+
 #[test]
 fn it_dies_and_revives() {
     let Some(server) = start() else { return };

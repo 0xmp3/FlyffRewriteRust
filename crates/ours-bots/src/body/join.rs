@@ -5,7 +5,7 @@
 
 use super::Parts;
 use flyff_common::gm::Authority;
-use flyff_common::rt::{KickReason, ReplyRx, reply::ReplyError, reply_pair};
+use flyff_common::rt::{KickReason, LostCause, ReplyRx, reply::ReplyError, reply_pair};
 use flyff_common::{AccountId, CharacterId, SessionId, WorldId};
 use flyff_db::ops::{AtomicBatch, AtomicKind, AtomicOutcome};
 use flyff_db::{CharacterLoad, DbError, DbErrorKind, queries};
@@ -25,8 +25,10 @@ static NEXT_SESSION: AtomicU64 = AtomicU64::new(u64::MAX / 4);
 const DB_WAIT: Duration = Duration::from_secs(10);
 /// Ticks the game may take to answer a join or a leave.
 const GAME_TICKS: u64 = 60;
+/// The same in real time: a game that stands still or has stopped runs no ticks.
+const GAME_WAIT: Duration = Duration::from_secs(10);
 /// Ticks between a session closed by the server and the save it queues: the same tick, so one more is enough.
-const CLOSED_TICKS: u64 = 2;
+const CLOSED_TICKS: u64 = 1;
 
 /// An answer of the database, asked for without waiting. No runtime is needed: it is a future that is looked at once a
 /// step.
@@ -66,6 +68,26 @@ pub enum Out {
     NotSaved(String),
 }
 
+/// How long the game may take.
+#[derive(Clone, Copy)]
+struct Limit {
+    tick: u64,
+    at: Instant,
+}
+
+impl Limit {
+    fn new(now: u64, ticks: u64) -> Self {
+        Self {
+            tick: now + ticks,
+            at: Instant::now() + GAME_WAIT,
+        }
+    }
+
+    fn over(self, now: u64) -> bool {
+        now > self.tick || Instant::now() > self.at
+    }
+}
+
 enum State {
     /// The saves queued before now are being committed (an earlier stay of the same character).
     Flushing {
@@ -77,27 +99,30 @@ enum State {
         load: Asked<CharacterLoad>,
         until: Instant,
     },
-    /// The game was asked to take it in.
+    /// The game was asked to take it in. With `leave` it goes again as soon as it is in: until the game has answered,
+    /// the avatar online on the account may be somebody else's.
     Entering {
         sink: MemSink,
-        until: u64,
+        until: Limit,
+        leave: Option<Out>,
     },
     InWorld {
         sink: MemSink,
     },
     /// To be asked to leave (the game's inbox was full so far).
     Going {
+        until: Limit,
         why: Out,
     },
     /// The game was asked to let it go.
     Leaving {
         gone: ReplyRx<bool>,
-        until: u64,
+        until: Limit,
         why: Out,
     },
     /// The server closed the session by itself.
     Closed {
-        until: u64,
+        until: Limit,
         why: Out,
     },
     /// The final save is being committed.
@@ -141,11 +166,12 @@ impl Login {
 
     pub fn stage(&self) -> Stage {
         match &self.state {
-            State::Flushing { .. } | State::Loading { .. } | State::Entering { .. } => {
-                Stage::Joining
-            }
+            State::Flushing { .. }
+            | State::Loading { .. }
+            | State::Entering { leave: None, .. } => Stage::Joining,
             State::InWorld { .. } => Stage::InWorld,
-            State::Going { .. }
+            State::Entering { .. }
+            | State::Going { .. }
             | State::Leaving { .. }
             | State::Closed { .. }
             | State::Saving { .. } => Stage::Leaving,
@@ -163,22 +189,55 @@ impl Login {
 
     /// Its own spawn arrived.
     pub fn entered(&mut self) {
-        if let State::Entering { sink, .. } = &self.state {
-            self.state = State::InWorld { sink: sink.clone() };
+        if let State::Entering { sink, leave, .. } = &self.state {
+            self.state = match leave {
+                Some(why) => self.going(why.clone()),
+                None => State::InWorld { sink: sink.clone() },
+            };
         }
     }
 
     /// Starts to leave, to end as `why`. Nothing when it is leaving or out already.
     pub fn leave(&mut self, why: Out) {
-        match &self.state {
+        match &mut self.state {
             // the game does not know it yet
             State::Flushing { .. } | State::Loading { .. } => self.state = State::Out(why),
-            State::Entering { .. } | State::InWorld { .. } => {
-                self.state = State::Going { why };
+            State::Entering { leave, .. } => {
+                leave.get_or_insert(why);
+            }
+            State::InWorld { sink } => {
+                self.state = if sink.closed().is_some() {
+                    self.closed(why)
+                } else {
+                    self.going(why)
+                };
                 self.step();
             }
             _ => {}
         }
+    }
+
+    fn going(&self, why: Out) -> State {
+        State::Going {
+            until: Limit::new(self.parts.now(), GAME_TICKS),
+            why,
+        }
+    }
+
+    fn closed(&self, why: Out) -> State {
+        State::Closed {
+            until: Limit::new(self.parts.now(), CLOSED_TICKS),
+            why,
+        }
+    }
+
+    /// Lets go of this session only, whatever became of it. Outside of town the game leaves the avatar of a lost
+    /// session standing for a while, so this is for a session that never answered.
+    fn lose_session(&self) {
+        let _ = self.parts.game.try_send(GameInput::SessionLost {
+            session: self.session,
+            cause: LostCause::PeerClosed,
+        });
     }
 
     /// Looks once at whatever is awaited. Never waits.
@@ -190,6 +249,9 @@ impl Login {
 
     fn next(&mut self, state: State, now: u64) -> State {
         let refused = |why: String| State::Out(Out::Refused(why));
+        // the game thread has ended: what it was asked and did not answer stays unanswered. Its own last saves are
+        // queued by then
+        let stopped = self.parts.game.is_disconnected();
         match state {
             State::Flushing { mut saved, until } => match look(&mut saved) {
                 Some(Ok(_)) => State::Loading {
@@ -217,37 +279,40 @@ impl Login {
                 }
                 None => State::Loading { load, until },
             },
-            State::Entering { sink, until } => {
+            State::Entering { sink, until, leave } => {
                 if let Some(r) = sink.closed() {
-                    refused(format!("the game closed the session: {r:?}"))
+                    self.closed(
+                        leave
+                            .unwrap_or(Out::Refused(format!("the game closed the session: {r:?}"))),
+                    )
+                } else if let (true, Some(why)) = (sink.released(), &leave) {
+                    // it was not let in, and does not want to be any more
+                    State::Out(why.clone())
                 } else if sink.released() {
                     // a refused join only drops the sink; the reason goes to the gateway's event queue
                     refused(
                         "the game refused the join (the account is online already, or the server is stopping)"
                             .to_owned(),
                     )
-                } else if now > until {
-                    // it may still come in: let it go again
-                    State::Going {
-                        why: Out::Refused(format!("no answer within {GAME_TICKS} ticks")),
-                    }
+                } else if stopped {
+                    refused("the game has stopped".to_owned())
+                } else if until.over(now) {
+                    // it may still come in: then it goes again
+                    self.lose_session();
+                    refused("the game did not answer in time".to_owned())
                 } else {
-                    State::Entering { sink, until }
+                    State::Entering { sink, until, leave }
                 }
             }
             State::InWorld { sink } => match sink.closed() {
-                Some(r) => State::Closed {
-                    until: now + CLOSED_TICKS,
-                    why: Out::Ended(format!("{r:?}")),
-                },
-                None if sink.dropped() > 0 => State::Going {
-                    why: Out::Ended(
-                        "messages were lost: it was not stepped for too long".to_owned(),
-                    ),
-                },
+                Some(r) => self.closed(Out::Ended(format!("{r:?}"))),
+                None if stopped => self.save(Out::Ended("the game has stopped".to_owned())),
+                None if sink.dropped() > 0 => self.going(Out::Ended(
+                    "messages were lost: it was not stepped for too long".to_owned(),
+                )),
                 None => State::InWorld { sink },
             },
-            State::Going { why } => {
+            State::Going { until, why } => {
                 // an immediate leave (`KickReason::GmKick`): a lost session would leave the avatar standing for a while
                 let (reply, gone) = reply_pair();
                 let input = GameInput::KickAccount {
@@ -258,22 +323,26 @@ impl Login {
                 match self.parts.game.try_send(input) {
                     Ok(()) => State::Leaving {
                         gone,
-                        until: now + GAME_TICKS,
+                        until: Limit::new(now, GAME_TICKS),
                         why,
                     },
-                    Err(flume::TrySendError::Full(_)) => State::Going { why },
+                    Err(flume::TrySendError::Full(_)) if until.over(now) => State::Out(
+                        Out::NotSaved("the game's inbox is full: it is still online".to_owned()),
+                    ),
+                    Err(flume::TrySendError::Full(_)) => State::Going { until, why },
                     Err(flume::TrySendError::Disconnected(_)) => self.save(why),
                 }
             }
+            State::Leaving { why, .. } if stopped => self.save(why),
             State::Leaving { gone, until, why } => match gone.try_recv() {
                 // the answer comes after the avatar is gone and its final save is queued
                 Ok(_) | Err(ReplyError::Disconnected) => self.save(why),
-                Err(ReplyError::Empty) if now > until => State::Out(Out::NotSaved(format!(
-                    "the game did not let it go within {GAME_TICKS} ticks"
-                ))),
+                Err(ReplyError::Empty) if until.over(now) => State::Out(Out::NotSaved(
+                    "the game did not let it go in time".to_owned(),
+                )),
                 Err(ReplyError::Empty) => State::Leaving { gone, until, why },
             },
-            State::Closed { until, why } if now >= until => self.save(why),
+            State::Closed { until, why } if stopped || until.over(now) => self.save(why),
             State::Saving {
                 mut saved,
                 until,
@@ -327,7 +396,8 @@ impl Login {
         match self.parts.game.try_send(GameInput::Join(Box::new(req))) {
             Ok(()) => State::Entering {
                 sink,
-                until: now + GAME_TICKS,
+                until: Limit::new(now, GAME_TICKS),
+                leave: None,
             },
             Err(flume::TrySendError::Full(_)) => {
                 State::Out(Out::Refused("the game's inbox is full".to_owned()))
@@ -342,15 +412,18 @@ impl Login {
 impl Drop for Login {
     /// A body that is dropped in the world leaves it, without anyone waiting for the save.
     fn drop(&mut self) {
-        if matches!(
-            self.state,
-            State::Entering { .. } | State::InWorld { .. } | State::Going { .. }
-        ) {
-            let _ = self.parts.game.try_send(GameInput::KickAccount {
-                account: self.account,
-                reason: KickReason::GmKick,
-                reply: None,
-            });
+        match &self.state {
+            // the avatar online on the account may be somebody else's
+            State::Entering { .. } => self.lose_session(),
+            State::InWorld { sink } if sink.closed().is_some() => {}
+            State::InWorld { .. } | State::Going { .. } => {
+                let _ = self.parts.game.try_send(GameInput::KickAccount {
+                    account: self.account,
+                    reason: KickReason::GmKick,
+                    reply: None,
+                });
+            }
+            _ => {}
         }
     }
 }

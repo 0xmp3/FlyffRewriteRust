@@ -126,6 +126,14 @@ impl Track {
         if let Some(s) = s {
             self.place_at(s.start_pos, s.server_frame);
             self.walks = s.start_state_flags & OBJSTAF_WALK != 0;
+            self.acts(s.start_state, s.server_frame);
+        }
+    }
+
+    /// Its state word at `frame`: one that shows no swing ends the swing. For a player that is the only word of it.
+    fn acts(&mut self, state: u32, frame: u64) {
+        if state & OBJSTA_ATK_ALL == 0 {
+            self.held_until = self.held_until.min(frame);
         }
     }
 
@@ -811,6 +819,7 @@ fn movement(t: &mut Track, msg: &Msg) {
         Msg::MoverStateNtf(n) => {
             t.place_at(n.pos, n.server_frame);
             t.walks = n.state_flags & OBJSTAF_WALK != 0;
+            t.acts(n.state, n.server_frame);
             let goal = match n.delta {
                 Some(d) if n.state & OBJSTA_MOVE_ALL == OBJSTA_FMOVE => Goal::Drift {
                     step: vec3(d),
@@ -928,6 +937,57 @@ mod tests {
         t.advance(500, None);
         assert!((t.pos.x - 3.0).abs() < 1e-4, "past its goal: {}", t.pos.x);
         assert_eq!(t.goal, Goal::None);
+    }
+
+    #[test]
+    fn a_swing_holds_until_a_message_shows_it_is_over() {
+        let swing = Msg::MeleeAttackNtf(pb::MeleeAttackNtf {
+            server_frame: 100,
+            ..Default::default()
+        });
+        let walk = |start_state| {
+            Msg::DestPosNtf(pb::DestPosNtf {
+                pos: Some(pb::Vec3 {
+                    x: 3.0,
+                    y: 0.0,
+                    z: 0.0,
+                }),
+                forward: true,
+                stamp: Some(pb::IntentStamp {
+                    server_frame: 120,
+                    start_pos: Some(pb::Vec3 {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    }),
+                    start_state,
+                    ..Default::default()
+                }),
+            })
+        };
+        let keys = Msg::MoverStateNtf(pb::MoverStateNtf {
+            pos: Some(pb::Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            }),
+            delta: Some(pb::Vec3 {
+                x: 0.1,
+                y: 0.0,
+                z: 0.0,
+            }),
+            state: OBJSTA_FMOVE,
+            server_frame: 120,
+            ..Default::default()
+        });
+        // still swinging (`ATK1`), standing, running on the keys
+        for (next, x) in [(walk(0x0001_0001), 0.0), (walk(1), 1.0), (keys, 1.0)] {
+            let mut t = track();
+            movement(&mut t, &swing);
+            movement(&mut t, &next);
+            t.advance(130, None);
+            assert!((t.pos.x - x).abs() < 1e-4, "{next:?}: {}", t.pos.x);
+        }
     }
 
     #[test]

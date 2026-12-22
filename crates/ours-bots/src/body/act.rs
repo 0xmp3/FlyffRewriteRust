@@ -6,7 +6,7 @@
 //! waits for the next tick. A guess would move the bot, through walls too.
 //!
 //! The server also believes the client that a melee target is in reach. The body checks that with the rule the web
-//! client uses, so a bot cannot hit from afar.
+//! client uses, so a bot cannot hit from afar (its rule for hand weapons, on flat ground: no yo-yos).
 
 use super::view::{Eyes, FRAMES_PER_TICK, Note, flat, stop_distance};
 use crate::types::{Action, End, Ended, Stats};
