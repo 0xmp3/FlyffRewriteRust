@@ -1,1 +1,218 @@
 //! The bots' accounts and characters: created the first time, found again later (#162).
+//!
+//! A bot is found by its **account**: the name follows from the index, and the account carries [`BOT_ACCOUNT_MARK`]. So
+//! no file is needed to find it, and an account without the mark (a player's, a test actor's) is never touched, whatever
+//! it or its characters are called.
+
+use super::names::{looks, names};
+use crate::types::BotIndex;
+use flyff_common::rt::reply::ReplyError;
+use flyff_common::rt::reply_pair;
+use flyff_common::time::UnixTime;
+use flyff_common::{AccountId, CharacterId};
+use flyff_db::model::account::{CreatedVia, NewAccountRecord};
+use flyff_db::model::character::CharacterListEntry;
+use flyff_db::ops::{AtomicBatch, AtomicKind, AtomicOutcome, DbOp};
+use flyff_db::queries;
+use flyff_game::GameInput;
+use flyff_game::input::{CharOpError, CreateCharacterRequest};
+use flyff_rules::appearance::CreationLimits;
+use flyff_rules::names::NameLimits;
+use ours_actor::Host;
+use std::time::{Duration, Instant};
+
+/// The password hash of every bot account. It is not a hash, so no password matches it, and it tells a bot's account
+/// from everybody else's. Not the test actors' mark (`ours_actor::actor::ACTOR_ACCOUNT_MARK`): neither takes the
+/// other's characters.
+pub const BOT_ACCOUNT_MARK: &str = "ours-bots: no password login";
+
+/// Account names a bot can have: `pbot0007`, then `pbot0007b` to `pbot0007h` for when a player has registered that one.
+const SUFFIXES: [&str; 8] = ["", "b", "c", "d", "e", "f", "g", "h"];
+
+/// How long the game may take to answer a character creation (as long as upstream's lobby waits).
+const REPLY_WAIT: Duration = Duration::from_secs(10);
+
+/// Why a bot has no character.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Something about this bot. The others may do better.
+    Bot(String),
+    /// The server does not answer (it is stopping, for example): asking for the next bot is pointless.
+    Server(String),
+}
+
+impl std::fmt::Display for Trouble {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trouble::Bot(why) | Trouble::Server(why) => f.write_str(why),
+        }
+    }
+}
+
+/// A bot's character in the database.
+#[derive(Clone, Debug)]
+pub struct Found {
+    /// Its account.
+    pub account: AccountId,
+    /// The character as the character list shows it: name, sex, level, place.
+    pub entry: CharacterListEntry,
+    /// It was made just now.
+    pub created: bool,
+}
+
+/// The names bot `index`'s account can have, the usual one first.
+fn account_names(index: BotIndex) -> [String; SUFFIXES.len()] {
+    SUFFIXES.map(|s| format!("pbot{:04}{s}", index.0))
+}
+
+/// Finds the character of bot `index`, or makes its account and character, whichever is missing.
+///
+/// Blocks on the database and on game ticks (see [`super::Roster::open`]).
+pub fn find_or_create(
+    host: &dyn Host,
+    limits: NameLimits,
+    index: BotIndex,
+) -> Result<Found, Trouble> {
+    let account = match find_account(host, index)? {
+        Ok(account) => account,
+        Err(free) => create_account(host, free)?,
+    };
+    if let Some(entry) = character_of(host, account)? {
+        return Ok(Found {
+            account,
+            entry,
+            created: false,
+        });
+    }
+    let id = create_character(host, limits, index, account)?;
+    match character_of(host, account)? {
+        Some(entry) if entry.id == id => Ok(Found {
+            account,
+            entry,
+            created: true,
+        }),
+        other => Err(Trouble::Bot(format!(
+            "character {id} was created, but its account has {:?}",
+            other.map(|e| e.id)
+        ))),
+    }
+}
+
+/// The bot's account, or the name for a new one. Every possible name is looked at before a new account is made: the
+/// bot's own may be behind that of a player whose account is gone by now.
+fn find_account(host: &dyn Host, index: BotIndex) -> Result<Result<AccountId, String>, Trouble> {
+    let names = account_names(index);
+    host.persist()
+        .read_blocking(move |c| {
+            let mut free = None;
+            for name in names {
+                match queries::find_account(c, &name)? {
+                    Some(a) if a.password_hash == BOT_ACCOUNT_MARK => return Ok(Some(Ok(a.id))),
+                    Some(_) => {}
+                    None => free = free.or(Some(name)),
+                }
+            }
+            Ok(free.map(Err))
+        })
+        .map_err(|e| Trouble::Server(format!("looking up the account: {e}")))?
+        .ok_or_else(|| Trouble::Bot("players have all its account names".to_owned()))
+}
+
+fn create_account(host: &dyn Host, name: String) -> Result<AccountId, Trouble> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    // authority `F`, a player's
+    let record = NewAccountRecord::new(
+        name.clone(),
+        BOT_ACCOUNT_MARK,
+        UnixTime(now),
+        CreatedVia::Cli,
+    );
+    match host.persist().call_blocking(AtomicBatch::of_ops(
+        AtomicKind::Other("ours.bots"),
+        vec![DbOp::CreateAccount(record)],
+    )) {
+        Ok(AtomicOutcome::AccountCreated(id)) => Ok(id),
+        other => Err(Trouble::Bot(format!("creating account {name}: {other:?}"))),
+    }
+}
+
+/// The account's character: its first, there is no other.
+fn character_of(
+    host: &dyn Host,
+    account: AccountId,
+) -> Result<Option<CharacterListEntry>, Trouble> {
+    host.persist()
+        .read_blocking(move |c| queries::character_list(c, account))
+        .map(|list| list.into_iter().next())
+        .map_err(|e| Trouble::Server(format!("the characters of account {account}: {e}")))
+}
+
+/// Makes the character as the lobby does: the rules checked here, the game thread commits it (names are its own).
+fn create_character(
+    host: &dyn Host,
+    limits: NameLimits,
+    index: BotIndex,
+    account: AccountId,
+) -> Result<CharacterId, Trouble> {
+    let data = host.data();
+    let looks = looks(index, CreationLimits::from_defines(|n| data.defines.get(n)));
+    for name in names(index, &data.name_rules, limits) {
+        let request = CreateCharacterRequest {
+            slot: 0,
+            name: name.clone(),
+            sex: looks.sex,
+            hair_mesh: looks.hair,
+            head_mesh: looks.head,
+            skin_set: 0,
+            // the game refuses "0000"; nobody ever types it
+            bank_pin: *b"1234",
+        };
+        match ask_game(host, account, request)? {
+            Ok(id) => return Ok(id),
+            // a player's, or another bot's
+            Err(CharOpError::NameTaken) => {}
+            Err(CharOpError::ShuttingDown) => {
+                return Err(Trouble::Server("the server is stopping".to_owned()));
+            }
+            Err(e) => return Err(Trouble::Bot(format!("creating character {name}: {e}"))),
+        }
+    }
+    Err(Trouble::Bot("no name is left for it".to_owned()))
+}
+
+/// Sends the creation to the game thread and waits for its answer.
+fn ask_game(
+    host: &dyn Host,
+    account: AccountId,
+    request: CreateCharacterRequest,
+) -> Result<Result<CharacterId, CharOpError>, Trouble> {
+    let (reply, answer) = reply_pair();
+    host.game()
+        .send(GameInput::CreateCharacter {
+            account,
+            req: Box::new(request),
+            reply,
+        })
+        .map_err(|_| Trouble::Server("the game thread is gone".to_owned()))?;
+    let deadline = Instant::now() + REPLY_WAIT;
+    loop {
+        // on a test's manual clock this is what makes the game answer
+        host.tick().map_err(Trouble::Server)?;
+        match answer.try_recv() {
+            Ok(result) => return Ok(result),
+            Err(ReplyError::Disconnected) => {
+                return Err(Trouble::Server("the game dropped the request".to_owned()));
+            }
+            // a character that is made after all is found at the next start
+            Err(ReplyError::Empty) if Instant::now() > deadline => {
+                return Err(Trouble::Server(format!(
+                    "no answer in {} s",
+                    REPLY_WAIT.as_secs()
+                )));
+            }
+            Err(ReplyError::Empty) => {}
+        }
+    }
+}
