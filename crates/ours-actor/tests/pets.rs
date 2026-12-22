@@ -26,8 +26,20 @@
 //!   fExp / 100.0F )` taken from the exp (never below 0), `AddPetState`, then `AddPetRelease`.
 //!
 //! Stand-ins, named: `/ci` (the egg, feed, hatch scrolls), `Actor::fast_forward` (passes counted one by one, as
-//! retail's `m_nCount`). Not covered: the stat bonus of the kind (`LevelupAvail` is missing from VS19's `pet.inc`), the
-//! owner's death by a monster, the tamer items, the feed pocket, eat pets, vis pets, the pet quests.
+//! retail's `m_nCount`).
+//!
+//! Not covered (the first six: issue #118, "Later"):
+//! - the EXP stopping at `MAX_PET_EXP` (100,000 is never reached here); the dead pet's item: its `expired` flag, its
+//!   EXP 0 and that it cannot be summoned again (step 8 reads the release and life 0, energy 0 only); feeding a pet at
+//!   full energy (`nNum == 0` returns silently);
+//! - the odds of the hatched kind (`pet.inc` weights, `pet.cpp:78`: a constant kind would pass) and hatching an egg
+//!   with only part of its EXP (retail does not check it);
+//! - the release of the grades C, B, A and S, of a pet with less EXP than the penalty, and of an egg (life 0 sent);
+//! - the life scroll (`MoverSkill.cpp:1963`);
+//! - `TID_GAME_PET_NOT_FOUND` for feeding without a pet, `TID_GAME_PET_NOWUSE` for a second pet item;
+//! - summoning while flying, the owner's death (by a monster too) or teleport with a pet out;
+//! - the stat bonus of the kind (`LevelupAvail` is missing from VS19's `pet.inc`), the tamer items, the feed pocket,
+//!   eat pets, vis pets, the pet quests.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^pets::/)'`.
@@ -119,6 +131,17 @@ fn pet_msgs(a: &Actor<'_>, mark: usize) -> Vec<Msg> {
             )
         })
         .map(|e| e.msg.clone())
+        .collect()
+}
+
+/// The `PetState` messages since `mark`: the tick each was sent in and the energy it tells.
+fn pet_states(a: &Actor<'_>, mark: usize) -> Vec<(u64, u32)> {
+    a.log[mark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::PetState(s) => Some((e.tick, s.energy)),
+            _ => None,
+        })
         .collect()
 }
 
@@ -286,29 +309,45 @@ fn a_system_pet_from_its_egg() {
     checks += 3;
     eprintln!("hatched: kind {}, energy {max_d}", up.kind);
 
-    // 4. energy: one point every 16 passes, each told with PetState
+    // 4. energy: one point every 16 passes, each told with PetState: 161 passes hold 10 or 11 of them (11 when the
+    //    first is one), 16 ticks apart
     let mark = a.log.len();
     must(a.fast_forward(16 * 10 + 1));
-    let energies: Vec<u32> = pet_msgs(&a, mark)
-        .iter()
-        .filter_map(|x| match x {
-            Msg::PetState(s) => Some(s.energy),
-            _ => None,
-        })
-        .collect();
-    assert!(energies.len() >= 10, "ten passes told: {energies:?}");
+    let told = pet_states(&a, mark);
     assert!(
-        energies.windows(2).all(|w| w[1] + 1 == w[0]) && energies[0] < max_d,
-        "one point a pass: {energies:?}"
+        matches!(told.len(), 10 | 11) && told.windows(2).all(|w| w[1].0 - w[0].0 == 16),
+        "10 or 11 energy passes in 161, 16 ticks apart: {} (tick, energy) {told:?}",
+        told.len()
     );
-    let energy = *energies.last().unwrap();
-    checks += 1;
+    assert!(
+        told.windows(2).all(|w| w[1].1 + 1 == w[0].1) && told[0].1 < max_d,
+        "one point a pass: {told:?}"
+    );
+    checks += 2;
 
     // 5. feed the pet: 2 energy a piece, at most (max - energy) / 2 pieces of the stack (the leftover of the egg's
-    //    feeding: `/ci` adds to it)
+    //    feeding: `/ci` adds to it). Fed right after a PetState, so the next pass is 16 ticks off and the energy is the
+    //    one just told; at an odd deficit, where rounding the half up would show
     let f = grant(&mut a, "II_SYS_SYS_FEED_01", 3);
     let have = u32::try_from(count(&a, f.obj_id)).unwrap();
+    let mut at = None;
+    for _ in 0..2 * 16 {
+        let mark = a.log.len();
+        must(a.tick());
+        at = pet_states(&a, mark)
+            .last()
+            .map(|s| s.1)
+            .filter(|e| (max_d - e) % 2 == 1);
+        if at.is_some() {
+            break;
+        }
+    }
+    let at = at.expect("a PetState with an odd deficit within two passes");
     let mark = feed(&mut a, f.obj_id);
+    assert!(
+        pet_states(&a, mark).is_empty(),
+        "no energy pass around the feeding"
+    );
     let fed: Vec<u32> = pet_msgs(&a, mark)
         .iter()
         .filter_map(|x| match x {
@@ -316,19 +355,16 @@ fn a_system_pet_from_its_egg() {
             _ => None,
         })
         .collect();
-    // energy at the feed: as last told, or one pass lower (a pass may run before the request)
-    let ok = |e: u32| {
-        let n = have.min((max_d - e) / 2);
-        (e + 2 * n, have - n, n)
-    };
-    let (at, (want, rest, n)) = [energy, energy - 1]
-        .into_iter()
-        .map(|e| (e, ok(e)))
-        .find(|(_, (want, _, _))| fed.first() == Some(want))
-        .unwrap_or_else(|| panic!("PetFeed after feeding {have} at {energy}: {fed:?}"));
+    let n = have.min((max_d - at) / 2);
+    let want = at + 2 * n;
+    assert_eq!(
+        fed,
+        [want],
+        "PetFeed after feeding {have} at {at} of {max_d}"
+    );
     assert_eq!(
         u32::try_from(count(&a, f.obj_id)).unwrap(),
-        rest,
+        have - n,
         "{n} pieces eaten at {at} -> {want}"
     );
     assert!(
@@ -425,7 +461,7 @@ fn a_system_pet_from_its_egg() {
     checks += 3;
     assert_eq!(
         checks,
-        18 + (MAX_PET_EGG_EXP - 1000).div_ceil(stack),
+        19 + (MAX_PET_EGG_EXP - 1000).div_ceil(stack),
         "checks made"
     );
 }
