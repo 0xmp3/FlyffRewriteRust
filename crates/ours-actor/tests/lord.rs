@@ -48,15 +48,15 @@
 //! `fast_forward` (the timer minutes), `/content lord off|next` (the second and third tests' lord: the GM's forward
 //! steps run the same phase functions), `/teleport` (into the closed worlds without a ticket), `/ci` (the tickets),
 //! `/kill` on oneself, `AdminCmd::AuthorityChanged` (a game master).
-//! Not covered: `DepositCompare`'s tie-break by candidacy time (candidates enter in candidacy order, so equal
-//! deposits never show it; its break stays green), the 11th candidate's 0.98 refund, the first begin's weekday in
-//! another zone than the server's, female lord items, the vote requirement; how SHORT the candidacy and the vote may
-//! be (each is sampled near its start and after its end); `/content lord off` stopping the timer; a lord event paid
-//! with Perins or with a row out of range (`E004`); a Hero's deposit; that `gameplay.max_lord_event` is off by
-//! default; `CHEERING`'s x1.1 EXP, the voters' VOTE_THANKS buff (x1.05), the party skills x4 of a lord's party and
-//! the factors' effect on kills; what RAGE and SHOUT do; the exact edge of the range (`E008`); of `IsTeleportable`
-//! the siege world (it sends a visitor back while no siege runs), the guild-quest regions, the instance dungeons and
-//! the summon states other than dead; what persists over a server restart (`TestServer::restart` can test it).
+//! Not covered: a `DepositCompare` without its tie-break by candidacy time (candidates enter in candidacy order, so
+//! equal deposits only show a reversed one), the 11th candidate's 0.98 refund, the first begin's weekday in another
+//! zone than the server's, female lord items, the vote requirement; how SHORT the candidacy and the vote may be (each
+//! is sampled near its start and after its end); `/content lord off` stopping the timer; a lord event paid with
+//! Perins or with a row out of range (`E004`); a Hero's deposit; that `gameplay.max_lord_event` is off by default;
+//! `CHEERING`'s x1.1 EXP, the voters' VOTE_THANKS buff (x1.05), the party skills x4 of a lord's party and the
+//! factors' effect on kills; what RAGE and SHOUT do; the exact edge of the range (`E008`); of `IsTeleportable` the
+//! siege world (it sends a visitor back while no siege runs), the guild-quest regions, the instance dungeons and the
+//! summon states other than dead; what persists over a server restart (`TestServer::restart` can test it).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^lord::/)'`.
@@ -275,10 +275,11 @@ fn election_on_the_calendar() {
     let mut ace = must(Actor::spawn(&server, "Ace"));
     let mut bea = must(Actor::spawn(&server, "Bea"));
     let mut cal = must(Actor::spawn(&server, "Cal"));
+    let mut dan = must(Actor::spawn(&server, "Dan"));
     let mut vot = must(Actor::spawn(&server, "Vot"));
     let mut vo2 = must(Actor::spawn(&server, "Vo2"));
     let mut low = must(Actor::spawn(&server, "Low"));
-    for a in [&mut ace, &mut bea, &mut cal] {
+    for a in [&mut ace, &mut bea, &mut cal, &mut dan] {
         master(a);
     }
     for a in [&mut vot, &mut vo2] {
@@ -287,7 +288,9 @@ fn election_on_the_calendar() {
     must(low.gm("/lv mercenary 59"));
     assert_eq!(must(low.detail()).level, 59, "setup: Low at 59");
     assert_eq!(must(vot.detail()).level, 60, "setup: Vot at 60");
-    for a in [&mut ace, &mut bea, &mut cal, &mut vot, &mut vo2, &mut low] {
+    for a in [
+        &mut ace, &mut bea, &mut cal, &mut dan, &mut vot, &mut vo2, &mut low,
+    ] {
         must(travel::to_npc(a, AIDE));
     }
 
@@ -369,13 +372,17 @@ fn election_on_the_calendar() {
         99_999_999,
         "TID_GAME_ELECTION_ADD_DEPOSIT_E002",
     );
-    set_gold(&mut bea, 120_000_000);
-    must(lord::deposit(&mut bea, 120_000_000));
+    set_gold(&mut bea, 300_000_000);
+    must(lord::deposit(&mut bea, 300_000_000));
     assert_eq!(gold(&mut bea), 0);
     must(ace.skip(5 * SEC));
     set_gold(&mut cal, 100_000_000);
     must(lord::deposit(&mut cal, 100_000_000));
     assert_eq!(gold(&mut cal), 0);
+    must(ace.skip(5 * SEC));
+    set_gold(&mut dan, 100_000_000);
+    must(lord::deposit(&mut dan, 100_000_000));
+    assert_eq!(gold(&mut dan), 0);
     let c: Vec<(u32, i64)> = panel(&mut ace)
         .election
         .candidates
@@ -385,11 +392,12 @@ fn election_on_the_calendar() {
     assert_eq!(
         c,
         vec![
-            (bea.character.0, 120_000_000),
+            (bea.character.0, 300_000_000),
             (ace.character.0, 110_000_000),
-            (cal.character.0, 100_000_000)
+            (cal.character.0, 100_000_000),
+            (dan.character.0, 100_000_000)
         ],
-        "by deposit (DepositCompare)"
+        "by deposit, equal ones by candidacy (DepositCompare)"
     );
     let mark = ace.log.len();
     must(lord::pledge(&mut ace, "Peace"));
@@ -492,12 +500,13 @@ fn election_on_the_calendar() {
         "the next begin: begin + nDays"
     );
     // ranks after the vote: Cal (2 votes), then Ace and Bea (0 votes: Ace's candidacy first, although Bea's
-    // deposit is higher)
+    // deposit is higher) and Dan
     let perin = must(cal.define("II_SYS_SYS_SCR_PERIN"));
     for (who, deposit, rank) in [
         (&mut cal, 100_000_000_i64, 0_usize),
         (&mut ace, 110_000_000, 1),
-        (&mut bea, 120_000_000, 2),
+        (&mut bea, 300_000_000, 2),
+        (&mut dan, 100_000_000, 3),
     ] {
         let rate = el.rates[rank];
         let back = (deposit / 100) as f32 * (rate * 100.0);
@@ -522,7 +531,7 @@ fn election_on_the_calendar() {
             mails.len()
         );
         assert_eq!(paid, back, "{}: deposit / 100 * ( rate * 100 )", who.name);
-        // Cal: one perin and no penya; Ace: one perin and 10M; Bea (96M): penya alone
+        // Cal: one perin and no penya; Ace: one perin and 10M; Bea (240M): two and 40M; Dan (60M): penya alone
         let money: Vec<(i64, i64)> = mails
             .iter()
             .map(|m| {
@@ -933,7 +942,20 @@ fn lord_skill_refusals() {
     for skill in [rage, summon, teleport] {
         skill_refused(&mut kim, skill, "Tam", e004, "a game master");
     }
+    // the game master is asked before the place
+    let muscle = (must(kim.define("WI_DUNGEON_MUSCLE")), 315.0, 193.0);
+    put(&mut tam, muscle);
+    for skill in [summon, teleport] {
+        skill_refused(
+            &mut kim,
+            skill,
+            "Tam",
+            e004,
+            "a game master in a closed world",
+        );
+    }
     set_authority(&mut tam, Authority::from_db_byte(b'F'));
+    put(&mut tam, field);
 
     // ---- E010: the target where nobody teleports from; E009: the lord there. The spots are the camera points of the
     // worlds' `.wld` files. ----
@@ -974,7 +996,6 @@ fn lord_skill_refusals() {
         put(&mut tam, field);
     }
     // both in a closed world: the lord is asked first
-    let muscle = (must(kim.define("WI_DUNGEON_MUSCLE")), 315.0, 193.0);
     put(&mut tam, muscle);
     put(&mut kim, muscle);
     for skill in [summon, teleport] {
@@ -992,7 +1013,8 @@ fn lord_skill_refusals() {
         skill_refused(&mut kim, skill, "Ded", e010, "a dead target");
     }
 
-    // ---- the control: the same three skills on the same Tam, an ordinary player in the open ----
+    // ---- the control: the same three skills on the same Tam, an ordinary player; SUMMON and TELEPORT in the open,
+    // RAGE also in a closed world (`IsTeleportable` is theirs alone) ----
     let from = place(&mut tam);
     must(lord::skill(&mut kim, teleport, "Tam"));
     must(kim.wait_ticks(5));
@@ -1007,12 +1029,13 @@ fn lord_skill_refusals() {
         tids(&tam, mark).contains(&tid(&tam, "TID_GAME_LORD_SKILL_SUMMON_S001")),
         "Tam is told"
     );
+    put(&mut tam, muscle);
     let mark = kim.log.len();
     must(lord::skill(&mut kim, rage, "Tam"));
     assert_eq!(
         tids(&kim, mark),
         vec![tid(&kim, "TID_GAME_LORD_SKILL_RAGE_S001")],
-        "RAGE works on a player"
+        "RAGE works on a player in a closed world"
     );
     let _ = server;
 }
