@@ -284,11 +284,24 @@ def get(path):
 
 
 def put(path, data):
-    """Writes a file whole or not at all: an interrupted write must not leave half a source file."""
+    """Writes a file whole or not at all: an interrupted write must not leave half a source file. Windows refuses
+    the swap while another program has the file open (an editor, a virus scanner): then it is written in place."""
     tmp = path + ".brktmp"
-    with io.open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    try:
+        with io.open(tmp, "wb") as f:
+            f.write(data)
+        for wait in (0, 0.05, 0.2, 0.5):
+            time.sleep(wait)
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                pass
+        with io.open(path, "wb") as f:
+            f.write(data)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def content_state(root):
@@ -342,12 +355,15 @@ class Files:
                 print(f"[restore] the checkout's own target was built during this run ({built}): the restored "
                       "files keep a NEW mtime, so its next build recompiles them (do not build in the slot while "
                       "the driver runs)", flush=True)
+        failed = {}
         for path, (data, atime, mtime) in self.saved.items():
-            if os.path.exists(path) and get(path) not in (self.written.get(path), data):
-                shutil.copyfile(path, path + ".edited")
-                print(f"[restore] {path} was edited while the guards were in it: that text is in {path}.edited "
-                      "(it holds guards too: take over only your change)", flush=True)
-            put(path, data)
+            try:
+                self.restore_one(path, data)
+            except OSError as e:  # the other files still have to come back
+                failed[path] = (data, atime, mtime)
+                print(f"[restore] NOT RESTORED: {path} ({e}). It holds breaks: close what has it open and copy "
+                      f"{path}.bakbrk back over it", flush=True)
+                continue
             if keep_mtime:
                 os.utime(path, ns=(atime, mtime))
                 pkg = package_of(path)
@@ -355,9 +371,18 @@ class Files:
                     pkgs.add(pkg)
             if os.path.exists(path + ".bakbrk"):
                 os.remove(path + ".bakbrk")
-        self.saved = {}
+        self.saved = failed
         if self.tgt:
             dirty_packages(self.tgt, pkgs)
+        if failed:
+            raise SystemExit(f"[restore] {len(failed)} source files still hold breaks (above)")
+
+    def restore_one(self, path, data):
+        if os.path.exists(path) and get(path) not in (self.written.get(path), data):
+            shutil.copyfile(path, path + ".edited")
+            print(f"[restore] {path} was edited while the guards were in it: that text is in {path}.edited "
+                  "(it holds guards too: take over only your change)", flush=True)
+        put(path, data)
 
 
 def checkout_built_since(root, t0):

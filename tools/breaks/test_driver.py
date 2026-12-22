@@ -1,5 +1,5 @@
 """Tests of the driver's own parts (no build, no game data): python -I tools/breaks/test_driver.py"""
-import contextlib, io, os, sys, tempfile, unittest
+import contextlib, io, os, shutil, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import breaks_fast, consts, functions, load  # noqa: E402
@@ -112,6 +112,42 @@ class SourceFiles(unittest.TestCase):
         files.restore()
         self.assertEqual(self.read(), b"old\r\n")
         self.assertFalse(os.path.exists(self.path + ".bakbrk"))
+
+    def refuse(self, name, paths):
+        """os.replace or io.open refuses these paths, as Windows does for a file another program holds."""
+        module = os if name == "replace" else breaks_fast.io
+        real = getattr(module, name)
+
+        def call(*args, **kw):
+            target = args[1] if name == "replace" else args[0]
+            if target in paths and (name == "replace" or "w" in args[1]):
+                raise PermissionError(13, "in use", target)
+            return real(*args, **kw)
+        setattr(module, name, call)
+        self.addCleanup(setattr, module, name, real)
+
+    def test_a_file_that_is_open_elsewhere(self):
+        files = breaks_fast.Files()
+        files.write(self.path, "new")
+        self.refuse("replace", {self.path})
+        files.restore()
+        self.assertEqual(self.read(), b"old\r\n")
+        self.assertFalse(os.path.exists(self.path + ".brktmp"))
+
+    def test_one_locked_file_does_not_stop_the_others(self):
+        other = os.path.join(self.dir.name, "b.rs")
+        shutil.copyfile(self.path, other)
+        files = breaks_fast.Files()
+        files.write(self.path, "new")
+        files.write(other, "new")
+        self.refuse("replace", {self.path})
+        self.refuse("open", {self.path})
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertRaises(SystemExit, files.restore)
+        self.assertIn("NOT RESTORED", said.getvalue())
+        self.assertEqual(breaks_fast.get(other), b"old\r\n")
+        self.assertEqual((self.read(), self.read(".bakbrk")), (b"new", b"old\r\n"))
 
     def test_an_edit_meanwhile_is_kept(self):
         files = breaks_fast.Files()
