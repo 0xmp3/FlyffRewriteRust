@@ -57,6 +57,30 @@ fn skill_time_of(skill: &str, level: u32) -> i64 {
         .unwrap_or_else(|| panic!("no {skill} row {level}"))
 }
 
+/// `(level, ms)` of `skill` in `npc`'s block of `character.inc` (UTF-16): `SetBuffSkill( skill, level, min level, max
+/// level, ms )`.
+fn npc_buff_row(npc: &str, skill: &str) -> (u32, i64) {
+    let dir = std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19");
+    let b = std::fs::read(std::path::Path::new(&dir).join("character.inc")).unwrap();
+    assert!(b.starts_with(&[0xff, 0xfe]), "character.inc is not UTF-16");
+    let u: Vec<u16> = b[2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    String::from_utf16_lossy(&u)
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| *l != npc)
+        .find_map(|l| {
+            let args = l.strip_prefix("SetBuffSkill(")?.split(')').next()?;
+            let c: Vec<&str> = args.split(',').map(str::trim).collect();
+            (c[0] == skill).then(|| (c[1].parse().unwrap(), c[4].parse().unwrap()))
+        })
+        .unwrap_or_else(|| panic!("{npc} gives no {skill}"))
+}
+
 /// Blazing Sword's `dwSkillTime` at `level`.
 fn skill_time(level: u32) -> i64 {
     skill_time_of("SI_MER_SUP_BLAZINGSWORD", level)
@@ -194,12 +218,10 @@ fn overwrite_by_level_and_time() {
 fn a_shorter_recast_keeps_the_longer_time() {
     const NPC: &str = "MaFl_Helper_ver12";
     const HASTE: &str = "SI_ASS_CHEER_HASTE";
-    /// The NPC's Haste (`character.inc`: `SetBuffSkill( SI_ASS_CHEER_HASTE, 7, 1, 60, 3600000 )`).
-    const NPC_LEVEL: u32 = 7;
-    const NPC_MS: i64 = 3_600_000;
     let Some(server) = common::start() else {
         return;
     };
+    let (npc_level, npc_ms) = npc_buff_row(NPC, HASTE);
     let mut a = must(Actor::spawn(&server, "BuffLonger"));
     must(gm::line(&mut a, "/lv assist 60"));
     must(gm::line(&mut a, "/skilllevelAll"));
@@ -215,26 +237,26 @@ fn a_shorter_recast_keeps_the_longer_time() {
     })));
     must(a.wait_ticks(4));
     let (lv, before) = buff(&mut a, key).expect("no Haste from the NPC");
-    assert_eq!(lv, NPC_LEVEL);
+    assert_eq!(lv, npc_level);
     assert!(
-        before <= NPC_MS && before > NPC_MS - 2_000,
-        "the NPC's Haste: {before} ms, retail {NPC_MS}"
+        before <= npc_ms && before > npc_ms - 2_000,
+        "the NPC's Haste: {before} ms, retail {npc_ms}"
     );
 
     // the own Haste at the same level: the cast arrives with its own, much shorter time
     let mark = a.log.len();
-    let c = cast_at(&mut a, skill, NPC_LEVEL);
+    let c = cast_at(&mut a, skill, npc_level);
     let (lv, left) = buff(&mut a, key).unwrap();
     let own = told(&a, mark, skill);
     assert_eq!(own.len(), 1, "one Haste cast: {own:?}");
-    let base = skill_time_of(HASTE, NPC_LEVEL);
-    assert_eq!(own[0].0, NPC_LEVEL);
+    let base = skill_time_of(HASTE, npc_level);
+    assert_eq!(own[0].0, npc_level);
     assert!(
         own[0].1 >= base && own[0].1 < before / 2,
         "the cast's time {} ms is not the skill's ({base} and the INT bonus) or not shorter than {before}",
         own[0].1
     );
-    assert_eq!(lv, NPC_LEVEL);
+    assert_eq!(lv, npc_level);
     assert!(
         left <= before && left >= before - ran(&a, c) - 1_500,
         "the shorter cast changed the time: {before} -> {left} ms (retail: max( tmTotal, GetRemain() ))"
