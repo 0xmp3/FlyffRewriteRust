@@ -45,8 +45,8 @@
 //! `social/party/mod.rs` `on_logout`, written from `DPCoreClient.cpp:1040-1095`, not driven by a test); a second
 //! removal re-arming the leaver's three minutes; the cooldown expiry purge (`UpdateDungeonCoolTimeInfo`, every 10th
 //! update: not observable by a player); the boss skills (`MonsterSkill.lua`) and the dungeon monsters' aggro range
-//! (`AIMonster.cpp`); what persists over a server restart (nothing in retail: the core server's memory; the test
-//! server cannot restart on its home); the continents' own rules (`GetContinentIndex` and friends: names, revival).
+//! (`AIMonster.cpp`); what persists over a server restart (nothing in retail: the core server's memory;
+//! `TestServer::restart` can test it); the continents' own rules (`GetContinentIndex` and friends: names, revival).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^instance_dungeons::/)'`.

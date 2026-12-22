@@ -1,5 +1,6 @@
 //! Persistence round trip (test coverage plan, item 17): an actor with a full state leaves and re-joins; everything
-//! comes back as it was.
+//! comes back as it was. Once on the running server, once after the server was stopped and started again on the same
+//! home and database (`TestServer::restart`): the cold load, with nothing left in memory.
 //!
 //! The state: level and exact EXP (`stats::progress`), job, spent stat points, every job skill levelled, the bag
 //! (a stack, a single item, a worn armour piece), gold, a running quest (with its state) and a finished one, an item
@@ -7,7 +8,19 @@
 //! before the leave and after the re-join: the server's character detail, both containers, the actor's own folds
 //! (EXP, skill points). Retail saves all of these (`CDbManager::SavePlayer` / `CUser` serialisation: level, EXP,
 //! stats, GP, skills, inventory, quests, buffs with their remaining time, position, HP / MP / FP); a buff's time does
-//! not run while offline. Not here: the bank (item 11 has its verbs), pets, mail.
+//! not run while offline.
+//!
+//! Since #108 also: the PK value (`/PKParam`), the level of the last death (a real death), the selected honor title, the
+//! marking position (set by a visit to the arena), the mode flags; and every item in full as the client is told it
+//! (`ItemElem`: storage id, serial, flags, upgrade, element, sockets, random option, keep time, ...), with one sword that
+//! has all of them (an admin grant). All but the modes are read from the
+//! `SpawnSelf` of the join.
+//!
+//! A party lives in the core server's memory (`CPartyMng`): it is there after a re-join and gone after a restart.
+//!
+//! Not covered: PK propensity and PK EXP, death EXP, angel EXP and level, fame, flight EXP, the taskbar, the item timers
+//! (`SM_*`), pockets, the honor counters, the return position, attendance, coupons, rest points, the messenger state,
+//! mute, a summoned pet, the bank, mail; a save during the session, a lost connection, a crash without the last save.
 //!
 //! The leave is the actor's immediate one (`KickAccount{GmKick}`) followed by upstream's save barrier
 //! (`flush_blocking`), as the lobby waits before a login.
@@ -20,9 +33,41 @@
 use crate::common;
 
 use common::must;
+use flyff_common::defs::honor::HI_HUNT_MONSTER;
+use flyff_common::defs::item::II_WEA_SWO_LONG;
+use flyff_common::defs::world::WI_WORLD_ARENA;
+use flyff_common::rt::reply_pair;
+use flyff_db::model::ITEM_FLAG_BINDS;
+use flyff_game::admin::actions::grants::{
+    GrantBatch, GrantMode, GrantNow, GrantOutcome, ItemSpec, KeepUntil, RandomOptLine,
+};
+use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, GameInput};
+use flyff_proto::pb;
+use flyff_proto::pb::server_msg::Msg;
+use flyff_rules::consts::{
+    FRESH_MODE, MATCHLESS_MODE, MATCHLESS2_MODE, ONEKILL_MODE, TRANSPARENT_MODE,
+};
 use ours_actor::Actor;
-use ours_actor::systems::{combat, gm, items, party, stats};
+use ours_actor::systems::{combat, friends, gm, items, movement, party, presets, stats, travel};
+use ours_testkit::TestServer;
 use std::collections::BTreeMap;
+
+/// The modes a login changes by itself: `FRESH_MODE` is set anew, and a player below GM level loses the four GM modes
+/// (`WORLDSERVER/DPDatabaseClient.cpp:1019-1022`; `/ok` is one). Actors are players.
+const LOGIN_MODES: u32 =
+    FRESH_MODE | MATCHLESS_MODE | TRANSPARENT_MODE | ONEKILL_MODE | MATCHLESS2_MODE;
+/// The PK value set by `/PKParam`.
+const PK_VALUE: i32 = 7;
+/// What the client is told at a join ([`joined`]).
+#[derive(Debug, PartialEq)]
+struct Joined {
+    pk_value: i32,
+    death_level: i32,
+    honor: i32,
+    marking_world: u32,
+    /// x and z to a tenth of a metre.
+    marking: (i32, i32),
+}
 
 /// Everything compared across the round trip.
 #[derive(Debug, PartialEq)]
@@ -44,9 +89,73 @@ struct Saved {
     gold: i64,
     /// `(item, count, worn, upgrade level)`, sorted.
     items: Vec<(u32, i32, bool, u32)>,
+    /// Every item in full as the client is told it, `(worn, item)` by storage id.
+    elems: Vec<(bool, pb::ItemElem)>,
+    /// Without [`LOGIN_MODES`].
+    mode_flags: u32,
     party: u32,
     /// The pool maxima (not compared: the check that a pool is below its maximum).
     max: [u32; 3],
+}
+
+fn decimetres(v: f32) -> i32 {
+    (v * 10.0).round() as i32
+}
+
+/// The values of [`Joined`] from the `SpawnSelf` of this join.
+fn joined(a: &Actor<'_>) -> Joined {
+    let s = a.log[0..]
+        .iter()
+        .find_map(|e| match &e.msg {
+            Msg::SpawnSelf(s) => Some(s.clone()),
+            _ => None,
+        })
+        .expect("a SpawnSelf at the join");
+    let (p, own) = (s.player.unwrap(), s.self_.unwrap());
+    let at = own.marking_pos.unwrap();
+    Joined {
+        pk_value: p.pk_value,
+        death_level: own.death_level,
+        honor: p.honor,
+        marking_world: own.marking_world,
+        marking: (decimetres(at.x), decimetres(at.z)),
+    }
+}
+
+/// Puts one item built from `spec` into the bag of `a` (upstream's admin grant).
+fn grant(a: &mut Actor<'_>, spec: ItemSpec) {
+    let (reply, rx) = reply_pair();
+    let batch = GrantBatch {
+        request_id: 1,
+        mode: GrantMode::Direct,
+        grants: vec![GrantNow {
+            character: a.character,
+            items: vec![spec],
+            gold: 0,
+        }],
+    };
+    a.host()
+        .game()
+        .send(GameInput::Admin {
+            cmd: AdminCmd::GrantBatch(batch),
+            actor: AdminActor::Console,
+            reply,
+        })
+        .unwrap();
+    for _ in 0..30 {
+        must(a.wait_ticks(1));
+        if let Ok(out) = rx.try_recv() {
+            let AdminOutput::Granted(r) = &out else {
+                panic!("the grant: {out:?}");
+            };
+            assert!(
+                matches!(&r.per_recipient[..], [x] if matches!(x.outcome, GrantOutcome::Delivered { .. })),
+                "the grant: {r:?}"
+            );
+            return;
+        }
+    }
+    panic!("the grant was not answered");
 }
 
 fn saved(a: &mut Actor<'_>) -> (Saved, BTreeMap<u32, u32>) {
@@ -64,6 +173,12 @@ fn saved(a: &mut Actor<'_>) -> (Saved, BTreeMap<u32, u32>) {
         .map(|h| (h.item_id, h.num, h.worn, h.level))
         .collect();
     held.sort_unstable();
+    let mut elems: Vec<(bool, pb::ItemElem)> =
+        [(false, s.inventory.items), (true, s.equipment.items)]
+            .into_iter()
+            .flat_map(|(worn, v)| v.into_iter().map(move |i| (worn, i)))
+            .collect();
+    elems.sort_by_key(|(_, i)| i.obj_id);
     let times = d.buffs.iter().map(|b| (b.buff, b.remaining_ms)).collect();
     (
         Saved {
@@ -78,9 +193,11 @@ fn saved(a: &mut Actor<'_>) -> (Saved, BTreeMap<u32, u32>) {
             buffs: d.buffs.iter().map(|b| (b.buff, b.level)).collect(),
             pools: [d.hp, d.mp, d.fp],
             world: d.world,
-            pos: ((d.x * 10.0).round() as i32, (d.z * 10.0).round() as i32),
+            pos: (decimetres(d.x), decimetres(d.z)),
             gold,
             items: held,
+            elems,
+            mode_flags: d.mode_flags & !LOGIN_MODES,
             party: d.party_id,
             max: [d.hp_max, d.mp_max, d.fp_max],
         },
@@ -88,16 +205,53 @@ fn saved(a: &mut Actor<'_>) -> (Saved, BTreeMap<u32, u32>) {
     )
 }
 
-#[test]
-fn a_full_state_survives_leave_and_rejoin() {
-    let Some(server) = common::start() else {
-        return;
-    };
-    let mut a = must(Actor::spawn(&server, "PersistA"));
-    let mut b = must(Actor::spawn(&server, "PersistB"));
+/// The two actors with A's full state, each step asserted: what must come back, and the buffs' time left.
+fn full_state(server: &TestServer) -> (Actor<'_>, Actor<'_>, Saved, BTreeMap<u32, u32>, Joined) {
+    let mut a = must(Actor::spawn(server, "PersistA"));
+    let mut b = must(Actor::spawn(server, "PersistB"));
 
     // level, job, EXP in the bar, stats spent, skills
     must(gm::line(&mut a, "/lv mercenary 30"));
+    // a death at level 30 (`/lv` leaves the record at 29), before the EXP: the loss comes off an empty bar
+    must(combat::die(&mut a));
+    must(combat::revive_lodestar(&mut a));
+    // five seconds after a death nothing hits and nothing is hit (`m_nDead`): wait them out before the hunt
+    must(a.wait_ticks(5 * 15 + 5));
+    must(gm::line(&mut a, "/heal")); // the revival leaves too little MP for the buff below
+    // the PK value; a title for hunting monsters (no other fact recounts it)
+    must(gm::line(&mut a, &format!("/PKParam {PK_VALUE} 0")));
+    let title = server
+        .handle()
+        .data()
+        .honor
+        .titles
+        .iter()
+        .find(|t| t.large_group == HI_HUNT_MONSTER)
+        .map(|t| (i32::try_from(t.id).unwrap(), t.need))
+        .expect("a hunting title");
+    must(gm::line(
+        &mut a,
+        &format!("/HonorTitleSet {} {}", title.0, title.1),
+    ));
+    must(friends::select_title(&mut a, title.0));
+    // the marking position: going into the arena keeps the place left (`SetMarkingPos`, `DPSrvr.cpp` `OnArenaEnter`); no
+    // Lodelight (`MMI_MARKING`) stands in the world on VS19
+    must(travel::to_npc(&mut a, "MaFl_Ray"));
+    let at = must(movement::position(&mut a));
+    must(a.send(pb::client_envelope::Msg::ArenaEnter(pb::ArenaEnter {})));
+    must(a.wait_ticks(5));
+    assert_eq!(must(a.detail()).world, WI_WORLD_ARENA, "in the arena");
+    must(a.send(pb::client_envelope::Msg::ArenaExit(pb::ArenaExit {})));
+    must(a.wait_ticks(5));
+    assert_eq!(must(a.detail()).world, 1, "out of it");
+    let want = Joined {
+        pk_value: PK_VALUE,
+        death_level: 30,
+        honor: title.0,
+        marking_world: 1,
+        marking: (decimetres(at[0]), decimetres(at[2])),
+    };
+    must(presets::apply(&mut a, "field"));
     must(gm::line(&mut a, "/ok"));
     // a level-121 monster: no level-gap cut (an Aibatt gives a level 30 nothing)
     must(combat::hunt(&mut a, "MI_SKELWOLF", 1));
@@ -106,6 +260,23 @@ fn a_full_state_survives_leave_and_rejoin() {
     // items: a stack, a single item worn, gold
     must(gm::line(&mut a, "/ci II_CHR_POT_DRI_VITALX 7"));
     must(gm::line(&mut a, "/ci II_CHR_FOO_COO_BULLHAMS 3"));
+    // one sword with everything an item can carry
+    let card = must(a.define("II_GEN_MAT_ELE_CANDLEA"));
+    grant(
+        &mut a,
+        ItemSpec {
+            item_id: II_WEA_SWO_LONG,
+            count: 1,
+            upgrade: 3,
+            element: 2,
+            element_level: 4,
+            random_options: vec![RandomOptLine { dst: 1, adj: 5 }],
+            piercing: vec![card, 0],
+            keep_until: KeepUntil::Duration { secs: 86_400 },
+            bound: Some(true),
+            ..ItemSpec::default()
+        },
+    );
     must(gm::line(&mut a, "/gg 123456"));
     must(a.wait_ticks(2));
     // a buff: the Mercenary's Blazing Sword on itself (the starter sword is worn); the Bullhams in the bag is an
@@ -162,18 +333,46 @@ fn a_full_state_survives_leave_and_rejoin() {
     assert_eq!(before.pos, (69710, 33300), "the teleport");
     assert!(!before.buffs.is_empty(), "no buff");
     assert!(before.quests.len() >= 2, "{:?}", before.quests);
+    assert_ne!(
+        before.mode_flags, 0,
+        "a mode that a login keeps (a new character has `EQUIP_DENIAL_MODE`)"
+    );
+    let sword = before
+        .elems
+        .iter()
+        .find(|(_, i)| i.item_id == II_WEA_SWO_LONG)
+        .map(|(_, i)| i.clone())
+        .expect("the granted sword");
+    assert_eq!(
+        (
+            sword.ability_option,
+            sword.item_resist,
+            sword.resist_ability_option,
+            sword.piercing.clone().unwrap().card_item_ids,
+        ),
+        (3, 2, 4, vec![card, 0]),
+        "the sword: upgrade, element, sockets"
+    );
+    assert!(
+        sword.serial != 0
+            && sword.flag & u32::from(ITEM_FLAG_BINDS) != 0
+            && sword.random_opt_item_id != 0
+            && sword.keep_time_at > 0,
+        "the sword: serial, bound, random option, keep time: {sword:?}"
+    );
+    assert_ne!(joined(&a), want, "setup: a new character has none of it");
+    (a, b, before, before_times, want)
+}
 
-    must(a.leave());
-    drop(a);
-    must(b.drain());
-    let mut a = must(Actor::spawn(&server, "PersistA"));
+/// `a` came back as it was.
+fn compare(a: &mut Actor<'_>, before: &Saved, before_times: &BTreeMap<u32, u32>, want: &Joined) {
     assert!(a.rejoined, "not re-joined");
-    must(b.drain());
-    let (after, after_times) = saved(&mut a);
+    let (after, after_times) = saved(a);
     eprintln!("after:  {after:?}");
+    assert_eq!(&joined(a), want, "told at the join");
 
     // the buffs' time left: the same up to the trip's ticks (a buff does not run offline)
-    for (k, t) in &before_times {
+    for (k, t) in before_times {
         let t2 = after_times.get(k).copied().unwrap_or(0);
         assert!(
             t2 <= *t && t - t2 < 5_000,
@@ -195,6 +394,8 @@ fn a_full_state_survives_leave_and_rejoin() {
         ("pos", before.pos != after.pos),
         ("gold", before.gold != after.gold),
         ("items", before.items != after.items),
+        ("items in full", before.elems != after.elems),
+        ("mode flags", before.mode_flags != after.mode_flags),
         ("party", before.party != after.party),
         ("pool maxima", before.max != after.max),
     ]
@@ -206,4 +407,34 @@ fn a_full_state_survives_leave_and_rejoin() {
         diff.is_empty(),
         "changed by the round trip: {diff:?}\nbefore {before:?}\nafter  {after:?}"
     );
+}
+
+#[test]
+fn a_full_state_survives_leave_and_rejoin() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let (mut a, mut b, before, times, want) = full_state(&server);
+    must(a.leave());
+    drop(a);
+    must(b.drain());
+    let mut a = must(Actor::spawn(&server, "PersistA"));
+    must(b.drain());
+    compare(&mut a, &before, &times, &want);
+}
+
+#[test]
+fn a_full_state_survives_a_server_restart() {
+    let Some(mut server) = common::start() else {
+        return;
+    };
+    let (mut a, mut b, mut before, times, want) = full_state(&server);
+    must(a.leave());
+    must(b.leave());
+    drop((a, b));
+    server.restart().unwrap();
+    let mut a = must(Actor::spawn(&server, "PersistA"));
+    // the party was in the old server's memory: gone, so this is another server
+    before.party = 0;
+    compare(&mut a, &before, &times, &want);
 }

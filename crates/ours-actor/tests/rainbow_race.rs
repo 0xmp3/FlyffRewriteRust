@@ -46,7 +46,7 @@
 //! the race's own block).
 //!
 //! Not covered: a GM applying while closed (actors are players), the `/lua` reload, what a server restart keeps (the
-//! test server cannot restart on its home: the applicants, the previous ranking), a race that ends on another day than
+//! applicants, the previous ranking; `TestServer::restart` can test it), a race that ends on another day than
 //! it began, the overflow of the pot (`nPenya < 0`, over 4,000 applicants), an item among the rank prizes (VS19's rows
 //! have none), the client's windows (tier 3).
 //!
