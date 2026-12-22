@@ -113,9 +113,10 @@ pub struct View {
     pub players: Vec<Player>,
     /// The items and penya on the ground around it.
     pub items: Vec<GroundItem>,
-    /// Actions sent and not ended yet.
+    /// Actions taken and not ended yet. Look here before asking again.
     pub pending: Vec<Action>,
-    /// Actions that ended since the brain was last asked. Each action sent ends here exactly once.
+    /// Actions that ended since the brain was last asked. Each action the body takes ends here exactly once, unless the
+    /// bot leaves the world first (see [`Brain`]).
     pub ended: Vec<Ended>,
 }
 
@@ -140,7 +141,8 @@ pub struct Me {
     pub level: u32,
     /// The EXP inside this level.
     pub exp: i64,
-    /// Monsters give it no EXP: the server's `/ExpUpStop` is on.
+    /// The server's `/ExpUpStop` is on for it (the mode bit). That stops the EXP from monsters only on a server with
+    /// `features.exp_stop`, which is off by default: without it the bit is set and the EXP goes on.
     pub exp_stopped: bool,
     /// Its stats, without equipment and buffs.
     pub stats: Stats,
@@ -235,6 +237,12 @@ pub struct GroundItem {
 // ---- what a bot can do ----
 
 /// One thing the brain asks of the body.
+///
+/// - **One at a time:** `Walk`, `Follow`, `PickUp` and `Attack`. A later one takes the place of the pending one, which
+///   ends as [`End::Replaced`]. A swing that has begun may still land after that.
+/// - **Beside them:** `UseItem`, `SpendPoints`, `Revive` and `StopExp` replace nothing and are never replaced.
+/// - **Asked again:** an action equal to a pending one is not taken a second time. It is not sent, replaces nothing and
+///   gets no end of its own; the pending one goes on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     /// Walk in a straight line to a point of the bot's world. Around obstacles: one leg of the route at a time.
@@ -270,21 +278,22 @@ pub enum Action {
     SpendPoints(Stats),
     /// Dead: revive at the lodestar.
     Revive,
-    /// Switch the EXP from monsters off (`true`) or on. The server's `/ExpUpStop` only toggles: the body sends it only
-    /// when [`Me::exp_stopped`] differs.
+    /// Bring [`Me::exp_stopped`] to this value (what it does and when it works: there). The server's `/ExpUpStop` only
+    /// toggles, so the body sends it only when the value differs; else the action is [`End::Done`] at once. While one
+    /// is pending, one for the other value ends as [`End::Refused`] at once: two toggles would cancel each other.
     StopExp(bool),
 }
 
 /// How an action ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// It happened.
+    /// It happened, or it was so already.
     Done,
-    /// The server said no, or it could not be sent (the target is gone).
+    /// The server said no, or the body could not send it (the target is gone, for example).
     Refused,
     /// Nothing came of it in time. The server refuses much without a word.
     TimedOut,
-    /// A later action took its place, such as a second walk during a walk.
+    /// A later action took its place (which ones do: [`Action`]).
     Replaced,
 }
 
@@ -337,6 +346,9 @@ impl Actions {
 ///
 /// Asked once per tick while the bot is in the world. It must return at once: it never waits, sleeps, locks for long
 /// or asks the server. What takes time is a state of its own, looked at again next tick.
+///
+/// A brain lives for one login. When the bot leaves the world, its pending actions are dropped without an end, and the
+/// next login starts with a new brain and nothing pending.
 pub trait Brain: Send {
     /// Looks at the view and says what to do now.
     fn step(&mut self, view: &View) -> Actions;
