@@ -3,7 +3,7 @@
 //! A ground is one kind of monster's spawn areas, joined where they touch. How many bots it holds ([`Ground::room`])
 //! follows from how fast its monsters come back ([`Ground::supply`]).
 
-use super::path::Maps;
+use super::path::{Maps, portals_of};
 use crate::types::{Area, Ground, Place};
 use flyff_common::WorldId;
 use flyff_common::defs::attribute::{
@@ -125,7 +125,7 @@ fn add(counts: &mut Vec<u32>, i: usize) {
 
 impl Grounds {
     /// Builds the grounds of every loaded world. Left out: bosses, guards, flying monsters, monsters that cannot be
-    /// killed, collectors' prey, lone quest monsters, spawns in a town, and grounds nobody can walk to.
+    /// killed, collectors' prey, lone quest monsters, spawns in a town or at a portal, and grounds nobody can walk to.
     pub fn build(data: &GameData, maps: &Maps, rates: SpawnRates) -> Self {
         let borders = Continents::from_registry(&data.worlds);
         let mut list = Vec::new();
@@ -211,19 +211,21 @@ fn of_world(
     world: WorldId,
     rates: SpawnRates,
 ) -> Vec<Ground> {
-    let towns: Vec<Area> = folder
+    let mut off_limits: Vec<Area> = folder
         .regions
         .iter()
         .filter(|r| r.attribute & RA_TOWN != 0)
         .map(|r| area_of(world, r.rect))
         .collect();
-    let in_town = |a: &Area| towns.iter().any(|t| gap(t, a) == 0.0);
+    // a monster beside a portal draws the bot into it
+    off_limits.extend(portals_of(folder, world));
+    let off_limits = |a: &Area| off_limits.iter().any(|t| gap(t, a) == 0.0);
     let joins = |a: &Area, b: &Area| {
         let both = union(a, b);
         gap(a, b) <= JOIN_M
             && both.x2 - both.x1 <= MAX_SIDE_M
             && both.z2 - both.z1 <= MAX_SIDE_M
-            && !in_town(&both)
+            && !off_limits(&both)
     };
     // the data's monsters of each ground are counted beside it
     let mut grounds: Vec<(Ground, i32)> = Vec::new();
@@ -233,7 +235,7 @@ fn of_world(
         };
         let count = effective_mover_count(line.max_count, prey, rates.increased_spawn);
         let area = area_of(world, line.rect);
-        if count <= 0 || in_town(&area) {
+        if count <= 0 || off_limits(&area) {
             continue;
         }
         let mut new = Ground {
@@ -314,7 +316,7 @@ fn room(supply: f32) -> u32 {
     ((supply / KILLS_PER_BOT).round() as u32).min(MAX_ROOM)
 }
 
-fn area_of(world: WorldId, [a, b, c, d]: [i32; 4]) -> Area {
+pub(super) fn area_of(world: WorldId, [a, b, c, d]: [i32; 4]) -> Area {
     Area {
         world,
         x1: a.min(c) as f32,

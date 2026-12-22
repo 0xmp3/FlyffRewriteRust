@@ -10,12 +10,17 @@
 //! A long way round takes a while to find. [`Maps::route`] does it in one go; whoever must not stop for it uses
 //! [`Maps::search`] and looks at a few cells a tick.
 //!
+//! Portals count as closed ground: whoever steps into one is in another world.
+//!
 //! What it does not know: doors and other controls (they are the running world's, not the map's), and two floors above
 //! each other in one search: a cell has the height it was first reached at.
 
+use super::grounds::area_of;
 use crate::types::{Area, Place};
 use flyff_assets::build::collision::CollisionSet;
 use flyff_common::WorldId;
+use flyff_data::GameData;
+use flyff_data::worlds::WorldFolderData;
 use flyff_sim::CollisionWorld;
 use flyff_sim::collision::{DynamicColliders, QueryCtx};
 use flyff_sim::num::Vec3;
@@ -60,14 +65,27 @@ pub enum NoRoute {
     GaveUp,
 }
 
-/// The collision maps of the running server (`ServerHandle::derived().collision`). Cheap to clone.
+/// The collision maps of the running server and its portals. Cheap to clone.
 #[derive(Clone, Debug, Default)]
-pub struct Maps(Option<Arc<CollisionSet>>);
+pub struct Maps {
+    collision: Option<Arc<CollisionSet>>,
+    portals: Arc<Vec<Area>>,
+}
 
 impl Maps {
-    /// The maps of a server. `None`: no maps, and no routes.
-    pub fn new(set: Option<Arc<CollisionSet>>) -> Self {
-        Self(set)
+    /// The maps of a server (`ServerHandle::derived().collision`) and the portals of its data. `None`: no maps, and no
+    /// routes.
+    pub fn new(collision: Option<Arc<CollisionSet>>, data: &GameData) -> Self {
+        let mut portals = Vec::new();
+        for folder in data.worlds.folders.values() {
+            for world in &folder.world_ids {
+                portals.extend(portals_of(folder, WorldId(*world)));
+            }
+        }
+        Self {
+            collision,
+            portals: Arc::new(portals),
+        }
     }
 
     /// The legs of a route from `from` (at height `y`) to `to`: where to walk in a straight line, one after the other,
@@ -124,13 +142,24 @@ impl Maps {
     }
 
     fn of(&self, p: Place) -> Option<Map> {
-        let world = self.0.as_ref()?.world(p.world.0)?;
+        let world = self.collision.as_ref()?.world(p.world.0)?;
+        let portals = self.portals.iter().filter(|a| a.world == p.world);
         Some(Map {
             world: Arc::clone(world),
+            portals: portals.copied().collect(),
             ctrls: DynamicColliders::new(),
             body: WIDE,
         })
     }
+}
+
+/// The portals of a folder's world: regions that lead to another world.
+pub(super) fn portals_of(
+    folder: &WorldFolderData,
+    world: WorldId,
+) -> impl Iterator<Item = Area> + '_ {
+    let portals = folder.regions.iter().filter(|r| r.tele_world != 0);
+    portals.map(move |r| area_of(world, r.rect))
 }
 
 /// A cell of the grid, counted from the point the search started at.
@@ -188,6 +217,8 @@ impl Eq for Next {}
 /// One world's map.
 struct Map {
     world: Arc<CollisionWorld>,
+    /// Its portals.
+    portals: Vec<Area>,
     /// None: the maps know no controls.
     ctrls: DynamicColliders,
     /// Half the width to keep free: [`WIDE`] or [`SLIM`].
@@ -211,6 +242,26 @@ impl Map {
         matches!(self.world.height_attr(x, z), HATTR_NONE | HATTR_NOFLY)
     }
 
+    /// Whether the line from `a` to `(x, z)` comes nearer to a portal than `room`. The whole line counts, not its ends: a
+    /// walker slides past the corner of blocked ground, but the corner of a portal takes it away.
+    fn meets_portal(&self, a: Vec3, x: f32, z: f32, room: f32) -> bool {
+        self.portals.iter().any(|p| {
+            // the part of the line (0 to 1) that lies between the portal's edges, along x and along z
+            let within = |from: f32, to: f32, low: f32, high: f32| {
+                let (low, high) = (low - room, high + room);
+                if from == to {
+                    let inside = low <= from && from <= high;
+                    return if inside { (0.0, 1.0) } else { (1.0, 0.0) };
+                }
+                let (s, t) = ((low - from) / (to - from), (high - from) / (to - from));
+                (s.min(t).max(0.0), s.max(t).min(1.0))
+            };
+            let along_x = within(a.x, x, p.x1, p.x2);
+            let along_z = within(a.z, z, p.z1, p.z2);
+            along_x.0.max(along_z.0) <= along_x.1.min(along_z.1)
+        })
+    }
+
     /// [`Map::walkable`] with some room around: a walker does not keep to its line to the centimetre.
     fn roomy(&self, x: f32, z: f32) -> bool {
         let r = self.body * 0.75;
@@ -224,7 +275,8 @@ impl Map {
     /// `bare`: only the walker's own line counts, nothing beside it, behind `a` or beyond the end. For the steps from and to
     /// a point right beside a wall.
     fn step(&self, a: Vec3, x: f32, z: f32, bare: bool) -> Option<f32> {
-        if !self.walkable(x, z) {
+        let body = if bare { 0.0 } else { self.body };
+        if !self.walkable(x, z) || self.meets_portal(a, x, z, body) {
             return None;
         }
         let (y, stays) = self.landing(x, z, a.y);
@@ -239,7 +291,6 @@ impl Map {
         }
         let dir = Vec3::new(dx / len, 0.0, dz / len);
         let back = Vec3::new(-dir.x, 0.0, -dir.z);
-        let body = if bare { 0.0 } else { self.body };
         let reach = body + len + body;
         // the middle and both sides of the body; both ways, as an object's faces are seen from their front only
         for side in [0.0, body, -body] {

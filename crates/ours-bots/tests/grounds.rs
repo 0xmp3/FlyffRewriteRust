@@ -43,7 +43,8 @@ fn must<T>(r: Result<T, Failure>) -> T {
 }
 
 fn maps(server: &TestServer) -> Maps {
-    Maps::new(server.handle().derived().collision.clone())
+    let handle = server.handle();
+    Maps::new(handle.derived().collision.clone(), &handle.data())
 }
 
 fn grounds(server: &TestServer) -> Grounds {
@@ -188,30 +189,38 @@ fn flaris_has_grounds_for_levels_1_to_14() {
 }
 
 #[test]
-fn no_ground_covers_a_town() {
+fn no_ground_covers_a_town_or_a_portal() {
     let Some(server) = common::start() else {
         return;
     };
     let data = server.handle().data();
     let grounds = grounds(&server);
-    let mut towns = 0;
+    let (mut towns, mut portals) = (0, 0);
     for folder in data.worlds.folders.values() {
-        for r in folder.regions.iter().filter(|r| r.attribute & RA_TOWN != 0) {
-            towns += 1;
+        for r in &folder.regions {
+            let (town, portal) = (r.attribute & RA_TOWN != 0, r.tele_world != 0);
+            if !town && !portal {
+                continue;
+            }
+            towns += u32::from(town);
+            portals += u32::from(portal);
             let [x1, z1, x2, z2] = r.rect.map(|v| v as f32);
             for g in grounds.list() {
                 let a = &g.area;
                 let apart = a.x2 < x1 || x2 < a.x1 || a.z2 < z1 || z2 < a.z1;
                 assert!(
                     apart || !folder.world_ids.contains(&a.world.0),
-                    "{} covers the town {:?}: {a:?}",
+                    "{} covers the town or portal {:?}: {a:?}",
                     g.name,
                     r.rect
                 );
             }
         }
     }
-    assert!(towns >= 3, "only {towns} town regions: nothing was checked");
+    assert!(
+        towns >= 3 && portals >= 7,
+        "only {towns} town regions and {portals} portals: nothing was checked"
+    );
     assert!(
         grounds.list().iter().all(|g| !inside(&g.area, lodestar())),
         "a ground at the lodestar"
@@ -543,6 +552,67 @@ fn a_route_leads_around_a_fence() {
     let legs = maps.route(from, y, goal).expect("a way round");
     assert!(length(from, &legs) > 20.0, "through the wall: {legs:?}");
     walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
+}
+
+/// Across each of Madrigal's portals from 8 sides, 15 m before it to 15 m behind it: the route goes round, and a walker on
+/// it stays in Madrigal. (Most portals fill the mouth of a cave: there is no way round those.)
+#[test]
+fn a_route_leads_around_a_portal() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let data = server.handle().data();
+    let collision = server.handle().derived().collision.clone();
+    let maps = maps(&server);
+    // no data, no portals
+    let blind = Maps::new(collision.clone(), &GameData::default());
+    let madrigal = collision.expect("the maps");
+    let madrigal = madrigal.world(1).expect("Madrigal");
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let (mut through, mut around) = (0, 0);
+    for r in &data.worlds.folders["wdmadrigal"].regions {
+        if r.tele_world == 0 {
+            continue;
+        }
+        let [x1, z1, x2, z2] = r.rect.map(|v| v as f32);
+        let crosses = |from: Place, legs: &[Place]| {
+            let mut last = from;
+            legs.iter().any(|leg| {
+                let (a, b) = (last, *leg);
+                last = b;
+                (0..=100).any(|i| {
+                    let k = i as f32 / 100.0;
+                    let (x, z) = (a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k);
+                    x1 <= x && x <= x2 && z1 <= z && z <= z2
+                })
+            })
+        };
+        let (mx, mz) = ((x1 + x2) * 0.5, (z1 + z2) * 0.5);
+        for k in 0..8 {
+            let (dz, dx) = (k as f32 / 8.0 * std::f32::consts::TAU).sin_cos();
+            let from = at(mx + dx * 15.0, mz + dz * 15.0);
+            let goal = at(mx - dx * 15.0, mz - dz * 15.0);
+            let y = madrigal.land_height(from.x, from.z);
+            if !blind.route(from, y, goal).is_ok_and(|l| crosses(from, &l)) {
+                continue;
+            }
+            through += 1;
+            let Ok(legs) = maps.route(from, y, goal) else {
+                continue;
+            };
+            assert!(!crosses(from, &legs), "into {:?}: {legs:?}", r.rect);
+            around += 1;
+            put(&mut a, from.x, from.z);
+            walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
+            let me = a.obj_id;
+            assert_eq!(must(a.inspect_object(me)).world, 1, "around {:?}", r.rect);
+        }
+    }
+    println!("{through} ways through a portal, {around} around it");
+    assert!(
+        through >= 5 && around >= 2,
+        "{through} and {around}: nothing was checked"
+    );
 }
 
 /// Up onto the plateau north of the Lawolfs: straight on is a slope of 60 m over 30 m, too steep to climb.
