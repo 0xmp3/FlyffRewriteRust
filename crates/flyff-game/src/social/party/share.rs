@@ -4,8 +4,8 @@
 //! The pickup of an item runs inside the world phase, where only the object store is reachable. The queries
 //! therefore exist in two forms: over the services (`members_in_range`, `loot_cursor`, ...) for handlers and tests,
 //! and over the picker's [`PartyLink`] (`link_members_in_range`, `link_write_cursor`) for the pickup code. Both
-//! count the same members: the online ones in the picker's world and layer with a squared 3-D distance of at most
-//! `range²` (the legacy `IsValidArea`), in party order, the picker included.
+//! count the same members: the online ones in the picker's world and layer with a squared 3-D distance strictly below
+//! `range²` (the legacy `IsValidArea`, `Mover.cpp:6029`), in party order, the picker included.
 
 use super::link::{PartyLink, write_cursor};
 use super::model::ItemShareMode;
@@ -22,7 +22,7 @@ pub const SHARE_RANGE: f32 = 32.0;
 pub type InRange = SmallVec<[(CharacterId, ObjId); 8]>;
 
 /// The online members among `members` that stand in the world and layer of `picker` within `range_m` of it
-/// (3-D, `d² <= range²`), in the given order. The picker counts when it passes (it always does).
+/// (3-D, `d² < range²`), in the given order. The picker counts when it passes (it always does).
 pub fn in_range_of(
     store: &ObjectStore,
     members: impl IntoIterator<Item = (CharacterId, Option<ObjId>)>,
@@ -41,7 +41,7 @@ pub fn in_range_of(
                 !m.deleted
                     && m.world == pc.world
                     && m.layer == pc.layer
-                    && (m.pos - pc.pos).length_squared() <= r2
+                    && (m.pos - pc.pos).length_squared() < r2
             })
         })
         .collect()
@@ -63,7 +63,7 @@ pub fn link_members_in_range(
 }
 
 /// `members_in_range(g, party, picker, range)` (21 §4.7): the online members of `party` in the picker's world and
-/// layer within `range_m` (inclusive), in party order, the picker included.
+/// layer within `range_m` (exclusive), in party order, the picker included.
 pub fn members_in_range(
     svc: &Services,
     worlds: &Worlds,

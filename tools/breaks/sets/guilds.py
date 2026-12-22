@@ -72,6 +72,13 @@ SETS = {
         ("contribution kept on a take", G + "social/guild/bank/handlers.rs",
          "            mm.give_gold = mm.give_gold.saturating_sub(n);", "            mm.give_gold = mm.give_gold.saturating_sub(0);"),
     ]),
+    "guild_kill": ("guilds", "kills_give_no_contribution", [
+        # the default sits in a table (config/tables.rs `guild_kill_contri`), outside any function: broken where it is read
+        ("25 a kill by default (VS22)", G + "social/guild/contribution.rs",
+         "    let amount = ctx.cfg.rules.gameplay.guild_kill_contri;", "    let amount = ctx.cfg.rules.gameplay.guild_kill_contri.max(25);"),
+        ("a set value is ignored", G + "social/guild/contribution.rs",
+         "    let amount = ctx.cfg.rules.gameplay.guild_kill_contri;", "    let amount = ctx.cfg.rules.gameplay.guild_kill_contri.min(0);"),
+    ]),
     "guild_house": ("guilds", "guild_house", [
         ("level 2 buys", G + "event/guild_house/mod.rs", "pub const BUY_MIN_LEVEL: i32 = 3;",
          "pub const BUY_MIN_LEVEL: i32 = 2;"),

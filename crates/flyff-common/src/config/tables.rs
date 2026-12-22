@@ -139,7 +139,7 @@ config_tables! {
         min_name_letters: u32 = 4; Startup Both client -; "ServerCommon.h:156"; "23-gm-admin-chat/12-lobby-accounts-sessions"; None; "name length minimum (VR-070)";
         max_name_letters: u32 = 16; Startup Both client -; "ServerCommon.h:157"; "23-gm-admin-chat/12-lobby-accounts-sessions"; None; "name length maximum";
         enchant_time_s: u32 = 1; Startup Both client -; "ServerCommon.h:158 ENCHANT_TIME"; "45-client-game-screens"; None; "client wait before an upgrade is sent (cosmetic)";
-        guild_kill_contri: u32 = 25; Startup Server - -; "ServerCommon.h:160"; "21-social-systems"; None; "guild contribution (PXP) per kill by a member";
+        guild_kill_contri: u32 = 0; Startup Server - -; "ServerCommon.h:160"; "21-social-systems"; None; "guild contribution (PXP) per kill by a member (0 = off = retail V15: VS19 has no such rule; the VS22 repack's ServerCommon.h sets 25)";
         couple_rate: u32 = 200; Startup Both client -; "ServerCommon.h:161 __COUPLE_RATE"; "21-social-systems"; None; "divisor of every couple-level EXP requirement";
         guild_rate: u32 = 1; Startup Both client -; "ServerCommon.h:162 __GUILD_RATE"; "21-social-systems"; None; "divisor of every guild-level PXP requirement (1 = retail V15: VS19 has no __GUILD_RATE; the VS22 repack's ServerCommon.h sets 200)";
         pet_base_exp: f32 = 50.0; Startup Server - -; "ServerCommon.h:163"; "19-items-and-economy"; None; "base pet EXP per kill (features.sys_petleveling_mobkill)";

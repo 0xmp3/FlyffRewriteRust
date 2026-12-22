@@ -1694,6 +1694,7 @@ dependencies = [
  "flyff-common",
  "flyff-data",
  "flyff-db",
+ "flyff-formats",
  "flyff-game",
  "flyff-proto",
  "flyff-rules",

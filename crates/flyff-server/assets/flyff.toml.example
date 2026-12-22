@@ -634,9 +634,10 @@
 ## client wait before an upgrade is sent (cosmetic)
 ## Legacy: ServerCommon.h:158 ENCHANT_TIME. Owner: doc 45. Restart required.
 # enchant_time_s = 1
-## guild contribution (PXP) per kill by a member
+## guild contribution (PXP) per kill by a member (0 = off = retail V15: VS19 has no such rule; the
+## VS22 repack's ServerCommon.h sets 25)
 ## Legacy: ServerCommon.h:160. Owner: doc 21. Restart required.
-# guild_kill_contri = 25
+# guild_kill_contri = 0
 ## divisor of every couple-level EXP requirement
 ## Legacy: ServerCommon.h:161 __COUPLE_RATE. Owner: doc 21. Restart required.
 # couple_rate = 200
