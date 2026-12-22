@@ -45,7 +45,9 @@
 //!
 //! **Two deviations from retail, kept on purpose** (the maintainer, 2026-12-22, #116):
 //! - One protection or smelting scroll covers ONE attempt, in the normal and the ultimate refine. Retail's `HasBuff` still
-//!   sees a removed buff until the next buff pass, so quick attempts shared a scroll (an exploit).
+//!   sees a removed buff until the next buff pass, so quick attempts shared a scroll (an exploit). Until that pass (up to
+//!   16 ticks) a NEW scroll of the kind is refused and kept (`TID_GAME_LIMITED_USE`, `buffitems/exclusive.rs` `has_item`
+//!   still counts the used buff): an attempt made in that second is unprotected. Not tested here.
 //! - A general weapon changed to an ultimate with `+N` gets `N - 5` gem slots (`trans_weapon`); retail's `CreateItem`
 //!   copies the item and gives none. Not tested here.
 //!
@@ -54,12 +56,22 @@
 //! retail) only in the tests with a wire statistic or quick attempts. The ultimate refine past +5 runs on certain odds (an
 //! overrides folder, [`CERTAIN`]): retail's 0.9 % and 0.7 % are checked as a table only.
 //!
-//! Not covered: the unprotected piercing failure (destroys), an unprotected failure of the general -> unique ->
-//! ultimate change, a SUCCESSFUL general -> unique change (2 %: only its failure branch is reached), the accessory
-//! and collector refines, the safe element / piercing paths, the item-transy and level-down scrolls, `SMELPROT2`,
-//! which blessing and awakening options a part can get, an awakening under protection; the +1 of the roll
-//! (`(p + 1) / 10000`) is below what the statistics can see. The legacy refine's unprotected destruction is
-//! `tests/upgrade.rs`'s.
+//! Not covered (all of #115's remaining points; pick one up when a change touches it):
+//! - **Refine:** the +1 of the roll (`(p + 1) / 10000`) is below what the statistics can see, and only the safe path at
+//!   +3 is measured; the "+7 protected" case proves nothing when its roll succeeds; the unprotected destruction is
+//!   `tests/upgrade.rs`'s; `SMELPROT2`.
+//! - **Safe requests:** accessory (`SMELPROT4`), piercing size (`PIEPROT`), element (`SMELTING2`); how often the safe
+//!   ultimate refine succeeds (only that its table row is 10 % or more).
+//! - **Accessory and collector refines**, and their loaded tables against the files.
+//! - **Element:** the legacy `SMELTING2` and `SUPERSMELTING` buffs, a protected failure, a failure below +3 (both keep
+//!   the item), a card of the wrong level (`WRONGUPLEVEL`), the roll's `>` compare (only odds of 100 % and 2.5 % are
+//!   rolled).
+//! - **Piercing size:** an unprotected failure (destroys).
+//! - **Weapon change:** a SUCCESSFUL general -> unique (2 %: only its failure branch is reached), an unprotected failure
+//!   of the unique -> ultimate one, `dwReferTarget2`, its use of `SMELPROT3`, that the refused unique +3 uses nothing.
+//! - **Gems:** a failed `MakeGem`, a full bag for `MakeItem` / `MakeGem`, a mixed group in `MakeItem`, a worn weapon.
+//! - **Blessing / awakening:** other parts than a cloak and a sword, the options a part can get, the protected awakening
+//!   and its cancel, `BLESSEDNESS02`, the level-down and item-transy scrolls.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^upgrade_full::/)'`.
@@ -1307,10 +1319,10 @@ const CERTAIN: &[(&str, &str, &str)] = &[
 ];
 
 /// A server on retail's data with [`CERTAIN`] in an overrides folder and no pause between upgrades.
-fn start_certain() -> Option<ours_testkit::TestServer> {
+fn start_certain(tag: &str) -> Option<ours_testkit::TestServer> {
     // no game data: skip (or fail) before reading any Resource file
     ours_testkit::needs_resource_vs19()?;
-    let dir = std::env::temp_dir().join(format!("ours-upgrade-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ours-upgrade-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let from = PathBuf::from(std::env::var("FLYFF_RESOURCE_VS19").unwrap());
     let mut files: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
@@ -1339,7 +1351,7 @@ fn start_certain() -> Option<ours_testkit::TestServer> {
 /// destroys the weapon.
 #[test]
 fn ultimate_refine_opens_slots_and_destroys() {
-    let Some(server) = start_certain() else {
+    let Some(server) = start_certain("slots") else {
         return;
     };
     let mut a = spawn(&server, "UpgSlots");
@@ -1376,7 +1388,7 @@ fn ultimate_refine_opens_slots_and_destroys() {
 /// buff: the first failure keeps the weapon, the second destroys it. The normal and the ultimate refine.
 #[test]
 fn one_scroll_covers_one_quick_attempt() {
-    let Some(server) = start_certain() else {
+    let Some(server) = start_certain("quick") else {
         return;
     };
     let mut a = spawn(&server, "UpgQuick");
