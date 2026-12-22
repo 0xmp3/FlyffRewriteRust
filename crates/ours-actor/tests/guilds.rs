@@ -16,17 +16,36 @@
 //!   PF_INVITATION )` -> `TID_GAME_GUILDINVAITNOTWARR`; else the target gets the invite and the inviter
 //!   `TID_GAME_COMACCEPTKINGPIN`. Accepting (`CDPCacheSrvr::OnAddGuildMember`, `CORESERVER/DPCacheSrvr.cpp:1245`):
 //!   `tCurrent < pPlayer->m_tGuildMember` -> `TID_GAME_GUILDNOTINCLUDE` to both; else a `GUD_ROOKIE`.
+//! - **`IsPartyGuild`** (`_Common/ScriptLib.cpp:738`): 1 for a party member in a guild, 2 for one whose `m_tGuildMember`
+//!   is still ahead, 1 for one who is offline; Helena creates only at 0, so a party without such a member is served.
 //! - **Authority** (`OnGuildAuthority`, `:1527`): the master writes `m_adwPower[5]`.
+//! - **Powers** (`CGuild::IsCmdCap`, `_Common/guild.h:330`: `m_adwPower[ nMemberLv ] & dwPower`): `PF_MEMBERLEVEL`
+//!   for ranks, `PF_LEVEL` for classes (`OnGuildClass`, `DPCacheSrvr.cpp:1640`), both else
+//!   `TID_GAME_GUILDAPPNOTWARRANT`; `PF_INVITATION`; `PF_PENYA` and `PF_ITEM` at the bank (`IsGetPenya` / `IsGetItem`,
+//!   else silent). Each bit opens its own action only, for the rank that holds it.
 //! - **Ranks** (`OnGuildMemberLv`, `:1441`): `pMember1->m_nMemberLv >= nMemberLv` -> `TID_GAME_GUILDWARRANTREGOVER`;
 //!   `!IsCmdCap( pMember1->m_nMemberLv, PF_MEMBERLEVEL )` -> `TID_GAME_GUILDAPPNOTWARRANT`; else the rank is set.
 //! - **Leaving / kicks** (`OnRemoveGuildMember`, `:1357`): another member's id by a non-master ->
 //!   `TID_GAME_COMLEAVENOKINGPIN`; the master's own id -> `TID_GAME_COMLEAVEKINGPIN`; else removed, and the removed
 //!   player's `m_tGuildMember = now + CTimeSpan( 2, 0, 0, 0 )` (two days before any guild takes him).
+//! - **A new master** (`OnChgMaster`, `:1719`): `!pPlayer2` (offline) or himself -> nothing; one of the two not in the
+//!   guild -> `TID_GAME_COMLEAVENOCOM`; only the master's request counts (silent otherwise). The old master becomes
+//!   `GUD_ROOKIE`, the new one `GUD_MASTER`, both `m_nClass = 0`; every online member is told (`SendChgMaster`).
+//!   Not reproduced: with `TID_GAME_COMLEAVENOCOM` retail also sets the asker's own `m_idGuild` to 0 (`:1741`), so after
+//!   naming an online outsider a master's next request finds no guild either. Here he keeps his guild; the test asks for
+//!   the outsider last, so nothing after it rests on the difference.
+//! - **Dissolving** (`OnDestroyGuild`, `:1185`): no guild -> `TID_GAME_COMNOHAVECOM`, not the master ->
+//!   `TID_GAME_COMDELNOTKINGPIN`; else the guild is removed and every member waits two days. The online ones are set
+//!   there (`:1229`), the offline ones by the database: `Database/1. Database.sql`, procedure `GUILD_STR`, `D1` sets
+//!   `m_tGuildMember` to now + 2 days for every row of `GUILD_MEMBER_TBL` (`D2` for one removed member). Everybody
+//!   online hears it (`g_UserMng.AddDestroyGuild`, `DPCoreClient.cpp:1755`).
 //! - **Contributions** (`CDPSrvr::OnGuildContribution`, `DPSrvr.cpp:1808`): `nGold > 0`: more than held ->
 //!   `TID_GAME_GUILDNOTENGGOLD`; else every usable `IK3_GEM` stack in the bag goes, worth `(dwItemLV + 1) / 2 *
 //!   m_nItemNum` points. `CGuild::AddContribution` (`_Common/guild.cpp:582`): when the pool reaches BOTH the next
 //!   level's points and penya (`expTable.inc` `expCompanyTest`), both are taken off and the level rises (an `if`:
-//!   one level per contribution). VS19 has no `__GUILD_RATE` (VS22's `ServerCommon.h:162` adds a divisor 200):
+//!   one level per contribution, whichever of the two pools it fed). Every online member of a NAMED guild hears the
+//!   numbers after it (`OnGuildContributionACK`, `DPCoreClient.cpp:2260`; the core sends nothing for a guild without a
+//!   name, `DPCoreSrvr.cpp:1925`). VS19 has no `__GUILD_RATE` (VS22's `ServerCommon.h:162` adds a divisor 200):
 //!   upstream's `gameplay.guild_rate` defaults to 1 since 2026-12-18 (B104; it was VS22's 200): the test runs the
 //!   default.
 //! - **No contribution for a kill**: `CDPSrvr::OnGuildContribution` is the only source of points (through
@@ -53,10 +72,18 @@
 //! through what `#init` offers, as the client would).
 //!
 //! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD` (the guild quest itself is the quest sweep's), `/gg`, `/ci`
-//! (gems, furniture, the scroll), `Actor::skip` (the two days, the upkeep). Not covered: guild war, the siege
-//! (Guild Combat: its own event flow, with item 28), guild quests (`QUEST_WARMON_*` needs `IsWormonServer`), rank
-//! caps (5 / 10 / 20), the member cap by level, nicknames, logo / cloak, the notice, votes, salaries, the bank
-//! log, a full guild bank, the rest points, the `INSTALL_KIND` / `FUR_INSTALL_LEVEL` refusals, furniture expiry.
+//! (gems, furniture, the scroll), `Actor::skip` (the two days, the upkeep). Not covered:
+//! - the errors of the first naming (a taken or bad name, a non-master, a second name), the logo, cloaks (also their
+//!   removal when a guild ends), the notice, votes, salaries, nicknames;
+//! - the caps: members by guild level, 5 / 10 / 20 per rank;
+//! - the guild bank's refusals by item (quest, bound, worn, a full bank) and its log;
+//! - the deletion of a member's or master's character;
+//! - persistence: guilds, members, a new master and the cooldown over a server restart;
+//! - that a contribution to a guild without a name is told to nobody;
+//! - guild war and the locks it sets (`guild_war.rs`), the siege, guild quests (`QUEST_WARMON_*` needs
+//!   `IsWormonServer`);
+//! - in the guild house: the power bits 0x20 and 0x40 one by one, dissolving a guild with a house, the rest points, the
+//!   `INSTALL_KIND` / `FUR_INSTALL_LEVEL` refusals, furniture expiry (#94).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^guilds::/)'`.
@@ -78,7 +105,11 @@ use ours_actor::systems::{combat, guild, items, npc, party, presets, travel};
 /// Ticks in one day (15 a second).
 const DAY_TICKS: u64 = 15 * 86_400;
 /// `PF_*` (`_Common/guild.h:38-45`).
+const PF_MEMBERLEVEL: u32 = 0x01;
+const PF_LEVEL: u32 = 0x02;
 const PF_INVITATION: u32 = 0x04;
+const PF_PENYA: u32 = 0x08;
+const PF_ITEM: u32 = 0x10;
 /// `GUILDHOUSE_PCKTTYPE_*` (`_Common/GuildHouse.h`).
 const GH_SETUP: i32 = 2;
 const GH_REMOVE: i32 = 3;
@@ -289,6 +320,88 @@ fn helena_create(leader: &mut Actor<'_>, lines: &[String]) -> (Vec<String>, Vec<
     (init, says(leader, mark))
 }
 
+/// The guild's name set by its master, asserted.
+fn name_guild(master: &mut Actor<'_>, g: GuildId, name: &str) {
+    must(guild::set_name(master, name));
+    let row = detail(master, g).row;
+    assert!(row.named && row.name == name, "named: {:?}", row.name);
+}
+
+/// The guild's level, penya and points.
+fn pools(a: &mut Actor<'_>, g: GuildId) -> (u8, u32, u32) {
+    let row = detail(a, g).row;
+    (row.level, row.gold, row.pxp)
+}
+
+/// The contributions `a` was told of since `mark`.
+fn told_contributions(a: &mut Actor<'_>, mark: usize) -> Vec<pb::GuildContributionNtf> {
+    must(a.drain());
+    a.log[mark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::GuildContributionNtf(n) => Some(*n),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Opens the guild bank window of `a`, asserted.
+fn open_bank(a: &mut Actor<'_>) {
+    let mark = a.log.len();
+    must(guild::bank_open(a));
+    assert!(
+        a.log[mark..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::GuildBankWndNtf(_))),
+        "setup: {}'s guild bank window open",
+        a.name
+    );
+}
+
+/// `a` puts `n` of its held item into the guild bank: the item's id there.
+fn bank_item(a: &mut Actor<'_>, held: u32, n: u32) -> u32 {
+    let mark = a.log.len();
+    must(guild::bank_put(a, held, n));
+    a.log[mark..]
+        .iter()
+        .find_map(|e| match &e.msg {
+            Msg::PutItemGuildBankNtf(n) => n.item.as_ref().map(|i| i.obj_id),
+            _ => None,
+        })
+        .expect("PutItemGuildBankNtf")
+}
+
+/// How many of the bank's item `bank_id` there are.
+fn banked(d: &GuildDetail, bank_id: u32) -> i32 {
+    d.bank
+        .items
+        .iter()
+        .filter(|i| i.obj_id == bank_id)
+        .map(|i| i.num)
+        .sum()
+}
+
+/// `inviter` invites `who`, who accepts: whether he is in the guild after. A refusal must be the rejoin cooldown's,
+/// told to both.
+fn try_join(inviter: &mut Actor<'_>, who: &mut Actor<'_>) -> bool {
+    let notinclude = tid(inviter, "TID_GAME_GUILDNOTINCLUDE");
+    let mark = who.log.len();
+    let imark = inviter.log.len();
+    must(guild::invite(inviter, who.obj_id));
+    assert!(invited(who, mark, inviter), "the invite itself is allowed");
+    must(guild::accept(who, inviter.character.0));
+    must(inviter.drain());
+    let joined = guild_of(inviter, who.character.0).is_some();
+    if !joined {
+        assert!(tids(who, mark).contains(&notinclude), "{} told", who.name);
+        assert!(
+            tids(inviter, imark).contains(&notinclude),
+            "the inviter told"
+        );
+    }
+    joined
+}
+
 /// Whether an NPC answered `a` with at least one dialog op since `mark`.
 fn answered(a: &Actor<'_>, mark: usize) -> bool {
     a.log[mark..]
@@ -327,8 +440,9 @@ fn create_invite_ranks_leave() {
     let mut dee = must(Actor::spawn(&server, "Dee"));
     let mut eve = must(Actor::spawn(&server, "Eve"));
     let mut fay = must(Actor::spawn(&server, "Fay"));
+    let mut gil = must(Actor::spawn(&server, "Gil"));
     for a in [
-        &mut leo, &mut ann, &mut bob, &mut cid, &mut dee, &mut eve, &mut fay,
+        &mut leo, &mut ann, &mut bob, &mut cid, &mut dee, &mut eve, &mut fay, &mut gil,
     ] {
         must(presets::apply(a, "merc30"));
     }
@@ -391,13 +505,7 @@ fn create_invite_ranks_leave() {
         [0xFF, 0, 0, 0, 0],
         "m_adwPower[ GUD_MASTER ] = 0xFF"
     );
-    must(guild::set_name(&mut leo, "Ravens"));
-    let d = detail(&mut leo, g);
-    assert!(
-        d.row.named && d.row.name == "Ravens",
-        "named: {:?}",
-        d.row.name
-    );
+    name_guild(&mut leo, g, "Ravens");
 
     // ---- invites: a rookie has no PF_INVITATION; the master's goes through ----
     let mark = cid.log.len();
@@ -501,40 +609,62 @@ fn create_invite_ranks_leave() {
     assert_eq!(gold(&mut eve), 3_000_000, "nothing taken");
     let eve_c = eve.character.0;
     assert_eq!(guild_of(&mut eve, eve_c), None);
+    // the control: Eve and Fay with a third member who has neither a guild nor a cooldown
     must(party::leave(&mut cid));
+    party_of(&mut eve, &mut [&mut gil]);
+    let r = must(travel::to_npc(&mut eve, "MaSa_Helena"));
+    let mark = eve.log.len();
+    must(npc::talk(&mut eve, travel::npc_of(&r), "", 0, 0));
+    let init = says(&eve, mark);
+    assert!(
+        init.contains(&lines[864]),
+        "a clean third member: Say( 864 ), the creation is offered: {init:?}"
+    );
+    // the same party with Gil offline
+    must(gil.leave());
+    drop(gil);
+    let (init, said) = helena_create(&mut eve, &lines);
+    assert!(
+        init.contains(&lines[863]) && said.is_empty(),
+        "an offline member: Say( 863 ): {init:?} {said:?}"
+    );
+    let mut gil = must(Actor::spawn(&server, "Gil"));
+    must(gil.wait_ticks(2));
+    must(party::leave(&mut gil));
+    party_of(&mut eve, &mut [&mut cid]);
 
-    // ---- the rejoin cooldown: two days ----
-    let notinclude = tid(&leo, "TID_GAME_GUILDNOTINCLUDE");
-    let try_rejoin = |leo: &mut Actor<'_>, bob: &mut Actor<'_>| -> bool {
-        let mark = bob.log.len();
-        let lmark = leo.log.len();
-        must(guild::invite(leo, bob.obj_id));
-        assert!(invited(bob, mark, leo), "the invite itself is allowed");
-        must(guild::accept(bob, leo.character.0));
-        must(leo.drain());
-        let joined = guild_of(leo, bob.character.0).is_some();
-        if !joined {
-            assert!(tids(bob, mark).contains(&notinclude), "Bob told");
-            assert!(tids(leo, lmark).contains(&notinclude), "the inviter told");
-        }
-        joined
-    };
-    for x in [&mut bob, &mut cid] {
-        assert!(
-            !try_rejoin(&mut leo, x),
-            "{} at once (left / kicked)",
-            x.name
-        );
+    // ---- the rejoin cooldown: two days, for Bob (left) and Dee (kicked) with an invite, for Cid at Helena ----
+    must(guild::remove(&mut leo, dee.character.0));
+    assert_eq!(guild_of(&mut leo, dee.character.0), None, "Dee kicked");
+    for x in [&mut bob, &mut dee] {
+        assert!(!try_join(&mut leo, x), "{} at once (left / kicked)", x.name);
     }
     must(leo.skip(DAY_TICKS * 2 - 15 * 3_600));
-    for x in [&mut bob, &mut cid] {
-        assert!(!try_rejoin(&mut leo, x), "{} after 47 h", x.name);
+    for x in [&mut bob, &mut dee] {
+        assert!(!try_join(&mut leo, x), "{} after 47 h", x.name);
     }
+    let (init, said) = helena_create(&mut eve, &lines);
+    assert!(
+        init.contains(&lines[863]) && said.is_empty(),
+        "Cid after 47 h: Say( 863 ): {init:?} {said:?}"
+    );
     must(leo.skip(15 * 7_200));
-    for x in [&mut bob, &mut cid] {
-        assert!(try_rejoin(&mut leo, x), "{} after 49 h", x.name);
+    for x in [&mut bob, &mut dee] {
+        assert!(try_join(&mut leo, x), "{} after 49 h", x.name);
     }
     assert_eq!(rank(&detail(&mut leo, g), &bob), Some(GuildRank::Rookie));
+    // the same three as in the refusal, only later
+    let (init, said) = helena_create(&mut eve, &lines);
+    assert!(
+        said.contains(&lines[752]),
+        "Eve, Fay and Cid after 49 h: created: {init:?} {said:?}"
+    );
+    let eg = guild_of(&mut eve, eve_c).expect("Eve's guild");
+    assert_ne!(eg, g);
+    for x in [&fay, &cid] {
+        assert_eq!(guild_of(&mut eve, x.character.0), Some(eg), "{}", x.name);
+    }
+    assert_eq!(gold(&mut eve), 0, "RemoveGold( 3000000 )");
     let _ = server;
 }
 
@@ -550,6 +680,7 @@ fn contributions_levels_and_bank() {
         must(presets::apply(a, "merc30"));
     }
     let g = found(&mut kai, &mut lia, &mut max);
+    name_guild(&mut kai, g, "Keepers");
     let table = company();
     let (pxp2, pen2, _) = table[1];
     eprintln!("expCompanyTest level 2: {pxp2} points, {pen2} penya");
@@ -566,11 +697,28 @@ fn contributions_levels_and_bank() {
     assert!(tids(&kai, mark).contains(&tid(&kai, "TID_GAME_GUILDNOTENGGOLD")));
     assert_eq!(gold(&mut kai), u64::from(pen2) + 1_000, "nothing taken");
     assert_eq!(detail(&mut kai, g).row.gold, 0);
+    must(lia.drain());
+    let (kmark, lmark) = (kai.log.len(), lia.log.len());
     must(guild::contribute(
         &mut kai,
         i32::try_from(pen2).unwrap(),
         false,
     ));
+    let told = pb::GuildContributionNtf {
+        id_guild: g.0,
+        id_player: kai.character.0,
+        pxp_delta: 0,
+        penya_delta: pen2,
+        guild_pxp: 0,
+        guild_penya: pen2,
+        guild_level: 1,
+    };
+    assert_eq!(told_contributions(&mut kai, kmark), [told]);
+    assert_eq!(
+        told_contributions(&mut lia, lmark),
+        [told],
+        "the other members hear it too"
+    );
     assert_eq!(gold(&mut kai), 1_000);
     let d = detail(&mut kai, g);
     assert_eq!(
@@ -614,63 +762,91 @@ fn contributions_levels_and_bank() {
         (i32::try_from(pen2).unwrap(), worth)
     );
 
+    // ---- one level per contribution: a pool that pays levels 3 AND 4 gives level 3, the next gift level 4 ----
+    let ((pxp3, pen3, _), (pxp4, pen4, _)) = (table[2], table[3]);
+    let mut points = worth - pxp2;
+    let mut gems = (pxp3 + pxp4).div_ceil(gem_points(g1, 1));
+    while gems > 0 {
+        let n = gems.min(99);
+        gm(&mut kai, &format!("/ci {g1} {n}"));
+        must(lia.drain());
+        let (kmark, lmark) = (kai.log.len(), lia.log.len());
+        must(guild::contribute(&mut kai, 0, true));
+        assert_eq!(count_of(&mut kai, g1), 0, "{n} {g1} given");
+        points += gem_points(g1, n);
+        let told = pb::GuildContributionNtf {
+            id_guild: g.0,
+            id_player: kai.character.0,
+            pxp_delta: gem_points(g1, n),
+            penya_delta: 0,
+            guild_pxp: points,
+            guild_penya: 0,
+            guild_level: 2,
+        };
+        assert_eq!(told_contributions(&mut kai, kmark), [told], "a gem gift");
+        assert_eq!(told_contributions(&mut lia, lmark), [told], "Lia hears it");
+        gems -= n;
+    }
+    assert_eq!(pools(&mut kai, g), (2, 0, points), "points alone: no level");
+    assert!(points >= pxp3 + pxp4, "setup: the points of both levels");
+    set_gold(&mut kai, u64::from(pen3 + pen4) + 1_000);
+    must(lia.drain());
+    let lmark = lia.log.len();
+    must(guild::contribute(
+        &mut kai,
+        i32::try_from(pen3 + pen4).unwrap(),
+        false,
+    ));
+    assert_eq!(
+        pools(&mut kai, g),
+        (3, pen4, points - pxp3),
+        "one level, though the rest pays level 4 as well"
+    );
+    let told: Vec<_> = told_contributions(&mut lia, lmark)
+        .iter()
+        .map(|n| (n.penya_delta, n.guild_level, n.guild_penya, n.guild_pxp))
+        .collect();
+    assert_eq!(
+        told,
+        [(pen3 + pen4, 3, pen4, points - pxp3)],
+        "Lia hears the new level and the pools after it"
+    );
+    must(guild::contribute(&mut kai, 1_000, false));
+    assert_eq!(
+        pools(&mut kai, g),
+        (4, 1_000, points - pxp3 - pxp4),
+        "the next contribution pays level 4"
+    );
+    assert_eq!(gold(&mut kai), 0);
+
     // ---- the bank: only at a guild banker; items in, out by PF_ITEM; penya out by PF_PENYA ----
     let ware = "II_GEN_GEM_GEM_PALIN";
     gm(&mut kai, &format!("/ci {ware} 5"));
     let held = must(items::find(&kai, ware, Some(false)));
     assert_eq!(held.num, 5, "setup");
     gm(&mut kai, "/teleport 1 6925 2995");
-    let window = |a: &mut Actor<'_>| {
-        let mark = a.log.len();
-        must(guild::bank_open(a));
-        assert!(
-            a.log[mark..]
-                .iter()
-                .any(|e| matches!(e.msg, Msg::GuildBankWndNtf(_))),
-            "setup: {}'s guild bank window open",
-            a.name
-        );
-    };
-    window(&mut kai);
+    open_bank(&mut kai);
     must(guild::bank_put(&mut kai, held.obj_id, 3));
     assert_eq!(count_of(&mut kai, ware), 5, "away from a banker: silent");
     for a in [&mut kai, &mut lia] {
         must(travel::to_npc(a, "MaFl_Juria"));
     }
-    window(&mut lia);
-    let mark = kai.log.len();
-    must(guild::bank_put(&mut kai, held.obj_id, 3));
-    let bank_id = kai.log[mark..]
-        .iter()
-        .find_map(|e| match &e.msg {
-            Msg::PutItemGuildBankNtf(n) => n.item.as_ref().map(|i| i.obj_id),
-            _ => None,
-        })
-        .expect("PutItemGuildBankNtf");
+    open_bank(&mut lia);
+    let bank_id = bank_item(&mut kai, held.obj_id, 3);
     assert_eq!(count_of(&mut kai, ware), 2);
-    let banked = |d: &GuildDetail| -> i32 {
-        d.bank
-            .items
-            .iter()
-            .filter(|i| i.obj_id == bank_id)
-            .map(|i| i.num)
-            .sum()
-    };
-    assert_eq!(banked(&detail(&mut kai, g)), 3);
+    assert_eq!(banked(&detail(&mut kai, g), bank_id), 3);
     must(guild::bank_get(&mut lia, bank_id, 3, 1));
     assert_eq!(
         count_of(&mut lia, ware),
         0,
         "a rookie (no PF_ITEM) takes nothing"
     );
-    assert_eq!(banked(&detail(&mut kai, g)), 3);
+    assert_eq!(banked(&detail(&mut kai, g), bank_id), 3);
     must(guild::bank_get(&mut kai, bank_id, 3, 1));
     assert_eq!(count_of(&mut kai, ware), 5, "the master takes it back");
-    assert_eq!(banked(&detail(&mut kai, g)), 0);
+    assert_eq!(banked(&detail(&mut kai, g), bank_id), 0);
 
-    must(guild::contribute(&mut kai, 1_000, false));
-    assert_eq!(gold(&mut kai), 0);
-    assert_eq!(detail(&mut kai, g).row.gold, 1_000);
+    assert_eq!(detail(&mut kai, g).row.gold, 1_000, "the pool");
     must(guild::bank_get(&mut lia, 0, 500, 0));
     must(guild::bank_get(&mut kai, 0, 1_500, 0));
     assert_eq!(
@@ -690,9 +866,330 @@ fn contributions_levels_and_bank() {
         .unwrap();
     assert_eq!(
         me.give_gold,
-        i32::try_from(pen2).unwrap() + 1_000 - 500,
+        i32::try_from(pen2 + pen3 + pen4).unwrap() + 1_000 - 500,
         "DecrementMemberContribution"
     );
+    let _ = server;
+}
+
+/// Lia, a captain, holds exactly one power bit at a time while every other rank below the master holds all the others:
+/// each bit opens its own action and none of the other four.
+#[test]
+fn each_power_alone() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut kai = must(Actor::spawn(&server, "Kai"));
+    let mut lia = must(Actor::spawn(&server, "Lia"));
+    let mut max = must(Actor::spawn(&server, "Max"));
+    let mut ned = must(Actor::spawn(&server, "Ned"));
+    for a in [&mut kai, &mut lia, &mut max, &mut ned] {
+        must(presets::apply(a, "merc30"));
+    }
+    let g = found(&mut kai, &mut lia, &mut max);
+    let (lia_c, max_c) = (lia.character.0, max.character.0);
+    must(guild::member_level(&mut kai, lia_c, 2));
+    assert_eq!(
+        rank(&detail(&mut kai, g), &lia),
+        Some(GuildRank::Captain),
+        "setup"
+    );
+    let ware = "II_GEN_GEM_GEM_PALIN";
+    gm(&mut kai, &format!("/ci {ware} 5"));
+    let held = must(items::find(&kai, ware, Some(false)));
+    for a in [&mut kai, &mut lia] {
+        must(travel::to_npc(a, "MaFl_Juria"));
+        open_bank(a);
+    }
+    let bank_id = bank_item(&mut kai, held.obj_id, 5);
+    set_gold(&mut kai, 100);
+    must(guild::contribute(&mut kai, 100, false));
+    let d = detail(&mut kai, g);
+    assert_eq!((banked(&d, bank_id), d.row.gold), (5, 100), "setup");
+
+    let powers = [
+        ("PF_MEMBERLEVEL", PF_MEMBERLEVEL),
+        ("PF_LEVEL", PF_LEVEL),
+        ("PF_INVITATION", PF_INVITATION),
+        ("PF_PENYA", PF_PENYA),
+        ("PF_ITEM", PF_ITEM),
+    ];
+    let all: u32 = powers.iter().map(|p| p.1).sum();
+    let notwarrant = tid(&lia, "TID_GAME_GUILDAPPNOTWARRANT");
+    let invaitnotwarr = tid(&lia, "TID_GAME_GUILDINVAITNOTWARR");
+    for (k, (name, bit)) in powers.iter().enumerate() {
+        let rest = all & !bit;
+        let power = [0xFF, rest, *bit, rest, rest];
+        must(guild::authority(&mut kai, power));
+        // Max back to a rookie of class 0
+        must(guild::member_level(&mut kai, max_c, 4));
+        let before = detail(&mut kai, g);
+        assert_eq!(before.powers, power, "setup: {name}");
+        let max_row = |d: &GuildDetail| {
+            let m = d.members.iter().find(|m| m.character.0 == max_c).unwrap();
+            (m.rank, m.class)
+        };
+        assert_eq!(max_row(&before), (GuildRank::Rookie, 0), "setup: {name}");
+        let purse = gold(&mut lia);
+        let wares = count_of(&mut lia, ware);
+
+        let mark = lia.log.len();
+        must(guild::member_level(&mut lia, max_c, 3));
+        let ranked = max_row(&detail(&mut kai, g)) == (GuildRank::Supporter, 0);
+        let rank_refused = tids(&lia, mark).contains(&notwarrant);
+        let mark = lia.log.len();
+        must(guild::class(&mut lia, max_c, true));
+        let classed = max_row(&detail(&mut kai, g)).1 == 1;
+        let class_refused = tids(&lia, mark).contains(&notwarrant);
+        let (mark, nmark) = (lia.log.len(), ned.log.len());
+        must(guild::invite(&mut lia, ned.obj_id));
+        let asked = invited(&mut ned, nmark, &lia);
+        let invite_refused = tids(&lia, mark).contains(&invaitnotwarr);
+        // the bank refuses without a word: the penya and the items on both sides tell
+        must(guild::bank_get(&mut lia, 0, 10, 0));
+        let paid = (gold(&mut lia) - purse, detail(&mut kai, g).row.gold);
+        must(guild::bank_get(&mut lia, bank_id, 1, 1));
+        let took = (
+            count_of(&mut lia, ware) - wares,
+            banked(&detail(&mut kai, g), bank_id),
+        );
+
+        let pool = before.row.gold;
+        let stock = banked(&before, bank_id);
+        let has = |i: usize| i == k;
+        assert_eq!(
+            (ranked, rank_refused),
+            (has(0), !has(0)),
+            "{name} alone: a rank"
+        );
+        assert_eq!(
+            (classed, class_refused),
+            (has(1), !has(1)),
+            "{name} alone: a class"
+        );
+        assert_eq!(
+            (asked, invite_refused),
+            (has(2), !has(2)),
+            "{name} alone: an invite"
+        );
+        let want = if has(3) { (10, pool - 10) } else { (0, pool) };
+        assert_eq!(paid, want, "{name} alone: penya");
+        let want = if has(4) { (1, stock - 1) } else { (0, stock) };
+        assert_eq!(took, want, "{name} alone: an item");
+    }
+    let _ = server;
+}
+
+#[test]
+fn a_new_master() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut kai = must(Actor::spawn(&server, "Kai"));
+    let mut lia = must(Actor::spawn(&server, "Lia"));
+    let mut max = must(Actor::spawn(&server, "Max"));
+    let mut ned = must(Actor::spawn(&server, "Ned"));
+    for a in [&mut kai, &mut lia, &mut max, &mut ned] {
+        must(presets::apply(a, "merc30"));
+    }
+    let g = found(&mut kai, &mut lia, &mut max);
+    let (kai_c, max_c) = (kai.character.0, max.character.0);
+    // both sides get a class, so its reset shows
+    must(guild::member_level(&mut kai, max_c, 3));
+    for c in [kai_c, max_c] {
+        must(guild::class(&mut kai, c, true));
+    }
+    let of = |d: &GuildDetail, c: u32| {
+        let m = d.members.iter().find(|m| m.character.0 == c).unwrap();
+        (m.rank, m.class, m.online)
+    };
+    let d = detail(&mut kai, g);
+    assert_eq!(of(&d, kai_c), (GuildRank::Master, 1, true), "setup");
+    assert_eq!(of(&d, max_c), (GuildRank::Supporter, 1, true), "setup");
+    let members = d.members.clone();
+
+    // ---- not the master, or himself: nothing happens, without a word ----
+    let mark = lia.log.len();
+    must(guild::change_master(&mut lia, max_c));
+    assert_eq!(tids(&lia, mark), [0_u32; 0], "a rookie's request: silent");
+    assert_eq!(detail(&mut kai, g).members, members, "a rookie's request");
+    let mark = kai.log.len();
+    must(guild::change_master(&mut kai, kai_c));
+    assert_eq!(tids(&kai, mark), [0_u32; 0], "himself: silent");
+    assert_eq!(detail(&mut kai, g).members, members, "himself");
+
+    // ---- Max offline: nothing happens; back online the same request goes through ----
+    must(max.leave());
+    drop(max);
+    let d = detail(&mut kai, g);
+    assert_eq!(
+        of(&d, max_c),
+        (GuildRank::Supporter, 1, false),
+        "Max is offline"
+    );
+    must(guild::change_master(&mut kai, max_c));
+    assert_eq!(
+        detail(&mut kai, g).members,
+        d.members,
+        "an offline member is not made master"
+    );
+    let mut max = must(Actor::spawn(&server, "Max"));
+    must(max.wait_ticks(2));
+    assert_eq!(max.character.0, max_c, "setup: the same Max");
+    must(lia.drain());
+    must(ned.drain());
+    let nmark = ned.log.len();
+    let marks = [kai.log.len(), lia.log.len(), max.log.len()];
+    must(guild::change_master(&mut kai, max_c));
+    let d = detail(&mut kai, g);
+    assert_eq!(
+        of(&d, max_c),
+        (GuildRank::Master, 0, true),
+        "GUD_MASTER, class 0"
+    );
+    assert_eq!(
+        of(&d, kai_c),
+        (GuildRank::Rookie, 0, true),
+        "the old master: GUD_ROOKIE, class 0"
+    );
+    assert_eq!(rank(&d, &lia), Some(GuildRank::Rookie), "Lia as before");
+    for (a, mark) in [&mut kai, &mut lia, &mut max].into_iter().zip(marks) {
+        must(a.drain());
+        assert!(
+            a.log[mark..].iter().any(|e| matches!(&e.msg,
+                Msg::ChgMasterNtf(n) if n.old_master == kai_c && n.new_master == max_c)),
+            "{} told",
+            a.name
+        );
+    }
+    must(ned.drain());
+    assert!(
+        !ned.log[nmark..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::ChgMasterNtf(_))),
+        "Ned, outside the guild, hears nothing"
+    );
+
+    // ---- the rights moved with the rank ----
+    let mark = kai.log.len();
+    must(guild::destroy(&mut kai));
+    assert!(
+        tids(&kai, mark).contains(&tid(&kai, "TID_GAME_COMDELNOTKINGPIN")),
+        "the old master no longer dissolves: {:?}",
+        tids(&kai, mark)
+    );
+    let power = [0xFF, 0, 0, 0, PF_INVITATION];
+    must(guild::authority(&mut kai, power));
+    assert_eq!(detail(&mut kai, g).powers, [0xFF, 0, 0, 0, 0]);
+    must(guild::authority(&mut max, power));
+    assert_eq!(detail(&mut kai, g).powers, power, "the new master's word");
+
+    // ---- an online player outside the guild: refused (last, see the header) ----
+    let members = detail(&mut kai, g).members;
+    let mark = max.log.len();
+    must(guild::change_master(&mut max, ned.character.0));
+    assert!(
+        tids(&max, mark).contains(&tid(&max, "TID_GAME_COMLEAVENOCOM")),
+        "somebody outside the guild: {:?}",
+        tids(&max, mark)
+    );
+    assert_eq!(detail(&mut kai, g).members, members, "an outsider");
+    let _ = server;
+}
+
+#[test]
+fn a_guild_dissolved() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut kai = must(Actor::spawn(&server, "Kai"));
+    let mut lia = must(Actor::spawn(&server, "Lia"));
+    let mut max = must(Actor::spawn(&server, "Max"));
+    let mut ned = must(Actor::spawn(&server, "Ned"));
+    let mut rex = must(Actor::spawn(&server, "Rex"));
+    let mut ria = must(Actor::spawn(&server, "Ria"));
+    let mut rob = must(Actor::spawn(&server, "Rob"));
+    for a in [
+        &mut kai, &mut lia, &mut max, &mut ned, &mut rex, &mut ria, &mut rob,
+    ] {
+        must(presets::apply(a, "merc30"));
+    }
+    let g = found(&mut kai, &mut lia, &mut max);
+    let rg = found(&mut rex, &mut ria, &mut rob);
+    let ids = [kai.character.0, lia.character.0, max.character.0];
+    must(max.leave());
+    drop(max);
+
+    // ---- only the master dissolves it ----
+    let refused = |a: &mut Actor<'_>, want: &str| {
+        let mark = a.log.len();
+        must(guild::destroy(a));
+        assert!(
+            tids(a, mark).contains(&tid(a, want)),
+            "{}: {want}: {:?}",
+            a.name,
+            tids(a, mark)
+        );
+    };
+    refused(&mut lia, "TID_GAME_COMDELNOTKINGPIN");
+    refused(&mut ned, "TID_GAME_COMNOHAVECOM");
+    let d = detail(&mut kai, g);
+    let online: Vec<bool> = ids
+        .iter()
+        .map(|c| {
+            let m = d.members.iter().find(|m| m.character.0 == *c);
+            m.expect("still a member").online
+        })
+        .collect();
+    assert_eq!(
+        online,
+        [true, true, false],
+        "all three still in, Max offline"
+    );
+
+    must(ned.drain());
+    must(lia.drain());
+    let (lmark, nmark) = (lia.log.len(), ned.log.len());
+    must(guild::destroy(&mut kai));
+    assert!(guild::detail(&mut kai, g).is_err(), "the guild is gone");
+    for c in ids {
+        assert_eq!(guild_of(&mut kai, c), None, "{c} has no guild");
+    }
+    assert_eq!(
+        detail(&mut rex, rg).members.len(),
+        3,
+        "the other guild stays"
+    );
+    for (a, mark) in [(&mut lia, lmark), (&mut ned, nmark)] {
+        must(a.drain());
+        assert!(
+            a.log[mark..].iter().any(|e| matches!(&e.msg,
+                Msg::DestroyGuildNtf(n) if n.id_guild == g.0 && n.master_name == "Kai")),
+            "{} hears it",
+            a.name
+        );
+    }
+
+    // ---- two days before another guild takes any of them: the master, a member, the one who was offline ----
+    let mut max = must(Actor::spawn(&server, "Max"));
+    must(max.wait_ticks(2));
+    assert_eq!(max.character.0, ids[2], "setup: the same Max");
+    for x in [&mut kai, &mut lia, &mut max] {
+        assert!(!try_join(&mut rex, x), "{} at once", x.name);
+    }
+    assert!(
+        try_join(&mut rex, &mut ned),
+        "Ned was in no guild: taken at once"
+    );
+    must(rex.skip(DAY_TICKS * 2 - 15 * 3_600));
+    for x in [&mut kai, &mut lia, &mut max] {
+        assert!(!try_join(&mut rex, x), "{} after 47 h", x.name);
+    }
+    must(rex.skip(15 * 7_200));
+    for x in [&mut kai, &mut lia, &mut max] {
+        assert!(try_join(&mut rex, x), "{} after 49 h", x.name);
+    }
+    assert_eq!(detail(&mut rex, rg).members.len(), 7);
     let _ = server;
 }
 
