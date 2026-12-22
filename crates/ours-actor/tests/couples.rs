@@ -573,17 +573,19 @@ fn propose_accept_levels_and_decouple() {
             .filter_map(|mail| {
                 let created = mail.created_at;
                 mail.item.map(|it| {
-                    // `PostItem` reads the clock for the mail first, then for the item: the same second or the next
-                    let kept = match it.keep_time_at {
-                        0 => 0,
-                        at => at - created,
+                    // 0 = no keep time, and only that: a set time is at least a minute away. `PostItem` reads the
+                    // clock for the mail first, then for the item: the same second or the next
+                    let life = if it.keep_time_at == 0 {
+                        0
+                    } else {
+                        let kept = it.keep_time_at - created;
+                        assert!(
+                            kept >= 60 && kept % 60 <= 1,
+                            "{who}: item {} kept {kept} s, not whole minutes from one up",
+                            it.item_id
+                        );
+                        u32::try_from(kept / 60).unwrap()
                     };
-                    assert!(
-                        kept >= 0 && kept % 60 <= 1,
-                        "{who}: item {} kept {kept} s, not whole minutes",
-                        it.item_id
-                    );
-                    let life = u32::try_from(kept / 60).unwrap();
                     (it.item_id, it.num as u32, it.flag, life)
                 })
             })
@@ -672,67 +674,96 @@ fn propose_accept_levels_and_decouple() {
 
 /// Which member asks for the couple's EXP (`User.cpp:3771`: `m_idPlayer > pPartner->m_idPlayer`). Each member counts
 /// its own passes from its join (`m_cbProcessCouple`, 0 in the constructor), so the tick of a +1 names the member that
-/// asked: it comes in that member's 61st, 122nd ... pass. Here the higher id is Romeo; Juliet, the lower one, proposes
-/// and joins again later, so a rule by who proposed or who joined last would name her.
+/// asked: it comes in that member's 61st, 122nd ... pass. Two couples with the other roles reversed, so that a rule by
+/// sex, by who proposed or by who joined last names the wrong member in one of them:
+/// - Romeo has the higher id: the man, accepts, joined first (Juliet joins again later);
+/// - Beatrice has the higher id: the woman, proposes, joined last.
 #[test]
 fn the_higher_id_asks_for_the_exp() {
     let Some(server) = common::start_with(&[("gameplay.couple_rate", toml::Value::Integer(1))])
     else {
         return;
     };
+    let marry = |proposer: &mut Actor<'_>, target: &mut Actor<'_>| {
+        send(proposer, propose(&target.name), &mut [&mut *target]);
+        let m = send(
+            target,
+            pb::client_envelope::Msg::CoupleReq(pb::CoupleReq {}),
+            &mut [&mut *proposer],
+        );
+        assert!(
+            target.log[m..]
+                .iter()
+                .any(|e| matches!(e.msg, Msg::CoupleResult(_))),
+            "setup: {} and {} are a couple",
+            proposer.name,
+            target.name
+        );
+    };
     let mut juliet = must(Actor::spawn_as(&server, "Juliet", 1));
     let mut romeo = must(Actor::spawn(&server, "Romeo"));
-    assert!(
-        romeo.character.0 > juliet.character.0,
-        "setup: Romeo has the higher id"
-    );
-    send(&mut juliet, propose("Romeo"), &mut [&mut romeo]);
-    let m = send(
-        &mut romeo,
-        pb::client_envelope::Msg::CoupleReq(pb::CoupleReq {}),
-        &mut [&mut juliet],
-    );
-    assert!(
-        romeo.log[m..]
-            .iter()
-            .any(|e| matches!(e.msg, Msg::CoupleResult(_))),
-        "setup: a couple"
-    );
+    let mut benedick = must(Actor::spawn(&server, "Benedick"));
+    marry(&mut juliet, &mut romeo);
 
-    // Juliet's count starts again half a period after Romeo's
+    // the counts of Juliet (from 0 again) and Beatrice start half a period after those of Romeo and Benedick
     must(juliet.leave());
     let half = joined(&romeo) + u64::from(TICK_PASSES) / 2;
     must(romeo.wait_ticks(u32::try_from(half.saturating_sub(romeo.now())).unwrap()));
     let mut juliet = must(Actor::spawn_as(&server, "Juliet", 1));
     assert!(juliet.rejoined, "setup: the same Juliet");
+    let mut beatrice = must(Actor::spawn_as(&server, "Beatrice", 1));
+    must(benedick.drain());
+    marry(&mut beatrice, &mut benedick);
     must(romeo.drain());
-    let (jr, jj) = (joined(&romeo), joined(&juliet));
-    let period = u64::from(TICK_PASSES);
-    let apart = (jj - jr) % period;
-    assert!(
-        (4 * PASS..period - 4 * PASS).contains(&apart),
-        "setup: the two counts are {apart} ticks apart, too close to tell"
-    );
 
-    let mut at: Vec<u64> = Vec::new();
-    for _ in 0..2 * TICK_PASSES / 160 + 1 {
-        let m = romeo.log.len();
-        must(romeo.fast_forward(160));
-        must(juliet.drain());
-        at.extend(romeo.log[m..].iter().filter_map(|e| match &e.msg {
-            Msg::AddCoupleExperience(_) => Some(e.tick),
-            _ => None,
-        }));
-    }
-    eprintln!("joined: Romeo {jr}, Juliet {jj}; couple EXP at {at:?}");
-    assert!(at.len() >= 2, "two couple EXP in two periods: {at:?}");
-    for t in at {
-        // one pass per 16 ticks, the first within 16 ticks of the join
-        let (r, j) = ((t - jr).div_ceil(PASS), (t - jj).div_ceil(PASS));
-        assert_eq!(
-            r % 61,
-            0,
-            "the +1 of tick {t} comes in a 61st pass of Romeo, the higher id (his pass {r}, Juliet's {j})"
+    // (the higher id, the lower id)
+    let mut couples = [(&mut romeo, &mut juliet), (&mut beatrice, &mut benedick)];
+    let period = u64::from(TICK_PASSES);
+    for (high, low) in &couples {
+        assert!(
+            high.character.0 > low.character.0,
+            "setup: {} has the higher id",
+            high.name
         );
+        let apart = joined(high).abs_diff(joined(low)) % period;
+        assert!(
+            (4 * PASS..period - 4 * PASS).contains(&apart),
+            "setup: the counts of {} and {} are {apart} ticks apart, too close to tell",
+            high.name,
+            low.name
+        );
+    }
+
+    let mut at: [Vec<u64>; 2] = Default::default();
+    for _ in 0..2 * TICK_PASSES / 160 + 1 {
+        let marks = [couples[0].0.log.len(), couples[1].0.log.len()];
+        must(couples[0].0.fast_forward(160));
+        for (k, (high, low)) in couples.iter_mut().enumerate() {
+            must(high.drain());
+            must(low.drain());
+            at[k].extend(high.log[marks[k]..].iter().filter_map(|e| match &e.msg {
+                Msg::AddCoupleExperience(_) => Some(e.tick),
+                _ => None,
+            }));
+        }
+    }
+    for ((high, low), at) in couples.iter().zip(&at) {
+        let (jh, jl) = (joined(high), joined(low));
+        eprintln!(
+            "joined: {} {jh}, {} {jl}; couple EXP at {at:?}",
+            high.name, low.name
+        );
+        assert!(at.len() >= 2, "two couple EXP in two periods: {at:?}");
+        for t in at {
+            // one pass per 16 ticks, the first within 16 ticks of the join
+            let (h, l) = ((t - jh).div_ceil(PASS), (t - jl).div_ceil(PASS));
+            assert_eq!(
+                h % 61,
+                0,
+                "the +1 of tick {t} comes in a 61st pass of {}, the higher id (pass {h}; pass {l} of {})",
+                high.name,
+                low.name
+            );
+        }
     }
 }
