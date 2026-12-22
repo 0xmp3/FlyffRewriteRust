@@ -52,6 +52,7 @@ ours-settings = { path = "../ours-settings" } # ours: the Play settings store (s
 ours-weather = { path = "../ours-weather" } # ours: the weather source ([weather] mode)
 ours-actor = { path = "../ours-actor" } # ours: the live MCP harness's host (LiveHost)
 ours-agent = { path = "../ours-agent" } # ours: the live MCP harness ([agent] in ours.toml, off by default)
+ours-bots = { path = "../ours-bots" } # ours: the playerbots ([bots] in ours.toml, off by default)
 prost = { workspace = true }
 tokio = { workspace = true, features = ["fs"] }
 tokio-util = { workspace = true, features = ["io"] }
