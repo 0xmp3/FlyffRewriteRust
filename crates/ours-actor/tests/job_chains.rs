@@ -49,6 +49,21 @@
 //! - `GetExpPercent()`: `(int)( GetExp1() * 10000 / GetMaxExp1() )`, `GetMaxExp1()` =
 //!   `prj.m_aExpCharacter[m_nLevel+1].nExp1`.
 //!
+//! The players around get their own copy (`CUserMng::AddNearSetChangeJob`, `WORLDSERVER/User.cpp:5070`): the job and,
+//! for a master or hero, `m_aJobSkill[MAX_EXPERT_SKILL]` (20) with `MAX_PRO_SKILL + MAX_MASTER_SKILL` (21) slots, else
+//! `m_aJobSkill[MAX_JOB_SKILL]` (3) with `MAX_EXPERT_SKILL` (20) (`defineJob.h`). A second actor stands at the NPC of
+//! each change and its copy is compared, with one skill in it raised before the second, master and hero change
+//! (`/skilllevel`, a stand-in). At the first change every level is 0: the new skills take the slots of the Vagrant's
+//! event skills, and there the server differs from retail (`AddChangeJob` writes only `dwSkill`, so a slot's old level
+//! stays; `fill_job_block` sets it to 0). Found with this test, in BUGS.md, not covered here.
+//!
+//! Not covered (#120's later points): the party, friend and guild directory (`SendUpdatePlayerData`) and
+//! `CheckHonorStat` at a change; the tiers as retail's number ranges (`slot_base` uses the loaded `job_type`); the
+//! gates' refusals (a Vagrant past 15, an expert past 60, 99.98 % at the master script, another job's NPC,
+//! `ChangeJob`'s own checks, a full bag at the quest's end); female characters; the order "per-kill cap, then rate"
+//! and the halved EXP of masters and heroes; the points a real level-up gives between the chains (`/lv` stands in) and
+//! the hero levels after 121; a client-sent `UpdateJob`.
+//!
 //! Stat points are spent before each change (as a player would), so `InitStat` has something to undo and the
 //! changes without it have something to keep.
 //!
@@ -65,9 +80,10 @@ use flyff_common::defs::job::{
     JTYPE_COMMON, JTYPE_EXPERT, JTYPE_HERO, JTYPE_MASTER, JTYPE_PRO, MAX_EXPERT_SKILL,
     MAX_JOB_SKILL, MAX_MASTER_SKILL, MAX_PRO_SKILL,
 };
+use flyff_proto::pb;
 use ours_actor::Actor;
 use ours_actor::systems::quests::{self, QS_END, RunOptions};
-use ours_actor::systems::{combat, gm, items, stats};
+use ours_actor::systems::{combat, gm, items, stats, travel};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -79,6 +95,8 @@ const EXP_RATE: f64 = 1000.0;
 const EXP_MONSTER: &str = "MI_SKELWOLF";
 /// Kills per round while filling the EXP bar.
 const EXP_ROUND: u32 = 1;
+/// The level [`raise_observed`] gives a skill (not 1: a master's new skill starts there).
+const OBSERVED_LEVEL: u32 = 3;
 /// `NULL_ID` in a skill slot.
 const NULL_ID: u32 = u32::MAX;
 
@@ -89,8 +107,8 @@ const CHANGES_PER_PATH: usize = 4;
 /// Quests per character: 4 first-job, 5 second-job, master, hero.
 const QUESTS_PER_PATH: usize = 11;
 /// The checks of one job change ([`check_change`]): job, server skills, client skills, slot range and order,
-/// stats, stat points, level and EXP, skill points, HP / MP / FP maxima.
-const CHECKS_PER_CHANGE: usize = 9;
+/// stats, stat points, level and EXP, skill points, HP / MP / FP maxima, the copy a second player sees.
+const CHECKS_PER_CHANGE: usize = 10;
 
 /// One character's path: the first-job chain's tag and job, the second-job chain's tag and job (the retail
 /// scripts' `ChangeJob` numbers).
@@ -301,6 +319,7 @@ fn check_change(
     want_job: u32,
     quest: u32,
     b: &State,
+    seen: &[pb::JobChanged],
 ) -> Vec<String> {
     let s = state(a);
     let data = a.host().data();
@@ -483,6 +502,31 @@ fn check_change(
         format!("{:?} -> {:?} (retail {want_max:?})", b.max, s.max),
     );
 
+    // the copy for the players around (`CUserMng::AddNearSetChangeJob`): the job, and from the character's slots 21 from
+    // slot 20 for a master or hero, else 20 from slot 3; told once
+    let (from, count) = observer_slots(kind);
+    let want_seen: Vec<(u32, u32)> = slots
+        .iter()
+        .skip(from)
+        .take(count)
+        .map(|id| (*id, s.skills.get(id).copied().unwrap_or(0)))
+        .collect();
+    let got_seen: Vec<(i32, Vec<(u32, u32)>)> = seen
+        .iter()
+        .map(|j| {
+            let skills = j.skills.iter().map(|k| (k.skill_id, k.level)).collect();
+            (j.job, skills)
+        })
+        .collect();
+    check(
+        "observer",
+        // a level above 0 in the copy (`raise_observed`), or the levels would not be compared at all
+        want_seen.len() == count
+            && (kind == Kind::First || want_seen.iter().any(|k| k.1 > 0))
+            && got_seen == [(want_job as i32, want_seen.clone())],
+        format!("a second player saw {got_seen:?} (retail job {want_job}, {want_seen:?})"),
+    );
+
     assert_eq!(
         ok.len() + bad.len(),
         CHECKS_PER_CHANGE,
@@ -544,6 +588,39 @@ fn chain_quest(a: &mut Actor<'_>, name: &str, log: &mut Vec<Value>) -> u32 {
     q
 }
 
+/// [`chain_quest`] for a quest whose end changes the job, with `watch` standing at the end NPC; returns the
+/// `JobChanged` copies `watch` got about `a`.
+fn watched_quest(
+    a: &mut Actor<'_>,
+    watch: &mut Actor<'_>,
+    name: &str,
+    log: &mut Vec<Value>,
+) -> (u32, Vec<pb::JobChanged>) {
+    let q = must(a.define(name));
+    let data = a.host().data();
+    let ender = data
+        .quests
+        .quests
+        .get(q)
+        .unwrap()
+        .end_character
+        .to_ascii_lowercase();
+    must(travel::to_npc(watch, &ender));
+    must(watch.drain());
+    let mark = watch.log.len();
+    chain_quest(a, name, log);
+    must(watch.drain());
+    let seen = watch.log[mark..]
+        .iter()
+        .filter(|e| e.obj_id == a.obj_id)
+        .filter_map(|e| match &e.msg {
+            pb::server_msg::Msg::JobChanged(j) => Some(j.clone()),
+            _ => None,
+        })
+        .collect();
+    (q, seen)
+}
+
 /// A `/lv` stand-in, checked.
 fn level(a: &mut Actor<'_>, line: &str, job: u32, lv: u32, stand_ins: &mut Vec<String>) {
     must(gm::line(a, line));
@@ -558,6 +635,35 @@ fn level(a: &mut Actor<'_>, line: &str, job: u32, lv: u32, stand_ins: &mut Vec<S
     stand_ins.push(format!(
         "{line} (retail InitLevel: stats and skills rebuilt)"
     ));
+}
+
+/// The slots of the copy for the players around, `(first, count)` (`AddNearSetChangeJob`), after a `kind` change.
+fn observer_slots(kind: Kind) -> (usize, usize) {
+    match kind {
+        Kind::First | Kind::Second => (3, 20),
+        Kind::Master | Kind::Hero => (20, 21),
+    }
+}
+
+/// Raises the first skill that can reach it inside the slots a second player is told after `kind` to [`OBSERVED_LEVEL`], as a player
+/// has skills at that point: with every level at 0 the copy's levels would prove nothing (review of #143). Not
+/// before the first change: see the header.
+fn raise_observed(a: &mut Actor<'_>, kind: Kind, stand_ins: &mut Vec<String>) {
+    let (from, count) = observer_slots(kind);
+    let data = a.host().data();
+    let id = combat::skill_slots(a)
+        .into_iter()
+        .skip(from)
+        .take(count)
+        // some skills stop at level 1
+        .find(|&s| s != NULL_ID && data.skills.get(s).is_some_and(|p| p.expert_max >= OBSERVED_LEVEL))
+        .expect("no skill to raise in the observers' slots");
+    let line = format!("/skilllevel {id} {OBSERVED_LEVEL}");
+    must(gm::line(a, &line));
+    let d = must(a.detail());
+    let lv = d.skills.iter().find(|s| s.skill == id).map(|s| s.level);
+    assert_eq!(lv, Some(OBSERVED_LEVEL), "{line}");
+    stand_ins.push(format!("{line} (a skill level the second player is told)"));
 }
 
 /// Spends some stat points, as a player would before a change.
@@ -602,6 +708,11 @@ fn run_path(path: &Path) -> Value {
     let t = Instant::now();
     let name = format!("Jc{}{}", path.first, path.second);
     let mut a = must(Actor::spawn(&server, &name));
+    // a second player, who sees each change
+    let mut watch = must(Actor::spawn(
+        &server,
+        &format!("Wa{}{}", path.first, path.second),
+    ));
     let mut stand_ins = vec![format!("rates.monster_exp = {EXP_RATE} (server setting)")];
     let mut quests_log = Vec::new();
     let mut changes = Vec::new();
@@ -622,8 +733,13 @@ fn run_path(path: &Path) -> Value {
     }
     spend(&mut a);
     let b = state(&mut a);
-    let q = chain_quest(&mut a, &format!("QUEST_VOC{tag}_TRN3"), &mut quests_log);
-    changes.push(json!({"kind": "first", "checks": check_change(&mut a, Kind::First, path.first_job, q, &b)}));
+    let (q, seen) = watched_quest(
+        &mut a,
+        &mut watch,
+        &format!("QUEST_VOC{tag}_TRN3"),
+        &mut quests_log,
+    );
+    changes.push(json!({"kind": "first", "checks": check_change(&mut a, Kind::First, path.first_job, q, &b, &seen)}));
 
     // 2. the second job, at 60
     let first = name_of(path.first_job);
@@ -639,9 +755,15 @@ fn run_path(path: &Path) -> Value {
         chain_quest(&mut a, &format!("QUEST_HERO{tag}_{step}"), &mut quests_log);
     }
     spend(&mut a);
+    raise_observed(&mut a, Kind::Second, &mut stand_ins);
     let b = state(&mut a);
-    let q = chain_quest(&mut a, &format!("QUEST_HERO{tag}_TRN5"), &mut quests_log);
-    changes.push(json!({"kind": "second", "checks": check_change(&mut a, Kind::Second, path.second_job, q, &b)}));
+    let (q, seen) = watched_quest(
+        &mut a,
+        &mut watch,
+        &format!("QUEST_HERO{tag}_TRN5"),
+        &mut quests_log,
+    );
+    changes.push(json!({"kind": "second", "checks": check_change(&mut a, Kind::Second, path.second_job, q, &b, &seen)}));
 
     // 3. the master, at 120 with 99.99 %
     let second = name_of(path.second_job);
@@ -655,11 +777,12 @@ fn run_path(path: &Path) -> Value {
     spend(&mut a);
     let kills = fill_exp(&mut a);
     stand_ins.push(format!("{kills} real kills of {EXP_MONSTER} to 99.99 %"));
+    raise_observed(&mut a, Kind::Master, &mut stand_ins);
     let b = state(&mut a);
     let master_job = path.second_job + 10;
-    let q = chain_quest(&mut a, "QUEST_MASTER", &mut quests_log);
+    let (q, seen) = watched_quest(&mut a, &mut watch, "QUEST_MASTER", &mut quests_log);
     changes.push(
-        json!({"kind": "master", "checks": check_change(&mut a, Kind::Master, master_job, q, &b)}),
+        json!({"kind": "master", "checks": check_change(&mut a, Kind::Master, master_job, q, &b, &seen)}),
     );
 
     // 4. the hero: the master at 120 with 99.99 %
@@ -676,10 +799,11 @@ fn run_path(path: &Path) -> Value {
     stand_ins.push(format!(
         "{kills} real kills of {EXP_MONSTER} to 99.99 % (master: half EXP)"
     ));
+    raise_observed(&mut a, Kind::Hero, &mut stand_ins);
     let b = state(&mut a);
-    let q = chain_quest(&mut a, "QUEST_HERO", &mut quests_log);
+    let (q, seen) = watched_quest(&mut a, &mut watch, "QUEST_HERO", &mut quests_log);
     changes.push(
-        json!({"kind": "hero", "checks": check_change(&mut a, Kind::Hero, master_job + 8, q, &b)}),
+        json!({"kind": "hero", "checks": check_change(&mut a, Kind::Hero, master_job + 8, q, &b, &seen)}),
     );
 
     assert_eq!(changes.len(), CHANGES_PER_PATH);
