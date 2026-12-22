@@ -21,11 +21,13 @@
 //!   than `MAX_KEEP_MAX_DAY` (15) days are deleted (`CPost::Process`). (Retail measures the span from the day of
 //!   the month, `post.cpp:72`, a bug across months; upstream uses full timestamps, PL-073.) The fee is asked for
 //!   only past 168 hours, but the formula is below 0 (clamped) until day 8 and 0 on day 8: the first paid day is
-//!   9, and the 168 hours alone never show.
+//!   9, and the 168 hours never show in what the server takes (retail's client also opens its fee warning by them,
+//!   `WndField.cpp:14776`: not covered).
 //! - **Stall** (`OnRegisterPVendorItem`, `OnPVendorOpen`, `OnBuyPVendorItem`, `CVTInfo::VendorSellItem`): near an
 //!   NPC -> `TID_GAME_NPC_RADIUS`; a buyer short of `num * cost` -> `TID_GAME_LACKMONEY`; else the buyer pays
 //!   `cost * num` to the owner and gets the items, the stall's count falls. More than the entry holds buys the
-//!   rest (cut before the purse is asked); an entry at 0 is gone (`m_apItem_VT[i] = NULL`).
+//!   rest (cut before the purse is asked); an entry at 0 is gone (`m_apItem_VT[i] = NULL`). The count left goes to
+//!   the owner and to those who have the stall open; upstream tells everybody near (B169, not covered).
 //! - **Trade** (`CVTInfo::TradeLastConfirm`, `MoverItem.cpp:351`): a side whose free slots are fewer than the other
 //!   side's items, or whose penya would overflow (`CheckTradeGold`), cancels the trade for both
 //!   (`AddTradeCancel`); nothing moves. The free slots are compared with the number of offered items, also for one
@@ -555,15 +557,16 @@ fn a_stall_sells_out() {
     must(vendor::register_item(&mut s, 1, dish, 4, 100));
     must(vendor::open(&mut s, "Fresh food"));
     let (sg, cg) = (gold(&mut s), gold(&mut c));
-    // the entries a visitor sees: (stall slot, count)
+    // the entries a visitor sees: (stall slot, count). Opens the stall's window anew and leaves it open: retail tells
+    // the count left only to the owner and to those who have the stall open (`AddPVendorItemNum`, `User.cpp:5380`)
     let entries = |c: &mut Actor<'_>, seller: u32| -> Vec<(u32, i32)> {
+        must(vendor::stop_browsing(c, seller));
         let m = c.log.len();
         must(vendor::browse(c, seller));
         let seen = find(c, m, |x| match x {
             Msg::PVendorItem(p) => Some(p.entries.iter().map(|e| (e.slot, e.count)).collect()),
             _ => None,
         });
-        must(vendor::stop_browsing(c, seller));
         seen.expect("no PVendorItem")
     };
     // what both are told is left: (stall slot, count)
@@ -706,9 +709,19 @@ fn trade_full_bag_and_gold_cap() {
     for a_gives in [true, false] {
         let full = if a_gives { &mut b } else { &mut a };
         let inv = must(full.inventory());
-        for _ in 0..inv.capacity as usize - inv.items.len() {
+        for _ in 1..inv.capacity as usize - inv.items.len() {
             must(gm::line(full, "/ci II_WEA_SWO_WOODEN 1"));
         }
+        // one slot free, one item offered: it fits, and fills the bag
+        let had = count(full, AXE);
+        let told = trade_once(&mut a, &mut b, &|a, b| {
+            let giver = if a_gives { a } else { b };
+            let id = obj(giver, AXE);
+            must(trade::put(giver, 0, id, 1));
+        });
+        assert_eq!(told, WENT_THROUGH, "the last free slot, a gives: {a_gives}");
+        let full = if a_gives { &mut b } else { &mut a };
+        assert_eq!(count(full, AXE), had + 1, "the axe for the last slot");
         let inv = must(full.inventory());
         assert_eq!(inv.items.len(), inv.capacity as usize, "the bag not full");
         assert_eq!(count(full, FOOD), 5, "no food stack to merge into");
