@@ -21,7 +21,8 @@
 //! - **The end** (`IElection::EndVote`, `VoteCompare`: more votes first, equal votes the earlier candidacy): the
 //!   first is the lord (`IsValid`: votes `>= m_nRequirement`); every candidate is mailed `deposit / 100 * ( rate * 100
 //!   )` by rank (`election.inc` `rate`, `PostDeposit`), split in perins (`PERIN_VALUE` 100,000,000, `define.h:263`)
-//!   and penya; the lord gets the items of his sex (`election.inc` `item`) by mail, kept 14 days (`PostLordItems`).
+//!   and penya, both in ONE mail (`tlord.cpp:394-404`: the item only when there is a whole perin, `m_nGold` the
+//!   rest); the lord gets the items of his sex (`election.inc` `item`) by mail, kept 14 days (`PostLordItems`).
 //! - **Lord events** (`lordevent::CreateRequirements`): not the lord -> `L_EVENT_CREATE_E001`; one running already ->
 //!   `E002`; cost 0 (both rows 0) -> `E004`; cost above the purse -> `E003`; the cost is the two rows' costs
 //!   (`ILordEvent::GetCost`, `lordevent.inc`); it runs `eTick` (60) timer minutes; the EXP / drop factors add up
@@ -30,18 +31,32 @@
 //!   -> `LORD_SKILL_USE_E001`; a passive skill -> `E003`; a target farther than the skill's range -> `E008`; a
 //!   cooldown left -> `E005`; the cooldown is `lordskill.txt`'s minutes, one less each timer minute
 //!   (`CTLordSkill::OnTimer`). `LT_ITEMBUF` applies the skill's item to the target; `LT_TELEPORT` moves the lord to
-//!   the target.
+//!   the target, `LT_SUMMON` the target to the lord (`SUMMON_S001` to the target).
+//! - **Lord skill refusals, in this order** (`WORLDSERVER/lordskillexecutable.cpp` `UseRequirements`, `_Common/
+//!   lordskill.cpp` `IsExecutable`, `IsTeleportable`): no such skill -> `E002` (before the lord check); `E001`; `E003`;
+//!   nobody online by that name, or an `LTT_OTHER` skill on oneself -> `E004`; `E008`; RAGE on a game master
+//!   (`IsAuthHigher( AUTH_GAMEMASTER )`, `'L'` and up) -> `E004`. Then SUMMON and TELEPORT only: a game master as
+//!   target -> `E004`; the lord not `CUser::IsTeleportable` (`User.cpp:8163`) -> `E009`; the target not -> `E010`.
+//!   Not teleportable: the siege, the 1:1 worlds, the dungeons Muscle / Krrr / Bear, Kebaras, the secret rooms, Coral
+//!   Island, the quiz world, or a `GetSummonState` (dead, trading, ...).
 //!
 //! Upstream's kept choices (not retail, accepted): the deposit, the vote and the lord event need the lord's aide near
 //! (`MMI_LORD_TENDER` / `_VOTE` / `_EVENT`; retail's `OnElection*` check no NPC); the vote requirement stays 0
 //! (KQ-25: retail took it from a stored procedure over statistics that never ran).
 //!
-//! Stand-ins, named: `/lv knight 70 1` (masters, `TextCmd_Level` legend 1), `/gg`, `Actor::skip` (the calendar), `fast_forward`
-//! (the timer minutes), `/content lord off|next` (the second test's lord: the GM's forward steps run the same phase
-//! functions). Not covered: `DepositCompare`'s tie-break by candidacy time (candidates enter in candidacy order, so equal deposits
-//! never show it; its break stays green), the 11th candidate's 0.98 refund, the first begin's weekday in another zone than the
-//! server's, female lord items, the vote requirement, `CHEERING`'s x1.1 EXP and the factors' effect on kills, RAGE /
-//! SHOUT / SUMMON, what persists over a server restart (`TestServer::restart` can test it).
+//! Stand-ins, named: `/lv knight 70 1` (masters, `TextCmd_Level` legend 1), `/gg`, `Actor::skip` (the calendar),
+//! `fast_forward` (the timer minutes), `/content lord off|next` (the second and third tests' lord: the GM's forward
+//! steps run the same phase functions), `/teleport` (into the closed worlds without a ticket), `/ci` (the tickets),
+//! `/kill` on oneself, `AdminCmd::AuthorityChanged` (a game master).
+//! Not covered: `DepositCompare`'s tie-break by candidacy time (candidates enter in candidacy order, so equal
+//! deposits never show it; its break stays green), the 11th candidate's 0.98 refund, the first begin's weekday in
+//! another zone than the server's, female lord items, the vote requirement; how SHORT the candidacy and the vote may
+//! be (each is sampled near its start and after its end); `/content lord off` stopping the timer; a lord event paid
+//! with Perins or with a row out of range (`E004`); a Hero's deposit; that `gameplay.max_lord_event` is off by
+//! default; `CHEERING`'s x1.1 EXP, the voters' VOTE_THANKS buff (x1.05), the party skills x4 of a lord's party and
+//! the factors' effect on kills; what RAGE and SHOUT do; the exact edge of the range (`E008`); of `IsTeleportable`
+//! the siege world (it sends a visitor back while no siege runs), the guild-quest regions, the instance dungeons and
+//! the summon states other than dead; what persists over a server restart (`TestServer::restart` can test it).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^lord::/)'`.
@@ -51,10 +66,16 @@
 use crate::common;
 
 use common::must;
+use flyff_common::gm::Authority;
+use flyff_common::rt::reply_pair;
+use flyff_game::GameInput;
 use flyff_game::admin::queries::content::lord::LordPanel;
+use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, OwnerVia};
+use flyff_proto::pb;
+use flyff_proto::pb::client_envelope::Msg as Out;
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{lord, mail, presets, travel};
+use ours_actor::systems::{combat, items, lord, mail, presets, travel};
 
 /// Ticks in one second, minute, hour, day.
 const SEC: u64 = 15;
@@ -501,6 +522,21 @@ fn election_on_the_calendar() {
             mails.len()
         );
         assert_eq!(paid, back, "{}: deposit / 100 * ( rate * 100 )", who.name);
+        // Cal: one perin and no penya; Ace: one perin and 10M; Bea (96M): penya alone
+        let money: Vec<(i64, i64)> = mails
+            .iter()
+            .map(|m| {
+                let perins = m.item.as_ref().filter(|i| i.item_id == perin);
+                (perins.map_or(0, |i| i64::from(i.num)), i64::from(m.gold))
+            })
+            .filter(|m| *m != (0, 0))
+            .collect();
+        assert_eq!(
+            money,
+            vec![(back / PERIN, back % PERIN)],
+            "{}: one mail with the whole perins and the rest in penya",
+            who.name
+        );
         if rank == 0 {
             let mut ids: Vec<u32> = mails
                 .iter()
@@ -524,6 +560,22 @@ fn election_on_the_calendar() {
     let _ = server;
 }
 
+/// Makes the master `a` lord by the GM's forward steps, from Ready: the candidacy, `a` its only candidate, the vote,
+/// the end (the calendar is the first test's).
+fn crown(a: &mut Actor<'_>) {
+    must(a.gm("/content lord next"));
+    set_gold(a, 100_000_000);
+    must(lord::deposit(a, 100_000_000));
+    must(a.gm("/content lord next"));
+    must(a.gm("/content lord next"));
+    assert_eq!(
+        panel(a).lord.map(|l| l.id),
+        Some(a.character.0),
+        "setup: {} is lord",
+        a.name
+    );
+}
+
 #[test]
 fn lord_events_and_skills() {
     let Some(server) = common::start() else {
@@ -539,18 +591,8 @@ fn lord_events_and_skills() {
     for a in [&mut kim, &mut sub] {
         must(travel::to_npc(a, AIDE));
     }
-    // a lord by the GM's forward steps (the calendar is the first test's)
     must(kim.gm("/content lord off"));
-    must(kim.gm("/content lord next"));
-    set_gold(&mut kim, 100_000_000);
-    must(lord::deposit(&mut kim, 100_000_000));
-    must(kim.gm("/content lord next"));
-    must(kim.gm("/content lord next"));
-    assert_eq!(
-        panel(&mut kim).lord.map(|l| l.id),
-        Some(kim.character.0),
-        "setup: Kim is lord"
-    );
+    crown(&mut kim);
 
     // ---- lord events ----
     let (exp, item) = lord_events();
@@ -749,17 +791,228 @@ fn lord_events_and_skills() {
     );
 
     // ---- a new lord is set: every cooldown is reset (`EndVote`: `m_pLord->ResetSkill()`) ----
-    must(kim.gm("/content lord next"));
-    set_gold(&mut kim, 100_000_000);
-    must(lord::deposit(&mut kim, 100_000_000));
-    must(kim.gm("/content lord next"));
-    must(kim.gm("/content lord next"));
-    let p = panel(&mut kim);
-    assert_eq!(
-        p.lord.as_ref().map(|l| l.id),
-        Some(kim.character.0),
-        "setup: Kim lord again"
+    crown(&mut kim);
+    assert_eq!(state(&panel(&mut kim)).1, 0, "ResetSkill");
+    let _ = server;
+}
+
+/// Gives `a`'s account the authority `to` (what the admin's account page sends after its database commit).
+fn set_authority(a: &mut Actor<'_>, to: Authority) {
+    let (reply, rx) = reply_pair();
+    let input = GameInput::Admin {
+        cmd: AdminCmd::AuthorityChanged {
+            account: a.account,
+            character: Some(a.character),
+            authority: to,
+        },
+        actor: AdminActor::Owner {
+            via: OwnerVia::Local,
+            remote: std::net::Ipv4Addr::LOCALHOST.into(),
+        },
+        reply,
+    };
+    assert!(a.host().game().send(input).is_ok(), "the game thread runs");
+    must(a.wait_ticks(2));
+    let out = rx.try_recv();
+    assert!(
+        matches!(out, Ok(AdminOutput::Done { affected: 1 })),
+        "setup: {} gets {to:?}: {out:?}",
+        a.name
     );
-    assert_eq!(state(&p).1, 0, "ResetSkill");
+}
+
+/// Puts `a` at `(x, z)` of `world` (asserted).
+fn put(a: &mut Actor<'_>, (world, x, z): (u32, f32, f32)) {
+    must(a.gm(&format!("/teleport {world} {x:.0} {z:.0}")));
+    arrived(a, world);
+}
+
+/// Asserts that `a` is in `world` and stays there (a ticket world sends a player without a ticket back in 16 ticks).
+fn arrived(a: &mut Actor<'_>, world: u32) {
+    must(a.wait_ticks(20));
+    assert_eq!(must(a.detail()).world, world, "setup: {} there", a.name);
+}
+
+/// Takes `a` into `world` with a new `ticket` (`ticket.inc`), layer 0.
+fn by_ticket(a: &mut Actor<'_>, ticket: &str, world: u32) {
+    must(a.gm(&format!("/ci {ticket} 1")));
+    must(a.wait_ticks(2));
+    let id = tid(a, ticket);
+    let slot = items::held(a)
+        .iter()
+        .find(|i| i.item_id == id)
+        .map(|i| i.obj_id)
+        .unwrap_or_else(|| panic!("setup: no {ticket}"));
+    must(a.send(Out::DoUseItemInput(pb::DoUseItemInput {
+        data: slot << 16,
+        input: "0".to_owned(),
+    })));
+    arrived(a, world);
+}
+
+/// World and place of `a`.
+fn place(a: &mut Actor<'_>) -> (u32, f32, f32) {
+    let d = must(a.detail());
+    (d.world, d.x, d.z)
+}
+
+/// Whether two places are the same spot (3 m).
+fn same(a: (u32, f32, f32), b: (u32, f32, f32)) -> bool {
+    a.0 == b.0 && (a.1 - b.1).hypot(a.2 - b.2) < 3.0
+}
+
+/// `by` uses the lord skill `skill` on `target`: `want` is the only text, no cooldown starts, `by` stays.
+fn skill_refused(by: &mut Actor<'_>, skill: i32, target: &str, want: &str, case: &str) {
+    let before = place(by);
+    let mark = by.log.len();
+    must(lord::skill(by, skill, target));
+    assert_eq!(tids(by, mark), vec![tid(by, want)], "{case}: {want}");
+    assert!(same(place(by), before), "{case}: {} stays", by.name);
+    let running: Vec<String> = panel(by)
+        .skills
+        .iter()
+        .filter(|s| s.minutes_left != 0)
+        .map(|s| s.name.clone())
+        .collect();
+    assert!(running.is_empty(), "{case}: no cooldown: {running:?}");
+}
+
+#[test]
+fn lord_skill_refusals() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut kim = must(Actor::spawn(&server, "Kim"));
+    let mut tam = must(Actor::spawn(&server, "Tam"));
+    let mut off = must(Actor::spawn(&server, "Off"));
+    let mut ded = must(Actor::spawn(&server, "Ded"));
+    master(&mut kim);
+    must(travel::to_npc(&mut kim, AIDE));
+    must(kim.gm("/content lord off"));
+    crown(&mut kim);
+    let li = |a: &Actor<'_>, name: &str| i32::try_from(must(a.define(name))).unwrap();
+    let rage = li(&kim, "LI_RAGE");
+    let summon = li(&kim, "LI_SUMMON");
+    let teleport = li(&kim, "LI_TELEPORT");
+    for id in ["LI_RAGE", "LI_SUMMON", "LI_TELEPORT"] {
+        let (target, _, _, _, range) = lord_skill(id);
+        assert_eq!(
+            (target.as_str(), range),
+            ("LTT_OTHER", 0.0),
+            "{id}: no E008"
+        );
+    }
+    let madrigal = must(kim.define("WI_WORLD_MADRIGAL"));
+    let field = (madrigal, 6925.0, 2995.0);
+    put(&mut tam, field);
+    let home = place(&mut kim);
+    assert!(home.0 == madrigal && !same(home, place(&mut tam)), "apart");
+
+    // ---- E002: no such skill, asked before the lord (`UseRequirements`) ----
+    let last = text("lordskill.txt")
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .filter(|c| c.starts_with("LI_"))
+        .map(|c| li(&kim, c.trim()))
+        .max()
+        .unwrap();
+    let e002 = "TID_GAME_LORD_SKILL_USE_E002";
+    skill_refused(&mut kim, last + 1, "Tam", e002, "after the last skill");
+    skill_refused(&mut kim, -1, "Tam", e002, "a negative skill");
+    skill_refused(&mut tam, last + 1, "Kim", e002, "not even the lord");
+
+    // ---- E004: no target ----
+    let e004 = "TID_GAME_LORD_SKILL_USE_E004";
+    must(off.leave());
+    for skill in [rage, summon, teleport] {
+        skill_refused(&mut kim, skill, "Nobody", e004, "an unknown name");
+        skill_refused(&mut kim, skill, "Off", e004, "offline");
+        skill_refused(&mut kim, skill, "Kim", e004, "LTT_OTHER on oneself");
+    }
+    set_authority(&mut tam, Authority::GAMEMASTER);
+    for skill in [rage, summon, teleport] {
+        skill_refused(&mut kim, skill, "Tam", e004, "a game master");
+    }
+    set_authority(&mut tam, Authority::from_db_byte(b'F'));
+
+    // ---- E010: the target where nobody teleports from; E009: the lord there. The spots are the camera points of the
+    // worlds' `.wld` files. ----
+    let e009 = "TID_GAME_LORD_SKILL_USE_E009";
+    let e010 = "TID_GAME_LORD_SKILL_USE_E010";
+    let closed = [
+        ("WI_DUNGEON_MUSCLE", 315.0, 193.0),
+        ("WI_DUNGEON_KRRR", 281.0, 275.0),
+        ("WI_DUNGEON_BEAR", 240.0, 132.0),
+        ("WI_DUNGEON_SECRET_0", 461.0, 534.0),
+        ("WI_DUNGEON_SECRET_L", 294.0, 536.0),
+        ("WI_WORLD_GUILDWAR1TO1_0", 304.0, 174.0),
+        ("WI_WORLD_GUILDWAR1TO1_L", 304.0, 174.0),
+        ("WI_WORLD_QUIZ", 800.0, 704.0),
+    ];
+    // Kebaras and Coral Island let nobody stay without a ticket
+    let tickets = [
+        ("WI_WORLD_KEBARAS", "II_SYS_TICKET_KEBARAS01"),
+        ("WI_WORLD_CISLAND", "II_SYS_TICKET_CISLAND01"),
+    ];
+    let spots = tickets
+        .map(|(w, _)| (w, 0.0, 0.0))
+        .into_iter()
+        .chain(closed);
+    for (name, x, z) in spots {
+        let world = must(kim.define(name));
+        match tickets.iter().find(|t| t.0 == name) {
+            Some((_, ticket)) => {
+                by_ticket(&mut tam, ticket, world);
+            }
+            None => put(&mut tam, (world, x, z)),
+        }
+        let there = place(&mut tam);
+        for skill in [summon, teleport] {
+            skill_refused(&mut kim, skill, "Tam", e010, name);
+        }
+        assert!(same(place(&mut tam), there), "{name}: Tam not summoned");
+        put(&mut tam, field);
+    }
+    // both in a closed world: the lord is asked first
+    let muscle = (must(kim.define("WI_DUNGEON_MUSCLE")), 315.0, 193.0);
+    put(&mut tam, muscle);
+    put(&mut kim, muscle);
+    for skill in [summon, teleport] {
+        skill_refused(&mut kim, skill, "Tam", e009, "both in a closed world");
+    }
+    put(&mut tam, field);
+    for skill in [summon, teleport] {
+        skill_refused(&mut kim, skill, "Tam", e009, "the lord in a closed world");
+    }
+    put(&mut kim, home);
+    // `GetSummonState() != 0`: a dead target
+    must(combat::die(&mut ded));
+    assert_eq!(must(ded.detail()).hp, 0, "setup: Ded is dead");
+    for skill in [summon, teleport] {
+        skill_refused(&mut kim, skill, "Ded", e010, "a dead target");
+    }
+
+    // ---- the control: the same three skills on the same Tam, an ordinary player in the open ----
+    let from = place(&mut tam);
+    must(lord::skill(&mut kim, teleport, "Tam"));
+    must(kim.wait_ticks(5));
+    assert!(same(place(&mut kim), from), "LT_TELEPORT: Kim at Tam");
+    put(&mut kim, home);
+    must(tam.wait_ticks(1));
+    let mark = tam.log.len();
+    must(lord::skill(&mut kim, summon, "Tam"));
+    must(tam.wait_ticks(5));
+    assert!(same(place(&mut tam), home), "LT_SUMMON: Tam at Kim");
+    assert!(
+        tids(&tam, mark).contains(&tid(&tam, "TID_GAME_LORD_SKILL_SUMMON_S001")),
+        "Tam is told"
+    );
+    let mark = kim.log.len();
+    must(lord::skill(&mut kim, rage, "Tam"));
+    assert_eq!(
+        tids(&kim, mark),
+        vec![tid(&kim, "TID_GAME_LORD_SKILL_RAGE_S001")],
+        "RAGE works on a player"
+    );
     let _ = server;
 }
