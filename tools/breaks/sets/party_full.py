@@ -12,11 +12,14 @@ SETS = {
         ("cursor: stays after leader mode", LOOT, "    write_cursor(ctx.store, link, receiver_c);\n", "    if link.item_share != ItemShareMode::Leader {\n        write_cursor(ctx.store, link, receiver_c);\n    }\n"),
         ("cursor: stays after finder mode", LOOT, "    write_cursor(ctx.store, link, receiver_c);\n", "    if link.item_share != ItemShareMode::Finder {\n        write_cursor(ctx.store, link, receiver_c);\n    }\n"),
         ("item mode: a member's is stored in silence", PT + "names.rs", "    if p.leader_id() != Some(character) {\n        return;\n    }\n    p.item_share = mode;\n", "    if p.leader_id() != Some(character) {\n        p.item_share = mode;\n        sync_links(svc, ctx, pid);\n        return;\n    }\n    p.item_share = mode;\n"),
+        # the same without `sync_links`: a pickup cannot see it (review of #149)
+        ("item mode: a member's is stored in the party only", PT + "names.rs", "    if p.leader_id() != Some(character) {\n        return;\n    }\n    p.item_share = mode;\n", "    if p.leader_id() != Some(character) {\n        p.item_share = mode;\n        return;\n    }\n    p.item_share = mode;\n"),
     ]),
     # the first from the tier-2 wider review (#71, issue #106), where no test caught it; its test since #98
     "social_share_world": ("party_full", "another_world_gets_no_share", [
         ("share: any world counts", PT + "share.rs", "                    && m.world == pc.world\n", "                    && true\n"),
         ("exp: any world counts", G + "stats/exp_share.rs", "                && m.core.world == origin.world\n", "                && true\n"),
+        ("exp: the split counts a member out of range", G + "stats/exp_share.rs", "        party_level_mode(f_exp, &levels, floor)\n", "        let mut all = levels.clone();\n        if p.size() as usize > members.len() {\n            all.push(max_level);\n        }\n        party_level_mode(f_exp, &all, floor)\n"),
     ]),
     # #98: what the server holds after a request it ignores, and Sphere Circle
     "social_advanced": ("party_full", "advanced_party_contribution_points_and_skills", [

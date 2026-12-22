@@ -63,7 +63,7 @@
 //! - the `checks` counters are literals beside the assertions;
 //! - the full-party bonus (8 members); a hit ledger with a non-party attacker or with a member over 64 m away;
 //! - the range edges around 64 m, a member between 32 and 64 m, another layer of the same world;
-//! - item mode 3 (random); round robin with the cursor's member out of range; party gold (`PickupGold`); items a
+//! - the finder mode as the default, before any mode was set (only read, no pickup); item mode 3 (random); round robin with the cursor's member out of range; party gold (`PickupGold`); items a
 //!   player dropped; a pickup with a full inventory;
 //! - `ERROR_NOPARTY` (202), `ERROR_DIFFERNTUSERNAME` (204), `ChangeTroup` on an advanced party, invalid mode values
 //!   (VR-004);
@@ -164,7 +164,7 @@ const SPHERECIRCLE_COST: i32 = 1;
 const LEVEL_EXP_CHECKS: u32 = 30;
 const LEVEL_POINT_CHECKS: u32 = 30;
 const ADVANCED_CHECKS: u32 = 56;
-const SHARE_CHECKS: u32 = 11;
+const SHARE_CHECKS: u32 = 12;
 
 /// The ticks a kill's messages may take to arrive everywhere.
 const SETTLE_TICKS: u32 = 5;
@@ -1226,7 +1226,14 @@ fn item_share_modes() {
         picker,
         "still round robin after a member asked for the leader mode"
     );
-    checks += 2;
+    // the pickup reads the members' copy of the party (`PartyLink`), so the party itself is read too
+    let mut probe = must(Actor::spawn(&server, "PtsProbe"));
+    let pv = stored(&mut v, &mut probe);
+    assert_eq!(
+        pv.item_mode, 1,
+        "the item mode after a member's request: {pv:?}"
+    );
+    checks += 3;
 
     // 2: the leader; the cursor moves to it, so round robin goes on with the mate (a cursor left at the picker would
     // give the leader)
@@ -1358,8 +1365,14 @@ fn another_world_gets_no_share() {
         );
     }
 
-    // the EXP: the control in one world, then the mate in the other world again (`check_kill`: no `SetExperience` at all, the
-    // others' shares and the party's EXP over two members)
+    // the EXP: the control in one world, then the mate in the other world again: no `SetExperience` for it, and the
+    // other two split the kill as a party of two. At level 50 the shares stay far below the level's `nLimitExp`
+    // (63,915; at level 1 it is 16, and a split by two or by three would end at the same cap)
+    for m in v.iter_mut() {
+        must(gm::line(&mut m.a, "/lv Mercenary 50"));
+        m.jtype = JTYPE_EXPERT;
+    }
+    settle(&mut v);
     let pv = party::view(&v[0].a);
     let mut model = PartyModel {
         advanced: false,
