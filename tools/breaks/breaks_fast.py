@@ -1,57 +1,40 @@
-"""Break driver, fast mode (issue #21): build once, toggle each break at runtime.
+"""Break driver, the engine (issues #21, #77, #130): ONE build for all chosen sets, each break toggled at runtime.
 
-    python -I tools/breaks/breaks.py <set> [names...] [--rebuild | --plan | --show | --check]
+Command line and rules: README.md. The sets live in sets/<test file>.py (SETS: name -> (test file, test filter,
+[(break name, path, old, new)])).
 
---rebuild  the old way for the whole set (one build per break)
---plan     which breaks run at runtime and which need a rebuild, and why (no build)
---show     --plan plus the guarded text each break becomes (no build)
---check    apply the guards and build once (compile errors drop breaks to rebuild mode), no tests
+Every chosen break is applied AT ONCE, each behind a guard `crate::ours_brk("bNN")` (true only when the env var
+OURS_BREAK == "bNN"); the helper is appended to the crate root (src/lib.rs) of each touched crate. One build, then
+the source files are put back at once: the built test program holds the breaks, so the runs do not need them in the
+checkout. Then each test runs once with OURS_BREAK unset (its baseline: must be GREEN) and once per break. The actor
+runs the server in-process, so the env var reaches it. How many run at once follows the machine's load (load.py).
 
-The sets live in sets/<test file>.py (SETS: name -> (test file, test filter, [(break name, path, old, new)])).
+How a break becomes a guard (functions.py): the function it changes starts with
 
-Runtime mode (the default): every break of the set is applied AT ONCE, each wrapped in a guard
-`crate::ours_brk("bNN")` (true only when the env var OURS_BREAK == "bNN"); the helper is appended to the
-crate root (src/lib.rs) of each touched crate and removed after. One build, then the set's test runs
-once with OURS_BREAK unset (the baseline: must be GREEN and must run at least one test) and once per
-break with OURS_BREAK=bNN. The actor runs the server in-process, so the env var reaches it.
+    if crate::ours_brk("bNN") { return { <the whole body, with the break's exact replacement> }; }
 
-How a plain break becomes a guard (automatic):
-  - expression form: the changed text is widened to the enclosing expression (up to , ; = { ( [ or a
-    keyword such as if / while / return / let / else) and replaced by
-    `(if crate::ours_brk("bNN") { NEW } else { OLD })`;
-  - statement form, when the change is not one expression (it adds or removes statements): widened to
-    whole statements and replaced by `if crate::ours_brk("bNN") { NEW } else { OLD }`;
-  - breaks whose widened texts overlap (same anchor, or anchors sharing lines) become one chain
-    `if brk(a) { A } else if brk(b) { B } else { OLD }`.
-Written runtime form (exact control): put `@BRK` in the new text, e.g.
-    ("rookie declares", GW + "handlers.rs", "    if own.master() != Some(a.character) {",
-     "    if !@BRK && own.master() != Some(a.character) {")
-  The driver puts `crate::ours_brk("bNN")` there in runtime mode and `true` in rebuild mode.
+and goes on unchanged. The broken body is the function as a hand-made break would leave it, so any change inside one
+function works (a removed `let`, a struct field, a match arm), and breaks on the same lines never meet. A changed
+constant gets a twin instead, and every use of it picks one of the two (consts.py). `@BRK` in a new text (the written
+guards of older sets) stands for `true`.
 
-Rebuild mode (the old way, one rebuild per break) is used for what cannot be a runtime guard: a
-`const` / `static`, a file outside a Rust crate (Lua), a guard that does not compile (the build's errors
-are mapped back to the break, which is dropped from the runtime build), an overlap with a written
-`@BRK` break. --rebuild forces it for the whole set.
-
-Env: FLYFF_RESOURCE_VS19 and FLYFF_RESOURCE = the two Resource folders (required to run tests, as the tests
-themselves require them), BREAKS_ROOT = the checkout to break (default: the one this script sits in),
-BREAKS_PROFILE = cargo profile (default fasttest).
+Rebuild mode (one build per break) is left for what is not inside a function: a file outside a Rust crate (Lua), a
+table, a `const fn`. More than MAX_REBUILDS of them do not run unless --rebuild says so: they once turned 15
+minutes into 2.7 hours without a word.
 
 Where it builds (issue #77): its OWN incremental target, worktrees/.breaks/<slot-N>, outside the slot
 (BREAKS_TARGET=shared = the checkout's own target/ as before #77; BREAKS_INCREMENTAL=0 = non-incremental).
 The checkout's own build is never dirtied, and the next PR in the same slot starts from a warm target.
---clean    remove the targets of slots that are free now (also done by itself for ones unused for 7 days,
-           and for all free slots' when the drive has under 50 GB free)
-Times: every run prints TIMES (cargo-nextest wall / the test's own time); BREAKS_TIMES_JSON=<file> saves them.
 """
-import io, json, os, re, shutil, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import collections, io, json, os, re, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NEXTEST_NO_TESTS = 4
-NEXTEST_TEST_FAILED = 100
-KW_LEFT = {"if", "while", "match", "return", "let", "else", "in", "break", "loop"}
-KW_RIGHT = {"else"}
+sys.path.insert(0, HERE)
+import consts, functions, load  # noqa: E402
+
+TEST_FAILED = 101  # the test program's own exit code for a failed test
+MAX_REBUILDS = 5  # more breaks than this in rebuild mode: not run without --rebuild
+BUILD_TRIES = 6  # guards that do not compile leave the build; then it is tried again
 HELPER_TAG = "// ours: break driver helper (tools/breaks/breaks_fast.py), removed after the run"
 HELPER = (
     "\n" + HELPER_TAG + "\n"
@@ -62,267 +45,6 @@ HELPER = (
     "    ON.get_or_init(|| std::env::var(\"OURS_BREAK\").ok()).as_deref() == Some(id)\n"
     "}\n"
 )
-
-
-# ---------------------------------------------------------------- text scanning
-def isw(c):
-    return c.isalnum() or c == "_"
-
-
-def skip_str_back(src, j):
-    """src[j-1] is a closing quote: return the index of the opening quote."""
-    k = j - 2
-    while k >= 0:
-        if src[k] == '"' and (k == 0 or src[k - 1] != "\\"):
-            return k
-        k -= 1
-    return 0
-
-
-def skip_str_fwd(src, j):
-    """src[j] is an opening quote: return the index just past the closing quote."""
-    k = j + 1
-    while k < len(src):
-        if src[k] == "\\":
-            k += 2
-            continue
-        if src[k] == '"':
-            return k + 1
-        k += 1
-    return len(src)
-
-
-def balanced(text):
-    """Brackets balanced and no top-level `;`/`,` -> (ok_brackets, has_top_semicolon, has_top_comma)."""
-    depth, semi, comma, j = 0, False, False, 0
-    while j < len(text):
-        c = text[j]
-        if c == '"':
-            j = skip_str_fwd(text, j)
-            continue
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            depth -= 1
-            if depth < 0:
-                return False, semi, comma
-        elif depth == 0 and c == ";":
-            semi = True
-        elif depth == 0 and c == ",":
-            comma = True
-        j += 1
-    return depth == 0, semi, comma
-
-
-def is_assign_eq(src, j):
-    """src[j] == '=': true for `=` and `=>`, false for == != <= >=."""
-    prev = src[j - 1] if j > 0 else " "
-    nxt = src[j + 1] if j + 1 < len(src) else " "
-    return prev not in "=!<>" and nxt != "="
-
-
-def expr_region(src, L, R):
-    """Widen [L, R) to the enclosing expression. None if that fails."""
-    j, depth = L, 0
-    stop_brace = False
-    while j > 0:
-        c = src[j - 1]
-        if c == '"' and depth >= 0:
-            j = skip_str_back(src, j)
-            continue
-        if c in ")]}":
-            depth += 1
-        elif c in "([{":
-            if depth == 0:
-                break
-            depth -= 1
-        elif depth == 0:
-            if c in ",;":
-                break
-            if c == "=" and is_assign_eq(src, j - 1):
-                stop_brace = True  # `if let P = expr {`, `let x = expr` (a `{` after it ends a condition)
-                break
-            if c == ">" and j >= 2 and src[j - 2] == "=":
-                break  # match arm
-            if c == "|" and src[j - 2] != "|" and (j >= len(src) or src[j] != "|"):
-                break  # closure parameters
-            if isw(c):
-                k = j - 1
-                while k > 0 and isw(src[k - 1]):
-                    k -= 1
-                if src[k:j] in KW_LEFT:
-                    stop_brace = stop_brace or src[k:j] in ("if", "while", "match")
-                    break
-                j = k
-                continue
-        j -= 1
-    start = j
-    while start < len(src) and src[start] in " \t\r\n":
-        start += 1
-    j, depth = R, 0
-    while j < len(src):
-        c = src[j]
-        if c == '"':
-            j = skip_str_fwd(src, j)
-            continue
-        if c in "([":
-            depth += 1
-        elif c == "{":
-            if depth == 0 and stop_brace:
-                break
-            depth += 1
-        elif c in ")]}":
-            if depth == 0:
-                break
-            depth -= 1
-        elif depth == 0:
-            if c in ",;":
-                break
-            if c == "=" and is_assign_eq(src, j):
-                break
-            if c == "|" and src[j + 1] != "|" and src[j - 1] != "|":
-                break
-            if isw(c) and (j == 0 or not isw(src[j - 1])):
-                k = j
-                while k < len(src) and isw(src[k]):
-                    k += 1
-                if src[j:k] in KW_RIGHT:
-                    break
-                j = k
-                continue
-        j += 1
-    end = j
-    while end > start and src[end - 1] in " \t\r\n":
-        end -= 1
-    start, end = min(start, L), max(end, R)
-    return (start, end) if end > start else None
-
-
-def stmt_region(src, L, R):
-    """Widen [L, R) to whole statements of one block. None if [L, R) sits inside brackets."""
-    j, depth = L, 0
-    while j > 0:
-        c = src[j - 1]
-        if c == '"':
-            j = skip_str_back(src, j)
-            continue
-        if c in ")]":
-            depth += 1
-        elif c in "([":
-            if depth == 0:
-                break
-            depth -= 1
-        elif c == "}":
-            if depth == 0 and not src[j:L].lstrip().startswith("else"):
-                break
-            depth += 1
-        elif c == "{":
-            if depth == 0:
-                break
-            depth -= 1
-        elif c == ";" and depth == 0:
-            break
-        j -= 1
-    start = j
-    while start < len(src) and src[start] in " \t\r\n":
-        start += 1
-    start = min(start, L)
-    j, depth = R, 0
-    done = src[L:R].rstrip()
-    if R > L and (done.endswith(";") or done.endswith("}") and not src[R:].lstrip().startswith("else")):
-        j = len(src) + 1  # the change already ends a statement: do not take in the next one
-    while j < len(src):
-        c = src[j]
-        if c == '"':
-            j = skip_str_fwd(src, j)
-            continue
-        if c in "([":
-            depth += 1
-        elif c in ")]":
-            if depth == 0:
-                break
-            depth -= 1
-        elif c == "{":
-            depth += 1
-        elif c == "}":
-            if depth == 0:
-                break
-            depth -= 1
-            if depth == 0:
-                rest = src[j + 1:].lstrip()
-                if not rest.startswith("else"):
-                    j += 1
-                    if rest.startswith(";"):
-                        j = src.index(";", j) + 1
-                    break
-        elif c == ";" and depth == 0:
-            j += 1
-            break
-        j += 1
-    end = R if j > len(src) else j
-    while end > start and src[end - 1] in " \t\r\n":
-        end -= 1
-    end = max(end, R)
-    return start, end
-
-
-def unmatched(text):
-    """(unmatched closers, unmatched openers, top-level `,` or `;`)."""
-    depth, closers, top, j = 0, 0, False, 0
-    while j < len(text):
-        c = text[j]
-        if c == '"':
-            j = skip_str_fwd(text, j)
-            continue
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            if depth == 0:
-                closers += 1
-            else:
-                depth -= 1
-        elif depth == 0 and c in ",;":
-            top = True
-        elif depth == 0 and c == "|" and text[j + 1: j + 2] != "|" and text[j - 1: j] != "|":
-            top = True  # a closure's parameters or an or-pattern cut in half
-        j += 1
-    return closers, depth, top
-
-
-def widen(src, L, R, new_mid, scan, expr):
-    """scan() the region, then widen by the stopping char while the old or new text is not one balanced
-    piece (for an expression: also no top-level `,` / `;`)."""
-    lo, hi = L, R
-    for _ in range(12):
-        reg = scan(src, lo, hi)
-        if reg is None:
-            return None
-        s, e = reg
-        need_l = need_r = False
-        for t in (src[s:e], src[s:L] + new_mid + src[R:e]):
-            if expr and (";" in t or re.match(r"\s*let\b", t)):
-                return None  # statements or a binding: not an expression
-            closers, openers, top = unmatched(t)
-            need_l |= closers > 0
-            need_r |= openers > 0
-            if expr and top and closers == 0 and openers == 0:
-                need_l = need_r = True  # out of the enclosing brackets (a half bracket already says which side)
-        p = s - 1  # the char that stopped the scan on the left (past whitespace)
-        while p >= 0 and src[p] in " \t\r\n":
-            p -= 1
-        q = e  # ... and on the right
-        while q < len(src) and src[q] in " \t\r\n":
-            q += 1
-        if expr and p >= 0 and src[p] == ".":
-            need_l = True  # a method name, not an expression
-        if not (need_l or need_r):
-            if not expr and p >= 0 and src[p] not in ";{}":
-                return None  # statements start after ; { } only
-            return reg
-        lo, hi = (p if need_l else s), (q + 1 if need_r else e)
-        if lo < 0 or hi > len(src):
-            return None
-    return None
 
 
 def norm(path):
@@ -347,152 +69,63 @@ def line_kind(src, pos):
 
 # ---------------------------------------------------------------- planning
 class Brk:
-    def __init__(self, idx, name, path, old, new):
+    def __init__(self, idx, name, path, old, new, set_name="", test=None):
         self.idx, self.name, self.path, self.old, self.new = idx, name, path, old, new
+        self.set, self.test = set_name, test  # test: (test file, test filter)
         self.id = f"b{idx:02d}"
-        self.mode = None  # "expr" | "stmt" | "written" | "rebuild"
+        self.mode = None  # "body" | "const" | "rebuild"
         self.why = ""
-        self.region = None  # (start, end) in the original file
-        self.delta = None  # (L, R, new_mid): the changed span in the original file
 
     def rebuild(self, why):
         self.mode, self.why = "rebuild", why
 
 
 def plan(breaks, files):
-    """Classify every break. files: path -> original text (filled here). Returns groups per file."""
+    """Classify every break. files: path -> original text (filled here). Returns path -> [(where the guard goes, its
+    text, break)] in file order."""
+    out = collections.defaultdict(list)
+    bodies = {}
     for b in breaks:
         if not b.path.endswith(".rs"):
             b.rebuild("not a Rust file")
             continue
         if b.path not in files:
             files[b.path] = io.open(b.path, encoding="utf-8", newline="").read()
+            bodies[b.path] = functions.bodies(files[b.path])
         src = files[b.path]
         n = src.count(b.old)
         if n != 1:
-            raise SystemExit(f"{b.name}: anchor found {n} times")
+            raise SystemExit(f"{b.set} / {b.name}: anchor found {n} times")
         if crate_root(b.path) is None:
             b.rebuild("no src/lib.rs crate root")
             continue
         a = src.index(b.old)
-        if "@BRK" in b.new:
-            b.mode, b.region = "written", (a, a + len(b.old))
-            continue
-        p = 0
-        while p < min(len(b.old), len(b.new)) and b.old[p] == b.new[p]:
-            p += 1
-        s = 0
-        while s < min(len(b.old), len(b.new)) - p and b.old[-1 - s] == b.new[-1 - s]:
-            s += 1
-        L, R = a + p, a + len(b.old) - s
-        new_mid = b.new[p: len(b.new) - s]
-        # snap to whole tokens
-        while L > 0 and isw(src[L - 1]) and (L < R and isw(src[L]) or (new_mid[:1] and isw(new_mid[0]))):
-            L -= 1
-            new_mid = src[L] + new_mid
-        while R < len(src) and isw(src[R]) and (R > L and isw(src[R - 1]) or (new_mid[-1:] and isw(new_mid[-1]))):
-            new_mid = new_mid + src[R]
-            R += 1
-        b.delta = (L, R, new_mid)
-        if line_kind(src, L):
+        if line_kind(src, a):
             b.rebuild("const / static")
             continue
-        reg = widen(src, L, R, new_mid, expr_region, True)
-        if reg:
-            b.mode, b.region = "expr", reg
+        new = b.new.replace("@BRK", "true")
+        found = functions.broken_body(bodies[b.path], src, a, b.old, new)
+        if found is None:
+            b.rebuild("not inside one function")
             continue
-        reg = widen(src, L, R, new_mid, stmt_region, False)
-        if reg:
-            b.mode, b.region = "stmt", reg
-            continue
-        b.rebuild("no expression or statement around the change")
-    # group overlapping regions per file
-    groups = {}
-    for path in files:
-        live = [b for b in breaks if b.path == path and b.mode in ("expr", "stmt", "written")]
-        changed = True
-        while changed:
-            changed = False
-            live.sort(key=lambda b: b.region)
-            clusters, cur = [], []
-            for b in live:
-                if cur and b.region[0] < max(x.region[1] for x in cur):
-                    cur.append(b)
-                else:
-                    if cur:
-                        clusters.append(cur)
-                    cur = [b]
-            if cur:
-                clusters.append(cur)
-            for cl in clusters:
-                if len(cl) == 1:
-                    continue
-                if any(b.mode == "written" for b in cl):
-                    for b in cl:
-                        if b.mode != "written" or b is not cl[0]:
-                            b.rebuild("overlaps a written @BRK break")
-                    live = [b for b in live if b.mode != "rebuild"]
-                    changed = True
-                    break
-                if any(b.mode == "stmt" for b in cl) and any(b.mode == "expr" for b in cl):
-                    src = files[path]
-                    for b in cl:
-                        if b.mode == "expr":
-                            reg = stmt_region(src, b.region[0], b.region[1])
-                            if reg is None:
-                                b.rebuild("overlaps a statement break")
-                            else:
-                                b.mode, b.region = "stmt", reg
-                    live = [b for b in live if b.mode != "rebuild"]
-                    changed = True
-                    break
-                lo = min(b.region[0] for b in cl)
-                hi = max(b.region[1] for b in cl)
-                if any(b.region != (lo, hi) for b in cl):
-                    for b in cl:
-                        b.region = (lo, hi)
-                    changed = True
-                    break
-        by_region = {}
-        for b in live:
-            by_region.setdefault(b.region, []).append(b)
-        groups[path] = sorted(by_region.items())
-    return groups
+        b.mode = "body"
+        out[b.path].append((found[0], f" if {guard(b)} {{ return {{{found[1]}}}; }}", b))
+    return {p: sorted(g, key=lambda x: (x[0], x[2].idx)) for p, g in out.items()}
 
 
 def guard(b):
     return f'crate::ours_brk("{b.id}")'
 
 
-def variant(src, b, region):
-    """The region's text with b's change applied."""
-    L, R, new_mid = b.delta
-    return src[region[0]:L] + new_mid + src[R:region[1]]
-
-
-def render(src, region, members):
-    old = src[region[0]:region[1]]
-    if members[0].mode == "written":
-        b = members[0]
-        return b.new.replace("@BRK", guard(b))
-    if members[0].mode == "expr":
-        chain = "".join(f"if {guard(b)} {{ {variant(src, b, region)} }} else " for b in members)
-        return f"({chain}{{ {old} }})"
-    chain = "".join(f"if {guard(b)} {{\n{variant(src, b, region)}\n}} else " for b in members)
-    return f"{chain}{{\n{old}\n}}"
-
-
-def build_text(src, groups):
-    """Apply the groups; return (text, [(line_from, line_to, members)])."""
-    out, spans, pos = [], [], 0
-    for region, members in groups:
-        out.append(src[pos:region[0]])
-        before = "".join(out)
-        first = before.count("\n") + 1
-        text = render(src, region, members)
-        out.append(text)
-        spans.append((first, first + text.count("\n"), members))
-        pos = region[1]
+def build_text(src, inserts):
+    """Apply the guards; return (text, [(line_from, line_to, [break])])."""
+    out, spans, pos, line = [], [], 0, 1
+    for at, text, b in inserts:
+        out += [src[pos:at], text]
+        line += src.count("\n", pos, at)
+        spans.append((line, line + text.count("\n"), [b]))
+        line += text.count("\n")
+        pos = at
     out.append(src[pos:])
     return "".join(out), spans
 
@@ -607,61 +240,16 @@ def profile():
     return os.environ.get("BREAKS_PROFILE", "fasttest")
 
 
-def one_binary(root):
-    """Since issue #34 ours-actor builds ONE test binary (`all`, tests/main.rs; the files are its modules).
-    A checkout from before (no tests/main.rs) still has one binary per file: both work."""
-    return os.path.exists(os.path.join(root, "crates", "ours-actor", "tests", "main.rs"))
-
-
-def target_args(root, test_file):
-    """cargo's --test for the binary that holds tests/<test_file>.rs."""
-    return ["--test", "all" if one_binary(root) else test_file]
-
-
-# (label, wall seconds of the whole cargo-nextest call, seconds nextest reports for the test itself) per run;
-# the gap is cargo's and nextest's own start (issue #77)
-TIMES = []
 BUILD_TIMES = []
 
 
-def run_test(root, test_file, test_filter, brk_id=None, label=None):
-    env = cargo_env(root)
-    if brk_id:
-        env["OURS_BREAK"] = brk_id
-    expr = f"test(/^{test_file}::/) and test({test_filter})" if one_binary(root) else f"test({test_filter})"
-    t0 = time.time()
+def build(root):
+    """Builds the actor tests, with JSON diagnostics: (the test program or None, [(file, line, message)])."""
     r = subprocess.run(
-        ["cargo", "nextest", "run", "--cargo-profile", profile(), "-p", "ours-actor", *target_args(root, test_file),
-         "--no-capture", "-E", expr],
-        cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    out = r.stdout + r.stderr
-    lines = out.splitlines()
-    m = re.findall(r"\b(?:PASS|FAIL|SIGABRT|SIGSEGV|ABORT|TIMEOUT)\s*\[\s*([\d.]+)s\]", out)
-    # one test per run; nextest prints a failure's line twice (progress + summary): the max is the test's time
-    TIMES.append((label or brk_id or "baseline", time.time() - t0, max(float(x) for x in m) if m else None))
-    if r.returncode == NEXTEST_NO_TESTS or re.search(r"Starting 0 tests", out):
-        raise SystemExit(f"the filter test({test_filter}) in {test_file} matches no test: fix the set\n{out[-2000:]}")
-    panic = []
-    for i, l in enumerate(lines):
-        if "panicked" in l:
-            panic = lines[i:i + 4]
-            break
-    if r.returncode == 0:
-        verdict = "GREEN (not caught)"
-    elif r.returncode == NEXTEST_TEST_FAILED:
-        verdict = "RED"
-    else:
-        verdict = f"ERROR (exit {r.returncode})"
-        panic = panic or [l for l in lines if "error" in l.lower()][:6] or lines[-6:]
-    return verdict, panic
-
-
-def build(root, test_file):
-    """cargo test --no-run with JSON diagnostics: returns (ok, [(file, line, message)])."""
-    r = subprocess.run(
-        ["cargo", "test", "--no-run", "--profile", profile(), "-p", "ours-actor", *target_args(root, test_file),
+        ["cargo", "test", "--no-run", "--profile", profile(), "-p", "ours-actor", "--test", "all",
          "--message-format", "json-diagnostic-short"],
         cwd=root, env=cargo_env(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    exe = None
     errs = []
     for l in r.stdout.splitlines():
         if not l.startswith("{"):
@@ -670,6 +258,8 @@ def build(root, test_file):
             m = json.loads(l)
         except ValueError:
             continue
+        if m.get("reason") == "compiler-artifact" and m.get("executable") and m["target"]["name"] == "all":
+            exe = m["executable"]
         if m.get("reason") != "compiler-message" or m["message"].get("level") != "error":
             continue
         msg = m["message"]
@@ -681,11 +271,14 @@ def build(root, test_file):
             errs.append((None, 0, msg.get("message", "")))
     if r.returncode != 0 and not errs:
         errs.append((None, 0, r.stderr.strip()[-1500:]))
-    return r.returncode == 0, errs
+    if r.returncode == 0 and not exe:
+        raise SystemExit("cargo built no test program named `all` (crates/ours-actor/tests/main.rs)")
+    return (exe if r.returncode == 0 else None), errs
 
 
 class Files:
-    """Backups of everything the run touches; restore() puts every file back byte for byte.
+    """Backups of everything the build touches; restore() puts every file back byte for byte. A file that someone
+    edited while the guards were in it is not lost: their text is kept beside it as `<file>.edited`.
 
     With the driver's own target dir (issue #77) restore() also puts back each file's mtime, so the checkout's
     own build sees nothing changed (it never built the guarded text), and deletes the driver target's cargo
@@ -699,6 +292,7 @@ class Files:
 
     def __init__(self, root=None):
         self.saved = {}
+        self.written = {}
         self.root = root
         self.tgt = own_target(root) if root else None
         self.t0 = None  # when the first file was written
@@ -711,6 +305,7 @@ class Files:
             self.saved[path] = (io.open(path, "rb").read(), st.st_atime_ns, st.st_mtime_ns)
             shutil.copyfile(path, path + ".bakbrk")
         io.open(path, "w", encoding="utf-8", newline="").write(text)
+        self.written[path] = text.encode("utf-8")
 
     def restore(self):
         pkgs = set()
@@ -723,6 +318,10 @@ class Files:
                       "files keep a NEW mtime, so its next build recompiles them (do not build in the slot while "
                       "the driver runs)", flush=True)
         for path, (data, atime, mtime) in self.saved.items():
+            if os.path.exists(path) and io.open(path, "rb").read() not in (self.written[path], data):
+                shutil.copyfile(path, path + ".edited")
+                print(f"[restore] {path} was edited while the guards were in it: that text is in {path}.edited "
+                      "(it holds guards too: take over only your change)", flush=True)
             io.open(path, "wb").write(data)
             if keep_mtime:
                 os.utime(path, ns=(atime, mtime))
@@ -794,98 +393,228 @@ def leftovers(root):
     return left
 
 
-def runtime_phase(root, set_name, test_file, test_filter, breaks, report, check=False):
+def guarded_texts(groups, constants, files):
+    """path -> (text with every guard, [(line_from, line_to, breaks)])."""
+    out = {}
+    for path, gs in groups.items():
+        if gs:
+            out[path] = build_text(files[path], gs)
+    for c in constants:
+        for use in c.files:
+            path = next((p for p in out if norm(p) == norm(use)), use)
+            text, spans = out.get(path) or (io.open(path, encoding="utf-8", newline="").read(), [])
+            text, lines = consts.apply(c, path, text, guard)
+            # first: a guarded use inside another break's region is an error of the use, not of that break
+            live = [b for b in c.breaks if b.mode == "const"]
+            if lines or live and norm(use) == norm(c.path):
+                out[path] = (text, [(n, n, live) for n in lines] + spans)
+    return out
+
+
+def shared_build(root, breaks):
+    """Builds the test program with every break that can be a guard; the others are left in rebuild mode. The
+    checkout's files are back when it returns. Returns the program, or None if no break is left for it."""
     files = {}
     groups = plan(breaks, files)
-    t0 = time.time()
+    constants = consts.plan(root, breaks)
     fs = Files(root)
+    t0 = time.time()
     try:
-        for attempt in range(4):
-            live = [(p, g) for p, gs in groups.items() for g in gs]
-            if not live:
-                return
-            spans_by_file = {}
+        for attempt in range(BUILD_TRIES):
+            for path in groups:
+                groups[path] = [g for g in groups[path] if g[2].mode != "rebuild"]
+            texts = guarded_texts(groups, constants, files)
+            if not texts:
+                return None
             roots = set()
-            for path, gs in groups.items():
-                if not gs:
-                    continue
-                text, spans = build_text(files[path], gs)
+            for path, (text, _) in texts.items():
                 fs.write(path, text)
-                spans_by_file[norm(path)] = spans
                 roots.add(crate_root(path))
             for lib in roots:
                 src = io.open(lib, encoding="utf-8", newline="").read()
                 if HELPER_TAG not in src:
                     fs.write(lib, src.rstrip("\n") + "\n" + HELPER)
-            print(f"[runtime] build {attempt + 1}: {sum(len(m) for _, gs in groups.items() for _, m in gs)} breaks guarded",
-                  flush=True)
-            ok, errs = build(root, test_file)
-            if ok:
-                break
-            dropped, unmapped = set(), []
-            for f, line, msg in errs:
-                spans = spans_by_file.get(norm(f) if f else None, [])
-                hit = next((m for lo, hi, m in spans if lo <= line <= hi), None)
-                if hit is None:
-                    hit = next((m for lo, hi, m in spans if lo - 1 <= line <= hi + 1), None)
-                if hit:
-                    for b in hit:
-                        if b.mode != "rebuild":
-                            b.rebuild(f"guard did not compile: {msg}")
-                            dropped.add(b.name)
-                else:
-                    unmapped.append(f"{f}:{line}: {msg}")
+            n = sum(b.mode != "rebuild" for b in breaks)
+            print(f"[build] {attempt + 1}: {n} breaks in one build, {len(texts)} files", flush=True)
+            exe, errs = build(root)
+            if exe:
+                BUILD_TIMES.append(time.time() - t0)
+                print(f"[build] done in {BUILD_TIMES[-1]:.0f} s", flush=True)
+                return keep_program(root, exe)
             fs.restore()
-            if unmapped:
-                print("[runtime] build errors outside the guards; the whole set falls back to rebuild mode:",
-                      *unmapped[:8], sep="\n  ", flush=True)
-                for b in breaks:
-                    if b.mode != "rebuild":
-                        b.rebuild("runtime build failed outside the guards")
-                return
-            print("[runtime] guards that did not compile (to rebuild mode):", *sorted(dropped), sep="\n  ", flush=True)
-            for path in groups:
-                groups[path] = [(r, [b for b in m if b.mode != "rebuild"]) for r, m in groups[path]]
-                groups[path] = [(r, m) for r, m in groups[path] if m]
-        else:
-            raise SystemExit("[runtime] the guarded build kept failing")
-        t_build = time.time() - t0
-        BUILD_TIMES.append(t_build)
-        print(f"[runtime] built in {t_build:.0f} s", flush=True)
-        if check:
-            return
-        # the baseline and every break in parallel: separate processes, one shared build
-        jobs = max(1, int(os.environ.get("BREAKS_JOBS", "4")))
-        todo = sorted((b for b in breaks if b.mode != "rebuild"), key=lambda b: b.idx)
-        print(f"[runtime] baseline + {len(todo)} breaks, {jobs} at a time", flush=True)
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            base = pool.submit(run_test, root, test_file, test_filter)
-            futs = {pool.submit(run_test, root, test_file, test_filter, b.id): b for b in todo}
-            v, panic = base.result()
-            if v != "GREEN (not caught)":
-                for f in futs:
-                    f.cancel()
-                raise SystemExit(f"[runtime] baseline (no break set) is {v}, not GREEN: the test or a guard is wrong"
-                                 "\n  " + "\n  ".join(panic))
-            print("[runtime] baseline GREEN", flush=True)
-            for f in as_completed(futs):
-                v, panic = f.result()
-                report(futs[f], v, panic)
+            if not drop_broken(texts, errs):
+                raise SystemExit("[build] errors that belong to no break:\n  " + "\n  ".join(
+                    f"{f}:{line}: {msg}" for f, line, msg in errs[:8]))
+        raise SystemExit(f"[build] still failing after {BUILD_TRIES} tries: run --check on the sets one by one")
     finally:
         fs.restore()
-    print(f"[runtime] phase took {time.time() - t0:.0f} s", flush=True)
 
 
-def rebuild_one(root, test_file, test_filter, b, report):
+def drop_broken(texts, errs):
+    """Sends the breaks the build's errors point at to rebuild mode. Returns how many."""
+    dropped = {}
+    for f, line, msg in errs:
+        spans = next((s for p, (_, s) in texts.items() if f and norm(p) == norm(f)), [])
+        hit = next((m for lo, hi, m in spans if lo <= line <= hi), [])
+        for b in hit:
+            if b.mode != "rebuild":
+                b.rebuild(f"guard did not compile: {msg}")
+                dropped[b.id] = b
+    if dropped:
+        print("[build] guards that did not compile (out of the shared build):", flush=True)
+        for b in dropped.values():
+            print(f"  {b.set} / {b.name}: {b.why}", flush=True)
+    return len(dropped)
+
+
+def keep_program(root, exe):
+    """A copy of the built test program: a later build in the same target does not replace it under the runs."""
+    folder = os.path.join(own_target(root) or os.path.dirname(exe), "programs")
+    os.makedirs(folder, exist_ok=True)
+    for old in os.listdir(folder):  # of earlier runs; one still in use stays
+        try:
+            os.remove(os.path.join(folder, old))
+        except OSError:
+            pass
+    kept = os.path.join(folder, f"all-{os.getpid()}-{len(BUILD_TIMES)}{os.path.splitext(exe)[1]}")
+    shutil.copy2(exe, kept)
+    return kept
+
+
+class Tests:
+    """Runs tests of the built program."""
+
+    def __init__(self, root, exe):
+        self.exe, self.env = exe, cargo_env(root)
+        self.cwd = os.path.join(root, "crates", "ours-actor")  # as cargo does
+        r = subprocess.run([exe, "--list"], env=self.env, cwd=self.cwd, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        self.names = [l[:-len(": test")] for l in r.stdout.splitlines() if l.endswith(": test")]
+        if not self.names:
+            raise SystemExit(f"the test program lists no tests (exit {r.returncode}): {r.stderr[-800:]}")
+
+    def name(self, test):
+        """The one test a set names: an empty or loose filter proves nothing."""
+        test_file, test_filter = test
+        hits = [n for n in self.names if n.startswith(test_file + "::") and test_filter in n]
+        exact = [n for n in hits if n == f"{test_file}::{test_filter}"]
+        if len(exact or hits) != 1:
+            raise SystemExit(f"`{test_filter}` in {test_file} matches {len(hits)} tests, not one: fix the set\n  "
+                             + "\n  ".join(hits))
+        return (exact or hits)[0]
+
+    def start(self, name, brk=None, deadline_s=float("inf")):
+        env = dict(self.env)
+        if brk:
+            env["OURS_BREAK"] = brk
+        out = tempfile.TemporaryFile()
+        p = subprocess.Popen([self.exe, "--exact", name, "--nocapture"], env=env, cwd=self.cwd, stdout=out,
+                             stderr=subprocess.STDOUT)
+        p.out, p.deadline_s = out, deadline_s
+        return p
+
+    @staticmethod
+    def verdict(p, timed_out):
+        """(RED / GREEN / ERROR, the panic's lines)."""
+        p.out.seek(0)
+        text = p.out.read().decode("utf-8", "replace")
+        p.out.close()
+        lines = text.splitlines()
+        panic = next((lines[i:i + 4] for i, l in enumerate(lines) if "panicked" in l), [])
+        if timed_out:
+            return "ERROR (no end: stopped)", panic or lines[-4:]
+        if p.returncode == 0:
+            if "1 passed" not in text:
+                return "ERROR (no test ran)", lines[-4:]
+            return "GREEN (not caught)", []
+        if p.returncode == TEST_FAILED:
+            return "RED", panic
+        # the process died (an abort, a stack overflow): caught, but look at it
+        return "RED", panic or [f"the test program died with exit code {p.returncode}", *lines[-3:]]
+
+
+def deadline(baseline_s):
+    """A break may make a test loop forever: stop it far beyond what its baseline took (or 30 min)."""
+    return max(300.0, 15 * baseline_s) if baseline_s else 1800.0
+
+
+def run_shared(root, exe, breaks, report):
+    """Every test's baseline, and every break of the shared build. Returns the sets whose baseline is not GREEN."""
+    tests = Tests(root, exe)
+    live = [b for b in breaks if b.mode != "rebuild"]
+    names = {t: tests.name(t) for t in {b.test for b in live}}
+    base = {}  # test name -> (verdict, seconds)
+    waiting = collections.defaultdict(list)  # results that came before their baseline
+    bad = {}
+    todo = [("base", n) for n in sorted(set(names.values()))] + [("break", b) for b in live]
+    print(f"[run] {len(set(names.values()))} baselines + {len(live)} breaks, "
+          f"{load.jobs_from_env() or f'{load.MIN_JOBS} to {load.MAX_JOBS} by load'} at once", flush=True)
+    done, t0 = [0], time.time()
+
+    def order(item):  # baselines first; then the longest tests, so none is left alone at the end
+        kind, x = item
+        return (0, 0.0) if kind == "base" else (1, -base.get(names[x.test], ("", 0.0))[1])
+
+    def start(item):
+        kind, x = item
+        if kind == "base":
+            return tests.start(x, None, deadline(None))
+        n = names[x.test]
+        if n in bad:
+            report(x, "NOT RUN (its baseline is not GREEN)", [], 0.0)
+            return None
+        return tests.start(n, x.id, deadline(base[n][1] if n in base else None))
+
+    def finish(item, p, secs, late):
+        kind, x = item
+        v, panic = tests.verdict(p, late)
+        if kind == "break":
+            n = names[x.test]
+            if n not in base:
+                waiting[n].append((x, v, panic, secs))
+            elif n in bad:
+                report(x, "NOT RUN (its baseline is not GREEN)", [], 0.0)
+            else:
+                report(x, v, panic, secs)
+        else:
+            base[x] = (v, secs)
+            if not v.startswith("GREEN"):
+                bad[x] = v
+                print(f"[run] BASELINE NOT GREEN: {x}: {v}: the test or a guard is wrong", *panic, sep="\n  ", flush=True)
+            for b, bv, bp, bs in waiting.pop(x, []):
+                report(b, "NOT RUN (its baseline is not GREEN)" if x in bad else bv, [] if x in bad else bp, bs)
+        done[0] += 1
+        if done[0] % 50 == 0:
+            print(f"[run] {done[0]} of {len(todo)} after {time.time() - t0:.0f} s", flush=True)
+
+    most = load.run_queue(todo, start, finish, order)
+    print(f"[run] {len(todo)} runs in {time.time() - t0:.0f} s, up to {most} at once", flush=True)
+    return bad, {n: s for n, (_, s) in base.items()}
+
+
+def rebuild_one(root, b, report):
     fs = Files(root)
     try:
         src = io.open(b.path, encoding="utf-8", newline="").read()
         n = src.count(b.old)
         if n != 1:
-            raise SystemExit(f"{b.name}: anchor found {n} times")
+            raise SystemExit(f"{b.set} / {b.name}: anchor found {n} times")
         fs.write(b.path, src.replace(b.old, b.new.replace("@BRK", "true")))
-        v, panic = run_test(root, test_file, test_filter, label=f"{b.id}*")  # * = rebuild mode: includes its build
-        report(b, v, panic)
+        t0 = time.time()
+        exe, errs = build(root)
+        if not exe:
+            report(b, "ERROR (does not build)", [m for _, _, m in errs[:4]], time.time() - t0)
+            return
+        tests = Tests(root, exe)
+        p = tests.start(tests.name(b.test))  # the files stay broken for the run: a Lua break is read at start
+        try:
+            p.wait(timeout=deadline(None))
+            v = tests.verdict(p, False)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            v = tests.verdict(p, True)
+        report(b, *v, time.time() - t0)
     finally:
         fs.restore()
 
@@ -900,81 +629,140 @@ def require_resources():
             raise SystemExit(f"{var} is not a folder: {path}")
 
 
+def choose(sets, args):
+    """The command line's sets -> [Brk]: set names, test file names (all its sets), or `<set> "<break name>"...`."""
+    by_file = collections.defaultdict(list)
+    for k, (test_file, _, _) in sets.items():
+        by_file[test_file].append(k)
+    chosen, only = [], []
+    for a in args:
+        if a in sets:
+            chosen.append(a)
+        elif a in by_file:
+            chosen += by_file[a]
+        else:
+            only.append(a)
+    chosen = list(dict.fromkeys(chosen))
+    if not chosen:
+        raise SystemExit(f"no set or test file named {', '.join(args)} (--list names them)")
+    known = {e[0] for k in chosen for e in sets[k][2]}
+    if set(only) - known:
+        raise SystemExit(f"no set, test file or break of the chosen sets: {', '.join(sorted(set(only) - known))}")
+    out = []
+    for k in chosen:
+        test_file, test_filter, entries = sets[k]
+        if not test_filter.strip():
+            raise SystemExit(f"set {k}: empty test filter")
+        for e in entries:
+            if not only or e[0] in only:
+                out.append(Brk(len(out), *e, set_name=k, test=(test_file, test_filter)))
+    return out
+
+
+def summary(results, sets_order, seconds, base, path):
+    """Per set the counts, then every break that is not RED; `path`: the same as JSON."""
+    print("\nSUMMARY")
+    by_set = collections.defaultdict(list)
+    for b, v, panic, secs in results:
+        by_set[b.set].append((b, v))
+    for k in sets_order:
+        c = collections.Counter(v.split(" ")[0] for _, v in by_set[k])
+        print(f"  {k:16} " + "  ".join(f"{n} {v}" for v, n in sorted(c.items(), reverse=True)))
+        for b, v in by_set[k]:
+            if v != "RED":
+                print(f"      {v}: {b.name}")
+    c = collections.Counter(v.split(" ")[0] for _, v, _, _ in results)
+    print(f"\n{len(results)} breaks in {seconds:.0f} s (build {sum(BUILD_TIMES):.0f} s): "
+          + ", ".join(f"{n} {v}" for v, n in sorted(c.items(), reverse=True)))
+    if path:
+        with io.open(path, "w", encoding="utf-8", newline="") as f:
+            json.dump({"seconds": seconds, "build": BUILD_TIMES, "baselines": base, "breaks": [
+                {"set": b.set, "name": b.name, "verdict": v, "seconds": round(secs, 1), "mode": b.mode, "panic": panic}
+                for b, v, panic, secs in results]}, f, indent=1)
+
+
 def main(sets, root, argv):
+    out = None
+    if "--json" in argv:
+        i = argv.index("--json")
+        if i + 1 >= len(argv):
+            raise SystemExit("--json needs a file")
+        out, argv = argv[i + 1], argv[:i] + argv[i + 2:]
     flags = {a for a in argv if a.startswith("--")}
     args = [a for a in argv if not a.startswith("--")]
+    unknown = flags - {"--all", "--clean", "--plan", "--show", "--check", "--rebuild"}
+    if unknown:
+        raise SystemExit(f"unknown option {', '.join(sorted(unknown))} (README.md)")
     if "--clean" in flags:
         gone, live = clean_targets(root, force=True)
         print("removed:", ", ".join(gone) if gone else "nothing", f"(kept, their checkouts exist: {', '.join(live) or 'none'})")
-        return
+        return 0
+    if "--all" in flags:
+        args = list(sets)
     if not args:
-        raise SystemExit(__doc__)
-    set_name, only = args[0], args[1:]
-    test_file, test_filter, entries = sets[set_name]
-    if not test_filter.strip():
-        raise SystemExit(f"set {set_name}: empty test filter")
+        raise SystemExit("name a set or a test file (README.md): --list shows them, --all runs every set")
     left = leftovers(root)
     if left:
         raise SystemExit("leftover .bakbrk files from a crashed run (restore them first):\n  " + "\n  ".join(left))
-    breaks = [Brk(i, *e) for i, e in enumerate(entries) if not only or e[0] in only]
-    if only and len(breaks) != len(set(only)):
-        raise SystemExit(f"unknown break names: {set(only) - {b.name for b in breaks}}")
+    breaks = choose(sets, args)
+    order = list(dict.fromkeys(b.set for b in breaks))
     t0 = time.time()
-    results = {}
 
-    def report(b, v, panic):
-        results[b.idx] = (b, v, panic)
-        print(b.name, v, *panic, sep="\n  ", flush=True)
+    def modes(only_odd=False):
+        for b in breaks:
+            if not only_odd or b.mode == "rebuild":
+                print(f"{b.id} {b.mode:8} {b.set} / {b.name}" + (f"   ({b.why})" if b.why else ""))
+        n = sum(b.mode == "rebuild" for b in breaks)
+        print(f"\n{len(breaks) - n} in the shared build, {n} with a build of their own")
 
     if "--plan" in flags or "--show" in flags:
         files = {}
         groups = plan(breaks, files)
+        constants = consts.plan(root, breaks)
         if "--show" in flags:
             for path, gs in groups.items():
-                for region, members in gs:
-                    print(f"--- {os.path.relpath(path, root)}  [{', '.join(b.id for b in members)}]")
-                    print(render(files[path], region, members))
-        for b in breaks:
-            print(f"{b.id} {b.mode:8} {b.name}" + (f"   ({b.why})" if b.why else ""))
-        print(f"\n{sum(b.mode != 'rebuild' for b in breaks)} runtime, {sum(b.mode == 'rebuild' for b in breaks)} rebuild")
-        return
+                for _, text, b in gs:
+                    print(f"--- {os.path.relpath(path, root)}  [{b.id}]\n{text}")
+            for c in constants:
+                print(f"--- {c.name}  [{', '.join(b.id for b in c.breaks)}]: every use in "
+                      + ", ".join(os.path.relpath(p, root) for p in c.files))
+        modes()
+        return 0
     if "--check" not in flags:
         require_resources()
     prepare_target(root)
-    if "--rebuild" in flags:
+    if "--rebuild" in flags and len(args) == 1 and "--check" not in flags:
         for b in breaks:
             b.rebuild("--rebuild")
+        exe = None
     else:
-        runtime_phase(root, set_name, test_file, test_filter, breaks, report, "--check" in flags)
+        exe = shared_build(root, breaks)
     if "--check" in flags:
-        for b in breaks:
-            print(f"{b.id} {b.mode:8} {b.name}" + (f"   ({b.why})" if b.why else ""))
-        return
+        modes(only_odd=True)
+        return 0
+    results, base, bad = [], {}, {}
+
+    def report(b, v, panic, secs):
+        results.append((b, v, panic, secs))
+        print(f"{b.set} / {b.name}", v, *panic, sep="\n  ", flush=True)
+
+    if exe:
+        bad, base = run_shared(root, exe, breaks, report)
     rest = [b for b in breaks if b.mode == "rebuild"]
-    if rest:
-        print(f"[rebuild] {len(rest)} breaks, one build each", flush=True)
+    if len(rest) > MAX_REBUILDS and "--rebuild" not in flags:
+        print(f"[rebuild] {len(rest)} breaks need a build each: not run (rewrite them, or add --rebuild)", flush=True)
         for b in rest:
-            if b.why and b.why != "--rebuild":
-                print(f"  ({b.name}: {b.why})", flush=True)
+            report(b, f"NOT RUN ({b.why})", [], 0.0)
+    else:
         for b in rest:
-            rebuild_one(root, test_file, test_filter, b, report)
-    print("\nSUMMARY")
-    for idx in sorted(results):
-        b, v, _ = results[idx]
-        print(f"{v:20} {b.name}" + ("   [rebuild]" if b.mode == "rebuild" else ""))
-    print(f"\n{len(results)} breaks in {time.time() - t0:.0f} s")
-    if TIMES:
-        print("\nTIMES (wall of the cargo-nextest call / the test's own time as nextest reports it)")
-        for label, wall, own in TIMES:
-            print(f"  {label:10} {wall:6.1f} s / " + (f"{own:6.1f} s" if own is not None else "   n/a"))
-    out = os.environ.get("BREAKS_TIMES_JSON")
-    if out:
-        io.open(out, "w", encoding="utf-8").write(json.dumps({
-            "set": set_name, "total": time.time() - t0, "build": BUILD_TIMES, "runs": TIMES}))
+            print(f"[rebuild] {b.set} / {b.name}: {b.why}", flush=True)
+            rebuild_one(root, b, report)
+    results.sort(key=lambda r: r[0].idx)
+    summary(results, order, time.time() - t0, base, out)
+    return 1 if bad or any(not v.startswith(("RED", "GREEN")) for _, v, _, _ in results) else 0
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, HERE)
     import breaks
 
-    main(breaks.SETS, breaks.ROOT, sys.argv[1:])
+    sys.exit(main(breaks.SETS, breaks.ROOT, sys.argv[1:]))

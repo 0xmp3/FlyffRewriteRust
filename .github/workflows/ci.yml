@@ -78,7 +78,7 @@ jobs:
         run: python3 tools/ci/pr_watch.py --self-test
 
       - name: Break sets still match the code (tools/breaks/, #123)
-        run: python3 tools/breaks/check.py
+        run: python3 tools/breaks/check.py && python3 tools/breaks/test_driver.py
 
       - name: Build the server
         run: cargo build --profile fasttest -p flyff-server --bin flyff
