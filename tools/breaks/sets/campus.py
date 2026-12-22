@@ -19,6 +19,7 @@ SETS = {
         ("my points from 1", INVITE, "    if rp < 0 {", "    if rp < 1 {"),
         ("your points from 1", INVITE, "    if tp < 0 {", "    if tp < 1 {"),
         ("your points first", INVITE, "    if rp < 0 {", "    if rp < 0 && tp >= 0 {"),
+        ("refused but sent anyway", INVITE, "    if !invite_able(svc, ctx, req, tgt) {", "    if !invite_able(svc, ctx, req, tgt) && false {"),
     ]),
     "campus_already": ("campus", "invite_refused_for_a_pupil_with_a_campus", [
         ("a taken pupil is invited", INVITE, "        if campus.campus_of(t.character).is_some() {", "        if false {"),
