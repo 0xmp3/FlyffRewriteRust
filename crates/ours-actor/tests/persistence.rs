@@ -18,7 +18,9 @@
 //!
 //! The party is there after a re-join; in the restart case both members leave first, which ends it.
 //!
-//! Not covered: PK propensity and PK EXP, death EXP, angel EXP and level, fame, flight EXP, the taskbar, the item timers
+//! Not covered: the slot order in the bag (a save that shuffles it would pass: the items are compared by storage id, not
+//! by the slot index); the field position's own column (the logout location overrides it in the last save); quest
+//! counters and timers (only the state is compared); PK propensity and PK EXP, death EXP, angel EXP and level, fame, flight EXP, the taskbar, the item timers
 //! (`SM_*`), pockets, the honor counters, the return position, attendance, coupons, rest points, the messenger state,
 //! mute, a summoned pet, the bank, mail; a save during the session, a lost connection, a crash without the last save.
 //!
@@ -215,7 +217,8 @@ fn full_state(server: &TestServer) -> (Actor<'_>, Actor<'_>, Saved, BTreeMap<u32
     // a death at level 30 (`/lv` leaves the record at 29), before the EXP: the loss comes off an empty bar
     must(combat::die(&mut a));
     must(combat::revive_lodestar(&mut a));
-    // five seconds after a death nothing hits and nothing is hit (`m_nDead`): wait them out before the hunt
+    // for five seconds after the revival nothing hits and nothing is hit (`m_nDead`: set in `DPSrvr.cpp:1086`, asked in
+    // `GetHitType`, `MoverAttack.cpp:1823`): wait them out before the hunt
     must(a.wait_ticks(5 * 15 + 5));
     must(gm::line(&mut a, "/heal")); // the revival leaves too little MP for the buff below
     // the PK value; a title for hunting monsters (no other fact recounts it)

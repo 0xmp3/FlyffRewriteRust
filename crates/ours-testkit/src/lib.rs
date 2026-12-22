@@ -381,7 +381,8 @@ impl TestServer {
     /// its memory is gone, the rest is loaded from the database. The wall clock goes on as it was set (skipped time, a
     /// frozen clock); the tick clock starts anew. `home_files` are not written again. Fails when the stop was not clean.
     ///
-    /// It takes `&mut self`: every actor and bot of the server must be gone first (`Actor::leave`, then drop it).
+    /// It takes `&mut self`: every actor of the server must be gone first (`Actor::leave`, then drop it). A test bot borrows
+    /// nothing, so the compiler does not catch one that is kept: its socket is dead and the port is a new one.
     pub fn restart(&mut self) -> Result<(), StartupError> {
         let Some(h) = self.handle.take() else {
             return Err(StartupError::Setup("restart: no server".to_owned()));
@@ -468,7 +469,7 @@ impl TestServer {
         self.home.path()
     }
 
-    /// How long `runtime::start` took.
+    /// How long the last start took (with the wait for the shared cache's warm-up, if there was one).
     pub fn start_time(&self) -> Duration {
         self.start_time
     }
