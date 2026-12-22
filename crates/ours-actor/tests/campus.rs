@@ -5,13 +5,25 @@
 //!   first job);
 //! - `IsInviteAble`, a master inviting a pupil: `if( !IsCompleteCampusQuest( pRequest ) ) .. TID_GAME_TS_NOTQUEST`
 //!   (`Campus.lua`: `SetQuest( "QUEST_SCE_MDRIGALTEACHER5" )`);
+//! - `IsInviteAble`'s other refusals, each to the requester, in this order: `pRequest->GetCampusPoint() < 0`
+//!   `TID_GAME_TS_WANTMYTSP`; `pTarget->GetCampusPoint() < 0` `TID_GAME_TS_WANTYOURTSP`; a pupil who has a campus
+//!   `TID_GAME_TS_ALREADY` with the PUPIL's name, whichever side asks; neither "a master asks a pupil" nor "a pupil
+//!   asks a master" `TID_GAME_TS_NOTLEVEL`;
 //! - `SetLevelUpReward` on each real level-up of the pupil: `GetReward( pUser->GetLevel() )` (`Campus.lua`
 //!   `SetCampusReward( level, master, pupil )`: 15 1 1, 40 1 2, 60 1 2, 75 2 5) to the master and the pupil, and at
 //!   `COMPLETE_PUPIL_LEVEL` (75) `SendRemoveCampusMember`: the pupil graduates and the campus ends.
 //!
 //! `Campus.lua` is read by this test. Stand-ins: `/lv` for the levels (it runs `InitLevel`: no level-up reward),
 //! `/bq` + `/eq` for the master's quest, real kills of `MI_SKELWOLF` for each rewarded level-up (until the level
-//! ticks over: one step).
+//! ticks over: one step), `/ucp` for the campus points (retail's `/UpdateCampusPoint`).
+//!
+//! Not covered (issue #101, "Later"): `TID_GAME_TS_FULLSTUDENT` and the pupil limit by points (41, 101);
+//! `TID_GAME_TS_NOTQUEST` when the pupil asks; the invite checked again at the accept; the target declining
+//! (`TID_GAME_TS_REFUSAL`); a removal by hand (-5 points, `TID_GAME_TS_BREAK`, the campus dissolving); the recovery
+//! of negative points; the campus buffs; the death-level rule (a level lost and regained pays nothing); a master who
+//! is offline when the pupil levels; that `/lv` paid nothing before level 15 (the check reads `(0, 0)`, as an unread
+//! message would); a pupil who reaches 75 without the `/lv knight` stand-in; data without the campus quest
+//! (`gameplay.campus_requires_quest`); a `CampusUpdate` without a campus (the actor ignores it).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^campus::/)'`.
@@ -21,8 +33,18 @@
 use crate::common;
 
 use common::must;
-use ours_actor::Actor;
+use flyff_common::rt::{Telemetry, reply_pair};
+use flyff_data::GameData;
+use flyff_db::PersistHandle;
+use flyff_game::GameInput;
+use flyff_game::input::{AdminActor, AdminCmd, OwnerVia};
+use flyff_proto::pb::server_msg::Msg;
 use ours_actor::systems::{campus, combat, gm, stats};
+use ours_actor::{Actor, Host};
+use ours_testkit::TestServer;
+use std::cell::Cell;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
 
 /// `Campus.lua`'s `SetCampusReward( level, master, pupil )` rows.
 fn rewards() -> Vec<(u32, i32, i32)> {
@@ -61,6 +83,254 @@ fn level_up(p: &mut Actor<'_>, to: u32) -> u32 {
     kills
 }
 
+/// Completes the master's campus quest.
+fn campus_quest(m: &mut Actor<'_>) {
+    let q = must(m.define("QUEST_SCE_MDRIGALTEACHER5"));
+    must(gm::line(m, &format!("/bq {q}")));
+    must(gm::line(m, &format!("/eq {q}")));
+}
+
+/// Adds `n` campus points; the balance the client is told must be `want`.
+fn add_points(a: &mut Actor<'_>, n: i32, want: i32) {
+    must(gm::line(a, &format!("/ucp {n}")));
+    assert_eq!(campus::view(a).points, want, "/ucp {n}");
+}
+
+/// The campus invites `a` was shown so far.
+fn invites(a: &mut Actor<'_>) -> usize {
+    must(a.drain());
+    campus::view(a).invites.len()
+}
+
+/// `from` invites `to` and is refused with exactly `text` (quoting `name`); `to` is shown no invite.
+fn refused(from: &mut Actor<'_>, to: &mut Actor<'_>, text: &str, name: Option<&str>) {
+    let before = invites(to);
+    let args: Vec<String> = name.iter().map(|n| format!("\"{n}\"")).collect();
+    let e = match campus::invite(from, to.character.0) {
+        Err(e) => e,
+        Ok(r) => panic!("not refused, {text} expected: {:?}", r.settled),
+    };
+    assert_eq!(
+        e.why,
+        format!("character {}: refused: {text} {args:?}", to.character.0),
+        "{e}"
+    );
+    must(to.wait_ticks(2));
+    assert_eq!(invites(to), before, "{text}: the invite went out anyway");
+}
+
+/// The control: `from` invites `to`, who is shown that invite.
+fn invited(from: &mut Actor<'_>, to: &mut Actor<'_>) {
+    let before = invites(to);
+    must(campus::invite(from, to.character.0));
+    assert_eq!(invites(to), before + 1, "no invite shown");
+    assert_eq!(campus::view(to).invites[0], from.character.0);
+}
+
+#[test]
+fn invite_refused_for_negative_points() {
+    let Some(server) = common::start_with(&[]) else {
+        return;
+    };
+    let mut m = must(Actor::spawn(&server, "PtsMaster"));
+    let mut p = must(Actor::spawn(&server, "PtsPupil"));
+    must(gm::line(&mut m, "/lv knight 95"));
+    must(gm::line(&mut p, "/lv vagrant 14"));
+    campus_quest(&mut m);
+    invited(&mut m, &mut p);
+    invited(&mut p, &mut m);
+
+    // the master one point below zero: "my" points when he asks, "your" points when he is asked
+    add_points(&mut m, -1, -1);
+    refused(&mut m, &mut p, "TID_GAME_TS_WANTMYTSP", None);
+    refused(&mut p, &mut m, "TID_GAME_TS_WANTYOURTSP", None);
+    // both below zero: the requester's own come first
+    add_points(&mut p, -1, -1);
+    refused(&mut m, &mut p, "TID_GAME_TS_WANTMYTSP", None);
+    // only the pupil
+    add_points(&mut m, 1, 0);
+    refused(&mut m, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
+    refused(&mut p, &mut m, "TID_GAME_TS_WANTMYTSP", None);
+    // 0 is enough
+    add_points(&mut p, 1, 0);
+    invited(&mut m, &mut p);
+    invited(&mut p, &mut m);
+}
+
+#[test]
+fn invite_refused_for_a_pupil_with_a_campus() {
+    let Some(server) = common::start_with(&[]) else {
+        return;
+    };
+    let mut m = must(Actor::spawn(&server, "HasMaster"));
+    let mut other = must(Actor::spawn(&server, "HasOther"));
+    let mut p = must(Actor::spawn(&server, "HasPupil"));
+    let mut free = must(Actor::spawn(&server, "HasFree"));
+    for a in [&mut m, &mut other] {
+        must(gm::line(a, "/lv knight 95"));
+        campus_quest(a);
+    }
+    for a in [&mut p, &mut free] {
+        must(gm::line(a, "/lv vagrant 14"));
+    }
+    // without a campus the pupil is invited, and invites
+    invited(&mut other, &mut p);
+    invited(&mut p, &mut other);
+
+    invited(&mut m, &mut p);
+    must(campus::accept(&mut p, m.character.0));
+    let id = campus::view(&p).id;
+    assert_ne!(id, 0);
+
+    // with one: refused both ways, the text names the pupil both times
+    refused(&mut other, &mut p, "TID_GAME_TS_ALREADY", Some("HasPupil"));
+    refused(&mut p, &mut other, "TID_GAME_TS_ALREADY", Some("HasPupil"));
+    let v = campus::view(&p);
+    assert_eq!((v.id, v.master), (id, m.character.0), "the campus changed");
+    // negative points are named before the campus, both ways
+    add_points(&mut p, -1, -1);
+    refused(&mut other, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
+    refused(&mut p, &mut other, "TID_GAME_TS_WANTMYTSP", None);
+    // the same master with a pupil who has none, both ways
+    invited(&mut other, &mut free);
+    invited(&mut free, &mut other);
+}
+
+#[test]
+fn invite_refused_by_level_and_job() {
+    let Some(server) = common::start_with(&[]) else {
+        return;
+    };
+    let mut m = must(Actor::spawn(&server, "LvMaster"));
+    let mut p = must(Actor::spawn(&server, "LvPupil"));
+    must(gm::line(&mut m, "/lv knight 91"));
+    must(gm::line(&mut p, "/lv vagrant 14"));
+    campus_quest(&mut m);
+    invited(&mut m, &mut p);
+
+    // MIN_MASTER_LEVEL is 91
+    must(gm::line(&mut m, "/lv knight 90"));
+    refused(&mut m, &mut p, "TID_GAME_TS_NOTLEVEL", None);
+    refused(&mut p, &mut m, "TID_GAME_TS_NOTLEVEL", None);
+    // negative points are named before the level, both ways
+    add_points(&mut p, -1, -1);
+    refused(&mut m, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
+    refused(&mut p, &mut m, "TID_GAME_TS_WANTMYTSP", None);
+    add_points(&mut p, 1, 0);
+    must(gm::line(&mut m, "/lv knight 91"));
+    invited(&mut m, &mut p);
+    invited(&mut p, &mut m);
+
+    // a pupil's job is below MAX_EXPERT: a Mercenary and a Magician (the last first job in play) are, a Knight is not
+    must(gm::line(&mut p, "/lv knight 60"));
+    refused(&mut m, &mut p, "TID_GAME_TS_NOTLEVEL", None);
+    refused(&mut p, &mut m, "TID_GAME_TS_NOTLEVEL", None);
+    for job in ["mercenary", "magician"] {
+        must(gm::line(&mut p, &format!("/lv {job} 60")));
+        invited(&mut m, &mut p);
+        invited(&mut p, &mut m);
+    }
+}
+
+/// The test server, but while `on` every message sent to the game has another one queued in front of it: the
+/// character `who` types `/campusinvite Nobody`, whose answer (`TID_DIAG_0060`) has nothing to do with the rules of
+/// an invite. So that text comes before the answer to the message, in the same tick.
+struct Chatty<'s> {
+    server: &'s TestServer,
+    who: &'static str,
+    on: Cell<bool>,
+}
+
+impl Host for Chatty<'_> {
+    fn game(&self) -> flume::Sender<GameInput> {
+        let game = self.server.game();
+        if self.on.get() {
+            let (reply, _) = reply_pair();
+            game.send(GameInput::Admin {
+                cmd: AdminCmd::RunLine {
+                    line: "/campusinvite Nobody".to_owned(),
+                    as_character: Some(self.who.to_owned()),
+                },
+                actor: AdminActor::Owner {
+                    via: OwnerVia::Local,
+                    remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                },
+                reply,
+            })
+            .unwrap();
+        }
+        game
+    }
+
+    fn persist(&self) -> PersistHandle {
+        self.server.persist()
+    }
+
+    fn data(&self) -> Arc<GameData> {
+        self.server.data()
+    }
+
+    fn telemetry(&self) -> Arc<Telemetry> {
+        self.server.telemetry()
+    }
+
+    fn tick(&self) -> Result<u64, String> {
+        Host::tick(self.server)
+    }
+}
+
+/// The verb `campus.invite`: another text in its window is not a refusal, and does not hide one.
+#[test]
+fn invite_verb_tells_a_refusal_from_another_text() {
+    let Some(server) = common::start_with(&[]) else {
+        return;
+    };
+    let host = Chatty {
+        server: &server,
+        who: "TxtMaster",
+        on: Cell::new(false),
+    };
+    let mut m = must(Actor::spawn(&host, "TxtMaster"));
+    let mut p = must(Actor::spawn(&server, "TxtPupil"));
+    must(gm::line(&mut m, "/lv knight 95"));
+    must(gm::line(&mut p, "/lv vagrant 14"));
+    campus_quest(&mut m);
+    let other = must(m.define("TID_DIAG_0060"));
+    let shown = format!("tid {other} ");
+
+    let before = invites(&mut p);
+    host.on.set(true);
+    let r = must(campus::invite(&mut m, p.character.0));
+    host.on.set(false);
+    // the other text really came while the verb waited
+    let texts = r.settled.data["texts"].as_array().unwrap();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.as_str().is_some_and(|t| t.starts_with(&shown))),
+        "{texts:?}"
+    );
+    assert_eq!(invites(&mut p), before + 1, "no invite shown");
+
+    add_points(&mut p, -1, -1);
+    host.on.set(true);
+    refused(&mut m, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
+    host.on.set(false);
+    // the refusal was the last text, and the other one came right before it, in the same tick
+    let refusal = must(m.define("TID_GAME_TS_WANTYOURTSP"));
+    let texts: Vec<(u64, u32)> = m
+        .log
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::DefinedText(t) => Some((e.tick, t.tid as u32)),
+            _ => None,
+        })
+        .collect();
+    let (tick, last) = *texts.last().unwrap();
+    assert_eq!(last, refusal, "{texts:?}");
+    assert_eq!(texts[texts.len() - 2], (tick, other), "{texts:?}");
+}
+
 #[test]
 fn master_pupil_rewards_and_graduation() {
     let Some(server) = common::start_with(&[]) else {
@@ -75,15 +345,10 @@ fn master_pupil_rewards_and_graduation() {
     assert_eq!(table.len(), 4, "{table:?}");
 
     // without the campus quest the master is refused (TID_GAME_TS_NOTQUEST)
-    let notquest = must(m.define("TID_GAME_TS_NOTQUEST"));
-    let e = campus::invite(&mut m, p.character.0).unwrap_err();
-    // exactly that text: a substring match would let tid 123 pass for 12 (review of item 29)
-    assert!(e.why.ends_with(&format!("refused: tid {notquest}")), "{e}");
+    refused(&mut m, &mut p, "TID_GAME_TS_NOTQUEST", Some("CampMaster"));
 
     // with it: invite, accept
-    let q = must(m.define("QUEST_SCE_MDRIGALTEACHER5"));
-    must(gm::line(&mut m, &format!("/bq {q}")));
-    must(gm::line(&mut m, &format!("/eq {q}")));
+    campus_quest(&mut m);
     must(campus::invite(&mut m, p.character.0));
     must(p.drain());
     assert_eq!(

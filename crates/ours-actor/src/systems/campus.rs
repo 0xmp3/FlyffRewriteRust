@@ -1,8 +1,9 @@
 //! Campus (master and pupil, `__CAMPUS`, v15): invite, accept, and the actor's campus and campus points folded as
 //! they arrive ([`view`]). Ids are **character ids**.
 //!
-//! An invite is silent for the inviter on success (the target gets `CampusInviteNtf`): it settles "sent" unless a
-//! refusal text comes back (`TID_GAME_TS_*`). Accept settles on the actor's `CampusUpdate`.
+//! An invite is silent for the inviter on success (the target gets `CampusInviteNtf`): it settles "sent" unless one
+//! of the [`REFUSALS`] comes back; any other text shown meanwhile is no refusal and goes into the report. Accept
+//! settles on the actor's `CampusUpdate`.
 
 use crate::actor::Actor;
 use crate::report::{Failure, Outcome, Report, Settled};
@@ -13,6 +14,17 @@ use serde_json::{Value, json};
 
 /// Ticks an invite waits for a refusal.
 const QUIET: u32 = 6;
+
+/// Every text `CCampusHelper::IsInviteAble` refuses an invite with (retail `WORLDSERVER/CampusHelper.cpp`). The ids
+/// come from the loaded data. `TID_GAME_TS_REFUSAL` is not one: it is the target declining an invite that was sent.
+pub const REFUSALS: [&str; 6] = [
+    "TID_GAME_TS_WANTMYTSP",
+    "TID_GAME_TS_WANTYOURTSP",
+    "TID_GAME_TS_NOTQUEST",
+    "TID_GAME_TS_FULLSTUDENT",
+    "TID_GAME_TS_ALREADY",
+    "TID_GAME_TS_NOTLEVEL",
+];
 
 /// The actor's campus as its client knows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,9 +73,14 @@ pub(crate) fn observe(a: &mut Actor<'_>, e: &crate::Event) {
     }
 }
 
-/// Invites the character `target` to a campus with the actor (master or pupil, by their levels).
+/// Invites the character `target` to a campus with the actor (master or pupil, by their levels). A refusal is a
+/// `Failure` that ends in `refused: <the REFUSALS name> <its arguments>`.
 pub fn invite(a: &mut Actor<'_>, target: u32) -> Result<Report, Failure> {
     a.run("campus.invite", move |a| {
+        let mut refusals = Vec::with_capacity(REFUSALS.len());
+        for name in REFUSALS {
+            refusals.push((a.define(name)?, name));
+        }
         let start = a.now();
         let mark = a.log.len();
         a.send(pb::client_envelope::Msg::CampusInviteReq(
@@ -71,19 +88,23 @@ pub fn invite(a: &mut Actor<'_>, target: u32) -> Result<Report, Failure> {
         ))?;
         let s = a.settle(mark, QUIET, None, |_, ev| {
             ev.iter().find_map(|e| match &e.msg {
-                Msg::DefinedText(t) => Some(format!("refused: tid {}", t.tid)),
+                Msg::DefinedText(t) => refusals
+                    .iter()
+                    .find(|(tid, _)| u32::try_from(t.tid) == Ok(*tid))
+                    .map(|(_, name)| format!("refused: {name} {:?}", t.args)),
                 _ => None,
             })
         })?;
         if let Outcome::Done(why) = s.outcome {
             return Err(a.failure("campus.invite", format!("character {target}: {why}")));
         }
+        let texts = a.texts_since(mark);
         Ok(Settled::new(
             Outcome::Done("sent (unconfirmed)".to_owned()),
             s.ticks,
             start,
         )
-        .with(json!({"target": target})))
+        .with(json!({"target": target, "texts": texts})))
     })
 }
 
