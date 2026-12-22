@@ -1,0 +1,45 @@
+[package]
+name = "ours-bots"
+description = "Ours: the playerbots, ordinary players that the server plays itself (switch [bots] in <home>/ours.toml, off by default)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+# one test binary for all of tests/ (tests/main.rs, issue #34)
+autotests = false
+
+[lints]
+workspace = true
+
+# Everything the first version (#158 to #165) needs, declared at once so that its pieces, written side by side, never
+# touch this file or Cargo.lock.
+# No flyff-server here: the server depends on this crate. No async stack either (rule X1): plain threads.
+[dependencies]
+bytes = { workspace = true }
+flume = { workspace = true }
+flyff-assets = { workspace = true } # the running server's collision maps (`ServerDerived`)
+flyff-common = { workspace = true }
+flyff-data = { workspace = true }
+flyff-db = { workspace = true }
+flyff-game = { workspace = true }
+flyff-proto = { workspace = true }
+flyff-rules = { workspace = true } # the character name rules, the maximum HP
+flyff-sim = { workspace = true }
+ours-actor = { path = "../ours-actor" }
+ours-settings = { path = "../ours-settings" }
+parking_lot = { workspace = true }
+prost = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+flyff-server = { path = "../flyff-server" } # the hook's test (a dev cycle: flyff-server depends on this crate)
+ours-testkit = { path = "../ours-testkit" }
+tempfile = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/main.rs"
