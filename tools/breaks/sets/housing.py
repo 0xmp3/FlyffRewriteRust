@@ -34,6 +34,8 @@ SETS = {
         ("the first expiry takes every piece", G + "event/housing/mod.rs",
          "                .filter(|i| !i.pending && i.keep_until <= now)",
          "                .filter(|i| !i.pending && r.items.iter().any(|o| o.keep_until <= now))"),
+        ("a piece only listed never expires", G + "event/housing/mod.rs",
+         "                .filter(|i| !i.pending && i.keep_until <= now)", "                .filter(|i| !i.pending && i.installed && i.keep_until <= now)"),
         ("effect kept at expiry", G + "event/housing/mod.rs",
          "    if entry.installed {\n        let avatar", "    if false {\n        let avatar"),
         ("furniture effect one less", G + "skill/apply.rs",

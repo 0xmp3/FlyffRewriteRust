@@ -18,10 +18,11 @@
 //!   `MMI_VISIT_FRIEND` NPC; then `REPLACE` to the room's layer at (253, 105, 243). Allowing needs a messenger friend
 //!   (`ReqSetAllowVisit`, `:507`); taking it back sends a visitor inside out (`GoOut`: Madrigal 6985, 3234).
 //! - **Expiry** (`ProcessExpiredFurniture`, `:422`, the database's timer): a piece past `tKeepTime` is deleted
-//!   (installed ones lose their ctrl and buff), the owner gets the list entry removed.
+//!   (installed or only listed; installed ones lose their ctrl and buff), the owner gets the list entry removed.
 //!
 //! Stand-ins, named: `/ci` (the furniture), `Actor::skip` (the keep times). The effect is read as the `SetDestParam` /
-//! `ResetDestParam` the server tells the owner, not from a fight. Not covered (with the later points of #96):
+//! `ResetDestParam` the server tells the owner, not from a fight (retail tells the client of the buff at a setup and
+//! sends `ResetDestParam` when it goes, `buff.cpp:229`; the `SetDestParam` is upstream's message). Not covered (with the later points of #96):
 //! - wall / floor papers, the 99-piece limit, the visitable list, the GM's remove-all;
 //! - pieces of two different kinds installed together; the `IK3_PROPS` branch (no `II_HOU*` row has that kind);
 //! - an allowed friend who is not at the `MMI_VISIT_FRIEND` NPC;
@@ -414,17 +415,17 @@ fn furniture_rooms_visits_and_expiry() {
     let (_, on) = setup(&mut owner, bed_b, true);
     assert!(off == vec![false] && on == vec![true], "B still listed");
     assert!(has_buff(&mut owner, bed_b), "B's effect before its end");
-    // a minute after B's end: B alone gone, with its effect; A can be installed again
+    let (_, off) = setup(&mut owner, bed_b, false);
+    let (_, on) = setup(&mut owner, bed_a, true);
+    assert!(off == vec![false] && on == vec![true], "A back in");
+    // a minute after B's end: B gone though it was only listed, and it alone; A stays with its effect
     let m = owner.log.len();
     must(owner.skip(ticks(near + 60)));
     must(owner.fast_forward(pass));
     assert_eq!(removed(&owner, m), [bed_b], "B gone at its own end, alone");
-    assert!(!has_buff(&mut owner, bed_b), "B's effect gone with it");
-    assert_eq!(told(&mut owner, m, &dst_b), -adj_b, "B's attack gone");
-    let (_, seen) = setup(&mut owner, bed_a, true);
-    assert_eq!(seen, vec![true], "A back in after B's end");
-    checks += 7;
-    // A, three minutes before its end and a minute after
+    assert!(has_buff(&mut owner, bed_a), "A's effect after B's end");
+    checks += 6;
+    // A, installed: three minutes before its end and a minute after
     let m = owner.log.len();
     must(owner.skip(ticks(keep_a - (keep_b + 60) - near)));
     must(owner.fast_forward(pass));
@@ -437,5 +438,5 @@ fn furniture_rooms_visits_and_expiry() {
     assert!(!has_buff(&mut owner, bed_a), "A's effect gone with it");
     assert_eq!(told(&mut owner, m, &dst_a), -adj_a, "A's STR gone");
     checks += 5;
-    assert_eq!(checks, 34, "checks made");
+    assert_eq!(checks, 33, "checks made");
 }
