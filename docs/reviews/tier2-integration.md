@@ -49,7 +49,7 @@ nextest also marked two unit tests of copy 1 as "leaky" (an output handle closed
 
 The `[features]` defaults are retail's since #57 (all 110 are off today), and `retail_defaults.rs` holds them there.
 
-**Tests that set a switch**, all of them:
+**Tests that set a `[features]` switch**, all of them:
 
 | Test | Switch | Why |
 | --- | --- | --- |
@@ -129,6 +129,7 @@ a fix touches the system.
 | HP / MP / FP recovery over time, standing and sitting | `_Common/Mover.cpp:8167` `ProcessRecovery` |
 | Debuffs a player lays on a target (the skill sweep only casts them), and what they do | `WORLDSERVER/AttackArbiter.cpp:574` `ProcessAbnormal` |
 | Item buffs whose time adds up; the buff cap and which buff goes | `_Common/buff.cpp:340` `CBuffItem::AddTotal`; `:793` `CBuffMgr::GetFirstBS` |
+| Items with an absolute end (`CBuffItem2`) | `_Common/buff.cpp:589` `CBuffItem2::Timeover` |
 | The blessing that spares the death EXP (`SM_REVIVAL`) | `WORLDSERVER/DPSrvr.cpp:958` `OnRevival`; `_Common/Mover.cpp:7157` `SubDieDecExp` |
 
 ### Upgrades (item 10)
@@ -148,8 +149,6 @@ a fix touches the system.
 | --- | --- |
 | Angels: making one, its EXP | `WORLDSERVER/DPSrvr.cpp:9200` `OnCreateAngel` |
 | Gift boxes and packs | `_Common/Project.cpp:3761` `CGiftboxMan::Open`; `:4067` `CPackItem::Open` |
-| Friend and party summons | `WORLDSERVER/DPSrvr.cpp:7826` `OnSummonFriend`; `:8104` `OnSummonParty` |
-| A blinkwing that works (only its refusal in the 1:1 combat is tested; the tests travel by GM command) | `_Common/MoverSkill.cpp:1732` `DoUseItemBlinkWing` |
 | Paid timed items (circle time) as a group | `_Common/MoverSkill.cpp:1878` `DoUseItemSystem` |
 
 ### Job changes (item 9)
@@ -167,6 +166,7 @@ a fix touches the system.
 | Pet awakening, and cancelling it | `WORLDSERVER/DPSrvr.cpp:5543` `OnDoUseItemTarget` (`eEatPet`), `:5548` (`eSystemPet`); `:11790` `OnPickupPetAwakeningCancel` |
 | The food mill | `WORLDSERVER/DPSrvr.cpp:10125` `OnMakePetFeed` |
 | The tamer's Mistake and Miracle; the feed pocket; the life scroll | `WORLDSERVER/DPSrvr.cpp:10229` `OnPetTamerMistake`; `:10277` `OnPetTamerMiracle`; `:10329` `OnFeedPocketInactive`; `:11167` `OnQuePetResurrection` |
+| The pet quests, whose reward is a pet level | `_Common/ScriptHelper.cpp:243` `__EndQuest`; `_Common/Mover.cpp:10956` `PetLevelup` |
 | An eat pet's pickups, and its re-summon when 32 m behind | `_Common/MoverSkill.cpp:4041` `ActivateEatPet`; `WORLDSERVER/User.cpp:553` |
 
 ### Party, guild, siege, 1:1 combat, secret room, tax (items 12, 13, 24, 28)
@@ -174,18 +174,18 @@ a fix touches the system.
 | Behaviour | Entry point |
 | --- | --- |
 | Party skills Blitz, Retreat, Stretching, Gift Box; the full-party bonus; random item share; sharing gold | `_Common/party.cpp:300` `DoUsePartySkill`; `_Common/MoverEquip.cpp:2304` `PickupGold` |
-| Guild logo, notice, nickname, cloak | `WORLDSERVER/DPSrvr.cpp:1789` `OnGuildLogo`; `:1890` `OnGuildNotice`; `CORESERVER/DPCacheSrvr.cpp:1783` `OnGuildNickName`; `WORLDSERVER/DPSrvr.cpp:1255` `OnCreateGuildCloak` |
+| Guild notice, nickname, cloak | `WORLDSERVER/DPSrvr.cpp:1890` `OnGuildNotice`; `CORESERVER/DPCacheSrvr.cpp:1783` `OnGuildNickName`; `WORLDSERVER/DPSrvr.cpp:1255` `OnCreateGuildCloak` |
 | Guild votes and salaries | `CORESERVER/DPCacheSrvr.cpp:2633` `OnAddVote`; `:1607` `OnGuildPenya` |
 | Member caps by guild level and by rank; the guild bank's log | `CORESERVER/DPCacheSrvr.cpp:1245` `OnAddGuildMember`; `WORLDSERVER/DPSrvr.cpp:10599` `OnQueryGuildBankLogList` |
 | Guild quests (`QUEST_WARMON_*`) | `WORLDSERVER/DPDatabaseClient.cpp:2353` `OnQueryGuildQuest` |
 | The siege winner by the lives left; a streak that ends because the winner stays away | `_Common/eveschool.cpp:1064` `GuildCombatResult` |
-| The tax on an admission (VS19 places no NPC that takes one) | `WORLDSERVER/DPSrvr.cpp:11325` `OnTeleportSecretRoomDungeon` |
+| The tax on an admission to the Heaven Tower (VS19 places no NPC that takes one) | `WORLDSERVER/DPSrvr.cpp:11510` `OnTeleportToHeavenTower` |
 
 ### PvP (item 14)
 
 | Behaviour | Entry point |
 | --- | --- |
-| The arena: entering, fighting, leaving | `WORLDSERVER/DPSrvr.cpp:11144` `OnArenaEnter`; `:11157` `OnArenaExit` |
+| Fighting in the arena (`persistence.rs` only goes in and out) | `_Common/MoverAttack.cpp:1951` `IsArenaTarget` |
 | Bounties | `WORLDSERVER/DPSrvr.cpp:6565` `OnNWWantedGold`; `WORLDSERVER/DPCoreClient.cpp:2962` `OnCWWantedReward` |
 | The whole flow of a party duel (only the losing leader's EXP is checked) | `WORLDSERVER/DPSrvr.cpp:2033` `OnDuelPartyRequest` |
 
@@ -218,7 +218,19 @@ The bigger guild house and its auction (`__GUILD_HOUSE_MIDDLE`) are left out on 
 | Behaviour | Entry point |
 | --- | --- |
 | Rangda: her timed appearance at a random spot | `WORLDSERVER/rangda.cpp:72` `CRangda::OnTimer` |
+| The boss skills (`MonsterSkill.lua`) | `_AIInterface/AIMonster.cpp:2448` `CMonsterSkill::ApplySkill` |
+| The wider range in which dungeon monsters look for their next target (160 instead of 15) | `_AIInterface/AIMonster.cpp:1586` `ScanTargetNext` |
 | A party whose last online member logs out inside | `WORLDSERVER/DPCoreClient.cpp:1022` `OnRemovePlayerParty` |
+
+### Content 105-160: high monsters, Azria, Volcane, Coral Island, Heaven (items 5, 27)
+
+Mostly driven: `monster_sweep.rs` kills every monster that any world's `.rgn` respawns and checks its EXP and drops, `instance_dungeons.rs`
+finds Harmonin's and Estia's monsters where they respawn, and the tests enter Kebaras (Azria) and Cisland (Coral Island) by ticket.
+
+| Behaviour | Entry point |
+| --- | --- |
+| The respawns of the other worlds in place (Kebaras, Cisland, Heaven, Volcane): the sweep makes their monsters with `/cn` | each world's `.rgn` |
+| The trip to the Heaven Tower's floors (VS19 places no NPC for it) | `WORLDSERVER/DPSrvr.cpp:11510` `OnTeleportToHeavenTower` |
 
 ### Campus, honor titles, collecting, messenger, mail, trade, vendor (items 11, 29, 30)
 
@@ -243,14 +255,14 @@ The bigger guild house and its auction (`__GUILD_HOUSE_MIDDLE`) are left out on 
 
 | Behaviour | Entry point |
 | --- | --- |
-| The second password at login | `_Common/xUtil.cpp:443` `IsUse2ndPassWord` |
+| The second password at login | `LOGINSERVER/DPDatabaseClient.cpp:196` `OnLoginProtect` |
 | Funny coin | `_Common/FunnyCoin.cpp:43` `DoUseFunnyCoin` |
 
 ### Persistence (item 17)
 
 | Behaviour | Entry point |
 | --- | --- |
-| Not compared after a save: the taskbar, pockets, honor counters, timed items, a summoned pet, bank, mail | `WORLDSERVER/DPDatabaseClient.cpp:1636` `OnUpdatePlayerData` |
+| Not compared after a save: the taskbar, pockets, honor counters, timed items, a summoned pet, bank, mail | `_Database/DbManagerSave.cpp:46` `SavePlayer` |
 | What a server restart keeps for the lord, guilds, a guild war, the secret room bids and the rainbow race (`TestServer::restart` can test them) | `WORLDSERVER/DPDatabaseClient.cpp:3402` `OnLord`; `:3673` `OnSecretRoomTenderInfo`; `:3703` `OnRainbowRaceInfo` |
 
 ## 4. Where the systems meet
@@ -269,8 +281,11 @@ Each seam checked once. "Probe" is a throwaway test written for this review and 
 ## Method and limits
 
 - The test runs, the probes and the load runs were done by one session. The C++ entry points in section 3 were looked up in VS19's
-  source and each line checked to hold the named function; the functions were not reviewed.
+  source and each line checked to hold the named function; the functions were not reviewed. Three pointed at the wrong function at first
+  (admission, second password, saving) and were corrected.
 - "No test drives it" comes from the test headers' own "Not covered" lists, the test plan and a search of the tests by name. A
-  behaviour that a sweep brushes without naming it could be listed here by mistake.
+  behaviour can be listed here by mistake when a sweep brushes it, or when the test of ANOTHER system drives it: a system's own header
+  doesn't know about that. The review found four such rows (summons, blinkwing, arena, guild logo). The map was then checked once more
+  against every client message that the tests and the actor's verbs send, which cannot show what happens without a message of its own.
 - The probes checked one case each, and were not broken on purpose.
 - Not looked at: tier 3 (windows, tooltips, many actors), the live client, any switch of `.dev` in play.
