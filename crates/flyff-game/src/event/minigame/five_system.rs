@@ -6,8 +6,9 @@
 //! player logs out or the dice roll. `MiniGame_FiveSystem.txt` gives the stake limits, the payout `MULTIPLE` and, per
 //! number of faces that hold the top stake, the chances of such a face and of every other face.
 //!
-//! Answers (`MiniGame.FiveSystemResult.result`): `996` stake accepted (`penya`, `bet_num`), `997` refused, `998`
-//! stake outside the limits, `999` not enough penya, `0..=5` the rolled face (`penya` = the payout).
+//! Answers (`MiniGame.FiveSystemResult.result`): `996` stake accepted (`penya`, `bet_num`), `997` refused, `999`
+//! a stake outside the limits or not enough penya (`Bet_FiveSystem`, `MiniGame.cpp:495`; `FIVESYSTEM_OVERMAX` 998
+//! exists in the original's enum but no stake is ever answered with it), `0..=5` the rolled face (`penya` = the payout).
 
 use super::deliver::{audit_bet, credit_penya};
 use super::{reply, wallet};
@@ -23,8 +24,6 @@ use serde_json::json;
 pub const BET_OK: i32 = 996;
 /// `FIVESYSTEM_FAILED`.
 pub const FAILED: i32 = 997;
-/// `FIVESYSTEM_OVERMAX`.
-pub const OVER_MAX: i32 = 998;
 /// `FIVESYSTEM_NOTENOUGH`.
 pub const NOT_ENOUGH: i32 = 999;
 /// The number of dice faces.
@@ -110,7 +109,7 @@ pub(crate) fn bet(
         return;
     }
     if penya != 0 && (penya < t.five_min_penya || penya > t.five_max_penya) {
-        result(&mut fx, OVER_MAX, 0, 0);
+        result(&mut fx, NOT_ENOUGH, 0, 0);
         fx.flush(svc, ctx, who);
         return;
     }

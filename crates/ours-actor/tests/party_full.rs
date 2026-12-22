@@ -42,7 +42,8 @@
 //! Attack 20 / 1 (20 s), Fortune Circle 25 / 5, Stretching 30 / 2, Gift Box 40 / 8.
 //!
 //! **Item share** (`CMover::SubLootDropMobParty`, `_Common/MoverActEvent.cpp:2320`; only items a monster dropped,
-//! `DoLoot` 2575): the members within 32 m of the picker in party order; mode 1 (round robin) gives the member
+//! `DoLoot` 2575): the members within 32 m of the picker (`CMover::IsValidArea`, `Mover.cpp:6029`: the 3-D distance
+//! strictly below, the same world and layer; `item_share_range_is_strict`) in party order; mode 1 (round robin) gives the member
 //! after the one in `m_nGetItemPlayerId` (wrapping; the first member when it is not in range), 2 (leader) the
 //! leader when it is in range (`pListMember[0]`) else the picker, 3 random, 0 (default) the picker. The cursor is set
 //! to the receiver after EVERY shared pickup, in any mode; a new party starts it at the leader
@@ -62,6 +63,11 @@ use crate::common;
 use common::must;
 use flyff_common::defs::itemkind::IK1_GOLD;
 use flyff_common::defs::job::{JTYPE_BASE, JTYPE_EXPERT, JTYPE_PRO};
+use flyff_common::math::Vec3;
+use flyff_common::{CharacterId, LayerId, ObjId, WorldId};
+use flyff_db::ItemRecord;
+use flyff_game::item::GroundItemMeta;
+use flyff_game::social::party::share;
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
@@ -912,6 +918,84 @@ fn advanced_party_contribution_points_and_skills() {
     checks += ec + pc;
     eprintln!("advanced: {checks} checks; party {model:?}");
     assert_eq!(checks, ADVANCED_CHECKS, "coverage moved");
+}
+
+/// A flat, empty 512 m square in memory: exact positions, which a walk to a drop in the field cannot give.
+fn flat_world() -> flyff_game::Worlds {
+    use flyff_game::world::{WorldCatalog, WorldStatic};
+    use flyff_sim::collision::{CollisionWorld, InitialLands, WorldDesc};
+    let desc = WorldDesc {
+        mpu: 4,
+        lands_w: 1,
+        lands_h: 1,
+        fly_allowed: false,
+        housing: false,
+    };
+    let statics = std::sync::Arc::new(WorldStatic {
+        folder: "flat".to_owned(),
+        settings: flyff_data::worlds::WldSettings {
+            size: (1, 1),
+            ..Default::default()
+        },
+        mpu: 4,
+        lands: (1, 1),
+        size_units: (128, 128),
+        collision: std::sync::Arc::new(CollisionWorld::new(desc, InitialLands::Missing).unwrap()),
+        regions: Vec::new(),
+        structures: Vec::new(),
+        respawn_defs: Vec::new(),
+        dyo: flyff_formats::dyo::DyoFile {
+            records: Vec::new(),
+            terminator: u32::MAX,
+        },
+    });
+    let entry = (WorldId(1), "flat".to_owned(), statics);
+    flyff_game::Worlds::from_catalog(&WorldCatalog::from_statics([entry]))
+}
+
+/// `IsValidArea( pMember, 32.0f )`: `fDist < fLength * fLength`, so a member at exactly 32 m gets nothing. Upstream's
+/// own function (`share::in_range_of`, what the pickup asks) over objects at exact positions; it reads only an
+/// object's place, so ground items stand in for the members.
+#[test]
+fn item_share_range_is_strict() {
+    let mut worlds = flat_world();
+    let origin = Vec3::new(100.0, 50.0, 100.0);
+    let mut put = |at: Vec3| {
+        let id = worlds
+            .spawn_ground_item(
+                WorldId(1),
+                LayerId(0),
+                at,
+                0.0,
+                ItemRecord::new(0, 1, 1, 0),
+                GroundItemMeta::default(),
+            )
+            .unwrap();
+        assert_eq!(worlds.store().core(id).unwrap().pos, at, "setup: in place");
+        id
+    };
+    let picker = put(origin);
+    // (what, offset, in range)
+    let cases = [
+        ("the picker itself", Vec3::ZERO, true),
+        ("31.9 m", Vec3::new(31.9, 0.0, 0.0), true),
+        ("32.0 m", Vec3::new(32.0, 0.0, 0.0), false),
+        ("32.1 m", Vec3::new(32.1, 0.0, 0.0), false),
+        // the height counts: 31.9 m away on the ground, 10 m up
+        ("31.9 m and 10 m up", Vec3::new(31.9, 10.0, 0.0), false),
+    ];
+    let members: Vec<(CharacterId, Option<ObjId>)> = (1..)
+        .zip(&cases)
+        .map(|(c, (_, off, _))| (CharacterId(c), Some(put(origin + *off))))
+        .collect();
+    let got = share::in_range_of(worlds.store(), members, picker, share::SHARE_RANGE);
+    for (c, (what, _, want)) in (1..).zip(&cases) {
+        assert_eq!(
+            got.iter().any(|(m, _)| *m == CharacterId(c)),
+            *want,
+            "{what}"
+        );
+    }
 }
 
 #[test]

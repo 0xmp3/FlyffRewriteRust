@@ -29,6 +29,9 @@
 //!   one level per contribution). VS19 has no `__GUILD_RATE` (VS22's `ServerCommon.h:162` adds a divisor 200):
 //!   upstream's `gameplay.guild_rate` defaults to 1 since 2026-12-18 (B104; it was VS22's 200): the test runs the
 //!   default.
+//! - **No contribution for a kill**: `CDPSrvr::OnGuildContribution` is the only source of points (through
+//!   `CDPCoreClient::SendGuildStat` / `Contribute`, `DPCoreClient.cpp:2589-2658`); VS22's `ServerCommon.h:160` adds
+//!   25 a kill. Upstream's `gameplay.guild_kill_contri` defaults to 0 since #91; 25 still works for a VS22 home.
 //! - **The guild bank** (`OnPutItemGuildBank` / `OnGetItemGuildBank`, `DPSrvr.cpp:3528` / `:3617`): only near an
 //!   `MMI_GUILDBANKING` NPC (or inside the guild house), silent otherwise; items in (mode 1); out by a rank with
 //!   `PF_ITEM`; penya out (mode 0) by a rank with `PF_PENYA`, at most the pool, and the taker's `m_nGiveGold` drops by
@@ -70,7 +73,7 @@ use flyff_proto::pb;
 use flyff_proto::pb::dialog_op::Op;
 use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{guild, items, npc, party, presets, travel};
+use ours_actor::systems::{combat, guild, items, npc, party, presets, travel};
 
 /// Ticks in one day (15 a second).
 const DAY_TICKS: u64 = 15 * 86_400;
@@ -691,6 +694,46 @@ fn contributions_levels_and_bank() {
         "DecrementMemberContribution"
     );
     let _ = server;
+}
+
+/// The guild's and the master's points before and after the master killed one Aibatt, on a server with `keys`.
+fn points_of_a_kill(keys: &[(&str, toml::Value)]) -> Option<((u32, u32), (u32, u32))> {
+    let server = common::start_with(keys)?;
+    let mut kai = must(Actor::spawn(&server, "Kai"));
+    let mut lia = must(Actor::spawn(&server, "Lia"));
+    let mut max = must(Actor::spawn(&server, "Max"));
+    for a in [&mut kai, &mut lia, &mut max] {
+        must(presets::apply(a, "merc30"));
+    }
+    let g = found(&mut kai, &mut lia, &mut max);
+    let points = |a: &mut Actor<'_>| {
+        let d = detail(a, g);
+        let me = d.members.iter().find(|m| m.character == a.character);
+        (d.row.pxp, me.unwrap().give_pxp)
+    };
+    must(presets::apply(&mut kai, "field"));
+    gm(&mut kai, "/ok");
+    let before = points(&mut kai);
+    // `combat::kill` fails unless the monster died
+    let (ids, _) = must(combat::spawn(&mut kai, "MI_AIBATT1", 1, false));
+    must(combat::kill(&mut kai, ids[0]));
+    must(kai.wait_ticks(5));
+    Some((before, points(&mut kai)))
+}
+
+#[test]
+fn kills_give_no_contribution() {
+    let Some(retail) = points_of_a_kill(&[]) else {
+        return;
+    };
+    assert_eq!(retail, ((0, 0), (0, 0)), "retail: no points for a kill");
+    // the control: the same kill counts once the VS22 value is set, so the zero above is the default's
+    let vs22 = [("gameplay.guild_kill_contri", toml::Value::Integer(25))];
+    assert_eq!(
+        points_of_a_kill(&vs22),
+        Some(((0, 0), (25, 25))),
+        "25 points a kill with the value set"
+    );
 }
 
 #[test]

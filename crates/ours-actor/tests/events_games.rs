@@ -57,9 +57,8 @@
 //! offered one, and a non-card item, refused with nothing taken (retail took any id and read any item as 'A'); a
 //! reassemble stack used for more slots than it holds refused (retail took one piece for three slots).
 //!
-//! **Open: B131**: upstream answers a stake outside the limits with `FIVESYSTEM_OVERMAX` 998, retail with
-//! `FIVESYSTEM_NOTENOUGH` 999 (`MiniGame.cpp:495`); the client shows nothing for either. The case asserts today's 998
-//! and prints `open: B131`, so a fix turns it red on purpose.
+//! Fixed with #91 (B131): a stake outside the limits answered `FIVESYSTEM_OVERMAX` 998; retail answers
+//! `FIVESYSTEM_NOTENOUGH` 999 (`MiniGame.cpp:495`), and never sends 998 for a stake.
 //!
 //! Not covered: the kawibawibo chances themselves and the forced loss at the top streak (ten wins in a row are out of
 //! reach), prizes into a full bag (the mail path), the wallet overflow mails, the logout refund of the stakes, an OX
@@ -884,6 +883,7 @@ fn five_system_stakes_rolls_and_refunds() {
     eprintln!("MINPENYA {min}, MAXPENYA {max}, MULTIPLE {multiple}");
     let start = 1_000_000u64;
     let mut a = at_the_npcs(&server, "Dicer", start);
+    let rich = u64::try_from(max).unwrap() + 1;
 
     let open = must(minigame(&mut a, MiniGameReq::FiveOpen));
     assert_eq!(
@@ -897,13 +897,10 @@ fn five_system_stakes_rolls_and_refunds() {
     );
 
     // refusals: nothing taken
-    let r = bet(&mut a, 0, min - 1).unwrap().result;
-    if r == 998 {
-        eprintln!("open: B131 (a stake below MINPENYA answers 998, retail 999)");
-    }
     assert_eq!(
-        r, 998,
-        "below MINPENYA (retail 999 FIVESYSTEM_NOTENOUGH, B131)"
+        bet(&mut a, 0, min - 1).unwrap().result,
+        999,
+        "below MINPENYA: FIVESYSTEM_NOTENOUGH"
     );
     assert_eq!(
         bet(&mut a, 6, 1000).unwrap().result,
@@ -928,6 +925,16 @@ fn five_system_stakes_rolls_and_refunds() {
         "no stake, no withdrawal: nothing at all"
     );
     assert_eq!(gold(&mut a), start, "nothing taken by a refusal");
+
+    // above MAXPENYA with a purse that holds it: the limit refuses, not the wallet (the same code)
+    set_gold(&mut a, rich);
+    assert_eq!(
+        bet(&mut a, 0, max + 1).unwrap().result,
+        999,
+        "above MAXPENYA: FIVESYSTEM_NOTENOUGH"
+    );
+    assert_eq!(gold(&mut a), rich, "nothing taken above the limit");
+    set_gold(&mut a, start);
 
     // a stake, a smaller one, a withdrawal
     let ok = |penya: i32, face: i32| FiveSystemResult {
