@@ -68,6 +68,16 @@ pub fn browse(a: &mut Actor<'_>, vendor: u32) -> Result<Report, Failure> {
     )
 }
 
+/// Closes the window of the stall of `vendor` that the actor browses (a second [`browse`] needs it).
+pub fn stop_browsing(a: &mut Actor<'_>, vendor: u32) -> Result<Report, Failure> {
+    exchange(
+        a,
+        "vendor.stop_browsing",
+        Out::PVendorCloseReq(pb::PVendorCloseReq { vendor }),
+        QUIET,
+    )
+}
+
 /// Buys `num` of stall slot `slot` (item `item_id`) of `vendor`.
 pub fn buy(
     a: &mut Actor<'_>,

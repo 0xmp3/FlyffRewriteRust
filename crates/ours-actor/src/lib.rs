@@ -24,7 +24,7 @@ pub mod sink;
 pub mod systems;
 pub mod verbs;
 
-pub use actor::{Actor, Event, msg_name};
+pub use actor::{Actor, Event, SpawnOptions, msg_name};
 pub use diff::{Diff, Snapshot};
 pub use host::{Host, LiveHost};
 pub use log::EventLog;
