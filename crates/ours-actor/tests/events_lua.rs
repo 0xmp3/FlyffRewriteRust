@@ -41,9 +41,8 @@
 //! kills: the kills are the means, their EXP the subject), `/le 531 1` (`TextCmd_LocalEvent`: upstream's minute cursor never runs a clock set BACK
 //! to 2009, so event 531's own window edge is not what turns it on here), `/ctr 4` (four earlier days).
 //!
-//! **Open: B126** (#45): upstream calls `GetLevelUpGift` with the decimal account ID, not the account NAME
-//! (`event/gifts.rs`, its own note), so a gift addressed to an account pattern never comes; the case below asserts
-//! today's behaviour and prints `open: B126`, so a fix turns it red on purpose.
+//! Fixed with #45 (B126): upstream called `GetLevelUpGift` with the decimal account ID, not the account NAME, so a gift
+//! addressed to an account pattern never came.
 //!
 //! Not covered: the gold factor's effect on a kill's penya (random amounts), the ATK / DEF powers' effect on damage
 //! (random), the item and piece drop rates, `SetItem` event drops and `SetSpawn`, coupons, the cheer / rain / snow
@@ -310,12 +309,11 @@ fn lua_events_follow_their_windows() {
         said.contains(&gift_text),
         "the gift text {gift_text:?} in {said:?}"
     );
-    // retail: string.find( "<account name>", "evhunter" ) matches, the ticket comes. Upstream passes the account ID
-    let tickets = count_of(&mut a, "II_SYS_TICKET_KEBARAS001") - ticket;
-    eprintln!("open: B126 account gift by name: {tickets} ticket(s), retail 1");
+    // `string.find( "<account name>", "evhunter" )` matches: the ticket comes
     assert_eq!(
-        tickets, 0,
-        "B126 fixed? the account gift came: assert retail's 1 now"
+        count_of(&mut a, "II_SYS_TICKET_KEBARAS001"),
+        ticket + 1,
+        "the gift addressed to a part of the account name"
     );
 
     // 10:30: OURS OVERLAP starts too: factors multiply, powers add to 1

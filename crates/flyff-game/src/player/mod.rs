@@ -22,6 +22,8 @@ pub struct PlayerIdent {
     pub character_id: CharacterId,
     /// Owning account.
     pub account_id: AccountId,
+    /// The login name of the account (`m_playAccount.lpszAccount`): what an Event.lua gift is addressed to.
+    pub account_name: String,
     /// Character slot `0..=2` (`m_nSlot`).
     pub slot: u8,
     /// `m_szName`.

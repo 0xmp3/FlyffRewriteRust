@@ -516,6 +516,7 @@ impl Mover {
         let ident = PlayerIdent {
             character_id: load.identity.id,
             account_id: load.identity.account_id,
+            account_name: load.account_name.clone(),
             slot: load.identity.slot,
             name: load.identity.name.clone(),
             authority,

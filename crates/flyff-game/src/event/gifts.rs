@@ -11,9 +11,9 @@
 //!    `SendQueryPostMail(id, 0, item, 0, "", "")`: no title, no text; audited as `mail.send`),
 //! 3. `DefinedText(TID_GAME_EVENT_LEVELUP_GIFT, "\"<item name>\"")` tells the player, on both paths.
 //!
-//! **Account string.** The legacy script is called with the login name of the account (`m_playAccount`), which the
-//! game thread does not hold; the decimal account id stands in for it. The shipped gifts are addressed to `"all"`,
-//! so nothing changes; a pattern aimed at login names never matches.
+//! **Account string.** The script is called with the login name of the account (`m_playAccount.lpszAccount`,
+//! `EventLua.cpp:521`), so a gift can be addressed to `"all"` or to a part of a login name. Our login names are lower
+//! case letters and digits only: a pattern with anything else (retail's `"__bu"` partner prefixes) matches nobody.
 
 use crate::chat::ingress::notice;
 use crate::ctx::{GameCtx, PlayerRef, Services};
@@ -28,7 +28,7 @@ pub fn on_level_up(s: &mut Services, ctx: &mut GameCtx<'_>, p: PlayerRef, level:
     let Some(account) = ctx
         .player(p)
         .and_then(|m| m.player())
-        .map(|pl| pl.ident.account_id.0.to_string())
+        .map(|pl| pl.ident.account_name.clone())
     else {
         return;
     };
