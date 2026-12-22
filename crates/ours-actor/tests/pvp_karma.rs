@@ -27,14 +27,23 @@
 //! - **What a chaotic player may not do**, by `GetPropensityPenalty( propensity )` (`Project.h:1236`): `nShop`
 //!   (`DPSrvr.cpp:2756`: the shop request is dropped), `nFly` (`MoverEquip.cpp:1546`: `TID_GAME_CHAOTIC_NOT_FLY`).
 //!   Every row of VS19's `PKSetting.inc` has 0 in both.
-//! - **Monster EXP works it off** (`CMover::AddExperience`, `_Common/MoverParam.cpp:1288-1310`): a chaotic player's
+//! - **Monster EXP works it off** (`CMover::AddExperience`, `_Common/MoverParam.cpp:1298-1320`): a chaotic player's
 //!   first call for a monster adds the EXP to `m_dwPKExp`; every full `GetLevelExp( level )` (`PKSetting.inc`
 //!   `LEVEL_EXP`) lowers the propensity by one, the rest stays in `m_dwPKExp`.
 //!
 //! Stand-ins, named: the preset `merc30field` (a Mercenary 30 in the Aibatt field with a Long Sword), `/ok`
 //! (one-hit kills), `/PKParam <value> <propensity>` (retail's `TextCmd_PKParam`) to start at a stage, `/ci`.
-//! Not covered: the victim's EXP loss of a PK death (`m_bLastPK`, item 15 checked the loss itself), the arena, the
-//! bank and personal-shop refusals, guards, PK in a guild war.
+//! `/PKParam` also stands in for the kill chain that would reach stage 3.
+//!
+//! The victim's EXP loss of a PK death (`m_bLastPK`) and the chaotic x0.9 are in `death_revival.rs`.
+//!
+//! Not covered (#99, "Later"): the arena, the bank and personal-shop refusals, guards, PK in a guild war; the PK hit
+//! refusals (Vagrant, `LIMITE_LEVEL`, flying, the region); no karma for a pink victim, chaotic kills chaotic, reflect
+//! and suicide, `SND_PC_CHAOS`, pink only extended, pink by helping; a chaotic death by a monster; the drop
+//! exemptions (`AUTH_HELPER`, `EVE_PKCOST` off, `DoDropItemRandom`'s exclusions, the stop at the first miss) and that
+//! the drop counts read the stage BEFORE the loss (one random sample against a range); propensity below the 300 loss;
+//! kills beyond the first (`60 * v * v` at v = 1 only); a stage whose restriction columns are not 0 (none in VS19);
+//! EXP that is not from a monster; the chaotic revival point.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
 //! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^pvp_karma::/)'`.
@@ -163,6 +172,44 @@ fn pinks(a: &Actor<'_>, of: u32, mark: usize) -> Vec<u32> {
         .collect()
 }
 
+/// The tick of the last pink state `on` (1 / 0) `a` was told about `of` since `mark`.
+fn pink_tick(a: &Actor<'_>, of: u32, mark: usize, on: u32) -> u64 {
+    a.log[mark..]
+        .iter()
+        .rev()
+        .filter(|e| about(a, e, of))
+        .find(|e| {
+            matches!(&e.msg, Msg::PkRelation(pb::PkRelation {
+                sub: Some(pb::pk_relation::Sub::Pink(p)),
+            }) if p.pink == on)
+        })
+        .unwrap_or_else(|| panic!("{}: no pink {on} about #{of}", a.name))
+        .tick
+}
+
+/// `a`, pink since the hit logged after `mark`, stays pink for `secs` to the tick: retail ends the window at the first
+/// `Process` with `GetTickCount() > GetPKPink()`. `secs` whole seconds are `secs * TPS` ticks exactly, so on that tick
+/// the clock EQUALS the deadline (still pink), and the next one is past it.
+fn pink_for(a: &mut Actor<'_>, mark: usize, secs: u64, what: &str) {
+    let me = a.obj_id;
+    let deadline = pink_tick(a, me, mark, 1) + secs * TPS;
+    // a skip jumps and then runs one tick: stop on the deadline's own tick
+    must(a.skip(deadline - a.now() - 1));
+    assert_eq!(a.now(), deadline, "{what}: on the deadline's tick");
+    assert_eq!(
+        pinks(a, me, mark),
+        vec![1],
+        "{what}: still pink {secs} s after the hit"
+    );
+    must(a.tick());
+    assert_eq!(
+        pinks(a, me, mark),
+        vec![1, 0],
+        "{what}: white one tick past {secs} s"
+    );
+    assert_eq!(pink_tick(a, me, mark, 0), deadline + 1, "{what}: that tick");
+}
+
 /// The last propensity `a` was told about `of` since `mark`.
 fn propensity(a: &Actor<'_>, of: u32, mark: usize) -> Option<u32> {
     a.log[mark..]
@@ -233,20 +280,8 @@ fn pink_windows_and_a_pk_kill() {
     wait(&mut a, &mut b, 2);
     assert_eq!(pinks(&a, ia, mark), vec![1], "A pink after a PK hit");
     checks += 1;
-    must(a.skip(pk.general_attack * TPS - 2 * TPS));
-    must(b.drain());
-    assert_eq!(
-        pinks(&a, ia, mark),
-        vec![1],
-        "A still pink before its window ends"
-    );
-    must(a.skip(3 * TPS));
+    pink_for(&mut a, mark, pk.general_attack, "A, GENERAL_ATTACK_TIME");
     wait(&mut a, &mut b, 2);
-    assert_eq!(
-        pinks(&a, ia, mark),
-        vec![1, 0],
-        "A white after GENERAL_ATTACK_TIME"
-    );
     checks += 2;
 
     // 2. A hits B again (pink again); B hits pink A: B is pink for READY_ATTACK_TIME only
@@ -260,22 +295,9 @@ fn pink_windows_and_a_pk_kill() {
         vec![1],
         "B pink after hitting a pink A"
     );
-    must(b.skip(pk.ready_attack * TPS - 2 * TPS));
-    must(a.drain());
-    assert_eq!(
-        pinks(&b, ib, mark_b),
-        vec![1],
-        "B still pink inside READY_ATTACK_TIME"
-    );
-    must(b.skip(3 * TPS));
+    assert!(pk.ready_attack < pk.general_attack, "two different windows");
+    pink_for(&mut b, mark_b, pk.ready_attack, "B, READY_ATTACK_TIME");
     wait(&mut b, &mut a, 2);
-    assert_eq!(
-        pinks(&b, ib, mark_b),
-        vec![1, 0],
-        "B white after READY_ATTACK_TIME ({} s), not GENERAL_ATTACK_TIME ({} s)",
-        pk.ready_attack,
-        pk.general_attack
-    );
     checks += 3;
 
     // 3. A kills white B: A chaotic, value 1, propensity 60 * 1 * 1; the two texts

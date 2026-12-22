@@ -17,13 +17,28 @@
 //! - **Resurrection skill** (`OnResurrectionOK`): `ApplyParam` of the caster's skill, then `if(
 //!   pData->pAddSkillProp->dwDestParam2 == DST_RECOVERY_EXP ) pUser->SubDieDecExp(TRUE, nAdjParamVal2)`: the loss is
 //!   `nAdjParamVal2` % of the lodestar's (`propSkillAdd.csv` `SI_ASS_HEAL_RESURRECTION`: 100 at level 1 ... 60 at 20).
-//! - **Dungeons:** no penalty of their own in V15's C++ (`OnRevivalLodestar` only special-cases the guild war and
-//!   1:1 guild combat worlds, full HP); not tested here.
+//! - **Who pays nothing** (`Mover.cpp:7171-7181`, the flags set in `DoDie`, `:5147-5172`): `m_bLastPK` (killed by
+//!   another player: always outside `PVP_MODE_PK`; in a PK only WITHOUT `EVE_PKCOST`, which VS19's `WorldServer.ini`
+//!   turns on, so there a PK victim pays), `m_bGuildCombat` (killed by a player in `WI_WORLD_GUILDWAR` while the siege
+//!   is not `CLOSE_STATE`, or as a 1:1 fighter), `m_bLastDuelParty` (the leader who lost a party duel,
+//!   `MoverParam.cpp:839`; cleared by the call).
+//! - **Chaotic** (`GetDieDecExpRate`, `Mover.cpp:7130`): `if( IsChaotic() && ( IsSMMode( SM_REVIVAL ) ||
+//!   bResurrection ) ) fDecExp *= 0.9f`: only with a blessing or a Resurrection scroll; at the lodestar the whole loss.
+//! - **Dungeons:** no penalty of their own in V15's C++.
+//!
+//! Not covered (#99, "Later"): the blessing `SM_REVIVAL` (white: no loss; chaotic: x0.9); a logout while dead
+//! (`User.cpp:4002`); where the lodestar revival leads (`DPSrvr.cpp:1138-1177`: the secret room, the boss dungeons, the
+//! Chao points of a chaotic player; only "moved" is checked, in `combat.rs`); MP / FP raised from below 20 % by the
+//! scroll; the band edges 21, 30, 60, 99, 130; the resurrection skill below level 20, its cancel and a caster who left;
+//! the 5 s of invulnerability after a revival; a level 1 that loses nothing; `m_bGuildCombat` set in the siege world (as a
+//! 1:1 fighter: `guild_combat_1to1.rs`, with `EVE_PKCOST` on, so that nothing else spares the EXP).
 //!
 //! `DiePenalty.inc` and `propSkillAdd.csv` are read from the Resource by this test, not from the server's tables.
 //! EXP is put in the bar by real kills of `MI_SKELWOLF` (level 121: no level-gap cut); a second server with
 //! `rates.monster_exp` 100 does it for the high levels (the rate multiplies after the per-kill cap). Stand-ins:
-//! `/lv`, `/ok`, `/kill <self>` (the death), `/ci` (scroll, cheer stick), `/skilllevelAll` (the Assist).
+//! `/lv`, `/ok`, `/kill <self>` (the death), `/ci` (scroll, cheer stick), `/skilllevelAll` (the Assist), the preset
+//! `merc30field`, `/PKParam` (chaotic, at PK value 0: a PK value cuts a player's hits by 5 % each,
+//! `AttackArbiter.cpp:203`, and the `/kill` would not kill).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^death_revival::/)'`.
@@ -33,8 +48,11 @@
 use crate::common;
 
 use common::must;
+use flyff_proto::pb;
+use flyff_proto::pb::client_envelope::Msg as Out;
+use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
-use ours_actor::systems::{combat, gm, items, stats};
+use ours_actor::systems::{combat, gm, items, party, presets, stats};
 use ours_testkit::TestServer;
 
 /// The monster killed to put EXP in the bar.
@@ -297,12 +315,25 @@ fn scroll_and_resurrection_skill() {
         1,
         "the scroll was not used up (retail RemoveItem 1)"
     );
-    // without a scroll the request does nothing (retail: `Error( .. Not Inventory RevivalItem )`)
+    // without a scroll the request does nothing (retail: `Error( .. Not Inventory RevivalItem )`): no `RevivalNtf`,
+    // still at 0 HP, no EXP taken (more in the bar than a death costs, so a loss would show)
     let mut c = must(Actor::spawn(&server, "DieNoScroll"));
+    must(gm::line(&mut c, "/lv mercenary 45"));
+    must(gm::line(&mut c, "/ok"));
+    charge(&mut c, lost + lost / 3 + 1, 60);
+    assert_eq!(count(&c), 0, "setup: no scroll");
+    let b = before(&mut c);
+    assert!(b.exp > lost && lost > 0, "setup: {} / {lost}", b.exp);
     die(&mut c);
     assert!(
         combat::revive_scroll(&mut c).is_err(),
         "revived without a scroll"
+    );
+    assert_eq!(must(c.detail()).hp, 0, "a refused scroll leaves HP at 0");
+    assert_eq!(
+        stats::progress(&c).exp,
+        b.exp,
+        "a refused scroll costs no EXP"
     );
 
     // the resurrection skill at its max level: the loss is nAdjParamVal2 % of the lodestar's
@@ -368,4 +399,209 @@ fn scroll_and_resurrection_skill() {
     assert!(d.hp > 0, "not alive after the resurrection");
     assert_eq!(p.level, b.level);
     assert_eq!(p.exp, b.exp - res_lost, "resurrection EXP");
+}
+
+// ---- who pays, and how much (#99) -----------------------------------------------------------------------------------
+
+/// Ticks a second.
+const TPS: u32 = 15;
+
+/// A server with the PK tokens of `WorldServer.ini` (`EVE_PK`, and `EVE_PKCOST` by `cost`).
+fn start_pk(cost: bool) -> Option<TestServer> {
+    common::start_with(&[
+        ("events.pk", toml::Value::Boolean(true)),
+        ("events.pk_cost", toml::Value::Boolean(cost)),
+    ])
+}
+
+/// A Mercenary 30 in the Aibatt field (fights allowed), one-hit kills on.
+fn fighter<'h>(server: &'h TestServer, name: &str) -> Actor<'h> {
+    let mut a = must(Actor::spawn(server, name));
+    must(presets::apply(&mut a, "merc30field"));
+    must(gm::line(&mut a, "/ok"));
+    must(a.wait_ticks(2));
+    a
+}
+
+/// What a lodestar death costs `a` now, with `deaths` times that and a bit in the bar.
+fn loaded(a: &mut Actor<'_>, deaths: i64) -> i64 {
+    let level = stats::progress(a).level;
+    let lost = dec_exp(a, level, dec_exp_rate(level));
+    let want = lost * deaths + lost / 3 + 1;
+    charge(a, want, 60);
+    let p = stats::progress(a);
+    assert_eq!(p.level, level, "{}: the charge levelled up", a.name);
+    assert!(
+        lost > 0 && p.exp >= want,
+        "{}: {} in the bar, a death costs {lost}",
+        a.name,
+        p.exp
+    );
+    lost
+}
+
+/// `k` kills `v` by hand: `v` lies dead, killed by `k`.
+fn slay(k: &mut Actor<'_>, v: &mut Actor<'_>) {
+    must(v.drain());
+    let mark = v.log.len();
+    let (me, target) = (k.obj_id, v.obj_id);
+    must(combat::kill(k, target));
+    must(v.wait_ticks(3));
+    assert!(
+        v.log[mark..].iter().any(|e| e.obj_id == target
+            && matches!(&e.msg, Msg::MoverDeath(d) if d.attacker == me)),
+        "{} was not killed by {}",
+        v.name,
+        k.name
+    );
+    assert_eq!(must(v.detail()).hp, 0, "{} is not dead", v.name);
+}
+
+/// The revival's 5 s of invulnerability (`m_nDead`) run out: the next death counts.
+fn mortal_again(a: &mut Actor<'_>) {
+    must(a.wait_ticks(5 * TPS + 2));
+}
+
+/// After a revival: the level kept, `lost` EXP gone. Only that: HP / MP / FP are the lodestar tests', and these fights
+/// last long enough for a regeneration pass to fall in between.
+fn check_exp(a: &mut Actor<'_>, what: &str, b: &Before, lost: i64) {
+    must(a.wait_ticks(5));
+    assert!(must(a.detail()).hp > 0, "{what}: not alive");
+    let p = stats::progress(a);
+    eprintln!("{what}: EXP {} -> {} (retail -{lost})", b.exp, p.exp);
+    assert_eq!(
+        (p.level, p.exp),
+        (b.level, b.exp - lost),
+        "{what}: level, EXP"
+    );
+}
+
+/// A PK victim (`DoDie`: `PVP_MODE_PK`): without `EVE_PKCOST` `m_bLastPK = TRUE`, no EXP lost; with it (VS19's
+/// `WorldServer.ini`) `m_bLastPK = FALSE`, the death costs what any other does.
+#[test]
+fn a_pk_victim_pays_only_with_pk_cost() {
+    for cost in [false, true] {
+        let Some(server) = start_pk(cost) else { return };
+        let mut k = fighter(&server, "PkKiller");
+        let mut v = fighter(&server, "PkVictim");
+        let lost = loaded(&mut v, 1);
+        let b = before(&mut v);
+        slay(&mut k, &mut v);
+        // a real PK, not a duel or a war
+        must(k.drain());
+        assert_eq!(stats::progress(&k).pk_value, 1, "the killer's PK value");
+        must(combat::revive_lodestar(&mut v));
+        check_exp(
+            &mut v,
+            &format!("PK victim, EVE_PKCOST {cost}"),
+            &b,
+            if cost { lost } else { 0 },
+        );
+    }
+}
+
+/// The leader who loses a party duel (`DuelResult`: `m_bLastDuelParty = TRUE`) loses no EXP, for that one death.
+///
+/// `EVE_PKCOST` is on: `DoDuelResult` has already cleared the duel when `DoDie` asks `GetPVPCase`, so the answer is
+/// `PVP_MODE_PK`, `m_bLastPK` is FALSE and only `m_bLastDuelParty` spares the EXP. (The loser of a SOLO duel does not
+/// die in V15: `CAttackArbiter::OnDiedPVP`.)
+#[test]
+fn a_party_duel_loser_keeps_the_exp_once() {
+    let Some(server) = start_pk(true) else { return };
+    let mut w = fighter(&server, "DuWin");
+    let mut w2 = fighter(&server, "DuWinTwo");
+    let mut l = fighter(&server, "DuLose");
+    let mut l2 = fighter(&server, "DuLoseTwo");
+    let lost = loaded(&mut l, 1);
+    for (leader, member) in [(&mut w, &mut w2), (&mut l, &mut l2)] {
+        must(party::invite(leader, member.character.0));
+        must(party::accept(member, leader.character.0));
+    }
+    must(l.drain());
+    let mark = l.log.len();
+    must(w.send(Out::DuelPartyRequestReq(pb::DuelPartyRequestReq {
+        src: w.character.0,
+        dst: l.character.0,
+    })));
+    let s = must(l.settle(mark, 30, None, |_, ev| {
+        ev.iter()
+            .any(|e| matches!(e.msg, Msg::DuelPartyRequestNtf(_)))
+            .then(|| "asked".to_owned())
+    }));
+    assert!(s.done(), "no party duel request came");
+    must(l.send(Out::DuelPartyYes(pb::DuelPartyYes { src: w.character.0 })));
+    // the countdown, then `AddDuelPartyStart( .., 1 )`: the fight is on
+    let s = must(l.settle(mark, 10 * TPS, None, |_, ev| {
+        ev.iter()
+            .any(|e| matches!(&e.msg, Msg::DuelPartyStart(d) if d.flag == 1))
+            .then(|| "fight".to_owned())
+    }));
+    assert!(s.done(), "the party duel never started");
+    must(w.drain());
+    let b = before(&mut l);
+    let mark = l.log.len();
+    slay(&mut w, &mut l);
+    assert!(
+        l.log[mark..]
+            .iter()
+            .any(|e| matches!(&e.msg, Msg::DuelPartyResult(r) if !r.win)),
+        "the leader's fall did not lose the duel"
+    );
+    must(w.drain());
+    assert_eq!(stats::progress(&w).pk_value, 0, "a duel is no PK");
+    must(combat::revive_lodestar(&mut l));
+    check_exp(&mut l, "party duel loser", &b, 0);
+
+    // `SubDieDecExp` clears the flag: the next death costs again
+    mortal_again(&mut l);
+    let b = before(&mut l);
+    die(&mut l);
+    must(combat::revive_lodestar(&mut l));
+    check_exp(&mut l, "the death after the duel", &b, lost);
+}
+
+/// The last propensity `a` was told for itself.
+fn propensity(a: &Actor<'_>) -> u32 {
+    a.log
+        .iter()
+        .rev()
+        .filter(|e| e.obj_id == a.obj_id || e.obj_id == 0)
+        .find_map(|e| match &e.msg {
+            Msg::PkRelation(pb::PkRelation {
+                sub: Some(pb::pk_relation::Sub::Propensity(p)),
+            }) => Some(p.propensity),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// A chaotic player (`GetDieDecExpRate`): `fDecExp * 0.9f` with a Resurrection scroll (`bResurrection`), where a white
+/// one pays nothing (`scroll_and_resurrection_skill`); at the lodestar without a blessing the whole loss.
+#[test]
+fn a_chaotic_death_costs_nine_tenths_with_a_scroll() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut a = fighter(&server, "DieChaotic");
+    let lost = loaded(&mut a, 2);
+    let level = stats::progress(&a).level;
+    let less = dec_exp(&a, level, dec_exp_rate(level) * 0.9f32);
+    assert!(0 < less && less < lost, "{less} / {lost}");
+    must(gm::line(&mut a, "/ci II_SYS_SYS_SCR_RESURRECTION 1"));
+    // far above what two deaths take off (`DIE_PROPENSITY_MAX` 500 each)
+    must(gm::line(&mut a, "/PKParam 0 6200"));
+    must(a.wait_ticks(2));
+
+    let b = before(&mut a);
+    die(&mut a);
+    assert!(propensity(&a) > 0, "chaotic when it revives");
+    must(combat::revive_scroll(&mut a));
+    check_exp(&mut a, "chaotic, scroll", &b, less);
+
+    mortal_again(&mut a);
+    let b = before(&mut a);
+    die(&mut a);
+    assert!(propensity(&a) > 0, "chaotic when it revives");
+    must(combat::revive_lodestar(&mut a));
+    check_exp(&mut a, "chaotic, lodestar", &b, lost);
 }
