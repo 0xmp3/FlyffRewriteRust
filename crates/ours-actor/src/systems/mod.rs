@@ -1,5 +1,5 @@
 //! One module per game system. Each has typed functions (what tests call) and a `register` that adds its verbs to
-//! a [`Registry`]. New systems (collecting, dice upgrading ...) are new modules plus one line in
+//! a [`Registry`]. New systems (dice upgrading ...) are new modules plus one line in
 //! [`register_all`].
 //!
 //! Step 1 has what the Mercenary job chain needs: `gm`, `travel`, `npc`, `combat`. Step 2 adds movement, items,
@@ -15,6 +15,7 @@ use serde_json::json;
 pub mod bank;
 pub mod campus;
 pub mod chat;
+pub mod collecting;
 pub mod combat;
 pub mod events;
 pub mod friends;
@@ -112,6 +113,7 @@ pub fn register_all(r: &mut Registry) {
     upgrade::register(r);
     shop::register(r);
     chat::register(r);
+    collecting::register(r);
     presets::register(r);
     quests::register(r);
     world::register(r);

@@ -12,7 +12,7 @@
 //! sleeps: the host steps the game one tick at a time ([`host::Host`]).
 //!
 //! Systems live in [`systems`], one module each; each registers its verbs by name in a [`verbs::Registry`], so a
-//! new system (collecting, dice upgrading ...) is a new module and shows up in tests, MCP tools and the bot brain
+//! new system (dice upgrading ...) is a new module and shows up in tests, MCP tools and the bot brain
 //! without touching the core.
 
 pub mod actor;
