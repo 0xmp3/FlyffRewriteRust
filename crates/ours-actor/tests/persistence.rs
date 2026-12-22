@@ -16,7 +16,7 @@
 //! has all of them (an admin grant). All but the modes are read from the
 //! `SpawnSelf` of the join.
 //!
-//! A party lives in the core server's memory (`CPartyMng`): it is there after a re-join and gone after a restart.
+//! The party is there after a re-join; in the restart case both members leave first, which ends it.
 //!
 //! Not covered: PK propensity and PK EXP, death EXP, angel EXP and level, fame, flight EXP, the taskbar, the item timers
 //! (`SM_*`), pockets, the honor counters, the return position, attendance, coupons, rest points, the messenger state,
@@ -47,8 +47,8 @@ use flyff_proto::pb::server_msg::Msg;
 use flyff_rules::consts::{
     FRESH_MODE, MATCHLESS_MODE, MATCHLESS2_MODE, ONEKILL_MODE, TRANSPARENT_MODE,
 };
-use ours_actor::Actor;
 use ours_actor::systems::{combat, friends, gm, items, movement, party, presets, stats, travel};
+use ours_actor::{Actor, Host};
 use ours_testkit::TestServer;
 use std::collections::BTreeMap;
 
@@ -432,9 +432,14 @@ fn a_full_state_survives_a_server_restart() {
     must(a.leave());
     must(b.leave());
     drop((a, b));
+    let ticks = Host::now(&server);
     server.restart().unwrap();
+    assert!(
+        Host::now(&server) < ticks,
+        "another server: its ticks count from the start again"
+    );
     let mut a = must(Actor::spawn(&server, "PersistA"));
-    // the party was in the old server's memory: gone, so this is another server
+    // the party ended when both had left
     before.party = 0;
     compare(&mut a, &before, &times, &want);
 }
