@@ -38,6 +38,7 @@ use flyff_data::GameData;
 use flyff_db::PersistHandle;
 use flyff_game::GameInput;
 use flyff_game::input::{AdminActor, AdminCmd, OwnerVia};
+use flyff_proto::pb::server_msg::Msg;
 use ours_actor::systems::{campus, combat, gm, stats};
 use ours_actor::{Actor, Host};
 use ours_testkit::TestServer;
@@ -186,6 +187,10 @@ fn invite_refused_for_a_pupil_with_a_campus() {
     refused(&mut p, &mut other, "TID_GAME_TS_ALREADY", Some("HasPupil"));
     let v = campus::view(&p);
     assert_eq!((v.id, v.master), (id, m.character.0), "the campus changed");
+    // negative points are named before the campus, both ways
+    add_points(&mut p, -1, -1);
+    refused(&mut other, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
+    refused(&mut p, &mut other, "TID_GAME_TS_WANTMYTSP", None);
     // the same master with a pupil who has none, both ways
     invited(&mut other, &mut free);
     invited(&mut free, &mut other);
@@ -207,21 +212,29 @@ fn invite_refused_by_level_and_job() {
     must(gm::line(&mut m, "/lv knight 90"));
     refused(&mut m, &mut p, "TID_GAME_TS_NOTLEVEL", None);
     refused(&mut p, &mut m, "TID_GAME_TS_NOTLEVEL", None);
+    // negative points are named before the level, both ways
+    add_points(&mut p, -1, -1);
+    refused(&mut m, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
+    refused(&mut p, &mut m, "TID_GAME_TS_WANTMYTSP", None);
+    add_points(&mut p, 1, 0);
     must(gm::line(&mut m, "/lv knight 91"));
     invited(&mut m, &mut p);
     invited(&mut p, &mut m);
 
-    // a pupil's job is below MAX_EXPERT: a Mercenary is one, a Knight is not
+    // a pupil's job is below MAX_EXPERT: a Mercenary and a Magician (the last first job in play) are, a Knight is not
     must(gm::line(&mut p, "/lv knight 60"));
     refused(&mut m, &mut p, "TID_GAME_TS_NOTLEVEL", None);
     refused(&mut p, &mut m, "TID_GAME_TS_NOTLEVEL", None);
-    must(gm::line(&mut p, "/lv mercenary 60"));
-    invited(&mut m, &mut p);
-    invited(&mut p, &mut m);
+    for job in ["mercenary", "magician"] {
+        must(gm::line(&mut p, &format!("/lv {job} 60")));
+        invited(&mut m, &mut p);
+        invited(&mut p, &mut m);
+    }
 }
 
-/// The test server, but while `on` every tick shows the character `who` a text that has nothing to do with an
-/// invite's rules: his own `/campusinvite Nobody` (`TID_DIAG_0060`).
+/// The test server, but while `on` every message sent to the game has another one queued in front of it: the
+/// character `who` types `/campusinvite Nobody`, whose answer (`TID_DIAG_0060`) has nothing to do with the rules of
+/// an invite. So that text comes before the answer to the message, in the same tick.
 struct Chatty<'s> {
     server: &'s TestServer,
     who: &'static str,
@@ -230,7 +243,23 @@ struct Chatty<'s> {
 
 impl Host for Chatty<'_> {
     fn game(&self) -> flume::Sender<GameInput> {
-        self.server.game()
+        let game = self.server.game();
+        if self.on.get() {
+            let (reply, _) = reply_pair();
+            game.send(GameInput::Admin {
+                cmd: AdminCmd::RunLine {
+                    line: "/campusinvite Nobody".to_owned(),
+                    as_character: Some(self.who.to_owned()),
+                },
+                actor: AdminActor::Owner {
+                    via: OwnerVia::Local,
+                    remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
+                },
+                reply,
+            })
+            .unwrap();
+        }
+        game
     }
 
     fn persist(&self) -> PersistHandle {
@@ -246,22 +275,6 @@ impl Host for Chatty<'_> {
     }
 
     fn tick(&self) -> Result<u64, String> {
-        if self.on.get() {
-            let (reply, _) = reply_pair();
-            self.game()
-                .send(GameInput::Admin {
-                    cmd: AdminCmd::RunLine {
-                        line: "/campusinvite Nobody".to_owned(),
-                        as_character: Some(self.who.to_owned()),
-                    },
-                    actor: AdminActor::Owner {
-                        via: OwnerVia::Local,
-                        remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
-                    },
-                    reply,
-                })
-                .map_err(|e| e.to_string())?;
-        }
         Host::tick(self.server)
     }
 }
@@ -282,7 +295,8 @@ fn invite_verb_tells_a_refusal_from_another_text() {
     must(gm::line(&mut m, "/lv knight 95"));
     must(gm::line(&mut p, "/lv vagrant 14"));
     campus_quest(&mut m);
-    let other = format!("tid {} ", must(m.define("TID_DIAG_0060")));
+    let other = must(m.define("TID_DIAG_0060"));
+    let shown = format!("tid {other} ");
 
     let before = invites(&mut p);
     host.on.set(true);
@@ -293,7 +307,7 @@ fn invite_verb_tells_a_refusal_from_another_text() {
     assert!(
         texts
             .iter()
-            .any(|t| t.as_str().is_some_and(|t| t.starts_with(&other))),
+            .any(|t| t.as_str().is_some_and(|t| t.starts_with(&shown))),
         "{texts:?}"
     );
     assert_eq!(invites(&mut p), before + 1, "no invite shown");
@@ -302,6 +316,19 @@ fn invite_verb_tells_a_refusal_from_another_text() {
     host.on.set(true);
     refused(&mut m, &mut p, "TID_GAME_TS_WANTYOURTSP", None);
     host.on.set(false);
+    // the refusal was the last text, and the other one came right before it, in the same tick
+    let refusal = must(m.define("TID_GAME_TS_WANTYOURTSP"));
+    let texts: Vec<(u64, u32)> = m
+        .log
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::DefinedText(t) => Some((e.tick, t.tid as u32)),
+            _ => None,
+        })
+        .collect();
+    let (tick, last) = *texts.last().unwrap();
+    assert_eq!(last, refusal, "{texts:?}");
+    assert_eq!(texts[texts.len() - 2], (tick, other), "{texts:?}");
 }
 
 #[test]
