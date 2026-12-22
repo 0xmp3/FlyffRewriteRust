@@ -63,8 +63,15 @@
 //!   scroll from Madrigal (marking position 6968, 3328.8); an expired house -> `TID_GAME_GUILDHOUSE_EXPIRATION`.
 //!   Furniture is listed by using it, set up by the master (`0xFF`) inside: its DSTs go to EVERY online member
 //!   (`SetDSTFunriture`, `:638`), removing takes them off. Upkeep (`PreCheckPacket`, `:493`): total days `>= 35` ->
-//!   `TID_GAME_GUILDHOUSE_TAX_MAX`, else `days * 2,400,000` penya. The database's pass (`ProcessExpired`, `:1467`)
-//!   expires a house whose upkeep ran out (`ExpiredGuildHouse`: installed furniture removed, upkeep 0).
+//!   `TID_GAME_GUILDHOUSE_TAX_MAX`, else `days * 2,400,000` penya. The rank's power (`IsAuthority`, `:408`): upkeep
+//!   needs `PF_GUILDHOUSE_UPKEEP` (0x40), from anywhere, else `TID_GAME_GUILDHOUSE_TAX_LEVEL`; listing, setting up
+//!   and removing need `PF_GUILDHOUSE_FURNITURE` (0x20), else `TID_GAME_GUILDHOUSE_INSIDE_INSTALL_LEVEL`, and the
+//!   player inside the house.
+//! - **Guild house expiry**: a piece's keep time (`dwAbilityMin` minutes) starts at its first setup (`:470`, only at
+//!   `tKeepTime == 0`); the teleporter's 7 days start at the purchase (`GuildHouseDBCtrl.cpp:128`). The
+//!   database's pass (`ProcessExpired`, `:1467`) drops ONE piece a run, the first IN LIST ORDER whose keep time ran out
+//!   (`GetFirstExpiredFurnitureIndex`, `:706`; 0 = never set up, never expires), and in the same run expires a house
+//!   whose upkeep ran out (`ExpiredGuildHouse`: installed furniture removed, upkeep 0).
 //!
 //! Upstream's FIXes kept (not retail, accepted): the guild bank's put and take need the window open (VR-016;
 //! retail checks only the banker's distance), the guild house purchase needs the sale NPC near (VR-012; retail's
@@ -82,8 +89,18 @@
 //! - that a contribution to a guild without a name is told to nobody;
 //! - guild war and the locks it sets (`guild_war.rs`), the siege, guild quests (`QUEST_WARMON_*` needs
 //!   `IsWormonServer`);
-//! - in the guild house: the power bits 0x20 and 0x40 one by one, dissolving a guild with a house, the rest points, the
-//!   `INSTALL_KIND` / `FUR_INSTALL_LEVEL` refusals, furniture expiry (#94).
+//! - in the guild house (the later points of #94):
+//!   - 34 days of upkeep taken (only 35 refused), too little penya for it, upkeep that revives an expired house;
+//!   - `PURCHASE` to every online member, one by one (the buyer and one more are checked); that the NPC stands away
+//!     from the scroll's marking position (the test does not assert the distance);
+//!   - a piece that expires while the upkeep runs on (the teleporter on day 7);
+//!   - a guild with a house: dissolved, a member joining, leaving, kicked inside or logging in (the stats), a relog
+//!     inside, the house expiring with a player inside;
+//!   - the rest points and the rest EXP, the landing point, the 200-piece list limit, moving a piece (RESET), the
+//!     `INSTALL_KIND` / `FUR_INSTALL_LEVEL` refusals;
+//!   - upstream's differences: the upkeep must be ahead of now to enter (retail: not 0), `close_npc` looks at the layer,
+//!     `in_world3` bounds a piece's position. The test needs `events.guild_bank` on (upstream's default; retail's
+//!     `GUILDBANK` token).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^guilds::/)'`.
@@ -110,12 +127,17 @@ const PF_LEVEL: u32 = 0x02;
 const PF_INVITATION: u32 = 0x04;
 const PF_PENYA: u32 = 0x08;
 const PF_ITEM: u32 = 0x10;
+const PF_GUILDHOUSE_FURNITURE: u32 = 0x20;
+const PF_GUILDHOUSE_UPKEEP: u32 = 0x40;
 /// `GUILDHOUSE_PCKTTYPE_*` (`_Common/GuildHouse.h`).
+const GH_LISTDROP: i32 = 1;
 const GH_SETUP: i32 = 2;
 const GH_REMOVE: i32 = 3;
 const GH_UPKEEP: i32 = 6;
 /// The furniture: a bed with `DST_STR` +10 (`propItem.txt`, read below).
 const BED: &str = "II_GHOU_FUR_BED_WOOD01";
+/// The teleporter a new house comes with.
+const TELEPORTER: &str = "II_GHOU_FUR_NPC_TELEPORTER";
 
 fn resource() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("FLYFF_RESOURCE_VS19").expect("FLYFF_RESOURCE_VS19"))
@@ -264,6 +286,25 @@ fn str_told(a: &mut Actor<'_>, mark: usize) -> i32 {
             _ => 0,
         })
         .sum()
+}
+
+/// The guild house packets of kind `op` told to `a` since `mark`: `(index, item id, the end of its keep time)`.
+fn house_told(a: &Actor<'_>, mark: usize, op: i32) -> Vec<(i32, u32, i64)> {
+    a.log[mark..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::GuildHousePacketNtf(n) if n.op == op => {
+                n.info.as_ref().map(|i| (n.index, i.item_id, i.expire_at))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The PC's clock in unix seconds (the server's too, until the test skips time).
+fn unix_now() -> i64 {
+    let d = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    i64::try_from(d.unwrap().as_secs()).unwrap()
 }
 
 /// Whether `a` was told of a guild invite by `inviter` since `mark`.
@@ -1316,7 +1357,9 @@ fn guild_house() {
     );
     set_gold(&mut gus, 100_000_000);
     let hmark = hal.log.len();
+    let bought_from = unix_now();
     buy(&mut gus, "TID_GAME_GUILDHOUSE_PURCHASE");
+    let bought_to = unix_now();
     must(hal.drain());
     assert!(
         tids(&hal, hmark).contains(&tid(&hal, "TID_GAME_GUILDHOUSE_PURCHASE")),
@@ -1378,9 +1421,37 @@ fn guild_house() {
         ctrl_obj_id: 0,
         expire_at: 0,
     };
+    let next_expiry = |a: &mut Actor<'_>| {
+        let house = detail(a, g).house.unwrap();
+        house.next_furniture_expiry.map(|s| s.unix_ms / 1000)
+    };
+    let teleporter = must(gus.define(TELEPORTER));
+    let teleporter_keep = next_expiry(&mut gus).expect("the teleporter's keep time runs");
+    let week = 7 * 86_400;
+    assert!(
+        (bought_from + week - 1..=bought_to + week + 1).contains(&teleporter_keep),
+        "the teleporter's keep time: {} s from the purchase, 7 days are {week}",
+        teleporter_keep - bought_from
+    );
     let (gm0, hm0) = (gus.log.len(), hal.log.len());
+    let from = unix_now();
     must(guild::house_packet(&mut gus, GH_SETUP, 1, info(true)));
+    let to = unix_now();
     assert_eq!(detail(&mut gus, g).house.unwrap().furniture_installed, 2);
+    // the bed's keep time starts now and ends before the teleporter's
+    let keep_secs = prop(BED, "dwAbilityMin").parse::<i64>().unwrap() * 60;
+    let set_up = house_told(&gus, gm0, GH_SETUP);
+    let &[(1, item, bed_keep)] = set_up.as_slice() else {
+        panic!("one setup, of index 1: {set_up:?}");
+    };
+    assert_eq!(item, bed_id);
+    assert!(
+        (from + keep_secs - 1..=to + keep_secs + 1).contains(&bed_keep),
+        "the bed's keep time: {} s, dwAbilityMin says {keep_secs}",
+        bed_keep - from
+    );
+    assert!(bed_keep < teleporter_keep, "setup: the bed ends first");
+    assert_eq!(next_expiry(&mut gus), Some(bed_keep), "the bed is next");
     assert_eq!(str_told(&mut gus, gm0), plus, "inside");
     assert_eq!(str_told(&mut hal, hm0), plus, "a member outside");
     let (gm1, hm1) = (gus.log.len(), hal.log.len());
@@ -1428,6 +1499,106 @@ fn guild_house() {
     );
     assert_eq!(count_of(&mut hal, BED), 1, "the rookie keeps the bed");
     assert_eq!(detail(&mut gus, g).house.unwrap().furniture_listed, 2);
+
+    // ---- one power bit each: Hal's rank holds only the furniture, Ivy's only the upkeep ----
+    // the ranks nobody of the two has hold both, so a server that reads another rank's bits lets them through
+    let both = PF_GUILDHOUSE_FURNITURE | PF_GUILDHOUSE_UPKEEP;
+    let power = [
+        0xFF,
+        both,
+        PF_GUILDHOUSE_FURNITURE,
+        PF_GUILDHOUSE_UPKEEP,
+        both,
+    ];
+    must(guild::authority(&mut gus, power));
+    must(guild::member_level(&mut gus, hal.character.0, 2));
+    must(guild::member_level(&mut gus, ivy.character.0, 3));
+    let d = detail(&mut gus, g);
+    assert_eq!(d.powers, power, "setup: the powers");
+    assert_eq!(
+        (rank(&d, &hal), rank(&d, &ivy)),
+        (Some(GuildRank::Captain), Some(GuildRank::Supporter)),
+        "setup: the ranks"
+    );
+    let days = |gus: &mut Actor<'_>| detail(gus, g).house.unwrap().days_left;
+    // Ivy pays a day from outside the house: only the furniture asks for being inside
+    must(travel::to_npc(&mut ivy, "MaFl_GUILDHOUSESALE"));
+    set_gold(&mut ivy, 10_000_000);
+    must(guild::house_packet(&mut ivy, GH_UPKEEP, 0, upkeep(1)));
+    assert_eq!(
+        gold(&mut ivy),
+        10_000_000 - 2_400_000,
+        "GH_UPKEEP alone: a day paid"
+    );
+    assert_eq!(days(&mut gus), Some(11), "GH_UPKEEP alone: a day paid");
+    // both inside, where the furniture is handled
+    for a in [&mut hal, &mut ivy] {
+        must(guild::house_enter(a));
+        must(a.wait_ticks(5));
+        assert_eq!(must(a.detail()).world, gh_world, "setup: {} inside", a.name);
+    }
+    let furniture = |gus: &mut Actor<'_>| {
+        let h = detail(gus, g).house.unwrap();
+        (h.furniture_listed, h.furniture_installed)
+    };
+    // Hal: lists a second bed, sets the first one up and takes it down again; no upkeep
+    let _ = items::use_item(&mut hal, hbed.obj_id); // the bed and the list tell
+    must(hal.wait_ticks(3));
+    assert_eq!(count_of(&mut hal, BED), 0, "GH_FURNITURE alone: listed");
+    assert_eq!(furniture(&mut gus), (3, 1), "GH_FURNITURE alone: listed");
+    let mark = hal.log.len();
+    must(guild::house_packet(&mut hal, GH_SETUP, 1, info(true)));
+    assert_eq!(furniture(&mut gus), (3, 2), "GH_FURNITURE alone: set up");
+    assert_eq!(
+        house_told(&hal, mark, GH_SETUP),
+        [(1, bed_id, bed_keep)],
+        "half a day later the keep time still ends when the first setup said"
+    );
+    must(guild::house_packet(&mut hal, GH_REMOVE, 1, info(false)));
+    assert_eq!(furniture(&mut gus), (3, 1), "GH_FURNITURE alone: removed");
+    let mark = hal.log.len();
+    must(guild::house_packet(&mut hal, GH_UPKEEP, 0, upkeep(1)));
+    assert!(
+        tids(&hal, mark).contains(&tid(&hal, "TID_GAME_GUILDHOUSE_TAX_LEVEL")),
+        "GH_FURNITURE alone: no upkeep"
+    );
+    assert_eq!(gold(&mut hal), 10_000_000, "GH_FURNITURE alone: no upkeep");
+    assert_eq!(days(&mut gus), Some(11), "GH_FURNITURE alone: no upkeep");
+    // Ivy: lists nothing, sets nothing up, takes nothing down (the teleporter stands)
+    gm(&mut ivy, &format!("/ci {BED} 1"));
+    let ibed = must(items::find(&ivy, BED, Some(false)));
+    let no_furniture = tid(&ivy, "TID_GAME_GUILDHOUSE_INSIDE_INSTALL_LEVEL");
+    let mark = ivy.log.len();
+    let _ = items::use_item(&mut ivy, ibed.obj_id); // refused: a text
+    must(ivy.wait_ticks(3));
+    assert!(
+        tids(&ivy, mark).contains(&no_furniture),
+        "GH_UPKEEP alone: lists nothing"
+    );
+    assert_eq!(count_of(&mut ivy, BED), 1, "GH_UPKEEP alone: keeps the bed");
+    for (op, index, what) in [(GH_SETUP, 1, "sets up"), (GH_REMOVE, 0, "removes")] {
+        let mark = ivy.log.len();
+        must(guild::house_packet(
+            &mut ivy,
+            op,
+            index,
+            info(op == GH_SETUP),
+        ));
+        assert!(
+            tids(&ivy, mark).contains(&no_furniture),
+            "GH_UPKEEP alone: {what} nothing"
+        );
+        assert_eq!(
+            furniture(&mut gus),
+            (3, 1),
+            "GH_UPKEEP alone: {what} nothing"
+        );
+    }
+    for a in [&mut hal, &mut ivy] {
+        must(guild::house_go_out(a));
+        must(a.wait_ticks(5));
+        assert_eq!(must(a.detail()).world, 1, "setup: {} outside", a.name);
+    }
 
     // ---- out, and back by the comeback scroll (from Madrigal only) ----
     must(guild::house_go_out(&mut gus));
@@ -1508,10 +1679,12 @@ fn guild_house() {
     let hm3 = hal.log.len();
     must(guild::house_go_out(&mut gus));
     must(gus.wait_ticks(5));
-    // the bed's own keep time (1 day) ran out too: stop at the FIRST pass that expires the house (the pass drops
-    // the first expired entry, the teleporter, then expires the house), so the stat is taken off by the expiry and
-    // not by a later list drop of the bed
-    must(gus.skip(DAY_TICKS * 10 + 15 * 600));
+    // 10.5 days of upkeep were left. The keep times of the bed (1 day) and the teleporter (7 days) ran out too: stop
+    // at the FIRST pass, which drops one piece (the teleporter: first in the list, though the bed's time ended days
+    // before) and then expires the house, so the stat is taken off by the expiry and not by a later list drop of the bed
+    assert_eq!(next_expiry(&mut gus), Some(bed_keep), "the bed is next");
+    let xmark = gus.log.len();
+    must(gus.skip(DAY_TICKS * 11));
     let mut house = detail(&mut gus, g).house.expect("the house");
     for _ in 0..40 {
         if house.expired {
@@ -1525,10 +1698,30 @@ fn guild_house() {
     assert!(house.expired);
     assert_eq!(
         (house.furniture_listed, house.furniture_installed),
-        (1, 0),
+        (2, 0),
         "ExpiredGuildHouse uninstalls the bed (still listed: the teleporter left first)"
     );
+    assert_eq!(
+        house_told(&gus, xmark, GH_LISTDROP),
+        [(0, teleporter, teleporter_keep)],
+        "the first pass drops the teleporter, and only it"
+    );
+    assert_eq!(
+        house.next_furniture_expiry.map(|s| s.unix_ms / 1000),
+        Some(bed_keep),
+        "the bed that was set up is still listed"
+    );
     assert_eq!(str_told(&mut hal, hm3), -plus, "its stat gone");
+    // the next pass drops that bed; Hal's was never set up, so no keep time runs and it stays
+    let xmark = gus.log.len();
+    must(gus.fast_forward(15 * 30));
+    assert_eq!(
+        house_told(&gus, xmark, GH_LISTDROP),
+        [(0, bed_id, bed_keep)],
+        "then the bed that was set up, and nothing after it"
+    );
+    assert_eq!(furniture(&mut gus), (1, 0), "the bed never set up stays");
+    assert_eq!(next_expiry(&mut gus), None, "no keep time runs");
     let mark = gus.log.len();
     must(guild::house_enter(&mut gus));
     assert!(tids(&gus, mark).contains(&tid(&gus, "TID_GAME_GUILDHOUSE_EXPIRATION")));
