@@ -1,5 +1,5 @@
 """Tests of the driver's own parts (no build, no game data): python -I tools/breaks/test_driver.py"""
-import os, sys, unittest
+import contextlib, io, os, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import breaks_fast, consts, functions, load  # noqa: E402
@@ -50,6 +50,12 @@ class Consts(unittest.TestCase):
         self.assertEqual(text, src.replace(', MAX, super::MAX,', f", {use % 'MAX'}, {use % 'super::MAX'},"))
         self.assertEqual(lines, [3, 3])
 
+    def test_a_raw_string_hides_nothing(self):
+        src = 'fn f() { g(r#"a " MAX"#, MAX); g("x") }\n'
+        text, lines = consts.apply(self.c, "/r/crates/flyff-game/src/m/x.rs", src, breaks_fast.guard)
+        self.assertEqual((lines, text.count("OURS_B07")), ([1], 1))
+        self.assertIn('r#"a " MAX"#, (if', text)
+
     def test_the_twin_adds_no_line(self):
         src = "pub const MAX: i32 = 5; // five\npub const N: [u8; 2] = [0, 1];\n"
         text, _ = consts.apply(self.c, self.c.path, src, breaks_fast.guard)
@@ -59,6 +65,62 @@ class Consts(unittest.TestCase):
     def test_a_use_in_another_constant_is_refused(self):
         files = {self.c.path: "pub const MAX: i32 = 5;\n", "/r/crates/flyff-game/src/m/x.rs": "const D: i32 = MAX * 2;\n"}
         self.assertIn("another constant", consts.find_uses(self.c, files))
+
+
+    def two(self, text):
+        """The same name in m and in o, and a file that uses it."""
+        game = "/r/crates/flyff-game/src/"
+        files = {self.c.path: "pub const MAX: i32 = 5;\n", game + "o.rs": "pub const MAX: i32 = 7;\n", game + "x.rs": text,
+                 game + "passes_m.rs": "pub use crate::m::MAX;\n", game + "passes_o.rs": "pub use crate::o::MAX;\n"}
+        why = consts.find_uses(self.c, files)
+        return why, consts.apply(self.c, game + "x.rs", text, breaks_fast.guard)[1]
+
+    def test_two_constants_of_one_name(self):
+        self.assertEqual(self.two("use crate::{m::{A, MAX}, o::B};\nfn f() { MAX }\n"), ("", [2]))
+        self.assertEqual(self.two("use crate::{m::A, o::{B, MAX}};\nfn f() { MAX }\n"), ("", []))
+        self.assertEqual(self.two("use crate::o::MAX;\nfn f() { MAX + crate::m::MAX }\n"), ("", [2]))
+        self.assertEqual(self.two("fn f() { crate::passes_m::MAX + crate::passes_o::MAX;\n MAXI }\n"), ("", [1]))
+        for unclear in ("use crate::m::*;\nfn f() { MAX }\n", "use crate::MAX;\nfn f() { MAX }\n"):
+            self.assertIn("does not say which", self.two(unclear)[0])
+
+
+class SourceFiles(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "a.rs")
+        with open(self.path, "wb") as f:
+            f.write(b"old\r\n")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def read(self, more=""):
+        with open(self.path + more, "rb") as f:
+            return f.read()
+
+    def test_an_interrupted_write(self):
+        files, replace = breaks_fast.Files(), os.replace
+
+        def interrupted(*_):
+            raise KeyboardInterrupt
+        os.replace = interrupted
+        try:
+            self.assertRaises(KeyboardInterrupt, files.write, self.path, "new")
+        finally:
+            os.replace = replace
+        self.assertEqual(self.read(), b"old\r\n")
+        files.restore()
+        self.assertEqual(self.read(), b"old\r\n")
+        self.assertFalse(os.path.exists(self.path + ".bakbrk"))
+
+    def test_an_edit_meanwhile_is_kept(self):
+        files = breaks_fast.Files()
+        files.write(self.path, "new")
+        with open(self.path, "ab") as f:
+            f.write(b" mine")
+        with contextlib.redirect_stdout(io.StringIO()):
+            files.restore()
+        self.assertEqual((self.read(), self.read(".edited")), (b"old\r\n", b"new mine"))
 
 
 class Process:

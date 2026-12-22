@@ -13,7 +13,7 @@ import io, os, re
 DEF = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z_][A-Z0-9_]*)\s*:\s*(.+?)\s*=\s*(.+);\s*$", re.S)
 # in this order: what is skipped whole, then paths (`a::b::NAME`)
 TOKEN = re.compile(
-    r'//[^\n]*|/\*.*?\*/|b?"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\])\''
+    r'//[^\n]*|/\*.*?\*/|b?r(?P<h>#*)".*?"(?P=h)|b?"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\])\''
     r"|(?P<use>(?:pub(?:\([^)]*\))?\s+)?\buse\s[^;]*;)"
     r"|(?P<const>(?:pub(?:\([^)]*\))?\s+)?\b(?:const|static)\s+[A-Z_][A-Z0-9_]*\s*:.*?;[ \t]*(?=//|\r?\n))"
     r"|(?P<path>\b[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)", re.S)
@@ -56,11 +56,48 @@ def same(a, b):
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
-def imports(src, name, module):
-    """Does a `use` of `src` bring `name` in from `module` (its last part)?"""
-    last = module.rsplit("::", 1)[-1]
-    return any(m["use"] and re.search(rf"\b{name}\b", m["use"]) and re.search(rf"\b{last}\s*::", m["use"])
-               for m in TOKEN.finditer(src))
+def use_paths(text):
+    """`use a::{b::X, c::{Y, self}};` -> [a::b::X, a::c::Y, a::c::self]"""
+    text = re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"\s+as\s+\w+", "", text[text.index("use") + 3:].rstrip().rstrip(";"))
+    out, stack, cur = [], [""], ""
+    for c in re.sub(r"\s", "", text) + ",":
+        if c == "{":
+            stack.append(stack[-1] + cur)
+            cur = ""
+        elif c in ",}":
+            if cur:
+                out.append(stack[-1] + cur)
+            cur = ""
+            if c == "}":
+                stack.pop()
+        else:
+            cur += c
+    return out
+
+
+def means(c, path, src, used):
+    """Is `used` (a path ending in the constant's name) this constant? True, False, or None: cannot tell. Only asked
+    when several constants share the name."""
+    last = lambda p: p.split("::")[-2] if "::" in p else ""
+    module = module_of(c.path)[1].rsplit("::", 1)[-1]
+    others = {module_of(p)[1].rsplit("::", 1)[-1] for p in c.defined if not same(p, c.path)}
+    if "::" not in used:
+        if any(same(p, path) for p in c.defined):
+            return same(path, c.path)
+        found = [p for m in TOKEN.finditer(src) if m["use"] for p in use_paths(m["use"])
+                 if p.rsplit("::", 1)[-1] == c.name]
+        if len(found) != 1:
+            return None  # a glob import, or two
+        used = found[0]
+    if last(used) == module and module not in others:
+        return True
+    if last(used) in others and last(used) != module:
+        return False
+    # a module that only passes the name on (`pub use other::NAME;`)
+    via = [(p, s) for p, s in c.sources.items() if last(used) and not same(p, path)
+           and module_of(p)[1].rsplit("::", 1)[-1] == last(used)]
+    return means(c, *via[0], c.name) if len(via) == 1 else None
 
 
 class Const:
@@ -68,6 +105,14 @@ class Const:
 
     def __init__(self, path, name):
         self.path, self.name, self.breaks, self.files = path, name, [], []
+        self.defined = [path]  # every file with a constant of this name
+        self.sources = {}
+
+    def is_use(self, path, src, m):
+        """Is this token a use of the constant? None: cannot tell."""
+        if not m["path"] or m["path"].rsplit("::", 1)[-1] != self.name:
+            return False
+        return True if len(self.defined) == 1 else means(self, path, src, m["path"])
 
     def twin(self, b):
         return f"{self.name}_OURS_{b.id.upper()}"
@@ -112,22 +157,24 @@ def plan(root, breaks):
 
 def find_uses(c, files):
     """Fills c.files with the files that use the constant; returns why that is not possible, or ""."""
-    crate, module = module_of(c.path)
     defined = re.compile(rf"\bconst\s+{c.name}\s*:")
-    several = sum(1 for s in files.values() if c.name in s and defined.search(s)) > 1
+    c.sources = files
+    c.defined = [p for p, s in files.items() if c.name in s and defined.search(s)]
     for path, src in files.items():
         if c.name not in src:
             continue
-        # two constants of one name (piercing's and refine's PIERCING_SIZE_COST): only files that import this one
-        if several and not same(path, c.path) and not imports(src, c.name, module):
-            continue
         hit = False
         for m in TOKEN.finditer(src):
-            if m["const"] and re.search(rf"\b{c.name}\b", m["const"]):
-                if not re.search(rf"\bconst\s+{c.name}\s*:", m["const"]):
-                    return f"used in another constant ({os.path.basename(path)})"
-            elif m["path"] and m["path"].rsplit("::", 1)[-1] == c.name:
-                hit = True
+            if m["const"]:
+                value = m["const"].split("=", 1)[-1]
+                for u in TOKEN.finditer(value):
+                    if c.is_use(path, src, u) is not False:
+                        return f"used in another constant ({os.path.basename(path)})"
+                continue
+            use = c.is_use(path, src, m)
+            if use is None:
+                return f"several constants have this name, and {os.path.basename(path)} does not say which it uses"
+            hit = hit or use
         if hit or same(path, c.path):
             c.files.append(path)
     return ""
@@ -149,7 +196,7 @@ def apply(c, path, text, guard):
                             f"{b.const[1]};" for b in live)
             out += [text[pos:m.end()].rstrip(" \t"), twins, " "]
             pos = m.end()
-        elif m["path"] and m["path"].rsplit("::", 1)[-1] == c.name:
+        elif c.is_use(path, text, m):
             chain = "".join(f"if {guard(b)} {{ {prefix}::{c.twin(b)} }} else " for b in live)
             out += [text[pos:m.start()], f"({chain}{{ {m['path']} }})"]
             pos = m.end()

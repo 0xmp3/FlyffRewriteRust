@@ -27,7 +27,7 @@ to the driver or a review of the whole suite.
 | `--plan` | which breaks go into the shared build and which need their own, and why (no build) |
 | `--show` | `--plan` plus the guarded text |
 | `--check` | build once, report the guards that do not compile (no tests). Run it on a new set |
-| `--rebuild` | with one set: a build per break. With more: also run the breaks that need their own build when they are over 5 |
+| `--rebuild` | with one set, or breaks of one: a build per break (to double-check a guard). With more: also run the breaks that need their own build when they are over 5 |
 | `--json <file>` | save every verdict, time and panic line |
 | `--clean` | remove the driver's build folders of free worktree slots |
 
@@ -60,7 +60,10 @@ Measured on 2026-12-22 (12 threads, 64 GB):
 ## Rules
 
 - **Until the line `[build] done`, do not build in the checkout or edit it** (no `cargo check`, clippy or tests): the
-  breaks are in its files. After it the checkout is yours again. A file edited meanwhile is kept as `<file>.edited`.
+  breaks are in its files. A file edited meanwhile is kept as `<file>.edited`.
+- **After it, until `SUMMARY`: do not switch branch and do not edit `content/`** (the tests read the NPC scripts from the
+  checkout; the driver fails the run if they changed). Rust code may be edited and built, unless a break has a build of
+  its own: that one changes the files again, after the shared runs.
 - One break run per checkout at a time. Do not kill a run mid-build. A killed build leaves `*.bakbrk` files: copy
   each back over its file.
 - A verdict can depend on the load where a test does (#133): repeat a single surprising one before you believe it.
@@ -85,5 +88,5 @@ you. Only what sits outside every function (a table, a Lua file) needs a build o
 read instead. Keep a set small: about one break per rule the test claims.
 
 `python -I tools/breaks/check.py` (CI runs it) checks without a build that every target is still found exactly
-once, every set names an existing test, and the breaks fit the shared build. `test_driver.py` tests the driver's own parts. When a change moves code that a break targets, update the break in the
+once, every set names an existing test, and the breaks can go into the shared build (whether each guard compiles, only `--check` says). `test_driver.py` tests the driver's own parts. When a change moves code that a break targets, update the break in the
 same PR.

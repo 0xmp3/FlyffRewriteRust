@@ -86,6 +86,8 @@ def plan(breaks, files):
     out = collections.defaultdict(list)
     bodies = {}
     for b in breaks:
+        if b.mode == "rebuild":
+            continue
         if not b.path.endswith(".rs"):
             b.rebuild("not a Rust file")
             continue
@@ -276,6 +278,29 @@ def build(root):
     return (exe if r.returncode == 0 else None), errs
 
 
+def get(path):
+    with io.open(path, "rb") as f:
+        return f.read()
+
+
+def put(path, data):
+    """Writes a file whole or not at all: an interrupted write must not leave half a source file."""
+    tmp = path + ".brktmp"
+    with io.open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def content_state(root):
+    """What the tests still read from the checkout while they run: the NPC scripts in `content/`."""
+    out = {}
+    for d, _, fs in os.walk(os.path.join(root, "content")):
+        for f in fs:
+            st = os.stat(os.path.join(d, f))
+            out[os.path.join(d, f)] = (st.st_size, st.st_mtime_ns)
+    return out
+
+
 class Files:
     """Backups of everything the build touches; restore() puts every file back byte for byte. A file that someone
     edited while the guards were in it is not lost: their text is kept beside it as `<file>.edited`.
@@ -302,10 +327,10 @@ class Files:
             if self.t0 is None:
                 self.t0 = time.time()
             st = os.stat(path)
-            self.saved[path] = (io.open(path, "rb").read(), st.st_atime_ns, st.st_mtime_ns)
+            self.saved[path] = (get(path), st.st_atime_ns, st.st_mtime_ns)
             shutil.copyfile(path, path + ".bakbrk")
-        io.open(path, "w", encoding="utf-8", newline="").write(text)
         self.written[path] = text.encode("utf-8")
+        put(path, self.written[path])
 
     def restore(self):
         pkgs = set()
@@ -318,11 +343,11 @@ class Files:
                       "files keep a NEW mtime, so its next build recompiles them (do not build in the slot while "
                       "the driver runs)", flush=True)
         for path, (data, atime, mtime) in self.saved.items():
-            if os.path.exists(path) and io.open(path, "rb").read() not in (self.written[path], data):
+            if os.path.exists(path) and get(path) not in (self.written.get(path), data):
                 shutil.copyfile(path, path + ".edited")
                 print(f"[restore] {path} was edited while the guards were in it: that text is in {path}.edited "
                       "(it holds guards too: take over only your change)", flush=True)
-            io.open(path, "wb").write(data)
+            put(path, data)
             if keep_mtime:
                 os.utime(path, ns=(atime, mtime))
                 pkg = package_of(path)
@@ -413,7 +438,7 @@ def guarded_texts(groups, constants, files):
 
 def shared_build(root, breaks):
     """Builds the test program with every break that can be a guard; the others are left in rebuild mode. The
-    checkout's files are back when it returns. Returns the program, or None if no break is left for it."""
+    checkout's files are back when it returns. Returns the program."""
     files = {}
     groups = plan(breaks, files)
     constants = consts.plan(root, breaks)
@@ -424,8 +449,12 @@ def shared_build(root, breaks):
             for path in groups:
                 groups[path] = [g for g in groups[path] if g[2].mode != "rebuild"]
             texts = guarded_texts(groups, constants, files)
-            if not texts:
-                return None
+            if not texts:  # nothing shares a build: the code as it is, for the baselines
+                exe, errs = build(root)
+                if not exe:
+                    raise SystemExit("[build] the checkout does not build without any break:\n  "
+                                     + "\n  ".join(m for _, _, m in errs[:4]))
+                return keep_program(root, exe)
             roots = set()
             for path, (text, _) in texts.items():
                 fs.write(path, text)
@@ -530,7 +559,7 @@ class Tests:
         if p.returncode == TEST_FAILED:
             return "RED", panic
         # the process died (an abort, a stack overflow): caught, but look at it
-        return "RED", panic or [f"the test program died with exit code {p.returncode}", *lines[-3:]]
+        return f"RED (the test program died, exit code {p.returncode})", panic or lines[-3:]
 
 
 def deadline(baseline_s):
@@ -539,10 +568,11 @@ def deadline(baseline_s):
 
 
 def run_shared(root, exe, breaks, report):
-    """Every test's baseline, and every break of the shared build. Returns the sets whose baseline is not GREEN."""
+    """Every test's baseline (also of the breaks that get their own build), and every break of the shared build.
+    Returns (test name -> verdict where the baseline is not GREEN, test name -> seconds)."""
     tests = Tests(root, exe)
     live = [b for b in breaks if b.mode != "rebuild"]
-    names = {t: tests.name(t) for t in {b.test for b in live}}
+    names = {t: tests.name(t) for t in {b.test for b in breaks}}
     base = {}  # test name -> (verdict, seconds)
     waiting = collections.defaultdict(list)  # results that came before their baseline
     bad = {}
@@ -589,7 +619,7 @@ def run_shared(root, exe, breaks, report):
 
     most = load.run_queue(todo, start, finish, order)
     print(f"[run] {len(todo)} runs in {time.time() - t0:.0f} s, up to {most} at once", flush=True)
-    return bad, {n: s for n, (_, s) in base.items()}
+    return {t for t, n in names.items() if n in bad}, {n: s for n, (_, s) in base.items()}
 
 
 def rebuild_one(root, b, report):
@@ -731,23 +761,25 @@ def main(sets, root, argv):
     if "--check" not in flags:
         require_resources()
     prepare_target(root)
-    if "--rebuild" in flags and len(args) == 1 and "--check" not in flags:
+    if "--rebuild" in flags and len(order) == 1 and "--check" not in flags:
         for b in breaks:
             b.rebuild("--rebuild")
-        exe = None
-    else:
-        exe = shared_build(root, breaks)
+    exe = shared_build(root, breaks)
     if "--check" in flags:
         modes(only_odd=True)
         return 0
-    results, base, bad = [], {}, {}
+    results = []
 
     def report(b, v, panic, secs):
         results.append((b, v, panic, secs))
         print(f"{b.set} / {b.name}", v, *panic, sep="\n  ", flush=True)
 
-    if exe:
-        bad, base = run_shared(root, exe, breaks, report)
+    before = content_state(root)
+    bad, base = run_shared(root, exe, breaks, report)
+    moved = content_state(root) != before
+    if moved:
+        print("[run] CHANGED WHILE THE TESTS RAN: files in content/ (an edit, or another branch). The tests read them: "
+              "these verdicts prove nothing, run again", flush=True)
     rest = [b for b in breaks if b.mode == "rebuild"]
     if len(rest) > MAX_REBUILDS and "--rebuild" not in flags:
         print(f"[rebuild] {len(rest)} breaks need a build each: not run (rewrite them, or add --rebuild)", flush=True)
@@ -755,11 +787,14 @@ def main(sets, root, argv):
             report(b, f"NOT RUN ({b.why})", [], 0.0)
     else:
         for b in rest:
+            if b.test in bad:
+                report(b, "NOT RUN (its baseline is not GREEN)", [], 0.0)
+                continue
             print(f"[rebuild] {b.set} / {b.name}: {b.why}", flush=True)
             rebuild_one(root, b, report)
     results.sort(key=lambda r: r[0].idx)
     summary(results, order, time.time() - t0, base, out)
-    return 1 if bad or any(not v.startswith(("RED", "GREEN")) for _, v, _, _ in results) else 0
+    return 1 if bad or moved or any(not v.startswith(("RED", "GREEN")) for _, v, _, _ in results) else 0
 
 
 if __name__ == "__main__":

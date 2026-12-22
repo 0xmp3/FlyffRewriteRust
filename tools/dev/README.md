@@ -169,6 +169,7 @@ removed.
 done`): the guards are in the slot's files then. It puts the files and their old mtimes back right after its build, so a
 build from that window would be trusted afterwards; it notices a build in the slot's `target\` since it started, keeps
 new mtimes instead (the next build recompiles) and says so, but the build made meanwhile still tested guarded code.
+Until the run's `SUMMARY`, don't switch the slot's branch or edit `content/`: the tests read it.
 
 ## Not covered
 
