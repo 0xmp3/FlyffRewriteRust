@@ -87,6 +87,16 @@ pub fn msg_name(msg: &Msg) -> String {
     h.0
 }
 
+/// How [`Actor::spawn_with`] makes a new character (a re-join keeps the saved one: nothing here applies).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SpawnOptions {
+    /// 0 male, 1 female.
+    pub sex: u8,
+    /// The bank PIN is still "0000", never set (the default is "1234"). The character create refuses "0000", so it
+    /// is written to the database between the create and the join.
+    pub unset_bank_pin: bool,
+}
+
 /// A player inside the server process.
 pub struct Actor<'h> {
     host: &'h dyn Host,
@@ -130,6 +140,19 @@ impl<'h> Actor<'h> {
 
     /// [`Actor::spawn`] with the new character's sex (0 male, 1 female; a re-join keeps the saved one).
     pub fn spawn_as(host: &'h dyn Host, name: &str, sex: u8) -> Result<Actor<'h>, Failure> {
+        let options = SpawnOptions {
+            sex,
+            ..SpawnOptions::default()
+        };
+        Self::spawn_with(host, name, options)
+    }
+
+    /// [`Actor::spawn`] with [`SpawnOptions`] for the new character.
+    pub fn spawn_with(
+        host: &'h dyn Host,
+        name: &str,
+        options: SpawnOptions,
+    ) -> Result<Actor<'h>, Failure> {
         if let Some((account, character, saved)) = Self::find_own(host, name)? {
             // every save queued before now committed (an actor that ended without `leave`: its kick's save)
             host.persist().flush_blocking(SAVE_WAIT).map_err(|e| {
@@ -174,7 +197,7 @@ impl<'h> Actor<'h> {
             req: Box::new(CreateCharacterRequest {
                 slot: 0,
                 name: name.to_owned(),
-                sex,
+                sex: options.sex,
                 hair_mesh: 0,
                 head_mesh: 0,
                 skin_set: 0,
@@ -188,6 +211,17 @@ impl<'h> Actor<'h> {
             Ok(Err(e)) => return Err(fail(format!("character {name}: {e}"))),
             Err(e) => return Err(fail(format!("character {name}: {e}"))),
         };
+        if options.unset_bank_pin {
+            host.persist()
+                .call_blocking(AtomicBatch::of_ops(
+                    AtomicKind::Other("ours.actor"),
+                    vec![DbOp::SetBankPin {
+                        character_id: character,
+                        pin: *b"0000",
+                    }],
+                ))
+                .map_err(|e| fail(format!("the bank PIN of {name}: {e:?}")))?;
+        }
         Self::enter(host, name, account, character)
     }
 
