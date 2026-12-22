@@ -178,10 +178,11 @@ fn has_smelprot3(m: &Mover) -> bool {
         .is_some_and(|e| !e.removed)
 }
 
-/// `RemoveBuff(BUFF_ITEM, II_SYS_SYS_SCR_SMELPROT3)`.
+/// `RemoveBuff(BUFF_ITEM, II_SYS_SYS_SCR_SMELPROT3)`. **FIX** (#141): at once, as `remove_item_buff` of the normal refine,
+/// so a new scroll works right away.
 fn take_smelprot3(m: &mut Mover, cx: &UltimateCx<'_>, fx: &mut Fx) {
     let bcx = BuffCx::new(*cx.env, cx.now);
-    crate::buff::core::remove_fake(
+    crate::buff::core::remove_real(
         m,
         &bcx,
         BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3),

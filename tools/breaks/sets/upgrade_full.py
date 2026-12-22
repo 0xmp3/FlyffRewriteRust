@@ -15,14 +15,18 @@ SETS = {
          "        core_ops::remove_item(m, cx.env, wid, 1, RemoveReason::UpgradeFail, fx);\n        audit(fx, \"ultimate_enchant\", \"failed\"",
          "        audit(fx, \"ultimate_enchant\", \"failed\""),
     ]),
-    # #116: one scroll covers one attempt
-    "upg_quick": ("upgrade_full", "one_scroll_covers_one_quick_attempt", [
-        ("a used SMELPROT3 still protects (retail)", G + "item/ultimate/mod.rs",
-         "        .get(BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3))\n        .is_some_and(|e| !e.removed)",
-         "        .get(BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3))\n        .is_some()"),
-        ("a used SMELPROT still protects (retail)", G + "item/upgrade/refine.rs",
-         "        .get(BuffKey::new(BuffKind::Item, id))\n        .is_some_and(|e| !e.removed)",
-         "        .get(BuffKey::new(BuffKind::Item, id))\n        .is_some()"),
+    # #116: one scroll covers one attempt; #141: a new one works at once
+    "upg_quick": ("upgrade_full", "one_scroll_covers_one_quick_attempt_and_a_new_one_works_at_once", [
+        ("SMELPROT3 is not used up", G + "item/ultimate/mod.rs",
+         "    crate::buff::core::remove_real(\n        m,\n        &bcx,\n        BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3),\n        fx,\n    );",
+         "    let _ = (m, &bcx, fx);"),
+        ("SMELPROT is not used up", G + "item/upgrade/refine.rs",
+         "    remove_real(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);", "    let _ = (m, &bcx, id, fx);"),
+        ("a used SMELPROT3 blocks a new one until the pass (retail)", G + "item/ultimate/mod.rs",
+         "    crate::buff::core::remove_real(\n        m,", "    crate::buff::core::remove_fake(\n        m,"),
+        ("a used SMELPROT blocks a new one until the pass (retail)", G + "item/upgrade/refine.rs",
+         "    remove_real(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);",
+         "    crate::buff::core::remove_fake(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);"),
     ]),
     # item 10, upgrades in full (upgrade_full.rs)
     "upg_odds": ("upgrade_full", "odds_and_tables_as_retail", [

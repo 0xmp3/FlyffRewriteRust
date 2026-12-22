@@ -12,7 +12,7 @@ use super::txn::{
     Outcome, UpgradeCx, audit, buff_material, destroy, distinct, feedback, item_at, material,
     take_one,
 };
-use crate::buff::core::{BuffCx, remove_fake};
+use crate::buff::core::{BuffCx, remove_real};
 use crate::buff::set::{BuffKey, BuffKind};
 use crate::item::container::StorageId;
 use crate::item::fx::Fx;
@@ -44,17 +44,20 @@ pub(super) struct BuffMods {
 
 /// `HasBuff( BUFF_ITEM, id )` for the upgrade code. **FIX**: a buff that was removed in the legacy "fake" way
 /// (its effects reverted, the entry waiting for the mover's next buff pass) is gone. The original still saw it
-/// until that pass, so one protection or smelting scroll could cover several quick attempts.
+/// until that pass, so one protection or smelting scroll could cover several quick attempts (see
+/// [`remove_item_buff`] too).
 pub(super) fn has_item_buff(m: &Mover, id: u32) -> bool {
     m.buffs
         .get(BuffKey::new(BuffKind::Item, id))
         .is_some_and(|e| !e.removed)
 }
 
-/// `RemoveBuff( BUFF_ITEM, id )` (the legacy fake removal).
+/// `RemoveBuff( BUFF_ITEM, id )` of a scroll an attempt takes. **FIX** (#141): the entry goes at once, not at the next buff
+/// pass (the original's fake removal). Until that pass a new scroll of the kind was refused as "already in use", so an
+/// attempt in that second had no protection.
 pub(super) fn remove_item_buff(m: &mut Mover, cx: &UpgradeCx<'_>, id: u32, fx: &mut Fx) {
     let bcx = BuffCx::new(*cx.env, cx.now);
-    remove_fake(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);
+    remove_real(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);
 }
 
 /// The buffs the legacy general refine reads and consumes, in the original's order: `SMELPROT` (protects,
