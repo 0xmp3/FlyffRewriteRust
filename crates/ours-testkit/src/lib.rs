@@ -17,6 +17,7 @@
 
 mod actor_host;
 
+use flyff_game::tick::WallClockSource;
 use flyff_server::data_load::DataMode;
 use flyff_server::exit::ExitStatusCode;
 use flyff_server::runtime::{
@@ -279,6 +280,8 @@ pub struct TestServer {
     // Dropped in field order: the server first, then its home.
     handle: Option<ServerHandle>,
     home: Home,
+    /// What it was started with ([`TestServer::restart`] starts it again).
+    opts: TestServerOptions,
     start_time: Duration,
     /// The wall-clock time skipped so far ([`TestServer::skip`]).
     skipped_ms: AtomicI64,
@@ -304,8 +307,26 @@ impl TestServer {
             std::fs::write(home.path().join(name), text)
                 .map_err(|e| StartupError::Setup(format!("home file {name}: {e}")))?;
         }
-        let mut so = ServerOptions::new(home.path().to_path_buf());
-        so.resource = opts.resource.or_else(resource_from_env);
+        let t = Instant::now();
+        let handle = Self::boot(home.path(), &opts, WallClockSource::System)?;
+        Ok(Self {
+            handle: Some(handle),
+            home,
+            opts,
+            start_time: t.elapsed(),
+            skipped_ms: AtomicI64::new(0),
+        })
+    }
+
+    /// Starts upstream's server on `home`.
+    fn boot(
+        home: &Path,
+        opts: &TestServerOptions,
+        wall_clock: WallClockSource,
+    ) -> Result<ServerHandle, StartupError> {
+        let mut so = ServerOptions::new(home.to_path_buf());
+        so.wall_clock = wall_clock;
+        so.resource = opts.resource.clone().or_else(resource_from_env);
         // The shared cache only for real data (an empty-data server builds next to nothing).
         let cache_dir = match (&opts.cache, &so.resource) {
             (Cache::Shared, Some(res)) if opts.load_data => Some(shared_cache_dir(res)),
@@ -344,8 +365,7 @@ impl TestServer {
         // (housing: 15.6 s -> 7.7 s). A test that wants it sets `assets.prewarm` back with `with()`.
         so.config_overrides
             .push(("assets.prewarm".to_owned(), toml::Value::Boolean(false)));
-        so.config_overrides.extend(opts.config);
-        let t = Instant::now();
+        so.config_overrides.extend(opts.config.iter().cloned());
         let handle = runtime::start(so)?;
         if let (Some(_lock), Some(dir)) = (&warm_lock, &cache_dir) {
             // Warmed: later servers read it without the lock.
@@ -354,12 +374,34 @@ impl TestServer {
                 .map_err(|e| StartupError::Setup(format!("cache marker: {e}")))?;
         }
         drop(warm_lock);
-        Ok(Self {
-            handle: Some(handle),
-            home,
-            start_time: t.elapsed(),
-            skipped_ms: AtomicI64::new(0),
-        })
+        Ok(handle)
+    }
+
+    /// Stops the server gracefully and starts it again on the same home, database and config: whatever lived only in
+    /// its memory is gone, the rest is loaded from the database. The wall clock goes on as it was set (skipped time, a
+    /// frozen clock); the tick clock starts anew. `home_files` are not written again. Fails when the stop was not clean.
+    ///
+    /// It takes `&mut self`: every actor of the server must be gone first (`Actor::leave`, then drop it). A test bot borrows
+    /// nothing, so the compiler does not catch one that is kept: its socket is dead and the port is a new one.
+    pub fn restart(&mut self) -> Result<(), StartupError> {
+        let Some(h) = self.handle.take() else {
+            return Err(StartupError::Setup("restart: no server".to_owned()));
+        };
+        let wall = h.wall_clock();
+        let code = h.shutdown(0);
+        if code != flyff_server::exit::OK {
+            return Err(StartupError::Setup(format!(
+                "restart: the shutdown ended with exit code {code}"
+            )));
+        }
+        let t = Instant::now();
+        self.handle = Some(Self::boot(
+            self.home.path(),
+            &self.opts,
+            WallClockSource::Cell(wall),
+        )?);
+        self.start_time = t.elapsed();
+        Ok(())
     }
 
     /// Starts with the defaults (real data from `FLYFF_RESOURCE`, the default seed).
@@ -383,7 +425,7 @@ impl TestServer {
             .saturating_add(ms);
         self.handle()
             .wall_clock()
-            .set_source(flyff_game::tick::WallClockSource::Offset(total));
+            .set_source(WallClockSource::Offset(total));
         self.handle().ours_skip_ticks(ticks)
     }
 
@@ -410,10 +452,10 @@ impl TestServer {
 
     /// Upstream's handle: data, persistence, admin ops, telemetry, the game inbox.
     pub fn handle(&self) -> &ServerHandle {
-        // Only `shutdown` takes it, and that consumes `self`.
+        // Only `shutdown` (which consumes `self`) and a failed `restart` leave it empty.
         match &self.handle {
             Some(h) => h,
-            None => unreachable!("the handle is present until shutdown"),
+            None => unreachable!("no server: shut down, or its restart failed"),
         }
     }
 
@@ -427,7 +469,7 @@ impl TestServer {
         self.home.path()
     }
 
-    /// How long `runtime::start` took.
+    /// How long the last start took (with the wait for the shared cache's warm-up, if there was one).
     pub fn start_time(&self) -> Duration {
         self.start_time
     }

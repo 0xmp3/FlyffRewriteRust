@@ -41,7 +41,7 @@
 //! functions). Not covered: `DepositCompare`'s tie-break by candidacy time (candidates enter in candidacy order, so equal deposits
 //! never show it; its break stays green), the 11th candidate's 0.98 refund, the first begin's weekday in another zone than the
 //! server's, female lord items, the vote requirement, `CHEERING`'s x1.1 EXP and the factors' effect on kills, RAGE /
-//! SHOUT / SUMMON, what persists over a server restart (the test server cannot restart on its home).
+//! SHOUT / SUMMON, what persists over a server restart (`TestServer::restart` can test it).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^lord::/)'`.
