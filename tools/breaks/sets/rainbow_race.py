@@ -100,6 +100,8 @@ SETS = {
          "    let rank = i32::try_from(rr.ranking.len() + 1).unwrap_or(i32::MAX);", "    let rank = i32::try_from(rr.ranking.len() + 2).unwrap_or(i32::MAX);"),
         ("game prizes at 11 s", G + "event/rainbow/prizes.rs",
          "        if !all && at.0.saturating_add(super::MINI_GAME_PRIZE_DELAY_MS) > now.0 {", "        if !all && at.0.saturating_add(super::MINI_GAME_PRIZE_DELAY_MS - 4_000) > now.0 {"),
+        ("game prizes at 19 s", G + "event/rainbow/prizes.rs",
+         "        if !all && at.0.saturating_add(super::MINI_GAME_PRIZE_DELAY_MS) > now.0 {", "        if !all && at.0.saturating_add(super::MINI_GAME_PRIZE_DELAY_MS + 4_000) > now.0 {"),
         ("queued prizes lost at the end", G + "event/rainbow/mod.rs",
          "    prizes::deliver_mini_game_prizes(s, ctx, true);\n", "    prizes::deliver_mini_game_prizes(s, ctx, false);\n"),
         ("game prize unbound", G + "event/rainbow/prizes.rs",

@@ -749,14 +749,30 @@ fn play_through(a: &mut Actor<'_>, g: u32) -> (u32, u32, u32) {
     panic!("game {g} never ended");
 }
 
-/// Waits for the database (a mail is written before its receiver sees it), in real time, until `seen` holds.
-fn until_real(a: &mut Actor<'_>, what: &str, mut seen: impl FnMut(&mut Actor<'_>) -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !seen(a) {
-        assert!(std::time::Instant::now() < deadline, "{what}: not in 30 s");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        must(a.wait_ticks(1));
+/// Runs single ticks until tick `until`.
+fn tick_to(a: &mut Actor<'_>, until: u64) {
+    while a.now() < until {
+        must(a.tick());
     }
+}
+
+/// Waits until everything the game sent to the database is written (a mail is, before its receiver sees it).
+fn flush(a: &mut Actor<'_>) {
+    let flushed = a
+        .host()
+        .persist()
+        .flush_blocking(std::time::Duration::from_secs(10));
+    assert!(flushed.is_ok(), "{flushed:?}");
+}
+
+/// The tick of the racer's newest state: the one in which the last game ended.
+fn state_tick(a: &Actor<'_>) -> u64 {
+    a.log
+        .iter()
+        .rev()
+        .find(|e| matches!(e.msg, Msg::RainbowRaceNowState(_)))
+        .unwrap()
+        .tick
 }
 
 /// A mail as the test compares it: title, text, penya, `(item, number, flag)`.
@@ -988,7 +1004,6 @@ fn a_race_from_the_application_to_the_prizes() {
             assert_eq!(ask(a, play(b, MP_OPENWND, 0, 0)), wrong, "{b} for {now}");
         }
         let st = play_through(a, now);
-        let ended = a.now();
         assert_eq!(st.1, done | now, "the game's bit is set");
         check_next(st);
         (now, done) = (st.0, st.1);
@@ -998,22 +1013,25 @@ fn a_race_from_the_application_to_the_prizes() {
             assert_eq!(ask(a, RainbowReq::Finish), unfinished, "after three");
         }
         if n == 4 {
-            // SEC( 15 ) after the fourth game its prize is mailed, not before
+            // SEC( 15 ) after the fourth game its prize is mailed, not before. The prizes are worked once a second, so
+            // real ticks follow the jump: any 15 in a row hold one race slot, wherever it falls.
+            let done_at = state_tick(a);
             jump(&server, a, 12_000);
-            must(
-                a.host()
-                    .persist()
-                    .flush_blocking(std::time::Duration::from_secs(10))
-                    .map_err(|e| ours_actor::Failure::new("flush", e.to_string(), 0, vec![])),
-            );
-            assert!(a.now() < ended + 14 * 15, "setup: still early");
+            let early = done_at + 14 * u64::from(SEC);
+            assert!(a.now() + u64::from(SEC) <= early, "setup: a slot to come");
+            tick_to(a, early);
+            flush(a);
             assert_eq!(letters(a), vec![], "too early");
+            assert!(
+                a.now() < done_at + 15 * u64::from(SEC),
+                "setup: still early"
+            );
             let want = game_prizes(a, &s, 1..=4);
             assert_eq!(want.len(), 1);
-            while a.now() < ended + 17 * 15 {
-                must(a.tick());
-            }
-            until_real(a, "the fourth game's prize", |a| letters(a) == want);
+            tick_to(a, done_at + 17 * u64::from(SEC));
+            flush(a);
+            assert_eq!(letters(a), want, "the fourth game's prize");
+            assert!(a.now() < done_at + 18 * u64::from(SEC), "looked at in time");
         }
     }
     eprintln!("played in the order {order:?}");
@@ -1149,11 +1167,7 @@ fn a_race_from_the_application_to_the_prizes() {
 /// The box of `a` holds exactly `want` (sorted); every mail is written before it is looked at.
 fn box_is(a: &mut Actor<'_>, want: &[Letter]) {
     let mut have = Vec::new();
-    let flushed = a
-        .host()
-        .persist()
-        .flush_blocking(std::time::Duration::from_secs(10));
-    assert!(flushed.is_ok(), "{flushed:?}");
+    flush(a);
     must(a.drain());
     for _ in 0..3 {
         have = letters(a);
