@@ -2,15 +2,27 @@
 from paths import G, R
 
 SETS = {
-    "prog_pierce": ("upgrade_full", "element_and_piercing", [
+    "prog_pierce": ("upgrade_full", "piercing_size_odds_of_the_request", [
         ("handler: suit uses the weapon table", R + "item/piercing.rs", "    let table = if prop.item_kind3 == IK3_SUIT {\n        suit_prob",
          "    let table = if prop.item_kind3 == IK3_SUIT {\n        weapon_prob"),
         ("handler: size roll 20 points easier", R + "item/piercing.rs", "    i64::from(prob) < i64::from(roll)",
          "    i64::from(prob) + 2000 < i64::from(roll)"),
     ]),
-    "prog_slots": ("upgrade_full", "blessing_and_ultimate", [
+    "prog_slots": ("upgrade_full", "ultimate_refine_opens_slots_and_destroys", [
         ("refine opens no gem slot", G + "item/ultimate/mod.rs", "    if new_ao > GEM_SOCKET_FROM_AO {",
          "    if false && new_ao > GEM_SOCKET_FROM_AO {"),
+        ("an unprotected failure keeps the ultimate", G + "item/ultimate/mod.rs",
+         "        core_ops::remove_item(m, cx.env, wid, 1, RemoveReason::UpgradeFail, fx);\n        audit(fx, \"ultimate_enchant\", \"failed\"",
+         "        audit(fx, \"ultimate_enchant\", \"failed\""),
+    ]),
+    # #116: one scroll covers one attempt
+    "upg_quick": ("upgrade_full", "one_scroll_covers_one_quick_attempt", [
+        ("a used SMELPROT3 still protects (retail)", G + "item/ultimate/mod.rs",
+         "        .get(BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3))\n        .is_some_and(|e| !e.removed)",
+         "        .get(BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3))\n        .is_some()"),
+        ("a used SMELPROT still protects (retail)", G + "item/upgrade/refine.rs",
+         "        .get(BuffKey::new(BuffKind::Item, id))\n        .is_some_and(|e| !e.removed)",
+         "        .get(BuffKey::new(BuffKind::Item, id))\n        .is_some()"),
     ]),
     # item 10, upgrades in full (upgrade_full.rs)
     "upg_odds": ("upgrade_full", "odds_and_tables_as_retail", [

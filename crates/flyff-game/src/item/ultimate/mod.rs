@@ -169,9 +169,13 @@ fn busy(m: &Mover) -> bool {
     f.trading || f.vending
 }
 
+/// `HasBuff( BUFF_ITEM, II_SYS_SYS_SCR_SMELPROT3 )`. **FIX** (#116, a maintainer's decision; as `has_item_buff` of the
+/// normal refine): a scroll that an attempt took is gone at once. The original still saw it until the mover's next buff
+/// pass, so one scroll could cover several quick attempts.
 fn has_smelprot3(m: &Mover) -> bool {
     m.buffs
-        .contains(BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3))
+        .get(BuffKey::new(BuffKind::Item, II_SYS_SYS_SCR_SMELPROT3))
+        .is_some_and(|e| !e.removed)
 }
 
 /// `RemoveBuff(BUFF_ITEM, II_SYS_SYS_SCR_SMELPROT3)`.
