@@ -6,7 +6,11 @@
 //!   `for( i = 1; i < nLevelFor; i++ ) { m_nRemainGP += m_aExpCharacter[ i + 1 ].dwLPPoint; if( ( IsMaster() ||
 //!   IsHero() ) && i > 59 ) m_nRemainGP++; if( IsHero() && i == MAX_LEVEL ) m_nRemainGP += 12; }`, then HP / MP / FP
 //!   to their maxima; at 15 / 15 / 15 / 15 it is refused (`TID_GAME_DONOTUSE_RESTATE`, the scroll kept).
-//!   `II_CHR_SYS_SCR_RESTATE_STR` (`__S_ADD_RESTATE`): `nAdd = m_nStr - 15; m_nStr = 15;` the points back.
+//!   `nLevelFor` is the level, or `m_nDeathLevel` when that is higher (`if( m_nLevel < m_nDeathLevel )`). In V15 no
+//!   death takes a level any more (`SubDieDecExp`, `Mover.cpp:7189`: `bLvDown = FALSE`), so only a character saved
+//!   with a lost level has a higher one: the test writes it into the saved character (a stand-in).
+//!   `II_CHR_SYS_SCR_RESTATE_STR` / `_STA` / `_DEX` / `_INT` (`__S_ADD_RESTATE`, `ReStateOne( 0..3 )`): `nAdd = m_nStr
+//!   - 15; m_nStr = 15;` that stat's points back, the other three kept.
 //! - **Hero level 129** (`__HERO129_VER15`, `MAX_LEGEND_LEVEL`): `AddExperience` stops a hero at 129, one EXP
 //!   short of the next level.
 //! - **Equipment binding** (`__EQUIP_BIND`, v14): an item with `IP_FLAG_EQUIP_BIND` (0x04) binds when worn
@@ -17,6 +21,9 @@
 //!
 //! Not covered (the plan's list, other items): wings, the teleporter, ticket worlds, NPC buffs, item transy, vis pets
 //! (16), awakening protection (10), the second password (11), the master / hero item level rule (the item sweep, 6).
+//! #109's later points: the one-stat scrolls' refusal at 15 (`TID_GAME_DONOTUSE_RESTATE`) and the `_LOW` scrolls; a
+//! bound item in the mail, the bank and a stall (#105); the EXP stop of a non-hero and a master at 120, and a hero's
+//! level-up from 128 to 129 by EXP.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^v15_rules::/)'`.
@@ -26,8 +33,11 @@
 use crate::common;
 
 use common::must;
+use flyff_db::DbConfig;
+use flyff_proto::pb;
 use ours_actor::Actor;
 use ours_actor::systems::{combat, gm, items, stats, trade};
+use ours_testkit::TestServer;
 
 /// `expTable.inc` `expCharacter` row `level`: `(EXP, GP)`.
 fn exp_row(level: u32) -> (i64, i32) {
@@ -136,25 +146,87 @@ fn restate_scrolls() {
         );
     }
 
-    // one stat: STR back to 15, its points back, the rest untouched
-    let mut s = must(Actor::spawn(&server, "RestateStr"));
-    must(gm::line(&mut s, "/lv knight 60"));
-    must(stats::spend(&mut s, [7, 3, 0, 0]));
-    let b = must(s.detail());
-    must(use_new(&mut s, "II_CHR_SYS_SCR_RESTATE_STR"));
-    must(s.wait_ticks(3));
-    let d = must(s.detail());
+    // one stat each: that stat back to 15, its points back, the other three untouched
+    let spent = [7, 3, 2, 4];
+    for (k, stat) in ["STR", "STA", "DEX", "INT"].into_iter().enumerate() {
+        let scroll = format!("II_CHR_SYS_SCR_RESTATE_{stat}");
+        let mut s = must(Actor::spawn(&server, &format!("Restate{stat}")));
+        must(gm::line(&mut s, "/lv knight 60"));
+        must(stats::spend(&mut s, spent));
+        let b = must(s.detail());
+        let mut want = [b.str, b.sta, b.dex, b.int];
+        assert_eq!(want, spent.map(|n| 15 + n as u32), "{scroll}: the setup");
+        want[k] = 15;
+        must(use_new(&mut s, &scroll));
+        must(s.wait_ticks(3));
+        let d = must(s.detail());
+        assert_eq!([d.str, d.sta, d.dex, d.int], want, "{scroll}: the stats");
+        assert_eq!(
+            d.stat_points,
+            b.stat_points + spent[k] as u32,
+            "{scroll}: the points"
+        );
+        assert_eq!(
+            held(&s, must(s.define(&scroll))),
+            0,
+            "{scroll} was not used up"
+        );
+    }
+
+    // a character below its death level: the points of the higher level (`nLevelFor`)
+    const LEVEL: u32 = 60;
+    const DEATH_LEVEL: u32 = 63;
+    let mut l = must(Actor::spawn(&server, "RestateLost"));
+    must(gm::line(&mut l, &format!("/lv knight {LEVEL}")));
+    must(stats::spend(&mut l, [5, 4, 3, 2]));
+    must(l.leave());
+    drop(l);
+    set_death_level(&server, "RestateLost", DEATH_LEVEL);
+    let mut l = must(Actor::spawn(&server, "RestateLost"));
+    let joined = l.log[0..]
+        .iter()
+        .find_map(|e| match &e.msg {
+            pb::server_msg::Msg::SpawnSelf(s) => s.self_.as_ref().map(|p| p.death_level),
+            _ => None,
+        })
+        .expect("no SpawnSelf");
+    let d = must(l.detail());
+    assert_eq!(
+        (d.level, joined as u32, [d.str, d.sta, d.dex, d.int]),
+        (LEVEL, DEATH_LEVEL, [20, 19, 18, 17]),
+        "the setup: a level 60 that was {DEATH_LEVEL}"
+    );
+    must(use_new(&mut l, "II_CHR_SYS_SCR_RESTATE"));
+    must(l.wait_ticks(3));
+    let d = must(l.detail());
+    let (want, by_level) = (
+        restate_gp(DEATH_LEVEL, false, false),
+        restate_gp(LEVEL, false, false),
+    );
+    assert!(want > by_level, "the two levels give the same points");
     assert_eq!(
         [d.str, d.sta, d.dex, d.int],
-        [15, b.sta, b.dex, b.int],
-        "RESTATE_STR"
+        [15; 4],
+        "below the death level"
     );
     assert_eq!(
-        held(&s, must(s.define("II_CHR_SYS_SCR_RESTATE_STR"))),
-        0,
-        "the scroll was not used up"
+        d.stat_points as i32, want,
+        "retail counts to the death level {DEATH_LEVEL} (level {LEVEL} alone: {by_level})"
     );
-    assert_eq!(d.stat_points, b.stat_points + 7, "RESTATE_STR's points");
+}
+
+/// Writes `death_level` into the saved character `name` (nobody online): the state V15 itself no longer makes.
+fn set_death_level(server: &TestServer, name: &str, death_level: u32) {
+    let cfg = DbConfig::default();
+    let db = flyff_db::conn::open_writer(&server.home().join(&cfg.path), &cfg).unwrap();
+    let rows = db
+        .conn
+        .execute(
+            &format!("UPDATE characters SET death_level = {death_level} WHERE name = '{name}'"),
+            [],
+        )
+        .unwrap();
+    assert_eq!(rows, 1, "no saved character {name}");
 }
 
 #[test]
