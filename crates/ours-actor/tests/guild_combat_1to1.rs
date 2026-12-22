@@ -201,9 +201,16 @@ fn refund(penya: i32, rate: i32) -> i32 {
 
 /// A VS19 server in UTC with the 1:1 guild combat on.
 fn start() -> Option<TestServer> {
+    start_pk(false)
+}
+
+/// [`start`] with the PK tokens of VS19's `WorldServer.ini` (`EVE_PK`, `EVE_PKCOST`) by `pk`.
+fn start_pk(pk: bool) -> Option<TestServer> {
     common::start_with(&[
         ("server.timezone", toml::Value::String("UTC".to_owned())),
         ("events.guild_combat_1to1", toml::Value::Boolean(true)),
+        ("events.pk", toml::Value::Boolean(pk)),
+        ("events.pk_cost", toml::Value::Boolean(pk)),
     ])
 }
 
@@ -952,7 +959,8 @@ fn tenders_ranking_refunds_and_openings() {
 /// ends in a draw.
 #[test]
 fn lineup_rounds_result_and_chips() {
-    let Some(server) = start() else { return };
+    // `EVE_PKCOST` on: a death by a player's hand costs EXP (`m_bLastPK` FALSE), unless `m_bGuildCombat` spares it
+    let Some(server) = start_pk(true) else { return };
     let s = Script::read();
     let mut clock = Clock::freeze(&server);
     let lv = s.guild_level;
@@ -1322,7 +1330,7 @@ fn lineup_rounds_result_and_chips() {
     must(wes.wait_ticks(5));
     let d = must(wes.detail());
     assert_eq!((d.world, d.hp), (ARENA_0, d.hp_max), "full HP, still there");
-    // (no EXP lost holds through `m_bLastPK` in any PvP death too: only the full HP shows `m_bGuildCombat`)
+    // (with `EVE_PKCOST` on only `m_bGuildCombat` spares it: `death_revival.rs` has the PK victim who pays, #99)
     assert_eq!(stats::progress(wes).exp, wes_exp, "no EXP lost");
 
     // ---- round 2: Rae and Wil let the time run out ----

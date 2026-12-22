@@ -139,6 +139,11 @@ SETS = {
         ("the tenders stay", G + "social/gc1to1/arena/close.rs", "    g.tenders.clear();", "    let _ = &g.tenders;"),
         ("the refund never forfeited", G + "social/gc1to1/tender.rs", "    if !server_down {", "    if false && !server_down {"),
     ]),
+    # the EXP of a fighter's death: `m_bGuildCombat` alone, with `EVE_PKCOST` on (#99)
+    "gc1_exp": ("guild_combat_1to1", "lineup_rounds_result_and_chips", [
+        ("guild-combat victim loses EXP", G + "stats/death_penalty.rs", "if flags.last_pk || flags.guild_combat {",
+         "if flags.last_pk {"),
+    ]),
     "gc1_match": ("guild_combat_1to1", "lineup_rounds_result_and_chips", [
         ("closed: the line-up window", G + "social/gc1to1/lineup.rs",
          "pub fn on_open_wnd_req(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {\n    if !enabled(ctx) {\n        return;\n    }\n    if svc.social.gc1to1.state() != Gc1to1State::Open {",
