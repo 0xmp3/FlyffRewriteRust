@@ -177,7 +177,7 @@ pub fn on_view_req(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef) {
 /// difference (`TID_GAME_LACKMONEY`); a player that cannot be snapshotted (silent, debug log).
 ///
 /// The commit (VR-018): the difference leaves the master (a new tender pays all), the entry is appended or raised in
-/// place with `tendered_at = now`, the list is re-ranked, the master is snapshotted AFTER the debit and ONE
+/// place with `tendered_at = now` ([`super::Gc1to1Service::arrival`]), the list is re-ranked, the master is snapshotted AFTER the debit and ONE
 /// `AtomicBatch::gc1to1_tender` goes out; then, in the same block, the confirmation box (`MORETENDER [difference,
 /// penya]` or `TENDERPENYA [penya]`) and the audit line `gc1to1.tender`.
 pub fn on_tender(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, penya: i32) {
@@ -237,7 +237,10 @@ pub fn on_tender(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, peny
     }
 
     // ---- the commit block: nothing below can fail ----
-    let now = crate::social::party::now_secs(ctx);
+    let now = svc
+        .social
+        .gc1to1
+        .arrival(penya, crate::social::party::now_secs(ctx));
     add_gold(svc, ctx, who, -pay, true);
     // the memory change, with what undoes it
     let (round, from, undo) = {

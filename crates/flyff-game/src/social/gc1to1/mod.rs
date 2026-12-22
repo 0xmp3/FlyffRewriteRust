@@ -184,7 +184,7 @@ pub struct Tender {
     pub round: u32,
     /// When the CURRENT amount was set: a new tender, a re-tender after a cancel and every raise write the time. This
     /// equals the original's stable bubble sort (a raised entry ends behind the entries that already had its amount,
-    /// a new one behind all equals) and survives a restart.
+    /// a new one behind all equals) and survives a restart. Unique among equal amounts ([`Gc1to1Service::arrival`]).
     pub tendered_at: UnixTime,
     /// The line-up in fight order (`vecMemberId`), empty until submitted.
     pub lineup: Vec<CharacterId>,
@@ -204,7 +204,8 @@ impl Tender {
         }
     }
 
-    /// The rank key: penya descending, then the time the amount was set, then the guild id.
+    /// The rank key: penya descending, then the time the amount was set; the guild id only for rows stored before
+    /// `arrival` kept equal amounts apart.
     fn rank_key(&self) -> (Reverse<i32>, UnixTime, GuildId) {
         (Reverse(self.penya), self.tendered_at, self.guild)
     }
@@ -455,6 +456,18 @@ impl Gc1to1Service {
         } else {
             self.round
         }
+    }
+
+    /// The time a tender (or a raise) to `penya` made at `now` is stored with: after every tender that already has that
+    /// amount. Whole seconds alone would leave two equal amounts of one second to the guild id; retail ranks by arrival
+    /// (`SetTenderGuild` `push_back`s and bubble-sorts with a strict `<`, `GuildCombat1to1.cpp:1353-1366`). Moving the
+    /// later one on by a second also keeps the order in the stored row, so over a restart.
+    pub(crate) fn arrival(&self, penya: i32, now: UnixTime) -> UnixTime {
+        self.tenders
+            .iter()
+            .filter(|t| t.penya == penya)
+            .map(|t| UnixTime(t.tendered_at.0.saturating_add(1)))
+            .fold(now, UnixTime::max)
     }
 
     /// Puts `tender` into the list at its rank.
