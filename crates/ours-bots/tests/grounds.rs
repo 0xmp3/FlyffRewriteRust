@@ -1,1 +1,755 @@
 //! Hunting grounds and routes on VS19 data (#161).
+//!
+//! **Expectations.** The known grounds are read off VS19's `World/WdMadrigal/WdMadrigal.rgn` (the `respawn7` lines) and
+//! `propMover.txt` by hand. The supply is compared with upstream's own refill decision (`respawn::plan_refill`), played
+//! through second by second. Routes are walked by an ordinary player on the server, which stops at whatever it collides
+//! with: a route that only looks open on the map fails there.
+//!
+//! Not covered: respawn lines with a time of day (VS19 has none for monsters), doors and other controls, other
+//! continents, roads through towns.
+
+#![allow(clippy::print_stdout)] // the table of grounds and the timings
+
+use crate::common;
+use flyff_common::defs::define::RA_TOWN;
+use flyff_common::math::Vec3;
+use flyff_common::{WorldId, defs::attribute};
+use flyff_data::GameData;
+use flyff_game::world::Continents;
+use flyff_game::world::object::ObjKind;
+use flyff_game::world::respawn::{RespawnProto, RespawnState, plan_refill};
+use ours_actor::systems::{gm, movement};
+use ours_actor::{Actor, Failure};
+use ours_bots::types::{Area, Ground, Place};
+use ours_bots::world::grounds::{Crowd, Grounds, PLAYER_WEIGHT, SpawnRates, Want, supply};
+use ours_bots::world::path::{Maps, NoRoute};
+use ours_testkit::TestServer;
+use std::time::Instant;
+
+/// Flaris' lodestar: where new and revived characters stand (`region3`, key "flaris").
+const LODESTAR: (f32, f32) = (6968.0, 3328.0);
+
+fn at(x: f32, z: f32) -> Place {
+    let world = WorldId(1);
+    Place { world, x, z }
+}
+
+fn lodestar() -> Place {
+    at(LODESTAR.0, LODESTAR.1)
+}
+
+fn must<T>(r: Result<T, Failure>) -> T {
+    r.unwrap_or_else(|f| panic!("{f}"))
+}
+
+fn maps(server: &TestServer) -> Maps {
+    let handle = server.handle();
+    Maps::new(handle.derived().collision.clone(), &handle.data())
+}
+
+fn grounds(server: &TestServer) -> Grounds {
+    Grounds::build(
+        &server.handle().data(),
+        &maps(server),
+        SpawnRates::default(),
+    )
+}
+
+/// Madrigal's grounds for the first version's bots.
+fn low(grounds: &Grounds) -> impl Iterator<Item = (usize, &Ground)> {
+    grounds
+        .list()
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.area.world == WorldId(1) && g.level <= 14)
+}
+
+fn inside(a: &Area, p: Place) -> bool {
+    a.world == p.world && a.x1 <= p.x && p.x <= a.x2 && a.z1 <= p.z && p.z <= a.z2
+}
+
+fn length(from: Place, legs: &[Place]) -> f32 {
+    let mut at = from;
+    let mut sum = 0.0;
+    for leg in legs {
+        sum += at.distance(*leg).expect("one world");
+        at = *leg;
+    }
+    sum
+}
+
+/// A server without monsters: nothing disturbs a walk.
+fn empty_world() -> Option<TestServer> {
+    common::start_with(&[("events.respawn", toml::Value::Integer(0))])
+}
+
+fn put(a: &mut Actor<'_>, x: f32, z: f32) {
+    must(gm::line(a, &format!("/teleport 1 {x} {z}")));
+    must(a.wait_ticks(8));
+}
+
+/// Where the walker is, and its height.
+fn stands(a: &mut Actor<'_>) -> (Place, f32) {
+    let [x, y, z] = must(movement::position(a));
+    (at(x, z), y)
+}
+
+/// Walks the legs one by one; `Err`: where it got stuck.
+fn walk(a: &mut Actor<'_>, legs: &[Place]) -> Result<(), String> {
+    for (i, leg) in legs.iter().enumerate() {
+        movement::walk_to(a, leg.x, leg.z)
+            .map_err(|f| format!("leg {} of {}: {}", i + 1, legs.len(), f.why))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn flaris_has_grounds_for_levels_1_to_14() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let t = Instant::now();
+    let grounds = grounds(&server);
+    println!("{} grounds in {:?}", grounds.list().len(), t.elapsed());
+    println!("| Level | Monster | Attacks first | Monsters a minute | Room | Area (x, z) |");
+    println!("| --- | --- | --- | --- | --- | --- |");
+    for (_, g) in low(&grounds) {
+        let (first, a) = (if g.aggressive { "yes" } else { "no" }, g.area);
+        println!(
+            "| {} | {} | {first} | {:.0} | {} | {}..{}, {}..{} |",
+            g.level, g.name, g.supply, g.room, a.x1, a.x2, a.z1, a.z2
+        );
+    }
+
+    // name, level, a point of one of its lines, attacks first, monsters of the lines that make up the ground
+    for (name, level, x, z, first, count) in [
+        ("Small Aibatt", 1, 6839.0, 3329.0, false, 18),
+        ("Captain Aibatt", 2, 7062.0, 3496.0, false, 18),
+        ("Small Mushpang", 3, 7112.0, 3483.0, false, 34),
+        ("Captain Mushpang", 4, 7155.0, 3571.0, false, 24),
+        ("Burudeng", 5, 6870.0, 3554.0, false, 15),
+        ("Captain Burudeng", 6, 6670.0, 3582.0, false, 15),
+        ("Pukepuke", 7, 7021.0, 3726.0, true, 16),
+        ("Peakyturtle", 8, 6584.0, 3643.0, true, 10),
+        ("Demian", 9, 7341.0, 3624.0, true, 8),
+        ("Bad Demian", 10, 7381.0, 3602.0, true, 8),
+        ("Doridoma", 11, 6856.0, 3785.0, true, 16),
+        ("Captain Doridoma", 12, 6863.0, 3836.0, true, 16),
+        ("Lawolf", 13, 7112.0, 3889.0, true, 16),
+        ("Grownup Lawolf", 14, 7048.0, 4040.0, true, 8),
+    ] {
+        let there: Vec<_> = low(&grounds)
+            .map(|(_, g)| g)
+            .filter(|g| g.name == name && inside(&g.area, at(x, z)))
+            .collect();
+        let [g] = there.as_slice() else {
+            panic!("{name} at ({x}, {z}): {} grounds, not one", there.len());
+        };
+        assert_eq!((g.level, g.aggressive), (level, first), "{name}");
+        // 60 s in the data for levels 1, 2, 8; 55 s for the others
+        let time = if matches!(level, 1 | 2 | 8) { 60 } else { 55 };
+        // (an odd half of a line is lost to rounding down: up to 2 % here)
+        let whole = supply(count, time);
+        assert!(
+            (g.supply / whole - 1.0).abs() < 0.03,
+            "{name}: supply {} instead of {whole}",
+            g.supply
+        );
+        // one bot kills 6 a minute; never more than 15 bots
+        let room = ((g.supply / 6.0).round() as u32).min(15);
+        assert_eq!(g.room, room, "{name}");
+    }
+
+    let data = server.handle().data();
+    for g in grounds.list() {
+        let m = data.mover(g.monster).expect("its monster");
+        assert!(
+            m.killable != 0 && m.flying == 0 && (1..=200).contains(&m.level),
+            "no prey: {g:?}"
+        );
+        assert!((1..=15).contains(&g.room), "{g:?}");
+        assert!(inside(&g.area, g.entry), "{g:?}");
+        let (w, h) = (g.area.x2 - g.area.x1, g.area.z2 - g.area.z1);
+        let one_line = data.worlds.folders.values().any(|f| {
+            f.respawns
+                .iter()
+                .any(|r| r.index == g.monster && (r.rect[2] - r.rect[0]).abs() as f32 == w)
+        });
+        assert!((w <= 160.0 && h <= 160.0) || one_line, "too large: {g:?}");
+    }
+    // two Small Peakyturtles between the Pukepukes: too few
+    let few = at(6957.0, 3707.0);
+    assert!(
+        grounds
+            .list()
+            .iter()
+            .all(|g| g.name != "Small Peakyturtle" || !inside(&g.area, few))
+    );
+    no_boss_and_no_lone_monster(&data, &grounds);
+}
+
+#[test]
+fn no_ground_covers_a_town_or_a_portal() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let data = server.handle().data();
+    let grounds = grounds(&server);
+    let (mut towns, mut portals) = (0, 0);
+    for folder in data.worlds.folders.values() {
+        for r in &folder.regions {
+            let (town, portal) = (r.attribute & RA_TOWN != 0, r.tele_world != 0);
+            if !town && !portal {
+                continue;
+            }
+            towns += u32::from(town);
+            portals += u32::from(portal);
+            let [x1, z1, x2, z2] = r.rect.map(|v| v as f32);
+            for g in grounds.list() {
+                let a = &g.area;
+                let apart = a.x2 < x1 || x2 < a.x1 || a.z2 < z1 || z2 < a.z1;
+                assert!(
+                    apart || !folder.world_ids.contains(&a.world.0),
+                    "{} covers the town or portal {:?}: {a:?}",
+                    g.name,
+                    r.rect
+                );
+            }
+        }
+    }
+    assert!(
+        towns >= 3 && portals >= 7,
+        "only {towns} town regions and {portals} portals: nothing was checked"
+    );
+    assert!(
+        grounds.list().iter().all(|g| !inside(&g.area, lodestar())),
+        "a ground at the lodestar"
+    );
+}
+
+/// What VS19's data does not hold, on a changed copy: a spawn in a town, a town between two spawns, prey that cannot be
+/// killed; and a server with ten times the monsters, on which a boss or a lone quest monster is still no prey.
+#[test]
+fn changed_data_changes_the_grounds() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let real = server.handle().data();
+    let build = |data: &GameData, increased_spawn| {
+        let rates = SpawnRates {
+            increased_spawn,
+            ..SpawnRates::default()
+        };
+        // without maps: only the spawn data counts here
+        Grounds::build(data, &Maps::default(), rates)
+    };
+    let find = |grounds: &Grounds, name: &str, p: Place| {
+        let mut all = grounds.list().iter();
+        all.find(|g| g.name == name && inside(&g.area, p)).cloned()
+    };
+    // a ground of two lines of 8, x 6832..6880 and 6880..6928
+    let (west, east) = (at(6856.0, 3785.0), at(6904.0, 3805.0));
+    let usual = find(&build(&real, 1.0), "Doridoma", west).expect("Doridomas");
+    assert!(inside(&usual.area, east));
+
+    let with_town = |rect: [i32; 4]| {
+        let mut data = GameData::clone(&real);
+        let madrigal = data.worlds.folders.get_mut("wdmadrigal").expect("Madrigal");
+        let town = madrigal
+            .regions
+            .iter_mut()
+            .find(|r| r.attribute & RA_TOWN != 0)
+            .expect("a town");
+        town.rect = rect;
+        build(&data, 1.0)
+    };
+    // a town in the corner of the western line: that line is gone, the other one stays
+    let grounds = with_town([6820, 3750, 6840, 3770]);
+    assert_eq!(find(&grounds, "Doridoma", west), None);
+    let rest = find(&grounds, "Doridoma", east).expect("the eastern line");
+    assert!(rest.supply < usual.supply * 0.6);
+    // a town beside both lines, but inside the box around them: both stay, apart
+    let grounds = with_town([6840, 3815, 6870, 3825]);
+    let w = find(&grounds, "Doridoma", west).expect("the western line");
+    let e = find(&grounds, "Doridoma", east).expect("the eastern line");
+    assert_ne!(w.area, e.area, "joined over a town");
+
+    let mut data = GameData::clone(&real);
+    data.movers.get_mut(usual.monster).expect("it").killable = 0;
+    assert_eq!(find(&build(&data, 1.0), "Doridoma", west), None);
+
+    for class in [
+        attribute::RANK_BOSS,
+        attribute::RANK_MIDBOSS,
+        attribute::RANK_SUPER,
+        attribute::RANK_GUARD,
+        attribute::RANK_MATERIAL,
+    ] {
+        let mut data = GameData::clone(&real);
+        data.movers.get_mut(usual.monster).expect("it").class = class;
+        let ground = find(&build(&data, 1.0), "Doridoma", west);
+        assert_eq!(ground, None, "of class {class}");
+    }
+
+    let crowded = build(&real, 10.0);
+    let more = find(&crowded, "Doridoma", west).expect("Doridomas");
+    assert!(more.supply > usual.supply * 9.0 && more.room == 15);
+    no_boss_and_no_lone_monster(&real, &crowded);
+}
+
+fn no_boss_and_no_lone_monster(data: &GameData, grounds: &Grounds) {
+    for g in grounds.list() {
+        let class = data.mover(g.monster).expect("its monster").class;
+        assert!(
+            matches!(
+                class,
+                attribute::RANK_LOW | attribute::RANK_NORMAL | attribute::RANK_CAPTAIN
+            ),
+            "a boss, guard or collectors' prey: {g:?}"
+        );
+    }
+    // one of each alone in the field, for quests
+    for lone in ["Babari", "Chaner", "Seido", "Shuraiture"] {
+        assert!(
+            data.worlds
+                .folders
+                .values()
+                .flat_map(|f| &f.respawns)
+                .any(|r| data.mover(r.index).is_some_and(|m| m.name == lone)),
+            "{lone} spawns nowhere"
+        );
+        assert!(
+            grounds.list().iter().all(|g| g.name != lone),
+            "{lone} has a ground"
+        );
+    }
+}
+
+/// [`supply`] against upstream's refills: a line that is always hunted bare, for a week.
+#[test]
+fn the_supply_is_what_the_server_refills() {
+    // count and time as in the data: the common lines, an odd count, a slow one
+    for (count, time_s) in [(8, 55), (18, 60), (10, 60), (5, 90), (3, 2100)] {
+        let proto = RespawnProto {
+            // the first line of Madrigal has its own branch
+            gm_index: 1,
+            kind: ObjKind::Mover,
+            index: 0,
+            // upstream's `build_proto`: 0.7 of the time, then half of it
+            base_time: (f64::from(time_s) * 0.7) as u16 / 2,
+            max_count: count,
+            giant: false,
+            fixed: false,
+            max_attack: 0,
+            rect: [0; 4],
+            vpos: Vec3::ZERO,
+            y_base: 0.0,
+            day: (1, 30),
+            hour: (1, 24),
+            item_count: (0, 0),
+            ai_state: 0,
+            angle: 0.0,
+            patrol: None,
+            patrol_cycle: false,
+            ctrl: None,
+            flying: false,
+            points: Box::new([(0, 0); 100]),
+        };
+        let mut state = RespawnState::default();
+        let (mut born, mut checks) = (0, 0);
+        let seconds = 7 * 24 * 3600;
+        for _ in 0..seconds {
+            state.countdown -= 1;
+            if state.countdown >= 0 {
+                continue;
+            }
+            // every roll equally often, in a mixed order (37 and 100 have no common divisor)
+            let roll = 50 + checks * 37 % 100;
+            checks += 1;
+            // nothing is alive: all of it was hunted
+            let refill = plan_refill(&proto, &state, WorldId(1), roll);
+            state.countdown = refill.countdown;
+            state.half = refill.half;
+            born += refill.dead.max(0);
+        }
+        let real = born as f32 * 60.0 / seconds as f32;
+        let ours = supply(count, time_s);
+        assert!(
+            (ours / real - 1.0).abs() < 0.02,
+            "{count} monsters, {time_s} s: {ours} a minute, the server refills {real}"
+        );
+    }
+}
+
+#[test]
+fn a_bot_gets_a_ground_with_room_for_its_level() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let grounds = grounds(&server);
+    let nobody = Crowd::default();
+    let want = |level: u32| Want {
+        from: lodestar(),
+        level,
+        likes: level,
+        takes: level.saturating_sub(2)..=level + 1,
+        bold: false,
+        at: None,
+        skip: Vec::new(),
+    };
+    let level_of = |i: usize| grounds.get(i).expect("a ground").level;
+
+    for level in 1..=14 {
+        let i = grounds.pick(&want(level), &nobody).expect("a ground");
+        let g = grounds.get(i).expect("a ground");
+        println!("level {level}: {} ({})", g.name, g.level);
+        // Flaris has a monster of every level from 1 to 14, none of them two levels' worth of walking away
+        assert!(level.abs_diff(g.level) <= 1, "level {level}: {g:?}");
+        assert!(!g.aggressive || g.level <= level, "level {level}: {g:?}");
+    }
+
+    // full: the next best one, and none at all when every one is full
+    let first = grounds.pick(&want(3), &nobody).expect("a ground");
+    let room = grounds.get(first).expect("a ground").room;
+    let mut crowd = Crowd::default();
+    for _ in 1..room {
+        crowd.add_bot(first);
+    }
+    assert_eq!(
+        grounds.pick(&want(3), &crowd),
+        Some(first),
+        "the last place"
+    );
+    crowd.add_bot(first);
+    let second = grounds.pick(&want(3), &crowd).expect("another ground");
+    assert_ne!(second, first, "a full ground was picked");
+    // a bot that hunts there already is not in its own way
+    let stays = Want {
+        at: Some(first),
+        ..want(3)
+    };
+    assert_eq!(grounds.pick(&stays, &crowd), Some(first), "its own place");
+    let mut full = Crowd::default();
+    for (i, g) in grounds.list().iter().enumerate() {
+        for _ in 0..g.room {
+            full.add_bot(i);
+        }
+    }
+    assert_eq!(grounds.pick(&want(3), &full), None, "everything is full");
+
+    // no way there: never the same ground again, down to none
+    let mut on = want(3);
+    let mut tried = Vec::new();
+    while let Some(i) = grounds.pick(&on, &nobody) {
+        assert!(!tried.contains(&i), "ground {i} again after {tried:?}");
+        tried.push(i);
+        on.skip.push(i);
+    }
+    // all of its levels, 1 to 4: 19 + 9 + 2 + 1 in Flaris
+    assert_eq!((tried[0], tried.len()), (first, 31));
+
+    // a real player takes the room of two bots
+    let there = grounds.get(first).expect("a ground").entry;
+    let mut crowd = Crowd::default();
+    crowd.add_player(&grounds, there);
+    assert_eq!(
+        (PLAYER_WEIGHT, crowd.taken(first), crowd.bots(first)),
+        (2, 2, 0)
+    );
+    for _ in 2..room {
+        crowd.add_bot(first);
+    }
+    assert!(
+        !grounds.has_room(first, None, &crowd),
+        "a player and {room} - 2 bots"
+    );
+    // nobody hunts at the lodestar
+    let mut crowd = Crowd::default();
+    crowd.add_player(&grounds, lodestar());
+    assert!((0..grounds.list().len()).all(|i| crowd.taken(i) == 0));
+
+    // where a bot hunts already goes before an empty ground that is nearer and suits better
+    let other = low(&grounds)
+        .find(|(i, g)| *i != first && g.level == 2)
+        .map(|(i, _)| i)
+        .expect("a ground of level 2");
+    let mut crowd = Crowd::default();
+    crowd.add_bot(other);
+    assert_eq!(grounds.pick(&want(3), &crowd), Some(other), "bots together");
+    // a real player there does not draw bots
+    let mut crowd = Crowd::default();
+    crowd.add_player(&grounds, grounds.get(other).expect("a ground").entry);
+    assert_eq!(grounds.pick(&want(3), &crowd), Some(first), "a lone player");
+
+    // above its level only the bold take monsters that attack first: Pukepukes (7) do, nothing below does
+    let mut up = Want {
+        takes: 7..=7,
+        likes: 7,
+        ..want(6)
+    };
+    assert_eq!(grounds.pick(&up, &nobody), None, "not bold");
+    up.bold = true;
+    let i = grounds.pick(&up, &nobody).expect("bold");
+    assert_eq!(level_of(i), 7);
+
+    // no ground of another continent, however well it suits
+    let borders = Continents::from_registry(&server.handle().data().worlds);
+    let continent = |p: Place| borders.continent_at(Vec3::new(p.x, 0.0, p.z));
+    let saint_morning = at(8470.0, 3635.0);
+    assert_ne!(continent(lodestar()), continent(saint_morning));
+    let mut better_abroad = 0;
+    for likes in 1..=100 {
+        let [here, abroad] = [lodestar(), saint_morning].map(|from| {
+            let far = Want {
+                from,
+                takes: 1..=200,
+                likes,
+                bold: true,
+                ..want(likes)
+            };
+            let i = grounds.pick(&far, &nobody).expect("a ground");
+            let g = grounds.get(i).expect("a ground");
+            assert_eq!(continent(g.entry), continent(from), "level {likes}: {g:?}");
+            g.level.abs_diff(likes)
+        });
+        better_abroad += u32::from(abroad + 10 < here);
+    }
+    assert!(
+        better_abroad > 0,
+        "nothing abroad suits better: no temptation"
+    );
+}
+
+/// From the lodestar in 16 directions, 40 m: a walker that runs into something finds the way round from where it stands
+/// pressed against it, and gets there.
+#[test]
+fn a_route_leads_around_a_fence() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let (mut blocked, mut around) = (0, 0);
+    for k in 0..16 {
+        put(&mut a, LODESTAR.0, LODESTAR.1);
+        let turn = k as f32 / 16.0 * std::f32::consts::TAU;
+        let goal = at(
+            (LODESTAR.0 + turn.cos() * 40.0).round(),
+            (LODESTAR.1 + turn.sin() * 40.0).round(),
+        );
+        if movement::walk_to(&mut a, goal.x, goal.z).is_ok() {
+            continue;
+        }
+        blocked += 1;
+        let (from, y) = stands(&mut a);
+        match maps.route(from, y, goal) {
+            Ok(legs) => {
+                println!("{goal:?}: {:.0} m around", length(from, &legs));
+                assert!(legs.len() > 1, "{goal:?}: a straight line is blocked");
+                assert_eq!(legs.last(), Some(&goal));
+                walk(&mut a, &legs)
+                    .unwrap_or_else(|why| panic!("{goal:?} from {from:?}: {why}: {legs:?}"));
+                around += 1;
+            }
+            // some of the 16 are inside a house; no other answer will do
+            Err(why) => assert_eq!(why, NoRoute::Closed, "{goal:?}"),
+        }
+    }
+    println!("{blocked} of 16 blocked, {around} walked around");
+    assert!(blocked >= 12, "only {blocked} blocked: nothing was checked");
+    assert!(around >= 11, "only {around} of {blocked} walked around");
+    // right behind the wall, less than a step of the grid away
+    put(&mut a, LODESTAR.0, LODESTAR.1);
+    assert!(movement::walk_to(&mut a, 6996.0, 3356.0).is_err());
+    let (from, y) = stands(&mut a);
+    let goal = at(from.x + 0.8, from.z + 0.8);
+    let legs = maps.route(from, y, goal).expect("a way round");
+    assert!(length(from, &legs) > 20.0, "through the wall: {legs:?}");
+    walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
+}
+
+/// Across each of Madrigal's portals from 8 sides, 15 m before it to 15 m behind it: the route goes round, and a walker on
+/// it stays in Madrigal. (Most portals fill the mouth of a cave: there is no way round those.)
+#[test]
+fn a_route_leads_around_a_portal() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let data = server.handle().data();
+    let collision = server.handle().derived().collision.clone();
+    let maps = maps(&server);
+    // no data, no portals
+    let blind = Maps::new(collision.clone(), &GameData::default());
+    let madrigal = collision.expect("the maps");
+    let madrigal = madrigal.world(1).expect("Madrigal");
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let (mut through, mut around) = (0, 0);
+    for r in &data.worlds.folders["wdmadrigal"].regions {
+        if r.tele_world == 0 {
+            continue;
+        }
+        let [x1, z1, x2, z2] = r.rect.map(|v| v as f32);
+        let crosses = |from: Place, legs: &[Place]| {
+            let mut last = from;
+            legs.iter().any(|leg| {
+                let (a, b) = (last, *leg);
+                last = b;
+                (0..=100).any(|i| {
+                    let k = i as f32 / 100.0;
+                    let (x, z) = (a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k);
+                    x1 <= x && x <= x2 && z1 <= z && z <= z2
+                })
+            })
+        };
+        let (mx, mz) = ((x1 + x2) * 0.5, (z1 + z2) * 0.5);
+        for k in 0..8 {
+            let (dz, dx) = (k as f32 / 8.0 * std::f32::consts::TAU).sin_cos();
+            let from = at(mx + dx * 15.0, mz + dz * 15.0);
+            let goal = at(mx - dx * 15.0, mz - dz * 15.0);
+            let y = madrigal.land_height(from.x, from.z);
+            if !blind.route(from, y, goal).is_ok_and(|l| crosses(from, &l)) {
+                continue;
+            }
+            through += 1;
+            let Ok(legs) = maps.route(from, y, goal) else {
+                continue;
+            };
+            assert!(!crosses(from, &legs), "into {:?}: {legs:?}", r.rect);
+            around += 1;
+            put(&mut a, from.x, from.z);
+            walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
+            let me = a.obj_id;
+            assert_eq!(must(a.inspect_object(me)).world, 1, "around {:?}", r.rect);
+        }
+    }
+    println!("{through} ways through a portal, {around} around it");
+    assert!(
+        through >= 5 && around >= 2,
+        "{through} and {around}: nothing was checked"
+    );
+}
+
+/// Up onto the plateau north of the Lawolfs: straight on is a slope of 60 m over 30 m, too steep to climb.
+#[test]
+fn a_route_leads_around_a_steep_slope() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let goal = at(7175.0, 4076.0);
+    put(&mut a, 7130.0, 4076.0);
+    let (from, y) = stands(&mut a);
+    let straight = movement::walk_to(&mut a, goal.x, goal.z);
+    println!("straight on: {straight:?}");
+    assert!(straight.is_err(), "the slope can be climbed");
+    put(&mut a, 7130.0, 4076.0);
+    let route = maps.route(from, y, goal);
+    let legs = route.unwrap_or_else(|why| panic!("no route up: {why:?}"));
+    println!("{:.0} m around", length(from, &legs));
+    walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
+}
+
+/// Out of the town to every ground for levels 1 to 14, and walked to the end.
+fn out_of_flaris(part: usize) {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let grounds = grounds(&server);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let mut ms = Vec::new();
+    for (_, g) in low(&grounds).skip(part).step_by(4) {
+        put(&mut a, LODESTAR.0, LODESTAR.1);
+        let (from, y) = stands(&mut a);
+        let t = Instant::now();
+        let route = maps.route(from, y, g.entry);
+        ms.push(t.elapsed().as_secs_f32() * 1000.0);
+        let legs = route.unwrap_or_else(|why| panic!("no route to {g:?}: {why:?}"));
+        let (way, straight) = (length(from, &legs), from.distance(g.entry).expect("near"));
+        assert!(
+            way < straight * 1.6,
+            "{way} m to {g:?}, {straight} m away: a detour"
+        );
+        walk(&mut a, &legs).unwrap_or_else(|why| panic!("to {g:?}: {why}: {legs:?}"));
+    }
+    assert!(ms.len() >= 14, "only {} grounds", ms.len());
+    ms.sort_by(f32::total_cmp);
+    println!("routes in ms: {ms:.0?}");
+}
+
+#[test]
+fn out_of_flaris_1() {
+    out_of_flaris(0);
+}
+
+#[test]
+fn out_of_flaris_2() {
+    out_of_flaris(1);
+}
+
+#[test]
+fn out_of_flaris_3() {
+    out_of_flaris(2);
+}
+
+#[test]
+fn out_of_flaris_4() {
+    out_of_flaris(3);
+}
+
+#[test]
+fn no_route_into_a_closed_place() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    // inside houses of the town
+    for (x, z) in CLOSED {
+        for k in 0..8 {
+            let turn = k as f32 / 8.0 * std::f32::consts::TAU;
+            put(&mut a, x + turn.cos() * 12.0, z + turn.sin() * 12.0);
+            assert!(
+                movement::walk_to(&mut a, x, z).is_err(),
+                "({x}, {z}) is not closed: a walker came in from direction {k}"
+            );
+        }
+        let t = Instant::now();
+        assert_eq!(
+            maps.route(lodestar(), 100.0, at(x, z)),
+            Err(NoRoute::Closed)
+        );
+        println!("({x}, {z}): closed, in {:?}", t.elapsed());
+    }
+
+    let ground = at(7116.5, 3504.0);
+    let elsewhere = Place {
+        world: WorldId(2),
+        ..ground
+    };
+    assert_eq!(
+        maps.route(lodestar(), 100.0, elsewhere),
+        Err(NoRoute::OtherWorld)
+    );
+    assert_eq!(
+        Maps::default().route(lodestar(), 100.0, ground),
+        Err(NoRoute::NoMap)
+    );
+    // in portions: the same answer, and not all at once
+    let whole = maps.route(lodestar(), 100.0, ground).expect("a route");
+    let mut search = maps.search(lodestar(), 100.0, ground).expect("a map");
+    let mut portions = 1;
+    let found = loop {
+        if let Some(found) = search.go_on(100) {
+            break found;
+        }
+        portions += 1;
+        assert!(portions < 10_000, "no end");
+    };
+    assert_eq!(found, Ok(whole));
+    assert!(portions > 3, "in {portions} portions");
+}
+
+/// Points behind the walls of Flaris' houses, found by trying to walk in from all sides.
+const CLOSED: [(f32, f32); 3] = [(6923.0, 3231.0), (6995.0, 3331.0), (7193.0, 3226.0)];
