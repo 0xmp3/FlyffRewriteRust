@@ -1386,9 +1386,9 @@ fn one_scroll_covers_one_quick_attempt() {
         (ULTIMATE, 0, SHINING, "II_SYS_SYS_SCR_SMELPROT3"),
     ] {
         let id = must(a.define(scroll));
-        // the pass comes every 16 ticks, a second attempt some 5 ticks after the first: a round with the pass in between
-        // proves nothing, all five of them is under 1 in 300
-        for round in 0..5 {
+        // the pass comes every 16 ticks, the second attempt 5 ticks after the first: a round with the pass in between
+        // proves nothing. The rounds start 4 ticks apart in that cycle, so at least two of the four have none.
+        for round in 0..4 {
             ci(&mut a, weapon, 1);
             ci(&mut a, material, 2);
             ci(&mut a, scroll, 1);
@@ -1397,7 +1397,7 @@ fn one_scroll_covers_one_quick_attempt() {
             let s = obj(&a, scroll);
             must(items::use_item(&mut a, s));
             assert!(buffs(&mut a).contains(&id), "setup: {scroll} on");
-            let mut attempt = |a: &mut Actor<'_>| {
+            let attempt = |a: &mut Actor<'_>| {
                 let m = obj(a, material);
                 let r = if weapon == ULTIMATE {
                     must(upgrade::ultimate(
@@ -1409,11 +1409,14 @@ fn one_scroll_covers_one_quick_attempt() {
                 };
                 assert!(has_text(a, &r, "TID_UPGRADE_FAIL"), "{}", r.to_json());
             };
+            while a.now() % 16 != 4 * round {
+                must(a.tick());
+            }
             let first = a.now();
             attempt(&mut a);
             assert_eq!(count(&a, weapon), 1, "{weapon}: the first is protected");
+            assert!(a.now() - first <= 6, "setup: a quick second attempt");
             attempt(&mut a);
-            assert!(a.now() - first < 16, "setup: a quick second attempt");
             assert_eq!(
                 count(&a, weapon),
                 0,
