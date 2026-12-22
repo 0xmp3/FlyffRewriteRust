@@ -54,7 +54,7 @@ impl Roster {
     /// [`Roster::failed`], and is tried again at the next start.
     ///
     /// **It blocks** on the database, and on a few game ticks for each new bot, unlike the rest of the crate. Call it
-    /// once, before any bot runs, never from the game thread or an async worker.
+    /// once, before any bot runs, never from the game thread or an async worker. It cannot be cancelled.
     pub fn open(host: &dyn Host, limits: NameLimits, home: &Path, count: u32) -> Self {
         let mut roster = Self {
             bots: Vec::new(),
@@ -63,10 +63,12 @@ impl Roster {
         };
         let mut created = 0;
         for index in (0..count).map(BotIndex) {
-            match accounts::find_or_create(host, limits, index) {
-                Ok(found) => {
-                    created += u32::from(found.created);
-                    let bot = known(host, index, found, roster.store.get(index));
+            let bot = accounts::find_or_create(host, limits, index).and_then(|found| {
+                created += u32::from(found.created);
+                known(host, index, found, roster.store.get(index))
+            });
+            match bot {
+                Ok(bot) => {
                     roster.store.set(index, record(&bot));
                     roster.bots.push(bot);
                 }
@@ -104,7 +106,7 @@ impl Roster {
     }
 
     /// Remembers where a bot is and its level, in memory until [`Roster::save`]. The bot counts as new no longer: call
-    /// it only after the bot was given its start. `false`: no such bot, or the place is not a number.
+    /// it only after the bot was given its start, and save right after that: until then a crash gives it a second time. `false`: no such bot, or the place is not a number.
     pub fn remember(&mut self, index: BotIndex, place: Place, level: u32) -> bool {
         // a NaN would be written as `null` and make the whole file unreadable
         if !(place.x.is_finite() && place.z.is_finite()) {
@@ -127,12 +129,20 @@ impl Roster {
 }
 
 /// A bot from its character and what the file says about it.
-fn known(host: &dyn Host, index: BotIndex, found: Found, remembered: Option<&Record>) -> Bot {
-    let Found {
-        account,
-        entry,
-        created,
-    } = found;
+fn known(
+    host: &dyn Host,
+    index: BotIndex,
+    found: Found,
+    remembered: Option<&Record>,
+) -> Result<Bot, Trouble> {
+    // the file may be of an older database, where the same number was somebody else
+    let remembered = remembered
+        .filter(|r| !found.created && r.character == found.entry.id)
+        .copied();
+    // nothing in the file: it is lost, or the server stopped after the character was made and before the file was
+    // written. An untouched character is new then, also one that starts at level 1
+    let untouched = remembered.is_none() && accounts::untouched(host, &found)?;
+    let Found { account, entry, .. } = found;
     let start = Start::of(&host.data(), index, entry.sex);
     let level = u32::from(entry.level);
     let [x, _, z] = entry.pos;
@@ -144,15 +154,10 @@ fn known(host: &dyn Host, index: BotIndex, found: Found, remembered: Option<&Rec
             z,
         },
         level,
-        // not in the file: below its start level, a bot cannot have been given its start
-        new: created || level < start.level,
+        new: untouched,
     };
-    // the file may be of an older database, where the same number was somebody else
-    let last = remembered
-        .filter(|r| !created && r.character == entry.id)
-        .copied()
-        .unwrap_or(saved);
-    Bot {
+    let last = remembered.unwrap_or(saved);
+    Ok(Bot {
         identity: Identity {
             index,
             name: entry.name,
@@ -165,7 +170,7 @@ fn known(host: &dyn Host, index: BotIndex, found: Found, remembered: Option<&Rec
         new: last.new,
         place: last.place,
         level: last.level,
-    }
+    })
 }
 
 fn record(bot: &Bot) -> Record {

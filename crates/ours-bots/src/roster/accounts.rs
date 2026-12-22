@@ -149,6 +149,18 @@ fn character_of(
         .map_err(|e| Trouble::Server(format!("the characters of account {account}: {e}")))
 }
 
+/// The character has never gained EXP: it is as it was made.
+pub fn untouched(host: &dyn Host, found: &Found) -> Result<bool, Trouble> {
+    let (account, id) = (found.account, found.entry.id);
+    if found.entry.level > 1 {
+        return Ok(false);
+    }
+    host.persist()
+        .read_blocking(move |c| queries::load_character(c, account, id))
+        .map(|load| load.row.exp == 0)
+        .map_err(|e| Trouble::Bot(format!("loading character {id}: {e}")))
+}
+
 /// Makes the character as the lobby does: the rules checked here, the game thread commits it (names are its own).
 fn create_character(
     host: &dyn Host,

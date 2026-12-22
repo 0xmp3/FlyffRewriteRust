@@ -3,7 +3,7 @@
 //! in `src/roster/`.
 //!
 //! Not covered: a player's account that is deleted later (upstream has no such operation), all eight account names of a
-//! bot taken by players, a server that stops while the bots are being made, two bots drawing the same first name (the
+//! bot taken by players, two bots drawing the same first name (the
 //! game refuses it like a player's).
 //!
 //! `FLYFF_RESOURCE_VS19` set: `cargo nextest run --cargo-profile fasttest -p ours-bots -E 'test(/^roster::/)'`.
@@ -28,7 +28,7 @@ use flyff_game::GameInput;
 use flyff_game::input::CreateCharacterRequest;
 use flyff_rules::names::{NameLimits, validate_character_name};
 use ours_actor::actor::ACTOR_ACCOUNT_MARK;
-use ours_actor::systems::{gm, items};
+use ours_actor::systems::{combat, gm, items, stats};
 use ours_actor::{Actor, Host};
 use ours_bots::roster::accounts::BOT_ACCOUNT_MARK;
 use ours_bots::roster::{Bot, Roster, levels, names, store};
@@ -218,9 +218,9 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     assert_eq!(who(&r), same, "without the file");
     // the place and the level are the database's now
     assert_eq!((r.bots()[1].place, r.bots()[1].level), (begin, 1));
-    // below its start level a bot cannot have been given its start; at it, it counts as given
+    // nobody has gained EXP or a level, so nobody can have been given its start
     let new: Vec<(u32, bool)> = r.bots().iter().map(|b| (b.start.level, b.new)).collect();
-    assert_eq!(new, [(1, false), (6, true), (11, true), (2, true)]);
+    assert_eq!(new, [(1, true), (6, true), (11, true), (2, true)]);
 
     std::fs::write(&path, b"{\"version\": 1, \"bots\": {\"0\": {\"char").unwrap();
     s.restart().unwrap();
@@ -247,6 +247,90 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
         assert_eq!((bot.level, bot.new), (1, true), "{bot:?}");
         assert!(bot.place.distance(begin).unwrap() < 50.0, "{bot:?}");
     }
+}
+
+/// A server that stops at the `left`th tick from now, as far as the roster can tell.
+struct Dying<'a> {
+    server: &'a TestServer,
+    left: std::cell::Cell<u32>,
+}
+
+impl Host for Dying<'_> {
+    fn game(&self) -> flume::Sender<GameInput> {
+        self.server.game()
+    }
+    fn persist(&self) -> flyff_db::PersistHandle {
+        self.server.persist()
+    }
+    fn data(&self) -> std::sync::Arc<flyff_data::GameData> {
+        self.server.data()
+    }
+    fn telemetry(&self) -> std::sync::Arc<flyff_common::rt::Telemetry> {
+        self.server.telemetry()
+    }
+    fn tick(&self) -> Result<u64, String> {
+        let now = Host::tick(self.server)?;
+        self.left.set(self.left.get() - 1);
+        if self.left.get() == 0 {
+            return Err("the server stopped".to_owned());
+        }
+        Ok(now)
+    }
+}
+
+/// Makes the account `account` one of the test actors' (or a bot's again): so an actor can play a bot's character.
+fn mark(s: &TestServer, account: AccountId, mark: &str) {
+    s.persist()
+        .call_blocking(AtomicBatch::of_ops(
+            AtomicKind::Other("test"),
+            vec![DbOp::SetAccountPassword {
+                account_id: account,
+                password_hash: mark.to_owned(),
+            }],
+        ))
+        .unwrap();
+}
+
+#[test]
+fn a_stop_during_the_first_start_costs_nobody_its_start() {
+    let Some(mut s) = common::start() else {
+        return;
+    };
+    // the game makes bot 0's character, and the server stops before the roster hears of it
+    let dying = Dying {
+        server: &s,
+        left: std::cell::Cell::new(1),
+    };
+    let r = Roster::open(&dying, NameLimits::default(), s.home(), 3);
+    assert_eq!((r.bots().len(), r.failed().len()), (0, 1), "{r:?}");
+    drop(r);
+    s.restart().unwrap();
+    assert_eq!(accounts(&s, "pbot"), [("pbot0000".to_owned(), 1)]);
+    let mut r = open(&s, 1);
+    let bot = r.bots()[0].clone();
+    assert_eq!((bot.start.level, bot.level, bot.new), (1, 1, true));
+
+    // given its start and remembered: that holds, although it has no EXP yet
+    assert!(r.remember(BotIndex(0), bot.place, 1));
+    r.save().unwrap();
+    s.restart().unwrap();
+    assert!(!open(&s, 1).bots()[0].new, "the file does not count");
+
+    // without the file: a bot that has gained EXP has played
+    mark(&s, bot.account, ACTOR_ACCOUNT_MARK);
+    let mut a = Actor::spawn(&s, &bot.identity.name).unwrap();
+    assert!(a.rejoined);
+    gm::line(&mut a, "/ok").unwrap(); // one swing kills
+    combat::hunt(&mut a, "MI_AIBATT1", 1).unwrap();
+    let p = stats::progress(&a);
+    assert!(p.level == 1 && p.exp > 0, "{p:?}");
+    a.leave().unwrap();
+    drop(a);
+    mark(&s, bot.account, BOT_ACCOUNT_MARK);
+    std::fs::remove_file(s.home().join(store::FILE)).unwrap();
+    let r = open(&s, 1);
+    let played = &r.bots()[0];
+    assert_eq!((played.character, played.new), (bot.character, false));
 }
 
 #[test]

@@ -16,7 +16,16 @@ const SALT_NAME: u64 = 0x4E41_4D45;
 const SALT_PERSON: u64 = 0x5045_5253;
 const SALT_LOOKS: u64 = 0x4C4F_4F4B;
 
-/// Name stems in the style of the players of 2006. None contains a word that retail's `InvalidName_ENG.inc` bans.
+/// Words that no bot's name may contain, in lower case: slurs and the like that a stem and a tail could make together.
+/// Our own list, because the server's (`InvalidName_ENG.inc`) lacks most of them. For players nothing changes.
+const BLOCKED: &[&str] = &[
+    "chink", "coon", "darkey", "darkie", "darky", "dyke", "fag", "gook", "gyppo", "hitler", "kike",
+    "nazi", "negro", "nigg", "paki", "rape", "retard", "shit", "slut", "spic", "tranny", "whore",
+];
+
+/// Name stems in the style of the players of 2006. With [`TAILS`] some make a word that nobody should be called;
+/// [`BLOCKED`] keeps those out. After a change here or there, read through the new combinations: the list only has the
+/// words somebody thought of.
 const STEMS: &[&str] = &[
     "Dark", "Shadow", "Blade", "Kira", "Luna", "Nyx", "Rin", "Zero", "Ryu", "Sora", "Kai", "Mira",
     "Aki", "Neko", "Yuki", "Hikari", "Ace", "Fury", "Storm", "Frost", "Blaze", "Raven", "Ash",
@@ -59,17 +68,28 @@ fn pick(table: &[&'static str], r: u64) -> &'static str {
 /// The name of draw number `draw`, whether the server allows it or not.
 fn draw_name(index: BotIndex, draw: u32) -> String {
     let r = mix(roll(index, SALT_NAME).wrapping_add(u64::from(draw)));
-    let plain = format!("{}{}", pick(STEMS, r), pick(TAILS, r >> 16));
-    match (r >> 32) % 6 {
+    dress(pick(STEMS, r), pick(TAILS, r >> 16), r >> 32)
+}
+
+/// Stem and tail as one name, in one of the ways players write them.
+fn dress(stem: &str, tail: &str, r: u64) -> String {
+    let plain = format!("{stem}{tail}");
+    match r % 6 {
         0 => format!("xX{plain}Xx"),
-        1 | 2 => format!("{plain}{}", (r >> 40) % 100),
+        1 | 2 => format!("{plain}{}", (r >> 8) % 100),
         3 => plain.to_lowercase(),
         _ => plain,
     }
 }
 
-/// The names of a bot, the best first: those of its draws that the server's rules for players allow. The next one is
-/// for when a name is taken.
+/// The name has none of the [`BLOCKED`] words, however it is written.
+fn decent(name: &str) -> bool {
+    let name = name.to_lowercase();
+    !BLOCKED.iter().any(|word| name.contains(word))
+}
+
+/// The names of a bot, the best first: those of its draws that the server's rules for players and our own
+/// [`BLOCKED`] words allow. The next one is for when a name is taken.
 pub fn names<'a>(
     index: BotIndex,
     rules: &'a NameRules,
@@ -78,6 +98,7 @@ pub fn names<'a>(
     let (min, max) = (limits.min_name_letters, limits.max_name_letters);
     (0..DRAWS)
         .map(move |draw| draw_name(index, draw))
+        .filter(|name| decent(name))
         .filter(move |name| validate_character_name(name, rules, min, max).is_ok())
 }
 
@@ -157,6 +178,37 @@ mod tests {
         for i in 0..200 {
             let n = names(BotIndex(i), &free, short).next().expect("a name");
             assert!((4..=6).contains(&n.len()), "{n}");
+        }
+    }
+
+    /// Every stem with every tail, in every way a draw writes them. The three words are spelled out, so that a block
+    /// list that loses one, or a table that makes a new one, shows here.
+    #[test]
+    fn no_stem_and_tail_make_a_slur() {
+        let mut refused = std::collections::BTreeSet::new();
+        for stem in STEMS {
+            for tail in TAILS {
+                let ways = (0..6).map(|way| dress(stem, tail, way));
+                let passed = ways.filter(|name| decent(name)).count();
+                assert!(passed == 0 || passed == 6, "{stem}{tail}: {passed} of 6");
+                if passed == 0 {
+                    refused.insert(format!("{stem}{tail}"));
+                }
+            }
+        }
+        assert_eq!(
+            refused.into_iter().collect::<Vec<_>>(),
+            ["Ashito", "Darkie", "Darky"]
+        );
+        // and the bots' names go through it: bot 31 drew one of them first
+        for i in 0..3000 {
+            let rules = NameRules::default();
+            for name in names(BotIndex(i), &rules, NameLimits::default()).take(5) {
+                let lower = name.to_lowercase();
+                for word in ["darkie", "darky", "ashito"] {
+                    assert!(!lower.contains(word), "bot {i}: {name}");
+                }
+            }
         }
     }
 
