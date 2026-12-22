@@ -237,7 +237,12 @@ fn leader_request(
         let me = a.obj_id;
         let s = a.settle(mark, QUIET * 2, None, |_, ev| {
             ev.iter()
-                .filter(|e| e.obj_id == 0 || e.obj_id == me)
+                .filter(|e| {
+                    // Sphere Circle carries the leader's TARGET in its header (retail's `AddHdr( m_idSetTarget, .. )`)
+                    e.obj_id == 0
+                        || e.obj_id == me
+                        || matches!(e.msg, Msg::PartySkillSphereCircle(_))
+                })
                 .find_map(|e| ok(e).or_else(|| refusal(e)))
         })?;
         match &s.outcome {

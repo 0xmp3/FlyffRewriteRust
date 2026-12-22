@@ -47,11 +47,37 @@
 //! after the one in `m_nGetItemPlayerId` (wrapping; the first member when it is not in range), 2 (leader) the
 //! leader when it is in range (`pListMember[0]`) else the picker, 3 random, 0 (default) the picker. The cursor is set
 //! to the receiver after EVERY shared pickup, in any mode; a new party starts it at the leader
-//! (`CPartyMng::NewParty`, `party.cpp:912`).
+//! (`CPartyMng::NewParty`, `party.cpp:912`). Another world: `another_world_gets_no_share`, for the EXP too
+//! (`GetPartyMemberFind` asks `IsValidArea` with 64 m).
+//!
+//! **Sphere Circle** (`party.cpp:300`, `case ST_SPHERECIRCLE`): `ERROR_NOTTARGET` (207) without a monster as the
+//! leader's `m_idSetTarget`; else the points are paid and each member near the leader gets `AddHdr(
+//! pLeader->m_idSetTarget, SNAPSHOTTYPE_PARTYSKILL_SPHERECIRCLE )`: the TARGET's id in the header.
+//!
+//! **An ignored request** is read back, not only waited for: `stored` (a probe joins, and the server sends the whole
+//! party), the next pickup's receiver, or the next message that carries the server's points.
+//!
+//! Not covered (issue #98, "Later"):
+//! - the leader's `/ok` blow sends no `Damage`: its ledger entry is the HP left before it, an assumption;
+//! - Link Attack's end is only checked at 18 s (on) and 21 s (off), not at the 20th worker pass;
+//! - the `checks` counters are literals beside the assertions;
+//! - the full-party bonus (8 members); a hit ledger with a non-party attacker or with a member over 64 m away;
+//! - the range edges around 64 m, a member between 32 and 64 m, another layer of the same world;
+//! - the finder mode as the default, before any mode was set (only read, no pickup); item mode 3 (random); round robin with the cursor's member out of range; party gold (`PickupGold`); items a
+//!   player dropped; a pickup with a full inventory;
+//! - `ERROR_NOPARTY` (202), `ERROR_DIFFERNTUSERNAME` (204), `ChangeTroup` on an advanced party, invalid mode values
+//!   (VR-004);
+//! - Blitz, Retreat, Stretching and Gift Box; Sphere Circle's critical, a player as its target, a member too far away
+//!   for it; what Link Attack (`features.better_link_attack` too), Fortune Circle and Stretching do; skills extended
+//!   by a PARTYSKILLUP buff, the lord's x4 time; the modes zeroed on a leader change or removal; the PARSKILL
+//!   mode-off message on `ChangeTroup`;
+//! - the party EXP modifiers (SUPERLEADERPARTY, PARTYEXPUP); contribution at or below the level floor; a normal
+//!   party's levels 2 to 10 by kills and the stop at 10 by them; `/plv 1 0`'s default points;
+//! - the actor's own `view` does not fold `PartyChangeName`, and `refused` compares a debug string.
 //!
 //! Stand-ins, named: `/lv` (levels and jobs), `/ud`, `/ok` (one-hit kills: the killer deals the monster's HP),
 //! `/plv <level> <points>` (retail's `/PartyLevel`: sets level and points, keeps the EXP), `/teleport` to move a
-//! member out of range. Monsters are spawned by `/cn` at the leader's feet in the Aibatt field.
+//! member out of range or into another world. Monsters are spawned by `/cn` at the leader's feet in the Aibatt field.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set:
 //! `cargo nextest run --cargo-profile fasttest -p ours-actor -E 'test(/^party_full::/)'`.
@@ -94,7 +120,7 @@ const VOLT: Mon = Mon {
 const AIBATT: Mon = Mon {
     define: "MI_AIBATT1",
     level: 1,
-    exp: 25,
+    exp: 2,
     hp: 120,
 };
 
@@ -119,8 +145,11 @@ const REDUCE: [f32; 10] = [0.8, 0.8, 0.6, 0.35, 0.2, 0.12, 0.08, 0.04, 0.02, 0.0
 /// `ERROR_NOTPARTYPOINT` / `ERROR_NOTPARTYSKILL` (`_Network/MsgHdr.h`).
 const ERROR_NOTPARTYPOINT: u32 = 205;
 const ERROR_NOTPARTYSKILL: u32 = 206;
+/// `ERROR_NOTTARGET`: Blitz or Sphere Circle without a monster as the leader's target.
+const ERROR_NOTTARGET: u32 = 207;
 /// `defineSkill.h` party skills.
 const ST_CALL: i32 = 1;
+const ST_SPHERECIRCLE: i32 = 4;
 const ST_LINKATTACK: i32 = 5;
 const ST_FORTUNECIRCLE: i32 = 6;
 /// `PARTY_LINKATTACK_MODE` (`party.h`).
@@ -128,12 +157,14 @@ const PARTY_LINKATTACK_MODE: i32 = 0;
 /// Link Attack's `dwSkillTime` (ms) and cost (`dwExp`), `propTroupeSkill.txt`.
 const LINKATTACK_MS: u32 = 20_000;
 const LINKATTACK_COST: i32 = 1;
+/// Sphere Circle's cost (`dwExp`), `propTroupeSkill.txt`.
+const SPHERECIRCLE_COST: i32 = 1;
 
 /// The checks each test makes, pinned: a check that stopped running must fail, not pass.
 const LEVEL_EXP_CHECKS: u32 = 30;
 const LEVEL_POINT_CHECKS: u32 = 30;
-const ADVANCED_CHECKS: u32 = 48;
-const SHARE_CHECKS: u32 = 9;
+const ADVANCED_CHECKS: u32 = 56;
+const SHARE_CHECKS: u32 = 12;
 
 /// The ticks a kill's messages may take to arrive everywhere.
 const SETTLE_TICKS: u32 = 5;
@@ -146,6 +177,13 @@ const FAR: &str = "/teleport 1 7022 2942";
 fn start_retail() -> Option<ours_testkit::TestServer> {
     common::start_with(&[("rates.party_exp", toml::Value::Float(1.0))])
 }
+
+/// `WI_WORLD_MADRIGAL` and `WI_DUNGEON_SA_TA` (`defineWorld.h`). Not Kebaras: without a ticket the server sends a
+/// player from there back to Madrigal within a second.
+const MADRIGAL: u32 = 1;
+const OTHER_WORLD: u32 = 204;
+/// (x, z) where the ground of both worlds is nearly as high (0 m and 5 m).
+const SHARED_SPOT: (u32, u32) = (860, 660);
 
 /// One party member: its actor and job type (`JTYPE_*`, for the job caps of `AddExperience`).
 struct Member<'h> {
@@ -572,12 +610,15 @@ fn level_split_gap_range_and_party_points() {
     );
     let data = v[0].a.host().data();
     // the loader agrees with the files this test quotes
-    let m = data.movers.get(must(v[0].a.define(VOLT.define))).unwrap();
-    assert_eq!(
-        (m.level as i32, m.exp_value, m.add_hp),
-        (VOLT.level, VOLT.exp, VOLT.hp),
-        "propMover.txt MI_VOLT1"
-    );
+    for mon in [VOLT, AIBATT] {
+        let m = data.movers.get(must(v[0].a.define(mon.define))).unwrap();
+        assert_eq!(
+            (m.level as i32, m.exp_value, m.add_hp),
+            (mon.level, mon.exp, mon.hp),
+            "propMover.txt {}",
+            mon.define
+        );
+    }
     for (l, (e, p)) in EXP_PARTY.iter().enumerate().skip(1) {
         let r = &data.exp.party[l];
         assert_eq!((r.exp as i32, r.point as i32), (*e, *p), "expParty row {l}");
@@ -732,6 +773,29 @@ fn all_see(v: &[Member<'_>], what: &str, ok: impl Fn(&party::PartyView) -> bool)
     }
 }
 
+/// The party as the SERVER holds it: a request that is ignored sends nothing, so the members' views cannot show a
+/// value stored in silence. `probe` joins, which sends everybody the whole party (`PartyMember` with its
+/// `PartyInfo`: kind, level, points, both share modes, the modes' times), and leaves again.
+fn stored(v: &mut [Member<'_>], probe: &mut Actor<'_>) -> party::PartyView {
+    must(party::invite(&mut v[0].a, probe.character.0));
+    must(probe.drain());
+    must(party::accept(probe, v[0].a.character.0));
+    let pv = party::view(probe);
+    assert!(pv.in_party, "setup: the probe joined");
+    must(party::leave(probe));
+    settle(v);
+    pv
+}
+
+/// How many `PartySkillCall` the members got since `marks`.
+fn calls(v: &[Member<'_>], marks: &[usize]) -> usize {
+    v.iter()
+        .zip(marks)
+        .flat_map(|(m, &k)| m.a.log[k..].iter())
+        .filter(|e| matches!(e.msg, Msg::PartySkillCall(_)))
+        .count()
+}
+
 #[test]
 fn advanced_party_contribution_points_and_skills() {
     let Some(server) = start_retail() else { return };
@@ -746,9 +810,11 @@ fn advanced_party_contribution_points_and_skills() {
             ("PtaFar", "/lv Mercenary 40", JTYPE_EXPERT),
         ],
     );
+    let mut probe = must(Actor::spawn(&server, "PtaProbe"));
     let mut checks = 0_u32;
 
     // a normal party: the EXP mode and the party skills are ignored, and no advanced party below level 10
+    let marks: Vec<usize> = v.iter().map(|m| m.a.log.len()).collect();
     ignored(
         party::exp_mode(&mut v[0].a, 1),
         "EXP mode in a normal party",
@@ -761,7 +827,15 @@ fn advanced_party_contribution_points_and_skills() {
         party::change_troup(&mut v[0].a, "Troupers"),
         "advanced below party level 10",
     );
-    checks += 3;
+    settle(&mut v);
+    assert_eq!(calls(&v, &marks), 0, "a normal party's Call reaches nobody");
+    let pv = stored(&mut v, &mut probe);
+    assert_eq!(
+        (pv.exp_mode, pv.advanced, pv.level, pv.point),
+        (0, false, 1, 0),
+        "a normal party after the ignored requests: {pv:?}"
+    );
+    checks += 5;
 
     // level 10: the leader (only) makes it advanced
     must(gm::line(&mut v[0].a, "/plv 10 3"));
@@ -770,6 +844,12 @@ fn advanced_party_contribution_points_and_skills() {
         party::change_troup(&mut v[1].a, "Troupers"),
         "advanced by a member",
     );
+    let pv = stored(&mut v, &mut probe);
+    assert_eq!(
+        (pv.advanced, pv.level),
+        (false, 10),
+        "still a normal party after a member's request: {pv:?}"
+    );
     must(party::change_troup(&mut v[0].a, "Troupers"));
     settle(&mut v);
     // the name is not checked from `PartyChangeTroup`: retail sends the OLD name there and the new one in
@@ -777,10 +857,16 @@ fn advanced_party_contribution_points_and_skills() {
     // `strcpy`), upstream the new one in both (B110)
     all_see(&v, "advanced", |p| p.advanced);
     ignored(party::exp_mode(&mut v[1].a, 1), "EXP mode by a member");
+    let pv = stored(&mut v, &mut probe);
+    assert_eq!(
+        (pv.exp_mode, pv.advanced),
+        (0, true),
+        "the EXP mode after a member's request: {pv:?}"
+    );
     must(party::exp_mode(&mut v[0].a, 1));
     settle(&mut v);
     all_see(&v, "by contribution", |p| p.exp_mode == 1);
-    checks += 4;
+    checks += 6;
 
     // party skills: the level each needs, the points each costs, a mode while it runs, the leader only
     refused(
@@ -821,14 +907,19 @@ fn advanced_party_contribution_points_and_skills() {
         .find(|e| matches!(&e.msg, Msg::SetPartyMode(s) if s.on))
         .map(|e| e.tick)
         .unwrap();
+    // the second Link Attack must not cost a point (read after Call below, whose `PartyExp` carries the server's
+    // points) nor run longer (the 21 s check below)
     ignored(
         party::skill(&mut v[0].a, ST_LINKATTACK),
         "Link Attack while it runs",
     );
+    let marks: Vec<usize> = v.iter().map(|m| m.a.log.len()).collect();
     ignored(
         party::skill(&mut v[1].a, ST_CALL),
         "a party skill by a member",
     );
+    settle(&mut v);
+    assert_eq!(calls(&v, &marks), 0, "a member's Call reaches nobody");
     let marks: Vec<usize> = v.iter().map(|m| m.a.log.len()).collect();
     must(party::skill(&mut v[0].a, ST_CALL));
     settle(&mut v);
@@ -841,7 +932,7 @@ fn advanced_party_contribution_points_and_skills() {
         );
     }
     all_see(&v, "Call costs 0", |p| p.point == 3 - LINKATTACK_COST);
-    checks += 6;
+    checks += 7;
     // the mode runs 20 s: the core's worker takes 1000 ms a second (15 ticks); it ends at the 20th pass after
     // the start, between 19 and 20 s
     let to =
@@ -862,6 +953,39 @@ fn advanced_party_contribution_points_and_skills() {
     all_see(&v, "Link Attack again", |p| {
         p.mode_on[0] && p.point == 3 - 2 * LINKATTACK_COST
     });
+    checks += 3;
+
+    // Sphere Circle needs a monster as the leader's target (`m_idSetTarget`, the client's `SETTARGET` with 2); its
+    // message has the TARGET in the header (`AddHdr( pLeader->m_idSetTarget, .. )`), not the member
+    refused(
+        party::skill(&mut v[0].a, ST_SPHERECIRCLE),
+        ERROR_NOTTARGET,
+        "Sphere Circle without a target",
+    );
+    let (ids, _) = must(combat::spawn(&mut v[0].a, VOLT.define, 1, false));
+    must(
+        v[0].a
+            .send(pb::client_envelope::Msg::SetTargetReq(pb::SetTargetReq {
+                target: ids[0],
+                clear: 2,
+            })),
+    );
+    settle(&mut v);
+    let marks: Vec<usize> = v.iter().map(|m| m.a.log.len()).collect();
+    must(party::skill(&mut v[0].a, ST_SPHERECIRCLE));
+    settle(&mut v);
+    for (i, (m, &k)) in v.iter().zip(&marks).enumerate() {
+        let on: Vec<u32> = m.a.log[k..]
+            .iter()
+            .filter(|e| matches!(e.msg, Msg::PartySkillSphereCircle(_)))
+            .map(|e| e.obj_id)
+            .collect();
+        assert_eq!(on, vec![ids[0]], "Sphere Circle: member {i}, on the target");
+    }
+    all_see(&v, "Sphere Circle paid", |p| {
+        p.point == 3 - 2 * LINKATTACK_COST - SPHERECIRCLE_COST
+    });
+    // (the monster stays alive: killing it would give the party EXP the levels below start from)
     checks += 3;
 
     // the advanced party's levels: ((50 + level) * level / 13) * 10 EXP, 15 points each; the kills split by
@@ -998,6 +1122,68 @@ fn item_share_range_is_strict() {
     }
 }
 
+/// The monster items lying in the field, from Aibatts the leader kills.
+#[derive(Default)]
+struct Drops {
+    seen: std::collections::BTreeSet<u32>,
+    queue: Vec<(u32, u32)>,
+    kills: u32,
+}
+
+impl Drops {
+    /// The next one as (object id, item id), in the picker's view (kills until one lies: a Twinkle Stone drops at
+    /// 10 % a kill; 300 kills miss it with a chance of 0.9^300, under one in 10^13).
+    fn next(&mut self, v: &mut [Member<'_>], picker: usize) -> (u32, u32) {
+        let data = v[0].a.host().data();
+        while self.queue.is_empty() {
+            assert!(self.kills < 300, "no monster item in {} kills", self.kills);
+            let mark = v[picker].a.log.len();
+            kill(v, AIBATT, None);
+            self.kills += 1;
+            for e in &v[picker].a.log[mark..] {
+                if let Msg::SpawnItem(s) = &e.msg
+                    && self.seen.insert(e.obj_id)
+                    && let Some(it) = &s.item
+                    && data
+                        .items
+                        .get(it.item_id)
+                        .is_some_and(|p| p.item_kind1 != IK1_GOLD)
+                {
+                    self.queue.push((e.obj_id, it.item_id));
+                }
+            }
+        }
+        self.queue.remove(0)
+    }
+}
+
+/// The picker walks onto the drop `(ground, item)`; returns the member that got it.
+fn share(v: &mut [Member<'_>], picker: usize, (ground, item): (u32, u32), what: &str) -> usize {
+    let marks: Vec<usize> = v.iter().map(|m| m.a.log.len()).collect();
+    must(party::loot(&mut v[picker].a, ground));
+    settle(v);
+    let got: Vec<usize> = v
+        .iter()
+        .zip(&marks)
+        .enumerate()
+        .filter(|(_, (m, k))| {
+            let me = m.a.obj_id;
+            m.a.log[**k..].iter().any(|e| {
+                (e.obj_id == 0 || e.obj_id == me)
+                    && matches!(&e.msg, Msg::CreateItem(c) if c.item.as_ref().is_some_and(|i| i.item_id == item))
+            })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(
+        got.len(),
+        1,
+        "{what}: exactly one member gets the item, got {got:?}"
+    );
+    eprintln!("{what}: item {item} -> member {}", got[0]);
+    got[0]
+}
+
 #[test]
 fn item_share_modes() {
     let Some(server) = start_retail() else { return };
@@ -1010,111 +1196,211 @@ fn item_share_modes() {
             ("PtsPick", "/lv vagrant 1", JTYPE_BASE),
         ],
     );
-    let data = v[0].a.host().data();
     let picker = 2;
-    let mut seen: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
-    let mut queue: Vec<(u32, u32)> = Vec::new();
-    let mut kills = 0_u32;
-    // the next monster item lying in the field (kills until one lies: a Twinkle Stone drops at 10 % a kill; 300
-    // kills miss it with a chance of 0.9^300, under one in 10^13)
-    let mut next_item = |v: &mut Vec<Member<'_>>| -> (u32, u32) {
-        while queue.is_empty() {
-            assert!(kills < 300, "no monster item in {kills} kills");
-            let mark = v[picker].a.log.len();
-            kill(v, AIBATT, None);
-            kills += 1;
-            for e in &v[picker].a.log[mark..] {
-                if let Msg::SpawnItem(s) = &e.msg
-                    && seen.insert(e.obj_id)
-                    && let Some(it) = &s.item
-                    && data
-                        .items
-                        .get(it.item_id)
-                        .is_some_and(|p| p.item_kind1 != IK1_GOLD)
-                {
-                    queue.push((e.obj_id, it.item_id));
-                }
-            }
-        }
-        queue.remove(0)
-    };
-    // the picker walks onto it; who got it
-    let share = |v: &mut Vec<Member<'_>>, (ground, item): (u32, u32), what: &str| -> usize {
-        let marks: Vec<usize> = v.iter().map(|m| m.a.log.len()).collect();
-        must(party::loot(&mut v[picker].a, ground));
-        settle(v);
-        let got: Vec<usize> = v
-            .iter()
-            .zip(&marks)
-            .enumerate()
-            .filter(|(_, (m, k))| {
-                let me = m.a.obj_id;
-                m.a.log[**k..].iter().any(|e| {
-                    (e.obj_id == 0 || e.obj_id == me)
-                        && matches!(&e.msg, Msg::CreateItem(c) if c.item.as_ref().is_some_and(|i| i.item_id == item))
-                })
-            })
-            .map(|(i, _)| i)
-            .collect();
-        assert_eq!(
-            got.len(),
-            1,
-            "{what}: exactly one member gets the item, got {got:?}"
-        );
-        eprintln!("{what}: item {item} -> member {}", got[0]);
-        got[0]
-    };
+    let mut drops = Drops::default();
     let mut checks = 0_u32;
 
-    // the mode is the leader's to set, in any party (a normal party here)
-    ignored(
-        party::item_mode(&mut v[picker].a, 1),
-        "item mode by a member",
-    );
-    checks += 1;
-
-    // 0 (the default): the picker; the cursor moves to it
-    let it = next_item(&mut v);
-    assert_eq!(
-        share(&mut v, it, "mode 0"),
-        picker,
-        "mode 0 gives the picker"
-    );
-    checks += 1;
-
-    // 1, round robin over [leader, mate, picker] from the cursor (the picker): leader, mate, picker
+    // a new party: the finder mode, and the cursor at the leader. Nothing was picked up yet, so the first round robin
+    // over [leader, mate, picker] gives the mate (a cursor on nobody would give the leader)
+    all_see(&v, "a new party", |p| p.item_mode == 0);
     must(party::item_mode(&mut v[0].a, 1));
     settle(&mut v);
     all_see(&v, "item mode 1", |p| p.item_mode == 1);
-    for want in [0, 1, 2] {
-        let it = next_item(&mut v);
-        assert_eq!(
-            share(&mut v, it, "round robin"),
-            want,
-            "round robin: the member after the last receiver"
-        );
-    }
-    checks += 4;
-
-    // 2: the leader when it is within 32 m of the picker, else the picker
-    must(party::item_mode(&mut v[0].a, 2));
-    settle(&mut v);
-    let it = next_item(&mut v);
+    let it = drops.next(&mut v, picker);
     assert_eq!(
-        share(&mut v, it, "leader mode"),
-        0,
-        "leader mode gives the leader"
-    );
-    let it = next_item(&mut v);
-    must(gm::line(&mut v[0].a, FAR));
-    settle(&mut v);
-    assert_eq!(
-        share(&mut v, it, "leader mode, leader away"),
-        picker,
-        "leader mode with the leader out of range gives the picker"
+        share(&mut v, picker, it, "round robin, a new party"),
+        1,
+        "the first round robin of a new party goes to the member after the leader"
     );
     checks += 3;
 
-    eprintln!("item share: {checks} checks in {kills} kills");
+    // the mode is the leader's to set, in any party (a normal party here): a member's request changes nothing, the
+    // next item still goes round (the leader mode would give the leader)
+    ignored(
+        party::item_mode(&mut v[picker].a, 2),
+        "item mode by a member",
+    );
+    let it = drops.next(&mut v, picker);
+    assert_eq!(
+        share(&mut v, picker, it, "round robin after a member's request"),
+        picker,
+        "still round robin after a member asked for the leader mode"
+    );
+    // the pickup reads the members' copy of the party (`PartyLink`), so the party itself is read too
+    let mut probe = must(Actor::spawn(&server, "PtsProbe"));
+    let pv = stored(&mut v, &mut probe);
+    assert_eq!(
+        pv.item_mode, 1,
+        "the item mode after a member's request: {pv:?}"
+    );
+    checks += 3;
+
+    // 2: the leader; the cursor moves to it, so round robin goes on with the mate (a cursor left at the picker would
+    // give the leader)
+    must(party::item_mode(&mut v[0].a, 2));
+    settle(&mut v);
+    let it = drops.next(&mut v, picker);
+    assert_eq!(
+        share(&mut v, picker, it, "leader mode"),
+        0,
+        "leader mode gives the leader"
+    );
+    must(party::item_mode(&mut v[0].a, 1));
+    settle(&mut v);
+    let it = drops.next(&mut v, picker);
+    assert_eq!(
+        share(&mut v, picker, it, "round robin after leader mode"),
+        1,
+        "the cursor moved to the leader in leader mode"
+    );
+    checks += 2;
+
+    // 0: the picker; the cursor moves to it, so round robin wraps to the leader (a cursor left at the mate would give
+    // the picker)
+    must(party::item_mode(&mut v[0].a, 0));
+    settle(&mut v);
+    let it = drops.next(&mut v, picker);
+    assert_eq!(
+        share(&mut v, picker, it, "mode 0"),
+        picker,
+        "mode 0 gives the picker"
+    );
+    must(party::item_mode(&mut v[0].a, 1));
+    settle(&mut v);
+    let it = drops.next(&mut v, picker);
+    assert_eq!(
+        share(&mut v, picker, it, "round robin after mode 0"),
+        0,
+        "the cursor moved to the picker in mode 0, and round robin wraps"
+    );
+    checks += 2;
+
+    // 2 with the leader more than 32 m from the picker: the picker
+    must(party::item_mode(&mut v[0].a, 2));
+    settle(&mut v);
+    all_see(&v, "item mode 2", |p| p.item_mode == 2);
+    let it = drops.next(&mut v, picker);
+    must(gm::line(&mut v[0].a, FAR));
+    settle(&mut v);
+    assert_eq!(
+        share(&mut v, picker, it, "leader mode, leader away"),
+        picker,
+        "leader mode with the leader out of range gives the picker"
+    );
+    checks += 2;
+
+    eprintln!("item share: {checks} checks in {} kills", drops.kills);
     assert_eq!(checks, SHARE_CHECKS, "coverage moved");
+}
+
+/// The world member `m` is in now.
+fn world_of(m: &mut Member<'_>) -> u32 {
+    let me = m.a.obj_id;
+    must(m.a.inspect_object(me)).world
+}
+
+/// `/teleport`s member `m` to (`x`, `z`) of `world` and returns where it then stands.
+fn go(m: &mut Member<'_>, world: u32, (x, z): (u32, u32)) -> Vec3 {
+    must(gm::line(&mut m.a, &format!("/teleport {world} {x} {z}")));
+    must(m.a.wait_ticks(3));
+    let me = m.a.obj_id;
+    let d = must(m.a.inspect_object(me));
+    assert_eq!(d.world, world, "setup: {} in world {world}", m.a.name);
+    Vec3::new(d.x, d.y, d.z)
+}
+
+/// `IsValidArea` wants the same world: a member at the SAME coordinates in another world (so only the world tells them
+/// apart) gets no EXP and no item, and gets both back in the party's world.
+#[test]
+fn another_world_gets_no_share() {
+    let Some(server) = start_retail() else { return };
+    let mut v = party_of(
+        &server,
+        &[
+            ("PtwLead", "/lv vagrant 1", JTYPE_BASE),
+            ("PtwAway", "/lv vagrant 1", JTYPE_BASE),
+            ("PtwPick", "/lv vagrant 1", JTYPE_BASE),
+        ],
+    );
+    let (away, picker) = (1, 2);
+    let here: Vec<Vec3> = v.iter_mut().map(|m| go(m, MADRIGAL, SHARED_SPOT)).collect();
+    settle(&mut v);
+    must(party::item_mode(&mut v[0].a, 1));
+    settle(&mut v);
+    let mut drops = Drops::default();
+
+    // the item: the mate in a dungeon world, the party in Madrigal. Round robin from the leader (the new party's
+    // cursor) skips the mate
+    let away_at = |v: &mut Vec<Member<'_>>| {
+        let there = go(&mut v[away], OTHER_WORLD, SHARED_SPOT);
+        for p in &here {
+            assert!(
+                (*p - there).length() < 16.0,
+                "setup: {there:?} is within both ranges of {p:?} but for the world"
+            );
+        }
+        settle(v);
+    };
+    away_at(&mut v);
+    let it = drops.next(&mut v, picker);
+    assert_eq!(
+        share(&mut v, picker, it, "round robin, the mate in another world"),
+        picker,
+        "the item passes over the member in another world"
+    );
+    assert_eq!(
+        world_of(&mut v[away]),
+        OTHER_WORLD,
+        "the mate was still away"
+    );
+    // the control: back in Madrigal it is the mate's turn again after the leader's
+    go(&mut v[away], MADRIGAL, SHARED_SPOT);
+    settle(&mut v);
+    for want in [0, away] {
+        let it = drops.next(&mut v, picker);
+        assert_eq!(
+            share(&mut v, picker, it, "round robin, back together"),
+            want,
+            "round robin over all three again"
+        );
+    }
+
+    // the EXP: the control in one world, then the mate in the other world again: no `SetExperience` for it, and the
+    // other two split the kill as a party of two. At level 50 the shares stay far below the level's `nLimitExp`
+    // (63,915; at level 1 it is 16, and a split by two or by three would end at the same cap)
+    for m in v.iter_mut() {
+        must(gm::line(&mut m.a, "/lv Mercenary 50"));
+        m.jtype = JTYPE_EXPERT;
+    }
+    settle(&mut v);
+    let pv = party::view(&v[0].a);
+    let mut model = PartyModel {
+        advanced: false,
+        level: pv.level,
+        exp: pv.exp,
+        point: pv.point,
+    };
+    for (in_range, what) in [
+        (vec![true; 3], "one world"),
+        (vec![true, false, true], "the mate in another world"),
+    ] {
+        if !in_range[away] {
+            away_at(&mut v);
+        }
+        check_kill(
+            &mut v,
+            VOLT,
+            None,
+            by_level(VOLT, in_range.clone()),
+            &mut model,
+            &in_range,
+            what,
+        );
+        let want = if in_range[away] {
+            MADRIGAL
+        } else {
+            OTHER_WORLD
+        };
+        assert_eq!(world_of(&mut v[away]), want, "{what}: the mate's world");
+    }
 }
