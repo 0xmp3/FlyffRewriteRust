@@ -67,11 +67,10 @@
 //! Stand-ins, named: `/bq` + `/eq QUEST_CREGUILD`, `/gg`, `/ci`, `/lv` (a level 29), `/ok` (one-hit kills), `/goto`
 //! (`travel::to_player`, the exit portal), `Actor::skip` (the event's timers, the tick clock), `Actor::leave` (the logout).
 //! Not covered: more than one life (`PlayerLife` is 1, so "more lives left" at the time up cannot happen), how evenly the
-//! pairing draws, two equal tenders in the SAME second (upstream: the lower guild id; retail: the first; issue #128, B165), the state
-//! after a server restart, the dialogs and menus of the two managers (the client's), tickets, return scrolls, stalls
+//! pairing draws, the state after a server restart (only the order of the stored tenders is), the dialogs and menus of the two managers (the client's), tickets, return scrolls, stalls
 //! and the friend summon inside an arena, an event switched off while it runs, the GM commands.
 //!
-//! Breaks (`tools/breaks.py` sets `gc1_tender`, `gc1_match`, `gc1_pairs`): 126 / 126 red at their check.
+//! Breaks (`tools/breaks/sets/guild_combat_1to1.py`: `gc1_tender`, `gc1_match`, `gc1_pairs`): all red at their check.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor -E
 //! 'test(/^guild_combat_1to1::/)'`.
@@ -88,6 +87,7 @@ use common::siege::{
 };
 use flyff_common::GuildId;
 use flyff_game::admin::map::EntityKind;
+use flyff_game::social::gc1to1::Gc1to1Service;
 use flyff_proto::pb;
 use flyff_proto::pb::defined_text::Display;
 use flyff_proto::pb::guild_combat::Sub;
@@ -95,7 +95,7 @@ use flyff_proto::pb::server_msg::Msg;
 use ours_actor::systems::{
     combat, friends, gc1to1, guild, instance, items, mail, party, siege, stats, trade, travel,
 };
-use ours_actor::{Actor, Failure, Report};
+use ours_actor::{Actor, Failure, Host, Report};
 use ours_testkit::TestServer;
 
 /// `WI_WORLD_GUILDWAR1TO1_0` (`defineWorld.h`).
@@ -344,6 +344,22 @@ fn tenders(a: &mut Actor<'_>) -> Vec<(u32, i32)> {
         .tenders
         .iter()
         .map(|t| (t.guild.id, t.penya))
+        .collect()
+}
+
+/// The tenders in rank order as the next start would load them: upstream's own load over the stored rows.
+fn stored(server: &TestServer) -> Vec<(u32, i32)> {
+    let persist = Host::persist(server);
+    persist
+        .flush_blocking(std::time::Duration::from_secs(30))
+        .unwrap();
+    let load = persist
+        .read_blocking(flyff_db::repo::siege::load_gc1to1)
+        .unwrap();
+    Gc1to1Service::load(&load, &flyff_db::MetaCounters::default())
+        .tenders()
+        .iter()
+        .map(|t| (t.guild.0, t.penya))
         .collect()
 }
 
@@ -709,7 +725,7 @@ fn tenders_ranking_refunds_and_openings() {
     let more = "TID_GAME_GUILDCOMBAT1TO1_MORE_CURRENT_REQUEST";
     refused(rex, more, &[], |a| gc1to1::tender(a, base));
     refused(rex, lack, &[], |a| gc1to1::tender(a, over));
-    clock.refreeze(5);
+    // in the SAME second (the clock is frozen): the arrival decides, not the time or the guild id (#128)
     let line = text(
         rex,
         "TID_GAME_GUILDCOMBAT1TO1_MORETENDER",
@@ -724,6 +740,11 @@ fn tenders_ranking_refunds_and_openings() {
         view(ria),
         Some((big, 2, remain, vec![bg.0, rg.0])),
         "raised to the same amount: behind Bears; a member sees the guild's tender"
+    );
+    assert_eq!(
+        stored(&server),
+        vec![(bg.0, big), (rg.0, big)],
+        "the same order after a restart"
     );
     assert_eq!(
         view(&mut out),
@@ -764,8 +785,7 @@ fn tenders_ranking_refunds_and_openings() {
     paid(cal, &line, 1_000 + i64::from(back), gc1to1::cancel);
     assert_eq!(tenders(rex), vec![(rg.0, big)], "Bears out of the ranking");
     silent(cal, "a second cancel", gc1to1::cancel);
-    // a new tender after a cancel pays in full and goes behind the equal one
-    clock.refreeze(5);
+    // a new tender after a cancel pays in full and goes behind the equal one, in the same second too
     set_gold(cal, u64::try_from(big).unwrap());
     must(gc1to1::tender(cal, big));
     assert_eq!(gold(cal), 0);
