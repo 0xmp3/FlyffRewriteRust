@@ -4,16 +4,31 @@
 //! `HS_STR` counter mirrors the base STR: `SetHonorCount( nIdx, m_nStr )`, `_Common/Mover.cpp` ~11430) and
 //! `AddHonorListAck()` (the counters to the player). `OnHonorChangeReq` (`DPSrvr.cpp:10631`): a title `n` is taken
 //! only `if( pUser->GetHonorTitle(nChange) >= nNeed )`, then `AddHonorTitleChange` to everybody around; `-1` clears
-//! it. `honorList.txt` (read by this test): title 6, `HI_COUNT_CHECK HS_STR 253`. A level-120 Knight has 238 points:
-//! 237 into STR make 252 (refused), one more 253 (taken).
+//! it (`m_nHonor = -1`, told the same way), so a player who comes near later does not get the title either
+//! (`m_nHonor` in `CMover::Serialize`, `_Common/ObjSerializeOpt.cpp:184`). `honorList.txt` (read by this test): title 6,
+//! `HI_COUNT_CHECK HS_STR 253`. A level-120 Knight has 238 points: 237 into STR make 252 (refused), one more 253
+//! (taken).
 //!
 //! **Friends** (the messenger): a request (`AddFriendRequestReq`) reaches the target (`AddFriendRequestNtf`), its
 //! acceptance (`AddFriendReq`) makes both friends (`AddFriendNtf` to each); a friend who leaves is told offline to the
 //! other (`AddFriendLogout`) and online again on the re-join (`AddFriendJoin`).
 //!
-//! Not covered: collecting (a collector, a collecting region and a 105-pass round), chat blocking (retail V15 keeps
-//! the block list in the CLIENT, `__YS_CHATTING_BLOCKING_SYSTEM`), the counted titles (kills, items, PvP points),
-//! a friend's block state.
+//! Not covered (the "Later" points of #103 included):
+//! - collecting (a collector, a collecting region and a 105-pass round);
+//! - the counted titles (kills, items, PvP points), the STA / DEX / INT titles (rows 7-9), the job titles
+//!   (`HI_EARN_TITLE`);
+//! - a selected title dropped when its counter falls below the need (`Mover.cpp:11497`), the id bounds of
+//!   `OnHonorChangeReq` (`DPSrvr.cpp:10638`);
+//! - where `/lv knight 120` puts the stat points it gives (the test only uses them);
+//! - the friend request refusals (`DPSrvr.cpp:1494`: a duel, a guild war world, already friends, a target in attack
+//!   mode), which `friends.request` would read as "sent (unconfirmed)";
+//! - the friend request by name, the limit of 200 friends, cancelling a request, removing a friend, the friend list
+//!   after a re-login;
+//! - the state in an `AddFriendJoin` (the actor does not read it: a join told as offline would count as online), a
+//!   friend's block state;
+//! - chat blocking: the list is the client's (`__YS_CHATTING_BLOCKING_SYSTEM`), but retail relays a block through the
+//!   server to the blocked player (`DPSrvr.cpp:4969`); upstream's `BlockNtf` refusal of a friend request has no
+//!   retail equivalent.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^honor_friends::/)'`.
@@ -23,6 +38,7 @@
 use crate::common;
 
 use common::must;
+use flyff_proto::pb::server_msg::Msg;
 use ours_actor::Actor;
 use ours_actor::systems::{friends, gm, stats};
 
@@ -46,6 +62,14 @@ fn honor_row(id: u32) -> (i32, String, String) {
         .find(|c| c.len() > 3 && c[0] == id.to_string())
         .map(|c| (c[3].parse().unwrap(), c[1].to_owned(), c[2].to_owned()))
         .unwrap_or_else(|| panic!("no honorList row {id}"))
+}
+
+/// The title of `subject` as `viewer` was told it when it came into view (`SpawnPlayer`).
+fn title_at_sight(viewer: &Actor<'_>, subject: u32) -> Option<i32> {
+    viewer.log[0..].iter().find_map(|e| match &e.msg {
+        Msg::SpawnPlayer(s) if e.obj_id == subject => s.player.as_ref().map(|p| p.honor),
+        _ => None,
+    })
 }
 
 #[test]
@@ -89,12 +113,39 @@ fn the_str_title_by_its_counter() {
     must(friends::select_title(&mut a, 6));
     must(b.drain());
     assert!(
-        b.log[mb..].iter().any(|e| e.obj_id == me
-            && matches!(&e.msg, flyff_proto::pb::server_msg::Msg::HonorChangeAck(h) if h.id == 6)),
+        b.log[mb..]
+            .iter()
+            .any(|e| e.obj_id == me && matches!(&e.msg, Msg::HonorChangeAck(h) if h.id == 6)),
         "the player near by was not told the title"
     );
-    // -1 clears it
+    // the control for the clear below: a player who comes now sees the title
+    let mut early = must(Actor::spawn(&server, "HonorEarly"));
+    must(early.wait_ticks(5));
+    assert_eq!(
+        title_at_sight(&early, me),
+        Some(6),
+        "the title at first sight, while it is selected"
+    );
+    // -1 clears it: told to the player near by, and gone for a player who comes later
+    must(b.drain());
+    let mb = b.log.len();
     must(friends::select_title(&mut a, -1));
+    must(b.drain());
+    let told: Vec<i32> = b.log[mb..]
+        .iter()
+        .filter_map(|e| match &e.msg {
+            Msg::HonorChangeAck(h) if e.obj_id == me => Some(h.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(told, [-1], "the clear, as told to the player near by");
+    let mut late = must(Actor::spawn(&server, "HonorLate"));
+    must(late.wait_ticks(5));
+    assert_eq!(
+        title_at_sight(&late, me),
+        Some(-1),
+        "the title at first sight, after the clear"
+    );
     eprintln!(
         "STR {} -> title 6 (need {need}) taken at {need}, refused at {}",
         d.str,
