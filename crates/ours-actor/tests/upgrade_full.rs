@@ -43,13 +43,23 @@
 //!   items; `RemoveGem` with Moonstone takes the last gem; `EnchantWeapon` at +10 -> `TID_UPGRADE_MAXOVER` (the
 //!   Shining kept), else Shining used, a failure keeps the weapon under `SMELPROT3`.
 //!
+//! **Two deviations from retail, kept on purpose** (the maintainer, 2026-12-22, #116):
+//! - One protection or smelting scroll covers ONE attempt, in the normal and the ultimate refine. Retail's `HasBuff` still
+//!   sees a removed buff until the next buff pass, so quick attempts shared a scroll (an exploit).
+//! - A general weapon changed to an ultimate with `+N` gets `N - 5` gem slots (`trans_weapon`); retail's `CreateItem`
+//!   copies the item and gives none. Not tested here.
+//!
 //! Stand-ins, named: `/ci` (items), `/gg` (penya), `/ritem` (an item's element, element level and `+N`: the levels
 //! a long run of rolls would reach). `gameplay.upgrade_min_interval_ms` 0 (upstream's own pacing, PL-076; not
-//! retail) only in the test with the wire statistic. Not covered: the unprotected piercing failure (destroys),
-//! the unprotected ultimate failures, a SUCCESSFUL general -> unique change (2 %: only its failure branch is
-//! reached), the ultimate gem slots an ultimate refine past +5 opens, the accessory and collector refines, the
-//! safe element / piercing paths, the item-transy and level-down scrolls, `SMELPROT2`. The legacy refine's
-//! unprotected destruction is `tests/upgrade.rs`'s.
+//! retail) only in the tests with a wire statistic or quick attempts. The ultimate refine past +5 runs on certain odds (an
+//! overrides folder, [`CERTAIN`]): retail's 0.9 % and 0.7 % are checked as a table only.
+//!
+//! Not covered: the unprotected piercing failure (destroys), an unprotected failure of the general -> unique ->
+//! ultimate change, a SUCCESSFUL general -> unique change (2 %: only its failure branch is reached), the accessory
+//! and collector refines, the safe element / piercing paths, the item-transy and level-down scrolls, `SMELPROT2`,
+//! which blessing and awakening options a part can get, an awakening under protection; the +1 of the roll
+//! (`(p + 1) / 10000`) is below what the statistics can see. The legacy refine's unprotected destruction is
+//! `tests/upgrade.rs`'s.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^upgrade_full::/)'`.
@@ -1227,4 +1237,188 @@ fn blessing_and_ultimate() {
     ));
     assert!(has_text(&a, &r, "TID_UPGRADE_MAXOVER"), "{}", r.to_json());
     assert_eq!((ult_result(&r).0, used(&a, &r, SHINING)), (2, 0));
+}
+
+/// The odds of one more socket as the player's own request rolls them (`OnPiercingSize`, `GetSizeProb`): a suit's
+/// second socket (`tSuitProb[2]`) and a weapon's first (`tWeaponProb[1]`), protected, against the file.
+#[test]
+fn piercing_size_odds_of_the_request() {
+    let Some(server) =
+        common::start_with(&[("gameplay.upgrade_min_interval_ms", toml::Value::Integer(0))])
+    else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgPierce");
+    upgrade::set_pace(&mut a, 1);
+    // 600 tries a kind: 4.5 sd around 0.5001 is 0.092; the other kind's table is 0.25 or more off, a 2000-point shift 0.2
+    const N: u32 = 600;
+    const PROT: &str = "II_SYS_SYS_SCR_PIEPROT";
+    ci(&mut a, SUIT, 1);
+    ci(&mut a, GENERAL, 1);
+    ci(&mut a, MOON, 2 * N);
+    ci(&mut a, PROT, 2 * N);
+    must(gm::line(&mut a, "/gg 200000000"));
+    let l = lua();
+    for (name, from, p, other) in [
+        (SUIT, 1, l.suit[1], l.weapon[1]),
+        (GENERAL, 0, l.weapon[0], l.suit[0]),
+    ] {
+        assert!((p - other).abs() >= 2_000, "setup: the tables differ");
+        let w = obj(&a, name);
+        let sockets = |a: &mut Actor<'_>| {
+            let e = elem(a, name).expect("a protected failure keeps the item");
+            e.piercing.unwrap_or_default().card_item_ids.len()
+        };
+        must(gm::line(&mut a, &format!("/pier {w} {from}")));
+        assert_eq!(sockets(&mut a), from, "/pier {name}");
+        let mut wins = 0_u32;
+        for i in 0..N {
+            let (moon, prot) = (obj(&a, MOON), obj(&a, PROT));
+            let r = must(upgrade::piercing_size(&mut a, w, moon, Some(prot)));
+            if has_text(&a, &r, "TID_MMI_PIERCINGSUCCESS") {
+                wins += 1;
+                assert_eq!(sockets(&mut a), from + 1, "{name} attempt {i}");
+                must(gm::line(&mut a, &format!("/pier {w} {from}")));
+            } else {
+                assert!(has_text(&a, &r, "TID_MMI_PIERCINGFAIL"), "{}", r.to_json());
+            }
+        }
+        assert_eq!(sockets(&mut a), from, "{name}: a failure adds no socket");
+        let chance = f64::from(p + 1) / 10_000.0;
+        let got = f64::from(wins) / f64::from(N);
+        let sd = (chance * (1.0 - chance) / f64::from(N)).sqrt();
+        eprintln!("{name} from {from}: {got:.4}, retail {chance:.4} (sd {sd:.4})");
+        assert!(
+            (got - chance).abs() < 4.5 * sd,
+            "{name}: {wins} of {N} = {got:.4}, retail {chance:.4}"
+        );
+    }
+    assert_eq!((count(&a, MOON), count(&a, PROT)), (0, 0), "all used");
+}
+
+/// Outcomes without chance for [`start_certain`], `(file, retail's text, ours)`: the ultimate refine always fails at +0 and
+/// always succeeds at +5 and +6; the normal refine at +9 has 0 left (it still succeeds once in 10,000: `xRandom( 10000 ) >
+/// 0` fails).
+const CERTAIN: &[(&str, &str, &str)] = &[
+    ("Ultimate_UltimateWeapon.txt", "\t1\t111000", "\t1\t0"),
+    ("Ultimate_UltimateWeapon.txt", "\t6\t  9000", "\t6\t1000000"),
+    ("Ultimate_UltimateWeapon.txt", "\t7\t  7000", "\t7\t1000000"),
+    ("ItemUpgrade.lua", "1000, 500, 200 }", "1000, 500, 0 }"),
+];
+
+/// A server on retail's data with [`CERTAIN`] in an overrides folder and no pause between upgrades.
+fn start_certain() -> Option<ours_testkit::TestServer> {
+    // no game data: skip (or fail) before reading any Resource file
+    ours_testkit::needs_resource_vs19()?;
+    let dir = std::env::temp_dir().join(format!("ours-upgrade-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = PathBuf::from(std::env::var("FLYFF_RESOURCE_VS19").unwrap());
+    let mut files: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    for (file, a, b) in CERTAIN {
+        let text = files
+            .entry(file)
+            .or_insert_with(|| std::fs::read(from.join(file)).unwrap());
+        // bytes, not text: the comments are EUC-KR
+        let at: Vec<usize> = (0..text.len())
+            .filter(|&i| text[i..].starts_with(a.as_bytes()))
+            .collect();
+        assert_eq!(at.len(), 1, "{file}: {a:?} once");
+        text.splice(at[0]..at[0] + a.len(), b.bytes());
+    }
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let path = dir.display().to_string().replace('\\', "/");
+    common::start_with(&[
+        ("paths.overrides_dir", toml::Value::String(path)),
+        ("gameplay.upgrade_min_interval_ms", toml::Value::Integer(0)),
+    ])
+}
+
+/// The ultimate refine itself (`EnchantWeapon`): +5 -> +6 -> +7 open one gem slot each, a failure without `SMELPROT3`
+/// destroys the weapon.
+#[test]
+fn ultimate_refine_opens_slots_and_destroys() {
+    let Some(server) = start_certain() else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgSlots");
+    upgrade::set_pace(&mut a, 1);
+    ci(&mut a, ULTIMATE, 1);
+    ci(&mut a, SHINING, 3);
+    let w = obj(&a, ULTIMATE);
+    let slots = |a: &mut Actor<'_>| {
+        let e = elem(a, ULTIMATE).expect("the ultimate");
+        e.piercing.unwrap_or_default().ultimate_gem_ids
+    };
+    let enchant = |a: &mut Actor<'_>| {
+        let shining = obj(a, SHINING);
+        let r = must(upgrade::ultimate(
+            a,
+            upgrade::UltimateOp::EnchantWeapon(w, shining),
+        ));
+        assert_eq!(used(a, &r, SHINING), -1, "{}", r.to_json());
+        ult_result(&r).0
+    };
+    ritem(&mut a, w, 0, 0, 5);
+    assert_eq!(slots(&mut a), Vec::<u32>::new(), "no slot at +5");
+    for (ao, open) in [(6, vec![0]), (7, vec![0, 0])] {
+        assert_eq!(enchant(&mut a), 0, "to +{ao}: ULTIMATE_SUCCESS");
+        assert_eq!(upgrade::level(&a, w), ao);
+        assert_eq!(slots(&mut a), open, "gem slots at +{ao}");
+    }
+    ritem(&mut a, w, 0, 0, 0);
+    assert_eq!(enchant(&mut a), 1, "ULTIMATE_FAILED");
+    assert_eq!(count(&a, ULTIMATE), 0, "an unprotected failure destroys");
+}
+
+/// One protection scroll covers one attempt (#116), also when the next one comes before the buff pass that clears the used
+/// buff: the first failure keeps the weapon, the second destroys it. The normal and the ultimate refine.
+#[test]
+fn one_scroll_covers_one_quick_attempt() {
+    let Some(server) = start_certain() else {
+        return;
+    };
+    let mut a = spawn(&server, "UpgQuick");
+    upgrade::set_pace(&mut a, 1);
+    for (weapon, ao, material, scroll) in [
+        (GENERAL, 9, ORI, "II_SYS_SYS_SCR_SMELPROT"),
+        (ULTIMATE, 0, SHINING, "II_SYS_SYS_SCR_SMELPROT3"),
+    ] {
+        let id = must(a.define(scroll));
+        // the pass comes every 16 ticks, a second attempt some 5 ticks after the first: a round with the pass in between
+        // proves nothing, all five of them is under 1 in 300
+        for round in 0..5 {
+            ci(&mut a, weapon, 1);
+            ci(&mut a, material, 2);
+            ci(&mut a, scroll, 1);
+            let w = obj(&a, weapon);
+            ritem(&mut a, w, 0, 0, ao);
+            let s = obj(&a, scroll);
+            must(items::use_item(&mut a, s));
+            assert!(buffs(&mut a).contains(&id), "setup: {scroll} on");
+            let mut attempt = |a: &mut Actor<'_>| {
+                let m = obj(a, material);
+                let r = if weapon == ULTIMATE {
+                    must(upgrade::ultimate(
+                        a,
+                        upgrade::UltimateOp::EnchantWeapon(w, m),
+                    ))
+                } else {
+                    must(upgrade::enchant(a, w, m))
+                };
+                assert!(has_text(a, &r, "TID_UPGRADE_FAIL"), "{}", r.to_json());
+            };
+            let first = a.now();
+            attempt(&mut a);
+            assert_eq!(count(&a, weapon), 1, "{weapon}: the first is protected");
+            attempt(&mut a);
+            assert!(a.now() - first < 16, "setup: a quick second attempt");
+            assert_eq!(
+                count(&a, weapon),
+                0,
+                "{weapon} round {round}: the second is not protected"
+            );
+        }
+    }
 }
