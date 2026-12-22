@@ -33,6 +33,7 @@ mod items;
 mod job_chains;
 mod live_ready;
 mod lord;
+mod many_players;
 mod monster_sweep;
 mod movement;
 mod npc_sweep;
