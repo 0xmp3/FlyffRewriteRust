@@ -11,6 +11,7 @@ mod common;
 mod actor_core;
 mod buff_rules;
 mod campus;
+mod collecting;
 mod combat;
 mod couples;
 mod death_revival;

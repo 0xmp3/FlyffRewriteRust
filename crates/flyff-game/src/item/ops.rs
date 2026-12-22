@@ -263,7 +263,7 @@ pub mod core {
     use super::*;
 
     /// `CMover::CreateItem` (Plan/19 §4.1, exact order): an item without a prop is `NoProp`; an unset
-    /// endurance (-1) becomes the prop's; collectors get a full battery; the container places it
+    /// endurance (-1) becomes the prop's; a new collector's battery is empty (ours, B173); the container places it
     /// (`LackSpace` when it does not fit - the **caller** decides the feedback); on success the owner gets
     /// `CreateItem` and the audit line is queued. The item's serial is kept when set, else assigned.
     pub fn create_item(
@@ -284,7 +284,13 @@ pub mod core {
         if (item.item_id == II_GEN_TOO_COL_NORMAL || item.item_id == II_GEN_TOO_COL_EVENT)
             && item.collector_battery.is_none()
         {
-            item.collector_battery = Some(prop.endurance.min(MAX_COLLECTOR_BATTERY));
+            // ours: retail copies `dwEndurance` here too (`Mover.cpp:2296`); a collector's is `=` (-1), which the
+            // first pass takes to 0 and stops: an empty battery (B173)
+            item.collector_battery = Some(if prop.endurance == u32::MAX {
+                0
+            } else {
+                prop.endurance.min(MAX_COLLECTOR_BATTERY)
+            });
         }
         let Some(p) = m.player_mut() else {
             return Err(ItemError::NotFound);
