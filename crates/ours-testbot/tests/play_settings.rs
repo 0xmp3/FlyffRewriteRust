@@ -50,6 +50,20 @@ fn put(addr: SocketAddr, body: Value) -> (u16, Value) {
     .unwrap()
 }
 
+/// The test kit's own helper (B172): on a busy PC a request can reach the server after `stepping`'s ticks are used up.
+/// Here it is sent late on purpose; it must still be answered, not end in the route's 503 after 5 s.
+#[test]
+fn a_request_sent_after_the_ticks_are_used_up_is_answered() {
+    let (s, _r) = server(None, &[]);
+    let addr = s.addr();
+    let (status, doc) = s.stepping(10, || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        get_json(addr, "/admin/api/config").unwrap()
+    });
+    assert_eq!(status, 200, "{doc}");
+    assert_eq!(s.shutdown(), 0);
+}
+
 #[test]
 fn without_settings_the_server_is_upstream_as_is() {
     let (s, _r) = server(None, &[]);

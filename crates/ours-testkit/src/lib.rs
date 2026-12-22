@@ -429,18 +429,24 @@ impl TestServer {
         self.handle().ours_skip_ticks(ticks)
     }
 
-    /// Runs `f` on its own thread and steps one tick every millisecond until it returns (at most `max_ticks`
-    /// ticks; after that it waits without stepping). For calls that wait on the game thread, which answers only
-    /// during a tick on the manual clock: most admin API routes (`/admin/api/config` asks for the live rates).
+    /// Runs `f` on its own thread and steps one tick every millisecond until it returns. For calls that wait on the
+    /// game thread, which answers only during a tick on the manual clock: most admin API routes (`/admin/api/config`
+    /// asks for the live rates).
+    ///
+    /// It gives up (waits without stepping) only when `max_ticks` ticks AND 60 s of real time are both used up. Ticks
+    /// alone are no limit: without game data 600 of them last under 1 s, and on a busy PC the request can reach the
+    /// server later than that (B172).
     pub fn stepping<T: Send>(&self, max_ticks: u32, f: impl FnOnce() -> T + Send) -> T {
+        const TIME_LIMIT: Duration = Duration::from_secs(60);
         std::thread::scope(|scope| {
             let job = scope.spawn(f);
+            let started = Instant::now();
             let mut ticks = 0;
-            while !job.is_finished() && ticks < max_ticks {
+            while !job.is_finished() && (ticks < max_ticks || started.elapsed() < TIME_LIMIT) {
                 if self.step(1).is_err() {
                     break;
                 }
-                ticks += 1;
+                ticks = ticks.saturating_add(1);
                 std::thread::sleep(Duration::from_millis(1));
             }
             match job.join() {
