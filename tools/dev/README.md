@@ -165,10 +165,11 @@ gone (the one its `.last-run` names) and unused for 7 days goes at the driver's 
 the drive has under 50 GB free, and `python -I tools/breaks/breaks.py --clean` by hand; a live slot's target is never
 removed.
 
-**Don't build in the slot while the driver runs** (no `cargo check`, clippy or tests there): the guards are in the
-slot's files then. The driver puts the files' old mtimes back after a run, so a build from that window would be
-trusted afterwards; it notices a build in the slot's `target\` since the run started, keeps new mtimes instead
-(the next build recompiles) and says so, but the build made meanwhile still tested guarded code.
+**Don't build in the slot while the driver builds** (no `cargo check`, clippy or tests there until it prints `[build]
+done`): the guards are in the slot's files then. It puts the files and their old mtimes back right after its build, so a
+build from that window would be trusted afterwards; it notices a build in the slot's `target\` since it started, keeps
+new mtimes instead (the next build recompiles) and says so, but the build made meanwhile still tested guarded code.
+Until the run's `SUMMARY`, don't switch the slot's branch or edit `content/`: the tests read it.
 
 ## Not covered
 

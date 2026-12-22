@@ -1,10 +1,7 @@
-"""Break driver: python -I tools/breaks/breaks.py <set> [names...] [--rebuild | --plan | --show | --check].
+"""Break driver: python -I tools/breaks/breaks.py <set or test file>... [break names...] [options], or --all.
 
-The sets live in sets/<test file>.py; the driver is breaks_fast.py (issue #21): all of a set's breaks behind
-runtime guards (OURS_BREAK), ONE build, the tests in parallel (BREAKS_JOBS, default 4); const / static /
-non-Rust breaks and guards that do not compile fall back to one rebuild each. --rebuild = the old way for the
-whole set. It builds in its own incremental target outside the checkout (issue #77; --clean removes those of
-free slots) and prints TIMES per run. --list names the sets. See README.md.
+One build for everything chosen, then every break as its own run of the built tests, as many at once as the machine
+has room for. The sets live in sets/<test file>.py, the engine is breaks_fast.py, how to use it README.md.
 """
 import os, runpy, sys
 
@@ -38,4 +35,4 @@ if __name__ == "__main__":
         sys.exit(0)
     import breaks_fast
 
-    breaks_fast.main(SETS, ROOT, sys.argv[1:])
+    sys.exit(breaks_fast.main(SETS, ROOT, sys.argv[1:]))

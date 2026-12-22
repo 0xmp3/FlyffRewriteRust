@@ -4,9 +4,9 @@ from paths import ROOT, G, R
 SETS = {
     # item 13, guilds and the guild house (guilds.rs)
     "guild_life": ("guilds", "create_invite_ranks_leave", [
-        ("party of two creates", ROOT + "content/npc/masa_helena.lua",
-         "d:GetPartyNum() >= 3 and d:IsPartyGuild() == 0 then\n        d:Say(864)",
-         "d:GetPartyNum() >= 2 and d:IsPartyGuild() == 0 then\n        d:Say(864)"),
+        # the rule is Helena's (content/npc/masa_helena.lua, GetPartyNum() >= 3): the break lets her count two as three
+        ("party of two creates", G + "npc/social.rs",
+         "map_or(0, |p| i64::from(p.size))", "map_or(0, |p| i64::from(p.size) + i64::from(p.size == 2))"),
         ("members found as captains", G + "social/guild/create.rs", "            GuildRank::Rookie\n",
          "            GuildRank::Captain\n"),
         ("rookies may invite from the start", ROOT + "crates/flyff-db/src/model/guild.rs",
@@ -66,8 +66,9 @@ SETS = {
          "    if !svc.social.guild.has_power(me.c, GuildPower::ITEM) {", "    if false {"),
         ("rookie takes penya", G + "social/guild/bank/handlers.rs",
          "    if !svc.social.guild.has_power(me.c, GuildPower::PENYA) {", "    if false {"),
-        ("guild rate 200 (VS22)", ROOT + "crates/flyff-common/src/config/tables.rs",
-         "        guild_rate: u32 = 1;", "        guild_rate: u32 = 200;"),
+        # the default itself sits in a table (config/tables.rs `guild_rate`), outside any function: broken where it is read
+        ("guild rate 200 (VS22)", ROOT + "crates/flyff-data/src/options.rs",
+         "guild_exp_divisor: rules.gameplay.guild_rate,", "guild_exp_divisor: rules.gameplay.guild_rate * 200,"),
         ("contribution kept on a take", G + "social/guild/bank/handlers.rs",
          "            mm.give_gold = mm.give_gold.saturating_sub(n);", "            mm.give_gold = mm.give_gold.saturating_sub(0);"),
     ]),
