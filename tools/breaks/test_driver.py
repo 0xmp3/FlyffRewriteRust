@@ -63,8 +63,9 @@ class Consts(unittest.TestCase):
         self.assertEqual(text.count("\n"), src.count("\n"))
 
     def test_a_use_in_another_constant_is_refused(self):
-        files = {self.c.path: "pub const MAX: i32 = 5;\n", "/r/crates/flyff-game/src/m/x.rs": "const D: i32 = MAX * 2;\n"}
-        self.assertIn("another constant", consts.find_uses(self.c, files))
+        for use in ("const D: i32 = MAX * 2;\n", "pub(crate) static D: [u8; MAX] = [0; 5];\n", "const D: [u8; super::MAX] = X;\n"):
+            files = {self.c.path: "pub const MAX: i32 = 5;\n", "/r/crates/flyff-game/src/m/x.rs": use}
+            self.assertIn("another constant", consts.find_uses(self.c, files), use)
 
 
     def two(self, text):

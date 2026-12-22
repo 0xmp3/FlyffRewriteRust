@@ -166,8 +166,8 @@ def find_uses(c, files):
         hit = False
         for m in TOKEN.finditer(src):
             if m["const"]:
-                value = m["const"].split("=", 1)[-1]
-                for u in TOKEN.finditer(value):
+                rest = m["const"].split(":", 1)[-1]  # its type (`[u8; MAX]`) and its value
+                for u in TOKEN.finditer(rest):
                     if c.is_use(path, src, u) is not False:
                         return f"used in another constant ({os.path.basename(path)})"
                 continue

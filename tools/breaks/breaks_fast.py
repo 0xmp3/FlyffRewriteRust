@@ -479,6 +479,8 @@ def shared_build(root, breaks):
                 if not exe:
                     raise SystemExit("[build] the checkout does not build without any break:\n  "
                                      + "\n  ".join(m for _, _, m in errs[:4]))
+                BUILD_TIMES.append(time.time() - t0)
+                print(f"[build] done in {BUILD_TIMES[-1]:.0f} s (no break in it: each gets its own build later)", flush=True)
                 return keep_program(root, exe)
             roots = set()
             for path, (text, _) in texts.items():
