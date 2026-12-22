@@ -79,6 +79,8 @@ pub struct Want {
     pub bold: bool,
     /// The ground it hunts on now: the place it takes up there is its own.
     pub at: Option<usize>,
+    /// Grounds to leave out, by index: those it found no way to, for example. Else it would get the same one again.
+    pub skip: Vec<usize>,
 }
 
 /// Who hunts where.
@@ -125,7 +127,9 @@ fn add(counts: &mut Vec<u32>, i: usize) {
 
 impl Grounds {
     /// Builds the grounds of every loaded world. Left out: bosses, guards, flying monsters, monsters that cannot be
-    /// killed, collectors' prey, lone quest monsters, spawns in a town or at a portal, and grounds nobody can walk to.
+    /// killed, collectors' prey, lone quest monsters, spawns in a town or at a portal, and grounds without a spot that a
+    /// walker can come to from the ground around it. (Whether there is a way from a town is only known once
+    /// [`Maps::route`] was asked: a ground on an island is in the list.)
     pub fn build(data: &GameData, maps: &Maps, rates: SpawnRates) -> Self {
         let borders = Continents::from_registry(&data.worlds);
         let mut list = Vec::new();
@@ -176,7 +180,8 @@ impl Grounds {
             .zip(&self.continents)
             .enumerate()
             .filter(|(i, (g, c))| {
-                g.area.world == want.from.world
+                !want.skip.contains(i)
+                    && g.area.world == want.from.world
                     && **c == here
                     && want.takes.contains(&g.level)
                     && (want.bold || !g.aggressive || g.level <= want.level)

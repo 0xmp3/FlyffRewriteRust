@@ -395,6 +395,7 @@ fn a_bot_gets_a_ground_with_room_for_its_level() {
         takes: level.saturating_sub(2)..=level + 1,
         bold: false,
         at: None,
+        skip: Vec::new(),
     };
     let level_of = |i: usize| grounds.get(i).expect("a ground").level;
 
@@ -435,6 +436,17 @@ fn a_bot_gets_a_ground_with_room_for_its_level() {
         }
     }
     assert_eq!(grounds.pick(&want(3), &full), None, "everything is full");
+
+    // no way there: never the same ground again, down to none
+    let mut on = want(3);
+    let mut tried = Vec::new();
+    while let Some(i) = grounds.pick(&on, &nobody) {
+        assert!(!tried.contains(&i), "ground {i} again after {tried:?}");
+        tried.push(i);
+        on.skip.push(i);
+    }
+    // all of its levels, 1 to 4: 19 + 9 + 2 + 1 in Flaris
+    assert_eq!((tried[0], tried.len()), (first, 31));
 
     // a real player takes the room of two bots
     let there = grounds.get(first).expect("a ground").entry;
@@ -539,11 +551,13 @@ fn a_route_leads_around_a_fence() {
                     .unwrap_or_else(|why| panic!("{goal:?} from {from:?}: {why}: {legs:?}"));
                 around += 1;
             }
-            // some of the 16 are inside a house
-            Err(why) => println!("{goal:?}: {why:?}"),
+            // some of the 16 are inside a house; no other answer will do
+            Err(why) => assert_eq!(why, NoRoute::Closed, "{goal:?}"),
         }
     }
     println!("{blocked} of 16 blocked, {around} walked around");
+    assert!(blocked >= 12, "only {blocked} blocked: nothing was checked");
+    assert!(around >= 11, "only {around} of {blocked} walked around");
     // right behind the wall, less than a step of the grid away
     put(&mut a, LODESTAR.0, LODESTAR.1);
     assert!(movement::walk_to(&mut a, 6996.0, 3356.0).is_err());

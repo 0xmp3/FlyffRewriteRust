@@ -10,7 +10,7 @@
 //! A long way round takes a while to find. [`Maps::route`] does it in one go; whoever must not stop for it uses
 //! [`Maps::search`] and looks at a few cells a tick.
 //!
-//! Portals count as closed ground: whoever steps into one is in another world.
+//! Portals count as closed ground: whoever steps into one is somewhere else, mostly in another world.
 //!
 //! What it does not know: doors and other controls (they are the running world's, not the map's), and two floors above
 //! each other in one search: a cell has the height it was first reached at.
@@ -61,7 +61,8 @@ pub enum NoRoute {
     /// There is no way: the goal, or the start, is closed off. (Now and then a spot right against a wall counts as closed
     /// although a walker could squeeze in from one side.)
     Closed,
-    /// None found within the search's limit: too far, or too winding.
+    /// None found within the search's limit: too far, or too winding. (The slim second try is then not made: it would
+    /// take as long again.)
     GaveUp,
 }
 
@@ -153,7 +154,7 @@ impl Maps {
     }
 }
 
-/// The portals of a folder's world: regions that lead to another world.
+/// The portals of a folder's world: regions that take a player elsewhere, mostly to another world.
 pub(super) fn portals_of(
     folder: &WorldFolderData,
     world: WorldId,
@@ -394,7 +395,8 @@ struct Grid {
 }
 
 impl Search {
-    /// Looks at up to `cells` more cells (100 take about 2 ms). `None`: no answer yet, go on. After the answer
+    /// Looks at up to `cells` more cells. 100 take about 2 ms, but the call that finds the goal also straightens the
+    /// legs, up to 25 ms on a long way. `None`: no answer yet, go on. After the answer
     /// the search is over: a further call may start it again.
     pub fn go_on(&mut self, cells: usize) -> Option<Result<Vec<Place>, NoRoute>> {
         let Some(mut grid) = self.grid.take() else {
