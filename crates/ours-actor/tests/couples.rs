@@ -18,13 +18,28 @@
 //!   without a couple buff applies the buffs of the level (`ActiveCoupleBuff`: `couple.inc` `SkillLevel`, item
 //!   `SkillKind + level - 1`); a partner offline removes them.
 //! - **Levels** (`couple.inc` `Level`: the total EXP of each level; the database mails `Item` of the new level to
-//!   each member of the item's sex, `PostItem`: count, flags, keep time).
+//!   each member of the item's sex, `PostItem` (`databaseserver/couplehelper.cpp:239`): count, flags, and the keep
+//!   time `time_null() + nLife * 60`, 0 without a `nLife`).
 //! - **Decouple** (`:195`): not a couple -> `E05`; else both get `DecoupleResult`.
 //!
 //! The server: `gameplay.couple_rate` = 1 (retail's levels; upstream's default 200 is the VS22 repack's
 //! `__COUPLE_RATE`, B104), named here as the one setting. Stand-ins, named: `/ClearPropose` (retail's text command,
 //! forgets the cooldowns), `/NextCoupleLevel` (adds the EXP to the next level).
-//! Not covered: the honor titles, a proposal to an offline player in another world, the proposal kept after accept.
+//! Decided (the maintainer, 2026-12-22, #100): a lapsed cooldown ends at once, as upstream has it. Retail keeps it
+//! until the database's once-a-minute sweep (`databaseserver/couplehelper.cpp:261`), a proposal in that window gets `M00`.
+//!
+//! Not covered: the honor titles, a proposal to an offline player in another world, the proposal kept after accept; and
+//! from issue #100:
+//! - the level mails' title, text and sender; the couple buffs' effects and durations (item ids only); the buff sets of
+//!   the levels between the rows (7-10, 12-15, 17-20 keep the row before) and level 16's own row;
+//! - `gay_and_lesbian` and `no_couple_cd` are not set here: their defaults (false) are retail's;
+//! - accept refused because the proposer (`E06`) or the accepter (`E01`) got coupled meanwhile, the proposal staying; a
+//!   newer proposal replacing an older one;
+//! - the cooldown before `E06` in the order of the checks, not started by an `E01` / `E06` refusal, its end after 24 h
+//!   and the difference decided above;
+//! - level 21: the natural +1 stops, the EXP stays 129,600; no couple EXP while the partner is offline; decoupling with
+//!   the partner offline; a new couple of the same two starting at level 1 with 0 EXP;
+//! - a level reached by the natural +1 (`/NextCoupleLevel` stands in: 2,880 points to level 2).
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^couples::/)'`.
@@ -181,6 +196,15 @@ fn got(a: &Actor<'_>, mark: usize, tid: u32, arg: Option<&str>) -> bool {
     texts(a, mark)
         .iter()
         .any(|(t, args)| *t == tid && arg.is_none_or(|x| args.iter().any(|s| s.contains(x))))
+}
+
+/// The tick of `a`'s join (its `SpawnSelf`).
+fn joined(a: &Actor<'_>) -> u64 {
+    a.log
+        .iter()
+        .find(|e| matches!(e.msg, Msg::SpawnSelf(_)))
+        .expect("SpawnSelf")
+        .tick
 }
 
 /// Sends one request of `a` and lets every actor take what came.
@@ -530,7 +554,8 @@ fn propose_accept_levels_and_decouple() {
     );
     let want = set_of(top);
 
-    // 8. the level rewards (levels 2..21) by mail: rows of the member's sex or both, with count and flags
+    // 8. the level rewards (levels 2..21) by mail: rows of the member's sex or both, with count, flags and the
+    //    keep time in minutes (levels 17-21 have one)
     let mut sexed = 0;
     for (who, a) in [("Romeo", &mut romeo), ("Juliet", &mut juliet)] {
         let m = a.log.len();
@@ -538,14 +563,30 @@ fn propose_accept_levels_and_decouple() {
             pb::QueryMailBoxReq {},
         )));
         must(a.wait_ticks(5));
-        let mut got: Vec<(u32, u32, u32)> = a.log[m..]
+        let mut got: Vec<(u32, u32, u32, u32)> = a.log[m..]
             .iter()
             .filter_map(|e| match &e.msg {
                 Msg::QueryMailBoxNtf(n) => Some(n.mails.clone()),
                 _ => None,
             })
             .flatten()
-            .filter_map(|mail| mail.item.map(|it| (it.item_id, it.num as u32, it.flag)))
+            .filter_map(|mail| {
+                let created = mail.created_at;
+                mail.item.map(|it| {
+                    // `PostItem` reads the clock for the mail first, then for the item: the same second or the next
+                    let kept = match it.keep_time_at {
+                        0 => 0,
+                        at => at - created,
+                    };
+                    assert!(
+                        kept >= 0 && kept % 60 <= 1,
+                        "{who}: item {} kept {kept} s, not whole minutes",
+                        it.item_id
+                    );
+                    let life = u32::try_from(kept / 60).unwrap();
+                    (it.item_id, it.num as u32, it.flag, life)
+                })
+            })
             .collect();
         got.sort_unstable();
         let rows: Vec<_> = inc
@@ -555,13 +596,20 @@ fn propose_accept_levels_and_decouple() {
             .flat_map(|(_, rows)| rows.clone())
             .collect();
         sexed += rows.iter().filter(|r| r.1 != 2).count();
-        let mut want: Vec<(u32, u32, u32)> = rows
+        let mut want: Vec<(u32, u32, u32, u32)> = rows
             .iter()
             .filter(|r| r.1 == 2 || (r.1 == 0) == (who == "Romeo"))
-            .map(|r| (a.define(&r.0).unwrap(), r.4, r.2))
+            .map(|r| (a.define(&r.0).unwrap(), r.4, r.2, r.3))
             .collect();
         want.sort_unstable();
-        assert_eq!(got, want, "{who}'s couple-level mails (item, count, flags)");
+        assert!(
+            want.iter().any(|r| r.3 == 0) && want.iter().any(|r| r.3 > 0),
+            "couple.inc has items with and without a keep time: {want:?}"
+        );
+        assert_eq!(
+            got, want,
+            "{who}'s couple-level mails (item, count, flags, keep minutes)"
+        );
         checks += 1;
     }
     assert!(
@@ -620,4 +668,71 @@ fn propose_accept_levels_and_decouple() {
     );
     checks += 3;
     assert_eq!(checks, 53, "checks made");
+}
+
+/// Which member asks for the couple's EXP (`User.cpp:3771`: `m_idPlayer > pPartner->m_idPlayer`). Each member counts
+/// its own passes from its join (`m_cbProcessCouple`, 0 in the constructor), so the tick of a +1 names the member that
+/// asked: it comes in that member's 61st, 122nd ... pass. Here the higher id is Romeo; Juliet, the lower one, proposes
+/// and joins again later, so a rule by who proposed or who joined last would name her.
+#[test]
+fn the_higher_id_asks_for_the_exp() {
+    let Some(server) = common::start_with(&[("gameplay.couple_rate", toml::Value::Integer(1))])
+    else {
+        return;
+    };
+    let mut juliet = must(Actor::spawn_as(&server, "Juliet", 1));
+    let mut romeo = must(Actor::spawn(&server, "Romeo"));
+    assert!(
+        romeo.character.0 > juliet.character.0,
+        "setup: Romeo has the higher id"
+    );
+    send(&mut juliet, propose("Romeo"), &mut [&mut romeo]);
+    let m = send(
+        &mut romeo,
+        pb::client_envelope::Msg::CoupleReq(pb::CoupleReq {}),
+        &mut [&mut juliet],
+    );
+    assert!(
+        romeo.log[m..]
+            .iter()
+            .any(|e| matches!(e.msg, Msg::CoupleResult(_))),
+        "setup: a couple"
+    );
+
+    // Juliet's count starts again half a period after Romeo's
+    must(juliet.leave());
+    let half = joined(&romeo) + u64::from(TICK_PASSES) / 2;
+    must(romeo.wait_ticks(u32::try_from(half.saturating_sub(romeo.now())).unwrap()));
+    let mut juliet = must(Actor::spawn_as(&server, "Juliet", 1));
+    assert!(juliet.rejoined, "setup: the same Juliet");
+    must(romeo.drain());
+    let (jr, jj) = (joined(&romeo), joined(&juliet));
+    let period = u64::from(TICK_PASSES);
+    let apart = (jj - jr) % period;
+    assert!(
+        (4 * PASS..period - 4 * PASS).contains(&apart),
+        "setup: the two counts are {apart} ticks apart, too close to tell"
+    );
+
+    let mut at: Vec<u64> = Vec::new();
+    for _ in 0..2 * TICK_PASSES / 160 + 1 {
+        let m = romeo.log.len();
+        must(romeo.fast_forward(160));
+        must(juliet.drain());
+        at.extend(romeo.log[m..].iter().filter_map(|e| match &e.msg {
+            Msg::AddCoupleExperience(_) => Some(e.tick),
+            _ => None,
+        }));
+    }
+    eprintln!("joined: Romeo {jr}, Juliet {jj}; couple EXP at {at:?}");
+    assert!(at.len() >= 2, "two couple EXP in two periods: {at:?}");
+    for t in at {
+        // one pass per 16 ticks, the first within 16 ticks of the join
+        let (r, j) = ((t - jr).div_ceil(PASS), (t - jj).div_ceil(PASS));
+        assert_eq!(
+            r % 61,
+            0,
+            "the +1 of tick {t} comes in a 61st pass of Romeo, the higher id (his pass {r}, Juliet's {j})"
+        );
+    }
 }

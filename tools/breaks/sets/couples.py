@@ -2,6 +2,16 @@
 from paths import G
 
 SETS = {
+    # issue #100: the keep time of the level mails, and which member asks for the EXP
+    "couples_mail": ("couples", "propose", [
+        ("no keep time", G + "social/couple/exp.rs", "    if ci.life > 0 {", "    if ci.life > 20_160 {"),
+        ("keep time in seconds", G + "social/couple/exp.rs", ".saturating_add(i64::from(ci.life) * 60);",
+         ".saturating_add(i64::from(ci.life));"),
+    ]),
+    "couples_asker": ("couples", "the_higher_id_asks", [
+        ("the lower id asks", G + "social/couple/exp.rs", "    if tick && me > partner && level < COUPLE_MAX_LEVEL {",
+         "    if tick && me < partner && level < COUPLE_MAX_LEVEL {"),
+    ]),
     "couples2": ("couples", "propose", [
         # issue #81: the wait for the buffs is bound to two passes after the couple EXP
         ("buffs back passes late", G + "social/couple/exp.rs",
