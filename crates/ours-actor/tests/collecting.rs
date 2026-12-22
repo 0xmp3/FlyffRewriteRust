@@ -1,7 +1,7 @@
-//! Collecting, the main path (test coverage plan, item 30, issue #104): refused outside a collecting area; inside, the
-//! battery drains a point a pass and an item arrives; stopping ends both. Every expectation is written from retail V15's
-//! C++ (VS19 `Source`, quoted below) and from the Resource files this test reads itself (`collecting.inc`, `s.txt`,
-//! `WdMadrigal.rgn`), never from upstream's port (`flyff-game/src/item/collect`).
+//! Collecting, the main path (test coverage plan, item 30, issue #104): a new collector is empty and collects nothing;
+//! refused outside a collecting area; inside, the battery drains a point a pass and an item arrives; stopping ends both.
+//! Every expectation is written from retail V15's C++ (VS19 `Source`, quoted below) and from the Resource files this test
+//! reads itself (`collecting.inc`, `s.txt`, `WdMadrigal.rgn`), never from upstream's port (`flyff-game/src/item/collect`).
 //!
 //! Retail (`#if __VER >= 11 // __SYS_COLLECTING`):
 //! - **Start** (`CUser::StartCollecting`, `WORLDSERVER/User.cpp:3120`): `!IsRegionAttr( RA_COLLECTING )` ->
@@ -15,22 +15,23 @@
 //!   the whole 1,000,000,000: every roll gives an item) is created and `AddRestartCollecting( dwItemId )` sent.
 //! - **Stop** (`CUser::StopCollecting`, `User.cpp:3151`): the state and the counter reset, `AddStopCollecting`.
 //! - **The battery item** (`CUser::DoUseItemBattery`, `User.cpp:3166`): the worn collector's `m_nHitPoint` becomes
-//!   `nMaxBattery` of `collecting.inc`. The test uses one before it starts, so it does not rest on what a new collector
-//!   holds.
+//!   `nMaxBattery` of `collecting.inc`.
+//! - **A new collector is empty:** its `dwEndurance` in `propItem.txt` is `=` (-1), which `CMover::CreateItem`
+//!   (`_Common/Mover.cpp:2296`) copies into `m_nHitPoint`; the first pass makes it 0 (`if( --m_nHitPoint < 0 ) = 0`),
+//!   sends it and calls `StopCollecting()` before the counter. Upstream filled it (1800) until #104 (the user's
+//!   decision, 2026-12-22: as retail). Told is 0 here where retail tells -1 (its window shows both as 0,
+//!   `WndCollecting.cpp:77`).
 //!
 //! Stand-ins, named: `/ci` (the collector, the battery), `/lv` (level 15, which the collector needs), `/teleport` (to
 //! the area and out of it).
 //!
 //! Not covered (issue #104, "Later"):
 //! - the collector's levels 1 to 5 (`Cool` 90, 75, 60, 45, 30);
-//! - the battery buffs that stop the drain (silver, gold, 001), and the battery running down to 0 (ends the collecting);
-//! - what a new collector's battery holds: retail's is empty (`dwEndurance` of `propItem.txt` is `=`, so
-//!   `CMover::CreateItem` leaves `m_nHitPoint` at -1 and the first pass ends the collecting), upstream's is full (1800);
+//! - the battery buffs that stop the drain (silver, gold, 001), and a charged battery running down to 0;
 //! - starting without a collector or with an expired one; the pass ending without a collector, when disguised or after a
 //!   move or teleport; upstream's order of the start's checks (disguised, dead and flying before the area: deliberate,
 //!   `collect/mod.rs`);
-//! - `II_GEN_TOO_COL_NORMALBATTERY` filling a drained battery (here the battery was full before too), and refused
-//!   without a collector or while collecting;
+//! - `II_GEN_TOO_COL_NORMALBATTERY` refused without a collector or while collecting;
 //! - the hourly honor count `HS_COLLECT` (`CheckHonorTime`);
 //! - a stop or a missed item starting the counter over;
 //! - the odds of the drop table (only that the item is one of it), and a full bag;
@@ -108,6 +109,8 @@ struct Seen {
     collected: Vec<(u64, u32)>,
     /// `CreateItem`: tick, item.
     created: Vec<(u64, u32)>,
+    /// `StopCollecting`: tick.
+    stopped: Vec<u64>,
 }
 
 fn seen(a: &Actor<'_>, mark: usize, collector: u32) -> Seen {
@@ -120,6 +123,7 @@ fn seen(a: &Actor<'_>, mark: usize, collector: u32) -> Seen {
             Msg::UpdateItem(u) if u.obj_id == collector && u.param == UI_HP => {
                 s.battery.push((e.tick, u.value));
             }
+            Msg::StopCollecting(_) => s.stopped.push(e.tick),
             Msg::RestartCollecting(r) => s.collected.push((e.tick, r.item_id)),
             Msg::CreateItem(c) => s
                 .created
@@ -172,23 +176,35 @@ fn collecting_drains_the_battery_and_finds_an_item() {
         loot.len()
     );
 
-    // a worn collector with a full battery (`propItem.txt`: the collector's `dwLimitLevel1` is 15)
+    // 1. a new collector, inside the area: the first pass tells an empty battery and stops, no item
+    //    (`propItem.txt`: the collector's `dwLimitLevel1` is 15)
     must(gm::line(&mut a, "/lv vagrant 15"));
     must(gm::line(&mut a, &format!("/ci {COLLECTOR} 1")));
     must(gm::line(&mut a, &format!("/ci {BATTERY} 1")));
     must(a.wait_ticks(2));
     let col = must(items::find(&a, COLLECTOR, Some(false))).obj_id;
     must(items::equip(&mut a, col));
-    eprintln!(
-        "a new collector holds {}",
-        must(collecting::battery(&mut a))
-    );
+    go(&mut a, inside, z);
+    let mark = a.log.len();
+    must(collecting::start(&mut a));
+    must(a.fast_forward(3 * PASS));
+    let s = seen(&a, mark, col);
+    let told: Vec<u32> = s.battery.iter().map(|b| b.1).collect();
+    assert_eq!(told, [0], "a new collector: one pass, the battery empty");
+    assert_eq!(s.stopped, [s.battery[0].0], "and that pass stops");
+    assert!(s.created.is_empty(), "no item: {:?}", s.created);
+
+    // a Battery fills it
     let bat = must(items::find(&a, BATTERY, Some(false))).obj_id;
     must(items::use_item(&mut a, bat));
     let full_i = i32::try_from(full).unwrap();
-    assert_eq!(must(collecting::battery(&mut a)), full_i, "a new battery");
+    assert_eq!(
+        must(collecting::battery(&mut a)),
+        full_i,
+        "a Battery fills the collector"
+    );
 
-    // 1. outside the area: refused with the area's text, and no pass follows
+    // 2. outside the area: refused with the area's text, and no pass follows
     go(&mut a, outside, z);
     let region = must(a.define("TID_GAME_COLLECTING_REGION"));
     let mark = a.log.len();
@@ -208,7 +224,7 @@ fn collecting_drains_the_battery_and_finds_an_item() {
         "no pass outside the area"
     );
 
-    // 2. inside: a point of battery every 16 ticks; with pass `cool` one item of the table, told and in the bag
+    // 3. inside: a point of battery every 16 ticks; with pass `cool` one item of the table, told and in the bag
     go(&mut a, inside, z);
     let mark = a.log.len();
     must(collecting::start(&mut a));
@@ -243,7 +259,7 @@ fn collecting_drains_the_battery_and_finds_an_item() {
         .sum();
     assert_eq!(n, 1, "one {item} in the bag");
 
-    // 3. stop: no pass follows
+    // 4. stop: no pass follows
     must(collecting::stop(&mut a));
     let left = must(collecting::battery(&mut a));
     assert!(

@@ -5,6 +5,9 @@ C = G + "item/collect/mod.rs"
 
 SETS = {
     "collecting": ("collecting", "collecting_drains_the_battery_and_finds_an_item", [
+        ("a new collector is full", G + "item/ops.rs", "            item.collector_battery = Some(if prop.endurance == u32::MAX {",
+         "            item.collector_battery = Some(if false {"),
+        ("an empty battery does not stop", C, "        if battery == 0 {", "        if false {"),
         ("starts anywhere", C, "    if !is_region_attr(region_attr_of(m), RA_COLLECTING) {",
          "    if false {"),
         ("refused without the text", C, "        fx.text(TID_GAME_COLLECTING_REGION);\n", ""),
