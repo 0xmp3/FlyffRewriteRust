@@ -13,7 +13,9 @@
 //!   an installed piece of the same `dwItemKind3` -> `TID_GAME_HOUSING_INSTALL_FAIL02` (the `IK3_PROPS` case "max 2"
 //!   falls through to "max 1": KQ-18); then `AddHousingSetupFurniture`, a ctrl in the room and `SetBuff`
 //!   (`Housing.cpp:394`, `ApplySkill` of the item: its DST on the owner, `dwDestParam1` by `nAdjParamVal1`); removing
-//!   deletes the ctrl and `RemoveBuff( BUFF_ITEM, id )`.
+//!   deletes the ctrl and `RemoveBuff( BUFF_ITEM, id )`. That only MARKS the buff, the next buff pass deletes it
+//!   (`buff.cpp:740`, `:808`). A piece set up again before that pass only refreshes the marked buff (`Overwrite`) and
+//!   loses its effect with it: retail's own quirk, kept; [`setup`] waits the pass out.
 //! - **Visits** (`SetVisitRoom`, `:555`): a player who is not a GM must be allowed (the owner always) and stand at an
 //!   `MMI_VISIT_FRIEND` NPC; then `REPLACE` to the room's layer at (253, 105, 243). Allowing needs a messenger friend
 //!   (`ReqSetAllowVisit`, `:507`); taking it back sends a visitor inside out (`GoOut`: Madrigal 6985, 3234).
@@ -138,7 +140,8 @@ fn list_msgs(a: &Actor<'_>, mark: usize) -> Vec<(u32, bool, i64)> {
         .collect()
 }
 
-/// Sends `HousingSetupFurnitureReq` for `item` and returns the `HousingSetupFurnitureNtf` setups told.
+/// Sends `HousingSetupFurnitureReq` for `item` and returns the `HousingSetupFurnitureNtf` setups told. After a piece
+/// is taken down, one buff pass (every 16 ticks) runs before this returns, so its marked buff is really gone.
 fn setup(a: &mut Actor<'_>, item: u32, on: bool) -> (usize, Vec<bool>) {
     let mark = a.log.len();
     must(a.send(pb::client_envelope::Msg::HousingSetupFurnitureReq(
@@ -162,6 +165,9 @@ fn setup(a: &mut Actor<'_>, item: u32, on: bool) -> (usize, Vec<bool>) {
             Msg::HousingSetupFurnitureNtf(_) | Msg::DefinedText(_)
         )
     });
+    if !on {
+        must(a.wait_ticks(17));
+    }
     let told = a.log[mark..]
         .iter()
         .filter_map(|e| match &e.msg {
