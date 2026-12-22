@@ -529,6 +529,8 @@ pub struct NewCharacterRecord {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CharacterLoad {
+    /// The login name of the owning account (`accounts.name`, the legacy `m_playAccount.lpszAccount`).
+    pub account_name: String,
     /// Identity columns.
     pub identity: CharacterIdentity,
     /// Snapshot-owned columns.

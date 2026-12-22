@@ -16,6 +16,8 @@ SETS = {
          "            out.to_session(cx.session, 0, desc_msg(2, &d));", "            let _ = (&d, &out);"),
         ("gift text without quotes", G + "event/gifts.rs",
          "                vec![format!(\"\\\"{name}\\\"\")],", "                vec![name.clone()],"),
+        ("gift by account id (#45)", G + "event/gifts.rs",
+         ".map(|pl| pl.ident.account_name.clone())", ".map(|pl| pl.ident.account_id.0.to_string())"),
         ("gift for the next level", G + "stats/progression.rs",
          "        level_up_gift(svc, ctx, who, step.level);", "        level_up_gift(svc, ctx, who, step.level + 1);"),
     ]),

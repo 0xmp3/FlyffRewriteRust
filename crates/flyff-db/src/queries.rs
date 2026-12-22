@@ -359,10 +359,14 @@ pub fn load_character(
         .optional()?;
     // the guild group (0003): the raw end of the rejoin cooldown, the game compares it with its own clock
     let guild_rejoin_until = guilds::rejoin_until(&tx, id)?;
+    let account_name = tx
+        .prepare_cached("SELECT name FROM accounts WHERE id = ?1")?
+        .query_row([account.0], |r| r.get::<_, String>(0))?;
     // the houses group (0007): the character's own mini room and who may visit it
     let housing = houses::load_housing(&tx, id)?;
     tx.commit()?;
     Ok(CharacterLoad {
+        account_name,
         identity,
         row,
         docs,
