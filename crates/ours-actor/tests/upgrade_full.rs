@@ -45,9 +45,8 @@
 //!
 //! **Two deviations from retail, kept on purpose** (the maintainer, 2026-12-22, #116):
 //! - One protection or smelting scroll covers ONE attempt, in the normal and the ultimate refine. Retail's `HasBuff` still
-//!   sees a removed buff until the next buff pass, so quick attempts shared a scroll (an exploit). Until that pass (up to
-//!   16 ticks) a NEW scroll of the kind is refused and kept (`TID_GAME_LIMITED_USE`, `buffitems/exclusive.rs` `has_item`
-//!   still counts the used buff): an attempt made in that second is unprotected. Not tested here.
+//!   sees a removed buff until the next buff pass (up to 16 ticks), so quick attempts shared a scroll (an exploit), and a
+//!   new scroll was refused meanwhile. Here the used buff goes at once, and a new scroll works right away (#141).
 //! - A general weapon changed to an ultimate with `+N` gets `N - 5` gem slots (`trans_weapon`); retail's `CreateItem`
 //!   copies the item and gives none. Not tested here.
 //!
@@ -504,8 +503,7 @@ fn legacy_refine_to_the_cap() {
         );
         assert_eq!(upgrade::level(&a, w), lv + 1);
         assert_eq!(used(&a, &r, ORI), -1, "+{lv}: one Orichalcum");
-        // the used buff goes at the next buff pass (16 ticks); a new scroll before is refused as the same buff
-        must(a.wait_ticks(17));
+        // the used buff is gone at once: the next round puts a new scroll on without a wait (#141)
         let b = buffs(&mut a);
         assert!(!b.contains(&super_id), "+{lv}: SUPERSMELTING not taken");
         assert!(!b.contains(&smelting_id), "+{lv}: SMELTING not taken");
@@ -520,7 +518,6 @@ fn legacy_refine_to_the_cap() {
     must(items::use_item(&mut a, s));
     let o5 = obj(&a, ORI);
     let r = must(upgrade::refine(&mut a, w, o5));
-    must(a.wait_ticks(17));
     let b = buffs(&mut a);
     assert!(b.contains(&super_id), "+7 took the SUPERSMELTING: {b:?}");
     assert!(b.contains(&smelting_id), "+7 took the SMELTING: {b:?}");
@@ -1384,10 +1381,11 @@ fn ultimate_refine_opens_slots_and_destroys() {
     assert_eq!(count(&a, ULTIMATE), 0, "an unprotected failure destroys");
 }
 
-/// One protection scroll covers one attempt (#116), also when the next one comes before the buff pass that clears the used
-/// buff: the first failure keeps the weapon, the second destroys it. The normal and the ultimate refine.
+/// One protection scroll covers one attempt (#116), and a new one works right after it (#141), also when all of it happens
+/// within one 16-tick buff pass: two failures with a scroll each keep the weapon, the third without one destroys it. The
+/// normal and the ultimate refine.
 #[test]
-fn one_scroll_covers_one_quick_attempt() {
+fn one_scroll_covers_one_quick_attempt_and_a_new_one_works_at_once() {
     let Some(server) = start_certain("quick") else {
         return;
     };
@@ -1398,12 +1396,13 @@ fn one_scroll_covers_one_quick_attempt() {
         (ULTIMATE, 0, SHINING, "II_SYS_SYS_SCR_SMELPROT3"),
     ] {
         let id = must(a.define(scroll));
-        // the pass comes every 16 ticks, the second attempt 5 ticks after the first: a round with the pass in between
-        // proves nothing. The rounds start 4 ticks apart in that cycle, so at least two of the four have none.
+        // the pass comes every 16 ticks and would clear a used buff too, so a round with the pass between two steps proves
+        // nothing about them. The steps are some 5 ticks apart and the rounds start 4 ticks apart in that cycle: at least
+        // two of the four have no pass between any two given steps.
         for round in 0..4 {
             ci(&mut a, weapon, 1);
-            ci(&mut a, material, 2);
-            ci(&mut a, scroll, 1);
+            ci(&mut a, material, 3);
+            ci(&mut a, scroll, 2);
             let w = obj(&a, weapon);
             ritem(&mut a, w, 0, 0, ao);
             let s = obj(&a, scroll);
@@ -1427,12 +1426,28 @@ fn one_scroll_covers_one_quick_attempt() {
             let first = a.now();
             attempt(&mut a);
             assert_eq!(count(&a, weapon), 1, "{weapon}: the first is protected");
+            // a new scroll at once
+            assert!(a.now() - first <= 6, "setup: quick");
+            let s = obj(&a, scroll);
+            must(items::use_item(&mut a, s));
+            assert_eq!(
+                count(&a, scroll),
+                0,
+                "{weapon} round {round}: the new scroll was refused"
+            );
+            let first = a.now();
+            attempt(&mut a);
+            assert_eq!(
+                count(&a, weapon),
+                1,
+                "{weapon} round {round}: the new scroll protects"
+            );
             assert!(a.now() - first <= 6, "setup: a quick second attempt");
             attempt(&mut a);
             assert_eq!(
                 count(&a, weapon),
                 0,
-                "{weapon} round {round}: the second is not protected"
+                "{weapon} round {round}: no scroll, no protection"
             );
         }
     }

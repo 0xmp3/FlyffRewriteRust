@@ -123,9 +123,7 @@ fn refine_protect_and_destroy() {
         }
         assert_eq!(w, "success", "{seen:?}");
         assert!(seen.len() < 12, "never failed: {seen:?}");
-        // the used protection buff is erased by the next buff pass (every 16 ticks, retail's
-        // `(m_nCount & 15) == 0`); a new scroll before that is refused as an identical buff (TID_GAME_LIMITED_USE)
-        must(a.wait_ticks(16));
+        // no wait: a new scroll works right after the used one (#141; retail refuses it until the next buff pass)
     }
     eprintln!("protected from +3: {seen:?}");
 }
