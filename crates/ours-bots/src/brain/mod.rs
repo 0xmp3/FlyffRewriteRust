@@ -24,6 +24,7 @@
 //! of the action (it has a time limit for each), or the behaviour's own limit runs out. Each then goes on to something
 //! else: another way round, another monster, another ground. [`Tally`] counts how often that was needed.
 
+pub mod damage;
 pub mod death;
 pub mod fight;
 pub mod gear;
@@ -46,6 +47,7 @@ use flyff_common::defs::attribute::{RANK_BOSS, RANK_GUARD, RANK_MIDBOSS, RANK_SU
 use flyff_common::{CharacterId, ObjId};
 use flyff_data::GameData;
 use flyff_rules::data::RulesData;
+use flyff_sim::anim::motion_table::MotionTable;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
@@ -94,6 +96,8 @@ pub struct Shared {
     pub maps: Maps,
     /// The hunting grounds.
     pub grounds: Grounds,
+    /// The animations: how long a cast takes and how often it hits ([`Shared::with_motions`]).
+    pub motions: Option<Arc<MotionTable>>,
     board: Mutex<Board>,
 }
 
@@ -126,8 +130,15 @@ impl Shared {
             data,
             maps,
             grounds,
+            motions: None,
             board: Mutex::default(),
         }
+    }
+
+    /// With the server's animations (`ServerDerived::motions`). Without them every skill is taken for a single hit.
+    pub fn with_motions(mut self, motions: Option<Arc<MotionTable>>) -> Self {
+        self.motions = motions;
+        self
     }
 
     /// Bot `by` goes for `monster`. `false`: another bot does already. `hit`: `by` has hit it.

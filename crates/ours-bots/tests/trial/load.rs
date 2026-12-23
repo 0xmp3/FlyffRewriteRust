@@ -522,6 +522,7 @@ fn run(who: &str, layout: Layout) {
         let hunters = Hunters::make(
             changed.unwrap_or_else(|| Arc::clone(&data)),
             collision,
+            s.handle().derived().motions.clone(),
             SpawnRates::default(),
         )
         .unwrap();

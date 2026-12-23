@@ -27,7 +27,9 @@ fn hunters(server: &ServerHandle) -> std::io::Result<Brains> {
             aggressive: config.rates.monster_aggressive,
         }
     };
-    let hunters = Hunters::make(server.data(), server.derived().collision.clone(), rates)?;
+    let derived = server.derived();
+    let (collision, motions) = (derived.collision.clone(), derived.motions.clone());
+    let hunters = Hunters::make(server.data(), collision, motions, rates)?;
     Ok(hunters.brains())
 }
 

@@ -22,7 +22,7 @@ use flyff_common::defs::attribute::RANK_NORMAL;
 use flyff_common::defs::itemkind::{
     IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_STAFF, IK3_WAND,
 };
-use flyff_common::defs::job::JOB_VAGRANT;
+use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
 use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
@@ -30,9 +30,12 @@ use flyff_data::props::mover::MoverProp;
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
 use flyff_rules::skill_points::{sp_cost, validate_skill_plan};
+use flyff_sim::anim::motion_table::MotionTable;
 use ours_actor::Actor;
 use ours_bots::body::act::reach;
+use ours_bots::body::cast_of;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
+use ours_bots::brain::damage::{self, Fighter};
 use ours_bots::brain::skills::{self, Use};
 use ours_bots::brain::{Hunter, Shared, StuckKind};
 use ours_bots::roster::{classes, levels::Start};
@@ -43,6 +46,7 @@ use ours_bots::types::{
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
 use ours_testkit::TestServer;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -64,6 +68,13 @@ fn me(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) 
         job_skills: &data.job_skills,
     };
     let table = init_level_skill_layout(rules, &source, n(start.job), n(level), false);
+    // the build of its class
+    let share = if start.job == JOB_VAGRANT {
+        [100, 0, 0, 0]
+    } else {
+        classes::build(class)
+    };
+    let [str, sta, dex, int] = share.map(|s| 15 + s * 2 * (level - 1) / 100);
     let full = Gauge {
         now: 1000,
         max: 1000,
@@ -92,12 +103,7 @@ fn me(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) 
         exp: 0,
         // (the last level's limit has nothing more to ask for)
         exp_stopped: level >= 14,
-        stats: Stats {
-            str: 40,
-            sta: 40,
-            dex: 40,
-            int: 40,
-        },
+        stats: Stats { str, sta, dex, int },
         stat_points: 0,
         gold: 0,
         bag: (1..)
@@ -126,8 +132,15 @@ fn level(me: &Me, skill: u32) -> u32 {
 }
 
 /// Spends the points as the bot would, each step checked by the server's own rule.
-fn spend(data: &GameData, rules: &RulesData, me: &mut Me, class: Class, index: u32) {
-    for (skill, to) in skills::plan(data, rules, me, class, BotIndex(index)) {
+fn spend(
+    data: &GameData,
+    rules: &RulesData,
+    motions: Option<&MotionTable>,
+    me: &mut Me,
+    class: Class,
+    index: u32,
+) {
+    for (skill, to) in skills::plan(data, rules, motions, me, class, BotIndex(index)) {
         let cur = skills::table(&me.skills, &[]);
         let plan = skills::table(&me.skills, &[(skill, to)]);
         let sp = n(me.skill_points);
@@ -170,11 +183,12 @@ fn every_class_spends_its_points_by_the_pace() {
     let Some(server) = start() else { return };
     let data = server.handle().data();
     let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone();
     for class in Class::ALL {
         for index in [0, 1] {
             for lv in [15, 30, 45, 60] {
                 let mut me = me(&data, &rules, class, index, lv);
-                spend(&data, &rules, &mut me, class, index);
+                spend(&data, &rules, motions.as_deref(), &mut me, class, index);
                 if index == 0 {
                     let left = me.skill_points;
                     eprintln!("{class:?} {lv}: {left} left: {}", learned(&data, &me));
@@ -225,10 +239,25 @@ fn every_class_spends_its_points_by_the_pace() {
             }
         }
     }
+    // a mage has something against every monster: attacks of each of the five elements
+    let mut mage = me(&data, &rules, Class::Elementor, 0, 60);
+    spend(
+        &data,
+        &rules,
+        motions.as_deref(),
+        &mut mage,
+        Class::Elementor,
+        0,
+    );
+    let known = mage.skills.iter().filter(|s| s.level >= 8);
+    let elements: HashSet<u32> = known
+        .map(|s| data.skill(s.skill).unwrap().item_type)
+        .collect();
+    assert!((1..=5).all(|e| elements.contains(&e)), "{elements:?}");
     // the buffs of level 18 need Heal at 3, and a Billposter's grow at half the pace
     let grown = |class, lv, skill: &str| {
         let mut me = me(&data, &rules, class, 0, lv);
-        spend(&data, &rules, &mut me, class, 0);
+        spend(&data, &rules, motions.as_deref(), &mut me, class, 0);
         level(&me, id(&data, skill))
     };
     assert_eq!(grown(Class::Ringmaster, 18, "SI_ASS_HEAL_HEALING"), 3);
@@ -291,18 +320,19 @@ fn a_bot_that_grew_up_has_the_skills_of_one_that_started_high() {
     let Some(server) = start() else { return };
     let data = server.handle().data();
     let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone();
     for class in Class::ALL {
         let mut old = me(&data, &rules, class, 0, 15);
-        spend(&data, &rules, &mut old, class, 0);
+        spend(&data, &rules, motions.as_deref(), &mut old, class, 0);
         for lv in 16..=60 {
             let points = |l| sp_init_for(n(l), n(old.job));
             old.skill_points += (points(lv) - points(lv - 1)).cast_unsigned();
             old.level = lv;
             old.bag = me(&data, &rules, class, 0, lv).bag;
-            spend(&data, &rules, &mut old, class, 0);
+            spend(&data, &rules, motions.as_deref(), &mut old, class, 0);
         }
         let mut new = me(&data, &rules, class, 0, 60);
-        spend(&data, &rules, &mut new, class, 0);
+        spend(&data, &rules, motions.as_deref(), &mut new, class, 0);
         for (a, b) in old.skills.iter().zip(&new.skills) {
             let name = &data.skill(a.skill).unwrap().name;
             let (a, b) = (a.level, b.level);
@@ -316,20 +346,29 @@ fn a_vagrant_learns_to_fight() {
     let Some(server) = start() else { return };
     let data = server.handle().data();
     let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone();
     let names = [
         "SI_VAG_ONE_CLEANHIT",
         "SI_VAG_ONE_BRANDISH",
         "SI_VAG_ONE_OVERCUTTER",
     ];
+    // (Flurry hits three times, so it beats Over Cut)
     for (lv, want) in [
         (2, [0, 0, 0]),
         (3, [1, 0, 0]),
-        (5, [1, 0, 0]),
-        (14, [3, 3, 2]),
+        (5, [3, 1, 0]),
+        (14, [3, 3, 0]),
     ] {
         let mut me = me(&data, &rules, Class::Ringmaster, 0, lv);
         assert_eq!(me.job, JOB_VAGRANT);
-        spend(&data, &rules, &mut me, Class::Ringmaster, 0);
+        spend(
+            &data,
+            &rules,
+            motions.as_deref(),
+            &mut me,
+            Class::Ringmaster,
+            0,
+        );
         let has = names.map(|s| level(&me, id(&data, s)));
         assert_eq!(has, want, "level {lv}");
         // the event buffs stand in the same table, and the server would take the points for them
@@ -337,7 +376,17 @@ fn a_vagrant_learns_to_fight() {
         assert_eq!(all, has.iter().sum::<u32>(), "{}", learned(&data, &me));
         // bare hands do for none of them
         me.bag.clear();
-        assert!(skills::plan(&data, &rules, &me, Class::Ringmaster, BotIndex(0)).is_empty());
+        assert!(
+            skills::plan(
+                &data,
+                &rules,
+                motions.as_deref(),
+                &me,
+                Class::Ringmaster,
+                BotIndex(0)
+            )
+            .is_empty()
+        );
     }
 }
 
@@ -355,11 +404,33 @@ const FOE: ObjId = ObjId(77);
 impl Stage {
     /// A bot of `class` at `level` that has spent its points.
     fn new(server: &TestServer, maps: Maps, class: Class, index: u32, level: u32) -> Self {
+        Self::with(server, maps, class, index, level, true)
+    }
+
+    /// `animated`: the brain knows the animations.
+    fn with(
+        server: &TestServer,
+        maps: Maps,
+        class: Class,
+        index: u32,
+        level: u32,
+        animated: bool,
+    ) -> Self {
         let data = server.handle().data();
-        let shared = Arc::new(Shared::new(data, maps, Grounds::default()));
+        let motions = server.handle().derived().motions.clone();
+        let motions = motions.filter(|_| animated);
+        let shared = Shared::new(data, maps, Grounds::default()).with_motions(motions);
+        let shared = Arc::new(shared);
         let (data, rules) = (&shared.data, &shared.rules);
         let mut me = me(data, rules, class, index, level);
-        spend(data, rules, &mut me, class, index);
+        spend(
+            data,
+            rules,
+            shared.motions.as_deref(),
+            &mut me,
+            class,
+            index,
+        );
         me.skill_points = 0;
         let who = Identity {
             index: BotIndex(index),
@@ -523,19 +594,19 @@ fn first_hit(s: &mut Stage) -> (f32, Action) {
 fn each_class_fights_with_its_best_skill_from_its_distance() {
     let Some(server) = start() else { return };
     for (class, lv, skill, range) in [
-        (Class::Blade, 14, "SI_VAG_ONE_OVERCUTTER", 2.0),
-        // (Guillotine hits harder, but it is still at a low level then)
-        (Class::Blade, 45, "SI_MER_ONE_REFLEXHIT", 0.0),
-        (Class::Blade, 60, "SI_MER_ONE_GUILOTINE", 4.0),
-        (Class::Knight, 28, "SI_MER_ONE_BLINDSIDE", 2.0),
+        // three hits
+        (Class::Blade, 5, "SI_VAG_ONE_BRANDISH", 2.0),
+        (Class::Blade, 14, "SI_VAG_ONE_BRANDISH", 2.0),
+        (Class::Blade, 60, "SI_MER_ONE_KEENWHEEL", 2.0),
+        (Class::Knight, 45, "SI_MER_ONE_KEENWHEEL", 2.0),
+        // four, though each can fail
         (Class::Ranger, 20, "SI_ACR_BOW_JUNKBOW", 15.0),
-        // (its Junk Arrow is five levels ahead of Aimed Shot, and every level counts for a thirteenth)
-        (Class::Ranger, 45, "SI_ACR_BOW_JUNKBOW", 15.0),
+        (Class::Ranger, 60, "SI_ACR_BOW_JUNKBOW", 15.0),
         (Class::Jester, 45, "SI_ACR_SUP_SLOWSTEP", 6.0),
+        (Class::Jester, 60, "SI_ACR_YOYO_DEADLYSWING", 6.0),
         (Class::Psykeeper, 16, "SI_MAG_MAG_MENTALSTRIKE", 10.0),
         (Class::Elementor, 16, "SI_MAG_MAG_MENTALSTRIKE", 10.0),
-        (Class::Billposter, 22, "SI_ASS_KNU_TAMPINGHOLE", 2.0),
-        (Class::Billposter, 60, "SI_ASS_KNU_TAMPINGHOLE", 2.0),
+        (Class::Billposter, 45, "SI_VAG_ONE_BRANDISH", 2.0),
     ] {
         let mut s = Stage::new(&server, Maps::default(), class, 0, lv).buffed();
         s.foe(12.0);
@@ -968,45 +1039,195 @@ fn it_drinks_when_its_mp_or_fp_run_low() {
             });
         }
     };
-    for (class, fights) in [
-        (Class::Elementor, false),
-        (Class::Elementor, true),
-        (Class::Blade, true),
-    ] {
-        let mut s = Stage::new(&server, Maps::default(), class, 0, 45).buffed();
+    let drink = |s: &mut Stage| {
+        let drink = |a| match a {
+            Action::UseItem { storage_id } => Some(storage_id),
+            _ => None,
+        };
+        (0..3 * SECOND).find_map(|_| s.look().into_iter().find_map(drink))
+    };
+    let low = Gauge { now: 30, max: 100 };
+    // a mage for its spells, in a fight and between two
+    for fights in [false, true] {
+        let mut s = Stage::new(&server, Maps::default(), Class::Elementor, 0, 45).buffed();
         drinks(&mut s);
         if fights {
             s.foe(12.0);
         }
-        let mage = class == Class::Elementor;
         // what its skills do not cost it does not miss
-        if mage {
-            s.view.me.fp.now = 0;
-        } else {
-            s.view.me.mp.now = 0;
-        }
-        let drink = |a: Option<Action>| match a {
-            Some(Action::UseItem { storage_id }) => Some(storage_id),
-            _ => None,
-        };
-        assert_eq!(drink(s.within(SECOND)), None);
+        s.view.me.fp.now = 0;
+        assert_eq!(drink(&mut s), None);
         s.view.pending.clear();
         // the smallest that fills it up, else the biggest
-        let low = Gauge { now: 30, max: 100 };
-        if mage {
-            s.view.me.mp = low;
-        } else {
-            s.view.me.fp = low;
-        }
-        let sip = (0..3 * SECOND).find_map(|_| s.look().into_iter().find_map(|a| drink(Some(a))));
-        assert_eq!(sip, Some(if mage { 902 } else { 903 }), "{class:?}");
+        s.view.me.mp = low;
+        let sip = drink(&mut s);
+        assert_eq!(sip, Some(902));
         assert_eq!((s.brain.tally().drinks, s.brain.tally().meals), (1, 0));
-        let done = Action::UseItem {
-            storage_id: sip.unwrap(),
-        };
+        let done = Action::UseItem { storage_id: 902 };
         s.ends(done, End::Done);
         s.look();
         assert_eq!(s.brain.tally().meals, 0, "a drink is no meal");
+    }
+    // a Mercenary's skills are hardly better than its sword: no drinks for them, but for a buff that has run out
+    let mut s = Stage::new(&server, Maps::default(), Class::Blade, 0, 45).buffed();
+    drinks(&mut s);
+    s.view.me.fp = low;
+    s.foe(12.0);
+    assert_eq!(drink(&mut s), None, "in a fight");
+    s.view.monsters.clear();
+    s.view.pending.clear();
+    assert_eq!(drink(&mut s), None, "between fights");
+    s.view.me.buffs.clear();
+    assert_eq!(drink(&mut s), Some(903), "for a buff");
+}
+
+/// The estimate for each hit is the server's own formula. What it was measured against on a test server (24 casts each on a
+/// monster that lives long): Junk Arrow at level 12 did 1613 in 33 ticks, Aimed Shot at 7 did 1220 in 28, for a Ranger of 60.
+#[test]
+fn a_hit_is_judged_by_the_servers_rules() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone().unwrap();
+    // how often an animation hits, and how long it is
+    for (skill, hits, ticks) in [
+        ("SI_VAG_ONE_CLEANHIT", 1, 18),
+        ("SI_VAG_ONE_BRANDISH", 3, 21),
+        ("SI_MER_ONE_SPLMASH", 2, 27),
+        ("SI_MER_ONE_KEENWHEEL", 3, 22),
+        ("SI_ACR_BOW_JUNKBOW", 4, 32),
+        ("SI_ACR_BOW_AIMEDSHOT", 1, 27),
+        ("SI_MAG_MAG_MENTALSTRIKE", 1, 22),
+    ] {
+        let p = data.skill(id(&data, skill)).unwrap();
+        let ms = data.add_skill(p.sub_define, 1).unwrap().casting_time;
+        assert_eq!(
+            cast_of(&data, &motions, p.id, ms),
+            Some((ticks, hits)),
+            "{skill}"
+        );
+    }
+    let average = |str, dex, skill: &str, chance: Option<u32>| {
+        let who = Fighter {
+            level: 60,
+            job: JOB_ACROBAT,
+            stats: Stats {
+                str,
+                sta: 15,
+                dex,
+                int: 15,
+            },
+            weapon: None,
+        };
+        let foe = MoverProp::default();
+        let p = data.skill(id(&data, skill)).unwrap();
+        let mut add = data.add_skill(p.sub_define, 10).unwrap().clone();
+        add.probability = chance.unwrap_or(add.probability);
+        damage::average(&rules, &who, &foe, Some((p, &add)))
+    };
+    // Aimed Shot does four times as much by its chance, Junk Arrow nothing without its chance
+    let aimed = |chance| average(15, 100, "SI_ACR_BOW_AIMEDSHOT", Some(chance));
+    let junk = |chance| average(15, 100, "SI_ACR_BOW_JUNKBOW", Some(chance));
+    let near = |a: f32, b: f32| (a / b - 1.0).abs() < 0.12;
+    assert!(
+        near(aimed(100), 4.0 * aimed(0)),
+        "{} {}",
+        aimed(100),
+        aimed(0)
+    );
+    assert!(
+        near(aimed(50), 2.5 * aimed(0)),
+        "{} {}",
+        aimed(50),
+        aimed(0)
+    );
+    assert!(
+        near(junk(50), 0.5 * junk(100)),
+        "{} {}",
+        junk(50),
+        junk(100)
+    );
+    // the same numbers in the data, but one gains more from strength
+    let gains = |skill| average(100, 15, skill, None) / average(20, 15, skill, None);
+    let (deadly, cross) = (
+        gains("SI_ACR_YOYO_DEADLYSWING"),
+        gains("SI_ACR_YOYO_CROSSLINE"),
+    );
+    assert!(deadly > cross * 1.1, "{deadly} {cross}");
+}
+
+/// A skill or a plain hit: by the damage of each in the same time. How fast it hits it measures, as with a Haste.
+#[test]
+fn a_skill_is_cast_when_it_is_worth_its_time() {
+    let Some(server) = start() else { return };
+    for (ticks, casts) in [(4, false), (15, true)] {
+        let mut s = Stage::new(&server, Maps::default(), Class::Blade, 0, 45).buffed();
+        s.view.me.fp.now = 0;
+        s.foe(1.0);
+        let (_, mut hit) = first_hit(&mut s);
+        for _ in 0..30 {
+            assert!(matches!(hit, Action::Attack { .. }), "{hit:?}");
+            s.view.tick += ticks - 1;
+            s.ends(hit, End::Done);
+            hit = s.next();
+        }
+        s.view.me.fp.now = 1000;
+        s.ends(hit, End::Done);
+        let next = s.next();
+        // (a skill reaches further, so it is there already)
+        let cast = matches!(next, Action::CastSkill { .. });
+        assert_eq!(cast, casts, "a hit every {ticks} ticks: {next:?}");
+    }
+}
+
+/// A server whose animations are not known: every skill is a single hit then, and it still fights with skills.
+#[test]
+fn it_fights_without_the_animations_too() {
+    let Some(server) = start() else { return };
+    for (class, lv) in [(Class::Ranger, 45), (Class::Elementor, 45)] {
+        let mut s = Stage::with(&server, Maps::default(), class, 0, lv, false).buffed();
+        s.foe(12.0);
+        let (near, hit) = first_hit(&mut s);
+        assert!(
+            near >= 10.0 && matches!(hit, Action::CastSkill { .. }),
+            "{class:?}: {hit:?}"
+        );
+    }
+}
+
+/// The stick needs room for what it takes the place of, and the knuckles need a free slot to go back on.
+#[test]
+fn the_stick_stays_in_a_full_bag() {
+    let Some(server) = start() else { return };
+    for (stacks, takes) in [(40, true), (41, false), (42, false)] {
+        for hurt in [false, true] {
+            let mut s = Stage::new(&server, Maps::default(), Class::Billposter, 0, 45);
+            if hurt {
+                s = s.buffed();
+                s.view.me.hp.now = 300;
+            }
+            let there = s.view.me.bag.iter().filter(|b| !b.worn).count();
+            let item = s.id("II_GEN_REF_REF_FIRST");
+            for storage_id in 0..stacks - u32::try_from(there).unwrap() {
+                s.view.me.bag.push(BagItem {
+                    storage_id: 500 + storage_id,
+                    item,
+                    count: 1,
+                    worn: false,
+                    part: None,
+                });
+            }
+            let mut took = false;
+            for _ in 0..10 * SECOND {
+                for a in s.look() {
+                    took |= matches!(a, Action::Equip { .. });
+                    if matches!(a, Action::CastSkill { .. }) {
+                        s.casts(a, 600 * SECOND);
+                    }
+                }
+            }
+            assert_eq!(took, takes, "{stacks} stacks, hurt: {hurt}");
+        }
     }
 }
 
@@ -1121,10 +1342,18 @@ fn line(server: &TestServer, body: &mut Body, line: &str) {
     panic!("{line}: no answer");
 }
 
-/// A bot of `class` at about level 30, in its starting gear and with its points unspent: by itself it learns its skills, casts its
-/// buffs and kills with skills. (Each class in a test and on a server of its own: they run side by side.)
-fn kills_with_a_skill(index: u32, class: Class, buff: Option<&str>, afar: bool) {
-    let Some(server) = start() else { return };
+/// A bot on the server, ready to hunt.
+struct Ready {
+    shared: Arc<Shared>,
+    body: Body,
+    brain: Hunter,
+    /// The GM line that puts it on its ground.
+    there: String,
+}
+
+/// A bot of `class` at a ground of about the level `near`, in its starting gear and with drinks. It has learned its skills by
+/// itself, and `buff` is on.
+fn hunter(server: &TestServer, index: u32, class: Class, near: u32, buff: Option<&str>) -> Ready {
     let data = server.handle().data();
     let derived = server.handle().derived();
     let maps = Maps::new(derived.collision.clone(), &data);
@@ -1133,25 +1362,26 @@ fn kills_with_a_skill(index: u32, class: Class, buff: Option<&str>, afar: bool) 
     let ground = grounds
         .list()
         .iter()
-        .filter(|g| (26..=34).contains(&g.level));
-    let ground = ground.min_by_key(|g| (g.aggressive, g.level.abs_diff(30)));
+        .filter(|g| g.level.abs_diff(near) <= 4);
+    let ground = ground.min_by_key(|g| (g.aggressive, g.level.abs_diff(near)));
     let (at, lv) = ground.map(|g| (g.entry, g.level + 1)).expect("a ground");
-    let shared = Arc::new(Shared::new(Arc::clone(&data), maps, grounds));
+    let shared = Shared::new(Arc::clone(&data), maps, grounds);
+    let shared = Arc::new(shared.with_motions(derived.motions.clone()));
     let name = format!("Skiller{index}");
-    let mut a = Actor::spawn(&server, &name).unwrap_or_else(|e| panic!("{e}"));
+    let mut a = Actor::spawn(server, &name).unwrap_or_else(|e| panic!("{e}"));
     a.leave().unwrap_or_else(|e| panic!("{e}"));
-    let parts = Parts::of(&server, derived.bounds.clone());
+    let parts = Parts::of(server, derived.bounds.clone());
     let parts = parts.with_motions(derived.motions.clone());
     let mut body = Body::join(parts, a.account, a.character);
-    settle(&server, &mut body);
+    settle(server, &mut body);
     let start = Start::of(&data, BotIndex(index), class, 0, lv);
     line(
-        &server,
+        server,
         &mut body,
         &format!("/lv {} {lv}", classes::job_name(start.job)),
     );
     for g in &start.gear {
-        line(&server, &mut body, &format!("/ci {} {}", g.item, g.count));
+        line(server, &mut body, &format!("/ci {} {}", g.item, g.count));
         if !g.worn {
             continue;
         }
@@ -1182,22 +1412,40 @@ fn kills_with_a_skill(index: u32, class: Class, buff: Option<&str>, afar: bool) 
         class,
     };
     let mut brain = Hunter::new(Arc::clone(&shared), &who, a.character);
-    // it spends its points in town, and takes drinks along: buying them is another piece
+    // it spends its points in town and buffs itself, and takes drinks along: buying them is another piece
     for item in ["II_GEN_REF_REF_SEVENTH", "II_GEN_POT_DRI_VITAL700"] {
-        line(&server, &mut body, &format!("/ci {item} 100"));
+        line(server, &mut body, &format!("/ci {item} 100"));
     }
     for _ in 0..60 * SECOND {
         server.step(1).unwrap();
         body.step();
         let view = body.view().unwrap();
-        if (view.me.stat_points, view.me.skill_points) == (0, 0) {
+        let on = |b| view.me.buffs.iter().any(|o| o.id == id(&data, b));
+        if (view.me.stat_points, view.me.skill_points) == (0, 0) && buff.is_none_or(on) {
             break;
         }
         let actions = brain.step(view);
         body.act(&actions);
     }
-    line(&server, &mut body, &there);
-    // the last hit, and whether it was a skill; and the kills with one
+    line(server, &mut body, &there);
+    Ready {
+        shared,
+        body,
+        brain,
+        there,
+    }
+}
+
+/// A bot of `class` at about level 30, in its starting gear and with its points unspent: by itself it learns its skills, casts its
+/// buffs and kills with skills. (Each class in a test and on a server of its own: they run side by side.)
+fn kills_with_a_skill(index: u32, class: Class, near: u32, buff: Option<&str>, afar: bool) {
+    let Some(server) = start() else { return };
+    let mut bot = hunter(&server, index, class, near, buff);
+    let data = Arc::clone(&bot.shared.data);
+    let Ready {
+        body, brain, there, ..
+    } = &mut bot;
+    // the monster it hit last, and whether one of the hits was a skill; and the kills with one
     let mut at: Option<(ObjId, bool)> = None;
     let (mut kills, mut furthest) = (0, 0.0_f32);
     let mut refused = 0;
@@ -1211,7 +1459,7 @@ fn kills_with_a_skill(index: u32, class: Class, buff: Option<&str>, afar: bool) 
         // its ground is a long way from the lodestar
         let dead = body.view().unwrap().me.dead;
         if std::mem::replace(&mut died, dead) && !dead {
-            line(&server, &mut body, &there);
+            line(&server, body, there);
         }
         let view = body.view().unwrap();
         buffed |= buff.is_none_or(|b| view.me.buffs.iter().any(|o| o.id == id(&data, b)));
@@ -1228,7 +1476,8 @@ fn kills_with_a_skill(index: u32, class: Class, buff: Option<&str>, afar: bool) 
                 continue;
             }
             plain += u32::from(!skill);
-            at = Some((target, skill));
+            let before = at.is_some_and(|(id, cast)| id == target && cast);
+            at = Some((target, skill || before));
         }
         let before = brain.tally().kills;
         let actions = brain.step(view);
@@ -1260,30 +1509,83 @@ fn kills_with_a_skill(index: u32, class: Class, buff: Option<&str>, afar: bool) 
         .iter()
         .find(|b| b.part == Some(PARTS_RWEAPON))
         .unwrap();
-    assert_eq!(
-        data.item(hand.item).unwrap().item_kind3,
-        classes::weapon(class, BotIndex(index)),
-        "{class:?} fights with another weapon"
-    );
+    // (a Vagrant takes what it is given)
+    if me.job != JOB_VAGRANT {
+        assert_eq!(
+            data.item(hand.item).unwrap().item_kind3,
+            classes::weapon(class, BotIndex(index)),
+            "{class:?} fights with another weapon"
+        );
+    }
 }
 
 #[test]
 fn a_mercenary_kills_with_a_skill() {
-    kills_with_a_skill(0, Class::Blade, None, false);
+    kills_with_a_skill(0, Class::Blade, 30, None, false);
 }
 
 #[test]
 fn an_acrobat_kills_with_a_skill() {
-    kills_with_a_skill(1, Class::Ranger, Some("SI_ACR_SUP_BOWMASTER"), true);
+    kills_with_a_skill(1, Class::Ranger, 30, Some("SI_ACR_SUP_BOWMASTER"), true);
 }
 
 #[test]
 fn a_magician_kills_with_a_skill() {
-    kills_with_a_skill(2, Class::Elementor, None, true);
+    kills_with_a_skill(2, Class::Elementor, 30, None, true);
 }
 
 /// It buffs itself with its stick, and fights with its knuckles.
 #[test]
 fn an_assist_kills_with_a_skill() {
-    kills_with_a_skill(3, Class::Billposter, Some("SI_ASS_CHEER_HASTE"), false);
+    kills_with_a_skill(3, Class::Billposter, 30, Some("SI_ASS_CHEER_HASTE"), false);
+}
+
+#[test]
+fn a_vagrant_kills_with_a_skill() {
+    kills_with_a_skill(4, Class::Blade, 13, None, false);
+}
+
+/// By hand: 8 minutes of game time with and without attack skills. (Without: the brain is shown none of them.)
+/// `cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only -E 'test(/^skills::with_and/)' --no-capture`
+fn with_and_without(class: Class) {
+    for skills_on in [true, false] {
+        let Some(server) = start() else { return };
+        let mut bot = hunter(&server, 0, class, 30, None);
+        let data = Arc::clone(&bot.shared.data);
+        for _ in 0..8 * 60 * SECOND {
+            server.step(1).unwrap();
+            bot.body.step();
+            let mut view = bot.body.view().unwrap().clone();
+            if !skills_on {
+                view.me.skill_points = 0;
+                let hits = |s: &Skill| data.skill(s.skill).is_some_and(|p| p.evildoing < 0);
+                view.me.skills.retain(|s| !hits(s));
+            }
+            let actions = bot.brain.step(&view);
+            bot.body.act(&actions);
+        }
+        let t = bot.brain.tally();
+        eprintln!(
+            "COMPARE {class:?} skills {skills_on}: {} kills, {} casts, {} drinks, {} meals, {} rests, {} deaths",
+            t.kills, t.casts, t.drinks, t.meals, t.rests, t.deaths
+        );
+    }
+}
+
+#[test]
+#[ignore = "a comparison, by hand"]
+fn with_and_without_skills_blade() {
+    with_and_without(Class::Blade);
+}
+
+#[test]
+#[ignore = "a comparison, by hand"]
+fn with_and_without_skills_elementor() {
+    with_and_without(Class::Elementor);
+}
+
+#[test]
+#[ignore = "a comparison, by hand"]
+fn with_and_without_skills_billposter() {
+    with_and_without(Class::Billposter);
 }

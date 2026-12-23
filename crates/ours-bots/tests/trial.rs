@@ -426,7 +426,8 @@ fn server(ours: &str, keys: &[(&str, toml::Value)]) -> Option<TestServer> {
 fn hook(server: &ServerHandle, watch: &Watch) -> BotHost {
     bots::start_with(server, |server| {
         let collision = server.derived().collision.clone();
-        let hunters = Hunters::make(server.data(), collision, SpawnRates::default())?;
+        let motions = server.derived().motions.clone();
+        let hunters = Hunters::make(server.data(), collision, motions, SpawnRates::default())?;
         // two seconds of real time: here many ticks go by in that
         let t = Instant::now();
         while hunters.shared().is_none() {

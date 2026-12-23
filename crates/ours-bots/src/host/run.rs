@@ -13,6 +13,7 @@ use crate::world::path::Maps;
 use flyff_assets::build::collision::CollisionSet;
 use flyff_common::CharacterId;
 use flyff_data::GameData;
+use flyff_sim::anim::motion_table::MotionTable;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -25,16 +26,18 @@ pub struct Hunters {
 }
 
 impl Hunters {
-    /// For a server with this data, these collision maps (`ServerDerived::collision`) and spawns. Returns at once.
+    /// For a server with this data, these collision maps and animations (`ServerDerived::collision`, `motions`) and spawns.
+    /// Returns at once.
     pub fn make(
         data: Arc<GameData>,
         collision: Option<Arc<CollisionSet>>,
+        motions: Option<Arc<MotionTable>>,
         rates: SpawnRates,
     ) -> std::io::Result<Self> {
         Self::make_with(move || {
             let maps = Maps::new(collision, &data);
             let grounds = Grounds::build(&data, &maps, rates);
-            Shared::new(data, maps, grounds)
+            Shared::new(data, maps, grounds).with_motions(motions)
         })
     }
 
