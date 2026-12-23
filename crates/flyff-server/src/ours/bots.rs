@@ -51,7 +51,8 @@ pub fn start_with(
         server.telemetry(),
     );
     // the sizes of the monsters: without them every monster is taken to be as big as a player
-    let parts = Parts::of(&host, server.derived().bounds.clone());
+    let parts = Parts::of(&host, server.derived().bounds.clone())
+        .with_motions(server.derived().motions.clone());
     let settings = server.lobby_core().settings();
     let limits = NameLimits {
         min_name_letters: settings.min_name_letters,

@@ -11,7 +11,11 @@
 //! Stand-ins for what a player would do: GM lines run for the bot (`/teleport`, `/cn`, `/kill`, `/ci`, `/p`), which is
 //! also how the body will be used later.
 //!
-//! Not covered: a full bag, another player's drop and another player's monster (the texts that refuse them), another
+//! Skills, shots and combos are checked by what another player is told of them, and the length of a cast by asking the
+//! server itself in every tick whether the bot is free again.
+//!
+//! Not covered: walls in the way of a shot or a skill (the body does not know them), skills on other players, arrows that
+//! run out (the server takes none for a shot, which retail does), a purchase that the bag has no room for, a shop for Red Chips, a full bag, another player's drop and another player's monster (the texts that refuse them), another
 //! world, monsters that shoot, fly or knock a player away, a real player steering by keys, a failed save, a body that
 //! is not stepped for so long that messages are lost.
 
@@ -20,6 +24,9 @@
 use crate::common;
 
 use common::start;
+use flyff_common::defs::itemkind::{IK3_WAND, IK3_YOYO};
+use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY, JOB_VAGRANT};
+use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
 use flyff_common::defs::obj::MI_AIBATT1;
 use flyff_common::rt::reply_pair;
 use flyff_common::{AccountId, CharacterId, ObjId};
@@ -28,11 +35,17 @@ use flyff_game::admin::events::EntityDetail;
 use flyff_game::admin::map::EntityKind;
 use flyff_game::admin::watch::{CharacterDetail, ContainerSnapshot};
 use flyff_game::admin::{AdminConnId, AdminQuery, AdminQueryResult, AdminViewOp, ContainerLoc};
+use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
+use flyff_sim::types::{OBJMSG_ATK1, OBJMSG_SITDOWN};
 use ours_actor::Actor;
+use ours_actor::systems::combat;
 use ours_actor::systems::{gm, items};
+use ours_bots::body::act::reach;
 use ours_bots::body::{Body, Out, Parts, Stage};
-use ours_bots::types::{Action, Actions, BagItem, End, Ended, Me, Monster, Place, Stats, View};
+use ours_bots::types::{
+    Action, Actions, BagItem, BuffKind, End, Ended, Me, Monster, Npc, Place, Stats, View,
+};
 use ours_testkit::TestServer;
 use std::time::{Duration, Instant};
 
@@ -42,7 +55,9 @@ const DB_LIMIT: Duration = Duration::from_secs(30);
 fn parts(server: &TestServer) -> Parts {
     let bounds = server.handle().derived().bounds.clone();
     assert!(bounds.is_some(), "the test server has no model bounds");
-    Parts::of(server, bounds)
+    let motions = server.handle().derived().motions.clone();
+    assert!(motions.is_some(), "the test server has no motion table");
+    Parts::of(server, bounds).with_motions(motions)
 }
 
 /// A saved character that is not in the world.
@@ -188,6 +203,10 @@ fn sheet(
 
 /// The view of the bot itself against the server's own sheet.
 fn same_as_server(server: &TestServer, body: &mut Body, c: CharacterId) {
+    // the maxima come with its own position, which a bot that stands still asks for now and then
+    for _ in 0..7 {
+        tick(server, body);
+    }
     let (d, bag, worn) = sheet(server, c);
     assert_eq!(body.step(), Stage::InWorld);
     let me = &view(body).me;
@@ -220,6 +239,22 @@ fn same_as_server(server: &TestServer, body: &mut Body, c: CharacterId) {
     seen.sort_unstable();
     real.sort_unstable();
     assert_eq!(seen, real, "the bag");
+    let parts = |all: Vec<Option<u32>>| {
+        let mut all: Vec<u32> = all.into_iter().flatten().collect();
+        all.sort_unstable();
+        all
+    };
+    assert_eq!(
+        parts(me.bag.iter().map(|b| b.part).collect()),
+        parts(worn.items.iter().map(|i| Some(i.obj_id)).collect()),
+        "the parts"
+    );
+    assert_eq!((me.job, me.skill_points), (d.job, d.skill_points));
+    let mut skills: Vec<_> = me.skills.iter().map(|s| (s.skill, s.level)).collect();
+    let mut known: Vec<_> = d.skills.iter().map(|s| (s.skill, s.level)).collect();
+    skills.sort_unstable();
+    known.sort_unstable();
+    assert_eq!(skills, known, "the skills");
 }
 
 fn off(p: Place, d: &EntityDetail) -> f32 {
@@ -1231,4 +1266,602 @@ fn fifty_bodies_share_one_thread() {
         b.leave();
     }
     all(&mut bodies, &|s| *s == Stage::Out(Out::Left));
+}
+
+/// Puts `item` on `part`.
+fn wear(server: &TestServer, body: &mut Body, item: BagItem, part: u32) {
+    let equip = Action::Equip {
+        storage_id: item.storage_id,
+        part,
+    };
+    assert_eq!(run(server, body, equip), End::Done, "{item:?}");
+    let on = view(body).me.bag.iter().find(|b| b.part == Some(part));
+    assert_eq!(on.map(|b| b.storage_id), Some(item.storage_id));
+}
+
+/// A weapon of a kind that a character of `level` can wear, by its number for a GM line.
+fn weapon(server: &TestServer, kind3: u32, level: u32) -> String {
+    let data = server.handle().data();
+    let mut all = data
+        .items
+        .iter()
+        .filter(|(_, p)| p.item_kind3 == kind3 && p.limit_level1 <= level);
+    all.next().expect("no such weapon").0.to_string()
+}
+
+/// A monster with much HP beside the bot.
+fn giant(server: &TestServer, body: &mut Body) -> ObjId {
+    let known: Vec<ObjId> = view(body).monsters.iter().map(|m| m.id).collect();
+    line(server, body, "/cn MI_BURUDENG4 1 0").unwrap();
+    let mut new = view(body)
+        .monsters
+        .iter()
+        .filter(|m| !known.contains(&m.id));
+    new.next().expect("no giant").id
+}
+
+/// Up to `target`, then `actions` one after the other, each [`End::Done`]. A lucky hit knocks a monster into the air and
+/// metres away: then all of it once more, from the first one on.
+fn beside(server: &TestServer, body: &mut Body, target: ObjId, range: f32, actions: &[Action]) {
+    let far = |body: &Body| {
+        let m = monster(body, target).expect("it is dead");
+        m.place.distance(view(body).me.place).unwrap()
+    };
+    'again: for _ in 0..20 {
+        // what it did before is over, a combo too
+        for _ in 0..30 {
+            tick(server, body);
+        }
+        go_to(server, body, target, range);
+        let near = far(body);
+        for a in actions {
+            let end = run(server, body, *a);
+            if end == End::Refused && far(body) > near + 1.0 {
+                continue 'again;
+            }
+            assert_eq!(end, End::Done, "{a:?}");
+        }
+        return;
+    }
+    panic!("knocked away 20 times");
+}
+
+/// What `who` was told of the attacks of `of` since the last call.
+fn attacks(who: &mut Actor<'_>, mark: &mut usize, of: ObjId) -> Vec<u32> {
+    who.drain().unwrap();
+    let from = std::mem::replace(mark, who.log.len());
+    let all = who.log[from..].iter().filter(|e| e.obj_id == of.0);
+    let swings = all.filter_map(|e| match &e.msg {
+        Msg::MeleeAttackNtf(m) => Some(m.atk_msg - OBJMSG_ATK1 + 1),
+        _ => None,
+    });
+    swings.collect()
+}
+
+#[test]
+fn it_sits_down_and_a_hit_makes_it_stand() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodysit");
+    let mut body = joined(&server, who);
+    to_the_field(&server, &mut body);
+    line(&server, &mut body, "/lv vagrant 14").unwrap();
+    let p = view(&body).me.place;
+    let walk = |x| Action::Walk { x: p.x + x, z: p.z };
+    // it ends the walk that was on
+    body.act(&Actions::one(walk(40.0)));
+    for _ in 0..5 {
+        tick(&server, &mut body);
+    }
+    assert_eq!(run(&server, &mut body, Action::SitDown), End::Done);
+    let seat = view(&body).me.place;
+    assert!(view(&body).me.sitting);
+    assert_eq!(run(&server, &mut body, walk(5.0)), End::Refused);
+    for _ in 0..30 {
+        tick(&server, &mut body);
+    }
+    assert!(
+        view(&body).me.place.distance(seat).unwrap() < 0.5,
+        "it went on"
+    );
+    // up, and at once down again: the server refuses that to one that is still on its way up
+    assert_eq!(run(&server, &mut body, Action::StandUp), End::Done);
+    assert!(!view(&body).me.sitting);
+    assert_eq!(run(&server, &mut body, Action::SitDown), End::Done);
+    // the same after a hit: to the server it stands
+    line(&server, &mut body, "/cn MI_MUSHPANG1 3 1").unwrap();
+    until(&server, &mut body, 600, "hit", |v| !v.me.sitting);
+    assert!(view(&body).me.hp.now < view(&body).me.hp.max);
+    line(&server, &mut body, "/ud").unwrap();
+    let mut end = End::Refused;
+    for _ in 0..20 {
+        // not in the moment of the next hit
+        end = run(&server, &mut body, Action::SitDown);
+        if end == End::Done {
+            break;
+        }
+    }
+    assert_eq!(end, End::Done);
+}
+
+#[test]
+fn it_fights_with_every_kind_of_weapon() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodyarms");
+    let mut witness = Actor::spawn(&server, "Bodysees").unwrap();
+    let mut body = joined(&server, who);
+    line(&server, &mut body, "/ud").unwrap();
+    to_the_field(&server, &mut body);
+    let me = view(&body).me.id;
+    let at = view(&body).me.place;
+    gm::line(&mut witness, &format!("/teleport 1 {} {}", at.x, at.z)).unwrap();
+    let mut mark = 0;
+    let target = giant(&server, &mut body);
+    let range = |body: &Body, a: &Action| reach(&server.handle().data(), &view(body).me, a);
+    let (swing, shoot, zap) = (
+        Action::Attack { target },
+        Action::Shoot { target },
+        Action::WandAttack { target },
+    );
+
+    // a sword: the whole combo, and anew after a pause
+    line(&server, &mut body, "/lv mercenary 15").unwrap();
+    assert_eq!(range(&body, &swing), Some(0.0));
+    for weapon in [shoot, zap] {
+        assert_eq!(range(&body, &weapon), None);
+        assert_eq!(run(&server, &mut body, weapon), End::Refused);
+    }
+    // (only the last ones count: a try that was cut short comes before them)
+    let mut last = |body: &mut Body, range, n: usize| {
+        beside(&server, body, target, range, &vec![swing; n]);
+        let all = attacks(&mut witness, &mut mark, me);
+        // 0: all that it did since
+        let from = if n == 0 { 0 } else { all.len() - n };
+        all[from..].to_vec()
+    };
+    assert_eq!(last(&mut body, 0.0, 6), [1, 2, 3, 4, 1, 2]);
+    // anew after a pause, also where it stands
+    let mut anew = Vec::new();
+    for _ in 0..10 {
+        last(&mut body, 0.0, 1);
+        for _ in 0..30 {
+            tick(&server, &mut body);
+        }
+        if run(&server, &mut body, swing) == End::Done {
+            anew = last(&mut body, 0.0, 0);
+            break;
+        }
+    }
+    assert_eq!(anew, [1]);
+
+    // a yoyo: from further away, with two swings
+    line(&server, &mut body, "/lv acrobat 60").unwrap();
+    let yoyo = given(&server, &mut body, &weapon(&server, IK3_YOYO, 60), 1);
+    // the server puts it into the right hand, whatever part is named
+    let wrong = Action::Equip {
+        storage_id: yoyo.storage_id,
+        part: PARTS_BULLET,
+    };
+    assert_eq!(run(&server, &mut body, wrong), End::Refused);
+    wear(&server, &mut body, yoyo, PARTS_RWEAPON);
+    let far = range(&body, &swing).expect("no reach");
+    assert!(far > 2.0, "a yoyo reaches {far} m");
+    assert_eq!(last(&mut body, far, 4), [1, 2, 1, 2]);
+
+    // a bow: not without arrows
+    let bow = given(&server, &mut body, "II_WEA_BOW_BOW15", 1);
+    wear(&server, &mut body, bow, PARTS_RWEAPON);
+    assert_eq!(run(&server, &mut body, shoot), End::Refused, "no arrows");
+    let arrows = given(&server, &mut body, "II_WEA_SEC_ACR_ARROW", 100);
+    wear(&server, &mut body, arrows, PARTS_BULLET);
+    assert_eq!(run(&server, &mut body, swing), End::Refused, "with a bow");
+    let far = range(&body, &shoot).expect("no reach");
+    beside(&server, &mut body, target, far, &[shoot; 3]);
+
+    // a wand: no MP
+    line(&server, &mut body, "/lv magician 60").unwrap();
+    let wand = given(&server, &mut body, &weapon(&server, IK3_WAND, 60), 1);
+    wear(&server, &mut body, wand, PARTS_RWEAPON);
+    assert_eq!(range(&body, &zap), Some(15.0));
+    let full = view(&body).me.mp;
+    assert_eq!(full.now, full.max);
+    for _ in 0..3 {
+        beside(&server, &mut body, target, 15.0, &[zap]);
+        assert_eq!(view(&body).me.mp, full, "it paid for a bolt");
+    }
+    // the bolts and arrows did arrive
+    for _ in 0..40 {
+        tick(&server, &mut body);
+    }
+    let hit = object(&server, target);
+    assert!(hit.hp < hit.hp_max, "nothing hit");
+    let fighting = monster(&body, target).map(|m| m.fighting);
+    assert_eq!(fighting, Some(Some(me)));
+}
+
+/// How long the server keeps a player busy with `skill`: asked in every tick whether it may sit down.
+fn busy(server: &TestServer, a: &mut Actor<'_>, skill: u32) -> u64 {
+    let slot = combat::skill_slots(a).iter().position(|s| *s == skill);
+    let me = a.obj_id;
+    let mut mark = a.log.len();
+    a.send(pb::client_envelope::Msg::UseSkillReq(pb::UseSkillReq {
+        slot: u32::try_from(slot.expect("not known")).unwrap(),
+        target: me,
+        ..Default::default()
+    }))
+    .unwrap();
+    let now = || {
+        let t = server.handle().telemetry();
+        t.tick.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let mut began = None;
+    for _ in 0..200 {
+        a.wait_ticks(1).unwrap();
+        let from = std::mem::replace(&mut mark, a.log.len());
+        let told: Vec<_> = a.log[from..].to_vec();
+        for e in told {
+            match e.msg {
+                Msg::UseSkillNtf(_) if e.obj_id == me => began = Some(now()),
+                Msg::MotionNtf(m) if e.obj_id == me && m.obj_msg == OBJMSG_SITDOWN => {
+                    let free = now();
+                    a.send(pb::client_envelope::Msg::MotionReq(pb::MotionReq {
+                        obj_msg: OBJMSG_SITDOWN + 1,
+                    }))
+                    .unwrap();
+                    a.wait_ticks(40).unwrap();
+                    return free - began.expect("it never began");
+                }
+                _ => {}
+            }
+        }
+        if began.is_some() {
+            a.send(pb::client_envelope::Msg::MotionReq(pb::MotionReq {
+                obj_msg: OBJMSG_SITDOWN,
+            }))
+            .unwrap();
+        }
+    }
+    panic!("skill {skill}: busy for good");
+}
+
+/// `Done` comes when the server lets the bot do the next thing: not sooner, and at most three ticks later.
+#[test]
+fn a_cast_is_done_when_the_bot_is_free_again() {
+    let Some(server) = start() else { return };
+    let mut a = Actor::spawn(&server, "Bodyclock").unwrap();
+    let who = character(&server, "Bodycasts");
+    let mut body = joined(&server, who);
+    let data = server.handle().data();
+    for (job, id) in [("mercenary", JOB_MERCENARY), ("assist", JOB_ASSIST)] {
+        gm::line(&mut a, &format!("/lv {job} 60")).unwrap();
+        gm::line(&mut a, "/skilllevelAll").unwrap();
+        line(&server, &mut body, &format!("/lv {job} 60")).unwrap();
+        line(&server, &mut body, "/skilllevelAll").unwrap();
+        assert_eq!(view(&body).me.job, id);
+        let target = view(&body).me.id;
+        // those it can cast on itself with what a Vagrant wears
+        let skills: Vec<u32> = view(&body).me.skills.iter().map(|s| s.skill).collect();
+        let mut cast = 0;
+        for skill in skills {
+            let own = data.skill(skill).is_some_and(|p| p.evildoing > 0);
+            if !own || cast == 3 {
+                continue;
+            }
+            // the server begins it in the next tick
+            let began = view(&body).tick + 1;
+            let end = run(&server, &mut body, Action::CastSkill { skill, target });
+            if end == End::Refused {
+                continue; // it needs a weapon
+            }
+            assert_eq!(end, End::Done);
+            cast += 1;
+            let took = view(&body).tick - began;
+            // nothing in the way of the next thing
+            let sit = run(&server, &mut body, Action::SitDown);
+            assert_eq!(sit, End::Done, "skill {skill}: it was still busy");
+            assert_eq!(run(&server, &mut body, Action::StandUp), End::Done);
+            let buffs = &view(&body).me.buffs;
+            assert!(
+                buffs
+                    .iter()
+                    .any(|b| b.kind == BuffKind::Skill && b.id == skill)
+            );
+            let real = busy(&server, &mut a, skill);
+            eprintln!("skill {skill}: free after {real} ticks, done after {took}");
+            assert!(took <= real + 3, "skill {skill}: {took} for {real} ticks");
+        }
+        assert!(cast > 0, "{job} cast nothing");
+    }
+}
+
+#[test]
+fn it_learns_a_skill_and_kills_with_it() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodyskill");
+    let mut body = joined(&server, who);
+    line(&server, &mut body, "/ud").unwrap();
+    to_the_field(&server, &mut body);
+    line(&server, &mut body, "/lv mercenary 60").unwrap();
+    let data = server.handle().data();
+    // the first that a sword can do, and that needs no other
+    let me = view(&body).me.clone();
+    let id = |define: &str| data.defines.get(define).unwrap().cast_unsigned();
+    let skill = id("SI_VAG_ONE_CLEANHIT");
+    let needs = id("SI_VAG_ONE_BRANDISH");
+    let raise = |skill, level| Action::RaiseSkill { skill, level };
+    let level = |b: &Body, skill| {
+        let all = &view(b).me.skills;
+        all.iter().find(|s| s.skill == skill).unwrap().level
+    };
+    assert_eq!(level(&body, skill), 0);
+    let target = giant(&server, &mut body);
+    let cast = Action::CastSkill { skill, target };
+    go_to(&server, &mut body, target, 0.0);
+    assert_eq!(run(&server, &mut body, cast), End::Refused, "not learned");
+    // two at once, the second needs the first; and one level too many
+    let mut two = Actions::one(raise(skill, 5));
+    assert!(two.push(raise(needs, 1)));
+    assert!(two.push(raise(skill, 99)));
+    body.act(&two);
+    until(&server, &mut body, 20, "learned", |v| v.pending.is_empty());
+    assert_eq!((level(&body, skill), level(&body, needs)), (5, 1));
+    assert!(view(&body).me.skill_points < me.skill_points);
+    same_as_server(&server, &mut body, who.1);
+
+    // in the middle of its swings, and swings right after it: a swing asked for during the skill would be lost
+    let swing = Action::Attack { target };
+    for _ in 0..3 {
+        let fp = view(&body).me.fp.now;
+        beside(&server, &mut body, target, 0.0, &[swing, cast]);
+        assert!(view(&body).me.fp.now < fp, "it cost nothing");
+        beside(&server, &mut body, target, 0.0, &[cast, swing]);
+    }
+    // out of reach
+    let p = view(&body).me.place;
+    let away = Action::Walk {
+        x: p.x + 15.0,
+        z: p.z,
+    };
+    assert_eq!(run(&server, &mut body, away), End::Done);
+    assert_eq!(run(&server, &mut body, cast), End::Refused);
+    // and a small one dies of it
+    line(&server, &mut body, "/cn MI_AIBATT1 1 0").unwrap();
+    let mut near = view(&body).monsters.clone();
+    near.retain(|m| m.kind == MI_AIBATT1);
+    let here = view(&body).me.place;
+    let far = |m: &Monster| m.place.distance(here).unwrap();
+    near.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let target = near.first().expect("no Aibatt").id;
+    let cast = Action::CastSkill { skill, target };
+    for _ in 0..10 {
+        if monster(&body, target).is_none() {
+            return;
+        }
+        if run(&server, &mut body, cast) == End::Refused && monster(&body, target).is_some() {
+            go_to(&server, &mut body, target, 0.0);
+        }
+    }
+    panic!("it lives");
+}
+
+/// Beside a shopkeeper who sells `what`, and what that is.
+fn at_a_shop(server: &TestServer, body: &mut Body) -> (Npc, u32) {
+    let data = server.handle().data();
+    let mut all = Vec::new();
+    for n in objects_of_flaris(server) {
+        let Some(def) = data.npc(&n.0) else { continue };
+        if def.vendor.vendor_type != 0 {
+            continue;
+        }
+        // stacks that are filled for little
+        for e in def.vendor.tabs.iter().flat_map(|t| &t.stock) {
+            let p = data.item(e.item);
+            if let Some(p) = p.filter(|p| (10..=9999).contains(&p.pack_max)) {
+                all.push((p.cost, e.item, n.clone()));
+            }
+        }
+    }
+    all.sort_by_key(|(cost, item, _)| (*cost, *item));
+    let (_, item, (key, x, z)) = all.swap_remove(0);
+    let to = Action::Teleport(Place {
+        world: flyff_common::WorldId(1),
+        x: x + 2.0,
+        z: z + 2.0,
+    });
+    assert_eq!(run(server, body, to), End::Done);
+    let npc = view(body).npcs.iter().find(|v| *v.key == *key).cloned();
+    (npc.expect("the shopkeeper is not in sight"), item)
+}
+
+/// The keys and places of the shopkeepers of Flaris.
+fn objects_of_flaris(server: &TestServer) -> Vec<(String, f32, f32)> {
+    let data = server.handle().data();
+    let keys = data
+        .npcs
+        .by_key
+        .iter()
+        .filter(|(k, n)| k.to_ascii_lowercase().starts_with("mafl_") && n.is_vendor());
+    let mut out = Vec::new();
+    for (key, n) in keys {
+        let found = ask(server, vec![AdminQuery::Find(key.clone())]).remove(0);
+        let AdminQueryResult::Find(hits) = found else {
+            continue;
+        };
+        let here = hits
+            .iter()
+            .find(|h| h.world == 1 && h.kind == EntityKind::Npc);
+        out.extend(here.map(|h| (n.key.clone(), h.x, h.z)));
+    }
+    out
+}
+
+#[test]
+fn it_buys_and_sells() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodyshop");
+    let mut body = joined(&server, who);
+    let (keeper, item) = at_a_shop(&server, &mut body);
+    let npc = keeper.id;
+    let pack = server.handle().data().item(item).unwrap().pack_max;
+    let held = |b: &Body| -> u32 {
+        let bag = &view(b).me.bag;
+        bag.iter().filter(|i| i.item == item).map(|i| i.count).sum()
+    };
+    line(&server, &mut body, "/gg 50000000").unwrap();
+    let rich = view(&body).me.gold;
+    // more than two stacks: three purchases, half a second apart
+    let count = pack * 2 + 3;
+    let buy = |count| Action::Buy { npc, item, count };
+    let from = view(&body).tick;
+    let before = held(&body);
+    assert_eq!(run(&server, &mut body, buy(count)), End::Done);
+    let took = view(&body).tick - from;
+    assert!((16..45).contains(&took), "{took} ticks");
+    assert_eq!(held(&body), before + count);
+    assert!(view(&body).me.gold < rich);
+    same_as_server(&server, &mut body, who.1);
+
+    // sold again, with a purchase right behind it; the window is closed then, else the server lets it eat nothing
+    let stack = *view(&body)
+        .me
+        .bag
+        .iter()
+        .find(|b| b.item == item && b.count > 5)
+        .unwrap();
+    let sell = Action::Sell {
+        npc,
+        storage_id: stack.storage_id,
+        count: 5,
+    };
+    let (had, gold) = (held(&body), view(&body).me.gold);
+    assert_eq!(run(&server, &mut body, sell), End::Done);
+    assert_eq!(held(&body), had - 5);
+    assert!(view(&body).me.gold > gold);
+    let food = given(&server, &mut body, "II_CHR_FOO_COO_REMANTIS", 2);
+    line(&server, &mut body, "/lv vagrant 10").unwrap();
+    let eat = Action::UseItem {
+        storage_id: food.storage_id,
+    };
+    let gone = (0..20).any(|_| run(&server, &mut body, eat) == End::Done);
+    assert!(gone, "the window is still open");
+
+    // not what is worn, not what is not sold here
+    let worn = *view(&body).me.bag.iter().find(|b| b.worn).unwrap();
+    for action in [
+        Action::Sell {
+            npc,
+            storage_id: worn.storage_id,
+            count: 1,
+        },
+        Action::Buy {
+            npc,
+            item: worn.item,
+            count: 1,
+        },
+        buy(0),
+    ] {
+        assert_eq!(run(&server, &mut body, action), End::Refused, "{action:?}");
+    }
+    // the penya reaches for a few only: those stay
+    let cost = rich - gold;
+    let few = cost * 5 / count;
+    let spare = view(&body).me.gold - few;
+    line(&server, &mut body, &format!("/gg -{spare}")).ok();
+    if view(&body).me.gold < cost {
+        let had = held(&body);
+        assert_eq!(run(&server, &mut body, buy(pack)), End::Refused);
+        let got = held(&body) - had;
+        assert!(got > 0 && got < pack, "{got} of {pack}");
+        same_as_server(&server, &mut body, who.1);
+    } else {
+        panic!("still {} penya", view(&body).me.gold);
+    }
+    // it walks off in between
+    let mut both = Actions::one(buy(1));
+    assert!(both.push(Action::Teleport(Place {
+        x: view(&body).me.place.x + 60.0,
+        ..view(&body).me.place
+    })));
+    body.act(&both);
+    until(&server, &mut body, 60, "ended", |v| v.pending.is_empty());
+    let ends = &view(&body).ended;
+    let bought = ends.iter().find(|e| e.action == buy(1));
+    assert_eq!(bought.map(|e| e.end), Some(End::Refused));
+}
+
+#[test]
+fn the_server_gives_items_a_job_and_a_place() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodygift");
+    let mut body = joined(&server, who);
+    let change = Action::ChangeJob { job: JOB_ACROBAT };
+    // too low, then not a first job
+    assert_eq!(run(&server, &mut body, change), End::Refused);
+    line(&server, &mut body, "/lv vagrant 15").unwrap();
+    let before = view(&body).me.clone();
+    assert_eq!(before.job, JOB_VAGRANT);
+    assert_eq!(run(&server, &mut body, change), End::Done);
+    let me = view(&body).me.clone();
+    assert_eq!(me.job, JOB_ACROBAT);
+    assert!(me.skills.len() > before.skills.len() && me.skill_points > before.skill_points);
+    assert_eq!((me.stats.str, me.stat_points), (15, 28));
+    same_as_server(&server, &mut body, who.1);
+    assert_eq!(run(&server, &mut body, change), End::Done, "it is one");
+    let other = Action::ChangeJob { job: JOB_MAGICIAN };
+    assert_eq!(run(&server, &mut body, other), End::Refused);
+
+    // more arrows than a stack holds
+    let data = server.handle().data();
+    let arrow = data.defines.get("II_WEA_SEC_ACR_ARROW").unwrap();
+    let item = arrow.cast_unsigned();
+    let pack = data.item(item).unwrap().pack_max;
+    let give = |count| Action::Give { item, count };
+    assert_eq!(run(&server, &mut body, give(pack + 7)), End::Done);
+    let held = |b: &Body| {
+        let bag = view(b).me.bag.iter().filter(|i| i.item == item);
+        bag.map(|i| i.count).sum::<u32>()
+    };
+    assert_eq!(held(&body), pack + 7);
+    let nothing = Action::Give {
+        item: 9_999_999,
+        count: 1,
+    };
+    assert_eq!(run(&server, &mut body, nothing), End::Refused);
+    // no room: some of it came
+    assert_eq!(run(&server, &mut body, give(pack * 300)), End::Refused);
+    let full = held(&body);
+    assert!(full > pack * 10 && full < pack * 300, "{full} arrows");
+    same_as_server(&server, &mut body, who.1);
+
+    // to another world and back; it takes the place of a walk
+    let home = view(&body).me.place;
+    let walk = Action::Walk {
+        x: home.x + 30.0,
+        z: home.z,
+    };
+    body.act(&Actions::one(walk));
+    tick(&server, &mut body);
+    let far = Place {
+        x: home.x + 100.4,
+        z: home.z + 0.3,
+        ..home
+    };
+    body.act(&Actions::one(Action::Teleport(far)));
+    let mut ends = Vec::new();
+    for _ in 0..20 {
+        tick(&server, &mut body);
+        ends.extend(view(&body).ended.iter().map(|e| e.end));
+        body.act(&Actions::none());
+    }
+    assert_eq!(ends, [End::Replaced, End::Done]);
+    // where it was put, and not walking on from there
+    let me = view(&body).me.clone();
+    assert!(me.place.distance(far).unwrap() < 1.5, "{:?}", me.place);
+    assert!(off(me.place, &object(&server, me.id)) < 0.1);
+    body.step();
+    let nowhere = Place {
+        world: flyff_common::WorldId(60_000),
+        ..home
+    };
+    let end = run(&server, &mut body, Action::Teleport(nowhere));
+    assert_eq!(end, End::Refused);
 }
