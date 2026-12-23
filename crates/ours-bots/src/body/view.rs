@@ -21,6 +21,7 @@ use flyff_common::defs::attribute::{DST_FP, DST_GOLD, DST_HP, DST_MP, DST_SPEED}
 use flyff_common::defs::neuz::{
     AII_EGG, AII_HUMAN, AII_MONSTER, AII_MOVER, AII_NONE, AII_PET, PARTS_LWEAPON, PARTS_RWEAPON,
 };
+use flyff_common::defs::obj::MI_MALE;
 use flyff_common::defs::skill::SI_BLD_DOUBLESW_SILENTSTRIKE;
 use flyff_common::math::Vec3;
 use flyff_common::{CharacterId, ObjId, WorldId};
@@ -38,8 +39,8 @@ use flyff_sim::mover::SimMoverParams;
 use flyff_sim::num::{angle_to_vector_xz, trunc3};
 use flyff_sim::types::defs::OT_MOVER;
 use flyff_sim::types::{
-    MoverKind, OBJMSG_SITDOWN, OBJMSG_STANDUP, OBJSTA_ATK_ALL, OBJSTA_FMOVE, OBJSTA_MOVE_ALL,
-    OBJSTAF_SIT, OBJSTAF_WALK,
+    MA_HIT, MoverKind, OBJMSG_SITDOWN, OBJMSG_STANDUP, OBJSTA_ATK_ALL, OBJSTA_FMOVE,
+    OBJSTA_MOVE_ALL, OBJSTAF_SIT, OBJSTAF_WALK,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -134,6 +135,44 @@ impl CastClock<'_> {
         // a frame or two go by between the animations
         c.server_frame.div_ceil(FRAMES_PER_TICK) + (frames as u64 + 2).div_ceil(FRAMES_PER_TICK)
     }
+}
+
+/// How long one cast of `skill` takes, in ticks, and how many hits its animation lands. `casting_ms`: its casting time.
+/// `None`: the table does not know the animation. (A man's; a woman's differ by a tick or so.)
+pub fn cast_of(
+    data: &GameData,
+    motions: &MotionTable,
+    skill: u32,
+    casting_ms: u32,
+) -> Option<(u64, u32)> {
+    let clock = CastClock {
+        data,
+        motions: Some(motions),
+        model: MI_MALE,
+    };
+    let prop = data.skill(skill)?;
+    let magic = prop.skill_type == KT_MAGIC;
+    // a spell hits in the last of its three animations, a melee skill before the server cuts its one short
+    let (motion, part) = if magic {
+        (prop.use_motion.wrapping_add(2), 1.0)
+    } else {
+        (prop.use_motion, 0.65)
+    };
+    let model = ModelKey::new(OT_MOVER, MI_MALE);
+    let clip = motions.clip(motions.resolve(model, motion)?)?;
+    let end = clip.frames as f32 * part;
+    let hits = clip
+        .attrs
+        .iter()
+        .filter(|a| a.flags & MA_HIT != 0 && a.frame <= end);
+    let casting = if casting_ms == NULL_ID { 0 } else { casting_ms };
+    let ticks = clock.over(&pb::UseSkillNtf {
+        skill_id: skill,
+        casting_time: i32::try_from(u64::from(casting) * TICKS_A_SECOND / 1000).unwrap_or(0),
+        ani_speed: 1.0,
+        ..Default::default()
+    });
+    Some((ticks, u32::try_from(hits.count()).unwrap_or(1)))
 }
 
 /// Where a mover is going.

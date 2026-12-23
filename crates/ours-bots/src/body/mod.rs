@@ -17,6 +17,8 @@ pub mod act;
 pub mod join;
 pub mod view;
 
+pub use view::cast_of;
+
 pub use join::{Out, Stage};
 
 use crate::types::{Actions, Ended, View};
