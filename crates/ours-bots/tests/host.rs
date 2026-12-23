@@ -793,6 +793,7 @@ fn a_bot_that_leaves_in_a_fight_can_move_at_its_next_login() {
         count: BOTS,
         active_radius: 300.0,
         logout_after_s: 5,
+        ..Config::default()
     };
     let parts = Parts::of(&s, s.handle().derived().bounds.clone());
     let mut player = Actor::spawn(&s, "Realplayer").unwrap();

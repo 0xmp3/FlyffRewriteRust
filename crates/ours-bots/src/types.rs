@@ -5,6 +5,7 @@
 
 use flyff_common::{CharacterId, ObjId, WorldId};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 // ---- who a bot is ----
 
@@ -27,6 +28,97 @@ pub enum Personality {
     Pro,
 }
 
+/// What a bot is meant to become, from level 1 on: one of nine builds, named after their second jobs. It says nothing
+/// about the job it has now ([`Me::job`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Class {
+    /// Mercenary, then Blade.
+    Blade,
+    /// Mercenary, then Knight.
+    Knight,
+    /// Acrobat, then Ranger: a bow.
+    Ranger,
+    /// Acrobat, then Jester: a yoyo.
+    Jester,
+    /// Magician, then Psykeeper: a wand.
+    Psykeeper,
+    /// Magician, then Elementor: a staff.
+    Elementor,
+    /// Assist, then Billposter: knuckles.
+    Billposter,
+    /// Assist, then Ringmaster: a stick.
+    Ringmaster,
+    /// Also an Assist, then a Ringmaster, but all for its buffs: weak in a fight.
+    FullAssist,
+}
+
+impl Class {
+    /// All of them, in the order of the enum.
+    pub const ALL: [Self; 9] = [
+        Self::Blade,
+        Self::Knight,
+        Self::Ranger,
+        Self::Jester,
+        Self::Psykeeper,
+        Self::Elementor,
+        Self::Billposter,
+        Self::Ringmaster,
+        Self::FullAssist,
+    ];
+
+    /// Its name in settings and files (as serde writes it).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Blade => "blade",
+            Self::Knight => "knight",
+            Self::Ranger => "ranger",
+            Self::Jester => "jester",
+            Self::Psykeeper => "psykeeper",
+            Self::Elementor => "elementor",
+            Self::Billposter => "billposter",
+            Self::Ringmaster => "ringmaster",
+            Self::FullAssist => "full_assist",
+        }
+    }
+}
+
+/// How many bots there are of each class, as weights: a class gets its weight out of the sum of all. 0: none of it.
+///
+/// Not all of them are 0 when they come from the settings (`host::config`); whoever makes one by hand sees to that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shares([u32; Class::ALL.len()]);
+
+impl Default for Shares {
+    /// They add up to 100: Ringmaster 19, Full Assist 4, the others 11 each.
+    fn default() -> Self {
+        Self(Class::ALL.map(|c| match c {
+            Class::Ringmaster => 19,
+            Class::FullAssist => 4,
+            _ => 11,
+        }))
+    }
+}
+
+impl Shares {
+    /// The weight of `class`.
+    pub fn of(&self, class: Class) -> u32 {
+        self.0.get(class as usize).copied().unwrap_or(0)
+    }
+
+    /// Changes the weight of `class`.
+    pub fn set(&mut self, class: Class, weight: u32) {
+        if let Some(w) = self.0.get_mut(class as usize) {
+            *w = weight;
+        }
+    }
+
+    /// The sum of all weights.
+    pub fn total(&self) -> u32 {
+        self.0.iter().sum()
+    }
+}
+
 /// Who a bot is: the same for the same index at every start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
@@ -38,6 +130,8 @@ pub struct Identity {
     pub sex: u8,
     /// How it plays.
     pub personality: Personality,
+    /// What it is meant to become.
+    pub class: Class,
 }
 
 // ---- where ----
@@ -109,6 +203,8 @@ pub struct View {
     pub me: Me,
     /// The living monsters around it (no NPCs, no pets).
     pub monsters: Vec<Monster>,
+    /// The townspeople around it, shopkeepers among them.
+    pub npcs: Vec<Npc>,
     /// The other players around it, bots and real ones alike.
     pub players: Vec<Player>,
     /// The items and penya on the ground around it.
@@ -131,6 +227,8 @@ pub struct Me {
     pub y: f32,
     /// It lies dead until it revives.
     pub dead: bool,
+    /// It sits, or is on its way down or up ([`Action::SitDown`]).
+    pub sitting: bool,
     /// HP.
     pub hp: Gauge,
     /// MP.
@@ -139,6 +237,14 @@ pub struct Me {
     pub fp: Gauge,
     /// Its level.
     pub level: u32,
+    /// Its job now (`JOB_*` of `flyff_common::defs::job`).
+    pub job: u32,
+    /// The skills of its job and of the jobs before it, those it has not learned yet too.
+    pub skills: Vec<Skill>,
+    /// Skill points not spent yet.
+    pub skill_points: u32,
+    /// What works on it now.
+    pub buffs: Vec<Buff>,
     /// The EXP inside this level.
     pub exp: i64,
     /// The server's `/ExpUpStop` is on for it (the mode bit). That stops the EXP from monsters only on a server with
@@ -176,6 +282,39 @@ pub struct Stats {
     pub int: u32,
 }
 
+/// A skill of the bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Skill {
+    /// Which (`SkillProp` id).
+    pub skill: u32,
+    /// The level it was raised to with skill points, without what gear adds. 0: not learned yet.
+    pub level: u32,
+}
+
+/// Where a buff comes from. The ids of skills and items overlap, so [`Buff::id`] alone does not say what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuffKind {
+    /// A skill, the bot's own or another player's: `id` is a `SkillProp` id.
+    Skill,
+    /// A used item: `id` is an `ItemProp` id.
+    Item,
+    /// A pet or a worn item. The bots have no use for these; `id` as the server tells it.
+    Other,
+}
+
+/// Something that works on the bot for a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Buff {
+    /// What kind of thing `id` is.
+    pub kind: BuffKind,
+    /// Which.
+    pub id: u32,
+    /// The level it was cast at; 0 for what has none.
+    pub level: u32,
+    /// The tick it runs out in; `None`: it has no end, or the server did not tell one.
+    pub until: Option<u64>,
+}
+
 /// A stack in the bag, or a worn item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BagItem {
@@ -187,6 +326,8 @@ pub struct BagItem {
     pub count: u32,
     /// It is worn.
     pub worn: bool,
+    /// The part of the body it is on (`PARTS_*` of `flyff_common::defs::neuz`); `None` when it is not worn.
+    pub part: Option<u32>,
 }
 
 /// A living monster.
@@ -204,6 +345,17 @@ pub struct Monster {
     pub aggressive: bool,
     /// The player it last traded hits with, the bot itself included; `None`: nobody seen fighting it.
     pub fighting: Option<ObjId>,
+}
+
+/// One of the townspeople.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Npc {
+    /// Its object id.
+    pub id: ObjId,
+    /// Who it is: its key in the loaded data (`character.inc`), which also says what it sells.
+    pub key: Arc<str>,
+    /// Where it stands.
+    pub place: Place,
 }
 
 /// Another player.
@@ -238,9 +390,12 @@ pub struct GroundItem {
 
 /// One thing the brain asks of the body.
 ///
-/// - **One at a time:** `Walk`, `Follow`, `PickUp` and `Attack`. A later one takes the place of the pending one, which
-///   ends as [`End::Replaced`]. A swing that has begun may still land after that.
-/// - **Beside them:** `UseItem`, `SpendPoints`, `Revive` and `StopExp` replace nothing and are never replaced.
+/// - **One at a time** ([`Action::is_exclusive`]): `Walk`, `Follow`, `PickUp`, `Attack`, `Shoot`, `WandAttack`,
+///   `CastSkill`, `SitDown` and `StandUp`. A later one takes the place of the pending one, which ends as
+///   [`End::Replaced`]. A swing, shot or cast that has begun may still land after that.
+/// - **Beside them:** `UseItem`, `Equip`, `SpendPoints`, `RaiseSkill`, `Buy`, `Sell`, `Revive` and `StopExp` replace
+///   nothing and are never replaced.
+/// - **Not possible:** an action that ends as [`End::Refused`] at once, without being sent, replaces nothing.
 /// - **Asked again:** an action equal to a pending one is not taken a second time. It is not sent, replaces nothing and
 ///   gets no end of its own; the pending one goes on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -259,11 +414,38 @@ pub enum Action {
         /// Where to stop.
         range: f32,
     },
-    /// One melee swing at a monster in reach. A fight is one after the other.
+    /// One melee swing at a monster in reach. A fight is one after the other; which step of the weapon's combo it is, is
+    /// the body's matter. Replaces the pending exclusive action.
     Attack {
         /// The monster.
         target: ObjId,
     },
+    /// One shot with the bow in hand at a monster in reach; it uses up an arrow. How far the bow is drawn is the body's
+    /// matter. Replaces the pending exclusive action.
+    Shoot {
+        /// The monster.
+        target: ObjId,
+    },
+    /// One attack with the wand in hand (no skill, no MP) at a monster in reach. How long it is charged is the body's
+    /// matter. Replaces the pending exclusive action.
+    WandAttack {
+        /// The monster.
+        target: ObjId,
+    },
+    /// Cast a skill, once, at the level the bot has it. It does not walk there first. [`End::Done`]: the cast is over
+    /// and the bot can do the next thing. Replaces the pending exclusive action.
+    CastSkill {
+        /// The [`Skill::skill`].
+        skill: u32,
+        /// On whom: a monster, a player, or [`Me::id`] for the bot itself (a buff, a heal, a skill around it).
+        target: ObjId,
+    },
+    /// Sit down: HP, MP and FP come back faster. The bot stays seated until `StandUp`; seated it can neither walk nor
+    /// fight, so stand up first. Seated already: [`End::Done`] at once. Replaces the pending exclusive action: it stops
+    /// a walk.
+    SitDown,
+    /// Stand up. Standing already: [`End::Done`] at once. Replaces the pending exclusive action, a `SitDown` too.
+    StandUp,
     /// Walk to an item on the ground and pick it up.
     PickUp {
         /// The [`GroundItem::id`].
@@ -274,14 +456,83 @@ pub enum Action {
         /// The [`BagItem::storage_id`].
         storage_id: u32,
     },
+    /// Put an item of the bag on. What it takes the place of goes into the bag, which needs a free slot for it; the server
+    /// refuses it in the middle of a swing. Beside others: replaces nothing.
+    ///
+    /// The server chooses the part from the item and from what is worn (a second sword goes into the left hand of a
+    /// Blade). `part` says which one the brain counts on: the item on any other one is [`End::Refused`].
+    Equip {
+        /// The [`BagItem::storage_id`]. On `part` already: [`End::Done`] at once, it is never taken off by this.
+        storage_id: u32,
+        /// The part (`PARTS_*`), as in [`BagItem::part`].
+        part: u32,
+    },
+    /// Buy from a shopkeeper near the bot. The body opens the shop's window for the first `Buy` or `Sell` and closes it
+    /// after the last. They are done one after the other, in the order asked. Beside others: replaces nothing, but a
+    /// bot that walks away from the shopkeeper meanwhile gets [`End::Refused`].
+    Buy {
+        /// The [`Npc::id`].
+        npc: ObjId,
+        /// What (`ItemProp` id). Not in this shop: [`End::Refused`].
+        item: u32,
+        /// How many, at least 1. All or none.
+        count: u32,
+    },
+    /// Sell to a shopkeeper near the bot; as with `Buy`. Beside others: replaces nothing.
+    Sell {
+        /// The [`Npc::id`].
+        npc: ObjId,
+        /// The [`BagItem::storage_id`]. Not of a worn item: [`End::Refused`].
+        storage_id: u32,
+        /// How many of the stack, at least 1.
+        count: u32,
+    },
     /// Spend stat points: this many on each stat.
     SpendPoints(Stats),
+    /// Spend skill points: raise one skill to a level. Beside others: replaces nothing. Several may be pending; each
+    /// counts on the ones before it, for the points and for the skills it requires.
+    ///
+    /// The server refuses it when the character's level, a required skill or the points do not reach
+    /// (`flyff_rules::skill::plan::validate_skill_plan`).
+    RaiseSkill {
+        /// The [`Skill::skill`].
+        skill: u32,
+        /// The level to bring it to, not the number of levels. There already: [`End::Done`] at once.
+        level: u32,
+    },
     /// Dead: revive at the lodestar.
     Revive,
     /// Bring [`Me::exp_stopped`] to this value (what it does and when it works: there). The server's `/ExpUpStop` only
     /// toggles, so the body sends it only when the value differs; else the action is [`End::Done`] at once. While one
     /// is pending, one for the other value ends as [`End::Refused`] at once: two toggles would cancel each other.
     StopExp(bool),
+}
+
+impl Action {
+    /// Of these only one is pending at a time: a later one takes the place of the one before it. The others go on beside
+    /// them.
+    pub fn is_exclusive(&self) -> bool {
+        // every action is named: a new one has to be put on one of the two sides
+        match self {
+            Self::Walk { .. }
+            | Self::Follow { .. }
+            | Self::Attack { .. }
+            | Self::Shoot { .. }
+            | Self::WandAttack { .. }
+            | Self::CastSkill { .. }
+            | Self::SitDown
+            | Self::StandUp
+            | Self::PickUp { .. } => true,
+            Self::UseItem { .. }
+            | Self::Equip { .. }
+            | Self::Buy { .. }
+            | Self::Sell { .. }
+            | Self::SpendPoints(_)
+            | Self::RaiseSkill { .. }
+            | Self::Revive
+            | Self::StopExp(_) => false,
+        }
+    }
 }
 
 /// How an action ended.
@@ -367,6 +618,83 @@ mod tests {
         };
         assert_eq!(at(1, 10.0, 20.0).distance(at(1, 13.0, 24.0)), Some(5.0));
         assert_eq!(at(1, 10.0, 20.0).distance(at(2, 13.0, 24.0)), None);
+    }
+
+    /// The names are written into settings and files: a changed one would lose what is there.
+    #[test]
+    fn the_classes_and_their_names() {
+        let keys = Class::ALL.map(Class::key);
+        assert_eq!(
+            keys,
+            [
+                "blade",
+                "knight",
+                "ranger",
+                "jester",
+                "psykeeper",
+                "elementor",
+                "billposter",
+                "ringmaster",
+                "full_assist"
+            ]
+        );
+        for c in Class::ALL {
+            assert_eq!(serde_json::to_value(c).unwrap(), c.key());
+        }
+    }
+
+    #[test]
+    fn each_class_has_its_own_share() {
+        let mut s = Shares::default();
+        let all = |s: &Shares| Class::ALL.map(|c| s.of(c));
+        assert_eq!(all(&s), [11, 11, 11, 11, 11, 11, 11, 19, 4]);
+        assert_eq!(s.total(), 100);
+        for (class, weight) in Class::ALL.into_iter().zip(20..) {
+            s.set(class, weight);
+        }
+        assert_eq!(all(&s), [20, 21, 22, 23, 24, 25, 26, 27, 28]);
+    }
+
+    #[test]
+    fn what_takes_the_place_of_what() {
+        let target = ObjId(7);
+        for a in [
+            Action::Walk { x: 1.0, z: 2.0 },
+            Action::Follow { target, range: 1.0 },
+            Action::PickUp { item: target },
+            Action::Attack { target },
+            Action::Shoot { target },
+            Action::WandAttack { target },
+            Action::CastSkill { skill: 1, target },
+            Action::SitDown,
+            Action::StandUp,
+        ] {
+            assert!(a.is_exclusive(), "{a:?}");
+        }
+        let (storage_id, count) = (3, 1);
+        for a in [
+            Action::UseItem { storage_id },
+            Action::Equip {
+                storage_id,
+                part: 10,
+            },
+            Action::Buy {
+                npc: target,
+                item: 5,
+                count,
+            },
+            Action::Sell {
+                npc: target,
+                storage_id,
+                count,
+            },
+            Action::SpendPoints(Stats::default()),
+            Action::RaiseSkill { skill: 1, level: 2 },
+            Action::Revive,
+            Action::StopExp(true),
+        ] {
+            assert!(!a.is_exclusive(), "{a:?}");
+        }
     }
 
     #[test]

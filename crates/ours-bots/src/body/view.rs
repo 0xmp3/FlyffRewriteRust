@@ -13,6 +13,7 @@ use crate::types::{
     BagItem, Gauge, GroundItem, Me, Monster, Place, Player, Stats, View as BotView,
 };
 use flyff_common::defs::attribute::{DST_FP, DST_GOLD, DST_HP, DST_MP, DST_SPEED};
+use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::neuz::{AII_EGG, AII_HUMAN, AII_MONSTER, AII_MOVER, AII_NONE, AII_PET};
 use flyff_common::math::Vec3;
 use flyff_common::{CharacterId, ObjId, WorldId};
@@ -319,10 +320,16 @@ impl Eyes {
                     place: place(world, pos),
                     y: pos.y,
                     dead: mover.hp <= 0,
+                    sitting: false, // (#178)
                     hp: gauge(mover.hp),
                     mp: gauge(own.mp),
                     fp: gauge(own.fp),
                     level: public.level,
+                    // not filled yet, as `sitting`, `npcs` and `BagItem::part`: the next piece does that (#178)
+                    job: JOB_VAGRANT,
+                    skills: Vec::new(),
+                    skill_points: 0,
+                    buffs: Vec::new(),
                     exp: own.exp,
                     exp_stopped: public.mode & EXPUP_STOP_MODE != 0,
                     stats: Stats {
@@ -336,6 +343,7 @@ impl Eyes {
                     bag: Vec::new(),
                 },
                 monsters: Vec::new(),
+                npcs: Vec::new(), // (#178)
                 players: Vec::new(),
                 items: Vec::new(),
                 pending: Vec::new(),
@@ -699,6 +707,7 @@ impl Eyes {
                     item: it.item_id,
                     count: count(n),
                     worn,
+                    part: None, // (#178)
                 },
             );
         }
@@ -915,6 +924,7 @@ fn bag_of(inv: Option<&pb::ItemContainer>) -> BTreeMap<u32, BagItem> {
                 item: it.item_id,
                 count: count(it.num.max(1)),
                 worn: slot.is_some_and(|s| s >= worn_from),
+                part: None, // (#178)
             };
             (it.obj_id, b)
         })
@@ -970,6 +980,7 @@ mod tests {
                     item: 50,
                     count: 2,
                     worn: false,
+                    part: None,
                 },
             );
             eyes.show_bag();

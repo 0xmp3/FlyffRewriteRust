@@ -32,7 +32,7 @@ use ours_bots::body::{Body, Out, Parts, Stage};
 use ours_bots::brain::{Habits, Hunter, Shared, StuckKind, rest};
 use ours_bots::roster::{levels, names};
 use ours_bots::types::{
-    Action, Actions, BotIndex, Brain, End, Ended, Gauge, GroundItem, Identity, Monster,
+    Action, Actions, BotIndex, Brain, Class, End, Ended, Gauge, GroundItem, Identity, Monster,
     Personality, Place, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
@@ -111,6 +111,7 @@ impl<'a> Bot<'a> {
             name,
             sex: 0,
             personality: p,
+            class: Class::Blade,
         };
         let character = (a.account, a.character);
         Self {

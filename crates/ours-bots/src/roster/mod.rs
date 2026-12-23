@@ -1,16 +1,20 @@
 //! The roster: who the bots are. The same index is the same person at every server start (#162).
 //!
 //! - [`names`]: name, personality and looks, drawn from the index.
+//! - [`classes`]: what each class is, and which bot gets which (#179).
 //! - [`levels`]: the level a bot starts at, and the gear for it.
+//! - [`bands`]: home grounds, level bands and the time away (#181).
 //! - [`accounts`]: its account and character in the database.
 //! - [`store`]: the file that remembers where it was.
 
 pub mod accounts;
+pub mod bands;
+pub mod classes;
 pub mod levels;
 pub mod names;
 pub mod store;
 
-use crate::types::{BotIndex, Identity, Place};
+use crate::types::{BotIndex, Class, Identity, Place};
 use accounts::{Found, Trouble};
 use flyff_common::{AccountId, CharacterId, WorldId};
 use flyff_db::ops::{AtomicBatch, AtomicKind, DbOp};
@@ -170,18 +174,8 @@ fn known(
         x,
         z,
     };
-    let hidden = same_place(at, NURSERY);
-    let [x, _, z] = MADRIGAL_BEGIN;
-    let begin = Place { x, z, ..NURSERY };
-    let saved = Record {
-        character: entry.id,
-        // the file is lost, and the nursery is no place to be
-        place: if hidden { begin } else { at },
-        level,
-        new: untouched,
-    };
-    let last = remembered.unwrap_or(saved);
-    if last.new && !hidden {
+    let last = remembered.unwrap_or_else(|| from_database(entry.id, at, level, untouched));
+    if last.new && !same_place(at, NURSERY) {
         hide(host, entry.id);
     }
     Ok(Bot {
@@ -190,6 +184,8 @@ fn known(
             name: entry.name,
             sex: entry.sex,
             personality: names::personality(index),
+            // for every bot, until the classes are dealt; nothing reads it yet (#179)
+            class: Class::Blade,
         },
         account,
         character: entry.id,
@@ -198,6 +194,25 @@ fn known(
         place: last.place,
         level: last.level,
     })
+}
+
+/// What is known of a bot that the file says nothing about: its character is at `at` and has `level`. `untouched`: it has
+/// never gained anything.
+fn from_database(character: CharacterId, at: Place, level: u32, untouched: bool) -> Record {
+    let hidden = same_place(at, NURSERY);
+    let [x, _, z] = MADRIGAL_BEGIN;
+    Record {
+        character,
+        // the nursery is no place to be
+        place: if hidden {
+            Place { x, z, ..NURSERY }
+        } else {
+            at
+        },
+        level,
+        // a bot leaves the nursery with its start: one that is still there has not got all of it, whatever its level is
+        new: untouched || hidden,
+    }
 }
 
 /// Puts a new bot's character into the [`NURSERY`]. It is offline: the roster is made before any bot logs in. A bot that
@@ -222,5 +237,31 @@ fn record(bot: &Bot) -> Record {
         place: bot.place,
         level: bot.level,
         new: bot.new,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file is lost after the start was cut short: level given, but gear and journey not. Else the bot would stay in
+    /// the open sea for good.
+    #[test]
+    fn a_bot_still_in_the_nursery_is_new_whatever_its_level_is() {
+        let [x, _, z] = MADRIGAL_BEGIN;
+        let begin = Place { x, z, ..NURSERY };
+        let field = Place {
+            x: 6971.0,
+            z: 3336.0,
+            ..NURSERY
+        };
+        let known = |at, level, untouched| {
+            let r = from_database(CharacterId(7), at, level, untouched);
+            (r.place, r.level, r.new)
+        };
+        assert_eq!(known(NURSERY, 6, false), (begin, 6, true), "cut short");
+        assert_eq!(known(NURSERY, 1, true), (begin, 1, true), "not begun");
+        assert_eq!(known(field, 6, false), (field, 6, false), "it has played");
+        assert_eq!(known(field, 1, true), (field, 1, true), "never hidden");
     }
 }
