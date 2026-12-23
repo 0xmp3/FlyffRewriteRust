@@ -7,11 +7,11 @@
 //! Retail saves and loads the state too (`_Database/DbManagerSave.cpp:52`, `DbManagerFun.cpp:1066`), but its login then
 //! clears it: `CDPDatabaseClient::OnJoin` calls `ClearState` (`WORLDSERVER/DPDatabaseClient.cpp:855`), which resets every
 //! action state (`_AIInterface/Action.cpp:147`). Of the flags only the sitting one goes, when the player sat
-//! (`CAction::OnEndMoveState`): who logged out sitting stands, who logged out flying still flies.
+//! (`CAction::OnEndMoveState`): who logged out sitting stands, who logged out flying still flies. A character saved with 0 HP
+//! gets all of it (`DPDatabaseClient.cpp:858`), else it would walk about without any.
 //!
 //! Every case checks first that the database really holds the state. The leave is the actor's immediate one, as after a
-//! kick. Not covered: the browser client, a server crash, the second to fourth swing of a combo, a jump, a dead character
-//! saved with 0 HP.
+//! kick. Not covered: the browser client, a server crash, the second to fourth swing of a combo, a jump.
 //!
 //! BOTH `FLYFF_RESOURCE_VS19` and `FLYFF_RESOURCE` set: `cargo nextest run --cargo-profile fasttest -p ours-actor
 //! -E 'test(/^login_state::/)'`.
@@ -26,12 +26,12 @@ use flyff_proto::pb;
 use flyff_proto::pb::client_envelope::Msg as ClientMsg;
 use flyff_proto::pb::server_msg::Msg;
 use flyff_sim::types::{
-    OBJMSG_ATK_MAGIC1, OBJMSG_ATK_RANGE1, OBJMSG_ATK1, OBJMSG_SITDOWN, OBJSTA_ATK_ALL,
+    MTI_STAND, OBJMSG_ATK_MAGIC1, OBJMSG_ATK_RANGE1, OBJMSG_ATK1, OBJMSG_SITDOWN, OBJSTA_ATK_ALL,
     OBJSTA_ATK_CASTING1, OBJSTA_ATK_MAGIC1, OBJSTA_ATK_MAGICSKILL, OBJSTA_ATK_RANGE1, OBJSTA_ATK1,
-    OBJSTA_DEAD, OBJSTA_DMG_ALL, OBJSTA_MOVE_ALL, OBJSTA_RESURRECTION, OBJSTA_SIT, OBJSTAF_FLY,
-    OBJSTAF_SIT,
+    OBJSTA_DEAD, OBJSTA_DMG_ALL, OBJSTA_MOVE_ALL, OBJSTA_RESURRECTION, OBJSTA_SIT, OBJSTA_STAND,
+    OBJSTAF_FLY, OBJSTAF_SIT,
 };
-use ours_actor::systems::{combat, gm, items, movement};
+use ours_actor::systems::{combat, gm, items, movement, stats};
 use ours_actor::{Actor, Event, Host};
 use ours_testkit::TestServer;
 
@@ -49,7 +49,7 @@ impl Attack {
     /// The job, its level and the weapon it takes.
     fn needs(self) -> (&'static str, &'static str) {
         match self {
-            Attack::Swing => ("mercenary 60", "II_WEA_SWO_LONG"),
+            Attack::Swing => ("mercenary 45", "II_WEA_SWO_LONG"),
             Attack::Shot => ("acrobat 60", "II_WEA_BOW_BOW15"),
             Attack::Wand | Attack::Skill(_) => ("magician 60", "II_WEA_WAN_WAN15"),
         }
@@ -296,7 +296,45 @@ fn it_left_sitting() {
     walks(&mut b);
 }
 
-/// Flying: the flag stays, so it still flies, and it can land.
+/// Dead with 0 HP: a death in the guild war world is saved so, as its logout gives no HP back (`CUserMng::DestroyPlayer`);
+/// a server that crashes while a dead player lies there leaves the same. Retail's login fills the HP
+/// (`DPDatabaseClient.cpp:858`), and nothing is paid for that death.
+#[test]
+fn it_left_dead_with_no_hp() {
+    let Some(server) = start() else { return };
+    let mut a = fighter(&server, "Fallen", Attack::Swing);
+    must(gm::line(&mut a, "/ok"));
+    // some EXP to lose
+    must(combat::hunt(&mut a, "MI_SKELWOLF", 3));
+    must(a.wait_ticks(5));
+    must(gm::line(&mut a, "/noud"));
+    must(gm::line(&mut a, "/teleport 202 1405 1350"));
+    must(a.wait_ticks(10));
+    let before = saved_exp(&mut a);
+    assert!(before.1 > 0, "no EXP: {before:?}");
+    must(combat::die(&mut a));
+    must(a.wait_ticks(30));
+    let name = a.name.clone();
+    must(a.leave());
+    let row = saved(&server, &a);
+    assert_eq!(row.hp, 0, "the logout gave HP back");
+    assert_eq!(row.act_state & OBJSTA_DMG_ALL, OBJSTA_DEAD);
+    drop(a);
+    let mut a = must(Actor::spawn(&server, &name));
+    let d = must(a.detail());
+    assert_eq!(d.hp, d.hp_max, "full HP");
+    assert_eq!(saved_exp(&mut a), before, "the EXP");
+    walks(&mut a);
+    attacks(&mut a, Attack::Swing);
+}
+
+/// Level and EXP.
+fn saved_exp(a: &mut Actor<'_>) -> (u32, i64) {
+    let p = stats::progress(a);
+    (p.level, p.exp)
+}
+
+/// Flying: the flag stays, so it still flies at its height, and it can land.
 #[test]
 fn it_left_flying() {
     let Some(server) = start() else { return };
@@ -311,21 +349,40 @@ fn it_left_flying() {
         part: -1,
     })));
     must(a.wait_ticks(120));
-    let flies = |server: &TestServer, a: &Actor<'_>| saved(server, a).act_state_flags & OBJSTAF_FLY;
+    // 60 m up, where the client says it is
+    let [x, y, z] = must(movement::position(&mut a));
+    let frame = u32::try_from(a.now() * 4).unwrap();
+    must(a.send(ClientMsg::PlayerMoveState(pb::PlayerMoveState {
+        reason: pb::MoveReason::Corr as i32,
+        pos: Some(pb::Vec3 { x, y: y + 60.0, z }),
+        delta: Some(pb::Vec3::default()),
+        state: OBJSTA_STAND,
+        state_flags: OBJSTAF_FLY,
+        motion: MTI_STAND,
+        motion_ex: -1,
+        client_frame: frame,
+        fly: Some(pb::FlyState::default()),
+        seq: 1_000,
+        ..Default::default()
+    })));
+    must(a.wait_ticks(5));
     let name = a.name.clone();
     must(a.leave());
-    assert_ne!(flies(&server, &a), 0, "it never flew");
+    let row = saved(&server, &a);
+    assert_ne!(row.act_state_flags & OBJSTAF_FLY, 0, "it never flew");
+    assert!(row.pos[1] > y + 50.0, "it never went up: {}", row.pos[1]);
     drop(a);
+    // The ride it wears lets it take off again at every tick, so the flag alone shows nothing. The height does: who
+    // comes without the flag falls until then
     let mut a = must(Actor::spawn(&server, &name));
-    must(a.wait_ticks(30));
-    must(a.leave());
-    assert_ne!(flies(&server, &a), 0, "it fell off its ride at the login");
-    drop(a);
-    let mut a = must(Actor::spawn(&server, &name));
+    must(a.wait_ticks(90));
+    let [_, height, _] = must(movement::position(&mut a));
+    assert!((height - row.pos[1]).abs() < 0.01, "it fell to {height}");
     let ride = must(items::find(&a, "II_RID_RID_STI_MAGIC", Some(true)));
     must(items::unequip(&mut a, ride.obj_id));
     must(a.wait_ticks(60));
     walks(&mut a);
     must(a.leave());
-    assert_eq!(flies(&server, &a), 0, "it never landed");
+    let row = saved(&server, &a);
+    assert_eq!(row.act_state_flags & OBJSTAF_FLY, 0, "it never landed");
 }

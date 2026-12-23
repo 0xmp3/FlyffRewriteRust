@@ -23,6 +23,11 @@ pub fn apply_loaded(svc: &Services, ctx: &GameCtx<'_>, m: &mut Mover) -> Fx {
     let env = items.env(ctx.clock.unix_ms.to_unix_time());
     let mut out = Out::new();
     redo_equip(m, &env, false, &mut out);
+    // ours: a character saved with 0 HP logs in with all of it, as in retail (`CDPDatabaseClient::OnJoin`, right after
+    // `ClearState` and `RedoEquip`)
+    if m.mv.hp == 0 {
+        super::pool::set_hp_silent(m, env.stats(), super::env::max_hp(m, env.stats()));
+    }
     // 13 §17.4: a summoned slot that holds no pet item is cleared (with its stale `BUFF_PET`)
     crate::item::pets::system::on_player_load(m, env.data());
     super::sm::apply_at_join(m, env.stats());
