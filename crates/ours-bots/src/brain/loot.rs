@@ -72,7 +72,12 @@ impl Behaviour for Loot {
                 self.way = None;
                 self.last = now;
                 match e.end {
-                    End::Done => mind.tally.looted += 1,
+                    End::Done => {
+                        mind.tally.looted += 1;
+                        // the last one: up again, and only then to the next monster
+                        let up = now + mind.dice.ticks(NEXT);
+                        mind.idle_until = mind.idle_until.max(up);
+                    }
                     // something else came first, a fight: it may come back for it
                     End::Replaced => {}
                     End::Refused => leave(mind, item.id),

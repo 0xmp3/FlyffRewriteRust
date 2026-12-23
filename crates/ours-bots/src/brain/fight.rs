@@ -279,11 +279,13 @@ impl Behaviour for Fight {
         let Some(m) = view.monsters.iter().find(|m| m.id == target.id) else {
             self.of = None;
             mind.drop_target();
-            mind.pause(now);
             // dead, or walked out of sight
             if target.hit && far(view, target.place) <= ATTACKER_M {
                 mind.tally.kills += 1;
                 mind.kills.push((target.place, now));
+                mind.pause_after_kill(now);
+            } else {
+                mind.pause(now);
             }
             return None;
         };

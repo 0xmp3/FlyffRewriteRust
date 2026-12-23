@@ -213,6 +213,9 @@ pub struct Habits {
     pub react: (u64, u64),
     /// Ticks between two things it does, at least and at most.
     pub idle: (u64, u64),
+    /// Ticks from a kill to going for the next monster in sight, at least and at most: one pause, in place of `idle` and
+    /// `react` one after the other. In a hunt a player has the next one in view already.
+    pub next: (u64, u64),
 }
 
 impl Habits {
@@ -230,6 +233,7 @@ impl Habits {
                 careful: false,
                 react: (8, 20),
                 idle: (15, 60),
+                next: (8, 22),
             },
             Personality::Casual => Self {
                 rest_below: 0.35,
@@ -242,6 +246,7 @@ impl Habits {
                 careful: true,
                 react: (5, 12),
                 idle: (8, 35),
+                next: (4, 12),
             },
             Personality::Pro => Self {
                 rest_below: 0.5,
@@ -254,6 +259,7 @@ impl Habits {
                 careful: true,
                 react: (3, 7),
                 idle: (3, 15),
+                next: (2, 6),
             },
         }
     }
@@ -389,6 +395,8 @@ pub struct Mind {
     left: HashMap<ObjId, u64>,
     /// It starts nothing new before this tick.
     idle_until: u64,
+    /// It has killed a monster and not looked for the next one since: it goes for that one without another moment.
+    in_flow: bool,
     /// How often it has looked at the world. Not the ticks: a busy thread misses some.
     looks: u64,
     /// The last tick in which it lost HP, and its HP then: something hits it.
@@ -472,6 +480,12 @@ impl Mind {
         self.idle_until = self.idle_until.max(now + self.dice.ticks(self.habits.idle));
     }
 
+    /// The short pause after a kill.
+    fn pause_after_kill(&mut self, now: u64) {
+        self.idle_until = self.idle_until.max(now + self.dice.ticks(self.habits.next));
+        self.in_flow = true;
+    }
+
     /// A monster that is too strong for a bot of `level`: a boss, or far above it.
     fn is_too_strong(&self, m: &Monster, level: u32) -> bool {
         const TOO_STRONG: u32 = 4;
@@ -530,6 +544,7 @@ impl Hunter {
                 no_loot: Vec::new(),
                 left: HashMap::new(),
                 idle_until: 0,
+                in_flow: false,
                 looks: 0,
                 hurt_at: None,
                 hp: 0,

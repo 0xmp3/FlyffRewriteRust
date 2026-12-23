@@ -466,8 +466,12 @@ impl Behaviour for Hunt {
         self.choose(view, mind);
         let own = mind.ground.and_then(|i| mind.shared.grounds.get(i));
         let there = own.is_some_and(|g| within(&g.area, view.me.place, EDGE_M));
+        // the next one after a kill: that pause is over. One that comes in sight later is a new thing to react to
+        let in_flow = std::mem::take(&mut mind.in_flow);
         if let Some(mut t) = self.prey(view, mind, there) {
-            t.from = now + mind.dice.ticks(mind.habits.react);
+            if !in_flow {
+                t.from = now + mind.dice.ticks(mind.habits.react);
+            }
             mind.target = Some(t);
             self.way = None;
             return Some(Actions::none());

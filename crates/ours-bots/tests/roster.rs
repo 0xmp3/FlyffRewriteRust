@@ -31,7 +31,7 @@ use ours_actor::actor::ACTOR_ACCOUNT_MARK;
 use ours_actor::systems::{combat, gm, items, stats};
 use ours_actor::{Actor, Host};
 use ours_bots::roster::accounts::BOT_ACCOUNT_MARK;
-use ours_bots::roster::{Bot, Roster, levels, names, store};
+use ours_bots::roster::{Bot, NURSERY, Roster, levels, names, store};
 use ours_bots::types::{BotIndex, Place};
 use ours_testkit::TestServer;
 use std::collections::HashSet;
@@ -144,7 +144,16 @@ fn the_first_start_creates_and_the_second_finds() {
         // new characters begin at one spot (give or take the server's scatter), at level 1
         assert!(b.new && b.level == 1, "{b:?}");
         assert!(b.place.distance(begin).unwrap() < 50.0, "{b:?}");
+        // but nobody is there to be seen yet
         let id = b.account;
+        let list = s
+            .persist()
+            .read_blocking(move |c| queries::character_list(c, id))
+            .unwrap();
+        assert_eq!(
+            (list[0].world_id, list[0].pos[0], list[0].pos[2]),
+            (NURSERY.world.0, NURSERY.x, NURSERY.z)
+        );
         let account = s
             .persist()
             .read_blocking(move |c| queries::account_by_id(c, id))

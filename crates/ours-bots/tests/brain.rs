@@ -11,7 +11,12 @@
 //! monsters that shoot, doors, other continents, running (from a boss, or from a fight that goes badly), a ground that a
 //! real player makes too full, a way to a drop behind a fence.
 
-#![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::print_stderr,
+    clippy::panic,
+    clippy::cast_precision_loss
+)]
 
 use crate::common;
 
@@ -27,12 +32,13 @@ use ours_bots::body::{Body, Out, Parts, Stage};
 use ours_bots::brain::{Habits, Hunter, Shared, StuckKind, rest};
 use ours_bots::roster::{levels, names};
 use ours_bots::types::{
-    Action, Actions, BotIndex, Brain, End, Ended, Gauge, Identity, Monster, Personality, Place,
-    View,
+    Action, Actions, BotIndex, Brain, End, Ended, Gauge, GroundItem, Identity, Monster,
+    Personality, Place, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::{Maps, NoRoute};
 use ours_testkit::{TestServer, TestServerOptions};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -769,6 +775,109 @@ fn it_takes_a_moment_to_react() {
         mean.push(waits.iter().sum::<u64>());
     }
     assert!(mean[0] > mean[1] && mean[1] > mean[2], "{mean:?}");
+}
+
+/// The ticks from the kill of one monster to going for the next one in sight, with what the first one dropped in between
+/// (`drop`), and the tick in which that was asked for.
+fn after_a_kill(bot: &Bot<'_>, i: u32, p: Personality, drop: bool) -> (u64, Option<u64>) {
+    let kind = level_1(&bot.shared);
+    let who = Identity {
+        index: BotIndex(200 + i),
+        personality: p,
+        ..bot.who.clone()
+    };
+    let mut brain = Hunter::new(Arc::clone(&bot.shared), &who, bot.character.1);
+    let mut view = bot.view().clone();
+    // (each bot has monsters of its own: a claim outlives nothing here, but the ids say which is which)
+    let (first, second) = (1000 + 2 * i, 1001 + 2 * i);
+    let attacker = beside(&view, first, kind, Some(view.me.id));
+    view.items.clear();
+    view.monsters = vec![attacker, beside(&view, second, kind, None)];
+    let follow = shown(bot, &mut brain, 60, &view);
+    let Some((_, walk @ Action::Follow { target, .. })) = follow.first().copied() else {
+        panic!("it does not fight back: {follow:?}");
+    };
+    assert_eq!(target, attacker.id);
+    let ended = |action| {
+        vec![Ended {
+            action,
+            end: End::Done,
+        }]
+    };
+    view.tick += 60;
+    view.ended = ended(walk);
+    let swing = Action::Attack { target };
+    assert_eq!(shown(bot, &mut brain, 1, &view), [(0, swing)]);
+    // it lands and kills
+    view.tick += 1;
+    view.monsters.remove(0);
+    let item = GroundItem {
+        id: ObjId(9000 + i),
+        item: 2800,
+        place: attacker.place,
+    };
+    if drop {
+        view.items = vec![item];
+    }
+    view.ended = ended(swing);
+    let mut looted = None;
+    for t in 0..200 {
+        let asked = shown(bot, &mut brain, 1, &view);
+        view.ended.clear();
+        view.tick += 1;
+        match asked.first() {
+            Some((_, a @ Action::PickUp { .. })) => {
+                assert!(looted.is_none(), "twice");
+                looted = Some(t);
+                view.items.clear();
+                view.ended = ended(*a);
+            }
+            Some((_, Action::Follow { target, .. })) => {
+                assert_eq!(*target, ObjId(second));
+                return (t, looted);
+            }
+            Some(other) => panic!("{other:?}"),
+            None => {}
+        }
+    }
+    panic!("{p:?}: it does not go on");
+}
+
+/// A hunt flows: one short pause after a kill, a different one each time, and the drop is not left for it.
+#[test]
+fn it_goes_on_soon_after_a_kill() {
+    let Some(server) = start() else { return };
+    let shared = shared(&server);
+    let bot = field(&server, &shared, Personality::Noob);
+    for (n, p) in (0..).zip([Personality::Noob, Personality::Casual, Personality::Pro]) {
+        let (low, high) = Habits::of(p).next;
+        let plain: Vec<u64> = (0..40)
+            .map(|i| after_a_kill(&bot, n * 100 + i, p, false))
+            .map(|(t, loot)| {
+                assert_eq!(loot, None);
+                t
+            })
+            .collect();
+        let mean = plain.iter().sum::<u64>() as f32 / 40.0;
+        eprintln!("{p:?}: {mean:.1} ticks from a kill to the next monster: {plain:?}");
+        // it chooses in one tick and goes in the next
+        assert!(
+            plain.iter().all(|t| (low..=high + 2).contains(t)),
+            "{p:?}: {plain:?}"
+        );
+        let different: HashSet<_> = plain.iter().collect();
+        assert!(different.len() > 3, "{p:?}: all alike: {plain:?}");
+        // it bends down as fast as it reacts, and is up again 2 to 6 ticks later
+        let slowest = Habits::of(p).react.1.max(high) + 1 + 6 + 3;
+        for i in 40..80 {
+            let (t, loot) = after_a_kill(&bot, n * 100 + i, p, true);
+            let loot = loot.unwrap_or_else(|| panic!("{p:?} leaves the drop"));
+            assert!(
+                t >= loot + 2 && t <= slowest,
+                "{p:?}: loot {loot}, next {t}"
+            );
+        }
+    }
 }
 
 /// Where a player who followed a monster was moved 7.7 km (found in the load baseline, #159): a portal to world 204 at

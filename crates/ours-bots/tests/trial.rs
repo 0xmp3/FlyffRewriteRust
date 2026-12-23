@@ -94,6 +94,9 @@ struct Seen {
     longest: (u64, String),
     /// The longest time between two kills, and what filled it.
     no_kill: (u64, Gap),
+    /// Ticks from a kill to going for the next monster, and to the first swing at it, when it did not rest in between.
+    goes: Vec<u64>,
+    swings: Vec<u64>,
     /// What must not be.
     wrong: Vec<String>,
     /// When each thought ended, by the server's clock, and how long the brain took, ns. Only while [`Watch::timed`].
@@ -157,6 +160,7 @@ impl Watch {
                 level: bot.start.level,
                 good: None,
                 killed: None,
+                after_kill: None,
             })
         })
     }
@@ -192,6 +196,8 @@ struct Watched {
     good: Option<Good>,
     /// Kills, the tick of the last one, the deaths until then, and what came after it.
     killed: Option<(u32, u64, u32, Gap)>,
+    /// The tick of a kill after which it has not swung again, and whether it has gone for the next monster.
+    after_kill: Option<(u64, bool)>,
 }
 
 impl Watched {
@@ -295,6 +301,25 @@ impl Brain for Watched {
             _ => gap.hunts += 1,
         }
         let no_kill = (now - *at, *gap);
+        let (mut goes, mut swings) = (None, None);
+        if doing == "rest" || view.me.dead {
+            self.after_kill = None;
+        }
+        if tally.kills > *kills {
+            self.after_kill = Some((now, false));
+        }
+        if let Some((since, gone)) = &mut self.after_kill {
+            let asks = |f: fn(&Action) -> bool| actions.as_slice().iter().any(f);
+            let swing = asks(|a| matches!(a, Action::Attack { .. }));
+            if !*gone && (swing || asks(|a| matches!(a, Action::Follow { .. }))) {
+                *gone = true;
+                goes = Some(now - *since);
+            }
+            if swing {
+                swings = Some(now - *since);
+                self.after_kill = None;
+            }
+        }
         if tally.kills > *kills {
             self.killed = Some((tally.kills, now, tally.deaths, Gap::default()));
         }
@@ -325,6 +350,8 @@ impl Brain for Watched {
             seen.wrong
                 .push(format!("tick {now}: it stands still. {}", what()));
         }
+        seen.goes.extend(goes);
+        seen.swings.extend(swings);
         if let Some(why) = wrong {
             seen.wrong.push(format!("tick {now}: {why}. {}", what()));
         }
@@ -484,6 +511,20 @@ fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
         if b.logins != 1 {
             wrong.push(format!("{i} {}: {} logins", b.name, b.logins));
         }
+    }
+    for p in [Personality::Noob, Personality::Casual, Personality::Pro] {
+        let of = |f: fn(&Seen) -> &Vec<u64>| {
+            let bots = seen.values().filter(|b| b.personality == Some(p));
+            let mut all: Vec<u64> = bots.flat_map(|b| f(b).iter().copied()).collect();
+            all.sort_unstable();
+            let ms = |part: usize| all.get(all.len() * part / 10).map(|t| t * 1000 / SECOND);
+            format!("{:?} ms (1 of 10 over {:?})", ms(5), ms(9))
+        };
+        eprintln!(
+            "{p:?}: from a kill to going for the next one {}, to the swing {}",
+            of(|b| &b.goes),
+            of(|b| &b.swings)
+        );
     }
     let longest = seen.values().max_by_key(|b| b.longest.0).unwrap();
     eprintln!("longest still: {}: {:?}", longest.name, longest.longest);
