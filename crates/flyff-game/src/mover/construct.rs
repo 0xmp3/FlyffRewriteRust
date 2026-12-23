@@ -35,6 +35,7 @@ use flyff_rules::consts::{MAX_HUMAN_PARTS, MAX_LEGEND_LEVEL, OBJTYPE_FLYING, dst
 use flyff_rules::stats::{final_max, npc_max_fp_origin, npc_max_hp_origin};
 use flyff_sim::anim::motion_table::ModelKey;
 use flyff_sim::mover::{SimMover, SimMoverParams};
+use flyff_sim::types::{OBJSTA_ATK_ALL, OBJSTA_ATK1, OBJSTA_ATK4}; // ours
 use flyff_sim::types::{MoverKind as SimKind, ObjState, StateFlags, defs::OT_MOVER};
 
 /// `m_nCount` starts in `0..COUNT_START`.
@@ -366,6 +367,11 @@ pub fn player_parts(load: &CharacterLoad, gd: &GameData) -> (ObjCore, SimMover) 
     sim.act.state = ObjState(row.act_state);
     sim.act.flags = StateFlags(row.act_state_flags);
     sim.motion.id = row.motion;
+    // ours: a melee swing that was saved is over. Its motion does not run after a login, so nothing would end it, and a
+    // mover in a swing takes no walk and no attack (retail loads the motion too, `InitMotion`, and the swing plays out)
+    if (OBJSTA_ATK1..=OBJSTA_ATK4).contains(&(row.act_state & OBJSTA_ATK_ALL)) {
+        sim.act.state = ObjState(row.act_state & !OBJSTA_ATK_ALL);
+    }
     (core, sim)
 }
 
