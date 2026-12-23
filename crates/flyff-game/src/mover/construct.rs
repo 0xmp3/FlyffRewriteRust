@@ -35,8 +35,8 @@ use flyff_rules::consts::{MAX_HUMAN_PARTS, MAX_LEGEND_LEVEL, OBJTYPE_FLYING, dst
 use flyff_rules::stats::{final_max, npc_max_fp_origin, npc_max_hp_origin};
 use flyff_sim::anim::motion_table::ModelKey;
 use flyff_sim::mover::{SimMover, SimMoverParams};
-use flyff_sim::types::{OBJSTA_ATK_ALL, OBJSTA_ATK1, OBJSTA_ATK4}; // ours
 use flyff_sim::types::{MoverKind as SimKind, ObjState, StateFlags, defs::OT_MOVER};
+use flyff_sim::types::{OBJSTA_ATK_ALL, OBJSTA_ATK1, OBJSTA_ATK4}; // ours
 
 /// `m_nCount` starts in `0..COUNT_START`.
 const COUNT_START: u32 = 128;
