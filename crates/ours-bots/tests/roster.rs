@@ -329,6 +329,9 @@ fn a_stop_during_the_first_start_costs_nobody_its_start() {
     mark(&s, bot.account, ACTOR_ACCOUNT_MARK);
     let mut a = Actor::spawn(&s, &bot.identity.name).unwrap();
     assert!(a.rejoined);
+    // out of the nursery, as a start ends: a bot that is still in there counts as new, whatever it has
+    let out = format!("/teleport 1 {:.0} {:.0}", bot.place.x, bot.place.z);
+    gm::line(&mut a, &out).unwrap();
     gm::line(&mut a, "/ok").unwrap(); // one swing kills
     combat::hunt(&mut a, "MI_AIBATT1", 1).unwrap();
     let p = stats::progress(&a);
