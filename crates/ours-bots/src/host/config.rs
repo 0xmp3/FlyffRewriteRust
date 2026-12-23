@@ -1,10 +1,20 @@
 //! The switch and its settings: `[bots]` in `<home>/ours.toml`, off by default (#164).
 
+use crate::types::{Class, Shares};
 use ours_settings::{bots_on, read_ours};
 use std::path::Path;
 
 /// The most bots `count` may ask for.
 pub const MAX_COUNT: u32 = 1000;
+
+/// The highest level `level_spread` may ask for.
+pub const MAX_SPREAD: u32 = 60;
+
+/// The most levels `level_band` may ask for.
+pub const MAX_BAND: u32 = 120;
+
+/// The biggest share of a class.
+pub const MAX_SHARE: u32 = 100;
 
 /// `[bots]` of `<home>/ours.toml`, read once at the server's start:
 ///
@@ -14,7 +24,23 @@ pub const MAX_COUNT: u32 = 1000;
 /// count = 20            # 1 to 1000
 /// active_radius = 300   # metres: a bot is online while a real player is this near to its place; 0: always
 /// logout_after_s = 60   # how long it stays when nobody is near any more
+///
+/// # These are read and checked, but have NO EFFECT YET (stage 2 is under way):
+/// level_spread = 14     # 1 to 60: start levels are spread evenly from 1 to this; 1: every bot starts at level 1
+/// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
+/// reset = false         # true: remove all bot characters at the next start. For now nothing is removed
+/// share_blade = 11      # 0 to 100: how many bots are of a class, out of the sum of all nine; 0: none
+/// share_knight = 11
+/// share_ranger = 11
+/// share_jester = 11
+/// share_psykeeper = 11
+/// share_elementor = 11
+/// share_billposter = 11
+/// share_ringmaster = 19
+/// share_full_assist = 4
 /// ```
+///
+/// The pieces that give them their effect: `level_spread` and the shares #179 and #181, `level_band` and `reset` #181.
 ///
 /// With the bots on the server also runs with `features.exp_stop` on ([`ours_settings::start_overrides`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +53,14 @@ pub struct Config {
     pub active_radius: f32,
     /// How long a bot stays when nobody is near any more, in seconds.
     pub logout_after_s: u32,
+    /// New bots start at levels spread evenly from 1 to this. No effect yet.
+    pub level_spread: u32,
+    /// A bot gains no EXP from this many levels above its home level on; 0: no limit. No effect yet.
+    pub level_band: u32,
+    /// Remove all bot characters at the next start. No effect yet: nothing is removed.
+    pub reset: bool,
+    /// How many bots there are of each class; never all 0. No effect yet.
+    pub shares: Shares,
 }
 
 impl Default for Config {
@@ -36,6 +70,10 @@ impl Default for Config {
             count: 20,
             active_radius: 300.0,
             logout_after_s: 60,
+            level_spread: 14, // as the first version's bots (`roster::levels::TOP_LEVEL`)
+            level_band: 3,
+            reset: false,
+            shares: Shares::default(),
         }
     }
 }
@@ -92,6 +130,46 @@ impl Config {
                 ),
             }
         }
+        for (key, value, least, most) in [
+            ("level_spread", &mut c.level_spread, 1, MAX_SPREAD),
+            ("level_band", &mut c.level_band, 0, MAX_BAND),
+        ] {
+            if let Some(v) = section.get(key) {
+                match whole(v) {
+                    Some(n) if (least..=most).contains(&n) => *value = n,
+                    _ => wrong(
+                        key,
+                        v,
+                        &format!("a whole number from {least} to {most}"),
+                        value.to_string(),
+                    ),
+                }
+            }
+        }
+        if let Some(v) = section.get("reset") {
+            match v.as_bool() {
+                Some(reset) => c.reset = reset,
+                None => wrong("reset", v, "true or false", c.reset.to_string()),
+            }
+        }
+        for class in Class::ALL {
+            let key = format!("share_{}", class.key());
+            if let Some(v) = section.get(&key) {
+                match whole(v) {
+                    Some(n) if n <= MAX_SHARE => c.shares.set(class, n),
+                    _ => wrong(
+                        &key,
+                        v,
+                        &format!("a whole number from 0 to {MAX_SHARE}"),
+                        c.shares.of(class).to_string(),
+                    ),
+                }
+            }
+        }
+        if c.shares.total() == 0 {
+            c.shares = Shares::default();
+            warnings.push("[bots] every share_ is 0: no class is left; using the defaults".into());
+        }
         (c, warnings)
     }
 }
@@ -113,6 +191,10 @@ mod tests {
             count: 20,
             active_radius: 300.0,
             logout_after_s: 60,
+            level_spread: 14,
+            level_band: 3,
+            reset: false,
+            shares: Shares::default(),
         };
         let home = tempfile::tempdir().unwrap();
         assert_eq!(Config::read(home.path()), (default.clone(), vec![]));
@@ -127,16 +209,42 @@ mod tests {
 
     #[test]
     fn every_setting_is_read() {
-        let (c, warnings) =
-            read("[bots]\non = true\ncount = 600\nactive_radius = 0\nlogout_after_s = 5\n");
+        let (c, warnings) = read(
+            "[bots]\non = true\ncount = 600\nactive_radius = 0\nlogout_after_s = 5\nlevel_spread = 60\n\
+             level_band = 0\nreset = true\nshare_blade = 0\nshare_full_assist = 100\n",
+        );
+        let mut shares = Shares::default();
+        shares.set(Class::Blade, 0);
+        shares.set(Class::FullAssist, 100);
         let expected = Config {
             on: true,
             count: 600,
             active_radius: 0.0,
             logout_after_s: 5,
+            level_spread: 60,
+            level_band: 0,
+            reset: true,
+            shares,
         };
         assert_eq!((c, warnings), (expected, vec![]));
         assert_eq!(read("[bots]\nactive_radius = 62.5\n").0.active_radius, 62.5);
+        // the other ends of the ranges
+        let (c, warnings) = read("[bots]\nlevel_spread = 1\nlevel_band = 120\n");
+        assert_eq!((c.level_spread, c.level_band, warnings), (1, 120, vec![]));
+    }
+
+    #[test]
+    fn each_class_has_a_key_and_not_all_are_0() {
+        let all = |weight: &dyn Fn(usize) -> usize| {
+            let lines = Class::ALL.iter().enumerate();
+            let lines = lines.map(|(i, c)| format!("share_{} = {}\n", c.key(), weight(i)));
+            read(&format!("[bots]\n{}", lines.collect::<String>()))
+        };
+        let (c, warnings) = all(&|i| i + 1);
+        let read = Class::ALL.map(|class| c.shares.of(class));
+        assert_eq!((read, warnings), ([1, 2, 3, 4, 5, 6, 7, 8, 9], vec![]));
+        let (c, warnings) = all(&|_| 0);
+        assert_eq!((c, warnings.len()), (Config::default(), 1), "{warnings:?}");
     }
 
     #[test]
@@ -145,6 +253,10 @@ mod tests {
             ("count", &["0", "-1", "1001", "2.5", "\"20\""][..]),
             ("active_radius", &["-1", "-0.5", "nan", "inf", "\"far\""]),
             ("logout_after_s", &["-1", "1.5", "true"]),
+            ("level_spread", &["0", "-1", "61", "2.5", "\"60\""]),
+            ("level_band", &["-1", "121", "0.5", "false"]),
+            ("reset", &["1", "\"true\""]),
+            ("share_ringmaster", &["-1", "101", "0.5", "\"many\""]),
         ] {
             for v in values {
                 let (c, warnings) = read(&format!("[bots]\non = true\n{key} = {v}\n"));

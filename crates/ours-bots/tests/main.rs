@@ -7,11 +7,16 @@
 
 mod common;
 
+mod bands;
 mod body;
 mod brain;
 mod grounds;
 mod host;
+mod jobs;
 mod roster;
+mod skills;
+mod supplies;
+mod travel;
 mod trial;
 
 use flyff_common::defs::obj::MI_CLOCKWORK1;

@@ -132,14 +132,6 @@ struct Heard {
     revived: Option<u64>,
 }
 
-/// `Walk`, `Follow`, `PickUp` and `Attack` take each other's place.
-fn exclusive(a: &Action) -> bool {
-    matches!(
-        a,
-        Action::Walk { .. } | Action::Follow { .. } | Action::PickUp { .. } | Action::Attack { .. }
-    )
-}
-
 fn sum(s: &Stats) -> u64 {
     [s.str, s.sta, s.dex, s.int]
         .into_iter()
@@ -165,7 +157,7 @@ impl Hands {
 
     /// The bot's position is needed at every tick.
     pub fn needs_fix(&self) -> bool {
-        self.stop || self.jobs.iter().any(|j| exclusive(&j.action))
+        self.stop || self.jobs.iter().any(|j| j.action.is_exclusive())
     }
 
     /// Takes an action. What ends at once (it, or what it replaces) goes to `ended`.
@@ -178,9 +170,9 @@ impl Hands {
             ended.push(Ended { action, end });
             return;
         }
-        if exclusive(&action) {
+        if action.is_exclusive() {
             self.jobs.retain(|j| {
-                let stays = !exclusive(&j.action);
+                let stays = !j.action.is_exclusive();
                 if !stays {
                     ended.push(Ended {
                         action: j.action,
@@ -207,6 +199,16 @@ impl Hands {
             Action::UseItem { .. } | Action::SpendPoints(_) => ANSWER_TICKS,
             Action::Revive => REVIVE_TICKS,
             Action::StopExp(_) => LINE_TICKS,
+            // the body refuses these at once (`at_once`), until it can do them (#178)
+            Action::Shoot { .. }
+            | Action::WandAttack { .. }
+            | Action::CastSkill { .. }
+            | Action::SitDown
+            | Action::StandUp
+            | Action::Equip { .. }
+            | Action::Buy { .. }
+            | Action::Sell { .. }
+            | Action::RaiseSkill { .. } => ANSWER_TICKS,
         };
         let mut stats = self.stats_to_be(eyes);
         if let Action::SpendPoints(add) = &action {
@@ -287,6 +289,16 @@ impl Hands {
                     (me.exp_stopped == on).then_some(End::Done)
                 }
             }
+            // the body cannot do these yet (#178)
+            Action::Shoot { .. }
+            | Action::WandAttack { .. }
+            | Action::CastSkill { .. }
+            | Action::SitDown
+            | Action::StandUp
+            | Action::Equip { .. }
+            | Action::Buy { .. }
+            | Action::Sell { .. }
+            | Action::RaiseSkill { .. } => Some(End::Refused),
         }
     }
 
@@ -349,6 +361,16 @@ impl Hands {
                 job.line = link.line("/ExpUpStop");
                 job.line.is_some()
             }
+            // the body never sends these: they were refused (`at_once`)
+            Action::Shoot { .. }
+            | Action::WandAttack { .. }
+            | Action::CastSkill { .. }
+            | Action::SitDown
+            | Action::StandUp
+            | Action::Equip { .. }
+            | Action::Buy { .. }
+            | Action::Sell { .. }
+            | Action::RaiseSkill { .. } => false,
         };
         if sent {
             job.sent = Some(eyes.view.tick);
@@ -434,7 +456,7 @@ impl Hands {
                 self.jobs.push(j);
                 continue;
             };
-            if exclusive(&j.action) && end != End::Done {
+            if j.action.is_exclusive() && end != End::Done {
                 self.stop = self.heading.is_some();
             }
             ended.push(Ended {
@@ -452,7 +474,7 @@ impl Hands {
 fn hear(job: &mut Job, note: Note, now: u64, data: &GameData, me: ObjId) {
     let h = &mut job.heard;
     // the server drops every walk and swing of a player that dies or is put elsewhere
-    if exclusive(&job.action) && (note == Note::Died(me.0) || note == Note::Moved) {
+    if job.action.is_exclusive() && (note == Note::Died(me.0) || note == Note::Moved) {
         h.refused = true;
         return;
     }
@@ -559,7 +581,18 @@ fn over(job: &Job, eyes: &Eyes) -> Option<End> {
                 return Some(End::Done);
             }
         }
-        Action::Attack { .. } | Action::UseItem { .. } => {}
+        Action::Attack { .. }
+        | Action::UseItem { .. }
+        // refused at once, so never here (#178)
+        | Action::Shoot { .. }
+        | Action::WandAttack { .. }
+        | Action::CastSkill { .. }
+        | Action::SitDown
+        | Action::StandUp
+        | Action::Equip { .. }
+        | Action::Buy { .. }
+        | Action::Sell { .. }
+        | Action::RaiseSkill { .. } => {}
     }
     (now > job.until).then_some(if h.text { End::Refused } else { End::TimedOut })
 }
@@ -593,5 +626,74 @@ fn vec3(v: Vec3) -> pb::Vec3 {
         x: v.x,
         y: v.y,
         z: v.z,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flyff_common::WorldId;
+    use std::sync::Arc;
+
+    /// Until #178: what the body cannot do ends at once as refused. Nothing is sent, and the walk under way goes on.
+    #[test]
+    fn what_the_body_cannot_do_yet_is_refused_and_harms_nothing() {
+        let spawn = pb::SpawnSelf {
+            obj: Some(pb::ObjCommon {
+                pos: Some(pb::Vec3::default()),
+                ..Default::default()
+            }),
+            mover: Some(pb::MoverCommon {
+                hp: 100,
+                ..Default::default()
+            }),
+            player: Some(Default::default()),
+            self_: Some(Default::default()),
+            ..Default::default()
+        };
+        let me = ObjId(7);
+        let eyes = Eyes::new(Arc::default(), None, WorldId(1), 1, me.0, &spawn).unwrap();
+        let (game, inbox) = flume::unbounded();
+        let mut link = Link {
+            game,
+            session: SessionId(1),
+            name: String::new(),
+            seq: 0,
+        };
+        let (mut hands, mut ended) = (Hands::default(), Vec::new());
+        let walk = Action::Walk { x: 5.0, z: 5.0 };
+        hands.take(walk, &eyes, &mut link, &mut ended);
+        assert_eq!((inbox.drain().count(), ended.len()), (1, 0), "the walk");
+        for action in [
+            Action::Shoot { target: me },
+            Action::WandAttack { target: me },
+            Action::CastSkill {
+                skill: 1,
+                target: me,
+            },
+            Action::SitDown,
+            Action::StandUp,
+            Action::Equip {
+                storage_id: 1,
+                part: 10,
+            },
+            Action::Buy {
+                npc: me,
+                item: 1,
+                count: 1,
+            },
+            Action::Sell {
+                npc: me,
+                storage_id: 1,
+                count: 1,
+            },
+            Action::RaiseSkill { skill: 1, level: 1 },
+        ] {
+            hands.take(action, &eyes, &mut link, &mut ended);
+            let end = End::Refused;
+            assert_eq!(std::mem::take(&mut ended), [Ended { action, end }]);
+            assert_eq!(hands.pending().collect::<Vec<_>>(), [walk], "{action:?}");
+            assert!(inbox.is_empty(), "{action:?} was sent");
+        }
     }
 }

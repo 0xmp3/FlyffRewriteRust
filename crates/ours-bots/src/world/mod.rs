@@ -2,3 +2,4 @@
 
 pub mod grounds;
 pub mod path;
+pub mod shops;

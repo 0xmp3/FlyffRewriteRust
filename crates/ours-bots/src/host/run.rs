@@ -113,7 +113,7 @@ impl Brain for Hunting {
 mod tests {
     use super::*;
     use crate::roster::levels::Start;
-    use crate::types::{BotIndex, Personality, Place};
+    use crate::types::{BotIndex, Class, Personality, Place};
     use flyff_common::{AccountId, WorldId};
     use std::time::Duration;
 
@@ -124,6 +124,7 @@ mod tests {
                 name: String::new(),
                 sex: 0,
                 personality: Personality::Casual,
+                class: Class::Blade,
             },
             account: AccountId(i),
             character: CharacterId(i),

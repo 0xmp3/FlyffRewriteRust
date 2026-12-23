@@ -1051,10 +1051,15 @@ mod tests {
             place: NURSERY,
             y: 0.0,
             dead: false,
+            sitting: false,
             hp: gauge,
             mp: gauge,
             fp: gauge,
             level,
+            job: 0,
+            skills: Vec::new(),
+            skill_points: 0,
+            buffs: Vec::new(),
             exp: 0,
             exp_stopped: false,
             stats: Stats::default(),
@@ -1068,6 +1073,7 @@ mod tests {
                     item,
                     count: 1,
                     worn,
+                    part: None,
                 })
                 .collect(),
         }

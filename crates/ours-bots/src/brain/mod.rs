@@ -9,8 +9,16 @@
 //! | 2 | [`rest`] | eats when hurt, in a fight too; else stands still until the HP is back |
 //! | 3 | [`fight`] | fights the monster it chose or the one that hits it; runs from what is too strong |
 //! | 4 | [`loot`] | picks up what its own kills dropped |
-//! | 5 | [`points`] | spends stat points |
-//! | 6 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
+//! | 5 | [`jobs`] | changes the job (empty until #183) |
+//! | 6 | [`points`] | spends stat points |
+//! | 7 | [`skills`] | spends skill points, keeps its own buffs up (empty until #180) |
+//! | 8 | [`gear`] | wears what is better than what it has on (empty until #182) |
+//! | 9 | [`supplies`] | goes to town, to sell and to buy (empty until #182) |
+//! | 10 | [`travel`] | goes to another continent when this one has no ground for it (empty until #184) |
+//! | 11 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
+//!
+//! So the new ones have their turn only when the bot is alive, rested and out of a fight, with its loot picked up. The
+//! job comes before the points, because a job change gives them back. What a skill does **in** a fight is [`fight`]'s.
 //!
 //! Beside them, at every tick, [`points::Limit`] watches the last level.
 //!
@@ -20,12 +28,17 @@
 
 pub mod death;
 pub mod fight;
+pub mod gear;
 pub mod hunt;
+pub mod jobs;
 pub mod loot;
 pub mod points;
 pub mod rest;
+pub mod skills;
+pub mod supplies;
+pub mod travel;
 
-use crate::types::{Actions, BotIndex, Brain, Identity, Monster, Personality, Place, View};
+use crate::types::{Actions, BotIndex, Brain, Class, Identity, Monster, Personality, Place, View};
 use crate::world::grounds::{Crowd, Grounds};
 use crate::world::path::{Maps, NoRoute};
 use flyff_common::defs::attribute::{RANK_BOSS, RANK_GUARD, RANK_MIDBOSS, RANK_SUPER};
@@ -377,6 +390,8 @@ pub struct Mind {
     pub shared: Arc<Shared>,
     /// Which bot it is.
     pub index: BotIndex,
+    /// What it is meant to become.
+    pub class: Class,
     /// How it plays.
     pub habits: Habits,
     /// What it has done.
@@ -535,6 +550,7 @@ impl Hunter {
             mind: Mind {
                 shared,
                 index: who.index,
+                class: who.class,
                 habits: Habits::of(who.personality),
                 tally: Tally::default(),
                 target: None,
@@ -561,7 +577,12 @@ impl Hunter {
                 Box::<rest::Rest>::default(),
                 Box::<fight::Fight>::default(),
                 Box::<loot::Loot>::default(),
+                Box::<jobs::Jobs>::default(),
                 Box::new(points::Points::new(who.personality)),
+                Box::<skills::Skills>::default(),
+                Box::<gear::Gear>::default(),
+                Box::<supplies::Supplies>::default(),
+                Box::<travel::Travel>::default(),
                 Box::<hunt::Hunt>::default(),
             ],
             doing: "",
@@ -647,6 +668,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_behaviours_are_asked_in_this_order() {
+        let h = hunter(&Arc::new(shared()), 1);
+        let names: Vec<_> = h.behaviours.iter().map(|b| b.name()).collect();
+        let first = ["death", "rest", "fight", "loot", "jobs", "points"];
+        let then = ["skills", "gear", "supplies", "travel", "hunt"];
+        assert_eq!(names, [&first[..], &then].concat());
+    }
+
+    #[test]
     fn a_monster_belongs_to_one_bot() {
         let (s, m) = (shared(), ObjId(7));
         let (a, b) = (BotIndex(1), BotIndex(2));
@@ -692,10 +722,15 @@ pub(crate) mod tests {
                 place: place(0.0),
                 y: 0.0,
                 dead: false,
+                sitting: false,
                 hp: gauge,
                 mp: gauge,
                 fp: gauge,
                 level: 1,
+                job: 0,
+                skills: Vec::new(),
+                skill_points: 0,
+                buffs: Vec::new(),
                 exp: 0,
                 exp_stopped: false,
                 stats: Stats::default(),
@@ -704,6 +739,7 @@ pub(crate) mod tests {
                 bag: Vec::new(),
             },
             monsters: Vec::new(),
+            npcs: Vec::new(),
             players: players
                 .iter()
                 .map(|c| Player {
@@ -727,6 +763,7 @@ pub(crate) mod tests {
             name: String::new(),
             sex: 0,
             personality: Personality::Casual,
+            class: Class::Blade,
         };
         Hunter::new(Arc::clone(shared), &who, CharacterId(i))
     }
