@@ -25,10 +25,8 @@ pub const MAX_SHARE: u32 = 100;
 /// active_radius = 300   # metres: a bot is online while a real player is this near to its place; 0: always
 /// logout_after_s = 60   # how long it stays when nobody is near any more
 ///
-/// # These are read and checked, but have NO EFFECT YET (stage 2 is under way):
+/// # For new bots. A bot that is there already keeps its class, and its level once it has played:
 /// level_spread = 14     # 1 to 60: start levels are spread evenly from 1 to this; 1: every bot starts at level 1
-/// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
-/// reset = false         # true: remove all bot characters at the next start. For now nothing is removed
 /// share_blade = 11      # 0 to 100: how many bots are of a class, out of the sum of all nine; 0: none
 /// share_knight = 11
 /// share_ranger = 11
@@ -38,9 +36,14 @@ pub const MAX_SHARE: u32 = 100;
 /// share_billposter = 11
 /// share_ringmaster = 19
 /// share_full_assist = 4
+///
+/// # These are read and checked, but have NO EFFECT YET (#181). Another value than the default gives a warning:
+/// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
+/// reset = false         # true: remove all bot characters at the next start. For now nothing is removed
 /// ```
 ///
-/// The pieces that give them their effect: `level_spread` and the shares #179 and #181, `level_band` and `reset` #181.
+/// Until #181 no bot gains EXP from the end of level 14 on, so those that start higher stay at their level; and all of
+/// them begin where new characters do, among monsters of the first levels.
 ///
 /// With the bots on the server also runs with `features.exp_stop` on ([`ours_settings::start_overrides`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -53,13 +56,13 @@ pub struct Config {
     pub active_radius: f32,
     /// How long a bot stays when nobody is near any more, in seconds.
     pub logout_after_s: u32,
-    /// New bots start at levels spread evenly from 1 to this. No effect yet.
+    /// New bots start at levels spread evenly from 1 to this.
     pub level_spread: u32,
     /// A bot gains no EXP from this many levels above its home level on; 0: no limit. No effect yet.
     pub level_band: u32,
     /// Remove all bot characters at the next start. No effect yet: nothing is removed.
     pub reset: bool,
-    /// How many bots there are of each class; never all 0. No effect yet.
+    /// How many bots there are of each class; never all 0.
     pub shares: Shares,
 }
 
@@ -170,7 +173,28 @@ impl Config {
             c.shares = Shares::default();
             warnings.push("[bots] every share_ is 0: no class is left; using the defaults".into());
         }
+        if c.on {
+            warnings.extend(c.without_effect());
+        }
         (c, warnings)
+    }
+
+    /// A warning when settings that do nothing yet have another value than the default (#181 takes them out of here).
+    fn without_effect(&self) -> Option<String> {
+        let default = Self::default();
+        let idle: Vec<&str> = [
+            ("level_band", self.level_band != default.level_band),
+            ("reset", self.reset != default.reset),
+        ]
+        .into_iter()
+        .filter_map(|(key, changed)| changed.then_some(key))
+        .collect();
+        (!idle.is_empty()).then(|| {
+            format!(
+                "[bots] {}: no effect yet in this version of the server",
+                idle.join(", ")
+            )
+        })
     }
 }
 
@@ -226,11 +250,34 @@ mod tests {
             reset: true,
             shares,
         };
-        assert_eq!((c, warnings), (expected, vec![]));
+        assert_eq!(c, expected);
+        // only what does nothing yet
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert_eq!(read("[bots]\nactive_radius = 62.5\n").0.active_radius, 62.5);
         // the other ends of the ranges
         let (c, warnings) = read("[bots]\nlevel_spread = 1\nlevel_band = 120\n");
         assert_eq!((c.level_spread, c.level_band, warnings), (1, 120, vec![]));
+    }
+
+    #[test]
+    fn a_setting_without_effect_warns_once_it_is_changed() {
+        let warning = |keys: &str| {
+            let (_, warnings) = read(&format!("[bots]\non = true\n{keys}"));
+            warnings.join("|")
+        };
+        let idle =
+            |keys: &str| format!("[bots] {keys}: no effect yet in this version of the server");
+        assert_eq!(warning("level_band = 5\n"), idle("level_band"));
+        assert_eq!(warning("reset = true\n"), idle("reset"));
+        assert_eq!(
+            warning("reset = true\nlevel_band = 0\n"),
+            idle("level_band, reset")
+        );
+        // the defaults written down, and what does have an effect
+        assert_eq!(warning("level_band = 3\nreset = false\n"), "");
+        assert_eq!(warning("level_spread = 60\nshare_blade = 0\n"), "");
+        // no bots, no warning
+        assert_eq!(read("[bots]\nreset = true\n").1, [""; 0]);
     }
 
     #[test]

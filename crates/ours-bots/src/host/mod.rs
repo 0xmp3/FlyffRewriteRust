@@ -25,10 +25,12 @@ pub mod gate;
 pub mod run;
 
 use crate::body::{Body, Out, Parts, Stage};
+use crate::roster::classes::{FIRST_JOB_LEVEL, job_name};
 use crate::roster::levels::Start;
-use crate::roster::{Bot, NURSERY, Roster, same_place};
+use crate::roster::{Bot, NURSERY, Roster, Wanted, same_place};
 use crate::types::{Action, Actions, Brain, Me, Place, View};
 use config::Config;
+use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
 use flyff_common::{CharacterId, WorldId};
 use flyff_data::GameData;
@@ -69,7 +71,7 @@ const RETRY_AFTER: u64 = 225;
 const MAX_DOUBLINGS: u32 = 5;
 /// A bot that has been in the world this long, in ticks (5 minutes), is well: earlier failures are forgotten.
 const WELL_AFTER: u64 = 4500;
-/// Ticks for one thing of a bot's start (its level, an item, putting it on) to show.
+/// Ticks for one thing of a bot's start (its level, its penya, an item, putting it on) to show.
 const GIFT_TICKS: u64 = 60;
 /// Ticks until all of it is saved (30 seconds), and between two looks into the database.
 const SAVED_WITHIN: u64 = 450;
@@ -133,7 +135,11 @@ impl BotHost {
             parts,
             limits,
             home: home.to_owned(),
-            count: config.count,
+            wanted: Wanted {
+                count: config.count,
+                level_spread: config.level_spread,
+                shares: config.shares,
+            },
             rules: Rules {
                 radius: config.active_radius,
                 stay: u64::from(config.logout_after_s) * flyff_common::Tick::PER_SECOND,
@@ -201,7 +207,7 @@ struct Cell {
     player: Option<Player>,
     /// Where it was last seen in the world, and its level.
     seen: Option<(Place, u32)>,
-    /// It has its level and gear and a save was asked for. The bot waits until that is in the database and written down.
+    /// It has its whole start and a save was asked for. The bot waits until that is in the database and written down.
     given: bool,
     /// Its last login ended so.
     out: Option<Out>,
@@ -228,11 +234,10 @@ impl Player {
         self.leaving.get_or_insert_with(Instant::now);
     }
 
-    /// Takes note of a swing: asked for, under way, or just ended.
+    /// Takes note of a swing, a shot or a cast: asked for, under way, or just ended.
     fn watch_swings(&mut self) {
-        let swing = |a: &Action| matches!(a, Action::Attack { .. });
         if let Some(v) = self.body.view()
-            && (v.pending.iter().any(swing) || v.ended.iter().any(|e| swing(&e.action)))
+            && (v.pending.iter().any(is_swing) || v.ended.iter().any(|e| is_swing(&e.action)))
         {
             self.swung = Some(v.tick);
         }
@@ -246,6 +251,17 @@ impl Player {
                     .is_none_or(|t| v.tick.saturating_sub(t) >= CALM_TICKS)
             })
     }
+}
+
+/// What a bot does not leave the world in the middle of.
+fn is_swing(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Attack { .. }
+            | Action::Shoot { .. }
+            | Action::WandAttack { .. }
+            | Action::CastSkill { .. }
+    )
 }
 
 struct Crew {
@@ -380,21 +396,30 @@ fn threads(bots: usize) -> usize {
 
 // ---- the start of a new bot ----
 
-/// Gives a new bot its level and its gear, and takes it out of the nursery, one thing after the other: each is asked for once and has to show in the
-/// bot's own view before the next. What is there already is not given again: the start may have been cut short before.
+/// Gives a new bot its start ([`Start`]) and takes it out of the nursery, one thing after the other: each is asked for once
+/// and has to show in the bot's own view before the next. What is there already is not given again: the start may have
+/// been cut short before.
 #[derive(Default)]
 struct Gift {
     /// What was asked for, and the tick it has to show by.
     asked: Option<(Want, u64)>,
     /// A line answered that it did not run.
     refused: Option<String>,
+    /// The server has run the lines for [`Want::Level`] and [`Want::Job`] at this login.
+    raised: bool,
+    changed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Want {
-    Level(u32),
-    /// To have this item.
-    Item(u32),
+    /// Its level, and its job with it where the server allows that.
+    Level,
+    /// Its first job at the very level of the job change.
+    Job,
+    /// Its penya.
+    Penya,
+    /// To have so many of this item.
+    Item(u32, u32),
     /// To wear it.
     Worn(u32),
     /// To be where it belongs.
@@ -413,19 +438,33 @@ enum Next {
 }
 
 impl Gift {
-    /// The first thing that is missing. The journey home comes last: whoever is there sees the bot as it is to be.
-    fn missing(start: &Start, me: &Me) -> Option<Want> {
-        if me.level < start.level {
-            return Some(Want::Level(start.level));
+    /// The first thing that is missing. The order matters:
+    ///
+    /// - The job comes before the gear, which only that job may wear.
+    /// - The journey home comes last: whoever is there sees the bot as it is to be, and a bot that is saved outside of the
+    ///   nursery has been saved with everything before it ([`Saving`]).
+    fn missing(&self, start: &Start, me: &Me) -> Option<Want> {
+        if me.job != start.job || me.level < start.level {
+            // The lines count, not only the view, which does not show the job yet (#178). They may run at each login of
+            // a new bot: they set level, job and points and add nothing
+            if !self.raised || me.level < start.level {
+                return Some(Want::Level);
+            }
+            if start.job != JOB_VAGRANT && start.level <= FIRST_JOB_LEVEL && !self.changed {
+                return Some(Want::Job);
+            }
         }
-        let gear = start.gear.iter().find_map(|&item| {
-            let mut held = me.bag.iter().filter(|b| b.item == item);
-            if held.clone().any(|b| b.worn) {
-                None
-            } else if held.next().is_some() {
-                Some(Want::Worn(item))
+        if me.gold < start.penya {
+            return Some(Want::Penya);
+        }
+        let gear = start.gear.iter().find_map(|p| {
+            let mut held = me.bag.iter().filter(|b| b.item == p.item).peekable();
+            if held.peek().is_none() {
+                Some(Want::Item(p.item, p.count))
+            } else if p.worn && !held.any(|b| b.worn) {
+                Some(Want::Worn(p.item))
             } else {
-                Some(Want::Item(item))
+                None
             }
         });
         gear.or_else(|| same_place(me.place, NURSERY).then_some(Want::Home))
@@ -435,7 +474,7 @@ impl Gift {
         if let Some(why) = self.refused.take() {
             return Next::Failed(why);
         }
-        let Some(want) = Self::missing(start, me) else {
+        let Some(want) = self.missing(start, me) else {
             return Next::Done;
         };
         if let Some((asked, until)) = self.asked
@@ -449,8 +488,15 @@ impl Gift {
         }
         self.asked = Some((want, now + GIFT_TICKS));
         match want {
-            Want::Level(level) => Next::Line(format!("/lv vagrant {level}")),
-            Want::Item(item) => Next::Line(format!("/ci {item} 1")),
+            // up to the level of the job change this line makes Vagrants, whatever job it names
+            Want::Level if start.level <= FIRST_JOB_LEVEL => {
+                Next::Line(format!("/lv {} {}", job_name(JOB_VAGRANT), start.level))
+            }
+            Want::Level => Next::Line(format!("/lv {} {}", job_name(start.job), start.level)),
+            Want::Job => Next::Line(format!("/npcjob {}", job_name(start.job))),
+            // only what is missing: a new character may have some
+            Want::Penya => Next::Line(format!("/gg {}", start.penya - me.gold)),
+            Want::Item(item, count) => Next::Line(format!("/ci {item} {count}")),
             Want::Worn(item) => match me.bag.iter().find(|b| b.item == item) {
                 Some(b) => Next::Do(Action::UseItem {
                     storage_id: b.storage_id,
@@ -471,8 +517,11 @@ impl Gift {
     }
 
     fn answered(&mut self, answer: Result<Vec<String>, String>) {
-        if let Err(why) = answer {
-            self.refused = Some(why);
+        match (answer, self.asked) {
+            (Err(why), _) => self.refused = Some(why),
+            (Ok(_), Some((Want::Level, _))) => self.raised = true,
+            (Ok(_), Some((Want::Job, _))) => self.changed = true,
+            (Ok(_), _) => {}
         }
     }
 }
@@ -483,7 +532,7 @@ struct Director {
     parts: Parts,
     limits: NameLimits,
     home: PathBuf,
-    count: u32,
+    wanted: Wanted,
     rules: Rules,
     brains: NewBrain,
     alone: Alone,
@@ -532,7 +581,9 @@ impl Saving {
         }
     }
 
-    /// Looks once, and never waits. `Some(true)`: the database has it. `Some(false)`: not in time.
+    /// Looks once, and never waits. What stays in the bag and the penya are not looked at: they are given before the
+    /// journey, and a character is saved as a whole.
+    /// `Some(true)`: the database has it. `Some(false)`: not in time.
     fn look(&mut self, persist: &PersistHandle, bot: &Bot, now: u64) -> Option<bool> {
         if let Some(asked) = &mut self.asked {
             if let Poll::Ready(answer) =
@@ -558,7 +609,11 @@ impl Saving {
                     e.id == character
                         && !same_place(Place { world, x, z }, NURSERY)
                         && u32::from(e.level) >= start.level
-                        && start.gear.iter().all(|i| e.equipment_preview.contains(i))
+                        && u32::from(e.job) == start.job
+                        && start
+                            .gear
+                            .iter()
+                            .all(|p| !p.worn || e.equipment_preview.contains(&p.item))
                 }))
             }));
         }
@@ -675,10 +730,10 @@ impl Director {
                 parts: self.parts.clone(),
                 quit: Arc::clone(&quit),
             };
-            let (limits, home, count) = (self.limits, self.home.clone(), self.count);
+            let (limits, home, wanted) = (self.limits, self.home.clone(), self.wanted.clone());
             let opening = std::thread::Builder::new()
                 .name("ours-bots-roster".to_owned())
-                .spawn(move || Roster::open(&host, limits, &home, count));
+                .spawn(move || Roster::open(&host, limits, &home, &wanted));
             let opening = match opening {
                 Ok(t) => t,
                 Err(e) => {
@@ -1012,8 +1067,10 @@ impl Host for Quittable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::roster::levels::Piece;
     use crate::types::{BagItem, Gauge, Stats};
     use flyff_common::ObjId;
+    use flyff_common::defs::job::JOB_ASSIST;
 
     #[test]
     fn a_bot_that_keeps_failing_tries_less_and_less_often() {
@@ -1079,21 +1136,34 @@ mod tests {
         }
     }
 
+    /// Two pieces to wear; no penya and a Vagrant, so that only level and gear count.
     fn start() -> Start {
         Start {
             level: 6,
-            gear: vec![21, 22],
+            job: JOB_VAGRANT,
+            penya: 0,
+            gear: [21, 22].map(|item| piece(item, 1, true)).to_vec(),
         }
+    }
+
+    fn piece(item: u32, count: u32, worn: bool) -> Piece {
+        Piece { item, count, worn }
+    }
+
+    fn line(l: &str) -> Next {
+        Next::Line(l.to_owned())
+    }
+
+    fn wear(storage_id: u32) -> Next {
+        Next::Do(Action::UseItem { storage_id })
     }
 
     #[test]
     fn a_start_is_given_one_thing_at_a_time() {
         let mut gift = Gift::default();
         let start = start();
-        let line = |l: &str| Next::Line(l.to_owned());
-        let wear = |storage_id| Next::Do(Action::UseItem { storage_id });
         for (now, level, bag, next) in [
-            (10, 1, &[][..], line("/lv vagrant 6")),
+            (10, 1, &[][..], line("/lv Vagrant 6")),
             // asked for once, however long it takes
             (11, 1, &[], Next::Wait),
             (70, 1, &[], Next::Wait),
@@ -1129,6 +1199,102 @@ mod tests {
         };
         let next = Gift::default().next(&start, HOME, &there, 5);
         assert_eq!(next, Next::Done);
+    }
+
+    /// A Billposter: a job, penya, something for the bag and something to wear.
+    fn with_job(level: u32) -> Start {
+        Start {
+            level,
+            job: JOB_ASSIST,
+            penya: 40_000,
+            gear: vec![piece(31, 1, false), piece(32, 1000, true)],
+        }
+    }
+
+    #[test]
+    fn a_start_with_a_job_gives_all_of_it_and_nothing_twice() {
+        // the view may show the job or not: the server's answer counts
+        for shown in [JOB_VAGRANT, JOB_ASSIST] {
+            let start = with_job(20);
+            let mut gift = Gift::default();
+            let see = |level, job, gold, bag: &[(u32, bool)]| Me {
+                job,
+                gold,
+                ..me(level, bag)
+            };
+            let fresh = see(1, JOB_VAGRANT, 0, &[]);
+            assert_eq!(gift.next(&start, HOME, &fresh, 10), line("/lv Assist 20"));
+            gift.answered(Ok(vec![]));
+            // answered, but the level does not show yet
+            assert_eq!(gift.next(&start, HOME, &fresh, 11), Next::Wait);
+            let mut ask = |now, me: &Me| gift.next(&start, HOME, me, now);
+            // a new character's own penya counts
+            assert_eq!(ask(12, &see(20, shown, 500, &[])), line("/gg 39500"));
+            assert_eq!(ask(13, &see(20, shown, 500, &[])), Next::Wait);
+            assert_eq!(ask(14, &see(20, shown, 40_000, &[])), line("/ci 31 1"));
+            // it stays in the bag
+            let bag = &[(31, false)][..];
+            assert_eq!(ask(15, &see(20, shown, 40_000, bag)), line("/ci 32 1000"));
+            let bag = &[(31, false), (32, false)][..];
+            assert_eq!(ask(16, &see(20, shown, 40_000, bag)), wear(41));
+            let bag = &[(31, false), (32, true)][..];
+            let home = line("/teleport 1 6972 3337");
+            assert_eq!(ask(17, &see(20, shown, 40_000, bag)), home);
+
+            // Cut short there. The level line sets, it does not add: it may run again while the job does not show
+            let mut again = Gift::default();
+            let now = see(20, shown, 40_000, bag);
+            if shown == JOB_VAGRANT {
+                assert_eq!(again.next(&start, HOME, &now, 5), line("/lv Assist 20"));
+                assert_eq!(again.next(&start, HOME, &now, 6), Next::Wait);
+                again.answered(Ok(vec![]));
+            }
+            assert_eq!(again.next(&start, HOME, &now, 7), home);
+        }
+    }
+
+    /// `/lv` makes a Vagrant of everybody up to level 15, so the job comes by its own line there.
+    #[test]
+    fn at_the_level_of_the_job_change_the_job_comes_second() {
+        let start = with_job(15);
+        let mut gift = Gift::default();
+        assert_eq!(
+            gift.next(&start, HOME, &me(1, &[]), 10),
+            line("/lv Vagrant 15")
+        );
+        gift.answered(Ok(vec![]));
+        let raised = me(15, &[]);
+        assert_eq!(gift.next(&start, HOME, &raised, 11), line("/npcjob Assist"));
+        assert_eq!(gift.next(&start, HOME, &raised, 12), Next::Wait);
+        gift.answered(Ok(vec![]));
+        assert_eq!(gift.next(&start, HOME, &raised, 13), line("/gg 40000"));
+        // the answer to that is not taken for another one's
+        let mut gift = Gift::default();
+        gift.next(&start, HOME, &me(1, &[]), 10);
+        gift.answered(Ok(vec![]));
+        gift.next(&start, HOME, &raised, 11);
+        assert!(gift.raised && !gift.changed);
+    }
+
+    #[test]
+    fn no_bot_leaves_in_a_swing_a_shot_or_a_cast() {
+        let target = ObjId(7);
+        for a in [
+            Action::Attack { target },
+            Action::Shoot { target },
+            Action::WandAttack { target },
+            Action::CastSkill { skill: 1, target },
+        ] {
+            assert!(is_swing(&a), "{a:?}");
+        }
+        for a in [
+            Action::Follow { target, range: 1.0 },
+            Action::PickUp { item: target },
+            Action::UseItem { storage_id: 1 },
+            Action::SitDown,
+        ] {
+            assert!(!is_swing(&a), "{a:?}");
+        }
     }
 
     #[test]

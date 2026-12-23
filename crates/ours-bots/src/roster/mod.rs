@@ -2,7 +2,7 @@
 //!
 //! - [`names`]: name, personality and looks, drawn from the index.
 //! - [`classes`]: what each class is, and which bot gets which (#179).
-//! - [`levels`]: the level a bot starts at, and the gear for it.
+//! - [`levels`]: the level a bot starts at, and the gear and penya for it.
 //! - [`bands`]: home grounds, level bands and the time away (#181).
 //! - [`accounts`]: its account and character in the database.
 //! - [`store`]: the file that remembers where it was.
@@ -14,9 +14,10 @@ pub mod levels;
 pub mod names;
 pub mod store;
 
-use crate::types::{BotIndex, Class, Identity, Place};
+use crate::types::{BotIndex, Class, Identity, Place, Shares};
 use accounts::{Found, Trouble};
 use flyff_common::{AccountId, CharacterId, WorldId};
+use flyff_data::GameData;
 use flyff_db::ops::{AtomicBatch, AtomicKind, DbOp};
 use flyff_game::persist::new_character::MADRIGAL_BEGIN;
 use flyff_rules::names::NameLimits;
@@ -61,6 +62,28 @@ pub struct Bot {
     pub level: u32,
 }
 
+/// Which bots there are to be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    /// How many.
+    pub count: u32,
+    /// New ones start at levels spread evenly from 1 to this.
+    pub level_spread: u32,
+    /// How many of each class. Who has a class already keeps it.
+    pub shares: Shares,
+}
+
+impl Wanted {
+    /// `count` bots, else as with the default settings.
+    pub fn new(count: u32) -> Self {
+        Self {
+            count,
+            level_spread: levels::TOP_LEVEL,
+            shares: Shares::default(),
+        }
+    }
+}
+
 /// All bots, and what is remembered of them.
 #[derive(Debug)]
 pub struct Roster {
@@ -70,7 +93,7 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// The bots `0..count` of the server home `home`. Those that have no character yet get one; `limits` are the
+    /// The bots `wanted` (`0..count`) of the server home `home`. Those that have no character yet get one; `limits` are the
     /// server's own for players' names (`gameplay.min_name_letters`, `max_name_letters`).
     ///
     /// It never fails as a whole: a bot that could not be made is missing from [`Roster::bots`], is in
@@ -78,7 +101,9 @@ impl Roster {
     ///
     /// **It blocks** on the database, and on a few game ticks for each new bot, unlike the rest of the crate. Call it
     /// once, before any bot runs, never from the game thread or an async worker. It cannot be cancelled.
-    pub fn open(host: &dyn Host, limits: NameLimits, home: &Path, count: u32) -> Self {
+    pub fn open(host: &dyn Host, limits: NameLimits, home: &Path, wanted: &Wanted) -> Self {
+        let count = wanted.count;
+        let mut met = Vec::new();
         let mut roster = Self {
             bots: Vec::new(),
             failed: Vec::new(),
@@ -88,13 +113,10 @@ impl Roster {
         for index in (0..count).map(BotIndex) {
             let bot = accounts::find_or_create(host, limits, index).and_then(|found| {
                 created += u32::from(found.created);
-                known(host, index, found, roster.store.get(index))
+                meet(host, index, found, roster.store.get(index))
             });
             match bot {
-                Ok(bot) => {
-                    roster.store.set(index, record(&bot));
-                    roster.bots.push(bot);
-                }
+                Ok(bot) => met.push(bot),
                 Err(why) => {
                     tracing::warn!(target: "ours::bots", "bot {} stays away: {why}", index.0);
                     let stop = matches!(why, Trouble::Server(_));
@@ -104,6 +126,28 @@ impl Roster {
                     }
                 }
             }
+        }
+        // those that have a class first: the others are dealt around them
+        let mut counts = classes::Counts::default();
+        let count_in = |counts: &mut classes::Counts, class: Class| {
+            if let Some(n) = counts.get_mut(class as usize) {
+                *n += 1;
+            }
+        };
+        for class in met.iter().filter_map(|m| m.last.class) {
+            count_in(&mut counts, class);
+        }
+        let data = host.data();
+        for m in met {
+            let class = m.last.class.unwrap_or_else(|| {
+                let job = u32::from(m.found.entry.job);
+                let class = classes::deal(m.index, &counts, &wanted.shares, job);
+                count_in(&mut counts, class);
+                class
+            });
+            let bot = m.into_bot(&data, class, wanted.level_spread);
+            roster.store.set(bot.identity.index, record(&bot));
+            roster.bots.push(bot);
         }
         tracing::info!(
             target: "ours::bots",
@@ -151,13 +195,20 @@ impl Roster {
     }
 }
 
-/// A bot from its character and what the file says about it.
-fn known(
+/// A bot whose character is found; only its class may still be missing.
+struct Met {
+    index: BotIndex,
+    found: Found,
+    last: Record,
+}
+
+/// Looks up what is known of the bot with this character.
+fn meet(
     host: &dyn Host,
     index: BotIndex,
     found: Found,
     remembered: Option<&Record>,
-) -> Result<Bot, Trouble> {
+) -> Result<Met, Trouble> {
     // the file may be of an older database, where the same number was somebody else
     let remembered = remembered
         .filter(|r| !found.created && r.character == found.entry.id)
@@ -165,35 +216,46 @@ fn known(
     // nothing in the file: it is lost, or the server stopped after the character was made and before the file was
     // written. An untouched character is new then, also one that starts at level 1
     let untouched = remembered.is_none() && accounts::untouched(host, &found)?;
-    let Found { account, entry, .. } = found;
-    let start = Start::of(&host.data(), index, entry.sex);
-    let level = u32::from(entry.level);
+    let entry = &found.entry;
     let [x, _, z] = entry.pos;
     let at = Place {
         world: WorldId(entry.world_id),
         x,
         z,
     };
+    let level = u32::from(entry.level);
     let last = remembered.unwrap_or_else(|| from_database(entry.id, at, level, untouched));
     if last.new && !same_place(at, NURSERY) {
         hide(host, entry.id);
     }
-    Ok(Bot {
-        identity: Identity {
-            index,
-            name: entry.name,
-            sex: entry.sex,
-            personality: names::personality(index),
-            // for every bot, until the classes are dealt; nothing reads it yet (#179)
-            class: Class::Blade,
-        },
-        account,
-        character: entry.id,
-        start,
-        new: last.new,
-        place: last.place,
-        level: last.level,
-    })
+    Ok(Met { index, found, last })
+}
+
+impl Met {
+    fn into_bot(self, data: &GameData, class: Class, level_spread: u32) -> Bot {
+        let Self { index, found, last } = self;
+        let Found { account, entry, .. } = found;
+        // a start that was cut short goes on at the level it was given, also when the settings have changed since
+        let level = match u32::from(entry.level) {
+            given if last.new && given > 1 => given,
+            _ => levels::level_within(index, level_spread),
+        };
+        Bot {
+            start: Start::of(data, index, class, entry.sex, level),
+            identity: Identity {
+                index,
+                name: entry.name,
+                sex: entry.sex,
+                personality: names::personality(index),
+                class,
+            },
+            account,
+            character: entry.id,
+            new: last.new,
+            place: last.place,
+            level: last.level,
+        }
+    }
 }
 
 /// What is known of a bot that the file says nothing about: its character is at `at` and has `level`. `untouched`: it has
@@ -212,6 +274,7 @@ fn from_database(character: CharacterId, at: Place, level: u32, untouched: bool)
         level,
         // a bot leaves the nursery with its start: one that is still there has not got all of it, whatever its level is
         new: untouched || hidden,
+        class: None,
     }
 }
 
@@ -237,6 +300,7 @@ fn record(bot: &Bot) -> Record {
         place: bot.place,
         level: bot.level,
         new: bot.new,
+        class: Some(bot.identity.class),
     }
 }
 

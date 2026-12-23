@@ -1,8 +1,10 @@
-//! Start levels, and the starting gear of a level (#162).
+//! Start levels, and what a bot starts with: job, gear and penya for its class and level (#162, #179).
 
-use crate::types::BotIndex;
+use super::classes::{self, FIRST_JOB_LEVEL};
+use crate::types::{BotIndex, Class};
+use flyff_common::defs::attribute::HD_TWO;
 use flyff_common::defs::itemkind::{
-    IK3_AXE, IK3_BOOTS, IK3_GAUNTLET, IK3_HELMET, IK3_SUIT, IK3_SWD,
+    IK3_ARROW, IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_GAUNTLET, IK3_HELMET, IK3_SHIELD, IK3_SUIT, IK3_SWD,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_data::GameData;
@@ -10,12 +12,12 @@ use flyff_data::props::item::ItemProp;
 use flyff_rules::consts::NULL_ID;
 use std::cmp::Reverse;
 
-/// The highest level of the first version's bots; the lowest is 1.
+/// The highest level of the first version's bots, and of the start levels unless the settings say otherwise. The limit
+/// that holds a bot at its last level still is this one, until #181 gives every bot its own.
 pub const TOP_LEVEL: u32 = 14;
 
-/// Walks through the levels in steps that share no factor with [`TOP_LEVEL`]: any 14 bots in a row have all 14 levels,
-/// and a handful of bots is spread out too (1, 6, 11, 2, 7 ...).
-const STEP: u32 = 5;
+/// Arrows a bow user starts with.
+const ARROWS: u32 = 1000;
 
 /// The kinds of gear a bot starts with, one item of each line.
 const SLOTS: [&[u32]; 5] = [
@@ -32,54 +34,145 @@ const SLOTS: [&[u32]; 5] = [
 pub struct Start {
     /// Its level.
     pub level: u32,
-    /// What it wears (`ItemProp` ids), at most one item per part, the weapon first.
-    pub gear: Vec<u32>,
+    /// Its job (`JOB_*`): the Vagrant below [`FIRST_JOB_LEVEL`], from there on the first job of its class.
+    pub job: u32,
+    /// Penya, once: a bot earns the rest by itself.
+    pub penya: u32,
+    /// Its gear in the order it is given: what stays in the bag, then the weapon (arrows need a bow in hand), then the
+    /// rest. At most one piece per part of the body.
+    pub gear: Vec<Piece>,
+}
+
+/// One item of a [`Start`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Piece {
+    /// What (`ItemProp` id).
+    pub item: u32,
+    /// How many.
+    pub count: u32,
+    /// It is put on. Else it stays in the bag.
+    pub worn: bool,
 }
 
 impl Start {
-    /// The start of bot `index`, a Vagrant of `sex` (0 male, 1 female).
-    pub fn of(data: &GameData, index: BotIndex, sex: u8) -> Self {
-        let level = start_level(index);
+    /// The start at `level` of bot `index`, which is of `class` and `sex` (0 male, 1 female).
+    pub fn of(data: &GameData, index: BotIndex, class: Class, sex: u8, level: u32) -> Self {
         Self {
             level,
-            gear: gear(data, level, sex),
+            job: classes::job_at(class, level),
+            penya: penya(level),
+            gear: class_gear(data, index, class, sex, level),
         }
     }
 }
 
-/// The level bot `index` starts at, 1 to [`TOP_LEVEL`].
+/// The penya a bot starts with at `level`.
+pub fn penya(level: u32) -> u32 {
+    level * level * 100
+}
+
+/// The level bot `index` starts at with the default settings, 1 to [`TOP_LEVEL`].
 pub fn start_level(index: BotIndex) -> u32 {
-    1 + (index.0 % TOP_LEVEL) * STEP % TOP_LEVEL
+    level_within(index, TOP_LEVEL)
+}
+
+/// The level bot `index` starts at when the levels are spread from 1 to `spread`: any `spread` bots in a row have all of
+/// them, and a handful of bots is spread out too (of 14: 1, 6, 11, 2, 7 ...).
+pub fn level_within(index: BotIndex, spread: u32) -> u32 {
+    let spread = spread.max(1);
+    let step = u64::from(step(spread));
+    let at = u64::from(index.0 % spread) * step % u64::from(spread);
+    1 + u32::try_from(at).unwrap_or(0)
+}
+
+/// How far the levels of two bots in a row are apart: near the golden section of `spread`, and without a common factor, so
+/// that no level is left out.
+fn step(spread: u32) -> u32 {
+    let ideal = f64::from(spread) * 0.382;
+    let off = |s: &u32| (f64::from(*s) - ideal).abs();
+    (1..=spread)
+        .filter(|s| gcd(*s, spread) == 1)
+        .min_by(|a, b| off(a).total_cmp(&off(b)))
+        .unwrap_or(1)
+}
+
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
+
+/// The gear of a [`Start`]. A kind that has nothing for the job and level is left out.
+fn class_gear(data: &GameData, index: BotIndex, class: Class, sex: u8, level: u32) -> Vec<Piece> {
+    let worn = |item| Piece {
+        item,
+        count: 1,
+        worn: true,
+    };
+    if level < FIRST_JOB_LEVEL {
+        return gear(data, level, sex).into_iter().map(worn).collect();
+    }
+    let job = classes::first_job(class);
+    let best = |kind| best(data, &[kind], job, level, sex);
+    let kind = classes::weapon(class, index);
+    let spare = classes::spare_weapon(class).and_then(best);
+    let mut all: Vec<Piece> = spare
+        .map(|p| Piece {
+            worn: false,
+            ..worn(p.id)
+        })
+        .into_iter()
+        .collect();
+    let weapon = best(kind);
+    all.extend(weapon.map(|p| worn(p.id)));
+    if kind == IK3_BOW {
+        all.extend(best(IK3_ARROW).map(|p| Piece {
+            count: ARROWS.min(p.pack_max),
+            ..worn(p.id)
+        }));
+    }
+    if classes::has_shield(class) && weapon.is_none_or(|w| w.handed != HD_TWO) {
+        all.extend(best(IK3_SHIELD).map(|p| worn(p.id)));
+    }
+    let armour = [IK3_HELMET, IK3_SUIT, IK3_GAUNTLET, IK3_BOOTS];
+    all.extend(armour.into_iter().filter_map(best).map(|p| worn(p.id)));
+    all
 }
 
 /// The best Vagrant gear of `level` that the data marks for the shops: what a player of that level could have bought.
 /// Quest rewards, event items and rare drops are not in it. A part that has nothing for the level is left out.
 pub fn gear(data: &GameData, level: u32, sex: u8) -> Vec<u32> {
-    let fits = |p: &ItemProp| {
-        p.item_job == JOB_VAGRANT
+    SLOTS
+        .iter()
+        .filter_map(|kinds| best(data, kinds, JOB_VAGRANT, level, sex))
+        .map(|p| p.id)
+        .collect()
+}
+
+/// The best item of these kinds (`IK3_*`) that somebody of `job`, `level` and `sex` can use and that the data marks for the
+/// shops. A Vagrant's items are for every job (all shields are).
+fn best<'a>(
+    data: &'a GameData,
+    kinds: &[u32],
+    job: u32,
+    level: u32,
+    sex: u8,
+) -> Option<&'a ItemProp> {
+    let fits = |p: &&ItemProp| {
+        kinds.contains(&p.item_kind3)
+            && (p.item_job == job || p.item_job == JOB_VAGRANT)
             && (p.item_sex == NULL_ID || p.item_sex == u32::from(sex))
             // an item without a level is a toy (a parasol, a bamboo stick)
             && p.limit_level1 != NULL_ID
             && p.limit_level1 <= level
             && p.shop_able == 1
     };
-    SLOTS
-        .iter()
-        .filter_map(|kinds| {
-            data.items
-                .values()
-                .filter(|p| kinds.contains(&p.item_kind3) && fits(p))
-                // of two equally good ones the more common, then the first in the data
-                .max_by_key(|p| {
-                    (
-                        u64::from(p.ability_min) + u64::from(p.ability_max),
-                        Reverse(p.item_rare),
-                        Reverse(p.id),
-                    )
-                })
-                .map(|p| p.id)
-        })
-        .collect()
+    // of two equally good ones the more common, then the first in the data
+    data.items.values().filter(fits).max_by_key(|p| {
+        (
+            u64::from(p.ability_min) + u64::from(p.ability_max),
+            Reverse(p.item_rare),
+            Reverse(p.id),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -87,16 +180,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn any_number_of_bots_is_spread_evenly_over_1_to_14() {
-        let mut seen = [0u32; 15];
-        for i in 0..300 {
-            seen[start_level(BotIndex(i)) as usize] += 1;
-            let (min, max) = (seen[1..].iter().min(), seen[1..].iter().max());
-            // never two more on one level than on another
-            assert!(max.unwrap() - min.unwrap() <= 1, "{} bots: {seen:?}", i + 1);
+    fn any_number_of_bots_is_spread_evenly_over_the_levels() {
+        for spread in 1..=60 {
+            let mut seen = vec![0u32; spread as usize + 1];
+            for i in 0..300 {
+                seen[level_within(BotIndex(i), spread) as usize] += 1;
+                let (min, max) = (seen[1..].iter().min(), seen[1..].iter().max());
+                // never two more on one level than on another
+                assert!(max.unwrap() - min.unwrap() <= 1, "{} bots: {seen:?}", i + 1);
+            }
+            assert_eq!(seen[0], 0);
+            // the last index does not overflow
+            assert!((1..=spread).contains(&level_within(BotIndex(u32::MAX), spread)));
         }
-        assert_eq!(seen[0], 0);
-        // the last index does not overflow
-        assert!((1..=TOP_LEVEL).contains(&start_level(BotIndex(u32::MAX))));
+    }
+
+    #[test]
+    fn a_handful_of_bots_is_spread_out_too() {
+        let first = |spread| [0, 1, 2, 3, 4].map(|i| level_within(BotIndex(i), spread));
+        // as the first version's bots
+        assert_eq!(first(14), [1, 6, 11, 2, 7]);
+        assert_eq!([0, 1, 2, 3, 4].map(|i| start_level(BotIndex(i))), first(14));
+        assert_eq!(first(60), [1, 24, 47, 10, 33]);
+        assert_eq!(first(1), [1; 5]);
+    }
+
+    #[test]
+    fn the_penya_fits_the_level() {
+        assert_eq!([1, 20, 40, 60].map(penya), [100, 40_000, 160_000, 360_000]);
     }
 }
