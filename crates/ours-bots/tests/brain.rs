@@ -177,9 +177,10 @@ impl<'a> Bot<'a> {
         let view = self.body.view().unwrap();
         let actions = self.brain.step(view);
         self.asked = actions.as_slice().to_vec();
-        // politeness: a first swing only at what nobody else fights. One who lies dead or is far away by now does not
+        // politeness: a first hit only at what nobody else fights. One who lies dead or is far away by now does not
         for a in &self.asked {
-            if let Action::Attack { target } = a
+            if let Action::Attack { target } | Action::CastSkill { target, .. } = a
+                && *target != view.me.id
                 && !self
                     .brain
                     .target()
@@ -796,13 +797,13 @@ fn it_goes_on_soon_after_a_kill() {
         );
         let different: HashSet<_> = plain.iter().collect();
         assert!(different.len() > 3, "{p:?}: all alike: {plain:?}");
-        // it bends down as fast as it reacts, and is up again 2 to 6 ticks later
+        // it bends down as fast as it reacts, and is up again 2 to 6 ticks later (and then the same two ticks)
         let slowest = Habits::of(p).react.1.max(high) + 1 + 6 + 3;
         for i in 40..80 {
             let (t, loot) = after_a_kill(&bot, n * 100 + i, p, true);
             let loot = loot.unwrap_or_else(|| panic!("{p:?} leaves the drop"));
             assert!(
-                t >= loot + 2 && t <= slowest,
+                t >= loot + 4 && t <= slowest,
                 "{p:?}: loot {loot}, next {t}"
             );
         }

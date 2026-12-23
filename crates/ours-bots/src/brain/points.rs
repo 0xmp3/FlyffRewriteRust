@@ -29,7 +29,7 @@ type Build = [u32; 4];
 /// little. (The old bots' builds.)
 fn build(personality: Personality, class: Class, me: &Me) -> Build {
     let noob = personality == Personality::Noob;
-    // nobody is a Vagrant above the level of the job change. (The view does not show the job yet: #178)
+    // nobody is a Vagrant above the level of the job change
     if me.job == JOB_VAGRANT && me.level <= FIRST_JOB_LEVEL {
         return if noob {
             [55, 20, 20, 5]

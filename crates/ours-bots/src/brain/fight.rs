@@ -1,9 +1,15 @@
 //! Behaviour: fight a monster (#163).
 //!
 //! The one [`super::hunt`] chose, or the one that attacks the bot. It walks up to it, around what is in the way, and
-//! swings until it is dead. The body refuses a swing from out of reach: then the bot goes after it again.
+//! hits it until it is dead: with the best skill that is ready ([`super::skills::strike`]), else with its weapon. How near it
+//! goes is what that reaches: archers and mages stay away. The body refuses a hit from out of reach: then the bot goes
+//! after the monster again.
+//!
+//! Nobody else checks for walls, so before anything that reaches further than an arm it looks whether the way to the
+//! monster is open, and else walks on until it is.
 
 use super::hunt::{Way, WayStep};
+use super::skills::{arming, casting, drink, plain, rearm, strike};
 use super::{Behaviour, Mind, SECOND, StuckKind, Target, far, fought_by_other};
 use crate::types::{Action, Actions, End, Monster, Place, View};
 use flyff_common::ObjId;
@@ -31,6 +37,13 @@ const RUN_AGAIN: u64 = 30 * SECOND;
 /// It runs from a boss that attacks first when it is nearer than this, metres.
 const BOSS_M: f32 = 20.0;
 
+/// Who shoots kills from this far, metres: a monster that is gone after a hit counts as dead up to here.
+const KILL_M: f32 = 20.0;
+/// From this near nothing is in between any more, metres.
+const BESIDE_M: f32 = 3.0;
+/// The longest fight with one monster. Nobody tells whether a shot does it any harm.
+const LONGEST: u64 = 300 * SECOND;
+
 /// See the module.
 #[derive(Default)]
 pub struct Fight {
@@ -40,9 +53,11 @@ pub struct Fight {
     /// When it began or last hit it, and when it last hit it or came nearer.
     began: u64,
     good: u64,
+    /// The first tick of the fight.
+    first: u64,
     nearest: f32,
-    /// It stands in reach.
-    near: bool,
+    /// It has come up to the monster this near: the range of its last walk there. 0: beside it.
+    near: Option<f32>,
     /// Around something on the way.
     way: Option<Way>,
     look_at: u64,
@@ -73,6 +88,20 @@ pub(super) fn attacker<'a>(view: &'a View, mind: &Mind) -> Option<&'a Monster> {
         .min_by(|a, b| far(view, a.place).total_cmp(&far(view, b.place)))
 }
 
+/// A hit on its target has just landed, the first one perhaps.
+pub(super) fn struck(view: &View, mind: &Mind) -> bool {
+    view.ended.iter().any(|e| {
+        let at = match e.action {
+            Action::Attack { target }
+            | Action::Shoot { target }
+            | Action::WandAttack { target }
+            | Action::CastSkill { target, .. } => target,
+            _ => return false,
+        };
+        e.end == End::Done && mind.target.is_some_and(|t| t.id == at)
+    })
+}
+
 /// A point to run to from `danger`: straight away from it, or as near to that as the way is open.
 fn away(view: &View, mind: &Mind, danger: Place) -> Option<Place> {
     let me = view.me.place;
@@ -96,6 +125,7 @@ impl Fight {
             of: Some((target.id, target.from)),
             began: now,
             good: now,
+            first: now,
             nearest: f32::MAX,
             no_run_before: self.no_run_before,
             ..Self::default()
@@ -150,7 +180,13 @@ impl Fight {
         for e in &view.ended {
             match (e.action, e.end) {
                 // (also when somebody else killed it just before the swing landed)
-                (Action::Attack { target: id }, End::Done) if id == target.id => {
+                (
+                    Action::Attack { target: id }
+                    | Action::Shoot { target: id }
+                    | Action::WandAttack { target: id }
+                    | Action::CastSkill { target: id, .. },
+                    End::Done,
+                ) if id == target.id => {
                     target.hit = true;
                     self.good = view.tick;
                     self.began = view.tick;
@@ -158,12 +194,21 @@ impl Fight {
                     self.refused = 0;
                     self.blocked = 0;
                 }
-                (Action::Attack { target: id }, End::Refused) if id == target.id => {
+                (
+                    Action::Attack { target: id }
+                    | Action::Shoot { target: id }
+                    | Action::WandAttack { target: id },
+                    End::Refused,
+                ) if id == target.id => {
                     self.refused += 1;
-                    self.near = false;
+                    self.near = None;
                 }
-                (Action::Follow { target: id, .. }, End::Done) if id == target.id => {
-                    self.near = true;
+                // that can have many reasons, and the skill waits a while now: not a sign of another player
+                (Action::CastSkill { target: id, .. }, End::Refused) if id == target.id => {
+                    self.near = None;
+                }
+                (Action::Follow { target: id, range }, End::Done) if id == target.id => {
+                    self.near = Some(if range <= 1.0 { 0.0 } else { range });
                 }
                 (Action::Follow { target: id, .. }, End::TimedOut) if id == target.id => {
                     self.blocked += 1;
@@ -173,14 +218,20 @@ impl Fight {
         }
     }
 
-    /// Up to the monster `m`. `None`: there is no way.
-    fn approach(&mut self, view: &View, mind: &mut Mind, m: &Monster) -> Option<Actions> {
+    /// Up to `reach` metres from the monster `m`. `None`: there is no way.
+    fn approach(
+        &mut self,
+        view: &View,
+        mind: &mut Mind,
+        m: &Monster,
+        reach: f32,
+    ) -> Option<Actions> {
         let now = view.tick;
         let on_it = |a: &&Action| matches!(a, Action::Follow { target, .. } if *target == m.id);
         let following = view.pending.iter().find(on_it).copied();
         // The server ends a follow once the bot has come up to a monster, and when that one walks on in the same tick, the
         // body waits for a walk that is over. Then it is asked again, once for each place: with the other of the two ranges
-        // that mean the same (0 counts as 1), as the body takes no action a second time
+        // that mean the same (0 counts as 1; from afar half a metre less), as the body takes no action a second time
         let me = view.me.place;
         if self.stood.is_none_or(|(p, _)| p != me) {
             self.stood = Some((me, now));
@@ -188,9 +239,11 @@ impl Fight {
         let still = self.stood.map_or(0, |(_, since)| now - since);
         let anew = following.is_some() && still >= STOOD && self.anew != Some(me);
         let range = match following {
-            Some(Action::Follow { range, .. }) if anew => 1.0 - range,
+            Some(Action::Follow { range, .. }) if anew && range <= 1.0 => 1.0 - range,
+            Some(Action::Follow { range, .. }) if anew && range == reach => range - 0.5,
+            Some(Action::Follow { .. }) if anew => reach,
             Some(Action::Follow { range, .. }) => range,
-            _ => 0.0,
+            _ => reach,
         };
         let follow = Action::Follow {
             target: m.id,
@@ -253,6 +306,10 @@ impl Behaviour for Fight {
 
     fn step(&mut self, view: &View, mind: &mut Mind) -> Option<Actions> {
         let now = view.tick;
+        // whatever it asked for now would take the place of the cast
+        if casting(view) {
+            return Some(Actions::none());
+        }
         if let Some(run) = self.run(view, mind) {
             return Some(run);
         }
@@ -280,7 +337,7 @@ impl Behaviour for Fight {
             self.of = None;
             mind.drop_target();
             // dead, or walked out of sight
-            if target.hit && far(view, target.place) <= ATTACKER_M {
+            if target.hit && far(view, target.place) <= KILL_M {
                 mind.tally.kills += 1;
                 mind.kills.push((target.place, now));
                 mind.pause_after_kill(now);
@@ -295,8 +352,18 @@ impl Behaviour for Fight {
             mind.tally.left_to_others += 1;
             return self.leave(now, mind, LEAVE_TO_OTHER);
         }
-        if now < target.from || view.pending.contains(&Action::Attack { target: m.id }) {
+        let hits = |a: &Action| {
+            matches!(
+                a,
+                Action::Attack { .. } | Action::Shoot { .. } | Action::WandAttack { .. }
+            )
+        };
+        if now < target.from || view.pending.iter().any(hits) || arming(view) {
             return Some(Actions::none());
+        }
+        // the weapon it fights with, if it was caught with another one; and it drinks on the way
+        if let Some(a) = rearm(view, mind).or_else(|| drink(view, mind).map(Actions::one)) {
+            return Some(a);
         }
         let d = far(view, m.place);
         if d + 1.0 < self.nearest {
@@ -304,14 +371,23 @@ impl Behaviour for Fight {
             self.good = now;
         }
         let late = now > self.good + GIVE_UP && self.way.is_none();
-        if late || now > self.began + APPROACH {
+        if late || now > self.began + APPROACH || now > self.first + LONGEST {
             mind.stuck(view, StuckKind::Fight, m.place, None);
             return self.leave(now, mind, LEAVE);
         }
-        if self.near {
-            return Some(Actions::one(Action::Attack { target: m.id }));
+        let plain = plain(&mind.shared.data, &view.me, m.id);
+        // (a bow without arrows and without a skill for it: nothing to fight with)
+        let Some((hit, reach)) = strike(view, mind, m.id).or(plain) else {
+            mind.stuck(view, StuckKind::Fight, m.place, None);
+            return self.leave(now, mind, LEAVE);
+        };
+        if self.near.is_some_and(|n| n <= reach) {
+            if reach == 0.0 || d <= BESIDE_M || mind.shared.clear(view, m.place) {
+                return Some(Actions::one(hit));
+            }
+            self.near = None;
         }
-        match self.approach(view, mind, m) {
+        match self.approach(view, mind, m, reach) {
             Some(a) => Some(a),
             None => {
                 mind.stuck(view, StuckKind::Fight, m.place, None);
