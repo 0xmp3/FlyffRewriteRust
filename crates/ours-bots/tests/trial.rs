@@ -23,7 +23,7 @@
 //!
 //! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes. Over
 //! two hours the limit for the time between two kills is passed by the pros: they fight monsters above their level, die
-//! about every six minutes, and walk back (measured; the report says what filled the time).
+//! every six to ten minutes, and walk back (measured; the report says what filled the time).
 //!
 //! Not covered: the game client, more than 100 bots, a full bag, levels above 14, real players who hunt beside the bots.
 
