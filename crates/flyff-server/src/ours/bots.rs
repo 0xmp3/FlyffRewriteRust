@@ -9,16 +9,16 @@ use ours_actor::LiveHost;
 use ours_bots::body::Parts;
 use ours_bots::host::config::Config;
 use ours_bots::host::run::Hunters;
-use ours_bots::host::{BotHost, NewBrain, TARGET};
+use ours_bots::host::{BotHost, Brains, NewBrain, TARGET};
 use ours_bots::world::grounds::SpawnRates;
 
 /// The playerbots of this server, or `None`: switched off, and then nothing was started or written.
 pub fn start(server: &ServerHandle) -> Option<BotHost> {
-    start_with(server, hunters)
+    start_from(server, hunters)
 }
 
 /// The brains of the bots: hunters that know this server's monsters and maps.
-fn hunters(server: &ServerHandle) -> std::io::Result<NewBrain> {
+fn hunters(server: &ServerHandle) -> std::io::Result<Brains> {
     let ops = server.admin_ops();
     let rates = {
         let config = ops.current.lock();
@@ -31,10 +31,17 @@ fn hunters(server: &ServerHandle) -> std::io::Result<NewBrain> {
     Ok(hunters.brains())
 }
 
-/// [`start`] with other brains, for tests. They are made only when the bots are switched on.
+/// [`start`] with other brains, for tests, and without homes. They are made only when the bots are switched on.
 pub fn start_with(
     server: &ServerHandle,
     brains: impl FnOnce(&ServerHandle) -> std::io::Result<NewBrain>,
+) -> Option<BotHost> {
+    start_from(server, |server| brains(server).map(Brains::from))
+}
+
+fn start_from(
+    server: &ServerHandle,
+    brains: impl FnOnce(&ServerHandle) -> std::io::Result<Brains>,
 ) -> Option<BotHost> {
     let (cfg, warnings) = Config::read(server.home());
     for w in warnings {

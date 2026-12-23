@@ -12,8 +12,8 @@ use flyff_data::props::item::ItemProp;
 use flyff_rules::consts::NULL_ID;
 use std::cmp::Reverse;
 
-/// The highest level of the first version's bots, and of the start levels unless the settings say otherwise. The limit
-/// that holds a bot at its last level still is this one, until #181 gives every bot its own.
+/// The highest level of the first version's bots, and of the start levels unless the settings say otherwise. How far a bot
+/// grows from its start: [`super::bands::ceiling`].
 pub const TOP_LEVEL: u32 = 14;
 
 /// Arrows a bow user starts with.

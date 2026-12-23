@@ -3,7 +3,8 @@
 //! - **The trial:** twenty bots for thirty minutes of game time, with a restart of the server in the middle. A short one
 //!   runs with the other tests.
 //! - **A live clock:** the same bots on a server that ticks by itself, on several threads.
-//! - **The level limit:** with nothing but `[bots]` switched on.
+//! - **The ceiling and the homes:** with nothing but `[bots]` switched on. (The others have no homes: all of them begin
+//!   where new characters do.)
 //! - **The load check:** [`load`], a hundred bots beside a hundred test players, by hand.
 //!
 //! In the trial and on the live clock every brain sits in a [`Watched`], which looks at the same view and writes down
@@ -11,7 +12,7 @@
 //! - standing still for [`STILL`] without a reason. A walk that comes to nothing is no reason: a bot that cannot move and
 //!   asks for one walk after the other stands still. Reasons are only what shows an effect: a swing that lands, an item
 //!   picked up or used, HP or EXP that come, lying dead, and resting while HP are missing;
-//! - a level above the last one, or below the one it had;
+//! - a level above its ceiling, EXP at the ceiling, or a level below the one it had;
 //! - a first swing at a monster that is not of its levels and leaves it alone.
 //!
 //! On the manual clock a tick waits until every bot has had its look, however slow the PC is: so the bots play the same
@@ -23,7 +24,7 @@
 //!
 //! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes.
 //!
-//! Not covered: the game client, more than 100 bots, a full bag, levels above 14, real players who hunt beside the bots.
+//! Not covered: the game client, more than 100 bots, a full bag, start levels above 14, real players who hunt beside the bots.
 
 #![allow(
     clippy::unwrap_used,
@@ -49,7 +50,8 @@ use ours_bots::brain::{Habits, Tally};
 use ours_bots::host::run::{Hunters, Hunting};
 use ours_bots::host::{BotHost, NewBrain};
 use ours_bots::roster::levels::{TOP_LEVEL, start_level};
-use ours_bots::types::{Action, Actions, Brain, End, Me, Personality, Place, View};
+use ours_bots::roster::store::Store;
+use ours_bots::types::{Action, Actions, BotIndex, Brain, End, Me, Personality, Place, View};
 use ours_bots::world::grounds::SpawnRates;
 use ours_testkit::{TestServer, TestServerOptions};
 use parking_lot::Mutex;
@@ -68,6 +70,8 @@ const MINUTE: u64 = 60 * SECOND;
 const STILL: u64 = 14 * SECOND;
 /// So far from where it stood is not standing still, metres.
 const MOVED_M: f32 = 1.0;
+/// Levels from a bot's home level, where it started, to its ceiling: the default setting.
+const BAND: u32 = 3;
 /// Ticks in which any setup is long done.
 const LONG: u64 = 6000;
 
@@ -158,6 +162,7 @@ impl Watch {
                 habits: Habits::of(bot.identity.personality),
                 watch: watch.clone(),
                 level: bot.start.level,
+                ceiling: bot.start.level + BAND,
                 good: None,
                 killed: None,
                 after_kill: None,
@@ -193,6 +198,8 @@ struct Watched {
     watch: Watch,
     /// The highest level it had.
     level: u32,
+    /// The level at whose start it gains nothing more.
+    ceiling: u32,
     good: Option<Good>,
     /// Kills, the tick of the last one, the deaths until then, and what came after it.
     killed: Option<(u32, u64, u32, Gap)>,
@@ -239,8 +246,11 @@ impl Watched {
     /// What must not be, in this tick.
     fn wrong(&mut self, view: &View, actions: &Actions) -> Option<String> {
         let level = view.me.level;
-        if level < self.level || level > TOP_LEVEL {
+        if level < self.level || level > self.ceiling {
             return Some(format!("level {level} after {}", self.level));
+        }
+        if level == self.ceiling && view.me.exp != 0 {
+            return Some(format!("{} EXP at its ceiling {level}", view.me.exp));
         }
         self.level = level;
         let hunter = self.brain.hunter()?;
@@ -557,12 +567,14 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
             for _ in 0..MINUTE {
                 tick(&s, &watch);
             }
-            // by the server's own list: all of them are there, as ordinary players, and none is above the last level
+            // by the server's own list: all of them are there, as ordinary players, and none is above the highest ceiling
             let there = online(&s, || tick(&s, &watch));
             assert_eq!(there.len(), n, "{half}, minute {m}");
             let bad: Vec<_> = there
                 .iter()
-                .filter(|e| e.authority != 'F' || u32::from(e.level) > TOP_LEVEL || e.world != 1)
+                .filter(|e| {
+                    e.authority != 'F' || u32::from(e.level) > TOP_LEVEL + BAND || e.world != 1
+                })
                 .collect();
             assert!(bad.is_empty(), "{half}, minute {m}: {bad:?}");
             if m + 1 == minutes {
@@ -650,7 +662,7 @@ fn a_few_bots_for_a_few_minutes() {
     trial(6, 4, 1, 4 * MINUTE);
 }
 
-// ---- the level limit ----
+// ---- the ceiling and the homes ----
 
 /// The server's own sheet of an online character. Takes a tick.
 fn sheet(s: &TestServer, character: CharacterId) -> CharacterDetail {
@@ -674,21 +686,17 @@ fn live_step(s: &TestServer) {
     std::thread::sleep(Duration::from_millis(3));
 }
 
-/// Nothing but `[bots]` is switched on, and the brains are those that the server gives its bots. Monsters give ten times
-/// the EXP, which makes a level short.
+/// Nothing but `[bots]` is switched on, and the brains and homes are those that the server gives its bots. Monsters give
+/// ten times the EXP, which makes a level short.
 #[test]
-fn bots_stop_at_the_last_level_with_nothing_else_switched_on() {
-    // bot 8 begins at level 13, bot 11 at 14
-    const COUNT: u32 = 12;
+fn bots_stop_at_their_ceiling_with_nothing_else_switched_on() {
+    // levels 1, 6, 11 and 2
+    const COUNT: u32 = 4;
     let ours = format!("[bots]\non = true\ncount = {COUNT}\nactive_radius = 0\n");
     let rate = ("rates.monster_exp", toml::Value::from(10.0));
     let Some(s) = server(&ours, &[rate]) else {
         return;
     };
-    assert_eq!(
-        [8, 11].map(|i| start_level(ours_bots::types::BotIndex(i))),
-        [13, 14]
-    );
     // With somebody online the countdown below is theirs. (With nobody but bots the server stops once they are out.)
     let mut onlooker = Actor::spawn(&s, "Onlooker").unwrap();
     let me = onlooker.character;
@@ -698,25 +706,50 @@ fn bots_stop_at_the_last_level_with_nothing_else_switched_on() {
         ids.filter(|id| *id != me).collect()
     };
     let host = bots::start(s.handle()).expect("switched on, yet no host");
-    // all bots' sheets, once every few seconds; nobody is ever above the last level
+    for _ in 0..LONG {
+        let known = Store::open(s.home());
+        let begun = |i| known.get(BotIndex(i)).is_some_and(|r| !r.new);
+        if (0..COUNT).all(begun) {
+            break;
+        }
+        live_step(&s);
+    }
+    // each has a home of its level, and is there when it comes in
+    let known = Store::open(s.home());
+    let there = online(&s, || live_step(&s));
+    let ceilings: BTreeMap<u32, u32> = (0..COUNT)
+        .map(|i| {
+            let r = known.get(BotIndex(i)).unwrap();
+            let home = r.home.unwrap();
+            assert_eq!(home.level, start_level(BotIndex(i)));
+            let entry = home.ground.expect("room for so few").entry;
+            let bot = there.iter().find(|e| e.character_id == r.character);
+            let at = bot.expect("it is online").pos;
+            let far = (at[0] - entry.x).hypot(at[2] - entry.z);
+            assert!(far < 250.0, "bot {i} is {far} m from home");
+            (r.character.0, home.level + BAND)
+        })
+        .collect();
+    // all bots' sheets, once every few seconds; nobody is ever above its ceiling, nor has EXP there
     let look = |s: &TestServer| -> Vec<CharacterDetail> {
         for _ in 0..3 * SECOND {
             live_step(s);
         }
         let all: Vec<_> = bots_in(s).into_iter().map(|id| sheet(s, id)).collect();
         for d in &all {
-            assert!(d.level <= TOP_LEVEL, "{} is level {}", d.name, d.level);
+            let top = ceilings[&d.character_id];
+            assert!(d.level <= top, "{} is level {}", d.name, d.level);
+            assert!(d.level < top || d.exp_permille == 0, "{} has EXP", d.name);
+            // the first bots had this one, which costs others their EXP
+            assert_eq!(d.mode_flags & ModeFlags::EXPUP_STOP.bits(), 0, "{}", d.name);
         }
         all
     };
-    let is_stopped = |d: &CharacterDetail| d.mode_flags & ModeFlags::EXPUP_STOP.bits() != 0;
-    let at_the_end = |all: &[CharacterDetail]| -> BTreeMap<u32, u32> {
-        all.iter()
-            .filter(|d| d.level == TOP_LEVEL && is_stopped(d))
-            .map(|d| (d.character_id, d.exp_permille))
-            .collect()
+    let at_the_end = |all: &[CharacterDetail]| -> Vec<u32> {
+        let ids = all.iter().filter(|d| d.level == ceilings[&d.character_id]);
+        ids.map(|d| d.character_id).collect()
     };
-    let mut stopped = BTreeMap::new();
+    let mut stopped = Vec::new();
     let mut minutes = 0;
     while stopped.len() < 2 {
         minutes += 1;
@@ -743,14 +776,7 @@ fn bots_stop_at_the_last_level_with_nothing_else_switched_on() {
             let all = look(&s);
             assert_eq!(all.len(), COUNT as usize, "logged in again: {again}");
             onlooker.drain().unwrap();
-            for d in all.iter().filter(|d| stopped.contains_key(&d.character_id)) {
-                assert!(is_stopped(d), "{} gets EXP again", d.name);
-                assert!(
-                    d.exp_permille <= stopped[&d.character_id],
-                    "{} got EXP: {} of {stopped:?}",
-                    d.name,
-                    d.exp_permille
-                );
+            for d in all.iter().filter(|d| stopped.contains(&d.character_id)) {
                 let (far, at) = walked.entry(d.character_id).or_insert((0.0, [d.x, d.z]));
                 *far += (d.x - at[0]).hypot(d.z - at[1]);
                 *at = [d.x, d.z];

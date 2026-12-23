@@ -5,12 +5,12 @@
 //! it or its characters are called.
 
 use super::names::{looks, names};
-use crate::types::BotIndex;
+use crate::types::{BotIndex, Place};
 use flyff_common::rt::reply::ReplyError;
-use flyff_common::rt::reply_pair;
+use flyff_common::rt::{Reply, reply_pair};
 use flyff_common::time::UnixTime;
-use flyff_common::{AccountId, CharacterId};
-use flyff_db::model::account::{CreatedVia, NewAccountRecord};
+use flyff_common::{AccountId, CharacterId, WorldId};
+use flyff_db::model::account::{AccountListFilter, CreatedVia, NewAccountRecord};
 use flyff_db::model::character::CharacterListEntry;
 use flyff_db::ops::{AtomicBatch, AtomicKind, AtomicOutcome, DbOp};
 use flyff_db::queries;
@@ -60,9 +60,12 @@ pub struct Found {
     pub created: bool,
 }
 
+/// How all their account names begin.
+const ACCOUNT_PREFIX: &str = "pbot";
+
 /// The names bot `index`'s account can have, the usual one first.
 fn account_names(index: BotIndex) -> [String; SUFFIXES.len()] {
-    SUFFIXES.map(|s| format!("pbot{:04}{s}", index.0))
+    SUFFIXES.map(|s| format!("{ACCOUNT_PREFIX}{:04}{s}", index.0))
 }
 
 /// Finds the character of bot `index`, or makes its account and character, whichever is missing.
@@ -149,6 +152,24 @@ fn character_of(
         .map_err(|e| Trouble::Server(format!("the characters of account {account}: {e}")))
 }
 
+/// Its whole start was given and saved, whatever the bots' file says. That is so when the character is not in the
+/// [`super::NURSERY`] any more: the journey from there is the last thing of a start, and a character is saved as a whole. The
+/// file may miss it, as it could not be written, or the server was killed right before.
+///
+/// Not every character that is somewhere else has left the nursery: one that was only just made was never there. It has no EXP
+/// and does not wear the start of level 1 (`gear`, the same for every class).
+pub fn has_begun(found: &Found, untouched: bool, gear: &[u32]) -> bool {
+    let e = &found.entry;
+    let [x, _, z] = e.pos;
+    let at = Place {
+        world: WorldId(e.world_id),
+        x,
+        z,
+    };
+    !super::same_place(at, super::NURSERY)
+        && (!untouched || gear.iter().all(|i| e.equipment_preview.contains(i)))
+}
+
 /// The character has never gained EXP: it is as it was made.
 pub fn untouched(host: &dyn Host, found: &Found) -> Result<bool, Trouble> {
     let (account, id) = (found.account, found.entry.id);
@@ -181,7 +202,12 @@ fn create_character(
             // the game refuses "0000"; nobody ever types it
             bank_pin: *b"1234",
         };
-        match ask_game(host, account, request)? {
+        let ask = |reply| GameInput::CreateCharacter {
+            account,
+            req: Box::new(request),
+            reply,
+        };
+        match ask_game(host, ask)? {
             Ok(id) => return Ok(id),
             // a player's, or another bot's
             Err(CharOpError::NameTaken) => {}
@@ -194,19 +220,79 @@ fn create_character(
     Err(Trouble::Bot("no name is left for it".to_owned()))
 }
 
-/// Sends the creation to the game thread and waits for its answer.
-fn ask_game(
+/// What became of the bots' characters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// So many were deleted.
+    pub removed: u32,
+    /// The game did not delete these.
+    pub stayed: Vec<CharacterId>,
+}
+
+impl std::fmt::Display for Removed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bot characters were removed", self.removed)?;
+        match self.stayed.len() {
+            0 => Ok(()),
+            n => write!(f, ", {n} could not be removed and stay as they are"),
+        }
+    }
+}
+
+/// Deletes the characters of all bots, also of those beyond today's number, as a player does in the lobby: their names are
+/// free at once. The accounts stay and get new characters. An account is a bot's only by its mark ([`BOT_ACCOUNT_MARK`]),
+/// whatever its name is. One that the game does not delete stays, with a warning.
+///
+/// Blocks like [`find_or_create`].
+pub fn delete_characters(host: &dyn Host) -> Result<Removed, Trouble> {
+    let filter = AccountListFilter {
+        name_substr: Some(ACCOUNT_PREFIX.to_owned()),
+        limit: u32::MAX,
+        ..AccountListFilter::default()
+    };
+    let all = host
+        .persist()
+        .read_blocking(move |c| {
+            let mut all = Vec::new();
+            for listed in queries::list_accounts(c, &filter, UnixTime(0))? {
+                let account = queries::find_account(c, &listed.name)?;
+                if account.is_some_and(|a| a.password_hash == BOT_ACCOUNT_MARK) {
+                    let list = queries::character_list(c, listed.id)?;
+                    all.extend(list.into_iter().map(|e| (listed.id, e.id, e.name)));
+                }
+            }
+            Ok(all)
+        })
+        .map_err(|e| Trouble::Server(format!("looking up the bots' characters: {e}")))?;
+    let mut done = Removed::default();
+    for (account, character, name) in all {
+        let ask = |reply| GameInput::DeleteCharacter {
+            account,
+            character,
+            reply,
+        };
+        match ask_game(host, ask)? {
+            Ok(()) => done.removed += 1,
+            Err(CharOpError::ShuttingDown) => {
+                return Err(Trouble::Server("the server is stopping".to_owned()));
+            }
+            Err(e) => {
+                tracing::warn!(target: "ours::bots", "bot {name} was not removed: {e}");
+                done.stayed.push(character);
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// Sends a question to the game thread and waits for its answer.
+fn ask_game<T: Send + 'static>(
     host: &dyn Host,
-    account: AccountId,
-    request: CreateCharacterRequest,
-) -> Result<Result<CharacterId, CharOpError>, Trouble> {
+    question: impl FnOnce(Reply<Result<T, CharOpError>>) -> GameInput,
+) -> Result<Result<T, CharOpError>, Trouble> {
     let (reply, answer) = reply_pair();
     host.game()
-        .send(GameInput::CreateCharacter {
-            account,
-            req: Box::new(request),
-            reply,
-        })
+        .send(question(reply))
         .map_err(|_| Trouble::Server("the game thread is gone".to_owned()))?;
     let deadline = Instant::now() + REPLY_WAIT;
     loop {
@@ -217,7 +303,7 @@ fn ask_game(
             Err(ReplyError::Disconnected) => {
                 return Err(Trouble::Server("the game dropped the request".to_owned()));
             }
-            // a character that is made after all is found at the next start
+            // a character that is made or deleted after all: the next start sees it
             Err(ReplyError::Empty) if Instant::now() > deadline => {
                 return Err(Trouble::Server(format!(
                     "no answer in {} s",

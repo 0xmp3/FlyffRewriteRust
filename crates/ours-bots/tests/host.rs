@@ -13,13 +13,17 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::print_stderr)]
 
+use flyff_common::defs::define::OT_MOVER;
+use flyff_common::defs::job::JOB_MAGICIAN;
+use flyff_common::gm::ModeFlags;
 use flyff_common::rt::reply_pair;
 use flyff_common::time::UnixTime;
 use flyff_common::{AccountId, CharacterId};
+use flyff_data::worlds::RespawnDef;
 use flyff_db::model::account::AccountListFilter;
 use flyff_db::{PersistHandle, queries};
 use flyff_game::GameInput;
-use flyff_game::admin::watch::ContainerSnapshot;
+use flyff_game::admin::watch::{CharacterDetail, ContainerSnapshot};
 use flyff_game::admin::{AdminConnId, AdminQuery, AdminQueryResult, AdminViewOp, ContainerLoc};
 use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, OnlineEntry};
 use flyff_rules::names::NameLimits;
@@ -30,12 +34,19 @@ use flyff_server::shutdown::ShutdownTrigger;
 use ours_actor::systems::gm;
 use ours_actor::{Actor, Host};
 use ours_bots::body::{Body, Parts, Stage};
+use ours_bots::brain::Shared;
 use ours_bots::host::config::Config;
-use ours_bots::host::{BOTS_A_THREAD, BotHost, NewBrain, Stand};
+use ours_bots::host::run::Hunters;
+use ours_bots::host::{BOTS_A_THREAD, BotHost, Brains, NewBrain, Stand};
+use ours_bots::roster::bands::Home;
 use ours_bots::roster::classes::job_name;
 use ours_bots::roster::levels::{Start, start_level};
 use ours_bots::roster::{Bot, Roster, Wanted, store};
-use ours_bots::types::{Action, Actions, BotIndex, Brain, Class, End, Gauge, Monster, Place, View};
+use ours_bots::types::{
+    Action, Actions, BotIndex, Brain, Class, End, Gauge, Monster, Place, Shares, View,
+};
+use ours_bots::world::grounds::{Grounds, SpawnRates};
+use ours_bots::world::path::Maps;
 use ours_testkit::{TestServer, TestServerOptions};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
@@ -55,6 +66,13 @@ const LONG: u32 = 3000;
 
 /// A VS19 server on the manual clock, with this `ours.toml`.
 fn start(ours: &str) -> Option<TestServer> {
+    start_as(ours, |options| options)
+}
+
+fn start_as(
+    ours: &str,
+    change: impl FnOnce(TestServerOptions) -> TestServerOptions,
+) -> Option<TestServer> {
     let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
     let options = TestServerOptions {
         resource: Some(ours_testkit::needs_resource_vs19()?),
@@ -62,7 +80,7 @@ fn start(ours: &str) -> Option<TestServer> {
         ..Default::default()
     }
     .with("paths.npc_scripts_dir", npc);
-    Some(TestServer::start(options).unwrap())
+    Some(TestServer::start(change(options)).unwrap())
 }
 
 fn step(s: &TestServer) {
@@ -317,15 +335,17 @@ fn quiet(home: PathBuf) -> ServerOptions {
     o
 }
 
+/// The first bots needed it, and switched it on for everybody.
 #[test]
-fn the_server_has_the_exp_stop_with_the_bots_and_as_configured_without() {
-    let on = Some("[bots]\non = true\n");
-    assert!(exp_stop(on, false, None), "settings.toml says off");
-    assert!(exp_stop(on, false, Some("false")), "the environment too");
-    for off in [None, Some("[bots]\non = false\ncount = 5\n")] {
-        assert!(!exp_stop(off, false, None), "{off:?}");
-        assert!(exp_stop(off, true, None), "{off:?}");
-        assert!(!exp_stop(off, true, Some("false")), "{off:?}");
+fn the_exp_stop_is_as_configured_with_the_bots_and_without() {
+    for ours in [
+        None,
+        Some("[bots]\non = false\ncount = 5\n"),
+        Some("[bots]\non = true\n"),
+    ] {
+        assert!(!exp_stop(ours, false, None), "{ours:?}");
+        assert!(exp_stop(ours, true, None), "{ours:?}");
+        assert!(!exp_stop(ours, true, Some("false")), "{ours:?}");
     }
 }
 
@@ -599,6 +619,300 @@ fn each_class_gets_its_whole_start_once() {
         assert_eq!(start.job == 0, *level < 15);
         has_start(&s, i, *id, &start);
     }
+    stopped(&s, host);
+}
+
+/// The server's own sheet of a bot that is online. Takes a tick.
+fn sheet(s: &TestServer, character: CharacterId) -> CharacterDetail {
+    let (reply, answer) = reply_pair();
+    let q = AdminQuery::InspectCharacter(character);
+    let input = GameInput::AdminView {
+        conn: AdminConnId(0),
+        op: AdminViewOp::Query { q, reply },
+    };
+    s.game().send(input).unwrap();
+    step(s);
+    match answer.try_recv().unwrap() {
+        AdminQueryResult::Character(d) => *d,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Bots that stand still at home, so that no EXP comes but what the test and the time away give. Only bot 2 has a real
+/// brain, for its stat points. It starts at level 15, where the job comes by a line of its own.
+#[test]
+fn a_bot_logs_in_at_home_with_its_ceiling_every_time() {
+    // no monsters: they would kill who stands about
+    let quiet = |o: TestServerOptions| o.with("events.respawn", toml::Value::from(0));
+    let Some(s) = start_as("", quiet) else {
+        return;
+    };
+    let mut shares = Shares::default();
+    for c in Class::ALL {
+        shares.set(c, u32::from(c == Class::Psykeeper));
+    }
+    let config = |reset| Config {
+        on: true,
+        count: 3,
+        active_radius: 0.0,
+        level_spread: 15,
+        reset: Some(reset),
+        shares,
+        ..Config::default()
+    };
+    let begin = |config: &Config| {
+        let collision = s.handle().derived().collision.clone();
+        let hunters = Hunters::make(s.data(), collision, SpawnRates::default()).unwrap();
+        let Brains { new, shared } = hunters.brains();
+        let brains = Brains {
+            new: Arc::new(move |bot| match bot.identity.index {
+                BotIndex(2) => new(bot),
+                _ => Box::new(Stand),
+            }),
+            shared,
+        };
+        let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+        let limits = NameLimits::default();
+        BotHost::start(parts, limits, s.home(), config, brains, Box::new(|| {})).unwrap()
+    };
+    let host = begin(&config(false));
+    let ids = all_in(&s, 3);
+    let entry = |i: usize| {
+        let all = online(&s);
+        all.into_iter().find(|e| e.character_id == ids[i]).unwrap()
+    };
+    let homes = || -> Vec<Home> {
+        let file = store::Store::open(s.home());
+        let home = |i| file.get(BotIndex(i)).unwrap().home.unwrap();
+        (0..3).map(home).collect()
+    };
+    let first = homes();
+    let levels = [0, 1, 2].map(|i: usize| first[i].level);
+    assert_eq!(levels, [1, 8, 15]);
+    let far_from_home = |i: usize| {
+        let (at, home) = (entry(i), homes()[i].ground.unwrap().entry);
+        assert_eq!(at.world, home.world.0);
+        (at.pos[0] - home.x).hypot(at.pos[2] - home.z)
+    };
+    for i in 0..3 {
+        let far = far_from_home(i);
+        assert!(far < 120.0, "bot {i} is {far} m from home");
+    }
+
+    // its points go to its job's build (80 % INT, a noob less), not to a Vagrant's (all or most of it STR)
+    until(&s, LONG, "bot 2 has spent its points", || {
+        sheet(&s, ids[2]).stat_points == 0
+    });
+    let d = sheet(&s, ids[2]);
+    assert_eq!((d.level, d.job), (15, JOB_MAGICIAN));
+    assert!(d.int >= 15 + 18 && d.str <= 15 + 2, "{d:?}");
+
+    // more EXP than all levels cost: it stops at the start of the level three above home
+    let at_the_ceiling = |what: &str| {
+        for (i, id) in ids.iter().enumerate() {
+            line(&s, &entry(i), "/giveexp 1000000000000");
+            let d = sheet(&s, *id);
+            let now = (d.level, d.exp_permille);
+            assert_eq!(now, (levels[i] + 3, 0), "{what}: bot {i}");
+        }
+    };
+    at_the_ceiling("at the first login");
+
+    // out and in again. Bot 0 is below its ceiling and gets EXP for the time away; bot 1 has walked off
+    line(&s, &entry(0), "/lv vagrant 2");
+    line(&s, &entry(1), FAR);
+    // (what the old bots had, saved with the character)
+    line(&s, &entry(1), "/ExpUpStop");
+    let stopped_bit = |i: usize| sheet(&s, ids[i]).mode_flags & ModeFlags::EXPUP_STOP.bits() != 0;
+    assert!(stopped_bit(1));
+    assert_eq!(sheet(&s, ids[0]).exp_permille, 0);
+    assert!(far_from_home(1) > 200.0);
+    let mut player = Actor::spawn(&s, "Realplayer").unwrap();
+    let c = s.handle().coordinator().clone();
+    c.request(Some(600), None, ShutdownTrigger::Test);
+    until(&s, 300, "all bots are out", || online(&s).len() == 1);
+    steps(&s, 900);
+    assert!(c.cancel(&ShutdownTrigger::Test));
+    until(&s, LONG, "all bots are back", || online(&s).len() == 4);
+    steps(&s, 100);
+    let d = sheet(&s, ids[0]);
+    assert!(
+        (d.level, d.exp_permille) > (2, 0),
+        "nothing for a minute away"
+    );
+    let far = far_from_home(1);
+    assert!(far < 120.0, "bot 1 came in {far} m from home");
+    assert!(!stopped_bit(1));
+    // it has grown from level 8 to 11: another home, but the same home level
+    let ground = homes()[1].ground.unwrap();
+    assert_ne!(Some(ground), first[1].ground);
+    let monster = s.data().mover(ground.monster).unwrap().level;
+    assert!((9..=13).contains(&monster), "level {monster}");
+    assert_eq!(homes()[1].level, 8);
+    at_the_ceiling("after the relog");
+    player.leave().unwrap();
+    drop(player);
+    stopped(&s, host);
+
+    // the switch for the reset: once, though it stays on
+    let host = begin(&config(true));
+    let old: HashSet<_> = ids.iter().copied().collect();
+    until(&s, LONG, "the bots are made anew", || {
+        characters(s.home()).len() == 3 && characters(s.home()).is_disjoint(&old)
+    });
+    let new = all_in(&s, 3);
+    stopped(&s, host);
+    let host = begin(&config(true));
+    assert_eq!(all_in(&s, 3), new);
+    stopped(&s, host);
+}
+
+/// Madrigal with a single hunting ground, for monsters of level 1, that holds two bots.
+fn one_small_ground(s: &TestServer) -> Shared {
+    let maps = Maps::new(s.handle().derived().collision.clone(), &s.data());
+    for count in 3.. {
+        let mut data = (*s.data()).clone();
+        let level = |l: &RespawnDef| {
+            let m = s.data().mover(l.index).map(|m| m.level);
+            m.filter(|_| l.obj_type == OT_MOVER)
+        };
+        let folder = data.worlds.folders.get_mut("wdmadrigal").unwrap();
+        let first = folder.respawns.iter().find(|l| level(l) == Some(1));
+        let mut line = first.unwrap().clone();
+        line.max_count = count;
+        folder.respawns = vec![line];
+        let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+        let here = grounds.list().iter().filter(|g| g.area.world.0 == 1);
+        match here.map(|g| g.room).collect::<Vec<_>>()[..] {
+            [2] => return Shared::new(Arc::new(data), maps, grounds),
+            [] | [1] => {}
+            ref other => panic!("rooms {other:?}"),
+        }
+    }
+    unreachable!()
+}
+
+/// A player sees the bots that live where the player is, and no more than the ground holds.
+#[test]
+fn a_bot_without_a_home_stays_away_until_one_is_free() {
+    let quiet = |o: TestServerOptions| o.with("events.respawn", toml::Value::from(0));
+    let Some(s) = start_as("", quiet) else {
+        return;
+    };
+    let shared = Arc::new(one_small_ground(&s));
+    let grounds = shared.grounds.list();
+    let home = grounds.iter().find(|g| g.area.world.0 == 1).unwrap().entry;
+    let config = Config {
+        on: true,
+        count: 3,
+        active_radius: 100.0,
+        logout_after_s: 5,
+        level_spread: 1,
+        ..Config::default()
+    };
+    let brains = Brains {
+        new: Arc::new(|_| Box::new(Stand)),
+        shared: Some(Arc::new(move || Some(Arc::clone(&shared)))),
+    };
+    let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+    let limits = NameLimits::default();
+    let host = BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap();
+    let mut player = Actor::spawn(&s, "Realplayer").unwrap();
+    let go = |player: &mut Actor<'_>, to: &str| {
+        player.drain().unwrap();
+        gm::line(player, to).unwrap();
+    };
+    go(&mut player, FAR);
+    until(&s, LONG, "the bots are made", || file(s.home()).len() == 3);
+    let ids: Vec<_> = file(s.home()).iter().map(|k| k.character).collect();
+    let all: HashSet<_> = ids.iter().copied().collect();
+    for _ in 0..200 {
+        assert!(
+            bots_online(&s, &all).is_empty(),
+            "nobody is near their home"
+        );
+    }
+
+    // to their home: two come, and the third does not
+    let near = format!("/teleport 1 {} {}", home.x, home.z);
+    go(&mut player, &near);
+    let two: HashSet<_> = ids[..2].iter().copied().collect();
+    until(&s, LONG, "the two that live there come", || {
+        bots_online(&s, &all) == two && file(s.home())[..2].iter().all(|k| !k.new)
+    });
+    for _ in 0..600 {
+        assert_eq!(bots_online(&s, &all), two);
+    }
+
+    // the first one outgrows the ground, and no other one is of its level: its place is the third one's
+    let first = online(&s).into_iter().find(|e| e.character_id == ids[0]);
+    line(&s, &first.unwrap(), "/lv vagrant 10");
+    // the second one is far off when it leaves the world. It lives here all the same
+    let second = online(&s).into_iter().find(|e| e.character_id == ids[1]);
+    line(&s, &second.unwrap(), "/teleport 1 8400 3000");
+    go(&mut player, FAR);
+    until(&s, 300, "all are out", || bots_online(&s, &all).is_empty());
+    go(&mut player, &near);
+    let later: HashSet<_> = ids[1..].iter().copied().collect();
+    until(&s, LONG, "the third one comes", || {
+        let there = bots_online(&s, &all);
+        assert!(!there.contains(&ids[0]), "it has no home here any more");
+        there == later
+    });
+    player.leave().unwrap();
+    drop(player);
+    stopped(&s, host);
+}
+
+/// The bots' file cannot be written from the moment they are made until after their start: the disk is full, or a backup
+/// holds the file.
+#[test]
+fn a_start_that_could_not_be_written_down_is_not_given_again() {
+    let Some(s) = start("") else { return };
+    let stand: NewBrain = Arc::new(|_| Box::new(Stand));
+    let block = s.home().join("playerbots.json.tmp");
+    let host = host_with(&s, 2, Arc::clone(&stand));
+    until(&s, LONG, "the file is there", || file(s.home()).len() == 2);
+    steps(&s, 5);
+    std::fs::create_dir(&block).unwrap();
+    let ids = file(s.home());
+    until(&s, LONG, "both have their start and play", || {
+        let there = online(&s);
+        there.len() == 2 && there.iter().all(|e| e.pos[0] < 14_000.0)
+    });
+    steps(&s, 300);
+    for (i, k) in (0..).zip(&ids) {
+        has_its_start(&s, i, k.character);
+    }
+    stopped(&s, host);
+    assert!(
+        file(s.home()).iter().all(|k| k.new),
+        "this test shows nothing"
+    );
+
+    std::fs::remove_dir(&block).unwrap();
+    let r = Roster::open(&s, NameLimits::default(), s.home(), &Wanted::new(2));
+    // (one of level 1, whose character looks almost as new as it was made, and one of level 6)
+    let new: Vec<_> = r.bots().iter().map(|b| (b.start.level, b.new)).collect();
+    assert_eq!(new, [(1, false), (6, false)], "they get everything again");
+    drop(r);
+
+    // while the server runs it is tried again until it works
+    let mark_of = |s: &TestServer| std::fs::read(s.home().join(store::FILE)).unwrap();
+    let host = host_with(&s, 3, stand);
+    until(&s, LONG, "the third is made", || file(s.home()).len() == 3);
+    steps(&s, 5);
+    std::fs::create_dir(&block).unwrap();
+    until(&s, LONG, "all play", || {
+        let there = online(&s);
+        there.len() == 3 && there.iter().all(|e| e.pos[0] < 14_000.0)
+    });
+    steps(&s, 300);
+    assert!(file(s.home())[2].new);
+    let before = mark_of(&s);
+    std::fs::remove_dir(&block).unwrap();
+    until(&s, 400, "it is written after all", || mark_of(&s) != before);
+    assert!(!file(s.home())[2].new);
     stopped(&s, host);
 }
 

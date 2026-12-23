@@ -11,8 +11,7 @@
 //!   At start they become upstream's programmatic overrides (`ServerOptions::config_overrides`, source `options`), so
 //!   upstream validates them like any key. They win over `flyff.toml`. A key that the environment sets
 //!   (`FLYFF__SECTION__KEY`) is left out: the environment wins over the page.
-//! * **`ours.toml`**: our own switches, by section (`[base] check = "off"`), read by each `ours-` crate. One of them
-//!   also sets an upstream key at start: the playerbots' ([`bots_on`]).
+//! * **`ours.toml`**: our own switches, by section (`[base] check = "off"`), read by each `ours-` crate.
 //!
 //! Hook: one call of [`start_overrides`] in `flyff_server::runtime::start`, before the configuration is loaded.
 
@@ -110,8 +109,7 @@ pub fn env_name(key: &str) -> String {
     format!("FLYFF__{}", key.replace('.', "__").to_ascii_uppercase())
 }
 
-/// Whether the playerbots are on: `[bots] on = true` in `<home>/ours.toml`. The one check for all who need to know
-/// ([`start_overrides`], and the bots' host in `ours-bots`).
+/// Whether the playerbots are on: `[bots] on = true` in `<home>/ours.toml`.
 ///
 /// A missing file, section or key is off. An error is off too, and says why: nobody refuses the start over it.
 pub fn bots_on(home: &Path) -> Result<bool, SettingsError> {
@@ -131,32 +129,20 @@ pub fn bots_on(home: &Path) -> Result<bool, SettingsError> {
     }
 }
 
-/// The upstream key that the playerbots need: without it `/ExpUpStop`, which holds a bot at its level, does nothing.
-const EXP_STOP: &str = "features.exp_stop";
-
 /// The overrides `runtime::start` adds for `home`: every key of `settings.toml` that the environment does not set.
 /// Missing file: none. A broken file: an error naming it (the start stops, as for a broken `flyff.toml`).
-///
-/// With the playerbots on ([`bots_on`]) `features.exp_stop` is on too, whatever the environment and `settings.toml`
-/// say. With them off nothing is added.
 pub fn start_overrides(
     home: &Path,
     env: &[(String, String)],
 ) -> Result<Vec<(String, toml::Value)>, SettingsError> {
     let settings = read_settings(home)?;
-    let mut overrides: Vec<(String, toml::Value)> = settings
+    Ok(settings
         .into_iter()
         .filter(|(k, _)| {
             let name = env_name(k);
             !env.iter().any(|(e, _)| e.eq_ignore_ascii_case(&name))
         })
-        .collect();
-    // why a broken switch is off is said by the bots' host: nothing is logged yet at this point of the start
-    if bots_on(home).unwrap_or(false) {
-        overrides.retain(|(k, _)| k != EXP_STOP);
-        overrides.push((EXP_STOP.to_owned(), toml::Value::Boolean(true)));
-    }
-    Ok(overrides)
+        .collect())
 }
 
 /// Applies a change: `set` keys get their values, `unset` keys are removed.
@@ -266,63 +252,19 @@ mod tests {
         assert_eq!(o, vec![("rates.drop".to_owned(), v(2))]);
     }
 
-    /// `features.exp_stop` as `start_overrides` gives it, with these files in the home.
-    fn exp_stop(ours: Option<&str>, settings: &str, env: &[(String, String)]) -> Vec<toml::Value> {
-        let home = tempfile::tempdir().unwrap();
-        if let Some(text) = ours {
-            fs::write(home.path().join(OURS_FILE), text).unwrap();
-        }
-        fs::write(home.path().join(SETTINGS_FILE), settings).unwrap();
-        let mut all = start_overrides(home.path(), env).unwrap();
-        // the other key of `settings.toml` is there in any case
-        assert_eq!(all.iter().filter(|(k, _)| k == "rates.drop").count(), 1);
-        all.retain(|(k, _)| k != "rates.drop");
-        assert!(all.iter().all(|(k, _)| k == EXP_STOP), "{all:?}");
-        all.into_iter().map(|(_, v)| v).collect()
-    }
-
+    /// The first bots needed `features.exp_stop`, and switched it on over everybody's head.
     #[test]
-    fn the_exp_stop_is_on_with_the_bots_and_as_configured_without() {
-        let (yes, no) = (toml::Value::Boolean(true), toml::Value::Boolean(false));
-        let env = |v: &str| vec![("FLYFF__FEATURES__EXP_STOP".to_owned(), v.to_owned())];
-        let nothing = "\"rates.drop\" = 2\n";
-        let off = "\"rates.drop\" = 2\n\"features.exp_stop\" = false\n";
-        let on = "\"rates.drop\" = 2\n\"features.exp_stop\" = true\n";
-
-        // bots on: on, once, over whatever says otherwise
-        for settings in [nothing, off, on] {
-            for env in [vec![], env("false"), env("true")] {
-                assert_eq!(
-                    exp_stop(Some("[bots]\non = true\n"), settings, &env),
-                    std::slice::from_ref(&yes),
-                    "{settings} {env:?}"
-                );
-            }
-        }
-        // off, missing or broken: as configured, on or off
-        for ours in [
-            None,
-            Some("[base]\ncheck = \"off\"\n"),
-            Some("[bots]\non = false\n"),
-            Some("[bots]\ncount = 5\n"),
-            Some("[bots]\non = \"true\"\n"),
-            Some("bots = true\n"),
-            Some("[bots\n"),
-        ] {
-            assert_eq!(exp_stop(ours, nothing, &[]), [], "{ours:?}");
-            assert_eq!(
-                exp_stop(ours, off, &[]),
-                std::slice::from_ref(&no),
-                "{ours:?}"
-            );
-            assert_eq!(
-                exp_stop(ours, on, &[]),
-                std::slice::from_ref(&yes),
-                "{ours:?}"
-            );
-            // the environment has the word: nothing here
-            assert_eq!(exp_stop(ours, on, &env("false")), [], "{ours:?}");
-        }
+    fn the_bots_change_no_setting_of_the_server() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join(OURS_FILE), "[bots]\non = true\n").unwrap();
+        assert_eq!(start_overrides(home.path(), &[]).unwrap(), []);
+        let off = "\"features.exp_stop\" = false\n";
+        fs::write(home.path().join(SETTINGS_FILE), off).unwrap();
+        let key = "features.exp_stop".to_owned();
+        assert_eq!(
+            start_overrides(home.path(), &[]).unwrap(),
+            [(key, toml::Value::Boolean(false))]
+        );
     }
 
     #[test]
