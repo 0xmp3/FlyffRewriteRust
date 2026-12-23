@@ -9,7 +9,7 @@
 //! | 2 | [`rest`] | heals itself or eats when hurt, in a fight too; else stands still until the HP is back |
 //! | 3 | [`fight`] | fights the monster it chose or the one that hits it, with its best skill; runs from what is too strong |
 //! | 4 | [`loot`] | picks up what its own kills dropped |
-//! | 5 | [`jobs`] | changes the job (empty until #183) |
+//! | 5 | [`jobs`] | changes the job at level 15, and gets the first weapon of its class |
 //! | 6 | [`points`] | spends stat points |
 //! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
 //! | 8 | [`gear`] | wears what is better than what it has on; is given what is far behind |

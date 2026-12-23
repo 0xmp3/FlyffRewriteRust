@@ -189,6 +189,23 @@ fn a_relog_ends_the_ceiling() {
     assert_eq!(progress(&a), (16, 100));
 }
 
+/// Neither the NPC nor an EXP grant does anything for a dead character. Alive again, both work.
+#[test]
+fn a_dead_character_is_refused() {
+    let Some(server) = server() else { return };
+    let mut a = must(Actor::spawn(&server, "Deceased"));
+    // nothing else is in the way: the level is right, and there is no ceiling
+    line(&mut a, "/lv Vagrant 15");
+    must(combat::die(&mut a));
+    assert_eq!(must(a.detail()).hp, 0, "not dead after /kill");
+    refused(&mut a, "/npcjob Mercenary", "the character is dead");
+    refused(&mut a, "/giveexp 100", "the character is dead");
+    must(combat::revive_lodestar(&mut a));
+    line(&mut a, "/npcjob Mercenary");
+    line(&mut a, "/giveexp 100");
+    assert_eq!((state(&mut a).job, progress(&a)), (1, (15, 100)));
+}
+
 /// `MI_VOLT1` (`propMover.txt`): level 61, so no level-gap cut for a player of level 50.
 const MONSTER: &str = "MI_VOLT1";
 const MONSTER_EXP: i64 = 7622;
