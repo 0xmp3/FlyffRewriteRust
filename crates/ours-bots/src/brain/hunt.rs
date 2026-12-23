@@ -52,6 +52,9 @@ pub(super) struct Way {
     stucks: u32,
     /// It has looked from another spot already.
     again: bool,
+    /// Walks out of a closed spot so far, and that spot.
+    pockets: usize,
+    pocket: Option<Place>,
     /// The tick of the last step: after a break it looks for a way anew.
     last: u64,
 }
@@ -85,6 +88,8 @@ impl Way {
             now: Leg::Ask,
             stucks: 0,
             again: false,
+            pockets: 0,
+            pocket: None,
             last: 0,
         }
     }
@@ -122,6 +127,9 @@ impl Way {
                 None if now > *until => return self.elsewhere(view, mind, None),
                 None => return WayStep::Go(Actions::none()),
                 Some(Ok(mut legs)) => {
+                    mind.closed = None;
+                    mind.pocket.clear();
+                    mind.pocket_tries = 0;
                     legs.reverse();
                     self.now = Leg::Walk(legs);
                 }
@@ -130,6 +138,7 @@ impl Way {
                 Some(Err(NoRoute::GaveUp)) => {
                     return self.elsewhere(view, mind, Some(NoRoute::GaveUp));
                 }
+                Some(Err(NoRoute::Closed)) => return self.closed(view, mind),
                 Some(Err(why)) => return self.no_way(view, mind, Some(why)),
             }
         }
@@ -162,6 +171,53 @@ impl Way {
             // the last leg ends at the goal
             None => WayStep::There,
         }
+    }
+
+    /// The goal is closed off, or the spot the bot stands at is: then the next goal gets the same answer from here, and
+    /// every one after it.
+    fn closed(&mut self, view: &View, mind: &mut Mind) -> WayStep {
+        let me = view.me.place;
+        let near = |a: Place, b: Place| a.distance(b).is_some_and(|d| d < SAME_M);
+        let before = mind.closed.replace((me, self.goal));
+        let own = match self.pocket {
+            // out of there, and still no way: then it is the goal
+            Some(spot) => spot.distance(me).is_some_and(|d| d < OUT_M * 0.5),
+            None => before.is_some_and(|(at, goal)| near(at, me) && !near(goal, self.goal)),
+        };
+        if !own || self.pockets >= POCKETS {
+            return self.no_way(view, mind, Some(NoRoute::Closed));
+        }
+        mind.stuck(view, StuckKind::Pocket, self.goal, Some(NoRoute::Closed));
+        // A walker came in here, so one gets out: first back over the places it came from, unless it was closed there too,
+        // then in one direction after the other, further each time round
+        if !mind.pocket.iter().any(|p| near(*p, me)) {
+            mind.pocket.push(me);
+        }
+        let known = |p: &Place| {
+            mind.pocket
+                .iter()
+                .any(|q| q.distance(*p).is_some_and(|d| d < 3.0))
+        };
+        let to = match mind.crumbs.iter().rposition(|p| !known(p)) {
+            Some(i) => mind.crumbs.remove(i),
+            None => {
+                let n = mind.pocket_tries as f32;
+                mind.pocket_tries += 1;
+                // the golden angle: every new direction lies in the widest gap between those before
+                let (sin, cos) = (n * 2.4).sin_cos();
+                let far = OUT_M * (1.0 + (n / 8.0).floor().min(3.0));
+                Place {
+                    x: me.x + cos * far,
+                    z: me.z + sin * far,
+                    ..me
+                }
+            }
+        };
+        self.pockets += 1;
+        self.pocket.get_or_insert(me);
+        let walk = Action::Walk { x: to.x, z: to.z };
+        self.now = Leg::Aside(walk);
+        WayStep::Go(Actions::one(walk))
     }
 
     /// Nothing found in time. Right beside a rock or a steep slope that says little: from a few steps away the way is often
@@ -211,6 +267,12 @@ impl Way {
     }
 }
 
+/// Two spots this near to each other are the same one, metres.
+const SAME_M: f32 = 1.0;
+/// How often it walks out of a closed spot on one way, and how far when it does not know where it came from, metres.
+const POCKETS: usize = 3;
+const OUT_M: f32 = 6.0;
+
 // ---- the behaviour ----
 
 /// See the module.
@@ -221,6 +283,8 @@ pub struct Hunt {
     look_at: u64,
     /// Grounds to leave out, until when.
     skip: Vec<(usize, u64)>,
+    /// The same for those that killed it.
+    deadly: Vec<(usize, u64)>,
     way: Option<Way>,
     /// Places on its ground in a row that it could not walk to.
     fails: u32,
@@ -237,10 +301,12 @@ impl Hunt {
     fn choose(&mut self, view: &View, mind: &mut Mind) {
         let (now, level) = (view.tick, view.me.level);
         self.skip.retain(|(_, until)| *until > now);
+        self.deadly.retain(|(_, until)| *until > now);
         if let Some(g) = mind.ground
             && mind.ground_deaths >= DEATHS
         {
-            self.avoid(mind, g, now + DEADLY);
+            self.deadly.push((g, now + DEADLY));
+            self.leave_ground(mind);
         }
         let look = now >= self.look_at;
         if !look && (mind.ground.is_none() || self.picked_for == level) {
@@ -270,7 +336,12 @@ impl Hunt {
                             ..=takes.end() + wider / 2,
                         bold: habits.bold,
                         at,
-                        skip: self.skip.iter().map(|(i, _)| *i).collect(),
+                        skip: self
+                            .skip
+                            .iter()
+                            .chain(&self.deadly)
+                            .map(|(i, _)| *i)
+                            .collect(),
                     },
                     crowd,
                 )
@@ -287,7 +358,8 @@ impl Hunt {
             tracing::debug!(target: "ours::bots", bot = mind.index.0, level, ground = ?name.map(|g| (&g.name, g.entry)), "ground");
         }
         if ground.is_none() {
-            // every ground is full or left out: those left out get another chance
+            // every ground is full or left out: those it found no way to get another chance, those
+            // that killed it do not
             self.skip.clear();
             self.look_at = now + NO_GROUND;
         }
@@ -296,6 +368,10 @@ impl Hunt {
     /// It leaves ground `i` and does not come back before `until`.
     fn avoid(&mut self, mind: &mut Mind, i: usize, until: u64) {
         self.skip.push((i, until));
+        self.leave_ground(mind);
+    }
+
+    fn leave_ground(&mut self, mind: &mut Mind) {
         self.way = None;
         self.fails = 0;
         // its place there is given up when it picks the next one, at once
@@ -419,5 +495,30 @@ impl Behaviour for Hunt {
             }
         }
         Some(Actions::none())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{hunter, shared, view};
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_ground_that_killed_it_stays_left_out_when_nothing_else_is_left() {
+        let mut bot = hunter(&Arc::new(shared()), 1);
+        let mut hunt = Hunt::default();
+        bot.mind.ground = Some(3);
+        bot.mind.ground_deaths = DEATHS;
+        hunt.skip.push((4, 10_000));
+        // no grounds at all: nothing is found, and what had no way gets another chance
+        hunt.choose(&view(100, &[]), &mut bot.mind);
+        assert_eq!(bot.mind.ground, None);
+        assert_eq!(hunt.deadly, [(3, 100 + DEADLY)]);
+        assert!(hunt.skip.is_empty());
+        hunt.choose(&view(99 + DEADLY, &[]), &mut bot.mind);
+        assert_eq!(hunt.deadly.len(), 1, "forgotten too early");
+        hunt.choose(&view(100 + DEADLY, &[]), &mut bot.mind);
+        assert!(hunt.deadly.is_empty(), "never forgotten");
     }
 }

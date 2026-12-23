@@ -34,8 +34,9 @@ const BOSS_M: f32 = 20.0;
 /// See the module.
 #[derive(Default)]
 pub struct Fight {
-    /// The monster that the fields below are about.
-    of: Option<ObjId>,
+    /// The fight that the fields below are about: the monster, and [`Target::from`], which tells two fights with the same
+    /// one apart (rest, a flight or a death can end one without this behaviour).
+    of: Option<(ObjId, u64)>,
     /// When it began or last hit it, and when it last hit it or came nearer.
     began: u64,
     good: u64,
@@ -56,14 +57,18 @@ pub struct Fight {
     no_run_before: u64,
 }
 
+/// A monster it left alone is fought after all when it hits the bot from this near, metres.
+const HITS_M: f32 = 5.0;
+
 /// The nearest monster that attacks the bot and that it may fight back.
 pub(super) fn attacker<'a>(view: &'a View, mind: &Mind) -> Option<&'a Monster> {
     view.monsters
         .iter()
         .filter(|m| {
+            let d = far(view, m.place);
             m.fighting == Some(view.me.id)
-                && far(view, m.place) <= ATTACKER_M
-                && !mind.leaves(m.id, view.tick)
+                && d <= ATTACKER_M
+                && (!mind.leaves(m.id, view.tick) || d <= HITS_M && mind.is_hurt(view.tick))
         })
         .min_by(|a, b| far(view, a.place).total_cmp(&far(view, b.place)))
 }
@@ -86,9 +91,9 @@ fn away(view: &View, mind: &Mind, danger: Place) -> Option<Place> {
 }
 
 impl Fight {
-    fn begin(&mut self, id: ObjId, now: u64) {
+    fn begin(&mut self, target: &Target, now: u64) {
         *self = Self {
-            of: Some(id),
+            of: Some((target.id, target.from)),
             began: now,
             good: now,
             nearest: f32::MAX,
@@ -266,8 +271,8 @@ impl Behaviour for Fight {
             });
         }
         let mut target = mind.target?;
-        if self.of != Some(target.id) {
-            self.begin(target.id, now.max(target.from));
+        if self.of != Some((target.id, target.from)) {
+            self.begin(&target, now.max(target.from));
         }
         self.hear(view, &mut target);
         mind.target = Some(target);

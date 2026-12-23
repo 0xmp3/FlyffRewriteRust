@@ -119,6 +119,13 @@ impl Behaviour for Rest {
             }
             return None;
         }
+        // hit by a monster it has left, or from further away: no fight of its own, but no time to save food either
+        if share < mind.habits.eat_below
+            && mind.is_hurt(now)
+            && let Some(eat) = self.meal(view, mind, 0)
+        {
+            return Some(eat);
+        }
         match self.since {
             None if share >= mind.habits.rest_below || now < self.not_before => return None,
             // the drop first: nobody sits down beside it

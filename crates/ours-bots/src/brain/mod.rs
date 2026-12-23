@@ -25,7 +25,7 @@ pub mod loot;
 pub mod points;
 pub mod rest;
 
-use crate::types::{Action, Actions, BotIndex, Brain, Identity, Monster, Personality, Place, View};
+use crate::types::{Actions, BotIndex, Brain, Identity, Monster, Personality, Place, View};
 use crate::world::grounds::{Crowd, Grounds};
 use crate::world::path::{Maps, NoRoute};
 use flyff_common::defs::attribute::{RANK_BOSS, RANK_GUARD, RANK_MIDBOSS, RANK_SUPER};
@@ -41,11 +41,15 @@ pub(crate) const SECOND: u64 = 15;
 
 /// A claim that its bot has not renewed for this long is void. A bot renews its own at every tick.
 const CLAIM_TICKS: u64 = 10 * SECOND;
-/// The motion of a swing goes on for less than this after its hit.
-const AFTER_SWING: u64 = 2 * SECOND;
 /// How often a brain tells the others which real players it sees, and how long that counts.
 const PLAYERS_EVERY: u64 = SECOND;
 const PLAYERS_LAST: u64 = 30 * SECOND;
+/// A bot that lost HP this long ago is still being hit: monsters swing about once in 2 seconds.
+const HURT_TICKS: u64 = 4 * SECOND;
+/// How it remembers where it came from: places this far apart, metres, and how many. A longer leap is no walk.
+const CRUMB_M: f32 = 4.0;
+const CRUMBS: usize = 8;
+const LEAP_M: f32 = 20.0;
 /// The newest stuck events that are kept.
 const STUCK_LOG: usize = 64;
 
@@ -293,6 +297,9 @@ pub enum StuckKind {
     Walk,
     /// No way was found in time from where it stands. It looks once more from a few steps away.
     Search,
+    /// The map says of several goals in a row that there is no way: it is the bot's own spot that is closed off. It walks
+    /// out of there without the map, first back to where it came from.
+    Pocket,
     /// No way was found to a place, or too many walks on it failed. It goes somewhere else.
     NoWay,
     /// A monster it could not reach or hit in time. It takes another one.
@@ -382,10 +389,46 @@ pub struct Mind {
     left: HashMap<ObjId, u64>,
     /// It starts nothing new before this tick.
     idle_until: u64,
+    /// The last tick in which it lost HP, and its HP then: something hits it.
+    hurt_at: Option<u64>,
+    hp: i32,
+    /// Where it came from: places at least [`CRUMB_M`] apart, the newest last.
+    crumbs: Vec<Place>,
+    /// Where the map last said that there is no way to a goal, and which goal.
+    closed: Option<(Place, Place)>,
+    /// Since the last way it found: spots that were closed off, and the directions it tried to get out.
+    pocket: Vec<Place>,
+    pocket_tries: u32,
     pub(crate) dice: Dice,
 }
 
 impl Mind {
+    /// Takes in what every tick shows.
+    fn look(&mut self, view: &View) {
+        let (hp, here) = (view.me.hp.now, view.me.place);
+        if hp < self.hp {
+            self.hurt_at = Some(view.tick);
+        }
+        self.hp = hp;
+        let last = self.crumbs.last().map(|p| p.distance(here));
+        // put somewhere else: the way back is no way
+        if last.is_some_and(|d| d.is_none_or(|d| d > LEAP_M)) {
+            self.crumbs.clear();
+        }
+        if last.flatten().is_none_or(|d| d >= CRUMB_M) {
+            if self.crumbs.len() >= CRUMBS {
+                self.crumbs.remove(0);
+            }
+            self.crumbs.push(here);
+        }
+    }
+
+    /// Something has hit it just now.
+    fn is_hurt(&self, now: u64) -> bool {
+        self.hurt_at
+            .is_some_and(|at| now.saturating_sub(at) <= HURT_TICKS)
+    }
+
     /// Going for `target` is over.
     fn drop_target(&mut self) {
         if let Some(t) = self.target.take() {
@@ -465,8 +508,6 @@ pub struct Hunter {
     behaviours: Vec<Box<dyn Behaviour>>,
     doing: &'static str,
     players_at: u64,
-    /// The last tick with a swing under way.
-    swung_at: u64,
 }
 
 impl Hunter {
@@ -486,6 +527,12 @@ impl Hunter {
                 no_loot: Vec::new(),
                 left: HashMap::new(),
                 idle_until: 0,
+                hurt_at: None,
+                hp: 0,
+                crumbs: Vec::new(),
+                closed: None,
+                pocket: Vec::new(),
+                pocket_tries: 0,
                 dice: Dice(u64::from(who.index.0) << 32 | 0x4255_4E54),
             },
             character,
@@ -500,7 +547,6 @@ impl Hunter {
             ],
             doing: "",
             players_at: 0,
-            swung_at: 0,
         }
     }
 
@@ -517,13 +563,6 @@ impl Hunter {
     /// The monster it goes for.
     pub fn target(&self) -> Option<Target> {
         self.mind.target
-    }
-
-    /// Whether the bot can leave the world now. Not in a fight: a swing takes up to a second, and the server saves a
-    /// character that leaves in the middle of one as swinging for good: after the next login it cannot walk until it dies.
-    /// Who wants it out asks for a while, and in the end does without.
-    pub fn may_leave(&self, now: u64) -> bool {
-        now >= self.swung_at + AFTER_SWING
     }
 
     /// The ground it hunts on ([`Grounds::get`]).
@@ -546,6 +585,7 @@ impl Brain for Hunter {
                 self.mind.target = None;
             }
         }
+        self.mind.look(view);
         let mut actions = Actions::none();
         for b in &mut self.behaviours {
             if let Some(a) = b.step(view, &mut self.mind) {
@@ -553,12 +593,6 @@ impl Brain for Hunter {
                 actions = a;
                 break;
             }
-        }
-        let swing = |a: &Action| matches!(a, Action::Attack { .. });
-        if view.pending.iter().chain(actions.as_slice()).any(swing)
-            || view.ended.iter().any(|e| swing(&e.action))
-        {
-            self.swung_at = now;
         }
         // (no behaviour fills a tick; if one did, the limit would ask again a second later)
         let _ = self
@@ -585,7 +619,7 @@ mod tests {
     use crate::types::{Gauge, Me, Player, Stats};
     use flyff_common::WorldId;
 
-    fn shared() -> Shared {
+    pub(super) fn shared() -> Shared {
         Shared::new(
             Arc::new(GameData::default()),
             Maps::default(),
@@ -630,7 +664,7 @@ mod tests {
     }
 
     /// What a bot sees that stands beside `players`.
-    fn view(tick: u64, players: &[u32]) -> View {
+    pub(super) fn view(tick: u64, players: &[u32]) -> View {
         let gauge = Gauge { now: 10, max: 10 };
         View {
             tick,
@@ -668,19 +702,20 @@ mod tests {
         }
     }
 
+    pub(super) fn hunter(shared: &Arc<Shared>, i: u32) -> Hunter {
+        let who = Identity {
+            index: BotIndex(i),
+            name: String::new(),
+            sex: 0,
+            personality: Personality::Casual,
+        };
+        Hunter::new(Arc::clone(shared), &who, CharacterId(i))
+    }
+
     #[test]
     fn real_players_are_remembered_for_a_while_and_a_bot_that_leaves_is_not() {
         let s = Arc::new(shared());
-        let hunter = |i: u32| {
-            let who = Identity {
-                index: BotIndex(i),
-                name: String::new(),
-                sex: 0,
-                personality: Personality::Casual,
-            };
-            Hunter::new(Arc::clone(&s), &who, CharacterId(i))
-        };
-        let (mut a, b) = (hunter(1), hunter(2));
+        let (mut a, b) = (hunter(&s, 1), hunter(&s, 2));
         // bot 2 and a real player beside bot 1
         a.step(&view(100, &[2, 50]));
         let known = || s.board.lock().players.keys().copied().collect::<Vec<_>>();
@@ -704,6 +739,31 @@ mod tests {
         assert_eq!(board.bots, HashSet::from([CharacterId(2)]));
         drop(board);
         drop(b);
+    }
+
+    /// One who lies dead beside the monster, or who ran away from it, fights it no more.
+    #[test]
+    fn a_monster_is_anothers_while_that_one_is_alive_and_near() {
+        let mut v = view(0, &[50]);
+        let monster = |fighting| Monster {
+            id: ObjId(7),
+            kind: 1,
+            level: 1,
+            place: place(8.0),
+            aggressive: false,
+            fighting,
+        };
+        let other = monster(Some(v.players[0].id));
+        assert!(fought_by_other(&v, &other));
+        assert!(!fought_by_other(&v, &monster(None)));
+        assert!(!fought_by_other(&v, &monster(Some(v.me.id))));
+        v.players[0].dead = true;
+        assert!(!fought_by_other(&v, &other), "by a dead one");
+        v.players[0].dead = false;
+        v.players[0].place = place(40.0);
+        assert!(!fought_by_other(&v, &other), "from far away");
+        v.players.clear();
+        assert!(!fought_by_other(&v, &other), "by one out of sight");
     }
 
     #[test]

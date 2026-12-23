@@ -25,14 +25,14 @@ use ours_actor::Actor;
 use ours_actor::systems::gm;
 use ours_bots::body::{Body, Out, Parts, Stage};
 use ours_bots::brain::{Habits, Hunter, Shared, StuckKind, rest};
-use ours_bots::roster::levels;
+use ours_bots::roster::{levels, names};
 use ours_bots::types::{
     Action, Actions, BotIndex, Brain, End, Ended, Gauge, Identity, Monster, Personality, Place,
     View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
-use ours_bots::world::path::Maps;
-use ours_testkit::TestServer;
+use ours_bots::world::path::{Maps, NoRoute};
+use ours_testkit::{TestServer, TestServerOptions};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -93,7 +93,11 @@ fn join(server: &TestServer, who: (AccountId, CharacterId)) -> Body {
 
 impl<'a> Bot<'a> {
     fn new(server: &'a TestServer, shared: &Arc<Shared>, index: u32, p: Personality) -> Self {
-        let name = format!("Brain{}", char::from(b'a' + u8::try_from(index).unwrap()));
+        let letter = |n: u32| char::from(b'a' + u8::try_from(n % 26).unwrap());
+        let name = match index {
+            0..26 => format!("Brain{}", letter(index)),
+            _ => format!("Brain{}{}", letter(index / 26), letter(index)),
+        };
         let mut a = Actor::spawn(server, &name).unwrap_or_else(|e| panic!("{e}"));
         a.leave().unwrap_or_else(|e| panic!("{e}"));
         let who = Identity {
@@ -167,15 +171,22 @@ impl<'a> Bot<'a> {
         let before = self.brain.target();
         let actions = self.brain.step(view);
         self.asked = actions.as_slice().to_vec();
-        // politeness: a first swing only at what nobody else fights
+        // politeness: a first swing only at what nobody else fights. One who lies dead or is far away by now does not
         for a in &self.asked {
             if let Action::Attack { target } = a
-                && !before.is_some_and(|t| t.id == *target && t.hit)
+                && !self
+                    .brain
+                    .target()
+                    .is_some_and(|t| t.id == *target && t.hit)
             {
                 let m = view.monsters.iter().find(|m| m.id == *target).unwrap();
+                let other = view.players.iter().find(|p| Some(p.id) == m.fighting);
+                let there = other.is_some_and(|p| {
+                    !p.dead && p.place.distance(m.place).is_some_and(|d| d < 25.0)
+                });
                 assert!(
-                    m.fighting.is_none_or(|w| w == view.me.id),
-                    "{} hits another's monster",
+                    !there,
+                    "{} hits another's monster: {m:?}, {other:?}",
                     self.who.name
                 );
             }
@@ -230,9 +241,18 @@ impl<'a> Bot<'a> {
         })
     }
 
-    /// Leaves the world as soon as the brain lets it, and comes back with a new one, as the host will do it.
+    /// Leaves the world and comes back with a new one, as the host will do it.
     fn relog(&mut self) {
-        let wait = self.until(MINUTE, |b| b.brain.may_leave(b.view().tick));
+        // not in the middle of a swing, as the host does it: the server would save it
+        let mut since = 0;
+        let wait = self.until(MINUTE, |b| {
+            let swing = |a: &Action| matches!(a, Action::Attack { .. });
+            let v = b.view();
+            let swings = b.asked.iter().chain(&v.pending).any(swing)
+                || v.ended.iter().any(|e| swing(&e.action));
+            since = if swings { 0 } else { since + 1 };
+            since > 2 * SECOND
+        });
         assert!(wait.is_some(), "never a moment to leave");
         self.body.leave();
         assert_eq!(settle(self.server, &mut self.body), Stage::Out(Out::Left));
@@ -370,6 +390,12 @@ fn shown(bot: &Bot<'_>, brain: &mut Hunter, ticks: u64, view: &View) -> Vec<(u64
     all
 }
 
+/// A kind of monster of level 1.
+fn level_1(shared: &Shared) -> u32 {
+    let g = shared.grounds.list().iter().find(|g| g.level == 1);
+    g.expect("a ground").monster
+}
+
 /// A monster beside the bot.
 fn beside(view: &View, id: u32, kind: u32, fighting: Option<ObjId>) -> Monster {
     let p = view.me.place;
@@ -407,13 +433,7 @@ fn it_eats_when_it_is_hurt() {
     let eat = Action::UseItem {
         storage_id: food.storage_id,
     };
-    let kind = shared
-        .grounds
-        .list()
-        .iter()
-        .find(|g| g.level == 1)
-        .unwrap()
-        .monster;
+    let kind = level_1(&shared);
     view.monsters = vec![beside(&view, 1, kind, Some(view.me.id))];
     view.items.clear();
     let brain = || Hunter::new(Arc::clone(&shared), &bot.who, bot.character.1);
@@ -703,13 +723,7 @@ fn it_takes_a_moment_to_react() {
     let Some(server) = start() else { return };
     let shared = shared(&server);
     let bot = field(&server, &shared, Personality::Noob);
-    let kind = shared
-        .grounds
-        .list()
-        .iter()
-        .find(|g| g.level == 1)
-        .unwrap()
-        .monster;
+    let kind = level_1(&shared);
     let mut view = bot.view().clone();
     view.monsters = vec![beside(&view, 1, kind, Some(view.me.id))];
     view.items.clear();
@@ -818,8 +832,12 @@ fn a_monster_at_a_portal_does_not_take_it_away() {
         );
     }
 
-    // and for real, five minutes among the monsters around it
-    for _ in 0..5 * MINUTE {
+    // and for real, five minutes among the monsters around it, with some more every minute
+    for tick in 0..5 * MINUTE {
+        if tick % MINUTE == 0 {
+            bot.line("/teleport 1 8612 2150");
+            bot.line("/cn MI_ROCKMUSCLE1 3 0");
+        }
         bot.tick();
         let v = bot.view();
         assert_eq!(v.me.place.world.0, 1, "through the portal");
@@ -837,13 +855,7 @@ fn it_never_waits_for_ever() {
     let Some(server) = start() else { return };
     let shared = shared(&server);
     let bot = field(&server, &shared, Personality::Casual);
-    let kind = shared
-        .grounds
-        .list()
-        .iter()
-        .find(|g| g.level == 1)
-        .unwrap()
-        .monster;
+    let kind = level_1(&shared);
     let mut view = bot.view().clone();
     view.items.clear();
     view.monsters = vec![beside(&view, 1, kind, None)];
@@ -863,20 +875,166 @@ fn it_never_waits_for_ever() {
     );
 }
 
-/// A character that leaves in the middle of a swing cannot walk after the next login (the server saves the swing). The
-/// brain says when it is safe.
+/// Spots that a walker comes into, but that the map takes for closed off: there every goal is without a way. (Found by the
+/// review in a run of 40 minutes; about one place in 800 on the low grounds.)
 #[test]
-fn it_can_walk_after_leaving_a_fight() {
+fn it_gets_out_of_a_closed_pocket() {
     let Some(server) = start() else { return };
     let shared = shared(&server);
-    let mut bot = Bot::new(&server, &shared, 0, Personality::Casual);
-    for round in 0..3 {
-        let swings = |b: &Bot<'_>| b.asked.iter().any(|a| matches!(a, Action::Attack { .. }));
-        assert!(bot.until(5 * MINUTE, swings).is_some(), "no fight");
-        assert!(!bot.brain.may_leave(bot.view().tick), "in a swing");
-        bot.relog();
-        let from = bot.view().me.place;
-        let walks = bot.until(MINUTE, |b| b.view().me.place.distance(from).unwrap() > 3.0);
-        assert!(walks.is_some(), "it cannot walk after relog {round}");
+    let inside = Action::Walk {
+        x: 7030.54,
+        z: 3726.70,
+    };
+    // the brain saw it walk in, or knows nothing of how it came there
+    for (i, knows) in [(0, true), (1, false)] {
+        let mut bot = Bot::new(&server, &shared, i, Personality::Casual);
+        bot.raise(6);
+        bot.line("/ud");
+        bot.line("/teleport 1 7025 3729");
+        bot.body.act(&Actions::one(inside));
+        for _ in 0..6 * SECOND {
+            server.step(1).unwrap();
+            bot.body.step();
+            let view = bot.body.view().unwrap();
+            if knows {
+                let _ = bot.brain.step(view);
+            }
+            bot.body.act(&Actions::none());
+        }
+        let (at, y) = (bot.view().me.place, bot.view().me.y);
+        assert!(at.distance(spot(7030.54, 3726.70)).unwrap() < 1.0, "{at:?}");
+        let closed = shared.grounds.list().iter().filter(|g| g.level <= 14);
+        for g in closed.take(3) {
+            let way = shared.maps.route(at, y, g.entry);
+            assert_eq!(way, Err(NoRoute::Closed), "no pocket any more");
+        }
+        let out = bot.until(MINUTE, |b| b.view().me.place.distance(at).unwrap() > 15.0);
+        bot.report(if knows { "saw the way in" } else { "put there" });
+        assert!(out.is_some(), "it never got out");
+        // one of the first directions leads out, not a drift of many small steps
+        let walks = bot.stuck(StuckKind::Pocket);
+        assert!((1..=8).contains(&walks), "{walks} walks out of it counted");
+        bot.body.leave();
+        settle(&server, &mut bot.body);
+    }
+}
+
+/// A fight that something else ended (here: rest) is over: the next one with the same monster has its own time.
+#[test]
+fn a_second_fight_with_a_monster_is_a_new_one() {
+    let Some(server) = start() else { return };
+    let shared = shared(&server);
+    let bot = field(&server, &shared, Personality::Casual);
+    let mut view = bot.view().clone();
+    view.items.clear();
+    view.me.bag.clear();
+    view.monsters = vec![beside(&view, 1, level_1(&shared), None)];
+    let mut brain = Hunter::new(Arc::clone(&shared), &bot.who, bot.character.1);
+    let goes = |all: &[(u64, Action)]| all.iter().any(|(_, a)| matches!(a, Action::Follow { .. }));
+    // half of the time it takes to give up, then it is hurt and rests longer than all of it
+    assert!(goes(&shown(&bot, &mut brain, 75, &view)));
+    view.tick += 75;
+    let mut hurt = view.clone();
+    hurt.me.hp.now = hurt.me.hp.max / 5;
+    shown(&bot, &mut brain, 300, &hurt);
+    assert_eq!(brain.doing(), "rest");
+    assert!(brain.target().is_none());
+    // the same monster again
+    view.tick += 300;
+    assert!(goes(&shown(&bot, &mut brain, 100, &view)), "left alone");
+    assert_eq!(brain.tally().stuck.get(&StuckKind::Fight), None);
+}
+
+/// A monster that the bot gave up on and that hits it all the same: it eats from its last food, and fights back.
+#[test]
+fn a_monster_it_left_is_fought_when_it_hits() {
+    let Some(server) = start() else { return };
+    let shared = shared(&server);
+    let mut bot = field(&server, &shared, Personality::Casual);
+    bot.line("/ci II_CHR_FOO_COO_REMANTIS 8");
+    let mut view = bot.view().clone();
+    view.items.clear();
+    view.me.bag.retain(|b| b.count == 8 && !b.worn);
+    view.me.bag[0].count = 1;
+    let eat = Action::UseItem {
+        storage_id: view.me.bag[0].storage_id,
+    };
+    view.me.hp = Gauge {
+        now: 1000,
+        max: 1000,
+    };
+    view.monsters = vec![beside(&view, 1, level_1(&shared), None)];
+    let mut brain = Hunter::new(Arc::clone(&shared), &bot.who, bot.character.1);
+    // no answer from the body: it gives the monster up
+    shown(&bot, &mut brain, 200, &view);
+    assert_eq!(brain.tally().stuck.get(&StuckKind::Fight), Some(&1));
+    view.tick += 200;
+    view.monsters[0].fighting = Some(view.me.id);
+    // near by, but it does nothing: still left alone
+    let idle = shown(&bot, &mut brain, 30, &view);
+    let fights =
+        |all: &[(u64, Action)]| all.iter().any(|(_, a)| matches!(a, Action::Follow { .. }));
+    assert!(!fights(&idle), "it was left alone");
+    view.tick += 30;
+    // it hits, once from beside it, once from further away than it goes for one it left
+    view.me.hp.now = 300;
+    let mut far = view.clone();
+    far.monsters[0].place.x += 9.0;
+    let all = shown(&bot, &mut brain, 30, &far);
+    assert!(all.iter().any(|(_, a)| *a == eat), "it saves its food");
+    assert!(!fights(&all));
+    view.tick += 30;
+    view.me.hp.now = 250;
+    assert!(
+        fights(&shown(&bot, &mut brain, 40, &view)),
+        "it lets itself be hit"
+    );
+}
+
+/// [`start`] with another seed for the server's random numbers, and with the EXP stop.
+fn start_seeded(seed: u64) -> Option<TestServer> {
+    let resource = ours_testkit::needs_resource_vs19()?;
+    let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
+    let options = TestServerOptions {
+        resource: Some(resource),
+        seed,
+        ..Default::default()
+    };
+    let options = options
+        .with("paths.npc_scripts_dir", npc)
+        .with("features.exp_stop", true);
+    Some(TestServer::start(options).unwrap())
+}
+
+/// Eight bots of the roster on one server for a long time, by hand: `OURS_SEED`, `OURS_FIRST` (the first bot's index),
+/// `OURS_MINUTES`. Prints what stopped them.
+#[test]
+#[ignore = "takes minutes: run by hand"]
+fn long_run() {
+    let number = |name: &str, or: u64| std::env::var(name).map_or(or, |v| v.parse().unwrap());
+    let first = u32::try_from(number("OURS_FIRST", 30)).unwrap();
+    let Some(server) = start_seeded(number("OURS_SEED", 202)) else {
+        return;
+    };
+    let shared = shared(&server);
+    let mut bots: Vec<Bot<'_>> = (first..first + 8)
+        .map(|i| {
+            let index = BotIndex(i);
+            let mut bot = Bot::new(&server, &shared, i, names::personality(index));
+            let level = levels::start_level(index);
+            if level > 1 {
+                bot.raise(level);
+            }
+            bot
+        })
+        .collect();
+    for _ in 0..u32::try_from(number("OURS_MINUTES", 40)).unwrap() * MINUTE {
+        server.step(1).unwrap();
+        for b in &mut bots {
+            b.think();
+        }
+    }
+    for b in &bots {
+        b.report(&format!("{} {:?}", b.who.index.0, b.who.personality));
     }
 }
