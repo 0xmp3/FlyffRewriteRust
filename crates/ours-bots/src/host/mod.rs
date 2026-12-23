@@ -361,9 +361,8 @@ impl Cell {
         };
         let (at, job) = match self.seen {
             Some(s) => (s.at, s.job),
-            // not looked at since the server's start. Up to that level it may still be a Vagrant
-            None if level <= FIRST_JOB_LEVEL => (Progress { level, exp: 0 }, JOB_VAGRANT),
-            None => (Progress { level, exp: 0 }, self.bot.start.job),
+            // not looked at since the server's start
+            None => (Progress { level, exp: 0 }, self.bot.job),
         };
         let top = bands::job_top(job);
         let stop = self.ceiling.map_or(top, |c| c.min(top));
@@ -795,8 +794,8 @@ struct Director {
     rules: Rules,
     /// Levels from a bot's home level to its ceiling; 0: no ceiling.
     band: u32,
-    /// Remove all bot characters first, unless that was done already.
-    reset: bool,
+    /// Remove all bot characters first, unless that was done already ([`Config::reset`]).
+    reset: Option<bool>,
     brains: Brains,
     alone: Alone,
     stop: Arc<AtomicBool>,
@@ -1621,6 +1620,41 @@ mod tests {
             ..raised
         };
         assert_eq!(gift.next(&start, HOME, &changed, 13), line("/gg 40000"));
+    }
+
+    /// A bot at its home level, last seen before the server's start.
+    fn unseen(level: u32, job: u32) -> Cell {
+        let bot = Bot {
+            job,
+            level,
+            ..run::tests::bot(1)
+        };
+        Cell {
+            away: Some(1000),
+            ceiling: Some(level + 3),
+            ..Cell::new(bot)
+        }
+    }
+
+    #[test]
+    fn at_level_15_only_a_vagrant_gains_nothing_while_it_is_away() {
+        let away = bands::tests::flat(3600.0, 10_000);
+        let hour = 3600 * flyff_common::Tick::PER_SECOND;
+        let gain = |level, job| unseen(level, job).grown(&away, 1000 + hour).1;
+        assert_eq!(gain(15, JOB_ASSIST), 3600);
+        assert_eq!(gain(15, JOB_VAGRANT), 0);
+        assert_eq!(gain(14, JOB_VAGRANT), 3600);
+    }
+
+    #[test]
+    fn a_bot_is_away_from_its_logout_on_and_for_two_hours_at_most() {
+        let away = bands::tests::flat(3600.0, 100_000);
+        let hour = 3600 * flyff_common::Tick::PER_SECOND;
+        let cell = unseen(9, JOB_VAGRANT);
+        let gain = |hours: u64| cell.grown(&away, 1000 + hours * hour).1;
+        assert_eq!([0, 1, 2, 3, 50].map(gain), [0, 3600, 7200, 7200, 7200]);
+        let never_out = Cell { away: None, ..cell };
+        assert_eq!(never_out.grown(&away, 50 * hour).1, 0);
     }
 
     /// The field around [`HOME`].

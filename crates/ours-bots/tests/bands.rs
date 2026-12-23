@@ -1,8 +1,8 @@
 //! Home grounds on VS19's data, and the reset (#181). The band and the time away are tested beside the code
 //! (`src/roster/bands.rs`), a login at home and the ceiling after a relog in `host.rs`.
 //!
-//! Not covered: a home that a real player hunts on too (its bots see that when they are there), a reset that the game
-//! refuses for one bot (a guild master at war), a server killed in the middle of a reset (only the note it leaves).
+//! Not covered: a home that a real player hunts on too (its bots see that when they are there), a server killed in the
+//! middle of a reset (only the note it leaves).
 
 #![allow(clippy::unwrap_used, clippy::print_stderr)]
 
@@ -18,8 +18,10 @@ use flyff_game::GameInput;
 use flyff_game::input::CreateCharacterRequest;
 use flyff_rules::names::NameLimits;
 use ours_actor::{Actor, Host};
+use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::Habits;
-use ours_bots::roster::bands::{Away, HOME_LEVELS, Homes, Progress, Spot, ground_at};
+use ours_bots::roster::accounts::Removed;
+use ours_bots::roster::bands::{Away, HOME_LEVELS, Home, Homes, Progress, Spot, ground_at};
 use ours_bots::roster::levels::level_within;
 use ours_bots::roster::store::{self, Reset};
 use ours_bots::roster::{Roster, Wanted, accounts, names, reset};
@@ -252,19 +254,19 @@ fn a_reset_removes_the_bots_once_and_nobody_else() {
 
     let first = open(&s, 3);
     // not asked for: nothing happens, and nothing is written
-    reset(&s, &home, false).unwrap();
+    reset(&s, &home, Some(false)).unwrap();
     assert!(!home.join(store::RESET_FILE).exists());
     assert_eq!(open(&s, 3), first);
 
     // one that cannot be written down is not done: it would be done again at every start
     let block = home.join("playerbots.reset.tmp");
     std::fs::create_dir(&block).unwrap();
-    reset(&s, &home, true).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
     assert_eq!(open(&s, 3), first, "removed, and nothing says so");
     std::fs::remove_dir(&block).unwrap();
 
     // asked for: all are new, also bot 2, which is more than there are to be now
-    reset(&s, &home, true).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
     assert!(!home.join(store::FILE).exists());
     let second = open(&s, 2);
     assert!(second.iter().all(|c| !first.contains(c)), "{second:?}");
@@ -274,26 +276,85 @@ fn a_reset_removes_the_bots_once_and_nobody_else() {
     assert_eq!(real(), before, "a player's character");
 
     // it stays in the settings: once is enough, also when the bots' file is lost
-    reset(&s, &home, true).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
     assert_eq!(open(&s, 3), second);
     std::fs::remove_file(home.join(store::FILE)).unwrap();
-    reset(&s, &home, true).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
     assert_eq!(open(&s, 3), second, "removed again");
 
-    // taken back, and asked for again
-    reset(&s, &home, false).unwrap();
+    // a mistyped value takes nothing back: who corrects it does not lose the bots
+    assert_eq!(reset(&s, &home, None), Ok(None));
+    assert_eq!(Reset::read(&home), Reset::Done);
+    assert_eq!(reset(&s, &home, Some(true)), Ok(None));
     assert_eq!(open(&s, 3), second);
-    reset(&s, &home, true).unwrap();
+
+    // taken back, and asked for again
+    reset(&s, &home, Some(false)).unwrap();
+    assert_eq!(open(&s, 3), second);
+    reset(&s, &home, Some(true)).unwrap();
     let third = open(&s, 3);
     assert!(third.iter().all(|c| !second.contains(c)), "{third:?}");
 
     // cut short: it goes on at the next start
     Reset::Begun.write(&home).unwrap();
-    reset(&s, &home, true).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
     assert_eq!(Reset::read(&home), Reset::Done);
     assert!(open(&s, 3).iter().all(|c| !third.contains(c)));
     assert_eq!(real(), before, "a player's character");
     // nor is anybody but the bots looked at
-    assert_eq!(accounts::delete_characters(&s), Ok(3));
+    let all = Removed {
+        removed: 3,
+        stayed: vec![],
+    };
+    assert_eq!(accounts::delete_characters(&s), Ok(all));
     assert_eq!(real(), before, "a player's character");
+}
+
+/// The game deletes nobody who is online. The host never resets then, but it is one way to be refused.
+#[test]
+fn a_bot_that_the_game_does_not_delete_stays_as_it_is() {
+    let Some(s) = common::start() else { return };
+    let home = s.home().to_owned();
+    let mut r = Roster::open(&s, NameLimits::default(), &home, &Wanted::new(3));
+    let bots = r.bots().to_vec();
+    let place = bots[1].place;
+    assert!(r.remember(BotIndex(1), place, 7));
+    let level = 6;
+    let lives = Home {
+        level,
+        ground: None,
+    };
+    r.set_home(BotIndex(1), lives);
+    r.save().unwrap();
+    drop(r);
+    let known = |i| store::Store::open(&home).get(BotIndex(i)).copied();
+    let before = known(1).unwrap();
+
+    let mut body = Body::join(Parts::of(&s, None), bots[1].account, bots[1].character);
+    for _ in 0..3000 {
+        if body.step() == Stage::InWorld {
+            break;
+        }
+        s.step(1).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(body.stage(), Stage::InWorld);
+    let done = reset(&s, &home, Some(true)).unwrap().unwrap();
+    let expected = Removed {
+        removed: 2,
+        stayed: vec![bots[1].character],
+    };
+    assert_eq!(done, expected);
+    assert_eq!(
+        done.to_string(),
+        "2 bot characters were removed, 1 could not be removed and stay as they are"
+    );
+    // what is known of it is kept, and nothing of the others
+    assert_eq!([known(0), known(1), known(2)], [None, Some(before), None]);
+    let now = open(&s, 3);
+    assert_eq!(now[1], bots[1].character);
+    assert!(now[0] != bots[0].character && now[2] != bots[2].character);
+    // once is once: it is not tried again at the next start, which would hit the new ones too
+    assert_eq!(reset(&s, &home, Some(true)), Ok(None));
+    assert_eq!(open(&s, 3), now);
 }

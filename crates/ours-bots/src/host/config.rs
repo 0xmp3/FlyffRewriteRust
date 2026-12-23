@@ -40,7 +40,9 @@ pub const MAX_SHARE: u32 = 100;
 /// # For all bots:
 /// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
 /// reset = false         # true: remove all bot characters at the next start and make new ones, once. It may stay true:
-///                       # nothing more is removed. For another reset start the server once with false, then with true
+///                       # nothing more is removed. For another reset start the server once with false, then with true.
+///                       # (That it was done is noted in the home's playerbots.reset. Where that file is lost, or the home
+///                       # is copied without it, a true that is still here removes all bots once more)
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -56,8 +58,10 @@ pub struct Config {
     pub level_spread: u32,
     /// A bot gains no EXP from this many levels above its home level on; 0: no limit.
     pub level_band: u32,
-    /// Remove all bot characters at the start, unless that was done already ([`crate::roster::reset`]).
-    pub reset: bool,
+    /// Remove all bot characters at the start, unless that was done already ([`crate::roster::reset`]). `None`: the setting
+    /// is neither true nor false. That removes nothing, and does not take back a reset either: else correcting a mistyped
+    /// `true` would remove all bots a second time.
+    pub reset: Option<bool>,
     /// How many bots there are of each class; never all 0.
     pub shares: Shares,
 }
@@ -71,7 +75,7 @@ impl Default for Config {
             logout_after_s: 60,
             level_spread: 14, // as the first version's bots (`roster::levels::TOP_LEVEL`)
             level_band: 3,
-            reset: false,
+            reset: Some(false),
             shares: Shares::default(),
         }
     }
@@ -146,9 +150,9 @@ impl Config {
             }
         }
         if let Some(v) = section.get("reset") {
-            match v.as_bool() {
-                Some(reset) => c.reset = reset,
-                None => wrong("reset", v, "true or false", c.reset.to_string()),
+            c.reset = v.as_bool();
+            if c.reset.is_none() {
+                wrong("reset", v, "true or false", "neither".to_owned());
             }
         }
         for class in Class::ALL {
@@ -192,7 +196,7 @@ mod tests {
             logout_after_s: 60,
             level_spread: 14,
             level_band: 3,
-            reset: false,
+            reset: Some(false),
             shares: Shares::default(),
         };
         let home = tempfile::tempdir().unwrap();
@@ -222,7 +226,7 @@ mod tests {
             logout_after_s: 5,
             level_spread: 60,
             level_band: 0,
-            reset: true,
+            reset: Some(true),
             shares,
         };
         assert_eq!((c, warnings), (expected, vec![]));
@@ -261,6 +265,8 @@ mod tests {
                 let (c, warnings) = read(&format!("[bots]\non = true\n{key} = {v}\n"));
                 let on = Config {
                     on: true,
+                    // this one is told from a real false
+                    reset: (key != "reset").then_some(false),
                     ..Config::default()
                 };
                 assert_eq!(c, on, "{key} = {v}");

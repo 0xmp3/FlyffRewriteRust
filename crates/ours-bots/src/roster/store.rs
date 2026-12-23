@@ -101,8 +101,16 @@ impl Store {
         std::fs::rename(&tmp, &self.path)
     }
 
-    /// Forgets all bots: the file of `home` is deleted. A missing one is no error.
-    pub fn remove(home: &Path) -> std::io::Result<()> {
+    /// Forgets all bots of the file of `home` but those with these characters. Without any the file is deleted. A missing
+    /// one is no error.
+    pub fn keep_only(home: &Path, characters: &[CharacterId]) -> std::io::Result<()> {
+        if !characters.is_empty() {
+            let mut store = Self::open(home);
+            store.bots.retain(|_, r| characters.contains(&r.character));
+            if !store.bots.is_empty() {
+                return store.save();
+            }
+        }
         delete(&home.join(FILE))
     }
 }

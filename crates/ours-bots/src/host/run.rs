@@ -124,14 +124,14 @@ impl Brain for Hunting {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::roster::levels::Start;
     use crate::types::{BotIndex, Class, Personality, Place};
     use flyff_common::{AccountId, WorldId};
     use std::time::Duration;
 
-    fn bot(i: u32) -> Bot {
+    pub fn bot(i: u32) -> Bot {
         Bot {
             identity: Identity {
                 index: BotIndex(i),
@@ -155,6 +155,7 @@ mod tests {
                 z: 0.0,
             },
             level: 1,
+            job: 0,
         }
     }
 

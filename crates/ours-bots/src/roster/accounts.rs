@@ -220,12 +220,31 @@ fn create_character(
     Err(Trouble::Bot("no name is left for it".to_owned()))
 }
 
+/// What became of the bots' characters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// So many were deleted.
+    pub removed: u32,
+    /// The game did not delete these.
+    pub stayed: Vec<CharacterId>,
+}
+
+impl std::fmt::Display for Removed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bot characters were removed", self.removed)?;
+        match self.stayed.len() {
+            0 => Ok(()),
+            n => write!(f, ", {n} could not be removed and stay as they are"),
+        }
+    }
+}
+
 /// Deletes the characters of all bots, also of those beyond today's number, as a player does in the lobby: their names are
 /// free at once. The accounts stay and get new characters. An account is a bot's only by its mark ([`BOT_ACCOUNT_MARK`]),
-/// whatever its name is. Returns how many were deleted; one that the game does not delete stays, with a warning.
+/// whatever its name is. One that the game does not delete stays, with a warning.
 ///
 /// Blocks like [`find_or_create`].
-pub fn delete_characters(host: &dyn Host) -> Result<u32, Trouble> {
+pub fn delete_characters(host: &dyn Host) -> Result<Removed, Trouble> {
     let filter = AccountListFilter {
         name_substr: Some(ACCOUNT_PREFIX.to_owned()),
         limit: u32::MAX,
@@ -245,7 +264,7 @@ pub fn delete_characters(host: &dyn Host) -> Result<u32, Trouble> {
             Ok(all)
         })
         .map_err(|e| Trouble::Server(format!("looking up the bots' characters: {e}")))?;
-    let mut deleted = 0;
+    let mut done = Removed::default();
     for (account, character, name) in all {
         let ask = |reply| GameInput::DeleteCharacter {
             account,
@@ -253,16 +272,17 @@ pub fn delete_characters(host: &dyn Host) -> Result<u32, Trouble> {
             reply,
         };
         match ask_game(host, ask)? {
-            Ok(()) => deleted += 1,
+            Ok(()) => done.removed += 1,
             Err(CharOpError::ShuttingDown) => {
                 return Err(Trouble::Server("the server is stopping".to_owned()));
             }
             Err(e) => {
                 tracing::warn!(target: "ours::bots", "bot {name} was not removed: {e}");
+                done.stayed.push(character);
             }
         }
     }
-    Ok(deleted)
+    Ok(done)
 }
 
 /// Sends a question to the game thread and waits for its answer.

@@ -15,7 +15,7 @@ pub mod names;
 pub mod store;
 
 use crate::types::{BotIndex, Class, Identity, Place, Shares};
-use accounts::{Found, Trouble};
+use accounts::{Found, Removed, Trouble};
 use bands::Home;
 use flyff_common::{AccountId, CharacterId, WorldId};
 use flyff_data::GameData;
@@ -61,6 +61,8 @@ pub struct Bot {
     pub place: Place,
     /// Its level then.
     pub level: u32,
+    /// The job its character had at the server's start (`JOB_*`).
+    pub job: u32,
 }
 
 /// Which bots there are to be.
@@ -99,9 +101,21 @@ pub struct Roster {
 /// that stays in the settings does nothing at the next starts. A start with `reset = false` in between makes the next `true`
 /// count again. Remembered in [`store::RESET_FILE`]. One that was cut short goes on at the next start.
 ///
-/// Call it before [`Roster::open`], which then makes new characters. It blocks as that does. An error: no bot may be made
-/// now, or the next start would remove it again.
-pub fn reset(host: &dyn Host, home: &Path, asked: bool) -> Result<(), Trouble> {
+/// `asked` is [`crate::host::config::Config::reset`]: `None`, a mistyped setting, does nothing at all.
+///
+/// A bot that the game does not delete stays, and the bots' file keeps what it knows of it. It is not tried again: the
+/// new bots would go too.
+///
+/// Call it before [`Roster::open`], which then makes new characters. It blocks as that does. Returns what was removed;
+/// `None`: nothing had to be. An error: no bot may be made now, or the next start would remove it again.
+pub fn reset(
+    host: &dyn Host,
+    home: &Path,
+    asked: Option<bool>,
+) -> Result<Option<Removed>, Trouble> {
+    let Some(asked) = asked else {
+        return Ok(None);
+    };
     let note = Reset::read(home);
     if !asked {
         if note != Reset::Asked
@@ -113,14 +127,14 @@ pub fn reset(host: &dyn Host, home: &Path, asked: bool) -> Result<(), Trouble> {
                 store::RESET_FILE
             );
         }
-        return Ok(());
+        return Ok(None);
     }
     if note == Reset::Done {
         tracing::info!(
             target: "ours::bots",
             "[bots] reset = true was carried out at an earlier start: nothing is removed. For another reset, start the server once with reset = false"
         );
-        return Ok(());
+        return Ok(None);
     }
     // first of all: what cannot be remembered would be done at every start
     if let Err(e) = Reset::Begun.write(home) {
@@ -129,17 +143,17 @@ pub fn reset(host: &dyn Host, home: &Path, asked: bool) -> Result<(), Trouble> {
             "[bots] reset = true: nothing is removed, as {} cannot be written: {e}",
             store::RESET_FILE
         );
-        return Ok(());
+        return Ok(None);
     }
-    let deleted = accounts::delete_characters(host)?;
+    let done = accounts::delete_characters(host)?;
     let note = |e| Trouble::Bot(format!("the reset cannot be written down: {e}"));
-    Store::remove(home).map_err(note)?;
+    Store::keep_only(home, &done.stayed).map_err(note)?;
     Reset::Done.write(home).map_err(note)?;
     tracing::warn!(
         target: "ours::bots",
-        "[bots] reset = true: {deleted} bot characters were removed, and new ones are made. This was once: set it back to false"
+        "[bots] reset = true: {done}. New ones are made for the rest. This was once: set it back to false"
     );
-    Ok(())
+    Ok(Some(done))
 }
 
 impl Roster {
@@ -348,6 +362,7 @@ impl Met {
             new: last.new,
             place: last.place,
             level: last.level,
+            job: u32::from(entry.job),
         }
     }
 }

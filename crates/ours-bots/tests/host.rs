@@ -656,7 +656,7 @@ fn a_bot_logs_in_at_home_with_its_ceiling_every_time() {
         count: 3,
         active_radius: 0.0,
         level_spread: 15,
-        reset,
+        reset: Some(reset),
         shares,
         ..Config::default()
     };

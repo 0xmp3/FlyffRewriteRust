@@ -280,8 +280,16 @@ impl Away {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The same EXP an hour and for each level, up to level 60.
+    pub fn flat(an_hour: f64, need: i64) -> Away {
+        Away {
+            an_hour: vec![an_hour; 61],
+            need: vec![need; 61],
+        }
+    }
 
     #[test]
     fn a_home_level_is_where_the_bot_started() {
