@@ -12,9 +12,10 @@
 use crate::common::start;
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
-    IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SWD, IK3_TOWNBLINKWING,
+    IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SUIT, IK3_SWD,
+    IK3_TOWNBLINKWING,
 };
-use flyff_common::defs::job::JOB_VAGRANT;
+use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
 use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
@@ -309,6 +310,14 @@ fn it_wears_what_is_better_and_fits() {
     let hers = suits.iter().find(|p| p.item_sex == 1).unwrap();
     bot.add(hers.id, 1);
     assert_eq!(bot.who().to_wear(&[]), None, "a woman's");
+    // of another job
+    let acrobats = kit.stock().iter().filter_map(|i| kit.data.item(*i));
+    let mut acrobats = acrobats.filter(|p| {
+        let suit = p.item_kind3 == IK3_SUIT && p.item_sex == 0;
+        suit && p.item_job == JOB_ACROBAT && p.limit_level1 == 24
+    });
+    bot.add(acrobats.next().unwrap().id, 1);
+    assert_eq!(bot.who().to_wear(&[]), None, "an Acrobat's");
     // the better one, and after a no the next best
     let (good, best) = (find(kind, 22), find(kind, 27));
     let (a, b) = (bot.add(good, 1), bot.add(best, 1));
@@ -431,6 +440,12 @@ fn a_trip_is_due_when_something_runs_out() {
         let all: Vec<u32> = kit.stock().to_vec();
         assert_eq!(bot.who().due(kit.stock(), &all), None);
     }
+    // penya for one meal only: it would be back at once
+    let mut bot = ranger();
+    bot.take(kit.id("II_GEN_FOO_INS_STARCANDY"));
+    bot.me.gold = 300;
+    assert_eq!(bot.buys(Want::Heals, 300).unwrap().count, 1);
+    assert_eq!(bot.due(), None);
     // sweets are no heal for somebody with 1,000 HP
     let mut bot = ranger();
     bot.take(kit.id("II_GEN_FOO_INS_STARCANDY"));
@@ -975,17 +990,21 @@ fn it_goes_to_town_and_comes_back_with_room_and_food() {
 fn it_is_never_away_for_long() {
     let Some(server) = start() else { return };
     let kit = Kit::new(&server);
-    let fails: [fn(&Action) -> bool; 3] = [
-        |_| false,
-        |a| matches!(a, Action::Sell { .. } | Action::Buy { .. }),
-        |a| matches!(a, Action::Buy { .. }),
+    // the body gives a trade up after 45 ticks; and if it ever did not
+    let slow: [(u64, fn(&Action) -> bool); 4] = [
+        (45, |_| false),
+        (45, |a| {
+            matches!(a, Action::Sell { .. } | Action::Buy { .. })
+        }),
+        (45, |a| matches!(a, Action::Buy { .. })),
+        (400, |_| false),
     ];
-    for fails in fails {
+    for (trade, fails) in slow {
         for index in 0..4 {
             let mut bot = needy(&kit);
             bot.index = BotIndex(index);
             let mut t = Town::new(&kit, bot, Grounds::default());
-            (t.trade, t.fails) = (45, fails);
+            (t.trade, t.fails) = (trade, fails);
             t.until(true, 31 * SECOND);
             let mut away = 0;
             while t.on_trip() {

@@ -200,9 +200,9 @@ impl<'a> Who<'a> {
     /// What it has for `slot` is missing or [`BEHIND`]: the server gives it a piece, and it buys none.
     pub fn is_behind(&self, slot: Slot) -> bool {
         self.wants(slot)
-            && self.has(slot).is_none_or(|(_, p)| {
-                slot != Slot::Spare && p.limit_level1 + BEHIND <= self.me.level
-            })
+            && self
+                .has(slot)
+                .is_none_or(|(_, p)| p.limit_level1 + BEHIND <= self.me.level)
     }
 
     /// The pieces the server gives it, out of all that the shops sell.
