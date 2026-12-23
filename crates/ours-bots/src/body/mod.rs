@@ -31,6 +31,7 @@ use flyff_game::admin::{AdminConnId, AdminQuery, AdminQueryResult, AdminViewOp};
 use flyff_game::input::AdminOutput;
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
+use flyff_sim::anim::motion_table::MotionTable;
 use flyff_sim::bounds::ModelBounds;
 use join::Login;
 use ours_actor::Host;
@@ -56,6 +57,9 @@ pub struct Parts {
     /// How big the monsters are (`ServerDerived::bounds`): how near one has to go to reach them. Without it all are
     /// taken to be as big as a player.
     pub bounds: Option<Arc<ModelBounds>>,
+    /// How long the animations are (`ServerDerived::motions`): when a cast is over. Without it each cast is taken to be as
+    /// long as the longest ([`Parts::with_motions`]).
+    pub motions: Option<Arc<MotionTable>>,
 }
 
 impl Parts {
@@ -67,7 +71,15 @@ impl Parts {
             data: host.data(),
             telemetry: host.telemetry(),
             bounds,
+            motions: None,
         }
+    }
+
+    /// With the server's motion table.
+    #[must_use]
+    pub fn with_motions(mut self, motions: Option<Arc<MotionTable>>) -> Self {
+        self.motions = motions;
+        self
     }
 
     /// The last tick started.
@@ -267,7 +279,7 @@ impl Body {
         };
         let mut eyes = Eyes::new(
             Arc::clone(&self.parts.data),
-            self.parts.bounds.clone(),
+            (self.parts.bounds.clone(), self.parts.motions.clone()),
             world,
             tick,
             id,

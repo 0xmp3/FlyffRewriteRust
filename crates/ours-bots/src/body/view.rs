@@ -8,25 +8,39 @@
 //! **Where the bot itself is.** Nobody tells a walking player its own position: a real client knows because it does the
 //! walking. The body asks instead ([`Fix`]: upstream's read-only `InspectObject`, sent by [`super::Body`]), which also
 //! brings the maxima of HP, MP and FP, told by no message either.
+//!
+//! **What the server does not tell** and is worked out here: that a hit made the bot stand up, when it has got up by
+//! itself, and when a cast is over ([`CastClock`]).
 
 use crate::types::{
-    BagItem, Gauge, GroundItem, Me, Monster, Place, Player, Stats, View as BotView,
+    BagItem, Buff, BuffKind, Gauge, GroundItem, Me, Monster, Npc, Place, Player, Skill, Stats,
+    View as BotView,
 };
+use flyff_common::defs::attribute::KT_MAGIC;
 use flyff_common::defs::attribute::{DST_FP, DST_GOLD, DST_HP, DST_MP, DST_SPEED};
-use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_common::defs::neuz::{AII_EGG, AII_HUMAN, AII_MONSTER, AII_MOVER, AII_NONE, AII_PET};
+use flyff_common::defs::neuz::{
+    AII_EGG, AII_HUMAN, AII_MONSTER, AII_MOVER, AII_NONE, AII_PET, PARTS_LWEAPON, PARTS_RWEAPON,
+};
+use flyff_common::defs::skill::SI_BLD_DOUBLESW_SILENTSTRIKE;
 use flyff_common::math::Vec3;
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
+use flyff_data::props::item::ItemProp;
 use flyff_game::admin::events::EntityDetail;
 use flyff_proto::pb;
 use flyff_proto::pb::server_msg::Msg;
-use flyff_rules::consts::{EXPUP_STOP_MODE, MAX_HUMAN_PARTS, NULL_CHGPARAM};
+use flyff_rules::combat::AtkFlags;
+use flyff_rules::consts::job::{JTYPE_HERO, JTYPE_MASTER};
+use flyff_rules::consts::{EXPUP_STOP_MODE, MAX_HUMAN_PARTS, NULL_CHGPARAM, NULL_ID};
+use flyff_sim::anim::motion_table::{ModelKey, MotionTable};
 use flyff_sim::bounds::{ModelBounds, radius};
 use flyff_sim::mover::SimMoverParams;
-use flyff_sim::num::angle_to_vector_xz;
+use flyff_sim::num::{angle_to_vector_xz, trunc3};
 use flyff_sim::types::defs::OT_MOVER;
-use flyff_sim::types::{MoverKind, OBJSTA_ATK_ALL, OBJSTA_FMOVE, OBJSTA_MOVE_ALL, OBJSTAF_WALK};
+use flyff_sim::types::{
+    MoverKind, OBJMSG_SITDOWN, OBJMSG_STANDUP, OBJSTA_ATK_ALL, OBJSTA_FMOVE, OBJSTA_MOVE_ALL,
+    OBJSTAF_SIT, OBJSTAF_WALK,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -47,10 +61,80 @@ const SWINGS_ON: u64 = 8;
 const KEYFRAME_FRAMES: u64 = 60;
 /// Moving less than this between two fixes is standing still, metres.
 const STILL_M: f32 = 0.01;
+const TICKS_A_SECOND: u64 = 15;
+/// The server's number for a cash item with a fixed end; its level is the seconds left.
+const BUFF_ITEM2: u32 = 3;
 /// `UpdateItem.param` for a count.
 const UI_NUM: i32 = 0;
 /// The same when the item has a cooldown, which begins with it: every meal is told so.
 const UI_COOLTIME: i32 = 8;
+
+/// Ticks a player takes to get up: its animation (`MTI_GETUP`) is 19 long for a man and 23 for a woman, and the server
+/// tells only its start.
+const GETUP_TICKS: u64 = 24;
+/// The longest animations of the skills of the first and second jobs, in frames: a melee skill, and the beginning and
+/// the end of a spell. For a body without the motion table ([`super::Parts::with_motions`]).
+const MELEE_SKILL_FRAMES: f32 = 136.0;
+const SPELL_FRAMES: (f32, f32) = (52.0, 80.0);
+
+/// When a cast that has begun is over. The server plays the skill's animation and lets the bot do nothing else
+/// meanwhile, and does not say when it is through (`process_melee_skill`, `process_casting` and `process_magic_skill` in
+/// `flyff_sim::act::state_ground`). A swing or shot that is asked for too early is lost: it goes into a queue, and the
+/// end of a skill does not start what is in there.
+pub(super) struct CastClock<'a> {
+    pub data: &'a GameData,
+    pub motions: Option<&'a MotionTable>,
+    /// Which animations: a man's or a woman's.
+    pub model: u32,
+}
+
+impl CastClock<'_> {
+    /// The frames until the animation `mti` has gone through `part` of itself, at `speed`.
+    fn frames(&self, mti: u32, part: f32, speed: f32) -> Option<f32> {
+        let motions = self.motions?;
+        let model = ModelKey {
+            ot: OT_MOVER,
+            index: self.model,
+        };
+        let clip = motions.clip(motions.resolve(model, mti)?)?;
+        let step = trunc3(clip.per_slerp_raw) * speed;
+        (step > 0.0).then(|| (clip.frames as f32 * part / step).ceil())
+    }
+
+    /// The first tick in which the bot is free again. `ticks`: the casting time.
+    pub fn over(&self, c: &pb::UseSkillNtf) -> u64 {
+        let prop = self.data.skill(c.skill_id);
+        let motion = prop.map_or(NULL_ID, |p| p.use_motion);
+        let speed = if c.ani_speed > 0.0 { c.ani_speed } else { 1.0 };
+        let frames = if prop.is_some_and(|p| p.skill_type == KT_MAGIC) {
+            let cast = c.casting_time.max(0) as f32 * FRAMES_PER_TICK as f32;
+            let (first, last) = SPELL_FRAMES;
+            // without a casting time only the last of the three animations is played
+            let begin = if cast > 0.0 {
+                self.frames(motion, 1.0, speed)
+                    .unwrap_or(first / speed)
+                    .max(cast)
+            } else {
+                0.0
+            };
+            begin
+                + self
+                    .frames(motion.wrapping_add(2), 1.0, speed)
+                    .unwrap_or(last / speed)
+        } else {
+            // the server ends a melee skill at 65 % of its animation, all but this one
+            let part = if c.skill_id == SI_BLD_DOUBLESW_SILENTSTRIKE {
+                1.0
+            } else {
+                0.65
+            };
+            self.frames(motion, part, speed)
+                .unwrap_or(MELEE_SKILL_FRAMES / speed)
+        };
+        // a frame or two go by between the animations
+        c.server_frame.div_ceil(FRAMES_PER_TICK) + (frames as u64 + 2).div_ceil(FRAMES_PER_TICK)
+    }
+}
 
 /// Where a mover is going.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -245,14 +329,24 @@ pub(super) struct Fix {
 /// What happened, for the pending actions ([`super::act`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Note {
-    /// The bot's hit (or miss) on this object was resolved.
+    /// The bot's swing at this object hit or missed. Not its shots, skills and what a poison does later.
     Hit(u32),
+    /// The bot's arrow or its wand's bolt flies at this object. Not the shots of its skills.
+    Shot(u32),
+    /// A skill of the bot began; it is busy until this tick.
+    Cast(u64),
+    /// The server refused the skill (why, a text says, if anything).
+    NoCast,
+    /// The bot begins to sit down or stand up (`OBJMSG_SITDOWN`, `OBJMSG_STANDUP`), or may not (0).
+    Motion(u32),
+    /// The window of this shopkeeper is open ([`Eyes::ware`]).
+    Shop(u32),
     /// This object died.
     Died(u32),
     /// This object is out of sight or no more.
     Gone(u32),
-    /// The bot got this item (`ItemProp` id).
-    Got(u32),
+    /// The bot got so many of this item (`ItemProp` id).
+    Got(u32, u32),
     /// Its penya changed.
     Gold,
     /// This stack of the bag was used, worn or taken off.
@@ -267,13 +361,33 @@ pub(super) enum Note {
     Text(u32),
 }
 
+/// An entry of an open shop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Ware {
+    pub tab: i32,
+    pub obj_id: u32,
+    pub item: u32,
+    /// The server sells no more than this at once.
+    pub stack: u32,
+}
+
 /// The folded messages of one stay in the world.
 pub(super) struct Eyes {
     data: Arc<GameData>,
     bounds: Option<Arc<ModelBounds>>,
     movers: BTreeMap<u32, Mover>,
+    npcs: BTreeMap<u32, Npc>,
     items: BTreeMap<u32, GroundItem>,
     bag: BTreeMap<u32, BagItem>,
+    /// The 45 skill slots as the server has them; `NULL_ID`: an empty one. Requests name the slot.
+    slots: Vec<Skill>,
+    /// On its way up from its seat, standing at this tick.
+    up_at: Option<u64>,
+    /// What the last shop that opened sells.
+    wares: Vec<Ware>,
+    motions: Option<Arc<MotionTable>>,
+    /// The bot's model (`MoverProp` id).
+    model: u32,
     /// The bot's body radius.
     pub radius: f32,
     /// The newest known position of the bot.
@@ -292,7 +406,7 @@ impl Eyes {
     /// Starts from the bot's own spawn; `None` when the message is not complete.
     pub fn new(
         data: Arc<GameData>,
-        bounds: Option<Arc<ModelBounds>>,
+        (bounds, motions): (Option<Arc<ModelBounds>>, Option<Arc<MotionTable>>),
         world: WorldId,
         tick: u64,
         id: u32,
@@ -306,6 +420,12 @@ impl Eyes {
             data,
             bounds,
             movers: BTreeMap::new(),
+            npcs: BTreeMap::new(),
+            slots: slots_of(&own.job_skills),
+            up_at: None,
+            wares: Vec::new(),
+            motions,
+            model: obj.index,
             items: BTreeMap::new(),
             bag: bag_of(own.inventory.as_ref()),
             radius: player_radius(obj.scale_x100),
@@ -320,16 +440,15 @@ impl Eyes {
                     place: place(world, pos),
                     y: pos.y,
                     dead: mover.hp <= 0,
-                    sitting: false, // (#178)
+                    sitting: mover.state_flag & OBJSTAF_SIT != 0,
                     hp: gauge(mover.hp),
                     mp: gauge(own.mp),
                     fp: gauge(own.fp),
                     level: public.level,
-                    // not filled yet, as `sitting`, `npcs` and `BagItem::part`: the next piece does that (#178)
-                    job: JOB_VAGRANT,
+                    job: public.job,
                     skills: Vec::new(),
-                    skill_points: 0,
-                    buffs: Vec::new(),
+                    skill_points: count(own.skill_point),
+                    buffs: spawn.buffs.iter().map(|b| buff_of(tick, b)).collect(),
                     exp: own.exp,
                     exp_stopped: public.mode & EXPUP_STOP_MODE != 0,
                     stats: Stats {
@@ -343,7 +462,7 @@ impl Eyes {
                     bag: Vec::new(),
                 },
                 monsters: Vec::new(),
-                npcs: Vec::new(), // (#178)
+                npcs: Vec::new(),
                 players: Vec::new(),
                 items: Vec::new(),
                 pending: Vec::new(),
@@ -351,6 +470,7 @@ impl Eyes {
             },
         };
         eyes.show_bag();
+        eyes.show_skills();
         Some(eyes)
     }
 
@@ -382,6 +502,46 @@ impl Eyes {
         self.movers
             .get(&id.0)
             .is_some_and(|m| matches!(m.kind, Kind::Monster { .. }))
+    }
+
+    /// The shopkeeper or other townsperson `id`, in sight.
+    pub fn npc(&self, id: ObjId) -> Option<&Npc> {
+        self.npcs.get(&id.0)
+    }
+
+    /// The loaded data.
+    pub fn data(&self) -> &GameData {
+        &self.data
+    }
+
+    /// It sits and stays seated: it is not on its way up.
+    pub fn seated(&self) -> bool {
+        self.view.me.sitting && self.up_at.is_none()
+    }
+
+    /// The slot of a skill of the bot, and its level.
+    pub fn slot(&self, skill: u32) -> Option<(usize, u32)> {
+        self.slots
+            .iter()
+            .position(|s| s.skill == skill && skill != NULL_ID)
+            .and_then(|i| self.slots.get(i).map(|s| (i, s.level)))
+    }
+
+    /// All 45 slots with `skill` at `level`: what the server wants to be told when skill points are spent.
+    pub fn slots_with(&self, skill: u32, level: u32) -> Vec<pb::Skill> {
+        let raised = |s: &Skill| if s.skill == skill { level } else { s.level };
+        self.slots
+            .iter()
+            .map(|s| pb::Skill {
+                skill_id: s.skill,
+                level: raised(s),
+            })
+            .collect()
+    }
+
+    /// The entry of the shop that opened last which sells `item`.
+    pub fn ware(&self, item: u32) -> Option<Ware> {
+        self.wares.iter().find(|w| w.item == item).copied()
     }
 
     /// The item on the ground `id`.
@@ -442,15 +602,18 @@ impl Eyes {
             }
             Msg::DelObj(_) => {
                 self.forget(id);
+                self.npcs.remove(&id);
                 self.items.remove(&id);
                 self.notes.push(Note::Gone(id));
             }
             // another world (its `SpawnSelf` follows): nothing seen so far is there
             Msg::Replace(r) => {
-                for id in self.movers.keys().chain(self.items.keys()) {
+                let seen = self.movers.keys().chain(self.npcs.keys());
+                for id in seen.chain(self.items.keys()) {
                     self.notes.push(Note::Gone(*id));
                 }
                 self.movers.clear();
+                self.npcs.clear();
                 self.items.clear();
                 self.put(tick, WorldId(r.world_id), r.pos.map_or(self.fix.pos, vec3));
             }
@@ -463,6 +626,7 @@ impl Eyes {
             Msg::MoverDeath(_) => {
                 self.notes.push(Note::Died(id));
                 if mine {
+                    self.stands();
                     self.view.me.dead = true;
                     self.view.me.hp.now = 0;
                 } else if self.is_monster(ObjId(id)) {
@@ -483,6 +647,7 @@ impl Eyes {
             Msg::SetExperience(x) if mine => {
                 self.view.me.exp = x.exp;
                 self.view.me.level = x.level;
+                self.view.me.skill_points = count(x.skill_point);
             }
             Msg::SetLevel(l) => {
                 if let Some(Mover {
@@ -509,6 +674,69 @@ impl Eyes {
             Msg::ModifyMode(m) if mine => {
                 self.view.me.exp_stopped = m.mode & EXPUP_STOP_MODE != 0;
             }
+            Msg::JobChanged(j) if mine => {
+                self.view.me.job = count(j.job);
+                self.slots = slots_of(&j.skills);
+                self.show_skills();
+            }
+            Msg::DoUseSkillPointNtf(s) if mine => {
+                self.slots = slots_of(&s.skills);
+                self.view.me.skill_points = count(s.skill_point);
+                self.show_skills();
+            }
+            Msg::CmdSetSkillLevel(c) if mine => {
+                for s in self.slots.iter_mut().filter(|s| s.skill == c.skill_id) {
+                    s.level = c.level;
+                }
+                self.show_skills();
+            }
+            // all but the skills of a master and a hero start anew
+            Msg::InitSkillPoint(p) if mine => {
+                for s in &mut self.slots {
+                    let kind = self.data.skill(s.skill).map(|p| p.item_kind1);
+                    if !matches!(kind, Some(JTYPE_MASTER | JTYPE_HERO)) {
+                        s.level = 0;
+                    }
+                }
+                self.view.me.skill_points = count(p.skill_point);
+                self.show_skills();
+            }
+            Msg::SetSkillState(b) if b.target == self.me() => self.buffed(tick, &b),
+            Msg::RemoveSkillInfluence(b) if mine => {
+                let gone = (buff_kind(b.buff_type), b.buff_id);
+                self.view.me.buffs.retain(|b| (b.kind, b.id) != gone);
+            }
+            Msg::RemoveAllSkillInfluence(_) if mine => self.view.me.buffs.clear(),
+            Msg::MotionNtf(m) if mine => {
+                match m.obj_msg {
+                    OBJMSG_SITDOWN => {
+                        self.view.me.sitting = true;
+                        self.up_at = None;
+                    }
+                    // asked twice, it does not begin to get up twice
+                    OBJMSG_STANDUP if self.view.me.sitting => {
+                        self.up_at.get_or_insert(tick + GETUP_TICKS);
+                    }
+                    _ => {}
+                }
+                self.notes.push(Note::Motion(m.obj_msg));
+            }
+            Msg::UseSkillNtf(c) if mine => {
+                let clock = CastClock {
+                    data: &self.data,
+                    motions: self.motions.as_deref(),
+                    model: self.model,
+                };
+                self.notes.push(Note::Cast(clock.over(&c)));
+            }
+            Msg::ClearUseSkill(_) if mine => self.notes.push(Note::NoCast),
+            Msg::ProjectileSpawn(p) if mine && p.skill_id == 0 => {
+                self.notes.push(Note::Shot(p.target_obj_id));
+            }
+            Msg::OpenShopWndNtf(w) => {
+                self.wares = wares_of(&w);
+                self.notes.push(Note::Shop(id));
+            }
             Msg::CreateItem(c) if mine => self.create_item(&c),
             Msg::UpdateItem(u) if mine => {
                 if matches!(u.param, UI_NUM | UI_COOLTIME) {
@@ -527,9 +755,7 @@ impl Eyes {
                 self.notes.push(Note::Used(u.obj_id));
             }
             Msg::DoEquipNtf(d) if mine => {
-                if let Some(b) = self.bag.get_mut(&d.obj_id) {
-                    b.worn = d.equip;
-                }
+                self.worn(&d);
                 self.show_bag();
                 self.notes.push(Note::Used(d.obj_id));
             }
@@ -554,6 +780,14 @@ impl Eyes {
         let (Some(pos), Some(prop)) = (obj.pos, self.data.mover(obj.index)) else {
             return;
         };
+        if !npc.character_key.is_empty() {
+            let who = Npc {
+                id: ObjId(id),
+                key: npc.character_key.as_str().into(),
+                place: place(self.view.me.place.world, vec3(pos)),
+            };
+            self.npcs.insert(id, who);
+        }
         // townspeople have a character key; the rest that is no monster tells by its AI
         let monster = npc.character_key.is_empty()
             && !matches!(
@@ -656,8 +890,17 @@ impl Eyes {
     fn damage(&mut self, defender: u32, d: &pb::Damage) {
         if defender == self.me() {
             self.view.me.hp.now = d.hp_after;
+            // the server makes a sitting player stand when it is hit, and tells nobody (a miss does no damage)
+            if d.damage > 0 {
+                self.stands();
+            }
         }
-        if d.attacker == self.me() {
+        let other = AtkFlags::MAGIC.bits()
+            | AtkFlags::RANGE.bits()
+            | AtkFlags::MELEESKILL.bits()
+            | AtkFlags::MAGICSKILL.bits()
+            | AtkFlags::FORCE.bits();
+        if d.attacker == self.me() && d.atk_flags & other == 0 {
             self.notes.push(Note::Hit(defender));
         }
         for (monster, player) in [(defender, d.attacker), (d.attacker, defender)] {
@@ -691,15 +934,67 @@ impl Eyes {
         }
     }
 
+    /// It stands.
+    fn stands(&mut self) {
+        self.view.me.sitting = false;
+        self.up_at = None;
+    }
+
+    /// A buff began, or began anew.
+    fn buffed(&mut self, tick: u64, b: &pb::SetSkillState) {
+        let (kind, id, level) = (buff_kind(b.buff_type), b.buff_id, count(b.level));
+        let buffs = &mut self.view.me.buffs;
+        let old = buffs.iter_mut().find(|o| (o.kind, o.id) == (kind, id));
+        // told also when a weaker one was cast on it, which changes nothing
+        if kind == BuffKind::Skill && old.as_ref().is_some_and(|o| o.level > level) {
+            return;
+        }
+        let new = if b.buff_type == BUFF_ITEM2 {
+            Buff {
+                kind,
+                id,
+                level: 0,
+                until: Some(tick + u64::from(level) * TICKS_A_SECOND),
+            }
+        } else {
+            Buff {
+                kind,
+                id,
+                level,
+                until: ends(tick, b.total_ms),
+            }
+        };
+        match old {
+            Some(o) => *o = new,
+            None => buffs.push(new),
+        }
+    }
+
+    /// An item of the bag was put on or taken off.
+    fn worn(&mut self, d: &pb::DoEquipNtf) {
+        let part = u32::try_from(d.part).ok();
+        let item = self.bag.get(&d.obj_id).map(|b| b.item);
+        let part = part.or_else(|| self.data.item(item?).map(|p| p.parts));
+        if let Some(b) = self.bag.get_mut(&d.obj_id) {
+            b.worn = d.equip;
+            b.part = part.filter(|_| d.equip);
+        }
+    }
+
+    fn show_skills(&mut self) {
+        let known = self.slots.iter().filter(|s| s.skill != NULL_ID);
+        self.view.me.skills = known.copied().collect();
+    }
+
     /// New or grown stacks: each count is the stack's new total.
     fn create_item(&mut self, c: &pb::CreateItem) {
         let Some(it) = &c.item else { return };
+        let mut got = 0;
         for (i, &id) in c.obj_ids.iter().enumerate() {
             let n = c.nums.get(i).copied().unwrap_or(1).max(1);
-            let worn = self
-                .bag
-                .get(&id)
-                .is_some_and(|b| b.item == it.item_id && b.worn);
+            let old = self.bag.get(&id).filter(|b| b.item == it.item_id);
+            let (had, worn, part) = old.map_or((0, false, None), |b| (b.count, b.worn, b.part));
+            got += count(n).saturating_sub(had);
             self.bag.insert(
                 id,
                 BagItem {
@@ -707,11 +1002,11 @@ impl Eyes {
                     item: it.item_id,
                     count: count(n),
                     worn,
-                    part: None, // (#178)
+                    part,
                 },
             );
         }
-        self.notes.push(Note::Got(it.item_id));
+        self.notes.push(Note::Got(it.item_id, got));
         self.show_bag();
     }
 
@@ -726,6 +1021,17 @@ impl Eyes {
             self.before = self.view.tick;
         }
         self.view.tick = tick;
+        if self.up_at.is_some_and(|t| tick >= t) {
+            self.stands();
+        }
+        // when the right hand's weapon goes, the left hand's takes its place, and nobody tells
+        let on = |part| move |b: &&mut BagItem| b.part == Some(part);
+        if !self.bag.values_mut().any(|b| on(PARTS_RWEAPON)(&b))
+            && let Some(left) = self.bag.values_mut().find(on(PARTS_LWEAPON))
+        {
+            left.part = Some(PARTS_RWEAPON);
+            self.show_bag();
+        }
         let me = (self.fix.pos, self.radius);
         let mut chased: Vec<(u32, Option<(Vec3, f32)>)> = Vec::new();
         for (id, m) in &self.movers {
@@ -775,6 +1081,8 @@ impl Eyes {
                 }),
             }
         }
+        self.view.npcs.clear();
+        self.view.npcs.extend(self.npcs.values().cloned());
         self.view.items.clear();
         self.view.items.extend(self.items.values().copied());
     }
@@ -906,6 +1214,63 @@ fn pool(now: u32, max: u32) -> Gauge {
     }
 }
 
+/// Which kind of buff the server's number means (`flyff_game::buff::set::BuffKind`).
+fn buff_kind(n: u32) -> BuffKind {
+    match n {
+        1 => BuffKind::Skill,
+        0 | BUFF_ITEM2 => BuffKind::Item,
+        _ => BuffKind::Other,
+    }
+}
+
+/// The tick something ends in that has this long left. 0: it has no end.
+fn ends(tick: u64, ms: u32) -> Option<u64> {
+    (ms > 0).then(|| tick + (u64::from(ms) * TICKS_A_SECOND).div_ceil(1000))
+}
+
+/// A buff the bot has when it arrives.
+fn buff_of(tick: u64, b: &pb::Buff) -> Buff {
+    Buff {
+        kind: buff_kind(b.r#type),
+        id: b.id,
+        level: b.level,
+        // a cash item ends at a time of day, which is not worth a clock here
+        until: ends(tick, b.remain_ms).filter(|_| b.r#type != BUFF_ITEM2),
+    }
+}
+
+fn slots_of(skills: &[pb::Skill]) -> Vec<Skill> {
+    let slot = |s: &pb::Skill| Skill {
+        skill: s.skill_id,
+        level: s.level,
+    };
+    skills.iter().map(slot).collect()
+}
+
+fn wares_of(w: &pb::OpenShopWndNtf) -> Vec<Ware> {
+    let tabs = (0..).zip(&w.tabs);
+    tabs.flat_map(|(tab, c)| {
+        c.items.iter().map(move |i| Ware {
+            tab,
+            obj_id: i.obj_id,
+            item: i.item_id,
+            stack: count(i.num.max(1)),
+        })
+    })
+    .collect()
+}
+
+/// The item in the bot's right hand; `None`: its bare hands.
+pub(super) fn in_hand<'a>(data: &'a GameData, me: &Me) -> Option<&'a ItemProp> {
+    worn_on(data, me, PARTS_RWEAPON)
+}
+
+/// The item worn on `part`.
+pub(super) fn worn_on<'a>(data: &'a GameData, me: &Me, part: u32) -> Option<&'a ItemProp> {
+    let on = me.bag.iter().find(|b| b.part == Some(part))?;
+    data.item(on.item)
+}
+
 /// The bag of a spawn: the last [`MAX_HUMAN_PARTS`] slots are what is worn.
 fn bag_of(inv: Option<&pb::ItemContainer>) -> BTreeMap<u32, BagItem> {
     let Some(inv) = inv else {
@@ -919,12 +1284,13 @@ fn bag_of(inv: Option<&pb::ItemContainer>) -> BTreeMap<u32, BagItem> {
                 .index
                 .iter()
                 .position(|&s| u32::try_from(s) == Ok(it.obj_id));
+            let part = slot.and_then(|s| s.checked_sub(worn_from));
             let b = BagItem {
                 storage_id: it.obj_id,
                 item: it.item_id,
                 count: count(it.num.max(1)),
-                worn: slot.is_some_and(|s| s >= worn_from),
-                part: None, // (#178)
+                worn: part.is_some(),
+                part: part.and_then(|p| u32::try_from(p).ok()),
             };
             (it.obj_id, b)
         })
@@ -972,7 +1338,8 @@ mod tests {
         };
         let me = 7;
         for param in [UI_NUM, UI_COOLTIME] {
-            let mut eyes = Eyes::new(Arc::default(), None, WorldId(1), 1, me, &spawn).unwrap();
+            let mut eyes =
+                Eyes::new(Arc::default(), (None, None), WorldId(1), 1, me, &spawn).unwrap();
             eyes.bag.insert(
                 3,
                 BagItem {
@@ -1072,5 +1439,140 @@ mod tests {
         t.advance(120, None);
         t.advance(400, None);
         assert!((t.pos.x - 3.7).abs() < 1e-3, "{}", t.pos.x);
+    }
+
+    fn empty(tick: u64, spawn: pb::SpawnSelf) -> Eyes {
+        let whole = pb::SpawnSelf {
+            obj: Some(pb::ObjCommon {
+                pos: Some(pb::Vec3::default()),
+                ..Default::default()
+            }),
+            mover: Some(Default::default()),
+            player: Some(Default::default()),
+            self_: spawn.self_.or(Some(Default::default())),
+            buffs: spawn.buffs,
+        };
+        Eyes::new(Arc::default(), (None, None), WorldId(1), tick, 7, &whole).unwrap()
+    }
+
+    #[test]
+    fn buffs_come_run_out_and_go() {
+        let there = |r#type, id, remain_ms| pb::Buff {
+            r#type,
+            id,
+            level: 2,
+            remain_ms,
+            expire_at: 0,
+        };
+        let mut eyes = empty(
+            100,
+            pb::SpawnSelf {
+                buffs: vec![there(1, 20, 60_000), there(1, 21, 0), there(2, 5, 0)],
+                ..Default::default()
+            },
+        );
+        let buff = |kind, id, level, until| Buff {
+            kind,
+            id,
+            level,
+            until,
+        };
+        let (skill, item) = (BuffKind::Skill, BuffKind::Item);
+        let pet = buff(BuffKind::Other, 5, 2, None);
+        let lasting = buff(skill, 21, 2, None);
+        assert_eq!(
+            eyes.view.me.buffs,
+            [buff(skill, 20, 2, Some(1000)), lasting, pet]
+        );
+        let mut told = |target, buff_type, buff_id, level, total_ms| {
+            let told = pb::SetSkillState {
+                target,
+                buff_type,
+                buff_id,
+                level,
+                total_ms,
+            };
+            // the object is whoever is in the middle of it, which may be another
+            eyes.fold(200, 99, Msg::SetSkillState(told));
+        };
+        told(8, 1, 30, 1, 1000); // somebody else's
+        told(7, 1, 20, 1, 90_000); // weaker than the one it has
+        told(7, 1, 21, 3, 10_000); // stronger
+        told(7, 0, 20, 0, 1000); // an item with the number of a skill
+        told(7, 3, 40, 60, 0); // a cash item, 60 seconds left
+        assert_eq!(
+            eyes.view.me.buffs,
+            [
+                buff(skill, 20, 2, Some(1000)),
+                buff(skill, 21, 3, Some(350)),
+                pet,
+                buff(item, 20, 0, Some(215)),
+                buff(item, 40, 0, Some(1100)),
+            ]
+        );
+        let gone = pb::RemoveSkillInfluence {
+            buff_type: 1,
+            buff_id: 20,
+        };
+        eyes.fold(201, 8, Msg::RemoveSkillInfluence(gone));
+        assert_eq!(eyes.view.me.buffs.len(), 5, "another's buff");
+        eyes.fold(201, 7, Msg::RemoveSkillInfluence(gone));
+        assert_eq!(eyes.view.me.buffs.len(), 4);
+        assert_eq!(eyes.view.me.buffs[2].kind, item, "the item went too");
+        eyes.fold(202, 7, Msg::RemoveAllSkillInfluence(Default::default()));
+        assert_eq!(eyes.view.me.buffs, []);
+    }
+
+    #[test]
+    fn a_worn_item_has_its_part() {
+        // two slots of the bag, then the parts: one item in the bag, one in each hand
+        let mut index = vec![1, -1];
+        index.extend((0..MAX_HUMAN_PARTS as u32).map(|p| match p {
+            PARTS_RWEAPON => 2,
+            PARTS_LWEAPON => 3,
+            _ => -1,
+        }));
+        let item = |obj_id| pb::ItemElem {
+            obj_id,
+            item_id: 50 + obj_id,
+            num: 1,
+            ..Default::default()
+        };
+        let inventory = pb::ItemContainer {
+            index,
+            items: vec![item(1), item(2), item(3)],
+            ..Default::default()
+        };
+        let own = pb::PlayerSelf {
+            inventory: Some(inventory),
+            ..Default::default()
+        };
+        let mut eyes = empty(
+            1,
+            pb::SpawnSelf {
+                self_: Some(own),
+                ..Default::default()
+            },
+        );
+        let mut parts = |told: Option<(u32, bool, u32)>| {
+            if let Some((obj_id, equip, part)) = told {
+                let told = pb::DoEquipNtf {
+                    obj_id,
+                    equip,
+                    part: part.cast_signed(),
+                    ..Default::default()
+                };
+                eyes.fold(2, 7, Msg::DoEquipNtf(told));
+            }
+            eyes.look(2, 8);
+            let bag = &eyes.view.me.bag;
+            assert!(bag.iter().all(|b| b.worn == b.part.is_some()));
+            bag.iter().map(|b| b.part).collect::<Vec<_>>()
+        };
+        let (right, left) = (Some(PARTS_RWEAPON), Some(PARTS_LWEAPON));
+        assert_eq!(parts(None), [None, right, left]);
+        // the right hand's goes: the left hand's takes its place, untold
+        assert_eq!(parts(Some((2, false, PARTS_RWEAPON))), [None, None, right]);
+        assert_eq!(parts(Some((1, true, PARTS_LWEAPON))), [left, None, right]);
     }
 }

@@ -227,7 +227,7 @@ pub struct Me {
     pub y: f32,
     /// It lies dead until it revives.
     pub dead: bool,
-    /// It sits, or is on its way down or up ([`Action::SitDown`]).
+    /// It sits, or is on its way down or up ([`Action::SitDown`]). A hit ends that.
     pub sitting: bool,
     /// HP.
     pub hp: Gauge,
@@ -391,10 +391,12 @@ pub struct GroundItem {
 /// One thing the brain asks of the body.
 ///
 /// - **One at a time** ([`Action::is_exclusive`]): `Walk`, `Follow`, `PickUp`, `Attack`, `Shoot`, `WandAttack`,
-///   `CastSkill`, `SitDown` and `StandUp`. A later one takes the place of the pending one, which ends as
-///   [`End::Replaced`]. A swing, shot or cast that has begun may still land after that.
-/// - **Beside them:** `UseItem`, `Equip`, `SpendPoints`, `RaiseSkill`, `Buy`, `Sell`, `Revive` and `StopExp` replace
-///   nothing and are never replaced.
+///   `CastSkill`, `SitDown`, `StandUp` and `Teleport`. A later one takes the place of the pending one, which ends as
+///   [`End::Replaced`]. A swing, shot, cast or teleport that has begun may still land after that.
+/// - **Beside them:** `UseItem`, `Equip`, `SpendPoints`, `RaiseSkill`, `Buy`, `Sell`, `ChangeJob`, `Give`, `Revive` and
+///   `StopExp` replace nothing and are never replaced.
+/// - **In the way of each other:** what a cast that has begun does not allow (every fight action, sitting down or up, and
+///   `Equip`) waits until it is over. While the bot sits, a walk or a fight action is [`End::Refused`] at once.
 /// - **Not possible:** an action that ends as [`End::Refused`] at once, without being sent, replaces nothing.
 /// - **Asked again:** an action equal to a pending one is not taken a second time. It is not sent, replaces nothing and
 ///   gets no end of its own; the pending one goes on.
@@ -414,37 +416,47 @@ pub enum Action {
         /// Where to stop.
         range: f32,
     },
-    /// One melee swing at a monster in reach. A fight is one after the other; which step of the weapon's combo it is, is
-    /// the body's matter. Replaces the pending exclusive action.
+    /// One melee swing at a monster in reach (`body::act::reach`); refused with a bow or a wand in hand. A fight is one
+    /// after the other; which step of the weapon's combo it is, is the body's matter. Replaces the pending exclusive
+    /// action.
     Attack {
         /// The monster.
         target: ObjId,
     },
-    /// One shot with the bow in hand at a monster in reach; it uses up an arrow. How far the bow is drawn is the body's
-    /// matter. Replaces the pending exclusive action.
+    /// One shot with the bow in hand at a monster in reach (`body::act::reach`); it needs an arrow worn (retail
+    /// takes it, this server does not yet). The bow is not drawn, as in the web client's auto-attack. [`End::Done`]: the arrow flies; it may still miss. Nobody checks that
+    /// nothing is in between: the brain has to. Replaces the pending exclusive action.
     Shoot {
         /// The monster.
         target: ObjId,
     },
-    /// One attack with the wand in hand (no skill, no MP) at a monster in reach. How long it is charged is the body's
-    /// matter. Replaces the pending exclusive action.
+    /// One attack with the wand in hand (no skill) at a monster in reach; otherwise as `Shoot`. The wand is not charged, so
+    /// it takes no MP: the server takes the wand's MP at charge 3 only (`wand_pays_mp`). Replaces the pending exclusive
+    /// action.
     WandAttack {
         /// The monster.
         target: ObjId,
     },
-    /// Cast a skill, once, at the level the bot has it. It does not walk there first. [`End::Done`]: the cast is over
-    /// and the bot can do the next thing. Replaces the pending exclusive action.
+    /// Cast a skill, once, at the level the bot has it. It does not walk there first, and out of reach
+    /// (`body::act::reach`) it is [`End::Refused`]. [`End::Done`]: the cast is over and the bot can do the next thing. The
+    /// server tells only its start, so the body times the end. A shot of the skill may still be on its way then, and nobody
+    /// tells whether it did anything. Replaces the pending exclusive action.
+    ///
+    /// The server refuses it for want of MP or FP, the wrong weapon, a cooldown and more; the view shows no cooldowns. The
+    /// body refuses a skill that needs the target's back (`AS_BACK`) or a point of the ground. As with `Shoot`, nobody
+    /// checks that nothing is in between.
     CastSkill {
         /// The [`Skill::skill`].
         skill: u32,
-        /// On whom: a monster, a player, or [`Me::id`] for the bot itself (a buff, a heal, a skill around it).
+        /// On whom: a monster, a player, or [`Me::id`] for the bot itself (a buff, a heal, a skill around it). A skill that
+        /// only works on or around its caster goes there, whoever is named.
         target: ObjId,
     },
-    /// Sit down: HP, MP and FP come back faster. The bot stays seated until `StandUp`; seated it can neither walk nor
-    /// fight, so stand up first. Seated already: [`End::Done`] at once. Replaces the pending exclusive action: it stops
-    /// a walk.
+    /// Sit down: HP, MP and FP come back faster. The bot stays seated until `StandUp`, or until something hits it: that
+    /// makes it stand at once ([`Me::sitting`] follows). Seated it can neither walk nor fight, so stand up first. Seated
+    /// already: [`End::Done`] at once. Replaces the pending exclusive action: it stops a walk.
     SitDown,
-    /// Stand up. Standing already: [`End::Done`] at once. Replaces the pending exclusive action, a `SitDown` too.
+    /// Stand up. [`End::Done`]: it stands, or stood already. Replaces the pending exclusive action, a `SitDown` too.
     StandUp,
     /// Walk to an item on the ground and pick it up.
     PickUp {
@@ -456,8 +468,8 @@ pub enum Action {
         /// The [`BagItem::storage_id`].
         storage_id: u32,
     },
-    /// Put an item of the bag on. What it takes the place of goes into the bag, which needs a free slot for it; the server
-    /// refuses it in the middle of a swing. Beside others: replaces nothing.
+    /// Put an item of the bag on. What it takes the place of goes into the bag, which needs a free slot for it. The server
+    /// refuses it in the middle of a swing, so then the body asks again. Beside others: replaces nothing.
     ///
     /// The server chooses the part from the item and from what is worn (a second sword goes into the left hand of a
     /// Blade). `part` says which one the brain counts on: the item on any other one is [`End::Refused`].
@@ -467,15 +479,20 @@ pub enum Action {
         /// The part (`PARTS_*`), as in [`BagItem::part`].
         part: u32,
     },
-    /// Buy from a shopkeeper near the bot. The body opens the shop's window for the first `Buy` or `Sell` and closes it
-    /// after the last. They are done one after the other, in the order asked. Beside others: replaces nothing, but a
-    /// bot that walks away from the shopkeeper meanwhile gets [`End::Refused`].
+    /// Buy from a shopkeeper near the bot, for penya. The body opens the shop's window for the first `Buy` or `Sell` and
+    /// closes it after the last. `Buy`, `Sell` and `Give` are done one after the other, in the order asked. Beside others:
+    /// replaces nothing, but a bot that walks away from the shopkeeper meanwhile gets [`End::Refused`]. While the window is
+    /// open, the server ignores a `UseItem`.
+    ///
+    /// The server sells at most one stack at once, and ignores a purchase within half a second of the last one. So the
+    /// body buys stack by stack: 5 stacks take about 3 seconds.
     Buy {
         /// The [`Npc::id`].
         npc: ObjId,
         /// What (`ItemProp` id). Not in this shop: [`End::Refused`].
         item: u32,
-        /// How many, at least 1. All or none.
+        /// How many, at least 1. **Not all or none:** the server sells as many as the penya reaches for. [`End::Done`]: all
+        /// of them. Else what was bought until then stays in the bag: count there.
         count: u32,
     },
     /// Sell to a shopkeeper near the bot; as with `Buy`. Beside others: replaces nothing.
@@ -484,7 +501,7 @@ pub enum Action {
         npc: ObjId,
         /// The [`BagItem::storage_id`]. Not of a worn item: [`End::Refused`].
         storage_id: u32,
-        /// How many of the stack, at least 1.
+        /// How many of the stack, at least 1; more than there are: all.
         count: u32,
     },
     /// Spend stat points: this many on each stat.
@@ -500,6 +517,25 @@ pub enum Action {
         /// The level to bring it to, not the number of levels. There already: [`End::Done`] at once.
         level: u32,
     },
+    /// The server changes the bot's job, as the job NPC does (its `/npcjob` line): from a Vagrant of level 15 or more to a
+    /// first job, with stats and skills to be spent anew. Has it that job already: [`End::Done`] at once. Beside others:
+    /// replaces nothing.
+    ChangeJob {
+        /// The job (`JOB_*`), as in [`Me::job`].
+        job: u32,
+    },
+    /// The server gives the bot an item for nothing (its `/ci` line), stack by stack. Beside others: replaces nothing; in
+    /// line with `Buy` and `Sell`. [`End::Refused`]: the bag is full, or there is no such item; what was given until then
+    /// stays.
+    Give {
+        /// What (`ItemProp` id).
+        item: u32,
+        /// How many, at least 1.
+        count: u32,
+    },
+    /// The server puts the bot at a place (its `/teleport` line), in another world too, on whole metres (rounded).
+    /// [`End::Done`]: it is there. Replaces the pending exclusive action.
+    Teleport(Place),
     /// Dead: revive at the lodestar.
     Revive,
     /// Bring [`Me::exp_stopped`] to this value (what it does and when it works: there). The server's `/ExpUpStop` only
@@ -522,6 +558,7 @@ impl Action {
             | Self::CastSkill { .. }
             | Self::SitDown
             | Self::StandUp
+            | Self::Teleport(_)
             | Self::PickUp { .. } => true,
             Self::UseItem { .. }
             | Self::Equip { .. }
@@ -529,6 +566,8 @@ impl Action {
             | Self::Sell { .. }
             | Self::SpendPoints(_)
             | Self::RaiseSkill { .. }
+            | Self::ChangeJob { .. }
+            | Self::Give { .. }
             | Self::Revive
             | Self::StopExp(_) => false,
         }
@@ -668,6 +707,11 @@ mod tests {
             Action::CastSkill { skill: 1, target },
             Action::SitDown,
             Action::StandUp,
+            Action::Teleport(Place {
+                world: WorldId(1),
+                x: 1.0,
+                z: 2.0,
+            }),
         ] {
             assert!(a.is_exclusive(), "{a:?}");
         }
@@ -690,6 +734,8 @@ mod tests {
             },
             Action::SpendPoints(Stats::default()),
             Action::RaiseSkill { skill: 1, level: 2 },
+            Action::ChangeJob { job: 1 },
+            Action::Give { item: 5, count },
             Action::Revive,
             Action::StopExp(true),
         ] {
