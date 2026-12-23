@@ -662,7 +662,8 @@ fn a_bot_logs_in_at_home_with_its_ceiling_every_time() {
     };
     let begin = |config: &Config| {
         let collision = s.handle().derived().collision.clone();
-        let hunters = Hunters::make(s.data(), collision, SpawnRates::default()).unwrap();
+        let motions = s.handle().derived().motions.clone();
+        let hunters = Hunters::make(s.data(), collision, motions, SpawnRates::default()).unwrap();
         let Brains { new, shared } = hunters.brains();
         let brains = Brains {
             new: Arc::new(move |bot| match bot.identity.index {
