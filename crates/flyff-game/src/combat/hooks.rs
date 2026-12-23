@@ -332,7 +332,9 @@ pub trait CombatHooks: ProcHook + Send {
 
     /// `ArrowDown(1)`: a bow shot of a player uses one arrow (only without `features.no_arrows_poster`, the
     /// repack default consumes none; doc 19's item removal).
-    fn arrow_down(&mut self, _w: &mut Arena<'_>, _fx: &mut Effects, _player: ObjId) {}
+    fn arrow_down(&mut self, _w: &mut Arena<'_>, fx: &mut Effects, player: ObjId) {
+        fx.skill_jobs.push(SkillJob::ArrowDown { player }); // ours: B182, it was empty
+    }
 
     /// The melee hit frame of a boss model (ClockWorks, BigMuscle, Krrr, Mushmoot, Meteonyker): an **override**
     /// seam. The native handlers are the brains' ([`crate::ai::boss::hits::on_attack_melee`], WP-AI-18..21), which
