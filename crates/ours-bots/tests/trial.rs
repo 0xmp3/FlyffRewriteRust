@@ -21,9 +21,7 @@
 //! cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only --no-capture -E 'test(=trial::twenty_bots_for_thirty_minutes)'
 //! ```
 //!
-//! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes. Over
-//! two hours the limit for the time between two kills is passed by the pros: they fight monsters above their level, die
-//! every six to ten minutes, and walk back (measured; the report says what filled the time).
+//! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes.
 //!
 //! Not covered: the game client, more than 100 bots, a full bag, levels above 14, real players who hunt beside the bots.
 
@@ -534,7 +532,14 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
         let seen = watch.seen();
         let wrong = report(half, &seen);
         assert!(wrong.is_empty(), "{half}: {wrong:#?}");
+        let now = s.handle().telemetry().tick.load(Ordering::Relaxed);
         for (i, b) in &seen {
+            // all other checks sit in the brain's step: a bot that is not asked any more would pass them
+            assert!(
+                b.thinks && now - b.thought <= SECOND,
+                "{half}, bot {i}: last asked in tick {} of {now}",
+                b.thought
+            );
             assert!(b.kills() >= kills, "{half}, bot {i}: {} kills", b.kills());
             assert!(
                 b.no_kill.0 <= pause,

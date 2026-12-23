@@ -48,6 +48,8 @@ const KEYFRAME_FRAMES: u64 = 60;
 const STILL_M: f32 = 0.01;
 /// `UpdateItem.param` for a count.
 const UI_NUM: i32 = 0;
+/// The same when the item has a cooldown, which begins with it: every meal is told so.
+const UI_COOLTIME: i32 = 8;
 
 /// Where a mover is going.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -501,7 +503,7 @@ impl Eyes {
             }
             Msg::CreateItem(c) if mine => self.create_item(&c),
             Msg::UpdateItem(u) if mine => {
-                if u.param == UI_NUM {
+                if matches!(u.param, UI_NUM | UI_COOLTIME) {
                     match i32::try_from(u.value) {
                         Ok(n) if n > 0 => {
                             if let Some(b) = self.bag.get_mut(&u.obj_id) {
@@ -943,6 +945,50 @@ mod tests {
         t.advance(500, None);
         assert!((t.pos.x - 3.0).abs() < 1e-4, "past its goal: {}", t.pos.x);
         assert_eq!(t.goal, Goal::None);
+    }
+
+    /// A stack that is eaten up is gone from the bag, whichever message tells it. Else the bot goes on eating nothing.
+    #[test]
+    fn a_stack_counts_down_to_nothing() {
+        let spawn = pb::SpawnSelf {
+            obj: Some(pb::ObjCommon {
+                pos: Some(pb::Vec3::default()),
+                ..Default::default()
+            }),
+            mover: Some(Default::default()),
+            player: Some(Default::default()),
+            self_: Some(Default::default()),
+            ..Default::default()
+        };
+        let me = 7;
+        for param in [UI_NUM, UI_COOLTIME] {
+            let mut eyes = Eyes::new(Arc::default(), None, WorldId(1), 1, me, &spawn).unwrap();
+            eyes.bag.insert(
+                3,
+                BagItem {
+                    storage_id: 3,
+                    item: 50,
+                    count: 2,
+                    worn: false,
+                },
+            );
+            eyes.show_bag();
+            let mut left = |param, value| {
+                let told = pb::UpdateItem {
+                    obj_id: 3,
+                    param,
+                    value,
+                    ..Default::default()
+                };
+                eyes.fold(2, me, Msg::UpdateItem(told));
+                let bag = &eyes.view.me.bag;
+                bag.iter().map(|b| b.count).collect::<Vec<_>>()
+            };
+            // another value of the item (its endurance) is no count
+            assert_eq!(left(1, 9), [2]);
+            assert_eq!(left(param, 1), [1], "param {param}");
+            assert_eq!(left(param, 0), [0; 0], "param {param}");
+        }
     }
 
     #[test]

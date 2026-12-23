@@ -896,7 +896,10 @@ fn it_never_waits_for_ever() {
 /// review in a run of 40 minutes; about one place in 800 on the low grounds.)
 #[test]
 fn it_gets_out_of_a_closed_pocket() {
-    let Some(server) = start() else { return };
+    // no monsters: one beside the pocket would lead the bot out
+    let Some(server) = start_with(&[("events.respawn", toml::Value::from(0))]) else {
+        return;
+    };
     let shared = shared(&server);
     let inside = Action::Walk {
         x: 7030.54,
