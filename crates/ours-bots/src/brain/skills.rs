@@ -304,6 +304,26 @@ fn grown(class: Class, job: u32) -> Fighter<'static> {
     }
 }
 
+/// What one cast of the skill `p` does to a monster, with `add`, the row of its level: the damage, and the ticks it takes.
+///
+/// A skill with a number of shots (`skill_count`) divides its damage by them (`damage_multiplier`), and the server fires that
+/// many for each hit of the animation, one a tick (`shoot_cnt`, for melee skills and spells alike).
+pub fn cast_does(
+    data: &GameData,
+    rules: &RulesData,
+    motions: Option<&MotionTable>,
+    who: &Fighter<'_>,
+    foe: &MoverProp,
+    p: &ItemProp,
+    add: &AddSkillProp,
+) -> (f32, u64) {
+    let cast = motions.and_then(|m| cast_of(data, m, p.id, add.casting_time));
+    let (ticks, hits) = cast.unwrap_or(CAST);
+    let times = hits.max(1) as f32 * add.skill_count.max(1) as f32;
+    // (a tick goes by before the server begins it)
+    (average(rules, who, foe, Some((p, add))) * times, ticks + 1)
+}
+
 /// The damage that the skill `p` does to a monster in a tick, with `add`, the row of its level.
 fn rate(
     data: &GameData,
@@ -314,10 +334,8 @@ fn rate(
     p: &ItemProp,
     add: &AddSkillProp,
 ) -> f32 {
-    let cast = motions.and_then(|m| cast_of(data, m, p.id, add.casting_time));
-    let (ticks, hits) = cast.unwrap_or(CAST);
-    // (a tick goes by before the server begins it)
-    average(rules, who, foe, Some((p, add))) * hits.max(1) as f32 / (ticks + 1) as f32
+    let (damage, ticks) = cast_does(data, rules, motions, who, foe, p, add);
+    damage / ticks as f32
 }
 
 /// Adds a wish to the goals: `level` by the pace, or what another skill needs and the level that unlocks that one.
@@ -751,7 +769,8 @@ pub(super) fn strike(
     };
     let reach = reach(data, me, &action)?;
     let hits = plain(data, me, target).is_some();
-    let worth = !hits || good >= WORTH * rate_of(&shared, &mut mind.casts, me, foe, None);
+    let plain = rate_of(&shared, &mut mind.casts, me, foe, None);
+    let worth = !hits || good > 0.0 && good >= WORTH * plain;
     worth.then_some((action, reach))
 }
 
@@ -777,7 +796,9 @@ fn worth_drinks<'a>(shared: &'a Shared, view: &View, mind: &mut Mind) -> Vec<&'a
         } else {
             WORTH_DRINKS
         };
-        rate_of(shared, &mut mind.casts, me, foe, Some(p)) >= least * hit
+        // (against too much armour neither does anything)
+        let good = rate_of(shared, &mut mind.casts, me, foe, Some(p));
+        good > 0.0 && good >= least * hit
     });
     all
 }
@@ -819,14 +840,18 @@ pub(super) fn heal(view: &View, mind: &mut Mind, fights: bool) -> Option<Actions
     take_out(data, view, &mut mind.casts, p.link_kind)
 }
 
+/// The bag has room for the two things the stick takes the place of; and then for the stick itself when it goes back.
+fn has_room(me: &Me) -> bool {
+    me.bag.iter().filter(|b| !b.worn).count() + 2 <= BAG
+}
+
 /// Takes a weapon of `kind` out of the bag, and remembers what gives way to it.
 fn take_out(data: &GameData, view: &View, casts: &mut Casts, kind: u32) -> Option<Actions> {
     if view.tick < casts.stick_at {
         return None;
     }
     let me = &view.me;
-    // what it takes off needs room, and the stick itself when it goes back
-    if me.bag.iter().filter(|b| !b.worn).count() + 2 > BAG {
+    if !has_room(me) {
         return None;
     }
     let stick = best(data, me, kind)?;
@@ -1038,7 +1063,7 @@ fn missing(view: &View, mind: &Mind, arms: &Arms, soon: u64) -> Vec<Missing> {
     all
 }
 
-/// The buffs that have run out and that it has not enough MP or FP for.
+/// The buffs that have run out and that it could cast if it had the MP or FP: with what it holds, or with its stick.
 fn unpaid<'a>(view: &View, mind: &'a Mind, arms: &Arms) -> Vec<&'a AddSkillProp> {
     let (data, me) = (&*mind.shared.data, &view.me);
     let on = |id| {
@@ -1050,6 +1075,15 @@ fn unpaid<'a>(view: &View, mind: &'a Mind, arms: &Arms) -> Vec<&'a AddSkillProp>
         .filter(|s| s.level > 0 && !on(s.skill))
         .filter_map(|s| Some((data.skill(s.skill)?, s.level)))
         .filter(|(p, _)| use_of(data, p, arms) == Some(Use::Buff))
+        .filter(|(p, _)| mind.casts.rested(p.id, view.tick))
+        .filter(|(p, _)| {
+            let stick = || {
+                arms.spare == Some(p.link_kind)
+                    && has_room(me)
+                    && best(data, me, p.link_kind).is_some()
+            };
+            in_hand(data, me, p) || stick()
+        })
         .filter_map(|(p, level)| row(data, p, level))
         .filter(|add| !can_pay(me, add))
         .collect()
