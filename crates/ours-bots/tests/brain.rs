@@ -168,7 +168,6 @@ impl<'a> Bot<'a> {
     fn think(&mut self) {
         assert_eq!(self.body.step(), Stage::InWorld);
         let view = self.body.view().unwrap();
-        let before = self.brain.target();
         let actions = self.brain.step(view);
         self.asked = actions.as_slice().to_vec();
         // politeness: a first swing only at what nobody else fights. One who lies dead or is far away by now does not
