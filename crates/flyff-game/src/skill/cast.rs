@@ -91,6 +91,11 @@ pub enum SkillJob {
     },
     /// A proc: `DoActiveSkill(skill, level, target, ignore_prob)` of `caster` ([`super::procs::run_active`]).
     Active(crate::combat::ActiveSkill),
+    /// ours: `ArrowDown(1)` of a player ([`crate::item::ours_arrows::arrow_down`], B182).
+    ArrowDown {
+        /// The shooter.
+        player: ObjId,
+    },
     /// The counter-attack skill of a victim (`SI_GEN_ATK_COUNTER`, [`super::procs::run_counter`]).
     Counter {
         /// The victim that counters.
@@ -390,6 +395,7 @@ fn run_job(s: &mut Services, ctx: &mut GameCtx<'_>, job: SkillJob) {
             control,
         } => run_impact(s, ctx, attacker, target, skill, param, control),
         SkillJob::Active(a) => super::procs::run_active(s, ctx, &a),
+        SkillJob::ArrowDown { player } => crate::item::ours_arrows::arrow_down(s, ctx, player),
         SkillJob::Counter {
             caster,
             skill,
