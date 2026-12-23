@@ -19,16 +19,24 @@
 //! **The start of a new bot** counts as given only when the database has it. The server saves a character every 90
 //! seconds; what a bot wears before that is lost when the server is killed, and the bots' file must not say otherwise.
 //! It is given out of everybody's sight, in the [`NURSERY`]; then the bot goes to where it belongs.
+//!
+//! **Where a bot lives** (`Lives`, [`crate::roster::bands`]). Each has a home ground of its level. While it is logged out it
+//! counts as being there, and there it comes in, wherever it left the world. Without a ground that has room it stays away until
+//! one has. A bot that has outgrown its ground, by hunting or by its time away, gets another one before it logs in. At every
+//! login ([`Arrival`]) it is told its EXP ceiling first, and then gets the EXP for its time away. Only then it has a brain.
 
 pub mod config;
 pub mod gate;
 pub mod run;
 
 use crate::body::{Body, Out, Parts, Stage};
+use crate::brain::Shared;
+use crate::roster::accounts::Trouble;
+use crate::roster::bands::{self, Away, Home, Homes, Progress, Spot};
 use crate::roster::classes::{FIRST_JOB_LEVEL, job_name};
 use crate::roster::levels::Start;
-use crate::roster::{Bot, NURSERY, Roster, Wanted, same_place};
-use crate::types::{Action, Actions, Brain, Me, Place, View};
+use crate::roster::{self, Bot, NURSERY, Roster, Wanted, same_place};
+use crate::types::{Action, Actions, Area, Brain, Me, Place, View};
 use config::Config;
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
@@ -76,6 +84,12 @@ const GIFT_TICKS: u64 = 60;
 /// Ticks until all of it is saved (30 seconds), and between two looks into the database.
 const SAVED_WITHIN: u64 = 450;
 const SAVED_LOOK: u64 = 8;
+/// Ticks between two tries to write the bots' file, when something is not in it yet: 15 seconds.
+const SAVE_AGAIN: u64 = 225;
+/// Ticks until the bots without a home look for one again: 30 seconds.
+const HOMES_EVERY: u64 = 450;
+/// So far around its home ground a bot is at home, metres: it is not put anywhere.
+const YARD_M: f32 = 30.0;
 
 /// Ticks without a swing before a bot leaves the world. A character that is saved in the middle of a swing keeps it, and
 /// cannot move after its next login (measured: 4 ticks after a hit is too soon, 8 are enough).
@@ -96,6 +110,25 @@ const NO_TICK: Duration = Duration::from_millis(200);
 /// Makes the brain of a bot, a new one for each login. It is called, and the brain runs, on the thread that steps the
 /// bot, never on the game's. What all brains share is made once by whoever makes this, and kept in it.
 pub type NewBrain = Arc<dyn Fn(&Bot) -> Box<dyn Brain> + Send + Sync>;
+
+/// What all brains share, as soon as it is made: the host needs its hunting grounds.
+pub type SharedOf = Arc<dyn Fn() -> Option<Arc<Shared>> + Send + Sync>;
+
+/// The bots' brains, and the hunting grounds their homes are on.
+#[derive(Clone)]
+pub struct Brains {
+    /// Makes them.
+    pub new: NewBrain,
+    /// No bot logs in before it is there. `None`: there are no homes, and a bot comes back where it left the world.
+    pub shared: Option<SharedOf>,
+}
+
+impl From<NewBrain> for Brains {
+    /// Without homes.
+    fn from(new: NewBrain) -> Self {
+        Self { new, shared: None }
+    }
+}
 
 /// Asks the server to stop now. Called when its shutdown was asked for, all bots are out and nobody else is in the world.
 /// Whoever makes it sees to it that nobody is about to come in, and that it stays the shutdown that was asked for.
@@ -127,7 +160,7 @@ impl BotHost {
         limits: NameLimits,
         home: &Path,
         config: &Config,
-        brains: NewBrain,
+        brains: impl Into<Brains>,
         alone: Alone,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
@@ -144,7 +177,9 @@ impl BotHost {
                 radius: config.active_radius,
                 stay: u64::from(config.logout_after_s) * flyff_common::Tick::PER_SECOND,
             },
-            brains,
+            band: config.level_band,
+            reset: config.reset,
+            brains: brains.into(),
             alone,
             stop: Arc::clone(&stop),
         };
@@ -205,17 +240,48 @@ struct Cell {
     bot: Bot,
     /// Its login, while there is one.
     player: Option<Player>,
-    /// Where it was last seen in the world, and its level.
-    seen: Option<(Place, u32)>,
+    /// How it was last seen in the world.
+    seen: Option<Seen>,
+    /// The level at whose start its EXP stops.
+    ceiling: Option<u32>,
+    /// Its home ground; [`Bot::place`] is the entry of it then.
+    home: Option<Area>,
+    /// No ground has room for it: it stays away.
+    homeless: bool,
+    /// Out of the world since this tick, and not given the EXP for that yet.
+    away: Option<u64>,
     /// It has its whole start and a save was asked for. The bot waits until that is in the database and written down.
     given: bool,
     /// Its last login ended so.
     out: Option<Out>,
 }
 
+/// How a bot was when it was last looked at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seen {
+    place: Place,
+    at: Progress,
+    job: u32,
+}
+
+impl Seen {
+    fn of(me: &Me) -> Self {
+        Self {
+            place: me.place,
+            at: Progress {
+                level: me.level,
+                exp: me.exp,
+            },
+            job: me.job,
+        }
+    }
+}
+
 /// One login of one bot.
 struct Player {
     body: Body,
+    /// What comes before everything else; `None` once it is done.
+    arrival: Option<Arrival>,
     /// Since it is in the world and has its start.
     brain: Option<Box<dyn Brain>>,
     gift: Gift,
@@ -277,9 +343,31 @@ impl Cell {
             bot,
             player: None,
             seen: None,
+            ceiling: None,
+            home: None,
+            homeless: false,
+            away: None,
             given: false,
             out: None,
         }
+    }
+
+    /// Where the bot is by the time it logs in at tick `now`, and the EXP it gets for the time until then.
+    fn grown(&self, away: &Away, now: u64) -> (Progress, i64) {
+        let level = if self.bot.new {
+            self.bot.start.level
+        } else {
+            self.bot.level
+        };
+        let (at, job) = match self.seen {
+            Some(s) => (s.at, s.job),
+            // not looked at since the server's start
+            None => (Progress { level, exp: 0 }, self.bot.job),
+        };
+        let top = bands::job_top(job);
+        let stop = self.ceiling.map_or(top, |c| c.min(top));
+        let ticks = self.away.map_or(0, |since| now.saturating_sub(since));
+        away.gain(at, ticks, Some(stop))
     }
 
     /// One tick of the bot.
@@ -306,11 +394,30 @@ impl Cell {
         let Some(view) = player.body.view() else {
             return;
         };
-        self.seen = Some((view.me.place, view.me.level));
+        self.seen = Some(Seen::of(&view.me));
         if player.leaving.is_some() {
             return;
         }
-        let actions = if self.given {
+        let actions = if let Some(arrival) = &mut player.arrival {
+            match arrival.next(&view.me, view.tick) {
+                Next::Line(line) => {
+                    if !player.body.run_line(&line) {
+                        arrival.asked = None;
+                    }
+                }
+                Next::Failed(why) => {
+                    player.trouble = Some(format!("it could not settle in: {why}"));
+                    player.leave();
+                    return;
+                }
+                Next::Done => {
+                    player.arrival = None;
+                    self.away = None;
+                }
+                Next::Wait | Next::Do(_) => {}
+            }
+            Actions::none()
+        } else if self.given {
             Actions::none()
         } else if self.bot.new {
             match player
@@ -347,7 +454,10 @@ impl Cell {
         player.body.act(&actions);
         player.watch_swings();
         for end in player.body.take_line_ends() {
-            player.gift.answered(end.answer);
+            match &mut player.arrival {
+                Some(arrival) => arrival.answered(end.answer),
+                None => player.gift.answered(end.answer),
+            }
         }
     }
 
@@ -394,6 +504,103 @@ fn threads(bots: usize) -> usize {
     bots.div_ceil(BOTS_A_THREAD).clamp(1, MAX_THREADS)
 }
 
+// ---- a login ----
+
+/// What the server does for a bot at each login before it plays, one thing after the other. The order matters: the ceiling
+/// comes before any EXP, as every login starts without one, and the level-ups of the time away are seen at home.
+#[derive(Default)]
+struct Arrival {
+    /// Its home ground and the spot there to be put on.
+    home: Option<(Area, Place)>,
+    /// Not told yet.
+    ceiling: Option<u32>,
+    /// For its time away; 0: none, or given.
+    exp: i64,
+    /// What was asked for, and the tick it has to be done by.
+    asked: Option<(Step, u64)>,
+    failed: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    Home,
+    Ceiling,
+    /// Ends the `/ExpUpStop` that the bots of before #181 had: it is saved with the character. On a server with
+    /// `features.exp_stop` the bot would gain nothing for ever, nor would those who hit its monsters.
+    NoStop,
+    Exp,
+}
+
+impl Arrival {
+    fn next(&mut self, me: &Me, now: u64) -> Next {
+        if let Some(why) = self.failed.take() {
+            return Next::Failed(why);
+        }
+        let away = |(area, _): &(Area, Place)| !is_home(area, me.place);
+        let step = if self.home.as_ref().is_some_and(away) {
+            Step::Home
+        } else if self.ceiling.is_some() {
+            Step::Ceiling
+        } else if me.exp_stopped {
+            Step::NoStop
+        } else if self.exp > 0 {
+            Step::Exp
+        } else {
+            return Next::Done;
+        };
+        // it is there: from now on it may go where it wants
+        if step != Step::Home {
+            self.home = None;
+        }
+        if let Some((asked, until)) = self.asked
+            && asked == step
+        {
+            return if now > until {
+                Next::Failed(format!("{step:?} did not come"))
+            } else {
+                Next::Wait
+            };
+        }
+        self.asked = Some((step, now + GIFT_TICKS));
+        match (step, self.home, self.ceiling) {
+            (Step::Home, Some((_, to)), _) => Next::Line(teleport(to)),
+            (Step::Ceiling, _, Some(level)) => Next::Line(format!("/expceiling {level}")),
+            (Step::NoStop, ..) => Next::Line("/ExpUpStop".to_owned()),
+            (Step::Exp, ..) => Next::Line(format!("/giveexp {}", self.exp)),
+            _ => Next::Wait,
+        }
+    }
+
+    fn answered(&mut self, answer: Result<Vec<String>, String>) {
+        let step = self.asked.map(|(step, _)| step);
+        match (step, answer) {
+            // refused to a dead one: it goes without, and is not sent away over that
+            (Some(Step::Exp), answer) => {
+                if let Err(why) = answer {
+                    tracing::debug!(target: TARGET, "no EXP for the time away: {why}");
+                }
+                self.exp = 0;
+            }
+            (_, Err(why)) => self.failed = Some(why),
+            (Some(Step::Ceiling), Ok(_)) => self.ceiling = None,
+            // these show in the view
+            (Some(Step::Home | Step::NoStop) | None, Ok(_)) => {}
+        }
+    }
+}
+
+/// On the ground, or so near to it that nobody would call it another place.
+fn is_home(area: &Area, p: Place) -> bool {
+    area.world == p.world
+        && (area.x1 - YARD_M..=area.x2 + YARD_M).contains(&p.x)
+        && (area.z1 - YARD_M..=area.z2 + YARD_M).contains(&p.z)
+}
+
+/// The line takes whole metres.
+fn teleport(to: Place) -> String {
+    format!("/teleport {} {:.0} {:.0}", to.world.0, to.x, to.z)
+}
+
 // ---- the start of a new bot ----
 
 /// Gives a new bot its start ([`Start`]) and takes it out of the nursery, one thing after the other: each is asked for once
@@ -405,9 +612,6 @@ struct Gift {
     asked: Option<(Want, u64)>,
     /// A line answered that it did not run.
     refused: Option<String>,
-    /// The server has run the lines for [`Want::Level`] and [`Want::Job`] at this login.
-    raised: bool,
-    changed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,16 +647,15 @@ impl Gift {
     /// - The job comes before the gear, which only that job may wear.
     /// - The journey home comes last: whoever is there sees the bot as it is to be, and a bot that is saved outside of the
     ///   nursery has been saved with everything before it ([`Saving`]).
-    fn missing(&self, start: &Start, me: &Me) -> Option<Want> {
-        if me.job != start.job || me.level < start.level {
-            // The lines count, not only the view, which does not show the job yet (#178). They may run at each login of
-            // a new bot: they set level, job and points and add nothing
-            if !self.raised || me.level < start.level {
-                return Some(Want::Level);
-            }
-            if start.job != JOB_VAGRANT && start.level <= FIRST_JOB_LEVEL && !self.changed {
-                return Some(Want::Job);
-            }
+    fn missing(start: &Start, me: &Me) -> Option<Want> {
+        if me.level < start.level {
+            return Some(Want::Level);
+        }
+        if me.job != start.job {
+            // its own line only where the one for the level makes a Vagrant. That one sets, it does not add: it may run
+            // again
+            let by_itself = start.job != JOB_VAGRANT && start.level <= FIRST_JOB_LEVEL;
+            return Some(if by_itself { Want::Job } else { Want::Level });
         }
         if me.gold < start.penya {
             return Some(Want::Penya);
@@ -474,7 +677,7 @@ impl Gift {
         if let Some(why) = self.refused.take() {
             return Next::Failed(why);
         }
-        let Some(want) = self.missing(start, me) else {
+        let Some(want) = Self::missing(start, me) else {
             return Next::Done;
         };
         if let Some((asked, until)) = self.asked
@@ -503,11 +706,7 @@ impl Gift {
                 }),
                 None => Next::Wait,
             },
-            // (the line takes whole metres)
-            Want::Home => Next::Line(format!(
-                "/teleport {} {:.0} {:.0}",
-                home.world.0, home.x, home.z
-            )),
+            Want::Home => Next::Line(teleport(home)),
         }
     }
 
@@ -517,12 +716,71 @@ impl Gift {
     }
 
     fn answered(&mut self, answer: Result<Vec<String>, String>) {
-        match (answer, self.asked) {
-            (Err(why), _) => self.refused = Some(why),
-            (Ok(_), Some((Want::Level, _))) => self.raised = true,
-            (Ok(_), Some((Want::Job, _))) => self.changed = true,
-            (Ok(_), _) => {}
+        // what did run shows in the view
+        if let Err(why) = answer {
+            self.refused = Some(why);
         }
+    }
+}
+
+// ---- where the bots live ----
+
+/// The homes of all bots, once there are hunting grounds.
+struct Lives {
+    shared: Arc<Shared>,
+    homes: Homes,
+    away: Away,
+}
+
+impl Lives {
+    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them.
+    fn deal(shared: Arc<Shared>, roster: &mut Roster, crew: &Crew, now: u64) -> Self {
+        let mut lives = Self {
+            homes: Homes::new(crew.cells.len()),
+            away: Away::new(&shared.data, &shared.grounds),
+            shared,
+        };
+        for (slot, cell) in crew.cells.iter().enumerate() {
+            let home = roster.home(cell.lock().bot.identity.index);
+            if let Some(spot) = home.and_then(|h| h.ground) {
+                lives.homes.restore(&lives.shared.grounds, slot, spot);
+            }
+        }
+        let mut homeless = 0;
+        for (slot, cell) in crew.cells.iter().enumerate() {
+            let mut cell = cell.lock();
+            lives.settle(slot, &mut cell, roster, now);
+            homeless += u32::from(cell.homeless);
+        }
+        if homeless > 0 {
+            tracing::info!(
+                target: TARGET,
+                "{homeless} playerbots stay away: no hunting ground of their level has room for them now"
+            );
+        }
+        lives
+    }
+
+    /// Sees to it that a bot that is out has a home for the level it comes back with, or is homeless. `true`: it is another
+    /// one than before.
+    fn settle(&mut self, slot: usize, cell: &mut Cell, roster: &mut Roster, now: u64) -> bool {
+        let (grown, _) = cell.grown(&self.away, now);
+        let who = &cell.bot.identity;
+        let before = self.homes.ground(slot);
+        let grounds = &self.shared.grounds;
+        let who = (who.index, who.personality);
+        let after = self.homes.settle(grounds, slot, who, grown.level);
+        let ground = after.and_then(|i| grounds.get(i));
+        cell.homeless = ground.is_none();
+        cell.home = ground.map(|g| g.area);
+        if let Some(g) = ground {
+            cell.bot.place = g.entry;
+        }
+        if let Some(home) = roster.home(who.0) {
+            let ground = ground.map(Spot::of);
+            roster.set_home(who.0, Home { ground, ..home });
+        }
+        before != after
     }
 }
 
@@ -534,7 +792,11 @@ struct Director {
     home: PathBuf,
     wanted: Wanted,
     rules: Rules,
-    brains: NewBrain,
+    /// Levels from a bot's home level to its ceiling; 0: no ceiling.
+    band: u32,
+    /// Remove all bot characters first, unless that was done already ([`Config::reset`]).
+    reset: Option<bool>,
+    brains: Brains,
     alone: Alone,
     stop: Arc<AtomicBool>,
 }
@@ -677,7 +939,7 @@ impl Director {
                 .cloned()
                 .map(|b| Mutex::new(Cell::new(b)))
                 .collect(),
-            brains: Arc::clone(&self.brains),
+            brains: Arc::clone(&self.brains.new),
             telemetry: Arc::clone(&self.parts.telemetry),
             done: AtomicBool::new(false),
         });
@@ -709,6 +971,9 @@ impl Director {
         );
         self.direct(&mut roster, &crew);
         crew.done.store(true, Ordering::Release);
+        if roster.is_unsaved() {
+            save(&mut roster);
+        }
         for w in workers {
             let _ = w.join();
         }
@@ -731,9 +996,13 @@ impl Director {
                 quit: Arc::clone(&quit),
             };
             let (limits, home, wanted) = (self.limits, self.home.clone(), self.wanted.clone());
+            let reset = self.reset;
             let opening = std::thread::Builder::new()
                 .name("ours-bots-roster".to_owned())
-                .spawn(move || Roster::open(&host, limits, &home, &wanted));
+                .spawn(move || {
+                    roster::reset(&host, &home, reset)?;
+                    Ok::<_, Trouble>(Roster::open(&host, limits, &home, &wanted))
+                });
             let opening = match opening {
                 Ok(t) => t,
                 Err(e) => {
@@ -752,13 +1021,19 @@ impl Director {
                     return None;
                 }
             }
-            let Ok(roster) = opening.join() else {
+            let Ok(opened) = opening.join() else {
                 tracing::error!(target: TARGET, "the playerbots do not run: making them panicked");
                 return None;
             };
             // a server that is stopping makes no characters: the roster may have ended over that before this thread saw it
             if !(quit.load(Ordering::Acquire) || self.over() || self.closing()) {
-                return Some(roster);
+                return match opened {
+                    Ok(roster) => Some(roster),
+                    Err(why) => {
+                        tracing::error!(target: TARGET, "the playerbots do not run: they could not all be removed ({why})");
+                        None
+                    }
+                };
             }
             // cut short. If the countdown is cancelled: once more, those that were made are found
         }
@@ -774,9 +1049,17 @@ impl Director {
         // how many were still online when that was last logged, while the server is stopping
         let mut told: Option<usize> = None;
         let mut others = Others::Known;
+        self.begin(roster, crew);
+        let mut lives: Option<Lives> = None;
+        let (mut next_save, mut next_homes) = (0, 0);
         loop {
             let now = self.now();
             let online = self.collect(roster, crew, &mut desks, now);
+            // also what could not be written before
+            if roster.is_unsaved() && now >= next_save {
+                next_save = now + SAVE_AGAIN;
+                save(roster);
+            }
             let over = self.over();
             if over || self.closing() {
                 if told.is_none() {
@@ -811,6 +1094,14 @@ impl Director {
                 }
                 // asked before the stop: old by the time it goes on
                 asked = None;
+            } else if let Some(shared) = &self.brains.shared
+                && lives.is_none()
+            {
+                // nobody comes before there are homes
+                if let Some(shared) = shared() {
+                    lives = Some(Lives::deal(shared, roster, crew, now));
+                    next_homes = now + HOMES_EVERY;
+                }
             } else {
                 told = None;
                 let players = match &asked {
@@ -847,11 +1138,45 @@ impl Director {
                 if let Some(players) = players {
                     self.look(&players, crew, &mut desks, now);
                 }
-                if now >= next_login && self.log_one_in(crew, &desks, now) {
+                if let Some(lives) = &mut lives
+                    && now >= next_homes
+                {
+                    next_homes = now + HOMES_EVERY;
+                    for (slot, cell) in crew.cells.iter().enumerate() {
+                        let mut cell = cell.lock();
+                        if cell.homeless {
+                            lives.settle(slot, &mut cell, roster, now);
+                        }
+                    }
+                }
+                if now >= next_login
+                    && self.log_one_in(roster, crew, &mut desks, lives.as_mut(), now)
+                {
                     next_login = now + LOGIN_EVERY;
                 }
             }
             std::thread::sleep(DIRECTOR_NAP);
+        }
+    }
+
+    /// Gives each bot its home level, if it has none yet, and its ceiling. They have been away since now: the time the server
+    /// was down does not count.
+    fn begin(&self, roster: &mut Roster, crew: &Crew) {
+        let now = self.now();
+        for cell in &crew.cells {
+            let mut cell = cell.lock();
+            let bot = &cell.bot;
+            let index = bot.identity.index;
+            let known = roster.home(index);
+            let level = match known {
+                // a new one's start may have changed with the settings
+                Some(home) if !bot.new => home.level,
+                _ => bands::home_level(bot.new, bot.start.level, bot.level, self.band),
+            };
+            let ground = known.and_then(|h| h.ground);
+            roster.set_home(index, Home { level, ground });
+            cell.ceiling = bands::ceiling(level, self.band);
+            cell.away = (!cell.bot.new).then_some(now);
         }
     }
 
@@ -889,9 +1214,13 @@ impl Director {
     fn look(&self, players: &[Place], crew: &Crew, desks: &mut [Desk], now: u64) {
         for (cell, desk) in crew.cells.iter().zip(desks) {
             let mut cell = cell.lock();
-            // a new bot is where it will be: the nursery is nowhere near anybody
-            let seen = cell.seen.filter(|_| !cell.bot.new);
-            let place = seen.map_or(cell.bot.place, |(place, _)| place);
+            if cell.homeless {
+                continue;
+            }
+            // Out of the world it is at home. A new bot is where it will be: the nursery is nowhere near anybody
+            let elsewhere = cell.bot.new || cell.home.is_some() && cell.player.is_none();
+            let seen = cell.seen.filter(|_| !elsewhere);
+            let place = seen.map_or(cell.bot.place, |s| s.place);
             if !desk.gate.look(self.rules, place, players, now)
                 && let Some(p) = &mut cell.player
             {
@@ -902,8 +1231,15 @@ impl Director {
 
     /// Logs in the first bot that should be online and is not. One at a time: a player who arrives where many bots live
     /// does not cost the server a burst of logins.
-    fn log_one_in(&self, crew: &Crew, desks: &[Desk], now: u64) -> bool {
-        for (cell, desk) in crew.cells.iter().zip(desks) {
+    fn log_one_in(
+        &self,
+        roster: &mut Roster,
+        crew: &Crew,
+        desks: &mut [Desk],
+        mut lives: Option<&mut Lives>,
+        now: u64,
+    ) -> bool {
+        for (slot, (cell, desk)) in crew.cells.iter().zip(desks).enumerate() {
             if !desk.gate.open() || now < desk.not_before {
                 continue;
             }
@@ -912,9 +1248,25 @@ impl Director {
             if cell.player.is_some() || cell.out.is_some() || cell.given {
                 continue;
             }
+            let mut arrival = Arrival {
+                ceiling: cell.ceiling,
+                ..Arrival::default()
+            };
+            if let Some(lives) = &mut lives
+                && !cell.bot.new
+            {
+                if lives.settle(slot, &mut cell, roster, now) {
+                    // somewhere else now: perhaps nobody is near there
+                    desk.gate = Gate::default();
+                    continue;
+                }
+                arrival.home = cell.home.map(|area| (area, cell.bot.place));
+                arrival.exp = cell.grown(&lives.away, now).1;
+            }
             tracing::debug!(target: TARGET, "{} logs in", cell.bot.identity.name);
             cell.player = Some(Player {
                 body: Body::join(self.parts.clone(), cell.bot.account, cell.bot.character),
+                arrival: Some(arrival),
                 brain: None,
                 gift: Gift::default(),
                 trouble: None,
@@ -934,14 +1286,15 @@ impl Director {
             let mut cell = cell.lock();
             let index = cell.bot.identity.index;
             if cell.given
-                && let Some((place, level)) = cell.seen
+                && let Some(seen) = cell.seen
             {
                 let saving = desk.saving.get_or_insert_with(|| Saving::new(now));
                 match saving.look(&self.parts.persist, &cell.bot, now) {
                     None => {}
-                    // written down at once: until then a crash makes the bot new again. Only then it goes on
+                    // Written down at once, and only then it goes on. If that fails it is tried again and again, and the
+                    // next start sees by the character that it has begun (`accounts::has_begun`)
                     Some(true) => {
-                        roster.remember(index, place, level);
+                        roster.remember(index, seen.place, seen.at.level);
                         save(roster);
                         cell.given = false;
                         cell.bot.new = false;
@@ -963,10 +1316,12 @@ impl Director {
             let Some(why) = cell.out.take() else {
                 continue;
             };
-            if !cell.bot.new
-                && let Some((place, level)) = cell.seen
-            {
-                dirty |= roster.remember(index, place, level);
+            if !cell.bot.new {
+                cell.away.get_or_insert(now);
+                if let Some(seen) = cell.seen {
+                    cell.bot.level = seen.at.level;
+                    dirty |= roster.remember(index, seen.place, seen.at.level);
+                }
             }
             let name = &cell.bot.identity.name;
             if why == Out::Left {
@@ -993,7 +1348,7 @@ impl Director {
     }
 }
 
-fn save(roster: &Roster) {
+fn save(roster: &mut Roster) {
     if let Err(e) = roster.save() {
         tracing::warn!(target: TARGET, "the playerbots' file was not written: {e}");
     }
@@ -1213,44 +1568,37 @@ mod tests {
 
     #[test]
     fn a_start_with_a_job_gives_all_of_it_and_nothing_twice() {
-        // the view may show the job or not: the server's answer counts
-        for shown in [JOB_VAGRANT, JOB_ASSIST] {
-            let start = with_job(20);
-            let mut gift = Gift::default();
-            let see = |level, job, gold, bag: &[(u32, bool)]| Me {
-                job,
-                gold,
-                ..me(level, bag)
-            };
-            let fresh = see(1, JOB_VAGRANT, 0, &[]);
-            assert_eq!(gift.next(&start, HOME, &fresh, 10), line("/lv Assist 20"));
-            gift.answered(Ok(vec![]));
-            // answered, but the level does not show yet
-            assert_eq!(gift.next(&start, HOME, &fresh, 11), Next::Wait);
-            let mut ask = |now, me: &Me| gift.next(&start, HOME, me, now);
-            // a new character's own penya counts
-            assert_eq!(ask(12, &see(20, shown, 500, &[])), line("/gg 39500"));
-            assert_eq!(ask(13, &see(20, shown, 500, &[])), Next::Wait);
-            assert_eq!(ask(14, &see(20, shown, 40_000, &[])), line("/ci 31 1"));
-            // it stays in the bag
-            let bag = &[(31, false)][..];
-            assert_eq!(ask(15, &see(20, shown, 40_000, bag)), line("/ci 32 1000"));
-            let bag = &[(31, false), (32, false)][..];
-            assert_eq!(ask(16, &see(20, shown, 40_000, bag)), wear(41));
-            let bag = &[(31, false), (32, true)][..];
-            let home = line("/teleport 1 6972 3337");
-            assert_eq!(ask(17, &see(20, shown, 40_000, bag)), home);
-
-            // Cut short there. The level line sets, it does not add: it may run again while the job does not show
-            let mut again = Gift::default();
-            let now = see(20, shown, 40_000, bag);
-            if shown == JOB_VAGRANT {
-                assert_eq!(again.next(&start, HOME, &now, 5), line("/lv Assist 20"));
-                assert_eq!(again.next(&start, HOME, &now, 6), Next::Wait);
-                again.answered(Ok(vec![]));
-            }
-            assert_eq!(again.next(&start, HOME, &now, 7), home);
-        }
+        let start = with_job(20);
+        let mut gift = Gift::default();
+        let see = |level, job, gold, bag: &[(u32, bool)]| Me {
+            job,
+            gold,
+            ..me(level, bag)
+        };
+        let fresh = see(1, JOB_VAGRANT, 0, &[]);
+        assert_eq!(gift.next(&start, HOME, &fresh, 10), line("/lv Assist 20"));
+        gift.answered(Ok(vec![]));
+        // answered, but the level or the job does not show yet
+        assert_eq!(gift.next(&start, HOME, &fresh, 11), Next::Wait);
+        let half = see(20, JOB_VAGRANT, 0, &[]);
+        assert_eq!(gift.next(&start, HOME, &half, 11), Next::Wait);
+        let see = |gold, bag: &[(u32, bool)]| see(20, JOB_ASSIST, gold, bag);
+        let mut ask = |now, me: &Me| gift.next(&start, HOME, me, now);
+        // a new character's own penya counts
+        assert_eq!(ask(12, &see(500, &[])), line("/gg 39500"));
+        assert_eq!(ask(13, &see(500, &[])), Next::Wait);
+        assert_eq!(ask(14, &see(40_000, &[])), line("/ci 31 1"));
+        // it stays in the bag
+        let bag = &[(31, false)][..];
+        assert_eq!(ask(15, &see(40_000, bag)), line("/ci 32 1000"));
+        let bag = &[(31, false), (32, false)][..];
+        assert_eq!(ask(16, &see(40_000, bag)), wear(41));
+        let bag = &[(31, false), (32, true)][..];
+        let home = line("/teleport 1 6972 3337");
+        assert_eq!(ask(17, &see(40_000, bag)), home);
+        // cut short there: level and job, which would take the points back, are not given again
+        let mut again = Gift::default();
+        assert_eq!(again.next(&start, HOME, &see(40_000, bag), 5), home);
     }
 
     /// `/lv` makes a Vagrant of everybody up to level 15, so the job comes by its own line there.
@@ -1265,15 +1613,126 @@ mod tests {
         gift.answered(Ok(vec![]));
         let raised = me(15, &[]);
         assert_eq!(gift.next(&start, HOME, &raised, 11), line("/npcjob Assist"));
+        gift.answered(Ok(vec![]));
         assert_eq!(gift.next(&start, HOME, &raised, 12), Next::Wait);
-        gift.answered(Ok(vec![]));
-        assert_eq!(gift.next(&start, HOME, &raised, 13), line("/gg 40000"));
-        // the answer to that is not taken for another one's
-        let mut gift = Gift::default();
-        gift.next(&start, HOME, &me(1, &[]), 10);
-        gift.answered(Ok(vec![]));
-        gift.next(&start, HOME, &raised, 11);
-        assert!(gift.raised && !gift.changed);
+        let changed = Me {
+            job: JOB_ASSIST,
+            ..raised
+        };
+        assert_eq!(gift.next(&start, HOME, &changed, 13), line("/gg 40000"));
+    }
+
+    /// A bot at its home level, last seen before the server's start.
+    fn unseen(level: u32, job: u32) -> Cell {
+        let bot = Bot {
+            job,
+            level,
+            ..run::tests::bot(1)
+        };
+        Cell {
+            away: Some(1000),
+            ceiling: Some(level + 3),
+            ..Cell::new(bot)
+        }
+    }
+
+    #[test]
+    fn at_level_15_only_a_vagrant_gains_nothing_while_it_is_away() {
+        let away = bands::tests::flat(3600.0, 10_000);
+        let hour = 3600 * flyff_common::Tick::PER_SECOND;
+        let gain = |level, job| unseen(level, job).grown(&away, 1000 + hour).1;
+        assert_eq!(gain(15, JOB_ASSIST), 3600);
+        assert_eq!(gain(15, JOB_VAGRANT), 0);
+        assert_eq!(gain(14, JOB_VAGRANT), 3600);
+    }
+
+    #[test]
+    fn a_bot_is_away_from_its_logout_on_and_for_two_hours_at_most() {
+        let away = bands::tests::flat(3600.0, 100_000);
+        let hour = 3600 * flyff_common::Tick::PER_SECOND;
+        let cell = unseen(9, JOB_VAGRANT);
+        let gain = |hours: u64| cell.grown(&away, 1000 + hours * hour).1;
+        assert_eq!([0, 1, 2, 3, 50].map(gain), [0, 3600, 7200, 7200, 7200]);
+        let never_out = Cell { away: None, ..cell };
+        assert_eq!(never_out.grown(&away, 50 * hour).1, 0);
+    }
+
+    /// The field around [`HOME`].
+    const FIELD: Area = Area {
+        world: NURSERY.world,
+        x1: 6950.0,
+        z1: 3300.0,
+        x2: 7000.0,
+        z2: 3350.0,
+    };
+
+    #[test]
+    fn at_a_login_the_ceiling_comes_before_the_exp_and_both_after_the_way_home() {
+        let mut a = Arrival {
+            home: Some((FIELD, HOME)),
+            ceiling: Some(9),
+            exp: 500,
+            ..Arrival::default()
+        };
+        let far = Me {
+            exp_stopped: true,
+            ..me(6, &[])
+        };
+        let there = |x, exp_stopped| Me {
+            place: Place { x, ..HOME },
+            exp_stopped,
+            ..me(6, &[])
+        };
+        assert_eq!(a.next(&far, 10), line("/teleport 1 6972 3337"));
+        a.answered(Ok(vec![]));
+        assert_eq!(a.next(&far, 11), Next::Wait, "it is not there yet");
+        assert_eq!(a.next(&there(6972.0, true), 12), line("/expceiling 9"));
+        assert_eq!(a.next(&there(6972.0, true), 13), Next::Wait);
+        a.answered(Ok(vec![]));
+        // what a bot of before has: only a toggle, so not while it is off
+        assert_eq!(a.next(&there(6972.0, true), 14), line("/ExpUpStop"));
+        a.answered(Ok(vec![]));
+        assert_eq!(a.next(&there(6972.0, true), 15), Next::Wait);
+        assert_eq!(a.next(&there(6972.0, false), 16), line("/giveexp 500"));
+        assert_eq!(a.next(&there(6972.0, false), 17), Next::Wait);
+        a.answered(Ok(vec![]));
+        assert_eq!(a.next(&there(6972.0, false), 18), Next::Done);
+
+        // near its ground it stays where it is; without a band there is no ceiling
+        let mut a = Arrival {
+            home: Some((FIELD, HOME)),
+            ..Arrival::default()
+        };
+        assert_eq!(a.next(&there(7029.0, false), 10), Next::Done);
+        let mut a = Arrival {
+            home: Some((FIELD, HOME)),
+            ..Arrival::default()
+        };
+        let outside = a.next(&there(7031.0, false), 10);
+        assert_eq!(outside, line("/teleport 1 6972 3337"));
+    }
+
+    #[test]
+    fn a_ceiling_that_is_refused_sends_the_bot_away_and_a_gift_does_not() {
+        let arrival = |ceiling, exp| Arrival {
+            ceiling,
+            exp,
+            ..Arrival::default()
+        };
+        let me = me(6, &[]);
+        let mut a = arrival(Some(9), 500);
+        a.next(&me, 10);
+        a.answered(Err("no".to_owned()));
+        assert_eq!(a.next(&me, 11), Next::Failed("no".to_owned()));
+        // never answered: it does not play without
+        let mut a = arrival(Some(9), 500);
+        a.next(&me, 10);
+        assert_eq!(a.next(&me, 70), Next::Wait);
+        assert!(matches!(a.next(&me, 71), Next::Failed(_)));
+        let mut a = arrival(None, 500);
+        a.next(&me, 10);
+        a.answered(Err("the character is dead".to_owned()));
+        assert_eq!(a.next(&me, 11), Next::Done);
     }
 
     #[test]

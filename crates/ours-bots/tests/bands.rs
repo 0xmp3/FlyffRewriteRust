@@ -1,3 +1,360 @@
-//! Tests: home grounds, level bands and the time away.
+//! Home grounds on VS19's data, and the reset (#181). The band and the time away are tested beside the code
+//! (`src/roster/bands.rs`), a login at home and the ceiling after a relog in `host.rs`.
 //!
-//! Empty: it belongs to #181.
+//! Not covered: a home that a real player hunts on too (its bots see that when they are there), a server killed in the
+//! middle of a reset (only the note it leaves).
+
+#![allow(clippy::unwrap_used, clippy::print_stderr)]
+
+use crate::common;
+
+use flyff_common::rt::reply_pair;
+use flyff_common::time::UnixTime;
+use flyff_common::{AccountId, CharacterId};
+use flyff_db::model::account::{CreatedVia, NewAccountRecord};
+use flyff_db::ops::{AtomicBatch, AtomicKind, AtomicOutcome, DbOp};
+use flyff_db::queries;
+use flyff_game::GameInput;
+use flyff_game::input::CreateCharacterRequest;
+use flyff_rules::names::NameLimits;
+use ours_actor::{Actor, Host};
+use ours_bots::body::{Body, Parts, Stage};
+use ours_bots::brain::Habits;
+use ours_bots::roster::accounts::Removed;
+use ours_bots::roster::bands::{Away, HOME_LEVELS, Home, Homes, Progress, Spot, ground_at};
+use ours_bots::roster::levels::level_within;
+use ours_bots::roster::store::{self, Reset};
+use ours_bots::roster::{Roster, Wanted, accounts, names, reset};
+use ours_bots::types::{BotIndex, Ground, Personality};
+use ours_bots::world::grounds::{Grounds, SpawnRates};
+use ours_bots::world::path::Maps;
+use ours_testkit::TestServer;
+
+fn grounds(s: &TestServer) -> Grounds {
+    let data = s.handle().data();
+    let maps = Maps::new(s.handle().derived().collision.clone(), &data);
+    Grounds::build(&data, &maps, SpawnRates::default())
+}
+
+fn who(i: usize) -> (BotIndex, Personality) {
+    let index = BotIndex(u32::try_from(i).unwrap());
+    (index, names::personality(index))
+}
+
+#[test]
+fn every_bot_gets_a_home_of_its_level_and_no_ground_is_too_full() {
+    let Some(s) = common::start() else { return };
+    let grounds = grounds(&s);
+    let of = |homes: &Homes, bots: usize| {
+        let mut n = vec![0; grounds.list().len()];
+        for i in (0..bots).filter_map(|b| homes.ground(b)) {
+            n[i] += 1;
+        }
+        n
+    };
+
+    // a hundred bots from level 1 to 60
+    const BOTS: usize = 100;
+    let level = |i: usize| level_within(BotIndex(u32::try_from(i).unwrap()), 60);
+    let mut homes = Homes::new(BOTS);
+    for i in 0..BOTS {
+        let home = homes.settle(&grounds, i, who(i), level(i));
+        let g = grounds
+            .get(home.expect("a home for each of a hundred"))
+            .unwrap();
+        assert_eq!(g.area.world.0, 1, "{}", g.name);
+        assert!(g.level.abs_diff(level(i)) <= HOME_LEVELS, "bot {i}: {g:?}");
+        // there is room enough for each to have one that it hunts on by itself
+        let habits = Habits::of(who(i).1);
+        assert!(habits.takes(level(i)).contains(&g.level), "bot {i}: {g:?}");
+        assert!(
+            habits.bold || !g.aggressive || g.level <= level(i),
+            "bot {i}: {g:?}"
+        );
+    }
+    let full = of(&homes, BOTS);
+    for (g, n) in grounds.list().iter().zip(&full) {
+        assert!(*n <= g.room, "{n} bots on {}, room {}", g.name, g.room);
+    }
+    let used = full.iter().filter(|n| **n > 0).count();
+    eprintln!(
+        "100 bots on {used} grounds, at most {:?} on one",
+        full.iter().max()
+    );
+
+    // it keeps its home while that fits, also when there is an emptier one; and gets another when it has outgrown it
+    let before = homes.clone();
+    let home = homes.ground(0).unwrap();
+    assert_eq!(homes.settle(&grounds, 0, who(0), level(0)), Some(home));
+    assert_eq!(homes, before);
+    let grown = homes.settle(&grounds, 0, who(0), 30).unwrap();
+    assert!(grounds.get(grown).unwrap().level.abs_diff(30) <= HOME_LEVELS);
+    // asked again, it does not go back and forth
+    assert_eq!(homes.settle(&grounds, 0, who(0), 30), Some(grown));
+
+    // far too many of one level: the rooms fill up, and nobody gets one too many
+    const MANY: usize = 1000;
+    let mut homes = Homes::new(MANY);
+    let mut given = Vec::new();
+    for i in 0..MANY {
+        let home = homes.settle(&grounds, i, who(i), 10);
+        given.push(home);
+        // one that it would walk away from only when there is no other
+        let habits = Habits::of(who(i).1);
+        let stays = |g: &Ground| {
+            g.area.world.0 == 1
+                && habits.takes(10).contains(&g.level)
+                && (habits.bold || !g.aggressive || g.level <= 10)
+        };
+        if home.is_none_or(|h| !stays(grounds.get(h).unwrap())) {
+            let full = of(&homes, MANY);
+            let mut all = grounds.list().iter().zip(full);
+            let free = all.find(|(g, n)| stays(g) && *n < g.room);
+            assert_eq!(free, None, "bot {i}");
+        }
+    }
+    let full = of(&homes, MANY);
+    for (g, n) in grounds.list().iter().zip(&full) {
+        assert!(*n <= g.room, "{n} bots on {}, room {}", g.name, g.room);
+        if g.area.world.0 == 1 && g.level.abs_diff(10) <= HOME_LEVELS {
+            assert_eq!(*n, g.room, "{} has room, and bots have no home", g.name);
+        } else {
+            assert_eq!(*n, 0, "{g:?}");
+        }
+    }
+    let without = given
+        .iter()
+        .position(Option::is_none)
+        .expect("all have one");
+    assert_eq!(homes.settle(&grounds, without, who(without), 10), None);
+    // one goes elsewhere: its place is free for the next one that asks
+    let left = homes.ground(3).unwrap();
+    let moved = homes.settle(&grounds, 3, who(3), 40).unwrap();
+    assert_ne!(moved, left);
+    assert_eq!(
+        homes.settle(&grounds, without, who(without), 10),
+        Some(left)
+    );
+}
+
+#[test]
+fn a_home_is_found_again_while_it_has_room() {
+    let Some(s) = common::start() else { return };
+    let grounds = grounds(&s);
+    let at = |i: usize| grounds.get(i).unwrap();
+    let small = (0..grounds.list().len())
+        .find(|i| at(*i).room == 2 && at(*i).area.world.0 == 1)
+        .unwrap();
+    let text = serde_json::to_string(&Spot::of(at(small))).unwrap();
+    let spot: Spot = serde_json::from_str(&text).unwrap();
+    let mut homes = Homes::new(4);
+    for bot in 0..3 {
+        homes.restore(&grounds, bot, spot);
+    }
+    // the settings may have changed since it was given to more
+    assert_eq!(
+        [0, 1, 2].map(|b| homes.ground(b)),
+        [Some(small), Some(small), None]
+    );
+    let gone = Spot {
+        monster: u32::MAX,
+        ..spot
+    };
+    homes.restore(&grounds, 3, gone);
+    assert_eq!(homes.ground(3), None);
+    // and by its entry, for the brain
+    let found = ground_at(&grounds, at(small).entry, at(small).level).unwrap();
+    assert_eq!(at(found).entry, at(small).entry);
+    let begin = ours_bots::roster::NURSERY;
+    assert_eq!(ground_at(&grounds, begin, 1), None);
+}
+
+#[test]
+fn two_hours_away_give_some_exp_at_every_level() {
+    let Some(s) = common::start() else { return };
+    let away = Away::new(&s.handle().data(), &grounds(&s));
+    const HOUR: u64 = 3600 * 15;
+    let mut line = String::new();
+    for level in 1..=60 {
+        let from = Progress { level, exp: 0 };
+        let (to, exp) = away.gain(from, 2 * HOUR, Some(level + 3));
+        assert!(exp > 0, "level {level}");
+        assert!(to.level <= level + 3);
+        line += &format!("{level}->{} ", to.level);
+    }
+    eprintln!("two hours away, with a band of 3: {line}");
+}
+
+// ---- the reset ----
+
+fn open(s: &TestServer, count: u32) -> Vec<CharacterId> {
+    let r = Roster::open(s, NameLimits::default(), s.home(), &Wanted::new(count));
+    assert_eq!(r.failed(), []);
+    r.bots().iter().map(|b| b.character).collect()
+}
+
+fn characters(s: &TestServer, account: AccountId) -> Vec<(CharacterId, String, u16)> {
+    s.persist()
+        .read_blocking(move |c| queries::character_list(c, account))
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.id, e.name, e.level))
+        .collect()
+}
+
+/// A player whose account has the very name of bot 1's, with a character made as in the lobby.
+fn namesake(s: &TestServer) -> AccountId {
+    let record = NewAccountRecord::new("pbot0001", "a hash", UnixTime(1), CreatedVia::Web);
+    let made = s.persist().call_blocking(AtomicBatch::of_ops(
+        AtomicKind::Other("test"),
+        vec![DbOp::CreateAccount(record)],
+    ));
+    let account = match made {
+        Ok(AtomicOutcome::AccountCreated(id)) => id,
+        other => panic!("{other:?}"),
+    };
+    let (reply, answer) = reply_pair();
+    let req = CreateCharacterRequest {
+        slot: 0,
+        name: "Namesake".to_owned(),
+        sex: 0,
+        hair_mesh: 0,
+        head_mesh: 0,
+        skin_set: 0,
+        bank_pin: *b"1234",
+    };
+    let input = GameInput::CreateCharacter {
+        account,
+        req: Box::new(req),
+        reply,
+    };
+    s.game().send(input).unwrap();
+    let made = s.stepping(600, move || answer.recv()).unwrap();
+    made.expect("the player's character");
+    account
+}
+
+#[test]
+fn a_reset_removes_the_bots_once_and_nobody_else() {
+    let Some(s) = common::start() else { return };
+    let home = s.home().to_owned();
+    // two real players: one of them has an account that is called like a bot's
+    let mut a = Actor::spawn(&s, "Realplayer").unwrap();
+    let mut players = vec![a.account];
+    a.leave().unwrap();
+    players.push(namesake(&s));
+    let real = || {
+        players
+            .iter()
+            .map(|p| characters(&s, *p))
+            .collect::<Vec<_>>()
+    };
+    let before = real();
+    assert!(before.iter().all(|c| c.len() == 1), "{before:?}");
+
+    let first = open(&s, 3);
+    // not asked for: nothing happens, and nothing is written
+    reset(&s, &home, Some(false)).unwrap();
+    assert!(!home.join(store::RESET_FILE).exists());
+    assert_eq!(open(&s, 3), first);
+
+    // one that cannot be written down is not done: it would be done again at every start
+    let block = home.join("playerbots.reset.tmp");
+    std::fs::create_dir(&block).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
+    assert_eq!(open(&s, 3), first, "removed, and nothing says so");
+    std::fs::remove_dir(&block).unwrap();
+
+    // asked for: all are new, also bot 2, which is more than there are to be now
+    reset(&s, &home, Some(true)).unwrap();
+    assert!(!home.join(store::FILE).exists());
+    let second = open(&s, 2);
+    assert!(second.iter().all(|c| !first.contains(c)), "{second:?}");
+    let third_bot = open(&s, 3)[2];
+    assert!(!first.contains(&third_bot));
+    let second = [second, vec![third_bot]].concat();
+    assert_eq!(real(), before, "a player's character");
+
+    // it stays in the settings: once is enough, also when the bots' file is lost
+    reset(&s, &home, Some(true)).unwrap();
+    assert_eq!(open(&s, 3), second);
+    std::fs::remove_file(home.join(store::FILE)).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
+    assert_eq!(open(&s, 3), second, "removed again");
+
+    // a mistyped value takes nothing back: who corrects it does not lose the bots
+    assert_eq!(reset(&s, &home, None), Ok(None));
+    assert_eq!(Reset::read(&home), Reset::Done);
+    assert_eq!(reset(&s, &home, Some(true)), Ok(None));
+    assert_eq!(open(&s, 3), second);
+
+    // taken back, and asked for again
+    reset(&s, &home, Some(false)).unwrap();
+    assert_eq!(open(&s, 3), second);
+    reset(&s, &home, Some(true)).unwrap();
+    let third = open(&s, 3);
+    assert!(third.iter().all(|c| !second.contains(c)), "{third:?}");
+
+    // cut short: it goes on at the next start
+    Reset::Begun.write(&home).unwrap();
+    reset(&s, &home, Some(true)).unwrap();
+    assert_eq!(Reset::read(&home), Reset::Done);
+    assert!(open(&s, 3).iter().all(|c| !third.contains(c)));
+    assert_eq!(real(), before, "a player's character");
+    // nor is anybody but the bots looked at
+    let all = Removed {
+        removed: 3,
+        stayed: vec![],
+    };
+    assert_eq!(accounts::delete_characters(&s), Ok(all));
+    assert_eq!(real(), before, "a player's character");
+}
+
+/// The game deletes nobody who is online. The host never resets then, but it is one way to be refused.
+#[test]
+fn a_bot_that_the_game_does_not_delete_stays_as_it_is() {
+    let Some(s) = common::start() else { return };
+    let home = s.home().to_owned();
+    let mut r = Roster::open(&s, NameLimits::default(), &home, &Wanted::new(3));
+    let bots = r.bots().to_vec();
+    let place = bots[1].place;
+    assert!(r.remember(BotIndex(1), place, 7));
+    let level = 6;
+    let lives = Home {
+        level,
+        ground: None,
+    };
+    r.set_home(BotIndex(1), lives);
+    r.save().unwrap();
+    drop(r);
+    let known = |i| store::Store::open(&home).get(BotIndex(i)).copied();
+    let before = known(1).unwrap();
+
+    let mut body = Body::join(Parts::of(&s, None), bots[1].account, bots[1].character);
+    for _ in 0..3000 {
+        if body.step() == Stage::InWorld {
+            break;
+        }
+        s.step(1).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(body.stage(), Stage::InWorld);
+    let done = reset(&s, &home, Some(true)).unwrap().unwrap();
+    let expected = Removed {
+        removed: 2,
+        stayed: vec![bots[1].character],
+    };
+    assert_eq!(done, expected);
+    assert_eq!(
+        done.to_string(),
+        "2 bot characters were removed, 1 could not be removed and stay as they are"
+    );
+    // what is known of it is kept, and nothing of the others
+    assert_eq!([known(0), known(1), known(2)], [None, Some(before), None]);
+    let now = open(&s, 3);
+    assert_eq!(now[1], bots[1].character);
+    assert!(now[0] != bots[0].character && now[2] != bots[2].character);
+    // once is once: it is not tried again at the next start, which would hit the new ones too
+    assert_eq!(reset(&s, &home, Some(true)), Ok(None));
+    assert_eq!(open(&s, 3), now);
+}

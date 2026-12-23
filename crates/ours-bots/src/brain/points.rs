@@ -1,11 +1,9 @@
-//! Behaviour: spend stat points; and the last level's limit (#163).
+//! Behaviour: spend stat points (#163).
 
 use super::{Behaviour, Mind, SECOND};
 use crate::roster::classes::{self, FIRST_JOB_LEVEL};
-use crate::roster::levels::TOP_LEVEL;
 use crate::types::{Action, Actions, Class, End, Me, Personality, Stats, View};
 use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_data::GameData;
 
 /// The most points it clicks away at once.
 const BURST: u32 = 10;
@@ -122,65 +120,6 @@ impl Behaviour for Points {
             view.me.stats,
             n,
         ))))
-    }
-}
-
-/// The share of the last level's EXP at which monsters stop giving any. What is left has to be more than one kill gives.
-const FULL: f32 = 0.9;
-
-/// Keeps a bot at the last level: near the end of it, monsters give no EXP any more.
-///
-/// It works only on a server with `features.exp_stop` ([`crate::types::Me::exp_stopped`]).
-#[derive(Default)]
-pub struct Limit {
-    /// The EXP and level at the last look, and the most that came at once.
-    last: Option<(u32, i64)>,
-    most: i64,
-    /// It asks at this tick at the earliest.
-    not_before: u64,
-}
-
-impl Limit {
-    /// Whether the EXP has to be stopped for a bot at `level` with `exp` in it.
-    fn is_full(&self, data: &GameData, level: u32, exp: i64) -> bool {
-        if level != TOP_LEVEL {
-            return level > TOP_LEVEL;
-        }
-        let row = usize::try_from(level + 1).ok();
-        let Some(need) = row.and_then(|r| data.exp.character.get(r)).map(|r| r.exp1) else {
-            return true;
-        };
-        // room for two more of the biggest kills: on a server with raised rates one can be a big part of a level. Before the
-        // first one it does not know how big they are
-        let room = if self.most == 0 {
-            need / 2
-        } else {
-            2 * self.most
-        };
-        exp as f32 >= need as f32 * FULL || exp + room >= need
-    }
-
-    pub(super) fn step(&mut self, view: &View, data: &GameData) -> Option<Action> {
-        let me = &view.me;
-        if let Some((level, exp)) = self.last
-            && level == me.level
-        {
-            self.most = self.most.max(me.exp - exp);
-        }
-        self.last = Some((me.level, me.exp));
-        let stop = self.is_full(data, me.level, me.exp);
-        // on: it stays on for the level, also when a death takes some EXP. Below the last level it has no business
-        let wrong = if me.exp_stopped {
-            me.level < TOP_LEVEL
-        } else {
-            stop
-        };
-        let pending = |a: &Action| matches!(a, Action::StopExp(_));
-        if !wrong || view.tick < self.not_before || view.pending.iter().any(pending) {
-            return None;
-        }
-        self.not_before = view.tick + SECOND;
-        Some(Action::StopExp(stop))
     }
 }
 
