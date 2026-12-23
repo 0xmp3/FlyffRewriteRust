@@ -611,7 +611,9 @@ fn it_kills_a_monster_and_picks_up_its_drop() {
         };
         body.act(&Actions::one(at_once));
         tick(&server, &mut body);
-        for (range, low, high) in [(4.0, 4.0, 6.5), (0.0, 0.0, 3.0)] {
+        // the last limit: the server stops the bot 1.8 m from an Aibatt, the body calls that done within 0.5 m more, and
+        // the Aibatt may walk on for the 10 ticks before the measuring and the one of the measuring, 0.15 m each
+        for (range, low, high) in [(4.0, 4.0, 6.5), (0.0, 0.0, 4.0)] {
             let target = m.id;
             let end = run(&server, &mut body, Action::Follow { target, range });
             assert_eq!(end, End::Done, "to {range} m");

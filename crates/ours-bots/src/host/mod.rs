@@ -11,8 +11,12 @@
 //! **The server's stop.** The bots have to be out before the game stops, or nobody can tell whether they were saved. The
 //! server does not call anyone before it stops, so the director watches its state: as soon as a shutdown is asked for,
 //! all bots log out, while the countdown runs (`server.shutdown_countdown_s`, or what the administrator said). When the
-//! countdown is cancelled they come back. A shutdown without a countdown closes everybody within a tick; the server
+//! countdown is cancelled they come back. When nobody else is online the countdown is for nobody: once the last bot is
+//! out the server is asked to stop at once ([`Alone`]). A shutdown without a countdown closes everybody within a tick; the server
 //! then saves the bots as it saves its players.
+//!
+//! **The start of a new bot** counts as given only when the database has it. The server saves a character every 90
+//! seconds; what a bot wears before that is lost when the server is killed, and the bots' file must not say otherwise.
 
 pub mod config;
 pub mod gate;
@@ -26,7 +30,7 @@ use config::Config;
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
 use flyff_common::{CharacterId, WorldId};
 use flyff_data::GameData;
-use flyff_db::PersistHandle;
+use flyff_db::{DbError, PersistHandle, queries};
 use flyff_game::GameInput;
 use flyff_game::input::{AdminActor, AdminCmd, AdminOutput};
 use flyff_rules::names::NameLimits;
@@ -34,10 +38,13 @@ use gate::{Gate, Rules};
 use ours_actor::Host;
 use parking_lot::Mutex;
 use std::collections::HashSet;
+use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -58,8 +65,19 @@ const LOGIN_EVERY: u64 = 5;
 /// and nobody else can log in as it until then. Twice as long after each further failure, up to 32 times (8 minutes).
 const RETRY_AFTER: u64 = 225;
 const MAX_DOUBLINGS: u32 = 5;
+/// A bot that has been in the world this long, in ticks (5 minutes), is well: earlier failures are forgotten.
+const WELL_AFTER: u64 = 4500;
 /// Ticks for one thing of a bot's start (its level, an item, putting it on) to show.
 const GIFT_TICKS: u64 = 60;
+/// Ticks until all of it is saved (30 seconds), and between two looks into the database.
+const SAVED_WITHIN: u64 = 450;
+const SAVED_LOOK: u64 = 8;
+
+/// Ticks without a swing before a bot leaves the world. A character that is saved in the middle of a swing keeps it, and
+/// cannot move after its next login (measured: 4 ticks after a hit is too soon, 8 are enough).
+const CALM_TICKS: u64 = 15;
+/// It leaves after this long in any case. A swing that never lands is given up by the body after 4 seconds.
+const CALM_WAIT: Duration = Duration::from_secs(6);
 
 /// How long the bots may take to log out when the host itself is stopped. The server's own stop never waits for it.
 const STOP_WAIT: Duration = Duration::from_secs(8);
@@ -74,6 +92,10 @@ const NO_TICK: Duration = Duration::from_millis(200);
 /// Makes the brain of a bot, a new one for each login. It is called, and the brain runs, on the thread that steps the
 /// bot, never on the game's. What all brains share is made once by whoever makes this, and kept in it.
 pub type NewBrain = Arc<dyn Fn(&Bot) -> Box<dyn Brain> + Send + Sync>;
+
+/// Asks the server to stop now. Called when its shutdown was asked for, all bots are out and nobody else is in the world.
+/// Whoever makes it sees to it that nobody is about to come in, and that it stays the shutdown that was asked for.
+pub type Alone = Box<dyn Fn() + Send>;
 
 /// A brain that does nothing: the bot stands where it is. What the server uses until the real one is connected (#165).
 pub struct Stand;
@@ -101,6 +123,7 @@ impl BotHost {
         home: &Path,
         config: &Config,
         brains: NewBrain,
+        alone: Alone,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let director = Director {
@@ -113,6 +136,7 @@ impl BotHost {
                 stay: u64::from(config.logout_after_s) * flyff_common::Tick::PER_SECOND,
             },
             brains,
+            alone,
             stop: Arc::clone(&stop),
         };
         let thread = std::thread::Builder::new()
@@ -174,7 +198,7 @@ struct Cell {
     player: Option<Player>,
     /// Where it was last seen in the world, and its level.
     seen: Option<(Place, u32)>,
-    /// It has its level and gear, and that is not written down yet: the bot waits for it.
+    /// It has its level and gear and a save was asked for. The bot waits until that is in the database and written down.
     given: bool,
     /// Its last login ended so.
     out: Option<Out>,
@@ -188,6 +212,37 @@ struct Player {
     gift: Gift,
     /// It has to leave because of this.
     trouble: Option<String>,
+    /// It is to leave as soon as it is safe, since then ([`Player::leave`]).
+    leaving: Option<Instant>,
+    /// The last tick it was swinging in.
+    swung: Option<u64>,
+}
+
+impl Player {
+    /// Sends the bot out of the world, whatever the reason. The one way for all: its brain is not asked any more, and it
+    /// goes once [`Player::may_go`] says so.
+    fn leave(&mut self) {
+        self.leaving.get_or_insert_with(Instant::now);
+    }
+
+    /// Takes note of a swing: asked for, under way, or just ended.
+    fn watch_swings(&mut self) {
+        let swing = |a: &Action| matches!(a, Action::Attack { .. });
+        if let Some(v) = self.body.view()
+            && (v.pending.iter().any(swing) || v.ended.iter().any(|e| swing(&e.action)))
+        {
+            self.swung = Some(v.tick);
+        }
+    }
+
+    /// It is safe to leave now, or it has waited for that long enough.
+    fn may_go(&self, since: Instant) -> bool {
+        since.elapsed() > CALM_WAIT
+            || self.body.view().is_none_or(|v| {
+                self.swung
+                    .is_none_or(|t| v.tick.saturating_sub(t) >= CALM_TICKS)
+            })
+    }
 }
 
 struct Crew {
@@ -221,15 +276,29 @@ impl Cell {
             self.player = None;
             return;
         }
+        player.watch_swings();
+        if let Some(since) = player.leaving {
+            if player.may_go(since) {
+                player.body.leave();
+            } else {
+                player.body.act(&Actions::none());
+            }
+        }
         let Some(view) = player.body.view() else {
             return;
         };
         self.seen = Some((view.me.place, view.me.level));
-        let actions = if self.bot.new {
+        if player.leaving.is_some() {
+            return;
+        }
+        let actions = if self.given {
+            Actions::none()
+        } else if self.bot.new {
             match player.gift.next(&self.bot.start, &view.me, view.tick) {
-                // the director writes it down, and then the bot is not new any more
+                // the director sees to the rest, and then the bot is not new any more
                 Next::Done => {
-                    self.given = true;
+                    let save = format!("/save {}", self.bot.identity.name);
+                    self.given = player.body.run_line(&save);
                     Actions::none()
                 }
                 Next::Wait => Actions::none(),
@@ -243,7 +312,7 @@ impl Cell {
                 Next::Do(action) => Actions::one(action),
                 Next::Failed(why) => {
                     player.trouble = Some(format!("its start could not be given: {why}"));
-                    player.body.leave();
+                    player.leave();
                     return;
                 }
             }
@@ -254,6 +323,7 @@ impl Cell {
                 .step(view)
         };
         player.body.act(&actions);
+        player.watch_swings();
         for end in player.body.take_line_ends() {
             player.gift.answered(end.answer);
         }
@@ -274,10 +344,10 @@ impl Crew {
     fn work(&self, first: usize, of: usize) {
         let mut ticked = 0;
         let mut stepped = Instant::now();
+        let mut busy = false;
         while !self.done.load(Ordering::Acquire) {
             // a tick that has ended: what it sent is there
             let tick = self.telemetry.last_tick_end_ns.load(Ordering::Acquire);
-            let mut busy = true;
             if tick != ticked || stepped.elapsed() > NO_TICK {
                 (ticked, stepped) = (tick, Instant::now());
                 busy = false;
@@ -402,7 +472,17 @@ struct Director {
     count: u32,
     rules: Rules,
     brains: NewBrain,
+    alone: Alone,
     stop: Arc<AtomicBool>,
+}
+
+/// While the server is stopping: is anybody but the bots there?
+enum Others {
+    /// To be asked once the last bot is out.
+    Ask,
+    Asked(ReplyRx<AdminOutput>),
+    /// Known, or it does not matter: no bot was online.
+    Known,
 }
 
 /// What the director knows of one bot beside its [`Cell`].
@@ -413,6 +493,81 @@ struct Desk {
     failures: u32,
     /// Not to log in before this tick.
     not_before: u64,
+    /// In the world since this tick, with its start.
+    since: Option<u64>,
+    /// Its start on its way into the database.
+    saving: Option<Saving>,
+}
+
+/// An answer of the database, looked at once in a while.
+type Asked<T> = Pin<Box<dyn Future<Output = Result<T, DbError>> + Send>>;
+
+/// Waits until a bot's start is in the database.
+struct Saving {
+    until: u64,
+    next: u64,
+    asked: Option<Asked<bool>>,
+}
+
+impl Saving {
+    fn new(now: u64) -> Self {
+        Self {
+            until: now + SAVED_WITHIN,
+            next: now,
+            asked: None,
+        }
+    }
+
+    /// Looks once, and never waits. `Some(true)`: the database has it. `Some(false)`: not in time.
+    fn look(&mut self, persist: &PersistHandle, bot: &Bot, now: u64) -> Option<bool> {
+        if let Some(asked) = &mut self.asked {
+            if let Poll::Ready(answer) =
+                asked.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+            {
+                self.asked = None;
+                self.next = now + SAVED_LOOK;
+                // an error (many ask at once) is not a no: asked again
+                if answer.unwrap_or(false) {
+                    return Some(true);
+                }
+            }
+        } else if now >= self.next {
+            let (persist, account, character) = (persist.clone(), bot.account, bot.character);
+            let start = bot.start.clone();
+            self.asked = Some(Box::pin(async move {
+                let list = persist
+                    .read(move |c| queries::character_list(c, account))
+                    .await?;
+                Ok(list.iter().any(|e| {
+                    e.id == character
+                        && u32::from(e.level) >= start.level
+                        && start.gear.iter().all(|i| e.equipment_preview.contains(i))
+                }))
+            }));
+        }
+        (now > self.until).then_some(false)
+    }
+}
+
+impl Desk {
+    /// The bot is in the world and has its start, or it is not.
+    fn well(&mut self, is_in: bool, now: u64) {
+        self.since = is_in.then(|| self.since.unwrap_or(now));
+        if self
+            .since
+            .is_some_and(|t| now.saturating_sub(t) >= WELL_AFTER)
+        {
+            self.failures = 0;
+        }
+    }
+
+    /// Its login failed. Returns how long it stays away, in ticks.
+    fn failed(&mut self, now: u64) -> u64 {
+        let wait = retry_after(self.failures);
+        self.failures += 1;
+        self.not_before = now + wait;
+        wait
+    }
 }
 
 impl Director {
@@ -546,6 +701,7 @@ impl Director {
         let mut stopping: Option<Instant> = None;
         // how many were still online when that was last logged, while the server is stopping
         let mut told: Option<usize> = None;
+        let mut others = Others::Known;
         loop {
             let now = self.now();
             let online = self.collect(roster, crew, &mut desks, now);
@@ -553,6 +709,11 @@ impl Director {
             if over || self.closing() {
                 if told.is_none() {
                     told = Some(online);
+                    others = if online > 0 {
+                        Others::Ask
+                    } else {
+                        Others::Known
+                    };
                     tracing::info!(target: TARGET, "the server is stopping: {online} playerbots log out");
                 } else if online == 0 && told != Some(0) {
                     told = Some(0);
@@ -560,7 +721,7 @@ impl Director {
                 }
                 for cell in &crew.cells {
                     if let Some(p) = &mut cell.lock().player {
-                        p.body.leave();
+                        p.leave();
                     }
                 }
                 if over {
@@ -572,6 +733,9 @@ impl Director {
                         tracing::warn!(target: TARGET, "{online} playerbots did not log out in time");
                         return;
                     }
+                }
+                if online == 0 && !over {
+                    others = self.stop_now_if_alone(others);
                 }
                 // asked before the stop: old by the time it goes on
                 asked = None;
@@ -619,6 +783,25 @@ impl Director {
         }
     }
 
+    /// The bots kept the server from stopping at once, as it does when nobody is online: they are out now, so it need not
+    /// wait for the end of its countdown. Asked once; a countdown with a player in the world is never touched, not even
+    /// after they have left.
+    fn stop_now_if_alone(&self, others: Others) -> Others {
+        match others {
+            Others::Ask => self.ask_who_is_online().map_or(Others::Ask, Others::Asked),
+            Others::Asked(answer) => match answer.try_recv() {
+                Err(ReplyError::Empty) => Others::Asked(answer),
+                Ok(AdminOutput::Online(all)) if all.is_empty() && self.closing() => {
+                    tracing::info!(target: TARGET, "nobody else is online: the server stops now");
+                    (self.alone)();
+                    Others::Known
+                }
+                _ => Others::Known,
+            },
+            Others::Known => Others::Known,
+        }
+    }
+
     /// Every online character with its place: one existing command of the server's console.
     fn ask_who_is_online(&self) -> Option<ReplyRx<AdminOutput>> {
         let (reply, answer) = reply_pair();
@@ -638,7 +821,7 @@ impl Director {
             if !desk.gate.look(self.rules, place, players, now)
                 && let Some(p) = &mut cell.player
             {
-                p.body.leave();
+                p.leave();
             }
         }
     }
@@ -661,6 +844,8 @@ impl Director {
                 brain: None,
                 gift: Gift::default(),
                 trouble: None,
+                leaving: None,
+                swung: None,
             });
             return true;
         }
@@ -677,12 +862,29 @@ impl Director {
             if cell.given
                 && let Some((place, level)) = cell.seen
             {
-                // written down at once: until then a crash makes the bot new again. Only then it goes on
-                roster.remember(index, place, level);
-                save(roster);
-                cell.given = false;
-                cell.bot.new = false;
+                let saving = desk.saving.get_or_insert_with(|| Saving::new(now));
+                match saving.look(&self.parts.persist, &cell.bot, now) {
+                    None => {}
+                    // written down at once: until then a crash makes the bot new again. Only then it goes on
+                    Some(true) => {
+                        roster.remember(index, place, level);
+                        save(roster);
+                        cell.given = false;
+                        cell.bot.new = false;
+                        desk.saving = None;
+                    }
+                    // it stays new, and is given what is missing at the next login
+                    Some(false) => {
+                        cell.given = false;
+                        desk.saving = None;
+                        if let Some(p) = &mut cell.player {
+                            p.trouble = Some("its start was not saved in time".to_owned());
+                            p.leave();
+                        }
+                    }
+                }
             }
+            desk.well(cell.player.as_ref().is_some_and(|p| p.brain.is_some()), now);
             online += usize::from(cell.player.is_some());
             let Some(why) = cell.out.take() else {
                 continue;
@@ -703,9 +905,7 @@ impl Director {
                 tracing::debug!(target: TARGET, "{name}: the server stopped first ({why:?})");
                 continue;
             }
-            let wait = retry_after(desk.failures);
-            desk.failures += 1;
-            desk.not_before = now + wait;
+            let wait = desk.failed(now);
             tracing::warn!(
                 target: TARGET,
                 "{name} is out: {why:?}. It may come back in {} s",
@@ -800,6 +1000,18 @@ mod tests {
     fn a_bot_that_keeps_failing_tries_less_and_less_often() {
         let seconds = [0, 1, 2, 5, 6, u32::MAX].map(|n| retry_after(n) / 15);
         assert_eq!(seconds, [15, 30, 60, 480, 480, 480]);
+
+        // well for a while: forgotten. In and out does not count as well
+        let mut desk = Desk::default();
+        assert_eq!([desk.failed(0), desk.failed(1000)], [225, 450]);
+        assert_eq!(desk.not_before, 1450);
+        desk.well(true, 2000);
+        desk.well(false, 6000);
+        desk.well(true, 6001);
+        desk.well(true, 10_500);
+        assert_eq!(desk.failures, 2);
+        desk.well(true, 10_501);
+        assert_eq!(desk.failures, 0);
     }
 
     #[test]

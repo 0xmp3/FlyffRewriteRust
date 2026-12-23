@@ -34,10 +34,12 @@ use ours_bots::host::config::Config;
 use ours_bots::host::{BOTS_A_THREAD, BotHost, NewBrain, Stand};
 use ours_bots::roster::levels::{Start, start_level};
 use ours_bots::roster::{Bot, Roster, store};
-use ours_bots::types::{Actions, BotIndex, Brain, View};
+use ours_bots::types::{Action, Actions, BotIndex, Brain, End, Monster, View};
 use ours_testkit::{TestServer, TestServerOptions};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -441,7 +443,8 @@ fn host_with(s: &TestServer, count: u32, brains: NewBrain) -> BotHost {
         active_radius: 0.0,
         ..Config::default()
     };
-    BotHost::start(parts, NameLimits::default(), s.home(), &config, brains).unwrap()
+    let limits = NameLimits::default();
+    BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap()
 }
 
 #[test]
@@ -486,6 +489,93 @@ fn a_start_that_was_cut_short_is_finished_and_not_given_twice() {
     stopped(&s, host);
     assert_eq!(saved(&s.persist(), marked.account_id).0, 13);
     assert_eq!(file(s.home())[0].level, 13);
+}
+
+/// Keeps the server from saving anything until it is dropped: another writer has the database.
+fn no_saves(s: &TestServer) -> flyff_db::conn::WriterOpen {
+    let path = s.home().join("data/flyff.db");
+    let w = flyff_db::conn::open_writer(&path, &flyff_db::DbConfig::default()).unwrap();
+    w.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    w
+}
+
+#[test]
+fn a_start_counts_as_given_only_once_it_is_saved() {
+    let Some(s) = start("[bots]\non = true\ncount = 2\nactive_radius = 0\n") else {
+        return;
+    };
+    let host = hook(&s);
+    until(&s, LONG, "both bots are in", || online(&s).len() == 2);
+    // the second one has just come, and is given its start while the server cannot save
+    let id = file(s.home())[1].character;
+    let lock = no_saves(&s);
+    for _ in 0..200 {
+        step(&s);
+        assert!(file(s.home())[1].new, "noted before it was saved");
+    }
+    has_its_start_but_unsaved(&s, 1, id);
+
+    // the server is killed now: this is what is left of it on the disk
+    let crashed = tempfile::tempdir().unwrap();
+    std::fs::create_dir(crashed.path().join("data")).unwrap();
+    for f in [
+        "ours.toml",
+        store::FILE,
+        "data/flyff.db",
+        "data/flyff.db-wal",
+    ] {
+        std::fs::copy(s.home().join(f), crashed.path().join(f)).unwrap();
+    }
+
+    // on the server that goes on it is not waited for for ever: the bot goes, and stays new
+    until(&s, 600, "it is given up", || {
+        !bots_online(&s, &HashSet::from([id])).contains(&id)
+    });
+    assert!(file(s.home())[1].new);
+    // and once the server can save again, the bot comes back and has everything once
+    drop(lock);
+    let ids = all_in(&s, 2);
+    for (i, id) in (0..).zip(&ids) {
+        has_its_start(&s, i, *id);
+    }
+    stopped(&s, host);
+    drop(s);
+
+    // the start after the crash gives what was lost
+    let npc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/npc").replace('\\', "/");
+    let options = TestServerOptions {
+        resource: ours_testkit::needs_resource_vs19(),
+        home: Some(crashed.path().to_owned()),
+        ..Default::default()
+    };
+    let s = TestServer::start(options.with("paths.npc_scripts_dir", npc)).unwrap();
+    let host = hook(&s);
+    assert_eq!(all_in(&s, 2), ids);
+    for (i, id) in (0..).zip(&ids) {
+        has_its_start(&s, i, *id);
+    }
+    stopped(&s, host);
+    assert_eq!(s.shutdown(), 0);
+}
+
+/// The bot has its start in the game, and the database does not know of it.
+fn has_its_start_but_unsaved(s: &TestServer, index: u32, character: CharacterId) {
+    has_its_start(s, index, character);
+    let account = online(s)
+        .iter()
+        .find(|e| e.character_id == character)
+        .unwrap()
+        .account_id;
+    let list = s
+        .persist()
+        .read_blocking(move |c| queries::character_list(c, account))
+        .unwrap();
+    let start = Start::of(&s.data(), BotIndex(index), list[0].sex);
+    let saved = list[0].equipment_preview;
+    assert!(
+        start.gear.iter().any(|i| !saved.contains(i)),
+        "all of it is saved: this test shows nothing"
+    );
 }
 
 fn join(s: &TestServer, bot: &Bot) -> Body {
@@ -583,6 +673,147 @@ fn a_bot_that_fails_comes_back_later_and_harms_nobody() {
     assert_eq!(online(&s), []);
 }
 
+/// How often each bot has logged in, and how far it got from where it began at the login before the last.
+type Walks = Arc<Mutex<BTreeMap<u32, (u32, f32)>>>;
+
+/// At every other login it swings at the monster next to it without a pause; at the others it walks.
+struct SwingsThenWalks {
+    index: u32,
+    walks: Walks,
+    swings: bool,
+    tries: usize,
+    begin: Option<ours_bots::types::Place>,
+}
+
+impl Brain for SwingsThenWalks {
+    fn step(&mut self, v: &View) -> Actions {
+        let begin = *self.begin.get_or_insert(v.me.place);
+        if !v.pending.is_empty() {
+            return Actions::none();
+        }
+        if !self.swings {
+            let far = begin.distance(v.me.place).unwrap();
+            let mut walks = self.walks.lock();
+            let best = &mut walks.get_mut(&self.index).unwrap().1;
+            *best = best.max(far);
+            // something may be in the way: another direction each time
+            self.tries += 1;
+            let (x, z) = [(8.0, 0.0), (0.0, 8.0), (-8.0, 0.0), (0.0, -8.0)][self.tries % 4];
+            return Actions::one(Action::Walk {
+                x: begin.x + x,
+                z: begin.z + z,
+            });
+        }
+        let near = |m: &&Monster| m.place.distance(v.me.place).unwrap();
+        let Some(m) = v.monsters.iter().min_by(|a, b| near(a).total_cmp(&near(b))) else {
+            return Actions::none();
+        };
+        let target = m.id;
+        // out of reach the swing is refused: nearer first
+        if v.ended.iter().any(|e| e.end == End::Refused) {
+            Actions::one(Action::Follow { target, range: 0.0 })
+        } else {
+            Actions::one(Action::Attack { target })
+        }
+    }
+}
+
+#[test]
+fn a_bot_that_leaves_in_a_fight_can_move_at_its_next_login() {
+    const BOTS: u32 = 6;
+    let Some(s) = start("") else { return };
+    let walks = Walks::default();
+    let brains: NewBrain = {
+        let walks = Arc::clone(&walks);
+        Arc::new(move |bot| {
+            let index = bot.identity.index.0;
+            let mut all = walks.lock();
+            let mine = all.entry(index).or_insert((0, 0.0));
+            mine.0 += 1;
+            let swings = mine.0 % 2 == 1;
+            if swings {
+                mine.1 = 0.0;
+            }
+            Box::new(SwingsThenWalks {
+                index,
+                walks: Arc::clone(&walks),
+                swings,
+                tries: 0,
+                begin: None,
+            })
+        })
+    };
+    let config = Config {
+        on: true,
+        count: BOTS,
+        active_radius: 100.0,
+        logout_after_s: 5,
+    };
+    let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+    let mut player = Actor::spawn(&s, "Realplayer").unwrap();
+    gm::line(&mut player, "/ud").unwrap();
+    let home = online(&s)[0].pos;
+    let limits = NameLimits::default();
+    let host = BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap();
+    let c = s.handle().coordinator().clone();
+    let gone = |s: &TestServer| online(s).len() == 1;
+    // kills the monsters of the fight: they would kill the bots, which are mortal again at the next login
+    let clear = |player: &mut Actor<'_>| {
+        player.drain().unwrap();
+        gm::line(player, "/ok").unwrap();
+        for _ in 0..3 {
+            gm::line(player, "/aroundkill").unwrap();
+        }
+    };
+
+    // once the server stops, once the player goes away
+    for shutdown in [true, false] {
+        all_in(&s, BOTS as usize);
+        for bot in online(&s) {
+            if bot.character_id != player.character {
+                line(&s, &bot, "/ud");
+                line(&s, &bot, "/cn MI_PUKEPUKE4 1 0");
+            }
+        }
+        steps(&s, 100);
+        let t = Instant::now();
+        if shutdown {
+            c.request(Some(60), None, ShutdownTrigger::Test);
+            until(&s, 300, "all bots are out", || gone(&s));
+            assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+            clear(&mut player);
+            assert!(c.cancel(&ShutdownTrigger::Test));
+        } else {
+            player.drain().unwrap();
+            gm::line(&mut player, FAR).unwrap();
+            until(&s, 600, "all bots are out", || gone(&s));
+            player.drain().unwrap();
+            let back = format!("/teleport 1 {} {}", home[0], home[2]);
+            gm::line(&mut player, &back).unwrap();
+            clear(&mut player);
+        }
+        all_in(&s, BOTS as usize);
+        for _ in 0..450 {
+            if walks.lock().values().all(|(_, far)| *far > 5.0) {
+                break;
+            }
+            step(&s);
+        }
+        let got = walks.lock().clone();
+        eprintln!("shutdown {shutdown}: {got:?}");
+        assert!(got.values().all(|(_, far)| *far > 5.0), "frozen: {got:?}");
+        if shutdown {
+            // out and in again, for another fight
+            c.request(Some(60), None, ShutdownTrigger::Test);
+            until(&s, 300, "all bots are out", || gone(&s));
+            assert!(c.cancel(&ShutdownTrigger::Test));
+        }
+    }
+    player.leave().unwrap();
+    drop(player);
+    stopped(&s, host);
+}
+
 // ---- the stop ----
 
 /// Puts a bot somewhere else and gives it a level of its own, so that a lost save would show.
@@ -662,19 +893,26 @@ fn before_the_server_stops_all_bots_log_out_and_are_the_same_afterwards() {
     assert_ne!(start_level(BotIndex(0)), 13);
     mark(&s, &marked);
 
-    // the shutdown is asked for, and called off: they go and come back
+    // a player is there, so the countdown is theirs. The shutdown is asked for, and called off: the bots go and come back
+    let mut player = Actor::spawn(&s, "Realplayer").unwrap();
     let c = s.handle().coordinator().clone();
     c.request(Some(60), None, ShutdownTrigger::Test);
-    until(&s, 300, "all bots are out", || online(&s).is_empty());
-    steps(&s, 100);
-    assert_eq!(online(&s), [], "nobody logs in meanwhile");
+    until(&s, 300, "all bots are out", || online(&s).len() == 1);
+    for _ in 0..100 {
+        assert_eq!(online(&s).len(), 1, "nobody logs in meanwhile");
+    }
     assert!(c.cancel(&ShutdownTrigger::Test));
     all_in(&s, 4);
 
     // asked for in earnest: out and saved long before the countdown ends, while the game still runs
     c.request(Some(60), None, ShutdownTrigger::Test);
-    let took = until(&s, 300, "all bots are out", || online(&s).is_empty());
+    let took = until(&s, 300, "all bots are out", || online(&s).len() == 1);
     eprintln!("all bots were out after {took} ticks of a countdown of 900");
+    // the player leaves a little later: the countdown was theirs, and goes on
+    steps(&s, 30);
+    player.leave().unwrap();
+    drop(player);
+    steps(&s, 100);
     assert!(!host.ended(), "the countdown may still be called off");
     until(&s, 300, "the bots' file is written", || {
         file(s.home())[0].level == 13
@@ -864,17 +1102,17 @@ fn it_runs_on_a_live_clock() {
         assert_eq!(k.level, start_level(BotIndex(i)));
     }
 
-    // a countdown of 5 s: all are out before it ends
+    // nobody but the bots is online: a countdown of a minute ends as soon as they are out. It stays the stop that was
+    // asked for, here the restart of the admin console
     let t = Instant::now();
-    s.coordinator()
-        .request(Some(5), None, ShutdownTrigger::Test);
-    let out = wait(4, "all bots are out", || live_online(&s).is_empty());
-    eprintln!("all out after {out:?}");
-    assert_eq!(s.wait(), 0);
-    assert!(
-        t.elapsed() > Duration::from_secs(4),
-        "it did not count down"
-    );
+    let c = s.coordinator().clone();
+    let restart = &s.admin_ops().admin.restart_requested;
+    restart.store(true, Ordering::Relaxed);
+    c.request(Some(60), None, ShutdownTrigger::Test);
+    assert_eq!(s.wait(), flyff_server::exit::RESTART);
+    eprintln!("a countdown of 60 s took {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
+    assert_eq!(c.summary().reason, Some("test"));
     until_ended(&host);
     drop(host);
 
@@ -884,6 +1122,27 @@ fn it_runs_on_a_live_clock() {
     wait(60, "all bots again", || live_online(&s).len() == 10);
     let ids: HashSet<_> = live_online(&s).iter().map(|e| e.character_id).collect();
     assert_eq!(ids, known.iter().map(|k| k.character).collect());
+
+    // somebody is connected and not in the world yet (choosing a character): the countdown is theirs
+    let c = s.coordinator().clone();
+    let mut client = TcpStream::connect(s.local_addr()).unwrap();
+    let ask = format!(
+        "GET /ws HTTP/1.1\r\nHost: {}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        s.local_addr()
+    );
+    client.write_all(ask.as_bytes()).unwrap();
+    wait(5, "the client is connected", || {
+        !s.gateway().directory.is_empty()
+    });
+    c.request(Some(60), None, ShutdownTrigger::Test);
+    wait(5, "all bots are out", || live_online(&s).is_empty());
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(live_online(&s), [], "it still answers");
+    assert!(!s.gateway().directory.is_empty());
+    assert!(c.cancel(&ShutdownTrigger::Test));
+    drop(client);
+    wait(30, "all bots once more", || live_online(&s).len() == 10);
+
     // the other way round: the host first, on a running server
     let t = Instant::now();
     host.stop();

@@ -3,6 +3,7 @@
 //! shutdown is asked for; the returned host only ends its threads.
 
 use crate::runtime::ServerHandle;
+use crate::shutdown::ShutdownTrigger;
 use flyff_rules::names::NameLimits;
 use ours_actor::LiveHost;
 use ours_bots::body::Parts;
@@ -33,12 +34,22 @@ pub fn start(server: &ServerHandle) -> Option<BotHost> {
         min_name_letters: settings.min_name_letters,
         max_name_letters: settings.max_name_letters,
     };
+    let (coordinator, gateway) = (server.coordinator().clone(), server.gateway());
+    // through the coordinator, which keeps who asked first and how the server ends (a restart stays one); the shorter
+    // countdown holds. Not when the shutdown was called off meanwhile, nor with anybody connected, in the lobby too
+    let alone = move || {
+        if coordinator.hard_deadline().is_some() && gateway.directory.is_empty() {
+            let why = Some("only playerbots were online".to_owned());
+            coordinator.request(Some(0), why, ShutdownTrigger::Console);
+        }
+    };
     match BotHost::start(
         parts,
         limits,
         server.home(),
         &cfg,
         Arc::new(|_| Box::new(Stand)),
+        Box::new(alone),
     ) {
         Ok(host) => Some(host),
         Err(e) => {
