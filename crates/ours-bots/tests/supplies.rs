@@ -24,6 +24,7 @@ use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
 use ours_actor::Actor;
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::gear::{RESERVE, Slot, Who};
+use ours_bots::brain::jobs;
 use ours_bots::brain::rest::heals;
 use ours_bots::brain::skills;
 use ours_bots::brain::supplies::{ARROWS, Buy, DRINKS, HEALS, LONGEST, Purse, WINGS, Want, Why};
@@ -893,6 +894,7 @@ impl<'a> Town<'a> {
                     }
                 }
             }
+            Action::ChangeJob { job } => self.view.me.job = job,
             Action::Give { item, count } => {
                 add(&mut self.view.me, item, count);
             }
@@ -1222,8 +1224,11 @@ fn a_billposter_can_still_take_its_stick_out() {
 fn gifts_are_put_on_and_a_no_is_remembered() {
     let Some(server) = start() else { return };
     let kit = Kit::new(&server);
-    let mut bot = kit.bot(Class::Ranger, 40, 40).supplied();
-    bot.me.bag.retain(|b| !b.worn);
+    // (with an old bow: without any, `brain::jobs` would give it its first one before)
+    let mut bot = kit.bot(Class::Ranger, 40, 22).supplied();
+    bot.me
+        .bag
+        .retain(|b| !b.worn || b.part == Some(PARTS_RWEAPON));
     let mut t = Town::new(&kit, bot, Grounds::default());
     t.run(40 * SECOND);
     let town = t.brain.tally().town.clone();
@@ -1243,6 +1248,60 @@ fn gifts_are_put_on_and_a_no_is_remembered() {
         .iter()
         .filter(|(_, a)| matches!(a, Action::Equip { .. }));
     assert_eq!(tries.count(), 3);
+}
+
+/// Without room for what its job brings a Vagrant keeps waiting (`brain::jobs`). It sells first, and what both parts give
+/// comes only once.
+#[test]
+fn a_vagrant_with_a_full_bag_sells_and_then_changes_its_job() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for class in [
+        Class::Blade,
+        Class::Ranger,
+        Class::Psykeeper,
+        Class::Billposter,
+    ] {
+        let mut bot = kit.bot(class, 15, 14);
+        bot.me.job = JOB_VAGRANT;
+        while bot.who().free_slots() > 0 {
+            bot.add(kit.id("II_WEA_SWO_WOODEN"), 1);
+        }
+        let mut t = Town::new(&kit, bot, Grounds::default());
+        t.run(120 * SECOND);
+        let at = |f: fn(&Action) -> bool| {
+            let all = t.log.iter().enumerate();
+            all.filter(|(_, (_, a))| f(a))
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        };
+        let change = at(|a| matches!(a, Action::ChangeJob { .. }));
+        let sold = at(|a| matches!(a, Action::Sell { .. }));
+        assert_eq!(change.len(), 1, "{class:?}");
+        assert!(sold.first() < change.first(), "{class:?}");
+        assert_eq!(t.view.me.job, classes::first_job(class));
+        // weapon, arrows, shield, stick: given once each, and on where they belong
+        let mut given: Vec<u32> = t.log.iter().filter_map(|(_, a)| gift(a)).collect();
+        let arms = jobs::arms(&kit.data, BotIndex(0), class);
+        let mut want: Vec<u32> = arms.iter().map(|a| a.item).collect();
+        given.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(given, want, "{class:?}");
+        for a in &arms {
+            let mut bag = t.view.me.bag.iter();
+            assert!(
+                bag.any(|b| b.item == a.item && b.part == a.part),
+                "{class:?} {a:?}"
+            );
+        }
+    }
+}
+
+fn gift(a: &Action) -> Option<u32> {
+    match a {
+        Action::Give { item, .. } => Some(*item),
+        _ => None,
+    }
 }
 
 // ---- on the server ----
