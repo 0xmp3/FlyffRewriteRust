@@ -925,7 +925,13 @@ fn it_gets_out_of_a_closed_pocket() {
             let way = shared.maps.route(at, y, g.entry);
             assert_eq!(way, Err(NoRoute::Closed), "no pocket any more");
         }
-        let out = bot.until(MINUTE, |b| b.view().me.place.distance(at).unwrap() > 15.0);
+        // Out is where the map knows a way again. How far it goes then is another matter: it may find its prey right there
+        let ground = shared.grounds.list()[0].entry;
+        let out = bot.until(MINUTE, |b| {
+            let me = &b.view().me;
+            me.place.distance(at).unwrap() > 5.0
+                && shared.maps.route(me.place, me.y, ground) != Err(NoRoute::Closed)
+        });
         bot.report(if knows { "saw the way in" } else { "put there" });
         assert!(out.is_some(), "it never got out");
         // one of the first directions leads out, not a drift of many small steps
