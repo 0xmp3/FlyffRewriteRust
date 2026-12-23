@@ -4,6 +4,8 @@
 //! `/BeginQuest`, `/EndQuest`, `/teleport`) through the normal dispatch; worn gear is created and put on with the
 //! equip code of `DoEquipReq`. Defines (`II_...`, `QUEST_...`) are resolved against the loaded data. The first step
 //! that fails fails the line and names the step. Without a name, the command lists what exists.
+//!
+//! The commands the server runs for a playerbot are in [`bot_commands`].
 
 use crate::gm::{
     CmdArgs, CmdCtx, CmdDone, CmdError, CmdResult, CmdSide, CmdStatus, CommandSpec, Dec,
@@ -14,8 +16,10 @@ use flyff_common::gm::Authority;
 use ours_presets::{Presets, Step};
 use std::sync::{Arc, OnceLock};
 
-/// The two rows, appended to upstream's table by [`with_ours`].
-pub static OURS: [CommandSpec; 2] = [
+pub mod bot_commands;
+
+/// Our rows, appended to upstream's table by [`with_ours`].
+pub static OURS: [CommandSpec; 5] = [
     CommandSpec {
         row: 0,
         name: "preset",
@@ -47,6 +51,9 @@ pub static OURS: [CommandSpec; 2] = [
         milestone: 0,
         handler: Some(kit),
     },
+    bot_commands::NPC_JOB,
+    bot_commands::EXP_CEILING,
+    bot_commands::GIVE_EXP,
 ];
 
 /// Upstream's table plus [`OURS`] (the registry hook in `gm/mod.rs`).

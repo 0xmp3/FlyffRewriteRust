@@ -484,6 +484,7 @@ impl Mover {
             fame: row.fame,
             angel_exp: row.angel_exp,
             angel_level: row.angel_level,
+            ours_exp_ceiling: None, // ours: every login starts without a ceiling
         };
         progression.max_level = progression.max_level.max(u16::try_from(level).unwrap_or(1));
 

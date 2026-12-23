@@ -303,6 +303,7 @@ pub fn add_experience(
 ) -> ExpResult {
     let c = env.core;
     let level0 = m.mv.level;
+    let n = super::ours_ceiling::gain(m, n); // ours: nothing at the EXP ceiling
     if (c.exp.exp_stop && m.mv.mode & EXPUP_STOP_MODE != 0) || n <= 0 || m.mv.hp <= 0 {
         return ExpResult::none(level0);
     }
@@ -341,6 +342,7 @@ pub fn add_experience(
             },
         )
     };
+    let o = super::ours_ceiling::land(m, &mut st, o); // ours: not past the EXP ceiling
     // write the state back
     m.mv.level = st.level;
     if let Some(p) = m.player_mut() {

@@ -97,6 +97,8 @@ pub struct Progression {
     pub angel_exp: i64,
     /// `m_nAngelLevel`.
     pub angel_level: i32,
+    /// ours: the EXP ceiling, a level (`stats/ours_ceiling.rs`); `None` for everyone, never saved.
+    pub ours_exp_ceiling: Option<i32>,
 }
 
 impl Default for Progression {
@@ -115,6 +117,7 @@ impl Default for Progression {
             fame: 0,
             angel_exp: 0,
             angel_level: 0,
+            ours_exp_ceiling: None, // ours: no ceiling
         }
     }
 }

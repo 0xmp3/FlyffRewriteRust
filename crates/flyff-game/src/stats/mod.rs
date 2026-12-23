@@ -32,6 +32,7 @@ pub mod handlers;
 pub mod jobs;
 pub mod join;
 pub mod modes;
+pub mod ours_ceiling; // ours: the EXP ceiling
 pub mod out;
 pub mod points;
 pub mod pool;
