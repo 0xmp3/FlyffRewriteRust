@@ -110,6 +110,8 @@ const EDGE_M: f32 = 8.0;
 pub struct Counts {
     /// Trips to town.
     pub trips: u32,
+    /// Those that are over.
+    pub ended: u32,
     /// Stacks sold.
     pub sold: u32,
     /// Purchases.
@@ -269,14 +271,29 @@ impl<'a> Who<'a> {
     }
 
     /// The item of `stock` that it buys for the supply `want`.
-    fn choice(&self, want: Want, stock: &[u32], skip: &[u32]) -> Option<&'a ItemProp> {
+    fn choice(
+        &self,
+        want: Want,
+        stock: &[u32],
+        purse: &Purse,
+        skip: &[u32],
+    ) -> Option<&'a ItemProp> {
         let data = self.data;
-        let all: Vec<&ItemProp> = stock
+        let mut all: Vec<&ItemProp> = stock
             .iter()
             .filter(|i| !skip.contains(i))
             .filter_map(|i| data.item(*i))
             .filter(|p| price(p).is_some() && self.serves(want, p))
             .collect();
+        // better plenty of the small ones than one big pill: only what it can pay enough of, if there is such a thing
+        let pays = |p: &&ItemProp| {
+            self.keeps(want).zip(price(p)).is_some_and(|(k, c)| {
+                u64::from(c) * u64::from(k.low) <= u64::from(purse.whole / k.share)
+            })
+        };
+        if all.iter().any(pays) {
+            all.retain(pays);
+        }
         let of = |gives: &dyn Fn(&ItemProp) -> i32, whole: i32| {
             let all: Vec<_> = all.iter().map(|p| (*p, gives(p))).collect();
             worth(&all, whole / ENOUGH)
@@ -302,7 +319,7 @@ impl<'a> Who<'a> {
         if have >= keeps.upto || want == Want::Wings && have >= keeps.low {
             return None;
         }
-        let p = self.choice(want, stock, skip)?;
+        let p = self.choice(want, stock, purse, skip)?;
         let cost = price(p)?;
         let pays = purse.gold.min(purse.whole / keeps.share) / cost;
         // on top of the stacks it has, and in new ones
@@ -436,7 +453,7 @@ impl<'a> Who<'a> {
     }
 }
 
-/// Where a bot that stands `here` is put back after a trip: there, if that is on its ground, else at the ground's entry.
+/// Where a bot that left from `here` is put back after a trip: there, if that is on its ground, else at the ground's entry.
 fn home(here: Place, ground: Option<&Ground>) -> Place {
     let within = |a: &Area| {
         a.world == here.world
@@ -473,8 +490,8 @@ enum Doing {
 /// One trip.
 #[derive(Clone, Debug)]
 struct Trip {
-    /// Where it goes afterwards.
-    home: Place,
+    /// Where it was.
+    from: Place,
     doing: Doing,
     /// In town since this tick, and until that one if it has nothing more to do.
     town: Option<(u64, u64)>,
@@ -528,11 +545,12 @@ impl Supplies {
     ) -> Option<Actions> {
         let now = view.tick;
         if let Some(mut trip) = self.trip.take() {
-            let actions = self.go_on(&mut trip, view, who, shops, dice, counts);
+            let actions = self.go_on(&mut trip, view, who, (shops, ground), dice, counts);
             if actions.is_some() {
                 self.trip = Some(trip);
             } else {
                 self.look_at = now + GAP;
+                counts.ended += 1;
                 tracing::debug!(target: "ours::bots", bot = who.index.0, ?counts, gold = who.me.gold, "back from town");
             }
             return actions;
@@ -551,7 +569,7 @@ impl Supplies {
         tracing::debug!(target: "ours::bots", bot = who.index.0, ?why, gold = who.me.gold, "to town");
         counts.trips += 1;
         let mut trip = Trip {
-            home: home(here, ground),
+            from: here,
             doing: Doing::Choose(now),
             town: None,
             here: None,
@@ -590,7 +608,7 @@ impl Supplies {
         trip: &mut Trip,
         view: &View,
         who: &Who<'_>,
-        shops: &Shops,
+        (shops, ground): (&Shops, Option<&Ground>),
         dice: &mut Dice<'_>,
         counts: &mut Counts,
     ) -> Option<Actions> {
@@ -599,7 +617,7 @@ impl Supplies {
         let back = |trip: &mut Trip| {
             trip.here = None;
             trip.doing = Doing::Go {
-                to: trip.home,
+                to: home(trip.from, ground),
                 keeper: None,
                 asked: None,
                 tries: 0,
@@ -837,8 +855,21 @@ impl Behaviour for Supplies {
         "supplies"
     }
 
-    fn step(&mut self, _: &View, _: &mut Mind) -> Option<Actions> {
-        // (connected once PR 194 is in)
-        None
+    fn step(&mut self, view: &View, mind: &mut Mind) -> Option<Actions> {
+        let shared = std::sync::Arc::clone(&mind.shared);
+        let who = Who::of(&shared, mind, view);
+        let ground = mind.ground.and_then(|i| shared.grounds.get(i));
+        let Mind { dice, tally, .. } = &mut *mind;
+        let mut dice = |between| dice.ticks(between);
+        let (shops, town) = (&shared.shops, &mut tally.town);
+        let was_away = self.away();
+        let actions = self.look(view, &who, shops, ground, &mut dice, town);
+        if self.away() {
+            // what it had chosen here is free for others
+            mind.drop_target();
+        } else if was_away {
+            mind.pause(view.tick);
+        }
+        actions
     }
 }

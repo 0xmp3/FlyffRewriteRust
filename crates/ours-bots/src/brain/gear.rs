@@ -10,7 +10,7 @@
 //! [`supplies`]: super::supplies
 
 use super::supplies::Counts;
-use super::{Behaviour, Mind, SECOND};
+use super::{Behaviour, Mind, SECOND, Shared};
 use crate::roster::classes;
 use crate::types::{Action, Actions, BagItem, BotIndex, Class, End, Me, View};
 use crate::world::shops::Shops;
@@ -96,6 +96,18 @@ pub fn score(p: &ItemProp) -> u64 {
 }
 
 impl<'a> Who<'a> {
+    /// The bot that has this in `mind`.
+    pub(super) fn of(shared: &'a Shared, mind: &Mind, view: &'a View) -> Self {
+        Self {
+            data: &shared.data,
+            rules: &shared.rules,
+            me: &view.me,
+            sex: mind.sex,
+            class: mind.class,
+            index: mind.index,
+        }
+    }
+
     fn slot(&self, p: &ItemProp, job: u32) -> Option<Slot> {
         let own = i32::try_from(job).unwrap_or(-1);
         let of = i32::try_from(p.item_job).unwrap_or(-1);
@@ -353,8 +365,13 @@ impl Behaviour for Gear {
         "gear"
     }
 
-    fn step(&mut self, _: &View, _: &mut Mind) -> Option<Actions> {
-        // (connected once PR 194 is in)
-        None
+    fn step(&mut self, view: &View, mind: &mut Mind) -> Option<Actions> {
+        let shared = std::sync::Arc::clone(&mind.shared);
+        let who = Who::of(&shared, mind, view);
+        let Mind { dice, tally, .. } = mind;
+        let mut dice = |between| dice.ticks(between);
+        let shops = &shared.shops;
+        self.look(view, &who, shops, &mut dice, &mut tally.town)
+            .map(Actions::one)
     }
 }

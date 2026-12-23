@@ -4,13 +4,17 @@
 
 use crate::runtime::ServerHandle;
 use crate::shutdown::ShutdownTrigger;
+use flyff_common::WorldId;
+use flyff_common::defs::define::OT_MOVER;
 use flyff_rules::names::NameLimits;
 use ours_actor::LiveHost;
 use ours_bots::body::Parts;
 use ours_bots::host::config::Config;
 use ours_bots::host::run::Hunters;
 use ours_bots::host::{BotHost, Brains, NewBrain, TARGET};
+use ours_bots::types::Place;
 use ours_bots::world::grounds::SpawnRates;
+use ours_bots::world::shops::Placed;
 
 /// The playerbots of this server, or `None`: switched off, and then nothing was started or written.
 pub fn start(server: &ServerHandle) -> Option<BotHost> {
@@ -27,8 +31,42 @@ fn hunters(server: &ServerHandle) -> std::io::Result<Brains> {
             aggressive: config.rates.monster_aggressive,
         }
     };
-    let hunters = Hunters::make(server.data(), server.derived().collision.clone(), rates)?;
+    let collision = server.derived().collision.clone();
+    let hunters = Hunters::make_with_shops(server.data(), collision, rates, placed(server))?;
     Ok(hunters.brains())
+}
+
+/// Where the townspeople stand, from the worlds' `.dyo` files: the loaded data does not have it. A world whose file is missing
+/// or broken has no shops for the bots.
+pub fn placed(server: &ServerHandle) -> Vec<Placed> {
+    let Some(assets) = server.assets() else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for world in assets.data.worlds.worlds.values().filter(|w| w.loadable) {
+        let path = format!("World/{0}/{0}.dyo", world.folder);
+        let read = assets.vfs.read(&path).map_err(|e| e.to_string());
+        let file = read.and_then(|b| flyff_formats::dyo::parse(&b).map_err(|e| e.to_string()));
+        let file = match file {
+            Ok(file) => file.value,
+            Err(e) => {
+                tracing::warn!(target: TARGET, "no shops for the playerbots in world {}: {path}: {e}", world.id);
+                continue;
+            }
+        };
+        for r in file.records.iter().filter(|r| r.obj_type == OT_MOVER) {
+            let [x, _, z] = r.base.absolute_position(None);
+            all.extend(r.mover().map(|m| Placed {
+                key: m.character_key.to_string_lossy_ascii(),
+                place: Place {
+                    world: WorldId(world.id),
+                    x,
+                    z,
+                },
+            }));
+        }
+    }
+    all
 }
 
 /// [`start`] with other brains, for tests, and without homes. They are made only when the bots are switched on.

@@ -12,8 +12,8 @@
 //! | 5 | [`jobs`] | changes the job (empty until #183) |
 //! | 6 | [`points`] | spends stat points |
 //! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
-//! | 8 | [`gear`] | wears what is better than what it has on (empty until #182) |
-//! | 9 | [`supplies`] | goes to town, to sell and to buy (empty until #182) |
+//! | 8 | [`gear`] | wears what is better than what it has on; is given what is far behind |
+//! | 9 | [`supplies`] | goes to town, to sell and to buy |
 //! | 10 | [`travel`] | goes to another continent when this one has no ground for it (empty until #184) |
 //! | 11 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
 //!
@@ -42,6 +42,7 @@ use crate::types::{
 };
 use crate::world::grounds::{Crowd, Grounds};
 use crate::world::path::{Maps, NoRoute};
+use crate::world::shops::Shops;
 use flyff_common::defs::attribute::{RANK_BOSS, RANK_GUARD, RANK_MIDBOSS, RANK_SUPER};
 use flyff_common::{CharacterId, ObjId};
 use flyff_data::GameData;
@@ -94,6 +95,8 @@ pub struct Shared {
     pub maps: Maps,
     /// The hunting grounds.
     pub grounds: Grounds,
+    /// The shopkeepers. Without any no bot goes to town, and none is given gear.
+    pub shops: Shops,
     board: Mutex<Board>,
 }
 
@@ -126,8 +129,14 @@ impl Shared {
             data,
             maps,
             grounds,
+            shops: Shops::default(),
             board: Mutex::default(),
         }
+    }
+
+    /// With these shopkeepers.
+    pub fn with_shops(self, shops: Shops) -> Self {
+        Self { shops, ..self }
     }
 
     /// Bot `by` goes for `monster`. `false`: another bot does already. `hit`: `by` has hit it.
@@ -378,6 +387,8 @@ pub struct Tally {
     pub stuck: BTreeMap<StuckKind, u32>,
     /// The newest of those times.
     pub stuck_log: Vec<Stuck>,
+    /// Its gear and supplies.
+    pub town: supplies::Counts,
 }
 
 /// The monster a bot goes for.
@@ -401,6 +412,8 @@ pub struct Mind {
     pub index: BotIndex,
     /// What it is meant to become.
     pub class: Class,
+    /// 0 male, 1 female.
+    pub sex: u8,
     /// How it plays.
     pub habits: Habits,
     /// What it has done.
@@ -564,6 +577,7 @@ impl Hunter {
                 shared,
                 index: who.index,
                 class: who.class,
+                sex: who.sex,
                 habits: Habits::of(who.personality),
                 tally: Tally::default(),
                 target: None,

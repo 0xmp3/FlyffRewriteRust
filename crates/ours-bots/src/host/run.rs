@@ -10,6 +10,7 @@ use crate::roster::{Bot, bands};
 use crate::types::{Actions, Brain, Identity, Place, View};
 use crate::world::grounds::{Grounds, SpawnRates};
 use crate::world::path::Maps;
+use crate::world::shops::{Placed, Shops};
 use flyff_assets::build::collision::CollisionSet;
 use flyff_common::CharacterId;
 use flyff_data::GameData;
@@ -31,10 +32,21 @@ impl Hunters {
         collision: Option<Arc<CollisionSet>>,
         rates: SpawnRates,
     ) -> std::io::Result<Self> {
+        Self::make_with_shops(data, collision, rates, Vec::new())
+    }
+
+    /// [`Hunters::make`] with the townspeople of the worlds: the bots go to those who keep a shop.
+    pub fn make_with_shops(
+        data: Arc<GameData>,
+        collision: Option<Arc<CollisionSet>>,
+        rates: SpawnRates,
+        placed: Vec<Placed>,
+    ) -> std::io::Result<Self> {
         Self::make_with(move || {
             let maps = Maps::new(collision, &data);
             let grounds = Grounds::build(&data, &maps, rates);
-            Shared::new(data, maps, grounds)
+            let shops = Shops::build(&data, &maps, &placed);
+            Shared::new(data, maps, grounds).with_shops(shops)
         })
     }
 
