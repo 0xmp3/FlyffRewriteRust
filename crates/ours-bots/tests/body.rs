@@ -255,6 +255,18 @@ fn monster(body: &Body, id: ObjId) -> Option<Monster> {
     view(body).monsters.iter().find(|m| m.id == id).copied()
 }
 
+/// Goes up to a monster that may walk on: a bot that has stopped is not taken along, and its follow then times out.
+fn go_to(server: &TestServer, body: &mut Body, target: ObjId, range: f32) {
+    for _ in 0..5 {
+        match run(server, body, Action::Follow { target, range }) {
+            End::Done => return,
+            End::TimedOut => {}
+            end => panic!("to {range} m: {end:?}"),
+        }
+    }
+    panic!("not within {range} m in 5 tries");
+}
+
 /// Swings at `target`, going after it when it is out of reach, until it is dead.
 fn fight(server: &TestServer, body: &mut Body, target: ObjId) {
     let mut swings = 0;
@@ -611,33 +623,38 @@ fn it_kills_a_monster_and_picks_up_its_drop() {
         };
         body.act(&Actions::one(at_once));
         tick(&server, &mut body);
-        // the last limit: the server stops the bot 1.8 m from an Aibatt, the body calls that done within 0.5 m more, and
-        // the Aibatt may walk on for the 10 ticks before the measuring and the one of the measuring, 0.15 m each
-        for (range, low, high) in [(4.0, 4.0, 6.5), (0.0, 0.0, 4.0)] {
-            let target = m.id;
-            let end = run(&server, &mut body, Action::Follow { target, range });
-            assert_eq!(end, End::Done, "to {range} m");
+        // the server stops the bot 1.8 m from an Aibatt, or 4.8 m, and the body calls it done within 0.5 m more. Measured
+        // from where the Aibatt was then, up to 3 ticks of 0.15 m later: it may walk on, while the bot comes to a stop
+        for (range, low, high) in [(4.0, 4.0, 5.8), (0.0, 0.0, 2.8)] {
+            go_to(&server, &mut body, m.id, range);
+            let it = object(&server, m.id);
+            assert_eq!(body.step(), Stage::InWorld);
             for _ in 0..10 {
                 tick(&server, &mut body);
             }
-            let two = objects(&server, &[before.id, target]);
+            let me = object(&server, before.id);
             assert_eq!(body.step(), Stage::InWorld);
-            let (me, it) = (two[0].as_ref().unwrap(), two[1].as_ref().unwrap());
             let d = (me.x - it.x).hypot(me.z - it.z);
             assert!((low..high).contains(&d), "{d:.1} m away, asked for {range}");
         }
         // a swing ends the walk that was on, for good
-        let (p, q) = (view(&body).me.place, monster(&body, m.id).unwrap().place);
-        let through = Action::Walk {
-            x: p.x + (q.x - p.x) * 30.0,
-            z: p.z + (q.z - p.z) * 30.0,
-        };
-        body.act(&Actions::one(through));
-        tick(&server, &mut body);
-        assert_eq!(
-            run(&server, &mut body, Action::Attack { target: m.id }),
-            End::Done
-        );
+        let mut tries = 0;
+        loop {
+            let (p, q) = (view(&body).me.place, monster(&body, m.id).unwrap().place);
+            let through = Action::Walk {
+                x: p.x + (q.x - p.x) * 30.0,
+                z: p.z + (q.z - p.z) * 30.0,
+            };
+            body.act(&Actions::one(through));
+            tick(&server, &mut body);
+            match run(&server, &mut body, Action::Attack { target: m.id }) {
+                End::Done => break,
+                // it has walked out of reach: up to it again
+                End::Refused if tries < 5 => go_to(&server, &mut body, m.id, 0.0),
+                end => panic!("the swing: {end:?} after {tries} more tries"),
+            }
+            tries += 1;
+        }
         let hit = view(&body).me.place;
         for _ in 0..20 {
             tick(&server, &mut body);

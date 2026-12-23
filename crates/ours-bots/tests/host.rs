@@ -34,7 +34,7 @@ use ours_bots::host::config::Config;
 use ours_bots::host::{BOTS_A_THREAD, BotHost, NewBrain, Stand};
 use ours_bots::roster::levels::{Start, start_level};
 use ours_bots::roster::{Bot, Roster, store};
-use ours_bots::types::{Action, Actions, BotIndex, Brain, End, Monster, View};
+use ours_bots::types::{Action, Actions, BotIndex, Brain, End, Gauge, Monster, Place, View};
 use ours_testkit::{TestServer, TestServerOptions};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
@@ -673,8 +673,22 @@ fn a_bot_that_fails_comes_back_later_and_harms_nobody() {
     assert_eq!(online(&s), []);
 }
 
-/// How often each bot has logged in, and how far it got from where it began at the login before the last.
-type Walks = Arc<Mutex<BTreeMap<u32, (u32, f32)>>>;
+/// What the brains of the bots saw, by index.
+type Walks = Arc<Mutex<BTreeMap<u32, Walker>>>;
+
+/// One bot of the test below.
+#[derive(Clone, Debug, Default)]
+struct Walker {
+    logins: u32,
+    /// How far it got from where it began, at the last login at which it walked.
+    far: f32,
+    /// How it was when its brain was last asked: for the message when it did not get far.
+    hp: Gauge,
+    dead: bool,
+    at: Option<Place>,
+    /// The last walks: the tick, where it was, and how the walk before ended.
+    trail: Vec<String>,
+}
 
 /// At every other login it swings at the monster next to it without a pause; at the others it walks.
 struct SwingsThenWalks {
@@ -682,20 +696,27 @@ struct SwingsThenWalks {
     walks: Walks,
     swings: bool,
     tries: usize,
-    begin: Option<ours_bots::types::Place>,
+    begin: Option<Place>,
 }
 
 impl Brain for SwingsThenWalks {
     fn step(&mut self, v: &View) -> Actions {
         let begin = *self.begin.get_or_insert(v.me.place);
+        {
+            let mut walks = self.walks.lock();
+            let me = walks.get_mut(&self.index).unwrap();
+            (me.hp, me.dead, me.at) = (v.me.hp, v.me.dead, Some(v.me.place));
+        }
         if !v.pending.is_empty() {
             return Actions::none();
         }
         if !self.swings {
-            let far = begin.distance(v.me.place).unwrap();
             let mut walks = self.walks.lock();
-            let best = &mut walks.get_mut(&self.index).unwrap().1;
-            *best = best.max(far);
+            let me = walks.get_mut(&self.index).unwrap();
+            me.far = me.far.max(begin.distance(v.me.place).unwrap());
+            let ended: Vec<End> = v.ended.iter().map(|e| e.end).collect();
+            let (x, z) = (v.me.place.x, v.me.place.z);
+            me.trail.push(format!("{} {x:.1} {z:.1} {ended:?}", v.tick));
             // something may be in the way: another direction each time
             self.tries += 1;
             let (x, z) = [(8.0, 0.0), (0.0, 8.0), (-8.0, 0.0), (0.0, -8.0)][self.tries % 4];
@@ -721,6 +742,8 @@ impl Brain for SwingsThenWalks {
 #[test]
 fn a_bot_that_leaves_in_a_fight_can_move_at_its_next_login() {
     const BOTS: u32 = 6;
+    // outside of the town: between its houses a bot that can walk does not get far either
+    const OPEN: &str = "/teleport 1 7100 3300";
     let Some(s) = start("") else { return };
     let walks = Walks::default();
     let brains: NewBrain = {
@@ -728,11 +751,12 @@ fn a_bot_that_leaves_in_a_fight_can_move_at_its_next_login() {
         Arc::new(move |bot| {
             let index = bot.identity.index.0;
             let mut all = walks.lock();
-            let mine = all.entry(index).or_insert((0, 0.0));
-            mine.0 += 1;
-            let swings = mine.0 % 2 == 1;
+            let mine = all.entry(index).or_default();
+            mine.logins += 1;
+            let swings = mine.logins % 2 == 1;
             if swings {
-                mine.1 = 0.0;
+                mine.far = 0.0;
+                mine.trail.clear();
             }
             Box::new(SwingsThenWalks {
                 index,
@@ -746,36 +770,54 @@ fn a_bot_that_leaves_in_a_fight_can_move_at_its_next_login() {
     let config = Config {
         on: true,
         count: BOTS,
-        active_radius: 100.0,
+        active_radius: 300.0,
         logout_after_s: 5,
     };
     let parts = Parts::of(&s, s.handle().derived().bounds.clone());
     let mut player = Actor::spawn(&s, "Realplayer").unwrap();
     gm::line(&mut player, "/ud").unwrap();
-    let home = online(&s)[0].pos;
     let limits = NameLimits::default();
     let host = BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap();
     let c = s.handle().coordinator().clone();
     let gone = |s: &TestServer| online(s).len() == 1;
-    // kills the monsters of the fight: they would kill the bots, which are mortal again at the next login
+    // While all bots are out: kills the monsters of the fight, wherever a bot has followed one to. They would kill the
+    // bots, which are mortal again at the next login; and a bot that logs out dead cannot move after the next one either
     let clear = |player: &mut Actor<'_>| {
+        let fought: Vec<Place> = walks.lock().values().filter_map(|w| w.at).collect();
         player.drain().unwrap();
         gm::line(player, "/ok").unwrap();
-        for _ in 0..3 {
-            gm::line(player, "/aroundkill").unwrap();
+        let places = fought
+            .iter()
+            .map(|p| format!("/teleport 1 {} {}", p.x, p.z));
+        for place in places.chain([OPEN.to_owned()]) {
+            gm::line(player, &place).unwrap();
+            for _ in 0..3 {
+                gm::line(player, "/aroundkill").unwrap();
+            }
         }
     };
 
     // once the server stops, once the player goes away
     for shutdown in [true, false] {
         all_in(&s, BOTS as usize);
-        for bot in online(&s) {
-            if bot.character_id != player.character {
-                line(&s, &bot, "/ud");
-                line(&s, &bot, "/cn MI_PUKEPUKE4 1 0");
+        player.drain().unwrap();
+        gm::line(&mut player, OPEN).unwrap();
+        // all are immortal before the first monster comes
+        for l in ["/ud", OPEN, "/cn MI_PUKEPUKE4 1 0"] {
+            for bot in online(&s) {
+                if bot.character_id != player.character {
+                    line(&s, &bot, l);
+                }
             }
         }
         steps(&s, 100);
+        let dead: Vec<_> = walks
+            .lock()
+            .iter()
+            .filter(|(_, w)| w.dead)
+            .map(|w| *w.0)
+            .collect();
+        assert_eq!(dead, [0; 0], "died in the fight: this test is about swings");
         let t = Instant::now();
         if shutdown {
             c.request(Some(60), None, ShutdownTrigger::Test);
@@ -787,21 +829,21 @@ fn a_bot_that_leaves_in_a_fight_can_move_at_its_next_login() {
             player.drain().unwrap();
             gm::line(&mut player, FAR).unwrap();
             until(&s, 600, "all bots are out", || gone(&s));
-            player.drain().unwrap();
-            let back = format!("/teleport 1 {} {}", home[0], home[2]);
-            gm::line(&mut player, &back).unwrap();
+            // no bot comes in while the server is stopping
+            c.request(Some(60), None, ShutdownTrigger::Test);
             clear(&mut player);
+            assert!(c.cancel(&ShutdownTrigger::Test));
         }
         all_in(&s, BOTS as usize);
         for _ in 0..450 {
-            if walks.lock().values().all(|(_, far)| *far > 5.0) {
+            if walks.lock().values().all(|w| w.far > 5.0) {
                 break;
             }
             step(&s);
         }
         let got = walks.lock().clone();
         eprintln!("shutdown {shutdown}: {got:?}");
-        assert!(got.values().all(|(_, far)| *far > 5.0), "frozen: {got:?}");
+        assert!(got.values().all(|w| w.far > 5.0), "frozen: {got:?}");
         if shutdown {
             // out and in again, for another fight
             c.request(Some(60), None, ShutdownTrigger::Test);
