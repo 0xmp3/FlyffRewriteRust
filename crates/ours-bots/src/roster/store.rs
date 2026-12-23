@@ -1,10 +1,10 @@
 //! The file in the server home that remembers the bots (#162).
 //!
-//! It only saves work: who a bot is follows from its index, and its character is found by its account
-//! ([`super::accounts`]). So a missing or damaged file costs nothing but the last places, and those are in the database
-//! too, as of the last save.
+//! Who a bot is follows from its index, and its character is found by its account ([`super::accounts`]). So a missing or
+//! damaged file costs little: the last places are in the database too, as of the last save, and the classes are dealt
+//! again. That gives everybody the same one, unless the shares were changed since; and always one that fits the job.
 
-use crate::types::{BotIndex, Place};
+use crate::types::{BotIndex, Class, Place};
 use flyff_common::CharacterId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,8 +26,11 @@ pub struct Record {
     pub place: Place,
     /// Its level then.
     pub level: u32,
-    /// It has not been given its start (level and gear) yet.
+    /// It has not been given its whole start yet.
     pub new: bool,
+    /// Its class. None in the files of the first version: it is dealt one then, and keeps it.
+    #[serde(default)]
+    pub class: Option<Class>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -122,7 +125,23 @@ mod tests {
             },
             level,
             new: false,
+            class: Some(Class::FullAssist),
         }
+    }
+
+    /// The first version's file, before there were classes.
+    #[test]
+    fn an_entry_without_a_class_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let old = r#"{"version": 1, "bots": {"3": {"character": 7,
+            "place": {"world": 1, "x": 6968.5, "z": 3328.25}, "level": 9, "new": false}}}"#;
+        std::fs::write(home.path().join(FILE), old).unwrap();
+        let expected = Record {
+            class: None,
+            ..record(7, 9)
+        };
+        let s = Store::open(home.path());
+        assert_eq!(s.get(BotIndex(3)), Some(&expected));
     }
 
     #[test]

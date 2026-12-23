@@ -1,8 +1,10 @@
 //! Behaviour: spend stat points; and the last level's limit (#163).
 
 use super::{Behaviour, Mind, SECOND};
+use crate::roster::classes::{self, FIRST_JOB_LEVEL};
 use crate::roster::levels::TOP_LEVEL;
-use crate::types::{Action, Actions, End, Personality, Stats, View};
+use crate::types::{Action, Actions, Class, End, Me, Personality, Stats, View};
+use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_data::GameData;
 
 /// The most points it clicks away at once.
@@ -16,53 +18,75 @@ const START: u32 = 15;
 
 /// See the module.
 pub struct Points {
-    /// The share of each stat (STR, STA, DEX, INT).
-    build: [u32; 4],
+    personality: Personality,
     /// It spends some at this tick.
     at: Option<u64>,
 }
 
-impl Points {
-    /// A Vagrant fights with a sword or an axe, so strength it is; a noob spreads its points. (The old bots' builds.)
-    pub fn new(p: Personality) -> Self {
-        let build = match p {
-            Personality::Noob => [55, 20, 20, 5],
-            Personality::Casual | Personality::Pro => [100, 0, 0, 0],
-        };
-        Self { build, at: None }
-    }
+/// The share of each stat (STR, STA, DEX, INT) in all points.
+type Build = [u32; 4];
 
-    /// Where the next `n` points go: one by one to the stat that is furthest below its share.
-    fn share(&self, now: Stats, n: u32) -> Stats {
-        let spent = |v: u32| v.saturating_sub(START);
-        let mut spent = [now.str, now.sta, now.dex, now.int].map(spent);
-        let before = spent;
-        let whole = self.build.iter().sum::<u32>().max(1);
-        for _ in 0..n {
-            let total = spent.iter().sum::<u32>() + 1;
-            let gap = |(s, share): (&u32, &u32)| {
-                i64::from(*share) * i64::from(total) - i64::from(*s) * i64::from(whole)
-            };
-            // of equal ones the first
-            let next = spent
-                .iter()
-                .zip(&self.build)
-                .map(gap)
-                .enumerate()
-                .max_by_key(|(i, gap)| (*gap, std::cmp::Reverse(*i)))
-                .map_or(0, |(i, _)| i);
-            if let Some(s) = spent.get_mut(next) {
-                *s += 1;
-            }
+/// What a bot spends its points on now. A Vagrant fights with a sword or an axe, whatever it is to become, so strength it
+/// is; the job change gives the points back. From then on it is the build of its class. A noob spreads its points a
+/// little. (The old bots' builds.)
+fn build(personality: Personality, class: Class, me: &Me) -> Build {
+    let noob = personality == Personality::Noob;
+    // nobody is a Vagrant above the level of the job change. (The view does not show the job yet: #178)
+    if me.job == JOB_VAGRANT && me.level <= FIRST_JOB_LEVEL {
+        return if noob {
+            [55, 20, 20, 5]
+        } else {
+            [100, 0, 0, 0]
+        };
+    }
+    let build = classes::build(class);
+    if noob {
+        build.map(|share| share * 4 / 5 + 5)
+    } else {
+        build
+    }
+}
+
+impl Points {
+    /// For a bot that plays like this.
+    pub fn new(personality: Personality) -> Self {
+        Self {
+            personality,
+            at: None,
         }
-        let [str, sta, dex, int] = spent;
-        let [a, b, c, d] = before;
-        Stats {
-            str: str - a,
-            sta: sta - b,
-            dex: dex - c,
-            int: int - d,
+    }
+}
+
+/// Where the next `n` points go: one by one to the stat that is furthest below its share.
+fn share(build: Build, now: Stats, n: u32) -> Stats {
+    let spent = |v: u32| v.saturating_sub(START);
+    let mut spent = [now.str, now.sta, now.dex, now.int].map(spent);
+    let before = spent;
+    let whole = build.iter().sum::<u32>().max(1);
+    for _ in 0..n {
+        let total = spent.iter().sum::<u32>() + 1;
+        let gap = |(s, share): (&u32, &u32)| {
+            i64::from(*share) * i64::from(total) - i64::from(*s) * i64::from(whole)
+        };
+        // of equal ones the first
+        let next = spent
+            .iter()
+            .zip(&build)
+            .map(gap)
+            .enumerate()
+            .max_by_key(|(i, gap)| (*gap, std::cmp::Reverse(*i)))
+            .map_or(0, |(i, _)| i);
+        if let Some(s) = spent.get_mut(next) {
+            *s += 1;
         }
+    }
+    let [str, sta, dex, int] = spent;
+    let [a, b, c, d] = before;
+    Stats {
+        str: str - a,
+        sta: sta - b,
+        dex: dex - c,
+        int: int - d,
     }
 }
 
@@ -93,9 +117,11 @@ impl Behaviour for Points {
         }
         self.at = None;
         let n = view.me.stat_points.min(BURST);
-        Some(Actions::one(Action::SpendPoints(
-            self.share(view.me.stats, n),
-        )))
+        Some(Actions::one(Action::SpendPoints(share(
+            build(self.personality, mind.class, &view.me),
+            view.me.stats,
+            n,
+        ))))
     }
 }
 
@@ -166,16 +192,69 @@ mod tests {
         Stats { str, sta, dex, int }
     }
 
+    /// What `n` points become for a bot whose level, job and stats these are.
+    fn spend(p: Personality, class: Class, level: u32, job: u32, now: Stats, n: u32) -> Stats {
+        let mut me = crate::brain::tests::view(0, &[]).me;
+        (me.level, me.job) = (level, job);
+        share(build(p, class, &me), now, n)
+    }
+
+    const FRESH: Stats = Stats {
+        str: 15,
+        sta: 15,
+        dex: 15,
+        int: 15,
+    };
+
     #[test]
-    fn a_build_gets_its_shares() {
-        let fresh = stats(15, 15, 15, 15);
-        let casual = Points::new(Personality::Casual);
-        assert_eq!(casual.share(fresh, 10), stats(10, 0, 0, 0));
-        let noob = Points::new(Personality::Noob);
-        assert_eq!(noob.share(fresh, 100), stats(55, 20, 20, 5));
+    fn a_vagrant_is_strong_whatever_it_is_to_become() {
+        for class in Class::ALL {
+            for level in [1, 14, 15] {
+                let casual = spend(Personality::Casual, class, level, JOB_VAGRANT, FRESH, 10);
+                assert_eq!(casual, stats(10, 0, 0, 0), "{class:?}");
+                let noob = spend(Personality::Noob, class, level, JOB_VAGRANT, FRESH, 100);
+                assert_eq!(noob, stats(55, 20, 20, 5), "{class:?}");
+            }
+        }
         // what is there already counts, and all points go somewhere
-        let more = noob.share(stats(70, 15, 15, 15), 20);
+        let now = stats(70, 15, 15, 15);
+        let more = spend(Personality::Noob, Class::Blade, 14, JOB_VAGRANT, now, 20);
         assert_eq!(more.str, 0, "{more:?}");
         assert_eq!(more.sta + more.dex + more.int, 20);
+    }
+
+    #[test]
+    fn with_its_job_a_bot_follows_its_class() {
+        let spent = |p, class| spend(p, class, 15, classes::first_job(class), FRESH, 100);
+        assert_eq!(
+            Class::ALL.map(|c| spent(Personality::Pro, c)),
+            [
+                stats(60, 20, 20, 0),
+                stats(30, 60, 10, 0),
+                stats(0, 20, 80, 0),
+                stats(40, 20, 40, 0),
+                stats(0, 20, 0, 80),
+                stats(0, 40, 0, 60),
+                stats(50, 30, 20, 0),
+                stats(0, 30, 0, 70),
+                stats(0, 0, 0, 100),
+            ]
+        );
+        assert_eq!(
+            spent(Personality::Noob, Class::Ringmaster),
+            stats(5, 29, 5, 61)
+        );
+        // no Vagrant is above level 15, whatever the view says
+        let high = |level| {
+            spend(
+                Personality::Pro,
+                Class::Elementor,
+                level,
+                JOB_VAGRANT,
+                FRESH,
+                10,
+            )
+        };
+        assert_eq!(high(16), stats(0, 4, 0, 6));
     }
 }

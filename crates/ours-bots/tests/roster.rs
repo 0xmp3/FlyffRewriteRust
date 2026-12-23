@@ -1,6 +1,6 @@
 //! The same bots at every start (#162): accounts, characters, the remembered file and the starting gear, on a VS19 test
-//! server. What needs no server (the draw itself, the spread of the levels, the file format) is tested beside the code
-//! in `src/roster/`.
+//! server. What needs no server (the draw itself, the shares, the spread of the levels, the file format) is tested beside
+//! the code in `src/roster/`.
 //!
 //! Not covered: a player's account that is deleted later (upstream has no such operation), all eight account names of a
 //! bot taken by players, two bots drawing the same first name (the
@@ -31,8 +31,9 @@ use ours_actor::actor::ACTOR_ACCOUNT_MARK;
 use ours_actor::systems::{combat, gm, items, stats};
 use ours_actor::{Actor, Host};
 use ours_bots::roster::accounts::BOT_ACCOUNT_MARK;
-use ours_bots::roster::{Bot, NURSERY, Roster, levels, names, store};
-use ours_bots::types::{BotIndex, Place};
+use ours_bots::roster::levels::Start;
+use ours_bots::roster::{Bot, NURSERY, Roster, Wanted, classes, levels, names, store};
+use ours_bots::types::{BotIndex, Class, Place, Shares};
 use ours_testkit::TestServer;
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -41,10 +42,27 @@ use std::io::{Read, Write};
 const PWHASH: &str = "0123456789abcdef0123456789abcdef";
 
 fn open(s: &TestServer, count: u32) -> Roster {
-    let r = Roster::open(s, NameLimits::default(), s.home(), count);
+    open_as(s, &Wanted::new(count))
+}
+
+fn open_as(s: &TestServer, wanted: &Wanted) -> Roster {
+    let r = Roster::open(s, NameLimits::default(), s.home(), wanted);
     assert_eq!(r.failed(), []);
-    assert_eq!(r.bots().len(), count as usize);
+    assert_eq!(r.bots().len(), wanted.count as usize);
     r
+}
+
+/// Only bots of `class`.
+fn only(class: Class) -> Shares {
+    let mut shares = Shares::default();
+    for c in Class::ALL {
+        shares.set(c, u32::from(c == class));
+    }
+    shares
+}
+
+fn classes_of(r: &Roster) -> Vec<Class> {
+    r.bots().iter().map(|b| b.identity.class).collect()
 }
 
 /// Every account whose name contains `part`: name and number of characters.
@@ -118,8 +136,8 @@ fn the_first_start_creates_and_the_second_finds() {
     for b in first.bots() {
         let i = &b.identity;
         eprintln!(
-            "{:>2}  {:<16} {:?} level {}",
-            i.index.0, i.name, i.personality, b.start.level
+            "{:>2}  {:<16} {:?} {:?} level {}",
+            i.index.0, i.name, i.personality, i.class, b.start.level
         );
     }
     let data = s.data();
@@ -136,8 +154,8 @@ fn the_first_start_creates_and_the_second_finds() {
         assert_eq!(i.personality, names::personality(i.index));
         assert_eq!(b.start.level, levels::start_level(i.index));
         assert_eq!(
-            b.start.gear,
-            levels::gear(&data, b.start.level, i.sex),
+            b.start,
+            Start::of(&data, i.index, i.class, i.sex, b.start.level),
             "{}",
             i.name
         );
@@ -164,6 +182,11 @@ fn the_first_start_creates_and_the_second_finds() {
     }
     let sexes: HashSet<u8> = first.bots().iter().map(|b| b.identity.sex).collect();
     assert_eq!(sexes.len(), 2);
+    // 20 bots: every class, by its share
+    let dealt = classes_of(&first);
+    let of = Class::ALL.map(|c| dealt.iter().filter(|d| **d == c).count());
+    assert!(of[..7].iter().all(|n| (2..=3).contains(n)), "{of:?}");
+    assert!((3..=4).contains(&of[7]) && of[8] == 1, "{of:?}");
 
     // one bot has played
     let there = Place {
@@ -195,6 +218,52 @@ fn the_first_start_creates_and_the_second_finds() {
     assert_eq!(accounts(&s, ""), made, "accounts or characters were added");
     assert_eq!(made.iter().filter(|a| a.0.starts_with("pbot")).count(), 20);
     assert!(made.iter().all(|a| a.1 <= 1), "{made:?}");
+
+    // other shares: who has a class keeps it, the two new bots are dealt by them
+    drop(second);
+    let more = Wanted {
+        count: 22,
+        level_spread: 60,
+        shares: only(Class::Jester),
+    };
+    let third = open_as(&s, &more);
+    assert_eq!(classes_of(&third)[..20], dealt);
+    assert_eq!(classes_of(&third)[20..], [Class::Jester; 2]);
+    assert_eq!(third.bots()[21].start.level, 4);
+    // 47 and 24: a start above 14 has the first job
+    assert_eq!(third.bots()[2].start.level, 47);
+    assert_eq!(
+        third.bots()[2].start.job,
+        classes::first_job(third.bots()[2].identity.class)
+    );
+    // the one that has played is left as it is
+    assert_eq!((third.bots()[3].new, third.bots()[3].level), (false, 5));
+    drop(third);
+
+    // the file of the first version has no classes: each bot is dealt one and keeps it from then on
+    let mut old = file(&s);
+    for b in old["bots"].as_object_mut().unwrap().values_mut() {
+        assert!(b.as_object_mut().unwrap().remove("class").is_some());
+    }
+    std::fs::write(s.home().join(store::FILE), old.to_string()).unwrap();
+    let ringmasters = Wanted {
+        shares: only(Class::Ringmaster),
+        ..Wanted::new(20)
+    };
+    let r = open_as(&s, &ringmasters);
+    assert_eq!(classes_of(&r), [Class::Ringmaster; 20]);
+    let played = &r.bots()[3];
+    assert_eq!((played.new, played.level, played.place), (false, 5, there));
+    drop(r);
+    // (bots 20 and 21 have none yet)
+    let r = open(&s, 22);
+    assert_eq!(classes_of(&r)[..20], [Class::Ringmaster; 20]);
+    // those are far more than their share: the new ones are something else
+    assert!(
+        !classes_of(&r)[20..].contains(&Class::Ringmaster),
+        "{:?}",
+        classes_of(&r)
+    );
 }
 
 #[test]
@@ -310,7 +379,7 @@ fn a_stop_during_the_first_start_costs_nobody_its_start() {
         server: &s,
         left: std::cell::Cell::new(1),
     };
-    let r = Roster::open(&dying, NameLimits::default(), s.home(), 3);
+    let r = Roster::open(&dying, NameLimits::default(), s.home(), &Wanted::new(3));
     assert_eq!((r.bots().len(), r.failed().len()), (0, 1), "{r:?}");
     drop(r);
     s.restart().unwrap();
@@ -488,6 +557,107 @@ fn the_starting_gear_is_the_shops_best_and_can_be_worn() {
                     holds(&a, item, true).is_some(),
                     "level {level}, sex {sex}: item {item} is not worn"
                 );
+            }
+        }
+        a.leave().unwrap();
+    }
+}
+
+/// Every tenth level, and those of the job change and the last one.
+const JOB_LEVELS: [u32; 7] = [15, 16, 20, 30, 40, 50, 60];
+
+/// The parts of a start's gear, as `(IK3, worn)` in the order they are given.
+fn kinds(data: &flyff_data::GameData, start: &Start) -> Vec<(u32, bool)> {
+    let kind = |item| data.item(item).unwrap().item_kind3;
+    start.gear.iter().map(|p| (kind(p.item), p.worn)).collect()
+}
+
+#[test]
+fn every_class_starts_with_a_weapon_and_armour_it_can_use() {
+    use flyff_common::defs::itemkind::*;
+    let Some(s) = common::start() else {
+        return;
+    };
+    let data = s.data();
+    let armour = [IK3_HELMET, IK3_SUIT, IK3_GAUNTLET, IK3_BOOTS].map(|k| (k, true));
+    let of = |i: u32, class, sex, level| Start::of(&data, BotIndex(i), class, sex, level);
+    for (i, class) in (0..).zip(Class::ALL) {
+        let hands: &[(u32, bool)] = match class {
+            // these two depend on the bot: sword or axe
+            Class::Blade | Class::Knight => &[(classes::weapon(class, BotIndex(i)), true)],
+            Class::Ranger => &[(IK3_BOW, true), (IK3_ARROW, true)],
+            Class::Jester => &[(IK3_YOYO, true)],
+            Class::Psykeeper => &[(IK3_WAND, true), (IK3_SHIELD, true)],
+            Class::Elementor => &[(IK3_STAFF, true)],
+            Class::Billposter => &[
+                (IK3_CHEERSTICK, false),
+                (IK3_KNUCKLEHAMMER, true),
+                (IK3_SHIELD, true),
+            ],
+            Class::Ringmaster | Class::FullAssist => &[(IK3_CHEERSTICK, true)],
+        };
+        let mut expected = hands.to_vec();
+        if class == Class::Knight {
+            expected.push((IK3_SHIELD, true));
+        }
+        expected.extend(armour);
+        for sex in [0, 1] {
+            for level in JOB_LEVELS {
+                let start = of(i, class, sex, level);
+                assert_eq!(kinds(&data, &start), expected, "{class:?} {level} {sex}");
+                assert_eq!(start.job, classes::first_job(class));
+            }
+            // below the job change it is any Vagrant's
+            let young = of(i, class, sex, 14);
+            let gear: Vec<u32> = young.gear.iter().map(|p| p.item).collect();
+            assert_eq!(gear, levels::gear(&data, 14, sex));
+            assert!(young.gear.iter().all(|p| p.worn && p.count == 1));
+        }
+        // good for the level: of the weapons and suits of the class, one of the last 15 levels
+        for level in [20, 30, 40, 50, 60] {
+            for p in of(i, class, 0, level).gear {
+                let item = data.item(p.item).unwrap();
+                if item.item_kind3 != IK3_ARROW {
+                    assert!(item.limit_level1 + 15 > level, "{}: {level}", item.name);
+                }
+                assert_eq!(
+                    p.count,
+                    if item.item_kind3 == IK3_ARROW {
+                        1000
+                    } else {
+                        1
+                    }
+                );
+            }
+        }
+    }
+
+    // the server lets each class wear all of it at once
+    for (i, class) in (0..).zip(Class::ALL) {
+        let sex = i as u8 % 2;
+        let mut a = Actor::spawn_as(&s, &format!("Class{i}"), sex).unwrap();
+        for level in JOB_LEVELS {
+            let start = of(i, class, sex, level);
+            let job = classes::job_name(start.job);
+            if level == 15 {
+                gm::line(&mut a, "/lv Vagrant 15").unwrap();
+                gm::line(&mut a, &format!("/npcjob {job}")).unwrap();
+            } else {
+                gm::line(&mut a, &format!("/lv {job} {level}")).unwrap();
+            }
+            assert_eq!(a.detail().unwrap().job, start.job, "{class:?} {level}");
+            for p in &start.gear {
+                if holds(&a, p.item, p.worn).is_none() {
+                    gm::line(&mut a, &format!("/ci {} {}", p.item, p.count)).unwrap();
+                    let held = holds(&a, p.item, false).expect("the item in the bag");
+                    if p.worn {
+                        items::equip(&mut a, held.obj_id).unwrap();
+                    }
+                }
+            }
+            for p in &start.gear {
+                let held = holds(&a, p.item, p.worn);
+                assert!(held.is_some(), "{class:?}, level {level}: {p:?}");
             }
         }
         a.leave().unwrap();

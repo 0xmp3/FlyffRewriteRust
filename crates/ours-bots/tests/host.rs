@@ -32,9 +32,10 @@ use ours_actor::{Actor, Host};
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::host::config::Config;
 use ours_bots::host::{BOTS_A_THREAD, BotHost, NewBrain, Stand};
+use ours_bots::roster::classes::job_name;
 use ours_bots::roster::levels::{Start, start_level};
-use ours_bots::roster::{Bot, Roster, store};
-use ours_bots::types::{Action, Actions, BotIndex, Brain, End, Gauge, Monster, Place, View};
+use ours_bots::roster::{Bot, Roster, Wanted, store};
+use ours_bots::types::{Action, Actions, BotIndex, Brain, Class, End, Gauge, Monster, Place, View};
 use ours_testkit::{TestServer, TestServerOptions};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashSet};
@@ -134,6 +135,7 @@ struct Known {
     level: u32,
     x: f64,
     new: bool,
+    class: Class,
 }
 
 /// The bots' file, by index. Empty while there is none.
@@ -153,6 +155,7 @@ fn file(home: &Path) -> Vec<Known> {
                 level: number(&b["level"]),
                 x: b["place"]["x"].as_f64().unwrap(),
                 new: b["new"].as_bool().unwrap(),
+                class: serde_json::from_value(b["class"].clone()).unwrap(),
             };
             (index.parse().unwrap(), known)
         })
@@ -176,8 +179,22 @@ fn all_in(s: &TestServer, n: usize) -> Vec<CharacterId> {
     file(s.home()).iter().map(|k| k.character).collect()
 }
 
-/// Asserts that bot `index` has its level and wears its gear, each piece once, by the server's own sheet.
+/// Asserts that bot `index` has the start of the default settings, by the server's own sheet.
 fn has_its_start(s: &TestServer, index: u32, character: CharacterId) {
+    let start = start_of(s, index, character, start_level(BotIndex(index)));
+    has_start(s, index, character, &start);
+}
+
+/// The start of a bot that is online, at `level`.
+fn start_of(s: &TestServer, index: u32, character: CharacterId, level: u32) -> Start {
+    let sex = u8::from(sheet_is_female(s, character));
+    let known = file(s.home());
+    let class = known.iter().find(|k| k.character == character).unwrap();
+    Start::of(&s.data(), BotIndex(index), class.class, sex, level)
+}
+
+/// Asserts that bot `index` has level, job, penya and gear of `start`, each piece once, by the server's own sheet.
+fn has_start(s: &TestServer, index: u32, character: CharacterId, start: &Start) {
     let ask = |q| {
         let (reply, answer) = reply_pair();
         let input = GameInput::AdminView {
@@ -202,16 +219,26 @@ fn has_its_start(s: &TestServer, index: u32, character: CharacterId) {
     };
     let worn = items(ContainerLoc::Equipment);
     let bag = items(ContainerLoc::Inventory);
-    let count = |c: &ContainerSnapshot, item| c.items.iter().filter(|i| i.item_id == item).count();
-    let sex = u8::from(sheet_is_female(s, character));
-    let start = Start::of(&s.data(), BotIndex(index), sex);
-    assert_eq!(sheet.level, start.level, "bot {index}");
+    let count = |c: &ContainerSnapshot, item| -> Vec<u32> {
+        let stacks = c.items.iter().filter(|i| i.item_id == item);
+        stacks.map(|i| u32::try_from(i.num).unwrap()).collect()
+    };
+    assert_eq!(
+        (sheet.level, sheet.job, bag.gold),
+        (start.level, start.job, u64::from(start.penya)),
+        "bot {index}: level, job, penya"
+    );
     assert!(start.gear.len() >= 4, "{start:?}");
-    for item in start.gear {
+    for p in &start.gear {
+        let (on, off) = if p.worn {
+            (vec![p.count], vec![])
+        } else {
+            (vec![], vec![p.count])
+        };
         assert_eq!(
-            (count(&worn, item), count(&bag, item)),
-            (1, 0),
-            "bot {index}, item {item}: worn, in the bag"
+            (count(&worn, p.item), count(&bag, p.item)),
+            (on, off),
+            "bot {index}, {p:?}: worn, in the bag"
         );
     }
 }
@@ -472,10 +499,10 @@ fn host_with(s: &TestServer, count: u32, brains: NewBrain) -> BotHost {
 fn a_start_that_was_cut_short_is_finished_and_not_given_twice() {
     let Some(s) = start("") else { return };
     // the server stopped after the level, one item in the bag and one worn, before that was written down
-    let bot = Roster::open(&s, NameLimits::default(), s.home(), 2).bots()[1].clone();
+    let bot = Roster::open(&s, NameLimits::default(), s.home(), &Wanted::new(2)).bots()[1].clone();
     let mut body = join(&s, &bot);
-    let sword = bot.start.gear[0];
-    let suit = bot.start.gear[1];
+    let sword = bot.start.gear[0].item;
+    let suit = bot.start.gear[1].item;
     for l in [
         format!("/lv vagrant {}", bot.start.level),
         format!("/ci {sword} 1"),
@@ -510,6 +537,69 @@ fn a_start_that_was_cut_short_is_finished_and_not_given_twice() {
     stopped(&s, host);
     assert_eq!(saved(&s.persist(), marked.account_id).0, 13);
     assert_eq!(file(s.home())[0].level, 13);
+}
+
+/// One bot of each class, most of them with their first job. Two were cut short before: one between its level and its job,
+/// one with everything but its gear.
+#[test]
+fn each_class_gets_its_whole_start_once() {
+    let ours = "[bots]\non = true\ncount = 9\nactive_radius = 0\nlevel_spread = 60\n";
+    let even: String = Class::ALL
+        .iter()
+        .map(|c| format!("share_{} = 1\n", c.key()))
+        .collect();
+    let Some(s) = start(&format!("{ours}{even}")) else {
+        return;
+    };
+    let wanted = {
+        let (c, warnings) = Config::read(s.home());
+        assert_eq!(warnings, [""; 0]);
+        Wanted {
+            count: c.count,
+            level_spread: c.level_spread,
+            shares: c.shares,
+        }
+    };
+    let roster = Roster::open(&s, NameLimits::default(), s.home(), &wanted);
+    let bots = roster.bots().to_vec();
+    let mut levels: Vec<u32> = bots.iter().map(|b| b.start.level).collect();
+    assert_eq!(levels, [1, 24, 47, 10, 33, 56, 19, 42, 5]);
+    let classes: HashSet<Class> = bots.iter().map(|b| b.identity.class).collect();
+    assert_eq!(classes.len(), 9);
+    let penya = bots[1].start.penya;
+    for (bot, lines) in [
+        (&bots[0], vec!["/lv Vagrant 15".to_owned()]),
+        (
+            &bots[1],
+            vec![
+                format!("/lv {} 24", job_name(bots[1].start.job)),
+                format!("/gg {penya}"),
+            ],
+        ),
+    ] {
+        let mut body = join(&s, bot);
+        for l in lines {
+            assert!(body.run_line(&l));
+            for _ in 0..5 {
+                step(&s);
+                body.step();
+            }
+            assert!(body.take_line_ends()[0].answer.is_ok(), "{l}");
+        }
+        leave(&s, body);
+    }
+    // the first one goes on at the level it was given
+    levels[0] = 15;
+
+    let host = hook(&s);
+    let ids = all_in(&s, 9);
+    for ((i, id), level) in (0..).zip(&ids).zip(&levels) {
+        let start = start_of(&s, i, *id, *level);
+        eprintln!("{:?} {start:?}", bots[i as usize].identity.class);
+        assert_eq!(start.job == 0, *level < 15);
+        has_start(&s, i, *id, &start);
+    }
+    stopped(&s, host);
 }
 
 /// Keeps the server from saving anything until it is dropped: another writer has the database.
@@ -591,10 +681,10 @@ fn has_its_start_but_unsaved(s: &TestServer, index: u32, character: CharacterId)
         .persist()
         .read_blocking(move |c| queries::character_list(c, account))
         .unwrap();
-    let start = Start::of(&s.data(), BotIndex(index), list[0].sex);
+    let start = start_of(s, index, character, start_level(BotIndex(index)));
     let saved = list[0].equipment_preview;
     assert!(
-        start.gear.iter().any(|i| !saved.contains(i)),
+        start.gear.iter().any(|p| !saved.contains(&p.item)),
         "all of it is saved: this test shows nothing"
     );
 }
@@ -639,7 +729,7 @@ impl Brain for Slow {
 #[test]
 fn a_bot_that_fails_comes_back_later_and_harms_nobody() {
     let Some(s) = start("") else { return };
-    let roster = Roster::open(&s, NameLimits::default(), s.home(), 4);
+    let roster = Roster::open(&s, NameLimits::default(), s.home(), &Wanted::new(4));
     let [plain, slow, fails, taken] = [0, 1, 2, 3].map(|i: usize| roster.bots()[i].clone());
     // somebody else is online as the last one: its login is refused
     let holder = join(&s, &taken);

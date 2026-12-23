@@ -130,6 +130,8 @@ mod tests {
             character: CharacterId(i),
             start: Start {
                 level: 1,
+                job: 0,
+                penya: 0,
                 gear: Vec::new(),
             },
             new: false,
