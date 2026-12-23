@@ -21,7 +21,9 @@
 //! cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only --no-capture -E 'test(=trial::twenty_bots_for_thirty_minutes)'
 //! ```
 //!
-//! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes.
+//! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes. Over
+//! two hours the limit for the time between two kills is passed by the pros: they fight monsters above their level, die
+//! about every six minutes, and walk back (measured; the report says what filled the time).
 //!
 //! Not covered: the game client, more than 100 bots, a full bag, levels above 14, real players who hunt beside the bots.
 
@@ -92,8 +94,8 @@ struct Seen {
     tally: Tally,
     /// The longest time without a sign of life, and what it did then.
     longest: (u64, String),
-    /// The longest time between two kills.
-    no_kill: u64,
+    /// The longest time between two kills, and what filled it.
+    no_kill: (u64, Gap),
     /// What must not be.
     wrong: Vec<String>,
     /// When each thought ended, by the server's clock, and how long the brain took, ns. Only while [`Watch::timed`].
@@ -106,6 +108,17 @@ impl Seen {
     fn kills(&self) -> u32 {
         self.before.iter().map(|t| t.kills).sum::<u32>() + self.tally.kills
     }
+}
+
+/// What a bot did since its last kill, in ticks.
+#[derive(Clone, Copy, Debug, Default)]
+struct Gap {
+    deaths: u32,
+    dead: u64,
+    rests: u64,
+    fights: u64,
+    /// On its way, or looking for a monster.
+    hunts: u64,
 }
 
 /// All bots of one server, by index.
@@ -179,8 +192,8 @@ struct Watched {
     /// The highest level it had.
     level: u32,
     good: Option<Good>,
-    /// Kills, and the tick of the last one.
-    killed: Option<(u32, u64)>,
+    /// Kills, the tick of the last one, the deaths until then, and what came after it.
+    killed: Option<(u32, u64, u32, Gap)>,
 }
 
 impl Watched {
@@ -272,9 +285,20 @@ impl Brain for Watched {
         let still = self.still(view);
         let wrong = self.wrong(view, &actions);
         let tally = self.tally();
-        let (kills, at) = *self.killed.get_or_insert((0, now));
-        if tally.kills > kills {
-            self.killed = Some((tally.kills, now));
+        let doing = self.brain.hunter().map_or("", |h| h.doing());
+        let (kills, at, deaths, gap) =
+            self.killed
+                .get_or_insert((0, now, tally.deaths, Gap::default()));
+        gap.deaths = tally.deaths - *deaths;
+        match doing {
+            _ if view.me.dead => gap.dead += 1,
+            "rest" => gap.rests += 1,
+            "fight" => gap.fights += 1,
+            _ => gap.hunts += 1,
+        }
+        let no_kill = (now - *at, *gap);
+        if tally.kills > *kills {
+            self.killed = Some((tally.kills, now, tally.deaths, Gap::default()));
         }
         let what = || {
             let h = self.brain.hunter();
@@ -306,7 +330,9 @@ impl Brain for Watched {
         if let Some(why) = wrong {
             seen.wrong.push(format!("tick {now}: {why}. {}", what()));
         }
-        seen.no_kill = seen.no_kill.max(now - at);
+        if no_kill.0 > seen.no_kill.0 {
+            seen.no_kill = no_kill;
+        }
         if seen.first.is_none() {
             seen.first = Some(view.me.clone());
         }
@@ -452,7 +478,7 @@ fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
             sum(|t| t.rests),
             sum(|t| t.looted),
             sum(|t| t.loot_left),
-            b.no_kill / SECOND,
+            b.no_kill.0 / SECOND,
             b.longest.0 / SECOND,
             last.bag.iter().filter(|b| !b.worn).count(),
         );
@@ -463,6 +489,11 @@ fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
     }
     let longest = seen.values().max_by_key(|b| b.longest.0).unwrap();
     eprintln!("longest still: {}: {:?}", longest.name, longest.longest);
+    let gap = seen.values().max_by_key(|b| b.no_kill.0).unwrap();
+    eprintln!(
+        "longest without a kill: {}: {:?} ticks",
+        gap.name, gap.no_kill
+    );
     wrong
 }
 
@@ -505,7 +536,11 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
         assert!(wrong.is_empty(), "{half}: {wrong:#?}");
         for (i, b) in &seen {
             assert!(b.kills() >= kills, "{half}, bot {i}: {} kills", b.kills());
-            assert!(b.no_kill <= pause, "{half}, bot {i}: {} ticks", b.no_kill);
+            assert!(
+                b.no_kill.0 <= pause,
+                "{half}, bot {i}: no kill for {:?} ticks",
+                b.no_kill
+            );
         }
         halves.push(seen);
         if halves.len() == 1 {
