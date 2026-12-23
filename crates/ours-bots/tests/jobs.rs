@@ -65,12 +65,9 @@ fn what_each_class_gets() {
         let arms = jobs::arms(&data, BotIndex(i), class);
         let kinds: Vec<u32> = arms.iter().map(|a| a.kind).collect();
         let first = &arms[0];
-        let two = prop(&data, first.item).handed == 2;
-        // a shield only beside a weapon for one hand
-        let shield = [IK3_SHIELD].into_iter().filter(|_| !two);
         let wanted: Vec<u32> = match class {
             Class::Blade => vec![kinds[0]],
-            Class::Knight => [kinds[0]].into_iter().chain(shield).collect(),
+            Class::Knight => vec![kinds[0], IK3_SHIELD],
             Class::Ranger => vec![IK3_BOW, IK3_ARROW],
             Class::Jester => vec![IK3_YOYO],
             Class::Psykeeper => vec![IK3_WAND, IK3_SHIELD],
@@ -469,24 +466,6 @@ fn what_it_has_already_is_not_given() {
     s.all();
     assert_eq!(s.given.len(), 1);
     assert_eq!(hand(&s), s.given[0]);
-}
-
-/// Beside a weapon for both hands there is no place for a shield.
-#[test]
-fn a_knight_with_a_weapon_for_two_hands_gets_no_shield() {
-    let Some(server) = start() else { return };
-    let mut s = Stage::new(&server, 0, Class::Knight);
-    s.view.me.level = 30;
-    let data = s.data();
-    let kind = classes::weapon(Class::Knight, BotIndex(0));
-    let two = data.items.values().filter(|p| {
-        let own = p.item_kind3 == kind && p.item_job == JOB_MERCENARY;
-        own && p.handed == 2 && p.limit_level1 <= 30
-    });
-    let two = two.max_by_key(|p| (p.ability_min + p.ability_max, p.id));
-    s.carry(two.expect("a weapon for two hands").id, 1);
-    s.all();
-    assert!(s.given.is_empty(), "{:?}", s.given);
 }
 
 /// The stick is in its hand for a buff. What gave way to it is the business of the skills.

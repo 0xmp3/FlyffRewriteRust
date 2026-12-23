@@ -17,7 +17,6 @@ use super::{Behaviour, Mind, SECOND};
 use crate::roster::classes::{self, FIRST_JOB_LEVEL};
 use crate::roster::levels::Start;
 use crate::types::{Action, Actions, BagItem, BotIndex, Class, Me, View};
-use flyff_common::defs::attribute::HD_TWO;
 use flyff_common::defs::itemkind::{IK3_ARROW, IK3_SHIELD};
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::defs::neuz::PARTS_RWEAPON;
@@ -112,7 +111,8 @@ pub(super) fn keeps_room(me: &Me) -> bool {
     me.job == JOB_VAGRANT && free(me) <= MOST
 }
 
-/// What a bot whose class fights with `arms` has to ask for next. `None`: nothing, or there is no room for it.
+/// What a bot whose class fights with `arms` has to ask for next. `None`: nothing, or there is no room for it. (The weapons
+/// for two hands that leave no place for a shield are for second jobs.)
 fn next(data: &GameData, me: &Me, class: Class, arms: &[Arm]) -> Option<Action> {
     let job = classes::first_job(class);
     if me.job == JOB_VAGRANT {
@@ -127,11 +127,7 @@ fn next(data: &GameData, me: &Me, class: Class, arms: &[Arm]) -> Option<Action> 
     let spare = classes::spare_weapon(class);
     // the stick is out for a buff: what gave way to it comes back by itself (`skills::rearm`)
     let buffs = spare.is_some() && hand.map(|p| p.item_kind3) == spare;
-    let two = hand.is_some_and(|p| p.handed == HD_TWO);
     arms.iter().find_map(|a| {
-        if a.kind == IK3_SHIELD && two {
-            return None;
-        }
         let Some(b) = a.held(data, me, job) else {
             let (item, count) = (a.item, a.count);
             return (free(me) > 0).then_some(Action::Give { item, count });
