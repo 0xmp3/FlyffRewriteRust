@@ -8,11 +8,34 @@ use flyff_rules::names::NameLimits;
 use ours_actor::LiveHost;
 use ours_bots::body::Parts;
 use ours_bots::host::config::Config;
-use ours_bots::host::{BotHost, Stand, TARGET};
-use std::sync::Arc;
+use ours_bots::host::run::Hunters;
+use ours_bots::host::{BotHost, NewBrain, TARGET};
+use ours_bots::world::grounds::SpawnRates;
 
 /// The playerbots of this server, or `None`: switched off, and then nothing was started or written.
 pub fn start(server: &ServerHandle) -> Option<BotHost> {
+    start_with(server, hunters)
+}
+
+/// The brains of the bots: hunters that know this server's monsters and maps.
+fn hunters(server: &ServerHandle) -> std::io::Result<NewBrain> {
+    let ops = server.admin_ops();
+    let rates = {
+        let config = ops.current.lock();
+        SpawnRates {
+            increased_spawn: config.gameplay.increased_spawn,
+            aggressive: config.rates.monster_aggressive,
+        }
+    };
+    let hunters = Hunters::make(server.data(), server.derived().collision.clone(), rates)?;
+    Ok(hunters.brains())
+}
+
+/// [`start`] with other brains, for tests. They are made only when the bots are switched on.
+pub fn start_with(
+    server: &ServerHandle,
+    brains: impl FnOnce(&ServerHandle) -> std::io::Result<NewBrain>,
+) -> Option<BotHost> {
     let (cfg, warnings) = Config::read(server.home());
     for w in warnings {
         tracing::warn!(target: TARGET, "{w}");
@@ -43,14 +66,10 @@ pub fn start(server: &ServerHandle) -> Option<BotHost> {
             coordinator.request(Some(0), why, ShutdownTrigger::Console);
         }
     };
-    match BotHost::start(
-        parts,
-        limits,
-        server.home(),
-        &cfg,
-        Arc::new(|_| Box::new(Stand)),
-        Box::new(alone),
-    ) {
+    let host = brains(server).and_then(|brains| {
+        BotHost::start(parts, limits, server.home(), &cfg, brains, Box::new(alone))
+    });
+    match host {
         Ok(host) => Some(host),
         Err(e) => {
             tracing::warn!(target: TARGET, "playerbots not started: {e}");

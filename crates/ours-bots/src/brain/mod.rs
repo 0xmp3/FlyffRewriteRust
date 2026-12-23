@@ -389,6 +389,8 @@ pub struct Mind {
     left: HashMap<ObjId, u64>,
     /// It starts nothing new before this tick.
     idle_until: u64,
+    /// How often it has looked at the world. Not the ticks: a busy thread misses some.
+    looks: u64,
     /// The last tick in which it lost HP, and its HP then: something hits it.
     hurt_at: Option<u64>,
     hp: i32,
@@ -405,6 +407,7 @@ pub struct Mind {
 impl Mind {
     /// Takes in what every tick shows.
     fn look(&mut self, view: &View) {
+        self.looks += 1;
         let (hp, here) = (view.me.hp.now, view.me.place);
         if hp < self.hp {
             self.hurt_at = Some(view.tick);
@@ -527,6 +530,7 @@ impl Hunter {
                 no_loot: Vec::new(),
                 left: HashMap::new(),
                 idle_until: 0,
+                looks: 0,
                 hurt_at: None,
                 hp: 0,
                 crumbs: Vec::new(),
@@ -614,7 +618,7 @@ impl Drop for Hunter {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::types::{Gauge, Me, Player, Stats};
     use flyff_common::WorldId;
@@ -664,7 +668,7 @@ mod tests {
     }
 
     /// What a bot sees that stands beside `players`.
-    pub(super) fn view(tick: u64, players: &[u32]) -> View {
+    pub(crate) fn view(tick: u64, players: &[u32]) -> View {
         let gauge = Gauge { now: 10, max: 10 };
         View {
             tick,

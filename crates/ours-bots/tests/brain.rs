@@ -368,6 +368,24 @@ fn a_pro_hunts_for_ten_minutes() {
     ten_minutes(Personality::Pro, 10);
 }
 
+/// On a busy PC the thread of a bot is late, and the bot misses ticks: it is slower then, but it does not stop.
+#[test]
+fn a_bot_that_misses_ticks_hunts_all_the_same() {
+    let Some(server) = start() else { return };
+    let shared = shared(&server);
+    let mut bot = Bot::new(&server, &shared, 0, Personality::Casual);
+    for missed in [1, 4] {
+        let kills = bot.brain.tally().kills;
+        let hunts = (0..5 * MINUTE / missed).any(|_| {
+            server.step(missed).unwrap();
+            bot.tick();
+            bot.brain.tally().kills >= kills + 3
+        });
+        bot.report(&format!("{missed} ticks missed each time"));
+        assert!(hunts, "it does not hunt");
+    }
+}
+
 /// The view of a bot that stands in the field, for [`shown`].
 fn field<'a>(server: &'a TestServer, shared: &Arc<Shared>, p: Personality) -> Bot<'a> {
     let mut bot = Bot::new(server, shared, 0, p);

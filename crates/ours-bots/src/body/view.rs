@@ -277,6 +277,8 @@ pub(super) struct Eyes {
     pub fix: Fix,
     /// The tick of the last fix that differed from the one before it.
     pub moved_at: u64,
+    /// The tick of the look before this one.
+    pub before: u64,
     /// What happened since [`Eyes::take_notes`].
     notes: Vec<Note>,
     /// What the brain sees.
@@ -306,6 +308,7 @@ impl Eyes {
             radius: player_radius(obj.scale_x100),
             fix: Fix { tick, pos },
             moved_at: tick,
+            before: tick,
             notes: Vec::new(),
             view: BotView {
                 tick,
@@ -708,6 +711,9 @@ impl Eyes {
 
     /// Everything in sight as it is at the start of frame `now` (tick `tick` was the last one started).
     pub fn look(&mut self, tick: u64, now: u64) {
+        if tick > self.view.tick {
+            self.before = self.view.tick;
+        }
         self.view.tick = tick;
         let me = (self.fix.pos, self.radius);
         let mut chased: Vec<(u32, Option<(Vec3, f32)>)> = Vec::new();
