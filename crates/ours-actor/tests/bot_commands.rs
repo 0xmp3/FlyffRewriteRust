@@ -253,7 +253,7 @@ fn a_killer_at_its_ceiling_leaves_the_others_their_exp() {
     must(stats::spend(&mut helper, [90, 0, 0, 0]));
     line(&mut helper, "/ci II_WEA_SWO_LONG 1");
     must(helper.wait_ticks(2));
-    let sword = must(items::find(&mut helper, "II_WEA_SWO_LONG", Some(false)));
+    let sword = must(items::find(&helper, "II_WEA_SWO_LONG", Some(false)));
     must(items::equip(&mut helper, sword.obj_id));
     // without a ceiling both get theirs; at it the killer gets nothing and the helper as before
     for at_ceiling in [false, true] {
