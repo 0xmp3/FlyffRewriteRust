@@ -4,6 +4,7 @@
 //! damaged file costs little: the last places are in the database too, as of the last save, and the classes are dealt
 //! again. That gives everybody the same one, unless the shares were changed since; and always one that fits the job.
 
+use super::bands::Home;
 use crate::types::{BotIndex, Class, Place};
 use flyff_common::CharacterId;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,9 @@ pub struct Record {
     /// Its class. None in the files of the first version: it is dealt one then, and keeps it.
     #[serde(default)]
     pub class: Option<Class>,
+    /// Where it lives. None in the files of before #181: it is given one then.
+    #[serde(default)]
+    pub home: Option<Home>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -96,6 +100,61 @@ impl Store {
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &self.path)
     }
+
+    /// Forgets all bots: the file of `home` is deleted. A missing one is no error.
+    pub fn remove(home: &Path) -> std::io::Result<()> {
+        delete(&home.join(FILE))
+    }
+}
+
+/// Deletes a file; a missing one is no error.
+fn delete(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+// ---- the reset ----
+
+/// The file that says how far the reset is that the settings ask for. Not in the bots' own file: that one may get lost
+/// or damaged, and then a `reset = true` left in the settings would delete all bots once more.
+pub const RESET_FILE: &str = "playerbots.reset";
+
+/// How far the reset is that the settings ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reset {
+    /// Not begun.
+    Asked,
+    /// Begun, and cut short if this is found at a start: it goes on.
+    Begun,
+    /// Carried out: `reset = true` does nothing any more until it was taken back once.
+    Done,
+}
+
+impl Reset {
+    /// What the file of `home` says. One that cannot be understood says [`Reset::Done`]: rather no reset than one that
+    /// nobody asked for.
+    pub fn read(home: &Path) -> Self {
+        match std::fs::read_to_string(home.join(RESET_FILE)) {
+            Ok(text) if text.trim() == "begun" => Self::Begun,
+            Err(e) if e.kind() == ErrorKind::NotFound => Self::Asked,
+            _ => Self::Done,
+        }
+    }
+
+    /// Writes it down. [`Reset::Asked`]: no file.
+    pub fn write(self, home: &Path) -> std::io::Result<()> {
+        let path = home.join(RESET_FILE);
+        let text = match self {
+            Self::Asked => return delete(&path),
+            Self::Begun => "begun\n",
+            Self::Done => "done\n",
+        };
+        let tmp = path.with_extension("reset.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, &path)
+    }
 }
 
 fn read(path: &Path) -> std::io::Result<BTreeMap<u32, Record>> {
@@ -113,6 +172,7 @@ fn read(path: &Path) -> std::io::Result<BTreeMap<u32, Record>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::roster::bands::Spot;
     use flyff_common::WorldId;
 
     fn record(character: u32, level: u32) -> Record {
@@ -126,22 +186,57 @@ mod tests {
             level,
             new: false,
             class: Some(Class::FullAssist),
+            home: Some(Home {
+                level: 12,
+                ground: Some(Spot {
+                    monster: 21,
+                    entry: Place {
+                        world: WorldId(1),
+                        x: 7012.25,
+                        z: 3300.1,
+                    },
+                }),
+            }),
         }
     }
 
-    /// The first version's file, before there were classes.
+    /// The files of before: the first version's had no classes, the one after it no homes.
     #[test]
-    fn an_entry_without_a_class_is_read() {
+    fn an_entry_without_a_class_or_a_home_is_read() {
         let home = tempfile::tempdir().unwrap();
         let old = r#"{"version": 1, "bots": {"3": {"character": 7,
             "place": {"world": 1, "x": 6968.5, "z": 3328.25}, "level": 9, "new": false}}}"#;
         std::fs::write(home.path().join(FILE), old).unwrap();
         let expected = Record {
             class: None,
+            home: None,
             ..record(7, 9)
         };
         let s = Store::open(home.path());
         assert_eq!(s.get(BotIndex(3)), Some(&expected));
+        let old = old.replace("false}", "false, \"class\": \"full_assist\"}");
+        std::fs::write(home.path().join(FILE), old).unwrap();
+        let expected = Record {
+            class: Some(Class::FullAssist),
+            ..expected
+        };
+        let s = Store::open(home.path());
+        assert_eq!(s.get(BotIndex(3)), Some(&expected));
+    }
+
+    #[test]
+    fn a_reset_is_remembered_and_a_broken_note_asks_for_none() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        assert_eq!(Reset::read(home), Reset::Asked);
+        for r in [Reset::Begun, Reset::Done, Reset::Asked, Reset::Asked] {
+            r.write(home).unwrap();
+            assert_eq!(Reset::read(home), r);
+        }
+        for broken in [&b""[..], b"beg", b"\xff\xfe"] {
+            std::fs::write(home.join(RESET_FILE), broken).unwrap();
+            assert_eq!(Reset::read(home), Reset::Done, "{broken:?}");
+        }
     }
 
     #[test]

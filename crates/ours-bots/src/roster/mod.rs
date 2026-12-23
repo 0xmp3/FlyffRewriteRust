@@ -5,7 +5,7 @@
 //! - [`levels`]: the level a bot starts at, and the gear and penya for it.
 //! - [`bands`]: home grounds, level bands and the time away (#181).
 //! - [`accounts`]: its account and character in the database.
-//! - [`store`]: the file that remembers where it was.
+//! - [`store`]: the file that remembers where it was, and the reset that was carried out.
 
 pub mod accounts;
 pub mod bands;
@@ -16,6 +16,7 @@ pub mod store;
 
 use crate::types::{BotIndex, Class, Identity, Place, Shares};
 use accounts::{Found, Trouble};
+use bands::Home;
 use flyff_common::{AccountId, CharacterId, WorldId};
 use flyff_data::GameData;
 use flyff_db::ops::{AtomicBatch, AtomicKind, DbOp};
@@ -24,7 +25,7 @@ use flyff_rules::names::NameLimits;
 use levels::Start;
 use ours_actor::Host;
 use std::path::Path;
-use store::{Record, Store};
+use store::{Record, Reset, Store};
 
 /// Where a new bot is at its first login, until it has its start: a corner of Madrigal in the open sea, 10 km from every
 /// monster and region. Where it belongs everybody near would see it grow from level 1 to its own.
@@ -90,6 +91,55 @@ pub struct Roster {
     bots: Vec<Bot>,
     failed: Vec<(BotIndex, Trouble)>,
     store: Store,
+    /// The file does not have the last changes.
+    unsaved: bool,
+}
+
+/// Removes the characters of all bots when the settings ask for it (`reset`), once for each time they do: a `reset = true`
+/// that stays in the settings does nothing at the next starts. A start with `reset = false` in between makes the next `true`
+/// count again. Remembered in [`store::RESET_FILE`]. One that was cut short goes on at the next start.
+///
+/// Call it before [`Roster::open`], which then makes new characters. It blocks as that does. An error: no bot may be made
+/// now, or the next start would remove it again.
+pub fn reset(host: &dyn Host, home: &Path, asked: bool) -> Result<(), Trouble> {
+    let note = Reset::read(home);
+    if !asked {
+        if note != Reset::Asked
+            && let Err(e) = Reset::Asked.write(home)
+        {
+            tracing::warn!(
+                target: "ours::bots",
+                "{} was not removed ({e}): as long as it is there, [bots] reset = true does nothing",
+                store::RESET_FILE
+            );
+        }
+        return Ok(());
+    }
+    if note == Reset::Done {
+        tracing::info!(
+            target: "ours::bots",
+            "[bots] reset = true was carried out at an earlier start: nothing is removed. For another reset, start the server once with reset = false"
+        );
+        return Ok(());
+    }
+    // first of all: what cannot be remembered would be done at every start
+    if let Err(e) = Reset::Begun.write(home) {
+        tracing::error!(
+            target: "ours::bots",
+            "[bots] reset = true: nothing is removed, as {} cannot be written: {e}",
+            store::RESET_FILE
+        );
+        return Ok(());
+    }
+    let deleted = accounts::delete_characters(host)?;
+    let note = |e| Trouble::Bot(format!("the reset cannot be written down: {e}"));
+    Store::remove(home).map_err(note)?;
+    Reset::Done.write(home).map_err(note)?;
+    tracing::warn!(
+        target: "ours::bots",
+        "[bots] reset = true: {deleted} bot characters were removed, and new ones are made. This was once: set it back to false"
+    );
+    Ok(())
 }
 
 impl Roster {
@@ -108,6 +158,7 @@ impl Roster {
             bots: Vec::new(),
             failed: Vec::new(),
             store: Store::open(home),
+            unsaved: false,
         };
         let mut created = 0;
         for index in (0..count).map(BotIndex) {
@@ -145,8 +196,10 @@ impl Roster {
                 count_in(&mut counts, class);
                 class
             });
+            let home = m.last.home;
             let bot = m.into_bot(&data, class, wanted.level_spread);
-            roster.store.set(bot.identity.index, record(&bot));
+            roster.store.set(bot.identity.index, record(&bot, home));
+            roster.unsaved = true;
             roster.bots.push(bot);
         }
         tracing::info!(
@@ -185,13 +238,38 @@ impl Roster {
         bot.place = place;
         bot.level = level;
         bot.new = false;
-        self.store.set(index, record(bot));
+        let home = self.store.get(index).and_then(|r| r.home);
+        self.store.set(index, record(bot, home));
+        self.unsaved = true;
         true
     }
 
+    /// Where a bot lives. `None`: it was not given a home yet.
+    pub fn home(&self, index: BotIndex) -> Option<Home> {
+        self.store.get(index).and_then(|r| r.home)
+    }
+
+    /// Remembers where a bot lives, in memory until [`Roster::save`].
+    pub fn set_home(&mut self, index: BotIndex, home: Home) {
+        if let Some(r) = self.store.get(index).copied()
+            && r.home != Some(home)
+        {
+            let home = Some(home);
+            self.store.set(index, Record { home, ..r });
+            self.unsaved = true;
+        }
+    }
+
+    /// Something is remembered that the file does not have: never saved, or that failed.
+    pub fn is_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     /// Writes what is remembered into the server home.
-    pub fn save(&self) -> std::io::Result<()> {
-        self.store.save()
+    pub fn save(&mut self) -> std::io::Result<()> {
+        self.store.save()?;
+        self.unsaved = false;
+        Ok(())
     }
 }
 
@@ -213,9 +291,15 @@ fn meet(
     let remembered = remembered
         .filter(|r| !found.created && r.character == found.entry.id)
         .copied();
-    // nothing in the file: it is lost, or the server stopped after the character was made and before the file was
-    // written. An untouched character is new then, also one that starts at level 1
-    let untouched = remembered.is_none() && accounts::untouched(host, &found)?;
+    // Nothing in the file: it is lost, or the server stopped after the character was made and before the file was
+    // written. An untouched character is new then, also one that starts at level 1. Or the file says that the bot is new:
+    // it is not, when the file could not be written after the start
+    let ask = remembered.is_none_or(|r| r.new);
+    let untouched = ask && accounts::untouched(host, &found)?;
+    let begun = ask && {
+        let gear = levels::gear(&host.data(), 1, found.entry.sex);
+        accounts::has_begun(&found, untouched, &gear)
+    };
     let entry = &found.entry;
     let [x, _, z] = entry.pos;
     let at = Place {
@@ -224,7 +308,17 @@ fn meet(
         z,
     };
     let level = u32::from(entry.level);
-    let last = remembered.unwrap_or_else(|| from_database(entry.id, at, level, untouched));
+    let last = match remembered {
+        // its start is done, and the file knows only of the time before
+        Some(r) if r.new && begun => Record {
+            place: at,
+            level,
+            new: false,
+            ..r
+        },
+        Some(r) => r,
+        None => from_database(entry.id, at, level, untouched && !begun),
+    };
     if last.new && !same_place(at, NURSERY) {
         hide(host, entry.id);
     }
@@ -275,6 +369,7 @@ fn from_database(character: CharacterId, at: Place, level: u32, untouched: bool)
         // a bot leaves the nursery with its start: one that is still there has not got all of it, whatever its level is
         new: untouched || hidden,
         class: None,
+        home: None,
     }
 }
 
@@ -294,13 +389,14 @@ fn hide(host: &dyn Host, character: CharacterId) {
     }
 }
 
-fn record(bot: &Bot) -> Record {
+fn record(bot: &Bot, home: Option<Home>) -> Record {
     Record {
         character: bot.character,
         place: bot.place,
         level: bot.level,
         new: bot.new,
         class: Some(bot.identity.class),
+        home,
     }
 }
 

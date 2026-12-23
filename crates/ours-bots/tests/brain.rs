@@ -28,7 +28,7 @@ use flyff_proto::pb::client_envelope::Msg as ClientEnvelope;
 use flyff_sim::types::OBJMSG_ATK1;
 use ours_actor::Actor;
 use ours_actor::systems::gm;
-use ours_bots::body::{Body, Out, Parts, Stage};
+use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::{Habits, Hunter, Shared, StuckKind, rest};
 use ours_bots::roster::{levels, names};
 use ours_bots::types::{
@@ -245,27 +245,6 @@ impl<'a> Bot<'a> {
             self.tick();
             done(self)
         })
-    }
-
-    /// Leaves the world and comes back with a new one, as the host will do it.
-    fn relog(&mut self) {
-        // not in the middle of a swing, as the host does it: the server would save it
-        let mut since = 0;
-        let wait = self.until(MINUTE, |b| {
-            let swing = |a: &Action| matches!(a, Action::Attack { .. });
-            let v = b.view();
-            let swings = b.asked.iter().chain(&v.pending).any(swing)
-                || v.ended.iter().any(|e| swing(&e.action));
-            since = if swings { 0 } else { since + 1 };
-            since > 2 * SECOND
-        });
-        assert!(wait.is_some(), "never a moment to leave");
-        self.body.leave();
-        assert_eq!(settle(self.server, &mut self.body), Stage::Out(Out::Left));
-        self.body = join(self.server, self.character);
-        self.brain = Hunter::new(Arc::clone(&self.shared), &self.who, self.character.1);
-        self.before = None;
-        self.idle = 0;
     }
 
     fn ground_name(&self) -> String {
@@ -688,57 +667,6 @@ fn bots_on_one_ground_share_it() {
         let here = bots.iter().filter(|b| b.brain.ground() == Some(i)).count();
         assert!(here <= g.room as usize, "{here} bots on {}", g.name);
     }
-}
-
-/// Level 14 is the end, also after a relog. The rate makes a level short.
-#[test]
-fn the_level_limit_holds_across_a_relog() {
-    let keys = [
-        ("features.exp_stop", toml::Value::from(true)),
-        ("rates.monster_exp", toml::Value::from(8.0)),
-    ];
-    let Some(server) = start_with(&keys) else {
-        return;
-    };
-    let shared = shared(&server);
-    let mut bot = Bot::new(&server, &shared, 0, Personality::Casual);
-    bot.raise(levels::TOP_LEVEL);
-    bot.line("/ud");
-    assert!(!bot.view().me.exp_stopped);
-    let stopped = bot.until(15 * MINUTE, |b| {
-        let me = &b.view().me;
-        assert_eq!(me.level, levels::TOP_LEVEL);
-        me.exp_stopped
-    });
-    bot.report("at the limit");
-    assert!(stopped.is_some(), "never stopped");
-    let exp = bot.view().me.exp;
-    let need = server.handle().data().exp.character[15].exp1;
-    assert!(exp * 2 > need, "stopped at {exp} of {need}");
-    let more = |bot: &mut Bot<'_>, what: &str| {
-        let kills = bot.brain.tally().kills;
-        let hunts = bot.until(5 * MINUTE, |b| {
-            assert!(b.view().me.exp_stopped, "{what}: on again");
-            b.brain.tally().kills >= kills + 3
-        });
-        bot.report(what);
-        assert!(hunts.is_some(), "{what}: it does not hunt on");
-        assert_eq!(
-            (bot.view().me.level, bot.view().me.exp),
-            (14, exp),
-            "{what}"
-        );
-    };
-    more(&mut bot, "after the stop");
-    bot.relog();
-    assert!(bot.view().me.exp_stopped, "the server forgot it");
-    more(&mut bot, "after the relog");
-    // switched off by hand: a new brain sees that and stops it again
-    bot.line("/ExpUpStop");
-    assert!(!bot.view().me.exp_stopped);
-    bot.relog();
-    assert!(bot.until(5 * SECOND, |b| b.view().me.exp_stopped).is_some());
-    assert_eq!(bot.view().me.exp, exp);
 }
 
 /// Nobody acts in the very tick something happens, and a pro is quicker than a noob.

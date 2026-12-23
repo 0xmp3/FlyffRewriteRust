@@ -37,15 +37,11 @@ pub const MAX_SHARE: u32 = 100;
 /// share_ringmaster = 19
 /// share_full_assist = 4
 ///
-/// # These are read and checked, but have NO EFFECT YET (#181). Another value than the default gives a warning:
+/// # For all bots:
 /// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
-/// reset = false         # true: remove all bot characters at the next start. For now nothing is removed
+/// reset = false         # true: remove all bot characters at the next start and make new ones, once. It may stay true:
+///                       # nothing more is removed. For another reset start the server once with false, then with true
 /// ```
-///
-/// Until #181 no bot gains EXP from the end of level 14 on, so those that start higher stay at their level; and all of
-/// them begin where new characters do, among monsters of the first levels.
-///
-/// With the bots on the server also runs with `features.exp_stop` on ([`ours_settings::start_overrides`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// The bots run.
@@ -58,9 +54,9 @@ pub struct Config {
     pub logout_after_s: u32,
     /// New bots start at levels spread evenly from 1 to this.
     pub level_spread: u32,
-    /// A bot gains no EXP from this many levels above its home level on; 0: no limit. No effect yet.
+    /// A bot gains no EXP from this many levels above its home level on; 0: no limit.
     pub level_band: u32,
-    /// Remove all bot characters at the next start. No effect yet: nothing is removed.
+    /// Remove all bot characters at the start, unless that was done already ([`crate::roster::reset`]).
     pub reset: bool,
     /// How many bots there are of each class; never all 0.
     pub shares: Shares,
@@ -173,28 +169,7 @@ impl Config {
             c.shares = Shares::default();
             warnings.push("[bots] every share_ is 0: no class is left; using the defaults".into());
         }
-        if c.on {
-            warnings.extend(c.without_effect());
-        }
         (c, warnings)
-    }
-
-    /// A warning when settings that do nothing yet have another value than the default (#181 takes them out of here).
-    fn without_effect(&self) -> Option<String> {
-        let default = Self::default();
-        let idle: Vec<&str> = [
-            ("level_band", self.level_band != default.level_band),
-            ("reset", self.reset != default.reset),
-        ]
-        .into_iter()
-        .filter_map(|(key, changed)| changed.then_some(key))
-        .collect();
-        (!idle.is_empty()).then(|| {
-            format!(
-                "[bots] {}: no effect yet in this version of the server",
-                idle.join(", ")
-            )
-        })
     }
 }
 
@@ -250,34 +225,11 @@ mod tests {
             reset: true,
             shares,
         };
-        assert_eq!(c, expected);
-        // only what does nothing yet
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!((c, warnings), (expected, vec![]));
         assert_eq!(read("[bots]\nactive_radius = 62.5\n").0.active_radius, 62.5);
         // the other ends of the ranges
         let (c, warnings) = read("[bots]\nlevel_spread = 1\nlevel_band = 120\n");
         assert_eq!((c.level_spread, c.level_band, warnings), (1, 120, vec![]));
-    }
-
-    #[test]
-    fn a_setting_without_effect_warns_once_it_is_changed() {
-        let warning = |keys: &str| {
-            let (_, warnings) = read(&format!("[bots]\non = true\n{keys}"));
-            warnings.join("|")
-        };
-        let idle =
-            |keys: &str| format!("[bots] {keys}: no effect yet in this version of the server");
-        assert_eq!(warning("level_band = 5\n"), idle("level_band"));
-        assert_eq!(warning("reset = true\n"), idle("reset"));
-        assert_eq!(
-            warning("reset = true\nlevel_band = 0\n"),
-            idle("level_band, reset")
-        );
-        // the defaults written down, and what does have an effect
-        assert_eq!(warning("level_band = 3\nreset = false\n"), "");
-        assert_eq!(warning("level_spread = 60\nshare_blade = 0\n"), "");
-        // no bots, no warning
-        assert_eq!(read("[bots]\nreset = true\n").1, [""; 0]);
     }
 
     #[test]

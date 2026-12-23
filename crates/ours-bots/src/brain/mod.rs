@@ -20,8 +20,6 @@
 //! So the new ones have their turn only when the bot is alive, rested and out of a fight, with its loot picked up. The
 //! job comes before the points, because a job change gives them back. What a skill does **in** a fight is [`fight`]'s.
 //!
-//! Beside them, at every tick, [`points::Limit`] watches the last level.
-//!
 //! **Nothing waits without a limit.** A wait ends in one of three ways: what was awaited came, the body reports the end
 //! of the action (it has a time limit for each), or the behaviour's own limit runs out. Each then goes on to something
 //! else: another way round, another monster, another ground. [`Tally`] counts how often that was needed.
@@ -536,7 +534,6 @@ pub(crate) fn far(view: &View, p: Place) -> f32 {
 pub struct Hunter {
     mind: Mind,
     character: CharacterId,
-    limit: points::Limit,
     behaviours: Vec<Box<dyn Behaviour>>,
     doing: &'static str,
     players_at: u64,
@@ -571,7 +568,6 @@ impl Hunter {
                 dice: Dice(u64::from(who.index.0) << 32 | 0x4255_4E54),
             },
             character,
-            limit: points::Limit::default(),
             behaviours: vec![
                 Box::<death::Death>::default(),
                 Box::<rest::Rest>::default(),
@@ -634,12 +630,19 @@ impl Brain for Hunter {
                 break;
             }
         }
-        // (no behaviour fills a tick; if one did, the limit would ask again a second later)
-        let _ = self
-            .limit
-            .step(view, &self.mind.shared.data)
-            .is_none_or(|stop| actions.push(stop));
         actions
+    }
+}
+
+impl Hunter {
+    /// It begins on ground `i`, its home, and has its place there from the first tick on. Without this it would go wherever
+    /// other bots hunt already. It leaves like any other ground: when it is too full, for example.
+    pub fn at_home(mut self, i: usize) -> Self {
+        self.mind.ground = Some(i);
+        let mut board = self.mind.shared.board.lock();
+        board.hunting.insert(self.mind.index, i);
+        drop(board);
+        self
     }
 }
 
@@ -795,6 +798,25 @@ pub(crate) mod tests {
         assert_eq!(board.bots, HashSet::from([CharacterId(2)]));
         drop(board);
         drop(b);
+    }
+
+    #[test]
+    fn a_bot_has_its_place_at_home_from_the_first_tick_on() {
+        let s = Arc::new(shared());
+        let h = hunter(&s, 1).at_home(3);
+        assert_eq!(h.ground(), Some(3));
+        // the others count it there
+        let there = |by| {
+            let mut n = 0;
+            s.settle(BotIndex(by), 0, |_, crowd| {
+                n = crowd.bots(3);
+                None
+            });
+            n
+        };
+        assert_eq!(there(2), 1);
+        drop(h);
+        assert_eq!(there(2), 0);
     }
 
     /// One who lies dead beside the monster, or who ran away from it, fights it no more.

@@ -2,12 +2,12 @@
 //!
 //! What all brains share, the hunting grounds and the maps, takes about two seconds to make. [`Hunters::make`] does that
 //! once, on a thread of its own: neither the game nor the threads that step the bots wait for it. A bot that comes in
-//! before it is done stands still until then.
+//! before it is done stands still until then. (The host lets nobody in before, as the bots' homes are on those grounds.)
 
-use super::{NewBrain, TARGET};
+use super::{Brains, TARGET};
 use crate::brain::{Hunter, Shared};
-use crate::roster::Bot;
-use crate::types::{Actions, Brain, Identity, View};
+use crate::roster::{Bot, bands};
+use crate::types::{Actions, Brain, Identity, Place, View};
 use crate::world::grounds::{Grounds, SpawnRates};
 use crate::world::path::Maps;
 use flyff_assets::build::collision::CollisionSet;
@@ -47,7 +47,7 @@ impl Hunters {
             .spawn(move || {
                 let t = Instant::now();
                 let Ok(made) = catch_unwind(AssertUnwindSafe(make)) else {
-                    tracing::error!(target: TARGET, "the hunting grounds could not be made: the playerbots stand still");
+                    tracing::error!(target: TARGET, "the hunting grounds could not be made: no playerbot comes");
                     return;
                 };
                 tracing::info!(
@@ -72,13 +72,18 @@ impl Hunters {
             hunters: self.clone(),
             who: bot.identity.clone(),
             character: bot.character,
+            home: bot.place,
             hunter: None,
         }
     }
 
-    /// As the host takes them.
-    pub fn brains(self) -> NewBrain {
-        Arc::new(move |bot| Box::new(self.brain(bot)))
+    /// As the host takes them, with the grounds for the bots' homes.
+    pub fn brains(self) -> Brains {
+        let hunters = self.clone();
+        Brains {
+            new: Arc::new(move |bot| Box::new(self.brain(bot))),
+            shared: Some(Arc::new(move || hunters.shared().cloned())),
+        }
     }
 }
 
@@ -87,6 +92,8 @@ pub struct Hunting {
     hunters: Hunters,
     who: Identity,
     character: CharacterId,
+    /// The entry of its home ground, if it has one.
+    home: Place,
     hunter: Option<Hunter>,
 }
 
@@ -101,7 +108,14 @@ impl Brain for Hunting {
     fn step(&mut self, view: &View) -> Actions {
         if self.hunter.is_none() {
             let shared = self.hunters.shared().cloned();
-            self.hunter = shared.map(|s| Hunter::new(s, &self.who, self.character));
+            self.hunter = shared.map(|s| {
+                let home = bands::ground_at(&s.grounds, self.home, view.me.level);
+                let hunter = Hunter::new(s, &self.who, self.character);
+                match home {
+                    Some(ground) => hunter.at_home(ground),
+                    None => hunter,
+                }
+            });
         }
         self.hunter
             .as_mut()
