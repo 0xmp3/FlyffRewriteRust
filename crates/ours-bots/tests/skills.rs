@@ -27,11 +27,13 @@ use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
 use flyff_data::props::mover::MoverProp;
+use flyff_proto::pb::server_msg::Msg;
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
 use flyff_rules::skill_points::{sp_cost, validate_skill_plan};
 use flyff_sim::anim::motion_table::MotionTable;
 use ours_actor::Actor;
+use ours_actor::systems::gm;
 use ours_bots::body::act::reach;
 use ours_bots::body::cast_of;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
@@ -1195,6 +1197,74 @@ fn it_fights_without_the_animations_too() {
     }
 }
 
+/// It has nothing to drink for when a buff cannot be cast anyway.
+#[test]
+fn it_does_not_drink_for_a_buff_it_cannot_cast() {
+    let Some(server) = start() else { return };
+    for (stacks, drinks) in [(40, true), (41, false)] {
+        let mut s = Stage::new(&server, Maps::default(), Class::Billposter, 0, 45).buffed();
+        // a buff that needs the stick has run out
+        let gone = s.id("SI_ASS_CHEER_HASTE");
+        s.view.me.buffs.retain(|b| b.id != gone);
+        // without a heal, which is a reason to drink too
+        let heal = s.id("SI_ASS_HEAL_HEALING");
+        s.view.me.skills.retain(|o| o.skill != heal);
+        s.view.me.mp = Gauge { now: 10, max: 100 };
+        let item = s.id("II_GEN_REF_REF_FIRST");
+        let there = s.view.me.bag.iter().filter(|b| !b.worn).count();
+        for i in 0..stacks - u32::try_from(there).unwrap() {
+            s.view.me.bag.push(BagItem {
+                storage_id: 500 + i,
+                item,
+                count: 1,
+                worn: false,
+                part: None,
+            });
+        }
+        let mut drank = false;
+        for _ in 0..5 * SECOND {
+            drank |= s.look().iter().any(|a| matches!(a, Action::UseItem { .. }));
+        }
+        assert_eq!(drank, drinks, "{stacks} stacks");
+    }
+}
+
+/// A monster that nothing hurts: no FP and no drinks for skills that do nothing.
+#[test]
+fn a_skill_that_does_nothing_is_not_worth_it() {
+    let Some(server) = start() else { return };
+    let mut s = Stage::new(&server, Maps::default(), Class::Blade, 0, 14).buffed();
+    s.foe(1.0);
+    let mut data = GameData::clone(&s.shared.data);
+    let mut foe = data.mover(s.view.monsters[0].kind).unwrap().clone();
+    // (the armour counts for skills, stamina for plain hits)
+    (foe.natural_armor, foe.sta) = (1_000_000, 100_000);
+    let _ = data.movers.insert(foe.id, foe);
+    let motions = s.shared.motions.clone();
+    let shared = Shared::new(Arc::new(data), Maps::default(), Grounds::default());
+    s.shared = Arc::new(shared.with_motions(motions));
+    let who = Identity {
+        index: BotIndex(0),
+        name: String::new(),
+        sex: 0,
+        personality: Personality::Casual,
+        class: Class::Blade,
+    };
+    s.brain = Hunter::new(Arc::clone(&s.shared), &who, CharacterId(1));
+    let item = s.id("II_GEN_POT_DRI_VITAL100");
+    s.view.me.bag.push(BagItem {
+        storage_id: 903,
+        item,
+        count: 9,
+        worn: false,
+        part: None,
+    });
+    s.view.me.fp = Gauge { now: 30, max: 100 };
+    let (_, hit) = first_hit(&mut s);
+    assert_eq!(hit, Action::Attack { target: FOE });
+    assert_eq!(s.brain.tally().drinks, 0);
+}
+
 /// The stick needs room for what it takes the place of, and the knuckles need a free slot to go back on.
 #[test]
 fn the_stick_stays_in_a_full_bag() {
@@ -1543,6 +1613,157 @@ fn an_assist_kills_with_a_skill() {
 #[test]
 fn a_vagrant_kills_with_a_skill() {
     kills_with_a_skill(4, Class::Blade, 13, None, false);
+}
+
+/// What a cast does by the bot's estimate, against the damage the server tells a player near by. (Not against the monster's HP:
+/// one with much HP heals so fast that a shot a tick after another one hardly shows.)
+#[test]
+fn the_estimate_is_the_damage_really_done() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let derived = server.handle().derived();
+    let mut near = Actor::spawn(&server, "Measurer").unwrap();
+    // on a ground of small monsters: in town one that is hit walks home at once, and takes no damage on its way
+    let maps = Maps::new(derived.collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    let field = grounds
+        .list()
+        .iter()
+        .find(|g| g.level == 1 && !g.aggressive);
+    let at = field.expect("a ground").entry;
+    let there = format!("/teleport {} {} {}", at.world.0, at.x, at.z);
+    gm::line(&mut near, &there).unwrap();
+    for (index, class, raise) in [
+        (
+            0,
+            Class::Blade,
+            &[("SI_VAG_ONE_CLEANHIT", 3), ("SI_VAG_ONE_BRANDISH", 5)][..],
+        ),
+        (
+            1,
+            Class::Elementor,
+            &[
+                ("SI_MAG_MAG_MENTALSTRIKE", 5),
+                ("SI_MAG_WATER_ICEMISSILE", 5),
+                // three shots at this level, each of a third
+                ("SI_MAG_WATER_WATERBALL", 9),
+            ],
+        ),
+    ] {
+        let lv = 60;
+        let mut a = Actor::spawn(&server, &format!("Measure{}", ["one", "two"][index])).unwrap();
+        a.leave().unwrap();
+        let parts = Parts::of(&server, derived.bounds.clone());
+        let parts = parts.with_motions(derived.motions.clone());
+        let mut body = Body::join(parts, a.account, a.character);
+        settle(&server, &mut body);
+        let bot = BotIndex(0);
+        let job = classes::job_name(classes::first_job(class));
+        line(&server, &mut body, &format!("/lv {job} {lv}"));
+        line(&server, &mut body, &there);
+        line(&server, &mut body, "/ud");
+        let start = Start::of(&data, bot, class, 0, lv);
+        let weapon = start.gear.iter().map(|g| data.item(g.item).unwrap());
+        let weapon = weapon.max_by_key(|p| p.item_kind3 == classes::weapon(class, bot));
+        let weapon = weapon.unwrap();
+        line(&server, &mut body, &format!("/ci {} 1", weapon.id));
+        let bag = &body.view().unwrap().me.bag;
+        let new = bag.iter().find(|b| b.item == weapon.id).unwrap();
+        let mut first = Actions::one(Action::Equip {
+            storage_id: new.storage_id,
+            part: weapon.parts,
+        });
+        for (skill, level) in raise {
+            let skill = id(&data, skill);
+            assert!(first.push(Action::RaiseSkill {
+                skill,
+                level: *level
+            }));
+        }
+        body.act(&first);
+        for _ in 0..60 {
+            server.step(1).unwrap();
+            body.step();
+            body.act(&Actions::none());
+        }
+        // one with so much HP that it outlives all of it
+        let giant = data.movers.values().filter(|m| {
+            m.killable != 0 && m.flying == 0 && m.level.abs_diff(lv) <= 4 && m.add_hp > 3000
+        });
+        let foe = giant.max_by_key(|m| m.add_hp).expect("no giant");
+        line(&server, &mut body, &format!("/cn {} 1 0", foe.id));
+        let all = &body.view().unwrap().monsters;
+        let target = all.iter().find(|m| m.kind == foe.id).expect("no giant").id;
+        let mut read = near.log.len();
+        let me = body.view().unwrap().me.clone();
+        // a tick, and the damage the bot did to the monster in it
+        let mut tick = |body: &mut Body| {
+            server.step(1).unwrap();
+            body.step();
+            near.drain().unwrap();
+            let told = near
+                .log
+                .iter()
+                .skip(std::mem::replace(&mut read, near.log.len()));
+            let done = told.filter(|e| e.obj_id == target.0).map(|e| match &e.msg {
+                Msg::Damage(d) if d.attacker == me.id.0 => i64::from(d.damage),
+                _ => 0,
+            });
+            done.sum::<i64>()
+        };
+        let who = Fighter {
+            level: me.level,
+            job: me.job,
+            stats: me.stats,
+            weapon: Some(weapon),
+        };
+        for (skill, level) in raise {
+            let p = data.skill(id(&data, skill)).unwrap();
+            assert_eq!(self::level(&me, p.id), *level, "{skill}");
+            let add = data.add_skill(p.sub_define, *level).unwrap();
+            let motions = derived.motions.as_deref();
+            let (guess, _) = skills::cast_does(&data, &rules, motions, &who, foe, p, add);
+            let cast = Action::CastSkill {
+                skill: p.id,
+                target,
+            };
+            let reach = reach(&data, &me, &cast).unwrap();
+            let go = Action::Follow {
+                target,
+                range: reach,
+            };
+            let (mut done, mut casts) = (0, 0);
+            let mut next = go;
+            for _ in 0..60 * SECOND {
+                body.act(&Actions::one(next));
+                done += tick(&mut body);
+                let ended = body.view().unwrap().ended.clone();
+                let Some(e) = ended.iter().find(|e| e.action == next) else {
+                    continue;
+                };
+                casts += u32::from(e.action == cast && e.end == End::Done);
+                if casts == 5 {
+                    break;
+                }
+                next = if e.end == End::Done { cast } else { go };
+            }
+            // the last shots are still on their way
+            for _ in 0..30 {
+                body.act(&Actions::none());
+                done += tick(&mut body);
+            }
+            assert_eq!(casts, 5, "{skill}");
+            let real = done as f32 / casts as f32;
+            eprintln!("{skill} {level}: {real:.0} a cast, by the estimate {guess:.0}");
+            assert!((guess / real - 1.0).abs() < 0.05, "{skill}: {real} {guess}");
+        }
+        body.leave();
+        while !matches!(body.step(), BodyStage::Out(_)) {
+            server.step(1).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 /// By hand: 8 minutes of game time with and without attack skills. (Without: the brain is shown none of them.)
