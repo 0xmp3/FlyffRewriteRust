@@ -703,6 +703,9 @@ const LODESTAR: Place = Place {
 };
 const WING_TICKS: u64 = 10 * SECOND;
 
+/// Which actions never come about.
+type Fails = fn(&Action) -> bool;
+
 /// A brain, what it is shown, and a body that does what it asks for.
 struct Town<'a> {
     kit: &'a Kit,
@@ -716,7 +719,7 @@ struct Town<'a> {
     /// Ticks for a trade.
     trade: u64,
     /// What never comes about.
-    fails: fn(&Action) -> bool,
+    fails: Fails,
     /// All it asked for, and when.
     log: Vec<(u64, Action)>,
 }
@@ -991,7 +994,7 @@ fn it_is_never_away_for_long() {
     let Some(server) = start() else { return };
     let kit = Kit::new(&server);
     // the body gives a trade up after 45 ticks; and if it ever did not
-    let slow: [(u64, fn(&Action) -> bool); 4] = [
+    let slow: [(u64, Fails); 4] = [
         (45, |_| false),
         (45, |a| {
             matches!(a, Action::Sell { .. } | Action::Buy { .. })
