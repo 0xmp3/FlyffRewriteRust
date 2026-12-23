@@ -61,7 +61,7 @@ fn n(v: u32) -> i32 {
 }
 
 /// A bot of `class` as it starts at `level`: its gear on, its points not spent.
-fn me(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) -> Me {
+pub(crate) fn me(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) -> Me {
     let start = Start::of(data, BotIndex(index), class, 0, level);
     let source = SkillSource {
         skills: &data.skills,
@@ -1316,7 +1316,7 @@ fn it_gives_up_a_fight_it_cannot_win() {
 
 // ---- on the server ----
 
-fn settle(server: &TestServer, body: &mut Body) {
+pub(crate) fn settle(server: &TestServer, body: &mut Body) {
     let t = Instant::now();
     while body.stage() != BodyStage::InWorld {
         server.step(1).unwrap();
@@ -1326,7 +1326,7 @@ fn settle(server: &TestServer, body: &mut Body) {
     }
 }
 
-fn line(server: &TestServer, body: &mut Body, line: &str) {
+pub(crate) fn line(server: &TestServer, body: &mut Body, line: &str) {
     assert!(body.run_line(line), "{line}: not taken");
     for _ in 0..10 {
         server.step(1).unwrap();

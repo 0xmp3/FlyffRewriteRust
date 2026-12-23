@@ -31,6 +31,12 @@ SETS = {
          "            ours_exp_ceiling: Some(1),"),
         ("no ceiling at all", TOP, GAIN, "    if ceiling.is_some_and(|top| level > top) {"),
     ]),
+    "bot_dead": ("bot_commands", "a_dead_character_is_refused", [
+        ("the NPC serves the dead", CMD, "    let who = living(cx)?;\n    let core",
+         "    let who = cx.self_player.ok_or(CmdError::NeedsSelf)?;\n    let core"),
+        ("the dead get EXP", CMD, "    let who = living(cx)?;\n    let before",
+         "    let who = cx.self_player.ok_or(CmdError::NeedsSelf)?;\n    let before"),
+    ]),
     "bot_killer": ("bot_commands", "a_killer_at_its_ceiling_leaves_the_others_their_exp", [
         ("the killer gains at its ceiling", TOP, GAIN, "    if ceiling.is_some_and(|top| level > top) {"),
         ("a killer at its ceiling stops everyone's EXP", G + "stats/exp_share.rs",

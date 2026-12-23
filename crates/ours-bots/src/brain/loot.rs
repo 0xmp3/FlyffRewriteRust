@@ -4,9 +4,11 @@
 //! whose an item is.
 
 use super::hunt::{Way, WayStep};
+use super::jobs::keeps_room;
 use super::{Behaviour, Mind, SECOND, StuckKind, far};
 use crate::types::{Action, Actions, End, GroundItem, View};
 use flyff_common::ObjId;
+use flyff_common::defs::itemkind::IK1_GOLD;
 
 /// A drop lies at most this far from where its monster fell, metres.
 const SPREAD_M: f32 = 4.0;
@@ -32,7 +34,8 @@ pub struct Loot {
     last: u64,
 }
 
-/// The nearest drop of the bot's own kills that it has not given up on.
+/// The nearest drop of the bot's own kills that it has not given up on. Penya only, when the bag has to keep its last slots
+/// ([`keeps_room`]).
 pub(super) fn next(view: &View, mind: &Mind) -> Option<GroundItem> {
     let own = |i: &GroundItem| {
         mind.kills.iter().any(|(p, at)| {
@@ -40,8 +43,14 @@ pub(super) fn next(view: &View, mind: &Mind) -> Option<GroundItem> {
                 && p.distance(i.place).is_some_and(|d| d <= SPREAD_M)
         })
     };
+    let penya = |i: &GroundItem| {
+        let p = mind.shared.data.item(i.item);
+        p.is_some_and(|p| p.item_kind1 == IK1_GOLD)
+    };
+    let full = keeps_room(&view.me);
     view.items
         .iter()
+        .filter(|i| !full || penya(i))
         .filter(|i| far(view, i.place) <= REACH_M && !mind.no_loot.contains(&i.id) && own(i))
         .min_by(|a, b| far(view, a.place).total_cmp(&far(view, b.place)))
         .copied()
