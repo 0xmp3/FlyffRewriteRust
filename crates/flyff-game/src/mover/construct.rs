@@ -36,6 +36,7 @@ use flyff_rules::stats::{final_max, npc_max_fp_origin, npc_max_hp_origin};
 use flyff_sim::anim::motion_table::ModelKey;
 use flyff_sim::mover::{SimMover, SimMoverParams};
 use flyff_sim::types::{MoverKind as SimKind, ObjState, StateFlags, defs::OT_MOVER};
+use flyff_sim::types::{OBJSTA_ATK_ALL, OBJSTA_ATK1, OBJSTA_ATK4}; // ours
 
 /// `m_nCount` starts in `0..COUNT_START`.
 const COUNT_START: u32 = 128;
@@ -366,6 +367,12 @@ pub fn player_parts(load: &CharacterLoad, gd: &GameData) -> (ObjCore, SimMover) 
     sim.act.state = ObjState(row.act_state);
     sim.act.flags = StateFlags(row.act_state_flags);
     sim.motion.id = row.motion;
+    // ours: a melee swing that was saved is over. Its motion does not run after a login, so nothing would end it, and a
+    // mover in a swing takes no walk and no attack. (Retail's login clears the action state: `CDPDatabaseClient::OnJoin`,
+    // `ClearState`. Here only the swing is.)
+    if (OBJSTA_ATK1..=OBJSTA_ATK4).contains(&(row.act_state & OBJSTA_ATK_ALL)) {
+        sim.act.state = ObjState(row.act_state & !OBJSTA_ATK_ALL);
+    }
     (core, sim)
 }
 
