@@ -433,6 +433,8 @@ pub struct Mind {
     pub target: Option<Target>,
     /// The ground it hunts on.
     pub ground: Option<usize>,
+    /// It is on a trip to town, and goes back at this tick at the latest, whatever it is doing ([`supplies::LONGEST`]).
+    trip: Option<u64>,
     /// Deaths on its ground.
     ground_deaths: u32,
     /// Where its own kills fell, and when: what lies there is its own.
@@ -593,6 +595,7 @@ impl Hunter {
                 tally: Tally::default(),
                 target: None,
                 ground: None,
+                trip: None,
                 ground_deaths: 0,
                 kills: Vec::new(),
                 no_loot: Vec::new(),
@@ -665,7 +668,13 @@ impl Brain for Hunter {
         }
         self.mind.look(view);
         let mut actions = Actions::none();
+        // it has been in town for too long: nothing but the way back counts
+        let late = self.mind.trip.is_some_and(|until| now >= until);
+        let back = |b: &dyn Behaviour| matches!(b.name(), "death" | "supplies");
         for b in &mut self.behaviours {
+            if late && !back(b.as_ref()) {
+                continue;
+            }
             if let Some(a) = b.step(view, &mut self.mind) {
                 self.doing = b.name();
                 actions = a;

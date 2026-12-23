@@ -48,27 +48,31 @@ pub fn placed(server: &ServerHandle) -> Vec<Placed> {
     for world in assets.data.worlds.worlds.values().filter(|w| w.loadable) {
         let path = format!("World/{0}/{0}.dyo", world.folder);
         let read = assets.vfs.read(&path).map_err(|e| e.to_string());
-        let file = read.and_then(|b| flyff_formats::dyo::parse(&b).map_err(|e| e.to_string()));
-        let file = match file {
-            Ok(file) => file.value,
+        match read.and_then(|b| townspeople(&b, WorldId(world.id))) {
+            Ok(some) => all.extend(some),
             Err(e) => {
                 tracing::warn!(target: TARGET, "no shops for the playerbots in world {}: {path}: {e}", world.id);
-                continue;
             }
-        };
-        for r in file.records.iter().filter(|r| r.obj_type == OT_MOVER) {
-            let [x, _, z] = r.base.absolute_position(None);
-            all.extend(r.mover().map(|m| Placed {
-                key: m.character_key.to_string_lossy_ascii(),
-                place: Place {
-                    world: WorldId(world.id),
-                    x,
-                    z,
-                },
-            }));
         }
     }
     all
+}
+
+/// Those in the `.dyo` file `bytes` of `world`. An error too when the parser found nothing in it but things to complain of.
+pub fn townspeople(bytes: &[u8], world: WorldId) -> Result<Vec<Placed>, String> {
+    let file = flyff_formats::dyo::parse(bytes).map_err(|e| e.to_string())?;
+    let records = &file.value.records;
+    if records.is_empty() && !file.warnings.is_empty() {
+        return Err(format!("nothing readable in it: {:?}", file.warnings));
+    }
+    let movers = records.iter().filter(|r| r.obj_type == OT_MOVER);
+    let placed = movers.filter_map(|r| {
+        let [x, _, z] = r.base.absolute_position(None);
+        let key = r.mover()?.character_key.to_string_lossy_ascii();
+        let place = Place { world, x, z };
+        Some(Placed { key, place })
+    });
+    Ok(placed.collect())
 }
 
 /// [`start`] with other brains, for tests, and without homes. They are made only when the bots are switched on.

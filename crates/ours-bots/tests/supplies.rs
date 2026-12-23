@@ -299,6 +299,20 @@ fn the_shopkeepers_who_take_penya_and_where_they_stand() {
     assert!(kit.shops.near(nowhere).is_empty() && kit.shops.stock(nowhere).is_empty());
 }
 
+/// A damaged file is told apart from a world without people, so that the log can name it.
+#[test]
+fn a_damaged_file_of_townspeople_is_an_error() {
+    let Some(server) = start() else { return };
+    let read = |bytes: &[u8]| flyff_server::ours::bots::townspeople(bytes, WorldId(1));
+    let vfs = Arc::clone(&server.handle().assets().unwrap().vfs);
+    let good = vfs.read("World/WdMadrigal/WdMadrigal.dyo").unwrap();
+    assert!(read(&good).unwrap().len() > 100);
+    let garbage: Vec<u8> = (0..100_000u32).map(|i| (i * 7 % 251 + 3) as u8).collect();
+    for bad in [&garbage[..], &[], &good[..good.len() / 2]] {
+        assert!(read(bad).is_err(), "{} bytes", bad.len());
+    }
+}
+
 // ---- gear ----
 
 #[test]
@@ -777,8 +791,9 @@ struct Town<'a> {
     jobs: Vec<(Action, u64)>,
     /// The flight of a Blinkwing.
     flight: Option<u64>,
-    /// Ticks for a trade.
+    /// Ticks for a trade, and for a cast.
     trade: u64,
+    cast: u64,
     /// What never comes about.
     fails: Fails,
     /// All it asked for, and when.
@@ -814,6 +829,7 @@ impl<'a> Town<'a> {
             jobs: Vec::new(),
             flight: None,
             trade: 3,
+            cast: 2,
             fails: |_| false,
             log: Vec::new(),
         }
@@ -914,8 +930,11 @@ impl<'a> Town<'a> {
             if self.view.pending.contains(a) {
                 continue;
             }
-            let trade = matches!(a, Action::Sell { .. } | Action::Buy { .. });
-            let takes = if trade { self.trade } else { 2 };
+            let takes = match a {
+                Action::Sell { .. } | Action::Buy { .. } => self.trade,
+                Action::CastSkill { .. } => self.cast,
+                _ => 2,
+            };
             self.jobs.push((*a, now + takes));
             self.log.push((now, *a));
         }
@@ -1080,6 +1099,31 @@ fn it_is_never_away_for_long() {
             assert_eq!(t.view.me.place, FIELD);
         }
     }
+
+    // Hurt after its arrival, without food: it shops all the same. And one whose buffs all run out there, again and again
+    let away = |bot: Bot<'_>, hp: i32, cast: u64| {
+        let mut t = Town::new(&kit, bot, Grounds::default());
+        t.until(true, 31 * SECOND);
+        let mut away = 0;
+        while t.on_trip() {
+            t.tick();
+            if t.view.me.place != FIELD {
+                away += 1;
+                (t.view.me.hp.now, t.cast) = (hp, cast);
+            }
+            assert!(away < 60 * SECOND, "{}", t.brain.doing());
+        }
+        assert_eq!(t.view.me.place, FIELD);
+        (away, t.who().count(Want::Heals))
+    };
+    let (time, heals) = away(needy(&kit), 150, 2);
+    assert!((20 * SECOND..46 * SECOND).contains(&time), "{time} ticks");
+    assert!(heals >= HEALS.low, "it came for food: {heals}");
+    let mut bot = kit.bot(Class::Ringmaster, 60, 60);
+    bot.learn();
+    bot.me.gold = 100_000;
+    let (time, _) = away(bot, 1000, 3 * SECOND);
+    assert!((20 * SECOND..46 * SECOND).contains(&time), "{time} ticks");
 }
 
 #[test]

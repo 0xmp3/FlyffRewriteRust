@@ -517,6 +517,13 @@ struct Trip {
     done: Vec<Want>,
 }
 
+impl Trip {
+    /// The tick it goes back at, whatever it is doing. Not known before it is in town.
+    fn latest(&self) -> u64 {
+        self.town.map_or(u64::MAX, |(since, _)| since + LONGEST)
+    }
+}
+
 /// See the module.
 #[derive(Default)]
 pub struct Supplies {
@@ -637,14 +644,12 @@ impl Supplies {
             };
         };
         let going_back = matches!(trip.doing, Doing::Go { keeper: None, .. });
-        if trip.town.is_some_and(|(since, _)| now >= since + LONGEST) && !going_back {
+        if now >= trip.latest() && !going_back {
             back(trip);
         }
         match trip.doing {
             Doing::Choose(at) => {
-                let last_call = trip
-                    .town
-                    .map_or(u64::MAX, |(since, _)| since + LONGEST - LAST_CALL);
+                let last_call = trip.latest() - LAST_CALL;
                 if now < at {
                     return wait;
                 }
@@ -877,6 +882,7 @@ impl Behaviour for Supplies {
         let (shops, town) = (&shared.shops, &mut tally.town);
         let was_away = self.away();
         let actions = self.look(view, &who, shops, ground, &mut dice, town);
+        mind.trip = self.trip.as_ref().map(Trip::latest);
         if self.away() {
             // what it had chosen here is free for others
             mind.drop_target();
