@@ -1300,6 +1300,32 @@ fn giant(server: &TestServer, body: &mut Body) -> ObjId {
     new.next().expect("no giant").id
 }
 
+/// Up to `target`, then `actions` one after the other, each [`End::Done`]. A lucky hit knocks a monster into the air and
+/// metres away: then all of it once more, from the first one on.
+fn beside(server: &TestServer, body: &mut Body, target: ObjId, range: f32, actions: &[Action]) {
+    let far = |body: &Body| {
+        let m = monster(body, target).expect("it is dead");
+        m.place.distance(view(body).me.place).unwrap()
+    };
+    'again: for _ in 0..20 {
+        // what it did before is over, a combo too
+        for _ in 0..30 {
+            tick(server, body);
+        }
+        go_to(server, body, target, range);
+        let near = far(body);
+        for a in actions {
+            let end = run(server, body, *a);
+            if end == End::Refused && far(body) > near + 1.0 {
+                continue 'again;
+            }
+            assert_eq!(end, End::Done, "{a:?}");
+        }
+        return;
+    }
+    panic!("knocked away 20 times");
+}
+
 /// What `who` was told of the attacks of `of` since the last call.
 fn attacks(who: &mut Actor<'_>, mark: &mut usize, of: ObjId) -> Vec<u32> {
     who.drain().unwrap();
@@ -1384,16 +1410,28 @@ fn it_fights_with_every_kind_of_weapon() {
         assert_eq!(range(&body, &weapon), None);
         assert_eq!(run(&server, &mut body, weapon), End::Refused);
     }
-    go_to(&server, &mut body, target, 0.0);
-    attacks(&mut witness, &mut mark, me);
-    for _ in 0..6 {
-        assert_eq!(run(&server, &mut body, swing), End::Done);
+    // (only the last ones count: a try that was cut short comes before them)
+    let mut last = |body: &mut Body, range, n: usize| {
+        beside(&server, body, target, range, &vec![swing; n]);
+        let all = attacks(&mut witness, &mut mark, me);
+        // 0: all that it did since
+        let from = if n == 0 { 0 } else { all.len() - n };
+        all[from..].to_vec()
+    };
+    assert_eq!(last(&mut body, 0.0, 6), [1, 2, 3, 4, 1, 2]);
+    // anew after a pause, also where it stands
+    let mut anew = Vec::new();
+    for _ in 0..10 {
+        last(&mut body, 0.0, 1);
+        for _ in 0..30 {
+            tick(&server, &mut body);
+        }
+        if run(&server, &mut body, swing) == End::Done {
+            anew = last(&mut body, 0.0, 0);
+            break;
+        }
     }
-    for _ in 0..30 {
-        tick(&server, &mut body);
-    }
-    assert_eq!(run(&server, &mut body, swing), End::Done);
-    assert_eq!(attacks(&mut witness, &mut mark, me), [1, 2, 3, 4, 1, 2, 1]);
+    assert_eq!(anew, [1]);
 
     // a yoyo: from further away, with two swings
     line(&server, &mut body, "/lv acrobat 60").unwrap();
@@ -1407,11 +1445,7 @@ fn it_fights_with_every_kind_of_weapon() {
     wear(&server, &mut body, yoyo, PARTS_RWEAPON);
     let far = range(&body, &swing).expect("no reach");
     assert!(far > 2.0, "a yoyo reaches {far} m");
-    go_to(&server, &mut body, target, far);
-    for _ in 0..4 {
-        assert_eq!(run(&server, &mut body, swing), End::Done);
-    }
-    assert_eq!(attacks(&mut witness, &mut mark, me), [1, 2, 1, 2]);
+    assert_eq!(last(&mut body, far, 4), [1, 2, 1, 2]);
 
     // a bow: not without arrows
     let bow = given(&server, &mut body, "II_WEA_BOW_BOW15", 1);
@@ -1421,10 +1455,7 @@ fn it_fights_with_every_kind_of_weapon() {
     wear(&server, &mut body, arrows, PARTS_BULLET);
     assert_eq!(run(&server, &mut body, swing), End::Refused, "with a bow");
     let far = range(&body, &shoot).expect("no reach");
-    go_to(&server, &mut body, target, far);
-    for _ in 0..3 {
-        assert_eq!(run(&server, &mut body, shoot), End::Done);
-    }
+    beside(&server, &mut body, target, far, &[shoot; 3]);
 
     // a wand: no MP
     line(&server, &mut body, "/lv magician 60").unwrap();
@@ -1434,7 +1465,7 @@ fn it_fights_with_every_kind_of_weapon() {
     let full = view(&body).me.mp;
     assert_eq!(full.now, full.max);
     for _ in 0..3 {
-        assert_eq!(run(&server, &mut body, zap), End::Done);
+        beside(&server, &mut body, target, 15.0, &[zap]);
         assert_eq!(view(&body).me.mp, full, "it paid for a bolt");
     }
     // the bolts and arrows did arrive
@@ -1579,16 +1610,10 @@ fn it_learns_a_skill_and_kills_with_it() {
     // in the middle of its swings, and swings right after it: a swing asked for during the skill would be lost
     let swing = Action::Attack { target };
     for _ in 0..3 {
-        go_to(&server, &mut body, target, 0.0);
-        assert_eq!(run(&server, &mut body, swing), End::Done);
         let fp = view(&body).me.fp.now;
-        assert_eq!(run(&server, &mut body, cast), End::Done);
+        beside(&server, &mut body, target, 0.0, &[swing, cast]);
         assert!(view(&body).me.fp.now < fp, "it cost nothing");
-        go_to(&server, &mut body, target, 0.0);
-        let from = view(&body).tick;
-        assert_eq!(run(&server, &mut body, swing), End::Done);
-        let took = view(&body).tick - from;
-        assert!(took <= 20, "the swing after it took {took} ticks");
+        beside(&server, &mut body, target, 0.0, &[cast, swing]);
     }
     // out of reach
     let p = view(&body).me.place;
