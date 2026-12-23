@@ -468,6 +468,28 @@ fn what_it_has_already_is_not_given() {
     assert_eq!(hand(&s), s.given[0]);
 }
 
+/// They come with the job, also a level later if the bow was late. An archer with a better bow has to buy them.
+#[test]
+fn arrows_are_given_only_with_the_job() {
+    let Some(server) = start() else { return };
+    let mut s = Stage::new(&server, 0, Class::Ranger);
+    s.all();
+    s.is_ready();
+    let data = s.data();
+    let arrow = |b: &BagItem| prop(&data, b.item).item_kind3 == IK3_ARROW;
+    let first = s.given.clone();
+    s.view.me.bag.retain(|b| !arrow(b));
+    s.view.me.level = 16;
+    s.all();
+    assert_eq!(s.given[2..], first[1..], "its first bow, and no arrows");
+    s.is_ready();
+    s.view.me.level = 45;
+    s.view.me.bag = me(&data, &s.shared.rules, Class::Ranger, 0, 45).bag;
+    s.view.me.bag.retain(|b| !arrow(b));
+    s.all();
+    assert_eq!(s.given.len(), 3, "free arrows for a grown archer");
+}
+
 /// The stick is in its hand for a buff. What gave way to it is the business of the skills.
 #[test]
 fn a_stick_in_hand_is_left_there() {

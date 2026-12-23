@@ -127,7 +127,11 @@ fn next(data: &GameData, me: &Me, class: Class, arms: &[Arm]) -> Option<Action> 
     let spare = classes::spare_weapon(class);
     // the stick is out for a buff: what gave way to it comes back by itself (`skills::rearm`)
     let buffs = spare.is_some() && hand.map(|p| p.item_kind3) == spare;
-    arms.iter().find_map(|a| {
+    // arrows are given with the job only. Later it has to buy them, so not to an archer who has grown out of its first bow
+    let is_first = |b: &BagItem| arms.first().is_some_and(|a| a.item == b.item);
+    let begins = me.level == FIRST_JOB_LEVEL || me.bag.iter().any(is_first);
+    let mut wanted = arms.iter().filter(|a| a.kind != IK3_ARROW || begins);
+    wanted.find_map(|a| {
         let Some(b) = a.held(data, me, job) else {
             let (item, count) = (a.item, a.count);
             return (free(me) > 0).then_some(Action::Give { item, count });
