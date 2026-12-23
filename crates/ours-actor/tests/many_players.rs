@@ -97,6 +97,9 @@ const ROAM: f32 = 10.0;
 const HUNT: f32 = 45.0;
 /// Spread: how many of a respawn line's monsters one player has.
 const PER_PLAYER: u32 = 4;
+/// The most a player can walk between two polls (m; 0.4 a tick, and room to spare). A longer way is no walk: a portal took
+/// the player away.
+const LEAP: f32 = 20.0;
 /// The least a player walks in the measured time to count as walking (m): one short trip.
 const WALKED: f32 = 3.0;
 /// Ticks on the way to a monster (0.4 m a tick), or without a hit on it, after which a player gives it up.
@@ -497,7 +500,9 @@ impl World<'_> {
                 continue;
             };
             let step = (now[0] - then[0]).hypot(now[2] - then[2]);
-            p.walked += step;
+            if step <= LEAP {
+                p.walked += step;
+            }
             // an idle one may still walk: a follow goes on after its target was given up
             if step < 0.05 || p.doing == Doing::Idle {
                 self.decide(i, now);

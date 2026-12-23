@@ -368,6 +368,24 @@ fn a_pro_hunts_for_ten_minutes() {
     ten_minutes(Personality::Pro, 10);
 }
 
+/// On a busy PC the thread of a bot is late, and the bot misses ticks: it is slower then, but it does not stop.
+#[test]
+fn a_bot_that_misses_ticks_hunts_all_the_same() {
+    let Some(server) = start() else { return };
+    let shared = shared(&server);
+    let mut bot = Bot::new(&server, &shared, 0, Personality::Casual);
+    for missed in [1, 4] {
+        let kills = bot.brain.tally().kills;
+        let hunts = (0..5 * MINUTE / missed).any(|_| {
+            server.step(missed).unwrap();
+            bot.tick();
+            bot.brain.tally().kills >= kills + 3
+        });
+        bot.report(&format!("{missed} ticks missed each time"));
+        assert!(hunts, "it does not hunt");
+    }
+}
+
 /// The view of a bot that stands in the field, for [`shown`].
 fn field<'a>(server: &'a TestServer, shared: &Arc<Shared>, p: Personality) -> Bot<'a> {
     let mut bot = Bot::new(server, shared, 0, p);
@@ -878,7 +896,10 @@ fn it_never_waits_for_ever() {
 /// review in a run of 40 minutes; about one place in 800 on the low grounds.)
 #[test]
 fn it_gets_out_of_a_closed_pocket() {
-    let Some(server) = start() else { return };
+    // no monsters: one beside the pocket would lead the bot out
+    let Some(server) = start_with(&[("events.respawn", toml::Value::from(0))]) else {
+        return;
+    };
     let shared = shared(&server);
     let inside = Action::Walk {
         x: 7030.54,
@@ -907,7 +928,13 @@ fn it_gets_out_of_a_closed_pocket() {
             let way = shared.maps.route(at, y, g.entry);
             assert_eq!(way, Err(NoRoute::Closed), "no pocket any more");
         }
-        let out = bot.until(MINUTE, |b| b.view().me.place.distance(at).unwrap() > 15.0);
+        // Out is where the map knows a way again. How far it goes then is another matter: it may find its prey right there
+        let ground = shared.grounds.list()[0].entry;
+        let out = bot.until(MINUTE, |b| {
+            let me = &b.view().me;
+            me.place.distance(at).unwrap() > 5.0
+                && shared.maps.route(me.place, me.y, ground) != Err(NoRoute::Closed)
+        });
         bot.report(if knows { "saw the way in" } else { "put there" });
         assert!(out.is_some(), "it never got out");
         // one of the first directions leads out, not a drift of many small steps

@@ -2,6 +2,7 @@
 //!
 //! - [`config`]: the switch, `[bots]` in `<home>/ours.toml`.
 //! - [`gate`]: who is online: the bots near a real player.
+//! - [`run`]: the brains it gives them, and what those share.
 //!
 //! **Threads.** One for each [`BOTS_A_THREAD`] bots, at most [`MAX_THREADS`], steps the bots that are online once a
 //! tick. One more, the director, decides who is online: it asks the server every few seconds where everybody is, logs
@@ -97,7 +98,8 @@ pub type NewBrain = Arc<dyn Fn(&Bot) -> Box<dyn Brain> + Send + Sync>;
 /// Whoever makes it sees to it that nobody is about to come in, and that it stays the shutdown that was asked for.
 pub type Alone = Box<dyn Fn() + Send>;
 
-/// A brain that does nothing: the bot stands where it is. What the server uses until the real one is connected (#165).
+/// A brain that does nothing: the bot stands where it is. For tests of the host alone; the server's bots have
+/// [`run::Hunting`].
 pub struct Stand;
 
 impl Brain for Stand {

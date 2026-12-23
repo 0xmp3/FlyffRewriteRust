@@ -2,8 +2,8 @@
 //!
 //! The server walks a player to a point or an object by itself, so nothing is simulated here. But it believes the
 //! client about where it stands: every movement request carries a start position, and the server puts the player there.
-//! So a request is sent only with a position the server itself gave a tick ago ([`super::view::Fix`]); without one it
-//! waits for the next tick. A guess would move the bot, through walls too.
+//! So a request is sent only with a position the server itself gave a tick ago ([`super::view::Fix`]), or a few when the bot's
+//! thread is late; without one it waits for the next tick. A guess would move the bot, through walls too.
 //!
 //! The server also believes the client that a melee target is in reach. The body checks that with the rule the web
 //! client uses, so a bot cannot hit from afar (its rule for hand weapons, on flat ground: no yo-yos).
@@ -44,6 +44,9 @@ const STUCK_TICKS: u64 = 30;
 const STILL_TICKS: u64 = 3;
 /// This near to a point is there, metres.
 const THERE_M: f32 = 0.5;
+/// The oldest position to walk from, in ticks: the server takes a client's stamps up to 37 frames old, and reads this one a
+/// tick later.
+const LATE_TICKS: u64 = 7;
 /// How far a tracked position may be off when a distance is judged, metres.
 const SLACK_M: f32 = 0.5;
 
@@ -561,9 +564,12 @@ fn over(job: &Job, eyes: &Eyes) -> Option<End> {
     (now > job.until).then_some(if h.text { End::Refused } else { End::TimedOut })
 }
 
-/// The bot's position is from the tick that just ran.
+/// The bot's position is from the tick that just ran, or there cannot be a newer one: it was asked for at the last look, and
+/// the thread was late for this one. Else a bot whose thread is always late would never move again. The bot goes back
+/// by what it walked since, as a player with a slow connection does.
 fn fresh(eyes: &Eyes) -> bool {
-    eyes.view.tick.saturating_sub(eyes.fix.tick) <= 1
+    let old = eyes.view.tick.saturating_sub(eyes.fix.tick);
+    old <= 1 || old <= LATE_TICKS && eyes.fix.tick > eyes.before
 }
 
 /// The first frame of the tick the position is from.

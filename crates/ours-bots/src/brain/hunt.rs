@@ -55,7 +55,7 @@ pub(super) struct Way {
     /// Walks out of a closed spot so far, and that spot.
     pockets: usize,
     pocket: Option<Place>,
-    /// The tick of the last step: after a break it looks for a way anew.
+    /// The bot's look ([`Mind::looks`]) at the last step: after a break it looks for a way anew.
     last: u64,
 }
 
@@ -102,11 +102,12 @@ impl Way {
     /// One tick on the way.
     pub fn step(&mut self, view: &View, mind: &mut Mind) -> WayStep {
         let now = view.tick;
-        // something else came between, and the bot may stand elsewhere
-        if now.saturating_sub(self.last) > 1 {
+        // Something else came between, and the bot may stand elsewhere. Counted in looks, not in ticks: a bot whose thread
+        // misses a tick now and then would begin its search anew each time, and never walk
+        if mind.looks.saturating_sub(self.last) > 1 {
             self.now = Leg::Ask;
         }
-        self.last = now;
+        self.last = mind.looks;
         if far(view, self.goal) <= self.near {
             return WayStep::There;
         }

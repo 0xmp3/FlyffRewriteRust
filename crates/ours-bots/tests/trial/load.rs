@@ -1,0 +1,727 @@
+//! The load check: what a hundred bots cost, beside a hundred test players (`ours-actor`) at the same places (#165).
+//!
+//! Four measurements, each `#[ignore]`d, each a process of its own: bots and players, in one crowd and spread out. Run
+//! them by turns on a quiet PC, on one build, and at least three times each: runs differ by about 20 %.
+//!
+//! ```text
+//! cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only --no-capture -E 'test(/^trial::load::/)'
+//! ```
+//!
+//! **The places.** Test players and bots have the same levels (1 to 14, as the roster gives them) and the same gear.
+//! - **spread**: where the bots go by themselves, which are the hunting grounds around Flaris. Each test player gets the
+//!   ground that the bot of its number would pick ([`grounds_of_bots`]).
+//! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed
+//!   data, in which all monsters live on that field ([`one_field`]); the server's own data are not changed. As in
+//!   `many_players.rs`, `/cn` keeps one living monster there for each player.
+//!
+//! **The measuring** is that of `ours-actor`'s `many_players.rs`: the server's own time for a tick, in real time, one
+//! tick every 66.7 ms; every [`POLL`]th tick is left out, for bots too. Before it they play four minutes of game time as
+//! fast as the PC can and 20 seconds in real time.
+//!
+//! **A round of thinking** begins when the server's tick has ended, and is over when the last of all bots has had its
+//! look at that tick: with the wait until its thread wakes up, the work of all bodies, and all brains.
+//!
+//! **Processor time** is that of the whole process. With test players that contains the harness which plays them on one
+//! thread, with bots the bots themselves.
+//!
+//! The limits of the issue are not checked here, as no single run can: they compare medians of runs. Each run prints one
+//! line that begins with `RESULT`.
+
+#![allow(clippy::indexing_slicing)]
+
+use super::*;
+use flyff_common::defs::define::OT_MOVER;
+use flyff_common::rt::ReplyRx;
+use flyff_common::{ObjId, WorldId};
+use flyff_data::GameData;
+use flyff_game::input::OwnerVia;
+use flyff_proto::pb;
+use flyff_proto::pb::client_envelope::Msg as Req;
+use flyff_proto::pb::server_msg::Msg;
+use flyff_sim::types::{OBJMSG_ATK1, OBJSTA_STAND};
+use ours_actor::EventLog;
+use ours_actor::systems::{gm, items};
+use ours_bots::roster::{levels, names};
+use ours_bots::types::{Area, BotIndex};
+use ours_bots::world::grounds::{Crowd, Grounds, Want};
+use ours_bots::world::path::Maps;
+use std::collections::BTreeSet;
+
+const COUNT: u32 = 100;
+/// Game time before the measuring: as fast as it goes, then in real time.
+const PLAY: u64 = 4 * MINUTE;
+const CALM: u64 = 20 * SECOND;
+/// The measured time.
+const MEASURED: u64 = MINUTE;
+/// Every how many ticks the unmeasured one comes.
+const POLL: u64 = 17;
+/// One tick in real time.
+const TICK: Duration = Duration::from_nanos(66_666_667);
+/// The crowd's field: the flat one south of Flaris.
+const FIELD: [i32; 4] = [6898, 2918, 6946, 2966];
+/// Madrigal's data.
+const MADRIGAL: &str = "wdmadrigal";
+/// Ticks without a hit after which a test player gives its monster up.
+const GIVE_UP: u64 = 250;
+/// How far from the middle of its ground a test player looks for a monster, metres.
+const HUNT: f32 = 60.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layout {
+    Crowd,
+    Spread,
+}
+
+#[test]
+#[ignore = "a load measurement: minutes long, needs a quiet PC (run by hand, one at a time)"]
+fn bots_crowd() {
+    run("bots", Layout::Crowd);
+}
+
+#[test]
+#[ignore = "a load measurement: minutes long, needs a quiet PC (run by hand, one at a time)"]
+fn players_crowd() {
+    run("players", Layout::Crowd);
+}
+
+#[test]
+#[ignore = "a load measurement: minutes long, needs a quiet PC (run by hand, one at a time)"]
+fn bots_spread() {
+    run("bots", Layout::Spread);
+}
+
+#[test]
+#[ignore = "a load measurement: minutes long, needs a quiet PC (run by hand, one at a time)"]
+fn players_spread() {
+    run("players", Layout::Spread);
+}
+
+// ---- the places ----
+
+/// One kind of monster for each level from 1 to the last: of the hunting grounds around Flaris.
+fn kinds(grounds: &Grounds) -> Vec<u32> {
+    (1..=TOP_LEVEL)
+        .map(|level| {
+            let g = grounds
+                .list()
+                .iter()
+                .find(|g| g.area.world.0 == 1 && g.level == level);
+            g.expect("a ground of each level").monster
+        })
+        .collect()
+}
+
+/// The data with all of Madrigal's monsters on [`FIELD`], enough of each kind for the most bots a ground can hold.
+fn one_field(data: &GameData, kinds: &[u32]) -> GameData {
+    let mut data = data.clone();
+    let folder = data.worlds.folders.get_mut(MADRIGAL).unwrap();
+    let line = folder.respawns.iter().find(|r| r.obj_type == OT_MOVER);
+    let line = line.unwrap().clone();
+    folder.respawns = kinds
+        .iter()
+        .map(|kind| {
+            let mut l = line.clone();
+            l.index = *kind;
+            l.max_count = 60;
+            l.max_attack_num = 0;
+            l.time_s = 20;
+            l.rect = FIELD;
+            l
+        })
+        .collect();
+    data
+}
+
+/// The ground that each bot picks when they come one after the other, by the brain's own rule.
+fn grounds_of_bots(grounds: &Grounds, from: Place) -> Vec<Area> {
+    let mut crowd = Crowd::default();
+    (0..COUNT)
+        .map(|i| {
+            let (index, level) = (BotIndex(i), start_level(BotIndex(i)));
+            let habits = Habits::of(names::personality(index));
+            let picked = (0..=4).find_map(|wider| {
+                let takes = habits.takes(level);
+                let want = Want {
+                    from,
+                    level,
+                    likes: level.saturating_add_signed(habits.likes).max(1),
+                    takes: takes.start().saturating_sub(wider).max(1)..=takes.end() + wider / 2,
+                    bold: habits.bold,
+                    at: None,
+                    skip: Vec::new(),
+                };
+                grounds.pick(&want, &crowd)
+            });
+            let picked = picked.expect("a ground for each");
+            crowd.add_bot(picked);
+            grounds.get(picked).unwrap().area
+        })
+        .collect()
+}
+
+// ---- the test players ----
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Doing {
+    Idle,
+    /// Walking to a random point; then looks for a monster.
+    Roaming,
+    /// Walking to this monster since this tick.
+    Closing(u32, u64),
+    /// Swinging at this monster; the tick of the last hit (or of the first swing).
+    Fighting(u32, u64),
+}
+
+impl Doing {
+    fn target(self) -> Option<u32> {
+        match self {
+            Doing::Closing(id, _) | Doing::Fighting(id, _) => Some(id),
+            Doing::Idle | Doing::Roaming => None,
+        }
+    }
+}
+
+struct Player<'h> {
+    actor: Actor<'h>,
+    level: u32,
+    area: Area,
+    doing: Doing,
+    at: Option<[f32; 3]>,
+    hits: u32,
+    kills: u32,
+}
+
+struct Beast {
+    at: [f32; 2],
+    level: u32,
+    taken: bool,
+}
+
+#[derive(Default)]
+struct Players<'h> {
+    all: Vec<Player<'h>>,
+    monsters: BTreeMap<u32, Beast>,
+    asked: Vec<ReplyRx<AdminQueryResult>>,
+    rng: u64,
+}
+
+fn send(a: &mut Actor<'_>, m: Req) {
+    a.send(m).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn swing(a: &mut Actor<'_>, target: u32) {
+    let m = pb::MeleeAttackReq {
+        atk_msg: OBJMSG_ATK1,
+        target,
+        param2: 0,
+        param3: 0,
+    };
+    send(a, Req::MeleeAttackReq(m));
+}
+
+fn stamp(now: u64, at: [f32; 3]) -> pb::ClientStamp {
+    pb::ClientStamp {
+        client_frame: u32::try_from((now + 1) * 4).unwrap(),
+        pos: Some(pb::Vec3 {
+            x: at[0],
+            y: at[1],
+            z: at[2],
+        }),
+        angle: 0.0,
+        state: OBJSTA_STAND,
+        state_flags: 0,
+    }
+}
+
+impl<'h> Players<'h> {
+    fn new(s: &'h TestServer, areas: &[Area]) -> Self {
+        let data = s.handle().data();
+        let mut players = Self {
+            rng: 0x9e37_79b9_7f4a_7c15,
+            ..Self::default()
+        };
+        for (i, area) in (0..).zip(areas) {
+            let level = start_level(BotIndex(i));
+            let mut a = Actor::spawn(s, &format!("Load{i:03}")).unwrap_or_else(|e| panic!("{e}"));
+            let line = |a: &mut Actor<'_>, l: &str| {
+                gm::line(a, l).unwrap_or_else(|e| panic!("{l}: {e}"));
+            };
+            line(&mut a, &format!("/lv vagrant {level}"));
+            for id in levels::gear(&data, level, 0) {
+                line(&mut a, &format!("/ci {id} 1"));
+                let held = items::held(&a);
+                let new = held.iter().find(|h| h.item_id == id && !h.worn);
+                let new = new.unwrap_or_else(|| panic!("no item {id}")).obj_id;
+                items::equip(&mut a, new).unwrap_or_else(|e| panic!("{e}"));
+            }
+            // a bot has spent its points by the time it is measured
+            line(&mut a, &format!("/stat str {}", 15 + 2 * (level - 1)));
+            line(&mut a, "/undying2");
+            let (x, z) = ((area.x1 + area.x2) / 2.0, (area.z1 + area.z2) / 2.0);
+            line(&mut a, &format!("/teleport 1 {x} {z}"));
+            players.all.push(Player {
+                actor: a,
+                level,
+                area: *area,
+                doing: Doing::Idle,
+                at: None,
+                hits: 0,
+                kills: 0,
+            });
+        }
+        players
+    }
+
+    /// In `0.0..1.0`.
+    fn unit(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng % 2000) as f32 / 2000.0
+    }
+
+    /// Takes in and acts on what everybody received in the last tick.
+    fn receive(&mut self, data: &GameData) {
+        for p in &mut self.all {
+            p.actor.drain().unwrap_or_else(|e| panic!("{e}"));
+            let me = p.actor.obj_id;
+            let log = std::mem::take::<EventLog>(&mut p.actor.log);
+            for e in &log {
+                match &e.msg {
+                    Msg::SpawnNpc(s) => {
+                        if let Some(o) = &s.obj
+                            && let Some(at) = &o.pos
+                            && let Some(m) = data.mover(o.index)
+                            && m.killable != 0
+                            && m.flying == 0
+                            && (1..=TOP_LEVEL + 4).contains(&m.level)
+                        {
+                            self.monsters.entry(e.obj_id).or_insert(Beast {
+                                at: [at.x, at.z],
+                                level: m.level,
+                                taken: false,
+                            });
+                        }
+                    }
+                    Msg::DestPosNtf(d) => {
+                        if let (Some(m), Some(at)) = (self.monsters.get_mut(&e.obj_id), &d.pos) {
+                            m.at = [at.x, at.z];
+                        }
+                    }
+                    Msg::Damage(d) if d.attacker == me => {
+                        p.hits += 1;
+                        if p.doing.target() == Some(e.obj_id) {
+                            p.doing = Doing::Fighting(e.obj_id, e.tick);
+                            swing(&mut p.actor, e.obj_id);
+                        }
+                    }
+                    Msg::MoverDeath(d) => {
+                        self.monsters.remove(&e.obj_id);
+                        p.kills += u32::from(d.attacker == me);
+                        if p.doing.target() == Some(e.obj_id) {
+                            p.doing = Doing::Idle;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for p in &mut self.all {
+            if let Doing::Closing(id, since) | Doing::Fighting(id, since) = p.doing {
+                match self.monsters.get_mut(&id) {
+                    Some(m) if p.actor.now() > since + GIVE_UP => m.taken = false,
+                    Some(_) => continue,
+                    None => {}
+                }
+                p.doing = Doing::Idle;
+            }
+        }
+    }
+
+    /// Before an unmeasured tick: forgets the monsters that nobody sees any more, and asks for everybody's position.
+    fn ask(&mut self, s: &TestServer) {
+        let seen: BTreeSet<u32> = self
+            .all
+            .iter()
+            .flat_map(|p| p.actor.in_view.iter().copied())
+            .collect();
+        self.monsters.retain(|id, _| seen.contains(id));
+        let ask = |p: &Player<'_>| {
+            let (reply, rx) = reply_pair();
+            let q = AdminQuery::InspectObject(ObjId(p.actor.obj_id));
+            let input = GameInput::AdminView {
+                conn: AdminConnId(0),
+                op: AdminViewOp::Query { q, reply },
+            };
+            s.handle().game_sender().send(input).unwrap();
+            rx
+        };
+        self.asked = self.all.iter().map(ask).collect();
+    }
+
+    /// After it: whoever stands, or has nothing to do, does something.
+    fn decide(&mut self) {
+        for (i, rx) in std::mem::take(&mut self.asked).into_iter().enumerate() {
+            let AdminQueryResult::Object(d) = rx.try_recv().unwrap() else {
+                panic!("no position of player {i}")
+            };
+            let now = [d.x, d.y, d.z];
+            let then = self.all[i].at.replace(now).unwrap_or(now);
+            let step = (now[0] - then[0]).hypot(now[2] - then[2]);
+            if step < 0.05 || self.all[i].doing == Doing::Idle {
+                self.act(i, now);
+            }
+        }
+    }
+
+    fn act(&mut self, i: usize, at: [f32; 3]) {
+        let (u, v) = (self.unit(), self.unit());
+        let p = &mut self.all[i];
+        let start = Some(stamp(p.actor.now(), at));
+        match p.doing {
+            Doing::Fighting(..) => {}
+            Doing::Idle => {
+                let a = p.area;
+                let within = |low: f32, high: f32, u: f32| low + (high - low) * (0.1 + 0.8 * u);
+                // a short walk, as between two fights
+                let near = |now: f32, to: f32| now + (to - now).clamp(-10.0, 10.0);
+                let to = pb::Vec3 {
+                    x: near(at[0], within(a.x1, a.x2, u)),
+                    y: at[1],
+                    z: near(at[2], within(a.z1, a.z2, v)),
+                };
+                let walk = pb::DestPosReq {
+                    pos: Some(to),
+                    forward: true,
+                    start,
+                };
+                send(&mut p.actor, Req::DestPosReq(walk));
+                p.doing = Doing::Roaming;
+            }
+            Doing::Roaming => {
+                let middle = [(p.area.x1 + p.area.x2) / 2.0, (p.area.z1 + p.area.z2) / 2.0];
+                let away = |m: &Beast, from: [f32; 2]| (m.at[0] - from[0]).hypot(m.at[1] - from[1]);
+                let levels = p.level.saturating_sub(4).max(1)..=p.level + 2;
+                let free = self.monsters.iter_mut().filter(|(id, m)| {
+                    !m.taken
+                        && levels.contains(&m.level)
+                        && away(m, middle) < HUNT
+                        && p.actor.in_view.contains(id)
+                });
+                let me = [at[0], at[2]];
+                let Some((id, m)) = free.min_by(|a, b| away(a.1, me).total_cmp(&away(b.1, me)))
+                else {
+                    p.doing = Doing::Idle;
+                    return;
+                };
+                m.taken = true;
+                let follow = pb::SetDestObjReq {
+                    target_obj_id: *id,
+                    range: 1.0,
+                    start,
+                };
+                send(&mut p.actor, Req::SetDestObjReq(follow));
+                p.doing = Doing::Closing(*id, p.actor.now());
+            }
+            Doing::Closing(id, _) => {
+                p.doing = Doing::Fighting(id, p.actor.now());
+                swing(&mut p.actor, id);
+            }
+        }
+    }
+}
+
+// ---- the measuring ----
+
+/// Processor seconds and working set (MB) of this process so far.
+fn usage() -> (f64, f64) {
+    let script = format!(
+        "$p = Get-Process -Id {}; [string]::Format([cultureinfo]::InvariantCulture, '{{0}} {{1}}', $p.TotalProcessorTime.TotalSeconds, $p.WorkingSet64)",
+        std::process::id()
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .output()
+        .expect("powershell (processor time and memory are read through it)");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let n: Vec<f64> = text
+        .split_whitespace()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(n.len(), 2, "{text:?}");
+    (n[0], n[1] / 1_048_576.0)
+}
+
+fn percentile(values: &[f64], percent: usize) -> f64 {
+    let mut v = values.to_vec();
+    v.sort_by(f64::total_cmp);
+    v[(v.len() * percent).div_ceil(100).max(1) - 1]
+}
+
+/// How far a point is outside of [`FIELD`], metres; below 0: on it.
+fn on_field(x: f32, z: f32) -> f32 {
+    let far = |v: f32, low: i32, high: i32| (low as f32 - v).max(v - high as f32);
+    far(x, FIELD[0], FIELD[2]).max(far(z, FIELD[1], FIELD[3]))
+}
+
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len().max(1) as f64
+}
+
+fn ms(ns: u64) -> f64 {
+    ns as f64 / 1e6
+}
+
+/// Runs a GM line as `name`, without waiting for the answer.
+fn gm_line(s: &TestServer, name: &str, line: String) {
+    let (reply, _) = reply_pair();
+    let input = GameInput::Admin {
+        cmd: AdminCmd::RunLine {
+            line,
+            as_character: Some(name.to_owned()),
+        },
+        actor: AdminActor::Owner {
+            via: OwnerVia::Local,
+            remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        },
+        reply,
+    };
+    s.handle().game_sender().send(input).unwrap();
+}
+
+fn run(who: &str, layout: Layout) {
+    let bots = who == "bots";
+    let ours = format!("[bots]\non = {bots}\ncount = {COUNT}\nactive_radius = 0\n");
+    let Some(s) = server(&ours, &[]) else { return };
+    let data = s.handle().data();
+    let collision = s.handle().derived().collision.clone();
+    let maps = Maps::new(collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    let kinds = kinds(&grounds);
+    // new characters begin here
+    let begin = Place {
+        world: WorldId(1),
+        x: 6972.0,
+        z: 3337.0,
+    };
+    let (theirs, changed) = match layout {
+        Layout::Spread => (grounds, None),
+        Layout::Crowd => {
+            let changed = Arc::new(one_field(&data, &kinds));
+            let g = Grounds::build(&changed, &maps, SpawnRates::default());
+            assert_eq!(g.list().iter().filter(|g| g.area.world.0 == 1).count(), 14);
+            (g, Some(changed))
+        }
+    };
+    let areas = grounds_of_bots(&theirs, begin);
+
+    let watch = Watch::new(s.handle(), true);
+    let mut players = Players::default();
+    let mut host = None;
+    if bots {
+        let hunters = Hunters::make(
+            changed.unwrap_or_else(|| Arc::clone(&data)),
+            collision,
+            SpawnRates::default(),
+        )
+        .unwrap();
+        while hunters.shared().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let brains = watch.brains(hunters);
+        host = bots::start_with(s.handle(), move |_| Ok(brains));
+        assert!(host.is_some());
+        all_in(&s, &watch, COUNT as usize);
+    } else {
+        players = Players::new(&s, &areas);
+    }
+
+    let telemetry = s.handle().telemetry();
+    let names: Vec<(String, u32)> = (0..COUNT)
+        .map(|i| {
+            let name = if bots {
+                watch.bots.lock()[&i].name.clone()
+            } else {
+                format!("Load{i:03}")
+            };
+            (name, start_level(BotIndex(i)))
+        })
+        .collect();
+    if bots && layout == Layout::Crowd {
+        for (i, (name, _)) in (0..).zip(&names) {
+            let (x, z) = (FIELD[0] + 6 + i % 10 * 4, FIELD[1] + 6 + i / 10 * 4);
+            gm_line(&s, name, format!("/teleport 1 {x} {z}"));
+        }
+    }
+    // a tick; `due`: in real time. `true`: it is one to measure
+    let mut n = 0;
+    let mut late = 0;
+    let mut one = |players: &mut Players<'_>, due: Option<&mut Instant>| -> bool {
+        n += 1;
+        let poll = n % POLL == 0;
+        if poll {
+            players.ask(&s);
+            if layout == Layout::Crowd {
+                // Only at the feet of those who are on the field: in the town, on their way back from the lodestar, a
+                // monster would get its HP back faster than they can hit it
+                let (living, mut here): (usize, Vec<u32>) = if bots {
+                    let all = watch.bots.lock();
+                    let ids: BTreeSet<u32> =
+                        all.values().flat_map(|b| &b.monsters).copied().collect();
+                    let on = all.iter().filter(|(_, b)| {
+                        let me = b.last.as_ref();
+                        me.is_some_and(|me| !me.dead && on_field(me.place.x, me.place.z) < 0.0)
+                    });
+                    (ids.len(), on.map(|(i, _)| *i).collect())
+                } else {
+                    (players.monsters.len(), (0..COUNT).collect())
+                };
+                let missing = (COUNT as usize).saturating_sub(living).min(20);
+                // other players' feet each time
+                if !here.is_empty() {
+                    let by = usize::try_from(n / POLL).unwrap() * 20 % here.len();
+                    here.rotate_left(by);
+                }
+                for i in here.iter().take(missing) {
+                    let (name, level) = &names[*i as usize];
+                    let kind = kinds[*level as usize - 1];
+                    gm_line(&s, name, format!("/cn {kind} 1 0"));
+                }
+            }
+        }
+        if let Some(due) = due {
+            *due += TICK;
+            let now = Instant::now();
+            if now < *due {
+                std::thread::sleep(*due - now);
+            } else if now - *due > TICK / 2 {
+                late += 1;
+                *due = now;
+            }
+            step(&s);
+        } else if bots {
+            tick(&s, &watch);
+        } else {
+            step(&s);
+        }
+        if !bots {
+            players.receive(&data);
+            if poll {
+                players.decide();
+            }
+        }
+        !poll
+    };
+    for _ in 0..PLAY {
+        one(&mut players, None);
+    }
+    let mut due = Instant::now();
+    for _ in 0..CALM {
+        one(&mut players, Some(&mut due));
+    }
+
+    // measured from here
+    for b in watch.bots.lock().values_mut() {
+        b.ends.clear();
+        b.ends.reserve(2000);
+    }
+    let kills = |players: &Players<'_>| -> u32 {
+        if bots {
+            watch.bots.lock().values().map(Seen::kills).sum()
+        } else {
+            players.all.iter().map(|p| p.kills).sum()
+        }
+    };
+    let killed = kills(&players);
+    let (cpu, _) = usage();
+    let sent = telemetry.out_bytes.load(Ordering::Relaxed);
+    let began = Instant::now();
+    due = began;
+    let mut ticks = Vec::new();
+    let mut ends = Vec::new();
+    for _ in 0..MEASURED {
+        if one(&mut players, Some(&mut due)) {
+            let start = telemetry.tick_start_ns.load(Ordering::Acquire);
+            let end = telemetry.last_tick_end_ns.load(Ordering::Acquire);
+            ticks.push(ms(end.saturating_sub(start)));
+            ends.push((telemetry.tick.load(Ordering::Relaxed), end));
+        }
+    }
+    let took = began.elapsed().as_secs_f64();
+    let (cpu_after, memory) = usage();
+    let sent = telemetry.out_bytes.load(Ordering::Relaxed) - sent;
+    let killed = kills(&players) - killed;
+
+    let (reply, answer) = reply_pair();
+    let q = AdminQuery::Census(WorldId(1));
+    let input = GameInput::AdminView {
+        conn: AdminConnId(0),
+        op: AdminViewOp::Query { q, reply },
+    };
+    s.handle().game_sender().send(input).unwrap();
+    step(&s);
+    let AdminQueryResult::Census(census) = answer.try_recv().unwrap() else {
+        panic!("no census")
+    };
+
+    // the rounds: until the last bot has looked at the tick or, when its thread missed that one, at the next
+    let mut rounds = Vec::new();
+    let mut thoughts = Vec::new();
+    let mut missed = 0;
+    let seen = watch.seen();
+    if bots {
+        assert_eq!(seen.values().filter(|b| b.thinks).count(), COUNT as usize);
+        // the last ticks' looks may still be under way
+        for (tick, end) in &ends[..ends.len() - 5] {
+            let mut last = 0;
+            let mut brains = 0;
+            for b in seen.values() {
+                let i = b.ends.partition_point(|(t, ..)| t < tick);
+                let Some((t, at, took)) = b.ends.get(i) else {
+                    panic!("{} stopped thinking", b.name)
+                };
+                missed += u32::from(t != tick);
+                last = last.max(*at);
+                brains += took;
+            }
+            rounds.push(ms(last.saturating_sub(*end)));
+            thoughts.push(ms(brains));
+        }
+    }
+    eprintln!(
+        "RESULT {who} {layout:?}: tick avg {:.2} p95 {:.2} worst {:.2} ms; {memory:.0} MB; {:.2} cores; awake {}; sent {:.0} KB/tick; {killed} kills; {late} late",
+        mean(&ticks),
+        percentile(&ticks, 95),
+        percentile(&ticks, 100),
+        (cpu_after - cpu) / took,
+        census.awake,
+        sent as f64 / 1024.0 / MEASURED as f64,
+    );
+    if bots {
+        eprintln!(
+            "RESULT rounds {layout:?}: avg {:.2} p95 {:.2} worst {:.2} ms; all brains together avg {:.2} p95 {:.2} worst {:.2} ms; {missed} looks missed",
+            mean(&rounds),
+            percentile(&rounds, 95),
+            percentile(&rounds, 100),
+            mean(&thoughts),
+            percentile(&thoughts, 95),
+            percentile(&thoughts, 100),
+        );
+    }
+    // they really are where they should be, and play
+    let there = online(&s, || {
+        step(&s);
+    });
+    assert_eq!(there.len(), COUNT as usize);
+    if layout == Layout::Crowd {
+        let on = |e: &&OnlineEntry| on_field(e.pos[0], e.pos[2]) < 30.0;
+        let n = there.iter().filter(on).count();
+        eprintln!("{n} of them on the field");
+        assert!(n >= 80, "only {n} on the field");
+    }
+    assert!(killed >= COUNT, "only {killed} kills in a minute");
+    drop(players);
+    if let Some(host) = host {
+        s.stepping(3000, || host.stop());
+    }
+}

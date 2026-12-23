@@ -229,9 +229,14 @@ fn sheet_is_female(s: &TestServer, character: CharacterId) -> bool {
     list[0].sex == 1
 }
 
-/// The bots of the server's own switch.
+/// The bots of the server's own switch. They stand where they are, so that a test knows where to find them (what hunts is
+/// `trial.rs`' matter).
 fn hook(s: &TestServer) -> BotHost {
-    bots::start(s.handle()).expect("switched on, yet no host")
+    standing(s.handle()).expect("switched on, yet no host")
+}
+
+fn standing(server: &ServerHandle) -> Option<BotHost> {
+    bots::start_with(server, |_| Ok(Arc::new(|_| Box::new(Stand))))
 }
 
 fn stopped(s: &TestServer, host: BotHost) {
@@ -1119,7 +1124,7 @@ fn it_runs_on_a_live_clock() {
         flyff_server::runtime::start(o).unwrap()
     };
     let s = server();
-    let host = bots::start(&s).expect("switched on, yet no host");
+    let host = standing(&s).expect("switched on, yet no host");
 
     // one after the other: 10 bots, 5 ticks apart, are 9 x 333 ms from the first to the last
     wait(60, "the first bot", || !live_online(&s).is_empty());
@@ -1160,7 +1165,7 @@ fn it_runs_on_a_live_clock() {
 
     // and the next start has the same ones
     let s = server();
-    let host = bots::start(&s).unwrap();
+    let host = standing(&s).unwrap();
     wait(60, "all bots again", || live_online(&s).len() == 10);
     let ids: HashSet<_> = live_online(&s).iter().map(|e| e.character_id).collect();
     assert_eq!(ids, known.iter().map(|k| k.character).collect());
