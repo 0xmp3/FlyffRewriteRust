@@ -390,7 +390,7 @@ fn it_wears_what_is_better_and_fits() {
 }
 
 #[test]
-fn what_is_ten_levels_behind_or_missing_is_given() {
+fn what_is_eleven_levels_behind_or_missing_is_given() {
     let Some(server) = start() else { return };
     let kit = Kit::new(&server);
     let gifts = |bot: &Bot<'_>| {
@@ -414,28 +414,39 @@ fn what_is_ten_levels_behind_or_missing_is_given() {
         let start = start.into_iter().filter(|i| *i != arrows).collect();
         assert_eq!(given, start, "{class:?}");
     }
-    // the weapon of 15 is behind at 25, the armour of 15 too
+    // the weapon of 15 is behind at 26, the armour of 15 too
     let slots = |level| {
         let bot = kit.bot(Class::Blade, level, 15);
         gifts(&bot).into_iter().map(|(s, _)| s).collect::<Vec<_>>()
     };
-    assert_eq!(slots(24), []);
-    assert_eq!(
-        slots(25),
-        [
-            Slot::Weapon,
-            Slot::Suit,
-            Slot::Helmet,
-            Slot::Gauntlets,
-            Slot::Boots
-        ]
-    );
+    let all = [
+        Slot::Weapon,
+        Slot::Suit,
+        Slot::Helmet,
+        Slot::Gauntlets,
+        Slot::Boots,
+    ];
+    assert_eq!(slots(25), []);
+    assert_eq!(slots(26), all);
     // however rich it is: what is behind is given, not bought
-    let mut bot = kit.bot(Class::Blade, 25, 15).supplied();
-    bot.me.gold = 10_000_000;
-    let gear = |b: &Buy| matches!(b.want, Want::Gear(_));
-    assert!(!bot.list(10_000_000).iter().any(gear));
-    assert_eq!(bot.due(), None);
+    let buys = |level, gear| {
+        let mut bot = kit.bot(Class::Blade, level, gear).supplied();
+        bot.me.gold = 10_000_000;
+        let gear = |b: &Buy| match b.want {
+            Want::Gear(slot) => Some(slot),
+            _ => None,
+        };
+        let all: Vec<Slot> = bot.list(10_000_000).iter().filter_map(gear).collect();
+        assert_eq!(bot.due(), all.first().map(|s| Why::Gear(*s)));
+        all
+    };
+    assert_eq!(buys(26, 15), []);
+    // one level less, and it is the other way round
+    assert_eq!(buys(25, 15), all);
+    // so it buys the suits of 43 and 53, which come 10 levels after the last one
+    for level in [43, 53] {
+        assert!(buys(level, level - 1).contains(&Slot::Suit), "{level}");
+    }
     // any stick does for a Billposter's buffs
     let bot = kit.bot(Class::Billposter, 60, 15);
     assert!(!gifts(&bot).iter().any(|(s, _)| *s == Slot::Spare));

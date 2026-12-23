@@ -47,8 +47,8 @@ pub const HEALS: Stock = Stock {
     upto: 20,
     share: 3,
 };
-/// Drinks, for MP and for FP each. **Not settled yet:** these are the issue's numbers, and the share is that of our old bots.
-/// Everything about the amounts is here.
+/// Drinks, for MP and for FP each. A bot drinks only when it pays (the rule in [`super::skills`]): 2 to 6 times in 8 minutes in
+/// short runs, so 40 last for about an hour or more. The share of the penya is that of our old bots.
 pub const DRINKS: Stock = Stock {
     low: 5,
     upto: 40,

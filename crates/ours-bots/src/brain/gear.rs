@@ -27,8 +27,9 @@ use flyff_rules::consts::NULL_ID;
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::is_interiority_job;
 
-/// A piece so many levels below the bot is behind.
-pub const BEHIND: u32 = 10;
+/// A piece so many levels below the bot is behind. Not 10: at 43 and 53 the shops' next suit comes exactly 10 levels after the
+/// last one, and the bots are to buy those.
+pub const BEHIND: u32 = 11;
 /// Bag slots that stay free on purpose: a weapon swap needs one, and with a shield two.
 pub const RESERVE: usize = 2;
 /// How often it looks for a piece that is far behind, and how long it waits after a gift that did not come.
