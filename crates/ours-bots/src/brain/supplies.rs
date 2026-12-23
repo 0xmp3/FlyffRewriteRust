@@ -16,14 +16,15 @@
 
 use super::gear::{Dice, RESERVE, Slot, Who, can_use};
 use super::rest::heals;
-use super::skills::gives;
+use super::skills::{Arms, Use, gives, use_of};
 use super::{Behaviour, Mind, SECOND};
 use crate::roster::classes;
 use crate::types::{Action, Actions, Area, BagItem, Ground, Place, View};
 use crate::world::shops::{Shops, price};
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
-    IK2_BLINKWING, IK2_RIDING, IK3_ARROW, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST, IK3_TOWNBLINKWING,
+    IK2_BLINKWING, IK2_RIDING, IK3_ARROW, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST, IK3_STAFF,
+    IK3_TOWNBLINKWING, IK3_WAND,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_data::props::item::ItemProp;
@@ -231,12 +232,24 @@ impl<'a> Who<'a> {
         classes::weapon(self.class, self.index) == IK3_BOW
     }
 
-    /// A skill it has learned costs MP (`DST_MP`) or FP (`DST_FP`).
-    fn spends(&self, dst: u32) -> bool {
+    /// It has a use for drinks for MP (`DST_MP`) or FP (`DST_FP`), by the rule in [`super::skills`]: a buff or a heal that it
+    /// has learned costs that. Attack skills count only for those who fight with spells: they are the ones who always
+    /// drink for them. (An archer does so against some monsters, and has drinks for its buffs.)
+    fn drinks(&self, dst: u32) -> bool {
+        let arms = Arms::of(self.data, self.me, self.class, self.index);
+        let spells = matches!(arms.main, IK3_WAND | IK3_STAFF);
         self.me.skills.iter().filter(|s| s.level > 0).any(|s| {
-            let p = self.data.skill(s.skill);
-            let add = p.and_then(|p| self.data.add_skill(p.sub_define, s.level));
-            add.is_some_and(|a| if dst == DST_MP { a.req_mp } else { a.req_fp } > 0)
+            let Some(p) = self.data.skill(s.skill) else {
+                return false;
+            };
+            let add = self.data.add_skill(p.sub_define, s.level);
+            let costs = add.is_some_and(|a| if dst == DST_MP { a.req_mp } else { a.req_fp } > 0);
+            costs
+                && match use_of(self.data, p, &arms) {
+                    Some(Use::Heal | Use::Buff) => true,
+                    Some(Use::Strike) => spells,
+                    None => false,
+                }
         })
     }
 
@@ -263,7 +276,7 @@ impl<'a> Who<'a> {
         let job = self.me.job != JOB_VAGRANT;
         match want {
             Want::Heals => Some(HEALS),
-            Want::Drinks(dst) => (job && self.spends(dst)).then_some(DRINKS),
+            Want::Drinks(dst) => (job && self.drinks(dst)).then_some(DRINKS),
             Want::Arrows => (job && self.shoots()).then_some(ARROWS),
             Want::Wings => Some(WINGS),
             Want::Gear(_) => None,

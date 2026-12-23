@@ -20,10 +20,12 @@ use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
 use flyff_rules::data::RulesData;
+use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
 use ours_actor::Actor;
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::gear::{RESERVE, Slot, Who};
 use ours_bots::brain::rest::heals;
+use ours_bots::brain::skills;
 use ours_bots::brain::supplies::{ARROWS, Buy, DRINKS, HEALS, LONGEST, Purse, WINGS, Want, Why};
 use ours_bots::brain::{Hunter, Shared};
 use ours_bots::roster::classes;
@@ -166,6 +168,30 @@ impl Bot<'_> {
         assert_ne!(std::mem::replace(&mut b.unwrap().item, weak), weak);
     }
 
+    /// It learns what a bot of its class and level has learned.
+    fn learn(&mut self) {
+        let n = |v: u32| i32::try_from(v).unwrap();
+        let (data, rules) = (&*self.kit.data, &self.kit.rules);
+        let (level, job) = (n(self.me.level), n(self.me.job));
+        let source = SkillSource {
+            skills: &data.skills,
+            job_skills: &data.job_skills,
+        };
+        let all = init_level_skill_layout(rules, &source, job, level, false);
+        let all = all.iter().filter(|s| !s.is_empty());
+        let skill = |s: &flyff_rules::jobs::JobSkill| Skill {
+            skill: s.skill_id,
+            level: s.level,
+        };
+        self.me.skills = all.map(skill).collect();
+        self.me.skill_points = sp_init_for(level, job).cast_unsigned();
+        for (skill, to) in skills::plan(data, rules, None, &self.me, self.class, self.index) {
+            let mut all = self.me.skills.iter_mut();
+            all.find(|s| s.skill == skill).unwrap().level = to;
+        }
+        self.me.skill_points = 0;
+    }
+
     fn take(&mut self, item: u32) {
         self.me.bag.retain(|b| b.item != item);
     }
@@ -189,7 +215,7 @@ impl Bot<'_> {
         self.who().due(self.kit.stock(), &[])
     }
 
-    /// With all the supplies it can want, and a skill that costs MP and one that costs FP.
+    /// With all the supplies it can want, and its skills.
     fn supplied(mut self) -> Self {
         let k = self.kit;
         self.add(k.id("II_GEN_FOO_INS_STARCANDY"), 20);
@@ -198,10 +224,7 @@ impl Bot<'_> {
         if self.class == Class::Ranger {
             self.add(k.id("II_WEA_SEC_ACR_ARROW"), 1000);
         }
-        for skill in ["SI_ASS_HEAL_HEALING", "SI_MER_ONE_KEENWHEEL"] {
-            let skill = k.id(skill);
-            self.me.skills.push(Skill { skill, level: 1 });
-        }
+        self.learn();
         self
     }
 }
@@ -410,7 +433,7 @@ fn a_trip_is_due_when_something_runs_out() {
     let Some(server) = start() else { return };
     let kit = Kit::new(&server);
     let ranger = || {
-        let mut bot = kit.bot(Class::Ranger, 40, 40).supplied();
+        let mut bot = kit.bot(Class::Ranger, 45, 45).supplied();
         bot.me.gold = 20_000;
         bot
     };
@@ -451,12 +474,13 @@ fn a_trip_is_due_when_something_runs_out() {
     bot.take(kit.id("II_GEN_FOO_INS_STARCANDY"));
     bot.add(kit.id("II_GEN_FOO_INS_LOLLIPOP"), 50);
     assert_eq!(bot.due(), Some(Why::Low(Want::Heals)));
-    // who has no skill that costs FP needs no drinks for it, and a Vagrant none at all
-    let mut bot = ranger();
-    bot.take(kit.id("II_GEN_POT_DRI_VITAL500"));
-    let fp = kit.id("SI_MER_ONE_KEENWHEEL");
-    bot.me.skills.retain(|s| s.skill != fp);
+    // a Blade spends no MP and needs no drinks for it, and a Vagrant none at all
+    let mut bot = kit.bot(Class::Blade, 45, 45).supplied();
+    bot.me.gold = 20_000;
+    bot.take(kit.id("II_GEN_REF_REF_FIFTH"));
     assert_eq!(bot.due(), None);
+    bot.take(kit.id("II_GEN_POT_DRI_VITAL500"));
+    assert_eq!(bot.due(), Some(Why::Low(Want::Drinks(DST_FP))));
     let mut bot = kit.bot(Class::Ranger, 14, 14).supplied();
     bot.me.bag.retain(|b| b.worn);
     bot.add(kit.id("II_GEN_FOO_INS_STARCANDY"), 20);
@@ -495,6 +519,43 @@ fn a_trip_is_due_when_something_runs_out() {
     assert_eq!(bot.due(), Some(Why::Gear(Slot::Weapon)));
     // no shop in this world
     assert_eq!(bot.who().due(&[], &[]), None);
+}
+
+/// Who drinks for what is decided in `brain/skills.rs`. A bot has drinks for its buffs, for its heals, and a mage for its spells.
+#[test]
+fn it_has_drinks_only_for_what_it_drinks_for() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let buys = |class, level| {
+        let mut bot = kit.bot(class, level, level);
+        bot.learn();
+        [DST_MP, DST_FP].map(|dst| bot.buys(Want::Drinks(dst), 1_000_000).is_some())
+    };
+    let (mp, fp) = ([true, false], [false, true]);
+    for (class, from, what) in [
+        // for buffs. A Blade's come later than the others'
+        (Class::Blade, 30, fp),
+        (Class::Knight, 15, fp),
+        (Class::Jester, 20, fp),
+        (Class::Ranger, 20, mp),
+        // for spells
+        (Class::Psykeeper, 15, mp),
+        (Class::Elementor, 15, mp),
+        // for heals and buffs, and not for a Billposter's knuckle skills
+        (Class::Billposter, 15, mp),
+        (Class::Ringmaster, 15, mp),
+        (Class::FullAssist, 15, mp),
+    ] {
+        assert_eq!(buys(class, 14), [false; 2], "{class:?}, a Vagrant");
+        assert_eq!(buys(class, 30), what, "{class:?}");
+        assert_eq!(buys(class, from), what, "{class:?} at {from}");
+    }
+    // until then they only hit, and nobody but a mage drinks for that
+    for (class, level) in [(Class::Blade, 20), (Class::Jester, 15), (Class::Ranger, 15)] {
+        assert_eq!(buys(class, level), [false; 2], "{class:?} at {level}");
+    }
+    // one of an archer's later buffs costs FP
+    assert_eq!(buys(Class::Ranger, 45), [true; 2]);
 }
 
 #[test]
@@ -612,7 +673,7 @@ fn it_buys_within_its_means() {
     assert_eq!((more.count, more.go), (5, false));
 
     // drinks for a sixth each, arrows, Blinkwings only when few are left
-    let mut bot = empty(Class::Ranger, 40, 1200);
+    let mut bot = empty(Class::Ranger, 45, 1200);
     for (want, upto) in [
         (Want::Drinks(DST_MP), DRINKS.upto),
         (Want::Drinks(DST_FP), DRINKS.upto),
@@ -905,8 +966,7 @@ impl<'a> Town<'a> {
 /// An archer with a full bag, no food and some penya.
 fn needy(kit: &Kit) -> Bot<'_> {
     let mut bot = kit.bot(Class::Ranger, 40, 34);
-    let skill = kit.id("SI_MER_ONE_KEENWHEEL");
-    bot.me.skills.push(Skill { skill, level: 1 });
+    bot.learn();
     bot.take(kit.id("II_WEA_SEC_ACR_ARROW"));
     let a = bot.add(kit.id("II_WEA_SEC_ACR_ARROW"), 60);
     bot.wear(a);
@@ -953,11 +1013,11 @@ fn it_goes_to_town_and_comes_back_with_room_and_food() {
     for (want, low) in [
         (Want::Heals, HEALS.low),
         (Want::Arrows, ARROWS.low),
-        (Want::Drinks(DST_FP), DRINKS.low),
+        (Want::Drinks(DST_MP), DRINKS.low),
     ] {
         assert!(who.count(want) >= low, "{want:?}: {}", who.count(want));
     }
-    assert_eq!(who.count(Want::Drinks(DST_MP)), 0, "it has no use for them");
+    assert_eq!(who.count(Want::Drinks(DST_FP)), 0, "it has no use for them");
     assert!(who.free_slots() >= RESERVE);
     // it sold before it bought anything
     let first = |f: fn(&Action) -> bool| t.log.iter().position(|(_, a)| f(a)).unwrap();
@@ -1077,8 +1137,11 @@ fn it_comes_back_to_its_own_ground() {
         // where there is a ground for it, it picks one at once
         let any = grounds.list().iter().find(|g| g.level == 40).unwrap();
         t.put(any.entry);
-        t.tick();
-        assert!(!t.on_trip());
+        // (its buffs come first)
+        while t.brain.ground().is_none() {
+            t.tick();
+            assert!(!t.on_trip());
+        }
         let entry = grounds.get(t.brain.ground().unwrap()).unwrap().entry;
         let from = Place {
             x: entry.x + off,
@@ -1090,6 +1153,24 @@ fn it_comes_back_to_its_own_ground() {
         let to = t.teleports().last().unwrap().1;
         assert_eq!(to, if home { entry } else { from }, "{off} m away");
     }
+}
+
+/// The slots that stay free are enough for a Billposter to take its stick out, with a shield on.
+#[test]
+fn a_billposter_can_still_take_its_stick_out() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut bot = kit.bot(Class::Billposter, 30, 30).supplied();
+    // things it keeps
+    while bot.who().free_slots() > RESERVE {
+        bot.add(kit.id("II_GEN_REF_REF_FIRST"), 1);
+    }
+    assert!(bot.list(10_000_000).is_empty(), "it would buy more");
+    let stick = bot.who().has(Slot::Spare).unwrap().0.storage_id;
+    let mut t = Town::new(&kit, bot, Grounds::default());
+    t.run(5 * SECOND);
+    let out = |(_, a): &(u64, Action)| matches!(a, Action::Equip { storage_id, .. } if *storage_id == stick);
+    assert!(t.log.iter().any(out), "{:?}", t.log);
 }
 
 /// Gifts come one after the other and are put on; a piece the server does not put on is left alone after a while.

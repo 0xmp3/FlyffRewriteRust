@@ -377,7 +377,7 @@ impl Behaviour for Fight {
         }
         let plain = plain(&mind.shared.data, &view.me, m.id);
         // (a bow without arrows and without a skill for it: nothing to fight with)
-        let Some((hit, reach)) = strike(view, mind, m.id).or(plain) else {
+        let Some((hit, reach)) = strike(view, mind, m.id, m.kind).or(plain) else {
             mind.stuck(view, StuckKind::Fight, m.place, None);
             return self.leave(now, mind, LEAVE);
         };
