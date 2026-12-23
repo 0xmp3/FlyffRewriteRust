@@ -9,6 +9,7 @@
 mod common;
 
 mod actor_core;
+mod arrows;
 mod bot_commands;
 mod buff_rules;
 mod campus;
