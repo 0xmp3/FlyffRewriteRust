@@ -5,9 +5,8 @@
 //! When that was its last one, the first stack of the same item (`GetAtItemId`) is put on (`DoEquip`, `AddDoEquip`).
 //! Another kind of arrow is never taken; without one the slot stays empty.
 //!
-//! The used-up stack first comes off into the first free bag slot and is removed there, as in retail's `RemoveItemId`
-//! (`Mover.cpp:4764-4769`, `UnEquip` in `Item.h:571-597`). The client does the same when it is told, so both sides keep the
-//! same bag; [`ops::update_item`] alone would remove it from the equipment slot. With a full bag it does that on both sides.
+//! [`ops::update_item`] takes the used-up stack off into the first free bag slot and removes it there, as the client and
+//! retail's `RemoveItemId` do (B183, `equip::unequip_for_removal`).
 //!
 //! A stack that is offered in a trade is passed over (retail would put it on).
 //!
@@ -15,7 +14,6 @@
 //! retail's `CMover::DoEquip` (`_Common/MoverEquip.cpp:1732-1753`) does not: it asks `IsDie` and `IsEquipAble` only. So
 //! the plan is made here.
 
-use super::container::StorageId;
 use super::env::ItemEnv;
 use super::fx::Fx;
 use super::handlers::equip_facts;
@@ -42,9 +40,6 @@ pub fn arrow_down(svc: &mut Services, ctx: &mut GameCtx<'_>, player: ObjId) {
         });
         if let Some((id, item_id, count)) = worn {
             let left = u32::from(count.saturating_sub(1));
-            if left == 0 {
-                take_off(m, &env, id, &mut fx);
-            }
             ops::update_item(m, &env, id, UiParam::Num, left, 0, &mut fx);
             if left == 0 {
                 put_on_next(m, &env, item_id, &facts, &mut fx);
@@ -52,21 +47,6 @@ pub fn arrow_down(svc: &mut Services, ctx: &mut GameCtx<'_>, player: ObjId) {
         }
     }
     fx.flush(svc, ctx, who);
-}
-
-/// Takes the worn stack `id` off into the bag; without a free slot it stays where it is.
-fn take_off(m: &mut Mover, env: &ItemEnv<'_>, id: StorageId, fx: &mut Fx) {
-    equip::commit(m, env, &bullet_plan(id, false), &mut fx.out);
-}
-
-fn bullet_plan(item: StorageId, equip: bool) -> EquipPlan {
-    EquipPlan {
-        item,
-        equip,
-        target: PARTS_BULLET,
-        displaced: smallvec::SmallVec::new(),
-        swap_left_to_right: false,
-    }
 }
 
 /// Puts on the first usable stack of `item_id` in the bag, if there is one (`DoEquip(pItemElem, TRUE, PARTS_BULLET)`).
@@ -82,5 +62,12 @@ fn put_on_next(m: &mut Mover, env: &ItemEnv<'_>, item_id: u32, facts: &EquipFact
     if m.sim.act.state.is_die() || equip::is_equip_able(m, env, item, prop, false, facts).is_err() {
         return;
     }
-    equip::commit(m, env, &bullet_plan(id, true), &mut fx.out);
+    let plan = EquipPlan {
+        item: id,
+        equip: true,
+        target: PARTS_BULLET,
+        displaced: smallvec::SmallVec::new(),
+        swap_left_to_right: false,
+    };
+    equip::commit(m, env, &plan, &mut fx.out);
 }

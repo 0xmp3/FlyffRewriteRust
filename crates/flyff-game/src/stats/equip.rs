@@ -717,9 +717,11 @@ pub fn unequip_for_removal(m: &mut Mover, env: &ItemEnv<'_>, part: u32, out: &mu
     };
     let w = worn(m, env.data());
     let swap = swaps_left_to_right(part, &w);
+    // ours: B183, first into a free bag slot, as the client and retail do; a full bag moves nothing, the left weapon neither
+    let moved = (m.player_mut()).is_some_and(|p| p.items.inventory.un_equip(part));
     drop_part_state(m, env, part, id, out);
     notify(out, id, info, false, part);
-    if swap {
+    if swap && moved {
         swap_left_over(m);
     }
     refresh_sets(m, env, out);

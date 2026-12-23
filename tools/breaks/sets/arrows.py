@@ -8,8 +8,8 @@ EMPTY = ("no arrow is used up", H, PUSH, "        let _ = (fx, player);\n")
 ONE = "count.saturating_sub(1)"
 TWO = ("two arrows are used up", A, ONE, "count.saturating_sub(2)")
 FIND = "all.find(|(_, it)| it.item_id == item_id && it.is_usable())"
-OFF = ("the used-up stack is not taken off into the bag", A,
-       "                take_off(m, &env, id, &mut fx);\n", "                let _ = id;\n")
+OFF = ("the used-up stack is not taken off into the bag", G + "stats/equip.rs",
+       "(m.player_mut()).is_some_and(|p| p.items.inventory.un_equip(part))", "true")
 
 SETS = {
     "arrows_shot": ("arrows", "a_shot_uses_one_arrow", [EMPTY, TWO]),
