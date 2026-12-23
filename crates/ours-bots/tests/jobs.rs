@@ -471,6 +471,44 @@ fn what_it_has_already_is_not_given() {
     assert_eq!(hand(&s), s.given[0]);
 }
 
+/// Beside a weapon for both hands there is no place for a shield.
+#[test]
+fn a_knight_with_a_weapon_for_two_hands_gets_no_shield() {
+    let Some(server) = start() else { return };
+    let mut s = Stage::new(&server, 0, Class::Knight);
+    s.view.me.level = 30;
+    let data = s.data();
+    let kind = classes::weapon(Class::Knight, BotIndex(0));
+    let two = data.items.values().filter(|p| {
+        let own = p.item_kind3 == kind && p.item_job == JOB_MERCENARY;
+        own && p.handed == 2 && p.limit_level1 <= 30
+    });
+    let two = two.max_by_key(|p| (p.ability_min + p.ability_max, p.id));
+    s.carry(two.expect("a weapon for two hands").id, 1);
+    s.all();
+    assert!(s.given.is_empty(), "{:?}", s.given);
+}
+
+/// The stick is in its hand for a buff. What gave way to it is the business of the skills.
+#[test]
+fn a_stick_in_hand_is_left_there() {
+    let Some(server) = start() else { return };
+    let mut s = Stage::new(&server, 0, Class::Billposter);
+    s.all();
+    s.is_ready();
+    let data = s.data();
+    let mut bag = s.view.me.bag.iter();
+    let stick = bag.find(|b| prop(&data, b.item).item_kind3 == IK3_CHEERSTICK);
+    s.does(Action::Equip {
+        storage_id: stick.unwrap().storage_id,
+        part: PARTS_RWEAPON,
+    });
+    for _ in 0..3 * SECOND {
+        s.look();
+        assert_ne!(s.brain.doing(), "jobs");
+    }
+}
+
 // ---- on the server ----
 
 /// What a bot wears on `part`.

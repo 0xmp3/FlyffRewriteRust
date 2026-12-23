@@ -167,7 +167,7 @@ impl Behaviour for Jobs {
         let (me, now) = (&view.me, view.tick);
         // a bot of another job is none of its business: a second job, one day
         let own = me.job == JOB_VAGRANT || me.job == classes::first_job(mind.class);
-        if me.dead || me.level < FIRST_JOB_LEVEL || !own {
+        if me.level < FIRST_JOB_LEVEL || !own {
             return None;
         }
         let (data, index, class) = (&*mind.shared.data, mind.index, mind.class);
