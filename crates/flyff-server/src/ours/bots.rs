@@ -1,0 +1,49 @@
+//! Ours: starts the playerbots (`ours-bots`) when `<home>/ours.toml` has `[bots] on = true` (off by default). Called
+//! once from `cli.rs` after the server started (marked `ours:`). The bots log out by themselves when the server's
+//! shutdown is asked for; the returned host only ends its threads.
+
+use crate::runtime::ServerHandle;
+use flyff_rules::names::NameLimits;
+use ours_actor::LiveHost;
+use ours_bots::body::Parts;
+use ours_bots::host::config::Config;
+use ours_bots::host::{BotHost, Stand, TARGET};
+use std::sync::Arc;
+
+/// The playerbots of this server, or `None`: switched off, and then nothing was started or written.
+pub fn start(server: &ServerHandle) -> Option<BotHost> {
+    let (cfg, warnings) = Config::read(server.home());
+    for w in warnings {
+        tracing::warn!(target: TARGET, "{w}");
+    }
+    if !cfg.on {
+        tracing::debug!(target: TARGET, "playerbots off ([bots] on = false in ours.toml)");
+        return None;
+    }
+    let host = LiveHost::new(
+        server.game_sender(),
+        server.persist(),
+        server.data(),
+        server.telemetry(),
+    );
+    // the sizes of the monsters: without them every monster is taken to be as big as a player
+    let parts = Parts::of(&host, server.derived().bounds.clone());
+    let settings = server.lobby_core().settings();
+    let limits = NameLimits {
+        min_name_letters: settings.min_name_letters,
+        max_name_letters: settings.max_name_letters,
+    };
+    match BotHost::start(
+        parts,
+        limits,
+        server.home(),
+        &cfg,
+        Arc::new(|_| Box::new(Stand)),
+    ) {
+        Ok(host) => Some(host),
+        Err(e) => {
+            tracing::warn!(target: TARGET, "playerbots not started: {e}");
+            None
+        }
+    }
+}
