@@ -6,12 +6,12 @@
 //! | Order | Behaviour | What it does |
 //! | --- | --- | --- |
 //! | 1 | [`death`] | lies there for a while, revives at the lodestar |
-//! | 2 | [`rest`] | eats when hurt, in a fight too; else stands still until the HP is back |
-//! | 3 | [`fight`] | fights the monster it chose or the one that hits it; runs from what is too strong |
+//! | 2 | [`rest`] | heals itself or eats when hurt, in a fight too; else stands still until the HP is back |
+//! | 3 | [`fight`] | fights the monster it chose or the one that hits it, with its best skill; runs from what is too strong |
 //! | 4 | [`loot`] | picks up what its own kills dropped |
 //! | 5 | [`jobs`] | changes the job (empty until #183) |
 //! | 6 | [`points`] | spends stat points |
-//! | 7 | [`skills`] | spends skill points, keeps its own buffs up (empty until #180) |
+//! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
 //! | 8 | [`gear`] | wears what is better than what it has on (empty until #182) |
 //! | 9 | [`supplies`] | goes to town, to sell and to buy (empty until #182) |
 //! | 10 | [`travel`] | goes to another continent when this one has no ground for it (empty until #184) |
@@ -38,12 +38,16 @@ pub mod skills;
 pub mod supplies;
 pub mod travel;
 
-use crate::types::{Actions, BotIndex, Brain, Class, Identity, Monster, Personality, Place, View};
+use crate::types::{
+    Action, Actions, BotIndex, Brain, Class, End, Ended, Identity, Monster, Personality, Place,
+    View,
+};
 use crate::world::grounds::{Crowd, Grounds};
 use crate::world::path::{Maps, NoRoute};
 use flyff_common::defs::attribute::{RANK_BOSS, RANK_GUARD, RANK_MIDBOSS, RANK_SUPER};
 use flyff_common::{CharacterId, ObjId};
 use flyff_data::GameData;
+use flyff_rules::data::RulesData;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
@@ -86,6 +90,8 @@ pub trait Behaviour: Send {
 pub struct Shared {
     /// The loaded game data.
     pub data: Arc<GameData>,
+    /// What the server's own rules read of it.
+    pub rules: RulesData,
     /// The maps for finding ways.
     pub maps: Maps,
     /// The hunting grounds.
@@ -118,6 +124,7 @@ impl Shared {
     /// For the brains of a server with this data.
     pub fn new(data: Arc<GameData>, maps: Maps, grounds: Grounds) -> Self {
         Self {
+            rules: RulesData::from_game_data(&data),
             data,
             maps,
             grounds,
@@ -359,6 +366,10 @@ pub struct Tally {
     pub loot_left: u32,
     /// Stat points spent.
     pub points: u32,
+    /// Skills cast: attacks, buffs and heals.
+    pub casts: u32,
+    /// Drinks for MP and FP.
+    pub drinks: u32,
     /// Grounds it chose.
     pub grounds: u32,
     /// Monsters it left because somebody else fought them.
@@ -417,6 +428,8 @@ pub struct Mind {
     /// The last tick in which it lost HP, and its HP then: something hits it.
     hurt_at: Option<u64>,
     hp: i32,
+    /// Its cooldowns, and the weapon it has taken off for a buff.
+    casts: skills::Casts,
     /// Where it came from: places at least [`CRUMB_M`] apart, the newest last.
     crumbs: Vec<Place>,
     /// Where the map last said that there is no way to a goal, and which goal.
@@ -431,6 +444,9 @@ impl Mind {
     /// Takes in what every tick shows.
     fn look(&mut self, view: &View) {
         self.looks += 1;
+        self.casts.hear(view, &self.shared.data);
+        let cast = |e: &&Ended| matches!(e.action, Action::CastSkill { .. }) && e.end == End::Done;
+        self.tally.casts += view.ended.iter().filter(cast).count() as u32;
         let (hp, here) = (view.me.hp.now, view.me.place);
         if hp < self.hp {
             self.hurt_at = Some(view.tick);
@@ -564,6 +580,7 @@ impl Hunter {
                 looks: 0,
                 hurt_at: None,
                 hp: 0,
+                casts: skills::Casts::default(),
                 crumbs: Vec::new(),
                 closed: None,
                 pocket: Vec::new(),

@@ -21,9 +21,13 @@ use flyff_common::defs::define::{EXT_AROUNDATK, EXT_SELFCHGPARAMET, WUI_NOW, WUI
 use flyff_common::defs::itemkind::{IK1_GOLD, IK2_TOOLS, IK3_ARROW, IK3_BOW, IK3_WAND, IK3_YOYO};
 use flyff_common::defs::neuz::PARTS_BULLET;
 use flyff_common::defs::text::{
-    TID_GAME_CANNOT_DO_USINGITEM, TID_GAME_EQUIPTRADE, TID_GAME_LACKMONEY, TID_GAME_LACKSPACE,
-    TID_GAME_PRIORITYITEMPER, TID_GAME_PRIORITYITEMTRO, TID_GAME_PRIORITYMOB,
-    TID_GAME_SECRETROOM_STORE_BUY, TID_GAME_TRADELIMITNPC, TID_RESKILLPOINT_ERROR,
+    TID_GAME_CANNOT_DO_USINGITEM, TID_GAME_DONOTUSEBUFF, TID_GAME_EQUIPTRADE, TID_GAME_LACKMONEY,
+    TID_GAME_LACKSPACE, TID_GAME_NEVERKILLSTOP, TID_GAME_NPCBUFF_FAILED, TID_GAME_PRIORITYITEMPER,
+    TID_GAME_PRIORITYITEMTRO, TID_GAME_PRIORITYMOB, TID_GAME_REQ_DARK, TID_GAME_REQFP,
+    TID_GAME_REQLEVEL, TID_GAME_REQMP, TID_GAME_SECRETROOM_STORE_BUY, TID_GAME_SKILLWAITTIME,
+    TID_GAME_TRADELIMITNPC, TID_GAME_WRONGITEM, TID_GAME_WRONGJOB, TID_GAME_WRONGSEX,
+    TID_GMAE_PK_NOT_AREA, TID_RESKILLPOINT_ERROR, TID_SKILL_NOTELEWEAPON, TID_TIP_NEEDSATTACKITEM,
+    TID_TIP_NEEDSKILLITEM,
 };
 use flyff_common::math::Vec3;
 use flyff_common::rt::{ReplyRx, reply::ReplyError, reply_pair};
@@ -167,7 +171,7 @@ struct Heard {
     got: bool,
     /// `PickUp`: the item is not on the ground any more, since this tick.
     gone: Option<u64>,
-    /// `UseItem`, `Equip`, `CastSkill`: the server showed a text.
+    /// `UseItem`: the server showed a text. `Equip`, `CastSkill`: one that refuses it ([`refuses`]).
     text: bool,
     /// `CastSkill`, `SitDown`, `StandUp`: the server said no, which may only mean that the bot is busy.
     no: bool,
@@ -298,6 +302,10 @@ pub(super) struct Hands {
     swings_until: u64,
     /// Until then it casts.
     casts_until: u64,
+    /// A cast was sent, and the server has not said yet whether it begins: until then at the latest.
+    cast_asked: Option<u64>,
+    /// The same for sitting down.
+    sit_asked: Option<u64>,
     window: Window,
     /// The tick of the last purchase, or of what came of it.
     bought: Option<u64>,
@@ -369,9 +377,14 @@ impl Hands {
         self.jobs.push(job);
     }
 
-    /// The bot is in the middle of a cast, and this has to wait until it is over.
+    /// The bot is in the middle of a cast, or is about to be, and this has to wait until it is over. A `StandUp` waits until
+    /// it is known whether the bot sits.
     fn held(&self, action: &Action, now: u64) -> bool {
-        now < self.casts_until
+        let asked = |until: Option<u64>| until.is_some_and(|t| now < t);
+        if *action == Action::StandUp && asked(self.sit_asked) {
+            return true;
+        }
+        (now < self.casts_until || asked(self.cast_asked))
             && (matches!(action, Action::Equip { .. })
                 || action.is_exclusive() && !matches!(action, Action::Teleport(_)))
     }
@@ -427,7 +440,9 @@ impl Hands {
                 if me.dead {
                     Some(End::Refused)
                 } else {
-                    (!me.sitting).then_some(End::Done)
+                    // it may be about to sit
+                    let asked = self.sit_asked.is_some_and(|t| eyes.view.tick < t);
+                    (!me.sitting && !asked).then_some(End::Done)
                 }
             }
             Action::Equip { storage_id, part } => match eyes.held(storage_id) {
@@ -641,6 +656,11 @@ impl Hands {
             ) {
                 self.swings_until = now + SWING_TICKS;
             }
+            match job.action {
+                Action::CastSkill { .. } => self.cast_asked = Some(now + ANSWER_TICKS),
+                Action::SitDown => self.sit_asked = Some(now + ANSWER_TICKS),
+                _ => {}
+            }
         }
     }
 
@@ -771,17 +791,26 @@ impl Hands {
                 Note::Moved => {
                     self.stop = self.heading.is_some();
                     self.casts_until = 0;
+                    self.cast_asked = None;
                 }
-                Note::Died(id) if id == eyes.view.me.id.0 => self.casts_until = 0,
+                Note::Died(id) if id == eyes.view.me.id.0 => {
+                    self.casts_until = 0;
+                    self.cast_asked = None;
+                    self.sit_asked = None;
+                }
+                Note::NoCast => self.cast_asked = None,
+                Note::Motion(0) => self.sit_asked = None,
                 // the server has ended the walk
                 Note::Cast(until) => {
                     self.heading = None;
                     self.stop = false;
                     self.casts_until = until;
+                    self.cast_asked = None;
                 }
                 Note::Motion(OBJMSG_SITDOWN) => {
                     self.heading = None;
                     self.stop = false;
+                    self.sit_asked = None;
                 }
                 Note::Hit(_) | Note::Shot(_) => self.swings_until = now + SWING_ON,
                 Note::Shop(id) if self.window == Window::Asked(ObjId(id)) => {
@@ -1028,13 +1057,41 @@ fn hear(job: &mut Job, note: Note, now: u64, data: &GameData, me: ObjId) {
             Note::Text(TID_GAME_LACKSPACE | TID_GAME_PRIORITYITEMPER | TID_GAME_PRIORITYITEMTRO),
         ) => h.refused = true,
         (Action::UseItem { storage_id }, Note::Used(id)) if *storage_id == id => h.done = true,
-        (
-            Action::UseItem { .. } | Action::Equip { .. } | Action::CastSkill { .. },
-            Note::Text(_),
-        ) => h.text |= sent,
+        (Action::UseItem { .. }, Note::Text(_)) => h.text |= sent,
+        (Action::Equip { .. } | Action::CastSkill { .. }, Note::Text(tid)) => {
+            h.text |= sent && refuses(&job.action, tid);
+        }
         (Action::Revive, Note::Revived) => h.revived = Some(now),
         (Action::Revive, Note::Moved) if h.revived.is_some() => h.done = true,
         _ => {}
+    }
+}
+
+/// The text `tid` is one the server refuses `action` with, a cast (`pre_checks`) or an `Equip` (`is_equip_able`). Any other
+/// has nothing to do with it: what is told in the middle of a swing can be about the swing, or about the loot.
+fn refuses(action: &Action, tid: u32) -> bool {
+    match action {
+        Action::CastSkill { .. } => matches!(
+            tid,
+            TID_GAME_DONOTUSEBUFF
+                | TID_GAME_NEVERKILLSTOP
+                | TID_GAME_NPCBUFF_FAILED
+                | TID_GAME_PRIORITYMOB
+                | TID_GAME_REQ_DARK
+                | TID_GAME_REQFP
+                | TID_GAME_REQMP
+                | TID_GAME_SKILLWAITTIME
+                | TID_GAME_WRONGITEM
+                | TID_GMAE_PK_NOT_AREA
+                | TID_SKILL_NOTELEWEAPON
+                | TID_TIP_NEEDSATTACKITEM
+                | TID_TIP_NEEDSKILLITEM
+        ),
+        Action::Equip { .. } => matches!(
+            tid,
+            TID_GAME_LACKSPACE | TID_GAME_REQLEVEL | TID_GAME_WRONGJOB | TID_GAME_WRONGSEX
+        ),
+        _ => false,
     }
 }
 
@@ -1110,9 +1167,9 @@ fn over(job: &Job, eyes: &Eyes) -> Option<End> {
                 return (now >= until).then_some(End::Done);
             }
         }
-        // a hit does it too
+        // a hit does it too. Not sent: it still waits to hear whether the bot sits
         Action::StandUp => {
-            if !me.sitting {
+            if !me.sitting && job.sent.is_some() {
                 return Some(End::Done);
             }
         }
@@ -1209,6 +1266,7 @@ mod tests {
     use super::*;
     use flyff_common::WorldId;
     use flyff_common::rt::Reply;
+    use flyff_data::props::item::ItemProp;
     use flyff_proto::pb::server_msg::Msg;
     use std::sync::Arc;
 
@@ -1226,7 +1284,27 @@ mod tests {
     impl Rig {
         /// It stands at (100, 100) with skill 1 and skill 2 at level 0.
         fn new() -> Self {
-            let skill = |skill_id| pb::Skill { skill_id, level: 0 };
+            Self::of(GameData::default(), 0)
+        }
+
+        /// The same with skill 1 learned: a buff for itself.
+        fn caster() -> Self {
+            let mut data = GameData::default();
+            let buff = ItemProp {
+                id: 1,
+                evildoing: 1,
+                exe_target: EXT_SELFCHGPARAMET,
+                ..Default::default()
+            };
+            let _ = data.skills.insert(1, buff);
+            Self::of(data, 1)
+        }
+
+        fn of(data: GameData, level: u32) -> Self {
+            let skill = |skill_id| pb::Skill {
+                skill_id,
+                level: if skill_id == 1 { level } else { 0 },
+            };
             let spawn = pb::SpawnSelf {
                 obj: Some(pb::ObjCommon {
                     pos: Some(vec3(Vec3::new(100.0, 0.0, 100.0))),
@@ -1245,7 +1323,7 @@ mod tests {
                 ..Default::default()
             };
             let none = (None, None);
-            let eyes = Eyes::new(Arc::default(), none, WorldId(1), 1, ME, &spawn).unwrap();
+            let eyes = Eyes::new(Arc::new(data), none, WorldId(1), 1, ME, &spawn).unwrap();
             let (game, inbox) = flume::unbounded();
             Self {
                 eyes,
@@ -1406,6 +1484,141 @@ mod tests {
         assert_eq!(ended, only(Action::SitDown, End::Done));
     }
     const MELEE_FRAMES: u64 = 136;
+
+    fn cast_begins() -> Msg {
+        Msg::UseSkillNtf(pb::UseSkillNtf {
+            skill_id: 1,
+            casting_time: 1,
+            server_frame: 8,
+            ani_speed: 1.0,
+            ..Default::default()
+        })
+    }
+
+    /// Asked for after a cast that the server has not announced yet: sent now, the cast would swallow it.
+    #[test]
+    fn what_comes_after_an_unanswered_cast_waits_too() {
+        let cast = Action::CastSkill {
+            skill: 1,
+            target: ObjId(ME),
+        };
+        let asked = |rig: &mut Rig| {
+            assert_eq!(rig.take(cast), []);
+            let sent = rig.sent();
+            assert!(matches!(sent[..], [ClientMsg::UseSkillReq(_)]), "{sent:?}");
+            assert_eq!(rig.take(Action::SitDown), [End::Replaced]);
+            assert_eq!(rig.motions(), [0; 0], "sent before the answer");
+        };
+        // it begins
+        let mut rig = Rig::caster();
+        asked(&mut rig);
+        assert_eq!(rig.tick(vec![cast_begins()]), []);
+        assert_eq!(rig.motions(), [0; 0], "sent into the cast");
+        while rig.eyes.view.tick < rig.hands.casts_until {
+            assert_eq!(rig.motions(), [0; 0], "tick {}", rig.eyes.view.tick);
+            assert_eq!(rig.tick(vec![]), []);
+        }
+        assert_eq!(rig.motions(), [OBJMSG_SITDOWN], "lost");
+        // it does not
+        let mut rig = Rig::caster();
+        asked(&mut rig);
+        rig.tick(vec![Msg::ClearUseSkill(pb::ClearUseSkill {})]);
+        assert_eq!(rig.motions(), [OBJMSG_SITDOWN], "not sent after the no");
+        // nobody says
+        let mut rig = Rig::caster();
+        asked(&mut rig);
+        for _ in 0..ANSWER_TICKS {
+            rig.tick(vec![]);
+        }
+        assert_eq!(rig.motions(), [OBJMSG_SITDOWN], "it waits for good");
+    }
+
+    /// Up again before the server has said that the bot sits.
+    #[test]
+    fn a_stand_up_right_after_a_sit_down_makes_it_stand() {
+        let mut rig = Rig::new();
+        rig.take(Action::SitDown);
+        assert_eq!(rig.take(Action::StandUp), [End::Replaced]);
+        assert_eq!(rig.motions(), [OBJMSG_SITDOWN]);
+        assert_eq!(rig.tick(vec![]), [], "over before the answer");
+        assert_eq!(rig.tick(vec![motion(OBJMSG_SITDOWN)]), []);
+        assert_eq!(rig.motions(), [OBJMSG_STANDUP], "it stays seated");
+        rig.tick(vec![motion(OBJMSG_STANDUP)]);
+        assert_eq!(rig.wait().1, only(Action::StandUp, End::Done));
+        // refused, so it stands already
+        let mut rig = Rig::new();
+        rig.take(Action::SitDown);
+        rig.take(Action::StandUp);
+        let ended = rig.tick(vec![motion(0)]);
+        assert_eq!(ended, only(Action::StandUp, End::Done));
+    }
+
+    /// In the middle of a swing the server says no to a cast without a reason. A text about something else is none.
+    #[test]
+    fn only_a_text_about_it_is_a_refusal() {
+        let cast = Action::CastSkill {
+            skill: 1,
+            target: ObjId(ME),
+        };
+        let equip = Action::Equip {
+            storage_id: 3,
+            part: 10,
+        };
+        for (tid, no) in [
+            (TID_GAME_PRIORITYITEMPER, false),
+            (TID_GAME_LACKSPACE, false),
+            (TID_GAME_REQMP, true),
+            (TID_GAME_SKILLWAITTIME, true),
+        ] {
+            assert_eq!(refuses(&cast, tid), no, "a cast, {tid}");
+        }
+        for (tid, no) in [
+            (TID_GAME_PRIORITYITEMPER, false),
+            (TID_GAME_REQMP, false),
+            (TID_GAME_LACKSPACE, true),
+            (TID_GAME_REQLEVEL, true),
+        ] {
+            assert_eq!(refuses(&equip, tid), no, "an equip, {tid}");
+        }
+        // and what comes of it while a swing is still on: asked again, or over
+        let hands = Hands {
+            swings_until: 20,
+            ..Hands::default()
+        };
+        for (tid, no) in [(TID_GAME_PRIORITYITEMPER, false), (TID_GAME_REQMP, true)] {
+            let mut job = sent_job(cast, 10);
+            for note in [Note::Text(tid), Note::NoCast] {
+                hear(&mut job, note, 11, &GameData::default(), ObjId(ME));
+            }
+            hands.again(&mut job, 11);
+            assert_eq!((job.heard.refused, job.sent.is_none()), (no, !no), "{tid}");
+        }
+        let mut job = sent_job(equip, 10);
+        hear(
+            &mut job,
+            Note::Text(TID_GAME_PRIORITYITEMPER),
+            11,
+            &GameData::default(),
+            ObjId(ME),
+        );
+        hands.again(&mut job, 10 + AGAIN_TICKS);
+        assert!(job.sent.is_none(), "the equip is not asked again");
+    }
+
+    fn sent_job(action: Action, now: u64) -> Job {
+        Job {
+            action,
+            kind: None,
+            sent: Some(now),
+            until: now + 45,
+            heard: Heard::default(),
+            stats: Stats::default(),
+            line: None,
+            ran: None,
+            swing: OBJMSG_ATK1,
+            left: 0,
+        }
+    }
 
     #[test]
     fn a_sitting_bot_moves_only_after_it_stood_up_or_was_hit() {

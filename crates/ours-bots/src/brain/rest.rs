@@ -1,8 +1,10 @@
-//! Behaviour: rest and eat (#163).
+//! Behaviour: rest, eat, and heal with a skill (#163, #180).
 //!
+//! Who has a heal casts it before it eats.
 //! In a fight it eats and fights on. Out of one it eats only while it has plenty, and else stands still: standing, the
 //! server gives HP back every 3 seconds (sitting is faster, but the body has no action for it).
 
+use super::skills::{casting, heal};
 use super::{Behaviour, Mind, SECOND};
 use crate::types::{Action, Actions, BagItem, View};
 use flyff_common::defs::itemkind::{IK2_FOOD, IK2_POTION};
@@ -89,7 +91,9 @@ impl Rest {
     fn count_meals(&mut self, view: &View, mind: &mut Mind) {
         use crate::types::End;
         for e in &view.ended {
-            if matches!(e.action, Action::UseItem { .. }) {
+            if let Action::UseItem { storage_id } = e.action
+                && !mind.casts.is_drink(storage_id)
+            {
                 if e.end == End::Done {
                     mind.tally.meals += 1;
                 } else {
@@ -110,21 +114,27 @@ impl Behaviour for Rest {
         let (now, hp) = (view.tick, view.me.hp);
         let share = hp.now as f32 / hp.max.max(1) as f32;
         // its own target counts once it was hit; before that it can still turn away and rest
-        let fights =
-            mind.target.is_some_and(|t| t.hit) || super::fight::attacker(view, mind).is_some();
+        let fights = mind.target.is_some_and(|t| t.hit)
+            || super::fight::struck(view, mind)
+            || super::fight::attacker(view, mind).is_some();
         if fights {
             self.since = None;
-            if share < mind.habits.eat_below {
-                return self.meal(view, mind, 0);
+            if share < mind.habits.eat_below && !casting(view) {
+                return heal(view, mind, true).or_else(|| self.meal(view, mind, 0));
             }
             return None;
         }
         // hit by a monster it has left, or from further away: no fight of its own, but no time to save food either
         if share < mind.habits.eat_below
+            && !casting(view)
             && mind.is_hurt(now)
             && let Some(eat) = self.meal(view, mind, 0)
         {
             return Some(eat);
+        }
+        // the end of a cast is awaited by the behaviour that comes next
+        if casting(view) && self.since.is_none() {
+            return None;
         }
         match self.since {
             None if share >= mind.habits.rest_below || now < self.not_before => return None,
@@ -133,6 +143,8 @@ impl Behaviour for Rest {
             None => {
                 self.since = Some(now);
                 mind.tally.rests += 1;
+                // the next monster is a new thing to react to
+                mind.in_flow = false;
                 mind.drop_target();
             }
             Some(since) if share >= mind.habits.rest_until => {
@@ -147,6 +159,11 @@ impl Behaviour for Rest {
             }
             Some(_) => {}
         }
-        Some(self.meal(view, mind, KEEP).unwrap_or_default())
+        let heals = heal(view, mind, false);
+        Some(
+            heals
+                .or_else(|| self.meal(view, mind, KEEP))
+                .unwrap_or_default(),
+        )
     }
 }
