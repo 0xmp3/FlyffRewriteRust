@@ -1,10 +1,11 @@
 //! A character that leaves in the middle of a melee swing can walk and fight after the next login (B175).
 //!
-//! The save keeps the action state (`characters.act_state`), a swing under way included. Retail saves and loads it too
-//! (`_Database/DbManagerSave.cpp:52`, `DbManagerFun.cpp:1066`), but there the login also loads the saved motion
-//! (`WORLDSERVER/DPDatabaseClient.cpp:722`, `InitMotion`), and a swing ends at the last frame of its motion
-//! (`_AIInterface/ActionMoverState.cpp:809`). Here no motion runs after a login, so the swing never ended, and a
-//! character in a swing takes no walk and no other swing. The login now drops it.
+//! The save keeps the action state (`characters.act_state`), a swing under way included. No motion runs after a login, so
+//! the swing never ended, and a character in a swing takes no walk and no other swing. The login now drops it.
+//!
+//! Retail saves and loads the state too (`_Database/DbManagerSave.cpp:52`, `DbManagerFun.cpp:1066`), but its login then
+//! clears it: `CDPDatabaseClient::OnJoin` calls `ClearState` (`WORLDSERVER/DPDatabaseClient.cpp:855`), which resets every
+//! action state (`_AIInterface/Action.cpp:147`), not only a swing.
 //!
 //! The leave is the actor's immediate one, as after a kick. Not covered: the browser client, a server crash, the second to
 //! fourth swing of a combo, the other action states (a saved shot, spell or resurrection still holds a character).

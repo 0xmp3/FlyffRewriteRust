@@ -368,7 +368,8 @@ pub fn player_parts(load: &CharacterLoad, gd: &GameData) -> (ObjCore, SimMover) 
     sim.act.flags = StateFlags(row.act_state_flags);
     sim.motion.id = row.motion;
     // ours: a melee swing that was saved is over. Its motion does not run after a login, so nothing would end it, and a
-    // mover in a swing takes no walk and no attack (retail loads the motion too, `InitMotion`, and the swing plays out)
+    // mover in a swing takes no walk and no attack. (Retail's login clears the action state: `CDPDatabaseClient::OnJoin`,
+    // `ClearState`. Here only the swing is.)
     if (OBJSTA_ATK1..=OBJSTA_ATK4).contains(&(row.act_state & OBJSTA_ATK_ALL)) {
         sim.act.state = ObjState(row.act_state & !OBJSTA_ATK_ALL);
     }
