@@ -1456,6 +1456,24 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
                 }
             });
         }
+        // ours: closing the console window is a Ctrl+C without the countdown. Windows ends the process 5 s after the
+        // event; until then tokio's handler keeps it alive (it never returns)
+        #[cfg(windows)]
+        if opts.handle_signals {
+            let coord = coordinator.clone();
+            runtime.spawn(async move {
+                match tokio::signal::windows::ctrl_close() {
+                    Ok(mut close) => {
+                        if close.recv().await.is_some() {
+                            coord.request(Some(0), None, ShutdownTrigger::Signal(2));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "closing the window will not save");
+                    }
+                }
+            });
+        }
     }
     let console_handle = if opts.console && console::enabled(&cfg.admin) {
         console::spawn(ConsoleCtx {
