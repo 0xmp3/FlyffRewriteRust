@@ -13,11 +13,29 @@ pub mod store;
 use crate::types::{BotIndex, Identity, Place};
 use accounts::{Found, Trouble};
 use flyff_common::{AccountId, CharacterId, WorldId};
+use flyff_db::ops::{AtomicBatch, AtomicKind, DbOp};
+use flyff_game::persist::new_character::MADRIGAL_BEGIN;
 use flyff_rules::names::NameLimits;
 use levels::Start;
 use ours_actor::Host;
 use std::path::Path;
 use store::{Record, Store};
+
+/// Where a new bot is at its first login, until it has its start: a corner of Madrigal in the open sea, 10 km from every
+/// monster and region. Where it belongs everybody near would see it grow from level 1 to its own.
+pub const NURSERY: Place = Place {
+    world: WorldId(1),
+    x: 14_950.0,
+    z: 14_950.0,
+};
+
+/// This near to a place is there, metres (the nursery, and a new bot's own place after the journey from it).
+pub const THERE_M: f32 = 30.0;
+
+/// `a` and `b` are the same place, give or take [`THERE_M`].
+pub fn same_place(a: Place, b: Place) -> bool {
+    a.distance(b).is_some_and(|d| d <= THERE_M)
+}
 
 /// One bot of the roster.
 #[derive(Clone, Debug, PartialEq)]
@@ -32,7 +50,8 @@ pub struct Bot {
     pub start: Start,
     /// It has not been given [`Bot::start`] yet.
     pub new: bool,
-    /// Where it was last; of a new bot: where new characters begin.
+    /// Where it was last; of a new bot: where new characters begin, and where it goes once it has its start. Until then
+    /// its character is in the [`NURSERY`].
     pub place: Place,
     /// Its level then.
     pub level: u32,
@@ -146,17 +165,25 @@ fn known(
     let start = Start::of(&host.data(), index, entry.sex);
     let level = u32::from(entry.level);
     let [x, _, z] = entry.pos;
+    let at = Place {
+        world: WorldId(entry.world_id),
+        x,
+        z,
+    };
+    let hidden = same_place(at, NURSERY);
+    let [x, _, z] = MADRIGAL_BEGIN;
+    let begin = Place { x, z, ..NURSERY };
     let saved = Record {
         character: entry.id,
-        place: Place {
-            world: WorldId(entry.world_id),
-            x,
-            z,
-        },
+        // the file is lost, and the nursery is no place to be
+        place: if hidden { begin } else { at },
         level,
         new: untouched,
     };
     let last = remembered.unwrap_or(saved);
+    if last.new && !hidden {
+        hide(host, entry.id);
+    }
     Ok(Bot {
         identity: Identity {
             index,
@@ -171,6 +198,22 @@ fn known(
         place: last.place,
         level: last.level,
     })
+}
+
+/// Puts a new bot's character into the [`NURSERY`]. It is offline: the roster is made before any bot logs in. A bot that
+/// stays where it is gets its start all the same, before everybody's eyes.
+fn hide(host: &dyn Host, character: CharacterId) {
+    let put = host.persist().call_blocking(AtomicBatch::of_ops(
+        AtomicKind::Other("ours.bots"),
+        vec![DbOp::SetCharacterPosition {
+            character_id: character,
+            world_id: NURSERY.world.0,
+            pos: [NURSERY.x, 0.0, NURSERY.z],
+        }],
+    ));
+    if let Err(e) = put {
+        tracing::warn!(target: "ours::bots", "new bot {character} is not hidden: {e}");
+    }
 }
 
 fn record(bot: &Bot) -> Record {

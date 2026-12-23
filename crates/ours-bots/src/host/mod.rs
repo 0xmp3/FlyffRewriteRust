@@ -18,6 +18,7 @@
 //!
 //! **The start of a new bot** counts as given only when the database has it. The server saves a character every 90
 //! seconds; what a bot wears before that is lost when the server is killed, and the bots' file must not say otherwise.
+//! It is given out of everybody's sight, in the [`NURSERY`]; then the bot goes to where it belongs.
 
 pub mod config;
 pub mod gate;
@@ -25,7 +26,7 @@ pub mod run;
 
 use crate::body::{Body, Out, Parts, Stage};
 use crate::roster::levels::Start;
-use crate::roster::{Bot, Roster};
+use crate::roster::{Bot, NURSERY, Roster, same_place};
 use crate::types::{Action, Actions, Brain, Me, Place, View};
 use config::Config;
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
@@ -296,7 +297,10 @@ impl Cell {
         let actions = if self.given {
             Actions::none()
         } else if self.bot.new {
-            match player.gift.next(&self.bot.start, &view.me, view.tick) {
+            match player
+                .gift
+                .next(&self.bot.start, self.bot.place, &view.me, view.tick)
+            {
                 // the director sees to the rest, and then the bot is not new any more
                 Next::Done => {
                     let save = format!("/save {}", self.bot.identity.name);
@@ -376,7 +380,7 @@ fn threads(bots: usize) -> usize {
 
 // ---- the start of a new bot ----
 
-/// Gives a new bot its level and its gear, one thing after the other: each is asked for once and has to show in the
+/// Gives a new bot its level and its gear, and takes it out of the nursery, one thing after the other: each is asked for once and has to show in the
 /// bot's own view before the next. What is there already is not given again: the start may have been cut short before.
 #[derive(Default)]
 struct Gift {
@@ -393,6 +397,8 @@ enum Want {
     Item(u32),
     /// To wear it.
     Worn(u32),
+    /// To be where it belongs.
+    Home,
 }
 
 #[derive(Debug, PartialEq)]
@@ -407,12 +413,12 @@ enum Next {
 }
 
 impl Gift {
-    /// The first thing that is missing.
+    /// The first thing that is missing. The journey home comes last: whoever is there sees the bot as it is to be.
     fn missing(start: &Start, me: &Me) -> Option<Want> {
         if me.level < start.level {
             return Some(Want::Level(start.level));
         }
-        start.gear.iter().find_map(|&item| {
+        let gear = start.gear.iter().find_map(|&item| {
             let mut held = me.bag.iter().filter(|b| b.item == item);
             if held.clone().any(|b| b.worn) {
                 None
@@ -421,10 +427,11 @@ impl Gift {
             } else {
                 Some(Want::Item(item))
             }
-        })
+        });
+        gear.or_else(|| same_place(me.place, NURSERY).then_some(Want::Home))
     }
 
-    fn next(&mut self, start: &Start, me: &Me, now: u64) -> Next {
+    fn next(&mut self, start: &Start, home: Place, me: &Me, now: u64) -> Next {
         if let Some(why) = self.refused.take() {
             return Next::Failed(why);
         }
@@ -450,6 +457,11 @@ impl Gift {
                 }),
                 None => Next::Wait,
             },
+            // (the line takes whole metres)
+            Want::Home => Next::Line(format!(
+                "/teleport {} {:.0} {:.0}",
+                home.world.0, home.x, home.z
+            )),
         }
     }
 
@@ -541,7 +553,10 @@ impl Saving {
                     .read(move |c| queries::character_list(c, account))
                     .await?;
                 Ok(list.iter().any(|e| {
+                    let [x, _, z] = e.pos;
+                    let world = WorldId(e.world_id);
                     e.id == character
+                        && !same_place(Place { world, x, z }, NURSERY)
                         && u32::from(e.level) >= start.level
                         && start.gear.iter().all(|i| e.equipment_preview.contains(i))
                 }))
@@ -819,7 +834,9 @@ impl Director {
     fn look(&self, players: &[Place], crew: &Crew, desks: &mut [Desk], now: u64) {
         for (cell, desk) in crew.cells.iter().zip(desks) {
             let mut cell = cell.lock();
-            let place = cell.seen.map_or(cell.bot.place, |(place, _)| place);
+            // a new bot is where it will be: the nursery is nowhere near anybody
+            let seen = cell.seen.filter(|_| !cell.bot.new);
+            let place = seen.map_or(cell.bot.place, |(place, _)| place);
             if !desk.gate.look(self.rules, place, players, now)
                 && let Some(p) = &mut cell.player
             {
@@ -1021,15 +1038,17 @@ mod tests {
         assert_eq!([1, 20, 25, 26, 100, 1000].map(threads), [1, 1, 1, 2, 4, 4]);
     }
 
+    const HOME: Place = Place {
+        x: 6971.98,
+        z: 3336.88,
+        ..NURSERY
+    };
+
     fn me(level: u32, bag: &[(u32, bool)]) -> Me {
         let gauge = Gauge::default();
         Me {
             id: ObjId(1),
-            place: Place {
-                world: WorldId(1),
-                x: 0.0,
-                z: 0.0,
-            },
+            place: NURSERY,
             y: 0.0,
             dead: false,
             hp: gauge,
@@ -1078,14 +1097,31 @@ mod tests {
             // a second one in the bag does no harm
             (74, 6, &[(21, false), (21, true)], line("/ci 22 1")),
             (75, 6, &[(21, true), (22, false)], wear(41)),
-            (76, 6, &[(21, true), (22, true)], Next::Done),
+            // only now to where others are
+            (
+                76,
+                6,
+                &[(21, true), (22, true)],
+                line("/teleport 1 6972 3337"),
+            ),
+            (77, 6, &[(21, true), (22, true)], Next::Wait),
         ] {
-            assert_eq!(gift.next(&start, &me(level, bag), now), next, "tick {now}");
+            let next_is = gift.next(&start, HOME, &me(level, bag), now);
+            assert_eq!(next_is, next, "tick {now}");
         }
+        let there = Me {
+            place: HOME,
+            ..me(6, &[(21, true), (22, true)])
+        };
+        assert_eq!(gift.next(&start, HOME, &there, 78), Next::Done);
         // cut short and begun again: what is there is not given twice
-        let next = Gift::default().next(&start, &me(6, &[(22, false), (21, true)]), 5);
+        let next = Gift::default().next(&start, HOME, &me(6, &[(22, false), (21, true)]), 5);
         assert_eq!(next, wear(40));
-        let next = Gift::default().next(&start, &me(9, &[(22, true), (21, true)]), 5);
+        let there = Me {
+            place: HOME,
+            ..me(9, &[(22, true), (21, true)])
+        };
+        let next = Gift::default().next(&start, HOME, &there, 5);
         assert_eq!(next, Next::Done);
     }
 
@@ -1094,20 +1130,20 @@ mod tests {
         let failed = |n: Next| matches!(n, Next::Failed(_));
         // no answer shows
         let mut gift = Gift::default();
-        gift.next(&start(), &me(1, &[]), 10);
-        assert!(!failed(gift.next(&start(), &me(1, &[]), 70)));
-        assert!(failed(gift.next(&start(), &me(1, &[]), 71)));
+        gift.next(&start(), HOME, &me(1, &[]), 10);
+        assert!(!failed(gift.next(&start(), HOME, &me(1, &[]), 70)));
+        assert!(failed(gift.next(&start(), HOME, &me(1, &[]), 71)));
         // the line answers that it did not run
         let mut gift = Gift::default();
-        gift.next(&start(), &me(1, &[]), 10);
+        gift.next(&start(), HOME, &me(1, &[]), 10);
         gift.answered(Ok(vec![]));
-        assert_eq!(gift.next(&start(), &me(1, &[]), 11), Next::Wait);
+        assert_eq!(gift.next(&start(), HOME, &me(1, &[]), 11), Next::Wait);
         gift.answered(Err("no such line".to_owned()));
-        assert!(failed(gift.next(&start(), &me(1, &[]), 12)));
+        assert!(failed(gift.next(&start(), HOME, &me(1, &[]), 12)));
         // it could not be sent: at once again
         let mut gift = Gift::default();
-        let first = gift.next(&start(), &me(1, &[]), 10);
+        let first = gift.next(&start(), HOME, &me(1, &[]), 10);
         gift.again();
-        assert_eq!(gift.next(&start(), &me(1, &[]), 11), first);
+        assert_eq!(gift.next(&start(), HOME, &me(1, &[]), 11), first);
     }
 }

@@ -376,6 +376,22 @@ fn bots_come_with_a_player_and_go_after_them() {
     // a player where they live
     let mut player = Actor::spawn(&s, "Realplayer").unwrap();
     let begin = online(&s)[0].pos;
+    // whoever comes into the player's sight is what it is to be already: no level-up, no change of clothes
+    let mut in_sight = HashSet::new();
+    until(&s, LONG, "all five in sight", || {
+        for e in online(&s) {
+            let index = file(s.home())
+                .iter()
+                .position(|k| k.character == e.character_id);
+            if let Some(i) = index
+                && (e.pos[0] - begin[0]).hypot(e.pos[2] - begin[2]) < 2000.0
+                && in_sight.insert(i)
+            {
+                has_its_start(&s, u32::try_from(i).unwrap(), e.character_id);
+            }
+        }
+        in_sight.len() == 5
+    });
     let ids = all_in(&s, 5);
     let everybody = online(&s);
     assert_eq!(everybody.len(), 6);
