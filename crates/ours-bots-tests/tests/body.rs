@@ -1865,3 +1865,44 @@ fn the_server_gives_items_a_job_and_a_place() {
     let end = run(&server, &mut body, Action::Teleport(nowhere));
     assert_eq!(end, End::Refused);
 }
+
+/// Players are told of a bot's buff as of a player's: the one near by at the cast, one who comes later at first sight.
+#[test]
+fn players_are_told_of_its_buffs() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodybuffs");
+    let mut near = Actor::spawn(&server, "Bodynear").unwrap();
+    let mut body = joined(&server, who);
+    line(&server, &mut body, "/lv mercenary 60").unwrap();
+    line(&server, &mut body, "/skilllevelAll").unwrap();
+    let data = server.handle().data();
+    let skill = data.defines.get("SI_MER_SUP_BLAZINGSWORD").unwrap();
+    let skill = skill.cast_unsigned();
+    let target = view(&body).me.id;
+    near.drain().unwrap();
+    let mark = near.log.len();
+    let cast = Action::CastSkill { skill, target };
+    assert_eq!(run(&server, &mut body, cast), End::Done);
+    near.drain().unwrap();
+    let kind = u32::from(flyff_game::buff::BuffKind::Skill.as_u8());
+    assert!(
+        near.log[mark..]
+            .iter()
+            .any(|e| matches!(&e.msg, Msg::SetSkillState(s)
+            if s.target == target.0 && s.buff_type == kind && s.buff_id == skill)),
+        "the player near by was not told"
+    );
+    let mut late = Actor::spawn(&server, "Bodylate").unwrap();
+    late.wait_ticks(5).unwrap();
+    let sight = late.log.iter().find_map(|e| match &e.msg {
+        Msg::SpawnPlayer(s) if e.obj_id == target.0 => Some(s.buffs.clone()),
+        _ => None,
+    });
+    let sight = sight.expect("the bot never came into view");
+    assert!(
+        sight
+            .iter()
+            .any(|b| b.r#type == kind && b.id == skill && b.remain_ms > 0),
+        "{sight:?}"
+    );
+}
