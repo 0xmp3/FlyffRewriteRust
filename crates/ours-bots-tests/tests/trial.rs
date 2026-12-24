@@ -953,17 +953,19 @@ fn every_class_and_level(homes: bool, kills: u32, pause: u64) {
     });
 }
 
+/// The longest time without a kill: who dies far out revives in town and walks back for three minutes or so.
 #[test]
 #[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_of_every_class_and_level() {
-    every_class_and_level(true, 3, 4 * MINUTE);
+    every_class_and_level(true, 3, 6 * MINUTE);
 }
 
 /// All of them begin in Flaris, so those above level 20 or so have to travel first: more journeys than in hours of play.
+/// (From where the Blinkwing lands in Darkon some walk for seven minutes.)
 #[test]
 #[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_travel_from_flaris() {
-    every_class_and_level(false, 1, 8 * MINUTE);
+    every_class_and_level(false, 1, 10 * MINUTE);
 }
 
 /// The same with fewer bots, for less long.
