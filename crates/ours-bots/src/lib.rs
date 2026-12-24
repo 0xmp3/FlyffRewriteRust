@@ -14,8 +14,9 @@
 //! at most a few actions, the body sends them. **Nothing blocks and nothing is async:** hundreds of bots share a few
 //! threads, so whatever takes time is a state that is looked at again next tick.
 //!
-//! The server depends on this crate, so this crate must not depend on `flyff-server` outside of tests (as in
-//! `ours-actor`): the server hands over the parts a bot needs.
+//! The server depends on this crate, so this crate must not depend on `flyff-server`: the server hands over the parts a
+//! bot needs. Not for its tests either: those on a running server are the crate `ours-bots-tests`, and the unit tests in
+//! these files build without the server, in seconds (#200).
 
 pub mod body;
 pub mod brain;

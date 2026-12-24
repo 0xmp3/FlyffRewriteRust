@@ -19,7 +19,7 @@
 //! number of ticks as on a server that keeps its time. The server's wall clock moves by one tick per tick.
 //!
 //! ```text
-//! cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only --no-capture -E 'test(=trial::twenty_bots_for_thirty_minutes)'
+//! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(=trial::twenty_bots_for_thirty_minutes)'
 //! ```
 //!
 //! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes.

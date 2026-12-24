@@ -1767,7 +1767,7 @@ fn the_estimate_is_the_damage_really_done() {
 }
 
 /// By hand: 8 minutes of game time with and without attack skills. (Without: the brain is shown none of them.)
-/// `cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only -E 'test(/^skills::with_and/)' --no-capture`
+/// `cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only -E 'test(/^skills::with_and/)' --no-capture`
 fn with_and_without(class: Class) {
     for skills_on in [true, false] {
         let Some(server) = start() else { return };

@@ -1,8 +1,8 @@
-//! ours-bots' integration tests, ONE binary (`all`, issue #34): every file in `tests/` is a module of it, so cargo
+//! ours-bots' tests on a running server, ONE binary (`all`, issue #34): every file in `tests/` is a module of it, so cargo
 //! links the server once instead of once per file. The files share `common/` (`start()`: a VS19 test server).
 //!
-//! One file's tests: `cargo nextest run --cargo-profile fasttest -p ours-bots -E 'test(/^<file>::/)'`;
-//! `tools/ci/data_tests.py -p ours-bots -t <file>` does the same.
+//! One file's tests: `cargo nextest run --cargo-profile fasttest -p ours-bots-tests -E 'test(/^<file>::/)'`;
+//! `tools/ci/data_tests.py -p ours-bots-tests -t <file>` does the same.
 //! A new test file: add its `mod` line here (`autotests = false` in Cargo.toml: cargo no longer finds it alone).
 
 mod common;

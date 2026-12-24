@@ -1,0 +1,36 @@
+[package]
+name = "ours-bots-tests"
+description = "Ours: the playerbots' tests on a running server, apart from ours-bots so that its unit tests build without the server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+# one test binary for all of tests/ (tests/main.rs, issue #34)
+autotests = false
+
+[lints]
+workspace = true
+
+# Tests only: no library. What needs no server is tested in ours-bots itself (`mod tests` in its files, #200).
+[dev-dependencies]
+flume = { workspace = true }
+flyff-common = { workspace = true }
+flyff-data = { workspace = true }
+flyff-db = { workspace = true }
+flyff-game = { workspace = true }
+flyff-proto = { workspace = true }
+flyff-rules = { workspace = true }
+flyff-server = { path = "../flyff-server" }
+flyff-sim = { workspace = true }
+ours-actor = { path = "../ours-actor" }
+ours-bots = { path = "../ours-bots" }
+ours-testkit = { path = "../ours-testkit" }
+parking_lot = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+toml = { workspace = true }
+
+[[test]]
+name = "all"
+path = "tests/main.rs"
