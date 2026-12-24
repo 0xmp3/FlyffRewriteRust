@@ -133,6 +133,9 @@ ours-bots-tests::all grounds::up_to_119_2 8
 ours-bots-tests::all grounds::up_to_119_3 8
 ours-bots-tests::all grounds::up_to_119_4 8
 ours-bots-tests::all grounds::a_bot_is_not_put_on_top_of_a_tree 7
+ours-bots-tests::all travel::nobody_up_to_120_goes_to_a_ground_above_it 16
+ours-bots-tests::all travel::who_dies_far_out_on_shaduwar_is_back_after_one_try 7
+ours-bots-tests::all travel::who_dies_on_darkon_3_is_back_at_once 7
 ours-bots-tests::all grounds::up_to_119_5 6
 ours-bots-tests::all grounds::up_to_119_6 6
 ours-bots-tests::all grounds::up_to_119_7 6

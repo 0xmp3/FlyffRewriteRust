@@ -166,6 +166,7 @@ fn how(was: &travel::Counts, is: &travel::Counts) -> Option<&'static str> {
         ("server, no wing", was.no_wing, is.no_wing),
         ("server, no penya", was.no_penya, is.no_penya),
         ("server, no way", was.no_way, is.no_way),
+        ("server, back after a death", was.back, is.back),
         ("failed", was.failed, is.failed),
     ]
     .into_iter()
@@ -330,7 +331,7 @@ impl Watched {
             from,
             to: me.place,
             ground: hunter.ground(),
-            full: full && how != "server, no way",
+            full: full && !matches!(how, "server, no way" | "server, back after a death"),
             slots,
         })
     }

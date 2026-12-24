@@ -7,7 +7,8 @@
 //!
 //! **Above level 60** a ground is walked to from the nearest one before it on the road from where the dead revive: so there is
 //! a way on foot from there to all of them, piece by piece. In one go it is too far for a bot: a way from Darken to
-//! 73 of the 93 grounds of Darkon 3, and from Shaduwar's town to 12 of its 24, takes longer to find than it looks.
+//! 72 of the 93 grounds of Darkon 3, and from Shaduwar's town to 12 of its 24, takes longer to find than it looks (measured by
+//! hand for PR 217 and its review). After a death there the server puts it back on its ground (`travel.rs`).
 //!
 //! Not covered: respawn lines with a time of day (VS19 has none for monsters), doors and other controls, grounds above level 119,
 //! roads through towns.
