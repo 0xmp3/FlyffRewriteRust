@@ -574,6 +574,27 @@ fn a_route_leads_around_a_fence() {
     walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
 }
 
+/// To spots on three grounds that a walker gets to from one side only, past a stone or a fence right beside them.
+#[test]
+fn a_route_leads_to_a_spot_beside_a_stone() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    for (from, goal) in [
+        (at(7206.0, 3626.0), at(7215.5, 3638.3)),
+        (at(8248.0, 2776.0), at(8223.6, 2746.4)),
+        (at(8323.5, 1906.0), at(8308.5, 1948.8)),
+    ] {
+        put(&mut a, from.x, from.z);
+        let (from, y) = stands(&mut a);
+        let legs = maps.route(from, y, goal);
+        let legs = legs.unwrap_or_else(|why| panic!("no route to {goal:?}: {why:?}"));
+        walk(&mut a, &legs).unwrap_or_else(|why| panic!("{why}: {legs:?}"));
+    }
+}
+
 /// Across each of Madrigal's portals from 8 sides, 15 m before it to 15 m behind it: the route goes round, and a walker on
 /// it stays in Madrigal. (Most portals fill the mouth of a cave: there is no way round those.)
 #[test]
@@ -718,84 +739,18 @@ fn first_step(grounds: &Grounds, continent: u8) -> Place {
     }
 }
 
-/// Grounds for levels 15 to 60 with a rough corner on the way: the map calls it open, but a walker that only follows its route
-/// stops there. Monster, and the entry in whole metres. A bot steps aside and looks for another way ([`rough_ways`]).
-const ROUGH: &[(&str, i32, i32)] = &[
-    ("1st Class Fefern", 7299, 4070),
-    ("Fefern", 7232, 4113),
-    ("Captain Bang", 7626, 4198),
-    ("Member of the Violet Magician Troupe", 7255, 4177),
-    ("Member of the Violet Magician Troupe", 7374, 4276),
-    ("Member of the Violet Magician Troupe", 7475, 4109),
-    ("Member of the Violet Magician Troupe", 7612, 4208),
-    ("Member of the Violet Magician Troupe", 8372, 2040),
-    ("Member of the Violet Magician Troupe", 8676, 2415),
-    ("Member of the Violet Magician Troupe", 8681, 2733),
-    ("Member of the Violet Magician Troupe", 8818, 2338),
-    ("Member of the Violet Magician Troupe", 8851, 2617),
-    ("Member of the Violet Magician Troupe", 8915, 2971),
-    ("Member of the Violet Magician Troupe", 8996, 3084),
-    ("Captain Jack the Hammer", 8567, 2523),
-    ("Small Rock Muscle", 8444, 2061),
-    ("Hobo", 8971, 3047),
-    ("Dumb Bull", 8937, 2454),
-    ("Small Dumb Bull", 8913, 2386),
-    ("Small Dumb Bull", 9039, 2398),
-    ("Captain Dumb Bull", 8875, 2615),
-    ("Small Totemia", 8780, 2668),
-    ("Totemia", 8773, 2753),
-    ("Captain Totemia", 8643, 2692),
-    ("Maid Cardpuppet", 8643, 2596),
-    ("Maid Cardpuppet", 8749, 2576),
-    ("Captain Tombstone Bearer", 8860, 4340),
-    ("Phantom Basque", 9279, 4205),
-    ("Red Bang Troupe Member", 5191, 3378),
-    ("Red Bang Troupe Member", 5262, 3400),
-    ("Leyena", 6022, 3951),
-    ("Small Leyena", 5978, 3939),
-    ("Small Leyena", 6129, 3918),
-    ("Small Trangfoma", 6115, 3816),
-    ("Trangfoma", 6115, 3815),
-    ("Captain Leyena", 6098, 4117),
-    ("Captain Leyena", 6175, 4048),
-    ("Captain Trangfoma", 6115, 3815),
-    ("Small Steam Walker", 5915, 3811),
-    ("Steam Walker", 5892, 3726),
-    ("Captain Steam Walker", 5823, 3954),
-    ("Captain Steam Walker", 5824, 3667),
-    ("Small Steel Knight", 5450, 3530),
-    ("Small Steel Knight", 5564, 3445),
-    ("Steel Knight", 5502, 3447),
-    ("Captain Steel Knight", 5406, 3398),
-    ("Nutty Wheel", 5740, 3390),
-    ("Small Nutty Wheel", 5717, 3305),
-    ("Small Nutty Wheel", 5726, 3448),
-    ("Captain Nutty Wheel", 5799, 3340),
-    ("Captain Nutty Wheel", 5817, 3430),
-    ("Driller", 5498, 4183),
-    ("Small Driller", 5604, 4169),
-    ("Captain Driller", 5501, 4292),
-    ("Captain Driller", 5571, 4276),
-];
+/// So many bots may try to get to a ground, one after the other, and so many of the about 20 grounds of a test may need the second.
+const BOTS: u32 = 2;
+const SECOND_TRIES: usize = 1;
 
-/// Those of them that bots rarely reach: how many of five did (measured 2026-12-24, 55 grounds with five bots each). They are
-/// not walked to here: once in a while one gets there. So nobody notices when these get better. The server puts a bot there that
-/// has found no way to several grounds (`brain::travel`).
-///
-/// Both lists should shrink once `world::path` (issue #201) sees what stops a walker: steep strips between the points it looks at, and
-/// ledges of 0.4 m. The Leyenas fail for another reason: the search takes longer than a bot looks for a way.
-const RARELY: &[(&str, i32, i32, u32)] = &[
-    ("Captain Leyena", 6175, 4048, 0),
-    ("Captain Nutty Wheel", 5799, 3340, 0),
-    ("Nutty Wheel", 5740, 3390, 1),
-    ("Small Leyena", 5978, 3939, 1),
-    ("Small Leyena", 6129, 3918, 2),
-    ("Small Nutty Wheel", 5717, 3305, 1),
+/// Grounds so far off, by a way so winding, that a bot at the start does not find it in the 10 s it takes for a look
+/// (`brain::hunt`, `THINK_FAR`): it gives them up, and after several such the server moves it (`brain::travel`).
+const LATE: &[(&str, i32, i32)] = &[
+    ("Red Bang Troupe Member", 7794, 4489),
+    ("Rough Wheelem", 9522, 4069),
+    ("Wheelem", 9571, 4133),
+    ("Bouncing Wheelem", 9632, 4207),
 ];
-
-/// So many bots try, one after the other. Some of the grounds are reached by three of five: with eight tries a whole test run
-/// goes red by chance less than once in a hundred.
-const BOTS: u32 = 8;
 
 fn key(g: &Ground) -> (&str, i32, i32) {
     (g.name.as_str(), g.entry.x as i32, g.entry.z as i32)
@@ -861,42 +816,58 @@ fn bot_walks(
     Err(format!("30 minutes: {}", log(&brain)))
 }
 
-/// A bot gets to every ground in [`ROUGH`] that is not in [`RARELY`], at one of [`BOTS`] tries.
-fn rough_ways(part: usize) {
+/// The grounds of Madrigal for levels 15 to 60.
+fn high(grounds: &Grounds) -> impl Iterator<Item = (usize, &Ground)> {
+    let all = grounds.list().iter().enumerate();
+    all.filter(|(_, g)| g.area.world == WorldId(1) && (15..=60).contains(&g.level))
+}
+
+/// A bot gets to every ground for levels 15 to 60 but those in [`LATE`], nearly always at the first of [`BOTS`] tries. (Until #201 one of eight had to
+/// do, and to six grounds hardly any bot came.)
+fn bots_up_to_60(part: usize) {
     let Some(server) = empty_world() else {
         return;
     };
     let shared = Shared::new(server.handle().data(), maps(&server), grounds(&server));
     let shared = Arc::new(shared);
+    for late in LATE {
+        assert!(
+            high(&shared.grounds).any(|(_, g)| key(g) == *late),
+            "no such ground: {late:?}"
+        );
+    }
     let mut a = must(Actor::spawn(&server, "Walker"));
     must(a.leave());
     let parts = Parts::of(&server, server.handle().derived().bounds.clone());
     let mut body = Body::join(parts, a.account, a.character);
     supplies::settle(&server, &mut body);
-    let mut wrong = Vec::new();
-    for (name, x, z, _) in RARELY {
-        let rough = ROUGH.contains(&(*name, *x, *z));
-        assert!(rough, "{name} at ({x}, {z}) is no rough way any more");
-    }
-    let often = |r: &&(&str, i32, i32)| RARELY.iter().all(|(n, x, z, _)| (*n, *x, *z) != **r);
-    for rough in ROUGH.iter().filter(often).skip(part).step_by(PARTS) {
-        let all = shared.grounds.list();
-        let i = all.iter().position(|g| key(g) == *rough);
-        let i = i.unwrap_or_else(|| panic!("{rough:?} is listed, but there is no such ground"));
-        let start = first_step(&shared.grounds, shared.grounds.continent(all[i].entry));
-        let there = (0..BOTS).any(|bot| {
-            let way = bot_walks(&server, &mut body, &shared, i, start, bot);
-            println!("bot {bot} to {rough:?}: {way:?}");
-            way.is_ok()
+    let (mut again, mut never, mut walked) = (Vec::new(), Vec::new(), 0);
+    for (i, g) in high(&shared.grounds).skip(part).step_by(PARTS) {
+        let start = first_step(&shared.grounds, shared.grounds.continent(g.entry));
+        walked += 1;
+        if LATE.contains(&key(g)) {
+            let way = bot_walks(&server, &mut body, &shared, i, start, 0);
+            assert!(way.is_err(), "{:?} is not late any more: {way:?}", key(g));
+            continue;
+        }
+        let tries = (0..BOTS).take_while(|bot| {
+            let way = bot_walks(&server, &mut body, &shared, i, start, *bot);
+            println!("bot {bot} to {:?}: {way:?}", key(g));
+            way.is_err()
         });
-        if !there {
-            wrong.push(rough);
+        match tries.count() as u32 {
+            0 => {}
+            BOTS => never.push(key(g)),
+            _ => again.push(key(g)),
         }
     }
-    assert!(wrong.is_empty(), "no bot got to {wrong:#?}");
+    assert!(walked >= 20, "only {walked}");
+    assert!(never.is_empty(), "no bot got to {never:#?}");
+    assert!(again.len() <= SECOND_TRIES, "not at once: {again:#?}");
 }
 
-/// An ordinary player walks to every ground for levels 15 to 60. It stops on the way to exactly those in [`ROUGH`].
+/// An ordinary player that only follows the route, once, gets to every ground for levels 15 to 60. (Until #201 it stopped on the
+/// way to 55 of these 164.)
 fn up_to_60(part: usize) {
     let Some(server) = empty_world() else {
         return;
@@ -904,12 +875,8 @@ fn up_to_60(part: usize) {
     let maps = maps(&server);
     let grounds = grounds(&server);
     let mut a = must(Actor::spawn(&server, "Walker"));
-    let all = grounds
-        .list()
-        .iter()
-        .filter(|g| g.area.world == WorldId(1) && (15..=60).contains(&g.level));
     let (mut walked, mut wrong) = (0, Vec::new());
-    for g in all.skip(part).step_by(PARTS) {
+    for (_, g) in high(&grounds).skip(part).step_by(PARTS) {
         let continent = grounds.continent(g.entry);
         let start = first_step(&grounds, continent);
         put(&mut a, start.x, start.z);
@@ -933,14 +900,70 @@ fn up_to_60(part: usize) {
                 g.level, stopped.x, stopped.z
             ),
         }
-        walked += u32::from(way.is_ok());
-        if way.is_ok() == ROUGH.contains(&name) {
+        walked += 1;
+        if way.is_err() {
             wrong.push((name, way));
         }
     }
-    println!("{walked} grounds reached");
-    assert!(walked >= 5, "only {walked}");
-    assert!(wrong.is_empty(), "not as in ROUGH: {wrong:#?}");
+    assert!(walked >= 20, "only {walked}");
+    assert!(wrong.is_empty(), "stopped on the way: {wrong:#?}");
+}
+
+/// By hand: what the searches cost. Every ground of Madrigal with its entry; the search from where a bot begins to each ground
+/// for levels 1 to 60; and from each entry to four places on its ground. `cells` is what a bot's tick counts (`brain::hunt`: 300
+/// a tick, 45,000 before it gives a far search up, 9,000 for one near by).
+/// `cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only -E 'test(/^grounds::search_cost/)' --no-capture`
+#[test]
+#[ignore = "a measurement, by hand"]
+fn search_cost() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let t = Instant::now();
+    let grounds = grounds(&server);
+    println!("build,{:.0} ms", t.elapsed().as_secs_f32() * 1000.0);
+    let collision = server.handle().derived().collision.clone();
+    let collision = collision.expect("the maps");
+    let madrigal = collision.world(1).expect("Madrigal");
+    let look = |from: Place, to: Place| {
+        let t = Instant::now();
+        let y = madrigal.full_height(Vec3::new(
+            from.x,
+            madrigal.land_height(from.x, from.z) + 1.0,
+            from.z,
+        ));
+        let mut search = maps.search(from, y, to).expect("a map");
+        let mut cells = 0;
+        let found = loop {
+            if let Some(found) = search.go_on(1) {
+                break found;
+            }
+            cells += 1;
+        };
+        let how = match &found {
+            Ok(legs) => format!("{:.0} m,{} legs", length(from, legs), legs.len()),
+            Err(why) => format!("{why:?},"),
+        };
+        format!("{cells},{:.1} ms,{how}", t.elapsed().as_secs_f32() * 1000.0)
+    };
+    let all = || grounds.list().iter().filter(|g| g.area.world == WorldId(1));
+    for g in all() {
+        println!("ground,{},{:?},{:?}", g.level, key(g), g.area);
+    }
+    for g in all().filter(|g| g.level <= 60) {
+        let start = if g.level < 15 {
+            lodestar()
+        } else {
+            first_step(&grounds, grounds.continent(g.entry))
+        };
+        println!("far,{},{:?},{}", g.level, key(g), look(start, g.entry));
+        let a = &g.area;
+        for (u, v) in [(0.2, 0.3), (0.8, 0.3), (0.3, 0.8), (0.7, 0.7)] {
+            let to = at(a.x1 + (a.x2 - a.x1) * u, a.z1 + (a.z2 - a.z1) * v);
+            println!("near,{},{:?},{}", g.level, key(g), look(g.entry, to));
+        }
+    }
 }
 
 const PARTS: usize = 8;
@@ -987,42 +1010,42 @@ fn up_to_60_8() {
 
 #[test]
 fn bots_on_rough_ways_1() {
-    rough_ways(0);
+    bots_up_to_60(0);
 }
 
 #[test]
 fn bots_on_rough_ways_2() {
-    rough_ways(1);
+    bots_up_to_60(1);
 }
 
 #[test]
 fn bots_on_rough_ways_3() {
-    rough_ways(2);
+    bots_up_to_60(2);
 }
 
 #[test]
 fn bots_on_rough_ways_4() {
-    rough_ways(3);
+    bots_up_to_60(3);
 }
 
 #[test]
 fn bots_on_rough_ways_5() {
-    rough_ways(4);
+    bots_up_to_60(4);
 }
 
 #[test]
 fn bots_on_rough_ways_6() {
-    rough_ways(5);
+    bots_up_to_60(5);
 }
 
 #[test]
 fn bots_on_rough_ways_7() {
-    rough_ways(6);
+    bots_up_to_60(6);
 }
 
 #[test]
 fn bots_on_rough_ways_8() {
-    rough_ways(7);
+    bots_up_to_60(7);
 }
 
 #[test]
