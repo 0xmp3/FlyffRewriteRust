@@ -7,7 +7,8 @@
 //! (`MoverSkill.cpp:3325-3327`). `__NO_ARROWS_POSTER` is not in retail; the switch keeps every arrow.
 //!
 //! A stack that runs out is first taken off into the bag, as in retail's `RemoveItemId` (`Mover.cpp:4764`), so that the
-//! client, which does the same, has every item in the slot the server has it in ([`ClientBag`]).
+//! client, which does the same, has every item in the slot the server has it in (`ClientBag`; every other worn item:
+//! `worn_removed.rs`).
 //!
 //! The arrow is looked at again when it leaves the bow: without one the shot deals no damage. So does retail, unless its
 //! client hears of the empty stack too late (`_Common/MoverActEvent.cpp:717`). A bow skill does not ask.
@@ -21,6 +22,7 @@
 
 use crate::common;
 
+use common::client_bag::{fill, give, same_bag, told};
 use common::{must, start, start_with};
 use flyff_proto::pb;
 use flyff_proto::pb::client_envelope::Msg as ClientMsg;
@@ -33,16 +35,6 @@ use ours_testkit::TestServer;
 const ARROW: &str = "II_WEA_SEC_ACR_ARROW";
 /// Long enough for a shot or a skill to end.
 const REST: u32 = 60;
-
-/// Puts `count` of `item` into the bag; its storage id.
-fn give(a: &mut Actor<'_>, item: u32, count: u32) -> u32 {
-    let before: Vec<u32> = items::held(a).iter().map(|h| h.obj_id).collect();
-    must(gm::line(a, &format!("/ci {item} {count}")));
-    must(a.wait_ticks(2));
-    let mut held = items::held(a).into_iter();
-    let new = held.find(|h| h.item_id == item && !before.contains(&h.obj_id));
-    new.expect("not a stack of its own").obj_id
-}
 
 /// An archer with a bow and `arrows` worn; the arrows' storage id.
 fn archer<'a>(server: &'a TestServer, name: &str, arrows: u32) -> (Actor<'a>, u32) {
@@ -249,149 +241,6 @@ fn no_arrows_poster_keeps_the_arrows() {
     assert!(used.iter().all(|(_, n)| *n == 0), "{used:?}");
 }
 
-/// The bag as the web client keeps it from the messages it gets (`web/src/features/inventory`: `applyCreateItem`,
-/// `applyUpdateItem` and `applyEquip` in `state.ts`, on the slots of `container.ts`).
-struct ClientBag {
-    /// `(item, count)` by storage id.
-    items: Vec<Option<(u32, i32)>>,
-    /// Storage id by slot, the worn parts behind the bag; -1: none.
-    index: Vec<i32>,
-    /// Slot by storage id; -1: shown nowhere.
-    obj_index: Vec<i32>,
-}
-
-const PARTS: usize = 31;
-const UI_NUM: i32 = 0;
-
-impl ClientBag {
-    fn of(a: &Actor<'_>) -> ClientBag {
-        let mut bag = None;
-        for e in a.log.iter().filter(|e| [0, a.obj_id].contains(&e.obj_id)) {
-            match (&e.msg, &mut bag) {
-                (Msg::SpawnSelf(s), bag) => {
-                    let wire = s.self_.as_ref().unwrap().inventory.as_ref().unwrap();
-                    let mut items = vec![None; wire.index.len()];
-                    for it in &wire.items {
-                        items[it.obj_id as usize] = Some((it.item_id, it.num));
-                    }
-                    let (index, obj_index) = (wire.index.clone(), wire.obj_index.clone());
-                    *bag = Some(ClientBag {
-                        items,
-                        index,
-                        obj_index,
-                    });
-                }
-                (Msg::CreateItem(c), Some(bag)) => {
-                    let item = c.item.as_ref().unwrap().item_id;
-                    for (id, num) in c.obj_ids.iter().zip(&c.nums) {
-                        bag.items[*id as usize] = Some((item, *num));
-                    }
-                }
-                (Msg::UpdateItem(u), Some(bag)) if u.param == UI_NUM => {
-                    bag.count(u.obj_id as usize, u.value.cast_signed());
-                }
-                (Msg::DoEquipNtf(d), Some(bag)) => {
-                    let part = usize::try_from(d.part).unwrap();
-                    bag.equip(d.obj_id as usize, d.equip, bag.size() + part);
-                }
-                _ => {}
-            }
-        }
-        bag.expect("no SpawnSelf")
-    }
-
-    /// The slots without the worn parts.
-    fn size(&self) -> usize {
-        self.index.len() - PARTS
-    }
-
-    fn count(&mut self, id: usize, num: i32) {
-        if num > 0 {
-            self.items[id].as_mut().unwrap().1 = num;
-            return;
-        }
-        let worn = |bag: &Self| {
-            usize::try_from(bag.obj_index[id])
-                .ok()
-                .filter(|s| *s >= bag.size())
-        };
-        if let Some(slot) = worn(self) {
-            self.take_off(slot);
-        }
-        self.items[id] = None;
-        if let Some(slot) = worn(self) {
-            self.index[slot] = -1;
-            self.obj_index[id] = -1;
-        }
-    }
-
-    fn equip(&mut self, id: usize, on: bool, worn: usize) {
-        if !on {
-            if self.index[worn] == id as i32 {
-                self.take_off(worn);
-            }
-            return;
-        }
-        let from = usize::try_from(self.obj_index[id]).unwrap();
-        assert!(from < self.size() && self.index[worn] < 0);
-        let mut ids = 0..self.items.len();
-        let free = ids.find(|i| self.items[*i].is_none() && self.obj_index[*i] < 0);
-        let free = free.unwrap();
-        self.index[worn] = id as i32;
-        self.index[from] = free as i32;
-        self.obj_index[free] = from as i32;
-        self.obj_index[id] = worn as i32;
-    }
-
-    /// Into the first free slot of the bag; a full one changes nothing.
-    fn take_off(&mut self, worn: usize) {
-        let id = self.index[worn] as usize;
-        let mut slots = 0..self.size();
-        let free = slots.find(|s| self.items[self.index[*s] as usize].is_none());
-        let Some(slot) = free else { return };
-        self.obj_index[self.index[slot] as usize] = -1;
-        self.index[worn] = -1;
-        self.index[slot] = id as i32;
-        self.obj_index[id] = slot as i32;
-    }
-
-    /// `(slot, item, count)` of the bag.
-    fn bag(&self) -> Vec<(u32, u32, i32)> {
-        let slots = self.index[..self.size()].iter().enumerate();
-        let shown = slots.filter_map(|(slot, id)| {
-            let (item, num) = self.items[*id as usize]?;
-            Some((slot as u32, item, num))
-        });
-        shown.collect()
-    }
-}
-
-/// The client's bag and the server's are the same, slot by slot.
-fn same_bag(a: &mut Actor<'_>) {
-    must(a.drain());
-    let items = must(a.inventory()).items.into_iter();
-    // `obj_id` of this list is the slot
-    let mut server: Vec<_> = items.map(|i| (i.obj_id, i.item_id, i.num)).collect();
-    server.sort_unstable();
-    assert_eq!(ClientBag::of(a).bag(), server, "client, server");
-}
-
-/// What `who` is told of the arrows of `a` since `from`: `(storage id, count)` or `(storage id, on, off)`.
-fn told(who: &Actor<'_>, a: &Actor<'_>, from: usize) -> Vec<String> {
-    let own = |e: &&Event| e.obj_id == a.obj_id || (e.obj_id == 0 && who.obj_id == a.obj_id);
-    let all = who.log[from..].iter().filter(own);
-    all.filter_map(|e| match &e.msg {
-        Msg::UpdateItem(u) => Some(format!("{} = {}", u.obj_id, u.value)),
-        Msg::DoEquipNtf(d) => Some(format!(
-            "{} {}",
-            d.obj_id,
-            if d.equip { "on" } else { "off" }
-        )),
-        _ => None,
-    })
-    .collect()
-}
-
 /// Uses up the only worn arrow; the bag has another stack or not, a free slot or not.
 fn runs_out(more: bool, full: bool) {
     let Some(server) = start() else { return };
@@ -403,14 +252,7 @@ fn runs_out(more: bool, full: bool) {
         give(&mut a, arrow, 30)
     });
     if full {
-        let free = |a: &Actor<'_>| {
-            let bag = ClientBag::of(a);
-            bag.size() - bag.bag().len()
-        };
-        for _ in 0..free(&a) {
-            give(&mut a, bow, 1);
-        }
-        assert_eq!(free(&a), 0);
+        fill(&mut a, bow);
     }
     same_bag(&mut a);
     let target = monster(&mut a);

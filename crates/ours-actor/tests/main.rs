@@ -62,6 +62,7 @@ mod upgrade;
 mod upgrade_full;
 mod v15_rules;
 mod v15_systems;
+mod worn_removed;
 
 /// Every file in `tests/` is a `mod` of this binary: with `autotests = false` cargo never finds a file alone, so a
 /// file without its line compiles nowhere and its tests silently never run (`events_lua` and `guild_siege_fight`,

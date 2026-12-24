@@ -5,6 +5,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
 pub mod batch;
+pub mod client_bag;
 pub mod guild;
 pub mod secret_room;
 pub mod siege;
