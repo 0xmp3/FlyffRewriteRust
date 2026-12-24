@@ -44,13 +44,14 @@ use ours_bots::body::act::{goes_to, reach};
 use ours_bots::body::cast_of;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
 use ours_bots::brain::damage::{self, Fighter};
+use ours_bots::brain::kit;
 use ours_bots::brain::skills::{self, Use};
 use ours_bots::brain::{Hunter, Shared, StuckKind};
 use ours_bots::roster::classes::{self, Beside, SECOND_JOB_LEVEL};
 use ours_bots::roster::levels::Start;
 use ours_bots::types::{
-    Action, Actions, BagItem, BotIndex, Brain, Buff, BuffKind, Class, End, Ended, Gauge, Ground,
-    Identity, Me, Monster, Personality, Place, Skill, Stats, View,
+    Action, Actions, BagItem, BotIndex, Brain, Buff, BuffKind, Class, End, Ended, Finery, Gauge,
+    Ground, Identity, Me, Monster, Personality, Place, Skill, Stats, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
@@ -1853,7 +1854,8 @@ fn sold(data: &GameData, kind: u32, handed: Option<u32>, jobs: &[u32], level: u3
     all.max_by_key(|p| (p.ability_max, p.id)).expect("sold").id
 }
 
-/// What bot `index` of `class` holds after its second job change: which item, and where it is worn (`None`: in the bag).
+/// The weapons of the shops for bot `index` of `class` after its second job change: which item, and where it is worn (`None`: in
+/// the bag).
 fn weapons(data: &GameData, class: Class, index: u32, level: u32) -> Vec<(u32, Option<u32>)> {
     let arms = classes::second_arms(class, BotIndex(index));
     let jobs = [
@@ -1905,21 +1907,38 @@ fn change(data: &GameData, rules: &RulesData, me: &mut Me, class: Class) {
     me.job = job;
 }
 
-/// A bot with its second job and what that fights with, its points not spent.
+/// What such a bot has: from [`kit::SET_LEVEL`] on its finished set, else it would ask for that. Below only its weapons.
+fn outfit(data: &GameData, class: Class, index: u32, level: u32) -> Vec<BagItem> {
+    let set = kit::kit(data, BotIndex(index), class, 0, level, &Finery::default());
+    let set = set.iter().map(|p| (p.item, p.count, p.finish, p.part));
+    let bare = weapons(data, class, index, level);
+    let bare = bare.into_iter().map(|(item, part)| {
+        let count = if part == Some(PARTS_BULLET) { 1000 } else { 1 };
+        (item, count, Default::default(), part)
+    });
+    let all: Vec<_> = if level < kit::SET_LEVEL {
+        bare.collect()
+    } else {
+        set.collect()
+    };
+    (1..)
+        .zip(all)
+        .map(|(storage_id, (item, count, finish, part))| BagItem {
+            storage_id,
+            item,
+            count,
+            worn: part.is_some(),
+            part,
+            finish,
+        })
+        .collect()
+}
+
+/// A bot with its second job and what it wears then, its points not spent.
 fn second(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) -> Me {
     let mut me = me(data, rules, class, index, level);
     change(data, rules, &mut me, class);
-    me.bag = (1..)
-        .zip(weapons(data, class, index, level))
-        .map(|(storage_id, (item, part))| BagItem {
-            storage_id,
-            item,
-            count: if part == Some(PARTS_BULLET) { 1000 } else { 1 },
-            worn: part.is_some(),
-            part,
-            finish: Default::default(),
-        })
-        .collect();
+    me.bag = outfit(data, class, index, level);
     me
 }
 
@@ -2041,6 +2060,9 @@ fn second_jobs_spend_their_points() {
         let has = [60, 90, 120].map(|lv| at(class, index, lv, skill));
         assert_eq!(has, want, "{class:?} {skill}");
     }
+    // by the estimate, which does not know what that one does with MP
+    let asal = at(Class::Billposter, 0, 120, "SI_BIL_PST_ASALRAALAIKUM");
+    assert_eq!(asal, 0);
     // a master's skill in the table is left alone, and is in nobody's way
     let mut master = second(&data, &rules, Class::Blade, sword, 120);
     let plain = spent(&master);
@@ -2184,9 +2206,9 @@ fn blades_and_knights_cast_the_skills_of_their_second_job() {
     let mut s = Stage::second(&server, Class::Blade, sword, 90).buffed();
     s.foe(12.0);
     assert_eq!(s.casts_at_foe(4), [s.id("SI_MER_ONE_KEENWHEEL"); 4]);
-    // with what it had as a Mercenary it goes on with what goes with that
+    // (below the level of the finished sets, which it would ask for) with what it had as a Mercenary it goes on with what goes with that
     for class in [Class::Blade, Class::Knight] {
-        let mut s = Stage::second(&server, class, sword, 90).buffed();
+        let mut s = Stage::second(&server, class, sword, 69).buffed();
         s.view.me.bag = me(s.data(), &s.shared.rules, class, sword, 59).bag;
         assert_eq!(s.shield(), class == Class::Knight);
         let arms = skills::Arms::of(s.data(), &s.view.me, class, BotIndex(sword));
@@ -2346,6 +2368,19 @@ fn second_jobs_keep_their_own_buffs_up() {
             .concat(),
         ),
         (Class::Psykeeper, 75, None, vec!["SI_PSY_NLG_CRUCIOSPELL"]),
+        // of each element
+        (
+            Class::Elementor,
+            75,
+            None,
+            vec![
+                "SI_ELE_FIRE_FIREMASTER",
+                "SI_ELE_WATER_WATERMASTER",
+                "SI_ELE_ELECTRICITY_LIGHTINGMASTER",
+                "SI_ELE_WIND_WINDMASTER",
+                "SI_ELE_EARTH_EARTHMASTER",
+            ],
+        ),
     ] {
         let mut s = Stage::second(&server, class, 0, lv);
         if let Some(poster) = poster {
