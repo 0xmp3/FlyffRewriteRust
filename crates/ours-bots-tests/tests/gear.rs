@@ -30,6 +30,7 @@ use ours_bots::brain::kit::{Piece, kit as set_of};
 use ours_bots::brain::supplies::{Buy, Counts, Want, Why};
 use ours_bots::brain::{Hunter, Shared};
 use ours_bots::roster::classes::{self, Beside};
+use ours_bots::roster::levels::Start;
 use ours_bots::types::{
     Action, Actions, BagItem, BotIndex, Brain, Class, End, Ended, Finery, Finish, Identity, Me,
     Personality, View,
@@ -123,8 +124,10 @@ fn what_is_eleven_levels_behind_or_missing_is_given() {
     };
     for class in Class::ALL {
         // nobody is given anything on top of its start
-        for level in 1..=60 {
-            let bot = kit.bot(class, level, level);
+        for level in 1..=69 {
+            let mut bot = kit.bot(class, level, level);
+            // the job that its start is made for
+            bot.me.job = Start::of(&kit.data, bot.index, class, 0, level).job;
             assert_eq!(gifts(&bot), [], "{class:?} at {level}");
         }
         // nothing at all: every piece, of the best there is
