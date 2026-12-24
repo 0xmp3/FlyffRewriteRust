@@ -200,9 +200,24 @@ fn who_is_of_the_highest_levels_keeps_its_home() {
             let mut homes = Homes::new(20);
             let home = homes.settle(&grounds, 0, who, level).expect("a home");
             let g = grounds.get(home).unwrap();
-            // one that it hunts on by itself. (Those of 120 hunt as those of 119: there is nothing above)
-            let takes = Habits::of(how).takes(level.min(119));
-            assert!(takes.contains(&g.level), "{what}: {g:?}");
+            // one that it hunts on by itself, as far as there are any
+            let least = match how {
+                Personality::Pro => level.min(119),
+                _ => level - 2,
+            };
+            assert!((least..=119).contains(&g.level), "{what}: {g:?}");
+            // one a level below that is no home for long
+            let below = grounds.list().iter().find(|g| {
+                g.area.world.0 == 1
+                    && g.level == least - 1
+                    && g.level.abs_diff(level) <= HOME_LEVELS
+            });
+            let mut other = Homes::new(1);
+            other.restore(&grounds, 0, Spot::of(below.unwrap()));
+            assert!(other.ground(0).is_some(), "{what}");
+            let moved = other.settle(&grounds, 0, who, level).unwrap();
+            let moved = grounds.get(moved).unwrap();
+            assert!((least..=119).contains(&moved.level), "{what}: {moved:?}");
             // others take all places but its own: now the other ground of that level is emptier
             for bot in 1..g.room as usize {
                 homes.restore(&grounds, bot, Spot::of(g));

@@ -10,7 +10,8 @@
 //! **The places.** Test players and bots have the same levels, 1 to 60 as the roster gives them (`OURS_LEVELS=14`: as in the first
 //! version's check, though the bots have homes now and play longer before the measuring). The bots are of all classes, go
 //! to town and travel. The test players have the gear of their level too, but from level 15 on all are Mercenaries: they only
-//! swing, and use no skills.
+//! swing, and use no skills. They are of level 59 at most: before a check with starts above 60 they have to be brought up to the bots'
+//! levels.
 //! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
 //!   its number ([`homes_of_bots`]).
 //! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed

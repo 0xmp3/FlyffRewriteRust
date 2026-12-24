@@ -185,12 +185,12 @@ impl Homes {
     }
 }
 
-/// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once. Above [`HOME_TOP`] it takes what a bot
-/// of that level does: a Pro of 120 would have no ground else, and get another home at every login.
+/// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once. What it takes is cut at [`HOME_TOP`] at
+/// both ends: a Pro of 120, who takes 120 and more, would have no ground else, and get another home at every login.
 fn suits(g: &Ground, level: u32, habits: &Habits) -> bool {
-    g.level <= HOME_TOP
+    let (from, to) = habits.takes(level).into_inner();
+    (from.min(HOME_TOP)..=to.min(HOME_TOP)).contains(&g.level)
         && g.level.abs_diff(level) <= HOME_LEVELS
-        && habits.takes(level.min(HOME_TOP)).contains(&g.level)
         && (habits.bold || !g.aggressive || g.level <= level)
 }
 
