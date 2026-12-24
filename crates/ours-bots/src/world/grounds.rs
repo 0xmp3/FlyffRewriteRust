@@ -693,4 +693,34 @@ pub(crate) mod tests {
         }
         assert_eq!(spot(12), spot(0));
     }
+
+    /// A roof hangs over the ground right beside the entry: the server would put a bot on top of it.
+    #[test]
+    fn no_bot_arrives_below_a_roof() {
+        use crate::world::path::tests::{FLAT, maps};
+        let (low, high) = (Vec3::new(203.0, 60.0, 180.0), Vec3::new(220.0, 61.0, 220.0));
+        let maps = maps(|_, _| FLAT, &[(low, high)]);
+        let place = |x: f32, z: f32| Place {
+            world: WorldId(WI_WORLD_MADRIGAL),
+            x,
+            z,
+        };
+        assert!(maps.is_clear(place(200.0, 200.0)) && !maps.is_clear(place(206.0, 200.0)));
+        let g = Ground {
+            area: Area {
+                x1: 180.0,
+                z1: 180.0,
+                x2: 220.0,
+                z2: 220.0,
+                world: WorldId(WI_WORLD_MADRIGAL),
+            },
+            entry: place(200.0, 200.0),
+            ..ground(9, 200.0)
+        };
+        let grounds = islands(vec![g]);
+        for bot in 0..12 {
+            let p = grounds.arrival(&maps, 0, BotIndex(bot));
+            assert!(maps.is_clear(p), "bot {bot} at {p:?}");
+        }
+    }
 }
