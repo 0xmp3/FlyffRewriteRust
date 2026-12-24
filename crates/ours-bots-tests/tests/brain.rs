@@ -32,8 +32,8 @@ use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::{Habits, Hunter, Shared, StuckKind, rest};
 use ours_bots::roster::{levels, names};
 use ours_bots::types::{
-    Action, Actions, BotIndex, Brain, Class, End, Ended, Gauge, GroundItem, Identity, Monster,
-    Personality, Place, View,
+    Action, Actions, BotIndex, Brain, Class, End, Ended, Finery, Gauge, GroundItem, Identity,
+    Monster, Personality, Place, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::{Maps, NoRoute};
@@ -52,7 +52,13 @@ fn shared_with(server: &TestServer, maps: impl FnOnce(Maps) -> Maps) -> Arc<Shar
     let data = server.handle().data();
     let real = Maps::new(server.handle().derived().collision.clone(), &data);
     let grounds = Grounds::build(&data, &real, SpawnRates::default());
-    Arc::new(Shared::new(data, maps(real), grounds))
+    let shared = Shared::new(data, maps(real), grounds);
+    // (a costume is given and put on between two monsters: `fashion.rs`)
+    shared.set_finery(Finery {
+        costumes: false,
+        ..Finery::default()
+    });
+    Arc::new(shared)
 }
 
 fn shared(server: &TestServer) -> Arc<Shared> {

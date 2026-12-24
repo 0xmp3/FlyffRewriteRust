@@ -98,7 +98,7 @@ fn the_costumes_of_the_data() {
             job: 0,
             level: 1,
         };
-        let is_christmas = |name: &str| name.contains("Santa") || name.contains("Rudolf");
+        let is_christmas = |name: &str| name.contains("Santa") || name.contains("Rudolph");
         let check = |item: u32, part: u32| {
             let p = kit.data.item(item).unwrap();
             assert_eq!(p.parts, part, "{}", p.name);
@@ -115,8 +115,8 @@ fn the_costumes_of_the_data() {
             }
         }
         for set in &own.christmas {
-            // (one glove of a Santa has another name)
-            assert!(is_christmas(&kit.data.item(set[0]).unwrap().name));
+            let name = &kit.data.item(set[0]).unwrap().name;
+            assert!(is_christmas(name), "{name}");
         }
         for (all, part) in own.pieces.iter().zip(PARTS) {
             assert!(all.len() > 60, "{part}: {}", all.len());
@@ -356,13 +356,17 @@ fn what_does_not_work_out_is_no_loop() {
     m.run(3600 * SECOND);
     assert!(m.free);
     assert_eq!(m.asked(), (4, 4 * tries));
-    // a failed try is forgotten when it goes on after all
+    // two failed tries to get a piece do not count when it is to be put on: that has as many of its own
     let mut m = Mirror::new(&kit);
+    m.fails = |a| gift(a).is_some();
+    m.run(400 * SECOND);
+    assert_eq!(m.asked(), (4 * 2, 0));
     m.fails = |a| matches!(a, Action::Equip { .. });
-    while m.log.len() < 1 + tries - 1 {
+    while m.log.iter().filter(|a| gift(a).is_none()).count() < 4 * (tries - 1) {
         m.run(1);
+        assert!(m.tick < 1000 + 900 * SECOND, "{:?}", m.log);
     }
-    m.run(5);
+    m.run(4);
     m.fails = |_| false;
     m.run(60 * SECOND);
     assert!(m.is_dressed());
@@ -380,7 +384,7 @@ fn a_full_bag_is_no_failed_try_of_a_costume() {
     };
     let mut m = Mirror::new(&kit);
     fill(&mut m, RESERVE);
-    m.run(3600 * SECOND);
+    m.run(600 * SECOND);
     assert!(m.free, "it does not get to town");
     assert_eq!(m.asked(), (0, 0));
     // The bag fills up while a piece is on its way, more often than it would try

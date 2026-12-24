@@ -1071,6 +1071,7 @@ fn a_bot_is_given_its_set_by_the_server_and_wears_it() {
         line(&server, &mut body, &format!("/lv Blade {level}"));
         shared.set_finery(Finery {
             upgrades,
+            costumes: false,
             ..Finery::default()
         });
         let set = set_of(
