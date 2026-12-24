@@ -74,6 +74,7 @@ export interface BuffsFeature {
   readonly durations: ViewSource<CommItemView>;
   /** The icons as the world strip draws them (tests, the probe). */
   hud(width: number): BuffHudView;
+  readonly tip: TooltipEnv; // ours: for the target's buffs (ours/hud/targetBuffs.ts)
 }
 
 const features = new WeakMap<ClientContext, BuffsFeature>();
@@ -415,6 +416,7 @@ export const buffsModule: FeatureModule = {
       actions,
       durations,
       hud,
+      tip, // ours
     };
     features.set(ctx, api);
 

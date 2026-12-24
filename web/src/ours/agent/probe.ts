@@ -2,8 +2,10 @@
 // state (base stats, gold, inventory, quests, ...) as JSON instead of from pixels. Like the rest of the probe it returns COPIES and
 // never mutates client state. Installed only in dev builds or on `?e2e=1` pages.
 
+import { create } from '@bufbuild/protobuf';
 import { createInventorySenders } from '../../features/inventory/senders';
 import { playSfx } from './sfx';
+import { UseSkillReqSchema } from '../../gen/proto/flyff/v1/skill_pb';
 import type { ClientContext } from '../../app/context';
 import type { UiApi } from '../../ui';
 import { WINDOW_CATALOG } from '../../ui/catalog';
@@ -73,6 +75,13 @@ export function installAgentProbe(ctx: ClientContext, enabled: boolean): void {
      */
     equip: (objId: number, part = -1) => {
       createInventorySenders(ctx).doEquip(objId, part);
+    },
+    /** Casts the skill in `slot` (`features.skillTree().skills[].index`) on `target`, as a skill key sends it (`SendUseSkill`). */
+    useSkill: (slot: number, target: number) => {
+      ctx.net.sender.send({
+        case: 'useSkillReq',
+        value: create(UseSkillReqSchema, { slot, target }),
+      });
     },
     /** Plays effect `xi` (an `XI_*` id) on the own character, as a buff would; the handle or null. */
     sfx: (xi: number) => {

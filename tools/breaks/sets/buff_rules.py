@@ -19,4 +19,15 @@ SETS = {
         ("refresh sets total, no max(remain)", G + "buff/set.rs", "e.total_ms = wanted.max(remain);",
          "e.total_ms = wanted;"),
     ]),
+    # what the target's buff icons in the client need (B195)
+    "buff_others": ("buff_rules", "others_are_told_of_a_buff", [
+        ("a buff is told to its owner only", G + "buff/core.rs", "fx.out.near(pb::SetSkillState {",
+         "fx.out.to_self(pb::SetSkillState {"),
+        ("its end is told to its owner only", G + "buff/core.rs",
+         "        release(m, cx, key, e.level, fx);\n    }\n    fx.out.near(pb::RemoveSkillInfluence {",
+         "        release(m, cx, key, e.level, fx);\n    }\n    fx.out.to_self(pb::RemoveSkillInfluence {"),
+        ("no buffs at first sight", G + "world/spawn.rs", "other: player_other(m),\n        buffs: spawn_buffs(m, now),",
+         "other: player_other(m),\n        buffs: Vec::new(),"),
+        ("no time left at first sight", G + "mover/wire.rs", "remain_ms: e.snapshot_ms(now),", "remain_ms: 0,"),
+    ]),
 }

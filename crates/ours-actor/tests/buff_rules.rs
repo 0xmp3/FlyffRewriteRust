@@ -266,3 +266,70 @@ fn a_shorter_recast_keeps_the_longer_time() {
         own[0].1
     );
 }
+
+/// The `SetSkillState`s and `RemoveSkillInfluence`s of `subject`'s buff `skill` that `viewer` was told since `mark`.
+fn seen(viewer: &Actor<'_>, mark: usize, subject: u32, skill: u32) -> (usize, usize) {
+    let of = |f: &dyn Fn(u32, &pb::server_msg::Msg) -> bool| {
+        let all = viewer.log[mark..].iter();
+        all.filter(|e| f(e.obj_id, &e.msg)).count()
+    };
+    let on = of(&|_, m| {
+        matches!(m, pb::server_msg::Msg::SetSkillState(s)
+            if s.target == subject && s.buff_type == BUFF_SKILL && s.buff_id == skill)
+    });
+    let off = of(&|id, m| {
+        id == subject
+            && matches!(m, pb::server_msg::Msg::RemoveSkillInfluence(s)
+                if s.buff_type == BUFF_SKILL && s.buff_id == skill)
+    });
+    (on, off)
+}
+
+/// The time left of `subject`'s buff `skill` as `viewer` was told it at first sight (`SpawnPlayer`).
+fn at_sight(viewer: &Actor<'_>, subject: u32, skill: u32) -> Option<u32> {
+    let buffs = viewer.log.iter().find_map(|e| match &e.msg {
+        pb::server_msg::Msg::SpawnPlayer(s) if e.obj_id == subject => Some(&s.buffs),
+        _ => None,
+    });
+    let buffs = buffs.expect("the player never came into view");
+    let mut buffs = buffs.iter();
+    buffs
+        .find(|b| b.r#type == BUFF_SKILL && b.id == skill)
+        .map(|b| b.remain_ms)
+}
+
+/// Another player is told of a buff when it is cast and when it ends (`CUserMng::AddSetSkillState`,
+/// `AddRemoveSkillInfluence`: `FOR_VISIBILITYRANGE`), and one who comes later at first sight (`CMover::Serialize`:
+/// `m_buffs.Serialize`). Retail's client draws them under the target's gauge (`CWndWorld::RenderMoverBuff`).
+#[test]
+fn others_are_told_of_a_buff() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let mut a = must(Actor::spawn(&server, "BuffShown"));
+    let mut near = must(Actor::spawn(&server, "BuffNear"));
+    must(gm::line(&mut a, "/lv mercenary 60"));
+    must(gm::line(&mut a, "/skilllevelAll"));
+    let skill = must(a.define("SI_MER_SUP_BLAZINGSWORD"));
+    let me = a.obj_id;
+    must(near.drain());
+    assert_eq!(at_sight(&near, me, skill), None, "a buff before the cast");
+    let mark = near.log.len();
+    cast_at(&mut a, skill, 5);
+    must(near.wait_ticks(2));
+    assert_eq!(seen(&near, mark, me, skill), (1, 0), "after the cast");
+
+    let mut late = must(Actor::spawn(&server, "BuffLate"));
+    must(late.wait_ticks(5));
+    let left = at_sight(&late, me, skill).expect("no buff at first sight");
+    let full = skill_time(5);
+    assert!(
+        i64::from(left) <= full + 500 && i64::from(left) > full - 30_000,
+        "{left} ms at first sight, retail {full}"
+    );
+
+    let mark = near.log.len();
+    must(a.skip(u64::from(left) * TPS / 1000 + TPS));
+    must(near.wait_ticks(2 * TPS as u32));
+    assert_eq!(seen(&near, mark, me, skill), (0, 1), "after its end");
+}

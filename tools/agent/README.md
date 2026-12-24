@@ -116,6 +116,12 @@ game, the groups that share state, the Upgrades tab, a reload and the console. H
 another client), `h.onConsole(fn)` (every console line), `h.freeze()` / `h.thaw()`; `pixels.mjs` compares PNGs in Node (`diffPng`, and
 `stableDiff`, which leaves out what still moves with the clock stopped).
 
+## The target's buffs
+
+`scenario target-buffs` checks the buff icons under a selected target's gauge (retail's place and order, the tooltip, a player and a
+monster, the pulse, Dark Illusion for a game master). It needs a test home on other ports, as above, and a second administrator account
+in `second-account.txt`. About a minute. `--hidden` is Dark Illusion for a plain player: the scenario's header says how.
+
 ## Finding things
 
 `near` only knows what the server streamed to the client (its view range; an NPC 74 m away was still listed). For anything further, `find`
