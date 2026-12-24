@@ -1,10 +1,11 @@
 //! Behaviour: pick a ground, walk there, look for a monster (#163). And [`Way`], a walk around obstacles.
 
-use super::{Behaviour, Mind, SECOND, StuckKind, Target, far, fought_by_other};
+use super::{Behaviour, Habits, Mind, SECOND, StuckKind, Target, far, fought_by_other};
 use crate::types::{Action, Actions, Area, End, Monster, Place, View};
 use crate::world::grounds::Want;
 use crate::world::path::{NoRoute, Search};
 use flyff_common::ObjId;
+use std::ops::RangeInclusive;
 use std::time::Instant;
 
 /// On its ground it goes for monsters this near, metres; on the way there only for those close by.
@@ -13,7 +14,7 @@ const SEE_ON_THE_WAY_M: f32 = 18.0;
 /// It leaves alone what stands this near to a boss, metres: the boss would join in.
 const BOSS_M: f32 = 25.0;
 /// Within this many metres around its ground it is there.
-const EDGE_M: f32 = 8.0;
+pub(super) const EDGE_M: f32 = 8.0;
 /// How often it looks whether its ground is too full, and the share of the bots that then go.
 const CROWD_LOOK: u64 = 30 * SECOND;
 const MAKE_ROOM: f32 = 0.35;
@@ -28,6 +29,26 @@ const STROLL_M: f32 = 15.0;
 const NO_GROUND: u64 = 10 * SECOND;
 /// By how many levels it widens what it takes, step by step, when there is no ground.
 const WIDER: u32 = 4;
+/// The last level of a second job, and the last one of the monsters for bots up to there: Madrigal has none of 120, and those above
+/// are for masters and heroes. The second has to stay equal to `HOME_TOP` in `roster::bands`, the last level a bot's home may have.
+const TOP: u32 = 120;
+const TOP_MONSTERS: u32 = 119;
+
+/// The monster levels a bot of `level` looks for a ground by, here and in [`super::travel`]: those of its habits, `wider` by so many
+/// steps. Up to level [`TOP`] they end at [`TOP_MONSTERS`], however full the others are.
+pub(super) fn takes(habits: &Habits, level: u32, wider: u32) -> RangeInclusive<u32> {
+    let own = habits.takes(level);
+    // easier ones first
+    let (low, high) = (
+        own.start().saturating_sub(wider).max(1),
+        own.end() + wider / 2,
+    );
+    if level > TOP {
+        // masters and heroes: their own rule goes here (stage 3b)
+        return low..=high;
+    }
+    low.min(TOP_MONSTERS)..=high.min(TOP_MONSTERS)
+}
 
 // ---- a way ----
 
@@ -306,7 +327,7 @@ pub struct Hunt {
     fails: u32,
 }
 
-fn within(a: &Area, p: Place, edge: f32) -> bool {
+pub(super) fn within(a: &Area, p: Place, edge: f32) -> bool {
     a.world == p.world
         && (a.x1 - edge..=a.x2 + edge).contains(&p.x)
         && (a.z1 - edge..=a.z2 + edge).contains(&p.z)
@@ -342,15 +363,12 @@ impl Hunt {
             }
             let habits = &mind.habits;
             (0..=WIDER).find_map(|wider| {
-                let takes = habits.takes(level);
                 grounds.pick(
                     &Want {
                         from: view.me.place,
                         level,
                         likes: level.saturating_add_signed(habits.likes).max(1),
-                        takes: takes.start().saturating_sub(wider).max(1)
-                            // easier ones first
-                            ..=takes.end() + wider / 2,
+                        takes: takes(habits, level, wider),
                         bold: habits.bold,
                         at,
                         skip: self
@@ -406,7 +424,7 @@ impl Hunt {
     fn prey(&self, view: &View, mind: &Mind, there: bool) -> Option<Target> {
         let (now, level) = (view.tick, view.me.level);
         let own = mind.ground.and_then(|i| mind.shared.grounds.get(i));
-        let takes = mind.habits.takes(level);
+        let takes = takes(&mind.habits, level, 0);
         let see = if there { SEE_M } else { SEE_ON_THE_WAY_M };
         let bosses: Vec<Place> = view
             .monsters
