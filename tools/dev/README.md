@@ -110,6 +110,8 @@ The build of [`tools/test/fast.py`](../test/README.md) (the whole workspace with
 - **What it costs:** sccache cannot keep incrementally built crates, so our own crates are compiled anew in every fresh worktree. The same
   commit in the same slot folder took 130 s non-incremental (267 hits, 1 miss) and takes about 340 s now. Two changes make up for
   it. The outside crates still come from sccache (211 hits). And the disk, see "How many slots".
+- **Not every build is short.** Taking in a new `vs19-base` took 5 min once (PRs 205 and 206, while others built): one of them gave a
+  crate a new dependency, which probably makes everything above it compile in full. The next one-line change took 39 s again.
 - Debug info stays: without it backtraces have no line numbers, and on top of incremental it gains nothing.
 - **Changing the setting** makes every slot compile our own crates once more at its next build (285 s): cargo reads the file at every
   call, also for sessions that are at work. Change it when nobody is.
