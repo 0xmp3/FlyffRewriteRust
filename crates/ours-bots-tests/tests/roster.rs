@@ -871,6 +871,13 @@ fn every_second_job_starts_with_what_its_skills_need() {
     // two equal ones, not a better and a worse
     let blade = Start::of(&data, BotIndex(0), Class::Blade, 0, 65).gear;
     assert_eq!(blade[0], blade[1]);
+    // a Knight's is for both hands, also when there is a better one for one hand (in V15 there never is)
+    let mut other = (*data).clone();
+    other.items.get_mut(blade[0].item).unwrap().ability_max = 9999;
+    let knight = Start::of(&other, BotIndex(0), Class::Knight, 0, 65).gear;
+    let sword = data.item(knight[0].item).unwrap();
+    let kind = data.item(blade[0].item).unwrap().item_kind3;
+    assert_eq!((sword.item_kind3, sword.handed), (kind, HD_TWO));
 }
 
 /// The server lets everybody of `sex` wear its whole second job's start at once.
