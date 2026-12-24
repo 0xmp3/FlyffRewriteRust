@@ -23,7 +23,7 @@ use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::Habits;
 use ours_bots::roster::accounts::Removed;
 use ours_bots::roster::bands::{
-    Away, HOME_LEVELS, Home, Homes, Progress, Spot, ceiling, ground_at,
+    Away, HOME_LEVELS, HOME_TOP, Home, Homes, Progress, Spot, ceiling, ground_at,
 };
 use ours_bots::roster::classes::{SECOND_JOB_LEVEL, job_name, job_top, second_job};
 use ours_bots::roster::levels::level_within;
@@ -141,11 +141,13 @@ fn every_bot_gets_a_home_of_its_level_and_no_ground_is_too_full() {
     );
 }
 
-/// No ground has monsters of level 120: who has it lives with those of 117 to 119.
+/// Madrigal has no monsters of level 120, and those above are for masters and heroes: who is of 120 lives with those of 117 to 119.
 #[test]
 fn there_is_a_home_for_each_level_up_to_120() {
     let Some(s) = common::start() else { return };
     let grounds = grounds(&s);
+    let above = grounds.list().iter().filter(|g| g.area.world.0 == 1);
+    assert!(above.map(|g| g.level).max() > Some(HOME_TOP));
     for level in 1..=120 {
         // some of each personality
         for i in 0..12 {
@@ -155,6 +157,7 @@ fn there_is_a_home_for_each_level_up_to_120() {
             let far = g.level.abs_diff(level);
             assert!(far <= HOME_LEVELS, "bot {i} of {level}: {g:?}");
             assert_eq!(g.area.world.0, 1, "bot {i} of {level}: {g:?}");
+            assert!(g.level <= HOME_TOP, "bot {i} of {level}: {g:?}");
             // asked again, it does not go back and forth
             assert_eq!(homes.settle(&grounds, i, who(i), level), home);
         }

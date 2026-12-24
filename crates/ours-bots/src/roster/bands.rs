@@ -17,6 +17,9 @@ use std::cmp::Reverse;
 
 /// A home ground is at most this many levels away from its bot's.
 pub const HOME_LEVELS: u32 = 3;
+/// No bot lives with monsters above this level. Madrigal has some of 121 to 126, for masters and heroes: nobody has tried whether
+/// a bot finds its way there.
+pub const HOME_TOP: u32 = 119;
 /// The longest time away that gives EXP, in ticks: two hours.
 pub const AWAY_MOST: u64 = 2 * HOUR;
 
@@ -163,6 +166,7 @@ impl Homes {
             // Madrigal only: a bot knows no way back to another world after it died
             .filter(|(_, (g, n))| {
                 g.area.world.0 == WI_WORLD_MADRIGAL
+                    && g.level <= HOME_TOP
                     && g.level.abs_diff(level) <= HOME_LEVELS
                     && *n < g.room
             })
@@ -183,7 +187,8 @@ impl Homes {
 
 /// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once.
 fn suits(g: &Ground, level: u32, habits: &Habits) -> bool {
-    g.level.abs_diff(level) <= HOME_LEVELS
+    g.level <= HOME_TOP
+        && g.level.abs_diff(level) <= HOME_LEVELS
         && habits.takes(level).contains(&g.level)
         && (habits.bold || !g.aggressive || g.level <= level)
 }
