@@ -45,6 +45,12 @@ SETS = {
         ("general: the repack's", R + "item/refine.rs", "[10000, 10000, 7000, 5000, 4000, 3000, 2000, 1000, 500, 200];",
          "[10000, 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 500];"),
     ]),
+    "upg_builtin_sockets": ("upgrade_full", "a_broken_file_leaves_sockets_their_odds", [
+        ("the request reads only the file", G + "item/piercing/mod.rs",
+         "    let prob = size_prob(prop, size, &t.piercing_suit, &t.piercing_weapon);",
+         "    let _ = &t;\n    let prob = size_prob(\n        prop,\n        size,\n        lua.map_or(&[][..], |c| c.suit_prob.as_slice()),\n"
+         "        lua.map_or(&[][..], |c| c.weapon_prob.as_slice()),\n    );"),
+    ]),
     # item 10, upgrades in full (upgrade_full.rs)
     "upg_odds": ("upgrade_full", "odds_and_tables_as_retail", [
         ("penalty from +4", R + "item/upgrade.rs", "pub const REFINE_PENALTY_FROM_AO: i32 = 3;",
