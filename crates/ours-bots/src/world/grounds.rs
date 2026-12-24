@@ -1,7 +1,8 @@
 //! The hunting [`Ground`]s from the loaded spawn data, and picking one for a level (#161).
 //!
 //! A ground is one kind of monster's spawn areas, joined where they touch. How many bots it holds ([`Ground::room`])
-//! follows from how fast its monsters come back ([`Ground::supply`]).
+//! follows from how fast its monsters come back ([`Ground::supply`]). Different monsters that live on one spot share the room
+//! there: [`share_room`].
 
 use super::path::{Maps, portals_of};
 use crate::types::{Area, BotIndex, Ground, Place};
@@ -29,7 +30,7 @@ const MIN_MONSTERS: i32 = 3;
 const MAX_LEVEL: u32 = 200;
 /// What one bot kills in a minute (measured with the old bots: about one every 10 s).
 const KILLS_PER_BOT: f32 = 6.0;
-/// The most bots on one ground, however fast its monsters come back: more is no believable field.
+/// The most bots on one spot, however many monsters it has and however fast they come back: more is no believable field.
 const MAX_ROOM: u32 = 15;
 /// A real player takes the room of this many bots, so that the bots leave it something to hunt.
 pub const PLAYER_WEIGHT: u32 = 2;
@@ -158,6 +159,7 @@ impl Grounds {
                 .then(a.area.x1.total_cmp(&b.area.x1))
                 .then(a.area.z1.total_cmp(&b.area.z1))
         });
+        share_room(&mut list);
         let continents = list.iter().map(|g| continent(&borders, g.entry)).collect();
         Self {
             list,
@@ -291,7 +293,7 @@ impl Grounds {
                 ..g.entry
             }
         };
-        let open = |p: &Place| contains(&g.area, *p) && maps.is_open(*p);
+        let open = |p: &Place| contains(&g.area, *p) && maps.is_clear(*p) && maps.is_open(*p);
         (0..TRIES).map(spot).find(open).unwrap_or(g.entry)
     }
 
@@ -424,6 +426,61 @@ fn room(supply: f32) -> u32 {
     ((supply / KILLS_PER_BOT).round() as u32).min(MAX_ROOM)
 }
 
+/// Two grounds are one spot when what they have in common is at least half of the larger one. (Grounds that only touch, and a small one
+/// in the corner of a wide field, are two places to hunt.)
+fn same_spot(a: &Area, b: &Area) -> bool {
+    let size = |a: &Area| (a.x2 - a.x1) * (a.z2 - a.z1);
+    let dx = a.x2.min(b.x2) - a.x1.max(b.x1);
+    let dz = a.z2.min(b.z2) - a.z1.max(b.z1);
+    a.world == b.world && dx > 0.0 && dz > 0.0 && dx * dz * 2.0 >= size(a).max(size(b))
+}
+
+/// Grounds of different monsters on one spot hold [`MAX_ROOM`] bots together, not each: the camps of Darkon 3 have four kinds of
+/// monsters each. One bot after the other gets its place where there are the most monsters for each; every ground keeps one.
+fn share_room(grounds: &mut [Ground]) {
+    let mut left: Vec<usize> = (0..grounds.len()).collect();
+    while let Some(first) = left.pop() {
+        let mut spot = vec![first];
+        let mut next = 0;
+        while let Some(at) = spot.get(next).and_then(|i| grounds.get(*i)).map(|g| g.area) {
+            next += 1;
+            left.retain(|i| {
+                let here = grounds.get(*i).is_some_and(|g| same_spot(&g.area, &at));
+                if here {
+                    spot.push(*i);
+                }
+                !here
+            });
+        }
+        // in the order of the list, whatever order they were found in
+        spot.sort_unstable();
+        let own = |i: &usize| grounds.get(*i).map_or(0, |g| g.room);
+        if spot.iter().map(own).sum::<u32>() <= MAX_ROOM {
+            continue;
+        }
+        let mut shares: Vec<(usize, u32)> = spot.iter().map(|i| (*i, 1)).collect();
+        while shares.iter().map(|(_, n)| n).sum::<u32>() < MAX_ROOM {
+            let each = |(i, n): (usize, u32)| {
+                let g = grounds.get(i).filter(|g| n < g.room);
+                g.map_or(0.0, |g| g.supply / n as f32)
+            };
+            // (of equals the last)
+            let best = shares
+                .iter_mut()
+                .max_by(|a, b| each(**a).total_cmp(&each(**b)));
+            let Some((_, n)) = best else {
+                break;
+            };
+            *n += 1;
+        }
+        for (i, n) in shares {
+            if let Some(g) = grounds.get_mut(i) {
+                g.room = n;
+            }
+        }
+    }
+}
+
 pub(super) fn area_of(world: WorldId, [a, b, c, d]: [i32; 4]) -> Area {
     Area {
         world,
@@ -548,6 +605,78 @@ pub(crate) mod tests {
         crowd.add_bot(2);
         assert_eq!(far(&landings, None, &crowd), None, "all are full");
         assert_eq!(far(&landings, Some(2), &nobody), None, "closed");
+    }
+
+    /// A ground from `x1` to `x2`, 100 m deep, with this supply and the room for it.
+    fn field(x1: f32, x2: f32, supply: f32) -> Ground {
+        let g = ground(95, 0.0);
+        Ground {
+            area: Area {
+                x1,
+                x2,
+                z1: 0.0,
+                z2: 100.0,
+                ..g.area
+            },
+            supply,
+            room: room(supply),
+            ..g
+        }
+    }
+
+    fn shared(mut list: Vec<Ground>) -> Vec<u32> {
+        share_room(&mut list);
+        list.iter().map(|g| g.room).collect()
+    }
+
+    #[test]
+    fn monsters_on_one_spot_share_its_room() {
+        // as the Chimeradons of Darkon 3: for each its own supply would do for 10, 10, 6 and 6 bots
+        let camp = || {
+            vec![
+                field(0.0, 113.0, 58.3),
+                field(5.0, 105.0, 58.3),
+                field(10.0, 100.0, 36.1),
+                // (with the first one it has less than half in common, with the others more)
+                field(25.0, 80.0, 36.1),
+            ]
+        };
+        assert_eq!(
+            camp().iter().map(|g| g.room).collect::<Vec<_>>(),
+            [10, 10, 6, 6]
+        );
+        let rooms = shared(camp());
+        assert_eq!(rooms.iter().sum::<u32>(), 15, "{rooms:?}");
+        assert!(rooms[..2].iter().all(|r| (4..=5).contains(r)), "{rooms:?}");
+        assert!(rooms[2..].iter().all(|r| (2..=3).contains(r)), "{rooms:?}");
+        // where they are found in the list does not matter
+        let mut other_way = camp();
+        other_way.reverse();
+        assert_eq!(shared(other_way).iter().sum::<u32>(), 15);
+        // one with hardly any monsters keeps a place, and never gets more than its own room
+        assert_eq!(
+            shared(vec![field(0.0, 100.0, 90.0), field(0.0, 100.0, 8.9)]),
+            [14, 1]
+        );
+        // together they are few enough: nothing changes
+        assert_eq!(
+            shared(vec![field(0.0, 100.0, 40.0), field(0.0, 100.0, 40.0)]),
+            [7, 7]
+        );
+    }
+
+    #[test]
+    fn grounds_that_only_touch_keep_their_room() {
+        let two = |b: Ground| shared(vec![field(0.0, 100.0, 90.0), b]);
+        // half of the ground in common, and a little less
+        assert_eq!(two(field(50.0, 150.0, 90.0)).iter().sum::<u32>(), 15);
+        assert_eq!(two(field(51.0, 151.0, 90.0)), [15, 15]);
+        // a small one inside
+        assert_eq!(two(field(10.0, 50.0, 90.0)), [15, 15]);
+        // the same place in another world
+        let mut elsewhere = field(0.0, 100.0, 90.0);
+        elsewhere.area.world = WorldId(2);
+        assert_eq!(two(elsewhere), [15, 15]);
     }
 
     #[test]

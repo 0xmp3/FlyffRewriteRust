@@ -5,8 +5,12 @@
 //! through second by second. Routes are walked by an ordinary player on the server, which stops at whatever it collides
 //! with: a route that only looks open on the map fails there.
 //!
-//! Not covered: respawn lines with a time of day (VS19 has none for monsters), doors and other controls, the continents and
-//! grounds for levels above 60, roads through towns.
+//! **Above level 60** a ground is walked to from the nearest one before it on the road from where the dead revive: so there is
+//! a way on foot from there to all of them, piece by piece. In one go it is too far for a bot: a way from Darken to
+//! 73 of the 93 grounds of Darkon 3, and from Shaduwar's town to 12 of its 24, takes longer to find than it looks.
+//!
+//! Not covered: respawn lines with a time of day (VS19 has none for monsters), doors and other controls, grounds above level 119,
+//! roads through towns.
 
 #![allow(clippy::print_stdout)] // the table of grounds and the timings
 
@@ -16,7 +20,9 @@ use flyff_common::math::Vec3;
 use flyff_common::{CharacterId, WorldId, defs::attribute};
 use flyff_data::GameData;
 use flyff_game::world::Continents;
-use flyff_game::world::continent::{CONT_DARKON12, CONT_FLARIS, CONT_SAINTMORNING};
+use flyff_game::world::continent::{
+    CONT_DARKON3, CONT_DARKON12, CONT_FLARIS, CONT_HARMONIN, CONT_SAINTMORNING,
+};
 use flyff_game::world::object::ObjKind;
 use flyff_game::world::respawn::{RespawnProto, RespawnState, plan_refill};
 use ours_actor::systems::{gm, movement};
@@ -889,6 +895,227 @@ fn up_to_60(part: usize) {
     assert!(wrong.is_empty(), "stopped on the way: {wrong:#?}");
 }
 
+/// Madrigal's grounds for levels 61 to 119.
+fn highest(grounds: &Grounds) -> Vec<&Ground> {
+    let all = grounds.list().iter();
+    all.filter(|g| g.area.world == WorldId(1) && (61..=119).contains(&g.level))
+        .collect()
+}
+
+/// Where the dead of a continent revive: the towns Darken and Shaduwar (`region3`, keys "darkon" and "harmonin"). Darkon 3 has no
+/// such place of its own.
+fn town(continent: u8) -> Place {
+    match continent {
+        CONT_DARKON12 | CONT_DARKON3 => at(3808.0, 4455.0),
+        CONT_HARMONIN => at(5946.0, 5406.0),
+        other => panic!("continent {other}"),
+    }
+}
+
+/// How far along the road from the town ground `g` lies. Shaduwar's leads from level to level, all the way round. That of Darkon 3
+/// begins at the Small Hoppres, nearest to Darken by foot.
+fn along(continent: u8, g: &Ground) -> f32 {
+    let from = match continent {
+        CONT_HARMONIN => return g.level as f32,
+        CONT_DARKON3 => at(2974.0, 4646.5),
+        _ => town(continent),
+    };
+    from.distance(g.entry).expect("one world")
+}
+
+/// An ordinary player gets to every ground for levels 61 to 119, from the nearest one before it on the road, or from the town.
+/// Each search ends within the time that a bot looks for a way (`brain::hunt`: 300 cells a tick, 300 ticks).
+fn up_to_119(part: usize) {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let grounds = grounds(&server);
+    let all = highest(&grounds);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let (mut walked, mut wrong) = (0, Vec::new());
+    for g in all.iter().skip(part).step_by(PARTS) {
+        let continent = grounds.continent(g.entry);
+        let before = all.iter().filter(|o| {
+            grounds.continent(o.entry) == continent && along(continent, o) < along(continent, g)
+                // (on Shaduwar a mountain is between the levels that are further apart)
+                && (continent != CONT_HARMONIN || o.level + 1 == g.level)
+        });
+        // only Darkon 1 and 2 have grounds on all sides of the town
+        let town = town(continent);
+        let near = |p: &Place| p.distance(g.entry).expect("one world");
+        let start = before
+            .map(|o| o.entry)
+            .chain((continent == CONT_DARKON12).then_some(town))
+            .min_by(|p, q| near(p).total_cmp(&near(q)))
+            .unwrap_or(town);
+        put(&mut a, start.x, start.z);
+        let (from, y) = stands(&mut a);
+        let mut search = maps.search(from, y, g.entry).expect("a map");
+        let mut ticks = 1;
+        let route = loop {
+            if let Some(found) = search.go_on(300) {
+                break found;
+            }
+            ticks += 1;
+        };
+        let way = match &route {
+            Ok(legs) => walk(&mut a, legs).map(|()| length(from, legs)),
+            Err(why) => Err(format!("no route: {why:?}")),
+        };
+        let name = key(g);
+        println!(
+            "{} {name:?} from {start:?}: {way:?}, found in {ticks} ticks",
+            g.level
+        );
+        walked += 1;
+        if way.is_err() || ticks > 300 {
+            wrong.push((name, start, way, ticks));
+        }
+    }
+    assert!(walked >= 18, "only {walked}");
+    assert!(
+        wrong.is_empty(),
+        "stopped on the way, or found too late: {wrong:#?}"
+    );
+}
+
+/// The four camps of Darkon 3 and a field of Shaduwar have several monsters on one spot (`respawn7` lines): together they hold as
+/// many bots as one ground can. All others are as they were.
+#[test]
+fn monsters_on_one_spot_count_as_one_ground() {
+    let Some(server) = common::start() else {
+        return;
+    };
+    let grounds = grounds(&server);
+    let madrigal = || grounds.list().iter().filter(|g| g.area.world == WorldId(1));
+    let mut shared = Vec::new();
+    for (names, x, z) in [
+        (
+            vec![
+                "Soldier Chimeradon",
+                "Brigadier Chimeradon",
+                "Major Chimeradon",
+                "Lieutenant Chimeradon",
+            ],
+            3980.0,
+            2820.0,
+        ),
+        (
+            vec![
+                "Private Bearnerky",
+                "Specialist Bearnerky",
+                "Sergeant Bearnerky",
+                "Captian Bearnerky",
+            ],
+            4140.0,
+            2825.0,
+        ),
+        (
+            vec![
+                "Trainee Chef Muffrin",
+                "3rd Chef Muffrin",
+                "2nd Chef Muffrin",
+                "1st Chef Muffrin",
+            ],
+            3970.0,
+            2645.0,
+        ),
+        (
+            vec![
+                "Pawn Popcrank",
+                "Knight Popcrank",
+                "Rook Popcrank",
+                "Bishop Popcrank",
+            ],
+            4110.0,
+            2650.0,
+        ),
+        (vec!["Brown Bolo", "Spotted Bolo"], 6600.0, 5840.0),
+    ] {
+        let there: Vec<_> = madrigal().filter(|g| inside(&g.area, at(x, z))).collect();
+        let found: Vec<_> = there.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(found, names, "at ({x}, {z})");
+        let rooms: Vec<_> = there.iter().map(|g| g.room).collect();
+        println!("{names:?}: {rooms:?}");
+        assert_eq!(rooms.iter().sum::<u32>(), 15, "{names:?}: {rooms:?}");
+        assert!(rooms.iter().all(|r| *r >= 1), "{names:?}: {rooms:?}");
+        shared.extend(there.iter().map(|g| key(g)));
+    }
+    for g in madrigal().filter(|g| !shared.contains(&key(g))) {
+        let own = ((g.supply / 6.0).round() as u32).min(15);
+        assert_eq!(g.room, own, "{:?}", key(g));
+    }
+    for levels in [
+        1..=14,
+        15..=59,
+        60..=69,
+        70..=76,
+        77..=83,
+        84..=104,
+        105..=119,
+    ] {
+        let there = madrigal().filter(|g| levels.contains(&g.level));
+        println!(
+            "levels {levels:?}: room for {}",
+            there.map(|g| g.room).sum::<u32>()
+        );
+    }
+}
+
+/// Where the server puts a bot on a ground for levels 60 to 119 (`Action::Teleport`: whole metres, on the first thing below a
+/// height of 100 m) is the land. Or it is a floor, as in the temple of the Glaphans: then a walker comes down from it and gets to
+/// the next ground. From the top of a tree it does not.
+#[test]
+fn a_bot_is_not_put_on_top_of_a_tree() {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let grounds = grounds(&server);
+    let collision = server.handle().derived().collision.clone();
+    let collision = collision.expect("the maps");
+    let madrigal = collision.world(1).expect("Madrigal");
+    // (`land_height` is up to half a metre off on a slope)
+    let is_above = |p: Place| {
+        let (x, z) = (p.x.trunc(), p.z.trunc());
+        madrigal.full_height(Vec3::new(x, 100.0, z)) - madrigal.land_height(x, z) > 1.5
+    };
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let all = || {
+        let all = grounds.list().iter().enumerate();
+        all.filter(|(_, g)| g.area.world == WorldId(1) && (60..=119).contains(&g.level))
+    };
+    let (mut things, mut floors) = (0, 0);
+    for (i, g) in all() {
+        let area = &g.area;
+        let middle = at((area.x1 + area.x2) * 0.5, (area.z1 + area.z2) * 0.5);
+        things += u32::from(is_above(middle));
+        for bot in (0..12).step_by(3) {
+            let p = grounds.arrival(&maps, i, BotIndex(bot));
+            if !is_above(p) {
+                continue;
+            }
+            floors += 1;
+            let near = |o: &Ground| o.entry.distance(g.entry).expect("one world");
+            let (_, next) = all()
+                .filter(|(n, _)| *n != i)
+                .min_by(|(_, x), (_, y)| near(x).total_cmp(&near(y)))
+                .expect("another ground");
+            put(&mut a, p.x, p.z);
+            let (from, y) = stands(&mut a);
+            let legs = maps.route(from, y, next.entry);
+            let legs = legs.unwrap_or_else(|why| panic!("{:?} at {p:?}: {why:?}", key(g)));
+            walk(&mut a, &legs).unwrap_or_else(|why| panic!("{:?} at {p:?}: {why}", key(g)));
+        }
+    }
+    println!("something stands in the middle of {things} grounds; {floors} times put on a floor");
+    assert!(
+        things > 2 && floors > 0,
+        "{things}, {floors}: nothing was checked"
+    );
+}
+
 /// By hand: what the searches cost. Every ground of Madrigal with its entry; the search from where a bot begins to each ground
 /// for levels 1 to 60; and from each entry to four places on its ground. `cells` is what a bot's tick counts (`brain::hunt`: 300
 /// a tick, 90,000 before it gives a far search up, 9,000 for one near by).
@@ -986,6 +1213,46 @@ fn up_to_60_7() {
 #[test]
 fn up_to_60_8() {
     up_to_60(7);
+}
+
+#[test]
+fn up_to_119_1() {
+    up_to_119(0);
+}
+
+#[test]
+fn up_to_119_2() {
+    up_to_119(1);
+}
+
+#[test]
+fn up_to_119_3() {
+    up_to_119(2);
+}
+
+#[test]
+fn up_to_119_4() {
+    up_to_119(3);
+}
+
+#[test]
+fn up_to_119_5() {
+    up_to_119(4);
+}
+
+#[test]
+fn up_to_119_6() {
+    up_to_119(5);
+}
+
+#[test]
+fn up_to_119_7() {
+    up_to_119(6);
+}
+
+#[test]
+fn up_to_119_8() {
+    up_to_119(7);
 }
 
 #[test]

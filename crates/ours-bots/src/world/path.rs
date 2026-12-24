@@ -32,7 +32,7 @@ use flyff_sim::num::{Vec3, cross};
 use flyff_sim::types::{HATTR_NOFLY, HATTR_NONE};
 use parking_lot::Mutex;
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The side of a grid cell, metres.
@@ -85,6 +85,8 @@ const MAX_LEG: f32 = 60.0;
 const MAX_CELLS: usize = 60_000;
 /// A place with fewer cells than this around it that a walker can come from is closed.
 const OPEN_CELLS: usize = 150;
+/// The height from which the server looks down for the ground when it puts somebody somewhere, metres (`world::replace`).
+const PUT_FROM: f32 = 100.0;
 /// How much the search prefers cells nearer to the goal over the shortest way (1: not at all). On open ground many ways
 /// are equally short, and without this it looks at all of them.
 const HASTE: f32 = 2.0;
@@ -159,8 +161,8 @@ impl Maps {
         })
     }
 
-    /// The point nearest to the middle of `area` that a walker can stand on and come to from outside. `None`: there is
-    /// none. Without a map: the middle.
+    /// The point nearest to the middle of `area` that a walker can stand on and come to from outside the area. `None`: there
+    /// is none. Without a map: the middle. A spot below a rock or a tree comes last: the server would put a bot on top of it.
     pub(super) fn entry(&self, area: &Area) -> Option<Place> {
         let (mx, mz) = ((area.x1 + area.x2) * 0.5, (area.z1 + area.z2) * 0.5);
         let at = |x, z| Place {
@@ -179,23 +181,25 @@ impl Maps {
             .flat_map(|i| (-nz..=nz).map(move |j| (i, j)))
             .collect();
         spots.sort_by_key(|(i, j)| i * i + j * j);
-        spots
+        let spots = spots
             .into_iter()
-            .map(|(i, j)| (mx + i as f32 * APART, mz + j as f32 * APART))
-            .find(|&(x, z)| map.roomy(x, z) && map.comes_from_outside(x, z))
+            .map(|(i, j)| (mx + i as f32 * APART, mz + j as f32 * APART));
+        let good = |&(x, z): &(f32, f32)| map.roomy(x, z) && map.comes_from_outside(x, z, area);
+        let mut clear = spots.clone().filter(|&(x, z)| map.is_clear(x, z));
+        clear
+            .find(good)
+            .or_else(|| spots.clone().find(good))
             .map(|(x, z)| at(x, z))
+    }
+
+    /// Nothing is above the ground at `p`, so the server puts a bot on it and not on top of something. Without a map: yes.
+    pub(super) fn is_clear(&self, p: Place) -> bool {
+        self.of(p).is_none_or(|map| map.is_clear(p.x, p.z))
     }
 
     /// A walker can stand at `p` and come there from around it. Without a map: yes.
     pub(super) fn is_open(&self, p: Place) -> bool {
-        let only = Area {
-            world: p.world,
-            x1: p.x,
-            z1: p.z,
-            x2: p.x,
-            z2: p.z,
-        };
-        self.entry(&only).is_some()
+        self.entry(&spot(p)).is_some()
     }
 
     fn of(&self, p: Place) -> Option<Map> {
@@ -211,6 +215,17 @@ impl Maps {
             body: WIDE,
             asked: std::cell::Cell::new(0),
         })
+    }
+}
+
+/// An area of one point.
+fn spot(p: Place) -> Area {
+    Area {
+        world: p.world,
+        x1: p.x,
+        z1: p.z,
+        x2: p.x,
+        z2: p.z,
     }
 }
 
@@ -412,6 +427,16 @@ impl Map {
         })
     }
 
+    /// Whether the server finds the bare ground when it puts somebody at `(x, z)`. It does so at whole metres: also right beside it.
+    fn is_clear(&self, x: f32, z: f32) -> bool {
+        let beside = [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+        beside.into_iter().all(|(dx, dz)| {
+            let (x, z) = (x + dx, z + dz);
+            let put = self.world.full_height(Vec3::new(x, PUT_FROM, z));
+            (put - self.land(x, z, put).0).abs() < 0.5
+        })
+    }
+
     /// [`Map::walkable`] with some room around: a walker does not keep to its line to the centimetre.
     fn roomy(&self, x: f32, z: f32) -> bool {
         let r = self.body * 0.75;
@@ -610,12 +635,29 @@ impl Map {
         true
     }
 
-    /// Whether a walker can come to `(x, z)` from a stretch of ground of at least [`OPEN_CELLS`] cells: the steps are
-    /// followed backwards.
-    fn comes_from_outside(&self, x: f32, z: f32) -> bool {
+    /// Whether a walker can come to `(x, z)` from outside `area`, and from a stretch of ground of at least [`OPEN_CELLS`] cells:
+    /// the steps are followed backwards, first to where the area ends soonest. (A hollow in the middle of a ground can be larger
+    /// than that stretch, and still have no way in.)
+    fn comes_from_outside(&self, x: f32, z: f32, area: &Area) -> bool {
         if !self.walkable(x, z) {
             return false;
         }
+        // how far inside the area, metres
+        let depth = |x: f32, z: f32| {
+            let (dx, dz) = (
+                (x - area.x1).min(area.x2 - x),
+                (z - area.z1).min(area.z2 - z),
+            );
+            dx.min(dz).max(0.0)
+        };
+        let next = |cell: Cell, x: f32, z: f32| {
+            // of cells equally deep the one nearest to the start
+            let away = cell.0.abs().max(cell.1.abs()) as f32;
+            Next {
+                guess: depth(x, z) + away * 0.01,
+                cell,
+            }
+        };
         // the ground itself, and what stands on it (a bridge, a platform)
         let land = self.world.land_height(x, z);
         let top = self.world.full_height(Vec3::new(x, land + 50.0, z));
@@ -625,15 +667,17 @@ impl Map {
             if !stays {
                 return false;
             }
-            let mut seen = HashSet::from([(0, 0)]);
-            let mut open = VecDeque::from([((0, 0), y)]);
-            while let Some((cell, y)) = open.pop_front() {
+            let mut seen = HashMap::from([((0, 0), y)]);
+            let mut open = BinaryHeap::from([next((0, 0), x, z)]);
+            let mut outside = depth(x, z) == 0.0;
+            while let Some(Next { cell, .. }) = open.pop() {
+                let y = seen.get(&cell).copied().unwrap_or(y);
                 let at = |c: Cell| (x + c.0 as f32 * CELL, z + c.1 as f32 * CELL);
                 let (tx, tz) = at(cell);
                 for (dx, dz) in STEPS {
                     let from = (cell.0 + dx, cell.1 + dz);
                     let (fx, fz) = at(from);
-                    if seen.contains(&from) || !self.roomy(fx, fz) {
+                    if seen.contains_key(&from) || !self.roomy(fx, fz) {
                         continue;
                     }
                     let fy = self.landing(fx, fz, y).0;
@@ -644,11 +688,12 @@ impl Map {
                     if back.is_none_or(|b| (b.y - y).abs() > 0.5) {
                         continue;
                     }
-                    seen.insert(from);
-                    if seen.len() >= OPEN_CELLS {
+                    seen.insert(from, fy);
+                    outside |= depth(fx, fz) == 0.0;
+                    if outside && seen.len() >= OPEN_CELLS {
                         return true;
                     }
-                    open.push_back((from, fy));
+                    open.push(next(from, fx, fz));
                 }
             }
             false
@@ -698,7 +743,8 @@ impl Search {
             if self.is_straight() {
                 return Some(Ok(vec![self.place(self.b.x, self.b.z)]));
             }
-            if !self.map.comes_from_outside(self.b.x, self.b.z) {
+            let goal = spot(self.place(self.b.x, self.b.z));
+            if !self.map.comes_from_outside(self.b.x, self.b.z, &goal) {
                 return self.no_way(NoRoute::Closed);
             }
             self.grid = Some(self.start());
@@ -1088,6 +1134,46 @@ pub(crate) mod tests {
         // half a metre beside it a walker may slip, two metres away it does not
         assert!(step(&maps, (122.3, 125.3), (124.3, 123.3)).unwrap().tight);
         assert!(!step(&maps, (121.0, 124.0), (123.0, 122.0)).unwrap().tight);
+    }
+
+    /// A walled yard of 40 x 40 m in the middle of a ground: larger than what counts as open, and yet nobody gets in.
+    #[test]
+    fn the_entry_of_a_ground_is_not_in_a_closed_yard() {
+        let wall = |x1, z1, x2, z2| (Vec3::new(x1, 45.0, z1), Vec3::new(x2, 55.0, z2));
+        let yard = [
+            wall(179.0, 179.0, 221.0, 180.0),
+            wall(179.0, 220.0, 221.0, 221.0),
+            wall(179.0, 179.0, 180.0, 221.0),
+            wall(220.0, 179.0, 221.0, 221.0),
+        ];
+        let ground = Area {
+            x1: 150.0,
+            z1: 150.0,
+            x2: 250.0,
+            z2: 250.0,
+            ..spot(at(0.0, 0.0))
+        };
+        let inside = |p: Place| (179.0..221.0).contains(&p.x) && (179.0..221.0).contains(&p.z);
+        let entry = maps(|_, _| FLAT, &yard).entry(&ground).expect("an entry");
+        assert!(!inside(entry), "{entry:?}");
+        assert!(
+            maps(|_, _| FLAT, &yard)
+                .route(at(130.0, 200.0), FLAT, entry)
+                .is_ok()
+        );
+        // with a gate the middle is as good as any, but not under a roof
+        let gate = maps(|_, _| FLAT, &yard[..3]);
+        assert_eq!(gate.entry(&ground), Some(at(200.0, 200.0)));
+        let roof = |half: f32| {
+            let (low, high) = (200.0 - half, 200.0 + half);
+            (Vec3::new(low, 60.0, low), Vec3::new(high, 61.0, high))
+        };
+        let small = maps(|_, _| FLAT, &[roof(6.0)]);
+        let entry = small.entry(&ground).expect("an entry");
+        assert!(small.is_clear(entry) && !small.is_clear(at(200.0, 200.0)));
+        // everything is under one: still the middle
+        let hall = maps(|_, _| FLAT, &[roof(60.0)]);
+        assert_eq!(hall.entry(&ground), Some(at(200.0, 200.0)));
     }
 
     /// A bot in a fight asks this again and again: a shut line must not cost it the look around the goal.
