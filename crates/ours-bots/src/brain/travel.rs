@@ -27,7 +27,7 @@ use super::{Behaviour, Mind, SECOND};
 use crate::types::{Action, Actions, Place, View};
 use crate::world::grounds::{Far, Grounds, Want};
 use crate::world::shops::{Shops, price};
-use flyff_common::defs::itemkind::{IK2_BLINKWING, IK3_TOWNBLINKWING};
+use flyff_common::defs::itemkind::IK2_BLINKWING;
 use flyff_data::GameData;
 use flyff_rules::consts::NULL_ID;
 
@@ -86,8 +86,7 @@ pub fn wings(data: &GameData, shops: &Shops, at: Place, level: u32) -> Vec<Wing>
     stock
         .filter(|p| {
             p.item_kind2 == IK2_BLINKWING
-                && p.item_kind3 != IK3_TOWNBLINKWING
-                // the server reads its goal from these fields
+                // the server reads its goal from these fields (a Town Blinkwing has none)
                 && p.weapon_type == at.world.0
                 && (p.limit_level1 == NULL_ID || p.limit_level1 <= level)
         })
@@ -191,11 +190,6 @@ impl Travel {
         let grounds = &shared.grounds;
         let want = want(view, mind);
         let here = grounds.continent(view.me.place);
-        // (after a death it may stand on another continent than its ground)
-        let own = mind.ground.and_then(|i| Some((i, grounds.get(i)?)));
-        if own.is_some_and(|(i, g)| grounds.suits(i, &want) && grounds.continent(g.entry) == here) {
-            return None;
-        }
         let deaths = mind.tally.deaths;
         let journey = |ground, full, doing| Journey {
             ground,
@@ -679,9 +673,12 @@ mod tests {
         bot.nailed = true;
         bot.run(2);
         assert_eq!(bots_on(&shared, 1), 1, "its place is not kept");
-        bot.run(10 * SECOND);
+        while bot.counts().failed == 0 {
+            bot.run(1);
+        }
+        assert_eq!(bots_on(&shared, 1), 0, "not at once");
+        bot.run(5 * SECOND);
         assert_eq!((bot.put.len(), bot.counts().failed), (3, 1));
-        assert_eq!(bots_on(&shared, 1), 0);
         // it hunts here meanwhile, and tries again later
         assert_eq!(bot.level_of_ground(), Some(20));
         bot.run(BETWEEN - 12 * SECOND);
@@ -708,8 +705,9 @@ mod tests {
 
     #[test]
     fn without_a_way_it_is_put_on_a_ground_after_some_tries() {
-        let shared = world(&[(25, 9), (24, 9), (26, 9), (23, 9)], &[]);
-        let mut bot = Bot::new(&shared, 1, 25, 900.0);
+        // more grounds than it can try in the time it has here
+        let shared = world(&[(25, 9); 40], &[]);
+        let mut bot = Bot::new(&shared, 1, 25, 4900.0);
         bot.walled = true;
         // (nobody is put anywhere before it has tried)
         while bot.brain.mind.lost.len() < LOST {

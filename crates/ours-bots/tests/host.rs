@@ -914,7 +914,8 @@ fn a_bot_without_a_home_stays_away_until_one_is_free() {
     line(&s, &first.unwrap(), "/lv vagrant 10");
     // the second one is far off when it leaves the world. It lives here all the same
     let second = online(&s).into_iter().find(|e| e.character_id == ids[1]);
-    line(&s, &second.unwrap(), "/teleport 1 8400 3000");
+    let second = second.unwrap();
+    line(&s, &second, "/teleport 1 8400 3000");
     go(&mut player, FAR);
     until(&s, 300, "all are out", || bots_online(&s, &all).is_empty());
     go(&mut player, &near);
@@ -926,6 +927,11 @@ fn a_bot_without_a_home_stays_away_until_one_is_free() {
     });
     steps(&s, 100);
     apart("at a later login");
+    // it came in on its own spot again
+    let again = online(&s).into_iter().find(|e| e.character_id == ids[1]);
+    let (now, before) = (again.unwrap().pos, second.pos);
+    let off = (now[0] - before[0]).hypot(now[2] - before[2]);
+    assert!(off < 1.0, "{off} m from its spot");
     player.leave().unwrap();
     drop(player);
     stopped(&s, host);

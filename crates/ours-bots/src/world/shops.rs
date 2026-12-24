@@ -134,15 +134,11 @@ fn spots(maps: &Maps, at: Place) -> Vec<Place> {
         for i in 0..8u8 {
             let turn = f32::from(i) + row as f32 * 0.5;
             let (sin, cos) = (turn * std::f32::consts::FRAC_PI_4).sin_cos();
-            let p = Place {
+            all.push(Place {
                 x: (at.x + cos * far).round(),
                 z: (at.z + sin * far).round(),
                 ..at
-            };
-            // (rounded, two may be the same)
-            if !all.contains(&p) {
-                all.push(p);
-            }
+            });
         }
     }
     let open = |p: &Place| maps.is_open(*p);
