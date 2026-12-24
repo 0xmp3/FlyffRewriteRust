@@ -5,15 +5,15 @@
 //!
 //! The numbers are decisions of the project (the issue), not of retail. Prices, levels and what a shop sells are the data's.
 //!
-//! Not covered: a tax, `rates.shop_cost`, a bag of 168 slots, second jobs, a bot that is attacked on its trip.
+//! Not covered: how high a tax or `rates.shop_cost` makes a price (only that one is higher), a bag of 168 slots, second jobs, a bot that is attacked on its trip.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
 use crate::common::start;
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
-    IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SUIT, IK3_SWD,
-    IK3_TOWNBLINKWING,
+    IK2_BLINKWING, IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SUIT,
+    IK3_SWD, IK3_TOWNBLINKWING,
 };
 use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
 use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
@@ -51,20 +51,20 @@ const FIELD: Place = Place {
     z: 3700.0,
 };
 
-fn id(data: &GameData, define: &str) -> u32 {
+pub fn id(data: &GameData, define: &str) -> u32 {
     data.defines.get(define).unwrap().cast_unsigned()
 }
 
 /// What all of these tests need of a server.
-struct Kit {
-    data: Arc<GameData>,
-    rules: RulesData,
-    maps: Maps,
-    shops: Shops,
+pub struct Kit {
+    pub data: Arc<GameData>,
+    pub rules: RulesData,
+    pub maps: Maps,
+    pub shops: Shops,
 }
 
 impl Kit {
-    fn new(server: &TestServer) -> Self {
+    pub fn new(server: &TestServer) -> Self {
         let data = server.handle().data();
         let maps = Maps::new(server.handle().derived().collision.clone(), &data);
         let placed = flyff_server::ours::bots::placed(server.handle());
@@ -80,12 +80,12 @@ impl Kit {
         self.shops.stock(FIELD)
     }
 
-    fn id(&self, define: &str) -> u32 {
+    pub fn id(&self, define: &str) -> u32 {
         id(&self.data, define)
     }
 
     /// A bot of `class` with the gear it has at the start of `gear`, now at `level`, with plenty of everything.
-    fn bot(&self, class: Class, level: u32, gear: u32) -> Bot<'_> {
+    pub fn bot(&self, class: Class, level: u32, gear: u32) -> Bot<'_> {
         let start = Start::of(&self.data, BotIndex(0), class, 0, gear);
         let full = Gauge {
             now: 1000,
@@ -129,15 +129,15 @@ impl Kit {
 }
 
 /// A made-up bot.
-struct Bot<'a> {
+pub struct Bot<'a> {
     kit: &'a Kit,
-    me: Me,
+    pub me: Me,
     class: Class,
     index: BotIndex,
 }
 
 impl Bot<'_> {
-    fn who(&self) -> Who<'_> {
+    pub fn who(&self) -> Who<'_> {
         Who {
             data: &self.kit.data,
             rules: &self.kit.rules,
@@ -149,7 +149,7 @@ impl Bot<'_> {
     }
 
     /// Puts a stack into the bag; its storage id.
-    fn add(&mut self, item: u32, count: u32) -> u32 {
+    pub fn add(&mut self, item: u32, count: u32) -> u32 {
         add(&mut self.me, item, count)
     }
 
@@ -217,7 +217,7 @@ impl Bot<'_> {
     }
 
     /// With all the supplies it can want, and its skills.
-    fn supplied(mut self) -> Self {
+    pub fn supplied(mut self) -> Self {
         let k = self.kit;
         self.add(k.id("II_GEN_FOO_INS_STARCANDY"), 20);
         self.add(k.id("II_GEN_REF_REF_FIFTH"), 40);
@@ -283,7 +283,12 @@ fn the_shopkeepers_who_take_penya_and_where_they_stand() {
         for s in &k.spots {
             assert!(s.distance(k.place).unwrap() < 5.0, "{}: {s:?}", k.key);
         }
+        // no two customers on one spot
+        let spots: BTreeSet<_> = k.spots.iter().map(|s| format!("{s:?}")).collect();
+        assert_eq!(spots.len(), k.spots.len(), "{}", k.key);
     }
+    let most = list.iter().map(|k| k.spots.len()).max();
+    assert!(most > Some(8), "one row of customers: {most:?}");
     // the nearest first, and only in one's own world
     let near = kit.shops.near(lui.place);
     assert_eq!(list[near[0].0].key, lui.key);
@@ -791,29 +796,31 @@ const LODESTAR: Place = Place {
 const WING_TICKS: u64 = 10 * SECOND;
 
 /// Which actions never come about.
-type Fails = fn(&Action) -> bool;
+pub type Fails = fn(&Action) -> bool;
 
 /// A brain, what it is shown, and a body that does what it asks for.
-struct Town<'a> {
+pub struct Town<'a> {
     kit: &'a Kit,
     class: Class,
-    brain: Hunter,
-    view: View,
+    pub brain: Hunter,
+    pub view: View,
     /// What is on its way, and the tick it is done.
     jobs: Vec<(Action, u64)>,
-    /// The flight of a Blinkwing.
-    flight: Option<u64>,
+    /// The flight of a Blinkwing: its end, and where it leads.
+    flight: Option<(u64, Place)>,
     /// Ticks for a trade, and for a cast.
-    trade: u64,
+    pub trade: u64,
     cast: u64,
     /// What never comes about.
-    fails: Fails,
+    pub fails: Fails,
+    /// So many times the data's price is asked.
+    dear: u32,
     /// All it asked for, and when.
-    log: Vec<(u64, Action)>,
+    pub log: Vec<(u64, Action)>,
 }
 
 impl<'a> Town<'a> {
-    fn new(kit: &'a Kit, bot: Bot<'a>, grounds: Grounds) -> Self {
+    pub fn new(kit: &'a Kit, bot: Bot<'a>, grounds: Grounds) -> Self {
         let shared = Shared::new(Arc::clone(&kit.data), kit.maps.clone(), grounds);
         let shared = Arc::new(shared.with_shops(kit.shops.clone()));
         let who = Identity {
@@ -843,11 +850,12 @@ impl<'a> Town<'a> {
             trade: 3,
             cast: 2,
             fails: |_| false,
+            dear: 1,
             log: Vec::new(),
         }
     }
 
-    fn put(&mut self, at: Place) {
+    pub fn put(&mut self, at: Place) {
         self.view.me.place = at;
         let list = self.kit.shops.list();
         let near = self.kit.shops.near(at).into_iter();
@@ -893,7 +901,17 @@ impl<'a> Town<'a> {
             Action::Buy { npc, item, count } => {
                 assert!(self.keeper(npc).sells(item), "{item} is not sold here");
                 let me = &mut self.view.me;
-                me.gold = me.gold.checked_sub(cost(item) * count).expect("too dear");
+                let price = cost(item) * self.dear;
+                let count = if self.dear > 1 {
+                    // the server sells as many as the penya reaches for
+                    count.min(me.gold / price)
+                } else {
+                    count
+                };
+                if count == 0 {
+                    return End::TimedOut;
+                }
+                me.gold = me.gold.checked_sub(price * count).expect("too dear");
                 match me
                     .bag
                     .iter_mut()
@@ -911,10 +929,23 @@ impl<'a> Town<'a> {
             }
             Action::Equip { storage_id, .. } => wear(data, &mut self.view.me, storage_id),
             Action::UseItem { storage_id } => {
-                let mut bag = self.view.me.bag.iter();
+                let mut bag = self.view.me.bag.iter_mut();
                 let b = bag.find(|b| b.storage_id == storage_id).unwrap();
-                assert_eq!(data.item(b.item).unwrap().item_kind3, IK3_TOWNBLINKWING);
-                self.flight = Some(self.view.tick + WING_TICKS);
+                let p = data.item(b.item).unwrap();
+                assert_eq!(p.item_kind2, IK2_BLINKWING);
+                let to = if p.item_kind3 == IK3_TOWNBLINKWING {
+                    LODESTAR
+                } else {
+                    b.count -= 1;
+                    let [x, _, z, _] = p.item_atk_order;
+                    Place {
+                        x: x as f32,
+                        z: z as f32,
+                        ..LODESTAR
+                    }
+                };
+                self.view.me.bag.retain(|b| b.count > 0);
+                self.flight = Some((self.view.tick + WING_TICKS, to));
                 // (the server says nothing until it is over)
                 return End::TimedOut;
             }
@@ -923,13 +954,13 @@ impl<'a> Town<'a> {
         End::Done
     }
 
-    fn tick(&mut self) {
+    pub fn tick(&mut self) {
         self.view.tick += 1;
         let now = self.view.tick;
         self.view.ended.clear();
-        if self.flight.is_some_and(|t| now >= t) {
+        if let Some((_, to)) = self.flight.filter(|(t, _)| now >= *t) {
             self.flight = None;
-            self.put(LODESTAR);
+            self.put(to);
         }
         let (over, open) = self.jobs.iter().partition(|(_, at)| now >= *at);
         self.jobs = open;
@@ -953,7 +984,7 @@ impl<'a> Town<'a> {
         }
     }
 
-    fn run(&mut self, ticks: u64) {
+    pub fn run(&mut self, ticks: u64) {
         for _ in 0..ticks {
             self.tick();
         }
@@ -975,7 +1006,7 @@ impl<'a> Town<'a> {
         panic!("on a trip: {} after {ticks} ticks", !trip);
     }
 
-    fn teleports(&self) -> Vec<(u64, Place)> {
+    pub fn teleports(&self) -> Vec<(u64, Place)> {
         let all = self.log.iter().filter_map(|(t, a)| match a {
             Action::Teleport(p) => Some((*t, *p)),
             _ => None,
@@ -1182,6 +1213,32 @@ fn a_trip_that_goes_wrong_ends_too() {
     assert_eq!(food(&t).iter().filter(|i| **i == tried[0]).count(), 1);
 }
 
+/// Prices three times as high as the data says (a tax, `rates.shop_cost`): the bot cannot pay the weapon it goes for, and nobody
+/// tells it. It goes for the next best ones, one after the other, and then stays on its ground.
+#[test]
+fn what_is_too_dear_does_not_send_it_to_town_for_ever() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut bot = kit.bot(Class::Blade, 48, 48).supplied();
+    let kind = bot.who().has(Slot::Weapon).unwrap().1.item_kind3;
+    // the weakest weapon that is not so old that it would be given a new one
+    let all = kit.stock().iter().filter_map(|i| kit.data.item(*i));
+    let old = all.filter(|p| p.item_kind3 == kind && (38..=48).contains(&p.limit_level1));
+    let old = old.min_by_key(|p| p.ability_max).unwrap().id;
+    let mut bag = bot.me.bag.iter_mut();
+    let hand = bag.find(|b| b.part == Some(PARTS_RWEAPON));
+    hand.unwrap().item = old;
+    let best = bot.who().better(Slot::Weapon, kit.stock(), |_| true);
+    bot.me.gold = price(best.unwrap()).unwrap() / 2 * 3 + 5;
+    let mut t = Town::new(&kit, bot, Grounds::default());
+    t.dear = 3;
+    t.run(15 * 60 * SECOND);
+    let trips = t.brain.tally().town.trips;
+    assert!((2..=3).contains(&trips), "{trips} trips");
+    t.run(14 * 60 * SECOND);
+    assert_eq!(t.brain.tally().town.trips, trips);
+}
+
 #[test]
 fn it_comes_back_to_its_own_ground() {
     let Some(server) = start() else { return };
@@ -1317,7 +1374,7 @@ fn gift(a: &Action) -> Option<u32> {
 
 // ---- on the server ----
 
-fn settle(server: &TestServer, body: &mut Body) {
+pub fn settle(server: &TestServer, body: &mut Body) {
     let t = Instant::now();
     while body.stage() != Stage::InWorld {
         server.step(1).unwrap();
@@ -1327,7 +1384,7 @@ fn settle(server: &TestServer, body: &mut Body) {
     }
 }
 
-fn line(server: &TestServer, body: &mut Body, line: &str) {
+pub fn line(server: &TestServer, body: &mut Body, line: &str) {
     assert!(body.run_line(line), "{line}: not taken");
     for _ in 0..10 {
         server.step(1).unwrap();

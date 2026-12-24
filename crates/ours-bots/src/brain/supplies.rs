@@ -11,6 +11,10 @@
 //! **What came of an action is read from the bag and the place.** Its end is shown for one tick only, and a fight or a new helmet
 //! may have taken that one.
 //!
+//! **An errand.** For a journey [`super::travel`] wants one Blinkwing to another continent ([`super::Mind::errand`]). Then a trip
+//! begins at once, that Blinkwing is the first thing it buys, and with it in its bag the bot does not go back: the trip ends in
+//! town. Its time there is shorter by what the flight takes. The time of the next ordinary trip stays as it was.
+//!
 //! **A purchase can fail without a word:** the price does not show a tax or the server's rates. Nothing is planned with more than
 //! two thirds of the penya, and an item that did not come is left alone for a while ([`NOT_AGAIN`]).
 
@@ -147,6 +151,8 @@ pub enum Want {
     Gear(Slot),
     /// Town Blinkwings.
     Wings,
+    /// The Blinkwing of an errand.
+    Errand,
 }
 
 impl Want {
@@ -197,6 +203,13 @@ impl Purse {
             slots,
         }
     }
+}
+
+/// How long the use of a Blinkwing may take, in ticks.
+pub(super) fn wing_ticks(p: &ItemProp) -> u64 {
+    let ms = p.skill_ready_type;
+    let cast = if ms == NULL_ID { 0 } else { u64::from(ms) };
+    (cast * SECOND).div_ceil(1000) + WING_LATE
 }
 
 fn is_town_wing(p: &ItemProp) -> bool {
@@ -262,6 +275,7 @@ impl<'a> Who<'a> {
                 Want::Arrows => p.item_kind3 == IK3_ARROW,
                 Want::Wings => is_town_wing(p),
                 Want::Gear(slot) => self.wears(p) == Some(slot),
+                Want::Errand => false,
             }
     }
 
@@ -279,7 +293,7 @@ impl<'a> Who<'a> {
             Want::Drinks(dst) => (job && self.drinks(dst)).then_some(DRINKS),
             Want::Arrows => (job && self.shoots()).then_some(ARROWS),
             Want::Wings => Some(WINGS),
-            Want::Gear(_) => None,
+            Want::Gear(_) | Want::Errand => None,
         }
     }
 
@@ -437,6 +451,18 @@ impl<'a> Who<'a> {
         Purse::new(gold, self.free_slots() + junk.len())
     }
 
+    /// Once its junk is sold it can pay something for `cost` beside the food it lacks. As always two thirds of the penya have to
+    /// be enough: a price may be higher than the data says.
+    pub(super) fn pays_beside_food(&self, cost: u32, stock: &[u32]) -> bool {
+        let purse = self.after_sale(&self.junk(&[]));
+        let food = self.supply(Want::Heals, stock, &purse, &[]);
+        let food = food.map_or(0, |b| {
+            let one = self.data.item(b.item).and_then(price).unwrap_or(0);
+            one.saturating_mul(b.count)
+        });
+        cost.saturating_add(food) <= purse.gear
+    }
+
     /// Why a trip is due now, if it is. `skip`: items it could not buy or sell lately.
     pub fn due(&self, stock: &[u32], skip: &[u32]) -> Option<Why> {
         if stock.is_empty() {
@@ -515,12 +541,21 @@ struct Trip {
     purse: Option<Purse>,
     /// What it has bought, or tried to.
     done: Vec<Want>,
+    /// It goes for this Blinkwing, and the flight takes so many ticks.
+    errand: Option<(u32, u64)>,
 }
 
 impl Trip {
     /// The tick it goes back at, whatever it is doing. Not known before it is in town.
     fn latest(&self) -> u64 {
-        self.town.map_or(u64::MAX, |(since, _)| since + LONGEST)
+        let flight = self.errand.map_or(0, |(_, ticks)| ticks);
+        self.town
+            .map_or(u64::MAX, |(since, _)| since + LONGEST - flight)
+    }
+
+    /// It has the Blinkwing it went for.
+    fn has_wing(&self, who: &Who<'_>) -> bool {
+        self.errand.is_some_and(|(wing, _)| held(who, wing) > 0)
     }
 }
 
@@ -532,6 +567,8 @@ pub struct Supplies {
     look_at: u64,
     /// Items that could not be bought or sold, until when.
     failed: Vec<(u32, u64)>,
+    /// The Blinkwing it is to buy.
+    errand: Option<u32>,
 }
 
 /// What to do next in town.
@@ -542,7 +579,8 @@ enum Next {
     Nothing,
 }
 
-fn held(who: &Who<'_>, item: u32) -> u32 {
+/// How many of `item` are in its bag.
+pub(super) fn held(who: &Who<'_>, item: u32) -> u32 {
     let same = who.me.bag.iter().filter(|b| b.item == item);
     same.map(|b| b.count).sum()
 }
@@ -569,7 +607,11 @@ impl Supplies {
             if actions.is_some() {
                 self.trip = Some(trip);
             } else {
-                self.look_at = now + GAP;
+                self.look_at = match trip.errand {
+                    // the ordinary trips go on as if nothing had been
+                    Some(_) => self.look_at.max(now + LOOK),
+                    None => now + GAP,
+                };
                 counts.ended += 1;
                 tracing::debug!(target: "ours::bots", bot = who.index.0, ?counts, gold = who.me.gold, "back from town");
             }
@@ -579,14 +621,21 @@ impl Supplies {
             // not all bots at once
             self.look_at = now + dice((1, LOOK));
         }
-        if now < self.look_at {
+        let here = view.me.place;
+        let stock = shops.stock(here);
+        let errand = self.errand.filter(|wing| {
+            held(who, *wing) == 0 && stock.contains(wing) && !self.skip().contains(wing)
+        });
+        if errand.is_none() && now < self.look_at {
             return None;
         }
-        self.look_at = now + LOOK;
         self.failed.retain(|(_, until)| now < *until);
-        let here = view.me.place;
-        let why = who.due(shops.stock(here), &self.skip())?;
-        tracing::debug!(target: "ours::bots", bot = who.index.0, ?why, gold = who.me.gold, "to town");
+        let mut why = None;
+        if errand.is_none() {
+            self.look_at = now + LOOK;
+            why = Some(who.due(stock, &self.skip())?);
+        }
+        tracing::debug!(target: "ours::bots", bot = who.index.0, ?why, ?errand, gold = who.me.gold, "to town");
         counts.trips += 1;
         let mut trip = Trip {
             from: here,
@@ -596,17 +645,16 @@ impl Supplies {
             visited: Vec::new(),
             purse: None,
             done: Vec::new(),
+            errand: errand.and_then(|wing| Some((wing, wing_ticks(who.data.item(wing)?)))),
         };
         let far = shops.near(here).first().is_some_and(|(_, d)| *d > FAR_M);
         let mut bag = who.items();
         let wing = bag.find(|(b, p)| far && !b.worn && who.serves(Want::Wings, p));
         let actions = match wing {
             Some((b, p)) => {
-                let ms = p.skill_ready_type;
-                let cast = if ms == NULL_ID { 0 } else { u64::from(ms) };
                 trip.doing = Doing::Fly {
                     from: here,
-                    until: now + (cast * SECOND).div_ceil(1000) + WING_LATE,
+                    until: now + wing_ticks(p),
                 };
                 Actions::one(Action::UseItem {
                     storage_id: b.storage_id,
@@ -645,6 +693,9 @@ impl Supplies {
         };
         let going_back = matches!(trip.doing, Doing::Go { keeper: None, .. });
         if now >= trip.latest() && !going_back {
+            if trip.has_wing(who) {
+                return None;
+            }
             back(trip);
         }
         match trip.doing {
@@ -706,6 +757,7 @@ impl Supplies {
                     (Next::Nothing, _) => match trip.town {
                         // it never got there
                         None => None,
+                        Some(_) if trip.has_wing(who) => None,
                         Some((_, until)) => {
                             if now >= until {
                                 back(trip);
@@ -806,6 +858,26 @@ impl Supplies {
         let skip = self.skip();
         let here = trip.here.and_then(|i| shops.list().get(i));
         let gold = who.me.gold;
+        let errand = trip
+            .errand
+            .map(|(item, _)| Buy {
+                want: Want::Errand,
+                item,
+                count: 1,
+                go: true,
+            })
+            .filter(|b| !trip.done.contains(&b.want) && !trip.has_wing(who));
+        // before anything else, also before the sale if it can: that may take all its time
+        if let (Some(b), Some(k)) = (errand, here)
+            && k.sells(b.item)
+            && who
+                .data
+                .item(b.item)
+                .and_then(price)
+                .is_some_and(|c| c <= gold)
+        {
+            return Next::Buy(b);
+        }
         let purse = match (&mut trip.purse, here) {
             (Some(p), _) => {
                 // (only gear costs it part of what is meant for gear)
@@ -825,7 +897,11 @@ impl Supplies {
             }
         };
         let place = view.me.place;
-        let list = |stock: &[u32]| who.list(stock, &purse, &trip.done, &skip);
+        let list = |stock: &[u32]| {
+            let mut all = who.list(stock, &purse, &trip.done, &skip);
+            all.splice(0..0, errand.filter(|b| stock.contains(&b.item)));
+            all
+        };
         let all = list(shops.stock(place));
         let found = here.and_then(|k| all.iter().find(|b| k.sells(b.item)).copied());
         let near = shops.near(place);
@@ -877,6 +953,7 @@ impl Behaviour for Supplies {
         let shared = std::sync::Arc::clone(&mind.shared);
         let who = Who::of(&shared, mind, view);
         let ground = mind.ground.and_then(|i| shared.grounds.get(i));
+        self.errand = mind.errand;
         let Mind { dice, tally, .. } = &mut *mind;
         let mut dice = |between| dice.ticks(between);
         let (shops, town) = (&shared.shops, &mut tally.town);

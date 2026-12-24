@@ -246,6 +246,8 @@ struct Cell {
     ceiling: Option<u32>,
     /// Its home ground; [`Bot::place`] is the entry of it then.
     home: Option<Area>,
+    /// Where on it the bot is put: not all that live there on one spot.
+    spot: Option<Place>,
     /// No ground has room for it: it stays away.
     homeless: bool,
     /// Out of the world since this tick, and not given the EXP for that yet.
@@ -345,6 +347,7 @@ impl Cell {
             seen: None,
             ceiling: None,
             home: None,
+            spot: None,
             homeless: false,
             away: None,
             given: false,
@@ -420,10 +423,8 @@ impl Cell {
         } else if self.given {
             Actions::none()
         } else if self.bot.new {
-            match player
-                .gift
-                .next(&self.bot.start, self.bot.place, &view.me, view.tick)
-            {
+            let home = self.spot.unwrap_or(self.bot.place);
+            match player.gift.next(&self.bot.start, home, &view.me, view.tick) {
                 // the director sees to the rest, and then the bot is not new any more
                 Next::Done => {
                     let save = format!("/save {}", self.bot.identity.name);
@@ -773,6 +774,8 @@ impl Lives {
         let ground = after.and_then(|i| grounds.get(i));
         cell.homeless = ground.is_none();
         cell.home = ground.map(|g| g.area);
+        let maps = &self.shared.maps;
+        cell.spot = after.map(|i| grounds.arrival(maps, i, who.0));
         if let Some(g) = ground {
             cell.bot.place = g.entry;
         }
@@ -1260,7 +1263,7 @@ impl Director {
                     desk.gate = Gate::default();
                     continue;
                 }
-                arrival.home = cell.home.map(|area| (area, cell.bot.place));
+                arrival.home = cell.home.zip(cell.spot);
                 arrival.exp = cell.grown(&lives.away, now).1;
             }
             tracing::debug!(target: TARGET, "{} logs in", cell.bot.identity.name);

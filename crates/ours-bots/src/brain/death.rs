@@ -34,8 +34,13 @@ impl Behaviour for Death {
             Some(at) => at,
             None => {
                 mind.tally.deaths += 1;
-                mind.ground_deaths += 1;
+                if let Some(ground) = mind.ground {
+                    let before = mind.killer.filter(|(g, _)| *g == ground);
+                    mind.killer = Some((ground, before.map_or(1, |(_, n)| n + 1)));
+                }
                 mind.drop_target();
+                // a journey ends here
+                mind.errand = None;
                 // its drops are too far away once it has walked back
                 mind.kills.clear();
                 *self.revive_at.insert(now + mind.dice.ticks(LIE))

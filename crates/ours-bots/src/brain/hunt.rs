@@ -19,7 +19,7 @@ const MAKE_ROOM: f32 = 0.35;
 /// It keeps away from a ground this long when it found no way there, and when it died there this often.
 const NO_WAY: u64 = 5 * 60 * SECOND;
 const DEADLY: u64 = 10 * 60 * SECOND;
-const DEATHS: u32 = 2;
+pub(super) const DEATHS: u32 = 2;
 /// This many places in a row on its ground that it could not walk to: it picks another ground.
 const FAILS: u32 = 4;
 /// How far it walks about while there is no ground for it, metres, and when it asks again.
@@ -284,9 +284,9 @@ pub struct Hunt {
     look_at: u64,
     /// Grounds to leave out, until when.
     skip: Vec<(usize, u64)>,
-    /// The same for those that killed it.
-    deadly: Vec<(usize, u64)>,
     way: Option<Way>,
+    /// The ground `way` is about: [`super::travel`] may have changed it.
+    at: Option<usize>,
     /// Places on its ground in a row that it could not walk to.
     fails: u32,
 }
@@ -302,12 +302,13 @@ impl Hunt {
     fn choose(&mut self, view: &View, mind: &mut Mind) {
         let (now, level) = (view.tick, view.me.level);
         self.skip.retain(|(_, until)| *until > now);
-        self.deadly.retain(|(_, until)| *until > now);
-        if let Some(g) = mind.ground
-            && mind.ground_deaths >= DEATHS
-        {
-            self.deadly.push((g, now + DEADLY));
-            self.leave_ground(mind);
+        mind.deadly.retain(|(_, until)| *until > now);
+        if let Some((g, _)) = mind.killer.filter(|(_, n)| *n >= DEATHS) {
+            mind.killer = None;
+            mind.deadly.push((g, now + DEADLY));
+            if mind.ground == Some(g) {
+                self.leave_ground(mind);
+            }
         }
         let look = now >= self.look_at;
         if !look && (mind.ground.is_none() || self.picked_for == level) {
@@ -340,7 +341,7 @@ impl Hunt {
                         skip: self
                             .skip
                             .iter()
-                            .chain(&self.deadly)
+                            .chain(&mind.deadly)
                             .map(|(i, _)| *i)
                             .collect(),
                     },
@@ -348,12 +349,15 @@ impl Hunt {
                 )
             })
         });
+        if again {
+            // those may not suit it any more
+            mind.lost.clear();
+        }
         self.picked_for = level;
         if ground != at {
             self.way = None;
             self.fails = 0;
             mind.ground = ground;
-            mind.ground_deaths = 0;
             mind.tally.grounds += u32::from(ground.is_some());
             let name = ground.and_then(|i| mind.shared.grounds.get(i));
             tracing::debug!(target: "ours::bots", bot = mind.index.0, level, ground = ?name.map(|g| (&g.name, g.entry)), "ground");
@@ -363,6 +367,9 @@ impl Hunt {
             // that killed it do not
             self.skip.clear();
             self.look_at = now + NO_GROUND;
+            mind.no_ground.get_or_insert(now);
+        } else {
+            mind.no_ground = None;
         }
     }
 
@@ -377,7 +384,6 @@ impl Hunt {
         self.fails = 0;
         // its place there is given up when it picks the next one, at once
         mind.ground = None;
-        mind.ground_deaths = 0;
         self.look_at = 0;
     }
 
@@ -463,9 +469,20 @@ impl Behaviour for Hunt {
         if now < mind.idle_until {
             return Some(Actions::none());
         }
+        if self.at != mind.ground {
+            self.way = None;
+            self.fails = 0;
+            if mind.ground.is_none() {
+                self.look_at = 0;
+            }
+        }
         self.choose(view, mind);
+        self.at = mind.ground;
         let own = mind.ground.and_then(|i| mind.shared.grounds.get(i));
         let there = own.is_some_and(|g| within(&g.area, view.me.place, EDGE_M));
+        if there {
+            mind.lost.clear();
+        }
         // the next one after a kill: that pause is over. One that comes in sight later is a new thing to react to
         let in_flow = std::mem::take(&mut mind.in_flow);
         if let Some(mut t) = self.prey(view, mind, there) {
@@ -495,6 +512,9 @@ impl Behaviour for Hunt {
                 if let Some(i) = mind.ground
                     && (!there || self.fails >= FAILS)
                 {
+                    if !there && !mind.lost.contains(&i) {
+                        mind.lost.push(i);
+                    }
                     self.avoid(mind, i, now + NO_WAY);
                 }
             }
@@ -514,16 +534,16 @@ mod tests {
         let mut bot = hunter(&Arc::new(shared()), 1);
         let mut hunt = Hunt::default();
         bot.mind.ground = Some(3);
-        bot.mind.ground_deaths = DEATHS;
+        bot.mind.killer = Some((3, DEATHS));
         hunt.skip.push((4, 10_000));
         // no grounds at all: nothing is found, and what had no way gets another chance
         hunt.choose(&view(100, &[]), &mut bot.mind);
         assert_eq!(bot.mind.ground, None);
-        assert_eq!(hunt.deadly, [(3, 100 + DEADLY)]);
+        assert_eq!(bot.mind.deadly, [(3, 100 + DEADLY)]);
         assert!(hunt.skip.is_empty());
         hunt.choose(&view(99 + DEADLY, &[]), &mut bot.mind);
-        assert_eq!(hunt.deadly.len(), 1, "forgotten too early");
+        assert_eq!(bot.mind.deadly.len(), 1, "forgotten too early");
         hunt.choose(&view(100 + DEADLY, &[]), &mut bot.mind);
-        assert!(hunt.deadly.is_empty(), "never forgotten");
+        assert!(bot.mind.deadly.is_empty(), "never forgotten");
     }
 }

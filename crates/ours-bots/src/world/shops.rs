@@ -4,7 +4,7 @@
 //! it over ([`Placed`]).
 
 use super::path::Maps;
-use crate::types::{Area, Place};
+use crate::types::Place;
 use flyff_common::WorldId;
 use flyff_common::defs::neuz::MMI_TRADE;
 use flyff_data::GameData;
@@ -15,8 +15,8 @@ use flyff_rules::consts::NULL_ID;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-/// A customer stands this far from the shopkeeper, metres.
-const BESIDE_M: f32 = 3.0;
+/// Customers stand this far from the shopkeeper, metres: in two rows, the second one between the places of the first.
+const ROWS_M: [f32; 2] = [3.0, 4.2];
 
 /// One of the townspeople, as the world's file places them.
 #[derive(Clone, Debug, PartialEq)]
@@ -129,25 +129,19 @@ pub fn price(p: &ItemProp) -> Option<u32> {
 
 /// Where a customer can stand around `at`.
 fn spots(maps: &Maps, at: Place) -> Vec<Place> {
-    let around = |i: u8| {
-        let (sin, cos) = (f32::from(i) * std::f32::consts::FRAC_PI_4).sin_cos();
-        Place {
-            x: (at.x + cos * BESIDE_M).round(),
-            z: (at.z + sin * BESIDE_M).round(),
-            ..at
+    let mut all: Vec<Place> = Vec::new();
+    for (row, far) in ROWS_M.into_iter().enumerate() {
+        for i in 0..8u8 {
+            let turn = f32::from(i) + row as f32 * 0.5;
+            let (sin, cos) = (turn * std::f32::consts::FRAC_PI_4).sin_cos();
+            all.push(Place {
+                x: (at.x + cos * far).round(),
+                z: (at.z + sin * far).round(),
+                ..at
+            });
         }
-    };
-    let open = |p: &Place| {
-        let only = Area {
-            world: p.world,
-            x1: p.x,
-            z1: p.z,
-            x2: p.x,
-            z2: p.z,
-        };
-        maps.entry(&only).is_some()
-    };
-    let all: Vec<Place> = (0..8).map(around).collect();
+    }
+    let open = |p: &Place| maps.is_open(*p);
     let free: Vec<Place> = all.iter().copied().filter(open).collect();
     // behind a counter, or where the map knows no better: the server puts a player on firm ground by itself
     if free.is_empty() { all } else { free }

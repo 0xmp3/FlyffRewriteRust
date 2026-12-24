@@ -4,7 +4,7 @@
 //! follows from how fast its monsters come back ([`Ground::supply`]).
 
 use super::path::{Maps, portals_of};
-use crate::types::{Area, Ground, Place};
+use crate::types::{Area, BotIndex, Ground, Place};
 use flyff_common::WorldId;
 use flyff_common::defs::attribute::{
     RANK_BOSS, RANK_GUARD, RANK_MATERIAL, RANK_MIDBOSS, RANK_SUPER,
@@ -81,6 +81,15 @@ pub struct Want {
     pub at: Option<usize>,
     /// Grounds to leave out, by index: those it found no way to, for example. Else it would get the same one again.
     pub skip: Vec<usize>,
+}
+
+/// A ground on another continent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Far {
+    /// Which.
+    pub ground: usize,
+    /// The landing on its continent, by index; `None`: there is none.
+    pub landing: Option<usize>,
 }
 
 /// Who hunts where.
@@ -174,27 +183,116 @@ impl Grounds {
     /// for free: players in a crowd cost time too, and [`Ground::room`] is never stretched for it. Then the level it
     /// likes best and the shortest way count.
     pub fn pick(&self, want: &Want, crowd: &Crowd) -> Option<usize> {
-        let here = continent(&self.borders, want.from);
+        let here = self.continent(want.from);
+        self.best(want, crowd, want.from, |c| c == here)
+            .map(|(i, _)| i)
+    }
+
+    /// The best ground on the continents that `on` allows, for a bot that comes from `from`, and how good it is: less is
+    /// better.
+    fn best(
+        &self,
+        want: &Want,
+        crowd: &Crowd,
+        from: Place,
+        on: impl Fn(u8) -> bool,
+    ) -> Option<(usize, (bool, f32))> {
         self.list
             .iter()
             .zip(&self.continents)
             .enumerate()
-            .filter(|(i, (g, c))| {
+            .filter(|(i, (_, c))| {
                 !want.skip.contains(i)
-                    && g.area.world == want.from.world
-                    && **c == here
-                    && want.takes.contains(&g.level)
-                    && (want.bold || !g.aggressive || g.level <= want.level)
+                    && on(**c)
+                    && self.suits(*i, want)
                     && self.has_room(*i, want.at, crowd)
             })
             .map(|(i, (g, _))| {
                 let empty = crowd.bots(i) == 0 && want.at != Some(i);
                 let off = g.level.abs_diff(want.likes) as f32;
-                let way = want.from.distance(g.entry).unwrap_or(f32::MAX);
-                (i, empty, off + way / LEVEL_IN_METRES)
+                let way = from.distance(g.entry).unwrap_or(f32::MAX);
+                (i, (empty, off + way / LEVEL_IN_METRES))
             })
-            .min_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)))
-            .map(|(i, ..)| i)
+            .min_by(|(_, a), (_, b)| better(a, b))
+    }
+
+    /// Ground `i` is in the bot's world, and the bot takes its monsters.
+    pub fn suits(&self, i: usize, want: &Want) -> bool {
+        self.get(i).is_some_and(|g| {
+            g.area.world == want.from.world
+                && want.takes.contains(&g.level)
+                && (want.bold || !g.aggressive || g.level <= want.level)
+        })
+    }
+
+    /// The continent of `p`; 0: none.
+    pub fn continent(&self, p: Place) -> u8 {
+        continent(&self.borders, p)
+    }
+
+    /// The bot's continent has a ground that suits it, with room or without.
+    pub fn any(&self, want: &Want) -> bool {
+        let here = self.continent(want.from);
+        let mut all = self.continents.iter().enumerate();
+        all.any(|(i, c)| *c == here && self.suits(i, want))
+    }
+
+    /// The best ground with room on another continent. First come those that one of the `landings` is on: there the way
+    /// counts from the landing. `closed`: not on that continent.
+    pub fn pick_far(
+        &self,
+        want: &Want,
+        landings: &[Place],
+        closed: Option<u8>,
+        crowd: &Crowd,
+    ) -> Option<Far> {
+        let here = self.continent(want.from);
+        let open = |c: u8| c != here && c != 0 && Some(c) != closed;
+        let reached: Vec<u8> = landings.iter().map(|p| self.continent(*p)).collect();
+        let by_landing = landings.iter().zip(&reached).enumerate();
+        by_landing
+            .filter(|(_, (_, c))| open(**c))
+            .filter_map(|(n, (from, c))| Some((n, self.best(want, crowd, *from, |x| x == *c)?)))
+            .min_by(|(_, (_, a)), (_, (_, b))| better(a, b))
+            .map(|(n, (ground, _))| Far {
+                ground,
+                landing: Some(n),
+            })
+            .or_else(|| {
+                let on = |c: u8| open(c) && !reached.contains(&c);
+                let (ground, _) = self.best(want, crowd, want.from, on)?;
+                Some(Far {
+                    ground,
+                    landing: None,
+                })
+            })
+    }
+
+    /// Where the server puts `bot` on ground `i`: near its entry, not all bots on one spot, on whole metres.
+    pub fn arrival(&self, maps: &Maps, i: usize, bot: BotIndex) -> Place {
+        /// So many spots, and how many of them it tries.
+        const SPOTS: u32 = 12;
+        const TRIES: u32 = 3;
+        let Some(g) = self.get(i) else {
+            return Place {
+                world: WorldId(WI_WORLD_MADRIGAL),
+                x: 0.0,
+                z: 0.0,
+            };
+        };
+        let spot = |k: u32| {
+            // a sunflower: 2 to 7 m from the entry, all about as far apart
+            let n = ((bot.0 + k * 5) % SPOTS) as f32;
+            let (sin, cos) = (n * 2.4).sin_cos();
+            let far = 2.0 * (n + 1.0).sqrt();
+            Place {
+                x: (g.entry.x + cos * far).round(),
+                z: (g.entry.z + sin * far).round(),
+                ..g.entry
+            }
+        };
+        let open = |p: &Place| contains(&g.area, *p) && maps.is_open(*p);
+        (0..TRIES).map(spot).find(open).unwrap_or(g.entry)
     }
 
     /// Whether ground `i` has room for a bot that hunts on ground `at` now.
@@ -203,6 +301,11 @@ impl Grounds {
         let others = crowd.taken(i).saturating_sub(u32::from(at == Some(i)));
         self.list.get(i).is_some_and(|g| others < g.room)
     }
+}
+
+/// [`Grounds::best`]'s order: where bots are already goes first.
+fn better(a: &(bool, f32), b: &(bool, f32)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
 }
 
 fn continent(borders: &Continents, p: Place) -> u8 {
@@ -357,5 +460,108 @@ fn union(a: &Area, b: &Area) -> Area {
         z1: a.z1.min(b.z1),
         x2: a.x2.max(b.x2),
         z2: a.z2.max(b.z2),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use flyff_data::worlds::ContinentDef;
+
+    /// These grounds in Madrigal, with a continent 1 up to x = 5000 and a continent 2 from there on.
+    pub fn islands(list: Vec<Ground>) -> Grounds {
+        let island = |id: u32, x1: f32, x2: f32| ContinentDef {
+            id,
+            use_real_data: true,
+            vertices: vec![
+                [x1, 0.0, 0.0],
+                [x2, 0.0, 0.0],
+                [x2, 0.0, 1000.0],
+                [x1, 0.0, 1000.0],
+            ],
+            ..ContinentDef::default()
+        };
+        let borders = Continents::from_defs(&[island(1, 0.0, 5000.0), island(2, 5000.0, 20_000.0)]);
+        let continents = list.iter().map(|g| continent(&borders, g.entry)).collect();
+        Grounds {
+            list,
+            continents,
+            borders,
+        }
+    }
+
+    fn ground(level: u32, x: f32) -> Ground {
+        let entry = Place {
+            world: WorldId(WI_WORLD_MADRIGAL),
+            x,
+            z: 500.0,
+        };
+        Ground {
+            monster: 1,
+            name: String::new(),
+            level,
+            aggressive: false,
+            area: Area {
+                world: entry.world,
+                x1: x - 10.0,
+                z1: 490.0,
+                x2: x + 10.0,
+                z2: 510.0,
+            },
+            entry,
+            supply: 6.0,
+            room: 1,
+        }
+    }
+
+    #[test]
+    fn a_landing_goes_before_a_better_ground_without_one() {
+        let grounds = islands(vec![
+            ground(9, 100.0),
+            ground(24, 9000.0),
+            ground(25, 6000.0),
+        ]);
+        let from = grounds.list[0].entry;
+        let want = Want {
+            from,
+            level: 25,
+            likes: 25,
+            takes: 23..=26,
+            bold: false,
+            at: None,
+            skip: Vec::new(),
+        };
+        let nobody = Crowd::default();
+        assert!(!grounds.any(&want));
+        assert_eq!(grounds.pick(&want, &nobody), None);
+        let far = |landings: &[Place], closed, crowd: &Crowd| {
+            let far = grounds.pick_far(&want, landings, closed, crowd);
+            far.map(|f| (f.ground, f.landing))
+        };
+        assert_eq!(far(&[], None, &nobody), Some((2, None)));
+        // the way counts from where it lands: 3 km are worth more than a level
+        let landings = [from, grounds.list[1].entry];
+        assert_eq!(far(&landings, None, &nobody), Some((1, Some(1))));
+        let mut crowd = Crowd::default();
+        crowd.add_bot(1);
+        assert_eq!(far(&landings, None, &crowd), Some((2, Some(1))), "full");
+        crowd.add_bot(2);
+        assert_eq!(far(&landings, None, &crowd), None, "all are full");
+        assert_eq!(far(&landings, Some(2), &nobody), None, "closed");
+    }
+
+    #[test]
+    fn bots_that_arrive_together_stand_apart() {
+        let grounds = islands(vec![ground(9, 100.0)]);
+        let g = &grounds.list[0];
+        let spot = |bot| grounds.arrival(&Maps::default(), 0, BotIndex(bot));
+        let all: Vec<Place> = (0..12).map(spot).collect();
+        for (n, p) in all.iter().enumerate() {
+            assert!(contains(&g.area, *p) && p.distance(g.entry) <= Some(8.0));
+            assert_eq!((p.x.fract(), p.z.fract()), (0.0, 0.0));
+            let apart = |q: &Place| p.distance(*q) >= Some(2.0);
+            assert!(all[..n].iter().all(apart), "{n}: {all:?}");
+        }
+        assert_eq!(spot(12), spot(0));
     }
 }
