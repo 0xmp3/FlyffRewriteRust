@@ -186,3 +186,66 @@ fn a_restart_key_saved_on_the_page_is_in_force_at_the_next_start() {
     );
     assert_eq!(s.shutdown(), 0);
 }
+
+/// The playerbots' settings (#210): checked here too, and the file keeps what a person wrote.
+#[test]
+fn the_playerbots_settings_are_checked_and_leave_the_file_as_it_is() {
+    let text = "[bots]\non = false  # none yet\ncount = 100   # many\nmine = 1\nreset = true\n";
+    let (s, _r) = server(None, &[("ours.toml", text)]);
+    let file = || std::fs::read_to_string(s.home().join("ours.toml")).unwrap();
+    let (_, doc) = get_json(s.addr(), "/admin/api/ours/play-settings").unwrap();
+    let bots = &doc["bots"];
+    let field = |bots: &Value, key: &str| {
+        let all = bots["fields"].as_array().unwrap();
+        all.iter().find(|f| f["key"] == key).cloned()
+    };
+    let expected = json!({"key": "count", "least": 1, "most": 1000, "applies": "restart",
+        "default": 20, "saved": 100, "running": null});
+    assert_eq!(field(bots, "count"), Some(expected), "{bots}");
+    assert_eq!(field(bots, "reset"), None);
+    assert_eq!(
+        (&bots["running"], &bots["reset_waits"], &bots["fates"]),
+        (&json!(false), &json!(true), &json!([]))
+    );
+    assert!(
+        bots["wrong"][0].as_str().unwrap().contains("mine"),
+        "{bots}"
+    );
+
+    for (change, says) in [
+        (json!({"bots.count": 1001}), "count"),
+        (json!({"bots.count": "many"}), "count"),
+        (json!({"bots.level_lowest": 15}), "level_lowest"),
+        (
+            json!({"bots.level_lowest": 5, "bots.level_spread": 4}),
+            "level_lowest",
+        ),
+        (json!({"bots.share_mage": 1}), "share_mage"),
+        // it would remove all bots
+        (json!({"bots.reset": false}), "reset"),
+        (
+            json!({"bots.count": 50, "base.check": "vs19"}),
+            "base.check",
+        ),
+    ] {
+        let (status, doc) = put(s.addr(), json!({"ours_set": change}));
+        assert!(
+            status >= 400 && doc.to_string().contains(says),
+            "{change}: {doc}"
+        );
+    }
+    let (status, _) = put(s.addr(), json!({"ours_unset": ["bots.reset"]}));
+    assert!(status >= 400);
+    assert_eq!(file(), text, "nothing written");
+
+    let change = json!({"bots.count": 50, "bots.on": true, "bots.active_radius": 62.5});
+    let (status, doc) = put(s.addr(), json!({"ours_set": change}));
+    assert_eq!(status, 200, "{doc}");
+    assert_eq!(field(&doc["bots"], "count").unwrap()["saved"], 50);
+    let expected = text
+        .replace("false", "true")
+        .replace("100", "50")
+        .replace("reset = true\n", "reset = true\nactive_radius = 62.5\n");
+    assert_eq!(file(), expected);
+    assert_eq!(s.shutdown(), 0);
+}

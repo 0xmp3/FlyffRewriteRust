@@ -24,6 +24,8 @@ import { toast } from '../../stores/toasts';
 import { useSnapshot } from '../dashboard/useSnapshot';
 import type { ConfigResponse, ConfigRow } from '../server/api';
 import { displayValue } from '../server/configEdit';
+import { BotSettings } from './BotSettings';
+import { savedText, waiting, type BotsDoc } from './bots';
 import { INIT_ONLY, pageGroups, sameValue } from './groups';
 import './ours.css';
 
@@ -36,6 +38,7 @@ interface StoreDoc {
   readonly base?: Readonly<Record<string, unknown>>;
   readonly ours: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly ours_keys: readonly { readonly key: string; readonly values: readonly string[] }[];
+  readonly bots: BotsDoc;
   readonly restart_available: boolean;
   readonly supervisor: string | null;
 }
@@ -43,7 +46,7 @@ interface StoreDoc {
 interface StoreChange {
   set?: Record<string, unknown>;
   unset?: string[];
-  ours_set?: Record<string, string>;
+  ours_set?: Readonly<Record<string, unknown>>;
   ours_unset?: string[];
 }
 
@@ -179,6 +182,21 @@ function ValueEditor({
   );
 }
 
+/**
+ * The last document there was: a snapshot is empty while it loads again after a change, and the page must not go away then,
+ * with all that was typed on it and is not saved yet. The second value puts another one in its place.
+ */
+function useLast<T>(data: T | null): [T | null, (value: T) => void] {
+  const [last, setLast] = useState({ seen: data, value: data });
+  if (data !== null && data !== last.seen) setLast({ seen: data, value: data });
+  return [
+    data !== null && data !== last.seen ? data : last.value,
+    (value) => {
+      setLast((l) => ({ ...l, value }));
+    },
+  ];
+}
+
 export function PlaySettings() {
   const canEdit = useCan('act.server');
   const cfg = useSnapshot(
@@ -191,24 +209,26 @@ export function PlaySettings() {
     'ours-play-store',
     30_000,
   );
+  const [config] = useLast(cfg.data);
+  const [doc, setDoc] = useLast(store.data);
   const [busy, setBusy] = useState(false);
   const [restartArmed, setRestartArmed] = useState(false);
 
-  const byKey = useMemo(() => new Map((cfg.data?.keys ?? []).map((r) => [r.key, r])), [cfg.data]);
-  const groups = useMemo(() => pageGroups((cfg.data?.keys ?? []).map((r) => r.key)), [cfg.data]);
+  const byKey = useMemo(() => new Map((config?.keys ?? []).map((r) => [r.key, r])), [config]);
+  const groups = useMemo(() => pageGroups((config?.keys ?? []).map((r) => r.key)), [config]);
 
-  if ((cfg.error !== null && cfg.data === null) || (store.error !== null && store.data === null))
-    return (
-      <ErrorState
-        error={cfg.error ?? store.error}
-        onRetry={() => {
-          cfg.reload();
-          store.reload();
-        }}
-      />
-    );
-  if (cfg.data === null || store.data === null) return <Skeleton lines={10} />;
-  const doc = store.data;
+  const failed =
+    (cfg.error !== null && cfg.data === null) || (store.error !== null && store.data === null);
+  const errorState = failed && (
+    <ErrorState
+      error={cfg.error ?? store.error}
+      onRetry={() => {
+        cfg.reload();
+        store.reload();
+      }}
+    />
+  );
+  if (config === null || doc === null) return errorState || <Skeleton lines={10} />;
 
   const save = async (row: ConfigRow, value: unknown): Promise<void> => {
     setBusy(true);
@@ -248,7 +268,23 @@ export function PlaySettings() {
     }
   };
 
-  const pending = groups
+  const saveBots = async (changes: Readonly<Record<string, unknown>>): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const after = await putStore({ ours_set: changes });
+      setDoc(after);
+      toast.success(savedText(after.bots));
+      return true;
+    } catch (e) {
+      toast.error(e, 'Playerbots');
+      return false;
+    } finally {
+      setBusy(false);
+      store.reload();
+    }
+  };
+
+  const pendingKeys = groups
     .flatMap((g) => g.keys)
     .map((k) => byKey.get(k))
     .filter(
@@ -256,6 +292,7 @@ export function PlaySettings() {
         r !== undefined &&
         status(r, doc.settings[r.key], doc.base?.[r.key]).label === 'after restart',
     ).length;
+  const pending = pendingKeys + waiting(doc.bots).length;
 
   const restart = (): void => {
     if (!restartArmed) {
@@ -342,6 +379,7 @@ export function PlaySettings() {
 
   return (
     <div className="adm-stack">
+      {errorState}
       <div className="adm-row">
         <p className="adm-muted">
           Saved in <code>{doc.settings_file}</code>. Rates apply at once; everything else at the
@@ -399,6 +437,8 @@ export function PlaySettings() {
         rowKey={(o) => o.key}
         emptyTitle="No switches of ours yet"
       />
+
+      <BotSettings doc={doc.bots} disabled={!canEdit || busy} onSave={saveBots} />
 
       {groups.map((g) => (
         <section key={g.id} className="adm-stack">

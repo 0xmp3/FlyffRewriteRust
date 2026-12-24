@@ -6,3 +6,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The Playerbots part (BotSettings.tsx): short texts, shown in full. */
+.ours-hint {
+  max-width: 60ch;
+  white-space: normal;
+}
+
+.ours-outlook {
+  align-items: center;
+}

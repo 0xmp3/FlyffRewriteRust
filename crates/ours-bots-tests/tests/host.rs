@@ -37,6 +37,7 @@ use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::Shared;
 use ours_bots::host::config::Config;
 use ours_bots::host::run::Hunters;
+use ours_bots::host::status::Status;
 use ours_bots::host::{BOTS_A_THREAD, BotHost, Brains, NewBrain, Stand};
 use ours_bots::roster::bands::Home;
 use ours_bots::roster::classes::job_name;
@@ -576,6 +577,7 @@ fn each_class_gets_its_whole_start_once() {
         assert_eq!(warnings, [""; 0]);
         Wanted {
             count: c.count,
+            level_lowest: c.level_lowest,
             level_spread: c.level_spread,
             shares: c.shares,
         }
@@ -610,6 +612,37 @@ fn each_class_gets_its_whole_start_once() {
     }
     // the first one goes on at the level it was given
     levels[0] = 15;
+    // one that was only in and out again, and has nothing yet
+    leave(&s, join(&s, &bots[3]));
+    // Other settings (#210): these three keep what they have. The others were never in the game
+    let other = Wanted {
+        count: 9,
+        level_lowest: 60,
+        level_spread: 60,
+        shares: {
+            let mut shares = Shares::default();
+            for c in Class::ALL {
+                shares.set(c, u32::from(c == Class::Jester));
+            }
+            shares
+        },
+    };
+    let was: Vec<Class> = bots.iter().map(|b| b.identity.class).collect();
+    let r = Roster::open(&s, NameLimits::default(), s.home(), &other);
+    let fresh: Vec<u32> = r.fresh().iter().map(|i| i.0).collect();
+    assert_eq!(fresh, [2, 4, 5, 6, 7, 8]);
+    for (i, b) in r.bots().iter().enumerate() {
+        let again = !matches!(i, 0 | 1 | 3);
+        let class = if again { Class::Jester } else { was[i] };
+        assert_eq!(b.identity.class, class, "bot {i}");
+        assert!(b.new && (!again || b.start.level == 60), "bot {i}: {b:?}");
+    }
+    drop(r);
+    // and back
+    let r = Roster::open(&s, NameLimits::default(), s.home(), &wanted);
+    let classes: HashSet<Class> = r.bots().iter().map(|b| b.identity.class).collect();
+    assert_eq!(classes.len(), 9);
+    drop(r);
 
     let host = hook(&s);
     let ids = all_in(&s, 9);
@@ -812,6 +845,7 @@ fn the_time_the_server_was_down_does_not_count() {
 
     let wanted = Wanted {
         count: 3,
+        level_lowest: 1,
         level_spread: 15,
         shares,
     };
@@ -842,6 +876,47 @@ fn one_small_ground(s: &TestServer) -> Shared {
         }
     }
     unreachable!()
+}
+
+/// The admin panel's limit (#210), changed while the bots run. Nobody loses its character over it.
+#[test]
+fn no_more_bots_are_online_than_the_panel_says() {
+    let ours = "[bots]\non = true\ncount = 5\nactive_radius = 0\nmax_online = 2\n";
+    let Some(s) = start(ours) else {
+        return;
+    };
+    let host = hook(&s);
+    until(&s, LONG, "the bots are made", || file(s.home()).len() == 5);
+    let all = characters(s.home());
+    let mut most = 0;
+    let mut settle = |n: usize, what: &str| {
+        until(&s, LONG, what, || {
+            let there = bots_online(&s, &all).len();
+            most = most.max(there);
+            there == n
+        });
+        for _ in 0..200 {
+            assert_eq!(bots_online(&s, &all).len(), n, "{what}");
+        }
+    };
+    settle(2, "two come");
+    let status = Status::of(s.home()).expect("it runs");
+    assert_eq!((status.online(), status.config().max_online), (2, 2));
+    let limit = |max_online| {
+        let (c, _) = Config::read(s.home());
+        status.apply(&Config { max_online, ..c });
+    };
+    limit(4);
+    settle(4, "two more");
+    limit(1);
+    settle(1, "three leave");
+    assert_eq!(most, 4);
+    limit(0);
+    until(&s, LONG, "all of them", || bots_online(&s, &all).len() == 5);
+    assert_eq!(characters(s.home()), all);
+    drop(status);
+    stopped(&s, host);
+    assert!(Status::of(s.home()).is_none());
 }
 
 /// A player sees the bots that live where the player is, and no more than the ground holds.
@@ -1179,6 +1254,37 @@ fn a_bot_that_fails_comes_back_later_and_harms_nobody() {
     all_in(&s, 4);
     stopped(&s, host);
     assert_eq!(online(&s), []);
+}
+
+/// A bot whose login fails again and again has the first place under `max_online` (#210). It does not keep it while it waits.
+#[test]
+fn a_bot_that_waits_after_a_failure_takes_nobodys_place() {
+    let Some(s) = start("") else { return };
+    let brains: NewBrain = Arc::new(|bot| match bot.identity.index {
+        BotIndex(0) => Box::new(Fails(0)),
+        _ => Box::new(Stand),
+    });
+    let config = Config {
+        on: true,
+        count: 2,
+        max_online: 1,
+        active_radius: 0.0,
+        ..Config::default()
+    };
+    let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+    let limits = NameLimits::default();
+    let host = BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap();
+    until(&s, LONG, "the bots are made", || file(s.home()).len() == 2);
+    let second = file(s.home())[1].character;
+    until(&s, LONG, "the other one comes in", || {
+        online(&s).iter().any(|e| e.character_id == second)
+    });
+    // and stays, also when the first one's time to try again has come
+    for _ in 0..400 {
+        let there: Vec<_> = online(&s).iter().map(|e| e.character_id).collect();
+        assert_eq!(there, [second]);
+    }
+    stopped(&s, host);
 }
 
 /// What the brains of the bots saw, by index.

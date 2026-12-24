@@ -85,6 +85,12 @@ pub fn level_within(index: BotIndex, spread: u32) -> u32 {
     1 + u32::try_from(at).unwrap_or(0)
 }
 
+/// [`level_within`], for levels from `lowest` to `highest`.
+pub fn level_between(index: BotIndex, lowest: u32, highest: u32) -> u32 {
+    let lowest = lowest.max(1);
+    lowest - 1 + level_within(index, highest.saturating_sub(lowest) + 1)
+}
+
 /// How far the levels of two bots in a row are apart: near the golden section of `spread`, and without a common factor, so
 /// that no level is left out.
 fn step(spread: u32) -> u32 {
@@ -203,6 +209,10 @@ mod tests {
         assert_eq!([0, 1, 2, 3, 4].map(|i| start_level(BotIndex(i))), first(14));
         assert_eq!(first(60), [1, 24, 47, 10, 33]);
         assert_eq!(first(1), [1; 5]);
+        let between = |a, b| [0, 1, 2, 3, 4].map(|i| level_between(BotIndex(i), a, b));
+        assert_eq!(between(1, 60), first(60));
+        assert_eq!(between(21, 34), first(14).map(|l| l + 20));
+        assert_eq!(between(60, 60), [60; 5]);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 use super::names::{looks, names};
 use crate::types::{BotIndex, Place};
+use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::rt::reply::ReplyError;
 use flyff_common::rt::{Reply, reply_pair};
 use flyff_common::time::UnixTime;
@@ -182,6 +183,29 @@ pub fn untouched(host: &dyn Host, found: &Found) -> Result<bool, Trouble> {
         .map_err(|e| Trouble::Bot(format!("loading character {id}: {e}")))
 }
 
+/// The character has never been in the game: it is a Vagrant of level 1 without EXP or penya, and it has neither time played
+/// nor a logout. So nothing of the class and level it was dealt is in it yet. `false` also when the database does not answer.
+pub fn never_played(host: &dyn Host, found: &Found) -> bool {
+    let (account, id) = (found.account, found.entry.id);
+    let load = host
+        .persist()
+        .read_blocking(move |c| queries::load_character(c, account, id));
+    let (level, job) = (found.entry.level, u32::from(found.entry.job));
+    load.is_ok_and(|load| {
+        let r = &load.row;
+        untouched_row(
+            level,
+            job,
+            [r.exp, r.gold, r.play_time_s, r.last_logout_at.0],
+        )
+    })
+}
+
+/// [`never_played`] by the character's row: level, job, and then EXP, penya, seconds played and the last logout.
+fn untouched_row(level: u16, job: u32, zeros: [i64; 4]) -> bool {
+    level == 1 && job == JOB_VAGRANT && zeros == [0; 4]
+}
+
 /// Makes the character as the lobby does: the rules checked here, the game thread commits it (names are its own).
 fn create_character(
     host: &dyn Host,
@@ -315,6 +339,23 @@ fn ask_game<T: Send + 'static>(
                 )));
             }
             Err(ReplyError::Empty) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whatever_a_character_has_from_the_game_shows_that_it_was_there() {
+        assert!(untouched_row(1, JOB_VAGRANT, [0; 4]));
+        assert!(!untouched_row(2, JOB_VAGRANT, [0; 4]));
+        assert!(!untouched_row(1, 3, [0; 4]));
+        for i in 0..4 {
+            let mut row = [0; 4];
+            row[i] = 1;
+            assert!(!untouched_row(1, JOB_VAGRANT, row), "{i}");
         }
     }
 }

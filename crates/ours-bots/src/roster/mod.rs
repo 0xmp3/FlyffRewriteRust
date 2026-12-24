@@ -17,6 +17,7 @@ pub mod store;
 use crate::types::{BotIndex, Class, Identity, Place, Shares};
 use accounts::{Found, Removed, Trouble};
 use bands::Home;
+use classes::Seat;
 use flyff_common::{AccountId, CharacterId, WorldId};
 use flyff_data::GameData;
 use flyff_db::ops::{AtomicBatch, AtomicKind, DbOp};
@@ -24,6 +25,7 @@ use flyff_game::persist::new_character::MADRIGAL_BEGIN;
 use flyff_rules::names::NameLimits;
 use levels::Start;
 use ours_actor::Host;
+use std::collections::BTreeSet;
 use std::path::Path;
 use store::{Record, Reset, Store};
 
@@ -70,9 +72,11 @@ pub struct Bot {
 pub struct Wanted {
     /// How many.
     pub count: u32,
-    /// New ones start at levels spread evenly from 1 to this.
+    /// New ones start at levels spread evenly from this ...
+    pub level_lowest: u32,
+    /// ... to this.
     pub level_spread: u32,
-    /// How many of each class. Who has a class already keeps it.
+    /// How many of each class. Who has been in the game keeps its class.
     pub shares: Shares,
 }
 
@@ -81,6 +85,7 @@ impl Wanted {
     pub fn new(count: u32) -> Self {
         Self {
             count,
+            level_lowest: 1,
             level_spread: levels::TOP_LEVEL,
             shares: Shares::default(),
         }
@@ -93,6 +98,7 @@ pub struct Roster {
     bots: Vec<Bot>,
     failed: Vec<(BotIndex, Trouble)>,
     store: Store,
+    fresh: BTreeSet<BotIndex>,
     /// The file does not have the last changes.
     unsaved: bool,
 }
@@ -160,6 +166,11 @@ impl Roster {
     /// The bots `wanted` (`0..count`) of the server home `home`. Those that have no character yet get one; `limits` are the
     /// server's own for players' names (`gameplay.min_name_letters`, `max_name_letters`).
     ///
+    /// **Who keeps what.** A bot that has been in the game keeps its class, and its level for good. One that never was is dealt
+    /// both anew at each start, by `wanted` as it is now ([`Roster::fresh`]): nobody has seen it, and nothing of its old deal is in
+    /// its character. That takes proof: the bots' file calls it new, and its character is untouched
+    /// ([`accounts::never_played`]). Without that it counts as one that was.
+    ///
     /// It never fails as a whole: a bot that could not be made is missing from [`Roster::bots`], is in
     /// [`Roster::failed`], and is tried again at the next start.
     ///
@@ -172,6 +183,7 @@ impl Roster {
             bots: Vec::new(),
             failed: Vec::new(),
             store: Store::open(home),
+            fresh: BTreeSet::new(),
             unsaved: false,
         };
         let mut created = 0;
@@ -192,26 +204,14 @@ impl Roster {
                 }
             }
         }
-        // those that have a class first: the others are dealt around them
-        let mut counts = classes::Counts::default();
-        let count_in = |counts: &mut classes::Counts, class: Class| {
-            if let Some(n) = counts.get_mut(class as usize) {
-                *n += 1;
-            }
-        };
-        for class in met.iter().filter_map(|m| m.last.class) {
-            count_in(&mut counts, class);
-        }
+        let seats: Vec<Seat> = met.iter().map(|m| m.seat(wanted)).collect();
         let data = host.data();
-        for m in met {
-            let class = m.last.class.unwrap_or_else(|| {
-                let job = u32::from(m.found.entry.job);
-                let class = classes::deal(m.index, &counts, &wanted.shares, job);
-                count_in(&mut counts, class);
-                class
-            });
+        for (m, class) in met.into_iter().zip(classes::deal(&seats, &wanted.shares)) {
             let home = m.last.home;
-            let bot = m.into_bot(&data, class, wanted.level_spread);
+            if m.fresh {
+                roster.fresh.insert(m.index);
+            }
+            let bot = m.into_bot(&data, class, wanted);
             roster.store.set(bot.identity.index, record(&bot, home));
             roster.unsaved = true;
             roster.bots.push(bot);
@@ -237,6 +237,11 @@ impl Roster {
     /// The bots that could not be found or made, and why. After a [`Trouble::Server`] the rest was not tried.
     pub fn failed(&self) -> &[(BotIndex, Trouble)] {
         &self.failed
+    }
+
+    /// The bots that had never been in the game when the roster was opened.
+    pub fn fresh(&self) -> &BTreeSet<BotIndex> {
+        &self.fresh
     }
 
     /// Remembers where a bot is and its level, in memory until [`Roster::save`]. The bot counts as new no longer: call
@@ -292,6 +297,8 @@ struct Met {
     index: BotIndex,
     found: Found,
     last: Record,
+    /// It has never been in the game: `last` has neither class nor home.
+    fresh: bool,
 }
 
 /// Looks up what is known of the bot with this character.
@@ -322,7 +329,14 @@ fn meet(
         z,
     };
     let level = u32::from(entry.level);
+    let called_new = found.created || remembered.is_some_and(|r| r.new);
+    let fresh = called_new && !begun && accounts::never_played(host, &found);
     let last = match remembered {
+        Some(r) if fresh => Record {
+            class: None,
+            home: None,
+            ..r
+        },
         // its start is done, and the file knows only of the time before
         Some(r) if r.new && begun => Record {
             place: at,
@@ -336,18 +350,46 @@ fn meet(
     if last.new && !same_place(at, NURSERY) {
         hide(host, entry.id);
     }
-    Ok(Met { index, found, last })
+    Ok(Met {
+        index,
+        found,
+        last,
+        fresh,
+    })
 }
 
 impl Met {
-    fn into_bot(self, data: &GameData, class: Class, level_spread: u32) -> Bot {
-        let Self { index, found, last } = self;
-        let Found { account, entry, .. } = found;
+    /// The level it starts at, or started at.
+    fn start_level(&self, wanted: &Wanted) -> u32 {
         // a start that was cut short goes on at the level it was given, also when the settings have changed since
-        let level = match u32::from(entry.level) {
-            given if last.new && given > 1 => given,
-            _ => levels::level_within(index, level_spread),
-        };
+        match (u32::from(self.found.entry.level), self.last.home) {
+            (given, _) if self.last.new && given > 1 => given,
+            (_, Some(home)) if self.last.new => home.level,
+            _ => levels::level_between(self.index, wanted.level_lowest, wanted.level_spread),
+        }
+    }
+
+    fn seat(&self, wanted: &Wanted) -> Seat {
+        let start = self.start_level(wanted);
+        Seat {
+            index: self.index,
+            level: match self.last.home {
+                Some(home) => home.level,
+                None if self.last.new => start,
+                // it has played, and nobody knows its home any more: where it is now
+                None => self.last.level,
+            },
+            class: self.last.class,
+            job: u32::from(self.found.entry.job),
+        }
+    }
+
+    fn into_bot(self, data: &GameData, class: Class, wanted: &Wanted) -> Bot {
+        let level = self.start_level(wanted);
+        let Self {
+            index, found, last, ..
+        } = self;
+        let Found { account, entry, .. } = found;
         Bot {
             start: Start::of(data, index, class, entry.sex, level),
             identity: Identity {

@@ -31,9 +31,10 @@ use ours_actor::actor::ACTOR_ACCOUNT_MARK;
 use ours_actor::systems::{combat, gm, items, stats};
 use ours_actor::{Actor, Host};
 use ours_bots::roster::accounts::BOT_ACCOUNT_MARK;
+use ours_bots::roster::bands::Home;
 use ours_bots::roster::levels::Start;
 use ours_bots::roster::{Bot, NURSERY, Roster, Wanted, classes, levels, names, store};
-use ours_bots::types::{BotIndex, Class, Place, Shares};
+use ours_bots::types::{BotIndex, Class, Identity, Place, Shares};
 use ours_testkit::TestServer;
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -186,7 +187,7 @@ fn the_first_start_creates_and_the_second_finds() {
     let dealt = classes_of(&first);
     let of = Class::ALL.map(|c| dealt.iter().filter(|d| **d == c).count());
     assert!(of[..7].iter().all(|n| (2..=3).contains(n)), "{of:?}");
-    assert!((3..=4).contains(&of[7]) && of[8] == 1, "{of:?}");
+    assert!((1..=2).contains(&of[7]) && of[8] <= 1, "{of:?}");
 
     // one bot has played
     let there = Place {
@@ -198,6 +199,13 @@ fn the_first_start_creates_and_the_second_finds() {
         x: f32::NAN,
         ..there
     };
+    // (as the host does, before anybody plays)
+    let level = first.bots()[3].start.level;
+    let home = Home {
+        level,
+        ground: None,
+    };
+    first.set_home(BotIndex(3), home);
     assert!(first.remember(BotIndex(3), there, 5));
     assert!(!first.remember(BotIndex(3), nowhere, 6), "a NaN was taken");
     assert!(
@@ -219,16 +227,22 @@ fn the_first_start_creates_and_the_second_finds() {
     assert_eq!(made.iter().filter(|a| a.0.starts_with("pbot")).count(), 20);
     assert!(made.iter().all(|a| a.1 <= 1), "{made:?}");
 
-    // other shares: who has a class keeps it, the two new bots are dealt by them
+    // other shares: the one that has played keeps its class. The others were never in the game: they are dealt again, as the
+    // two new bots (#210)
+    assert_eq!(second.fresh().len(), 19);
     drop(second);
     let more = Wanted {
         count: 22,
+        level_lowest: 1,
         level_spread: 60,
         shares: only(Class::Jester),
     };
     let third = open_as(&s, &more);
-    assert_eq!(classes_of(&third)[..20], dealt);
-    assert_eq!(classes_of(&third)[20..], [Class::Jester; 2]);
+    for (i, class) in classes_of(&third).into_iter().enumerate() {
+        let expected = if i == 3 { dealt[3] } else { Class::Jester };
+        assert_eq!(class, expected, "bot {i}");
+    }
+    assert!(!third.fresh().contains(&BotIndex(3)));
     assert_eq!(third.bots()[21].start.level, 4);
     // 47 and 24: a start above 14 has the first job
     assert_eq!(third.bots()[2].start.level, 47);
@@ -257,13 +271,68 @@ fn the_first_start_creates_and_the_second_finds() {
     drop(r);
     // (bots 20 and 21 have none yet)
     let r = open(&s, 22);
-    assert_eq!(classes_of(&r)[..20], [Class::Ringmaster; 20]);
-    // those are far more than their share: the new ones are something else
-    assert!(
-        !classes_of(&r)[20..].contains(&Class::Ringmaster),
-        "{:?}",
-        classes_of(&r)
-    );
+    let all = classes_of(&r);
+    assert_eq!(all[3], Class::Ringmaster);
+    let ringmasters = all.iter().filter(|c| **c == Class::Ringmaster).count();
+    assert!((1..=2).contains(&ringmasters), "{all:?}");
+}
+
+/// A change of the settings (#210). Whoever may have been in the game is left alone, and nothing of the old deal is left in
+/// one that is dealt again.
+#[test]
+fn only_who_was_never_in_the_game_is_dealt_again() {
+    let Some(s) = common::start() else {
+        return;
+    };
+    let as_wanted = |class, level| Wanted {
+        count: 4,
+        level_lowest: level,
+        level_spread: level,
+        shares: only(class),
+    };
+    let mut r = open_as(&s, &as_wanted(Class::Blade, 20));
+    let home = Home {
+        level: 20,
+        ground: None,
+    };
+    for i in 0..4 {
+        r.set_home(BotIndex(i), home);
+    }
+    let place = r.bots()[1].place;
+    assert!(r.remember(BotIndex(1), place, 22));
+    r.save().unwrap();
+    drop(r);
+    // bot 2: the file does not say that it is new, though its character is untouched. Bot 3: the file does not know it
+    let mut old = file(&s);
+    old["bots"]["2"]["new"] = false.into();
+    old["bots"].as_object_mut().unwrap().remove("3");
+    std::fs::write(s.home().join(store::FILE), old.to_string()).unwrap();
+
+    let r = open_as(&s, &as_wanted(Class::Ranger, 40));
+    let fresh: Vec<u32> = r.fresh().iter().map(|i| i.0).collect();
+    assert_eq!(fresh, [0]);
+    let [again, played, unclear, unknown] = r.bots() else {
+        panic!("{:?}", r.bots());
+    };
+    let i = &again.identity;
+    let start = Start::of(&s.data(), i.index, Class::Ranger, i.sex, 40);
+    assert_eq!((i.class, &again.start), (Class::Ranger, &start));
+    assert!(again.new && again.level == 1 && again.job == 0, "{again:?}");
+    assert_eq!(r.home(BotIndex(0)), None);
+    let (account, id) = (again.account, again.character);
+    let load = s
+        .persist()
+        .read_blocking(move |c| queries::load_character(c, account, id))
+        .unwrap();
+    assert_eq!((load.row.gold, load.row.exp), (0, 0));
+
+    for (b, level) in [(played, 22), (unclear, 1)] {
+        assert_eq!((b.identity.class, b.level), (Class::Blade, level), "{b:?}");
+        assert!(!b.new);
+        assert_eq!(r.home(b.identity.index), Some(home));
+    }
+    // nobody knows its class any more, so it has to have a new one
+    assert_eq!(unknown.identity.class, Class::Ranger);
 }
 
 #[test]
@@ -290,7 +359,22 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     };
     let same = who(&roster);
 
+    // its copy knows all of it, whatever the settings are now
     std::fs::remove_file(&path).unwrap();
+    s.restart().unwrap();
+    let others = Wanted {
+        shares: only(Class::Jester),
+        ..Wanted::new(4)
+    };
+    let r = open_as(&s, &others);
+    let played = &r.bots()[1];
+    assert_eq!(played.identity, same[1].0);
+    assert_eq!((played.place, played.level, played.new), (there, 9, false));
+    drop(open(&s, 4));
+
+    let copy = s.home().join(store::COPY);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&copy).unwrap();
     s.restart().unwrap();
     let r = open(&s, 4);
     assert_eq!(who(&r), same, "without the file");
@@ -300,7 +384,9 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     let new: Vec<(u32, bool)> = r.bots().iter().map(|b| (b.start.level, b.new)).collect();
     assert_eq!(new, [(1, true), (6, true), (11, true), (2, true)]);
 
-    std::fs::write(&path, b"{\"version\": 1, \"bots\": {\"0\": {\"char").unwrap();
+    for f in [&path, &copy] {
+        std::fs::write(f, b"{\"version\": 1, \"bots\": {\"0\": {\"char").unwrap();
+    }
     s.restart().unwrap();
     let r = open(&s, 4);
     assert_eq!(who(&r), same, "with a damaged file");
@@ -319,12 +405,59 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     }
     std::fs::write(&path, old.to_string()).unwrap();
     let r = open(&s, 5);
-    assert_eq!(who(&r)[..4], same[..]);
+    // the same ones. (Their classes were dealt again, now for five: none of them was ever in the game)
+    let ids = |all: &[(Identity, AccountId, CharacterId)]| -> Vec<_> {
+        let id = |b: &(Identity, _, _)| (b.0.name.clone(), b.1, b.2);
+        all.iter().map(id).collect()
+    };
+    assert_eq!(ids(&who(&r)[..4]), ids(&same));
     assert_eq!(r.bots()[4].character, CharacterId(next));
     for bot in [&r.bots()[1], &r.bots()[4]] {
         assert_eq!((bot.level, bot.new), (1, true), "{bot:?}");
         assert!(bot.place.distance(begin).unwrap() < 50.0, "{bot:?}");
     }
+}
+
+/// The home of a bot that has played is not in the file (one of an older version, or both are lost): its class is dealt for the
+/// level it has, not for the one the settings would give a new bot.
+#[test]
+fn who_has_played_has_its_seat_at_its_own_level() {
+    let Some(s) = common::start() else {
+        return;
+    };
+    let wanted = |lowest| Wanted {
+        level_lowest: lowest,
+        level_spread: lowest + 1,
+        ..Wanted::new(12)
+    };
+    let mut r = open_as(&s, &wanted(1));
+    let place = r.bots()[0].place;
+    // as if all of them had played: far apart, in another order than their numbers
+    let level = |i: u32| 1 + i * 5 % 12 * 5;
+    for i in 0..12 {
+        assert!(r.remember(BotIndex(i), place, level(i)));
+    }
+    r.save().unwrap();
+    drop(r);
+    let mut old = file(&s);
+    for b in old["bots"].as_object_mut().unwrap().values_mut() {
+        b.as_object_mut().unwrap().remove("class");
+    }
+    let old = old.to_string();
+    let dealt = |lowest| {
+        std::fs::write(s.home().join(store::FILE), &old).unwrap();
+        classes_of(&open_as(&s, &wanted(lowest)))
+    };
+    let seat = |i| classes::Seat {
+        index: BotIndex(i),
+        level: level(i),
+        class: None,
+        job: 0,
+    };
+    let seats: Vec<_> = (0..12).map(seat).collect();
+    let expected = classes::deal(&seats, &Shares::default());
+    assert_eq!(dealt(1), expected);
+    assert_eq!(dealt(40), expected, "with other settings");
 }
 
 /// A server that stops at the `left`th tick from now, as far as the roster can tell.
@@ -408,7 +541,9 @@ fn a_stop_during_the_first_start_costs_nobody_its_start() {
     a.leave().unwrap();
     drop(a);
     mark(&s, bot.account, BOT_ACCOUNT_MARK);
-    std::fs::remove_file(s.home().join(store::FILE)).unwrap();
+    for f in [store::FILE, store::COPY] {
+        std::fs::remove_file(s.home().join(f)).unwrap();
+    }
     let r = open(&s, 1);
     let played = &r.bots()[0];
     assert_eq!((played.character, played.new), (bot.character, false));

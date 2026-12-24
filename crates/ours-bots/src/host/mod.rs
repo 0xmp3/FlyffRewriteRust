@@ -2,6 +2,7 @@
 //!
 //! - [`config`]: the switch, `[bots]` in `<home>/ours.toml`.
 //! - [`gate`]: who is online: the bots near a real player.
+//! - [`status`]: what the admin panel sees and changes of them.
 //! - [`run`]: the brains it gives them, and what those share.
 //!
 //! **Threads.** One for each [`BOTS_A_THREAD`] bots, at most [`MAX_THREADS`], steps the bots that are online once a
@@ -28,6 +29,7 @@
 pub mod config;
 pub mod gate;
 pub mod run;
+pub mod status;
 
 use crate::body::{Body, Out, Parts, Stage};
 use crate::brain::{Shared, supplies};
@@ -46,9 +48,10 @@ use flyff_db::{DbError, PersistHandle, queries};
 use flyff_game::GameInput;
 use flyff_game::input::{AdminActor, AdminCmd, AdminOutput};
 use flyff_rules::names::NameLimits;
-use gate::{Gate, Rules};
+use gate::{Gate, Wish};
 use ours_actor::Host;
 use parking_lot::Mutex;
+use status::Status;
 use std::collections::HashSet;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -170,13 +173,11 @@ impl BotHost {
             home: home.to_owned(),
             wanted: Wanted {
                 count: config.count,
+                level_lowest: config.level_lowest,
                 level_spread: config.level_spread,
                 shares: config.shares,
             },
-            rules: Rules {
-                radius: config.active_radius,
-                stay: u64::from(config.logout_after_s) * flyff_common::Tick::PER_SECOND,
-            },
+            status: Status::begin(home, config),
             band: config.level_band,
             reset: config.reset,
             brains: brains.into(),
@@ -820,7 +821,8 @@ struct Director {
     limits: NameLimits,
     home: PathBuf,
     wanted: Wanted,
-    rules: Rules,
+    /// Who is online, and what the admin panel is told.
+    status: Arc<Status>,
     /// Levels from a bot's home level to its ceiling; 0: no ceiling.
     band: u32,
     /// Remove all bot characters first, unless that was done already ([`Config::reset`]).
@@ -843,6 +845,8 @@ enum Others {
 #[derive(Default)]
 struct Desk {
     gate: Gate,
+    /// Its gate is open, and there is room for it ([`gate::admit`]).
+    may: bool,
     /// Logins that failed since the last one that went well.
     failures: u32,
     /// Not to log in before this tick.
@@ -992,12 +996,13 @@ impl Director {
             target: TARGET,
             "{} playerbots on {of} thread(s), online {}",
             crew.cells.len(),
-            if self.rules.radius > 0.0 {
-                format!("within {} m of a player", self.rules.radius)
+            if self.status.rules().radius > 0.0 {
+                format!("within {} m of a player", self.status.rules().radius)
             } else {
                 "always".to_owned()
             }
         );
+        *self.status.fresh.lock() = Some(roster.fresh().clone());
         self.direct(&mut roster, &crew);
         crew.done.store(true, Ordering::Release);
         if roster.is_unsaved() {
@@ -1084,6 +1089,10 @@ impl Director {
         loop {
             let now = self.now();
             let online = self.collect(roster, crew, &mut desks, now);
+            self.status
+                .online
+                .store(u32::try_from(online).unwrap_or(u32::MAX), Ordering::Relaxed);
+            let rules = self.status.rules();
             // also what could not be written before
             if roster.is_unsaved() && now >= next_save {
                 next_save = now + SAVE_AGAIN;
@@ -1135,7 +1144,7 @@ impl Director {
                 told = None;
                 let players = match &asked {
                     // nobody is asked where he is: all bots are always online
-                    None if self.rules.radius <= 0.0 => Some(Vec::new()),
+                    None if rules.radius <= 0.0 => Some(Vec::new()),
                     None => {
                         if now >= next_look {
                             next_look = now + LOOK_EVERY;
@@ -1178,7 +1187,10 @@ impl Director {
                         }
                     }
                 }
+                // those that are to make room are out first
+                let full = rules.most > 0 && online >= rules.most as usize;
                 if now >= next_login
+                    && !full
                     && self.log_one_in(roster, crew, &mut desks, lives.as_mut(), now)
                 {
                     next_login = now + LOGIN_EVERY;
@@ -1239,20 +1251,29 @@ impl Director {
         self.parts.game.try_send(input).ok().map(|()| answer)
     }
 
-    /// Opens and closes the bots' gates; those whose gate is closed log out.
+    /// Opens and closes the bots' gates; those that are not to be online log out.
     fn look(&self, players: &[Place], crew: &Crew, desks: &mut [Desk], now: u64) {
-        for (cell, desk) in crew.cells.iter().zip(desks) {
-            let mut cell = cell.lock();
-            if cell.homeless {
-                continue;
-            }
+        let rules = self.status.rules();
+        let mut wishes = Vec::with_capacity(desks.len());
+        for (cell, desk) in crew.cells.iter().zip(&mut *desks) {
+            let cell = cell.lock();
             // Out of the world it is at home. A new bot is where it will be: the nursery is nowhere near anybody
             let elsewhere = cell.bot.new || cell.home.is_some() && cell.player.is_none();
             let seen = cell.seen.filter(|_| !elsewhere);
             let place = seen.map_or(cell.bot.place, |s| s.place);
-            if !desk.gate.look(self.rules, place, players, now)
-                && let Some(p) = &mut cell.player
-            {
+            wishes.push(Wish {
+                open: !cell.homeless
+                    && desk.gate.look(rules, place, players, now)
+                    // one that waits after a failed login takes nobody's place meanwhile
+                    && (rules.most == 0 || cell.player.is_some() || now >= desk.not_before),
+                online: cell.player.is_some(),
+                metres: gate::nearest(place, players),
+            });
+        }
+        let may = gate::admit(rules, &wishes);
+        for ((cell, desk), may) in crew.cells.iter().zip(desks).zip(may) {
+            desk.may = may;
+            if !may && let Some(p) = &mut cell.lock().player {
                 p.leave();
             }
         }
@@ -1269,7 +1290,7 @@ impl Director {
         now: u64,
     ) -> bool {
         for (slot, (cell, desk)) in crew.cells.iter().zip(desks).enumerate() {
-            if !desk.gate.open() || now < desk.not_before {
+            if !desk.may || now < desk.not_before {
                 continue;
             }
             let mut cell = cell.lock();
@@ -1287,12 +1308,16 @@ impl Director {
                 if lives.settle(slot, &mut cell, roster, now) {
                     // somewhere else now: perhaps nobody is near there
                     desk.gate = Gate::default();
+                    desk.may = false;
                     continue;
                 }
                 arrival.home = cell.home.zip(cell.spot);
                 arrival.exp = cell.grown(&lives.away, now).1;
             }
             tracing::debug!(target: TARGET, "{} logs in", cell.bot.identity.name);
+            if let Some(fresh) = &mut *self.status.fresh.lock() {
+                fresh.remove(&cell.bot.identity.index);
+            }
             cell.player = Some(Player {
                 body: Body::join(self.parts.clone(), cell.bot.account, cell.bot.character),
                 arrival: Some(arrival),
