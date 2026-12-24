@@ -4,6 +4,9 @@
 //! Its stats and weapon count, and the monster's armour, not the buffs and upgrades of the bot. The rolls (a miss, a
 //! critical hit, a shot of four times the damage or of none) are averaged over [`ROLLS`] hits with a die of its own, always
 //! the same one. The switches are those of retail V15.
+//!
+//! **With a weapon in each hand** every second swing of a combo hits with both, the left one for three quarters. Attack skills
+//! hit with the right one only.
 
 use crate::types::Stats;
 use flyff_common::config;
@@ -15,8 +18,8 @@ use flyff_data::props::mover::MoverProp;
 use flyff_data::props::skill_add::AddSkillProp;
 use flyff_rules::combat::{
     AtkFlags, AtkType, AttackInfo, AttributeTable, CombatConfig, CombatCx, Combatant,
-    CombatantView, DamageParam, SkillRef, apply_dpc, attack_result, damage_multiplier, hit_power,
-    magic_hit_power, magic_skill_power, melee_skill_power, post_calc_generic,
+    CombatantView, DamageParam, Hand, SkillRef, apply_dpc, attack_result, damage_multiplier,
+    hit_power, magic_hit_power, magic_skill_power, melee_skill_power, post_calc_generic,
     post_calc_magic_skill,
 };
 use flyff_rules::data::RulesData;
@@ -25,6 +28,8 @@ use flyff_rules::stats::{BaseStats, EquipCache, MonsterRates, StatInputs, Weapon
 
 /// Hits that are averaged.
 const ROLLS: u32 = 256;
+/// The share of the swings that hit with the left hand too: the second and the fourth of a combo.
+const LEFT_SWINGS: f32 = 0.5;
 
 /// Who hits.
 #[derive(Clone, Copy)]
@@ -37,6 +42,8 @@ pub struct Fighter<'a> {
     pub stats: Stats,
     /// The weapon in its hand; `None`: its fists.
     pub weapon: Option<&'a ItemProp>,
+    /// The second weapon in its left hand.
+    pub left: Option<&'a ItemProp>,
 }
 
 /// The die (SplitMix64).
@@ -52,13 +59,33 @@ impl GameRng for Die {
 }
 
 /// The damage of one hit by `who` on a monster of the kind `foe`: with the skill (its row and the row of its level), or
-/// without one.
+/// without one: then of a swing, whatever is in the left hand too.
 pub fn average(
     rules: &RulesData,
     who: &Fighter<'_>,
     foe: &MoverProp,
     skill: Option<(&ItemProp, &AddSkillProp)>,
 ) -> f32 {
+    let right = by_hand(rules, who, foe, skill, Hand::Right);
+    match (who.left, skill) {
+        (Some(_), None) => right + by_hand(rules, who, foe, None, Hand::Left) * LEFT_SWINGS,
+        _ => right,
+    }
+}
+
+/// [`average`] of what the weapon in `hand` does.
+fn by_hand(
+    rules: &RulesData,
+    who: &Fighter<'_>,
+    foe: &MoverProp,
+    skill: Option<(&ItemProp, &AddSkillProp)>,
+    hand: Hand,
+) -> f32 {
+    let (weapon, other) = match hand {
+        Hand::Right => (who.weapon, who.left),
+        Hand::Left => (who.left, who.weapon),
+    };
+    let view = |p| WeaponView::new(p, 0, false);
     let n = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
     let (none, table) = (DstTable::default(), AttributeTable::default());
     let config = CombatConfig::from_config(&config::RulesConfig::default());
@@ -75,8 +102,8 @@ pub fn average(
         },
         dst: &none,
         equip_cache: EquipCache::default(),
-        weapon: who.weapon.map(|p| WeaponView::new(p, 0, false)),
-        left_weapon: None,
+        weapon: weapon.map(view),
+        left_weapon: other.map(view),
         mover_prop: foe,
         rates: MonsterRates::default(),
         sm_attack_up: false,
@@ -92,10 +119,11 @@ pub fn average(
             int: n(foe.int),
         },
         weapon: None,
+        left_weapon: None,
         ..me
     };
     let (a, d) = (Combatant::new(me, rules), Combatant::new(it, rules));
-    let kind = who.weapon.map(|p| p.item_kind3);
+    let kind = weapon.map(|p| p.item_kind3);
     let (flags, param, skill) = match skill {
         Some((p, add)) => (
             if p.skill_type == KT_MAGIC {
@@ -131,6 +159,7 @@ pub fn average(
         }
         let mut info = AttackInfo::new(flags, param);
         info.skill = skill;
+        info.hand = hand;
         sum += i64::from(once(&a, &d, &mut info, &cx, &mut die));
     }
     sum as f32 / ROLLS as f32

@@ -1,4 +1,4 @@
-//! Tests: journeys to another continent (#184), with VS19's data.
+//! Tests: journeys to another continent (#184), and the way back to a far ground after a death, with VS19's data.
 //!
 //! What the shops sell and where it leads is asked of the loaded data. The journey is played by a whole brain in the made-up
 //! town of `supplies.rs`, and once on the server. When a bot leaves and where it goes is tested beside the code
@@ -6,22 +6,25 @@
 //!
 //! The numbers are decisions of the project (the issue), not of retail. Goals and prices of the Blinkwings are the data's.
 //!
-//! Not covered: a chaotic bot (its Blinkwing leads elsewhere), monsters on the way, other worlds than Madrigal, Darkon 3 and
-//! beyond.
+//! Not covered: a chaotic bot (its Blinkwing leads elsewhere), monsters on the way, other worlds than Madrigal, journeys of bots
+//! above level 60 with a Blinkwing.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::print_stderr)]
 
 use crate::common::{start, start_with};
 use crate::supplies::{Bot, Kit, Town, line, settle};
-use flyff_common::WorldId;
-use flyff_game::world::continent::{CONT_DARKON12, CONT_FLARIS, CONT_RICIS, CONT_SAINTMORNING};
+use flyff_common::{CharacterId, WorldId};
+use flyff_game::world::Continents;
+use flyff_game::world::continent::{
+    CONT_DARKON12, CONT_FLARIS, CONT_HARMONIN, CONT_RICIS, CONT_SAINTMORNING,
+};
 use ours_actor::Actor;
 use ours_bots::body::{Body, Parts, Stage};
-use ours_bots::brain::travel::{BETWEEN, Counts, wings};
-use ours_bots::brain::{Hunter, Shared};
+use ours_bots::brain::travel::{BETWEEN, Counts, FULL, wings};
+use ours_bots::brain::{Hunter, Shared, StuckKind};
 use ours_bots::roster::levels::Start;
 use ours_bots::types::{
-    Action, Actions, BotIndex, Brain, Class, Ground, Identity, Personality, Place,
+    Action, Actions, BotIndex, Brain, Class, End, Ended, Ground, Identity, Personality, Place, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
@@ -270,4 +273,225 @@ fn from_flaris_to_a_ground_in_saint_morning() {
         ..Counts::default()
     };
     assert_eq!(brain.tally().travel, expected, "it was moved");
+}
+
+fn identity(index: u32, personality: Personality) -> Identity {
+    Identity {
+        index: BotIndex(index),
+        name: "Traveller".to_owned(),
+        sex: 0,
+        personality,
+        class: Class::Blade,
+    }
+}
+
+/// On the server: a bot hunts on the ground of `monster`, of its level, and dies. It wakes on continent `wakes`, and is back on
+/// that ground. Returns how often it found no way, and the ticks it spent looking for one. (Before that it rests in town, for about a
+/// minute here, as it has nothing to eat.)
+fn dies_and_is_back(monster: &str, wakes: u8) -> Option<(u32, u64)> {
+    // (no monsters: they would only take time)
+    let server = start_with(&[("events.respawn", toml::Value::Integer(0))])?;
+    let kit = Kit::new(&server);
+    let derived = server.handle().derived();
+    let grounds = Grounds::build(&kit.data, &kit.maps, SpawnRates::default());
+    let mut all = grounds.list().iter();
+    let own = all
+        .position(|g| g.area.world == WorldId(1) && g.name == monster)
+        .unwrap();
+    // (without shops it does not go to town)
+    let shared = Arc::new(Shared::new(
+        Arc::clone(&kit.data),
+        kit.maps.clone(),
+        grounds,
+    ));
+    let g = shared.grounds.get(own).unwrap();
+    let mut a = Actor::spawn(&server, "Traveller").unwrap_or_else(|e| panic!("{e}"));
+    a.leave().unwrap_or_else(|e| panic!("{e}"));
+    let mut body = Body::join(
+        Parts::of(&server, derived.bounds.clone()),
+        a.account,
+        a.character,
+    );
+    settle(&server, &mut body);
+    line(&server, &mut body, &format!("/lv Blade {}", g.level));
+    let to = shared.grounds.arrival(&shared.maps, own, BotIndex(0));
+    let put = format!("/teleport 1 {} {}", to.x, to.z);
+    line(&server, &mut body, &put);
+    let who = identity(0, Personality::Casual);
+    let mut brain = Hunter::new(Arc::clone(&shared), &who, a.character).at_home(own);
+    let mut tick = |body: &mut Body| {
+        server.step(1).unwrap();
+        assert_eq!(body.step(), Stage::InWorld);
+        let actions: Actions = brain.step(body.view().unwrap());
+        body.act(&actions);
+        (brain.ground(), brain.tally().clone(), brain.doing())
+    };
+    // a new bot of this level has points and skills to spend, and is given its gear
+    let (mut ready, mut before) = (0, 0);
+    while ready < 5 * SECOND {
+        let (.., doing) = tick(&mut body);
+        ready = if doing == "hunt" { ready + 1 } else { 0 };
+        before += 1;
+        assert!(before < 200 * SECOND, "{doing}");
+    }
+    line(&server, &mut body, "/kill Traveller");
+    let mut ticks = 0;
+    let mut woke = None;
+    let mut looked = 0;
+    loop {
+        ticks += 1;
+        let (ground, tally, doing) = tick(&mut body);
+        assert!(ticks < 200 * SECOND, "{tally:?}");
+        let me = &body.view().unwrap().me;
+        let far = me.place.distance(g.entry).unwrap();
+        if woke.is_none() && !me.dead && tally.deaths == 1 && far > 300.0 {
+            assert_eq!(shared.grounds.continent(me.place), wakes, "{:?}", me.place);
+            woke = Some(ticks);
+        }
+        looked += u64::from(woke.is_some() && doing == "hunt");
+        if let Some(woke) = woke
+            && far < 10.0
+        {
+            tick(&mut body);
+            assert_eq!(ground, Some(own), "{tally:?}");
+            let back = Counts {
+                back: 1,
+                ..Counts::default()
+            };
+            assert_eq!(tally.travel, back);
+            let no_way = tally.stuck.get(&StuckKind::NoWay).copied().unwrap_or(0);
+            let seconds = (ticks - woke) / SECOND;
+            eprintln!(
+                "{monster}: back after {seconds} s, {no_way} ways not found, looked for {looked} ticks"
+            );
+            return Some((no_way, looked));
+        }
+    }
+}
+
+/// Whoever wakes on the continent of its ground walks: so the towns where the dead wake have to lie on their continents. Rhisis has
+/// none (and Darkon 3, below).
+#[test]
+fn the_dead_wake_on_their_own_continent_or_the_next() {
+    let Some(server) = start() else { return };
+    let (_, grounds) = kit(&server);
+    let wakes = |c| {
+        let p = Continents::revival_pos(c);
+        grounds.continent(at(p.x, p.z))
+    };
+    for c in [CONT_FLARIS, CONT_SAINTMORNING, CONT_DARKON12] {
+        assert_eq!(wakes(c), c);
+    }
+    assert_eq!(wakes(CONT_RICIS), CONT_SAINTMORNING);
+}
+
+/// Darkon 3 has no place where the dead wake: they do in Darken, on the next continent. There are grounds for level 72 too.
+#[test]
+fn who_dies_on_darkon_3_is_back_at_once() {
+    let Some(looked) = dies_and_is_back("Small Boo", CONT_DARKON12) else {
+        return;
+    };
+    assert_eq!(looked, (0, 0), "it tried to walk");
+}
+
+/// The Araknoids are 3.2 km from Shaduwar's town, too far for one search. After one try, two looks of 20 s, it is put there.
+#[test]
+fn who_dies_far_out_on_shaduwar_is_back_after_one_try() {
+    let Some((no_way, looked)) = dies_and_is_back("Araknoid", CONT_HARMONIN) else {
+        return;
+    };
+    assert_eq!(no_way, 1);
+    assert!(looked <= 45 * SECOND, "{looked} ticks");
+}
+
+/// Above level 120 there are grounds for masters and heroes only. With all of Madrigal's grounds no other bot takes one: not when
+/// Shaduwar has room, and not when it is full for longer than a bot waits.
+#[test]
+fn nobody_up_to_120_goes_to_a_ground_above_it() {
+    let Some(server) = start() else { return };
+    let (kit, grounds) = kit(&server);
+    let levels = |low, high| {
+        let all = grounds.list().iter().enumerate();
+        all.filter(move |(_, g)| g.area.world == WorldId(1) && (low..=high).contains(&g.level))
+    };
+    // so there is something to keep them from, and none of 120
+    assert!(levels(121, 200).count() > 50);
+    assert_eq!(levels(120, 120).count(), 0);
+    let town = at(5946.0, 5406.0);
+    assert_eq!(grounds.continent(town), CONT_HARMONIN);
+    let shared = Shared::new(Arc::clone(&kit.data), Maps::default(), grounds.clone());
+    let shared = Arc::new(shared);
+    let mut index = 0;
+    let mut run = |level: u32, how: Personality, ticks: u64| {
+        index += 1;
+        let who = identity(index, how);
+        let mut brain = Hunter::new(Arc::clone(&shared), &who, CharacterId(index));
+        let mut me = kit.bot(Class::Blade, level, 60).me;
+        me.place = town;
+        let mut view = View {
+            tick: 100,
+            me,
+            monsters: Vec::new(),
+            npcs: Vec::new(),
+            players: Vec::new(),
+            items: Vec::new(),
+            pending: Vec::new(),
+            ended: Vec::new(),
+        };
+        let mut had = Vec::new();
+        for _ in 0..ticks {
+            view.tick += 1;
+            let actions = brain.step(&view);
+            let ended = actions.as_slice().iter().map(|a| {
+                match *a {
+                    Action::Teleport(to) => view.me.place = to,
+                    Action::Walk { x, z } => view.me.place = at(x, z),
+                    _ => {}
+                }
+                Ended {
+                    action: *a,
+                    end: End::Done,
+                }
+            });
+            view.ended = ended.collect();
+            let level = brain.ground().map(|i| grounds.get(i).unwrap().level);
+            if had.last() != Some(&level) {
+                had.push(level);
+            }
+        }
+        (had, brain.tally().travel.clone())
+    };
+    let all = [Personality::Noob, Personality::Casual, Personality::Pro];
+    for (how, level) in all
+        .into_iter()
+        .flat_map(|p| (117..=120).map(move |l| (p, l)))
+    {
+        let (had, travel) = run(level, how, 60 * SECOND);
+        eprintln!("{how:?} of {level}: {had:?}");
+        let own = had.last().unwrap().expect("a ground");
+        assert!(
+            (level - 3..=119).contains(&own),
+            "{how:?} of {level}: {had:?}"
+        );
+        assert!(level < 120 || own == 119, "{how:?} of {level}: {had:?}");
+        assert!(had.iter().flatten().all(|l| *l <= 119), "{had:?}");
+        assert_eq!(travel, Counts::default());
+    }
+    // every place on Shaduwar is taken
+    let mut others = Vec::new();
+    for (i, g) in levels(1, 119).filter(|(_, g)| grounds.continent(g.entry) == CONT_HARMONIN) {
+        for _ in 0..g.room {
+            let n = 1000 + u32::try_from(others.len()).unwrap();
+            let who = identity(n, Personality::Casual);
+            others.push(Hunter::new(Arc::clone(&shared), &who, CharacterId(n)).at_home(i));
+        }
+    }
+    for (how, level) in all
+        .into_iter()
+        .flat_map(|p| (117..=120).map(move |l| (p, l)))
+    {
+        let (had, travel) = run(level, how, FULL + 60 * SECOND);
+        let nothing = (vec![None], Counts::default());
+        assert_eq!((had, travel), nothing, "{how:?} of {level}");
+    }
 }

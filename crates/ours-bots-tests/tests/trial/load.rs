@@ -669,7 +669,7 @@ fn run(who: &str, layout: Layout) {
     };
     let journeys = |t: &Tally| {
         let c = &t.travel;
-        c.wings + c.no_wing + c.no_penya + c.no_way + c.failed
+        c.wings + c.no_wing + c.no_penya + c.no_way + c.back + c.failed
     };
     let (in_town, on_journey) = (trips(|t| t.town.trips), trips(journeys));
     let spent = &watch.shared().spent;

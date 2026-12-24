@@ -5,11 +5,13 @@
 //! of the bot's class ([`Arms`]).
 //!
 //! **Growth** ([`plan`]): one level for every four levels above the one that unlocks a skill, paid with the bot's own points.
-//! What another skill needs comes first, ahead of that pace. A bot that starts high spends its points as if it had grown up.
+//! What another skill needs comes first, ahead of that pace. A bot that starts high spends its points as if it had grown up, with
+//! a second job through both of its lives ([`Life`]). Its points go by what the job is meant to fight with ([`Arms::meant`]), its
+//! casts by what it holds ([`Arms::of`]).
 //!
 //! **Skill or plain hit** ([`strike`], [`WORTH`], [`WORTH_DRINKS`]): by the damage each does in a second against the monster
 //! at hand, casting time included. A skill that is clearly worse than plain hits is not cast, and only one that is clearly
-//! better is worth drinks.
+//! better is worth drinks. With a second job the best skill and the best one of that job come by turns.
 //!
 //! **The stick of a knuckle fighter.** Its buffs and heals need a stick in hand. [`Casts`] remembers what gave way to it, and
 //! [`rearm`] puts that back on, as often as it takes: after the buffs, and before anything else in a fight.
@@ -18,28 +20,30 @@ use super::damage::{Fighter, average};
 use super::{Behaviour, Mind, SECOND, Shared};
 use crate::body::act::reach;
 use crate::body::cast_of;
-use crate::roster::classes::{self, FIRST_JOB_LEVEL};
+use crate::roster::classes::{self, Beside, FIRST_JOB_LEVEL, SECOND_JOB_LEVEL};
 use crate::types::{
     Action, Actions, BagItem, BotIndex, BuffKind, Class, End, Gauge, Me, Skill, Stats, View,
 };
 use flyff_common::ObjId;
-use flyff_common::defs::attribute::{AS_BACK, DST_FP, DST_HP, DST_MP, HD_TWO, SRO_REGION};
+use flyff_common::defs::attribute::{
+    AS_BACK, DST_FP, DST_HP, DST_MP, HD_DUAL, HD_ONE, HD_TWO, SRO_DIRECT,
+};
 use flyff_common::defs::define::{
     EXT_ANOTHERWITH, EXT_OBJCHGPARAMET, EXT_SELFCHGPARAMET, WUI_TARGETCURSORPTZ,
 };
 use flyff_common::defs::itemkind::{
-    IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_BOW, IK3_ENCHANTWEAPON, IK3_MAGICBOTH, IK3_SHIELD,
-    IK3_STAFF, IK3_WAND, IK3_YOBO, IK3_YOYO,
+    IK2_FOOD, IK2_POTION, IK2_REFRESHER, IK3_AXE, IK3_BOW, IK3_ENCHANTWEAPON, IK3_MAGICBOTH,
+    IK3_SHIELD, IK3_STAFF, IK3_SWD, IK3_WAND, IK3_YOBO, IK3_YOYO,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON, PARTS_SHIELD};
+use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_LWEAPON, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
 use flyff_data::props::mover::MoverProp;
 use flyff_data::props::skill_add::AddSkillProp;
 use flyff_rules::buff::{ReferStats, refer_time};
 use flyff_rules::consts::NULL_ID;
-use flyff_rules::consts::job::JTYPE_BASE;
+use flyff_rules::consts::job::{JTYPE_BASE, JTYPE_EXPERT, JTYPE_PRO};
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{EMPTY_SKILLS, SkillTable, sp_init_for};
 use flyff_rules::skill_points::{sp_cost, validate_skill_plan};
@@ -104,7 +108,7 @@ const BURST: usize = 3;
 pub struct Arms {
     /// What it fights with (`IK3_*`).
     pub main: u32,
-    /// Whether that takes one hand or two (`HD_*`); `None`: it has no such weapon.
+    /// Whether that takes one hand or two, or whether it has one in each hand (`HD_*`); `None`: it has no such weapon.
     pub handed: Option<u32>,
     /// The second weapon that it buffs and heals with.
     pub spare: Option<u32>,
@@ -113,7 +117,8 @@ pub struct Arms {
 }
 
 impl Arms {
-    /// Those of bot `index` of `class`. A Vagrant fights with what is in its hand.
+    /// Those of bot `index` of `class`, by what it has. A Vagrant fights with what is in its hand. With a second job it may still
+    /// hold what it had with its first one: then that counts, so that it goes on with the skills that go with it.
     pub fn of(data: &GameData, me: &Me, class: Class, index: BotIndex) -> Self {
         let props = |worn: bool| {
             let of = move |b: &&BagItem| b.worn == worn;
@@ -132,6 +137,16 @@ impl Arms {
                 shield,
             };
         }
+        if me.job != classes::first_job(class) {
+            let meant = Self::meant(class, index);
+            let hand = on(data, me, PARTS_RWEAPON).filter(|p| p.item_kind3 == meant.main);
+            let two = on(data, me, PARTS_LWEAPON).is_some();
+            return Self {
+                handed: hand.map_or(meant.handed, |p| Some(if two { HD_DUAL } else { p.handed })),
+                shield: on(data, me, PARTS_SHIELD).is_some() || meant.shield && shield,
+                ..meant
+            };
+        }
         let main = classes::weapon(class, index);
         Self {
             main,
@@ -142,6 +157,40 @@ impl Arms {
             spare: classes::spare_weapon(class),
             shield,
         }
+    }
+
+    /// What bot `index` of `class` is meant to fight with after its second job change. Its points go by this, whatever it holds:
+    /// else it would change its mind with every weapon.
+    pub fn meant(class: Class, index: BotIndex) -> Self {
+        let arms = classes::second_arms(class, index);
+        Self {
+            main: arms.main,
+            handed: Some(match arms.beside {
+                Beside::Weapon => HD_DUAL,
+                _ if arms.two_handed => HD_TWO,
+                _ => HD_ONE,
+            }),
+            spare: arms.spare,
+            shield: arms.beside == Beside::Shield,
+        }
+    }
+
+    /// What it fought with before that. (Swords, axes, wands and knuckles for one hand; of the others there are none.)
+    fn before(class: Class, index: BotIndex) -> Self {
+        let shield = classes::has_shield(class);
+        let one = shield || !classes::second_arms(class, index).two_handed;
+        Self {
+            handed: Some(if one { HD_ONE } else { HD_TWO }),
+            shield,
+            ..Self::meant(class, index)
+        }
+    }
+
+    /// The hands are right for a skill with this `handed`. Two weapons for one hand each are weapons for one hand too.
+    fn grip(&self, handed: u32) -> bool {
+        handed == NULL_ID
+            || Some(handed) == self.handed
+            || handed == HD_ONE && self.handed == Some(HD_DUAL)
     }
 
     /// It has what a skill with this `link_kind` is cast with.
@@ -196,8 +245,12 @@ fn row<'a>(data: &'a GameData, p: &ItemProp, level: u32) -> Option<&'a AddSkillP
 /// What bots with these weapons use the skill `p` for. `None`: they have no use for it, other than that a better one may
 /// need it.
 ///
-/// Left out are attacks that hit everything around (some of that is another player's), skills without damage that only
-/// hinder a monster, what the body cannot do, and buffs that last for a moment only.
+/// Left out are attacks that hit everything around or in a line (some of that is another player's), skills without damage that
+/// only hinder a monster, what the body cannot do, and buffs that last for a moment only or shorter than their own cooldown (under
+/// such a one the server lets a Blade cast nothing at all). Of the second jobs' also:
+/// - what stays where it is cast, and hurts whoever comes near (a wall): a time to work, but nothing that it does to its target;
+/// - an attack that is paid with penya: a factor for its damage (`dest_data1`), but nothing else that this could be for;
+/// - what follows a strike from behind: the server takes it only from somebody unseen, which no row says.
 pub fn use_of(data: &GameData, p: &ItemProp, arms: &Arms) -> Option<Use> {
     let best = row(data, p, p.expert_max)?;
     // (the event buffs stand in a Vagrant's table too, without a level that unlocks them)
@@ -208,10 +261,10 @@ pub fn use_of(data: &GameData, p: &ItemProp, arms: &Arms) -> Option<Use> {
     }
     if p.evildoing < 0 {
         let hits = !matches!(best.ability_max, 0 | NULL_ID);
-        let hand =
-            fits(p.link_kind, arms.main) && (p.handed == NULL_ID || Some(p.handed) == arms.handed);
+        let hand = fits(p.link_kind, arms.main) && arms.grip(p.handed);
         let far = !arms.afar() || flyff_sim::bounds::get_attack_range(p.attack_range, 0) > AFAR_M;
-        return (hits && hand && far && p.spell_region != SRO_REGION).then_some(Use::Strike);
+        let direct = p.spell_region == SRO_DIRECT;
+        return (hits && hand && far && direct && !is_odd(data, p, best)).then_some(Use::Strike);
     }
     let own = matches!(
         p.exe_target,
@@ -232,7 +285,25 @@ pub fn use_of(data: &GameData, p: &ItemProp, arms: &Arms) -> Option<Use> {
         dex: 15,
         int: 15,
     };
-    (lasts(p, best, p.expert_max, least) >= LASTING_MS).then_some(Use::Buff)
+    let lasts = lasts(p, best, p.expert_max, least);
+    let again = if best.cooldown == NULL_ID {
+        0
+    } else {
+        best.cooldown
+    };
+    (lasts >= LASTING_MS && lasts >= again).then_some(Use::Buff)
+}
+
+/// An attack of a second job that is none to fight with, see [`use_of`]. `best` is the row of its highest level.
+fn is_odd(data: &GameData, p: &ItemProp, best: &AddSkillProp) -> bool {
+    let nothing = best.dest_param.iter().all(|d| *d == NULL_ID);
+    let stays = !matches!(best.skill_time, 0 | NULL_ID);
+    let factor = best.dest_data1.first().is_some_and(|d| *d > 0);
+    let unseen = || {
+        let mut all = needs(p).filter_map(|(id, _)| data.skill(id));
+        all.any(|n| n.atk_style == AS_BACK && n.item_kind1 == p.item_kind1)
+    };
+    p.item_kind1 == JTYPE_PRO && (nothing && (stays || factor) || unseen())
 }
 
 /// None of the skills it needs, or those need, is made for a weapon that the bot does not have. Asked of a skill that names
@@ -286,21 +357,84 @@ struct Goal<'a> {
     rank: u8,
 }
 
-/// A bot of `class` at level 60, with the stats of its build and bare hands: whom skills are compared for. The same at every
-/// level, so that it does not change its mind on the way.
+/// A bot of `class` at the last level of its first job, or halfway through its second one, with the stats of its build and bare
+/// hands: whom skills are compared for. The same at every level, so that it does not change its mind on the way.
 fn grown(class: Class, job: u32) -> Fighter<'static> {
-    const LEVEL: u32 = 60;
+    let level = if job == classes::second_job(class) {
+        (SECOND_JOB_LEVEL + classes::job_top(job)) / 2
+    } else {
+        SECOND_JOB_LEVEL
+    };
     let build = if job == JOB_VAGRANT {
         [100, 0, 0, 0]
     } else {
         classes::build(class)
     };
-    let [str, sta, dex, int] = build.map(|share| 15 + 2 * (LEVEL - 1) * share / 100);
+    let [str, sta, dex, int] = build.map(|share| 15 + 2 * (level - 1) * share / 100);
     Fighter {
-        level: LEVEL,
+        level,
         job,
         stats: Stats { str, sta, dex, int },
         weapon: None,
+        left: None,
+    }
+}
+
+/// A time of life in which a bot spent its points for one job.
+struct Life {
+    job: u32,
+    arms: Arms,
+    /// From the first to the last level.
+    levels: (u32, u32),
+    /// The highest job whose skills it could learn (`JTYPE_*`).
+    top: u32,
+}
+
+impl Life {
+    /// The lives of a bot up to now. A second job comes after a first one, also for a bot that starts with it.
+    fn all(data: &GameData, me: &Me, class: Class, index: BotIndex) -> Vec<Self> {
+        let now = |from: u32, top| Self {
+            job: me.job,
+            arms: Arms::of(data, me, class, index),
+            levels: (from.min(me.level), me.level),
+            top,
+        };
+        if me.job == JOB_VAGRANT {
+            return vec![now(1, JTYPE_BASE)];
+        }
+        if me.job != classes::second_job(class) {
+            return vec![now(FIRST_JOB_LEVEL, JTYPE_EXPERT)];
+        }
+        let first = Self {
+            job: classes::first_job(class),
+            arms: Arms::before(class, index),
+            levels: (FIRST_JOB_LEVEL, SECOND_JOB_LEVEL.min(me.level)),
+            top: JTYPE_EXPERT,
+        };
+        let second = Self {
+            arms: Arms::meant(class, index),
+            ..now(SECOND_JOB_LEVEL, JTYPE_PRO)
+        };
+        vec![first, second]
+    }
+
+    /// What it wants with the skill `p`. Skills of a job it did not have yet, and those of masters and heroes: nothing.
+    fn wants(&self, data: &GameData, p: &ItemProp) -> Option<Use> {
+        use_of(data, p, &self.arms).filter(|_| p.item_kind1 <= self.top)
+    }
+
+    /// Whether `p` is for after a fight, for one that carries a second weapon for that: its buffs and heals. Those of its second
+    /// job are for its fists.
+    fn aside(&self, p: &ItemProp, what: Use) -> bool {
+        self.arms.spare.is_some() && what != Use::Strike && p.item_kind1 != JTYPE_PRO
+    }
+
+    /// Skills of a lower rank get their points first: those of the job it has, then of the ones before it.
+    fn rank(&self, p: &ItemProp, what: Use) -> u8 {
+        if self.job != JOB_VAGRANT && p.item_kind1 == JTYPE_BASE {
+            return 3;
+        }
+        u8::from(p.item_kind1 != self.top) + u8::from(self.aside(p, what))
     }
 }
 
@@ -368,9 +502,9 @@ fn want<'a>(
 /// How a bot spends the skill points it has: which skill to bring to which level, in an order in which the server takes
 /// them one by one.
 ///
-/// Of the wanted skills ([`use_of`]) those are left out that do less damage in a second than one of the same element it had earlier,
-/// both at their highest level. The skills of the
-/// Vagrant come last once it has a job, and those a Billposter does not fight with after those it does.
+/// Of the wanted skills ([`use_of`]) those are left out that do less damage in a second than one of the same job and element it had
+/// earlier, both at their highest level. The skills of the job it has come first, then those of its first job, and those of the
+/// Vagrant last; and those a Billposter does not fight with after those it does.
 pub fn plan(
     data: &GameData,
     rules: &RulesData,
@@ -379,86 +513,73 @@ pub fn plan(
     class: Class,
     index: BotIndex,
 ) -> Vec<(u32, u32)> {
-    let arms = Arms::of(data, me, class, index);
     let known: Vec<(&ItemProp, u32)> = me
         .skills
         .iter()
         .filter_map(|s| Some((data.skill(s.skill)?, s.level)))
         .collect();
-    let base = |p: &ItemProp| p.item_kind1 == JTYPE_BASE;
-    let who = grown(class, me.job);
-    let mut strikes: Vec<(&ItemProp, f32)> = Vec::new();
-    for (p, _) in &known {
-        if use_of(data, p, &arms) == Some(Use::Strike)
-            && let Some(add) = row(data, p, p.expert_max)
-        {
-            strikes.push((
-                p,
-                rate(data, rules, motions, &who, &MoverProp::default(), p, add),
-            ));
-        }
-    }
-    let full = |id| {
-        strikes
-            .iter()
-            .find(|(p, _)| p.id == id)
-            .map_or(0.0, |s| s.1)
-    };
-    let beaten = |p: &ItemProp| {
-        strikes.iter().any(|(o, r)| {
-            base(o) == base(p)
-                && o.item_type == p.item_type
-                && unlock(o) < unlock(p)
-                && *r >= full(p.id)
-        })
-    };
-    // Level by level from the start of its job, with the points it had by then: so whoever starts high has the same skills
-    // as one that grew up, also where the points do not reach for everything
+    // Level by level from the start of its first job, with the points it had by then: so whoever starts high has the same
+    // skills as one that grew up, also where the points do not reach for everything
     let n = |v: u32| i32::try_from(v).unwrap_or(i32::MAX);
-    let earned = |level: u32| sp_init_for(n(level), n(me.job));
+    let earned = |level: u32, job: u32| sp_init_for(n(level), n(job));
     let mut now: BTreeMap<u32, u32> = known.iter().map(|(p, l)| (p.id, *l)).collect();
     let mut points = me.skill_points;
     let mut steps: Vec<u32> = Vec::new();
-    let from = if me.job == JOB_VAGRANT {
-        1
-    } else {
-        FIRST_JOB_LEVEL
-    };
-    for level in from.min(me.level)..=me.level {
-        let later = u32::try_from(earned(me.level) - earned(level)).unwrap_or(0);
-        let mut goals: BTreeMap<u32, Goal<'_>> = BTreeMap::new();
-        for (p, _) in &known {
-            let Some(what) = use_of(data, p, &arms) else {
-                continue;
-            };
-            if unlock(p) > level || what == Use::Strike && beaten(p) {
-                continue;
+    for life in Life::all(data, me, class, index) {
+        let who = grown(class, life.job);
+        let nobody = MoverProp::default();
+        let strikes: Vec<(&ItemProp, f32)> = known
+            .iter()
+            .filter(|(p, _)| life.wants(data, p) == Some(Use::Strike))
+            .filter_map(|(p, _)| Some((*p, row(data, p, p.expert_max)?)))
+            .map(|(p, add)| (p, rate(data, rules, motions, &who, &nobody, p, add)))
+            .collect();
+        let full = |id| {
+            strikes
+                .iter()
+                .find(|(p, _)| p.id == id)
+                .map_or(0.0, |s| s.1)
+        };
+        let beaten = |p: &ItemProp| {
+            strikes.iter().any(|(o, r)| {
+                o.item_kind1 == p.item_kind1
+                    && o.item_type == p.item_type
+                    && unlock(o) < unlock(p)
+                    && *r >= full(p.id)
+            })
+        };
+        for level in life.levels.0..=life.levels.1 {
+            let later = earned(me.level, me.job) - earned(level, life.job);
+            let later = u32::try_from(later).unwrap_or(0);
+            let mut goals: BTreeMap<u32, Goal<'_>> = BTreeMap::new();
+            for (p, _) in &known {
+                let Some(what) = life.wants(data, p) else {
+                    continue;
+                };
+                if unlock(p) > level || what == Use::Strike && beaten(p) {
+                    continue;
+                }
+                let rank = life.rank(p, what);
+                let pace = if life.aside(p, what) { SLOW_PACE } else { PACE };
+                let to = 1 + (level - unlock(p)) / pace;
+                want(&mut goals, &known, p.id, rank, to, None);
+                // all it needs, down to the first one
+                let mut open: Vec<(u32, u32)> = needs(p).collect();
+                while let Some((id, need)) = open.pop() {
+                    want(&mut goals, &known, id, rank, 0, Some((need, unlock(p))));
+                    open.extend(data.skill(id).into_iter().flat_map(needs));
+                }
             }
-            let aside = arms.spare.is_some() && what != Use::Strike;
-            let rank = if base(p) && me.job != JOB_VAGRANT {
-                2
-            } else {
-                u8::from(aside)
-            };
-            let pace = if aside { SLOW_PACE } else { PACE };
-            let to = 1 + (level - unlock(p)) / pace;
-            want(&mut goals, &known, p.id, rank, to, None);
-            // all it needs, down to the first one
-            let mut open: Vec<(u32, u32)> = needs(p).collect();
-            while let Some((id, need)) = open.pop() {
-                want(&mut goals, &known, id, rank, 0, Some((need, unlock(p))));
-                open.extend(data.skill(id).into_iter().flat_map(needs));
-            }
-        }
-        while let Some((id, cost)) = next(&goals, &now, level, rules) {
-            // it saves for the next one: a cheaper one further down would always come first
-            if cost + later > points {
-                break;
-            }
-            points -= cost;
-            *now.entry(id).or_default() += 1;
-            if !steps.contains(&id) {
-                steps.push(id);
+            while let Some((id, cost)) = next(&goals, &now, level, rules) {
+                // it saves for the next one: a cheaper one further down would always come first
+                if cost + later > points {
+                    break;
+                }
+                points -= cost;
+                *now.entry(id).or_default() += 1;
+                if !steps.contains(&id) {
+                    steps.push(id);
+                }
             }
         }
     }
@@ -526,17 +647,19 @@ pub struct Casts {
     /// No drink before this tick, and the last one.
     drink_at: u64,
     drank: Option<u32>,
-    /// The ticks from one plain hit to the next, with the weapon it has measured that for.
-    swing: Option<(u32, f32)>,
+    /// The ticks from one plain hit to the next, with the weapons it has measured that for.
+    swing: Option<((u32, u32), f32)>,
+    /// The next attack skill is one of its second job ([`strike`]): the last one was not.
+    own_next: bool,
     /// When its last plain hit landed.
     landed: Option<u64>,
     /// Damage in a tick by skill, its level and the kind of monster (skill 0: a plain hit, not divided by its time), for the
-    /// level, stats and weapon in front.
+    /// level, stats and weapons in front.
     rates: Rates,
 }
 
 /// See [`Casts::rates`].
-type Rates = ((u32, Stats, u32), BTreeMap<(u32, u32, u32), f32>);
+type Rates = ((u32, Stats, (u32, u32)), BTreeMap<(u32, u32, u32), f32>);
 
 impl Casts {
     /// Takes in what ended. At every tick: the view shows it once.
@@ -584,6 +707,9 @@ impl Casts {
                     wait = wait.max(SAME_BUFF);
                 }
                 *of = (now + wait, 0);
+                if let Some(p) = prop.filter(|p| p.evildoing < 0) {
+                    self.own_next = p.item_kind1 != JTYPE_PRO;
+                }
             }
             End::Refused | End::TimedOut => {
                 let wait = REFUSED << of.1.min(6);
@@ -594,16 +720,16 @@ impl Casts {
 
     /// Measures how fast it hits: by its stats and buffs, and that no message tells.
     fn swung(&mut self, view: &View, end: End) {
-        let (now, weapon) = (view.tick, weapon_of(&view.me));
+        let (now, weapons) = (view.tick, weapons_of(&view.me));
         let before = std::mem::replace(&mut self.landed, (end == End::Done).then_some(now));
         let Some(took) = before.map(|t| now - t).filter(|t| *t <= LONGEST_SWING) else {
             return;
         };
         if end == End::Done {
-            let known = self.swing.filter(|(w, _)| *w == weapon);
+            let known = self.swing.filter(|(w, _)| *w == weapons);
             let took = took as f32;
             let mean = known.map_or(took, |(_, mean)| mean + (took - mean) * 0.2);
-            self.swing = Some((weapon, mean));
+            self.swing = Some((weapons, mean));
         }
     }
 
@@ -664,7 +790,8 @@ fn can_pay(me: &Me, add: &AddSkillProp) -> bool {
     me.mp.now >= mp && me.fp.now >= fp
 }
 
-/// What it holds is right for `p`: weapon, hands, shield, arrows.
+/// What it holds is right for `p`: weapon, hands, shield, arrows or posters. For a skill with two weapons the server wants a
+/// weapon in the left hand, and looks at the kind of the right one only.
 fn in_hand(data: &GameData, me: &Me, p: &ItemProp) -> bool {
     let hand = on(data, me, PARTS_RWEAPON);
     let weapon = match p.link_kind {
@@ -672,29 +799,36 @@ fn in_hand(data: &GameData, me: &Me, p: &ItemProp) -> bool {
         IK3_ENCHANTWEAPON => false,
         link => fits(link, hand.map_or(NULL_ID, |h| h.item_kind3)),
     };
-    let hands = p.handed == NULL_ID || hand.is_some_and(|h| h.handed == p.handed);
+    let hands = match p.handed {
+        NULL_ID => true,
+        HD_DUAL => hand.is_some() && on(data, me, PARTS_LWEAPON).is_some(),
+        one_or_two => hand.is_some_and(|h| h.handed == one_or_two),
+    };
     let bullet = p.link_kind_bullet;
     let arrows =
         bullet == NULL_ID || on(data, me, PARTS_BULLET).is_some_and(|b| b.item_kind2 == bullet);
     weapon && hands && arrows
 }
 
-/// The item in its hand; 0: none.
-fn weapon_of(me: &Me) -> u32 {
-    let hand = me.bag.iter().find(|b| b.part == Some(PARTS_RWEAPON));
-    hand.map_or(0, |b| b.item)
+/// The items in its right and its left hand (not a shield); 0: none.
+fn weapons_of(me: &Me) -> (u32, u32) {
+    let hand = |part| {
+        let worn = me.bag.iter().find(|b| b.part == Some(part));
+        worn.map_or(0, |b| b.item)
+    };
+    (hand(PARTS_RWEAPON), hand(PARTS_LWEAPON))
 }
 
 /// The damage in a tick that the skill `skill` does to monsters of the kind `foe`, or a plain hit (`None`).
 fn rate_of(shared: &Shared, casts: &mut Casts, me: &Me, foe: u32, skill: Option<&ItemProp>) -> f32 {
     let (data, rules) = (&*shared.data, &shared.rules);
-    let weapon = weapon_of(me);
-    let state = (me.level, me.stats, weapon);
+    let weapons = weapons_of(me);
+    let state = (me.level, me.stats, weapons);
     if casts.rates.0 != state {
         casts.rates = (state, BTreeMap::new());
     }
     let level = skill.map_or(0, |p| level_of(me, p.id));
-    let hand = data.item(weapon);
+    let (hand, left) = (data.item(weapons.0), data.item(weapons.1));
     let key = (skill.map_or(0, |p| p.id), level, foe);
     let damage = *casts.rates.1.entry(key).or_insert_with(|| {
         let who = Fighter {
@@ -702,6 +836,7 @@ fn rate_of(shared: &Shared, casts: &mut Casts, me: &Me, foe: u32, skill: Option<
             job: me.job,
             stats: me.stats,
             weapon: hand,
+            left,
         };
         // no monster in front: one of its own level without armour
         let nobody = MoverProp {
@@ -719,14 +854,17 @@ fn rate_of(shared: &Shared, casts: &mut Casts, me: &Me, foe: u32, skill: Option<
         return damage;
     }
     // what each weapon needs without haste, until it is measured
+    let two = hand.is_some_and(|h| h.handed == HD_TWO);
     let usual = match hand.map(|h| h.item_kind3) {
+        _ if left.is_some() => 10.0,
+        Some(IK3_SWD | IK3_AXE) if two => 15.0,
         Some(IK3_WAND) => 24.0,
         Some(IK3_BOW) => 15.0,
         Some(IK3_YOYO) => 12.0,
         Some(IK3_STAFF) => 10.0,
         _ => 9.0,
     };
-    let measured = casts.swing.filter(|(w, _)| *w == weapon);
+    let measured = casts.swing.filter(|(w, _)| *w == weapons);
     damage / measured.map_or(usual, |(_, ticks)| ticks).max(1.0)
 }
 
@@ -741,6 +879,9 @@ fn strikes<'a>(data: &'a GameData, me: &Me, arms: &Arms) -> Vec<&'a ItemProp> {
 
 /// The attack skill to cast at `target`, a monster of the kind `foe`, and its reach: the one that does the most damage in a
 /// second of those that are ready. `None`: none is, or plain hits are clearly better ([`WORTH`]).
+///
+/// **By turns:** with a second job, after a skill of an earlier one comes the best of its own, if that is worth its time too. A
+/// Mercenary's skill of three hits does more than any that a Blade or a Knight learns, so else nobody would ever see those.
 pub(super) fn strike(
     view: &View,
     mind: &mut Mind,
@@ -750,28 +891,40 @@ pub(super) fn strike(
     let shared = std::sync::Arc::clone(&mind.shared);
     let (data, me) = (&*shared.data, &view.me);
     let arms = Arms::of(data, me, mind.class, mind.index);
-    let mut best: Option<((f32, u32), &ItemProp)> = None;
+    let hits = plain(data, me, target).is_some();
+    let plain = rate_of(&shared, &mut mind.casts, me, foe, None);
+    let mut all: Vec<((f32, u32), &ItemProp)> = Vec::new();
     for p in strikes(data, me, &arms) {
         if ready(data, view, &mind.casts, p).is_none() {
             continue;
         }
-        // of equally good ones not every bot takes the same
-        let taste = (p.id + mind.index.0) % 5;
-        let good = (rate_of(&shared, &mut mind.casts, me, foe, Some(p)), taste);
-        if best.is_none_or(|(b, _)| good > b) {
-            best = Some((good, p));
+        let good = rate_of(&shared, &mut mind.casts, me, foe, Some(p));
+        if !hits || good > 0.0 && good >= WORTH * plain {
+            // of equally good ones not every bot takes the same
+            all.push(((good, (p.id + mind.index.0) % 5), p));
         }
     }
-    let ((good, _), p) = best?;
+    let best = |own: bool| {
+        let all = all
+            .iter()
+            .filter(|(_, p)| !own || p.item_kind1 == JTYPE_PRO);
+        // (of two that are the same in both the first one)
+        all.rev().max_by(|(a, _), (b, _)| {
+            let taste = || a.1.cmp(&b.1);
+            a.0.total_cmp(&b.0).then_with(taste)
+        })
+    };
+    let own = if mind.casts.own_next {
+        best(true)
+    } else {
+        None
+    };
+    let (_, p) = own.or_else(|| best(false))?;
     let action = Action::CastSkill {
         skill: p.id,
         target,
     };
-    let reach = reach(data, me, &action)?;
-    let hits = plain(data, me, target).is_some();
-    let plain = rate_of(&shared, &mut mind.casts, me, foe, None);
-    let worth = !hits || good > 0.0 && good >= WORTH * plain;
-    worth.then_some((action, reach))
+    Some((action, reach(data, me, &action)?))
 }
 
 /// The attack skills that are worth drinks ([`WORTH_DRINKS`]) against its target, or else a monster of its level.
@@ -1012,6 +1165,25 @@ pub fn gives(p: &ItemProp, dst: u32) -> i32 {
         .sum()
 }
 
+/// The buff `p` of its second job would end another one, or be ended by it, that is the better one to keep: the server lets a Jester have only one of the three
+/// that do something with each of its hits. No row says so, but only those two of a weapon's buffs that change the same second
+/// thing are like that. It keeps up the one that it could learn last.
+fn gives_way(data: &GameData, me: &Me, p: &ItemProp, arms: &Arms) -> bool {
+    let second =
+        |p: &ItemProp| row(data, p, p.expert_max).and_then(|add| add.dest_param.get(1).copied());
+    let thing = second(p).filter(|d| *d != NULL_ID);
+    if p.item_kind1 != JTYPE_PRO || thing.is_none() {
+        return false;
+    }
+    let learned = me.skills.iter().filter(|s| s.level > 0);
+    learned.filter_map(|s| data.skill(s.skill)).any(|o| {
+        (unlock(o), o.id) > (unlock(p), p.id)
+            && (o.item_kind1, o.link_kind) == (p.item_kind1, p.link_kind)
+            && second(o) == thing
+            && use_of(data, o, arms) == Some(Use::Buff)
+    })
+}
+
 /// A buff that runs out, or is not there.
 struct Missing {
     skill: u32,
@@ -1044,7 +1216,7 @@ fn missing(view: &View, mind: &Mind, arms: &Arms, soon: u64) -> Vec<Missing> {
         .filter(|s| s.level > 0 && !there(s.skill))
         .filter_map(|s| {
             let p = data.skill(s.skill)?;
-            if use_of(data, p, arms) != Some(Use::Buff) {
+            if use_of(data, p, arms) != Some(Use::Buff) || gives_way(data, me, p, arms) {
                 return None;
             }
             let add = ready(data, view, &mind.casts, p)?;
@@ -1074,7 +1246,7 @@ fn unpaid<'a>(view: &View, mind: &'a Mind, arms: &Arms) -> Vec<&'a AddSkillProp>
         .iter()
         .filter(|s| s.level > 0 && !on(s.skill))
         .filter_map(|s| Some((data.skill(s.skill)?, s.level)))
-        .filter(|(p, _)| use_of(data, p, arms) == Some(Use::Buff))
+        .filter(|(p, _)| use_of(data, p, arms) == Some(Use::Buff) && !gives_way(data, me, p, arms))
         .filter(|(p, _)| mind.casts.rested(p.id, view.tick))
         .filter(|(p, _)| {
             let stick = || {
@@ -1159,7 +1331,9 @@ impl Skills {
         }
         // the others need the stick: not for one buff after the other
         let other = all.iter().find(|b| arms.spare == Some(b.link))?;
-        let whole: i32 = all.iter().map(|b| b.mp).sum();
+        // (one that lacks something else, a poster for example, cannot be cast then either)
+        let with_it = all.iter().filter(|b| arms.spare == Some(b.link));
+        let whole: i32 = with_it.map(|b| b.mp).sum();
         if me.mp.now < whole && (me.mp.now as f32) < me.mp.max as f32 * STICK_MP {
             return None;
         }

@@ -1,10 +1,11 @@
 //! Behaviour: pick a ground, walk there, look for a monster (#163). And [`Way`], a walk around obstacles.
 
-use super::{Behaviour, Mind, SECOND, StuckKind, Target, far, fought_by_other};
+use super::{Behaviour, Habits, Mind, SECOND, StuckKind, Target, far, fought_by_other};
 use crate::types::{Action, Actions, Area, End, Monster, Place, View};
 use crate::world::grounds::Want;
 use crate::world::path::{NoRoute, Search};
 use flyff_common::ObjId;
+use std::ops::RangeInclusive;
 use std::time::Instant;
 
 /// On its ground it goes for monsters this near, metres; on the way there only for those close by.
@@ -13,7 +14,7 @@ const SEE_ON_THE_WAY_M: f32 = 18.0;
 /// It leaves alone what stands this near to a boss, metres: the boss would join in.
 const BOSS_M: f32 = 25.0;
 /// Within this many metres around its ground it is there.
-const EDGE_M: f32 = 8.0;
+pub(super) const EDGE_M: f32 = 8.0;
 /// How often it looks whether its ground is too full, and the share of the bots that then go.
 const CROWD_LOOK: u64 = 30 * SECOND;
 const MAKE_ROOM: f32 = 0.35;
@@ -27,7 +28,27 @@ const FAILS: u32 = 4;
 const STROLL_M: f32 = 15.0;
 const NO_GROUND: u64 = 10 * SECOND;
 /// By how many levels it widens what it takes, step by step, when there is no ground.
-const WIDER: u32 = 4;
+pub(super) const WIDER: u32 = 4;
+/// The last level of a second job, and the last one of the monsters for bots up to there: Madrigal has none of 120, and those above
+/// are for masters and heroes.
+const TOP: u32 = 120;
+pub(crate) const TOP_MONSTERS: u32 = 119;
+
+/// The monster levels a bot of `level` looks for a ground by, here and in [`super::travel`]: those of its habits, `wider` by so many
+/// steps. Up to level [`TOP`] they end at [`TOP_MONSTERS`], however full the others are, and a bot of 120 takes what one of 119 does.
+/// A bot's home is to go by the same rule.
+pub(crate) fn takes(habits: &Habits, level: u32, wider: u32) -> RangeInclusive<u32> {
+    // masters and heroes: their own rule goes here (stage 3b)
+    let (level, top) = if level > TOP {
+        (level, u32::MAX)
+    } else {
+        (level.min(TOP_MONSTERS), TOP_MONSTERS)
+    };
+    let own = habits.takes(level);
+    // easier ones first
+    let low = own.start().saturating_sub(wider).max(1);
+    low..=(own.end() + wider / 2).min(top)
+}
 
 // ---- a way ----
 
@@ -306,7 +327,7 @@ pub struct Hunt {
     fails: u32,
 }
 
-fn within(a: &Area, p: Place, edge: f32) -> bool {
+pub(super) fn within(a: &Area, p: Place, edge: f32) -> bool {
     a.world == p.world
         && (a.x1 - edge..=a.x2 + edge).contains(&p.x)
         && (a.z1 - edge..=a.z2 + edge).contains(&p.z)
@@ -342,15 +363,12 @@ impl Hunt {
             }
             let habits = &mind.habits;
             (0..=WIDER).find_map(|wider| {
-                let takes = habits.takes(level);
                 grounds.pick(
                     &Want {
                         from: view.me.place,
                         level,
                         likes: level.saturating_add_signed(habits.likes).max(1),
-                        takes: takes.start().saturating_sub(wider).max(1)
-                            // easier ones first
-                            ..=takes.end() + wider / 2,
+                        takes: takes(habits, level, wider),
                         bold: habits.bold,
                         at,
                         skip: self
@@ -406,7 +424,7 @@ impl Hunt {
     fn prey(&self, view: &View, mind: &Mind, there: bool) -> Option<Target> {
         let (now, level) = (view.tick, view.me.level);
         let own = mind.ground.and_then(|i| mind.shared.grounds.get(i));
-        let takes = mind.habits.takes(level);
+        let takes = takes(&mind.habits, level, 0);
         let see = if there { SEE_M } else { SEE_ON_THE_WAY_M };
         let bosses: Vec<Place> = view
             .monsters
@@ -542,7 +560,61 @@ impl Behaviour for Hunt {
 mod tests {
     use super::super::tests::{hunter, shared, view};
     use super::*;
+    use crate::brain::Shared;
+    use crate::types::Personality;
+    use flyff_data::GameData;
+    use flyff_data::props::mover::MoverProp;
     use std::sync::Arc;
+
+    #[test]
+    fn the_levels_it_looks_for_a_ground_by() {
+        let all = [Personality::Noob, Personality::Casual, Personality::Pro];
+        let of = |level, wider| all.map(|p| takes(&Habits::of(p), level, wider));
+        assert_eq!(of(25, 0), [23..=25, 23..=26, 25..=27]);
+        assert_eq!(of(25, WIDER), [19..=27, 19..=28, 21..=29]);
+        assert_eq!(of(118, 0), [116..=118, 116..=119, 118..=119]);
+        // one of 120 as one of 119
+        for level in [119, 120] {
+            assert_eq!(of(level, 0), [117..=119, 117..=119, 119..=119]);
+            assert_eq!(of(level, WIDER), [113..=119, 113..=119, 115..=119]);
+        }
+        assert_eq!(of(121, 0), [119..=121, 119..=122, 121..=123]);
+    }
+
+    /// Right beside it, on its own ground of 119.
+    #[test]
+    fn it_leaves_a_monster_of_121_alone() {
+        let mut data = GameData::default();
+        data.movers
+            .insert(
+                1,
+                MoverProp {
+                    id: 1,
+                    killable: 1,
+                    ..MoverProp::default()
+                },
+            )
+            .unwrap();
+        let old = shared();
+        let shared = Arc::new(Shared::new(Arc::new(data), old.maps, old.grounds));
+        let mut bot = hunter(&shared, 1);
+        bot.mind.habits = Habits::of(Personality::Pro);
+        let mut v = view(100, &[]);
+        v.me.level = 120;
+        let mut goes_for = |level| {
+            v.monsters = vec![Monster {
+                id: ObjId(level),
+                kind: 1,
+                level,
+                place: v.me.place,
+                aggressive: false,
+                fighting: None,
+            }];
+            Hunt::default().prey(&v, &bot.mind, true).is_some()
+        };
+        assert!(goes_for(119));
+        assert!(!goes_for(121));
+    }
 
     #[test]
     fn a_ground_that_killed_it_stays_left_out_when_nothing_else_is_left() {
