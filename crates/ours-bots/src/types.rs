@@ -374,6 +374,9 @@ pub struct Buff {
 ///
 /// The same on an item in the bag ([`BagItem::finish`]) and in what is asked for ([`Action::GiveFinished`]), so the two can be
 /// compared.
+///
+/// Make one from [`Finish::plus`] or the default and the methods after it, never by naming all fields: then a new field later on
+/// is nobody else's business.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Finish {
     /// The upgrade, `+N`: weapons and armour up to 10, jewellery up to 20.
@@ -384,6 +387,33 @@ pub struct Finish {
     pub element_level: u8,
     /// How many cards are in it: a suit takes 4, a shield or a weapon 10. Empty sockets do not count.
     pub cards: u8,
+}
+
+impl Finish {
+    /// Upgraded to `+upgrade`, and nothing else.
+    #[must_use]
+    pub fn plus(upgrade: u8) -> Self {
+        Self {
+            upgrade,
+            ..Self::default()
+        }
+    }
+
+    /// The same with this element at this level.
+    #[must_use]
+    pub fn with_element(self, element: u8, element_level: u8) -> Self {
+        Self {
+            element,
+            element_level,
+            ..self
+        }
+    }
+
+    /// The same with so many cards.
+    #[must_use]
+    pub fn with_cards(self, cards: u8) -> Self {
+        Self { cards, ..self }
+    }
 }
 
 /// A stack in the bag, or a worn item.
@@ -628,8 +658,15 @@ pub enum Action {
     ///
     /// **Never twice for one asking.** When no answer comes in time ([`End::TimedOut`]) it may have been given or not. Asked for
     /// again, equal in everything, it is the same request to the server, which gives it only if it had not yet. Once it was
-    /// answered, asking again is a new one: so look into the bag first. Two equal rings are two askings, the second after the
-    /// first has ended.
+    /// answered, asking again is a new one. Two equal rings are two askings, the second after the first has ended.
+    ///
+    /// **So look into the bag first, every time.** The request is not all that can be known:
+    ///
+    /// - A new login knows nothing of the old one's requests: what is asked for again there is given again.
+    /// - The server remembers a request for ten minutes, and the last 4,096 of all. An unanswered one that is asked for again
+    ///   later than that may be given twice.
+    /// - The other way round: the unanswered ring did come, and a second equal one is asked for. That is taken for the first
+    ///   request, and is [`End::Done`] without a new ring. The next look into the bag shows that one is still missing.
     ///
     /// **Costumes** and other items that were paid for stay for good: the item gets no end, and wearing it starts none. It is
     /// marked as paid for, as from a gift box. It is not bound, but one whose data says so binds when it is first worn.

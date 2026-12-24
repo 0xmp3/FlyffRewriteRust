@@ -1958,11 +1958,9 @@ fn the_server_gives_finished_items_all_or_nothing() {
         first("weapon card", &|p| p.item_kind3 == IK3_SOCKETCARD2),
         first("suit card", &|p| p.item_kind3 == IK3_SOCKETCARD),
     );
-    let finish = |upgrade, element, element_level, cards| Finish {
-        upgrade,
-        element,
-        element_level,
-        cards,
+    let finish = |upgrade, element, level, cards| {
+        let plain = Finish::plus(upgrade);
+        plain.with_element(element, level).with_cards(cards)
     };
     let plain = Finish::default();
     let blade = finished(&server, &mut body, sword, finish(10, 1, 10, 3), card);
@@ -2032,22 +2030,20 @@ fn the_server_gives_finished_items_all_or_nothing() {
     assert_eq!(held(&body, hat).part, Some(PARTS_HAT));
     same_as_server(&server, &mut body, who.1);
 
-    // a full bag: nothing of it, not even a part of a stack
-    let some = give(arrow, pack, plain, 0);
-    let mut stacks = 0;
-    loop {
-        let bag = view(&body).me.bag.clone();
-        match run(&server, &mut body, some) {
-            End::Done => stacks += 1,
-            end => {
-                assert_eq!(end, End::Refused);
-                assert_eq!(view(&body).me.bag, bag);
-                break;
-            }
-        }
-        assert!(stacks < 200, "the bag is never full");
+    // a full bag, with room for seven arrows on a stack that is there
+    let arrows = |count| give(arrow, count, plain, 0);
+    assert_eq!(run(&server, &mut body, arrows(pack - 7)), End::Done);
+    let mut swords = 0;
+    while run(&server, &mut body, give(sword, 1, plain, 0)) == End::Done {
+        swords += 1;
+        assert!(swords < 200, "the bag is never full");
     }
-    assert!(stacks > 10, "{stacks} stacks");
+    assert!(swords > 10, "{swords} swords");
+    // eight are too many, and then not even the seven come
+    let bag = view(&body).me.bag.clone();
+    assert_eq!(run(&server, &mut body, arrows(8)), End::Refused);
+    assert_eq!(view(&body).me.bag, bag);
+    assert_eq!(run(&server, &mut body, arrows(7)), End::Done);
     same_as_server(&server, &mut body, who.1);
 }
 

@@ -44,7 +44,7 @@ use ours_bots::roster::classes::job_name;
 use ours_bots::roster::levels::{Start, start_level};
 use ours_bots::roster::{Bot, Roster, Wanted, store};
 use ours_bots::types::{
-    Action, Actions, BotIndex, Brain, Class, End, Gauge, Monster, Place, Shares, View,
+    Action, Actions, BotIndex, Brain, Class, End, Finery, Gauge, Monster, Place, Shares, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
@@ -580,6 +580,7 @@ fn each_class_gets_its_whole_start_once() {
             level_lowest: c.level_lowest,
             level_spread: c.level_spread,
             shares: c.shares,
+            finery: c.finery,
         }
     };
     let roster = Roster::open(&s, NameLimits::default(), s.home(), &wanted);
@@ -626,6 +627,7 @@ fn each_class_gets_its_whole_start_once() {
             }
             shares
         },
+        finery: Finery::default(),
     };
     let was: Vec<Class> = bots.iter().map(|b| b.identity.class).collect();
     let r = Roster::open(&s, NameLimits::default(), s.home(), &other);
@@ -848,6 +850,7 @@ fn the_time_the_server_was_down_does_not_count() {
         level_lowest: 1,
         level_spread: 15,
         shares,
+        finery: Finery::default(),
     };
     let roster = Roster::open(&s, NameLimits::default(), s.home(), &wanted);
     assert_eq!([0, 2].map(|i| roster.bots()[i].job), [0, JOB_MAGICIAN]);

@@ -27,7 +27,7 @@
 //! login ([`Arrival`]) it is told its EXP ceiling first, and then gets the EXP for its time away. Only then it has a brain.
 //!
 //! **A start that nobody can have** (`Cell::waits`). The server gives no first job a level above 60. A new bot whose start asks
-//! for that would log in, fail and come back for ever, so it stays away. It stays a bot that has never been in the game, and is
+//! for that would log in, fail and come back for ever, so it stays away, and takes no place on a hunting ground. It stays a bot that has never been in the game, and is
 //! dealt anew at every start of the server.
 
 pub mod config;
@@ -36,13 +36,13 @@ pub mod run;
 pub mod status;
 
 use crate::body::{Body, Out, Parts, Stage};
-use crate::brain::{Shared, supplies};
+use crate::brain::{Shared, kit, supplies};
 use crate::roster::accounts::Trouble;
 use crate::roster::bands::{self, Away, Home, Homes, Progress, Spot};
 use crate::roster::classes::{FIRST_JOB_LEVEL, job_name, job_top};
 use crate::roster::levels::{Piece, Start};
 use crate::roster::{self, Bot, NURSERY, Roster, Wanted, same_place};
-use crate::types::{Action, Actions, Area, Brain, Finery, Me, Place, View};
+use crate::types::{Action, Actions, Area, Brain, Me, Place, View};
 use config::Config;
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
@@ -180,10 +180,10 @@ impl BotHost {
                 level_lowest: config.level_lowest,
                 level_spread: config.level_spread,
                 shares: config.shares,
+                finery: config.finery,
             },
             status: Status::begin(home, config),
             band: config.level_band,
-            finery: config.finery,
             reset: config.reset,
             brains: brains.into(),
             alone,
@@ -656,6 +656,10 @@ enum Want {
     Item(u32, u32),
     /// To wear it.
     Worn(u32),
+    /// To have this piece of its set, by its place in [`Start::kit`].
+    Piece(usize),
+    /// To wear that one on its part.
+    Dressed(usize),
     /// To be where it belongs.
     Home,
 }
@@ -700,7 +704,23 @@ impl Gift {
                 None
             }
         });
-        gear.or_else(|| same_place(me.place, NURSERY).then_some(Want::Home))
+        let set = || {
+            start.kit.iter().enumerate().find_map(|(i, p)| {
+                // two equal rings are two pieces: this is the second one when there is one before it
+                let equal = |q: &&kit::Piece| (q.item, q.finish) == (p.item, p.finish);
+                let before = start.kit.iter().take(i).filter(equal).count();
+                let mut held = me.bag.iter().filter(|b| p.is(b));
+                if held.clone().count() <= before {
+                    Some(Want::Piece(i))
+                } else if p.part.is_some() && !held.any(|b| b.part == p.part) {
+                    Some(Want::Dressed(i))
+                } else {
+                    None
+                }
+            })
+        };
+        gear.or_else(set)
+            .or_else(|| same_place(me.place, NURSERY).then_some(Want::Home))
     }
 
     /// It has everything but the journey home: now its supplies can be chosen. `true` once for each login. They are given in the
@@ -745,6 +765,19 @@ impl Gift {
                 }),
                 None => Next::Wait,
             },
+            Want::Piece(i) => match start.kit.get(i) {
+                Some(p) => Next::Do(p.gift()),
+                None => Next::Wait,
+            },
+            Want::Dressed(i) => {
+                let piece = start.kit.get(i).and_then(|p| Some((p, p.part?)));
+                let new = piece.and_then(|(p, part)| {
+                    let b = me.bag.iter().find(|b| p.is(b) && !b.worn)?;
+                    let storage_id = b.storage_id;
+                    Some(Action::Equip { storage_id, part })
+                });
+                new.map_or(Next::Wait, Next::Do)
+            }
             Want::Home => Next::Line(teleport(home)),
         }
     }
@@ -772,7 +805,8 @@ struct Lives {
 }
 
 impl Lives {
-    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them.
+    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them. One that
+    /// waits ([`Cell::waits`]) gets none: it would take the place of a bot that can play.
     fn deal(shared: Arc<Shared>, roster: &mut Roster, crew: &Crew, now: u64) -> Self {
         let mut lives = Self {
             homes: Homes::new(crew.cells.len()),
@@ -780,7 +814,11 @@ impl Lives {
             shared,
         };
         for (slot, cell) in crew.cells.iter().enumerate() {
-            let home = roster.home(cell.lock().bot.identity.index);
+            let cell = cell.lock();
+            if cell.waits() {
+                continue;
+            }
+            let home = roster.home(cell.bot.identity.index);
             if let Some(spot) = home.and_then(|h| h.ground) {
                 lives.homes.restore(&lives.shared.grounds, slot, spot);
             }
@@ -788,6 +826,9 @@ impl Lives {
         let mut homeless = 0;
         for (slot, cell) in crew.cells.iter().enumerate() {
             let mut cell = cell.lock();
+            if cell.waits() {
+                continue;
+            }
             lives.settle(slot, &mut cell, roster, now);
             homeless += u32::from(cell.homeless);
         }
@@ -836,8 +877,6 @@ struct Director {
     status: Arc<Status>,
     /// Levels from a bot's home level to its ceiling; 0: no ceiling.
     band: u32,
-    /// Costumes and upgraded sets, for the brains.
-    finery: Finery,
     /// Remove all bot characters first, unless that was done already ([`Config::reset`]).
     reset: Option<bool>,
     brains: Brains,
@@ -922,6 +961,10 @@ impl Saving {
                             .gear
                             .iter()
                             .all(|p| !p.worn || e.equipment_preview.contains(&p.item))
+                        && start
+                            .kit
+                            .iter()
+                            .all(|p| p.part.is_none() || e.equipment_preview.contains(&p.item))
                 }))
             }));
         }
@@ -1106,6 +1149,9 @@ impl Director {
                 .online
                 .store(u32::try_from(online).unwrap_or(u32::MAX), Ordering::Relaxed);
             let rules = self.status.rules();
+            if let Some(lives) = &lives {
+                lives.shared.set_finery(self.status.finery());
+            }
             // also what could not be written before
             if roster.is_unsaved() && now >= next_save {
                 next_save = now + SAVE_AGAIN;
@@ -1150,7 +1196,7 @@ impl Director {
             {
                 // nobody comes before there are homes
                 if let Some(shared) = shared() {
-                    shared.set_finery(self.finery);
+                    shared.set_finery(self.status.finery());
                     lives = Some(Lives::deal(shared, roster, crew, now));
                     next_homes = now + HOMES_EVERY;
                 }
@@ -1533,6 +1579,7 @@ mod tests {
             job: JOB_VAGRANT,
             penya: 0,
             gear: vec![sword],
+            kit: Vec::new(),
         };
         let mut gift = Gift::default();
         assert!(!gift.may_pack(&start, &me(1, &[])), "no level yet");
@@ -1601,6 +1648,7 @@ mod tests {
             job: JOB_VAGRANT,
             penya: 0,
             gear: [21, 22].map(|item| piece(item, 1, true)).to_vec(),
+            kit: Vec::new(),
         }
     }
 
@@ -1666,6 +1714,7 @@ mod tests {
             job: JOB_ASSIST,
             penya: 40_000,
             gear: vec![piece(31, 1, false), piece(32, 1000, true)],
+            kit: Vec::new(),
         }
     }
 
@@ -1702,6 +1751,62 @@ mod tests {
         // cut short there: level and job, which would take the points back, are not given again
         let mut again = Gift::default();
         assert_eq!(again.next(&start, HOME, &see(40_000, bag), 5), home);
+    }
+
+    /// A set with two equal rings and something that stays in the bag. The rings are asked for one after the other, each by what
+    /// is in the bag, and the supplies come after all of it.
+    #[test]
+    fn a_finished_set_is_given_and_put_on_piece_by_piece() {
+        let of = |item, upgrade, part| kit::Piece {
+            item,
+            count: 1,
+            finish: Finish::plus(upgrade),
+            card: 0,
+            part,
+        };
+        let (ring, stick) = (of(50, 3, Some(20)), of(51, 0, None));
+        let start = Start {
+            level: 6,
+            job: JOB_VAGRANT,
+            penya: 0,
+            gear: Vec::new(),
+            kit: vec![ring, of(50, 3, Some(21)), stick],
+        };
+        let has = |all: &[(u32, u8, Option<u32>)]| {
+            let mut me = me(6, &[]);
+            let items = all.iter().zip(40..);
+            me.bag = items
+                .map(|(&(item, upgrade, part), storage_id)| BagItem {
+                    storage_id,
+                    item,
+                    count: 1,
+                    worn: part.is_some(),
+                    part,
+                    finish: Finish::plus(upgrade),
+                })
+                .collect();
+            me
+        };
+        let on = |storage_id, part| Next::Do(Action::Equip { storage_id, part });
+        let (one, two) = ((50, 3, Some(20)), (50, 3, Some(21)));
+        let mut gift = Gift::default();
+        for (now, bag, next) in [
+            // a plain one is not the ring
+            (10, &[(50, 0, None)][..], Next::Do(ring.gift())),
+            (11, &[(50, 0, None)], Next::Wait),
+            (12, &[(50, 0, None), (50, 3, None)], on(41, 20)),
+            (13, &[one], Next::Do(ring.gift())),
+            (14, &[one, (50, 3, None)], on(41, 21)),
+            (15, &[one, two], Next::Do(stick.gift())),
+            (
+                16,
+                &[one, two, (51, 0, None)],
+                line("/teleport 1 6972 3337"),
+            ),
+        ] {
+            assert!(gift.may_pack(&start, &has(bag)) == (now == 16));
+            assert_eq!(gift.next(&start, HOME, &has(bag), now), next, "tick {now}");
+        }
     }
 
     /// `/lv` makes a Vagrant of everybody up to level 15, so the job comes by its own line there.

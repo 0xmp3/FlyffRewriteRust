@@ -1996,17 +1996,10 @@ mod tests {
         let action = Action::GiveFinished {
             item: RING,
             count: 1,
-            finish: plus(4),
+            finish: Finish::plus(4),
             card: 0,
         };
         (Rig::of(data, 0), action)
-    }
-
-    fn plus(upgrade: u8) -> Finish {
-        Finish {
-            upgrade,
-            ..Finish::default()
-        }
     }
 
     /// The server puts a ring `+upgrade` into the bag.
@@ -2103,7 +2096,7 @@ mod tests {
         let other = Action::GiveFinished {
             item,
             count,
-            finish: plus(5),
+            finish: Finish::plus(5),
             card,
         };
         rig.take(other);
@@ -2152,10 +2145,7 @@ mod tests {
         assert_eq!(rig.tick(vec![]), only(ring, End::Refused));
         // these are not even asked for
         for (item, count, cards) in [(RING, 0, 0), (9, 1, 0), (RING, 70_000, 0), (RING, 1, 2)] {
-            let finish = Finish {
-                cards,
-                ..Finish::default()
-            };
+            let finish = Finish::default().with_cards(cards);
             let no = Action::GiveFinished {
                 item,
                 count,

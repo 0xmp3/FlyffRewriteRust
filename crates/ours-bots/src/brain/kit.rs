@@ -48,6 +48,9 @@ impl Piece {
 /// the job of [`grown_job`](crate::roster::classes::grown_job) and the weapons of
 /// [`second_arms`](crate::roster::classes::second_arms). `finery`: whether sets are upgraded, and how many bots are maxed.
 ///
+/// Everything the bot fights with has to be in it, arrows and the spare weapon too: in a new bot's start it takes the place of all
+/// other gear ([`Start::finished`](crate::roster::levels::Start::finished)).
+///
 /// Empty: there is no such set, and the bot goes on with what the shops sell.
 pub fn kit(
     data: &GameData,
@@ -68,10 +71,7 @@ mod tests {
 
     #[test]
     fn a_piece_is_known_again_by_its_finish() {
-        let finish = Finish {
-            upgrade: 7,
-            ..Finish::default()
-        };
+        let finish = Finish::plus(7);
         let piece = Piece {
             item: 5,
             count: 1,

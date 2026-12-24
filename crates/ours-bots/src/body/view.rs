@@ -1415,16 +1415,14 @@ fn is_text(data: &GameData, item: u32) -> bool {
 fn finish_of(data: &GameData, it: &pb::ItemElem) -> Finish {
     let small = |n: i32| u8::try_from(n).unwrap_or(0);
     let element = u8::try_from(it.item_resist).unwrap_or(0);
-    Finish {
-        upgrade: small(it.ability_option),
-        element: if is_text(data, it.item_id) {
-            0
-        } else {
-            element
-        },
-        element_level: small(it.resist_ability_option),
-        cards: cards(sockets_of(it)),
-    }
+    let element = if is_text(data, it.item_id) {
+        0
+    } else {
+        element
+    };
+    Finish::plus(small(it.ability_option))
+        .with_element(element, small(it.resist_ability_option))
+        .with_cards(cards(sockets_of(it)))
 }
 
 /// The bag of a spawn: the last [`MAX_HUMAN_PARTS`] slots are what is worn.
@@ -1543,11 +1541,9 @@ mod tests {
             }),
             ..Default::default()
         };
-        let finish = |upgrade, element, element_level, cards| Finish {
-            upgrade,
-            element,
-            element_level,
-            cards,
+        let finish = |upgrade, element, level, cards| {
+            let plain = Finish::plus(upgrade);
+            plain.with_element(element, level).with_cards(cards)
         };
         let inventory = pb::ItemContainer {
             index: vec![1, 2],

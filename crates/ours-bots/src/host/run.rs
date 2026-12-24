@@ -164,6 +164,7 @@ pub(super) mod tests {
                 job: 0,
                 penya: 0,
                 gear: Vec::new(),
+                kit: Vec::new(),
             },
             new: false,
             place: Place {
