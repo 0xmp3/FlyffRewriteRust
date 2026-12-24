@@ -13,7 +13,7 @@
 //! [`UpgradeTables`] holds the six tables the paths read. The shipped values are the constants of this module
 //! (`Resource/ItemUpgrade.lua`, `s.txt` `Accessory_Probability` / `Collecting_Enchant`); [`UpgradeTables::from_data`]
 //! reads the loaded tables and falls back to the shipped ones for a table that is absent, so a server without
-//! the script files (tests, tools) rolls with the repack's odds.
+//! the script files (tests, tools) still rolls: with retail V15's odds (ours: B186; they were the repack's).
 
 use super::upgrade::{accessory_prob, element_refine_prob, general_refine_prob};
 use flyff_data::items_ext::accessory::AccessoryTable;
@@ -28,25 +28,25 @@ pub const SPACE_1000: u32 = 1_000;
 pub const STAT_SCROLL_SPACE: u32 = 100;
 
 /// `tGeneral` of `ItemUpgrade.lua`: the refine odds of +1..+10 (before the ENG penalty).
-pub const SHIPPED_GENERAL: [i32; 10] =
-    [10000, 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 500];
+pub const SHIPPED_GENERAL: [i32; 10] = [10000, 10000, 7000, 5000, 4000, 3000, 2000, 1000, 500, 200]; // ours: retail V15 (B186)
 /// `tAttribute[n].nProb` of `ItemUpgrade.lua`: the element odds of level 1..20.
 pub const SHIPPED_ATTRIBUTE: [i32; 20] = [
-    10000, 10000, 9200, 8000, 6300, 5000, 4000, 3300, 2700, 2300, 2000, 1400, 1200, 900, 800, 750,
-    700, 550, 520, 500,
+    // ours: retail V15 (B186)
+    10000, 10000, 9200, 7000, 5300, 4000, 3000, 2300, 1700, 1300, 1000, 700, 600, 400, 300, 250,
+    200, 150, 120, 100,
 ];
 /// `Accessory_Probability` of `s.txt`: the accessory odds by current `+N` (0..19).
 pub const SHIPPED_ACCESSORY: [i32; 20] = [
-    10000, 10000, 9200, 8000, 6300, 5000, 4000, 3300, 2700, 2300, 2000, 1400, 1200, 900, 800, 750,
-    700, 550, 520, 500,
+    // ours: retail V15 (B186)
+    10000, 10000, 6300, 4500, 3300, 2600, 2100, 1700, 1400, 1100, 900, 800, 600, 500, 400, 300, 200,
+    100, 70, 10,
 ];
 /// `Collecting_Enchant` of `s.txt`: the collector odds per 1000 by current `+N` (0..4).
 pub const SHIPPED_COLLECTOR: [i32; 5] = [100, 100, 100, 100, 100];
 /// `tSuitProb`: the piercing-size odds of a suit by the new size.
 pub const SHIPPED_PIERCING_SUIT: [i32; 4] = [8000, 5000, 2000, 500];
 /// `tWeaponProb`: the piercing-size odds of a weapon by the new size.
-pub const SHIPPED_PIERCING_WEAPON: [i32; 10] =
-    [10000, 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 500];
+pub const SHIPPED_PIERCING_WEAPON: [i32; 10] = [5000, 2500, 1250, 625, 313, 156, 78, 39, 20, 10]; // ours: retail V15 (B186)
 
 /// `MAX_AAO`: the highest accessory upgrade.
 pub const MAX_ACCESSORY_AO: i32 = 20;
