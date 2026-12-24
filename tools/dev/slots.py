@@ -68,6 +68,8 @@ SLOT_NAME = re.compile(r"^slot-(\d+)$")
 
 # Tests only (--self-test): a throwaway repository's main checkout instead of the one this file lives in.
 MAIN_ENV = "SLOTS_TEST_MAIN_CHECKOUT"
+# Tests only: this many GB free instead of the real drive's (a CI runner had 83, #207).
+FREE_ENV = "SLOTS_TEST_FREE_GB"
 
 
 def git(*args, cwd=None, check=True):
@@ -227,6 +229,8 @@ def first_free(rows, max_slots=None):
 
 
 def free_gb(path):
+    if os.environ.get(FREE_ENV):
+        return float(os.environ[FREE_ENV])
     while not os.path.exists(path):
         path = os.path.dirname(path)
     return shutil.disk_usage(path).free / 1024 ** 3
@@ -613,8 +617,6 @@ def cmd_add(args):
             print(f"only {gb:.0f} GB free on the worktrees' drive (a slot needs {MIN_FREE_GB} GB): ask the user, "
                   f"and check for slots left over after a merge (`status`).", file=sys.stderr)
             sys.exit(EXIT_LOW_DISK)
-        if disk_warning(gb):
-            print(disk_warning(gb), file=sys.stderr)
         with slots_lock(wt):
             got = take(main, wt, slot, args.base)
             if got:  # marked inside the lock: `remove` checks under it too, so it never sees the slot unmarked
@@ -641,7 +643,9 @@ def cmd_add(args):
               f"held for {PIDLESS_HOURS} h; renew it with `claim {slot['n']} --holder {owner['holder']}`")
     if slot["name"] not in load_records(wt):
         print(f"note: {slot['name']} was never prebuilt here: its first build is slow once (~5-7 min)")
-    print(slot["path"])
+    if disk_warning(gb):
+        print(disk_warning(gb))
+    print(slot["path"])  # always the last line, on stdout like the notes: callers take it from there
 
 
 def cmd_claim(args):
@@ -859,7 +863,7 @@ def self_test_repo():
     main = os.path.join(tmp, "main")
     wt = os.path.join(tmp, "worktrees")
     # every command below runs as one session (this process), unless a case says otherwise (run_as)
-    env = dict(os.environ, **{MAIN_ENV: main, SESSION_PID_ENV: str(os.getpid())})
+    env = dict(os.environ, **{MAIN_ENV: main, SESSION_PID_ENV: str(os.getpid()), FREE_ENV: "500"})
 
     def run_as(pid, *args):
         """The script as another session (pid: its session process) would run it."""
@@ -878,9 +882,11 @@ def self_test_repo():
     def g(*args, cwd=main):
         return git("-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
 
-    def run(*args, cwd=tmp):
-        """The script itself, as a session runs it: (exit code, stdout + stderr)."""
-        r = subprocess.run([sys.executable, "-I", me, *args], cwd=cwd, env=env, text=True, capture_output=True)
+    def run(*args, cwd=tmp, free="500"):
+        """The script itself, as a session runs it: (exit code, stdout + stderr). `free`: GB free on the drive (never the real
+        one: a CI runner with 83 GB failed here, #207)."""
+        r = subprocess.run([sys.executable, "-I", me, *args], cwd=cwd, env=dict(env, **{FREE_ENV: free}), text=True,
+                           capture_output=True)
         return r.returncode, r.stdout + r.stderr
 
     def state():
@@ -936,6 +942,18 @@ def self_test_repo():
             before = state()
             code, out = run("add", b1, "--base", "base")
             assert code == 1 and "exists already" in out and state() == before, (code, out, state())
+            # the free disk: a note under 100 GB in `status` and `add`, whose last line stays the path; none under 50 GB
+            for free, note in (("101", False), ("99", True)):
+                code, out = run("status", free=free)
+                assert code == 0 and ("NOTE: only 99 GB free" in out) == note and f"{free} GB free now" in out, (code, out)
+                code, out = run("add", f"d/{free}", "--base", "base", free=free)
+                assert code == 0 and ("NOTE: only 99 GB free" in out) == note, (code, out)
+                path = out.strip().splitlines()[-1]
+                assert os.path.isdir(path) and os.path.basename(path).startswith("slot-"), out
+                code, out = run("remove", os.path.basename(path)[5:], "--delete-branch")
+                assert code == 0, (code, out)
+            code, out = run("add", "d/49", "--base", "base", free="49")
+            assert code == EXIT_LOW_DISK and "only 49 GB free" in out and "d/49" not in branches(), (code, out)
             # F2: a slot folder deleted by hand (git still lists it): `stale`, and `add` frees and reuses it
             slot1 = os.path.join(wt, "slot-1")
             remove_folder(slot1)

@@ -116,7 +116,8 @@ The build of [`tools/test/fast.py`](../test/README.md) (the whole workspace with
 - **Changing the setting** makes every slot compile our own crates once more at its next build (285 s): cargo reads the file at every
   call, also for sessions that are at work. Change it when nobody is.
 
-**The way back:** `[build]` with `incremental = false` in `worktrees\.cargo\config.toml`. **A single build without:** the environment variable
+**The way back:** `[build]` with `incremental = false` in `worktrees\.cargo\config.toml`. `setup-build-cache.ps1` takes that
+line out again when it is run, so whoever goes back for good changes the script too. **A single build without:** the environment variable
 `CARGO_INCREMENTAL=0`, for example when an incremental build looks wrong. (`CARGO_INCREMENTAL=1` is refused by sccache unless
 `SCCACHE_ALLOW_INCREMENTAL=1` is set too.) For the break driver: `BREAKS_INCREMENTAL=0`.
 
