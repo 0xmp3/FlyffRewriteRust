@@ -7,7 +7,10 @@
 //! The expected skills are V15's, by their defines. The pace, half of it for a Billposter's buffs, and which buffs a bot keeps
 //! up are decisions of the project, not of retail.
 //!
-//! Not covered: buffs and heals for others (stage 4), second jobs (stage 3), a ground where a skill hits a neighbour, which
+//! **Second jobs** (stage 3a) have a part of their own at the end, up to level 120, with weapons of the shops and posters that the test
+//! hands out: which gear a bot has at those levels is another piece.
+//!
+//! Not covered: buffs and heals for others (stage 4), master and hero skills (stage 3b), a ground where a skill hits a neighbour, which
 //! element is good against which monster, a bag too full for the swap on a real server (a refused swap is shown).
 
 #![allow(
@@ -18,32 +21,36 @@
 )]
 
 use crate::common::start;
-use flyff_common::defs::attribute::RANK_NORMAL;
+use flyff_common::defs::attribute::{HD_ONE, HD_TWO, RANK_NORMAL};
 use flyff_common::defs::itemkind::{
-    IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_STAFF, IK3_WAND,
+    IK3_ARROW, IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_SWD,
+    IK3_WAND,
 };
 use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
-use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON, PARTS_SHIELD};
+use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_LWEAPON, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
+use flyff_data::props::item::ItemProp;
 use flyff_data::props::mover::MoverProp;
 use flyff_proto::pb::server_msg::Msg;
+use flyff_rules::consts::job::JTYPE_PRO;
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
 use flyff_rules::skill_points::{sp_cost, validate_skill_plan};
 use flyff_sim::anim::motion_table::MotionTable;
 use ours_actor::Actor;
 use ours_actor::systems::gm;
-use ours_bots::body::act::reach;
+use ours_bots::body::act::{goes_to, reach};
 use ours_bots::body::cast_of;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
 use ours_bots::brain::damage::{self, Fighter};
 use ours_bots::brain::skills::{self, Use};
 use ours_bots::brain::{Hunter, Shared, StuckKind};
-use ours_bots::roster::{classes, levels::Start};
+use ours_bots::roster::classes::{self, Beside, SECOND_JOB_LEVEL};
+use ours_bots::roster::levels::Start;
 use ours_bots::types::{
-    Action, Actions, BagItem, BotIndex, Brain, Buff, BuffKind, Class, End, Ended, Gauge, Identity,
-    Me, Monster, Personality, Place, Skill, Stats, View,
+    Action, Actions, BagItem, BotIndex, Brain, Buff, BuffKind, Class, End, Ended, Gauge, Ground,
+    Identity, Me, Monster, Personality, Place, Skill, Stats, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
@@ -53,6 +60,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const SECOND: u64 = 15;
+/// The last level whose starting gear is that of a first job.
+const LAST_FIRST: u32 = SECOND_JOB_LEVEL - 1;
 
 fn id(data: &GameData, define: &str) -> u32 {
     data.defines.get(define).unwrap().cast_unsigned()
@@ -62,9 +71,11 @@ fn n(v: u32) -> i32 {
     i32::try_from(v).unwrap()
 }
 
-/// A bot of `class` as it starts at `level`: its gear on, its points not spent.
+/// A bot of `class` as it starts at `level`: its gear on, its points not spent. Up to level 60 with its first job.
 pub(crate) fn me(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) -> Me {
-    let start = Start::of(data, BotIndex(index), class, 0, level);
+    // (at 60 a start may have the second job and its weapons already)
+    let mut start = Start::of(data, BotIndex(index), class, 0, level.min(LAST_FIRST));
+    start.job = classes::job_at(class, level);
     let source = SkillSource {
         skills: &data.skills,
         job_skills: &data.job_skills,
@@ -812,7 +823,7 @@ fn it_keeps_its_buffs_up() {
     ] {
         // (a Knight with a sword)
         let index = (0..).find(|i| {
-            let axe = flyff_common::defs::itemkind::IK3_AXE;
+            let axe = IK3_AXE;
             classes::weapon(class, BotIndex(*i)) != axe
         });
         let mut s = Stage::new(&server, Maps::default(), class, index.unwrap(), lv);
@@ -1122,6 +1133,7 @@ fn a_hit_is_judged_by_the_servers_rules() {
                 int: 15,
             },
             weapon: None,
+            left: None,
         };
         let foe = MoverProp::default();
         let p = data.skill(id(&data, skill)).unwrap();
@@ -1668,7 +1680,7 @@ fn the_estimate_is_the_damage_really_done() {
         line(&server, &mut body, &format!("/lv {job} {lv}"));
         line(&server, &mut body, &there);
         line(&server, &mut body, "/ud");
-        let start = Start::of(&data, bot, class, 0, lv);
+        let start = Start::of(&data, bot, class, 0, LAST_FIRST);
         let weapon = start.gear.iter().map(|g| data.item(g.item).unwrap());
         let weapon = weapon.max_by_key(|p| p.item_kind3 == classes::weapon(class, bot));
         let weapon = weapon.unwrap();
@@ -1722,6 +1734,7 @@ fn the_estimate_is_the_damage_really_done() {
             job: me.job,
             stats: me.stats,
             weapon: Some(weapon),
+            left: None,
         };
         for (skill, level) in raise {
             let p = data.skill(id(&data, skill)).unwrap();
@@ -1814,4 +1827,871 @@ fn with_and_without_skills_elementor() {
 #[ignore = "a comparison, by hand"]
 fn with_and_without_skills_billposter() {
     with_and_without(Class::Billposter);
+}
+
+// ---- second jobs, made-up views ----
+
+/// The number of a Blade or a Knight with a sword, and of one with an axe.
+fn sword_and_axe() -> [u32; 2] {
+    [IK3_SWD, IK3_AXE].map(|kind| {
+        let mut all = 0..;
+        let fits = |i: &u32| classes::weapon(Class::Knight, BotIndex(*i)) == kind;
+        all.find(fits).unwrap()
+    })
+}
+
+/// The best of a shop for this level and one of these jobs.
+fn sold(data: &GameData, kind: u32, handed: Option<u32>, jobs: &[u32], level: u32) -> u32 {
+    let fits = |p: &&ItemProp| {
+        p.item_kind3 == kind
+            && handed.is_none_or(|h| p.handed == h)
+            && jobs.contains(&p.item_job)
+            && p.limit_level1 <= level
+            && p.shop_able == 1
+    };
+    let all = data.items.values().filter(fits);
+    all.max_by_key(|p| (p.ability_max, p.id)).expect("sold").id
+}
+
+/// What bot `index` of `class` holds after its second job change: which item, and where it is worn (`None`: in the bag).
+fn weapons(data: &GameData, class: Class, index: u32, level: u32) -> Vec<(u32, Option<u32>)> {
+    let arms = classes::second_arms(class, BotIndex(index));
+    let jobs = [
+        classes::first_job(class),
+        classes::second_job(class),
+        JOB_VAGRANT,
+    ];
+    let handed = if arms.two_handed { HD_TWO } else { HD_ONE };
+    let main = sold(data, arms.main, Some(handed), &jobs, level);
+    let mut all = vec![(main, Some(PARTS_RWEAPON))];
+    match arms.beside {
+        Beside::Nothing => {}
+        Beside::Weapon => all.push((main, Some(PARTS_LWEAPON))),
+        Beside::Shield => {
+            let shield = sold(data, IK3_SHIELD, None, &jobs, level);
+            all.push((shield, Some(PARTS_SHIELD)));
+        }
+    }
+    if class == Class::Ranger {
+        let arrows = sold(data, IK3_ARROW, None, &jobs, level);
+        all.push((arrows, Some(PARTS_BULLET)));
+    }
+    if let Some(kind) = arms.spare {
+        all.push((sold(data, kind, None, &jobs, level), None));
+    }
+    all
+}
+
+/// It has the second job of its class now, with the skills it had; its new points are what the server gives for the change
+/// (`/npcjob`).
+fn change(data: &GameData, rules: &RulesData, me: &mut Me, class: Class) {
+    let job = classes::second_job(class);
+    let source = SkillSource {
+        skills: &data.skills,
+        job_skills: &data.job_skills,
+    };
+    let table = init_level_skill_layout(rules, &source, n(job), n(me.level), false);
+    let old = std::mem::take(&mut me.skills);
+    let had = |id| old.iter().find(|s| s.skill == id).map_or(0, |s| s.level);
+    let all = table.iter().filter(|s| !s.is_empty());
+    me.skills = all
+        .map(|s| Skill {
+            skill: s.skill_id,
+            level: had(s.skill_id),
+        })
+        .collect();
+    let points = |job| sp_init_for(n(me.level), n(job));
+    me.skill_points += (points(job) - points(me.job)).cast_unsigned();
+    me.job = job;
+}
+
+/// A bot with its second job and what that fights with, its points not spent.
+fn second(data: &GameData, rules: &RulesData, class: Class, index: u32, level: u32) -> Me {
+    let mut me = me(data, rules, class, index, level);
+    change(data, rules, &mut me, class);
+    me.bag = (1..)
+        .zip(weapons(data, class, index, level))
+        .map(|(storage_id, (item, part))| BagItem {
+            storage_id,
+            item,
+            count: if part == Some(PARTS_BULLET) { 1000 } else { 1 },
+            worn: part.is_some(),
+            part,
+            finish: Default::default(),
+        })
+        .collect();
+    me
+}
+
+impl Stage {
+    /// A bot with its second job that has spent its points.
+    fn second(server: &TestServer, class: Class, index: u32, level: u32) -> Self {
+        let mut s = Self::new(server, Maps::default(), class, index, 45);
+        let motions = s.shared.motions.clone();
+        let (data, rules) = (&s.shared.data, &s.shared.rules);
+        let mut me = second(data, rules, class, index, level);
+        spend(data, rules, motions.as_deref(), &mut me, class, index);
+        me.skill_points = 0;
+        s.view.me = me;
+        s
+    }
+
+    fn holds(&mut self, item: u32, part: u32) {
+        let bag = &mut self.view.me.bag;
+        bag.retain(|b| b.part != Some(part));
+        bag.push(BagItem {
+            storage_id: 700 + part,
+            item,
+            count: 99,
+            worn: true,
+            part: Some(part),
+            finish: Default::default(),
+        });
+    }
+
+    /// The attack skills it casts at the monster in front of it, `n` hits in a row, plain ones left out. Each is taken.
+    fn casts_at_foe(&mut self, n: usize) -> Vec<u32> {
+        let (_, mut hit) = first_hit(self);
+        let mut all = Vec::new();
+        for _ in 0..n {
+            match hit {
+                Action::CastSkill { skill, target } if target == FOE => all.push(skill),
+                Action::CastSkill { .. } => panic!("no attack: {hit:?}"),
+                _ => {}
+            }
+            self.view.tick += 25;
+            self.ends(hit, End::Done);
+            hit = self.next();
+            while let Action::Follow { .. } = hit {
+                self.ends(hit, End::Done);
+                hit = self.next();
+            }
+        }
+        all
+    }
+}
+
+#[test]
+fn second_jobs_spend_their_points() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone();
+    let tier = |p: &ItemProp| p.item_kind1;
+    for class in Class::ALL {
+        for index in sword_and_axe() {
+            let arms = skills::Arms::meant(class, BotIndex(index));
+            for lv in [60, 65, 75, 90, 105, 120] {
+                // (each step is checked by the server's rule)
+                let mut me = second(&data, &rules, class, index, lv);
+                spend(&data, &rules, motions.as_deref(), &mut me, class, index);
+                eprintln!(
+                    "{class:?} {index} {lv}: {} left: {}",
+                    me.skill_points,
+                    learned(&data, &me)
+                );
+                for s in &me.skills {
+                    let p = data.skill(s.skill).unwrap();
+                    let what = format!("{class:?} {index} {lv}: {} {}", p.name, s.level);
+                    if s.level > 0 {
+                        assert!(tier(p) <= JTYPE_PRO, "{what} is a master's");
+                    }
+                    // all of its second job that it has a use for, at the pace: a skill level for four of the bot
+                    let open = tier(p) == JTYPE_PRO && p.req_dis_lv <= lv;
+                    let of_use = skills::use_of(&data, p, &arms);
+                    if open && of_use == Some(Use::Buff) {
+                        let pace = (1 + (lv - p.req_dis_lv) / 4).min(p.expert_max);
+                        assert!(s.level >= pace, "{what}, not {pace}");
+                    }
+                }
+            }
+        }
+    }
+    let [sword, axe] = sword_and_axe();
+    let spent = |me: &Me| {
+        let index = BotIndex(sword);
+        skills::plan(&data, &rules, motions.as_deref(), me, Class::Blade, index)
+    };
+    let at = |class, index, lv, skill: &str| {
+        let mut me = second(&data, &rules, class, index, lv);
+        spend(&data, &rules, motions.as_deref(), &mut me, class, index);
+        level(&me, id(&data, skill))
+    };
+    for (class, index, skill, want) in [
+        (
+            Class::Blade,
+            sword,
+            "SI_BLD_DOUBLESW_SILENTSTRIKE",
+            [1, 8, 10],
+        ),
+        (
+            Class::Blade,
+            axe,
+            "SI_BLD_DOUBLEAX_SPRINGATTACK",
+            [1, 8, 10],
+        ),
+        (Class::Blade, sword, "SI_BLD_DOUBLEAX_SPRINGATTACK", [0; 3]),
+        (Class::Blade, sword, "SI_BLD_DOUBLE_CROSSSTRIKE", [0, 4, 10]),
+        (Class::Knight, sword, "SI_KNT_TWOSW_CHARGE", [1, 8, 10]),
+        (Class::Knight, axe, "SI_KNT_TWOAX_PAINDEALER", [1, 8, 10]),
+        (Class::Knight, sword, "SI_KNT_SUP_RAGE", [0, 7, 10]),
+        (Class::Billposter, sword, "SI_BIL_PST_ASMODEUS", [1, 8, 10]),
+        (Class::Ringmaster, sword, "SI_RIN_SUP_PROTECT", [1, 8, 10]),
+    ] {
+        let has = [60, 90, 120].map(|lv| at(class, index, lv, skill));
+        assert_eq!(has, want, "{class:?} {skill}");
+    }
+    // a master's skill in the table is left alone, and is in nobody's way
+    let mut master = second(&data, &rules, Class::Blade, sword, 120);
+    let plain = spent(&master);
+    for skill in ["SI_BLD_MASTER_ONEHANDMASTER", "SI_BLD_HERO_DEFFENCE"] {
+        let skill = id(&data, skill);
+        master.skills.insert(0, Skill { skill, level: 0 });
+    }
+    assert_eq!(spent(&master), plain);
+    // at 65 a Ringmaster is far from done with its buffs, at 120 it has them all as high as they go
+    for class in [Class::Ringmaster, Class::FullAssist] {
+        let own = [
+            "SI_RIN_SUP_PROTECT",
+            "SI_RIN_SUP_HOLYGUARD",
+            "SI_RIN_SUP_SPIRITUREFORTUNE",
+        ];
+        for skill in CHEERS.map(|(c, _)| c).into_iter().chain(own) {
+            let max = data.skill(id(&data, skill)).unwrap().expert_max;
+            let (young, old) = (at(class, 0, 65, skill), at(class, 0, 120, skill));
+            assert!(
+                young > 0 && young * 3 <= max * 2,
+                "{class:?} {skill}: {young}"
+            );
+            assert_eq!(old, max, "{class:?} {skill}");
+        }
+    }
+}
+
+/// Level by level to 120, through the change of the job with the points the server gives for it. It may hold what it had as a first
+/// job all the time: its points go by what it is meant to have.
+#[test]
+fn who_grew_up_to_120_has_the_skills_of_one_that_started_there() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone();
+    let motions = motions.as_deref();
+    for class in Class::ALL {
+        for index in sword_and_axe() {
+            let mut old = me(&data, &rules, class, index, 15);
+            for lv in 15..=120 {
+                if lv > 15 {
+                    let points = |l| sp_init_for(n(l), n(old.job));
+                    old.skill_points += (points(lv) - points(lv - 1)).cast_unsigned();
+                }
+                old.level = lv;
+                if lv < 60 {
+                    old.bag = me(&data, &rules, class, index, lv).bag;
+                }
+                spend(&data, &rules, motions, &mut old, class, index);
+                if lv == 60 {
+                    change(&data, &rules, &mut old, class);
+                    spend(&data, &rules, motions, &mut old, class, index);
+                }
+                if ![60, 61, 75, 90, 105, 120].contains(&lv) {
+                    continue;
+                }
+                let mut new = second(&data, &rules, class, index, lv);
+                spend(&data, &rules, motions, &mut new, class, index);
+                assert_eq!(old.skill_points, new.skill_points, "{class:?} {lv}");
+                for (a, b) in old.skills.iter().zip(&new.skills) {
+                    let name = &data.skill(a.skill).unwrap().name;
+                    assert_eq!(a, b, "{class:?} {lv}: {name}, started high on the right");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn what_a_skill_of_a_second_job_is_for() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let [sword, axe] = sword_and_axe();
+    use Class::{Billposter, Blade, Elementor, Jester, Knight, Psykeeper, Ranger, Ringmaster};
+    let (hit, buff) = (Some(Use::Strike), Some(Use::Buff));
+    for (class, index, skill, want) in [
+        (Blade, sword, "SI_BLD_DOUBLESW_SILENTSTRIKE", hit),
+        (Blade, axe, "SI_BLD_DOUBLESW_SILENTSTRIKE", None),
+        (Blade, axe, "SI_BLD_DOUBLEAX_SPRINGATTACK", hit),
+        (Blade, sword, "SI_BLD_DOUBLE_CROSSSTRIKE", hit),
+        // (two weapons for one hand are that too)
+        (Blade, sword, "SI_VAG_ONE_BRANDISH", hit),
+        (Knight, sword, "SI_KNT_TWOSW_CHARGE", hit),
+        (Knight, sword, "SI_VAG_ONE_BRANDISH", None),
+        (Knight, sword, "SI_MER_SHIELD_PROTECTION", None),
+        (Knight, sword, "SI_KNT_SUP_RAGE", buff),
+        (Ranger, sword, "SI_RAG_BOW_TRIPLESHOT", hit),
+        (Ranger, sword, "SI_RAG_SUP_FASTATTACK", buff),
+        (Jester, sword, "SI_JST_YOYO_CRITICALSWING", buff),
+        (Psykeeper, sword, "SI_PSY_PSY_SPRITBOMB", hit),
+        (Elementor, sword, "SI_ELE_FIRE_FIREBIRD", hit),
+        (Billposter, sword, "SI_BIL_PST_ASMODEUS", buff),
+        (Billposter, sword, "SI_BIL_PST_ASALRAALAIKUM", hit),
+        (Ringmaster, sword, "SI_RIN_SUP_SPIRITUREFORTUNE", buff),
+        // around the target or the bot, or all in a line
+        (Blade, sword, "SI_BLD_DOUBLESW_BLADEDANCE", None),
+        (Blade, sword, "SI_BLD_DOUBLE_SONICBLADE", None),
+        (Knight, sword, "SI_KNT_TWOSW_EARTHDIVIDER", None),
+        (Knight, sword, "SI_KNT_TWO_POWERSWING", None),
+        (Ranger, sword, "SI_RAG_BOW_PIRCINGARROW", None),
+        (Psykeeper, sword, "SI_PSY_PSY_MAXIMUMCRISIS", None),
+        // a wall
+        (Psykeeper, sword, "SI_PSY_PSY_PSYCHICWALL", None),
+        // paid with penya
+        (Jester, sword, "SI_JST_YOYO_HITOFPENYA", None),
+        // from behind, and only for somebody unseen
+        (Jester, sword, "SI_JST_YOYO_BACKSTAB", None),
+        (Jester, sword, "SI_JST_YOYO_VATALSTAB", None),
+        // it lasts shorter than its cooldown, and nothing else can be cast under it
+        (Blade, sword, "SI_BLD_SUP_BERSERK", None),
+        (Knight, sword, "SI_KNT_SUP_GUARD", None),
+        // for others
+        (Ringmaster, sword, "SI_RIN_HEAL_HEALRAIN", None),
+    ] {
+        let arms = skills::Arms::meant(class, BotIndex(index));
+        let p = data.skill(id(&data, skill)).unwrap();
+        assert_eq!(skills::use_of(&data, p, &arms), want, "{class:?} {skill}");
+    }
+}
+
+/// By turns: the skill of its first job that does the most, and the best of its second one.
+#[test]
+fn blades_and_knights_cast_the_skills_of_their_second_job() {
+    let Some(server) = start() else { return };
+    let [sword, axe] = sword_and_axe();
+    for (class, index, lv, own) in [
+        (Class::Blade, sword, 120, "SI_BLD_DOUBLE_CROSSSTRIKE"),
+        (Class::Knight, sword, 90, "SI_KNT_TWOSW_CHARGE"),
+        (Class::Knight, axe, 90, "SI_KNT_TWOAX_PAINDEALER"),
+    ] {
+        let mut s = Stage::second(&server, class, index, lv).buffed();
+        s.foe(12.0);
+        let (own, first) = (s.id(own), s.id("SI_MER_ONE_KEENWHEEL"));
+        assert_eq!(
+            s.casts_at_foe(4),
+            [first, own, first, own],
+            "{class:?} {lv}"
+        );
+    }
+    // where plain hits with two weapons are clearly better than its own skill, it leaves that one
+    let mut s = Stage::second(&server, Class::Blade, sword, 90).buffed();
+    s.foe(12.0);
+    assert_eq!(s.casts_at_foe(4), [s.id("SI_MER_ONE_KEENWHEEL"); 4]);
+    // with what it had as a Mercenary it goes on with what goes with that
+    for class in [Class::Blade, Class::Knight] {
+        let mut s = Stage::second(&server, class, sword, 90).buffed();
+        s.view.me.bag = me(s.data(), &s.shared.rules, class, sword, 59).bag;
+        assert_eq!(s.shield(), class == Class::Knight);
+        let arms = skills::Arms::of(s.data(), &s.view.me, class, BotIndex(sword));
+        let flurry = s.data().skill(s.id("SI_VAG_ONE_BRANDISH")).unwrap();
+        let use_of = skills::use_of(s.data(), flurry, &arms);
+        assert_eq!(use_of, Some(Use::Strike), "{class:?}");
+        s.foe(12.0);
+        let casts = s.casts_at_foe(6);
+        assert!(!casts.is_empty(), "{class:?} casts nothing");
+        for skill in casts {
+            let p = s.data().skill(skill).unwrap();
+            assert!(
+                p.handed == u32::MAX || p.handed == HD_ONE,
+                "{class:?}: {}",
+                p.name
+            );
+        }
+        // and a Knight's shield is good for its buffs as long as it has it
+        let gone = s.id("SI_MER_SHIELD_PROTECTION");
+        s.view.me.buffs.retain(|b| b.id != gone);
+        s.view.monsters.clear();
+        s.view.pending.clear();
+        let casts = |a: &Action| matches!(a, Action::CastSkill { skill, .. } if *skill == gone);
+        let again = (0..5 * SECOND).any(|_| s.look().iter().any(casts));
+        assert_eq!(again, class == Class::Knight, "{class:?}");
+    }
+}
+
+/// Nobody buys posters yet: without one it leaves these skills alone, and does not drink for them.
+#[test]
+fn a_skill_with_posters_is_cast_only_with_posters() {
+    let Some(server) = start() else { return };
+    for (class, poster, skill) in [
+        (
+            Class::Ringmaster,
+            "II_WEA_SEC_RIN_CHARM",
+            "SI_RIN_SUP_SPIRITUREFORTUNE",
+        ),
+        (
+            Class::Billposter,
+            "II_WEA_SEC_BIL_CHARM",
+            "SI_BIL_PST_ASMODEUS",
+        ),
+    ] {
+        for posters in [false, true] {
+            let mut s = Stage::second(&server, class, 0, 90).buffed();
+            let skill = s.id(skill);
+            s.view.me.buffs.retain(|b| b.id != skill);
+            if posters {
+                let poster = s.id(poster);
+                s.holds(poster, PARTS_BULLET);
+            }
+            let cast = Action::CastSkill {
+                skill,
+                target: s.view.me.id,
+            };
+            let asked = s.within(30 * SECOND);
+            assert_eq!(asked, posters.then_some(cast), "{class:?}");
+            // with too little MP for it, and nothing else to drink for
+            let heal = s.id("SI_ASS_HEAL_HEALING");
+            s.view.me.skills.retain(|o| o.skill != heal);
+            s.view.pending.clear();
+            s.view.me.mp = Gauge { now: 10, max: 1000 };
+            let item = s.id("II_GEN_REF_REF_FIRST");
+            s.view.me.bag.push(BagItem {
+                storage_id: 901,
+                item,
+                count: 9,
+                worn: false,
+                part: None,
+                finish: Default::default(),
+            });
+            let drinks = |a: &Action| matches!(a, Action::UseItem { .. });
+            let drank = (0..5 * SECOND).any(|_| s.look().iter().any(drinks));
+            assert_eq!(drank, posters, "{class:?}");
+        }
+    }
+    // the stick comes out as soon as there is MP for the buffs that it is for, whatever the poster's would cost
+    let mut s = Stage::second(&server, Class::Billposter, 0, 90).buffed();
+    let missing = CHEERS.map(|(c, _)| s.id(c));
+    let asmodeus = s.id("SI_BIL_PST_ASMODEUS");
+    let gone = |id| missing.contains(&id) || id == asmodeus;
+    s.view.me.buffs.retain(|b| !gone(b.id));
+    let costs = missing.map(|skill| {
+        let p = s.data().skill(skill).unwrap();
+        let level = level(&s.view.me, skill);
+        s.data().add_skill(p.sub_define, level).unwrap().req_mp
+    });
+    let now = costs.iter().sum();
+    s.view.me.mp = Gauge { now, max: 10 * now };
+    assert!(matches!(s.next(), Action::Equip { .. }));
+    // An attack with one. (No bot learns that skill by itself: its estimate does not know that it does more the more MP there
+    // is, and that it takes all of it.)
+    for posters in [false, true] {
+        let mut s = Stage::second(&server, Class::Billposter, 0, 120).buffed();
+        let skill = s.id("SI_BIL_PST_ASALRAALAIKUM");
+        s.view.me.skills.retain(|o| {
+            let p = s.shared.data.skill(o.skill).unwrap();
+            o.skill == skill || p.evildoing > 0
+        });
+        let has = s.view.me.skills.iter_mut().find(|o| o.skill == skill);
+        has.unwrap().level = 10;
+        if posters {
+            let poster = s.id("II_WEA_SEC_BIL_CHARM");
+            s.holds(poster, PARTS_BULLET);
+        }
+        s.foe(1.0);
+        assert_eq!(s.casts_at_foe(8).contains(&skill), posters);
+    }
+}
+
+#[test]
+fn second_jobs_keep_their_own_buffs_up() {
+    let Some(server) = start() else { return };
+    let cheers = CHEERS.map(|(c, _)| c).to_vec();
+    let with = |all: &[&'static str]| [cheers.clone(), all.to_vec()].concat();
+    let bow = ["SI_ACR_SUP_BOWMASTER", "SI_ACR_YOYO_ABSOLUTEBLOCK"];
+    let yoyo = ["SI_ACR_SUP_YOYOMASTER", "SI_ACR_YOYO_ABSOLUTEBLOCK"];
+    for (class, lv, poster, want) in [
+        (
+            Class::Ringmaster,
+            75,
+            Some("II_WEA_SEC_RIN_CHARM"),
+            with(&[
+                "SI_RIN_SUP_PROTECT",
+                "SI_RIN_SUP_HOLYGUARD",
+                "SI_RIN_SUP_SPIRITUREFORTUNE",
+            ]),
+        ),
+        (
+            Class::Ringmaster,
+            120,
+            None,
+            with(&["SI_RIN_SUP_PROTECT", "SI_RIN_SUP_HOLYGUARD"]),
+        ),
+        (
+            Class::Ranger,
+            75,
+            None,
+            [&bow[..], &["SI_RAG_SUP_FASTATTACK", "SI_RAG_SUP_NATURE"]].concat(),
+        ),
+        // one of the three enchantments, as each ends the others
+        (
+            Class::Jester,
+            60,
+            None,
+            [&yoyo[..], &["SI_JST_SUP_BLEEDING"]].concat(),
+        ),
+        (
+            Class::Jester,
+            75,
+            None,
+            [
+                &yoyo[..],
+                &["SI_JST_SUP_ABSORB", "SI_JST_YOYO_CRITICALSWING"],
+            ]
+            .concat(),
+        ),
+        (Class::Psykeeper, 75, None, vec!["SI_PSY_NLG_CRUCIOSPELL"]),
+    ] {
+        let mut s = Stage::second(&server, class, 0, lv);
+        if let Some(poster) = poster {
+            let poster = s.id(poster);
+            s.holds(poster, PARTS_BULLET);
+        }
+        let mut want: Vec<u32> = want.iter().map(|d| s.id(d)).collect();
+        let mut on = Vec::new();
+        while let Some(a) = s.within(25 * SECOND) {
+            on.push(s.casts(a, 600 * SECOND));
+            assert!(on.len() <= want.len(), "{class:?} {lv}: one too many");
+        }
+        // one runs out
+        let last = on.last().copied().unwrap();
+        s.view.me.buffs.retain(|b| b.id != last);
+        let again = s.next();
+        assert_eq!(s.casts(again, 600 * SECOND), last, "{class:?} {lv}");
+        on.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(on, want, "{class:?} {lv}");
+    }
+}
+
+/// Every second swing hits with both hands, the left one for three quarters. A skill hits with the right one.
+#[test]
+fn a_second_weapon_counts() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let [sword, _] = sword_and_axe();
+    let held = weapons(&data, Class::Blade, sword, 90);
+    let weapon = data.item(held[0].0);
+    let does = |left, skill| {
+        let who = Fighter {
+            level: 90,
+            job: classes::second_job(Class::Blade),
+            stats: Stats {
+                str: 120,
+                sta: 50,
+                dex: 50,
+                int: 15,
+            },
+            weapon,
+            left,
+        };
+        damage::average(&rules, &who, &MoverProp::default(), skill)
+    };
+    let more = does(weapon, None) / does(None, None);
+    assert!((more - 1.375).abs() < 0.02, "{more}");
+    let p = data.skill(id(&data, "SI_BLD_DOUBLE_CROSSSTRIKE")).unwrap();
+    let skill = Some((p, data.add_skill(p.sub_define, 5).unwrap()));
+    assert_eq!(does(weapon, skill), does(None, skill));
+}
+
+// ---- second jobs, on the server ----
+
+/// A bot with its second job on the server: undying, with its weapons in its hands and its points spent as [`skills::plan`] has it.
+struct Second {
+    body: Body,
+    class: Class,
+    index: u32,
+    character: CharacterId,
+}
+
+impl Second {
+    fn new(server: &TestServer, name: &str, class: Class, index: u32, level: u32) -> Self {
+        let data = server.handle().data();
+        let derived = server.handle().derived();
+        let mut a = Actor::spawn(server, name).unwrap();
+        a.leave().unwrap();
+        let parts = Parts::of(server, derived.bounds.clone());
+        let parts = parts.with_motions(derived.motions.clone());
+        let mut body = Body::join(parts, a.account, a.character);
+        settle(server, &mut body);
+        let job = classes::job_name(classes::second_job(class));
+        line(server, &mut body, &format!("/lv {job} {level}"));
+        line(server, &mut body, "/ud");
+        let mut s = Self {
+            body,
+            class,
+            index,
+            character: a.character,
+        };
+        // the sword of a new character would stay in the right hand
+        let on = s.me().bag.iter().filter(|b| b.worn);
+        let on: Vec<u32> = on.map(|b| b.storage_id).collect();
+        for storage_id in on {
+            assert_eq!(s.does(server, Action::TakeOff { storage_id }), End::Done);
+        }
+        for (item, part) in weapons(&data, class, index, level) {
+            s.gets(server, item, 1, part);
+        }
+        s.learn(server);
+        s
+    }
+
+    fn me(&self) -> &Me {
+        &self.body.view().unwrap().me
+    }
+
+    fn tick(&mut self, server: &TestServer, actions: &Actions) -> Vec<Ended> {
+        self.body.act(actions);
+        server.step(1).unwrap();
+        self.body.step();
+        self.body.view().unwrap().ended.clone()
+    }
+
+    /// Does `action`, for a minute at most.
+    fn does(&mut self, server: &TestServer, action: Action) -> End {
+        let mut next = Actions::one(action);
+        for _ in 0..60 * SECOND {
+            let ended = self.tick(server, &std::mem::replace(&mut next, Actions::none()));
+            if let Some(e) = ended.iter().find(|e| e.action == action) {
+                return e.end;
+            }
+        }
+        panic!("{action:?} does not end");
+    }
+
+    /// Is given an item, and puts it on `part`.
+    fn gets(&mut self, server: &TestServer, item: u32, count: u32, part: Option<u32>) {
+        line(server, &mut self.body, &format!("/ci {item} {count}"));
+        let Some(part) = part else { return };
+        assert_eq!(
+            goes_to(&server.handle().data(), self.me(), item),
+            Some(part)
+        );
+        let mut bag = self.me().bag.iter();
+        let storage_id = bag.find(|b| b.item == item && !b.worn).unwrap().storage_id;
+        let end = self.does(server, Action::Equip { storage_id, part });
+        assert_eq!(end, End::Done, "{item} on {part}");
+    }
+
+    /// Spends its points: the server has to take the whole plan.
+    fn learn(&mut self, server: &TestServer) {
+        let data = server.handle().data();
+        let rules = RulesData::from_game_data(&data);
+        let motions = server.handle().derived().motions.clone();
+        let index = BotIndex(self.index);
+        let motions = motions.as_deref();
+        let plan = skills::plan(&data, &rules, motions, self.me(), self.class, index);
+        for (skill, level) in plan {
+            let end = self.does(server, Action::RaiseSkill { skill, level });
+            let name = &data.skill(skill).unwrap().name;
+            assert_eq!(end, End::Done, "{:?}: {name} to {level}", self.class);
+        }
+    }
+
+    /// Hunts by itself on a ground of about the level `near`, until `done` with what it has done so far or for `seconds`.
+    fn hunts(
+        &mut self,
+        server: &TestServer,
+        near: u32,
+        seconds: u64,
+        done: impl Fn(&Hunt) -> bool,
+    ) -> Hunt {
+        let data = server.handle().data();
+        let derived = server.handle().derived();
+        let maps = Maps::new(derived.collision.clone(), &data);
+        let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+        let mut list = grounds.list().iter().filter(|g| g.level == near);
+        let at = list.next().expect("a ground").entry;
+        let shared = Shared::new(Arc::clone(&data), maps, grounds);
+        let shared = Arc::new(shared.with_motions(derived.motions.clone()));
+        let who = Identity {
+            index: BotIndex(self.index),
+            name: String::new(),
+            sex: 0,
+            personality: Personality::Casual,
+            class: self.class,
+        };
+        let mut brain = Hunter::new(shared, &who, self.character);
+        let there = format!("/teleport {} {} {}", at.world.0, at.x, at.z);
+        line(server, &mut self.body, &there);
+        let mut hunt = Hunt::default();
+        let mut last = None;
+        let mut actions = Actions::none();
+        for tick in 0..seconds * SECOND {
+            // (what it eats and drinks is another piece)
+            if tick % 30 == 0 {
+                self.body.run_line("/heal");
+                let _ = self.body.take_line_ends();
+            }
+            for e in self.tick(server, &actions) {
+                let (skill, target) = match e.action {
+                    Action::CastSkill { skill, target } => (Some(skill), target),
+                    Action::Attack { target } => (None, target),
+                    _ => continue,
+                };
+                let cast = skill.map(|s| data.skill(s).unwrap());
+                match (cast, e.end) {
+                    (Some(p), End::Done) => hunt.casts.push(p.id),
+                    (Some(p), _) => hunt.refused.push(p.id),
+                    _ => {}
+                }
+                if e.end == End::Done && target != self.me().id {
+                    last = Some(cast.is_some_and(|p| p.item_kind1 == JTYPE_PRO));
+                }
+            }
+            let before = brain.tally().kills;
+            actions = brain.step(self.body.view().unwrap());
+            if brain.tally().kills > before {
+                hunt.kills.push(tick);
+                hunt.own_kills += u32::from(last == Some(true));
+            }
+            if done(&hunt) {
+                break;
+            }
+        }
+        hunt
+    }
+}
+
+/// What a bot has done in a hunt.
+#[derive(Debug, Default)]
+struct Hunt {
+    /// The ticks of its kills, and how many of them ended with a skill of its second job.
+    kills: Vec<u64>,
+    own_kills: u32,
+    casts: Vec<u32>,
+    refused: Vec<u32>,
+}
+
+/// It fights by itself, with the skills of its second job too: a monster dies by one.
+fn kills_with_its_second_job(class: Class, near: u32) {
+    let Some(server) = start() else { return };
+    let [sword, _] = sword_and_axe();
+    let mut bot = Second::new(&server, "Grownup", class, sword, near + 1);
+    let hunt = bot.hunts(&server, near, 300, |h| h.own_kills > 0);
+    eprintln!("{class:?}: {hunt:?}");
+    assert!(hunt.own_kills > 0, "{class:?}: {hunt:?}");
+}
+
+#[test]
+fn a_blade_kills_with_a_skill_for_two_weapons() {
+    kills_with_its_second_job(Class::Blade, 110);
+}
+
+#[test]
+fn a_knight_kills_with_a_skill_for_both_hands() {
+    kills_with_its_second_job(Class::Knight, 70);
+}
+
+/// In the old line the server dropped everything a bot asked for after this buff, and nobody knew why.
+#[test]
+fn a_billposter_fights_on_after_asmodeus() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let asmodeus = id(&data, "SI_BIL_PST_ASMODEUS");
+    let mut bot = Second::new(&server, "Poster", Class::Billposter, 0, 66);
+    bot.gets(
+        &server,
+        id(&data, "II_WEA_SEC_BIL_CHARM"),
+        99,
+        Some(PARTS_BULLET),
+    );
+    let buffed = |h: &Hunt| h.casts.iter().filter(|s| **s == asmodeus).count();
+    let hunt = bot.hunts(&server, 65, 400, |h| buffed(h) >= 2 && h.kills.len() >= 6);
+    eprintln!("{hunt:?}");
+    assert!(buffed(&hunt) >= 2 && hunt.kills.len() >= 6, "{hunt:?}");
+}
+
+/// Swings with two weapons and with one for both hands: the damage and the time are as the bot thinks before it has measured
+/// them.
+#[test]
+fn a_swing_of_a_second_job_is_judged_right() {
+    const SWINGS: u32 = 32;
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let [sword, _] = sword_and_axe();
+    let mut near = Actor::spawn(&server, "Measurer").unwrap();
+    for (name, class, ticks) in [("Dual", Class::Blade, 10.0), ("Both", Class::Knight, 15.0)] {
+        let lv = 60;
+        let mut bot = Second::new(&server, name, class, sword, lv);
+        // on a field of small monsters, one that outlives all of it
+        let maps = Maps::new(server.handle().derived().collision.clone(), &data);
+        let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+        let small = |g: &&Ground| g.level == 1 && !g.aggressive;
+        let at = grounds.list().iter().find(small).unwrap().entry;
+        let there = format!("/teleport {} {} {}", at.world.0, at.x, at.z);
+        gm::line(&mut near, &there).unwrap();
+        line(&server, &mut bot.body, &there);
+        let giant = data.movers.values().filter(|m| {
+            m.killable != 0 && m.flying == 0 && m.level.abs_diff(lv) <= 4 && m.add_hp > 3000
+        });
+        let foe = giant.max_by_key(|m| m.add_hp).unwrap();
+        line(&server, &mut bot.body, &format!("/cn {} 1 0", foe.id));
+        let all = &bot.body.view().unwrap().monsters;
+        let target = all.iter().find(|m| m.kind == foe.id).unwrap().id;
+        let me = bot.me().clone();
+        let on = |part| {
+            let worn = me.bag.iter().find(|b| b.part == Some(part))?;
+            data.item(worn.item)
+        };
+        let who = Fighter {
+            level: me.level,
+            job: me.job,
+            stats: me.stats,
+            weapon: on(PARTS_RWEAPON),
+            left: on(PARTS_LWEAPON),
+        };
+        let guess = damage::average(&rules, &who, foe, None);
+        let hit = Action::Attack { target };
+        assert_eq!(
+            bot.does(&server, Action::Follow { target, range: 0.0 }),
+            End::Done
+        );
+        let (mut first, mut last, mut hits, mut damage) = (0, 0, 0, 0);
+        let mut read = near.log.len();
+        for tick in 0..60 * SECOND {
+            let ended = bot.tick(&server, &Actions::one(hit));
+            near.drain().unwrap();
+            for e in near
+                .log
+                .iter()
+                .skip(std::mem::replace(&mut read, near.log.len()))
+            {
+                match &e.msg {
+                    Msg::Damage(d) if e.obj_id == target.0 && d.attacker == me.id.0 => {
+                        damage += i64::from(d.damage);
+                    }
+                    _ => {}
+                }
+            }
+            if ended.iter().any(|e| e.action == hit && e.end == End::Done) {
+                hits += 1;
+                last = tick;
+                if hits == 1 {
+                    first = tick;
+                }
+                // whole combos of four
+                if hits == SWINGS {
+                    break;
+                }
+            }
+        }
+        assert_eq!(hits, SWINGS, "{class:?}");
+        let real = damage as f32 / hits as f32;
+        let took = (last - first) as f32 / (hits - 1) as f32;
+        eprintln!("{class:?}: {real:.0} a swing in {took:.1} ticks, by the estimate {guess:.0}");
+        // (over 160 swings a Blade does 5 % less and a Knight 9 % more; these are few, with blocks and critical hits)
+        assert!(
+            (guess / real - 1.0).abs() < 0.2,
+            "{class:?}: {real} {guess}"
+        );
+        assert!((took / ticks - 1.0).abs() < 0.1, "{class:?}: {took} ticks");
+    }
 }
