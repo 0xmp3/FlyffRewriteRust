@@ -2,7 +2,8 @@
 //!
 //! Who a bot is follows from its index, and its character is found by its account ([`super::accounts`]). So a missing or
 //! damaged file costs little: the last places are in the database too, as of the last save, and the classes are dealt
-//! again. That gives everybody the same one, unless the shares were changed since; and always one that fits the job.
+//! again. That gives everybody the same one if neither the settings nor the bots' home levels have changed since; and always one
+//! that fits the job, so a Billposter may become a Ringmaster.
 
 use super::bands::Home;
 use crate::types::{BotIndex, Class, Place};

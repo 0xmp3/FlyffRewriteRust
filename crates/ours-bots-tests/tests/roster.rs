@@ -34,7 +34,7 @@ use ours_bots::roster::accounts::BOT_ACCOUNT_MARK;
 use ours_bots::roster::bands::Home;
 use ours_bots::roster::levels::Start;
 use ours_bots::roster::{Bot, NURSERY, Roster, Wanted, classes, levels, names, store};
-use ours_bots::types::{BotIndex, Class, Place, Shares};
+use ours_bots::types::{BotIndex, Class, Identity, Place, Shares};
 use ours_testkit::TestServer;
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -381,7 +381,12 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     }
     std::fs::write(&path, old.to_string()).unwrap();
     let r = open(&s, 5);
-    assert_eq!(who(&r)[..4], same[..]);
+    // the same ones. (Their classes were dealt again, now for five: none of them was ever in the game)
+    let ids = |all: &[(Identity, AccountId, CharacterId)]| -> Vec<_> {
+        let id = |b: &(Identity, _, _)| (b.0.name.clone(), b.1, b.2);
+        all.iter().map(id).collect()
+    };
+    assert_eq!(ids(&who(&r)[..4]), ids(&same));
     assert_eq!(r.bots()[4].character, CharacterId(next));
     for bot in [&r.bots()[1], &r.bots()[4]] {
         assert_eq!((bot.level, bot.new), (1, true), "{bot:?}");
