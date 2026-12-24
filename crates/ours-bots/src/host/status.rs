@@ -111,8 +111,9 @@ pub fn fates(home: &Path) -> Vec<Fate> {
     all
 }
 
-/// `reset = true` in the settings of `config` would remove all bots at the next start.
-pub fn will_reset(home: &Path, config: &Config) -> bool {
+/// The next start with the bots switched on would remove all of them: `config` has `reset = true`, and that was not carried
+/// out yet.
+pub fn reset_waits(home: &Path, config: &Config) -> bool {
     config.reset == Some(true) && Reset::read(home) != Reset::Done
 }
 
@@ -207,10 +208,10 @@ mod tests {
             reset,
             ..Config::default()
         };
-        assert!(will_reset(home.path(), &asks(Some(true))));
-        assert!(!will_reset(home.path(), &asks(Some(false))));
-        assert!(!will_reset(home.path(), &asks(None)));
+        assert!(reset_waits(home.path(), &asks(Some(true))));
+        assert!(!reset_waits(home.path(), &asks(Some(false))));
+        assert!(!reset_waits(home.path(), &asks(None)));
         Reset::Done.write(home.path()).unwrap();
-        assert!(!will_reset(home.path(), &asks(Some(true))));
+        assert!(!reset_waits(home.path(), &asks(Some(true))));
     }
 }

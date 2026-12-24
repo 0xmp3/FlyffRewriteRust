@@ -8,7 +8,7 @@ import {
   BOT_TEXTS,
   CLASS_TEXTS,
   check,
-  outlook,
+  nextStart,
   shareTotal,
   SHARE,
   waiting,
@@ -18,7 +18,6 @@ import {
 } from './bots';
 
 const show = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v));
-const bots = (n: number): string => (n === 1 ? '1 bot' : `${String(n)} bots`);
 
 export function BotSettings({
   doc,
@@ -34,7 +33,6 @@ export function BotSettings({
   const { changes, errors, values } = check(doc, draft);
   const total = shareTotal(values);
   const count = Number(values['count']);
-  const { keeps, again, made, away } = outlook(doc, count);
   const changed = Object.keys(changes).length;
   const wrong = Object.keys(errors).length > 0;
   const late = waiting(doc);
@@ -131,7 +129,7 @@ export function BotSettings({
           </Badge>
         )}
       </div>
-      {doc.will_reset && (
+      {doc.reset_waits && values['on'] === true && (
         <div className="adm-banner adm-banner--danger" role="alert">
           <code>reset = true</code> is in the file: the next start removes all bots and makes new
           ones. To keep them, set it to <code>false</code> there.
@@ -179,9 +177,8 @@ export function BotSettings({
       )}
       <div className="adm-row ours-outlook">
         <div>
-          <strong>{`At the next start, with ${bots(count)}: `}</strong>
-          {`${String(keeps)} keep their class and level, ${String(again)} have never been in the game and are dealt a class and level again, ${String(made)} are new.`}
-          {away > 0 && ` ${String(away)} more stay away and keep their characters.`}
+          <strong>At the next start: </strong>
+          {nextStart(doc, values)}
         </div>
         <span className="adm-spacer" />
         <Button

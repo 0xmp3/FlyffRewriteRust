@@ -1262,7 +1262,10 @@ impl Director {
             let seen = cell.seen.filter(|_| !elsewhere);
             let place = seen.map_or(cell.bot.place, |s| s.place);
             wishes.push(Wish {
-                open: !cell.homeless && desk.gate.look(rules, place, players, now),
+                open: !cell.homeless
+                    && desk.gate.look(rules, place, players, now)
+                    // one that waits after a failed login takes nobody's place meanwhile
+                    && (rules.most == 0 || cell.player.is_some() || now >= desk.not_before),
                 online: cell.player.is_some(),
                 metres: gate::nearest(place, players),
             });

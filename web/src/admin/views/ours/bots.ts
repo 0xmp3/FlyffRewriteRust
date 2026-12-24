@@ -22,8 +22,8 @@ export interface BotsDoc {
   readonly online: number | null;
   /** What becomes of each bot there is, by its number, when new levels and classes are dealt. */
   readonly fates: readonly ('unknown' | 'keeps' | 'again')[];
-  /** `reset = true` stands in the file, and the next start would carry it out. */
-  readonly will_reset: boolean;
+  /** `reset = true` stands in the file, and the next start with the bots switched on would carry it out. */
+  readonly reset_waits: boolean;
 }
 
 export const SHARE = 'share_';
@@ -145,6 +145,25 @@ export function outlook(
   const again = known.filter((f) => f === 'again').length;
   const away = doc.fates.slice(count).filter((f) => f !== 'unknown').length;
   return { keeps, again, made: count - keeps - again, away };
+}
+
+/** What the page says above the button: what the next start makes of the bots with these values. */
+export function nextStart(doc: BotsDoc, values: Readonly<Record<string, unknown>>): string {
+  const count = Number(values['count']);
+  if (values['on'] !== true) return 'no bots come. All of them keep their characters.';
+  if (doc.reset_waits)
+    return `all bots there are will be removed, and ${String(count)} new ones made (reset = true in the file).`;
+  const { keeps, again, made, away } = outlook(doc, count);
+  const more = away > 0 ? ` ${String(away)} more stay away and keep their characters.` : '';
+  return `of ${String(count)} bots ${String(keeps)} keep their class and level, ${String(again)} have never been in the game and are dealt a class and level again, and ${String(made)} are new.${more}`;
+}
+
+/** What to say once a change is saved. */
+export function savedText(after: BotsDoc): string {
+  if (waiting(after).length > 0) return 'Playerbots: saved. Part of it waits for a restart';
+  return after.running
+    ? 'Playerbots: saved, in force now'
+    : 'Playerbots: saved. They are off: it counts once they are switched on';
 }
 
 /** The saved settings that wait for a restart. */

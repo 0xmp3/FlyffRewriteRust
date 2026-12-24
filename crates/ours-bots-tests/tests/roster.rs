@@ -352,7 +352,22 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     };
     let same = who(&roster);
 
+    // its copy knows all of it, whatever the settings are now
     std::fs::remove_file(&path).unwrap();
+    s.restart().unwrap();
+    let others = Wanted {
+        shares: only(Class::Jester),
+        ..Wanted::new(4)
+    };
+    let r = open_as(&s, &others);
+    let played = &r.bots()[1];
+    assert_eq!(played.identity, same[1].0);
+    assert_eq!((played.place, played.level, played.new), (there, 9, false));
+    drop(open(&s, 4));
+
+    let copy = s.home().join(store::COPY);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&copy).unwrap();
     s.restart().unwrap();
     let r = open(&s, 4);
     assert_eq!(who(&r), same, "without the file");
@@ -362,7 +377,9 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
     let new: Vec<(u32, bool)> = r.bots().iter().map(|b| (b.start.level, b.new)).collect();
     assert_eq!(new, [(1, true), (6, true), (11, true), (2, true)]);
 
-    std::fs::write(&path, b"{\"version\": 1, \"bots\": {\"0\": {\"char").unwrap();
+    for f in [&path, &copy] {
+        std::fs::write(f, b"{\"version\": 1, \"bots\": {\"0\": {\"char").unwrap();
+    }
     s.restart().unwrap();
     let r = open(&s, 4);
     assert_eq!(who(&r), same, "with a damaged file");
@@ -392,6 +409,48 @@ fn a_missing_or_damaged_file_makes_no_new_characters() {
         assert_eq!((bot.level, bot.new), (1, true), "{bot:?}");
         assert!(bot.place.distance(begin).unwrap() < 50.0, "{bot:?}");
     }
+}
+
+/// The home of a bot that has played is not in the file (one of an older version, or both are lost): its class is dealt for the
+/// level it has, not for the one the settings would give a new bot.
+#[test]
+fn who_has_played_has_its_seat_at_its_own_level() {
+    let Some(s) = common::start() else {
+        return;
+    };
+    let wanted = |lowest| Wanted {
+        level_lowest: lowest,
+        level_spread: lowest + 1,
+        ..Wanted::new(12)
+    };
+    let mut r = open_as(&s, &wanted(1));
+    let place = r.bots()[0].place;
+    // as if all of them had played: far apart, in another order than their numbers
+    let level = |i: u32| 1 + i * 5 % 12 * 5;
+    for i in 0..12 {
+        assert!(r.remember(BotIndex(i), place, level(i)));
+    }
+    r.save().unwrap();
+    drop(r);
+    let mut old = file(&s);
+    for b in old["bots"].as_object_mut().unwrap().values_mut() {
+        b.as_object_mut().unwrap().remove("class");
+    }
+    let old = old.to_string();
+    let dealt = |lowest| {
+        std::fs::write(s.home().join(store::FILE), &old).unwrap();
+        classes_of(&open_as(&s, &wanted(lowest)))
+    };
+    let seat = |i| classes::Seat {
+        index: BotIndex(i),
+        level: level(i),
+        class: None,
+        job: 0,
+    };
+    let seats: Vec<_> = (0..12).map(seat).collect();
+    let expected = classes::deal(&seats, &Shares::default());
+    assert_eq!(dealt(1), expected);
+    assert_eq!(dealt(40), expected, "with other settings");
 }
 
 /// A server that stops at the `left`th tick from now, as far as the roster can tell.
@@ -475,7 +534,9 @@ fn a_stop_during_the_first_start_costs_nobody_its_start() {
     a.leave().unwrap();
     drop(a);
     mark(&s, bot.account, BOT_ACCOUNT_MARK);
-    std::fs::remove_file(s.home().join(store::FILE)).unwrap();
+    for f in [store::FILE, store::COPY] {
+        std::fs::remove_file(s.home().join(f)).unwrap();
+    }
     let r = open(&s, 1);
     let played = &r.bots()[0];
     assert_eq!((played.character, played.new), (bot.character, false));

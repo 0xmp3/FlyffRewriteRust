@@ -204,7 +204,7 @@ fn the_playerbots_settings_are_checked_and_leave_the_file_as_it_is() {
     assert_eq!(field(bots, "count"), Some(expected), "{bots}");
     assert_eq!(field(bots, "reset"), None);
     assert_eq!(
-        (&bots["running"], &bots["will_reset"], &bots["fates"]),
+        (&bots["running"], &bots["reset_waits"], &bots["fates"]),
         (&json!(false), &json!(true), &json!([]))
     );
     assert!(

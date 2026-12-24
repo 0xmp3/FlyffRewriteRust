@@ -267,7 +267,11 @@ fn a_reset_removes_the_bots_once_and_nobody_else() {
 
     // asked for: all are new, also bot 2, which is more than there are to be now
     reset(&s, &home, Some(true)).unwrap();
-    assert!(!home.join(store::FILE).exists());
+    assert!(
+        [store::FILE, store::COPY]
+            .iter()
+            .all(|f| !home.join(f).exists())
+    );
     let second = open(&s, 2);
     assert!(second.iter().all(|c| !first.contains(c)), "{second:?}");
     let third_bot = open(&s, 3)[2];
@@ -278,7 +282,9 @@ fn a_reset_removes_the_bots_once_and_nobody_else() {
     // it stays in the settings: once is enough, also when the bots' file is lost
     reset(&s, &home, Some(true)).unwrap();
     assert_eq!(open(&s, 3), second);
-    std::fs::remove_file(home.join(store::FILE)).unwrap();
+    for f in [store::FILE, store::COPY] {
+        std::fs::remove_file(home.join(f)).unwrap();
+    }
     reset(&s, &home, Some(true)).unwrap();
     assert_eq!(open(&s, 3), second, "removed again");
 

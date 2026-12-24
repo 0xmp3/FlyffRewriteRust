@@ -1,7 +1,7 @@
 //! The file in the server home that remembers the bots (#162).
 //!
 //! Who a bot is follows from its index, and its character is found by its account ([`super::accounts`]). So a missing or
-//! damaged file costs little: the last places are in the database too, as of the last save, and the classes are dealt
+//! damaged file costs little. Its [`COPY`] is read then. Without that one too the last places are in the database too, as of the last save, and the classes are dealt
 //! again. That gives everybody the same one if neither the settings nor the bots' home levels have changed since; and always one
 //! that fits the job, so a Billposter may become a Ringmaster.
 
@@ -10,11 +10,14 @@ use crate::types::{BotIndex, Class, Place};
 use flyff_common::CharacterId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::{Error, ErrorKind};
+use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// The file's name, in the server home.
 pub const FILE: &str = "playerbots.json";
+/// The second copy, written after each save of [`FILE`], and read only when that one is missing or damaged (#210): a bot that
+/// has played would be dealt a class that its stats and gear are not made for.
+pub const COPY: &str = "playerbots.copy.json";
 
 /// The format's version. A file of another version counts as damaged.
 const VERSION: u32 = 1;
@@ -53,26 +56,26 @@ pub struct Store {
 }
 
 impl Store {
-    /// Reads the file of `home`. A missing one is an empty store; a damaged one too, and it is kept beside the new one
-    /// as `playerbots.json.bad`.
+    /// Reads the file of `home`, or its [`COPY`] when it is missing or damaged. Without both the store is empty. A damaged
+    /// file is kept beside the new one as `playerbots.json.bad`.
     pub fn open(home: &Path) -> Self {
         let path = home.join(FILE);
         let bots = match read(&path) {
             Ok(bots) => bots,
-            Err(e) if e.kind() == ErrorKind::NotFound => BTreeMap::new(),
+            Err(e) if e.kind() == ErrorKind::NotFound => copy(home),
             Err(e) => {
                 let bad = path.with_extension("json.bad");
                 let kept = std::fs::rename(&path, &bad);
                 tracing::warn!(
                     target: "ours::bots",
-                    "{}: {e}. The bots' places are taken from the database instead; the damaged file: {}",
+                    "{}: {e}. The damaged file: {}",
                     path.display(),
                     match kept {
                         Ok(()) => format!("kept as {}", bad.display()),
                         Err(e) => format!("not moved away ({e})"),
                     }
                 );
-                BTreeMap::new()
+                copy(home)
             }
         };
         Self { path, bots }
@@ -81,7 +84,9 @@ impl Store {
     /// What the file of `home` says, by bot index. For a look from outside: nothing is moved or written, and a file that
     /// cannot be read is empty.
     pub fn peek(home: &Path) -> BTreeMap<u32, Record> {
-        read(&home.join(FILE)).unwrap_or_default()
+        read(&home.join(FILE))
+            .or_else(|_| read(&home.join(COPY)))
+            .unwrap_or_default()
     }
 
     /// What is remembered of a bot.
@@ -95,7 +100,8 @@ impl Store {
         self.bots.insert(index.0, record);
     }
 
-    /// Writes the file, through a second one: a crash leaves the old file or the new one, never half of it.
+    /// Writes the file, through a second one: a crash leaves the old file or the new one, never half of it. Then its
+    /// [`COPY`], once the file is on the disk: a power cut can damage one of the two, not both.
     pub fn save(&self) -> std::io::Result<()> {
         let contents = Contents {
             version: VERSION,
@@ -103,13 +109,12 @@ impl Store {
         };
         let mut text = serde_json::to_string_pretty(&contents).map_err(Error::other)?;
         text.push('\n');
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(&tmp, &self.path)
+        put(&self.path, &text)?;
+        put(&self.path.with_file_name(COPY), &text)
     }
 
-    /// Forgets all bots of the file of `home` but those with these characters. Without any the file is deleted. A missing
-    /// one is no error.
+    /// Forgets all bots of the file of `home` but those with these characters, also in the [`COPY`]. Without any both are
+    /// deleted. A missing one is no error.
     pub fn keep_only(home: &Path, characters: &[CharacterId]) -> std::io::Result<()> {
         if !characters.is_empty() {
             let mut store = Self::open(home);
@@ -118,7 +123,36 @@ impl Store {
                 return store.save();
             }
         }
+        // the copy first: alone it would bring them back
+        delete(&home.join(COPY))?;
         delete(&home.join(FILE))
+    }
+}
+
+/// Writes a file whole or not at all, and has it on the disk when it returns.
+fn put(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
+}
+
+/// The bots of the [`COPY`]; none when it cannot be read either.
+fn copy(home: &Path) -> BTreeMap<u32, Record> {
+    let path = home.join(COPY);
+    match read(&path) {
+        Ok(bots) => {
+            tracing::warn!(target: "ours::bots", "the bots are taken from {}", path.display());
+            bots
+        }
+        Err(e) => {
+            if e.kind() != ErrorKind::NotFound {
+                tracing::warn!(target: "ours::bots", "{}: {e}. The bots are taken from the database", path.display());
+            }
+            BTreeMap::new()
+        }
     }
 }
 
@@ -272,6 +306,59 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_is_read_when_the_file_is_missing_or_damaged() {
+        let home = tempfile::tempdir().unwrap();
+        let (file, copy) = (home.path().join(FILE), home.path().join(COPY));
+        let mut s = Store::open(home.path());
+        for level in [3, 4] {
+            s.set(BotIndex(0), record(7, level));
+            s.save().unwrap();
+        }
+        let level = || {
+            let peeked = Store::peek(home.path()).get(&0).map(|r| r.level);
+            let opened = Store::open(home.path()).get(BotIndex(0)).map(|r| r.level);
+            assert_eq!(peeked, opened);
+            opened
+        };
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(level(), Some(4), "without the file");
+        std::fs::write(&file, b"{\"version\": 1, \"bo").unwrap();
+        assert_eq!(level(), Some(4), "with half of it");
+        assert!(!file.exists() && home.path().join("playerbots.json.bad").exists());
+
+        // an older copy says nothing while the file is good
+        s.set(BotIndex(0), record(7, 5));
+        s.save().unwrap();
+        let old = std::fs::read_to_string(&copy).unwrap();
+        let old = old.replace("\"level\": 5", "\"level\": 2");
+        std::fs::write(&copy, &old).unwrap();
+        assert_eq!(level(), Some(5));
+        // nor do its bots come back when the file has none
+        std::fs::write(&file, b"{\"version\": 1, \"bots\": {}}").unwrap();
+        assert_eq!(level(), None);
+        // and the next save brings it up to date
+        s.save().unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(level(), Some(5));
+    }
+
+    #[test]
+    fn who_is_forgotten_is_forgotten_in_the_copy_too() {
+        let home = tempfile::tempdir().unwrap();
+        let mut s = Store::open(home.path());
+        s.set(BotIndex(0), record(7, 3));
+        s.set(BotIndex(1), record(8, 3));
+        s.save().unwrap();
+        Store::keep_only(home.path(), &[CharacterId(8)]).unwrap();
+        for f in [FILE, COPY] {
+            let bots = read(&home.path().join(f)).unwrap();
+            assert_eq!(bots.keys().collect::<Vec<_>>(), [&1], "{f}");
+        }
+        Store::keep_only(home.path(), &[]).unwrap();
+        assert!([FILE, COPY].iter().all(|f| !home.path().join(f).exists()));
+    }
+
+    #[test]
     fn a_damaged_file_is_set_aside() {
         let home = tempfile::tempdir().unwrap();
         let file = home.path().join(FILE);
@@ -292,6 +379,8 @@ mod tests {
             &other_version,
         ] {
             std::fs::write(&file, damaged).unwrap();
+            std::fs::write(home.path().join(COPY), damaged).unwrap();
+            assert_eq!(Store::peek(home.path()), BTreeMap::new());
             let mut s = Store::open(home.path());
             assert_eq!(s.get(BotIndex(0)), None);
             assert!(!file.exists());

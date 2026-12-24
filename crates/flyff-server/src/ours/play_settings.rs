@@ -87,7 +87,7 @@ fn bots_document(home: &Path, ours: &toml::Table) -> Value {
         "running": running.is_some(),
         "online": running.as_ref().map(|s| s.online()),
         "fates": status::fates(home).iter().map(fate).collect::<Vec<_>>(),
-        "will_reset": status::will_reset(home, &saved),
+        "reset_waits": status::reset_waits(home, &saved),
     })
 }
 

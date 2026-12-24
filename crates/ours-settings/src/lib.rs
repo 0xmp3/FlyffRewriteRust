@@ -29,6 +29,8 @@ const SETTINGS_HEADER: &str = "# Play settings: written by the admin console (Se
 # quoted with its section (\"rates.monster_exp\" = 2.0). They win over flyff.toml; an environment variable\n\
 # FLYFF__SECTION__KEY wins over them. Edit by hand only with the server stopped.\n";
 
+const BOM: &str = "\u{feff}";
+
 const OURS_HEADER: &str = "# Our own switches (the ours- crates), by section. Written by the admin console (Server -> Play\n\
 # settings) or by hand. The console changes only the values: comments and other keys stay.\n";
 
@@ -158,22 +160,26 @@ pub fn change_ours(
         Err(e) if e.kind() == io::ErrorKind::NotFound => OURS_HEADER.to_owned(),
         Err(e) => return Err(SettingsError(format!("{}: {e}", path.display()))),
     };
+    // Windows PowerShell writes one: it stays, and is no part of the first line
+    let bom = if text.starts_with(BOM) { BOM } else { "" };
+    text = text.trim_start_matches(BOM).to_owned();
     for (key, value) in changes {
         set_ours(&mut wanted, key, value.clone())?;
         text = edit_line(&text, key, value.as_ref())?;
     }
     // the lines are changed without understanding all of TOML: so see what came of it
-    let mut got = toml::from_str::<toml::Table>(&text).unwrap_or_default();
-    for t in [&mut got, &mut wanted] {
+    let tidy = |mut t: toml::Table| {
         t.retain(|_, v| v.as_table().is_none_or(|t| !t.is_empty()));
-    }
-    if got != wanted {
+        t
+    };
+    let got = toml::from_str::<toml::Table>(&text).map(tidy);
+    if got.ok() != Some(tidy(wanted)) {
         return Err(SettingsError(format!(
             "{} is written in a way that cannot be changed here without losing something: please change it by hand",
             path.display()
         )));
     }
-    write_atomic(&path, &text)
+    write_atomic(&path, &format!("{bom}{text}"))
 }
 
 /// `text` with one setting changed: only its value is replaced. A new one goes below the last of its section, and a new
@@ -492,6 +498,24 @@ mod tests {
         assert_eq!(after, "[base]\ncheck = \"vs22\"\nnew = 1\n");
         let after = change(Some("[base]\nx = 1"), &[("bots.on", Some(v(1)))]);
         assert_eq!(after, "[base]\nx = 1\n\n[bots]\non = 1\n");
+    }
+
+    #[test]
+    fn a_byte_order_mark_stays() {
+        let text = "\u{feff}[base]\ncheck = \"vs22\"\n";
+        let after = change(
+            Some(text),
+            &[("base.check", Some(v(1))), ("bots.on", Some(v(2)))],
+        );
+        assert_eq!(after, "\u{feff}[base]\ncheck = 1\n\n[bots]\non = 2\n");
+    }
+
+    /// Without its first line it is no TOML at all, and without the setting nothing is to be left of it.
+    #[test]
+    fn a_value_over_several_lines_is_not_cut_in_two() {
+        let text = "[view]\nrange = \"\"\"\nfar\"\"\"\n";
+        let after = change(Some(text), &[("view.range", None)]);
+        assert!(after.starts_with("error: "), "{after}");
     }
 
     /// Rather nothing than a file that says something else.

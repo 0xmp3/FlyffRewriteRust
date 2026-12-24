@@ -1256,6 +1256,37 @@ fn a_bot_that_fails_comes_back_later_and_harms_nobody() {
     assert_eq!(online(&s), []);
 }
 
+/// A bot whose login fails again and again has the first place under `max_online` (#210). It does not keep it while it waits.
+#[test]
+fn a_bot_that_waits_after_a_failure_takes_nobodys_place() {
+    let Some(s) = start("") else { return };
+    let brains: NewBrain = Arc::new(|bot| match bot.identity.index {
+        BotIndex(0) => Box::new(Fails(0)),
+        _ => Box::new(Stand),
+    });
+    let config = Config {
+        on: true,
+        count: 2,
+        max_online: 1,
+        active_radius: 0.0,
+        ..Config::default()
+    };
+    let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+    let limits = NameLimits::default();
+    let host = BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap();
+    until(&s, LONG, "the bots are made", || file(s.home()).len() == 2);
+    let second = file(s.home())[1].character;
+    until(&s, LONG, "the other one comes in", || {
+        online(&s).iter().any(|e| e.character_id == second)
+    });
+    // and stays, also when the first one's time to try again has come
+    for _ in 0..400 {
+        let there: Vec<_> = online(&s).iter().map(|e| e.character_id).collect();
+        assert_eq!(there, [second]);
+    }
+    stopped(&s, host);
+}
+
 /// What the brains of the bots saw, by index.
 type Walks = Arc<Mutex<BTreeMap<u32, Walker>>>;
 

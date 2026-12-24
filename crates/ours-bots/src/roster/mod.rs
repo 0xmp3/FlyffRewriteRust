@@ -373,7 +373,12 @@ impl Met {
         let start = self.start_level(wanted);
         Seat {
             index: self.index,
-            level: self.last.home.map_or(start, |h| h.level),
+            level: match self.last.home {
+                Some(home) => home.level,
+                None if self.last.new => start,
+                // it has played, and nobody knows its home any more: where it is now
+                None => self.last.level,
+            },
             class: self.last.class,
             job: u32::from(self.found.entry.job),
         }
