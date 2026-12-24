@@ -120,14 +120,19 @@ mod windows_tests {
 
     #[test]
     fn the_process_figures_are_read() {
-        // 100 ms of busy work: Windows counts CPU time in 15.6 ms steps.
+        // busy until some CPU time shows: Windows counts it in steps of 15.6 ms, and on a full PC a process may wait
+        // longer than that for its first one (#200)
         let t = std::time::Instant::now();
         let mut x = 0u64;
-        while t.elapsed() < std::time::Duration::from_millis(100) {
-            x = std::hint::black_box(x.wrapping_add(1));
-        }
-        assert!(x > 0);
-        let p = super::process_figures().unwrap();
+        let p = loop {
+            for _ in 0..100_000 {
+                x = std::hint::black_box(x.wrapping_add(1));
+            }
+            let p = super::process_figures().unwrap();
+            if p.cpu_seconds > 0.0 || t.elapsed() > std::time::Duration::from_secs(10) {
+                break p;
+            }
+        };
         assert!(p.rss_bytes > 1_000_000, "resident {}", p.rss_bytes);
         assert!(p.cpu_seconds > 0.0, "cpu {}", p.cpu_seconds);
         assert!(p.handles > 0, "handles {}", p.handles);

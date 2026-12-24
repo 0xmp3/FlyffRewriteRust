@@ -77,6 +77,12 @@ jobs:
       - name: PR watcher self-test, lead and author modes (tools/ci/pr_watch.py, #40, #54)
         run: python3 tools/ci/pr_watch.py --self-test
 
+      - name: Fast test tool self-test, its list of slow tests (tools/test/fast.py, #200)
+        run: python3 tools/test/fast.py --self-test
+
+      - name: Data test runner self-test, its filters (tools/ci/data_tests.py, #200)
+        run: python3 tools/ci/data_tests.py --self-test
+
       - name: Break sets still match the code (tools/breaks/, #123)
         run: python3 tools/breaks/check.py && python3 tools/breaks/test_driver.py
 
