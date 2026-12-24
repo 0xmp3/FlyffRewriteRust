@@ -22,7 +22,8 @@ python -I tools/test/fast.py
 - `--threads <n>`: tests at once, 4 by default. Measured on 2026-12-24 (12 threads): three runs side by side with 4 each were as
   fast as with 12 each, and only with 12 did a test fail for want of CPU time. Alone on the PC, 12 is faster.
 - **Use this command and no other for it.** It always builds the whole workspace: naming single packages changes cargo's
-  features, and the next build starts nearly from the beginning (about 5 minutes).
+  features, and the next build starts nearly from the beginning (about 5 minutes). `data_tests.py` builds the same, so a change is
+  built once for both. (The break driver has a target folder of its own.)
 - At the end it names the test files with a red test, and the command that runs one of them alone.
 
 **A new test is fast unless `slow-tests.txt` names it.** The script ends with an error (exit code 3) when a fast test took over

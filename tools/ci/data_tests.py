@@ -9,10 +9,15 @@ Usage (from the repo root, both data paths set):
     python -I tools/ci/data_tests.py --package ours-agent
     python -I tools/ci/data_tests.py --dry-run --test guilds     # run, report nothing
 
+It builds what the fast path builds (tools/test/fast.py: the whole workspace, #200), so that a change is not built a second time
+with other features, and picks the tests by a filter: `--package <p>` is `package(=p)`.
+
 `--test <file>` names a test FILE (`tests/guilds.rs` -> `guilds`). Since #34 each ours-* crate builds ONE
 test binary (`tests/main.rs`, the files are its modules), so the file is a nextest filter, not cargo's
 `--test`: `test(/^guilds::/)`. (No `binary(=x)` half for a crate with one binary per file: nextest refuses a
 filter that names no binary. ours-testkit, the one crate left with a single file, runs whole with `-p`.)
+
+`--self-test` checks the filters without a build (CI).
 
 Rules:
 - The working tree must be clean: the status is attached to a commit, so it must be what ran.
@@ -20,11 +25,22 @@ Rules:
 """
 
 import argparse
+import importlib.util
 import os
 import subprocess
 import sys
 import time
 
+def fast():
+    """tools/test/fast.py, which owns the one build of both paths (`python -I` does not find it by itself)."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "test", "fast.py")
+    spec = importlib.util.spec_from_file_location("fast", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+BUILD = fast().BUILD
 CONTEXT = "data-tests"
 REPO = "0xmp3/FlyffRewriteRust"
 
@@ -52,6 +68,36 @@ def test_filter(files):
     return " or ".join(f"test(/^{f}::/)" for f in files)
 
 
+def command(packages, files):
+    """The nextest command: all of `packages`, or only their test files `files`. nextest refuses a package that does not exist,
+    as `cargo -p` does."""
+    for p in packages:
+        if not p.replace("-", "_").isidentifier():
+            sys.exit(f"--package {p!r}: a cargo package name")
+    chosen = " or ".join(f"package(={p})" for p in packages)
+    if files:
+        chosen = f"({chosen}) and ({test_filter(files)})"
+    return ["cargo", "nextest", "run", *BUILD, "-E", chosen]
+
+
+def self_test():
+    head = ["cargo", "nextest", "run", "--workspace", "--cargo-profile", "fasttest", "-E"]
+    for packages, files, want in [
+        (["ours-actor"], [], "package(=ours-actor)"),
+        (["ours-bots"], ["brain"], "(package(=ours-bots)) and (test(/^brain::/))"),
+        (["ours-actor", "ours-bots"], ["a", "b"],
+         "(package(=ours-actor) or package(=ours-bots)) and (test(/^a::/) or test(/^b::/))"),
+    ]:
+        assert command(packages, files) == [*head, want], command(packages, files)
+    for packages, files in [(["ours-bots)"], []), (["ours-bots"], ["brain::x"]), (["ours-bots"], [""])]:
+        try:
+            command(packages, files)
+        except SystemExit:
+            continue
+        raise AssertionError(f"accepted: {packages} {files}")
+    print("data_tests self-test: ok")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", "-p", action="append", default=[],
@@ -59,7 +105,10 @@ def main():
     ap.add_argument("--test", "-t", action="append", default=[],
                     help="test file name, e.g. guilds for tests/guilds.rs (repeatable); none = all of the package")
     ap.add_argument("--dry-run", action="store_true", help="run, but report nothing to GitHub")
+    ap.add_argument("--self-test", action="store_true", help="check the filters, run nothing (CI)")
     args = ap.parse_args()
+    if args.self_test:
+        return self_test()
 
     for var in ("FLYFF_RESOURCE_VS19", "FLYFF_RESOURCE"):
         if not os.environ.get(var):
@@ -81,11 +130,8 @@ def main():
             sys.exit(f"{sha[:8]} is not pushed: push first, GitHub cannot show a status on it")
 
     packages = args.package or ["ours-actor"]
-    cmd = ["cargo", "nextest", "run", "--cargo-profile", "fasttest"]
-    for p in packages:
-        cmd += ["-p", p]
+    cmd = command(packages, args.test)
     if args.test:
-        cmd += ["-E", test_filter(args.test)]
         # ours-testkit keeps one binary per file (smoke.rs alone), so its tests carry no `<file>::` prefix: a
         # `-t` filter selects none of them, and the run still passes on the other packages (PR #37's review).
         if "ours-testkit" in packages:
