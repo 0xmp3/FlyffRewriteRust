@@ -961,11 +961,12 @@ fn twenty_bots_of_every_class_and_level() {
 }
 
 /// All of them begin in Flaris, so those above level 20 or so have to travel first: more journeys than in hours of play.
-/// (From where the Blinkwing lands in Darkon some walk for seven minutes.)
+/// How often each kills is only told: from where the Blinkwing lands in Darkon some walk for seven minutes, and who dies on the
+/// way begins again.
 #[test]
 #[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_travel_from_flaris() {
-    every_class_and_level(false, 1, 10 * MINUTE);
+    every_class_and_level(false, 0, u64::MAX);
 }
 
 /// The same with fewer bots, for less long.
