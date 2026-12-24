@@ -128,6 +128,15 @@ ours-actor::all actor_core::tick_rate_with_awake_monsters 8
 ours-bots-tests::all host::switched_off_nothing_starts_and_nothing_is_written 8
 ours-actor::all death_revival::a_pk_victim_pays_only_with_pk_cost 8
 ours-bots-tests::all grounds::a_route_leads_around_a_portal 8
+ours-bots-tests::all grounds::up_to_119_1 8
+ours-bots-tests::all grounds::up_to_119_2 8
+ours-bots-tests::all grounds::up_to_119_3 8
+ours-bots-tests::all grounds::up_to_119_4 8
+ours-bots-tests::all grounds::a_bot_is_not_put_on_top_of_a_tree 7
+ours-bots-tests::all grounds::up_to_119_5 6
+ours-bots-tests::all grounds::up_to_119_6 6
+ours-bots-tests::all grounds::up_to_119_7 6
+ours-bots-tests::all grounds::up_to_119_8 6
 ours-bots-tests::all host::before_the_server_stops_all_bots_log_out_and_are_the_same_afterwards 7
 ours-actor::all death_revival::lodestar_penalty_by_level 7
 ours-bots-tests::all roster::a_missing_or_damaged_file_makes_no_new_characters 7
