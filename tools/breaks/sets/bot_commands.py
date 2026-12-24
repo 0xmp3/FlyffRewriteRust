@@ -8,12 +8,21 @@ LAND = "    let Some(top) = ceiling.filter(|&top| o.steps.iter().any(|s| s.level
 
 SETS = {
     "bot_job": ("bot_commands", "the_job_change_is_the_npcs", [
-        ("any level will do", CMD, "    if level < MAX_JOB_LEVEL {", "    if false {"),
-        ("any job will do", CMD, "    if !fast_job_targets(&core.rules, MAX_JOB_LEVEL, now).contains(&job) {",
+        ("any level will do", CMD, "    if level < needs {", "    if false {"),
+        ("any job will do", CMD, "    if !fast_job_targets(&core.rules, needs, now).contains(&job) {",
          "    if false {"),
-        ("the stats stay", CMD, "        m.mv.base.str = RESTAT_BASE;\n", ""),
-        ("no stat points", CMD, "            p.progression.stat_points = (level - 1) * 2;\n", ""),
-        ("the client is not told the stats", CMD, "        points::emit_state(m, &mut out);\n", ""),
+        ("the stats stay", CMD, "            m.mv.base.str = RESTAT_BASE;\n", ""),
+        ("no stat points", CMD, "                p.progression.stat_points = (level - 1) * 2;\n", ""),
+        ("the client is not told the stats", CMD, "            points::emit_state(m, &mut out);\n", ""),
+        ("no skill points of the quest", CMD, "        add_skill_points(m, &core, quest);\n", ""),
+        ("the client is not told the skill points", CMD, "        emit_experience(m, &mut out);\n", ""),
+    ]),
+    "bot_second_job": ("bot_commands", "the_second_job_change_is_the_npcs", [
+        ("the first job's level will do", CMD, "        MAX_JOB_LEVEL + MAX_EXP_LEVEL\n", "        MAX_JOB_LEVEL\n"),
+        ("any level will do", CMD, "    if level < needs {", "    if false {"),
+        ("any job will do", CMD, "    if !fast_job_targets(&core.rules, needs, now).contains(&job) {",
+         "    if false {"),
+        ("the stats go back to 15", CMD, "    if first {\n        // `InitStat`", "    if true {\n        // `InitStat`"),
         ("no skill points of the quest", CMD, "        add_skill_points(m, &core, quest);\n", ""),
         ("the client is not told the skill points", CMD, "        emit_experience(m, &mut out);\n", ""),
     ]),

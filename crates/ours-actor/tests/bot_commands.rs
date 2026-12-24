@@ -3,8 +3,11 @@
 //!
 //! - the first job change, e.g. `mafl_hyuit_8`: `ChangeJob(1); InitStat();` (`job_chains.rs` quotes the C++): the job and
 //!   its skills, stats back to 15, `(level - 1) * 2` stat points;
-//! - the skill points of the job quest that the command skips: `SetEndRewardSkillPoint` of `QUEST_VOC*_TRN3`
-//!   (`propQuest.inc`): Mercenary 40, Acrobat 50, Assist 60, Magician 90.
+//! - the second job change, e.g. `mada_boneper_8`: `ChangeJob( 6 );` without `InitStat`: stats, points and the first
+//!   job's skills stay;
+//! - the skill points of the job quest that the command skips: `SetEndRewardSkillPoint` (`propQuest.inc`) of
+//!   `QUEST_VOC*_TRN3`: Mercenary 40, Acrobat 50, Assist 60, Magician 90; of `QUEST_HERO*_TRN*`: Knight and Blade 80,
+//!   Jester, Ranger and Ringmaster 100, Billposter 120, Psykeeper 90, Elementor 300.
 //!
 //! The server runs with a monster EXP rate of 10, so that EXP given with a rate would show.
 //!
@@ -32,6 +35,10 @@ use ours_testkit::TestServer;
 const EXP_RATE: i64 = 10;
 /// Far more EXP than any of these characters can use.
 const PLENTY: &str = "/giveexp 1000000000";
+/// Where the skills of a first and of a second job start in the client's list (`AddChangeJob`: `MAX_JOB_SKILL`, and
+/// `MAX_EXPERT_SKILL` after it).
+const FIRST_JOB_SLOT: usize = 3;
+const SECOND_JOB_SLOT: usize = 23;
 
 fn server() -> Option<TestServer> {
     common::start_with(&[("rates.monster_exp", toml::Value::Float(EXP_RATE as f64))])
@@ -106,8 +113,8 @@ fn the_job_change_is_the_npcs() {
                 skill_points: (14 * 2, 14 * 2),
             }
         );
-        refused(&mut a, "/npcjob Knight", "not a first job");
-        refused(&mut a, "/npcjob Vagrant", "not a first job");
+        refused(&mut a, "/npcjob Knight", "not a first or second job");
+        refused(&mut a, "/npcjob Vagrant", "not a first or second job");
         refused(&mut a, "/npcjob Baker", "no job Baker");
 
         let mark = a.log.len();
@@ -132,8 +139,94 @@ fn the_job_change_is_the_npcs() {
             "{name}"
         );
         let other = if job == 1 { "Acrobat" } else { "Mercenary" };
-        refused(&mut a, &format!("/npcjob {other}"), "not a first job");
+        refused(
+            &mut a,
+            &format!("/npcjob {other}"),
+            "not a first or second job",
+        );
         must(a.leave());
+    }
+}
+
+/// The level of a skill, `None` if the character does not have it.
+fn skill(a: &mut Actor<'_>, id: u32) -> Option<u32> {
+    let d = must(a.detail());
+    d.skills.iter().find(|s| s.skill == id).map(|s| s.level)
+}
+
+#[test]
+fn the_second_job_change_is_the_npcs() {
+    let Some(server) = server() else { return };
+    // the first job, its two second jobs with the points of their quests, and a second job of another first job
+    for (first, seconds, other) in [
+        ("Mercenary", [("Knight", 6, 80), ("Blade", 7, 80)], "Jester"),
+        (
+            "Acrobat",
+            [("Jester", 8, 100), ("Ranger", 9, 100)],
+            "Knight",
+        ),
+        (
+            "Assist",
+            [("Ringmaster", 10, 100), ("Billposter", 11, 120)],
+            "Elementor",
+        ),
+        (
+            "Magician",
+            [("JOB_PSYCHIKEEPER", 12, 90), ("Elementor", 13, 300)],
+            "Billposter",
+        ),
+    ] {
+        for (name, job, quest) in seconds {
+            let mut a = must(Actor::spawn(&server, &format!("Pro{job}")));
+            line(&mut a, &format!("/lv {first} 59"));
+            must(stats::spend(&mut a, [5, 4, 3, 2]));
+            refused(&mut a, &format!("/npcjob {name}"), "needs 60");
+            line(&mut a, PLENTY);
+            assert_eq!(progress(&a).0, 60, "a first job stops at 60");
+            refused(
+                &mut a,
+                &format!("/npcjob {other}"),
+                "not a first or second job",
+            );
+            // a skill of the first job, raised, to see that the change keeps it
+            let old = combat::skill_slots(&a)[FIRST_JOB_SLOT];
+            line(&mut a, &format!("/skilllevel {old} 1"));
+
+            let before = state(&mut a);
+            assert_eq!(before.stats, [20, 19, 18, 17]);
+            assert!(before.stat_points > 0);
+            let mark = a.log.len();
+            line(&mut a, &format!("/npcjob {name}"));
+            let (unspent, total) = before.skill_points;
+            assert_eq!(
+                state(&mut a),
+                State {
+                    job,
+                    skill_points: (unspent + quest, total + quest),
+                    ..before
+                },
+                "{name}"
+            );
+            assert_eq!(skill(&mut a, old), Some(1), "{name}: the old skill");
+            // the client was told the job, with a skill of it
+            assert!(
+                a.log[mark..]
+                    .iter()
+                    .any(|e| matches!(&e.msg, Msg::JobChanged(j) if j.job == job as i32)),
+                "{name}"
+            );
+            let new = combat::skill_slots(&a)[SECOND_JOB_SLOT];
+            assert_eq!(skill(&mut a, new), Some(0), "{name}: a new skill");
+            // neither again, nor back, nor on to master
+            for next in [name, first, "JOB_KNIGHT_MASTER"] {
+                refused(
+                    &mut a,
+                    &format!("/npcjob {next}"),
+                    "not a first or second job",
+                );
+            }
+            must(a.leave());
+        }
     }
 }
 
