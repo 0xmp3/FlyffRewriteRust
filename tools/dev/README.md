@@ -10,7 +10,7 @@ builds fast. Nothing here is in the repo's own cargo config: CI and other clones
 |---|---|---|
 | `[build] rustc-wrapper = "sccache"` | `~/.cargo/config.toml` (user level) | one compiler cache shared by every checkout and worktree |
 | `[cache.disk] size` (40 GiB) | sccache's own config: `%APPDATA%\Mozilla\sccache\config\config` | the default is 10 GiB; an `[env]` line in the cargo config does **not** reach the sccache server |
-| `[build] incremental = false` | `<parent of the checkout>\worktrees\.cargo\config.toml` | sccache can't cache incrementally built crates; cargo reads this file for every worktree below `worktrees\`, and the main checkout (not below it) keeps incremental builds |
+| `[build] incremental = true` | `<parent of the checkout>\worktrees\.cargo\config.toml` | a change builds in about 30 s instead of 2.5 to 4 minutes (#200, below); cargo reads this file for every worktree below `worktrees\`. The main checkout (not below it) builds incrementally by cargo's default, and CI never does |
 
 Plus one rule: **worktrees are reused slots**, `worktrees\slot-1` … `slot-16` (the first free one), never a new
 folder name per issue. The issue number lives in the branch name (`fix/5-...`), the claim comment and the board.
@@ -93,23 +93,39 @@ Remove-Item -LiteralPath "\\?\<parent of the main checkout>\worktrees\slot-2" -R
 git worktree prune
 ```
 
-## Measured (2026-12-18, Windows, `flyff-server` bin + `ours-actor` tests, fasttest)
+## Incremental builds (#200, measured 2026-12-24)
 
-| Setup | Fresh worktree |
-|---|---|
-| no cache | 418 s |
-| sccache, incremental (cargo's default) | 379 s |
-| sccache + non-incremental, a **new folder name** each time | 403 s (the `flyff-server` bin alone: 198–240 s, in four folders) |
-| sccache + non-incremental, a **reused slot** | **103 s** (238 hits, 1 miss) |
+The build of [`tools/test/fast.py`](../test/README.md) (the whole workspace with all tests), 12 threads, nobody else on the PC:
 
-The price of non-incremental builds, per edit in a warm worktree: a test file 3 s → 6 s, `flyff-game` 49 s → 72 s.
-That's why it's on for worktrees only.
+| Setup | One line in `ours-bots` | One line in `flyff-game` | First build, empty folder | `target\` |
+|---|---|---|---|---|
+| non-incremental (until 2026-12-24) | 148 s | 206 s | 338 s | 2.6 GB |
+| **incremental** | **37 s** | **29 s** | 340 s | 6.7 GB, 9 GB after some changes |
+| `rust-lld` as the linker | 147 s | 206 s | 377 s | 2.6 GB |
+| no debug info | 134 s | 188 s | 360 s | 1.8 GB |
+| incremental, no debug info | 34 s | 30 s | 318 s | 5.1 GB, then 7.1 GB |
+
+- The line was a comment. Changed code with incremental builds: 23 to 27 s in `ours-bots`, 33 to 36 s in `flyff-game`, a constant in
+  `flyff-rules` 32 s.
+- **What it costs:** sccache cannot keep incrementally built crates, so our own crates are compiled anew in every fresh worktree. The same
+  commit in the same slot folder took 130 s non-incremental (267 hits, 1 miss) and takes about 340 s now. Two changes make up for
+  it. The outside crates still come from sccache (211 hits). And the disk, see "How many slots".
+- Debug info stays: without it backtraces have no line numbers, and on top of incremental it gains nothing.
+- **Changing the setting** makes every slot compile our own crates once more at its next build (285 s): cargo reads the file at every
+  call, also for sessions that are at work. Change it when nobody is.
+
+**The way back:** `incremental = false` in `worktrees\.cargo\config.toml`, nothing else. Set the environment variable
+`CARGO_INCREMENTAL` for a single run only together with `SCCACHE_ALLOW_INCREMENTAL=1`: sccache refuses it otherwise.
+
+The first measurements (2026-12-18, `flyff-server` bin + `ours-actor` tests), when a fresh worktree was the common case: no cache 418 s,
+sccache with incremental 379 s, without 403 s in a new folder and **103 s** in a reused slot. An edit in `flyff-game` took 49 s with and
+72 s without. The workspace and its tests have grown since, and sessions stay in a slot for many builds.
 
 **Why the folder name matters:** crates with bundled C code (`libsqlite3-sys`, `mlua-sys`, `libmimalloc-sys`,
 `blake3`) build to different bytes in a different folder (different SHA-256 at the same commit; pure Rust crates
 like `serde` are byte-identical). sccache keys every crate on its dependencies' bytes, so `rusqlite`, `flyff-db`,
 `flyff-game`, `flyff-server` and the `ours-*` crates all miss in a new folder. `SCCACHE_BASEDIRS` fixes the path
-in the key, but not those bytes (tested: the `flyff-server` bin alone still took 198 s). A reused path gives the same bytes, so everything hits.
+in the key, but not those bytes (tested: the `flyff-server` bin alone still took 198 s). A reused path gives the same bytes, so everything that sccache holds hits (since #200 only the outside crates).
 
 ## How many slots
 
@@ -117,18 +133,19 @@ in the key, but not those bytes (tested: the `flyff-server` bin alone still took
 when five sessions had already gone past the old 1..4, one by making up `slot-5`), and a new slot still needs
 50 GB free on the drive (all worktrees together used 15.2 GB on 2026-12-19, with 416 GB free). Slots are only names; what each one costs:
 
-- **A first build** in a slot that has never been used: ~7 min (403 s measured, with the cache already warm from
-  other folders: the C crates and everything above them rebuild), once. Every later worktree in that slot: ~1.7 min.
+- **A first build** in a worktree: 5 to 6 min for the whole workspace (measured 340 s), more in a slot folder never used before, where the
+  crates with C code and those above them are new to sccache too.
   **`slots.py prebuild` pays it up front**, outside any PR: for each free slot never built it makes a detached
   worktree, builds the server binary and every test target (`cargo test --workspace --no-run`), then removes the
-  worktree again. The build stays in sccache under that path; `worktrees\.slots.json` records it (`status` shows
+  worktree again. The build stays in sccache under that path (since #200 only the outside crates, so it saves less than the times
+  here say, which are from before); `worktrees\.slots.json` records it (`status` shows
   it). Measured 2026-12-18 (server binary + every test target, other sessions building at the same time):
   slot-6 prebuilt in 657 s, slot-8 in 881 s, then a new worktree in slot-6 at the same commit built in
   **164 s**. `prebuild`
   checks each slot again right before it takes it: a session that grabs a slot meanwhile wins, and that slot is
   skipped (it happened with slot-7 on the first run).
-- **Disk:** ~2–20 GB per *active* worktree (its `target\`: 1.6–7.9 GB for the slots in use on 2026-12-18, more
-  after the data tests), freed when it's removed: removing the slot after the merge is what keeps the disk from
+- **Disk:** count on 10 GB per *active* worktree, more after many builds with other packages (its `target\`: 9 GB after a day's kind of
+  changes, 7 GB in slot-9 on 2026-12-24), 160 GB with all 16. The 50 GB that a new slot needs still fit about five of them, freed when it's removed: removing the slot after the merge is what keeps the disk from
   filling (the main checkout's own `target\` once reached 95 GB). The sccache cache is shared and capped at 40 GiB
   (2.2 GB used on 2026-12-18, after five slots); every slot path adds its own copy of the crates above the C code.
 - **The real limit is the PC, not the slot count:** every cargo build uses all CPU cores. Sessions don't build all

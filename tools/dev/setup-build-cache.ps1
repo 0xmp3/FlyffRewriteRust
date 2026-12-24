@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   Sets up the local build cache for parallel worktree sessions (#17): sccache as the rustc wrapper, sccache's
-  cache size, and non-incremental builds for every worktree under <parent of the main checkout>\worktrees.
+  cache size, and incremental builds for every worktree under <parent of the main checkout>\worktrees (#200; until
+  2026-12-24 it was non-incremental).
   Details and measurements: tools\dev\README.md. Tests: tools\dev\test-setup-build-cache.ps1.
 
 .DESCRIPTION
@@ -134,7 +135,7 @@ if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
 
 Set-TomlSetting $CargoConfig 'build' 'rustc-wrapper' '"sccache"' 'sccache: one compiler cache for every checkout and worktree (FlyffRewriteRust tools/dev/README.md)'
 Set-TomlSetting $SccacheConfig 'cache.disk' 'size' ([string]([int64]$CacheSizeGiB * 1GB)) "sccache's disk cache limit: $CacheSizeGiB GiB"
-Set-TomlSetting (Join-Path $WorktreesDir '.cargo\config.toml') 'build' 'incremental' 'false' 'worktree slots build non-incremental, so sccache can cache them (FlyffRewriteRust tools/dev/README.md)'
+Set-TomlSetting (Join-Path $WorktreesDir '.cargo\config.toml') 'build' 'incremental' 'true' 'worktree slots build incrementally: a change builds in ~30 s, not 2.5 to 4 min (FlyffRewriteRust tools/dev/README.md)'
 
 if ($script:problems -gt 0) { exit 1 }
 if (-not $DryRun) {

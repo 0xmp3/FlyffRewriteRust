@@ -22,13 +22,13 @@ function Test-CargoParses([string]$Path) {
     return $ok
 }
 
-# $Cargo / $Sccache: the files' content before the run ($null = no file). $Expect: regexes that must each match
+# $Cargo / $Sccache / $Worktrees: the files' content before the run ($null = no file). $Expect: regexes that must each match
 # some output line. $Exit: the expected exit code. $Untouched: files that must keep their bytes.
-function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [string[]]$Untouched = @(), [switch]$DryRun) {
+function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [string[]]$Untouched = @(), [switch]$DryRun, $Worktrees = $null) {
     $t = Join-Path ([System.IO.Path]::GetTempPath()) ('setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $files = @{ cargo = "$t\cargo\config.toml"; sccache = "$t\sccache\config"; worktrees = "$t\worktrees\.cargo\config.toml" }
-    foreach ($k in 'cargo', 'sccache') {
-        $content = if ($k -eq 'cargo') { $Cargo } else { $Sccache }
+    foreach ($k in 'cargo', 'sccache', 'worktrees') {
+        $content = switch ($k) { 'cargo' { $Cargo } 'sccache' { $Sccache } 'worktrees' { $Worktrees } }
         if ($null -ne $content) {
             New-Item -ItemType Directory -Force -Path (Split-Path -Parent $files[$k]) | Out-Null
             [System.IO.File]::WriteAllText($files[$k], $content)
@@ -67,7 +67,7 @@ function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [stri
 
 $W = 'rustc-wrapper = "sccache"'
 Test-Case 'C1 nothing there, dry run: writes nothing' $null $null @('would create.*rustc-wrapper', 'would create.*incremental') 0 -DryRun
-Test-Case 'C2 nothing there: creates all three' $null $null @('created.*rustc-wrapper', 'created.*cache\.disk', 'created.*incremental') 0
+Test-Case 'C2 nothing there: creates all three' $null $null @('created.*rustc-wrapper', 'created.*cache\.disk', 'created.*incremental = true') 0
 Test-Case 'C3 all set already: ok' "[build]`n$W`n" "[cache.disk]`nsize = 42949672960`n" @('ok .*rustc-wrapper', 'ok .*cache\.disk') 0 @('cargo', 'sccache')
 Test-Case 'C4 different value: left alone' "[build]`n$W`n" "[cache.disk]`nsize = 1073741824`n" @('DIFFERENT.*cache\.disk') 1 @('sccache')
 Test-Case 'C5 [build] without the key: manual' "[build]`njobs = 4`n" $null @('MANUAL.*has \[build\] but not rustc-wrapper') 1 @('cargo')
@@ -82,6 +82,8 @@ Test-Case 'C13 unrelated broken file: refused, not written' "[alias]`nx = `n" $n
 Test-Case 'C14 no table, no final newline: appended' "[alias]`nx = `"run`"" $null @('added.*rustc-wrapper') 0
 Test-Case 'C15 CRLF file with the setting: ok' "[build]`r`n$W`r`n" $null @('ok .*rustc-wrapper') 0 @('cargo')
 Test-Case 'C16 trailing comment after the value: ok' "[build]`n$W  # cache`n" $null @('ok .*rustc-wrapper') 0 @('cargo')
+Test-Case 'C17 a PC set up before #200: reported, left alone' "[build]`n$W`n" $null @('DIFFERENT.*incremental = false \(wanted true\)') 1 @('cargo', 'worktrees') -Worktrees "[build]`nincremental = false`n"
+Test-Case 'C18 incremental set already: ok' "[build]`n$W`n" $null @('ok .*incremental = true') 0 @('cargo', 'worktrees') -Worktrees "[build]`nincremental = true`n"
 
 if ($failed) { Write-Output "$failed case(s) failed"; exit 1 }
 Write-Output 'all cases passed'

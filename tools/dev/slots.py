@@ -44,7 +44,7 @@ else:
     import fcntl
 
 # How many slots, and the free disk a new one needs (#42, 2026-12-18; 8 -> 16 on 2026-12-19, #65: parallel and
-# nested sessions ran out of slots). A slot's target/ grows to ~10-20 GB with the data tests; on 2026-12-19 all
+# nested sessions ran out of slots). A slot's target/ grows to ~10-20 GB (~9 GB with incremental builds, #200, 2026-12-24); on 2026-12-19 all
 # worktrees together used 15.2 GB with 416 GB free, and MIN_FREE_GB still stops a new slot on a full drive. The CPU
 # is the real limit: every cargo build uses all cores, and several sessions building at once slow each other down
 # (README, "How many slots").
