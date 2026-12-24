@@ -865,6 +865,16 @@ fn a_bot_without_a_home_stays_away_until_one_is_free() {
     stopped(&s, host);
 }
 
+/// Makes the folder `path`. The host's own thread may be saving just now, and then a file of that name is there for a moment.
+fn make_dir(path: &Path) {
+    let t = Instant::now();
+    while let Err(e) = std::fs::create_dir(path) {
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists, "{e}");
+        assert!(t.elapsed() < Duration::from_secs(10), "{e}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// The bots' file cannot be written from the moment they are made until after their start: the disk is full, or a backup
 /// holds the file.
 #[test]
@@ -875,7 +885,7 @@ fn a_start_that_could_not_be_written_down_is_not_given_again() {
     let host = host_with(&s, 2, Arc::clone(&stand));
     until(&s, LONG, "the file is there", || file(s.home()).len() == 2);
     steps(&s, 5);
-    std::fs::create_dir(&block).unwrap();
+    make_dir(&block);
     let ids = file(s.home());
     until(&s, LONG, "both have their start and play", || {
         let there = online(&s);
@@ -903,7 +913,7 @@ fn a_start_that_could_not_be_written_down_is_not_given_again() {
     let host = host_with(&s, 3, stand);
     until(&s, LONG, "the third is made", || file(s.home()).len() == 3);
     steps(&s, 5);
-    std::fs::create_dir(&block).unwrap();
+    make_dir(&block);
     until(&s, LONG, "all play", || {
         let there = online(&s);
         there.len() == 3 && there.iter().all(|e| e.pos[0] < 14_000.0)

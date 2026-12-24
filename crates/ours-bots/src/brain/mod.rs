@@ -12,8 +12,8 @@
 //! | 5 | [`jobs`] | changes the job at level 15, and gets the first weapon of its class |
 //! | 6 | [`points`] | spends stat points |
 //! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
-//! | 8 | [`gear`] | wears what is better than what it has on (empty until #182) |
-//! | 9 | [`supplies`] | goes to town, to sell and to buy (empty until #182) |
+//! | 8 | [`gear`] | wears what is better than what it has on; is given what is far behind |
+//! | 9 | [`supplies`] | goes to town, to sell and to buy |
 //! | 10 | [`travel`] | goes to another continent when this one has no ground for it (empty until #184) |
 //! | 11 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
 //!
@@ -43,6 +43,7 @@ use crate::types::{
 };
 use crate::world::grounds::{Crowd, Grounds};
 use crate::world::path::{Maps, NoRoute};
+use crate::world::shops::Shops;
 use flyff_common::defs::attribute::{RANK_BOSS, RANK_GUARD, RANK_MIDBOSS, RANK_SUPER};
 use flyff_common::{CharacterId, ObjId};
 use flyff_data::GameData;
@@ -96,6 +97,8 @@ pub struct Shared {
     pub maps: Maps,
     /// The hunting grounds.
     pub grounds: Grounds,
+    /// The shopkeepers. Without any no bot goes to town, and none is given gear.
+    pub shops: Shops,
     /// The animations: how long a cast takes and how often it hits ([`Shared::with_motions`]).
     pub motions: Option<Arc<MotionTable>>,
     board: Mutex<Board>,
@@ -130,9 +133,15 @@ impl Shared {
             data,
             maps,
             grounds,
+            shops: Shops::default(),
             motions: None,
             board: Mutex::default(),
         }
+    }
+
+    /// With these shopkeepers.
+    pub fn with_shops(self, shops: Shops) -> Self {
+        Self { shops, ..self }
     }
 
     /// With the server's animations (`ServerDerived::motions`). Without them every skill is taken for a single hit.
@@ -389,6 +398,8 @@ pub struct Tally {
     pub stuck: BTreeMap<StuckKind, u32>,
     /// The newest of those times.
     pub stuck_log: Vec<Stuck>,
+    /// Its gear and supplies.
+    pub town: supplies::Counts,
 }
 
 /// The monster a bot goes for.
@@ -412,6 +423,8 @@ pub struct Mind {
     pub index: BotIndex,
     /// What it is meant to become.
     pub class: Class,
+    /// 0 male, 1 female.
+    pub sex: u8,
     /// How it plays.
     pub habits: Habits,
     /// What it has done.
@@ -420,6 +433,8 @@ pub struct Mind {
     pub target: Option<Target>,
     /// The ground it hunts on.
     pub ground: Option<usize>,
+    /// It is on a trip to town, and goes back at this tick at the latest, whatever it is doing ([`supplies::LONGEST`]).
+    trip: Option<u64>,
     /// Deaths on its ground.
     ground_deaths: u32,
     /// Where its own kills fell, and when: what lies there is its own.
@@ -575,10 +590,12 @@ impl Hunter {
                 shared,
                 index: who.index,
                 class: who.class,
+                sex: who.sex,
                 habits: Habits::of(who.personality),
                 tally: Tally::default(),
                 target: None,
                 ground: None,
+                trip: None,
                 ground_deaths: 0,
                 kills: Vec::new(),
                 no_loot: Vec::new(),
@@ -651,7 +668,13 @@ impl Brain for Hunter {
         }
         self.mind.look(view);
         let mut actions = Actions::none();
+        // it has been in town for too long: nothing but the way back counts
+        let late = self.mind.trip.is_some_and(|until| now >= until);
+        let back = |b: &dyn Behaviour| matches!(b.name(), "death" | "supplies");
         for b in &mut self.behaviours {
+            if late && !back(b.as_ref()) {
+                continue;
+            }
             if let Some(a) = b.step(view, &mut self.mind) {
                 self.doing = b.name();
                 actions = a;

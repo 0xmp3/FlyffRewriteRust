@@ -132,6 +132,11 @@ impl Behaviour for Rest {
         {
             return Some(eat);
         }
+        // in town nobody rests: food is what it came for, and its time there is short
+        if mind.trip.is_some() {
+            self.since = None;
+            return None;
+        }
         // the end of a cast is awaited by the behaviour that comes next
         if casting(view) && self.since.is_none() {
             return None;
