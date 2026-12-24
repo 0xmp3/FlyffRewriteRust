@@ -1,25 +1,32 @@
 //! The load check: what a hundred bots cost, beside a hundred test players (`ours-actor`) at the same places (#165).
 //!
-//! Four measurements, each `#[ignore]`d, each a process of its own: bots and players, in one crowd and spread out. Run
+//! Five measurements, each `#[ignore]`d, each a process of its own: bots and players, in one crowd and spread out. Run
 //! them by turns on a quiet PC, on one build, and at least three times each: runs differ by about 20 %.
 //!
 //! ```text
 //! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(/^trial::load::/)'
 //! ```
 //!
-//! **The places.** Test players and bots have the same levels (1 to 14, as the roster gives them) and the same gear.
-//! - **spread**: where the bots go by themselves, which are the hunting grounds around Flaris. Each test player gets the
-//!   ground that the bot of its number would pick ([`grounds_of_bots`]).
+//! **The places.** Test players and bots have the same levels, 1 to 60 as the roster gives them. The bots are of all classes, go
+//! to town and travel. The test players have the gear of their level too, but from level 15 on all are Mercenaries: they only
+//! swing, and use no skills.
+//! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
+//!   its number ([`homes_of_bots`]).
 //! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed
 //!   data, in which all monsters live on that field ([`one_field`]); the server's own data are not changed. As in
 //!   `many_players.rs`, `/cn` keeps one living monster there for each player.
 //!
+//! - **travel**, bots only: all begin in Flaris and are measured from the start on, for two minutes. That is the worst that
+//!   trips and journeys can cost: nearly everybody goes to town, two in three leave for another continent, and all look for
+//!   the way to their ground.
+//!
 //! **The measuring** is that of `ours-actor`'s `many_players.rs`: the server's own time for a tick, in real time, one
-//! tick every 66.7 ms; every [`POLL`]th tick is left out, for bots too. Before it they play four minutes of game time as
-//! fast as the PC can and 20 seconds in real time.
+//! tick every 66.7 ms; every [`POLL`]th tick is left out, for bots too. Before it they play seven minutes of game time as
+//! fast as the PC can and 20 seconds in real time: at the start all bots go to town at once, and then not for five minutes.
 //!
 //! **A round of thinking** begins when the server's tick has ended, and is over when the last of all bots has had its
-//! look at that tick: with the wait until its thread wakes up, the work of all bodies, and all brains.
+//! look at that tick: with the wait until its thread wakes up, the work of all bodies, and all brains. **A thread's time** is
+//! from the beginning of its first bot's thoughts to the end of its last one's.
 //!
 //! **Processor time** is that of the whole process. With test players that contains the harness which plays them on one
 //! thread, with bots the bots themselves.
@@ -41,15 +48,18 @@ use flyff_proto::pb::server_msg::Msg;
 use flyff_sim::types::{OBJMSG_ATK1, OBJSTA_STAND};
 use ours_actor::EventLog;
 use ours_actor::systems::{gm, items};
-use ours_bots::roster::{levels, names};
-use ours_bots::types::{Area, BotIndex};
-use ours_bots::world::grounds::{Crowd, Grounds, Want};
+use ours_bots::roster::bands::Homes;
+use ours_bots::roster::classes::{FIRST_JOB_LEVEL, job_name};
+use ours_bots::roster::levels::{Start, level_within};
+use ours_bots::roster::names;
+use ours_bots::types::BotIndex;
+use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
 use std::collections::BTreeSet;
 
 const COUNT: u32 = 100;
 /// Game time before the measuring: as fast as it goes, then in real time.
-const PLAY: u64 = 4 * MINUTE;
+const PLAY: u64 = 7 * MINUTE;
 const CALM: u64 = 20 * SECOND;
 /// The measured time.
 const MEASURED: u64 = MINUTE;
@@ -70,6 +80,7 @@ const HUNT: f32 = 60.0;
 enum Layout {
     Crowd,
     Spread,
+    Travel,
 }
 
 #[test]
@@ -96,17 +107,21 @@ fn players_spread() {
     run("players", Layout::Spread);
 }
 
+#[test]
+#[ignore = "a load measurement: minutes long, needs a quiet PC (run by hand, one at a time)"]
+fn bots_travel() {
+    run("bots", Layout::Travel);
+}
+
 // ---- the places ----
 
-/// One kind of monster for each level from 1 to the last: of the hunting grounds around Flaris.
+/// One kind of monster for each level from 1 to the last, or of the nearest level that has one: of Madrigal's hunting grounds.
 fn kinds(grounds: &Grounds) -> Vec<u32> {
-    (1..=TOP_LEVEL)
+    (1..=TOP)
         .map(|level| {
-            let g = grounds
-                .list()
-                .iter()
-                .find(|g| g.area.world.0 == 1 && g.level == level);
-            g.expect("a ground of each level").monster
+            let here = grounds.list().iter().filter(|g| g.area.world.0 == 1);
+            let g = here.min_by_key(|g| g.level.abs_diff(level));
+            g.expect("a ground").monster
         })
         .collect()
 }
@@ -117,6 +132,7 @@ fn one_field(data: &GameData, kinds: &[u32]) -> GameData {
     let folder = data.worlds.folders.get_mut(MADRIGAL).unwrap();
     let line = folder.respawns.iter().find(|r| r.obj_type == OT_MOVER);
     let line = line.unwrap().clone();
+    let kinds: BTreeSet<u32> = kinds.iter().copied().collect();
     folder.respawns = kinds
         .iter()
         .map(|kind| {
@@ -132,29 +148,19 @@ fn one_field(data: &GameData, kinds: &[u32]) -> GameData {
     data
 }
 
-/// The ground that each bot picks when they come one after the other, by the brain's own rule.
-fn grounds_of_bots(grounds: &Grounds, from: Place) -> Vec<Area> {
-    let mut crowd = Crowd::default();
+/// The level of bot and test player `i`.
+fn level_of(i: u32) -> u32 {
+    level_within(BotIndex(i), TOP)
+}
+
+/// The ground on which the server lets each new bot live, by the host's own rule.
+fn homes_of_bots(grounds: &Grounds) -> Vec<Ground> {
+    let mut homes = Homes::new(COUNT as usize);
     (0..COUNT)
         .map(|i| {
-            let (index, level) = (BotIndex(i), start_level(BotIndex(i)));
-            let habits = Habits::of(names::personality(index));
-            let picked = (0..=4).find_map(|wider| {
-                let takes = habits.takes(level);
-                let want = Want {
-                    from,
-                    level,
-                    likes: level.saturating_add_signed(habits.likes).max(1),
-                    takes: takes.start().saturating_sub(wider).max(1)..=takes.end() + wider / 2,
-                    bold: habits.bold,
-                    at: None,
-                    skip: Vec::new(),
-                };
-                grounds.pick(&want, &crowd)
-            });
-            let picked = picked.expect("a ground for each");
-            crowd.add_bot(picked);
-            grounds.get(picked).unwrap().area
+            let who = (BotIndex(i), names::personality(BotIndex(i)));
+            let home = homes.settle(grounds, i as usize, who, level_of(i));
+            grounds.get(home.expect("a home for each")).unwrap().clone()
         })
         .collect()
 }
@@ -184,7 +190,7 @@ impl Doing {
 struct Player<'h> {
     actor: Actor<'h>,
     level: u32,
-    area: Area,
+    home: Ground,
     doing: Doing,
     at: Option<[f32; 3]>,
     hits: u32,
@@ -234,20 +240,25 @@ fn stamp(now: u64, at: [f32; 3]) -> pb::ClientStamp {
 }
 
 impl<'h> Players<'h> {
-    fn new(s: &'h TestServer, areas: &[Area]) -> Self {
+    fn new(s: &'h TestServer, homes: &[Ground]) -> Self {
         let data = s.handle().data();
         let mut players = Self {
             rng: 0x9e37_79b9_7f4a_7c15,
             ..Self::default()
         };
-        for (i, area) in (0..).zip(areas) {
-            let level = start_level(BotIndex(i));
+        for (i, home) in (0..).zip(homes) {
+            let level = level_of(i);
+            let start = Start::of(&data, BotIndex(i), Class::Blade, 0, level);
             let mut a = Actor::spawn(s, &format!("Load{i:03}")).unwrap_or_else(|e| panic!("{e}"));
             let line = |a: &mut Actor<'_>, l: &str| {
                 gm::line(a, l).unwrap_or_else(|e| panic!("{l}: {e}"));
             };
-            line(&mut a, &format!("/lv vagrant {level}"));
-            for id in levels::gear(&data, level, 0) {
+            // (up to the level of the job change this line makes Vagrants)
+            line(&mut a, &format!("/lv {} {level}", job_name(start.job)));
+            if level == FIRST_JOB_LEVEL {
+                line(&mut a, &format!("/npcjob {}", job_name(start.job)));
+            }
+            for id in start.gear.iter().map(|p| p.item) {
                 line(&mut a, &format!("/ci {id} 1"));
                 let held = items::held(&a);
                 let new = held.iter().find(|h| h.item_id == id && !h.worn);
@@ -257,12 +268,14 @@ impl<'h> Players<'h> {
             // a bot has spent its points by the time it is measured
             line(&mut a, &format!("/stat str {}", 15 + 2 * (level - 1)));
             line(&mut a, "/undying2");
-            let (x, z) = ((area.x1 + area.x2) / 2.0, (area.z1 + area.z2) / 2.0);
-            line(&mut a, &format!("/teleport 1 {x} {z}"));
+            line(
+                &mut a,
+                &format!("/teleport 1 {:.0} {:.0}", home.entry.x, home.entry.z),
+            );
             players.all.push(Player {
                 actor: a,
                 level,
-                area: *area,
+                home: home.clone(),
                 doing: Doing::Idle,
                 at: None,
                 hits: 0,
@@ -294,7 +307,7 @@ impl<'h> Players<'h> {
                             && let Some(m) = data.mover(o.index)
                             && m.killable != 0
                             && m.flying == 0
-                            && (1..=TOP_LEVEL + 4).contains(&m.level)
+                            && (1..=TOP + 4).contains(&m.level)
                         {
                             self.monsters.entry(e.obj_id).or_insert(Beast {
                                 at: [at.x, at.z],
@@ -381,7 +394,7 @@ impl<'h> Players<'h> {
         match p.doing {
             Doing::Fighting(..) => {}
             Doing::Idle => {
-                let a = p.area;
+                let a = p.home.area;
                 let within = |low: f32, high: f32, u: f32| low + (high - low) * (0.1 + 0.8 * u);
                 // a short walk, as between two fights
                 let near = |now: f32, to: f32| now + (to - now).clamp(-10.0, 10.0);
@@ -399,9 +412,9 @@ impl<'h> Players<'h> {
                 p.doing = Doing::Roaming;
             }
             Doing::Roaming => {
-                let middle = [(p.area.x1 + p.area.x2) / 2.0, (p.area.z1 + p.area.z2) / 2.0];
+                let middle = [p.home.entry.x, p.home.entry.z];
                 let away = |m: &Beast, from: [f32; 2]| (m.at[0] - from[0]).hypot(m.at[1] - from[1]);
-                let levels = p.level.saturating_sub(4).max(1)..=p.level + 2;
+                let levels = p.level.saturating_sub(4).max(1)..=p.level + 3;
                 let free = self.monsters.iter_mut().filter(|(id, m)| {
                     !m.taken
                         && levels.contains(&m.level)
@@ -439,7 +452,11 @@ fn usage() -> (f64, f64) {
         "$p = Get-Process -Id {}; [string]::Format([cultureinfo]::InvariantCulture, '{{0}} {{1}}', $p.TotalProcessorTime.TotalSeconds, $p.WorkingSet64)",
         std::process::id()
     );
-    let out = std::process::Command::new("powershell")
+    let mut ask = std::process::Command::new("powershell");
+    // no window of its own, whatever started this test
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut ask, 0x0800_0000);
+    let out = ask
         .args(["-NoProfile", "-Command", &script])
         .output()
         .expect("powershell (processor time and memory are read through it)");
@@ -491,50 +508,43 @@ fn gm_line(s: &TestServer, name: &str, line: String) {
 
 fn run(who: &str, layout: Layout) {
     let bots = who == "bots";
-    let ours = format!("[bots]\non = {bots}\ncount = {COUNT}\nactive_radius = 0\n");
+    let ours =
+        format!("[bots]\non = {bots}\ncount = {COUNT}\nactive_radius = 0\nlevel_spread = {TOP}\n");
     let Some(s) = server(&ours, &[]) else { return };
     let data = s.handle().data();
     let collision = s.handle().derived().collision.clone();
     let maps = Maps::new(collision.clone(), &data);
     let grounds = Grounds::build(&data, &maps, SpawnRates::default());
     let kinds = kinds(&grounds);
-    // new characters begin here
-    let begin = Place {
-        world: WorldId(1),
-        x: 6972.0,
-        z: 3337.0,
-    };
     let (theirs, changed) = match layout {
-        Layout::Spread => (grounds, None),
+        Layout::Spread | Layout::Travel => (grounds, None),
         Layout::Crowd => {
             let changed = Arc::new(one_field(&data, &kinds));
             let g = Grounds::build(&changed, &maps, SpawnRates::default());
-            assert_eq!(g.list().iter().filter(|g| g.area.world.0 == 1).count(), 14);
             (g, Some(changed))
         }
     };
-    let areas = grounds_of_bots(&theirs, begin);
 
-    let watch = Watch::new(s.handle(), true);
     let mut players = Players::default();
     let mut host = None;
-    if bots {
-        let hunters = Hunters::make(
-            changed.unwrap_or_else(|| Arc::clone(&data)),
+    let hunters = match changed {
+        None => bots::hunters(s.handle()),
+        Some(changed) => Hunters::make_with_shops(
+            changed,
             collision,
             s.handle().derived().motions.clone(),
             SpawnRates::default(),
-        )
-        .unwrap();
-        while hunters.shared().is_none() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let brains = watch.brains(hunters);
-        host = bots::start_with(s.handle(), move |_| Ok(brains));
+            bots::placed(s.handle()),
+        ),
+    };
+    let watch = Watch::new(s.handle(), hunters.unwrap(), true);
+    if bots {
+        let brains = watch.brains(layout != Layout::Travel);
+        host = bots::start_from(s.handle(), move |_| Ok(brains));
         assert!(host.is_some());
         all_in(&s, &watch, COUNT as usize);
     } else {
-        players = Players::new(&s, &areas);
+        players = Players::new(&s, &homes_of_bots(&theirs));
     }
 
     let telemetry = s.handle().telemetry();
@@ -545,7 +555,7 @@ fn run(who: &str, layout: Layout) {
             } else {
                 format!("Load{i:03}")
             };
-            (name, start_level(BotIndex(i)))
+            (name, level_of(i))
         })
         .collect();
     if bots && layout == Layout::Crowd {
@@ -613,18 +623,24 @@ fn run(who: &str, layout: Layout) {
         }
         !poll
     };
-    for _ in 0..PLAY {
+    let travel = layout == Layout::Travel;
+    let (play, calm, measured) = if travel {
+        (0, 0, 2 * MEASURED)
+    } else {
+        (PLAY, CALM, MEASURED)
+    };
+    for _ in 0..play {
         one(&mut players, None);
     }
     let mut due = Instant::now();
-    for _ in 0..CALM {
+    for _ in 0..calm {
         one(&mut players, Some(&mut due));
     }
 
     // measured from here
     for b in watch.bots.lock().values_mut() {
         b.ends.clear();
-        b.ends.reserve(2000);
+        b.ends.reserve(4000);
     }
     let kills = |players: &Players<'_>| -> u32 {
         if bots {
@@ -633,6 +649,17 @@ fn run(who: &str, layout: Layout) {
             players.all.iter().map(|p| p.kills).sum()
         }
     };
+    let trips = |of: fn(&Tally) -> u32| -> u32 {
+        let all = watch.bots.lock();
+        all.values().map(|b| of(&b.tally)).sum()
+    };
+    let journeys = |t: &Tally| {
+        let c = &t.travel;
+        c.wings + c.no_wing + c.no_penya + c.no_way + c.failed
+    };
+    let (in_town, on_journey) = (trips(|t| t.town.trips), trips(journeys));
+    let spent = &watch.shared().spent;
+    let _ = (spent.lines.take(), spent.legs.take());
     let killed = kills(&players);
     let (cpu, _) = usage();
     let sent = telemetry.out_bytes.load(Ordering::Relaxed);
@@ -640,7 +667,7 @@ fn run(who: &str, layout: Layout) {
     due = began;
     let mut ticks = Vec::new();
     let mut ends = Vec::new();
-    for _ in 0..MEASURED {
+    for _ in 0..measured {
         if one(&mut players, Some(&mut due)) {
             let start = telemetry.tick_start_ns.load(Ordering::Acquire);
             let end = telemetry.last_tick_end_ns.load(Ordering::Acquire);
@@ -669,6 +696,8 @@ fn run(who: &str, layout: Layout) {
     let mut rounds = Vec::new();
     let mut thoughts = Vec::new();
     let mut missed = 0;
+    // by thread: the host gives every fourth bot to the same one
+    let mut threads = vec![Vec::new(); 4];
     let seen = watch.seen();
     if bots {
         assert_eq!(seen.values().filter(|b| b.thinks).count(), COUNT as usize);
@@ -676,17 +705,23 @@ fn run(who: &str, layout: Layout) {
         for (tick, end) in &ends[..ends.len() - 5] {
             let mut last = 0;
             let mut brains = 0;
-            for b in seen.values() {
+            let mut spans = [(u64::MAX, 0); 4];
+            for (index, b) in &seen {
                 let i = b.ends.partition_point(|(t, ..)| t < tick);
                 let Some((t, at, took)) = b.ends.get(i) else {
                     panic!("{} stopped thinking", b.name)
                 };
                 missed += u32::from(t != tick);
                 last = last.max(*at);
+                let (from, to) = &mut spans[*index as usize % 4];
+                (*from, *to) = ((*from).min(at - took), (*to).max(*at));
                 brains += took;
             }
             rounds.push(ms(last.saturating_sub(*end)));
             thoughts.push(ms(brains));
+            for (all, (from, to)) in threads.iter_mut().zip(spans) {
+                all.push(ms(to.saturating_sub(from)));
+            }
         }
     }
     eprintln!(
@@ -696,7 +731,7 @@ fn run(who: &str, layout: Layout) {
         percentile(&ticks, 100),
         (cpu_after - cpu) / took,
         census.awake,
-        sent as f64 / 1024.0 / MEASURED as f64,
+        sent as f64 / 1024.0 / measured as f64,
     );
     if bots {
         eprintln!(
@@ -709,6 +744,30 @@ fn run(who: &str, layout: Layout) {
             percentile(&thoughts, 100),
         );
     }
+    if bots {
+        for (i, t) in threads.iter().enumerate() {
+            eprintln!(
+                "RESULT thread {i} {layout:?}: avg {:.2} p95 {:.2} worst {:.2} ms",
+                mean(t),
+                percentile(t, 95),
+                percentile(t, 100)
+            );
+        }
+        let all: f64 = thoughts.iter().sum();
+        for (what, c) in [("lines", &spent.lines), ("legs", &spent.legs)] {
+            let [times, ns, longest] = c.take();
+            eprintln!(
+                "RESULT {what} {layout:?}: {times} times, {:.1} % of all brains' time, longest {:.2} ms",
+                ms(ns) / all * 100.0,
+                ms(longest)
+            );
+        }
+        eprintln!(
+            "RESULT trips {layout:?}: {} to town and {} journeys while measured, {in_town} and {on_journey} before",
+            trips(|t| t.town.trips) - in_town,
+            trips(journeys) - on_journey,
+        );
+    }
     // they really are where they should be, and play
     let there = online(&s, || {
         step(&s);
@@ -718,9 +777,14 @@ fn run(who: &str, layout: Layout) {
         let on = |e: &&OnlineEntry| on_field(e.pos[0], e.pos[2]) < 30.0;
         let n = there.iter().filter(on).count();
         eprintln!("{n} of them on the field");
-        assert!(n >= 80, "only {n} on the field");
+        // (some bots are in town)
+        assert!(n >= 70, "only {n} on the field");
     }
-    assert!(killed >= COUNT, "only {killed} kills in a minute");
+    assert!(
+        travel || killed >= COUNT / 2,
+        "only {killed} kills in a minute"
+    );
+    assert!(!travel || trips(journeys) > COUNT / 2, "nobody travels");
     drop(players);
     if let Some(host) = host {
         s.stepping(3000, || host.stop());

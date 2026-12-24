@@ -5,6 +5,7 @@ use crate::types::{Action, Actions, Area, End, Monster, Place, View};
 use crate::world::grounds::Want;
 use crate::world::path::{NoRoute, Search};
 use flyff_common::ObjId;
+use std::time::Instant;
 
 /// On its ground it goes for monsters this near, metres; on the way there only for those close by.
 const SEE_M: f32 = 45.0;
@@ -33,8 +34,9 @@ const WIDER: u32 = 4;
 /// The cells a search looks at in one tick: about 6 ms.
 const CELLS: usize = 300;
 /// The longest look for a way to a ground, and to something near: it stands still meanwhile. To a place that is closed
-/// off a search looks at everything around, for half a minute.
-const THINK_FAR: u64 = 10 * SECOND;
+/// off a search looks at everything around, for half a minute. Of 660 ways to a ground that a bot may choose, all were found
+/// within 16 seconds and 5 took more than 10 (#185): with 10 it stood there twice for nothing.
+const THINK_FAR: u64 = 20 * SECOND;
 const THINK_NEAR: u64 = 2 * SECOND;
 /// A goal up to here is near, metres.
 const NEAR_M: f32 = 60.0;
@@ -124,7 +126,12 @@ impl Way {
             };
         }
         if let Leg::Think(search, until) = &mut self.now {
-            match search.go_on(CELLS) {
+            let began = Instant::now();
+            let found = search.go_on(CELLS);
+            if matches!(found, Some(Ok(_))) {
+                mind.shared.spent.legs.add(began);
+            }
+            match found {
                 None if now > *until => return self.elsewhere(view, mind, None),
                 None => return WayStep::Go(Actions::none()),
                 Some(Ok(mut legs)) => {

@@ -53,6 +53,8 @@ const FOLLOW_TICKS: u64 = 90;
 const SWING_TICKS: u64 = 60;
 /// Ticks a swing or shot may go on after it has landed. At normal speed a bow's animation is 15 ticks long in all.
 const SWING_ON: u64 = 30;
+/// Ticks from the end of a stun until the server has taken note of it.
+const STUN_ON: u64 = 3;
 /// The next swing of a combo is asked for this soon after the last one landed. Later the bot has stood still in between,
 /// and a player's combo begins anew.
 const COMBO_TICKS: u64 = 5;
@@ -302,6 +304,8 @@ pub(super) struct Hands {
     swings_until: u64,
     /// Until then it casts.
     casts_until: u64,
+    /// Until then it is stunned.
+    stunned_until: u64,
     /// A cast was sent, and the server has not said yet whether it begins: until then at the latest.
     cast_asked: Option<u64>,
     /// The same for sitting down.
@@ -377,9 +381,15 @@ impl Hands {
         self.jobs.push(job);
     }
 
-    /// The bot is in the middle of a cast, or is about to be, and this has to wait until it is over. A `StandUp` waits until
-    /// it is known whether the bot sits.
+    /// The bot is in the middle of a cast, or is about to be, or it is stunned, and this has to wait until it is over. A
+    /// `StandUp` waits until it is known whether the bot sits.
     fn held(&self, action: &Action, now: u64) -> bool {
+        if now < self.stunned_until
+            && (action.is_exclusive()
+                || matches!(action, Action::Equip { .. } | Action::UseItem { .. }))
+        {
+            return true;
+        }
         let asked = |until: Option<u64>| until.is_some_and(|t| now < t);
         if *action == Action::StandUp && asked(self.sit_asked) {
             return true;
@@ -751,8 +761,12 @@ impl Hands {
     }
 
     /// Ends whatever walk the server has the bot on (`CORR` clears the destination). `false`: not sent.
+    ///
+    /// **Never while it is stunned.** The server takes over the state that a client reports, as retail does. "Standing" in place
+    /// of "stunned" makes it forget the stun but not that the character may do nothing: that ends only with the stun, and the
+    /// bot stands there until it dies (#185).
     fn stand(&mut self, eyes: &Eyes, link: &mut Link) -> bool {
-        if !fresh(eyes) {
+        if !fresh(eyes) || eyes.view.tick < self.stunned_until {
             return false;
         }
         link.seq += 1;
@@ -785,6 +799,9 @@ impl Hands {
         ended: &mut Vec<Ended>,
     ) {
         let now = eyes.view.tick;
+        if eyes.stunned() {
+            self.stunned_until = now + STUN_ON;
+        }
         for n in notes {
             match *n {
                 // in the same world the bot walks on from the new place
@@ -794,6 +811,7 @@ impl Hands {
                     self.cast_asked = None;
                 }
                 Note::Died(id) if id == eyes.view.me.id.0 => {
+                    self.stunned_until = 0;
                     self.casts_until = 0;
                     self.cast_asked = None;
                     self.sit_asked = None;
@@ -1265,6 +1283,7 @@ fn vec3(v: Vec3) -> pb::Vec3 {
 mod tests {
     use super::*;
     use flyff_common::WorldId;
+    use flyff_common::defs::attribute::{CHS_STUN, DST_CHRSTATE};
     use flyff_common::rt::Reply;
     use flyff_data::props::item::ItemProp;
     use flyff_proto::pb::server_msg::Msg;
@@ -1456,6 +1475,64 @@ mod tests {
         let ended = rig.tick(vec![motion(0)]);
         assert_eq!(ended, only(Action::SitDown, End::Refused));
         assert_eq!(rig.motions(), [0; 0]);
+    }
+
+    /// A walking bot is stunned for a second. A single "I stand" in that time and the server never lets it move again.
+    #[test]
+    fn a_stunned_bot_sends_nothing_that_moves_it() {
+        let mut rig = Rig::new();
+        // a tick in which the body also knows where it is
+        let tick = |rig: &mut Rig, told| {
+            rig.eyes.fix.tick = rig.eyes.view.tick + 1;
+            rig.tick(told);
+        };
+        let walk = |x| Action::Walk { x, z: 100.0 };
+        rig.take(walk(120.0));
+        tick(&mut rig, vec![]);
+        assert_eq!(rig.sent().len(), 1, "it does not walk");
+        let stun = pb::SetStun { duration_ms: 1000 };
+        tick(&mut rig, vec![Msg::SetStun(stun)]);
+        // what it is told to do now would end that walk first
+        rig.take(Action::SitDown);
+        let mut quiet = 0;
+        while rig.sent().is_empty() {
+            quiet += 1;
+            tick(&mut rig, vec![]);
+            assert!(quiet < 100, "it never goes on");
+        }
+        assert!((15..=15 + STUN_ON + 1).contains(&quiet), "{quiet} ticks");
+
+        // a skill's stun lasts for as long as its buff, whatever was said
+        let mut data = GameData::default();
+        let mut skill = ItemProp {
+            id: 3,
+            ..Default::default()
+        };
+        (skill.dest_param[0], skill.adj_param_val[0]) = (DST_CHRSTATE, CHS_STUN as i32);
+        let _ = data.skills.insert(3, skill);
+        let mut rig = Rig::of(data, 0);
+        let on = pb::SetSkillState {
+            target: ME,
+            buff_type: 1,
+            buff_id: 3,
+            level: 1,
+            total_ms: 1000,
+        };
+        tick(&mut rig, vec![Msg::SetSkillState(on), Msg::SetStun(stun)]);
+        rig.take(walk(120.0));
+        for _ in 0..25 {
+            tick(&mut rig, vec![]);
+            assert!(rig.sent().is_empty(), "the buff is still there");
+        }
+        let off = pb::RemoveSkillInfluence {
+            buff_type: 1,
+            buff_id: 3,
+        };
+        tick(&mut rig, vec![Msg::RemoveSkillInfluence(off)]);
+        for _ in 0..=STUN_ON {
+            tick(&mut rig, vec![]);
+        }
+        assert_eq!(rig.sent().len(), 1, "it never goes on");
     }
 
     /// The server tells the start of a cast only. What it would lose or refuse meanwhile is sent when the cast is over.

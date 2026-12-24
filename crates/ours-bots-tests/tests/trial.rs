@@ -1,17 +1,20 @@
 //! All parts of the playerbots together, as the server runs them (#165): the switch, the host, bodies and brains.
 //!
-//! - **The trial:** twenty bots for thirty minutes of game time, with a restart of the server in the middle. A short one
-//!   runs with the other tests.
+//! - **The trial:** twenty bots of all classes from level 1 to 60 for ten minutes of game time, and two more after a restart of
+//!   the server. A short one runs with the other tests. By hand too: the same bots, but all begin in Flaris, so that most of
+//!   them travel.
 //! - **A live clock:** the same bots on a server that ticks by itself, on several threads.
-//! - **The ceiling and the homes:** with nothing but `[bots]` switched on. (The others have no homes: all of them begin
-//!   where new characters do.)
+//! - **The ceiling and the homes:** with nothing but `[bots]` switched on.
 //! - **The load check:** [`load`], a hundred bots beside a hundred test players, by hand.
+//!
+//! The bots are the server's own ([`bots::hunters`]): with its shops, its spawns, and homes on hunting grounds.
 //!
 //! In the trial and on the live clock every brain sits in a [`Watched`], which looks at the same view and writes down
 //! what must not be ([`Seen::wrong`]):
 //! - standing still for [`STILL`] without a reason. A walk that comes to nothing is no reason: a bot that cannot move and
 //!   asks for one walk after the other stands still. Reasons are only what shows an effect: a swing that lands, an item
-//!   picked up or used, HP or EXP that come, lying dead, and resting while HP are missing;
+//!   picked up, used, bought or sold, HP or EXP that come, lying dead, and resting while HP are missing. In town and on a
+//!   journey it may stand for [`BUSY`]: beside a shopkeeper, or while it uses a Blinkwing;
 //! - a level above its ceiling, EXP at the ceiling, or a level below the one it had;
 //! - a first swing at a monster that is not of its levels and leaves it alone.
 //!
@@ -19,12 +22,12 @@
 //! number of ticks as on a server that keeps its time. The server's wall clock moves by one tick per tick.
 //!
 //! ```text
-//! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(=trial::twenty_bots_for_thirty_minutes)'
+//! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(=trial::twenty_bots_of_every_class_and_level)'
 //! ```
 //!
-//! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` makes each half of the trial longer than 15 minutes.
+//! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` changes the ten minutes.
 //!
-//! Not covered: the game client, more than 100 bots, a full bag, start levels above 14, real players who hunt beside the bots.
+//! Not covered: the game client, more than 100 bots, real players who hunt beside the bots.
 
 #![allow(
     clippy::unwrap_used,
@@ -34,6 +37,7 @@
 )]
 
 use flyff_common::CharacterId;
+use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::gm::ModeFlags;
 use flyff_common::rt::{Telemetry, reply_pair};
 use flyff_common::time::UnixMs;
@@ -42,20 +46,23 @@ use flyff_game::admin::watch::CharacterDetail;
 use flyff_game::admin::{AdminConnId, AdminQuery, AdminQueryResult, AdminViewOp};
 use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, OnlineEntry};
 use flyff_game::tick::WallClockSource;
+use flyff_game::world::continent::{CONT_DARKON12, CONT_FLARIS, CONT_SAINTMORNING};
 use flyff_server::ours::bots;
 use flyff_server::runtime::{LoggingMode, ServerHandle, ServerOptions};
 use flyff_server::shutdown::ShutdownTrigger;
 use ours_actor::Actor;
-use ours_bots::brain::{Habits, Tally};
+use ours_bots::brain::{Habits, Shared, StuckKind, Tally, travel};
 use ours_bots::host::run::{Hunters, Hunting};
-use ours_bots::host::{BotHost, NewBrain};
-use ours_bots::roster::levels::{TOP_LEVEL, start_level};
+use ours_bots::host::{BotHost, Brains};
+use ours_bots::roster::levels::start_level;
 use ours_bots::roster::store::Store;
-use ours_bots::types::{Action, Actions, BotIndex, Brain, End, Me, Personality, Place, View};
-use ours_bots::world::grounds::SpawnRates;
+use ours_bots::types::{
+    Action, Actions, BotIndex, Brain, Class, End, Ground, Me, Personality, Place, View,
+};
+use ours_bots::world::grounds::Want;
 use ours_testkit::{TestServer, TestServerOptions};
 use parking_lot::Mutex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -66,8 +73,14 @@ mod load;
 const SECOND: u64 = 15;
 const MINUTE: u64 = 60 * SECOND;
 /// No bot stands still for longer than this without a reason. The longest thing it may do without a sign is to look for a
-/// way to a far ground: 10 seconds, then a few steps aside, and 10 more.
-const STILL: u64 = 14 * SECOND;
+/// way to a far ground: 20 seconds.
+const STILL: u64 = 24 * SECOND;
+/// The same in town, where a bot stands beside a shopkeeper for up to 40 seconds, and on a journey.
+const BUSY: u64 = 45 * SECOND;
+/// The slots of a bag.
+const BAG: usize = 42;
+/// The highest level a bot starts at (`level_spread`).
+const TOP: u32 = 60;
 /// So far from where it stood is not standing still, metres.
 const MOVED_M: f32 = 1.0;
 /// Levels from a bot's home level, where it started, to its ceiling: the default setting.
@@ -82,6 +95,7 @@ const LONG: u64 = 6000;
 struct Seen {
     name: String,
     personality: Option<Personality>,
+    class: Option<Class>,
     logins: u32,
     /// It has a brain now.
     thinks: bool,
@@ -101,6 +115,13 @@ struct Seen {
     /// Ticks from a kill to going for the next monster, and to the first swing at it, when it did not rest in between.
     goes: Vec<u64>,
     swings: Vec<u64>,
+    /// Skills that it cast at a monster.
+    strikes: u32,
+    /// What it bought and was given: item and how many, in all.
+    bought: BTreeMap<u32, u32>,
+    given: BTreeMap<u32, u32>,
+    /// Its journeys.
+    journeys: Vec<Journey>,
     /// What must not be.
     wrong: Vec<String>,
     /// When each thought ended, by the server's clock, and how long the brain took, ns. Only while [`Watch::timed`].
@@ -113,6 +134,37 @@ impl Seen {
     fn kills(&self) -> u32 {
         self.before.iter().map(|t| t.kills).sum::<u32>() + self.tally.kills
     }
+}
+
+/// A journey, as it ended.
+#[derive(Clone, Debug)]
+struct Journey {
+    tick: u64,
+    level: u32,
+    /// The [`travel::Counts`] that went up.
+    how: &'static str,
+    /// Where it began, and where the bot was then.
+    from: Place,
+    to: Place,
+    /// The ground it then has.
+    ground: Option<usize>,
+    /// There were grounds for it where it began: they were full.
+    full: bool,
+    /// Free slots in its bag when it began.
+    slots: usize,
+}
+
+/// What went up from one count to the other.
+fn how(was: &travel::Counts, is: &travel::Counts) -> Option<&'static str> {
+    [
+        ("Blinkwing", was.wings, is.wings),
+        ("server, no wing", was.no_wing, is.no_wing),
+        ("server, no penya", was.no_penya, is.no_penya),
+        ("server, no way", was.no_way, is.no_way),
+        ("failed", was.failed, is.failed),
+    ]
+    .into_iter()
+    .find_map(|(name, was, is)| (is > was).then_some(name))
 }
 
 /// What a bot did since its last kill, in ticks.
@@ -131,33 +183,49 @@ struct Gap {
 struct Watch {
     bots: Arc<Mutex<BTreeMap<u32, Seen>>>,
     telemetry: Arc<Telemetry>,
+    hunters: Hunters,
     /// The load check: write down times, and nothing that costs more.
     timed: bool,
 }
 
 impl Watch {
-    fn new(server: &ServerHandle, timed: bool) -> Self {
+    /// Waits for the hunting grounds: two seconds of real time, in which many ticks of a test go by.
+    fn new(server: &ServerHandle, hunters: Hunters, timed: bool) -> Self {
+        let t = Instant::now();
+        while hunters.shared().is_none() {
+            assert!(t.elapsed() < Duration::from_secs(60), "no hunting grounds");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Self {
             bots: Arc::default(),
             telemetry: server.telemetry(),
+            hunters,
             timed,
         }
     }
 
-    /// The brains of `hunters`, watched.
-    fn brains(&self, hunters: Hunters) -> NewBrain {
+    /// What all brains share.
+    fn shared(&self) -> &Shared {
+        self.hunters.shared().expect("waited for")
+    }
+
+    /// The brains, watched. `homes`: each bot lives on a hunting ground, as on a real server; else all begin where new
+    /// characters do.
+    fn brains(&self, homes: bool) -> Brains {
         let watch = self.clone();
-        Arc::new(move |bot| {
+        let shared = self.hunters.clone().brains().shared.filter(|_| homes);
+        let new: ours_bots::host::NewBrain = Arc::new(move |bot| {
             let index = bot.identity.index.0;
             let mut all = watch.bots.lock();
             let seen = all.entry(index).or_default();
             seen.name.clone_from(&bot.identity.name);
             seen.personality = Some(bot.identity.personality);
+            seen.class = Some(bot.identity.class);
             seen.logins += 1;
             seen.thinks = true;
             seen.thought = watch.telemetry.tick.load(Ordering::Relaxed);
             Box::new(Watched {
-                brain: hunters.brain(bot),
+                brain: watch.hunters.brain(bot),
                 index,
                 habits: Habits::of(bot.identity.personality),
                 watch: watch.clone(),
@@ -166,8 +234,13 @@ impl Watch {
                 good: None,
                 killed: None,
                 after_kill: None,
+                travelled: travel::Counts::default(),
+                journey: None,
+                busy: false,
+                recent: VecDeque::new(),
             })
-        })
+        });
+        Brains { new, shared }
     }
 
     fn seen(&self) -> BTreeMap<u32, Seen> {
@@ -205,9 +278,58 @@ struct Watched {
     killed: Option<(u32, u64, u32, Gap)>,
     /// The tick of a kill after which it has not swung again, and whether it has gone for the next monster.
     after_kill: Option<(u64, bool)>,
+    /// The journeys counted so far, and where the one that is under way began, whether it is because all grounds were full, and
+    /// the free slots then.
+    travelled: travel::Counts,
+    journey: Option<(Place, bool, usize)>,
+    busy: bool,
+    /// What it asked for and what came of it lately, for when it stands still.
+    recent: VecDeque<String>,
 }
 
 impl Watched {
+    /// It is in town or on a journey. (What it does there beside that, such as putting on what it bought, does not end it.)
+    fn is_busy(&mut self) -> bool {
+        self.busy = match self.brain.hunter().map_or("", |h| h.doing()) {
+            "supplies" | "travel" => true,
+            "gear" | "jobs" | "points" | "skills" => self.busy,
+            _ => false,
+        };
+        self.busy
+    }
+
+    /// The journey that ended in this tick, if one did.
+    fn journey(&mut self, view: &View, tally: &Tally) -> Option<Journey> {
+        let hunter = self.brain.hunter()?;
+        let (me, free) = (&view.me, view.me.bag.iter().filter(|b| !b.worn).count());
+        if self.journey.is_none() && hunter.doing() == "travel" {
+            let grounds = &self.watch.shared().grounds;
+            let want = Want {
+                from: me.place,
+                level: me.level,
+                likes: me.level,
+                takes: self.habits.takes(me.level),
+                bold: self.habits.bold,
+                at: None,
+                skip: Vec::new(),
+            };
+            self.journey = Some((me.place, grounds.any(&want), BAG.saturating_sub(free)));
+        }
+        let how = how(&self.travelled, &tally.travel)?;
+        self.travelled = tally.travel.clone();
+        let (from, full, slots) = self.journey.take()?;
+        Some(Journey {
+            tick: view.tick,
+            level: me.level,
+            how,
+            from,
+            to: me.place,
+            ground: hunter.ground(),
+            full: full && how != "server, no way",
+            slots,
+        })
+    }
+
     /// Looks at the bot as its brain did. Returns how long it has shown no sign of life.
     fn still(&mut self, view: &View) -> u64 {
         let (me, now) = (&view.me, view.tick);
@@ -215,7 +337,16 @@ impl Watched {
         let shows = |a: &Action| {
             matches!(
                 a,
-                Action::Attack { .. } | Action::PickUp { .. } | Action::UseItem { .. }
+                Action::Attack { .. }
+                    | Action::Shoot { .. }
+                    | Action::WandAttack { .. }
+                    | Action::CastSkill { .. }
+                    | Action::PickUp { .. }
+                    | Action::UseItem { .. }
+                    | Action::Buy { .. }
+                    | Action::Sell { .. }
+                    | Action::Give { .. }
+                    | Action::Teleport(_)
             )
         };
         let reason = me.dead
@@ -259,8 +390,12 @@ impl Watched {
         let takes = self.habits.takes(level);
         let takes = takes.start().saturating_sub(4)..=takes.end() + 2;
         actions.as_slice().iter().find_map(|a| {
-            let Action::Attack { target } = a else {
-                return None;
+            let target = match a {
+                Action::Attack { target }
+                | Action::Shoot { target }
+                | Action::WandAttack { target }
+                | Action::CastSkill { target, .. } => target,
+                _ => return None,
             };
             let m = view.monsters.iter().find(|m| m.id == *target)?;
             (!hit(*target) && !takes.contains(&m.level) && m.fighting != Some(view.me.id)).then(
@@ -299,6 +434,8 @@ impl Brain for Watched {
         let still = self.still(view);
         let wrong = self.wrong(view, &actions);
         let tally = self.tally();
+        let journey = self.journey(view, &tally);
+        let limit = if self.is_busy() { BUSY } else { STILL };
         let doing = self.brain.hunter().map_or("", |h| h.doing());
         let (kills, at, deaths, gap) =
             self.killed
@@ -320,7 +457,15 @@ impl Brain for Watched {
         }
         if let Some((since, gone)) = &mut self.after_kill {
             let asks = |f: fn(&Action) -> bool| actions.as_slice().iter().any(f);
-            let swing = asks(|a| matches!(a, Action::Attack { .. }));
+            let swing = asks(|a| {
+                matches!(
+                    a,
+                    Action::Attack { .. }
+                        | Action::Shoot { .. }
+                        | Action::WandAttack { .. }
+                        | Action::CastSkill { .. }
+                )
+            });
             if !*gone && (swing || asks(|a| matches!(a, Action::Follow { .. }))) {
                 *gone = true;
                 goes = Some(now - *since);
@@ -332,6 +477,15 @@ impl Brain for Watched {
         }
         if tally.kills > *kills {
             self.killed = Some((tally.kills, now, tally.deaths, Gap::default()));
+        }
+        if !(actions.as_slice().is_empty() && view.ended.is_empty()) {
+            if self.recent.len() >= 40 {
+                self.recent.pop_front();
+            }
+            let (asks, ended, hp) = (actions.as_slice(), &view.ended, view.me.hp.now);
+            self.recent.push_back(format!(
+                "{now} {doing}, HP {hp}: asks {asks:?}, ended {ended:?}"
+            ));
         }
         let what = || {
             let h = self.brain.hunter();
@@ -352,13 +506,23 @@ impl Brain for Watched {
         };
         let mut all = self.watch.bots.lock();
         let seen = all.get_mut(&self.index).unwrap();
-        if still > seen.longest.0 {
+        if still > seen.longest.0 && limit == STILL {
             seen.longest = (still, what());
         }
         // once for each time it stands still
-        if still == STILL + 1 {
+        if still == limit + 1 {
             seen.wrong
                 .push(format!("tick {now}: it stands still. {}", what()));
+            seen.wrong.extend(self.recent.drain(..));
+        }
+        seen.journeys.extend(journey);
+        for e in view.ended.iter().filter(|e| e.end == End::Done) {
+            match e.action {
+                Action::CastSkill { target, .. } if target != view.me.id => seen.strikes += 1,
+                Action::Buy { item, count, .. } => *seen.bought.entry(item).or_default() += count,
+                Action::Give { item, count } => *seen.given.entry(item).or_default() += count,
+                _ => {}
+            }
         }
         seen.goes.extend(goes);
         seen.swings.extend(swings);
@@ -422,22 +586,16 @@ fn server(ours: &str, keys: &[(&str, toml::Value)]) -> Option<TestServer> {
     Some(s)
 }
 
-/// The host of the server's own switch, with watched brains.
-fn hook(server: &ServerHandle, watch: &Watch) -> BotHost {
-    bots::start_with(server, |server| {
-        let collision = server.derived().collision.clone();
-        let motions = server.derived().motions.clone();
-        let hunters = Hunters::make(server.data(), collision, motions, SpawnRates::default())?;
-        // two seconds of real time: here many ticks go by in that
-        let t = Instant::now();
-        while hunters.shared().is_none() {
-            assert!(t.elapsed() < Duration::from_secs(60), "no hunting grounds");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        eprintln!("hunting grounds after {:?}", t.elapsed());
-        Ok(watch.brains(hunters))
-    })
-    .expect("switched on, yet no host")
+/// The host of the server's own switch, with watched brains ([`Watch::brains`]).
+fn hook(server: &ServerHandle, homes: bool) -> (Watch, BotHost) {
+    let mut watch = None;
+    let host = bots::start_from(server, |server| {
+        let made = Watch::new(server, bots::hunters(server)?, false);
+        let brains = made.brains(homes);
+        watch = Some(made);
+        Ok(brains)
+    });
+    (watch.unwrap(), host.expect("switched on, yet no host"))
 }
 
 /// Moves the server's wall clock on by its tick `n` and runs it.
@@ -491,7 +649,7 @@ fn all_in(s: &TestServer, watch: &Watch, n: usize) {
 }
 
 /// Prints what each bot did, and returns what must not be.
-fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
+fn report(what: &str, watch: &Watch, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
     eprintln!("---- {what} ----");
     let mut wrong = Vec::new();
     for (i, b) in seen {
@@ -503,12 +661,15 @@ fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
             *stuck.entry(kind).or_insert(0) += n;
         }
         eprintln!(
-            "{i:3} {:16} {:?} level {} -> {}: kills {} deaths {} meals {} rests {} looted {} left {}, no kill for {} s, still {} s, bag {}, stuck {stuck:?}",
+            "{i:3} {:16} {:?} {:?} level {} -> {}: kills {} casts {} ({} at monsters) deaths {} meals {} rests {} looted {} left {}, no kill for {} s, still {} s, bag {}, stuck {stuck:?}",
             b.name,
+            b.class.unwrap(),
             b.personality.unwrap(),
             first.level,
             last.level,
             b.kills(),
+            sum(|t| t.casts),
+            b.strikes,
             sum(|t| t.deaths),
             sum(|t| t.meals),
             sum(|t| t.rests),
@@ -537,6 +698,8 @@ fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
             of(|b| &b.swings)
         );
     }
+    report_town(watch, seen);
+    report_travel(watch, seen);
     let longest = seen.values().max_by_key(|b| b.longest.0).unwrap();
     eprintln!("longest still: {}: {:?}", longest.name, longest.longest);
     let gap = seen.values().max_by_key(|b| b.no_kill.0).unwrap();
@@ -547,22 +710,134 @@ fn report(what: &str, seen: &BTreeMap<u32, Seen>) -> Vec<String> {
     wrong
 }
 
+/// The trips to town, and what came of them.
+fn report_town(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
+    let names = |items: &BTreeMap<u32, u32>| {
+        let name = |id: &u32| {
+            watch
+                .shared()
+                .data
+                .item(*id)
+                .map_or("?", |p| p.name.as_str())
+        };
+        let all = items.iter().map(|(id, n)| format!("{n} {}", name(id)));
+        all.collect::<Vec<_>>().join(", ")
+    };
+    for (i, b) in seen {
+        let all = || b.before.iter().chain([&b.tally]).map(|t| &t.town);
+        let trips: u32 = all().map(|t| t.trips).sum();
+        if trips + b.given.len() as u32 > 0 {
+            eprintln!(
+                "town {i}: {trips} trips, {} stacks sold, {} put on; bought {}; given {}",
+                all().map(|t| t.sold).sum::<u32>(),
+                all().map(|t| t.equipped).sum::<u32>(),
+                names(&b.bought),
+                names(&b.given),
+            );
+        }
+    }
+}
+
+/// The journeys by kind and by bot, and the grounds that no way was found to.
+fn report_travel(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
+    let grounds = &watch.shared().grounds;
+    let on = |p: Place| match grounds.continent(p) {
+        CONT_FLARIS => "Flaris",
+        CONT_SAINTMORNING => "Saint Morning",
+        CONT_DARKON12 => "Darkon",
+        0 => "nowhere",
+        _ => "Rhisis",
+    };
+    let ground = |g: &Ground| {
+        let (x, z) = (g.entry.x as i32, g.entry.z as i32);
+        format!("{} {} ({x}, {z}) in {}", g.level, g.name, on(g.entry))
+    };
+    let mut kinds: BTreeMap<&str, u32> = BTreeMap::new();
+    let (mut full, mut bag) = (0, 0);
+    for (i, b) in seen {
+        for j in &b.journeys {
+            *kinds.entry(j.how).or_default() += 1;
+            full += u32::from(j.full);
+            bag += u32::from(j.how == "server, no wing" && j.slots == 0);
+            eprintln!(
+                "journey of {i}, level {}, tick {}: {}{}, {} -> {}, for {}; {} slots free",
+                j.level,
+                j.tick,
+                j.how,
+                if j.full { ", all full" } else { "" },
+                on(j.from),
+                on(j.to),
+                j.ground
+                    .and_then(|g| grounds.get(g))
+                    .map_or_else(String::new, ground),
+                j.slots,
+            );
+        }
+        let counts = b.before.iter().chain([&b.tally]).map(|t| &t.travel);
+        let waited: u32 = counts.map(|t| t.watched).sum();
+        if waited > 0 {
+            eprintln!("{i} waited {waited} times because of a real player");
+        }
+    }
+    eprintln!("journeys: {kinds:?}; because all was full: {full}; no wing with a full bag: {bag}");
+    let mut lost: BTreeMap<String, u32> = BTreeMap::new();
+    for s in seen
+        .values()
+        .flat_map(|b| b.before.iter().chain([&b.tally]))
+    {
+        for s in &s.stuck_log {
+            if !matches!(s.kind, StuckKind::NoWay | StuckKind::Search) {
+                continue;
+            }
+            let far = grounds.list().iter().find(|g| g.entry == s.goal);
+            let to = far.map_or_else(|| format!("a place in {}", on(s.goal)), ground);
+            *lost
+                .entry(format!("{:?} {:?} to {to}", s.kind, s.why))
+                .or_default() += 1;
+        }
+    }
+    for (what, n) in lost {
+        eprintln!("{n} times {what}");
+    }
+}
+
 // ---- the trial ----
 
-/// `count` bots for `minutes` of game time, a restart of the server, and as long again. Each bot must kill at least `kills`
-/// monsters in each half, and never be without a kill for longer than `pause` ticks.
-fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
+/// How a trial goes.
+struct Trial {
+    count: u32,
+    /// `level_spread`.
+    spread: u32,
+    /// As many bots of each class, not the default shares.
+    even: bool,
+    homes: bool,
+    /// Of game time, before a restart of the server and after it.
+    minutes: [u64; 2],
+    /// Each bot must kill at least so many monsters before the restart, and never be without a kill for longer than this.
+    kills: u32,
+    pause: u64,
+}
+
+/// The bots hunt, the server restarts, and they go on.
+fn trial(how: &Trial) {
+    let (count, spread) = (how.count, how.spread);
     let n = count as usize;
-    let ours = format!("[bots]\non = true\ncount = {count}\nactive_radius = 0\n");
+    let mut ours =
+        format!("[bots]\non = true\ncount = {count}\nactive_radius = 0\nlevel_spread = {spread}\n");
+    if how.even {
+        let shares = Class::ALL.map(|c| format!("share_{} = 1\n", c.key()));
+        ours.extend(shares);
+    }
     let Some(mut s) = server(&ours, &[]) else {
         return;
     };
     let t = Instant::now();
     let mut halves: Vec<BTreeMap<u32, Seen>> = Vec::new();
     let mut who: Vec<BTreeMap<String, CharacterId>> = Vec::new();
-    for half in ["before the restart", "after the restart"] {
-        let watch = Watch::new(s.handle(), false);
-        let host = hook(s.handle(), &watch);
+    let parts = ["before the restart", "after the restart"];
+    for (half, minutes) in parts.into_iter().zip(how.minutes) {
+        let first = halves.is_empty();
+        let (watch, host) = hook(s.handle(), how.homes);
         all_in(&s, &watch, n);
         for m in 0..minutes {
             for _ in 0..MINUTE {
@@ -574,7 +849,7 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
             let bad: Vec<_> = there
                 .iter()
                 .filter(|e| {
-                    e.authority != 'F' || u32::from(e.level) > TOP_LEVEL + BAND || e.world != 1
+                    e.authority != 'F' || u32::from(e.level) > spread + BAND || e.world != 1
                 })
                 .collect();
             assert!(bad.is_empty(), "{half}, minute {m}: {bad:?}");
@@ -584,7 +859,7 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
             }
         }
         let seen = watch.seen();
-        let wrong = report(half, &seen);
+        let wrong = report(half, &watch, &seen);
         assert!(wrong.is_empty(), "{half}: {wrong:#?}");
         let now = s.handle().telemetry().tick.load(Ordering::Relaxed);
         for (i, b) in &seen {
@@ -594,12 +869,16 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
                 "{half}, bot {i}: last asked in tick {} of {now}",
                 b.thought
             );
-            assert!(b.kills() >= kills, "{half}, bot {i}: {} kills", b.kills());
+            let least = if first { how.kills } else { 0 };
+            assert!(b.kills() >= least, "{half}, bot {i}: {} kills", b.kills());
             assert!(
-                b.no_kill.0 <= pause,
+                b.no_kill.0 <= how.pause,
                 "{half}, bot {i}: no kill for {:?} ticks",
                 b.no_kill
             );
+        }
+        if first && how.even {
+            every_class_casts(&seen);
         }
         halves.push(seen);
         if halves.len() == 1 {
@@ -640,27 +919,65 @@ fn trial(count: u32, minutes: u64, kills: u32, pause: u64) {
                 was.place, was.dead, is.place
             );
         }
-        let worn = |me: &Me| {
-            let mut worn: Vec<u32> = me.bag.iter().filter(|b| b.worn).map(|b| b.item).collect();
-            worn.sort_unstable();
-            worn
-        };
-        assert_eq!(worn(is), worn(was), "bot {i}");
+        // (what it was just putting on may have taken the place of something: then that is in its bag)
+        for w in was.bag.iter().filter(|b| b.worn) {
+            let same = |b: &&ours_bots::types::BagItem| b.item == w.item;
+            assert!(is.bag.iter().any(|b| same(&b)), "bot {i} lost {w:?}");
+        }
+        assert!(is.bag.iter().any(|b| b.worn), "bot {i} wears nothing");
     }
 }
 
-/// The trial of the first version: 20 bots, half an hour.
+/// There is a bot with a job of every class, and one of each at least uses its skills.
+fn every_class_casts(seen: &BTreeMap<u32, Seen>) {
+    for class in Class::ALL {
+        let of = seen.values().filter(|b| {
+            b.class == Some(class) && b.last.as_ref().is_some_and(|me| me.job != JOB_VAGRANT)
+        });
+        let casts: Vec<u32> = of.map(|b| b.tally.casts).collect();
+        assert!(casts.iter().any(|n| *n > 0), "{class:?}: {casts:?}");
+    }
+}
+
+/// The trial of stage 2: two or three bots of each class, levels 1 to 60.
+fn every_class_and_level(homes: bool, kills: u32, pause: u64) {
+    let minutes = std::env::var("OURS_MINUTES").map_or(10, |m| m.parse().unwrap());
+    trial(&Trial {
+        count: 20,
+        spread: TOP,
+        even: true,
+        homes,
+        minutes: [minutes, 2],
+        kills,
+        pause,
+    });
+}
+
 #[test]
-#[ignore = "half an hour of game time, minutes of real time: run by hand, on a quiet PC"]
-fn twenty_bots_for_thirty_minutes() {
-    let minutes = std::env::var("OURS_MINUTES").map_or(15, |m| m.parse().unwrap());
-    trial(20, minutes, 15, 5 * MINUTE);
+#[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
+fn twenty_bots_of_every_class_and_level() {
+    every_class_and_level(true, 3, 4 * MINUTE);
+}
+
+/// All of them begin in Flaris, so those above level 20 or so have to travel first: more journeys than in hours of play.
+#[test]
+#[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
+fn twenty_bots_travel_from_flaris() {
+    every_class_and_level(false, 1, 8 * MINUTE);
 }
 
 /// The same with fewer bots, for less long.
 #[test]
 fn a_few_bots_for_a_few_minutes() {
-    trial(6, 4, 1, 4 * MINUTE);
+    trial(&Trial {
+        count: 6,
+        spread: 14,
+        even: false,
+        homes: true,
+        minutes: [4, 4],
+        kills: 1,
+        pause: 4 * MINUTE,
+    });
 }
 
 // ---- the ceiling and the homes ----
@@ -797,13 +1114,14 @@ fn bots_stop_at_their_ceiling_with_nothing_else_switched_on() {
 
 // ---- a live clock ----
 
-/// `count` bots on a server that ticks by itself, for `seconds` once all are in.
-fn live(count: u32, seconds: u64, kills: u32) {
+/// `count` bots of levels 1 to `spread` on a server that ticks by itself, for `seconds` once all are in.
+fn live(count: u32, spread: u32, seconds: u64, kills: u32) {
     let Some(resource) = ours_testkit::needs_resource_vs19() else {
         return;
     };
     let home = tempfile::tempdir().unwrap();
-    let ours = format!("[bots]\non = true\ncount = {count}\nactive_radius = 0\n");
+    let ours =
+        format!("[bots]\non = true\ncount = {count}\nactive_radius = 0\nlevel_spread = {spread}\n");
     std::fs::write(home.path().join("ours.toml"), ours).unwrap();
     let mut o = ServerOptions::new(home.path().to_owned());
     o.bind = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
@@ -814,8 +1132,7 @@ fn live(count: u32, seconds: u64, kills: u32) {
     o.resource = Some(resource);
     o.config_overrides = vec![("assets.prewarm".to_owned(), toml::Value::Boolean(false))];
     let s = flyff_server::runtime::start(o).unwrap();
-    let watch = Watch::new(&s, false);
-    let host = hook(&s, &watch);
+    let (watch, host) = hook(&s, true);
     let t = Instant::now();
     let limit = Duration::from_secs(60 + u64::from(count));
     while watch.bots.lock().values().filter(|b| b.thinks).count() < count as usize {
@@ -829,7 +1146,7 @@ fn live(count: u32, seconds: u64, kills: u32) {
     std::thread::sleep(Duration::from_secs(seconds));
     let (to, seen) = (ticks(), watch.seen());
 
-    let wrong = report("on a live clock", &seen);
+    let wrong = report("on a live clock", &watch, &seen);
     let shares = seen
         .iter()
         .map(|(i, b)| (b.thoughts - before[i].thoughts) as f64 / (to - from) as f64);
@@ -850,11 +1167,11 @@ fn live(count: u32, seconds: u64, kills: u32) {
 /// 30 bots are more than one thread steps.
 #[test]
 fn they_hunt_on_a_live_clock_on_two_threads() {
-    live(30, 90, 30);
+    live(30, 14, 90, 30);
 }
 
 #[test]
 #[ignore = "ten minutes of real time: run by hand, on a quiet PC"]
 fn a_hundred_hunt_on_a_live_clock_on_four_threads() {
-    live(100, 600, 1000);
+    live(100, TOP, 600, 1000);
 }
