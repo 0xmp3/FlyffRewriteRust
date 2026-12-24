@@ -1,27 +1,31 @@
-//! Tests: the first job change in play (#183), with VS19's data.
+//! Tests: the first and the second job change in play (#183, #221), with VS19's data.
 //!
 //! Most of them show the brain a made-up view and answer for the body ([`Stage`]): no server ticks, only its data. At the end a
-//! Vagrant of each first job goes from level 14 to 15 on the server, by itself.
+//! Vagrant of each first job goes from level 14 to 15 on the server, by itself, and a Blade and a Knight past level 60.
 //!
 //! Custom, no retail rule: what `/npcjob` does is tested in `ours-actor` (`bot_commands.rs`).
 //!
-//! Not covered: a full bag on a real server (a refused gift is shown), the second job.
+//! Not covered: a full bag on a real server (a refused gift is shown), the second job of the other classes on a server.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
 use crate::common::{start, start_with};
 use crate::skills::{line, me, settle};
+use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
 use flyff_common::defs::itemkind::{
     IK1_GOLD, IK3_ARROW, IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SHIELD,
     IK3_STAFF, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::{JOB_ASSIST, JOB_MERCENARY, JOB_VAGRANT};
-use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON, PARTS_SHIELD};
+use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_LWEAPON, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_common::{CharacterId, ObjId};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
+use flyff_rules::equip_rules::{Worn, displaced_parts};
 use ours_actor::Actor;
+use ours_bots::body::act::goes_to;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
+use ours_bots::brain::gear::{Who, score};
 use ours_bots::brain::jobs::{self, MOST};
 use ours_bots::brain::{Hunter, Shared};
 use ours_bots::roster::{classes, levels::Start};
@@ -135,6 +139,55 @@ impl Stage {
         }
     }
 
+    /// A bot of level 60 with its first job, in the gear of level 59, its points spent.
+    fn grown(server: &TestServer, index: u32, class: Class) -> Self {
+        let mut s = Self::new(server, index, class);
+        s.view.me = me(&s.shared.data, &s.shared.rules, class, index, 59);
+        (s.view.me.level, s.view.me.skill_points) = (60, 0);
+        assert_eq!(s.view.me.job, classes::first_job(class));
+        s
+    }
+
+    /// What its second job brings.
+    fn new_weapon(&self) -> Option<u32> {
+        jobs::new_weapon(&Who {
+            data: &self.shared.data,
+            rules: &self.shared.rules,
+            me: &self.view.me,
+            sex: 0,
+            class: self.who.class,
+            index: self.who.index,
+        })
+    }
+
+    /// What it has on `part`.
+    fn on(&self, part: u32) -> Option<u32> {
+        let mut bag = self.view.me.bag.iter();
+        bag.find(|b| b.part == Some(part)).map(|b| b.item)
+    }
+
+    /// The best weapon of the shops for its first job that is held like this, below level 60. It has this one now, and nothing
+    /// else for its hands.
+    fn holds(&mut self, handed: u32) -> u32 {
+        let data = self.data();
+        let kind = classes::weapon(self.who.class, self.who.index);
+        let job = classes::first_job(self.who.class);
+        let all = data.items.values().filter(|p| {
+            p.item_kind3 == kind
+                && p.handed == handed
+                && p.item_job == job
+                && p.shop_able == 1
+                && p.limit_level1 < 60
+        });
+        let best = all.max_by_key(|p| (score(p), p.id)).unwrap().id;
+        let hands = [PARTS_RWEAPON, PARTS_LWEAPON, PARTS_SHIELD].map(Some);
+        self.view.me.bag.retain(|b| !hands.contains(&b.part));
+        self.carry(best, 1);
+        let new = self.view.me.bag.last_mut().unwrap();
+        (new.worn, new.part) = (true, Some(PARTS_RWEAPON));
+        best
+    }
+
     /// It comes back after a logout: with a new brain and nothing pending.
     fn relog(&mut self) {
         self.brain = Hunter::new(Arc::clone(&self.shared), &self.who, CharacterId(1));
@@ -154,7 +207,10 @@ impl Stage {
         let of_job = |a: &&Action| {
             matches!(
                 a,
-                Action::ChangeJob { .. } | Action::Give { .. } | Action::Equip { .. }
+                Action::ChangeJob { .. }
+                    | Action::Give { .. }
+                    | Action::Equip { .. }
+                    | Action::TakeOff { .. }
             )
         };
         let found = asked.iter().find(of_job).copied();
@@ -202,6 +258,11 @@ impl Stage {
     fn does(&mut self, action: Action) {
         let data = self.data();
         match action {
+            Action::ChangeJob { job } if self.view.me.level >= 60 => {
+                assert_eq!(job, classes::second_job(self.who.class));
+                assert_eq!(self.view.me.job, classes::first_job(self.who.class));
+                self.view.me.job = job;
+            }
             Action::ChangeJob { job } => {
                 let (rules, class) = (&self.shared.rules, self.who.class);
                 let new = me(&data, rules, class, self.who.index.0, 15);
@@ -214,23 +275,48 @@ impl Stage {
                 self.carry(item, count);
             }
             Action::Equip { storage_id, part } => {
-                let bag = &mut self.view.me.bag;
-                let new = bag.iter().find(|b| b.storage_id == storage_id).unwrap();
-                let p = prop(&data, new.item);
-                assert_eq!(p.parts, part);
-                for b in bag.iter_mut() {
-                    let two = p.handed == 2 && b.part == Some(PARTS_SHIELD);
-                    if b.part == Some(part) || two {
+                let me = &self.view.me;
+                let new = me.bag.iter().find(|b| b.storage_id == storage_id);
+                let p = prop(&data, new.unwrap().item);
+                // as the server does it
+                assert_eq!(goes_to(&data, me, p.id), Some(part), "{}", p.name);
+                let mut worn = Worn::empty();
+                for b in me.bag.iter().filter(|b| b.worn) {
+                    worn.parts[b.part.unwrap() as usize] = data.item(b.item);
+                }
+                let gone = displaced_parts(p, part, &worn);
+                for b in &mut self.view.me.bag {
+                    if b.part.is_some_and(|p| gone.contains(&p)) {
                         (b.worn, b.part) = (false, None);
                     }
+                    if b.storage_id == storage_id {
+                        (b.worn, b.part) = (true, Some(part));
+                    }
                 }
-                let new = bag.iter_mut().find(|b| b.storage_id == storage_id);
-                let new = new.unwrap();
-                (new.worn, new.part) = (true, Some(part));
+                self.has_room();
+            }
+            Action::TakeOff { storage_id } => {
+                let bag = &mut self.view.me.bag;
+                let old = bag.iter_mut().find(|b| b.storage_id == storage_id);
+                let old = old.unwrap();
+                let part = old.part.take();
+                old.worn = false;
+                // the left hand's weapon moves over
+                for b in bag.iter_mut() {
+                    if part == Some(PARTS_RWEAPON) && b.part == Some(PARTS_LWEAPON) {
+                        b.part = part;
+                    }
+                }
+                self.has_room();
             }
             _ => panic!("{action:?}"),
         }
         self.ends(action, End::Done);
+    }
+
+    fn has_room(&self) {
+        let full = self.view.me.bag.iter().filter(|b| !b.worn).count();
+        assert!(full <= 42, "{full} in a bag of 42");
     }
 
     /// Answers whatever it asks for, until it has nothing more to do.
@@ -511,6 +597,152 @@ fn a_stick_in_hand_is_left_there() {
     }
 }
 
+// ---- the second job ----
+
+/// Both sorts of Mercenaries.
+fn mercenaries(class: Class) -> [u32; 2] {
+    [IK3_SWD, IK3_AXE].map(|kind| {
+        let mut all = 0..100;
+        all.find(|i| classes::weapon(class, BotIndex(*i)) == kind)
+            .unwrap()
+    })
+}
+
+#[test]
+fn at_60_it_gets_its_second_job_and_goes_on_with_its_weapon() {
+    let Some(server) = start() else { return };
+    for (i, class) in everybody() {
+        if matches!(class, Class::Blade | Class::Knight) {
+            continue;
+        }
+        let mut s = Stage::grown(&server, i, class);
+        s.view.me.level = 59;
+        assert_eq!(s.within(3 * SECOND), None, "{class:?}: too early");
+        s.view.me.level = 60;
+        // it needs nothing new, so no room for it
+        assert_eq!(s.new_weapon(), None);
+        s.fill(0);
+        let bag = s.view.me.bag.clone();
+        let job = classes::second_job(class);
+        assert_eq!(s.all(), [Action::ChangeJob { job }], "{class:?}");
+        assert_eq!(s.view.me.bag, bag);
+        assert_eq!(s.within(200 * SECOND), None);
+    }
+}
+
+#[test]
+fn a_blade_gets_two_weapons_and_a_knight_one_for_both_hands() {
+    let Some(server) = start() else { return };
+    for (class, handed) in [(Class::Blade, HD_ONE), (Class::Knight, HD_TWO)] {
+        for (index, kind) in mercenaries(class).into_iter().zip([IK3_SWD, IK3_AXE]) {
+            // whatever it held before
+            for before in [HD_ONE, HD_TWO] {
+                let mut s = Stage::grown(&server, index, class);
+                let old = s.holds(before);
+                let new = s.new_weapon().unwrap();
+                let data = s.data();
+                let p = prop(&data, new);
+                assert_eq!((p.item_kind3, p.handed), (kind, handed), "{}", p.name);
+                assert!(p.limit_level1 <= 60 && score(p) > 0, "{}", p.name);
+                s.fill(MOST);
+                let done = s.all();
+                let job = classes::second_job(class);
+                assert_eq!(done[0], Action::ChangeJob { job });
+                let left = (class == Class::Blade).then_some(new);
+                let hands = [PARTS_RWEAPON, PARTS_LWEAPON, PARTS_SHIELD].map(|p| s.on(p));
+                assert_eq!(hands, [Some(new), left, None], "{class:?}: {done:?}");
+                let count = if left.is_some() { 2 } else { 1 };
+                assert_eq!(s.given, vec![new; count], "{class:?} with {old}");
+                assert_eq!(s.within(200 * SECOND), None);
+            }
+        }
+    }
+}
+
+/// Also between its two weapons, one of them in the bag.
+#[test]
+fn a_second_job_that_a_logout_cut_short_goes_on() {
+    let Some(server) = start() else { return };
+    for class in [Class::Blade, Class::Knight] {
+        for before in [HD_ONE, HD_TWO] {
+            let stage = || {
+                let mut s = Stage::grown(&server, 0, class);
+                s.holds(before);
+                s
+            };
+            let steps = stage().all().len();
+            assert!(steps >= 3, "{class:?}: {steps}");
+            for cut in 1..steps {
+                let mut s = stage();
+                for _ in 0..cut {
+                    let a = s.next();
+                    s.does(a);
+                }
+                s.relog();
+                s.all();
+                let new = s.new_weapon();
+                assert_eq!(s.on(PARTS_RWEAPON), new, "{class:?} after {cut}");
+                let left = new.filter(|_| class == Class::Blade);
+                assert_eq!(s.on(PARTS_LWEAPON), left, "{class:?} after {cut}");
+                assert_eq!(s.given.len(), 1 + usize::from(left.is_some()));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_second_job_waits_for_room_and_a_no_is_no_loop() {
+    let Some(server) = start() else { return };
+    let mut s = Stage::grown(&server, 0, Class::Knight);
+    s.holds(HD_ONE);
+    s.fill(MOST - 1);
+    assert_eq!(s.within(100 * SECOND), None, "no room for its weapon");
+    assert_ne!(s.brain.doing(), "jobs", "it does not wait for room");
+    s.fill(MOST);
+    // a no to anything: it hunts, and asks again after a minute
+    while let Some(a) = s.within(2 * SECOND) {
+        s.ends(a, End::Refused);
+        s.look();
+        assert_eq!(s.brain.doing(), "hunt", "{a:?}");
+        // (`gear` tries to put it on meanwhile)
+        let soon = s.within(3);
+        assert_eq!(soon, None, "{a:?}");
+        s.relog();
+        assert_eq!(s.next(), a, "after a new login");
+        s.does(a);
+    }
+    assert_eq!(s.on(PARTS_RWEAPON), s.new_weapon());
+}
+
+/// Weapons as good as the new ones, bought before: it is given only what is missing.
+#[test]
+fn good_weapons_are_kept_for_the_second_job() {
+    let Some(server) = start() else { return };
+    for has in [1, 2] {
+        let mut s = Stage::grown(&server, 0, Class::Blade);
+        s.holds(HD_ONE);
+        let new = s.new_weapon().unwrap();
+        for _ in 0..has {
+            s.carry(new, 1);
+        }
+        s.all();
+        assert_eq!(s.given.len(), 2 - has);
+        assert_eq!(
+            [PARTS_RWEAPON, PARTS_LWEAPON].map(|p| s.on(p)),
+            [Some(new); 2]
+        );
+    }
+    // and from 70 on its weapons come with its set
+    let mut s = Stage::grown(&server, 0, Class::Blade);
+    s.view.me.job = classes::second_job(Class::Blade);
+    s.view.me.level = 70;
+    for _ in 0..5 * SECOND {
+        let asked = s.look();
+        assert!(!matches!(asked, Some(Action::Give { .. })), "{asked:?}");
+        assert_ne!(s.brain.doing(), "jobs");
+    }
+}
+
 // ---- on the server ----
 
 /// What a bot wears on `part`.
@@ -661,4 +893,122 @@ fn a_vagrant_becomes_a_magician() {
 #[test]
 fn a_vagrant_becomes_an_assist() {
     changes_and_kills(3, Class::Billposter);
+}
+
+/// A Mercenary of level 59 in its gear, hunting. It gets EXP until it is 60, and no more helps. By itself it changes and arms
+/// itself; then EXP takes it past 60, and it lands a hit with its new weapon. (It is healed all the time: how it fights is
+/// tested elsewhere.)
+fn grows_past_60(class: Class) {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let derived = server.handle().derived();
+    let maps = Maps::new(derived.collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    let mut near = grounds.list().iter().filter(|g| g.level.abs_diff(58) <= 1);
+    let at = near.next().expect("a ground").entry;
+    let shared = Shared::new(Arc::clone(&data), maps, grounds);
+    let shared = Arc::new(shared.with_motions(derived.motions.clone()));
+    let mut a = Actor::spawn(&server, "Grower").unwrap_or_else(|e| panic!("{e}"));
+    a.leave().unwrap_or_else(|e| panic!("{e}"));
+    let parts = Parts::of(&server, derived.bounds.clone()).with_motions(derived.motions.clone());
+    let mut body = Body::join(parts, a.account, a.character);
+    settle(&server, &mut body);
+    let (first, second) = (classes::first_job(class), classes::second_job(class));
+    let name = classes::job_name(first);
+    line(&server, &mut body, &format!("/lv {name} 59"));
+    for g in &Start::of(&data, BotIndex(0), class, 0, 59).gear {
+        line(&server, &mut body, &format!("/ci {} {}", g.item, g.count));
+        let me = &body.view().unwrap().me;
+        let new = me.bag.iter().find(|b| b.item == g.item && !b.worn).unwrap();
+        let part = goes_to(&data, me, g.item).unwrap();
+        let storage_id = new.storage_id;
+        body.act(&Actions::one(Action::Equip { storage_id, part }));
+        for _ in 0..20 {
+            server.step(1).unwrap();
+            body.step();
+        }
+        body.act(&Actions::none());
+    }
+    let there = format!("/teleport {} {} {}", at.world.0, at.x, at.z);
+    line(&server, &mut body, &there);
+    let mut brain = Hunter::new(shared, &who(0, class, "Grower".to_owned()), a.character);
+    let weapon = {
+        let me = &body.view().unwrap().me;
+        let rules = flyff_rules::data::RulesData::from_game_data(&data);
+        jobs::new_weapon(&Who {
+            data: &data,
+            rules: &rules,
+            me,
+            sex: 0,
+            class,
+            index: BotIndex(0),
+        })
+        .unwrap()
+    };
+    let left = (class == Class::Blade).then_some(weapon);
+    let armed = |me: &Me| {
+        let hand = |part| on(&data, me, part).map(|p| p.id);
+        hand(PARTS_RWEAPON) == Some(weapon)
+            && hand(PARTS_LWEAPON) == left
+            && hand(PARTS_SHIELD).is_none()
+    };
+    // its stats when it changed, and hits with the new weapon
+    let (mut before, mut hits) = (None, 0);
+    for tick in 0..300 * SECOND {
+        // more EXP than any level needs; after the change only once it is armed, as from 70 on it would have a set
+        let me = &body.view().unwrap().me;
+        let exp = me.job == first || armed(me);
+        if exp && tick % 30 == 15 {
+            body.run_line("/giveexp 1000000000000");
+        } else if tick % 30 == 0 {
+            body.run_line("/heal");
+        }
+        server.step(1).unwrap();
+        assert_eq!(body.step(), BodyStage::InWorld);
+        let _ = body.take_line_ends();
+        let view = body.view().unwrap();
+        let me = &view.me;
+        if me.job == first {
+            assert!(me.level <= 60, "a first job of level {}", me.level);
+            before = Some((me.level, me.stats));
+        } else {
+            assert_eq!(me.job, second);
+        }
+        for e in &view.ended {
+            let hit = matches!(e.action, Action::Attack { .. })
+                || matches!(e.action, Action::CastSkill { target, .. } if target != me.id);
+            hits += u32::from(hit && e.end == End::Done && armed(me));
+        }
+        if hits > 0 && me.level > 60 && me.job == second {
+            let (level, stats) = before.expect("it had its first job");
+            assert_eq!(level, 60, "{class:?} changed at another level");
+            let now = [me.stats.str, me.stats.sta, me.stats.dex, me.stats.int];
+            let then = [stats.str, stats.sta, stats.dex, stats.int];
+            assert!(
+                now.iter().zip(then).all(|(n, t)| *n >= t),
+                "{then:?} {now:?}"
+            );
+            let given = me.bag.iter().filter(|b| b.item == weapon).count();
+            assert_eq!(given, 1 + usize::from(left.is_some()));
+            eprintln!("{class:?}: {tick} ticks, level {}", me.level);
+            return;
+        }
+        let actions = brain.step(view);
+        body.act(&actions);
+    }
+    panic!(
+        "{class:?}: {hits} hits, {:?}, {:?}",
+        body.view().unwrap().me,
+        brain.tally()
+    );
+}
+
+#[test]
+fn a_mercenary_becomes_a_blade_and_grows_past_60() {
+    grows_past_60(Class::Blade);
+}
+
+#[test]
+fn a_mercenary_becomes_a_knight_and_grows_past_60() {
+    grows_past_60(Class::Knight);
 }

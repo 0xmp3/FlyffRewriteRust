@@ -634,8 +634,8 @@ pub enum Action {
         level: u32,
     },
     /// The server changes the bot's job, as the job NPC does (its `/npcjob` line): from a Vagrant of level 15 or more to a
-    /// first job, with stats and skills to be spent anew. Has it that job already: [`End::Done`] at once. Beside others:
-    /// replaces nothing.
+    /// first job, with stats and skills to be spent anew; or from a first job of level 60 to one of its second jobs, where stats
+    /// and skills stay and new skill points come. Has it that job already: [`End::Done`] at once. Beside others: replaces nothing.
     ChangeJob {
         /// The job (`JOB_*`), as in [`Me::job`].
         job: u32,

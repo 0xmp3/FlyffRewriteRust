@@ -1,4 +1,4 @@
-//! Behaviour: change the job at level 15, and get the first weapon of the class (#183).
+//! Behaviour: change the job at level 15 and at 60, and get the first weapon for it (#183, #221).
 //!
 //! The server does both for the bot: it changes the job as the NPC does ([`Action::ChangeJob`]), and gives what the class
 //! fights with ([`Action::Give`]), which the bot then puts on. The new stat and skill points are spent by [`super::points`]
@@ -10,22 +10,30 @@
 //! **Nothing is remembered.** What is missing is read from the bag at every look, so a bot that left the world between its new
 //! job and its weapon goes on there at its next login.
 //!
+//! **The second job** ([`second`]) comes at level 60, where a first job earns no more EXP. Stats stay, and most go on with the weapon
+//! they have. A Blade needs one in each hand now and a Knight one for both, so these two are given what a shop would sell them
+//! at 60 ([`new_weapon`]): two for the Blade, unless it has some that are as good. From then on [`super::gear`] sees to it, and
+//! from level 70 on to all of it. It is not done on a trip to town, where a weapon that is not on yet would be sold.
+//!
 //! **Room.** Nobody changes its job without room in the bag for all of that: a mage with a sword would be worse off than the
-//! Vagrant it was. So that there is room, a Vagrant leaves the last slots free ([`keeps_room`]).
+//! Vagrant it was. So that there is room, a Vagrant leaves the last slots free ([`keeps_room`]). A bot of 60 does not: it goes to
+//! town when its bag is full, and has room after that.
 
+use super::gear::{self, Slot, Step, Who};
 use super::{Behaviour, Mind, SECOND};
-use crate::roster::classes::{self, FIRST_JOB_LEVEL};
+use crate::roster::classes::{self, Beside, FIRST_JOB_LEVEL, SECOND_JOB_LEVEL};
 use crate::roster::levels::Start;
 use crate::types::{Action, Actions, BagItem, BotIndex, Class, Me, View};
 use flyff_common::defs::itemkind::{IK3_ARROW, IK3_SHIELD};
 use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_common::defs::neuz::PARTS_RWEAPON;
+use flyff_common::defs::neuz::{PARTS_LWEAPON, PARTS_RWEAPON};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
 use flyff_game::item::inventory::BAG_SLOTS_42;
 use flyff_rules::consts::NULL_ID;
 
-/// The most things any class gets: a Billposter's knuckles, shield and stick.
+/// The most things any class gets: a Billposter's knuckles, shield and stick. As many slots do for a second job: a Knight's
+/// weapon, and the two things that come off for it.
 pub const MOST: usize = 3;
 /// What did not work is tried again after this. It hunts meanwhile.
 const AGAIN: u64 = 60 * SECOND;
@@ -35,6 +43,8 @@ const AGAIN: u64 = 60 * SECOND;
 pub struct Jobs {
     /// What its class fights with, looked up once.
     arms: Option<Vec<Arm>>,
+    /// The weapon that its second job brings, looked up once ([`new_weapon`]).
+    new_weapon: Option<Option<u32>>,
     /// What it asked for last.
     asked: Option<Action>,
     /// Nothing more before this tick.
@@ -145,6 +155,66 @@ fn next(data: &GameData, me: &Me, class: Class, arms: &[Arm]) -> Option<Action> 
     })
 }
 
+/// The weapon (`ItemProp` id) that the server gives a bot of `class` and `sex` (0 male, 1 female) for its second job: the best of
+/// the shops at level 60 for the way it fights from now on. `None`: it goes on with what it has.
+pub fn new_weapon(who: &Who<'_>) -> Option<u32> {
+    let arms = classes::second_arms(who.class, who.index);
+    let other_hold = arms.beside == Beside::Weapon
+        || arms.beside == Beside::Nothing && classes::has_shield(who.class);
+    if !other_hold {
+        return None;
+    }
+    let me = Me {
+        level: SECOND_JOB_LEVEL,
+        job: classes::second_job(who.class),
+        bag: Vec::new(),
+        ..who.me.clone()
+    };
+    let all = who.data.items.values().filter(|p| p.shop_able == 1);
+    let stock: Vec<u32> = all.map(|p| p.id).collect();
+    let grown = Who { me: &me, ..*who };
+    grown.better(Slot::Weapon, &stock, |_| true).map(|p| p.id)
+}
+
+/// What a bot of level 60 or more has to ask for next: the second job, then its `new` weapon, one for each hand that wants one.
+/// `None`: nothing, or there is no room for it.
+///
+/// What it has is put on before the next one is asked for. So no two gifts follow each other, and an equal one is always a
+/// new wish.
+fn second(who: &Who<'_>, new: Option<u32>) -> Option<Action> {
+    let (me, job) = (who.me, classes::second_job(who.class));
+    if me.job != job {
+        let room = new.is_none() || free(me) >= MOST;
+        return room.then_some(Action::ChangeJob { job });
+    }
+    let new = who.data.item(new?)?;
+    let good =
+        |p: &ItemProp| who.wears(p) == Some(Slot::Weapon) && gear::score(p) >= gear::score(new);
+    let all = who.items().filter(|(_, p)| good(p));
+    let (on, off): (Vec<_>, Vec<_>) = all.partition(|(b, _)| b.worn);
+    let hands = if who.wants(Slot::Second) { 2 } else { 1 };
+    // from here on it is the business of `gear`
+    if on.len() >= hands {
+        return None;
+    }
+    let of_hands = |part: Option<u32>| matches!(part, Some(PARTS_RWEAPON | PARTS_LWEAPON));
+    match who.next_step(&[]) {
+        Some(Step::On(b, part)) if of_hands(Some(part)) => {
+            let storage_id = b.storage_id;
+            return Some(Action::Equip { storage_id, part });
+        }
+        Some(Step::Off(b)) if of_hands(b.part) => {
+            let storage_id = b.storage_id;
+            return Some(Action::TakeOff { storage_id });
+        }
+        _ => {}
+    }
+    (on.len() + off.len() < hands && free(me) > 0).then_some(Action::Give {
+        item: new.id,
+        count: 1,
+    })
+}
+
 /// What has to be over before it asks for something: points on their way would be spent twice, and gifts and changes of gear
 /// come one by one.
 fn busy(a: &Action) -> bool {
@@ -154,7 +224,9 @@ fn busy(a: &Action) -> bool {
             | Action::RaiseSkill { .. }
             | Action::ChangeJob { .. }
             | Action::Give { .. }
+            | Action::GiveFinished { .. }
             | Action::Equip { .. }
+            | Action::TakeOff { .. }
     )
 }
 
@@ -165,14 +237,29 @@ impl Behaviour for Jobs {
 
     fn step(&mut self, view: &View, mind: &mut Mind) -> Option<Actions> {
         let (me, now) = (&view.me, view.tick);
-        // a bot of another job is none of its business: a second job, one day
-        let own = me.job == JOB_VAGRANT || me.job == classes::first_job(mind.class);
-        if me.level < FIRST_JOB_LEVEL || !own {
+        if me.level < FIRST_JOB_LEVEL {
             return None;
         }
-        let (data, index, class) = (&*mind.shared.data, mind.index, mind.class);
-        let arms = self.arms.get_or_insert_with(|| arms(data, index, class));
-        let Some(next) = next(data, me, class, arms) else {
+        let shared = std::sync::Arc::clone(&mind.shared);
+        let (data, index, class) = (&*shared.data, mind.index, mind.class);
+        let (first_job, second_job) = (classes::first_job(class), classes::second_job(class));
+        let grows = me.job == first_job && me.level >= SECOND_JOB_LEVEL;
+        let next = if grows || me.job == second_job {
+            let who = Who::of(&shared, mind, view);
+            // (its set holds its weapons)
+            if mind.trip.is_some() || who.has_set() {
+                return None;
+            }
+            let new = *self.new_weapon.get_or_insert_with(|| new_weapon(&who));
+            second(&who, new)
+        } else if me.job == JOB_VAGRANT || me.job == first_job {
+            let arms = self.arms.get_or_insert_with(|| arms(data, index, class));
+            next(data, me, class, arms)
+        } else {
+            // a bot of another job is none of its business
+            return None;
+        };
+        let Some(next) = next else {
             self.asked = None;
             return None;
         };
@@ -190,7 +277,7 @@ impl Behaviour for Jobs {
         if view.pending.iter().any(busy) {
             return Some(Actions::none());
         }
-        tracing::debug!(target: "ours::bots", bot = index.0, action = ?next, "first job");
+        tracing::debug!(target: "ours::bots", bot = index.0, action = ?next, "new job");
         self.asked = Some(next);
         Some(Actions::one(next))
     }
