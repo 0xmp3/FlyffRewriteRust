@@ -13,13 +13,14 @@
 //! itself, and when a cast is over ([`CastClock`]).
 
 use crate::types::{
-    BagItem, Buff, BuffKind, Gauge, GroundItem, Me, Monster, Npc, Place, Player, Skill, Stats,
-    View as BotView,
+    BagItem, Buff, BuffKind, Finish, Gauge, GroundItem, Me, Monster, Npc, Place, Player, Skill,
+    Stats, View as BotView,
 };
 use flyff_common::defs::attribute::KT_MAGIC;
 use flyff_common::defs::attribute::{
     CHS_STUN, DST_CHRSTATE, DST_FP, DST_GOLD, DST_HP, DST_MP, DST_SPEED,
 };
+use flyff_common::defs::itemkind::IK2_TEXT;
 use flyff_common::defs::neuz::{
     AII_EGG, AII_HUMAN, AII_MONSTER, AII_MOVER, AII_NONE, AII_PET, PARTS_LWEAPON, PARTS_RWEAPON,
 };
@@ -71,6 +72,15 @@ const BUFF_ITEM2: u32 = 3;
 const UI_NUM: i32 = 0;
 /// The same when the item has a cooldown, which begins with it: every meal is told so.
 const UI_COOLTIME: i32 = 8;
+/// The same for what a [`Finish`] tells: the upgrade, the element's level, the element, the number of sockets, and the card in
+/// one of them (`socket | card << 16`).
+const UI_AO: i32 = 3;
+const UI_RAO: i32 = 4;
+const UI_IR: i32 = 5;
+const UI_PIERCING_SIZE: i32 = 6;
+const UI_PIERCING: i32 = 7;
+/// The server keeps no more sockets than this, whatever it is told.
+const MAX_SOCKETS: usize = 10;
 
 /// Ticks a player takes to get up: its animation (`MTI_GETUP`) is 19 long for a man and 23 for a woman, and the server
 /// tells only its start.
@@ -420,6 +430,8 @@ pub(super) struct Eyes {
     npcs: BTreeMap<u32, Npc>,
     items: BTreeMap<u32, GroundItem>,
     bag: BTreeMap<u32, BagItem>,
+    /// The sockets of those items of the bag that have any: which card is in each, 0 for none.
+    sockets: BTreeMap<u32, Vec<u32>>,
     /// The 45 skill slots as the server has them; `NULL_ID`: an empty one. Requests name the slot.
     slots: Vec<Skill>,
     /// On its way up from its seat, standing at this tick.
@@ -459,6 +471,10 @@ impl Eyes {
         let (public, own) = (spawn.player.as_ref()?, spawn.self_.as_ref()?);
         let pos = vec3(obj.pos?);
         let gauge = |now| Gauge { now, max: now };
+        let bag = bag_of(&data, own.inventory.as_ref());
+        let items = own.inventory.iter().flat_map(|c| &c.items);
+        let sockets = items.map(|i| (i.obj_id, sockets_of(i).to_vec()));
+        let sockets = sockets.filter(|(_, s)| !s.is_empty()).collect();
         let mut eyes = Self {
             data,
             bounds,
@@ -471,7 +487,8 @@ impl Eyes {
             motions,
             model: obj.index,
             items: BTreeMap::new(),
-            bag: bag_of(own.inventory.as_ref()),
+            bag,
+            sockets,
             radius: player_radius(obj.scale_x100),
             fix: Fix { tick, pos },
             moved_at: tick,
@@ -795,10 +812,13 @@ impl Eyes {
                         }
                         _ => {
                             self.bag.remove(&u.obj_id);
+                            self.sockets.remove(&u.obj_id);
                         }
                     }
-                    self.show_bag();
+                } else {
+                    self.finished(&u);
                 }
+                self.show_bag();
                 self.notes.push(Note::Used(u.obj_id));
             }
             Msg::DoEquipNtf(d) if mine => {
@@ -1052,6 +1072,31 @@ impl Eyes {
         }
     }
 
+    /// The upgrade, the element or a socket of an item of the bag changed.
+    fn finished(&mut self, u: &pb::UpdateItem) {
+        let Some(b) = self.bag.get_mut(&u.obj_id) else {
+            return;
+        };
+        let f = &mut b.finish;
+        let n = u8::try_from(u.value).unwrap_or(0);
+        match u.param {
+            UI_AO => f.upgrade = n,
+            UI_RAO => f.element_level = n,
+            UI_IR if !is_text(&self.data, b.item) => f.element = n,
+            UI_PIERCING_SIZE | UI_PIERCING => {
+                let all = self.sockets.entry(u.obj_id).or_default();
+                let (low, high) = (u.value & 0xFFFF, u.value >> 16);
+                if u.param == UI_PIERCING_SIZE {
+                    all.resize((u.value as usize).min(MAX_SOCKETS), 0);
+                } else if let Some(card) = all.get_mut(low as usize) {
+                    *card = high;
+                }
+                f.cards = cards(all);
+            }
+            _ => {}
+        }
+    }
+
     fn show_skills(&mut self) {
         let known = self.slots.iter().filter(|s| s.skill != NULL_ID);
         self.view.me.skills = known.copied().collect();
@@ -1061,6 +1106,7 @@ impl Eyes {
     fn create_item(&mut self, c: &pb::CreateItem) {
         let Some(it) = &c.item else { return };
         let mut got = 0;
+        let (finish, sockets) = (finish_of(&self.data, it), sockets_of(it));
         for (i, &id) in c.obj_ids.iter().enumerate() {
             let n = c.nums.get(i).copied().unwrap_or(1).max(1);
             let old = self.bag.get(&id).filter(|b| b.item == it.item_id);
@@ -1074,8 +1120,15 @@ impl Eyes {
                     count: count(n),
                     worn,
                     part,
+                    finish,
                 },
             );
+            // (the number may have been another item's)
+            if sockets.is_empty() {
+                self.sockets.remove(&id);
+            } else {
+                self.sockets.insert(id, sockets.to_vec());
+            }
         }
         self.notes.push(Note::Got(it.item_id, got));
         self.show_bag();
@@ -1342,8 +1395,40 @@ pub(super) fn worn_on<'a>(data: &'a GameData, me: &Me, part: u32) -> Option<&'a 
     data.item(on.item)
 }
 
+/// The cards in the sockets of an item. A pet has something else there.
+fn sockets_of(it: &pb::ItemElem) -> &[u32] {
+    match &it.piercing {
+        Some(p) if p.vis_expire_at.is_empty() => &p.card_item_ids,
+        _ => &[],
+    }
+}
+
+fn cards(sockets: &[u32]) -> u8 {
+    u8::try_from(sockets.iter().filter(|c| **c != 0).count()).unwrap_or(u8::MAX)
+}
+
+/// `item` is something to read: where others have their element it tells that its quest has begun.
+fn is_text(data: &GameData, item: u32) -> bool {
+    data.item(item).is_some_and(|p| p.item_kind2 == IK2_TEXT)
+}
+
+fn finish_of(data: &GameData, it: &pb::ItemElem) -> Finish {
+    let small = |n: i32| u8::try_from(n).unwrap_or(0);
+    let element = u8::try_from(it.item_resist).unwrap_or(0);
+    Finish {
+        upgrade: small(it.ability_option),
+        element: if is_text(data, it.item_id) {
+            0
+        } else {
+            element
+        },
+        element_level: small(it.resist_ability_option),
+        cards: cards(sockets_of(it)),
+    }
+}
+
 /// The bag of a spawn: the last [`MAX_HUMAN_PARTS`] slots are what is worn.
-fn bag_of(inv: Option<&pb::ItemContainer>) -> BTreeMap<u32, BagItem> {
+fn bag_of(data: &GameData, inv: Option<&pb::ItemContainer>) -> BTreeMap<u32, BagItem> {
     let Some(inv) = inv else {
         return BTreeMap::new();
     };
@@ -1362,6 +1447,7 @@ fn bag_of(inv: Option<&pb::ItemContainer>) -> BTreeMap<u32, BagItem> {
                 count: count(it.num.max(1)),
                 worn: part.is_some(),
                 part: part.and_then(|p| u32::try_from(p).ok()),
+                finish: finish_of(data, it),
             };
             (it.obj_id, b)
         })
@@ -1419,6 +1505,7 @@ mod tests {
                     count: 2,
                     worn: false,
                     part: None,
+                    finish: Finish::default(),
                 },
             );
             eyes.show_bag();
@@ -1438,6 +1525,126 @@ mod tests {
             assert_eq!(left(param, 1), [1], "param {param}");
             assert_eq!(left(param, 0), [0; 0], "param {param}");
         }
+    }
+
+    /// The upgrade, the element and the cards of an item, whichever message tells them; and wearing it changes nothing.
+    #[test]
+    fn an_item_keeps_its_finish() {
+        let elem = |obj_id, upgrade, cards: &[u32]| pb::ItemElem {
+            obj_id,
+            item_id: 50 + obj_id,
+            num: 1,
+            ability_option: upgrade,
+            item_resist: 2,
+            resist_ability_option: 5,
+            piercing: (!cards.is_empty()).then(|| pb::Piercing {
+                card_item_ids: cards.to_vec(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let finish = |upgrade, element, element_level, cards| Finish {
+            upgrade,
+            element,
+            element_level,
+            cards,
+        };
+        let inventory = pb::ItemContainer {
+            index: vec![1, 2],
+            items: vec![elem(1, 7, &[90, 0, 91, 0]), elem(2, 0, &[])],
+            ..Default::default()
+        };
+        let own = pb::PlayerSelf {
+            inventory: Some(inventory),
+            ..Default::default()
+        };
+        let mut eyes = empty(
+            1,
+            pb::SpawnSelf {
+                self_: Some(own),
+                ..Default::default()
+            },
+        );
+        let now = |eyes: &Eyes, id| {
+            let mut bag = eyes.view.me.bag.iter();
+            bag.find(|b| b.storage_id == id).unwrap().finish
+        };
+        assert_eq!(now(&eyes, 1), finish(7, 2, 5, 2), "an empty socket counts");
+        assert_eq!(now(&eyes, 2), finish(0, 2, 5, 0));
+        // new in the bag
+        let new = pb::CreateItem {
+            item_type: 0,
+            item: Some(elem(0, 3, &[90])),
+            obj_ids: vec![4],
+            nums: vec![1],
+        };
+        eyes.fold(2, 7, Msg::CreateItem(Box::new(new)));
+        assert_eq!(now(&eyes, 4), finish(3, 2, 5, 1));
+        // changed: `socket | card << 16`
+        let mut told = |id, param, value| {
+            let told = pb::UpdateItem {
+                obj_id: id,
+                param,
+                value,
+                ..Default::default()
+            };
+            eyes.fold(3, 7, Msg::UpdateItem(told));
+            now(&eyes, id)
+        };
+        assert_eq!(told(1, UI_AO, 8), finish(8, 2, 5, 2));
+        assert_eq!(told(1, UI_IR, 4), finish(8, 4, 5, 2));
+        assert_eq!(told(1, UI_RAO, 6), finish(8, 4, 6, 2));
+        assert_eq!(told(1, UI_PIERCING, 1 | 92 << 16), finish(8, 4, 6, 3));
+        assert_eq!(told(1, UI_PIERCING, 0), finish(8, 4, 6, 2), "taken out");
+        // its last two sockets go, with one card in them
+        assert_eq!(told(1, UI_PIERCING_SIZE, 2), finish(8, 4, 6, 1));
+        assert_eq!(told(2, UI_PIERCING_SIZE, 1), finish(0, 2, 5, 0));
+        assert_eq!(told(2, UI_PIERCING, 90 << 16), finish(0, 2, 5, 1));
+        // nothing of all that: its endurance
+        assert_eq!(told(2, 1, 9), finish(0, 2, 5, 1));
+        // put on, taken off, and its count told
+        for equip in [true, false] {
+            let worn = pb::DoEquipNtf {
+                obj_id: 1,
+                equip,
+                part: 10,
+                ..Default::default()
+            };
+            eyes.fold(4, 7, Msg::DoEquipNtf(worn));
+            eyes.look(4, 16);
+            assert_eq!(now(&eyes, 1), finish(8, 4, 6, 1));
+        }
+        let count = pb::UpdateItem {
+            obj_id: 1,
+            param: UI_NUM,
+            value: 1,
+            ..Default::default()
+        };
+        eyes.fold(5, 7, Msg::UpdateItem(count));
+        assert_eq!(now(&eyes, 1), finish(8, 4, 6, 1));
+    }
+
+    /// Of a letter or a book the same number tells whether its quest has begun.
+    #[test]
+    fn what_can_be_read_has_no_element() {
+        let mut data = GameData::default();
+        let book = ItemProp {
+            id: 60,
+            item_kind2: IK2_TEXT,
+            ..Default::default()
+        };
+        let _ = data.items.insert(60, book);
+        let begun = pb::ItemElem {
+            item_id: 60,
+            item_resist: 1,
+            ..Default::default()
+        };
+        assert_eq!(finish_of(&data, &begun), Finish::default());
+        let other = pb::ItemElem {
+            item_id: 61,
+            ..begun
+        };
+        assert_eq!(finish_of(&data, &other).element, 1);
     }
 
     #[test]

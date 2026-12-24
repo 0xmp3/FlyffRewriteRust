@@ -13,9 +13,12 @@
 //! | 6 | [`points`] | spends stat points |
 //! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
 //! | 8 | [`gear`] | wears what is better than what it has on; is given what is far behind |
-//! | 9 | [`supplies`] | goes to town, to sell and to buy |
-//! | 10 | [`travel`] | goes to another continent when this one has no ground for it; is put on a ground it finds no way to |
-//! | 11 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
+//! | 9 | [`fashion`] | wears a costume (nothing yet) |
+//! | 10 | [`supplies`] | goes to town, to sell and to buy |
+//! | 11 | [`travel`] | goes to another continent when this one has no ground for it; is put on a ground it finds no way to |
+//! | 12 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
+//!
+//! [`kit`] is no behaviour: it says what a finished set is.
 //!
 //! So the new ones have their turn only when the bot is alive, rested and out of a fight, with its loot picked up. The
 //! job comes before the points, because a job change gives them back. What a skill does **in** a fight is [`fight`]'s.
@@ -26,10 +29,12 @@
 
 pub mod damage;
 pub mod death;
+pub mod fashion;
 pub mod fight;
 pub mod gear;
 pub mod hunt;
 pub mod jobs;
+pub mod kit;
 pub mod loot;
 pub mod points;
 pub mod rest;
@@ -38,8 +43,8 @@ pub mod supplies;
 pub mod travel;
 
 use crate::types::{
-    Action, Actions, BotIndex, Brain, Class, End, Ended, Identity, Monster, Personality, Place,
-    View,
+    Action, Actions, BotIndex, Brain, Class, End, Ended, Finery, Identity, Monster, Personality,
+    Place, View,
 };
 use crate::world::grounds::{Crowd, Grounds};
 use crate::world::path::{Maps, NoRoute};
@@ -105,6 +110,7 @@ pub struct Shared {
     pub motions: Option<Arc<MotionTable>>,
     /// What looks at the map have cost.
     pub spent: Spent,
+    finery: Mutex<Finery>,
     board: Mutex<Board>,
 }
 
@@ -140,8 +146,19 @@ impl Shared {
             shops: Shops::default(),
             motions: None,
             spent: Spent::default(),
+            finery: Mutex::default(),
             board: Mutex::default(),
         }
+    }
+
+    /// Whether the bots have costumes and upgraded sets, and how many of them. The defaults until the host has said.
+    pub fn finery(&self) -> Finery {
+        *self.finery.lock()
+    }
+
+    /// Changes that for all bots, from their next look on. The host does it before the first bot comes.
+    pub fn set_finery(&self, finery: Finery) {
+        *self.finery.lock() = finery;
     }
 
     /// With these shopkeepers.
@@ -706,6 +723,7 @@ impl Hunter {
                 Box::new(points::Points::new(who.personality)),
                 Box::<skills::Skills>::default(),
                 Box::<gear::Gear>::default(),
+                Box::<fashion::Fashion>::default(),
                 Box::<supplies::Supplies>::default(),
                 Box::<travel::Travel>::default(),
                 Box::<hunt::Hunt>::default(),
@@ -810,7 +828,7 @@ pub(crate) mod tests {
         let h = hunter(&Arc::new(shared()), 1);
         let names: Vec<_> = h.behaviours.iter().map(|b| b.name()).collect();
         let first = ["death", "rest", "fight", "loot", "jobs", "points"];
-        let then = ["skills", "gear", "supplies", "travel", "hunt"];
+        let then = ["skills", "gear", "fashion", "supplies", "travel", "hunt"];
         assert_eq!(names, [&first[..], &then].concat());
     }
 

@@ -120,6 +120,60 @@ impl Shares {
     }
 }
 
+/// How the bots are dressed up beyond plain gear: costumes, and sets that are upgraded. Percentages, 0 to 100.
+///
+/// Whether a bot is one of them is told by its fixed number for the question
+/// ([`luck`](crate::roster::classes::luck)): yes when that is **below** the percentage. So a chance that grows with the level
+/// never takes from a bot what it had.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Finery {
+    /// Some bots wear costumes.
+    pub costumes: bool,
+    /// How many of the bots below level 30.
+    pub costumes_low: u32,
+    /// How many at level 30 ...
+    pub costumes_from: u32,
+    /// ... rising evenly to this at level 69.
+    pub costumes_to: u32,
+    /// How many from level 70 on.
+    pub costumes_high: u32,
+    /// The sets of the grown bots are upgraded.
+    pub upgrades: bool,
+    /// How many of the level 120 bots have everything as high as it goes.
+    pub maxed: u32,
+}
+
+impl Default for Finery {
+    fn default() -> Self {
+        Self {
+            costumes: true,
+            costumes_low: 3,
+            costumes_from: 5,
+            costumes_to: 20,
+            costumes_high: 80,
+            upgrades: true,
+            maxed: 5,
+        }
+    }
+}
+
+impl Finery {
+    /// How many of a hundred bots of `level` wear a costume; 0 when there are none.
+    pub fn costume_chance(&self, level: u32) -> u32 {
+        const FROM: u32 = 30;
+        const TO: u32 = 69;
+        match level {
+            _ if !self.costumes => 0,
+            0..FROM => self.costumes_low,
+            FROM..=TO => {
+                (self.costumes_from * (TO - level) + self.costumes_to * (level - FROM))
+                    / (TO - FROM)
+            }
+            _ => self.costumes_high,
+        }
+    }
+}
+
 /// Who a bot is: the same for the same index at every start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
@@ -316,6 +370,22 @@ pub struct Buff {
     pub until: Option<u64>,
 }
 
+/// What was made of a piece of gear. All 0: it is as the shops sell it.
+///
+/// The same on an item in the bag ([`BagItem::finish`]) and in what is asked for ([`Action::GiveFinished`]), so the two can be
+/// compared.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Finish {
+    /// The upgrade, `+N`: weapons and armour up to 10, jewellery up to 20.
+    pub upgrade: u8,
+    /// The element (`SAI79`): 0 none, 1 fire, 2 water, 3 electricity, 4 wind, 5 earth.
+    pub element: u8,
+    /// The element's level, up to 20; 0 without an element.
+    pub element_level: u8,
+    /// How many cards are in it: a suit takes 4, a shield or a weapon 10. Empty sockets do not count.
+    pub cards: u8,
+}
+
 /// A stack in the bag, or a worn item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BagItem {
@@ -329,6 +399,8 @@ pub struct BagItem {
     pub worn: bool,
     /// The part of the body it is on (`PARTS_*` of `flyff_common::defs::neuz`); `None` when it is not worn.
     pub part: Option<u32>,
+    /// Its upgrade, element and cards.
+    pub finish: Finish,
 }
 
 /// A living monster.
@@ -394,10 +466,10 @@ pub struct GroundItem {
 /// - **One at a time** ([`Action::is_exclusive`]): `Walk`, `Follow`, `PickUp`, `Attack`, `Shoot`, `WandAttack`,
 ///   `CastSkill`, `SitDown`, `StandUp` and `Teleport`. A later one takes the place of the pending one, which ends as
 ///   [`End::Replaced`]. A swing, shot, cast or teleport that has begun may still land after that.
-/// - **Beside them:** `UseItem`, `Equip`, `SpendPoints`, `RaiseSkill`, `Buy`, `Sell`, `ChangeJob`, `Give`, `Revive` and
-///   `StopExp` replace nothing and are never replaced.
-/// - **In the way of each other:** what a cast that has begun does not allow (every fight action, sitting down or up, and
-///   `Equip`) waits until it is over. While the bot sits, a walk or a fight action is [`End::Refused`] at once.
+/// - **Beside them:** `UseItem`, `Equip`, `TakeOff`, `SpendPoints`, `RaiseSkill`, `Buy`, `Sell`, `ChangeJob`, `Give`,
+///   `GiveFinished`, `Revive` and `StopExp` replace nothing and are never replaced.
+/// - **In the way of each other:** what a cast that has begun does not allow (every fight action, sitting down or up, `Equip`
+///   and `TakeOff`) waits until it is over. While the bot sits, a walk or a fight action is [`End::Refused`] at once.
 /// - **Not possible:** an action that ends as [`End::Refused`] at once, without being sent, replaces nothing.
 /// - **Asked again:** an action equal to a pending one is not taken a second time. It is not sent, replaces nothing and
 ///   gets no end of its own; the pending one goes on.
@@ -472,16 +544,29 @@ pub enum Action {
     /// Put an item of the bag on. What it takes the place of goes into the bag, which needs a free slot for it. The server
     /// refuses it in the middle of a swing, so then the body asks again. Beside others: replaces nothing.
     ///
-    /// The server chooses the part from the item and from what is worn (a second sword goes into the left hand of a
-    /// Blade). `part` says which one the brain counts on: the item on any other one is [`End::Refused`].
+    /// The server chooses the part from the item and from what is worn; `body::act::goes_to` tells which one it will be. `part`
+    /// says which one the brain counts on: the item on any other one is [`End::Refused`].
+    ///
+    /// - **A second weapon** of a Blade goes into the left hand, also when that is full. So the right hand's is never replaced:
+    ///   [`Action::TakeOff`] it, the left one moves over by itself, and the new one goes to the left.
+    /// - **A ring or an earring** goes on the second part when only the first is full, else on the first. So the second one is
+    ///   replaced only after it was taken off.
+    /// - **A weapon for both hands** takes the place of what is in both hands and of the shield: a free slot for each.
     Equip {
         /// The [`BagItem::storage_id`]. On `part` already: [`End::Done`] at once, it is never taken off by this.
         storage_id: u32,
         /// The part (`PARTS_*`), as in [`BagItem::part`].
         part: u32,
     },
+    /// Take a worn item off, into a free slot of the bag. Without one: [`End::Refused`]. When the right hand's weapon goes, the
+    /// left hand's takes its place. In the middle of a swing the body asks again, as for `Equip`. Beside others: replaces
+    /// nothing.
+    TakeOff {
+        /// The [`BagItem::storage_id`]. Not worn: [`End::Done`] at once.
+        storage_id: u32,
+    },
     /// Buy from a shopkeeper near the bot, for penya. The body opens the shop's window for the first `Buy` or `Sell` and
-    /// closes it after the last. `Buy`, `Sell` and `Give` are done one after the other, in the order asked. Beside others:
+    /// closes it after the last. `Buy`, `Sell`, `Give` and `GiveFinished` are done one after the other, in the order asked. Beside others:
     /// replaces nothing, but a bot that walks away from the shopkeeper meanwhile gets [`End::Refused`]. While the window is
     /// open, the server ignores a `UseItem`.
     ///
@@ -534,6 +619,31 @@ pub enum Action {
         /// How many, at least 1.
         count: u32,
     },
+    /// The server gives the bot one stack of an item for nothing, finished: upgraded, with an element and with cards in it (the
+    /// admin console's grant). For gear, jewellery, costumes and anything that stacks. Beside others: replaces nothing; in
+    /// line with `Buy`, `Sell` and `Give`.
+    ///
+    /// **All or nothing.** [`End::Done`]: it was given and is in [`Me::bag`]. [`End::Refused`]: nothing was given. The bag is
+    /// full, there is no such item, or the server does not allow the item this finish or this count (more than a stack).
+    ///
+    /// **Never twice for one asking.** When no answer comes in time ([`End::TimedOut`]) it may have been given or not. Asked for
+    /// again, equal in everything, it is the same request to the server, which gives it only if it had not yet. Once it was
+    /// answered, asking again is a new one: so look into the bag first. Two equal rings are two askings, the second after the
+    /// first has ended.
+    ///
+    /// **Costumes** and other items that were paid for stay for good: the item gets no end, and wearing it starts none. It is
+    /// marked as paid for, as from a gift box. It is not bound, but one whose data says so binds when it is first worn.
+    /// Awakenings, blessings, the gems of an ultimate weapon, pets and items with an end are not possible with this.
+    GiveFinished {
+        /// What (`ItemProp` id).
+        item: u32,
+        /// How many, from 1 to a stack.
+        count: u32,
+        /// Its upgrade, element and cards.
+        finish: Finish,
+        /// The card (`ItemProp` id) in each of the [`Finish::cards`] sockets, all the same; 0 without cards.
+        card: u32,
+    },
     /// The server puts the bot at a place (its `/teleport` line), in another world too, on whole metres (rounded).
     /// [`End::Done`]: it is there. Replaces the pending exclusive action.
     Teleport(Place),
@@ -563,12 +673,14 @@ impl Action {
             | Self::PickUp { .. } => true,
             Self::UseItem { .. }
             | Self::Equip { .. }
+            | Self::TakeOff { .. }
             | Self::Buy { .. }
             | Self::Sell { .. }
             | Self::SpendPoints(_)
             | Self::RaiseSkill { .. }
             | Self::ChangeJob { .. }
             | Self::Give { .. }
+            | Self::GiveFinished { .. }
             | Self::Revive
             | Self::StopExp(_) => false,
         }
@@ -696,6 +808,20 @@ mod tests {
     }
 
     #[test]
+    fn costumes_are_rare_below_70() {
+        let mut f = Finery::default();
+        let levels = [1, 29, 30, 31, 43, 56, 68, 69, 70, 120];
+        let chances = levels.map(|l| f.costume_chance(l));
+        assert_eq!(chances, [3, 3, 5, 5, 10, 15, 19, 20, 80, 80]);
+        assert!((1..120).all(|l| f.costume_chance(l) <= f.costume_chance(l + 1)));
+        // a chance that falls is no trouble either
+        (f.costumes_from, f.costumes_to) = (100, 0);
+        assert_eq!([30, 69].map(|l| f.costume_chance(l)), [100, 0]);
+        f.costumes = false;
+        assert_eq!(levels.map(|l| f.costume_chance(l)), [0; 10]);
+    }
+
+    #[test]
     fn what_takes_the_place_of_what() {
         let target = ObjId(7);
         for a in [
@@ -723,6 +849,7 @@ mod tests {
                 storage_id,
                 part: 10,
             },
+            Action::TakeOff { storage_id },
             Action::Buy {
                 npc: target,
                 item: 5,
@@ -737,6 +864,12 @@ mod tests {
             Action::RaiseSkill { skill: 1, level: 2 },
             Action::ChangeJob { job: 1 },
             Action::Give { item: 5, count },
+            Action::GiveFinished {
+                item: 5,
+                count,
+                finish: Finish::default(),
+                card: 0,
+            },
             Action::Revive,
             Action::StopExp(true),
         ] {

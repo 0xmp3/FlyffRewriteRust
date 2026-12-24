@@ -184,6 +184,7 @@ impl Stage {
             count,
             worn: false,
             part: None,
+            finish: Default::default(),
         });
     }
 

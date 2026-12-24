@@ -25,6 +25,10 @@
 //! counts as being there, and there it comes in, wherever it left the world. Without a ground that has room it stays away until
 //! one has. A bot that has outgrown its ground, by hunting or by its time away, gets another one before it logs in. At every
 //! login ([`Arrival`]) it is told its EXP ceiling first, and then gets the EXP for its time away. Only then it has a brain.
+//!
+//! **A start that nobody can have** (`Cell::waits`). The server gives no first job a level above 60. A new bot whose start asks
+//! for that would log in, fail and come back for ever, so it stays away. It stays a bot that has never been in the game, and is
+//! dealt anew at every start of the server.
 
 pub mod config;
 pub mod gate;
@@ -35,10 +39,10 @@ use crate::body::{Body, Out, Parts, Stage};
 use crate::brain::{Shared, supplies};
 use crate::roster::accounts::Trouble;
 use crate::roster::bands::{self, Away, Home, Homes, Progress, Spot};
-use crate::roster::classes::{FIRST_JOB_LEVEL, job_name};
+use crate::roster::classes::{FIRST_JOB_LEVEL, job_name, job_top};
 use crate::roster::levels::{Piece, Start};
 use crate::roster::{self, Bot, NURSERY, Roster, Wanted, same_place};
-use crate::types::{Action, Actions, Area, Brain, Me, Place, View};
+use crate::types::{Action, Actions, Area, Brain, Finery, Me, Place, View};
 use config::Config;
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
@@ -179,6 +183,7 @@ impl BotHost {
             },
             status: Status::begin(home, config),
             band: config.level_band,
+            finery: config.finery,
             reset: config.reset,
             brains: brains.into(),
             alone,
@@ -356,6 +361,12 @@ impl Cell {
         }
     }
 
+    /// It is new, and the server would not give it the start it was dealt: that job never has such a level.
+    fn waits(&self) -> bool {
+        let start = &self.bot.start;
+        self.bot.new && start.level > job_top(start.job)
+    }
+
     /// Where the bot is by the time it logs in at tick `now`, and the EXP it gets for the time until then.
     fn grown(&self, away: &Away, now: u64) -> (Progress, i64) {
         let level = if self.bot.new {
@@ -368,7 +379,7 @@ impl Cell {
             // not looked at since the server's start
             None => (Progress { level, exp: 0 }, self.bot.job),
         };
-        let top = bands::job_top(job);
+        let top = job_top(job);
         let stop = self.ceiling.map_or(top, |c| c.min(top));
         let ticks = self.away.map_or(0, |since| now.saturating_sub(since));
         away.gain(at, ticks, Some(stop))
@@ -825,6 +836,8 @@ struct Director {
     status: Arc<Status>,
     /// Levels from a bot's home level to its ceiling; 0: no ceiling.
     band: u32,
+    /// Costumes and upgraded sets, for the brains.
+    finery: Finery,
     /// Remove all bot characters first, unless that was done already ([`Config::reset`]).
     reset: Option<bool>,
     brains: Brains,
@@ -1137,6 +1150,7 @@ impl Director {
             {
                 // nobody comes before there are homes
                 if let Some(shared) = shared() {
+                    shared.set_finery(self.finery);
                     lives = Some(Lives::deal(shared, roster, crew, now));
                     next_homes = now + HOMES_EVERY;
                 }
@@ -1204,6 +1218,13 @@ impl Director {
     /// was down does not count.
     fn begin(&self, roster: &mut Roster, crew: &Crew) {
         let now = self.now();
+        let waiting = crew.cells.iter().filter(|c| c.lock().waits()).count();
+        if waiting > 0 {
+            tracing::warn!(
+                target: TARGET,
+                "{waiting} playerbots stay away: they were dealt a start level above that of their job"
+            );
+        }
         for cell in &crew.cells {
             let mut cell = cell.lock();
             let bot = &cell.bot;
@@ -1263,6 +1284,7 @@ impl Director {
             let place = seen.map_or(cell.bot.place, |s| s.place);
             wishes.push(Wish {
                 open: !cell.homeless
+                    && !cell.waits()
                     && desk.gate.look(rules, place, players, now)
                     // one that waits after a failed login takes nobody's place meanwhile
                     && (rules.most == 0 || cell.player.is_some() || now >= desk.not_before),
@@ -1476,9 +1498,9 @@ impl Host for Quittable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{BagItem, Gauge, Stats};
+    use crate::types::{BagItem, Finish, Gauge, Stats};
     use flyff_common::ObjId;
-    use flyff_common::defs::job::JOB_ASSIST;
+    use flyff_common::defs::job::{JOB_ASSIST, JOB_RINGMASTER};
 
     #[test]
     fn a_bot_that_keeps_failing_tries_less_and_less_often() {
@@ -1566,6 +1588,7 @@ mod tests {
                     count: 1,
                     worn,
                     part: None,
+                    finish: Finish::default(),
                 })
                 .collect(),
         }
@@ -1714,6 +1737,26 @@ mod tests {
             ceiling: Some(level + 3),
             ..Cell::new(bot)
         }
+    }
+
+    /// The server's `/lv` gives a first job no level above 60, without a word.
+    #[test]
+    fn a_new_bot_whose_job_cannot_have_its_level_stays_away() {
+        let new = |level, job| {
+            let mut cell = unseen(level, job);
+            cell.bot.new = true;
+            (cell.bot.start.level, cell.bot.start.job) = (level, job);
+            cell
+        };
+        assert!(!new(60, JOB_ASSIST).waits());
+        assert!(new(61, JOB_ASSIST).waits());
+        // with a second job it may come
+        assert!(!new(61, JOB_RINGMASTER).waits());
+        assert!(!new(120, JOB_RINGMASTER).waits());
+        // whoever has played is where it is, whatever would be dealt today
+        let mut old = new(61, JOB_ASSIST);
+        old.bot.new = false;
+        assert!(!old.waits());
     }
 
     #[test]

@@ -116,6 +116,7 @@ pub(crate) fn me(data: &GameData, rules: &RulesData, class: Class, index: u32, l
                 count: g.count,
                 worn: g.worn,
                 part: g.worn.then(|| data.item(g.item).unwrap().parts),
+                finish: Default::default(),
             })
             .collect(),
     }
@@ -1038,6 +1039,7 @@ fn it_drinks_when_its_mp_or_fp_run_low() {
                 count: 9,
                 worn: false,
                 part: None,
+                finish: Default::default(),
             });
         }
     };
@@ -1219,6 +1221,7 @@ fn it_does_not_drink_for_a_buff_it_cannot_cast() {
                 count: 1,
                 worn: false,
                 part: None,
+                finish: Default::default(),
             });
         }
         let mut drank = false;
@@ -1258,6 +1261,7 @@ fn a_skill_that_does_nothing_is_not_worth_it() {
         count: 9,
         worn: false,
         part: None,
+        finish: Default::default(),
     });
     s.view.me.fp = Gauge { now: 30, max: 100 };
     let (_, hit) = first_hit(&mut s);
@@ -1285,6 +1289,7 @@ fn the_stick_stays_in_a_full_bag() {
                     count: 1,
                     worn: false,
                     part: None,
+                    finish: Default::default(),
                 });
             }
             let mut took = false;

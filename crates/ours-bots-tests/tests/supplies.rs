@@ -1,6 +1,6 @@
-//! Tests: gear, shops and supplies (#182), with VS19's data.
+//! Tests: shops and supplies (#182), with VS19's data. What a bot wears: `gear.rs`, with the helpers from here.
 //!
-//! What is worn, sold and bought, and when a trip is due, is asked of [`Who`] directly. The trip itself is played by a whole
+//! What is sold and bought, and when a trip is due, is asked of [`Who`] directly. The trip itself is played by a whole
 //! brain in a made-up town ([`Town`]) that answers for the body: no server ticks. One test at the end runs a trip on the server.
 //!
 //! The numbers are decisions of the project (the issue), not of retail. Prices, levels and what a shop sells are the data's.
@@ -12,16 +12,17 @@
 use crate::common::start;
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
-    IK2_BLINKWING, IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SUIT,
-    IK3_SWD, IK3_TOWNBLINKWING,
+    IK2_BLINKWING, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SWD,
+    IK3_TOWNBLINKWING,
 };
-use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
-use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
+use flyff_common::defs::job::JOB_VAGRANT;
+use flyff_common::defs::neuz::PARTS_RWEAPON;
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
 use ours_actor::Actor;
+use ours_bots::body::act::goes_to;
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::gear::{RESERVE, Slot, Who};
 use ours_bots::brain::jobs;
@@ -43,7 +44,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const SECOND: u64 = 15;
+pub const SECOND: u64 = 15;
 /// Hunts nowhere near a town.
 const FIELD: Place = Place {
     world: WorldId(1),
@@ -76,7 +77,7 @@ impl Kit {
         }
     }
 
-    fn stock(&self) -> &[u32] {
+    pub fn stock(&self) -> &[u32] {
         self.shops.stock(FIELD)
     }
 
@@ -133,7 +134,7 @@ pub struct Bot<'a> {
     kit: &'a Kit,
     pub me: Me,
     class: Class,
-    index: BotIndex,
+    pub index: BotIndex,
 }
 
 impl Bot<'_> {
@@ -153,7 +154,7 @@ impl Bot<'_> {
         add(&mut self.me, item, count)
     }
 
-    fn wear(&mut self, storage_id: u32) {
+    pub fn wear(&mut self, storage_id: u32) {
         wear(&self.kit.data, &mut self.me, storage_id);
     }
 
@@ -193,7 +194,7 @@ impl Bot<'_> {
         self.me.skill_points = 0;
     }
 
-    fn take(&mut self, item: u32) {
+    pub fn take(&mut self, item: u32) {
         self.me.bag.retain(|b| b.item != item);
     }
 
@@ -203,7 +204,7 @@ impl Bot<'_> {
         all.iter().map(|b| b.item).collect()
     }
 
-    fn list(&self, gold: u32) -> Vec<Buy> {
+    pub fn list(&self, gold: u32) -> Vec<Buy> {
         let purse = Purse::new(gold, self.who().free_slots());
         self.who().list(self.kit.stock(), &purse, &[], &[])
     }
@@ -212,7 +213,7 @@ impl Bot<'_> {
         self.list(gold).into_iter().find(|b| b.want == want)
     }
 
-    fn due(&self) -> Option<Why> {
+    pub fn due(&self) -> Option<Why> {
         self.who().due(self.kit.stock(), &[])
     }
 
@@ -238,14 +239,14 @@ fn add(me: &mut Me, item: u32, count: u32) -> u32 {
         count,
         worn: false,
         part: None,
+        finish: Default::default(),
     });
     storage_id
 }
 
 fn wear(data: &GameData, me: &mut Me, storage_id: u32) {
-    let item = |b: &BagItem| data.item(b.item).unwrap();
     let new = me.bag.iter().find(|b| b.storage_id == storage_id).unwrap();
-    let part = item(new).parts;
+    let part = goes_to(data, me, new.item).unwrap();
     for b in &mut me.bag {
         if b.part == Some(part) {
             (b.worn, b.part) = (false, None);
@@ -317,144 +318,6 @@ fn a_damaged_file_of_townspeople_is_an_error() {
     for bad in [&garbage[..], &[], &good[..good.len() / 2]] {
         assert!(read(bad).is_err(), "{} bytes", bad.len());
     }
-}
-
-// ---- gear ----
-
-#[test]
-fn it_wears_what_is_better_and_fits() {
-    let Some(server) = start() else { return };
-    let kit = Kit::new(&server);
-    // a Mercenary of 30 in the gear of 15, with an axe or a sword as its number says
-    let mut bot = kit.bot(Class::Blade, 30, 15);
-    let kind = classes::weapon(Class::Blade, bot.index);
-    assert_eq!(bot.who().to_wear(&[]), None);
-    let find = |kind: u32, level: u32| {
-        let fits = kit.stock().iter().filter_map(|i| kit.data.item(*i));
-        fits.filter(|p| p.item_kind3 == kind && p.limit_level1 == level)
-            .max_by_key(|p| p.ability_max)
-            .unwrap()
-            .id
-    };
-    // not for its level, not of its kind, of another job
-    let other = if kind == IK3_SWD { IK3_AXE } else { IK3_SWD };
-    for (kind, level) in [(kind, 34), (other, 27), (IK3_KNUCKLEHAMMER, 27)] {
-        bot.add(find(kind, level), 1);
-        assert_eq!(bot.who().to_wear(&[]), None, "kind {kind} of {level}");
-    }
-    // not for its sex
-    let suits: Vec<_> = kit
-        .stock()
-        .iter()
-        .filter_map(|i| kit.data.item(*i))
-        .filter(|p| p.item_job == bot.me.job && p.limit_level1 == 24)
-        .filter(|p| bot.who().wears(p) == Some(Slot::Suit) || p.item_sex == 1)
-        .collect();
-    let hers = suits.iter().find(|p| p.item_sex == 1).unwrap();
-    bot.add(hers.id, 1);
-    assert_eq!(bot.who().to_wear(&[]), None, "a woman's");
-    // of another job
-    let acrobats = kit.stock().iter().filter_map(|i| kit.data.item(*i));
-    let mut acrobats = acrobats.filter(|p| {
-        let suit = p.item_kind3 == IK3_SUIT && p.item_sex == 0;
-        suit && p.item_job == JOB_ACROBAT && p.limit_level1 == 24
-    });
-    bot.add(acrobats.next().unwrap().id, 1);
-    assert_eq!(bot.who().to_wear(&[]), None, "an Acrobat's");
-    // the better one, and after a no the next best
-    let (good, best) = (find(kind, 22), find(kind, 27));
-    let (a, b) = (bot.add(good, 1), bot.add(best, 1));
-    let first = |bot: &Bot<'_>, refused: &[u32]| {
-        let w = bot.who().to_wear(refused);
-        w.map(|(b, part)| (b.storage_id, part))
-    };
-    assert_eq!(first(&bot, &[]), Some((b, PARTS_RWEAPON)));
-    assert_eq!(first(&bot, &[best]), Some((a, PARTS_RWEAPON)));
-    bot.wear(b);
-    assert_eq!(first(&bot, &[]), None, "it puts the worse one on again");
-    // an equally good one is no reason
-    bot.add(best, 1);
-    assert_eq!(first(&bot, &[]), None);
-
-    // an archer without arrows in its quiver
-    let mut bot = kit.bot(Class::Ranger, 30, 30);
-    let arrows = kit.id("II_WEA_SEC_ACR_ARROW");
-    bot.take(arrows);
-    assert_eq!(first(&bot, &[]), None);
-    let a = bot.add(arrows, 10);
-    assert_eq!(first(&bot, &[]), Some((a, PARTS_BULLET)));
-
-    // the stick is out for a buff: better knuckles wait until that is over
-    let mut bot = kit.bot(Class::Billposter, 30, 15);
-    let knuckles = bot.add(find(IK3_KNUCKLEHAMMER, 27), 1);
-    assert_eq!(first(&bot, &[]), Some((knuckles, PARTS_RWEAPON)));
-    let (stick, _) = bot.who().has(Slot::Spare).unwrap();
-    let stick = stick.storage_id;
-    bot.wear(stick);
-    assert_eq!(first(&bot, &[]), None);
-}
-
-#[test]
-fn what_is_eleven_levels_behind_or_missing_is_given() {
-    let Some(server) = start() else { return };
-    let kit = Kit::new(&server);
-    let gifts = |bot: &Bot<'_>| {
-        let all = bot.who().gifts(kit.stock());
-        let p = all.iter().map(|i| kit.data.item(*i).unwrap());
-        p.map(|p| (bot.who().wears(p).unwrap(), p.limit_level1))
-            .collect::<Vec<_>>()
-    };
-    for class in Class::ALL {
-        // nobody is given anything on top of its start
-        for level in 1..=60 {
-            let bot = kit.bot(class, level, level);
-            assert_eq!(gifts(&bot), [], "{class:?} at {level}");
-        }
-        // nothing at all: every piece, of the best there is
-        let mut bot = kit.bot(class, 40, 40);
-        let start: BTreeSet<u32> = bot.me.bag.iter().map(|b| b.item).collect();
-        bot.me.bag.clear();
-        let given: BTreeSet<u32> = bot.who().gifts(kit.stock()).into_iter().collect();
-        let arrows = kit.id("II_WEA_SEC_ACR_ARROW");
-        let start = start.into_iter().filter(|i| *i != arrows).collect();
-        assert_eq!(given, start, "{class:?}");
-    }
-    // the weapon of 15 is behind at 26, the armour of 15 too
-    let slots = |level| {
-        let bot = kit.bot(Class::Blade, level, 15);
-        gifts(&bot).into_iter().map(|(s, _)| s).collect::<Vec<_>>()
-    };
-    let all = [
-        Slot::Weapon,
-        Slot::Suit,
-        Slot::Helmet,
-        Slot::Gauntlets,
-        Slot::Boots,
-    ];
-    assert_eq!(slots(25), []);
-    assert_eq!(slots(26), all);
-    // however rich it is: what is behind is given, not bought
-    let buys = |level, gear| {
-        let mut bot = kit.bot(Class::Blade, level, gear).supplied();
-        bot.me.gold = 10_000_000;
-        let gear = |b: &Buy| match b.want {
-            Want::Gear(slot) => Some(slot),
-            _ => None,
-        };
-        let all: Vec<Slot> = bot.list(10_000_000).iter().filter_map(gear).collect();
-        assert_eq!(bot.due(), all.first().map(|s| Why::Gear(*s)));
-        all
-    };
-    assert_eq!(buys(26, 15), []);
-    // one level less, and it is the other way round
-    assert_eq!(buys(25, 15), all);
-    // so it buys the suits of 43 and 53, which come 10 levels after the last one
-    for level in [43, 53] {
-        assert!(buys(level, level - 1).contains(&Slot::Suit), "{level}");
-    }
-    // any stick does for a Billposter's buffs
-    let bot = kit.bot(Class::Billposter, 60, 15);
-    assert!(!gifts(&bot).iter().any(|(s, _)| *s == Slot::Spare));
 }
 
 // ---- when, and what ----
@@ -927,7 +790,22 @@ impl<'a> Town<'a> {
             Action::Give { item, count } => {
                 add(&mut self.view.me, item, count);
             }
+            Action::GiveFinished {
+                item,
+                count,
+                finish,
+                ..
+            } => {
+                let id = add(&mut self.view.me, item, count);
+                let mut bag = self.view.me.bag.iter_mut();
+                bag.find(|b| b.storage_id == id).unwrap().finish = finish;
+            }
             Action::Equip { storage_id, .. } => wear(data, &mut self.view.me, storage_id),
+            Action::TakeOff { storage_id } => {
+                let mut bag = self.view.me.bag.iter_mut();
+                let b = bag.find(|b| b.storage_id == storage_id).unwrap();
+                (b.worn, b.part) = (false, None);
+            }
             Action::UseItem { storage_id } => {
                 let mut bag = self.view.me.bag.iter_mut();
                 let b = bag.find(|b| b.storage_id == storage_id).unwrap();
@@ -1285,37 +1163,6 @@ fn a_billposter_can_still_take_its_stick_out() {
     t.run(5 * SECOND);
     let out = |(_, a): &(u64, Action)| matches!(a, Action::Equip { storage_id, .. } if *storage_id == stick);
     assert!(t.log.iter().any(out), "{:?}", t.log);
-}
-
-/// Gifts come one after the other and are put on; a piece the server does not put on is left alone after a while.
-#[test]
-fn gifts_are_put_on_and_a_no_is_remembered() {
-    let Some(server) = start() else { return };
-    let kit = Kit::new(&server);
-    // (with an old bow: without any, `brain::jobs` would give it its first one before)
-    let mut bot = kit.bot(Class::Ranger, 40, 22).supplied();
-    bot.me
-        .bag
-        .retain(|b| !b.worn || b.part == Some(PARTS_RWEAPON));
-    let mut t = Town::new(&kit, bot, Grounds::default());
-    t.run(40 * SECOND);
-    let town = t.brain.tally().town.clone();
-    // bow, suit, helmet, gauntlets, boots; and the arrows from its bag
-    assert_eq!((town.given, town.equipped), (5, 6));
-    let worn = t.view.me.bag.iter().filter(|b| b.worn).count();
-    assert_eq!(worn, 6);
-
-    let mut bot = kit.bot(Class::Ranger, 40, 34).supplied();
-    let better = bot.who().better(Slot::Weapon, kit.stock(), |_| true);
-    bot.add(better.unwrap().id, 1);
-    let mut t = Town::new(&kit, bot, Grounds::default());
-    t.fails = |a| matches!(a, Action::Equip { .. });
-    t.run(120 * SECOND);
-    let tries = t
-        .log
-        .iter()
-        .filter(|(_, a)| matches!(a, Action::Equip { .. }));
-    assert_eq!(tries.count(), 3);
 }
 
 /// Without room for what its job brings a Vagrant keeps waiting (`brain::jobs`). It sells first, and what both parts give
