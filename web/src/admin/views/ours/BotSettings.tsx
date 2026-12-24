@@ -144,7 +144,7 @@ export function BotSettings({
       ))}
       <Table
         label="Playerbots"
-        columns={[{ id: 'name', header: 'Setting', cell: name }, running, applies, edit('Setting')]}
+        columns={[{ id: 'name', header: 'Setting', cell: name }, running, applies, edit('Value')]}
         rows={doc.fields.filter((f) => !f.key.startsWith(SHARE))}
         rowKey={(f) => f.key}
       />
@@ -155,7 +155,7 @@ export function BotSettings({
           running,
           {
             id: 'part',
-            header: 'Of all bots',
+            header: 'Aim, of all bots',
             cell: (f) => {
               const part = total > 0 ? Number(values[f.key]) / total : 0;
               return `${(100 * part).toFixed(1)} %, about ${String(Math.round(count * part))}`;
