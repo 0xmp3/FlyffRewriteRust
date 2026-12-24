@@ -87,28 +87,114 @@ pub fn build(class: Class) -> [u32; 4] {
     }
 }
 
-/// The class for bot `index`, which has none yet: the one furthest below its share among the bots so far (`counts`).
-/// `job` is what its character is already: with a first job only that job's classes are left, whatever their shares.
-pub fn deal(index: BotIndex, counts: &Counts, shares: &Shares, job: u32) -> Class {
-    let open = |c: Class| job == JOB_VAGRANT || first_job(c) == job;
-    let total: u32 = Class::ALL.iter().map(|c| shares.of(*c)).sum();
-    let next = i64::from(counts.iter().sum::<u32>()) + 1;
+/// A bot as [`deal`] sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seat {
+    /// Which bot.
+    pub index: BotIndex,
+    /// The level it lives at.
+    pub level: u32,
+    /// The class it has and keeps.
+    pub class: Option<Class>,
+    /// What its character is already (`JOB_*`): with a first job only that job's classes are left.
+    pub job: u32,
+}
+
+/// The class of every bot, in the order of `seats`: who has one keeps it, the others are dealt around them.
+///
+/// First how many there are of each class: by the shares, never a whole bot off (unless those who keep theirs are too many).
+/// Then who gets which, from the lowest level to the highest, so that **each class is spread over all levels**. Dealt by the
+/// bots' numbers alone a class could be missing on twenty levels in a row (#210).
+pub fn deal(seats: &[Seat], shares: &Shares) -> Vec<Class> {
+    let mut all: Vec<Option<Class>> = seats.iter().map(|s| s.class).collect();
+    let mut counts = Counts::default();
+    for class in all.iter().flatten() {
+        add(&mut counts, *class);
+    }
+    // who has a job already takes what is left of it
+    for (seat, class) in seats.iter().zip(&mut all) {
+        if class.is_none() && seat.job != JOB_VAGRANT {
+            let c = shortest(&counts, shares, seats.len(), |c| first_job(c) == seat.job);
+            add(&mut counts, c);
+            *class = Some(c);
+        }
+    }
+    let mut left = Counts::default();
+    for _ in all.iter().filter(|c| c.is_none()) {
+        let c = shortest(&counts, shares, seats.len(), |_| true);
+        add(&mut counts, c);
+        add(&mut left, c);
+    }
+    // from the lowest level up: always the class that is furthest behind its part of the bots so far
+    let mut order: Vec<usize> = (0..seats.len()).collect();
+    order.sort_by_key(|i| {
+        seats
+            .get(*i)
+            .map(|s| (s.level, mix(s.index, SALT_ORDER), s.index))
+    });
+    let mut met = Counts::default();
+    let n = whole(seats.len());
+    for (at, i) in (1..).zip(order) {
+        let (Some(seat), Some(class)) = (seats.get(i), all.get_mut(i)) else {
+            continue;
+        };
+        let next = class.or_else(|| {
+            Class::ALL
+                .into_iter()
+                .filter(|c| of(&left, *c) > 0)
+                .max_by_key(|c| {
+                    let behind = of(&counts, *c) * at - of(&met, *c) * n;
+                    // of equal ones another each time, not always the last of the list
+                    (behind, mix(seat.index, SALT_TIE + *c as u64))
+                })
+        });
+        if let Some(c) = next {
+            if class.is_none()
+                && let Some(n) = left.get_mut(c as usize)
+            {
+                *n -= 1;
+            }
+            add(&mut met, c);
+            *class = next;
+        }
+    }
+    all.into_iter().map(|c| c.unwrap_or(Class::Blade)).collect()
+}
+
+fn whole(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+fn of(counts: &Counts, class: Class) -> i64 {
+    i64::from(counts.get(class as usize).copied().unwrap_or(0))
+}
+
+fn add(counts: &mut Counts, class: Class) {
+    if let Some(n) = counts.get_mut(class as usize) {
+        *n += 1;
+    }
+}
+
+/// The class among the `open` ones that has the most bots too few, of `n` in all.
+fn shortest(counts: &Counts, shares: &Shares, n: usize, open: impl Fn(Class) -> bool) -> Class {
+    let total = i64::from(shares.total());
     Class::ALL
         .into_iter()
-        .zip(counts)
-        .filter(|(c, _)| open(*c))
-        .max_by_key(|(c, count)| {
-            let share = shares.of(*c);
-            let missing = i64::from(share) * next - i64::from(total) * i64::from(**count);
-            // one of share 0 comes last; of equal ones another each time, not always the first of the list
-            (share > 0, missing, mix(index, SALT_TIE + *c as u64))
+        .filter(|c| open(*c))
+        .max_by_key(|c| {
+            let share = i64::from(shares.of(*c));
+            // One of share 0 comes last. Equal ones always in the same order: so the numbers do not depend on who has a
+            // class already, and a bot that is dealt again gets the same one while nothing has changed
+            let missing = share * whole(n) - total * of(counts, *c);
+            (share > 0, missing, mix(BotIndex(0), SALT_TIE + *c as u64))
         })
         // no class has this job: not one of ours
-        .map_or(Class::Blade, |(c, _)| c)
+        .unwrap_or(Class::Blade)
 }
 
 const SALT_WEAPON: u64 = 0x5745_4150;
 const SALT_TIE: u64 = 0x4445_414C;
+const SALT_ORDER: u64 = 0x4F52_4452;
 
 /// A number for a question about a bot, always the same (SplitMix64's last step).
 fn mix(index: BotIndex, salt: u64) -> u64 {
@@ -121,31 +207,84 @@ fn mix(index: BotIndex, salt: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::roster::levels::level_between;
 
-    fn dealt(n: u32, shares: &Shares) -> Vec<Class> {
-        let mut counts = Counts::default();
-        (0..n)
-            .map(|i| {
-                let c = deal(BotIndex(i), &counts, shares, JOB_VAGRANT);
-                counts[c as usize] += 1;
-                c
-            })
-            .collect()
+    /// `n` new bots, spread over the levels from 1 to 60 as the roster does.
+    fn seats(n: u32) -> Vec<Seat> {
+        let seat = |i| Seat {
+            index: BotIndex(i),
+            level: level_between(BotIndex(i), 1, 60),
+            class: None,
+            job: JOB_VAGRANT,
+        };
+        (0..n).map(seat).collect()
+    }
+
+    fn count(all: &[Class]) -> [i64; 9] {
+        Class::ALL.map(|c| whole(all.iter().filter(|d| **d == c).count()))
     }
 
     #[test]
     fn any_number_of_bots_has_the_classes_by_their_shares() {
         let shares = Shares::default();
-        let mut counts = Counts::default();
-        for (n, c) in (1..).zip(dealt(1000, &shares)) {
-            counts[c as usize] += 1;
-            for c in Class::ALL {
+        for n in 1..=300 {
+            let counts = count(&deal(&seats(n), &shares));
+            assert_eq!(counts.iter().sum::<i64>(), i64::from(n));
+            for (c, has) in Class::ALL.into_iter().zip(counts) {
                 // never a whole bot too many or too few
-                let off = i64::from(shares.of(c)) * n - 100 * i64::from(counts[c as usize]);
-                assert!(off.abs() < 100, "{n} bots: {counts:?}");
+                let off = i64::from(shares.of(c) * n) - i64::from(shares.total()) * has;
+                assert!(off.abs() < i64::from(shares.total()), "{n}: {counts:?}");
             }
         }
-        assert_eq!(counts, [110, 110, 110, 110, 110, 110, 110, 190, 40]);
+        // as many of each second job: a Full Assist becomes a Ringmaster too
+        let counts = count(&deal(&seats(96), &shares));
+        assert_eq!(counts, [12, 12, 12, 12, 12, 12, 12, 8, 4]);
+    }
+
+    /// The play test's complaint: of 100 bots no Billposter had a level from 25 to 43.
+    #[test]
+    fn each_class_is_spread_over_all_levels() {
+        for n in [50, 100, 200, 500] {
+            let seats = seats(n);
+            let all = deal(&seats, &Shares::default());
+            for c in &Class::ALL[..7] {
+                let mut levels: Vec<u32> = vec![1, 60];
+                let own = seats.iter().zip(&all).filter(|(_, d)| *d == c);
+                levels.extend(own.map(|(s, _)| s.level));
+                levels.sort_unstable();
+                let gap = levels.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+                // twice as far apart as when they were set by hand, at most
+                let most = 2 * 60 * 8 / n + 2;
+                assert!(gap <= most, "{n} bots, {c:?}: {gap} levels, {levels:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn who_has_a_class_keeps_it_and_the_others_are_dealt_around() {
+        let shares = Shares::default();
+        let mut some = seats(100);
+        let all = deal(&some, &shares);
+        // again, when some have played meanwhile: everybody gets the same
+        for i in [0, 3, 17, 50, 51, 52, 99] {
+            some[i].class = Some(all[i]);
+        }
+        assert_eq!(deal(&some, &shares), all);
+        // half of them are Blades for good: the others are all the rest
+        for s in &mut some[..50] {
+            s.class = Some(Class::Blade);
+        }
+        for s in &mut some[50..] {
+            s.class = None;
+        }
+        let all = deal(&some, &shares);
+        assert_eq!(all[..50], [Class::Blade; 50]);
+        assert!(!all[50..].contains(&Class::Blade));
+        let counts = count(&all);
+        assert!(
+            counts[1..7].iter().all(|n| (6..=8).contains(n)),
+            "{counts:?}"
+        );
     }
 
     #[test]
@@ -156,9 +295,18 @@ mod tests {
         }
         shares.set(Class::Ranger, 3);
         shares.set(Class::Knight, 1);
-        let all = dealt(40, &shares);
-        let of = |class| all.iter().filter(|c| **c == class).count();
-        assert_eq!((of(Class::Ranger), of(Class::Knight)), (30, 10));
+        assert_eq!(
+            count(&deal(&seats(40), &shares)),
+            [0, 10, 30, 0, 0, 0, 0, 0, 0]
+        );
+        // also when those who have a class are too many of the only ones left
+        let mut some = seats(41);
+        for s in &mut some[..40] {
+            s.class = Some(Class::Ranger);
+        }
+        shares.set(Class::Knight, 0);
+        assert_eq!(deal(&some, &shares)[40], Class::Ranger);
+        assert_eq!(deal(&[], &shares), []);
     }
 
     #[test]
@@ -167,15 +315,17 @@ mod tests {
         shares.set(Class::Ranger, 0);
         shares.set(Class::Psykeeper, 0);
         shares.set(Class::Elementor, 0);
-        let deal = |job| deal(BotIndex(0), &Counts::default(), &shares, job);
-        assert_eq!(deal(JOB_ACROBAT), Class::Jester);
+        let mut all = seats(51);
+        all[50].job = JOB_ACROBAT;
+        assert_eq!(deal(&all, &shares)[50], Class::Jester);
         // also when there are more than enough of the only one that has a share
-        let mut many = Counts::default();
-        many[Class::Jester as usize] = 50;
-        let class = super::deal(BotIndex(0), &many, &shares, JOB_ACROBAT);
-        assert_eq!(class, Class::Jester);
+        for s in &mut all[..50] {
+            s.class = Some(Class::Jester);
+        }
+        assert_eq!(deal(&all, &shares)[50], Class::Jester);
         // no share is left for its job: all the same
-        assert_eq!(first_job(deal(JOB_MAGICIAN)), JOB_MAGICIAN);
+        all[50].job = JOB_MAGICIAN;
+        assert_eq!(first_job(deal(&all, &shares)[50]), JOB_MAGICIAN);
     }
 
     #[test]

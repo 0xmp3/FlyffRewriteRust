@@ -1,13 +1,14 @@
 //! The switch and its settings: `[bots]` in `<home>/ours.toml`, off by default (#164).
 
+use super::gate::Rules;
 use crate::types::{Class, Shares};
-use ours_settings::{bots_on, read_ours};
+use ours_settings::read_ours;
 use std::path::Path;
 
 /// The most bots `count` may ask for.
 pub const MAX_COUNT: u32 = 1000;
 
-/// The highest level `level_spread` may ask for.
+/// The highest level a bot may start at.
 pub const MAX_SPREAD: u32 = 60;
 
 /// The most levels `level_band` may ask for.
@@ -16,16 +17,116 @@ pub const MAX_BAND: u32 = 120;
 /// The biggest share of a class.
 pub const MAX_SHARE: u32 = 100;
 
-/// Every setting but the shares of the classes.
-const KEYS: [&str; 7] = [
-    "on",
-    "count",
-    "active_radius",
-    "logout_after_s",
-    "level_spread",
-    "level_band",
-    "reset",
-];
+/// The most metres `active_radius` may ask for.
+pub const MAX_RADIUS: u32 = 100_000;
+
+/// The longest `logout_after_s`: a day.
+pub const MAX_STAY_S: u32 = 86_400;
+
+/// The setting that removes all bots: not one for the admin panel.
+pub const RESET: &str = "reset";
+
+/// How the names of the shares begin.
+const SHARE: &str = "share_";
+
+/// When a changed setting counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Applies {
+    /// At once, when the admin panel changes it; else at the next start.
+    Now,
+    /// At the next start, for all bots.
+    Restart,
+    /// At the next start, for new bots and for those that have never been in the game.
+    NewBots,
+}
+
+impl Applies {
+    /// Its name in the admin panel's answers.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Now => "now",
+            Self::Restart => "restart",
+            Self::NewBots => "new_bots",
+        }
+    }
+}
+
+/// What a setting takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Takes {
+    /// `true` or `false`.
+    Switch,
+    /// A whole number from the first to the second.
+    Whole(u32, u32),
+    /// Any number from 0 to this.
+    UpTo(u32),
+}
+
+impl std::fmt::Display for Takes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Switch => f.write_str("true or false"),
+            Self::Whole(least, most) => write!(f, "a whole number from {least} to {most}"),
+            Self::UpTo(most) => write!(f, "a number from 0 to {most}"),
+        }
+    }
+}
+
+/// One setting of `[bots]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    /// Its key.
+    pub key: String,
+    /// What it takes.
+    pub takes: Takes,
+    /// When a change counts.
+    pub applies: Applies,
+}
+
+/// Every setting, the shares of the classes last.
+pub fn fields() -> Vec<Field> {
+    use Applies::{NewBots, Now, Restart};
+    let field = |key: &str, takes, applies| Field {
+        key: key.to_owned(),
+        takes,
+        applies,
+    };
+    let mut all = vec![
+        field("on", Takes::Switch, Restart),
+        field("count", Takes::Whole(1, MAX_COUNT), Restart),
+        field("max_online", Takes::Whole(0, MAX_COUNT), Now),
+        field("active_radius", Takes::UpTo(MAX_RADIUS), Now),
+        field("logout_after_s", Takes::Whole(0, MAX_STAY_S), Now),
+        field("level_lowest", Takes::Whole(1, MAX_SPREAD), NewBots),
+        field("level_spread", Takes::Whole(1, MAX_SPREAD), NewBots),
+        field("level_band", Takes::Whole(0, MAX_BAND), Restart),
+        field(RESET, Takes::Switch, Restart),
+    ];
+    let share = |c: Class| {
+        field(
+            &format!("{SHARE}{}", c.key()),
+            Takes::Whole(0, MAX_SHARE),
+            NewBots,
+        )
+    };
+    all.extend(Class::ALL.map(share));
+    all
+}
+
+/// Something wrong in `[bots]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wrong {
+    /// The setting; of several that do not go together one of them.
+    pub key: String,
+    /// What is wrong with it.
+    pub why: String,
+}
+
+impl std::fmt::Display for Wrong {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[bots] {}{}", self.key, self.why)
+    }
+}
 
 /// `[bots]` of `<home>/ours.toml`, read once at the server's start:
 ///
@@ -33,20 +134,22 @@ const KEYS: [&str; 7] = [
 /// [bots]
 /// on = true             # default false: no bot, no account, no file, no thread
 /// count = 20            # 1 to 1000
+/// max_online = 0        # 0 to 1000: no more than so many are online at once, those nearest to a player first; 0: no limit
 /// active_radius = 300   # metres: a bot is online while a real player is this near to its place; 0: always
 /// logout_after_s = 60   # how long it stays when nobody is near any more
 ///
-/// # For new bots. A bot that is there already keeps its class, and its level once it has played:
-/// level_spread = 14     # 1 to 60: start levels are spread evenly from 1 to this; 1: every bot starts at level 1
-/// share_blade = 11      # 0 to 100: how many bots are of a class, out of the sum of all nine; 0: none
-/// share_knight = 11
-/// share_ranger = 11
-/// share_jester = 11
-/// share_psykeeper = 11
-/// share_elementor = 11
-/// share_billposter = 11
-/// share_ringmaster = 19
-/// share_full_assist = 4
+/// # For new bots, and for those that have never been in the game. Any other keeps its class and level:
+/// level_lowest = 1      # 1 to 60: start levels are spread evenly from this ...
+/// level_spread = 14     # 1 to 60: ... to this
+/// share_blade = 12      # 0 to 100: how many bots are of a class, out of the sum of all nine; 0: none
+/// share_knight = 12
+/// share_ranger = 12
+/// share_jester = 12
+/// share_psykeeper = 12
+/// share_elementor = 12
+/// share_billposter = 12
+/// share_ringmaster = 8
+/// share_full_assist = 4 # becomes a Ringmaster too, but all for its buffs
 ///
 /// # For all bots:
 /// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
@@ -61,11 +164,15 @@ pub struct Config {
     pub on: bool,
     /// How many there are.
     pub count: u32,
+    /// No more than so many are online at once; 0: no limit.
+    pub max_online: u32,
     /// A bot is online while a real player is within this many metres of its place; 0: every bot always is.
     pub active_radius: f32,
     /// How long a bot stays when nobody is near any more, in seconds.
     pub logout_after_s: u32,
-    /// New bots start at levels spread evenly from 1 to this.
+    /// New bots start at levels spread evenly from this ...
+    pub level_lowest: u32,
+    /// ... to this.
     pub level_spread: u32,
     /// A bot gains no EXP from this many levels above its home level on; 0: no limit.
     pub level_band: u32,
@@ -82,8 +189,10 @@ impl Default for Config {
         Self {
             on: false,
             count: 20,
+            max_online: 0,
             active_radius: 300.0,
             logout_after_s: 60,
+            level_lowest: 1,
             level_spread: 14, // as the first version's bots (`roster::levels::TOP_LEVEL`)
             level_band: 3,
             reset: Some(false),
@@ -96,103 +205,179 @@ impl Config {
     /// Reads `[bots]` from `<home>/ours.toml`. What is missing has its default; so has what is wrong, with a warning
     /// for each. Never a refused start.
     pub fn read(home: &Path) -> (Self, Vec<String>) {
+        let (c, wrong) = match read_ours(home) {
+            Ok(table) => match table.get("bots") {
+                None => return (Self::default(), Vec::new()),
+                Some(toml::Value::Table(section)) => Self::of(section),
+                Some(other) => {
+                    let why = format!("bots = {other} in ours.toml is not a section");
+                    return (
+                        Self::default(),
+                        vec![format!("{why}; the playerbots are off")],
+                    );
+                }
+            },
+            Err(why) => {
+                return (
+                    Self::default(),
+                    vec![format!("{why}; the playerbots are off")],
+                );
+            }
+        };
+        (c, wrong.iter().map(Wrong::to_string).collect())
+    }
+
+    /// Who is online by these settings.
+    pub fn rules(&self) -> Rules {
+        Rules {
+            radius: self.active_radius,
+            stay: u64::from(self.logout_after_s) * flyff_common::Tick::PER_SECOND,
+            most: self.max_online,
+        }
+    }
+
+    /// The settings of the section `[bots]`, and all that is wrong in it.
+    pub fn of(section: &toml::Table) -> (Self, Vec<Wrong>) {
         let mut c = Self::default();
-        let mut warnings = Vec::new();
-        match bots_on(home) {
-            Ok(on) => c.on = on,
-            Err(why) => warnings.push(format!("{why}; the playerbots are off")),
-        }
-        let table = read_ours(home).unwrap_or_default();
-        let Some(section) = table.get("bots").and_then(toml::Value::as_table) else {
-            return (c, warnings);
-        };
+        let mut wrong = Vec::new();
+        let fields = fields();
         for key in section.keys() {
-            let class = key.strip_prefix("share_");
-            let share = class.is_some_and(|c| Class::ALL.iter().any(|a| a.key() == c));
-            if !share && !KEYS.contains(&key.as_str()) {
-                warnings.push(format!("[bots] {key}: there is no such setting; ignored"));
+            if !fields.iter().any(|f| f.key == *key) {
+                wrong.push(Wrong {
+                    key: key.clone(),
+                    why: ": there is no such setting; ignored".to_owned(),
+                });
             }
         }
-        let mut wrong = |key: &str, v: &toml::Value, range: &str, default: String| {
-            warnings.push(format!("[bots] {key} = {v}: not {range}; using {default}"));
-        };
-        let whole = |v: &toml::Value| v.as_integer().and_then(|n| u32::try_from(n).ok());
-        if let Some(v) = section.get("count") {
-            match whole(v) {
-                Some(n) if (1..=MAX_COUNT).contains(&n) => c.count = n,
-                _ => wrong(
-                    "count",
-                    v,
-                    &format!("a whole number from 1 to {MAX_COUNT}"),
-                    c.count.to_string(),
+        for Field { key, takes, .. } in fields {
+            let Some(v) = section.get(&key) else {
+                continue;
+            };
+            if c.set(&key, takes, v) {
+                continue;
+            }
+            if key == RESET {
+                c.reset = None;
+            }
+            let using = c
+                .value(&key)
+                .map_or("neither".to_owned(), |v| v.to_string());
+            let why = format!(" = {v}: not {takes}; using {using}");
+            wrong.push(Wrong { key, why });
+        }
+        if c.level_lowest > c.level_spread {
+            wrong.push(Wrong {
+                key: "level_lowest".to_owned(),
+                why: format!(
+                    " = {}: above level_spread; using {}",
+                    c.level_lowest, c.level_spread
                 ),
-            }
-        }
-        if let Some(v) = section.get("active_radius") {
-            let metres = v.as_float().or_else(|| whole(v).map(f64::from));
-            match metres {
-                Some(m) if (0.0..=100_000.0).contains(&m) => c.active_radius = m as f32,
-                _ => wrong(
-                    "active_radius",
-                    v,
-                    "a number of metres (0: always online)",
-                    c.active_radius.to_string(),
-                ),
-            }
-        }
-        if let Some(v) = section.get("logout_after_s") {
-            match whole(v) {
-                Some(s) => c.logout_after_s = s,
-                None => wrong(
-                    "logout_after_s",
-                    v,
-                    "a whole number of seconds",
-                    c.logout_after_s.to_string(),
-                ),
-            }
-        }
-        for (key, value, least, most) in [
-            ("level_spread", &mut c.level_spread, 1, MAX_SPREAD),
-            ("level_band", &mut c.level_band, 0, MAX_BAND),
-        ] {
-            if let Some(v) = section.get(key) {
-                match whole(v) {
-                    Some(n) if (least..=most).contains(&n) => *value = n,
-                    _ => wrong(
-                        key,
-                        v,
-                        &format!("a whole number from {least} to {most}"),
-                        value.to_string(),
-                    ),
-                }
-            }
-        }
-        if let Some(v) = section.get("reset") {
-            c.reset = v.as_bool();
-            if c.reset.is_none() {
-                wrong("reset", v, "true or false", "neither".to_owned());
-            }
-        }
-        for class in Class::ALL {
-            let key = format!("share_{}", class.key());
-            if let Some(v) = section.get(&key) {
-                match whole(v) {
-                    Some(n) if n <= MAX_SHARE => c.shares.set(class, n),
-                    _ => wrong(
-                        &key,
-                        v,
-                        &format!("a whole number from 0 to {MAX_SHARE}"),
-                        c.shares.of(class).to_string(),
-                    ),
-                }
-            }
+            });
+            c.level_lowest = c.level_spread;
         }
         if c.shares.total() == 0 {
             c.shares = Shares::default();
-            warnings.push("[bots] every share_ is 0: no class is left; using the defaults".into());
+            wrong.push(Wrong {
+                key: SHARE.to_owned(),
+                why: ": every share is 0: no class is left; using the defaults".to_owned(),
+            });
         }
-        (c, warnings)
+        (c, wrong)
     }
+
+    /// Takes over a value if it is one that the setting takes.
+    fn set(&mut self, key: &str, takes: Takes, v: &toml::Value) -> bool {
+        match takes {
+            Takes::Switch => {
+                let Some(b) = v.as_bool() else {
+                    return false;
+                };
+                match key {
+                    "on" => self.on = b,
+                    _ => self.reset = Some(b),
+                }
+            }
+            Takes::UpTo(most) => {
+                let metres = v.as_float().or_else(|| v.as_integer().map(|n| n as f64));
+                let Some(m) = metres.filter(|m| (0.0..=f64::from(most)).contains(m)) else {
+                    return false;
+                };
+                self.active_radius = m as f32;
+            }
+            Takes::Whole(least, most) => {
+                let n = v.as_integer().and_then(|n| u32::try_from(n).ok());
+                let Some(n) = n.filter(|n| (least..=most).contains(n)) else {
+                    return false;
+                };
+                match key {
+                    "count" => self.count = n,
+                    "max_online" => self.max_online = n,
+                    "logout_after_s" => self.logout_after_s = n,
+                    "level_lowest" => self.level_lowest = n,
+                    "level_spread" => self.level_spread = n,
+                    "level_band" => self.level_band = n,
+                    _ => match class_of(key) {
+                        Some(class) => self.shares.set(class, n),
+                        None => return false,
+                    },
+                }
+            }
+        }
+        true
+    }
+
+    /// The value of a setting. `None`: there is no such one, or [`Config::reset`] is neither.
+    pub fn value(&self, key: &str) -> Option<toml::Value> {
+        let whole = |n: u32| Some(toml::Value::Integer(i64::from(n)));
+        match key {
+            "on" => Some(toml::Value::Boolean(self.on)),
+            RESET => self.reset.map(toml::Value::Boolean),
+            "count" => whole(self.count),
+            "max_online" => whole(self.max_online),
+            "active_radius" => Some(toml::Value::Float(f64::from(self.active_radius))),
+            "logout_after_s" => whole(self.logout_after_s),
+            "level_lowest" => whole(self.level_lowest),
+            "level_spread" => whole(self.level_spread),
+            "level_band" => whole(self.level_band),
+            _ => class_of(key).and_then(|c| whole(self.shares.of(c))),
+        }
+    }
+
+    /// Whether the admin panel may write `after` in the place of the section `before`, when it changes the settings `changed`.
+    /// An error names what is wrong with them; what was wrong before and is not touched does not count.
+    pub fn check(
+        before: &toml::Table,
+        after: &toml::Table,
+        changed: &[&str],
+    ) -> Result<(), String> {
+        let old = Self::of(before).1;
+        let is_share = |k: &str| k.starts_with(SHARE);
+        let touched = |w: &Wrong| {
+            changed.contains(&w.key.as_str())
+                || w.key == SHARE && changed.iter().any(|k| is_share(k))
+                || !old.contains(w)
+        };
+        let wrong = Self::of(after).1;
+        let all: Vec<String> = wrong
+            .iter()
+            .filter(|w| touched(w))
+            .map(|w| {
+                // (nothing is used instead: it is not written)
+                let text = w.to_string();
+                text.split(';').next().unwrap_or(&text).to_owned()
+            })
+            .collect();
+        if all.is_empty() {
+            Ok(())
+        } else {
+            Err(all.join("; "))
+        }
+    }
+}
+
+fn class_of(key: &str) -> Option<Class> {
+    let class = key.strip_prefix(SHARE)?;
+    Class::ALL.into_iter().find(|c| c.key() == class)
 }
 
 #[cfg(test)]
@@ -210,8 +395,10 @@ mod tests {
         let default = Config {
             on: false,
             count: 20,
+            max_online: 0,
             active_radius: 300.0,
             logout_after_s: 60,
+            level_lowest: 1,
             level_spread: 14,
             level_band: 3,
             reset: Some(false),
@@ -231,7 +418,7 @@ mod tests {
     #[test]
     fn every_setting_is_read() {
         let (c, warnings) = read(
-            "[bots]\non = true\ncount = 600\nactive_radius = 0\nlogout_after_s = 5\nlevel_spread = 60\n\
+            "[bots]\non = true\ncount = 600\nmax_online = 40\nactive_radius = 0\nlogout_after_s = 5\nlevel_lowest = 20\nlevel_spread = 60\n\
              level_band = 0\nreset = true\nshare_blade = 0\nshare_full_assist = 100\n",
         );
         let mut shares = Shares::default();
@@ -240,8 +427,10 @@ mod tests {
         let expected = Config {
             on: true,
             count: 600,
+            max_online: 40,
             active_radius: 0.0,
             logout_after_s: 5,
+            level_lowest: 20,
             level_spread: 60,
             level_band: 0,
             reset: Some(true),
@@ -290,7 +479,10 @@ mod tests {
         for (key, values) in [
             ("count", &["0", "-1", "1001", "2.5", "\"20\""][..]),
             ("active_radius", &["-1", "-0.5", "nan", "inf", "\"far\""]),
-            ("logout_after_s", &["-1", "1.5", "true"]),
+            ("max_online", &["-1", "1001", "true"]),
+            ("logout_after_s", &["-1", "1.5", "true", "86401"]),
+            // (15: above the highest level, which is 14)
+            ("level_lowest", &["0", "61", "1.5"]),
             ("level_spread", &["0", "-1", "61", "2.5", "\"60\""]),
             ("level_band", &["-1", "121", "0.5", "false"]),
             ("reset", &["1", "\"true\""]),
@@ -318,5 +510,76 @@ mod tests {
             let (c, warnings) = read(broken);
             assert_eq!((c, warnings.len()), (Config::default(), 1), "{broken}");
         }
+    }
+
+    #[test]
+    fn the_lowest_level_is_not_above_the_highest() {
+        let (c, warnings) = read("[bots]\nlevel_lowest = 30\nlevel_spread = 20\n");
+        assert_eq!(
+            (c.level_lowest, c.level_spread, warnings.len()),
+            (20, 20, 1)
+        );
+        let (c, warnings) = read("[bots]\nlevel_lowest = 20\nlevel_spread = 20\n");
+        assert_eq!((c.level_lowest, warnings), (20, vec![]));
+    }
+
+    /// What the admin panel shows of a setting is what the bots use.
+    #[test]
+    fn every_setting_has_a_value_and_takes_it() {
+        let c = Config::default();
+        for Field { key, takes, .. } in fields() {
+            let v = c.value(&key).unwrap();
+            let mut other = Config {
+                count: 7,
+                shares: Shares::default(),
+                ..c.clone()
+            };
+            assert!(other.set(&key, takes, &v), "{key} = {v}");
+            assert_eq!(other.value(&key), Some(v));
+            let one = match takes {
+                Takes::Switch => toml::Value::Boolean(true),
+                _ => toml::Value::Integer(1),
+            };
+            assert!(other.set(&key, takes, &one), "{key} = {one}");
+            let now = other.value(&key).unwrap();
+            assert!(now == one || now == toml::Value::Float(1.0), "{key}: {now}");
+        }
+        assert_eq!(c.value("share_mage"), None);
+    }
+
+    #[test]
+    fn the_panel_may_not_write_what_is_wrong() {
+        let table = |text: &str| toml::from_str::<toml::Table>(text).unwrap();
+        let before = table("old = 1\nlevel_band = 500\nlevel_spread = 30\n");
+        let check = |more: &str, changed: &[&str]| {
+            let mut after = before.clone();
+            after.extend(table(more));
+            Config::check(&before, &after, changed)
+        };
+        // what was wrong before does not stand in the way
+        assert_eq!(check("count = 50", &["count"]), Ok(()));
+        let why = check("count = 5000", &["count"]).unwrap_err();
+        assert_eq!(
+            why,
+            "[bots] count = 5000: not a whole number from 1 to 1000"
+        );
+        // unless it is written again
+        assert!(check("level_band = 500", &["level_band"]).is_err());
+        assert!(check("level_lowest = 31", &["level_lowest"]).is_err());
+        assert_eq!(check("level_lowest = 30", &["level_lowest"]), Ok(()));
+        let both = check(
+            "level_lowest = 40\nlevel_spread = 50",
+            &["level_lowest", "level_spread"],
+        );
+        assert_eq!(both, Ok(()));
+        let none: String = Class::ALL
+            .map(|c| format!("share_{} = 0\n", c.key()))
+            .concat();
+        assert!(
+            check(&none, &["share_blade"])
+                .unwrap_err()
+                .contains("share")
+        );
+        assert!(check("share_mage = 1", &["share_mage"]).is_err());
     }
 }

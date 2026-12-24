@@ -90,12 +90,13 @@ impl Class {
 pub struct Shares([u32; Class::ALL.len()]);
 
 impl Default for Shares {
-    /// They add up to 100: Ringmaster 19, Full Assist 4, the others 11 each.
+    /// As many bots for each second job: a Full Assist becomes a Ringmaster too, so the two have the 12 of the others
+    /// together.
     fn default() -> Self {
         Self(Class::ALL.map(|c| match c {
-            Class::Ringmaster => 19,
+            Class::Ringmaster => 8,
             Class::FullAssist => 4,
-            _ => 11,
+            _ => 12,
         }))
     }
 }
@@ -686,8 +687,8 @@ mod tests {
     fn each_class_has_its_own_share() {
         let mut s = Shares::default();
         let all = |s: &Shares| Class::ALL.map(|c| s.of(c));
-        assert_eq!(all(&s), [11, 11, 11, 11, 11, 11, 11, 19, 4]);
-        assert_eq!(s.total(), 100);
+        assert_eq!(all(&s), [12, 12, 12, 12, 12, 12, 12, 8, 4]);
+        assert_eq!(s.total(), 96);
         for (class, weight) in Class::ALL.into_iter().zip(20..) {
             s.set(class, weight);
         }

@@ -1,0 +1,155 @@
+// Ours, not upstream's: what the Playerbots part of the Play settings page (#210) knows of the settings: their texts, and
+// what a change would do. The limits, the defaults and the saved values come from the server, which checks them again.
+
+/** One setting as the server describes it (`bots.fields`). */
+export interface BotField {
+  readonly key: string;
+  readonly least: number | null;
+  readonly most: number | null;
+  readonly applies: 'now' | 'restart' | 'new_bots';
+  readonly default: unknown;
+  readonly saved: unknown;
+  /** In force now; null while no bots run. */
+  readonly running: unknown;
+}
+
+/** The `bots` part of `GET /admin/api/ours/play-settings`. */
+export interface BotsDoc {
+  readonly fields: readonly BotField[];
+  /** What is wrong in the file, in the server's words. */
+  readonly wrong: readonly string[];
+  readonly running: boolean;
+  readonly online: number | null;
+  /** What becomes of each bot there is, by its number, when new levels and classes are dealt. */
+  readonly fates: readonly ('unknown' | 'keeps' | 'again')[];
+  /** `reset = true` stands in the file, and the next start would carry it out. */
+  readonly will_reset: boolean;
+}
+
+export const SHARE = 'share_';
+
+interface Text {
+  readonly label: string;
+  readonly hint: string;
+}
+
+/** The settings above the classes, in the order of the page. */
+export const BOT_TEXTS: Readonly<Record<string, Text>> = {
+  on: { label: 'Playerbots', hint: 'Off: no bots at all. Their characters stay.' },
+  count: {
+    label: 'How many exist',
+    hint: 'A higher number makes new bots. A lower one leaves the last ones out; they keep their characters and come back when you raise it.',
+  },
+  max_online: {
+    label: 'Online at once, at most',
+    hint: 'Those nearest to a player come first. 0: no limit.',
+  },
+  active_radius: {
+    label: 'Online within (metres)',
+    hint: 'A bot is online while a player is this near to its place. 0: always online.',
+  },
+  logout_after_s: {
+    label: 'Stays online for (seconds)',
+    hint: 'How long a bot stays when no player is near any more.',
+  },
+  level_lowest: {
+    label: 'Lowest start level',
+    hint: 'Start levels are spread evenly from the lowest to the highest.',
+  },
+  level_spread: { label: 'Highest start level', hint: 'The same as the lowest: all start there.' },
+  level_band: {
+    label: 'Levels a bot may gain',
+    hint: 'It stops growing this many levels above its start level. 0: it never stops.',
+  },
+};
+
+/** The classes as players call them; the first jobs come at level 15. */
+export const CLASS_TEXTS: Readonly<Record<string, Text>> = {
+  share_blade: { label: 'Blade', hint: 'Mercenary with a sword or an axe' },
+  share_knight: { label: 'Knight', hint: 'Mercenary with a shield' },
+  share_ranger: { label: 'Ranger', hint: 'Acrobat with a bow' },
+  share_jester: { label: 'Jester', hint: 'Acrobat with a yoyo' },
+  share_psykeeper: { label: 'Psykeeper', hint: 'Magician with a wand and a shield' },
+  share_elementor: { label: 'Elementor', hint: 'Magician with a staff' },
+  share_billposter: { label: 'Billposter', hint: 'Assist with knuckles and a shield' },
+  share_ringmaster: { label: 'Ringmaster', hint: 'Assist with a stick' },
+  share_full_assist: { label: 'Full Assist', hint: 'Ringmaster too, all for its buffs' },
+};
+
+export const APPLIES: Readonly<Record<BotField['applies'], { label: string; title: string }>> = {
+  now: { label: 'at once', title: 'Counts as soon as it is saved, also for bots that are online' },
+  restart: { label: 'after a restart', title: 'Counts for all bots from the next server start on' },
+  new_bots: {
+    label: 'new bots, after a restart',
+    title:
+      'Counts from the next server start on, for new bots and for those that have never been in the game. Every other bot keeps its class and level',
+  },
+};
+
+/** What was typed, by key. A key that is missing is as saved. */
+export type Draft = Readonly<Record<string, string>>;
+
+/** The value typed for a setting, or why it cannot be one. */
+export function parse(field: BotField, text: string): { value: unknown } | { error: string } {
+  if (field.least === null || field.most === null) return { value: text === 'true' };
+  const n = text.trim() === '' ? NaN : Number(text);
+  const whole = field.key !== 'active_radius';
+  if (!Number.isFinite(n) || n < field.least || n > field.most || (whole && !Number.isInteger(n)))
+    return {
+      error: `${whole ? 'A whole number' : 'A number'} from ${String(field.least)} to ${String(field.most)}`,
+    };
+  return { value: n };
+}
+
+export interface Checked {
+  /** The values that differ from the saved ones, as the server takes them (`bots.<key>`). */
+  readonly changes: Readonly<Record<string, unknown>>;
+  readonly errors: Readonly<Record<string, string>>;
+  /** Every value as it would be; one with an error as saved. */
+  readonly values: Readonly<Record<string, unknown>>;
+}
+
+export function check(doc: BotsDoc, draft: Draft): Checked {
+  const changes: Record<string, unknown> = {};
+  const errors: Record<string, string> = {};
+  const values: Record<string, unknown> = {};
+  for (const f of doc.fields) {
+    values[f.key] = f.saved;
+    const text = draft[f.key];
+    if (text === undefined) continue;
+    const got = parse(f, text);
+    if ('error' in got) {
+      errors[f.key] = got.error;
+      continue;
+    }
+    values[f.key] = got.value;
+    if (got.value !== f.saved) changes[`bots.${f.key}`] = got.value;
+  }
+  if (Number(values['level_lowest']) > Number(values['level_spread']))
+    errors['level_lowest'] = 'Not above the highest start level';
+  if (shareTotal(values) === 0) errors['shares'] = 'At least one class needs a share above 0';
+  return { changes, errors, values };
+}
+
+export function shareTotal(values: Readonly<Record<string, unknown>>): number {
+  return Object.keys(CLASS_TEXTS).reduce((sum, key) => sum + Number(values[key] ?? 0), 0);
+}
+
+/** What the next start makes of the bots when `count` are to exist. */
+export function outlook(
+  doc: BotsDoc,
+  count: number,
+): { keeps: number; again: number; made: number; away: number } {
+  const known = doc.fates.slice(0, count);
+  const keeps = known.filter((f) => f === 'keeps').length;
+  const again = known.filter((f) => f === 'again').length;
+  const away = doc.fates.slice(count).filter((f) => f !== 'unknown').length;
+  return { keeps, again, made: count - keeps - again, away };
+}
+
+/** The saved settings that wait for a restart. */
+export function waiting(doc: BotsDoc): string[] {
+  const on = doc.fields.find((f) => f.key === 'on')?.saved === true;
+  if (!doc.running) return on ? ['on'] : [];
+  return doc.fields.filter((f) => f.applies !== 'now' && f.saved !== f.running).map((f) => f.key);
+}

@@ -24,6 +24,8 @@ import { toast } from '../../stores/toasts';
 import { useSnapshot } from '../dashboard/useSnapshot';
 import type { ConfigResponse, ConfigRow } from '../server/api';
 import { displayValue } from '../server/configEdit';
+import { BotSettings } from './BotSettings';
+import { waiting, type BotsDoc } from './bots';
 import { INIT_ONLY, pageGroups, sameValue } from './groups';
 import './ours.css';
 
@@ -36,6 +38,7 @@ interface StoreDoc {
   readonly base?: Readonly<Record<string, unknown>>;
   readonly ours: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly ours_keys: readonly { readonly key: string; readonly values: readonly string[] }[];
+  readonly bots: BotsDoc;
   readonly restart_available: boolean;
   readonly supervisor: string | null;
 }
@@ -43,7 +46,7 @@ interface StoreDoc {
 interface StoreChange {
   set?: Record<string, unknown>;
   unset?: string[];
-  ours_set?: Record<string, string>;
+  ours_set?: Readonly<Record<string, unknown>>;
   ours_unset?: string[];
 }
 
@@ -248,7 +251,26 @@ export function PlaySettings() {
     }
   };
 
-  const pending = groups
+  const saveBots = async (changes: Readonly<Record<string, unknown>>): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const after = await putStore({ ours_set: changes });
+      toast.success(
+        waiting(after.bots).length > 0
+          ? 'Playerbots: saved. Part of it waits for a restart'
+          : 'Playerbots: saved, in force now',
+      );
+      return true;
+    } catch (e) {
+      toast.error(e, 'Playerbots');
+      return false;
+    } finally {
+      setBusy(false);
+      store.reload();
+    }
+  };
+
+  const pendingKeys = groups
     .flatMap((g) => g.keys)
     .map((k) => byKey.get(k))
     .filter(
@@ -256,6 +278,7 @@ export function PlaySettings() {
         r !== undefined &&
         status(r, doc.settings[r.key], doc.base?.[r.key]).label === 'after restart',
     ).length;
+  const pending = pendingKeys + waiting(doc.bots).length;
 
   const restart = (): void => {
     if (!restartArmed) {
@@ -399,6 +422,8 @@ export function PlaySettings() {
         rowKey={(o) => o.key}
         emptyTitle="No switches of ours yet"
       />
+
+      <BotSettings doc={doc.bots} disabled={!canEdit || busy} onSave={saveBots} />
 
       {groups.map((g) => (
         <section key={g.id} className="adm-stack">

@@ -77,6 +77,12 @@ impl Store {
         Self { path, bots }
     }
 
+    /// What the file of `home` says, by bot index. For a look from outside: nothing is moved or written, and a file that
+    /// cannot be read is empty.
+    pub fn peek(home: &Path) -> BTreeMap<u32, Record> {
+        read(&home.join(FILE)).unwrap_or_default()
+    }
+
     /// What is remembered of a bot.
     pub fn get(&self, index: BotIndex) -> Option<&Record> {
         self.bots.get(&index.0)
