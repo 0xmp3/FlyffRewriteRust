@@ -7,7 +7,8 @@ import type { HandlerModule } from '../app/features';
 import { toHandlerModule } from './common/module';
 import { buffsModule } from './buffs';
 import { tooltipModule } from './tooltip';
+import { targetBuffsModule } from '../ours/hud/targetBuffs'; // ours
 
-export const ITEMS_M4_FEATURE_MODULES: readonly HandlerModule[] = [tooltipModule, buffsModule].map(
-  toHandlerModule,
-);
+export const ITEMS_M4_FEATURE_MODULES: readonly HandlerModule[] = [tooltipModule, buffsModule]
+  .map(toHandlerModule)
+  .concat(targetBuffsModule); // ours
