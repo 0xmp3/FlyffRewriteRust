@@ -800,12 +800,12 @@ fn it_keeps_its_buffs_up() {
         (Class::Ranger, 45, vec!["SI_ACR_SUP_BOWMASTER"]),
         (
             Class::Ranger,
-            60,
+            59,
             vec!["SI_ACR_SUP_BOWMASTER", "SI_ACR_YOYO_ABSOLUTEBLOCK"],
         ),
         (
             Class::Jester,
-            60,
+            59,
             vec!["SI_ACR_SUP_YOYOMASTER", "SI_ACR_YOYO_ABSOLUTEBLOCK"],
         ),
         (Class::Elementor, 45, vec![]),
