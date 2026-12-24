@@ -5,6 +5,9 @@ replacement in the code (usually upstream's `flyff-*` crates); a **set** is the 
 applies them, runs the set's test and reports each break as **RED** (caught, good) or **GREEN** (not caught: a
 finding about the break or the test, never a reason to delete the break).
 
+This is the slow path, together with the data tests: once before a review. For "what did my change break?" after each change there is
+the fast one, [`tools/test/README.md`](../test/README.md).
+
 ## Run
 
 ```powershell

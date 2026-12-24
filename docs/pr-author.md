@@ -31,6 +31,14 @@ The lead depends on this too: a lead note without a verdict (for example "CI is 
 nothing, so the author is still woken by the verdict before it. `review-lead.md` already has the matching
 rule: every lead round ends in a verdict.
 
+## Testing on the way to a review
+
+Two paths, explained in [`tools/test/README.md`](../tools/test/README.md):
+
+- **After every change:** `python -I tools/test/fast.py`. It tells what the change broke.
+- **Once before the review:** the data tests and the break sets of the test files the PR touches. After a fix, only those that the
+  fix touches.
+
 ## The watcher
 
 ```
