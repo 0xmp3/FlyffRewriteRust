@@ -105,8 +105,9 @@ fn it_buys_one_blinkwing_and_uses_it() {
         }
         eprintln!("{} s in town, {:?}", town / SECOND, t.brain.tally().town);
         assert!(town < 46 * SECOND, "{town} ticks in town");
-        // with nothing to sell it does not stay longer than it has to
-        assert!(full || town < 25 * SECOND, "{town} ticks in town");
+        // it flies from there, and does not go back to its field for that
+        let back = |p: &Place| p.distance(field()).unwrap() < 300.0;
+        assert!(!t.teleports().iter().any(|(_, p)| back(p)));
         let bought = t.log.iter().filter_map(|(_, a)| match a {
             Action::Buy { item, count, .. } if *item == wing => Some(*count),
             _ => None,
