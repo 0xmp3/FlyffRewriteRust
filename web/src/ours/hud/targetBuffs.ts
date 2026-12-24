@@ -2,12 +2,14 @@
 // called by `RenderSelectObj`, `:2928`): any mover the target frame shows, a player, a bot or a monster. Upstream keeps the buff sets of
 // the others (`features/buffs`), but drew only the own ones.
 //
-// As in retail: 24 px pictures at alpha 192, eight to a row, the first at (width - 200) / 2 + 4, 44; they pulse in the last 20 seconds;
-// charged and housing items are left out. The tooltip has the name, the description and the time left, or without a time the effects.
+// As in retail: 24 px pictures at alpha 192, eight to a row, the first at (width - 200) / 2 + 4, 44; they pulse in the last 20 seconds
+// (targetBuffs.css); charged and housing items are left out. The tooltip has the name, the description and the time left, or without a time the effects.
+// A player under Dark Illusion shows none, except to a game master (`bSkip`; `TRANSPARENT_MODE` is the frame's to know).
 //
 // Not as in retail:
 //   - its `%.2d:%.2d` drops the hours of a buff of an hour or more ("00:12" for 2:00:12); here they are shown, as for the own buffs;
-//   - an icon takes the press (upstream's rule for the own buff icons): a click on it does not walk the character.
+//   - an icon takes the mouse (upstream's rule for the own buff icons): a click on it does not walk the character, and the wheel, the
+//     right button and a drop do not reach the world either.
 // Left out: the one icon for all experience scrolls (`bExpRander`). Every such scroll of V15 is charged, so retail never draws one.
 
 import type { ClientContext } from '../../app/context';
@@ -19,6 +21,7 @@ import { buffIconPath, buffProp, type DisplayEnv } from '../../features/buffs/di
 import { clockText, spanOfMs } from '../../features/buffs/format';
 import { nameColor, type TooltipEnv } from '../../features/buffs/tooltips';
 import { BUFF_EQUIP, BUFF_ITEM, BUFF_ITEM2, BUFF_SKILL } from '../../features/buffs/types';
+import { AUTH_GAMEMASTER } from '../../features/hud/targetFrame/model';
 import { addProbeMember } from '../../features/common/probe';
 import { statusOf } from '../../features/hud/status/statusModule';
 import { putDestParam } from '../../features/tooltip/dst';
@@ -36,10 +39,12 @@ import {
   II_SYS_SYS_SCR_SUPERSMELTING,
 } from '../../gen/defs/item';
 import { IK1_HOUSING, IK3_EGG, IK3_PET } from '../../gen/defs/itemkind';
+import { SI_ACR_SUP_DARKILLUSION } from '../../gen/defs/skill';
 import type { Point } from '../../ui/layout/geometry';
 import type { RichRun } from '../../ui/text/markup';
 import type { BuffActions, BuffHudIcon } from '../../ui/windows/itemuse/ports';
 import { APP_BUFF_STRIP, WndBuffStrip } from '../../ui/windows/itemuse/WndBuffStrip';
+import './targetBuffs.css';
 
 /** The key of the window: a second one of the world strip's kind. */
 const KEY = 'target';
@@ -79,7 +84,7 @@ function shown(env: DisplayEnv, b: Buff): boolean {
   return p.charged === 0 && p.item_kind1 !== IK1_HOUSING;
 }
 
-/** The icons of the target `id` in a view of `width`; the key is `id:type:buff`. */
+/** The icons of the target `id` in a view of `width`; the key is `target:id:type:buff` (the pulse goes by its first word). */
 function targetIcons(
   env: DisplayEnv,
   id: number,
@@ -95,7 +100,7 @@ function targetIcons(
     if (icon === null) continue;
     const n = out.length;
     out.push({
-      key: `${String(id)}:${String(b.type)}:${String(b.id)}`,
+      key: `target:${String(id)}:${String(b.type)}:${String(b.id)}`,
       icon,
       x: left + (n % PER_ROW) * SIZE,
       y: TOP + Math.trunc(n / PER_ROW) * SIZE,
@@ -174,6 +179,8 @@ function register(ctx: ClientContext): void {
     const buffs = buffsOf(ctx);
     if (id === undefined || !buffs) return null;
     const set = ctx.entities.get(id)?.isSelf === true ? buffs.own() : buffs.of(id);
+    const hidden = set?.has(BUFF_SKILL, SI_ACR_SUP_DARKILLUSION) === true;
+    if (hidden && ctx.stores.selfStore.getState().authority < AUTH_GAMEMASTER) return null;
     return { id, buffs: set?.list() ?? [] };
   };
   const icons = (width: number): BuffHudIcon[] => {
@@ -182,7 +189,7 @@ function register(ctx: ClientContext): void {
     return t && env ? targetIcons(env, t.id, t.buffs, width) : [];
   };
   const tooltip = (key: string): RichRun[] | null => {
-    const [id, type, buff] = key.split(':').map(Number);
+    const [id, type, buff] = key.split(':').slice(1).map(Number);
     const t = target();
     const env = buffsOf(ctx)?.tip;
     const b = t?.id === id ? t?.buffs.find((o) => o.type === type && o.id === buff) : undefined;

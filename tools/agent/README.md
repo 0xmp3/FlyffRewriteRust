@@ -119,7 +119,8 @@ another client), `h.onConsole(fn)` (every console line), `h.freeze()` / `h.thaw(
 ## The target's buffs
 
 `scenario target-buffs` checks the buff icons under a selected target's gauge (retail's place and order, the tooltip, a player and a
-monster). It needs a test home on other ports, as above, and a second administrator account in `second-account.txt`. About 50 s.
+monster, the pulse, Dark Illusion for a game master). It needs a test home on other ports, as above, and a second administrator account
+in `second-account.txt`. About a minute. `--hidden` is Dark Illusion for a plain player: the scenario's header says how.
 
 ## Finding things
 

@@ -1,0 +1,14 @@
+/* ours: the pulse of a target's buff in its last 20 seconds (`RenderMoverBuff`): `m_nAlpha` 192 down to 32 and back, in steps of 6 a
+   frame: (192 - 32) / 6 = 26.7 frames at 60 Hz each way. The own icons' `ui-strip-flash` goes to 64 only, as retail's own do. */
+@keyframes ours-target-flash {
+  from {
+    opacity: 0.753;
+  }
+  to {
+    opacity: 0.125;
+  }
+}
+
+.strip-entry[data-key^='target:'] > .ui-strip-flash {
+  animation: ours-target-flash 0.444s linear infinite alternate;
+}
