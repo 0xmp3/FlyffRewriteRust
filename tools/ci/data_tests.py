@@ -31,9 +31,12 @@ import subprocess
 import sys
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
 def fast():
     """tools/test/fast.py, which owns the one build of both paths (`python -I` does not find it by itself)."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "test", "fast.py")
+    path = os.path.join(os.path.dirname(HERE), "test", "fast.py")
     spec = importlib.util.spec_from_file_location("fast", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -68,6 +71,22 @@ def test_filter(files):
     return " or ".join(f"test(/^{f}::/)" for f in files)
 
 
+def wrong_files(packages, files, crates=os.path.join(os.path.dirname(os.path.dirname(HERE)), "crates")):
+    """Why this choice of test files is refused, or None: a name that none of `packages` has as tests/<name>.rs. The filter alone
+    would not notice: the unit tests in ours-bots/src/brain/ are called `brain::...` too, so `-p ours-bots -t brain` would report
+    a success without a single test on a server (the review of PR #203)."""
+    def has(package, name):
+        return os.path.isfile(os.path.join(crates, package, "tests", name + ".rs"))
+
+    for f in files:
+        if any(has(p, f) for p in packages):
+            continue
+        owners = [p for p in sorted(os.listdir(crates)) if has(p, f)]
+        where = " or ".join(f"-p {p}" for p in owners)
+        return (f"--test {f}: no tests/{f}.rs in {', '.join(packages)}" + (f"; use {where}" if owners else ", nor in any other crate"))
+    return None
+
+
 def command(packages, files):
     """The nextest command: all of `packages`, or only their test files `files`. nextest refuses a package that does not exist,
     as `cargo -p` does."""
@@ -95,6 +114,14 @@ def self_test():
         except SystemExit:
             continue
         raise AssertionError(f"accepted: {packages} {files}")
+    # against the crates as they are
+    assert wrong_files(["ours-bots-tests"], ["brain", "host"]) is None
+    assert wrong_files(["ours-bots", "ours-bots-tests"], ["brain"]) is None
+    assert wrong_files(["ours-actor"], []) is None
+    for f in ("brain", "body", "host", "roster"):
+        why = wrong_files(["ours-bots"], [f])
+        assert why and why.endswith("use -p ours-bots-tests"), why
+    assert "nor in any other crate" in wrong_files(["ours-actor"], ["no_such_file"])
     print("data_tests self-test: ok")
 
 
@@ -110,6 +137,10 @@ def main():
     if args.self_test:
         return self_test()
 
+    packages = args.package or ["ours-actor"]
+    wrong = wrong_files(packages, args.test)
+    if wrong:
+        sys.exit(wrong)
     for var in ("FLYFF_RESOURCE_VS19", "FLYFF_RESOURCE"):
         if not os.environ.get(var):
             sys.exit(f"{var} is not set: the data tests need it")
@@ -129,7 +160,6 @@ def main():
         if not on_remote:
             sys.exit(f"{sha[:8]} is not pushed: push first, GitHub cannot show a status on it")
 
-    packages = args.package or ["ours-actor"]
     cmd = command(packages, args.test)
     if args.test:
         # ours-testkit keeps one binary per file (smoke.rs alone), so its tests carry no `<file>::` prefix: a

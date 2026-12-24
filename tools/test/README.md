@@ -24,6 +24,8 @@ python -I tools/test/fast.py
 - **Use this command and no other for it.** It always builds the whole workspace: naming single packages changes cargo's
   features, and the next build starts nearly from the beginning (about 5 minutes). `data_tests.py` builds the same, so a change is
   built once for both. (The break driver has a target folder of its own.)
+- **Working on `ours-bots` only?** `cargo nextest run --cargo-profile fasttest -p ours-bots` builds and runs its unit tests without the
+  server, in well under a minute. Its tests on a server are `ours-bots-tests`.
 - At the end it names the test files with a red test, and the command that runs one of them alone.
 
 **A new test is fast unless `slow-tests.txt` names it.** The script ends with an error (exit code 3) when a fast test took over
