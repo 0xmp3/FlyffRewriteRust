@@ -35,12 +35,13 @@ use ours_actor::systems::gm;
 use ours_actor::{Actor, Host};
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::Shared;
+use ours_bots::brain::kit::kit;
 use ours_bots::host::config::Config;
 use ours_bots::host::run::Hunters;
 use ours_bots::host::status::Status;
 use ours_bots::host::{BOTS_A_THREAD, BotHost, Brains, NewBrain, Stand};
 use ours_bots::roster::bands::Home;
-use ours_bots::roster::classes::job_name;
+use ours_bots::roster::classes::{first_job, job_name, second_job, weapon};
 use ours_bots::roster::levels::{Start, start_level};
 use ours_bots::roster::{Bot, Roster, Wanted, store};
 use ours_bots::types::{
@@ -209,57 +210,56 @@ fn start_of(s: &TestServer, index: u32, character: CharacterId, level: u32) -> S
     let sex = u8::from(sheet_is_female(s, character));
     let known = file(s.home());
     let class = known.iter().find(|k| k.character == character).unwrap();
-    Start::of(&s.data(), BotIndex(index), class.class, sex, level)
+    let (data, index) = (s.data(), BotIndex(index));
+    let set = kit(&data, index, class.class, sex, level, &Finery::default());
+    Start::of(&data, index, class.class, sex, level).finished(set)
 }
 
 /// Asserts that bot `index` has level, job, penya and gear of `start`, each piece once, by the server's own sheet.
 fn has_start(s: &TestServer, index: u32, character: CharacterId, start: &Start) {
-    let ask = |q| {
-        let (reply, answer) = reply_pair();
-        let input = GameInput::AdminView {
-            conn: AdminConnId(0),
-            op: AdminViewOp::Query { q, reply },
+    let sheet = sheet(s, character);
+    let worn = items(s, character, ContainerLoc::Equipment);
+    let bag = items(s, character, ContainerLoc::Inventory);
+    // each piece as item, how many, upgrade, element and its level, cards
+    type Held = (u32, u32, u32, u32, u32, usize);
+    let held = |c: &ContainerSnapshot| -> Vec<Held> {
+        let small = |n: i32| u32::try_from(n).unwrap();
+        let of = |i: &flyff_proto::pb::ItemElem| {
+            let cards = i.piercing.iter().flat_map(|p| &p.card_item_ids);
+            let cards = cards.filter(|c| **c != 0).count();
+            let element = (i.item_resist, small(i.resist_ability_option));
+            let (num, upgrade) = (small(i.num), small(i.ability_option));
+            (i.item_id, num, upgrade, element.0, element.1, cards)
         };
-        s.game().send(input).unwrap();
-        step(s);
-        answer.try_recv().unwrap()
+        let gear = start.gear.iter().map(|p| p.item);
+        let mine: HashSet<u32> = gear.chain(start.kit.iter().map(|p| p.item)).collect();
+        let items = c.items.iter().filter(|i| mine.contains(&i.item_id));
+        let mut all: Vec<Held> = items.map(of).collect();
+        all.sort_unstable();
+        all
     };
-    let AdminQueryResult::Character(sheet) = ask(AdminQuery::InspectCharacter(character)) else {
-        panic!("bot {index} is not online");
-    };
-    let items = |container| -> ContainerSnapshot {
-        match ask(AdminQuery::Containers {
-            character,
-            container,
-        }) {
-            AdminQueryResult::Container(c) => *c,
-            other => panic!("{other:?}"),
-        }
-    };
-    let worn = items(ContainerLoc::Equipment);
-    let bag = items(ContainerLoc::Inventory);
-    let count = |c: &ContainerSnapshot, item| -> Vec<u32> {
-        let stacks = c.items.iter().filter(|i| i.item_id == item);
-        stacks.map(|i| u32::try_from(i.num).unwrap()).collect()
+    let expected = |worn: bool| -> Vec<Held> {
+        let gear = start.gear.iter().filter(|p| p.worn == worn);
+        let gear = gear.map(|p| (p.item, p.count, 0, 0, 0, 0));
+        let kit = start.kit.iter().filter(|p| p.part.is_some() == worn);
+        let kit = kit.map(|p| {
+            let f = p.finish;
+            let element = (u32::from(f.element), u32::from(f.element_level));
+            let (upgrade, cards) = (u32::from(f.upgrade), usize::from(f.cards));
+            (p.item, p.count, upgrade, element.0, element.1, cards)
+        });
+        let mut all: Vec<Held> = gear.chain(kit).collect();
+        all.sort_unstable();
+        all
     };
     assert_eq!(
         (sheet.level, sheet.job, bag.gold),
         (start.level, start.job, u64::from(start.penya)),
         "bot {index}: level, job, penya"
     );
-    assert!(start.gear.len() >= 4, "{start:?}");
-    for p in &start.gear {
-        let (on, off) = if p.worn {
-            (vec![p.count], vec![])
-        } else {
-            (vec![], vec![p.count])
-        };
-        assert_eq!(
-            (count(&worn, p.item), count(&bag, p.item)),
-            (on, off),
-            "bot {index}, {p:?}: worn, in the bag"
-        );
-    }
+    assert!(start.gear.len() + start.kit.len() >= 4, "{start:?}");
+    assert_eq!(held(&worn), expected(true), "bot {index}: worn");
+    assert_eq!(held(&bag), expected(false), "bot {index}: in the bag");
 }
 
 fn sheet_is_female(s: &TestServer, character: CharacterId) -> bool {
@@ -657,20 +657,173 @@ fn each_class_gets_its_whole_start_once() {
     stopped(&s, host);
 }
 
+/// One bot of each class from level 60 on, each given its whole start once, at a home of its level. Whatever is dealt above 70, the
+/// shops' gear or a finished set, is what the server has. Two were cut short before: one by an older version, which made a first job of
+/// level 60, one at level 120. A third has played at 60 with its first job.
+#[test]
+fn each_class_starts_with_its_second_job_and_lives_at_its_level() {
+    // no monsters: they would kill who stands about
+    let quiet = |o: TestServerOptions| o.with("events.respawn", toml::Value::from(0));
+    let Some(s) = start_as("", quiet) else {
+        return;
+    };
+    let mut shares = Shares::default();
+    for c in Class::ALL {
+        shares.set(c, 1);
+    }
+    let wanted = Wanted {
+        level_lowest: 60,
+        level_spread: 120,
+        shares,
+        ..Wanted::new(9)
+    };
+    let config = Config {
+        on: true,
+        count: 9,
+        active_radius: 0.0,
+        level_lowest: 60,
+        level_spread: 120,
+        shares,
+        ..Config::default()
+    };
+    let mut r = Roster::open(&s, NameLimits::default(), s.home(), &wanted);
+    let bots = r.bots().to_vec();
+    let mut levels: Vec<u32> = bots.iter().map(|b| b.start.level).collect();
+    assert_eq!(levels, [60, 83, 106, 68, 91, 114, 76, 99, 61]);
+    let blade = bots.iter().position(|b| b.identity.class == Class::Blade);
+    let blade = blade.unwrap();
+    // (the Blade is the one of the older version, so that its second weapon comes after a first job's)
+    let [last, played] = [1, 2].map(|n| (blade + n) % 9);
+    let first = |i: usize| job_name(first_job(bots[i].identity.class));
+    let second = job_name(second_job(bots[last].identity.class));
+    let mut has: Vec<(u32, Vec<(u32, u32)>)> = vec![Default::default(); 9];
+    for (i, lines) in [
+        (blade, vec![format!("/lv {} 60", first(blade))]),
+        (last, vec![format!("/lv {second} 120")]),
+        (
+            played,
+            vec![
+                format!("/lv {} 60", first(played)),
+                "/gg 777".to_owned(),
+                "/teleport 1 7100 3300".to_owned(),
+            ],
+        ),
+    ] {
+        let mut body = join(&s, &bots[i]);
+        for l in lines {
+            assert!(body.run_line(&l));
+            for _ in 0..5 {
+                step(&s);
+                body.step();
+            }
+            assert!(body.take_line_ends()[0].answer.is_ok(), "{l}");
+        }
+        let me = &body.view().unwrap().me;
+        has[i] = (me.gold, me.bag.iter().map(|b| (b.item, b.count)).collect());
+        leave(&s, body);
+    }
+    (levels[blade], levels[last]) = (60, 120);
+    let place = Place {
+        x: 7100.0,
+        z: 3300.0,
+        ..bots[played].place
+    };
+    assert!(r.remember(bots[played].identity.index, place, 60));
+    r.save().unwrap();
+    drop(r);
+
+    let collision = s.handle().derived().collision.clone();
+    let hunters = Hunters::make(s.data(), collision, None, SpawnRates::default()).unwrap();
+    let brains = Brains {
+        new: Arc::new(|_| Box::new(Stand)),
+        ..hunters.brains()
+    };
+    let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+    let limits = NameLimits::default();
+    let host = BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap();
+    let ids = all_in(&s, 9);
+    steps(&s, 60);
+    let known = file(s.home());
+    let store = store::Store::open(s.home());
+    for (i, id) in ids.iter().enumerate() {
+        let n = u32::try_from(i).unwrap();
+        let class = known[i].class;
+        let level = if i == played { 60 } else { levels[i] };
+        // at home, on a ground of its level
+        let home = store.get(BotIndex(n)).unwrap().home.unwrap();
+        assert_eq!(home.level, level, "bot {i}");
+        let ground = home.ground.expect("a home");
+        let monster = s.data().mover(ground.monster).unwrap().level;
+        assert!(
+            monster.abs_diff(level) <= 3,
+            "bot {i} of {level}: {monster}"
+        );
+        let e = online(&s).into_iter().find(|e| e.character_id == *id);
+        let at = e.unwrap().pos;
+        let far = (at[0] - ground.entry.x).hypot(at[2] - ground.entry.z);
+        assert!(far < 120.0, "bot {i} is {far} m from home");
+        if i == played {
+            let d = sheet(&s, *id);
+            let now = (d.level, d.job, d.exp_permille);
+            assert_eq!(now, (60, first_job(class), 0));
+            let own = [ContainerLoc::Equipment, ContainerLoc::Inventory].map(|c| items(&s, *id, c));
+            let mut all: Vec<(u32, u32)> = own
+                .iter()
+                .flat_map(|c| &c.items)
+                .map(|i| (i.item_id, u32::try_from(i.num).unwrap()))
+                .collect();
+            let (gold, mut before) = has[i].clone();
+            all.sort_unstable();
+            before.sort_unstable();
+            assert!(gold >= 777);
+            assert_eq!((own[1].gold, all), (u64::from(gold), before));
+            continue;
+        }
+        let start = start_of(&s, n, *id, level);
+        eprintln!("{class:?} {start:?}");
+        assert_eq!(start.job, second_job(class));
+        has_start(&s, n, *id, &start);
+        // a weapon in each hand, whichever it is
+        if class == Class::Blade {
+            let kind = weapon(class, BotIndex(n));
+            let data = s.data();
+            let worn = items(&s, *id, ContainerLoc::Equipment).items.into_iter();
+            let kinds = worn.map(|i| data.item(i.item_id).unwrap().item_kind3);
+            assert_eq!(kinds.filter(|k| *k == kind).count(), 2);
+        }
+    }
+    stopped(&s, host);
+}
+
 /// The server's own sheet of a bot that is online. Takes a tick.
 fn sheet(s: &TestServer, character: CharacterId) -> CharacterDetail {
+    match ask(s, AdminQuery::InspectCharacter(character)) {
+        AdminQueryResult::Character(d) => *d,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What it wears or has in its bag, by the server. Takes a tick.
+fn items(s: &TestServer, character: CharacterId, container: ContainerLoc) -> ContainerSnapshot {
+    let q = AdminQuery::Containers {
+        character,
+        container,
+    };
+    match ask(s, q) {
+        AdminQueryResult::Container(c) => *c,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn ask(s: &TestServer, q: AdminQuery) -> AdminQueryResult {
     let (reply, answer) = reply_pair();
-    let q = AdminQuery::InspectCharacter(character);
     let input = GameInput::AdminView {
         conn: AdminConnId(0),
         op: AdminViewOp::Query { q, reply },
     };
     s.game().send(input).unwrap();
     step(s);
-    match answer.try_recv().unwrap() {
-        AdminQueryResult::Character(d) => *d,
-        other => panic!("{other:?}"),
-    }
+    answer.try_recv().unwrap()
 }
 
 /// Bots that stand still at home, so that no EXP comes but what the test and the time away give. Only bot 2 has a real

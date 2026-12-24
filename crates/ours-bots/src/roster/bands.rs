@@ -9,7 +9,6 @@
 use crate::brain::Habits;
 use crate::types::{BotIndex, Ground, Personality, Place};
 use crate::world::grounds::Grounds;
-use flyff_common::defs::job::{JOB_VAGRANT, MAX_EXP_LEVEL, MAX_JOB_LEVEL};
 use flyff_common::defs::world::WI_WORLD_MADRIGAL;
 use flyff_data::GameData;
 use flyff_game::stats::ours_ceiling::MAX_CEILING;
@@ -217,15 +216,6 @@ pub struct Progress {
     pub exp: i64,
 }
 
-/// The last level a job can reach: no EXP leads any further.
-pub fn job_top(job: u32) -> u32 {
-    if job == JOB_VAGRANT {
-        MAX_JOB_LEVEL
-    } else {
-        MAX_JOB_LEVEL + MAX_EXP_LEVEL
-    }
-}
-
 impl Away {
     /// By the monsters of `grounds` within a level of the bot's.
     pub fn new(data: &GameData, grounds: &Grounds) -> Self {
@@ -351,10 +341,5 @@ pub(crate) mod tests {
         assert_eq!(gain(at(2, 0)), (at(2, 0), 0));
         // above it: a bot whose band was made narrower
         assert_eq!(gain(at(3, 50)), (at(3, 50), 0));
-    }
-
-    #[test]
-    fn a_job_ends_somewhere() {
-        assert_eq!([JOB_VAGRANT, 1, 4].map(job_top), [15, 60, 60]);
     }
 }
