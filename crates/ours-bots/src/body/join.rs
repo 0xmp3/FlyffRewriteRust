@@ -19,7 +19,15 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 /// Bot sessions count down from here: far from the gateway's (up from 1) and the actors' (down from half the range).
-static NEXT_SESSION: AtomicU64 = AtomicU64::new(u64::MAX / 4);
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(FIRST_SESSION);
+const FIRST_SESSION: u64 = u64::MAX / 4;
+/// More logins than any server sees: where the bots' sessions end.
+const LAST_SESSION: u64 = u64::MAX / 8;
+
+/// `session` is a bot's: never the gateway's (a real player), nor a test actor's.
+pub fn is_bot_session(session: SessionId) -> bool {
+    (LAST_SESSION..=FIRST_SESSION).contains(&session.0)
+}
 
 /// The longest a step of the database may take. Its work is real time, not game time.
 const DB_WAIT: Duration = Duration::from_secs(10);
@@ -444,5 +452,33 @@ fn barrier(parts: &Parts) -> Asked<AtomicOutcome> {
     match look(&mut asked) {
         Some(answer) => Box::pin(std::future::ready(answer)),
         None => asked,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_bots_sessions_are_theirs() {
+        for theirs in [FIRST_SESSION, FIRST_SESSION - 1, LAST_SESSION] {
+            assert!(is_bot_session(SessionId(theirs)), "{theirs}");
+        }
+        // the gateway counts up from 1 and the actors down from half the range; 0 is "no session"
+        let others = [
+            0,
+            1,
+            LAST_SESSION - 1,
+            FIRST_SESSION + 1,
+            u64::MAX / 2,
+            u64::MAX,
+        ];
+        for other in others {
+            assert!(!is_bot_session(SessionId(other)), "{other}");
+        }
+        // what a login really takes
+        assert!(is_bot_session(SessionId(
+            NEXT_SESSION.load(Ordering::Relaxed)
+        )));
     }
 }
