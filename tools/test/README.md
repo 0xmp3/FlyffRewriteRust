@@ -26,7 +26,10 @@ python -I tools/test/fast.py
   built once for both. (The break driver has a target folder of its own.)
 - **Working on `ours-bots` only?** `cargo nextest run --cargo-profile fasttest -p ours-bots` builds and runs its unit tests without the
   server, in well under a minute. Its tests on a server are `ours-bots-tests`.
-- At the end it names the test files with a red test, and the command that runs one of them alone.
+- At the end it names the test files with a red test, and the command that runs one of them alone. The last line also says how
+  many slow tests were left out, and the line before it the files of which nothing ran, for example `guild_war` and `lord`:
+  a change there needs their data tests before anybody can say that nothing broke.
+- A test that takes 120 s is ended and red, so a hang does not block the run.
 
 **A new test is fast unless `slow-tests.txt` names it.** The script ends with an error (exit code 3) when a fast test took over
 20 s: make it shorter or add its line. The same when a listed test does not exist any more: correct or remove its line. To make

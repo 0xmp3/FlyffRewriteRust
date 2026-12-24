@@ -39,6 +39,7 @@ PROFILE = "ours-fast"
 BUILD = ["--workspace", "--cargo-profile", "fasttest"]
 SLOW_FROM_S = 5.0  # a test that takes this long in the full run is slow
 TOO_SLOW_S = 20.0  # a fast test must stay under this
+HANGS_S = 120  # nextest ends a test that takes this long, red: a hang must not block whoever waits for the run
 THREADS = 4
 DATA_VARS = ("FLYFF_RESOURCE_VS19", "FLYFF_RESOURCE")
 
@@ -145,6 +146,7 @@ def config_of(repo_config, expr):
     return (
         repo_config
         + f"\n[profile.{PROFILE}]\nfail-fast = false\ndefault-filter = '''{expr}'''\n"
+        + f'slow-timeout = {{ period = "{HANGS_S // 4}s", terminate-after = 4 }}\n'
         + f"\n[profile.{PROFILE}.junit]\npath = \"junit.xml\"\n"
     )
 
@@ -162,11 +164,28 @@ def alone(binary, test):
     return f"cargo nextest run {' '.join(BUILD)} --no-capture -E 'binary_id(={quote(binary)}) & test(={quote(test)})'"
 
 
-def ending(results, seconds, stale):
-    """(the lines to print at the end, the exit code)."""
+def is_unit(binary):
+    """The binaries of `UNIT`, by nextest's names: `<package>`, `<package>::bin/<name>`, and those of flyff-rules."""
+    return "::" not in binary or "::bin/" in binary or binary.startswith("flyff-rules::")
+
+
+def untouched(results, left_out):
+    """The test files of which nothing ran because all their tests are slow, on one line: `<binary>: <file> <file> ...`."""
+    ran = {file_of(b, t) for b, t, _, _ in results}
+    by_binary = {}
+    for b, t in left_out:
+        if file_of(b, t) not in ran:
+            by_binary.setdefault(b, set()).add(t.split("::", 1)[0] if "::" in t else "(all)")
+    return "; ".join(f"{b}: {' '.join(sorted(files))}" for b, files in sorted(by_binary.items()))
+
+
+def ending(results, seconds, stale, left_out=(), unit=False):
+    """(the lines to print at the end, the exit code). `left_out`: the slow tests that exist and did not run."""
+    if unit:
+        left_out = [(b, t) for b, t in left_out if is_unit(b)]
     red = [(b, t) for b, t, _, bad in results if bad]
     slow = sorted(((s, b, t) for b, t, s, _ in results if s > TOO_SLOW_S), reverse=True)
-    lines = [f"{len(results)} tests in {seconds:.0f} s: " + (f"{len(red)} RED" if red else "all green")]
+    lines = []
     files = {}
     for b, t in red:
         files.setdefault(file_of(b, t), []).append((b, t))
@@ -181,6 +200,17 @@ def ending(results, seconds, stale):
     if stale:
         lines.append("no such test any more, take it out of tools/test/slow-tests.txt or correct its name:")
         lines += [f"  {b} {t}" for b, t in sorted(stale)]
+    nothing_of = untouched(results, left_out)
+    if nothing_of:
+        lines.append(f"no test ran of {nothing_of}")
+    # the last line stands for the run: it also says what it does not cover
+    what = "unit tests" if unit else "tests"
+    lines.append(
+        f"{len(results)} {what} in {seconds:.0f} s: "
+        + (f"{len(red)} RED" if red else "all green")
+        + (f"; {len(left_out)} slow ones left out" if left_out else "")
+        + ("; no server tests" if unit else "")
+    )
     return lines, 1 if red else 3 if slow or stale else 0
 
 
@@ -244,7 +274,7 @@ def run(args):
     seconds = time.time() - start
     if not os.path.exists(report):
         die(f"no test ran (nextest ended with {code})", 1)
-    lines, end = ending(read_report(report), seconds, stale)
+    lines, end = ending(read_report(report), seconds, stale, slow & tests, args.unit)
     print("\n" + "\n".join(lines), flush=True)
     if code != 0 and end != 1:
         die(f"nextest ended with {code}, yet no test is red in its report", 1)
@@ -315,6 +345,7 @@ def self_test():
     assert quote("a(b)/c") == r"a\(b\)\/c"
     config = config_of("[profile.default]\n", want)
     assert config.startswith("[profile.default]\n") and f"default-filter = '''{want}'''" in config
+    assert 'slow-timeout = { period = "30s", terminate-after = 4 }' in config, config
     # nextest's list
     case = {"ignored": False}
     suites = {"x::all": {"testcases": {"f::one": case, "f::by_hand": {"ignored": True}}}}
@@ -335,6 +366,18 @@ def self_test():
     assert code == 1 and "2 tests in 30 s: 1 RED" in text and "RED in x::all f: two" in text, text
     assert "'binary_id(=x::all) & test(=f::two)'" in text and "x::all f::two 21" in text, text
     assert ending([(*a, 1.0, False)], 1, set()) == (["1 tests in 1 s: all green"], 0)
+    # what was left out: one of two in a file is not worth a line, a file without any is; f::two is in the file of f::one
+    green, other = [(*a, 1.0, False)], ("x::all", "g::four")
+    assert ending(green, 1, set(), {b}) == (["1 tests in 1 s: all green; 1 slow ones left out"], 0)
+    lines, code = ending(green, 1, set(), {b, other, ("x::all", "h::five"), ("z::own", "six")})
+    assert code == 0 and lines == [
+        "no test ran of x::all: g h; z::own: (all)", "1 tests in 1 s: all green; 4 slow ones left out"], lines
+    # --unit: only slow unit tests count, as when all of flyff-rules' formula tests were in the list
+    formula = ("flyff-rules::ours_formulas", "one")
+    lines, code = ending([(*c, 1.0, False)], 1, set(), {b, formula}, unit=True)
+    assert lines == ["no test ran of flyff-rules::ours_formulas: (all)",
+                     "1 unit tests in 1 s: all green; 1 slow ones left out; no server tests"], lines
+    assert is_unit("y") and is_unit("xtask::bin/xtask") and is_unit(formula[0]) and not is_unit("x::all")
     assert ending([(*a, 20.5, False)], 1, set())[1] == 3
     lines, code = ending([(*a, 1.0, False)], 1, {c})
     assert code == 3 and "  y tests::three" in lines, lines

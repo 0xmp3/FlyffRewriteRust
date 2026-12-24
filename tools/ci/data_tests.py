@@ -15,7 +15,11 @@ with other features, and picks the tests by a filter: `--package <p>` is `packag
 `--test <file>` names a test FILE (`tests/guilds.rs` -> `guilds`). Since #34 each ours-* crate builds ONE
 test binary (`tests/main.rs`, the files are its modules), so the file is a nextest filter, not cargo's
 `--test`: `test(/^guilds::/)`. (No `binary(=x)` half for a crate with one binary per file: nextest refuses a
-filter that names no binary. ours-testkit, the one crate left with a single file, runs whole with `-p`.)
+filter that names no binary. A test file that is a binary of its own, as in ours-testkit and flyff-rules, has no
+`<file>::` in its tests' names: such a crate runs whole with `-p`, and `--test` refuses the name.)
+
+A run is a success only when every named package and file had a test in it. The status says how many ran, and which packages
+had unit tests only.
 
 `--self-test` checks the filters without a build (CI).
 
@@ -27,11 +31,13 @@ Rules:
 import argparse
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+CRATES = os.path.join(os.path.dirname(os.path.dirname(HERE)), "crates")
 
 
 def fast():
@@ -43,7 +49,8 @@ def fast():
     return module
 
 
-BUILD = fast().BUILD
+FAST = fast()
+BUILD = FAST.BUILD
 CONTEXT = "data-tests"
 REPO = "0xmp3/FlyffRewriteRust"
 
@@ -71,20 +78,49 @@ def test_filter(files):
     return " or ".join(f"test(/^{f}::/)" for f in files)
 
 
-def wrong_files(packages, files, crates=os.path.join(os.path.dirname(os.path.dirname(HERE)), "crates")):
-    """Why this choice of test files is refused, or None: a name that none of `packages` has as tests/<name>.rs. The filter alone
-    would not notice: the unit tests in ours-bots/src/brain/ are called `brain::...` too, so `-p ours-bots -t brain` would report
-    a success without a single test on a server (the review of PR #203)."""
-    def has(package, name):
-        return os.path.isfile(os.path.join(crates, package, "tests", name + ".rs"))
+def modules(package, crates=CRATES):
+    """The test files of a crate that `-t` can name: the modules of its one test binary, tests/main.rs (#34)."""
+    try:
+        with open(os.path.join(crates, package, "tests", "main.rs"), encoding="utf-8") as f:
+            return set(re.findall(r"^mod (\w+);", f.read(), re.MULTILINE)) - {"common"}
+    except OSError:
+        return set()
 
+
+def wrong_files(packages, files, crates=CRATES):
+    """Why this choice of test files is refused, or None. A name counts only as a module of a named package's tests/main.rs, whose
+    tests are called `<name>::...`. The filter alone would not notice another one: the unit tests in ours-bots/src/brain/ are called
+    `brain::...` too (the review of PR #203), and a file that is a test binary of its own has no `<file>::` at all (PR #204)."""
     for f in files:
-        if any(has(p, f) for p in packages):
+        if any(f in modules(p, crates) for p in packages):
             continue
-        owners = [p for p in sorted(os.listdir(crates)) if has(p, f)]
-        where = " or ".join(f"-p {p}" for p in owners)
-        return (f"--test {f}: no tests/{f}.rs in {', '.join(packages)}" + (f"; use {where}" if owners else ", nor in any other crate"))
+        alone = [p for p in packages if f != "main" and os.path.isfile(os.path.join(crates, p, "tests", f + ".rs"))]
+        if alone:
+            return f"--test {f}: tests/{f}.rs is not a module of a tests/main.rs; run -p {alone[0]} without --test {f}"
+        owners = [p for p in sorted(os.listdir(crates)) if f in modules(p, crates)]
+        use = f"use -p {' or -p '.join(owners)}" if owners else "no crate has it"
+        return f"--test {f}: {', '.join(packages)} has no such test file; {use}"
     return None
+
+
+def beside_the_units(binary):
+    """Is it a binary of a tests/ folder? nextest calls them `<package>::<name>`, the unit tests' `<package>` or
+    `<package>::bin/<name>`."""
+    return "::" in binary and "::bin/" not in binary
+
+
+def what_ran(packages, files, tests):
+    """(how many tests the choice takes, the named packages and files of which it takes none, the packages with unit tests only), from
+    `tests`, {(binary, test)} without the ignored ones. A status must not name what did not run."""
+    chosen = {
+        (b, t) for b, t in tests
+        if b.split("::", 1)[0] in packages and (not files or t.split("::", 1)[0] in files and "::" in t)
+    }
+    of = {p: {b for b, _ in chosen if b.split("::", 1)[0] == p} for p in packages}
+    server = {t.split("::", 1)[0] for b, t in chosen if beside_the_units(b)}
+    nothing = [f"-p {p}" for p in packages if not of[p]] + [f"-t {f}" for f in files if f not in server]
+    units = [p for p in packages if of[p] and not any(beside_the_units(b) for b in of[p])]
+    return len(chosen), nothing, units
 
 
 def command(packages, files):
@@ -121,7 +157,28 @@ def self_test():
     for f in ("brain", "body", "host", "roster"):
         why = wrong_files(["ours-bots"], [f])
         assert why and why.endswith("use -p ours-bots-tests"), why
-    assert "nor in any other crate" in wrong_files(["ours-actor"], ["no_such_file"])
+    for f in ("no_such_file", "common", "main"):
+        assert wrong_files(["ours-actor"], [f]).endswith("no crate has it"), f
+    # a test binary of its own, also beside a file that is fine
+    for packages, files in [(["ours-testbot", "flyff-rules"], ["weather", "ours_formulas"]), (["ours-testkit"], ["smoke"])]:
+        why = wrong_files(packages, files)
+        assert why and why.endswith(f"run -p {packages[-1]} without --test {files[-1]}"), why
+    # what ran
+    tests = {("a", "brain::unit"), ("a-tests::all", "brain::x"), ("a-tests::all", "jobs::y"), ("b::bin/b", "z"), ("c::own", "one")}
+    for packages, files, want in [
+        (["a-tests"], [], (2, [], [])),
+        (["a-tests"], ["brain"], (1, [], [])),
+        (["a", "a-tests"], ["brain"], (2, [], ["a"])),
+        (["a"], [], (1, [], ["a"])),
+        (["a"], ["brain"], (1, ["-t brain"], ["a"])),
+        (["b"], [], (1, [], ["b"])),
+        (["c"], [], (1, [], [])),
+        (["a-tests", "c"], ["brain"], (1, ["-p c"], [])),
+        (["a-tests", "d"], [], (2, ["-p d"], [])),
+        # every test of it is ignored
+        (["a-tests"], ["brain", "by_hand"], (1, ["-t by_hand"], [])),
+    ]:
+        assert what_ran(packages, files, tests) == want, (packages, files, what_ran(packages, files, tests))
     print("data_tests self-test: ok")
 
 
@@ -161,12 +218,6 @@ def main():
             sys.exit(f"{sha[:8]} is not pushed: push first, GitHub cannot show a status on it")
 
     cmd = command(packages, args.test)
-    if args.test:
-        # ours-testkit keeps one binary per file (smoke.rs alone), so its tests carry no `<file>::` prefix: a
-        # `-t` filter selects none of them, and the run still passes on the other packages (PR #37's review).
-        if "ours-testkit" in packages:
-            print("warning: -t filters by test file module (`<file>::`); ours-testkit's tests have none, so none "
-                  "of them run here. Run it without -t.", file=sys.stderr, flush=True)
     what = " ".join(f"-p {p}" for p in packages) + "".join(f" -t {t}" for t in args.test)
     # A narrowed run says so in the status, so a reviewer sees what the tick covers (PR #1's review).
     scope = "SUBSET" if args.test else "ALL"
@@ -184,8 +235,19 @@ def main():
             set_status(sha, "error", f"interrupted: {what}")
     secs = round(time.time() - start)
 
+    ran = ""
+    if code == 0:
+        try:
+            count, nothing, units = what_ran(packages, args.test, FAST.listing())
+        except SystemExit:
+            count, nothing, units = 0, ["the choice: no list of the tests"], []
+        if nothing:
+            code, ran = 1, f"no test ran of {' '.join(nothing)}, "
+        else:
+            ran = f"{count} tests{f' (unit tests only: {chr(32).join(units)})' if units else ''}, "
+
     state = "success" if code == 0 else "failure"
-    desc = f"{'passed' if code == 0 else 'FAILED'} in {secs}s, {scope}: {what}"
+    desc = f"{'passed' if code == 0 else 'FAILED'} in {secs}s, {ran}{scope}: {what}"
     if not args.dry_run:
         set_status(sha, state, desc)
     print(f"{state}: {desc}" + ("" if not args.dry_run else " (dry run, not reported)"))
