@@ -44,12 +44,13 @@ else:
     import fcntl
 
 # How many slots, and the free disk a new one needs (#42, 2026-12-18; 8 -> 16 on 2026-12-19, #65: parallel and
-# nested sessions ran out of slots). A slot's target/ grows to ~10-20 GB with the data tests; on 2026-12-19 all
+# nested sessions ran out of slots). A slot's target/ grows to ~10-15 GB (README, "How many slots"); on 2026-12-19 all
 # worktrees together used 15.2 GB with 416 GB free, and MIN_FREE_GB still stops a new slot on a full drive. The CPU
 # is the real limit: every cargo build uses all cores, and several sessions building at once slow each other down
 # (README, "How many slots").
 MAX_SLOTS = 16
 MIN_FREE_GB = 50
+WARN_FREE_GB = 100  # below it `status` and `add` say so: the owner wants to know (2026-12-24)
 
 EXIT_ERROR = 1
 EXIT_ALL_TAKEN = 2
@@ -67,6 +68,8 @@ SLOT_NAME = re.compile(r"^slot-(\d+)$")
 
 # Tests only (--self-test): a throwaway repository's main checkout instead of the one this file lives in.
 MAIN_ENV = "SLOTS_TEST_MAIN_CHECKOUT"
+# Tests only: this many GB free instead of the real drive's (a CI runner had 83, #207).
+FREE_ENV = "SLOTS_TEST_FREE_GB"
 
 
 def git(*args, cwd=None, check=True):
@@ -226,6 +229,8 @@ def first_free(rows, max_slots=None):
 
 
 def free_gb(path):
+    if os.environ.get(FREE_ENV):
+        return float(os.environ[FREE_ENV])
     while not os.path.exists(path):
         path = os.path.dirname(path)
     return shutil.disk_usage(path).free / 1024 ** 3
@@ -563,12 +568,22 @@ def owner_refusal(m, *, holder=None, force=False, release_lead=False):
 
 
 # ------------------------------------------------------------------ commands
+def disk_warning(gb):
+    """The line for a drive that gets full, or None."""
+    if gb >= WARN_FREE_GB:
+        return None
+    return (f"NOTE: only {gb:.0f} GB free on the worktrees' drive (under {WARN_FREE_GB}): tell the user. A slot takes 10 to 15 GB, "
+            f"and up to 11 more under .breaks if it runs break sets")
+
+
 def cmd_status(_args):
     main = main_checkout()
     wt = worktrees_dir(main)
     rows = scan(main, wt)
     rec = load_records(wt)
     print(f"slots in {wt} (limit {MAX_SLOTS}; a new one needs {MIN_FREE_GB} GB free, {free_gb(wt):.0f} GB free now)")
+    if disk_warning(free_gb(wt)):
+        print(disk_warning(free_gb(wt)))
     for r in rows:
         pre = rec.get(r["name"])
         warm = f"prebuilt {pre['date']} ({pre['seconds']} s)" if pre else ""
@@ -628,7 +643,9 @@ def cmd_add(args):
               f"held for {PIDLESS_HOURS} h; renew it with `claim {slot['n']} --holder {owner['holder']}`")
     if slot["name"] not in load_records(wt):
         print(f"note: {slot['name']} was never prebuilt here: its first build is slow once (~5-7 min)")
-    print(slot["path"])
+    if disk_warning(gb):
+        print(disk_warning(gb))
+    print(slot["path"])  # always the last line, on stdout like the notes: callers take it from there
 
 
 def cmd_claim(args):
@@ -777,6 +794,7 @@ def cmd_remove(args):
 
 # ------------------------------------------------------------------ tests
 def self_test_helpers():
+    assert disk_warning(WARN_FREE_GB) is None and "only 99 GB free" in disk_warning(99.4)
     text = ("worktree C:/x/FlyffRewriteRust\nHEAD aaa\nbranch refs/heads/vs19-base\n\n"
             "worktree C:/x/worktrees/slot-1\nHEAD bbb\nbranch refs/heads/fix/1-a\n\n"
             "worktree C:/x/worktrees/slot-3\nHEAD ccc\ndetached\n\n"
@@ -845,7 +863,7 @@ def self_test_repo():
     main = os.path.join(tmp, "main")
     wt = os.path.join(tmp, "worktrees")
     # every command below runs as one session (this process), unless a case says otherwise (run_as)
-    env = dict(os.environ, **{MAIN_ENV: main, SESSION_PID_ENV: str(os.getpid())})
+    env = dict(os.environ, **{MAIN_ENV: main, SESSION_PID_ENV: str(os.getpid()), FREE_ENV: "500"})
 
     def run_as(pid, *args):
         """The script as another session (pid: its session process) would run it."""
@@ -864,9 +882,11 @@ def self_test_repo():
     def g(*args, cwd=main):
         return git("-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
 
-    def run(*args, cwd=tmp):
-        """The script itself, as a session runs it: (exit code, stdout + stderr)."""
-        r = subprocess.run([sys.executable, "-I", me, *args], cwd=cwd, env=env, text=True, capture_output=True)
+    def run(*args, cwd=tmp, free="500"):
+        """The script itself, as a session runs it: (exit code, stdout + stderr). `free`: GB free on the drive (never the real
+        one: a CI runner with 83 GB failed here, #207)."""
+        r = subprocess.run([sys.executable, "-I", me, *args], cwd=cwd, env=dict(env, **{FREE_ENV: free}), text=True,
+                           capture_output=True)
         return r.returncode, r.stdout + r.stderr
 
     def state():
@@ -922,6 +942,18 @@ def self_test_repo():
             before = state()
             code, out = run("add", b1, "--base", "base")
             assert code == 1 and "exists already" in out and state() == before, (code, out, state())
+            # the free disk: a note under 100 GB in `status` and `add`, whose last line stays the path; none under 50 GB
+            for free, note in (("101", False), ("99", True)):
+                code, out = run("status", free=free)
+                assert code == 0 and ("NOTE: only 99 GB free" in out) == note and f"{free} GB free now" in out, (code, out)
+                code, out = run("add", f"d/{free}", "--base", "base", free=free)
+                assert code == 0 and ("NOTE: only 99 GB free" in out) == note, (code, out)
+                path = out.strip().splitlines()[-1]
+                assert os.path.isdir(path) and os.path.basename(path).startswith("slot-"), out
+                code, out = run("remove", os.path.basename(path)[5:], "--delete-branch")
+                assert code == 0, (code, out)
+            code, out = run("add", "d/49", "--base", "base", free="49")
+            assert code == EXIT_LOW_DISK and "only 49 GB free" in out and "d/49" not in branches(), (code, out)
             # F2: a slot folder deleted by hand (git still lists it): `stale`, and `add` frees and reuses it
             slot1 = os.path.join(wt, "slot-1")
             remove_folder(slot1)

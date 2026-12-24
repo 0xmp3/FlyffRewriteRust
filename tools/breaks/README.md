@@ -40,7 +40,7 @@ to the driver or a review of the whole suite.
 | `BREAKS_ROOT` | the checkout to break (default: the one the script is in) |
 | `BREAKS_JOBS` | test runs at once: `auto` (default, by the machine's load) or a fixed number |
 | `BREAKS_TARGET` | `own` (default: `worktrees/.breaks/<slot>`, outside the checkout) or `shared` (its `target/`) |
-| `BREAKS_INCREMENTAL` | `0` turns incremental builds off |
+| `BREAKS_INCREMENTAL` | `0` turns incremental builds off (with the `shared` target they always are) |
 | `BREAKS_PROFILE` | cargo profile (default `fasttest`) |
 
 ## How it works

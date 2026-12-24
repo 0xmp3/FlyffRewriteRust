@@ -87,6 +87,18 @@ def modules(package, crates=CRATES):
         return set()
 
 
+def unit_modules(package, crates=CRATES):
+    """The modules of a crate's own code: `-t` reaches the unit tests in them too (`brain::...` in ours-bots/src/brain/)."""
+    out = set()
+    for root in ("lib.rs", "main.rs"):
+        try:
+            with open(os.path.join(crates, package, "src", root), encoding="utf-8") as f:
+                out |= set(re.findall(r"^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod (\w+)", f.read(), re.MULTILINE))
+        except OSError:
+            continue
+    return out
+
+
 def wrong_files(packages, files, crates=CRATES):
     """Why this choice of test files is refused, or None. A name counts only as a module of a named package's tests/main.rs, whose
     tests are called `<name>::...`. The filter alone would not notice another one: the unit tests in ours-bots/src/brain/ are called
@@ -100,6 +112,10 @@ def wrong_files(packages, files, crates=CRATES):
         owners = [p for p in sorted(os.listdir(crates)) if f in modules(p, crates)]
         use = f"use -p {' or -p '.join(owners)}" if owners else "no crate has it"
         return f"--test {f}: {', '.join(packages)} has no such test file; {use}"
+    # a package that none of the names can reach would only be noticed after the run
+    for p in packages:
+        if files and os.path.isdir(os.path.join(crates, p)) and not set(files) & (modules(p, crates) | unit_modules(p, crates)):
+            return f"--package {p}: it has no test of --test {' '.join(files)}; leave it out, or run it on its own"
     return None
 
 
@@ -163,6 +179,12 @@ def self_test():
     for packages, files in [(["ours-testbot", "flyff-rules"], ["weather", "ours_formulas"]), (["ours-testkit"], ["smoke"])]:
         why = wrong_files(packages, files)
         assert why and why.endswith(f"run -p {packages[-1]} without --test {files[-1]}"), why
+    # a package that no name reaches, refused before the run
+    why = wrong_files(["ours-actor", "ours-testkit"], ["guilds"])
+    assert why and why.startswith("--package ours-testkit"), why
+    assert wrong_files(["ours-actor", "ours-bots-tests"], ["guilds", "jobs"]) is None
+    assert wrong_files(["ours-actor", "ours-bots-tests"], ["guilds"]).startswith("--package ours-bots-tests")
+    assert "brain" in unit_modules("ours-bots")
     # what ran
     tests = {("a", "brain::unit"), ("a-tests::all", "brain::x"), ("a-tests::all", "jobs::y"), ("b::bin/b", "z"), ("c::own", "one")}
     for packages, files, want in [
@@ -239,8 +261,8 @@ def main():
     if code == 0:
         try:
             count, nothing, units = what_ran(packages, args.test, FAST.listing())
-        except SystemExit:
-            count, nothing, units = 0, ["the choice: no list of the tests"], []
+        except BaseException as e:  # whatever it is, Ctrl+C too: the status must not stay on "pending"
+            count, nothing, units = 0, [f"the choice (no list of the tests: {type(e).__name__})"], []
         if nothing:
             code, ran = 1, f"no test ran of {' '.join(nothing)}, "
         else:
