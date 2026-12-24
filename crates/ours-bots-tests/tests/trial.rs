@@ -102,7 +102,8 @@ struct Seen {
     /// The last tick its brain was asked in, and how often it was.
     thought: u64,
     thoughts: u64,
-    /// The bot at its first look, and at the last.
+    /// The tick of its first look, and the bot then, and at the last.
+    began: u64,
     first: Option<Me>,
     last: Option<Me>,
     /// Of the logins before, and of this one.
@@ -120,6 +121,8 @@ struct Seen {
     /// What it bought and was given: item and how many, in all.
     bought: BTreeMap<u32, u32>,
     given: BTreeMap<u32, u32>,
+    /// The ticks in which it left for town, from its first look on.
+    trips: Vec<u64>,
     /// Its journeys.
     journeys: Vec<Journey>,
     /// What must not be.
@@ -516,6 +519,10 @@ impl Brain for Watched {
             seen.wrong.extend(self.recent.drain(..));
         }
         seen.journeys.extend(journey);
+        if tally.town.trips > seen.tally.town.trips {
+            seen.trips
+                .push(now - seen.first.as_ref().map_or(now, |_| seen.began));
+        }
         for e in view.ended.iter().filter(|e| e.end == End::Done) {
             match e.action {
                 Action::CastSkill { target, .. } if target != view.me.id => seen.strikes += 1,
@@ -534,6 +541,7 @@ impl Brain for Watched {
         }
         if seen.first.is_none() {
             seen.first = Some(view.me.clone());
+            seen.began = now;
         }
         seen.last = Some(view.me.clone());
         seen.tally = tally;
@@ -710,6 +718,12 @@ fn report(what: &str, watch: &Watch, seen: &BTreeMap<u32, Seen>) -> Vec<String> 
     wrong
 }
 
+/// How many bots left for town in their first two minutes.
+fn early(seen: &BTreeMap<u32, Seen>) -> usize {
+    let soon = |b: &&Seen| b.trips.first().is_some_and(|t| *t < 2 * MINUTE);
+    seen.values().filter(soon).count()
+}
+
 /// The trips to town, and what came of them.
 fn report_town(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
     let names = |items: &BTreeMap<u32, u32>| {
@@ -723,6 +737,10 @@ fn report_town(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
         let all = items.iter().map(|(id, n)| format!("{n} {}", name(id)));
         all.collect::<Vec<_>>().join(", ")
     };
+    eprintln!(
+        "{} bots left for town in their first two minutes",
+        early(seen)
+    );
     for (i, b) in seen {
         let all = || b.before.iter().chain([&b.tally]).map(|t| &t.town);
         let trips: u32 = all().map(|t| t.trips).sum();
@@ -880,6 +898,12 @@ fn trial(how: &Trial) {
         if first && how.even {
             every_class_casts(&seen);
         }
+        // they begin with supplies: whoever comes to a field does not see them all leave
+        assert!(
+            !first || !how.homes || early(&seen) * 5 <= n,
+            "{} left",
+            early(&seen)
+        );
         halves.push(seen);
         if halves.len() == 1 {
             // everybody is in the middle of something, and is saved by the server
@@ -925,6 +949,14 @@ fn trial(how: &Trial) {
             assert!(is.bag.iter().any(|b| same(&b)), "bot {i} lost {w:?}");
         }
         assert!(is.bag.iter().any(|b| b.worn), "bot {i} wears nothing");
+        // its first supplies come once. (What it has of an item may be one more: it was just picking it up)
+        for b in is.bag.iter().filter(|b| b.count > 5) {
+            let had = |me: &Me| -> u32 {
+                let same = me.bag.iter().filter(|o| o.item == b.item);
+                same.map(|o| o.count).sum()
+            };
+            assert!(had(is) <= had(was) + 5, "bot {i} was given {b:?} again");
+        }
     }
 }
 
