@@ -879,6 +879,12 @@ fn trial(how: &Trial) {
         let seen = watch.seen();
         let wrong = report(half, &watch, &seen);
         assert!(wrong.is_empty(), "{half}: {wrong:#?}");
+        // they begin with supplies: whoever comes to a field does not see them all leave
+        assert!(
+            !first || !how.homes || early(&seen) * 5 <= n,
+            "{} left",
+            early(&seen)
+        );
         let now = s.handle().telemetry().tick.load(Ordering::Relaxed);
         for (i, b) in &seen {
             // all other checks sit in the brain's step: a bot that is not asked any more would pass them
@@ -898,12 +904,6 @@ fn trial(how: &Trial) {
         if first && how.even {
             every_class_casts(&seen);
         }
-        // they begin with supplies: whoever comes to a field does not see them all leave
-        assert!(
-            !first || !how.homes || early(&seen) * 5 <= n,
-            "{} left",
-            early(&seen)
-        );
         halves.push(seen);
         if halves.len() == 1 {
             // everybody is in the middle of something, and is saved by the server
