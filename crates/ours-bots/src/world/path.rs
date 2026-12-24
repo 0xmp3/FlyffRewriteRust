@@ -77,6 +77,8 @@ const ASKED: u32 = 24;
 const WIDE: f32 = 0.8;
 /// The same for a second try, when there is no way with [`WIDE`]: a walker pressed against a wall, a goal beside one.
 const SLIM: f32 = 0.3;
+/// Who walks without a route keeps this far from portals, metres.
+const OFF_PORTALS: f32 = 1.5;
 /// The longest leg of a route that is not one straight line, metres.
 const MAX_LEG: f32 = 60.0;
 /// The search gives up after looking at this many cells.
@@ -676,12 +678,24 @@ struct Grid {
 }
 
 impl Search {
+    /// Whether the straight line is open: what [`Search::go_on`] looks at first, and nothing more. (That goes on to look around
+    /// the goal when the line is shut.)
+    pub fn is_straight(&self) -> bool {
+        self.line(self.a, self.b)
+    }
+
+    /// Whether the straight line leads into a portal, or near enough to one that a walker may end up in it.
+    pub fn meets_portal(&self) -> bool {
+        self.map
+            .meets_portal(self.a, self.b.x, self.b.z, OFF_PORTALS)
+    }
+
     /// Looks at up to `cells` more cells, fewer among many objects ([`ASKED`]). 100 take about 2 ms, but the call that finds the
     /// goal also straightens the legs, up to 80 ms on a long way. `None`: no answer yet, go on. After the answer
     /// the search is over: a further call may start it again.
     pub fn go_on(&mut self, cells: usize) -> Option<Result<Vec<Place>, NoRoute>> {
         let Some(mut grid) = self.grid.take() else {
-            if self.line(self.a, self.b) {
+            if self.is_straight() {
                 return Some(Ok(vec![self.place(self.b.x, self.b.z)]));
             }
             if !self.map.comes_from_outside(self.b.x, self.b.z) {
@@ -909,7 +923,7 @@ impl Search {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use flyff_common::math::D3dMatrix;
     use flyff_sim::collision::chunk::{Attrs, VERT_COUNT, VERTS_PER_SIDE, vertex_index};
@@ -920,11 +934,11 @@ mod tests {
     use flyff_sim::num::dot;
 
     /// The land lies at this height, metres; its corners are 4 m apart.
-    const FLAT: f32 = 50.0;
+    pub(crate) const FLAT: f32 = 50.0;
     const M: f32 = 4.0;
 
     /// A world of 512 x 512 m: `height` at each corner of its triangles, by number, and slabs: the lowest and the highest corner of each.
-    fn maps(height: impl Fn(usize, usize) -> f32, slabs: &[Box3]) -> Maps {
+    pub(crate) fn maps(height: impl Fn(usize, usize) -> f32, slabs: &[Box3]) -> Maps {
         let mut heights = vec![0.0; VERT_COUNT];
         for x in 0..VERTS_PER_SIDE {
             for z in 0..VERTS_PER_SIDE {
@@ -1074,6 +1088,25 @@ mod tests {
         // half a metre beside it a walker may slip, two metres away it does not
         assert!(step(&maps, (122.3, 125.3), (124.3, 123.3)).unwrap().tight);
         assert!(!step(&maps, (121.0, 124.0), (123.0, 122.0)).unwrap().tight);
+    }
+
+    /// A bot in a fight asks this again and again: a shut line must not cost it the look around the goal.
+    #[test]
+    fn whether_the_straight_line_is_open_is_asked_alone() {
+        let wall = (Vec3::new(90.0, 45.0, 104.0), Vec3::new(110.0, 55.0, 105.0));
+        let maps = maps(|_, _| FLAT, &[wall]);
+        let search = |x| maps.search(at(x, 100.0), FLAT, at(x, 108.0)).unwrap();
+        assert!(search(120.0).is_straight(), "nothing is in the way");
+        let (mut whole, alone) = (search(100.0), search(100.0));
+        assert!(!alone.is_straight(), "through the wall");
+        assert_eq!(whole.go_on(0), None);
+        let asked = |s: &Search| s.map.asked.get();
+        assert!(
+            asked(&alone) > 0 && asked(&alone) * 3 < asked(&whole),
+            "{} questions, {} with the look around the goal",
+            asked(&alone),
+            asked(&whole)
+        );
     }
 
     /// Exactly along the line where steep ground begins: a hair to one side and a walker slides.

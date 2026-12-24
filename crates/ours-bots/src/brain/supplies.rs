@@ -20,10 +20,10 @@
 
 use super::gear::{Dice, RESERVE, Slot, Who, can_use};
 use super::rest::heals;
-use super::skills::{Arms, Use, gives, use_of};
-use super::{Behaviour, Mind, SECOND};
+use super::skills::{Arms, Use, gives, plan, use_of};
+use super::{Behaviour, Mind, SECOND, Shared};
 use crate::roster::classes;
-use crate::types::{Action, Actions, Area, BagItem, Ground, Place, View};
+use crate::types::{Action, Actions, Area, BagItem, Ground, Identity, Me, Place, View};
 use crate::world::shops::{Shops, price};
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
@@ -490,6 +490,38 @@ impl<'a> Who<'a> {
                 _ => None,
             })
     }
+}
+
+/// The supplies that a new bot begins with, item and how many: what a trip to town would choose for it, as many as it keeps.
+/// Without them nearly every bot would leave for town in its first half minute. `me`: the bot with its whole gear and penya. Its
+/// skill points are not spent yet, so the skills it will have count.
+pub fn first(shared: &Shared, me: &Me, who: &Identity) -> Vec<(u32, u32)> {
+    let mut me = me.clone();
+    let (data, rules) = (&shared.data, &shared.rules);
+    let motions = shared.motions.as_deref();
+    for (skill, level) in plan(data, rules, motions, &me, who.class, who.index) {
+        let mut same = me.skills.iter_mut();
+        if let Some(s) = same.find(|s| s.skill == skill) {
+            s.level = level;
+        }
+    }
+    let who = Who {
+        data,
+        rules,
+        me: &me,
+        sex: who.sex,
+        class: who.class,
+        index: who.index,
+    };
+    let stock = shared.shops.stock(me.place);
+    let purse = Purse::new(me.gold, who.free_slots());
+    let all = Want::SUPPLIES.into_iter().filter_map(|want| {
+        let item = who.supply(want, stock, &purse, &[])?.item;
+        let lacks = who.keeps(want)?.upto - who.count(want);
+        let pack = data.item(item)?.pack_max.max(1);
+        Some((item, lacks.min(pack)))
+    });
+    all.collect()
 }
 
 /// Where a bot that left from `here` is put back after a trip: there, if that is on its ground, else at the ground's entry.
@@ -967,5 +999,82 @@ impl Behaviour for Supplies {
             mind.pause(view.tick);
         }
         actions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{hunter, view};
+    use super::*;
+    use crate::types::Gauge;
+    use crate::world::grounds::Grounds;
+    use crate::world::path::Maps;
+    use crate::world::shops::Keeper;
+    use flyff_common::defs::attribute::DST_HP;
+    use flyff_common::defs::itemkind::IK2_FOOD;
+    use flyff_data::GameData;
+    use std::sync::Arc;
+
+    /// A shop sells bread, a feast that costs too much, and Town Blinkwings.
+    fn shared() -> Arc<Shared> {
+        let mut data = GameData::default();
+        let item = |id, cost| ItemProp {
+            id,
+            cost,
+            pack_max: 99,
+            limit_level1: 1,
+            circle_time: NULL_ID,
+            ..Default::default()
+        };
+        for (id, cost, hp) in [(1, 10, 60), (2, 9000, 200)] {
+            let mut food = item(id, cost);
+            food.item_kind2 = IK2_FOOD;
+            (food.dest_param[0], food.adj_param_val[0]) = (DST_HP, hp);
+            let _ = data.items.insert(id, food);
+        }
+        let mut wing = item(3, 50);
+        (wing.item_kind2, wing.item_kind3) = (IK2_BLINKWING, IK3_TOWNBLINKWING);
+        let _ = data.items.insert(3, wing);
+        let place = view(0, &[]).me.place;
+        let keeper = Keeper {
+            key: "baker".into(),
+            place,
+            spots: vec![place],
+            stock: vec![1, 2, 3],
+        };
+        let shared = Shared::new(Arc::new(data), Maps::default(), Grounds::default());
+        Arc::new(shared.with_shops(Shops::of(vec![keeper])))
+    }
+
+    #[test]
+    fn a_new_bot_begins_with_what_a_trip_would_bring_and_needs_none() {
+        let shared = shared();
+        let bot = hunter(&shared, 1);
+        let mut v = view(0, &[]);
+        (v.me.level, v.me.gold) = (8, 6400);
+        v.me.hp = Gauge { now: 200, max: 200 };
+        let due = |v: &View| Who::of(&shared, &bot.mind, v).due(&[1, 2, 3], &[]);
+        assert_eq!(due(&v), Some(Why::Low(Want::Heals)));
+        let who = Identity {
+            index: bot.mind.index,
+            name: String::new(),
+            sex: 0,
+            personality: crate::types::Personality::Casual,
+            class: bot.mind.class,
+        };
+        // the bread, as it could not pay the feast; and nothing that a Vagrant has no use for
+        let given = first(&shared, &v.me, &who);
+        assert_eq!(given, [(1, HEALS.upto), (3, WINGS.upto)]);
+        for (n, (item, count)) in (0..).zip(given) {
+            v.me.bag.push(BagItem {
+                storage_id: n,
+                item,
+                count,
+                worn: false,
+                part: None,
+            });
+        }
+        assert_eq!(due(&v), None, "off to town all the same");
+        assert_eq!(first(&shared, &v.me, &who), [], "a second time");
     }
 }

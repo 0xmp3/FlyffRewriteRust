@@ -1096,6 +1096,7 @@ pub struct Skills {
     at: Option<u64>,
     /// With this level, job and points there was nothing to raise.
     nothing: Option<(u32, u32, u32)>,
+    first: super::points::First,
 }
 
 impl Skills {
@@ -1107,11 +1108,16 @@ impl Skills {
             self.at = Some(now + AGAIN);
         }
         let state = (me.level, me.job, me.skill_points);
-        if me.skill_points == 0 || self.nothing == Some(state) || view.pending.iter().any(raise) {
+        let first = self.first.waits(me.skill_points, now);
+        if me.skill_points == 0 || self.nothing == Some(state) {
             return None;
         }
+        let wait = || first.then(Actions::none);
+        if view.pending.iter().any(raise) {
+            return wait();
+        }
         if now < *self.at.get_or_insert_with(|| now + mind.dice.ticks(CLICK)) {
-            return None;
+            return wait();
         }
         let shared = &mind.shared;
         let motions = shared.motions.as_deref();

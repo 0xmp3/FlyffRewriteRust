@@ -562,7 +562,8 @@ fn changes_and_kills(index: u32, class: Class) {
     let mut brain = Hunter::new(Arc::clone(&shared), &who(index, class, name), a.character);
 
     let job = classes::first_job(class);
-    let weapon = jobs::arms(&data, BotIndex(index), class)[0].item;
+    let arms = jobs::arms(&data, BotIndex(index), class);
+    let weapon = arms[0].item;
     let (mut ticks, mut died) = (0, false);
     // level and job before it changed, kills until then, and the last hit since with what was in its hand
     let (mut before, mut kills, mut hit) = (None, 0, None);
@@ -595,7 +596,12 @@ fn changes_and_kills(index: u32, class: Class) {
         if brain.tally().kills > was && me.job == job && hit == Some(weapon) {
             kills += 1;
         }
-        if kills > 0 && (me.stat_points, me.dead) == (0, false) && hand == Some(weapon) {
+        // (all of its arms: a fight may come before the shield is on)
+        let armed = arms.iter().all(|a| {
+            let mut same = me.bag.iter().filter(|b| b.item == a.item);
+            same.any(|b| b.part == a.part)
+        });
+        if kills > 0 && (me.stat_points, me.dead) == (0, false) && armed {
             break me.clone();
         }
         assert!(
@@ -616,7 +622,7 @@ fn changes_and_kills(index: u32, class: Class) {
     assert!(vagrant > 0, "{class:?} did not hunt before");
     assert!(done.level > 15, "{class:?} does not grow after the change");
     // all of its arms, each once
-    for a in jobs::arms(&data, BotIndex(index), class) {
+    for a in arms {
         let all: Vec<&BagItem> = done.bag.iter().filter(|b| b.item == a.item).collect();
         assert_eq!(all.len(), 1, "{class:?}: {a:?}");
         assert!(all[0].part == a.part, "{class:?}: {:?}", all[0]);

@@ -863,24 +863,38 @@ fn a_monster_at_a_portal_does_not_take_it_away() {
     let mut view = bot.view().clone();
     view.me.place.x = 8612.0;
     view.me.place.z = 2149.0;
+    // nothing changes in this view: points in it would never be spent, and those of a whole start come before any hunt
+    (view.me.stat_points, view.me.skill_points) = (0, 0);
     view.monsters = vec![Monster {
         level: 33,
         place: in_it,
         ..beside(&view, 1, 92, Some(view.me.id))
     }];
-    for close in [false, true] {
+    // (many bots: each has its own random numbers)
+    for (close, index) in [false, true]
+        .into_iter()
+        .flat_map(|c| (0..12).map(move |i| (c, i)))
+    {
         let mut v = view.clone();
         if close {
             // it attacks from the edge
             v.monsters[0].place.x = 8627.0;
         }
         v.me.place.x = if close { 8618.0 } else { 8620.0 };
-        let mut brain = Hunter::new(Arc::clone(&shared), &bot.who, bot.character.1);
+        let mut who = bot.who.clone();
+        who.index = BotIndex(index);
+        let mut brain = Hunter::new(Arc::clone(&shared), &who, bot.character.1);
         let all = shown(&bot, &mut brain, 600, &v);
         let after = |a: &Action| matches!(a, Action::Follow { .. } | Action::Attack { .. });
-        assert!(!all.iter().any(|(_, a)| after(a)), "it follows it in");
+        assert!(
+            !all.iter().any(|(_, a)| after(a)),
+            "bot {index} follows it in"
+        );
         let leads_in = |a: &Action| matches!(*a, Action::Walk { x, z } if (8624.0..8644.0).contains(&x) && (2143.0..2167.0).contains(&z));
-        assert!(!all.iter().any(|(_, a)| leads_in(a)), "it walks in");
+        assert!(
+            !all.iter().any(|(_, a)| leads_in(a)),
+            "bot {index} walks in"
+        );
         let tally = brain.tally();
         assert!(
             tally.stuck.contains_key(&StuckKind::Fight),

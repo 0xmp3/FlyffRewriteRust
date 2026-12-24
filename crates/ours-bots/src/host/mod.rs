@@ -30,11 +30,11 @@ pub mod gate;
 pub mod run;
 
 use crate::body::{Body, Out, Parts, Stage};
-use crate::brain::Shared;
+use crate::brain::{Shared, supplies};
 use crate::roster::accounts::Trouble;
 use crate::roster::bands::{self, Away, Home, Homes, Progress, Spot};
 use crate::roster::classes::{FIRST_JOB_LEVEL, job_name};
-use crate::roster::levels::Start;
+use crate::roster::levels::{Piece, Start};
 use crate::roster::{self, Bot, NURSERY, Roster, Wanted, same_place};
 use crate::types::{Action, Actions, Area, Brain, Me, Place, View};
 use config::Config;
@@ -334,7 +334,7 @@ fn is_swing(action: &Action) -> bool {
 
 struct Crew {
     cells: Vec<Mutex<Cell>>,
-    brains: NewBrain,
+    brains: Brains,
     telemetry: Arc<Telemetry>,
     done: AtomicBool,
 }
@@ -374,7 +374,7 @@ impl Cell {
     }
 
     /// One tick of the bot.
-    fn step(&mut self, brains: &NewBrain) {
+    fn step(&mut self, brains: &Brains) {
         let Some(player) = &mut self.player else {
             return;
         };
@@ -424,6 +424,12 @@ impl Cell {
             Actions::none()
         } else if self.bot.new {
             let home = self.spot.unwrap_or(self.bot.place);
+            if player.gift.may_pack(&self.bot.start, &view.me)
+                && let Some(shared) = brains.shared.as_ref().and_then(|s| s())
+            {
+                let food = supplies::first(&shared, &view.me, &self.bot.identity);
+                self.bot.start.gear.extend(food.into_iter().map(in_bag));
+            }
             match player.gift.next(&self.bot.start, home, &view.me, view.tick) {
                 // the director sees to the rest, and then the bot is not new any more
                 Next::Done => {
@@ -449,7 +455,7 @@ impl Cell {
         } else {
             player
                 .brain
-                .get_or_insert_with(|| brains(&self.bot))
+                .get_or_insert_with(|| (brains.new)(&self.bot))
                 .step(view)
         };
         player.body.act(&actions);
@@ -463,7 +469,7 @@ impl Cell {
     }
 
     /// [`Cell::step`]; a panic in it ends this bot's login and nothing else.
-    fn step_guarded(&mut self, brains: &NewBrain) {
+    fn step_guarded(&mut self, brains: &Brains) {
         if catch_unwind(AssertUnwindSafe(|| self.step(brains))).is_err() {
             // a body that is dropped leaves the world
             self.player = None;
@@ -604,7 +610,7 @@ fn teleport(to: Place) -> String {
 
 // ---- the start of a new bot ----
 
-/// Gives a new bot its start ([`Start`]) and takes it out of the nursery, one thing after the other: each is asked for once
+/// Gives a new bot its start ([`Start`]), last of all its first supplies ([`supplies::first`]), and takes it out of the nursery, one thing after the other: each is asked for once
 /// and has to show in the bot's own view before the next. What is there already is not given again: the start may have
 /// been cut short before.
 #[derive(Default)]
@@ -613,6 +619,17 @@ struct Gift {
     asked: Option<(Want, u64)>,
     /// A line answered that it did not run.
     refused: Option<String>,
+    /// Its supplies were chosen.
+    packed: bool,
+}
+
+/// An item of a start that stays in the bag.
+fn in_bag((item, count): (u32, u32)) -> Piece {
+    Piece {
+        item,
+        count,
+        worn: false,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -672,6 +689,15 @@ impl Gift {
             }
         });
         gear.or_else(|| same_place(me.place, NURSERY).then_some(Want::Home))
+    }
+
+    /// It has everything but the journey home: now its supplies can be chosen. `true` once for each login. They are given in the
+    /// nursery like the rest, so a bot that has left it never gets them again.
+    fn may_pack(&mut self, start: &Start, me: &Me) -> bool {
+        !self.packed && {
+            self.packed = Self::missing(start, me) == Some(Want::Home);
+            self.packed
+        }
     }
 
     fn next(&mut self, start: &Start, home: Place, me: &Me, now: u64) -> Next {
@@ -942,7 +968,7 @@ impl Director {
                 .cloned()
                 .map(|b| Mutex::new(Cell::new(b)))
                 .collect(),
-            brains: Arc::clone(&self.brains.new),
+            brains: self.brains.clone(),
             telemetry: Arc::clone(&self.parts.telemetry),
             done: AtomicBool::new(false),
         });
@@ -1425,7 +1451,6 @@ impl Host for Quittable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roster::levels::Piece;
     use crate::types::{BagItem, Gauge, Stats};
     use flyff_common::ObjId;
     use flyff_common::defs::job::JOB_ASSIST;
@@ -1446,6 +1471,33 @@ mod tests {
         assert_eq!(desk.failures, 2);
         desk.well(true, 10_501);
         assert_eq!(desk.failures, 0);
+    }
+
+    /// Only in the nursery, when everything else is there, and once.
+    #[test]
+    fn the_supplies_are_chosen_once_right_before_the_journey_home() {
+        let sword = Piece {
+            item: 5,
+            count: 1,
+            worn: true,
+        };
+        let start = Start {
+            level: 8,
+            job: JOB_VAGRANT,
+            penya: 0,
+            gear: vec![sword],
+        };
+        let mut gift = Gift::default();
+        assert!(!gift.may_pack(&start, &me(1, &[])), "no level yet");
+        assert!(!gift.may_pack(&start, &me(8, &[(5, false)])), "not worn");
+        let ready = me(8, &[(5, true)]);
+        assert!(gift.may_pack(&start, &ready));
+        assert!(!gift.may_pack(&start, &ready), "twice");
+        let home = Me {
+            place: HOME,
+            ..ready
+        };
+        assert!(!Gift::default().may_pack(&start, &home), "after its start");
     }
 
     #[test]
