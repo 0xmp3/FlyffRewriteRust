@@ -5,7 +5,8 @@
 
 use crate::common::{start, start_with};
 use flyff_common::defs::attribute::{
-    DST_CHR_DMG, DST_DEX, DST_HP_MAX, DST_INT, DST_STA, DST_STR, HD_ONE, HD_TWO,
+    DST_ATKPOWER_RATE, DST_CHR_DMG, DST_DEX, DST_HP_MAX, DST_HP_MAX_RATE, DST_INT, DST_STA,
+    DST_STR, HD_ONE, HD_TWO,
 };
 use flyff_common::defs::define::OT_MOVER;
 use flyff_common::defs::itemkind::{
@@ -340,6 +341,25 @@ fn sets_hold_the_best_that_everybody_can_have() {
                 "{class:?} of {level}"
             );
             assert!(gives(&set, PARTS_NECKLACE1, DST_HP_MAX) > 300);
+            // attack for those who hit, HP for the others
+            let suit = set.iter().find(|p| p.part == Some(PARTS_UPPER_BODY));
+            let mut cards = data.item_etc.piercing.iter();
+            let card = cards.find(|c| c.item == suit.unwrap().card).unwrap();
+            let hits = matches!(
+                class,
+                Class::Blade | Class::Jester | Class::Ranger | Class::Billposter
+            );
+            let dst = if hits {
+                DST_ATKPOWER_RATE
+            } else {
+                DST_HP_MAX_RATE
+            };
+            let percent = if level < 100 { 4 } else { 7 };
+            assert_eq!(
+                card.params,
+                [[dst.cast_signed(), percent]],
+                "{class:?} of {level}"
+            );
             if let Some(arrows) = set.iter().find(|p| p.part == Some(PARTS_BULLET)) {
                 assert_eq!(arrows.count, 1000);
             }

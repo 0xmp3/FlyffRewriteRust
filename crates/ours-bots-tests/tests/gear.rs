@@ -277,6 +277,8 @@ struct Closet<'a> {
     fails: fn(&Action) -> bool,
     /// Whenever it has nothing to do for its gear, all its junk is sold: a trip to town at the worst moment.
     sells: bool,
+    /// It is on a trip to town.
+    away: bool,
 }
 
 impl<'a> Closet<'a> {
@@ -311,6 +313,7 @@ impl<'a> Closet<'a> {
             log: Vec::new(),
             fails: |_| false,
             sells: true,
+            away: false,
         }
     }
 
@@ -462,11 +465,11 @@ impl<'a> Closet<'a> {
             let mut gear = std::mem::take(&mut self.gear);
             let mut counts = std::mem::take(&mut self.counts);
             let mut dice = |(least, _): (u64, u64)| least;
-            let (view, who, finery) = (&self.view, self.who(), self.finery);
+            let (view, who, finery, away) = (&self.view, self.who(), self.finery, self.away);
             let actions = if who.has_set() {
-                gear.dress(view, &who, finery, false, &mut dice, &mut counts)
+                gear.dress(view, &who, finery, away, &mut dice, &mut counts)
             } else {
-                gear.look(view, &who, &self.kit.shops, false, &mut dice, &mut counts)
+                gear.look(view, &who, &self.kit.shops, away, &mut dice, &mut counts)
             };
             (self.gear, self.counts) = (gear, counts);
             let Some(actions) = actions else {
@@ -653,6 +656,11 @@ fn a_piece_that_does_not_come_is_no_loop() {
     c.run(100 * SECOND);
     assert_eq!(c.log, []);
     c.view.me.bag.truncate(20);
+    // nor on a trip to town, where it would be sold
+    c.away = true;
+    c.run(100 * SECOND);
+    assert_eq!(c.log, []);
+    c.away = false;
     c.run(200 * SECOND);
     c.is_dressed();
 }

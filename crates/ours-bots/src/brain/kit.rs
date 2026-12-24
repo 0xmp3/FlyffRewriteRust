@@ -187,7 +187,7 @@ fn main_stat(class: Class) -> u32 {
     best.map_or(DST_STR, |(_, dst)| dst)
 }
 
-/// Its earrings and cards are for damage. The others, who stand in front or have little HP, have them for defence and HP.
+/// Its earrings and cards are for damage. The Knight, who stands in front, and those with little HP have them for defence and HP.
 fn hits(class: Class) -> bool {
     matches!(
         class,
