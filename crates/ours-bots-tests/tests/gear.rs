@@ -583,6 +583,19 @@ fn both_weapons_and_both_rings_are_replaced() {
     c.sells = false;
     c.run(150 * SECOND);
     c.is_dressed();
+
+    // a shield keeps the second weapon out of the left hand
+    let mut c = Closet::new(&kit, Class::Blade, 0, 0, 72);
+    let shield = kit
+        .data
+        .items
+        .values()
+        .find(|p| p.item_kind3 == IK3_SHIELD && p.limit_level1 <= 60);
+    let shield = c.add(shield.unwrap().id, 1, Finish::default());
+    assert!(c.wear(shield, PARTS_SHIELD));
+    c.sells = false;
+    c.run(150 * SECOND);
+    c.is_dressed();
 }
 
 #[test]
