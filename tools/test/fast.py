@@ -11,10 +11,14 @@ It always builds the same packages, the whole workspace: naming others changes c
 the changed crate is built again. Which tests run is chosen by a filter only.
 
 A test is fast unless `slow-tests.txt` names it, so a new test needs no entry. A name in the list that no test has any more is
-an error, and so is a fast test that takes over 20 s. To make the list again, after a run of ALL tests with a report:
+an error, and so is a fast test that takes over 20 s. To make the list again, after two or more runs of ALL tests with a report (keep
+the first one: every run writes the same file):
 
     cargo nextest run --workspace --cargo-profile fasttest --profile ci
-    python -I tools/test/fast.py --rebuild-list target/nextest/ci/junit.xml
+    python -I tools/test/fast.py --rebuild-list first.xml target/nextest/ci/junit.xml
+
+The shortest time of each test counts. One run alone says too little: on 2026-12-24 a second one, with others working on the PC,
+would have called 54 more tests slow.
 
 Exit code: 0 all green; 1 a test is red, or nothing could run; 2 wrong use or environment; 3 all green, but the list is
 out of date (a stale name, or a fast test that is slow).
@@ -50,8 +54,8 @@ UNIT_WITH_DATA = "package(=ours-basecheck) & test(/::real_vs/)"
 
 LIST_HEAD = """\
 # The slow tests: `tools/test/fast.py` leaves them out, the slow path runs them (README.md).
-# Every test that took {limit:g} s or more in a run of all tests with 12 at once: binary, test, seconds.
-# Made by `python -I tools/test/fast.py --rebuild-list <report>`; a line added by hand needs no seconds.
+# Every test that never took less than {limit:g} s in runs of all tests with 12 at once: binary, test, its shortest time in seconds.
+# Made by `python -I tools/test/fast.py --rebuild-list <reports>`; a line added by hand needs no seconds.
 """
 
 
@@ -184,7 +188,9 @@ def ending(results, seconds, stale, left_out=(), unit=False):
     if unit:
         left_out = [(b, t) for b, t in left_out if is_unit(b)]
     red = [(b, t) for b, t, _, bad in results if bad]
-    slow = sorted(((s, b, t) for b, t, s, _ in results if s > TOO_SLOW_S), reverse=True)
+    # nextest ended these: whatever hangs is a bug, and a place in the list would only hide it
+    hung = sorted((b, t) for b, t, s, bad in results if bad and s >= HANGS_S)
+    slow = sorted(((s, b, t) for b, t, s, _ in results if s > TOO_SLOW_S and (b, t) not in hung), reverse=True)
     lines = []
     files = {}
     for b, t in red:
@@ -193,6 +199,9 @@ def ending(results, seconds, stale, left_out=(), unit=False):
         lines.append(f"  RED in {name}: " + ", ".join(t.split("::", 1)[-1] for _, t in tests))
     if red:
         lines += ["one of them alone, with its output:", "  " + alone(*red[0])]
+    if hung:
+        lines.append(f"ended after {HANGS_S} s, find out why it hangs (not a case for the slow list):")
+        lines += [f"  {b} {t}" for b, t in hung]
     if slow:
         lines.append(f"over {TOO_SLOW_S:.0f} s, too slow for the fast path:")
         lines += [f"  {b} {t} {s:.0f}" for s, b, t in slow]
@@ -281,20 +290,34 @@ def run(args):
     return end
 
 
-def rebuild(path):
-    try:
-        results = read_report(path)
-    except (OSError, ET.ParseError) as e:
-        die(f"{path}: {e}")
-    red = [t for _, t, _, bad in results if bad]
-    if red:
-        die(f"{len(red)} tests are red in this report, their times say nothing: {', '.join(red[:5])}")
-    times = {(b, t): s for b, t, s, _ in results}
+def shortest(reports):
+    """{(binary, test): seconds}: the shortest time of each test in the reports, `read_report`'s lists. A test needs to be in one of
+    them only (it may be newer than the others)."""
+    times = {}
+    for results in reports:
+        for b, t, s, _ in results:
+            times[b, t] = min(s, times.get((b, t), s))
+    return times
+
+
+def rebuild(paths):
+    reports = []
+    for path in paths:
+        try:
+            reports.append(read_report(path))
+        except (OSError, ET.ParseError) as e:
+            die(f"{path}: {e}")
+        red = [t for _, t, _, bad in reports[-1] if bad]
+        if red:
+            die(f"{path}: {len(red)} tests are red, their times say nothing: {', '.join(red[:5])}")
+    times = shortest(reports)
     # a report of a part would silently make every other slow test a fast one
-    missing = listing() - set(times)
+    tests = listing()
+    missing = tests - set(times)
     if missing:
         some = ", ".join(t for _, t in sorted(missing)[:5])
-        die(f"not a run of all tests: {len(missing)} are not in the report ({some}, ...)")
+        die(f"not a run of all tests: {len(missing)} are in no report ({some}, ...)")
+    times = {k: s for k, s in times.items() if k in tests}  # an older report may name tests that are gone
     with open(SLOW_LIST, "w", encoding="utf-8", newline="\n") as f:
         f.write(format_list(times))
     print(f"{SLOW_LIST}: {len(read_slow())} of {len(times)} tests are slow")
@@ -366,6 +389,12 @@ def self_test():
     assert code == 1 and "2 tests in 30 s: 1 RED" in text and "RED in x::all f: two" in text, text
     assert "'binary_id(=x::all) & test(=f::two)'" in text and "x::all f::two 21" in text, text
     assert ending([(*a, 1.0, False)], 1, set()) == (["1 tests in 1 s: all green"], 0)
+    # a test that nextest ended is red, and not one for the list
+    lines, code = ending([(*a, HANGS_S + 0.1, True), (*b, 21.0, False)], 130, set())
+    text = "\n".join(lines)
+    assert code == 1 and "ended after 120 s" in text and "x::all f::two 21" in text and "f::one 120" not in text, text
+    # the list from several reports: the shortest time, and a test that only one of them has
+    assert shortest([[(*a, 9.0, False), (*b, 4.0, False)], [(*a, 6.0, False), (*c, 7.0, False)]]) == {a: 6.0, b: 4.0, c: 7.0}
     # what was left out: one of two in a file is not worth a line, a file without any is; f::two is in the file of f::one
     green, other = [(*a, 1.0, False)], ("x::all", "g::four")
     assert ending(green, 1, set(), {b}) == (["1 tests in 1 s: all green; 1 slow ones left out"], 0)
@@ -403,7 +432,8 @@ def main():
     ap = argparse.ArgumentParser(description="The fast tests: what did this change break? (README.md here)")
     ap.add_argument("--unit", action="store_true", help="only the tests that need no server and no game data")
     ap.add_argument("--threads", type=int, default=THREADS, help=f"tests at once (default {THREADS})")
-    ap.add_argument("--rebuild-list", metavar="REPORT", help="make slow-tests.txt from the JUnit report of a run of all tests")
+    ap.add_argument("--rebuild-list", metavar="REPORT", nargs="+",
+                    help="make slow-tests.txt from the JUnit reports of runs of all tests (two or more: the shortest time counts)")
     ap.add_argument("--self-test", action="store_true", help="check this script itself, without a build (CI)")
     args = ap.parse_args()
     if args.self_test:
