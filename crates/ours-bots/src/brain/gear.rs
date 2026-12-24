@@ -2,24 +2,36 @@
 //! know of gear: what a bot has for each [`Slot`], and what a shop sells that is better.
 //!
 //! **How good a piece is** ([`score`]) is told by its attack or defence, as for the gear a bot starts with
-//! (`roster::levels`). The view shows no upgrades and no other properties, so they do not count.
+//! (`roster::levels`). Upgrades and other properties do not count.
 //!
 //! **The safety net.** A piece that is missing, or [`BEHIND`] levels below the bot, is given by the server for free: the best
 //! that any shop sells for it. Everything else the bot buys with its own penya ([`supplies`]).
 //!
+//! **The set.** From level 70 on, with its second job, a bot has a finished set instead ([`super::kit`]), jewels too. All of it is
+//! given for free, one piece after the other, and it wears nothing else: what it finds is sold, and it buys no gear. When the set
+//! changes, with the level or the settings, the new piece is there before the old one comes off. The old ones are sold.
+//!
+//! What counts is always read from the bag, so a new login goes on where the last one ended. From asking for a piece until it is on,
+//! the bot does nothing else but fight and rest: on a trip to town the piece would be sold with the loot. On a trip it asks for none.
+//!
 //! [`supplies`]: super::supplies
 
+use super::kit::{Piece, SET_LEVEL, kit};
 use super::supplies::Counts;
 use super::{Behaviour, Mind, SECOND, Shared};
-use crate::roster::classes;
-use crate::types::{Action, Actions, BagItem, BotIndex, Class, End, Me, View};
+use crate::body::act::goes_to;
+use crate::roster::classes::{self, Arms, Beside};
+use crate::types::{Action, Actions, BagItem, BotIndex, Class, End, Finery, Finish, Me, View};
 use crate::world::shops::Shops;
-use flyff_common::defs::attribute::HD_TWO;
+use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
 use flyff_common::defs::itemkind::{
     IK3_ARROW, IK3_AXE, IK3_BOOTS, IK3_BOW, IK3_GAUNTLET, IK3_HELMET, IK3_SHIELD, IK3_SUIT, IK3_SWD,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
+use flyff_common::defs::neuz::{
+    PARTS_BULLET, PARTS_EARRING1, PARTS_EARRING2, PARTS_LWEAPON, PARTS_RING1, PARTS_RING2,
+    PARTS_RWEAPON, PARTS_SHIELD,
+};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
 use flyff_game::item::inventory::BAG_SLOTS_42;
@@ -47,6 +59,8 @@ const TRIES: u32 = 3;
 pub enum Slot {
     /// What it fights with.
     Weapon,
+    /// The weapon in a Blade's other hand, of the same kind.
+    Second,
     /// The suit.
     Suit,
     /// The shield, beside a weapon for one hand.
@@ -63,8 +77,9 @@ pub enum Slot {
 
 impl Slot {
     /// In the order the penya goes.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Weapon,
+        Self::Second,
         Self::Suit,
         Self::Shield,
         Self::Helmet,
@@ -96,6 +111,11 @@ pub fn score(p: &ItemProp) -> u64 {
     u64::from(p.ability_min) + u64::from(p.ability_max)
 }
 
+/// How much was done to a piece: of two equal ones the better.
+fn worked(f: &Finish) -> (u8, u8, u8) {
+    (f.upgrade, f.element_level, f.cards)
+}
+
 impl<'a> Who<'a> {
     /// The bot that has this in `mind`.
     pub(super) fn of(shared: &'a Shared, mind: &Mind, view: &'a View) -> Self {
@@ -107,6 +127,23 @@ impl<'a> Who<'a> {
             class: mind.class,
             index: mind.index,
         }
+    }
+
+    /// What it fights with after its second job change; `None` before.
+    fn arms(&self, job: u32) -> Option<Arms> {
+        let grown = job == classes::second_job(self.class);
+        grown.then(|| classes::second_arms(self.class, self.index))
+    }
+
+    /// It has a weapon in each hand.
+    fn is_dual(&self) -> bool {
+        self.arms(self.me.job)
+            .is_some_and(|a| a.beside == Beside::Weapon)
+    }
+
+    /// Its gear is a finished set ([`super::kit`]): it buys none, and wears nothing that it finds.
+    pub fn has_set(&self) -> bool {
+        self.arms(self.me.job).is_some() && self.me.level >= SET_LEVEL
     }
 
     fn slot(&self, p: &ItemProp, job: u32) -> Option<Slot> {
@@ -122,21 +159,26 @@ impl<'a> Who<'a> {
         let kind = p.item_kind3;
         let vagrant = job == JOB_VAGRANT;
         let main = classes::weapon(self.class, self.index);
+        let arms = self.arms(job);
+        let shield = arms.map_or(classes::has_shield(self.class), |a| {
+            a.beside == Beside::Shield
+        });
+        let held = |a: Arms| p.handed == if a.two_handed { HD_TWO } else { HD_ONE };
         match kind {
             IK3_SUIT => Some(Slot::Suit),
             IK3_HELMET => Some(Slot::Helmet),
             IK3_GAUNTLET => Some(Slot::Gauntlets),
             IK3_BOOTS => Some(Slot::Boots),
-            IK3_SHIELD => (!vagrant && classes::has_shield(self.class)).then_some(Slot::Shield),
+            IK3_SHIELD => (!vagrant && shield).then_some(Slot::Shield),
             IK3_SWD | IK3_AXE if vagrant => Some(Slot::Weapon),
             _ if vagrant => None,
-            _ if kind == main => Some(Slot::Weapon),
+            _ if kind == main => arms.is_none_or(held).then_some(Slot::Weapon),
             _ if classes::spare_weapon(self.class) == Some(kind) => Some(Slot::Spare),
             _ => None,
         }
     }
 
-    /// The slot that `p` is for if the bot can wear it now.
+    /// The slot that `p` is for if the bot can wear it now. For both hands of a Blade: [`Slot::Weapon`].
     pub fn wears(&self, p: &ItemProp) -> Option<Slot> {
         self.slot(p, self.me.job)
             .filter(|_| p.limit_level1 <= self.me.level)
@@ -144,7 +186,7 @@ impl<'a> Who<'a> {
 
     /// The slot that `p` will be for at a higher level, or after the change to the first job of the bot's class.
     pub fn will_wear(&self, p: &ItemProp) -> Option<Slot> {
-        if self.wears(p).is_some() {
+        if self.wears(p).is_some() || self.has_set() {
             return None;
         }
         self.slot(p, self.me.job).or_else(|| {
@@ -160,22 +202,41 @@ impl<'a> Who<'a> {
         all.filter_map(move |b| Some((b, data.item(b.item)?)))
     }
 
-    /// The best it has for `slot`, on or in the bag; of equally good ones what it wears.
+    /// The best it has for `slot`, on or in the bag; of equally good ones what it wears. Of a set: what it wears, and of what
+    /// has given way to the stick the most upgraded.
     pub fn has(&self, slot: Slot) -> Option<(&'a BagItem, &'a ItemProp)> {
+        let set = self.has_set();
+        let good = |(b, p): &(&BagItem, &ItemProp)| {
+            let on = set && b.worn && slot != Slot::Spare;
+            let work = if set { worked(&b.finish) } else { (0, 0, 0) };
+            let first = std::cmp::Reverse(b.storage_id);
+            (on, score(p), work, b.worn, first)
+        };
+        if slot == Slot::Second {
+            let mut all: Vec<_> = self
+                .items()
+                .filter(|(_, p)| self.is_dual() && self.wears(p) == Some(Slot::Weapon))
+                .collect();
+            all.sort_by_key(|i| std::cmp::Reverse(good(i)));
+            return all.get(1).copied();
+        }
         self.items()
             .filter(|(_, p)| self.wears(p) == Some(slot))
-            .max_by_key(|(b, p)| (score(p), b.worn, std::cmp::Reverse(b.storage_id)))
+            .max_by_key(good)
     }
 
-    /// It has a use for `slot`. A weapon for both hands leaves none for a shield.
+    /// It has a use for `slot`. A weapon for both hands leaves none for a shield, and only a Blade has a second one.
     pub fn wants(&self, slot: Slot) -> bool {
-        slot != Slot::Shield
-            || self
+        match slot {
+            Slot::Second => self.is_dual(),
+            Slot::Shield => self
                 .has(Slot::Weapon)
-                .is_none_or(|(_, p)| p.handed != HD_TWO)
+                .is_none_or(|(_, p)| p.handed != HD_TWO),
+            _ => true,
+        }
     }
 
-    /// The best of `stock` for `slot` that is better than what it has, among those that `may` be taken.
+    /// The best of `stock` for `slot` that is better than what it has, among those that `may` be taken. None for who has a set.
     pub fn better(
         &self,
         slot: Slot,
@@ -183,14 +244,19 @@ impl<'a> Who<'a> {
         may: impl Fn(&ItemProp) -> bool,
     ) -> Option<&'a ItemProp> {
         let has = self.has(slot);
-        if !self.wants(slot) || slot == Slot::Spare && has.is_some() {
+        if self.has_set() || !self.wants(slot) || slot == Slot::Spare && has.is_some() {
             return None;
         }
+        let kind = if slot == Slot::Second {
+            Slot::Weapon
+        } else {
+            slot
+        };
         let data = self.data;
         stock
             .iter()
             .filter_map(|i| data.item(*i))
-            .filter(|p| self.wears(p) == Some(slot) && may(p))
+            .filter(|p| self.wears(p) == Some(kind) && may(p))
             .filter(|p| has.is_none_or(|(_, h)| score(p) > score(h)))
             .max_by_key(|p| {
                 let common = std::cmp::Reverse((p.item_rare, p.id));
@@ -198,9 +264,10 @@ impl<'a> Who<'a> {
             })
     }
 
-    /// What it has for `slot` is missing or [`BEHIND`]: the server gives it a piece, and it buys none.
+    /// What it has for `slot` is missing or [`BEHIND`]: the server gives it a piece, and it buys none. Never of a set.
     pub fn is_behind(&self, slot: Slot) -> bool {
-        self.wants(slot)
+        !self.has_set()
+            && self.wants(slot)
             && self
                 .has(slot)
                 .is_none_or(|(_, p)| p.limit_level1 + BEHIND <= self.me.level)
@@ -221,35 +288,147 @@ impl<'a> Who<'a> {
         usize::from(BAG_SLOTS_42).saturating_sub(full)
     }
 
+    /// What is on `part`.
+    fn on(&self, part: u32) -> Option<(&'a BagItem, &'a ItemProp)> {
+        self.items().find(|(b, _)| b.part == Some(part))
+    }
+
+    /// The stick is out for a buff: what gave way to it comes back by itself (`skills::rearm`).
+    fn is_buffing(&self) -> bool {
+        let spare = classes::spare_weapon(self.class).filter(|_| self.me.job != JOB_VAGRANT);
+        let hand = self.on(PARTS_RWEAPON).map(|(_, p)| p.item_kind3);
+        spare.is_some() && hand == spare && self.has(Slot::Weapon).is_some()
+    }
+
+    /// How `b` gets on without taking the place of anything that `stays`. The server chooses the part: when that one is taken by
+    /// something that stays, what is on the other part of the pair has to come off first.
+    fn put_on(&self, b: BagItem, stays: impl Fn(&BagItem) -> bool) -> Option<Step> {
+        let part = goes_to(self.data, self.me, b.item)?;
+        if self.on(part).is_none_or(|(old, _)| !stays(old)) {
+            return Some(Step::On(b, part));
+        }
+        let other = match part {
+            PARTS_LWEAPON => PARTS_RWEAPON,
+            // (a Blade with a shield: its second weapon would take the place of the first)
+            PARTS_RWEAPON => PARTS_SHIELD,
+            PARTS_RING1 => PARTS_RING2,
+            PARTS_EARRING1 => PARTS_EARRING2,
+            _ => return None,
+        };
+        let (old, _) = self.on(other).filter(|(old, _)| !stays(old))?;
+        Some(Step::Off(*old))
+    }
+
     /// What it should put on now, and where, without the items in `refused`.
     pub fn to_wear(&self, refused: &[u32]) -> Option<(BagItem, u32)> {
-        let on = |part| self.items().find(|(b, _)| b.part == Some(part));
-        let hand = on(PARTS_RWEAPON).map(|(_, p)| p.item_kind3);
-        // the stick is out for a buff: what gave way to it comes back by itself (`skills::rearm`)
-        let spare = classes::spare_weapon(self.class).filter(|_| self.me.job != JOB_VAGRANT);
-        if spare.is_some() && hand == spare && self.has(Slot::Weapon).is_some() {
+        match self.next_step(refused)? {
+            Step::On(b, part) => Some((b, part)),
+            Step::Off(_) => None,
+        }
+    }
+
+    /// What it should put on or take off now, without a set and without the items in `refused`.
+    pub fn next_step(&self, refused: &[u32]) -> Option<Step> {
+        if self.is_buffing() {
             return None;
         }
         let may = |b: &BagItem| b.worn || !refused.contains(&b.item);
-        let worn_for = Slot::ALL.into_iter().filter(|s| *s != Slot::Spare);
+        let worn_for = Slot::ALL
+            .into_iter()
+            .filter(|s| !matches!(s, Slot::Spare | Slot::Second));
         for slot in worn_for.filter(|s| self.wants(*s)) {
-            let best = self
+            let mut all: Vec<_> = self
                 .items()
                 .filter(|(b, p)| may(b) && self.wears(p) == Some(slot))
-                .max_by_key(|(b, p)| (score(p), b.worn, std::cmp::Reverse(b.storage_id)));
-            if let Some((b, p)) = best.filter(|(b, _)| !b.worn) {
-                return Some((*b, p.parts));
+                .collect();
+            all.sort_by_key(|(b, p)| {
+                std::cmp::Reverse((score(p), b.worn, std::cmp::Reverse(b.storage_id)))
+            });
+            all.truncate(if slot == Slot::Weapon && self.is_dual() {
+                2
+            } else {
+                1
+            });
+            let stays = |b: &BagItem| all.iter().any(|(a, _)| a.storage_id == b.storage_id);
+            let new = all.iter().filter(|(b, _)| !b.worn);
+            let step = new.filter_map(|(b, _)| self.put_on(**b, stays)).next();
+            if step.is_some() {
+                return step;
             }
         }
         // a new bow, or a login after the last arrow: the server puts on the next stack only when one is used up
-        if hand == Some(IK3_BOW) && on(PARTS_BULLET).is_none() {
-            let mut arrows = self
-                .items()
-                .filter(|(b, p)| may(b) && p.item_kind3 == IK3_ARROW && can_use(p, self.me.level));
-            return arrows.next().map(|(b, _)| (*b, PARTS_BULLET));
-        }
-        None
+        self.arrows(refused)
     }
+
+    /// The arrows for the bow in its hand, when none are worn.
+    fn arrows(&self, refused: &[u32]) -> Option<Step> {
+        let bow = self.on(PARTS_RWEAPON)?.1.item_kind3 == IK3_BOW;
+        if !bow || self.on(PARTS_BULLET).is_some() {
+            return None;
+        }
+        let mut arrows = self
+            .items()
+            .filter(|(b, p)| !refused.contains(&b.item) && self.is_arrow(p));
+        arrows.next().map(|(b, _)| Step::On(*b, PARTS_BULLET))
+    }
+
+    fn is_arrow(&self, p: &ItemProp) -> bool {
+        p.item_kind3 == IK3_ARROW && can_use(p, self.me.level)
+    }
+
+    /// What it should put on or take off now for its `set`, without the items in `refused`. Nothing else is put on.
+    pub fn dresses(&self, set: &[Piece], refused: &[u32]) -> Option<Step> {
+        if self.is_buffing() {
+            return None;
+        }
+        let stays = |b: &BagItem| set.iter().any(|p| p.part == b.part && p.is(b));
+        let step = set
+            .iter()
+            .filter(|p| p.part.is_some() && p.part != Some(PARTS_BULLET))
+            .filter(|p| !self.me.bag.iter().any(|b| b.part == p.part && p.is(b)))
+            .find_map(|p| {
+                let mut new = self.me.bag.iter().filter(|b| !b.worn && p.is(b));
+                let new = new.find(|b| !refused.contains(&b.item))?;
+                let step = self.put_on(*new, stays)?;
+                // (what does not come off does not make room)
+                let stuck = matches!(step, Step::Off(old) if refused.contains(&old.item));
+                (!stuck).then_some(step)
+            });
+        step.or_else(|| self.arrows(refused))
+    }
+
+    /// The first piece of `set` that it has not, on or in the bag, and that `may` be asked for. Of two equal ones it needs two.
+    pub fn misses<'s>(&self, set: &'s [Piece], may: impl Fn(&Piece) -> bool) -> Option<&'s Piece> {
+        let missing = |(i, piece): &(usize, &'s Piece)| {
+            let Some(p) = self.data.item(piece.item) else {
+                return false;
+            };
+            // any arrows will do: those of the shops are as good
+            if piece.part == Some(PARTS_BULLET) {
+                return !self.items().any(|(_, p)| self.is_arrow(p));
+            }
+            // and any stick that is as good: the better one of two is kept (`has`), so that asking for a worse one had no end
+            if piece.part.is_none() {
+                let need = (score(p), worked(&piece.finish));
+                let has = self.has(Slot::Spare);
+                return has.is_none_or(|(b, h)| (score(h), worked(&b.finish)) < need);
+            }
+            let equal = |q: &&Piece| (q.item, q.finish) == (piece.item, piece.finish);
+            let before = set.iter().take(*i).filter(equal).count();
+            self.me.bag.iter().filter(|b| piece.is(b)).count() <= before
+        };
+        let mut all = set.iter().enumerate().filter(|(_, p)| may(p));
+        all.find(missing).map(|(_, p)| p)
+    }
+}
+
+/// One change of what a bot wears.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// This goes on, on that part.
+    On(BagItem, u32),
+    /// This comes off, to make room for the next.
+    Off(BagItem),
 }
 
 /// `level` is enough to use `p`.
@@ -265,29 +444,43 @@ pub type Dice<'a> = dyn FnMut((u64, u64)) -> u64 + 'a;
 pub struct Gear {
     /// What it is about to put on, and when.
     next: Option<(u32, u64)>,
-    /// What it asked for: which stack, which item.
-    asked: Option<(u32, u32)>,
-    /// The gift it asked for.
-    gift: Option<u32>,
+    /// What it asked for: which stack, which item, and whether that is to be worn then.
+    asked: Option<(u32, u32, bool)>,
+    /// The gift it asked for, and how many of these it had.
+    gift: Option<(u32, usize)>,
     /// Items that were not put on, how often, and not again before this tick.
     failed: Vec<(u32, u32, u64)>,
     /// It looks for gifts at this tick.
     look_at: u64,
+    /// Its set, and for which level and settings.
+    set: Option<((u32, Finery), Vec<Piece>)>,
+    /// Pieces of the set that did not come, and not again before this tick.
+    late: Vec<(u32, u64)>,
+}
+
+/// How many stacks of `item` are in its bag or worn.
+fn stacks(me: &Me, item: u32) -> usize {
+    me.bag.iter().filter(|b| b.item == item).count()
 }
 
 impl Gear {
     /// What came of the last try. Told by the bag: the end of an action is shown for one tick, and another behaviour may have
     /// taken that one.
     fn hear(&mut self, view: &View, who: &Who<'_>, counts: &mut Counts) {
-        let Some((stack, item)) = self.asked.take() else {
+        let Some((stack, item, on)) = self.asked.take() else {
             return;
         };
-        if who.me.bag.iter().any(|b| b.storage_id == stack && b.worn) {
-            counts.equipped += 1;
+        let mut same = who.me.bag.iter().filter(|b| b.storage_id == stack);
+        if same.any(|b| b.worn) == on {
+            counts.equipped += u32::from(on);
             return;
         }
         let end = view.ended.iter().find_map(|e| match e.action {
-            Action::Equip { storage_id, .. } if storage_id == stack => Some(e.end),
+            Action::Equip { storage_id, .. } | Action::TakeOff { storage_id }
+                if storage_id == stack =>
+            {
+                Some(e.end)
+            }
             _ => None,
         });
         // a clear no, and not for want of room: never again
@@ -298,56 +491,76 @@ impl Gear {
         self.failed.push((item, tries, view.tick + AGAIN));
     }
 
-    /// One tick. `None`: nothing to do now.
+    /// The items that it does not try to put on now.
+    fn refused(&self, now: u64) -> Vec<u32> {
+        let refused = |(item, tries, until): &(u32, u32, u64)| {
+            (*tries >= TRIES || now < *until).then_some(*item)
+        };
+        self.failed.iter().filter_map(refused).collect()
+    }
+
+    /// Does `step` after a moment. `None`: not yet.
+    fn change(&mut self, step: Step, now: u64, dice: &mut Dice<'_>) -> Option<Action> {
+        let (Step::On(b, _) | Step::Off(b)) = step;
+        let at = match self.next {
+            Some((stack, at)) if stack == b.storage_id => at,
+            _ => now + dice(CLICK),
+        };
+        self.next = Some((b.storage_id, at));
+        if now < at {
+            return None;
+        }
+        self.next = None;
+        let storage_id = b.storage_id;
+        self.asked = Some((storage_id, b.item, matches!(step, Step::On(..))));
+        Some(match step {
+            Step::On(_, part) => Action::Equip { storage_id, part },
+            Step::Off(_) => Action::TakeOff { storage_id },
+        })
+    }
+
+    /// What came of the last gift: the item when it did not come.
+    fn unwrap_gift(&mut self, me: &Me, counts: &mut Counts) -> Option<u32> {
+        let (item, had) = self.gift.take()?;
+        if stacks(me, item) > had {
+            counts.given += 1;
+            return None;
+        }
+        Some(item)
+    }
+
+    /// One tick. `None`: nothing to do now. `away`: it is on a trip to town.
     pub fn look(
         &mut self,
         view: &View,
         who: &Who<'_>,
         shops: &Shops,
+        away: bool,
         dice: &mut Dice<'_>,
         counts: &mut Counts,
-    ) -> Option<Action> {
+    ) -> Option<Actions> {
         let now = view.tick;
+        // two equal weapons: the second one would be sold as loot if it went to town before it is on
+        let holds = (who.is_dual() && !away).then(Actions::none);
         if super::skills::arming(view) {
             return None;
         }
         self.hear(view, who, counts);
-        let refused = |(item, tries, until): &(u32, u32, u64)| {
-            (*tries >= TRIES || now < *until).then_some(*item)
-        };
-        let refused: Vec<u32> = self.failed.iter().filter_map(refused).collect();
-        if let Some((b, part)) = who.to_wear(&refused) {
-            let at = match self.next {
-                Some((stack, at)) if stack == b.storage_id => at,
-                _ => now + dice(CLICK),
-            };
-            self.next = Some((b.storage_id, at));
+        if let Some(step) = who.next_step(&self.refused(now)) {
             // it goes on with something else until then
-            if now < at {
-                return None;
-            }
-            self.next = None;
-            self.asked = Some((b.storage_id, b.item));
-            return Some(Action::Equip {
-                storage_id: b.storage_id,
-                part,
-            });
+            return self.change(step, now, dice).map(Actions::one).or(holds);
         }
         if view
             .pending
             .iter()
             .any(|a| matches!(a, Action::Give { .. }))
         {
-            return None;
+            return holds;
         }
-        if let Some(item) = self.gift.take() {
-            if who.me.bag.iter().any(|b| b.item == item) {
-                counts.given += 1;
-            } else {
-                self.look_at = now + NO_GIFT;
-            }
+        if self.unwrap_gift(who.me, counts).is_some() {
+            self.look_at = now + NO_GIFT;
         }
-        if now < self.look_at {
+        if now < self.look_at || who.is_dual() && away {
             return None;
         }
         self.look_at = now + LOOK;
@@ -355,9 +568,73 @@ impl Gear {
         let gift = who.gifts(shops.stock(view.me.place)).into_iter().next();
         let item = gift.filter(|_| who.free_slots() > RESERVE)?;
         self.look_at = now + SECOND;
-        self.gift = Some(item);
+        self.gift = Some((item, stacks(who.me, item)));
         tracing::debug!(target: "ours::bots", bot = who.index.0, item, "given");
-        Some(Action::Give { item, count: 1 })
+        Some(Actions::one(Action::Give { item, count: 1 }))
+    }
+
+    /// One tick of a bot that has a set ([`Who::has_set`]). `None`: nothing to do now.
+    pub fn dress(
+        &mut self,
+        view: &View,
+        who: &Who<'_>,
+        finery: Finery,
+        away: bool,
+        dice: &mut Dice<'_>,
+        counts: &mut Counts,
+    ) -> Option<Actions> {
+        if away {
+            return None;
+        }
+        let now = view.tick;
+        let holds = Some(Actions::none());
+        let on_its_way = |a: &Action| {
+            matches!(
+                a,
+                Action::Equip { .. } | Action::TakeOff { .. } | Action::GiveFinished { .. }
+            )
+        };
+        if view.pending.iter().any(on_its_way) {
+            return holds;
+        }
+        self.hear(view, who, counts);
+        let of = (who.me.level, finery);
+        if self.set.as_ref().is_none_or(|(known, _)| *known != of) {
+            let set = kit(who.data, who.index, who.class, who.sex, of.0, &of.1);
+            self.set = Some((of, set));
+            self.look_at = now;
+        }
+        if let Some(item) = self.unwrap_gift(who.me, counts) {
+            tracing::debug!(target: "ours::bots", bot = who.index.0, item, "a piece of its set did not come");
+            self.late.push((item, now + NO_GIFT));
+        }
+        let refused = self.refused(now);
+        let set = self.set.as_ref().map_or(&[][..], |(_, set)| set);
+        if let Some(step) = who.dresses(set, &refused) {
+            return self.change(step, now, dice).map(Actions::one).or(holds);
+        }
+        // one that was not put on is tried again in a moment
+        let again = |(_, tries, until): &(u32, u32, u64)| *tries < TRIES && now < *until;
+        if self.failed.iter().any(again) {
+            return holds;
+        }
+        if now < self.look_at || who.is_buffing() {
+            return None;
+        }
+        self.look_at = now + LOOK;
+        self.late.retain(|(_, until)| now < *until);
+        // what it cannot put on is not asked for again
+        let may = |p: &Piece| {
+            !refused.contains(&p.item) && !self.late.iter().any(|(item, _)| *item == p.item)
+        };
+        // one at a time, and with room for what comes off for it
+        let piece = who
+            .misses(set, may)
+            .filter(|_| who.free_slots() > RESERVE)?;
+        self.look_at = now;
+        self.gift = Some((piece.item, stacks(who.me, piece.item)));
+        tracing::debug!(target: "ours::bots", bot = who.index.0, item = piece.item, "given for its set");
+        Some(Actions::one(piece.gift()))
     }
 }
 
@@ -369,10 +646,14 @@ impl Behaviour for Gear {
     fn step(&mut self, view: &View, mind: &mut Mind) -> Option<Actions> {
         let shared = std::sync::Arc::clone(&mind.shared);
         let who = Who::of(&shared, mind, view);
-        let Mind { dice, tally, .. } = mind;
+        let Mind {
+            dice, tally, trip, ..
+        } = mind;
         let mut dice = |between| dice.ticks(between);
-        let shops = &shared.shops;
-        self.look(view, &who, shops, &mut dice, &mut tally.town)
-            .map(Actions::one)
+        let (away, counts) = (trip.is_some(), &mut tally.town);
+        if who.has_set() {
+            return self.dress(view, &who, shared.finery(), away, &mut dice, counts);
+        }
+        self.look(view, &who, &shared.shops, away, &mut dice, counts)
     }
 }
