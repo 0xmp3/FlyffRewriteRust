@@ -14,7 +14,7 @@
 //! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
 //! | 8 | [`gear`] | wears what is better than what it has on; is given what is far behind |
 //! | 9 | [`supplies`] | goes to town, to sell and to buy |
-//! | 10 | [`travel`] | goes to another continent when this one has no ground for it (empty until #184) |
+//! | 10 | [`travel`] | goes to another continent when this one has no ground for it; is put on a ground it finds no way to |
 //! | 11 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
 //!
 //! So the new ones have their turn only when the bot is alive, rested and out of a fight, with its loot picked up. The
@@ -204,6 +204,13 @@ impl Shared {
             None => board.hunting.remove(&by),
         };
         ground
+    }
+
+    /// A real player is in the bot's sight, and so may see the bot.
+    fn is_watched(&self, view: &View) -> bool {
+        let board = self.board.lock();
+        let mut players = view.players.iter();
+        players.any(|p| !board.bots.contains(&p.character))
     }
 
     /// Notes where the real players in `view` are.
@@ -400,6 +407,8 @@ pub struct Tally {
     pub stuck_log: Vec<Stuck>,
     /// Its gear and supplies.
     pub town: supplies::Counts,
+    /// Its journeys.
+    pub travel: travel::Counts,
 }
 
 /// The monster a bot goes for.
@@ -435,8 +444,16 @@ pub struct Mind {
     pub ground: Option<usize>,
     /// It is on a trip to town, and goes back at this tick at the latest, whatever it is doing ([`supplies::LONGEST`]).
     trip: Option<u64>,
-    /// Deaths on its ground.
-    ground_deaths: u32,
+    /// A Blinkwing that [`travel`] needs: [`supplies`] goes and buys one.
+    errand: Option<u32>,
+    /// Since when [`hunt`] has found no ground at all for it.
+    no_ground: Option<u64>,
+    /// Grounds in a row that it found no way to.
+    lost: Vec<usize>,
+    /// Grounds that killed it: left out until then.
+    deadly: Vec<(usize, u64)>,
+    /// The ground it last died on or for, and how often in a row. (It may revive on another continent and lose that ground.)
+    killer: Option<(usize, u32)>,
     /// Where its own kills fell, and when: what lies there is its own.
     kills: Vec<(Place, u64)>,
     /// Drops it did not get and does not try for again.
@@ -493,6 +510,28 @@ impl Mind {
     fn is_hurt(&self, now: u64) -> bool {
         self.hurt_at
             .is_some_and(|at| now.saturating_sub(at) <= HURT_TICKS)
+    }
+
+    /// Takes a place on the ground that `choose` picks, and returns what came with it. Without one its place stays where it is.
+    fn reserve<T>(
+        &self,
+        now: u64,
+        choose: impl FnOnce(&Grounds, &Crowd) -> Option<(usize, T)>,
+    ) -> Option<T> {
+        let mut found = None;
+        self.shared.settle(self.index, now, |grounds, crowd| {
+            let Some((ground, with)) = choose(grounds, crowd) else {
+                return self.ground;
+            };
+            found = Some(with);
+            Some(ground)
+        });
+        found
+    }
+
+    /// It has a place on no ground any more.
+    fn release_ground(&self) {
+        self.shared.board.lock().hunting.remove(&self.index);
     }
 
     /// Going for `target` is over.
@@ -596,7 +635,11 @@ impl Hunter {
                 target: None,
                 ground: None,
                 trip: None,
-                ground_deaths: 0,
+                errand: None,
+                no_ground: None,
+                lost: Vec::new(),
+                deadly: Vec::new(),
+                killer: None,
                 kills: Vec::new(),
                 no_loot: Vec::new(),
                 left: HashMap::new(),

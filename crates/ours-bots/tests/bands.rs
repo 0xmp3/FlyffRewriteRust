@@ -347,7 +347,8 @@ fn a_bot_that_the_game_does_not_delete_stays_as_it_is() {
     assert_eq!(done, expected);
     assert_eq!(
         done.to_string(),
-        "2 bot characters were removed, 1 could not be removed and stay as they are"
+        "2 bot characters were removed, 1 could not be removed and play on (to try again start the server once with \
+         reset = false, then with true: that removes all bots)"
     );
     // what is known of it is kept, and nothing of the others
     assert_eq!([known(0), known(1), known(2)], [None, Some(before), None]);

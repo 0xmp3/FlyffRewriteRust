@@ -768,6 +768,57 @@ fn a_bot_logs_in_at_home_with_its_ceiling_every_time() {
     stopped(&s, host);
 }
 
+/// The time without a host is no time away. And the bots' jobs are known from their characters before anybody has seen them.
+#[test]
+fn the_time_the_server_was_down_does_not_count() {
+    let quiet = |o: TestServerOptions| o.with("events.respawn", toml::Value::from(0));
+    let Some(s) = start_as("", quiet) else {
+        return;
+    };
+    let mut shares = Shares::default();
+    for c in Class::ALL {
+        shares.set(c, u32::from(c == Class::Psykeeper));
+    }
+    let config = Config {
+        on: true,
+        count: 3,
+        active_radius: 0.0,
+        level_spread: 15,
+        shares,
+        ..Config::default()
+    };
+    let begin = || {
+        let collision = s.handle().derived().collision.clone();
+        let hunters = Hunters::make(s.data(), collision, None, SpawnRates::default()).unwrap();
+        let brains = Brains {
+            new: Arc::new(|_| Box::new(Stand)),
+            ..hunters.brains()
+        };
+        let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+        let limits = NameLimits::default();
+        BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap()
+    };
+    let host = begin();
+    let ids = all_in(&s, 3);
+    stopped(&s, host);
+    // ten minutes: worth more than a level at level 8
+    s.step(9000).unwrap();
+    let host = begin();
+    until(&s, LONG, "all are back", || online(&s).len() == 3);
+    steps(&s, 100);
+    let d = sheet(&s, ids[1]);
+    assert!(d.level == 8 && d.exp_permille < 200, "{d:?}");
+    stopped(&s, host);
+
+    let wanted = Wanted {
+        count: 3,
+        level_spread: 15,
+        shares,
+    };
+    let roster = Roster::open(&s, NameLimits::default(), s.home(), &wanted);
+    assert_eq!([0, 2].map(|i| roster.bots()[i].job), [0, JOB_MAGICIAN]);
+}
+
 /// Madrigal with a single hunting ground, for monsters of level 1, that holds two bots.
 fn one_small_ground(s: &TestServer) -> Shared {
     let maps = Maps::new(s.handle().derived().collision.clone(), &s.data());
@@ -844,6 +895,19 @@ fn a_bot_without_a_home_stays_away_until_one_is_free() {
     for _ in 0..600 {
         assert_eq!(bots_online(&s, &all), two);
     }
+    // each on a spot of its own
+    let apart = |when: &str| {
+        let at: Vec<[f32; 3]> = online(&s)
+            .into_iter()
+            .filter(|e| all.contains(&e.character_id))
+            .map(|e| e.pos)
+            .collect();
+        let [a, b] = at[..] else {
+            panic!("{when}: {at:?}")
+        };
+        assert!((a[0] - b[0]).hypot(a[2] - b[2]) > 1.5, "{when}: {at:?}");
+    };
+    apart("after their start");
 
     // the first one outgrows the ground, and no other one is of its level: its place is the third one's
     let first = online(&s).into_iter().find(|e| e.character_id == ids[0]);
@@ -860,6 +924,8 @@ fn a_bot_without_a_home_stays_away_until_one_is_free() {
         assert!(!there.contains(&ids[0]), "it has no home here any more");
         there == later
     });
+    steps(&s, 100);
+    apart("at a later login");
     player.leave().unwrap();
     drop(player);
     stopped(&s, host);

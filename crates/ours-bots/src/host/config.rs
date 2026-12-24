@@ -16,6 +16,17 @@ pub const MAX_BAND: u32 = 120;
 /// The biggest share of a class.
 pub const MAX_SHARE: u32 = 100;
 
+/// Every setting but the shares of the classes.
+const KEYS: [&str; 7] = [
+    "on",
+    "count",
+    "active_radius",
+    "logout_after_s",
+    "level_spread",
+    "level_band",
+    "reset",
+];
+
 /// `[bots]` of `<home>/ours.toml`, read once at the server's start:
 ///
 /// ```toml
@@ -95,6 +106,13 @@ impl Config {
         let Some(section) = table.get("bots").and_then(toml::Value::as_table) else {
             return (c, warnings);
         };
+        for key in section.keys() {
+            let class = key.strip_prefix("share_");
+            let share = class.is_some_and(|c| Class::ALL.iter().any(|a| a.key() == c));
+            if !share && !KEYS.contains(&key.as_str()) {
+                warnings.push(format!("[bots] {key}: there is no such setting; ignored"));
+            }
+        }
         let mut wrong = |key: &str, v: &toml::Value, range: &str, default: String| {
             warnings.push(format!("[bots] {key} = {v}: not {range}; using {default}"));
         };
@@ -248,6 +266,23 @@ mod tests {
         assert_eq!((read, warnings), ([1, 2, 3, 4, 5, 6, 7, 8, 9], vec![]));
         let (c, warnings) = all(&|_| 0);
         assert_eq!((c, warnings.len()), (Config::default(), 1), "{warnings:?}");
+    }
+
+    /// It changes nothing: a mistyped `reset` is no reset.
+    #[test]
+    fn an_unknown_key_warns_and_is_ignored() {
+        for key in ["Reset", "rest", "share_mage", "share_", "blade"] {
+            let (c, warnings) = read(&format!("[bots]\non = true\n{key} = true\n"));
+            let on = Config {
+                on: true,
+                ..Config::default()
+            };
+            assert_eq!(c, on, "{key}");
+            assert!(
+                warnings.len() == 1 && warnings[0].contains(&format!("[bots] {key}:")),
+                "{key}: {warnings:?}"
+            );
+        }
     }
 
     #[test]

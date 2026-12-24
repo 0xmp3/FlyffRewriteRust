@@ -5,8 +5,8 @@
 //! through second by second. Routes are walked by an ordinary player on the server, which stops at whatever it collides
 //! with: a route that only looks open on the map fails there.
 //!
-//! Not covered: respawn lines with a time of day (VS19 has none for monsters), doors and other controls, other
-//! continents, roads through towns.
+//! Not covered: respawn lines with a time of day (VS19 has none for monsters), doors and other controls, the continents and
+//! grounds for levels above 60, roads through towns.
 
 #![allow(clippy::print_stdout)] // the table of grounds and the timings
 
@@ -16,6 +16,7 @@ use flyff_common::math::Vec3;
 use flyff_common::{WorldId, defs::attribute};
 use flyff_data::GameData;
 use flyff_game::world::Continents;
+use flyff_game::world::continent::{CONT_DARKON12, CONT_FLARIS, CONT_SAINTMORNING};
 use flyff_game::world::object::ObjKind;
 use flyff_game::world::respawn::{RespawnProto, RespawnState, plan_refill};
 use ours_actor::systems::{gm, movement};
@@ -696,6 +697,113 @@ fn out_of_flaris_3() {
 #[test]
 fn out_of_flaris_4() {
     out_of_flaris(3);
+}
+
+/// Where a bot begins to walk on each continent: Flaris' lodestar, and where the Blinkwings of Saint Morning and Darkon lead
+/// (`propItem.txt`). No shop sells one to Rhisis: there the server puts a bot on its ground, and it walks from one to the next.
+fn first_step(grounds: &Grounds, continent: u8) -> Place {
+    match continent {
+        CONT_FLARIS => lodestar(),
+        CONT_SAINTMORNING => at(8321.0, 3720.0),
+        CONT_DARKON12 => at(3896.0, 4378.0),
+        _ => {
+            let here = |g: &&Ground| grounds.continent(g.entry) == continent && g.level >= 15;
+            grounds.list().iter().find(here).expect("a ground").entry
+        }
+    }
+}
+
+/// Grounds for levels 15 to 60 that nobody gets to on foot from there: monster, and the entry in whole metres. The server puts
+/// bots on them (`brain::travel`).
+const NO_WAY: &[(&str, i32, i32)] = &[];
+
+/// An ordinary player walks to every ground for levels 15 to 60. Exactly those in [`NO_WAY`] cannot be reached.
+fn up_to_60(part: usize) {
+    let Some(server) = empty_world() else {
+        return;
+    };
+    let maps = maps(&server);
+    let grounds = grounds(&server);
+    let mut a = must(Actor::spawn(&server, "Walker"));
+    let all = grounds
+        .list()
+        .iter()
+        .filter(|g| g.area.world == WorldId(1) && (15..=60).contains(&g.level));
+    let (mut walked, mut wrong) = (0, Vec::new());
+    for g in all.skip(part).step_by(PARTS) {
+        let continent = grounds.continent(g.entry);
+        let start = first_step(&grounds, continent);
+        put(&mut a, start.x, start.z);
+        let (from, y) = stands(&mut a);
+        let t = Instant::now();
+        let route = maps.route(from, y, g.entry);
+        let ms = t.elapsed().as_millis();
+        let way = match &route {
+            Ok(legs) => walk(&mut a, legs).map(|()| length(from, legs)),
+            Err(why) => Err(format!("no route: {why:?}")),
+        };
+        let name = (g.name.as_str(), g.entry.x as i32, g.entry.z as i32);
+        let (stopped, _) = stands(&mut a);
+        match &way {
+            Ok(m) => println!(
+                "{} {name:?} on {continent}: {m:.0} m, route in {ms} ms",
+                g.level
+            ),
+            Err(why) => println!(
+                "STUCK {} {name:?} on {continent}: {why}; at ({:.0}, {:.0}), route in {ms} ms",
+                g.level, stopped.x, stopped.z
+            ),
+        }
+        walked += u32::from(way.is_ok());
+        if way.is_ok() == NO_WAY.contains(&name) {
+            wrong.push((name, way));
+        }
+    }
+    println!("{walked} grounds reached");
+    assert!(walked >= 5, "only {walked}");
+    assert!(wrong.is_empty(), "not as in NO_WAY: {wrong:#?}");
+}
+
+const PARTS: usize = 8;
+
+#[test]
+fn up_to_60_1() {
+    up_to_60(0);
+}
+
+#[test]
+fn up_to_60_2() {
+    up_to_60(1);
+}
+
+#[test]
+fn up_to_60_3() {
+    up_to_60(2);
+}
+
+#[test]
+fn up_to_60_4() {
+    up_to_60(3);
+}
+
+#[test]
+fn up_to_60_5() {
+    up_to_60(4);
+}
+
+#[test]
+fn up_to_60_6() {
+    up_to_60(5);
+}
+
+#[test]
+fn up_to_60_7() {
+    up_to_60(6);
+}
+
+#[test]
+fn up_to_60_8() {
+    up_to_60(7);
 }
 
 #[test]

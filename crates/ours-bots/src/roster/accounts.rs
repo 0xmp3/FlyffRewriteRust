@@ -234,7 +234,11 @@ impl std::fmt::Display for Removed {
         write!(f, "{} bot characters were removed", self.removed)?;
         match self.stayed.len() {
             0 => Ok(()),
-            n => write!(f, ", {n} could not be removed and stay as they are"),
+            n => write!(
+                f,
+                ", {n} could not be removed and play on (to try again start the server once with reset = false, then \
+                 with true: that removes all bots)"
+            ),
         }
     }
 }
