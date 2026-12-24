@@ -164,6 +164,56 @@ fn there_is_a_home_for_each_level_up_to_120() {
     }
 }
 
+/// At the top it keeps its home as well, though another ground of the same level has become emptier. (V15 has only one ground of
+/// level 119, so another monster's lines become one here.)
+#[test]
+fn who_is_of_the_highest_levels_keeps_its_home() {
+    let Some(s) = common::start() else { return };
+    let mut data = (*s.handle().data()).clone();
+    let (from, to) = {
+        let all = grounds(&s);
+        let of = |level| {
+            let mut all = all.list().iter();
+            let g = all.find(|g| g.area.world.0 == 1 && g.level == level);
+            g.unwrap().monster
+        };
+        (of(113), of(119))
+    };
+    let folder = data.worlds.folders.get_mut("wdmadrigal").unwrap();
+    for line in folder.respawns.iter_mut().filter(|l| l.index == from) {
+        line.index = to;
+    }
+    let maps = Maps::new(s.handle().derived().collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    let mut top: Vec<u32> = grounds
+        .list()
+        .iter()
+        .filter(|g| g.monster == to)
+        .map(|g| g.room)
+        .collect();
+    top.sort_unstable();
+    assert!(top.len() >= 2 && top[top.len() - 2] >= 2, "{top:?}");
+    for level in [118, 119, 120] {
+        for how in [Personality::Noob, Personality::Casual, Personality::Pro] {
+            let what = format!("{how:?} of {level}");
+            let who = (BotIndex(0), how);
+            let mut homes = Homes::new(20);
+            let home = homes.settle(&grounds, 0, who, level).expect("a home");
+            let g = grounds.get(home).unwrap();
+            // one that it hunts on by itself. (Those of 120 hunt as those of 119: there is nothing above)
+            let takes = Habits::of(how).takes(level.min(119));
+            assert!(takes.contains(&g.level), "{what}: {g:?}");
+            // others take all places but its own: now the other ground of that level is emptier
+            for bot in 1..g.room as usize {
+                homes.restore(&grounds, bot, Spot::of(g));
+                assert_eq!(homes.ground(bot), Some(home), "{what}");
+            }
+            let again = homes.settle(&grounds, 0, who, level);
+            assert_eq!(again, Some(home), "{what}");
+        }
+    }
+}
+
 /// Spread over all levels, as the host deals them: one after the other.
 #[test]
 fn bots_of_all_levels_find_homes_and_no_ground_is_too_full() {
