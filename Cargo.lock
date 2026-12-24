@@ -1706,7 +1706,10 @@ dependencies = [
  "parking_lot",
  "prost",
  "serde_json",
+ "tempfile",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
