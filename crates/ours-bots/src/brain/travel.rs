@@ -1,7 +1,8 @@
-//! Behaviour: go to another continent when this one has no ground for it, and get to a ground there is no way to (#184).
+//! Behaviour: go to another continent when this one has no ground for it, get to a ground there is no way to (#184), and get back
+//! after a death.
 //!
 //! **None, or full.** A bot leaves its continent when that has no ground at all for the levels it hunts by itself
-//! ([`super::Habits::takes`], not widened: the rule by which the host gives it a home, too). Grounds that are only full are
+//! (`hunt::takes`, not widened: about the rule by which the host gives it a home, too). Grounds that are only full are
 //! [`super::hunt`]'s matter: it takes easier ones, or asks again. Only when that has found nothing for [`FULL`] the bot leaves
 //! all the same, and then it stays away from there for [`NOT_BACK`]. It never leaves without a ground with room to go to.
 //!
@@ -14,6 +15,11 @@
 //! **No way.** The server also puts it on a ground of its own continent when it found no way to [`LOST`] of them in a row, or to
 //! the only ones there are.
 //!
+//! **Back after a death.** The dead wake in the town of their continent, and those of Rhisis and Darkon 3, which have none, on the
+//! next one. The bot goes back to the ground it died on or was on its way to, or else the last one it was on, if that is still one
+//! that [`super::hunt`] could give it, has room and has not killed it twice. From another continent the server puts it there at once. On the same one it walks;
+//! when it finds no way, the server puts it there, and after its next death at once.
+//!
 //! **Before players.** The server never takes a bot out of a fight that a real player sees. With one in sight the bot stands
 //! still for a while first ([`WATCHED`]); if it is in a fight even then, it gives up and tries later.
 //!
@@ -21,7 +27,7 @@
 //! suit it either, and the host gives it another one at its next login.
 
 use super::gear::Who;
-use super::hunt::DEATHS;
+use super::hunt::{DEATHS, EDGE_M, WIDER, takes, within};
 use super::supplies::{held, wing_ticks};
 use super::{Behaviour, Mind, SECOND};
 use crate::types::{Action, Actions, Place, View};
@@ -37,7 +43,7 @@ const LOOK: u64 = 10 * SECOND;
 /// continent for so long.
 pub const FULL: u64 = 180 * SECOND;
 pub const NOT_BACK: u64 = 30 * 60 * SECOND;
-/// The least time between two journeys, also after one that failed.
+/// The least time between two journeys, also after one that failed. (Not for the way back after a death.)
 pub const BETWEEN: u64 = 120 * SECOND;
 /// So many grounds in a row that it found no way to.
 pub const LOST: usize = 3;
@@ -63,6 +69,8 @@ pub struct Counts {
     pub no_penya: u32,
     /// Moved by the server, as it found no way.
     pub no_way: u32,
+    /// Moved by the server back to its ground, after a death.
+    pub back: u32,
     /// Times it waited with that because a real player was there.
     pub watched: u32,
     /// Journeys that came to nothing.
@@ -111,6 +119,7 @@ enum Why {
     Unsold,
     Poor,
     Blocked,
+    Back,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,6 +167,14 @@ pub struct Travel {
     not_before: u64,
     /// A continent that was full, and until when it does not go back there.
     not_back: Option<(u8, u64)>,
+    /// The ground it was last on. (While it is on a journey it has none.)
+    on: Option<usize>,
+    /// Its deaths so far.
+    deaths: u32,
+    /// It died on that ground or on its way there, and woke at that place: it wants to go back.
+    back: Option<(usize, Place)>,
+    /// Grounds that it found no way to from where it woke.
+    too_far: Vec<(usize, Place)>,
 }
 
 /// A ground for the levels it hunts by itself.
@@ -168,7 +185,7 @@ fn want(view: &View, mind: &Mind) -> Want {
         from: view.me.place,
         level,
         likes: level.saturating_add_signed(habits.likes).max(1),
-        takes: habits.takes(level),
+        takes: takes(habits, level, 0),
         bold: habits.bold,
         at: mind.ground,
         skip: {
@@ -179,6 +196,69 @@ fn want(view: &View, mind: &Mind) -> Want {
 }
 
 impl Travel {
+    /// Remembers the ground it is on, and that it died.
+    fn note(&mut self, view: &View, mind: &Mind) {
+        let here = view.me.place;
+        if self.deaths != mind.tally.deaths {
+            self.deaths = mind.tally.deaths;
+            self.back = mind.ground.or(self.on).map(|i| (i, here));
+        }
+        let own = mind
+            .ground
+            .and_then(|i| Some((i, mind.shared.grounds.get(i)?)));
+        if let Some((i, _)) = own.filter(|(_, g)| within(&g.area, here, EDGE_M)) {
+            self.on = Some(i);
+            self.back = None;
+        }
+    }
+
+    /// The way back after a death, when it cannot walk. Its place there is taken. `None`: it walks, or that ground is nothing for it
+    /// any more, and the other rules go on.
+    fn way_back(&mut self, view: &View, mind: &Mind) -> Option<Journey> {
+        let (ground, woke) = self.back?;
+        let shared = &mind.shared;
+        let grounds = &shared.grounds;
+        let abroad =
+            grounds.continent(view.me.place) != grounds.continent(grounds.get(ground)?.entry);
+        let known = self
+            .too_far
+            .iter()
+            .any(|(i, from)| *i == ground && from.distance(woke).is_some_and(|d| d <= LANDED_M));
+        if !abroad && !known {
+            if !mind.lost.contains(&ground) {
+                if mind.ground.is_some_and(|i| i != ground) {
+                    // `hunt` has found it a better one
+                    self.back = None;
+                }
+                return None;
+            }
+            self.too_far.push((ground, woke));
+        }
+        self.back = None;
+        // it may hunt on an easier ground because its own are full
+        let want = Want {
+            takes: takes(&mind.habits, view.me.level, WIDER),
+            ..want(view, mind)
+        };
+        let deadly = mind.killer.is_some_and(|(i, n)| i == ground && n >= DEATHS);
+        if deadly || want.skip.contains(&ground) || !grounds.suits(ground, &want) {
+            return None;
+        }
+        // its place there may still be its own
+        let own = shared.board.lock().hunting.get(&mind.index).copied();
+        mind.reserve(view.tick, |grounds, crowd| {
+            let room = grounds.has_room(ground, own, crowd);
+            room.then_some((ground, ()))
+        })?;
+        Some(Journey {
+            ground,
+            begun: view.tick,
+            deaths: mind.tally.deaths,
+            full: None,
+            doing: self.put(mind, ground, Why::Back),
+        })
+    }
+
     /// Whether it has to go now, and where. Its place there is taken.
     fn due(&mut self, view: &View, mind: &mut Mind) -> Option<Journey> {
         let now = view.tick;
@@ -315,6 +395,7 @@ impl Travel {
                         Why::Unsold => &mut counts.no_wing,
                         Why::Poor => &mut counts.no_penya,
                         Why::Blocked => &mut counts.no_way,
+                        Why::Back => &mut counts.back,
                     } += 1;
                     return Step::There;
                 }
@@ -351,15 +432,15 @@ impl Travel {
         mind.errand = None;
         mind.lost.clear();
         mind.no_ground = None;
-        // (one within its continent is no reason to stay on it)
-        let within = matches!(
+        // (one within its continent, or back to its ground, is no reason to stay there)
+        let stays = matches!(
             j.doing,
             Doing::Put {
-                why: Why::Blocked,
+                why: Why::Blocked | Why::Back,
                 ..
             }
         );
-        if !(there && within) {
+        if !(there && stays) {
             self.not_before = now + BETWEEN;
         }
         if there {
@@ -391,12 +472,20 @@ impl Behaviour for Travel {
 
     fn step(&mut self, view: &View, mind: &mut Mind) -> Option<Actions> {
         let now = view.tick;
+        // (it is up again a moment before it is in town)
+        if view.pending.contains(&Action::Revive) {
+            return None;
+        }
+        self.note(view, mind);
         if self.journey.is_none() {
-            if now < self.look_at {
-                return None;
+            self.journey = self.way_back(view, mind);
+            if self.journey.is_none() {
+                if now < self.look_at {
+                    return None;
+                }
+                self.look_at = now + LOOK;
+                self.journey = self.due(view, mind);
             }
-            self.look_at = now + LOOK;
-            self.journey = self.due(view, mind);
             if self.journey.is_some() {
                 mind.ground = None;
                 mind.drop_target();
@@ -421,7 +510,7 @@ mod tests {
     use super::super::Shared;
     use super::super::tests::{hunter, view};
     use super::*;
-    use crate::brain::{Habits, Hunter};
+    use crate::brain::{Habits, Hunter, StuckKind};
     use crate::roster::classes::job_at;
     use crate::types::{Area, BotIndex, Brain, Class, End, Ended, Ground, Monster, Personality};
     use crate::world::grounds::tests::islands;
@@ -471,6 +560,8 @@ mod tests {
         walled: bool,
         /// Teleports do not come about.
         nailed: bool,
+        /// Where it wakes after a death.
+        wakes: Place,
         /// The teleports, and when.
         put: Vec<(u64, Place)>,
     }
@@ -494,6 +585,7 @@ mod tests {
                 view: v,
                 walled: false,
                 nailed: false,
+                wakes: at(150.0),
                 put: Vec::new(),
             }
         }
@@ -523,7 +615,10 @@ mod tests {
                         Action::Walk { x, z } => {
                             self.view.me.place = Place { x, z, ..at(0.0) };
                         }
-                        Action::Revive => self.view.me.dead = false,
+                        Action::Revive => {
+                            self.view.me.dead = false;
+                            self.view.me.place = self.wakes;
+                        }
                         _ => {}
                     }
                     self.view.ended.push(Ended {
@@ -531,6 +626,14 @@ mod tests {
                         end,
                     });
                 }
+            }
+        }
+
+        /// It dies, and wakes.
+        fn die(&mut self) {
+            self.view.me.dead = true;
+            while self.view.me.dead {
+                self.run(1);
             }
         }
 
@@ -617,14 +720,13 @@ mod tests {
         let mut bot = Bot::new(&shared, 1, 25, 150.0);
         bot.run(5);
         assert_eq!(bot.level_of_ground(), Some(25));
-        for moves in [2, 3] {
-            bot.view.me.dead = true;
-            bot.run(20 * SECOND);
-            bot.view.me.place = at(150.0);
+        for (moves, level) in [(2, 25), (3, 24)] {
+            bot.die();
             bot.run(BETWEEN + 3 * LOOK);
             assert_eq!(bot.put.len(), moves);
+            assert_eq!(bot.level_of_ground(), Some(level));
         }
-        assert_eq!(bot.level_of_ground(), Some(24));
+        assert_eq!((bot.counts().back, bot.counts().no_wing), (1, 2));
     }
 
     /// Every level from 15 to 60, on continents that end and begin as those of the data do: it goes on, never back.
@@ -648,22 +750,263 @@ mod tests {
         }
     }
 
+    /// The dead of the second island wake on the first, where there is something for this bot too.
     #[test]
-    fn it_dies_there_and_is_moved_again_but_not_at_once() {
+    fn after_a_death_abroad_it_is_back_on_its_ground_at_once() {
+        let shared = world(&[(24, 9)], &[(23, 9), (25, 1)]);
+        let mut bot = Bot::new(&shared, 1, 25, 10_200.0);
+        bot.run(5 * SECOND);
+        assert_eq!((bot.put.len(), bot.level_of_ground()), (0, Some(25)));
+        bot.die();
+        bot.run(2);
+        // (less than two minutes after the last one, too)
+        assert_eq!(bot.put.len(), 1, "not at once");
+        assert!(bot.view.me.place.distance(at(10_200.0)).unwrap() < 10.0);
+        let back = Counts {
+            back: 1,
+            ..Counts::default()
+        };
+        assert_eq!((bot.level_of_ground(), bot.counts()), (Some(25), &back));
+        // and it stays there
+        bot.run(1000 * SECOND);
+        assert_eq!((bot.put.len(), bot.level_of_ground()), (1, Some(25)));
+    }
+
+    /// The server says that it is alive before it says where it is now: for that moment it seems to stand on its ground.
+    #[test]
+    fn up_again_but_not_in_town_yet_it_does_not_think_that_it_is_back() {
+        let shared = world(&[(24, 9)], &[(25, 9)]);
+        let mut bot = Bot::new(&shared, 1, 25, 10_100.0);
+        bot.run(5 * SECOND);
+        bot.wakes = bot.view.me.place;
+        bot.die();
+        bot.view.pending = vec![Action::Revive];
+        bot.run(1);
+        bot.view.pending.clear();
+        bot.view.me.place = at(150.0);
+        bot.run(2);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(25), 1));
+    }
+
+    /// The way back is not held up by the last journey, and does not hold up the next one.
+    #[test]
+    fn the_way_back_does_not_wait_for_the_last_journey() {
         let shared = world(&[(20, 9)], &[(25, 9)]);
         let mut bot = Bot::new(&shared, 1, 25, 150.0);
         bot.run(5);
-        let moved = bot.put[0].0;
-        // dead, and up again on the first island
-        bot.view.me.dead = true;
-        bot.run(20 * SECOND);
-        assert!(!bot.view.me.dead);
-        bot.view.me.place = at(150.0);
-        bot.run(BETWEEN + 2 * LOOK);
-        assert_eq!(bot.put.len(), 2);
-        assert!(bot.put[1].0 >= moved + BETWEEN, "{:?}", bot.put);
-        // it is no matter of ways
-        assert_eq!((bot.counts().no_wing, bot.counts().no_way), (2, 0));
+        assert_eq!(bot.counts().no_wing, 1);
+        bot.run(5 * SECOND);
+        bot.die();
+        bot.run(2);
+        assert_eq!((bot.put.len(), bot.counts().back), (2, 1));
+        assert!(bot.put[1].0 < bot.put[0].0 + BETWEEN);
+        // the second death makes it leave that ground, soon after it was put back there
+        let shared = world(&[(20, 9)], &[(25, 9), (24, 9)]);
+        let mut bot = Bot::new(&shared, 1, 25, 150.0);
+        bot.run(BETWEEN + 5);
+        for _ in 0..2 {
+            bot.die();
+            bot.run(2 * LOOK);
+        }
+        assert_eq!((bot.counts().back, bot.counts().no_wing), (1, 2));
+        assert_eq!(bot.level_of_ground(), Some(24));
+    }
+
+    #[test]
+    fn without_a_way_back_it_is_put_there_after_one_try_and_the_next_time_at_once() {
+        // the other ground is nearer to where it wakes. It could try that one, and it does not
+        let shared = world(&[(24, 9), (23, 9), (23, 9), (23, 9), (23, 9), (25, 9)], &[]);
+        let mut bot = Bot::new(&shared, 1, 25, 600.0);
+        bot.run(5 * SECOND);
+        assert_eq!(bot.level_of_ground(), Some(25));
+        bot.walled = true;
+        bot.wakes = at(40.0);
+        bot.die();
+        let woke = bot.view.tick;
+        bot.run(2);
+        assert_eq!(bot.put.len(), 0, "it did not even try to walk");
+        // that it found no way to another one says nothing about this one
+        bot.brain.mind.lost.push(1);
+        bot.run(2);
+        assert_eq!(bot.put.len(), 0, "for want of a way to another ground");
+        bot.brain.mind.lost.clear();
+        while bot.put.is_empty() {
+            bot.run(1);
+            assert!(
+                bot.view.tick < woke + 100 * SECOND,
+                "{:?}",
+                bot.brain.tally()
+            );
+        }
+        let no_way = |bot: &Bot| bot.brain.tally().stuck.get(&StuckKind::NoWay).copied();
+        assert_eq!(no_way(&bot), Some(1));
+        bot.walled = false;
+        bot.run(2);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(25), 1));
+        // it remembers (its first death there is long ago and forgotten, or it would leave that ground)
+        bot.brain.mind.killer = None;
+        bot.run(5 * SECOND);
+        bot.die();
+        bot.run(2);
+        assert_eq!((bot.put.len(), bot.counts().back), (2, 2));
+        assert_eq!((no_way(&bot), bot.level_of_ground()), (Some(1), Some(25)));
+        // from another place it tries again
+        bot.brain.mind.killer = None;
+        bot.run(5 * SECOND);
+        bot.wakes = at(4000.0);
+        bot.die();
+        bot.run(2);
+        assert_eq!(bot.put.len(), 2, "it did not try to walk");
+        // one that finds its way walks
+        let mut bot = Bot::new(&shared, 2, 25, 600.0);
+        bot.run(5 * SECOND);
+        bot.wakes = at(40.0);
+        bot.die();
+        bot.run(60 * SECOND);
+        assert_eq!(
+            (bot.level_of_ground(), bot.counts()),
+            (Some(25), &Counts::default())
+        );
+    }
+
+    #[test]
+    fn it_does_not_go_back_to_a_ground_that_is_nothing_for_it_any_more() {
+        // a bot of 25 that hunted on the second island. `change`: what happens while it lies there
+        let after = |change: fn(&mut Bot)| {
+            let shared = world(&[(24, 9), (32, 9)], &[(25, 1)]);
+            let mut bot = Bot::new(&shared, 1, 25, 10_100.0);
+            bot.run(5 * SECOND);
+            assert_eq!(bot.level_of_ground(), Some(25));
+            bot.view.me.dead = true;
+            bot.run(1);
+            change(&mut bot);
+            bot.die();
+            bot.run(60 * SECOND);
+            (bot.counts().back, bot.level_of_ground())
+        };
+        assert_eq!(after(|_| {}), (1, Some(25)));
+        // it killed it twice
+        let twice = after(|bot| {
+            let (ground, _) = bot.brain.mind.killer.unwrap();
+            bot.brain.mind.killer = Some((ground, DEATHS));
+        });
+        assert_eq!(twice, (0, Some(24)));
+        // or did so on another day, and is left out still
+        let deadly = after(|bot| {
+            let (ground, _) = bot.brain.mind.killer.take().unwrap();
+            let until = bot.view.tick + 600 * SECOND;
+            bot.brain.mind.deadly.push((ground, until));
+        });
+        assert_eq!(deadly.0, 0);
+        // (at 31 it would still take one of 25 in need)
+        assert_eq!(after(|bot| bot.view.me.level = 32), (0, Some(32)));
+        // its place was given up, and is taken
+        let full = after(|bot| {
+            bot.brain.mind.release_ground();
+            let shared = Arc::clone(&bot.brain.mind.shared);
+            shared.settle(BotIndex(7), bot.view.tick, |_, _| Some(2));
+        });
+        assert_eq!(full.0, 0);
+    }
+
+    /// Its own levels are full there, so it hunts on an easier ground.
+    #[test]
+    fn it_goes_back_to_an_easier_ground_too() {
+        let shared = world(&[(18, 9)], &[(25, 0), (21, 9)]);
+        let mut bot = Bot::new(&shared, 1, 25, 10_200.0);
+        bot.run(5 * SECOND);
+        assert_eq!(bot.level_of_ground(), Some(21));
+        bot.die();
+        bot.run(2);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(21), 1));
+    }
+
+    /// It has grown, is on its way to a better ground of the second island, and never got there.
+    #[test]
+    fn who_dies_on_the_way_goes_on_to_the_new_ground() {
+        let shared = world(&[(29, 9)], &[(25, 9), (30, 9)]);
+        let mut bot = Bot::new(&shared, 1, 25, 10_100.0);
+        bot.run(5 * SECOND);
+        assert_eq!(bot.level_of_ground(), Some(25));
+        bot.view.me.level = 30;
+        bot.walled = true;
+        while bot.level_of_ground() == Some(25) {
+            bot.run(1);
+        }
+        bot.die();
+        bot.run(2);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(30), 1));
+    }
+
+    #[test]
+    fn a_player_who_looks_on_delays_the_way_back() {
+        let shared = world(&[(24, 9)], &[(25, 9)]);
+        let mut bot = Bot::new(&shared, 1, 25, 10_100.0);
+        bot.run(5 * SECOND);
+        bot.view.players = view(0, &[50]).players;
+        bot.die();
+        bot.run(WATCHED - 5);
+        assert_eq!((bot.put.len(), bot.counts().watched), (0, 1));
+        // it dies once more meanwhile: that is no reason to forget where it was
+        bot.die();
+        bot.run(WATCHED - 5);
+        assert_eq!((bot.put.len(), bot.counts().watched), (0, 2));
+        bot.run(10);
+        assert_eq!((bot.put.len(), bot.counts().back), (1, 1));
+    }
+
+    /// The first island is Shaduwar, the second has the monsters for masters and heroes.
+    #[test]
+    fn no_bot_up_to_120_goes_to_the_monsters_above() {
+        let all = [Personality::Noob, Personality::Casual, Personality::Pro];
+        for (n, how) in (0..).zip(all) {
+            for level in 117..=120 {
+                let low = [(116, 9), (117, 9), (118, 9), (119, 1), (121, 9), (122, 9)];
+                let shared = world(&low, &[(121, 9), (122, 9), (123, 9)]);
+                let mut bot = Bot::new(&shared, n, level, 420.0);
+                bot.brain.mind.habits = Habits::of(how);
+                bot.run(5 * SECOND);
+                let first = bot.level_of_ground().unwrap();
+                assert!(
+                    (level - 3..=119).contains(&first),
+                    "{how:?} of {level}: {first}"
+                );
+                if level == 120 {
+                    assert_eq!(first, 119, "{how:?}");
+                }
+                // everything below is full: it waits, however long
+                let low = [(116, 0), (117, 0), (118, 0), (119, 0), (121, 9), (122, 9)];
+                let shared = world(&low, &[(121, 9), (122, 9), (123, 9)]);
+                let mut bot = Bot::new(&shared, n, level, 420.0);
+                bot.brain.mind.habits = Habits::of(how);
+                bot.run(2 * FULL);
+                assert_eq!(
+                    (bot.put.len(), bot.level_of_ground()),
+                    (0, None),
+                    "{how:?} of {level}"
+                );
+            }
+        }
+        // 119 is a Pro's own level at 120, not one it takes in need: so it goes back there after a death too
+        let shared = world(&[(118, 9)], &[(119, 9), (121, 9)]);
+        let mut bot = Bot::new(&shared, 8, 120, 10_100.0);
+        bot.brain.mind.habits = Habits::of(Personality::Pro);
+        bot.run(5 * SECOND);
+        bot.die();
+        bot.run(2);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(119), 1));
+        // 117 is still one of a Noob's own levels then, as at 119: it does not leave for a better one
+        let shared = world(&[(117, 9)], &[(119, 9)]);
+        let mut bot = Bot::new(&shared, 7, 120, 150.0);
+        bot.brain.mind.habits = Habits::of(Personality::Noob);
+        bot.run(2 * FULL);
+        assert_eq!((bot.put.len(), bot.level_of_ground()), (0, Some(117)));
+        // a master does
+        let shared = world(&[(119, 9)], &[(121, 9)]);
+        let mut bot = Bot::new(&shared, 9, 121, 150.0);
+        bot.brain.mind.habits = Habits::of(Personality::Pro);
+        bot.run(5);
+        assert_eq!(bot.level_of_ground(), Some(121));
     }
 
     #[test]
