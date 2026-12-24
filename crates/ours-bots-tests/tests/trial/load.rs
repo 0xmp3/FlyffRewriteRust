@@ -4,7 +4,7 @@
 //! them by turns on a quiet PC, on one build, and at least three times each: runs differ by about 20 %.
 //!
 //! ```text
-//! cargo nextest run --cargo-profile fasttest -p ours-bots --run-ignored only --no-capture -E 'test(/^trial::load::/)'
+//! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(/^trial::load::/)'
 //! ```
 //!
 //! **The places.** Test players and bots have the same levels (1 to 14, as the roster gives them) and the same gear.

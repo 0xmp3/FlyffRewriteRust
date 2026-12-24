@@ -1748,11 +1748,9 @@ dependencies = [
  "flyff-game",
  "flyff-proto",
  "flyff-rules",
- "flyff-server",
  "flyff-sim",
  "ours-actor",
  "ours-settings",
- "ours-testkit",
  "parking_lot",
  "prost",
  "serde",
@@ -1760,6 +1758,28 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "ours-bots-tests"
+version = "0.0.0-dev"
+dependencies = [
+ "flume",
+ "flyff-common",
+ "flyff-data",
+ "flyff-db",
+ "flyff-game",
+ "flyff-proto",
+ "flyff-rules",
+ "flyff-server",
+ "flyff-sim",
+ "ours-actor",
+ "ours-bots",
+ "ours-testkit",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
