@@ -47,6 +47,8 @@ use ours_bots::types::{
     Action, Actions, BagItem, BuffKind, End, Ended, Me, Monster, Npc, Place, Stats, View,
 };
 use ours_testkit::TestServer;
+use parking_lot::Mutex;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Real time a join or a leave may take: the database works on the wall clock.
@@ -1864,4 +1866,65 @@ fn the_server_gives_items_a_job_and_a_place() {
     };
     let end = run(&server, &mut body, Action::Teleport(nowhere));
     assert_eq!(end, End::Refused);
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The lobby is told nothing about a bot, neither of a refused join nor of a leave: it logged an error for each leave. An
+/// actor that leaves after it has no login either and is not a bot: its error shows that the router got that far.
+#[test]
+fn the_lobby_hears_nothing_of_a_bot() {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .finish();
+    // the router runs on a thread of the server's; nextest gives each test a process of its own
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+    let Some(server) = start() else {
+        return;
+    };
+    let bot = character(&server, "Quietbot");
+    let mut body = joined(&server, bot);
+    let mut twice = Body::join(parts(&server), bot.0, bot.1);
+    assert!(matches!(
+        settle(&server, &mut twice),
+        Stage::Out(Out::Refused(_))
+    ));
+    body.leave();
+    assert_eq!(settle(&server, &mut body), Stage::Out(Out::Left));
+    let last = character(&server, "Lastactor");
+
+    let text = || String::from_utf8(log.0.lock().clone()).unwrap();
+    let errors = |of: AccountId| {
+        let account = format!("account={} ", of.0);
+        text()
+            .lines()
+            .filter(|l| l.contains("without a registry entry") && l.contains(&account))
+            .count()
+    };
+    let t = Instant::now();
+    while errors(last.0) == 0 {
+        assert!(t.elapsed() < DB_LIMIT, "the actor's leave was not logged");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // one: the actor that made the bot's character left as an actor
+    assert_eq!(errors(bot.0), 1, "the bot's leave reached the lobby");
+    assert!(
+        !text().contains("JoinFailed for an unknown session"),
+        "the bot's refused join reached the lobby"
+    );
 }

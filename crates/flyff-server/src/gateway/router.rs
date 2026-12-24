@@ -10,6 +10,7 @@ use std::sync::Arc;
 /// Runs until the game drops its sender (shutdown).
 pub async fn run_net_event_router(rx: flume::Receiver<NetEvent>, lobby: Arc<dyn LobbyPort>) {
     while let Ok(ev) = rx.recv_async().await {
+        if crate::ours::bots::is_bots(&ev) { continue; } // ours: the lobby does not know the playerbots
         tracing::debug!(?ev, "net event");
         lobby.on_net_event(ev);
     }
