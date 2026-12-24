@@ -1,6 +1,7 @@
 //! Start levels, and what a bot starts with: job, gear and penya for its class and level (#162, #179).
 
 use super::classes::{self, FIRST_JOB_LEVEL};
+use crate::brain::kit;
 use crate::types::{BotIndex, Class};
 use flyff_common::defs::attribute::HD_TWO;
 use flyff_common::defs::itemkind::{
@@ -41,6 +42,8 @@ pub struct Start {
     /// Its gear in the order it is given: what stays in the bag, then the weapon (arrows need a bow in hand), then the
     /// rest. At most one piece per part of the body.
     pub gear: Vec<Piece>,
+    /// Its finished set, in the order it is given and put on ([`kit::kit`]). Empty: it has none, and wears [`Start::gear`].
+    pub kit: Vec<kit::Piece>,
 }
 
 /// One item of a [`Start`].
@@ -62,7 +65,18 @@ impl Start {
             job: classes::job_at(class, level),
             penya: penya(level),
             gear: class_gear(data, index, class, sex, level),
+            kit: Vec::new(),
         }
+    }
+
+    /// The same with the finished set `kit` in the place of the gear. An empty one changes nothing.
+    #[must_use]
+    pub fn finished(mut self, kit: Vec<kit::Piece>) -> Self {
+        if !kit.is_empty() {
+            self.gear.clear();
+            self.kit = kit;
+        }
+        self
     }
 }
 
@@ -213,6 +227,33 @@ mod tests {
         assert_eq!(between(1, 60), first(60));
         assert_eq!(between(21, 34), first(14).map(|l| l + 20));
         assert_eq!(between(60, 60), [60; 5]);
+    }
+
+    #[test]
+    fn a_finished_set_takes_the_place_of_the_gear() {
+        let sword = Piece {
+            item: 1,
+            count: 1,
+            worn: true,
+        };
+        let start = Start {
+            level: 70,
+            job: 7,
+            penya: 5,
+            gear: vec![sword],
+            kit: Vec::new(),
+        };
+        assert_eq!(start.clone().finished(Vec::new()), start);
+        let ring = kit::Piece {
+            item: 2,
+            count: 1,
+            finish: crate::types::Finish::plus(3),
+            card: 0,
+            part: Some(20),
+        };
+        let set = start.clone().finished(vec![ring]);
+        assert_eq!((set.gear, set.kit), (Vec::new(), vec![ring]));
+        assert_eq!((set.level, set.job, set.penya), (70, 7, 5));
     }
 
     #[test]

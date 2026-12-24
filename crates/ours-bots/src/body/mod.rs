@@ -132,8 +132,10 @@ impl Body {
             link: Link {
                 game: parts.game.clone(),
                 session: login.session,
+                character,
                 name: String::new(),
                 seq: 0,
+                grants: 0,
             },
             parts,
             login,

@@ -1072,6 +1072,7 @@ mod tests {
                 count,
                 worn: false,
                 part: None,
+                finish: Default::default(),
             });
         }
         assert_eq!(due(&v), None, "off to town all the same");

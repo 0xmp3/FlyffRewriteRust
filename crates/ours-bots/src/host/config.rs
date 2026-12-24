@@ -1,15 +1,15 @@
 //! The switch and its settings: `[bots]` in `<home>/ours.toml`, off by default (#164).
 
 use super::gate::Rules;
-use crate::types::{Class, Shares};
+use crate::types::{Class, Finery, Shares};
 use ours_settings::read_ours;
 use std::path::Path;
 
 /// The most bots `count` may ask for.
 pub const MAX_COUNT: u32 = 1000;
 
-/// The highest level a bot may start at.
-pub const MAX_SPREAD: u32 = 60;
+/// The highest level a bot may start at. One that is dealt a level its job cannot have stays away (`host`).
+pub const MAX_SPREAD: u32 = 120;
 
 /// The most levels `level_band` may ask for.
 pub const MAX_BAND: u32 = 120;
@@ -139,8 +139,8 @@ impl std::fmt::Display for Wrong {
 /// logout_after_s = 60   # how long it stays when nobody is near any more
 ///
 /// # For new bots, and for those that have never been in the game. Any other keeps its class and level:
-/// level_lowest = 1      # 1 to 60: start levels are spread evenly from this ...
-/// level_spread = 14     # 1 to 60: ... to this
+/// level_lowest = 1      # 1 to 120: start levels are spread evenly from this ...
+/// level_spread = 14     # 1 to 120: ... to this
 /// share_blade = 12      # 0 to 100: how many bots are of a class, out of the sum of all nine; 0: none
 /// share_knight = 12
 /// share_ranger = 12
@@ -182,6 +182,8 @@ pub struct Config {
     pub reset: Option<bool>,
     /// How many bots there are of each class; never all 0.
     pub shares: Shares,
+    /// Costumes and upgraded sets. **Not read from the file yet**: always the default there.
+    pub finery: Finery,
 }
 
 impl Default for Config {
@@ -197,6 +199,7 @@ impl Default for Config {
             level_band: 3,
             reset: Some(false),
             shares: Shares::default(),
+            finery: Finery::default(),
         }
     }
 }
@@ -403,6 +406,7 @@ mod tests {
             level_band: 3,
             reset: Some(false),
             shares: Shares::default(),
+            finery: Finery::default(),
         };
         let home = tempfile::tempdir().unwrap();
         assert_eq!(Config::read(home.path()), (default.clone(), vec![]));
@@ -435,12 +439,18 @@ mod tests {
             level_band: 0,
             reset: Some(true),
             shares,
+            finery: Finery::default(),
         };
         assert_eq!((c, warnings), (expected, vec![]));
         assert_eq!(read("[bots]\nactive_radius = 62.5\n").0.active_radius, 62.5);
         // the other ends of the ranges
         let (c, warnings) = read("[bots]\nlevel_spread = 1\nlevel_band = 120\n");
         assert_eq!((c.level_spread, c.level_band, warnings), (1, 120, vec![]));
+        let (c, warnings) = read("[bots]\nlevel_lowest = 120\nlevel_spread = 120\n");
+        assert_eq!(
+            (c.level_lowest, c.level_spread, warnings),
+            (120, 120, vec![])
+        );
     }
 
     #[test]
@@ -482,8 +492,8 @@ mod tests {
             ("max_online", &["-1", "1001", "true"]),
             ("logout_after_s", &["-1", "1.5", "true", "86401"]),
             // (15: above the highest level, which is 14)
-            ("level_lowest", &["0", "61", "1.5"]),
-            ("level_spread", &["0", "-1", "61", "2.5", "\"60\""]),
+            ("level_lowest", &["0", "121", "1.5"]),
+            ("level_spread", &["0", "-1", "121", "2.5", "\"60\""]),
             ("level_band", &["-1", "121", "0.5", "false"]),
             ("reset", &["1", "\"true\""]),
             ("share_ringmaster", &["-1", "101", "0.5", "\"many\""]),

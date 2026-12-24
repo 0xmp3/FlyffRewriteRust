@@ -1,12 +1,12 @@
 //! What the admin panel sees and changes of the running bots (#210).
 //!
 //! The host is found by its server's home: the panel's routes know nothing else of it. Only the settings of who is online
-//! ([`Rules`]) can be changed while it runs.
+//! ([`Rules`]) and those of costumes and upgrades ([`Finery`]) can be changed while it runs.
 
 use super::config::Config;
 use super::gate::Rules;
 use crate::roster::store::{Reset, Store};
-use crate::types::BotIndex;
+use crate::types::{BotIndex, Finery};
 use parking_lot::Mutex;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,8 @@ pub struct Status {
     /// The settings it started with.
     config: Config,
     rules: Mutex<Rules>,
+    /// The director hands it on to the brains.
+    finery: Mutex<Finery>,
     /// How many are in the world, or on their way in or out.
     pub(super) online: AtomicU32,
     /// Who has never been in the game. `None`: the bots are still being made.
@@ -34,6 +36,7 @@ impl Status {
         let status = Arc::new(Self {
             config: config.clone(),
             rules: Mutex::new(config.rules()),
+            finery: Mutex::new(config.finery),
             online: AtomicU32::new(0),
             fresh: Mutex::new(None),
         });
@@ -58,6 +61,7 @@ impl Status {
             active_radius: rules.radius,
             logout_after_s: u32::try_from(rules.stay / flyff_common::Tick::PER_SECOND)
                 .unwrap_or(u32::MAX),
+            finery: self.finery(),
             ..self.config.clone()
         }
     }
@@ -67,9 +71,16 @@ impl Status {
         *self.rules.lock()
     }
 
-    /// Takes over the settings of `config` that count at once ([`super::config::Applies::Now`]).
+    /// Costumes and upgraded sets, as of now.
+    pub fn finery(&self) -> Finery {
+        *self.finery.lock()
+    }
+
+    /// Takes over the settings of `config` that count at once ([`super::config::Applies::Now`]), and its [`Config::finery`]: the
+    /// brains have that a moment later. The start of a new bot was made when the server started, and stays as it is.
     pub fn apply(&self, config: &Config) {
         *self.rules.lock() = config.rules();
+        *self.finery.lock() = config.finery;
     }
 
     /// How many are in the world, or on their way in or out.
@@ -164,6 +175,10 @@ mod tests {
             active_radius: 80.0,
             logout_after_s: 7,
             level_band: 9,
+            finery: Finery {
+                costumes: false,
+                ..Finery::default()
+            },
             ..config.clone()
         };
         found.apply(&new);

@@ -15,7 +15,7 @@
 //! one stays there, so nothing is sent before it is over ([`super::view::CastClock`]).
 
 use super::view::{Eyes, FRAMES_PER_TICK, Note, flat, in_hand, stop_distance, worn_on};
-use crate::types::{Action, End, Ended, Me, Place, Stats};
+use crate::types::{Action, End, Ended, Finish, Me, Place, Stats};
 use flyff_common::defs::attribute::AS_BACK;
 use flyff_common::defs::define::{EXT_AROUNDATK, EXT_SELFCHGPARAMET, WUI_NOW, WUI_TARGETCURSORPTZ};
 use flyff_common::defs::itemkind::{IK1_GOLD, IK2_TOOLS, IK3_ARROW, IK3_BOW, IK3_WAND, IK3_YOYO};
@@ -31,11 +31,15 @@ use flyff_common::defs::text::{
 };
 use flyff_common::math::Vec3;
 use flyff_common::rt::{ReplyRx, reply::ReplyError, reply_pair};
-use flyff_common::{ObjId, SessionId};
+use flyff_common::{CharacterId, ObjId, SessionId};
 use flyff_data::GameData;
 use flyff_game::GameInput;
+use flyff_game::admin::actions::grants::{
+    GrantBatch, GrantMode, GrantNow, GrantOutcome, ItemSpec, KeepUntil,
+};
 use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, ClientMsg, OwnerVia};
 use flyff_proto::pb;
+use flyff_rules::equip_rules::{Worn, equip_target};
 use flyff_sim::bounds::get_attack_range;
 use flyff_sim::num::get_degree;
 use flyff_sim::types::{
@@ -95,9 +99,12 @@ const SLACK_M: f32 = 0.5;
 pub(super) struct Link {
     pub game: flume::Sender<GameInput>,
     pub session: SessionId,
+    pub character: CharacterId,
     pub name: String,
     /// Counts the `PlayerMoveState` messages, as a client does.
     pub seq: u32,
+    /// Counts the grants it asked for.
+    pub grants: u64,
 }
 
 impl Link {
@@ -113,12 +120,37 @@ impl Link {
 
     /// Runs a GM line for the bot, as the owner's console does. `None`: the inbox is full.
     pub fn line(&self, line: &str) -> Option<ReplyRx<AdminOutput>> {
+        self.command(AdminCmd::RunLine {
+            line: line.to_owned(),
+            as_character: Some(self.name.clone()),
+        })
+    }
+
+    /// A number for a grant that no other one has while the server runs: every login has a session of its own.
+    fn new_request(&mut self) -> u128 {
+        self.grants += 1;
+        u128::from(self.session.0) << 64 | u128::from(self.grants)
+    }
+
+    /// Has the server give the bot an item. The same `request` again gives nothing more: the server remembers for ten
+    /// minutes what became of it, and says that.
+    fn grant(&self, request: u128, item: ItemSpec) -> Option<ReplyRx<AdminOutput>> {
+        self.command(AdminCmd::GrantBatch(GrantBatch {
+            request_id: request,
+            // into the bag or not at all, never by mail
+            mode: GrantMode::Direct,
+            grants: vec![GrantNow {
+                character: self.character,
+                items: vec![item],
+                gold: 0,
+            }],
+        }))
+    }
+
+    fn command(&self, cmd: AdminCmd) -> Option<ReplyRx<AdminOutput>> {
         let (reply, answer) = reply_pair();
         let input = GameInput::Admin {
-            cmd: AdminCmd::RunLine {
-                line: line.to_owned(),
-                as_character: Some(self.name.clone()),
-            },
+            cmd,
             actor: AdminActor::Owner {
                 via: OwnerVia::Local,
                 remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -138,6 +170,52 @@ pub(super) fn answer(rx: &ReplyRx<AdminOutput>) -> Option<Result<Vec<String>, St
         Ok(other) => Ok(vec![format!("{other:?}")]),
         Err(ReplyError::Disconnected) => Err("the game dropped the line".to_owned()),
         Err(ReplyError::Empty) => return None,
+    })
+}
+
+/// What became of a grant.
+enum Granted {
+    /// It is in the bag.
+    Yes,
+    /// Nothing was given.
+    No(String),
+    /// Nobody will say: the game dropped the question, before or after it did it.
+    Lost,
+}
+
+/// The answer to [`Link::grant`]. `None`: none yet.
+fn granted(rx: &ReplyRx<AdminOutput>) -> Option<Granted> {
+    Some(match rx.try_recv() {
+        // one recipient, so one result
+        Ok(AdminOutput::Granted(report)) => {
+            match report.per_recipient.first().map(|r| &r.outcome) {
+                Some(GrantOutcome::Delivered { .. }) => Granted::Yes,
+                other => Granted::No(format!("{other:?}")),
+            }
+        }
+        Ok(other) => Granted::No(format!("{other:?}")),
+        Err(ReplyError::Disconnected) => Granted::Lost,
+        Err(ReplyError::Empty) => return None,
+    })
+}
+
+/// What a `GiveFinished` asks of the server. `None`: it cannot be told (a count beyond every stack, cards of no kind).
+fn spec(data: &GameData, item: u32, count: u32, finish: Finish, card: u32) -> Option<ItemSpec> {
+    let prop = data.item(item)?;
+    if count == 0 || finish.cards > 0 && card == 0 {
+        return None;
+    }
+    Some(ItemSpec {
+        item_id: item,
+        count: u16::try_from(count).ok()?,
+        upgrade: finish.upgrade,
+        element: finish.element,
+        element_level: finish.element_level,
+        piercing: vec![card; usize::from(finish.cards)],
+        // as the server's own gift boxes and prizes do. (Most items have -1 there, which is no)
+        charged: prop.charged > 0,
+        keep_until: KeepUntil::None,
+        ..Default::default()
     })
 }
 
@@ -161,6 +239,8 @@ struct Job {
     swing: u32,
     /// `Buy`, `Give`: how many are still to come. `Sell`: how many of the stack are to be left.
     left: u32,
+    /// `GiveFinished`: the number of its request, since it was first sent.
+    request: Option<u128>,
 }
 
 #[derive(Default)]
@@ -181,7 +261,7 @@ struct Heard {
     cast: Option<u64>,
     /// `Teleport`: the server put the bot somewhere.
     moved: bool,
-    /// `Buy`, `Give`: so many came.
+    /// `Buy`, `Give`, `GiveFinished`: so many came.
     came: u32,
     /// `Revive`: revived, since this tick.
     revived: Option<u64>,
@@ -224,6 +304,19 @@ pub fn reach(data: &GameData, me: &Me, action: &Action) -> Option<f32> {
     }
 }
 
+/// The part (`PARTS_*`) the server will put `item` on, with what the bot wears now: the one to ask for in [`Action::Equip`].
+/// `None`: it is nothing to wear. Whether the bot may wear it (level, job, sex) is not looked at.
+pub fn goes_to(data: &GameData, me: &Me, item: u32) -> Option<u32> {
+    let mut worn = Worn::empty();
+    for b in &me.bag {
+        let slot = b.part.and_then(|p| usize::try_from(p).ok());
+        if let Some(slot) = slot.and_then(|p| worn.parts.get_mut(p)) {
+            *slot = data.item(b.item);
+        }
+    }
+    equip_target(i32::try_from(me.job).ok()?, data.item(item)?, &worn)
+}
+
 /// The swing after `last` in a combo, by the web client's rule (`client_combo_chain`): the higher the level the longer it
 /// gets, and a yoyo has two swings only.
 fn next_swing(last: u32, level: u32, yoyo: bool) -> u32 {
@@ -239,7 +332,10 @@ fn next_swing(last: u32, level: u32, yoyo: bool) -> u32 {
 /// afterwards, and the server takes only one purchase at a time.
 fn lane(action: &Action) -> Option<u8> {
     match action {
-        Action::Buy { .. } | Action::Sell { .. } | Action::Give { .. } => Some(0),
+        Action::Buy { .. }
+        | Action::Sell { .. }
+        | Action::Give { .. }
+        | Action::GiveFinished { .. } => Some(0),
         Action::RaiseSkill { .. } => Some(1),
         _ => None,
     }
@@ -270,13 +366,18 @@ fn limit(action: &Action, eyes: &Eyes) -> u64 {
         }
         Action::Attack { .. } | Action::Shoot { .. } | Action::WandAttack { .. } => SWING_TICKS,
         // the end of a swing may have to be awaited
-        Action::CastSkill { .. } | Action::SitDown | Action::StandUp | Action::Equip { .. } => {
-            SWING_ON + ANSWER_TICKS
-        }
+        Action::CastSkill { .. }
+        | Action::SitDown
+        | Action::StandUp
+        | Action::Equip { .. }
+        | Action::TakeOff { .. } => SWING_ON + ANSWER_TICKS,
         Action::UseItem { .. } | Action::SpendPoints(_) | Action::RaiseSkill { .. } => ANSWER_TICKS,
         Action::Buy { .. } | Action::Sell { .. } => TRADE_TICKS,
         Action::Revive | Action::Teleport(_) => REVIVE_TICKS,
-        Action::ChangeJob { .. } | Action::Give { .. } | Action::StopExp(_) => LINE_TICKS,
+        Action::ChangeJob { .. }
+        | Action::Give { .. }
+        | Action::GiveFinished { .. }
+        | Action::StopExp(_) => LINE_TICKS,
     }
 }
 
@@ -313,6 +414,9 @@ pub(super) struct Hands {
     window: Window,
     /// The tick of the last purchase, or of what came of it.
     bought: Option<u64>,
+    /// Grants that ended without an answer, with their requests: they may have been carried out. The same one asked for again
+    /// goes on with its old request.
+    unsure: Vec<(Action, u128)>,
 }
 
 impl Hands {
@@ -376,6 +480,7 @@ impl Hands {
                 Action::Buy { count, .. } | Action::Give { count, .. } => count,
                 _ => 0,
             },
+            request: None,
         };
         self.send(&mut job, eyes, link);
         self.jobs.push(job);
@@ -386,7 +491,10 @@ impl Hands {
     fn held(&self, action: &Action, now: u64) -> bool {
         if now < self.stunned_until
             && (action.is_exclusive()
-                || matches!(action, Action::Equip { .. } | Action::UseItem { .. }))
+                || matches!(
+                    action,
+                    Action::Equip { .. } | Action::TakeOff { .. } | Action::UseItem { .. }
+                ))
         {
             return true;
         }
@@ -395,7 +503,7 @@ impl Hands {
             return true;
         }
         (now < self.casts_until || asked(self.cast_asked))
-            && (matches!(action, Action::Equip { .. })
+            && (matches!(action, Action::Equip { .. } | Action::TakeOff { .. })
                 || action.is_exclusive() && !matches!(action, Action::Teleport(_)))
     }
 
@@ -460,6 +568,11 @@ impl Hands {
                 Some(b) => refuse(me.dead || b.worn),
                 None => Some(End::Refused),
             },
+            Action::TakeOff { storage_id } => match eyes.held(storage_id) {
+                Some(b) if !b.worn => Some(End::Done),
+                Some(_) => refuse(me.dead),
+                None => Some(End::Refused),
+            },
             Action::Buy { npc, item, count } => {
                 refuse(me.dead || count == 0 || !sells(eyes, npc, item))
             }
@@ -486,6 +599,12 @@ impl Hands {
                 }
             }
             Action::Give { item, count } => refuse(count == 0 || eyes.data().item(item).is_none()),
+            Action::GiveFinished {
+                item,
+                count,
+                finish,
+                card,
+            } => refuse(spec(eyes.data(), item, count, finish, card).is_none()),
             Action::Teleport(to) => {
                 let to = whole(to);
                 refuse(me.dead || !(1.0..1e6).contains(&to.x) || !(1.0..1e6).contains(&to.z))
@@ -616,6 +735,16 @@ impl Hands {
                 obj_id: storage_id,
                 part: -1,
             })),
+            // the same request with the part it is on takes it off
+            Action::TakeOff { storage_id } => eyes
+                .held(storage_id)
+                .and_then(|b| i32::try_from(b.part?).ok())
+                .is_some_and(|part| {
+                    link.send(ClientMsg::DoEquipReq(pb::DoEquipReq {
+                        obj_id: storage_id,
+                        part,
+                    }))
+                }),
             Action::Buy { npc, .. } | Action::Sell { npc, .. } => {
                 self.window_of(npc, link) && self.trade(job, eyes, link)
             }
@@ -632,6 +761,21 @@ impl Hands {
                 let count = job.left.min(stack);
                 let line = format!("/ci {item} {count}");
                 run(job, link, &line)
+            }
+            Action::GiveFinished {
+                item,
+                count,
+                finish,
+                card,
+            } => {
+                let known = self.unsure.iter().find(|(a, _)| *a == job.action);
+                let known = job.request.or(known.map(|(_, r)| *r));
+                let request = known.unwrap_or_else(|| link.new_request());
+                job.request = Some(request);
+                job.ran = None;
+                job.line = spec(eyes.data(), item, count, finish, card)
+                    .and_then(|item| link.grant(request, item));
+                job.line.is_some()
             }
             Action::Teleport(to) => {
                 let to = whole(to);
@@ -840,12 +984,20 @@ impl Hands {
             }
         }
         for j in &mut self.jobs {
-            match j.line.as_ref().and_then(answer) {
-                Some(Ok(_)) => j.ran = Some(now),
-                Some(Err(why)) => {
+            let Some(line) = &j.line else { continue };
+            let told = if j.request.is_some() {
+                granted(line)
+            } else {
+                answer(line).map(|a| a.map_or_else(Granted::No, |_| Granted::Yes))
+            };
+            match told {
+                Some(Granted::Yes) => j.ran = Some(now),
+                Some(Granted::No(why)) => {
                     j.heard.refused = true;
                     tracing::warn!(target: "ours::bots", bot = %link.name, action = ?j.action, why, "the server refused");
                 }
+                // asked once more: the same request, so it is not given twice
+                Some(Granted::Lost) => j.sent = None,
                 None => continue,
             }
             j.line = None;
@@ -866,6 +1018,12 @@ impl Hands {
                 self.jobs.push(j);
                 continue;
             };
+            if let Some(request) = j.request {
+                self.unsure.retain(|(_, r)| *r != request);
+                if j.ran.is_none() && !j.heard.refused {
+                    self.unsure.push((j.action, request));
+                }
+            }
             if let Action::Attack { target } = j.action {
                 self.combo = (end == End::Done).then_some((target, j.swing, now));
             }
@@ -894,7 +1052,8 @@ impl Hands {
     fn again(&self, j: &mut Job, now: u64) {
         let busy = now <= self.swings_until;
         let h = &mut j.heard;
-        if h.came > 0 && !h.done {
+        let finished = matches!(j.action, Action::GiveFinished { .. });
+        if h.came > 0 && !h.done && !finished {
             j.left = j.left.saturating_sub(h.came);
             h.came = 0;
             h.done = j.left == 0;
@@ -908,7 +1067,7 @@ impl Hands {
                 h.refused = true;
             }
         }
-        if matches!(j.action, Action::Equip { .. })
+        if matches!(j.action, Action::Equip { .. } | Action::TakeOff { .. })
             && busy
             && !h.text
             && j.sent.is_some_and(|t| now >= t + AGAIN_TICKS)
@@ -1039,9 +1198,12 @@ fn hear(job: &mut Job, note: Note, now: u64, data: &GameData, me: ObjId) {
         }
         (Action::SitDown, Note::Motion(OBJMSG_SITDOWN)) if sent => h.done = true,
         (Action::SitDown | Action::StandUp, Note::Motion(0)) if sent => h.no = true,
-        (Action::Buy { item, .. } | Action::Give { item, .. }, Note::Got(id, n))
-            if *item == id && sent =>
-        {
+        (
+            Action::Buy { item, .. }
+            | Action::Give { item, .. }
+            | Action::GiveFinished { item, .. },
+            Note::Got(id, n),
+        ) if *item == id && sent => {
             h.came += n;
         }
         (
@@ -1074,7 +1236,10 @@ fn hear(job: &mut Job, note: Note, now: u64, data: &GameData, me: ObjId) {
         ) => h.refused = true,
         (Action::UseItem { storage_id }, Note::Used(id)) if *storage_id == id => h.done = true,
         (Action::UseItem { .. }, Note::Text(_)) => h.text |= sent,
-        (Action::Equip { .. } | Action::CastSkill { .. }, Note::Text(tid)) => {
+        (
+            Action::Equip { .. } | Action::TakeOff { .. } | Action::CastSkill { .. },
+            Note::Text(tid),
+        ) => {
             h.text |= sent && refuses(&job.action, tid);
         }
         (Action::Revive, Note::Revived) => h.revived = Some(now),
@@ -1083,7 +1248,7 @@ fn hear(job: &mut Job, note: Note, now: u64, data: &GameData, me: ObjId) {
     }
 }
 
-/// The text `tid` is one the server refuses `action` with, a cast (`pre_checks`) or an `Equip` (`is_equip_able`). Any other
+/// The text `tid` is one the server refuses `action` with, a cast (`pre_checks`), an `Equip` (`is_equip_able`) or a `TakeOff`. Any other
 /// has nothing to do with it: what is told in the middle of a swing can be about the swing, or about the loot.
 fn refuses(action: &Action, tid: u32) -> bool {
     match action {
@@ -1107,6 +1272,7 @@ fn refuses(action: &Action, tid: u32) -> bool {
             tid,
             TID_GAME_LACKSPACE | TID_GAME_REQLEVEL | TID_GAME_WRONGJOB | TID_GAME_WRONGSEX
         ),
+        Action::TakeOff { .. } => tid == TID_GAME_LACKSPACE,
         _ => false,
     }
 }
@@ -1195,6 +1361,11 @@ fn over(job: &Job, eyes: &Eyes) -> Option<End> {
             // on another part, or gone
             _ => return Some(End::Refused),
         },
+        Action::TakeOff { storage_id } => match eyes.held(storage_id) {
+            Some(b) if b.worn => {}
+            Some(_) => return Some(End::Done),
+            None => return Some(End::Refused),
+        },
         Action::Buy { npc, .. } | Action::Sell { npc, .. } => {
             if let Action::Sell { storage_id, .. } = job.action
                 && job.sent.is_some()
@@ -1220,6 +1391,21 @@ fn over(job: &Job, eyes: &Eyes) -> Option<End> {
         Action::Give { .. } => {
             if ran_dry(job, now) {
                 return Some(End::Refused);
+            }
+        }
+        Action::GiveFinished {
+            item,
+            count,
+            finish,
+            ..
+        } => {
+            // Given, and seen. Its message may be missing: it was given at an earlier asking, or the bot came into another
+            // world meanwhile, whose first message has the whole bag
+            let mut bag = me.bag.iter();
+            let there = bag.any(|b| b.item == item && b.finish == finish);
+            let told = h.came >= count || job.ran.is_some_and(|t| now > t + SHOWN_TICKS);
+            if job.ran.is_some() && there && told {
+                return Some(End::Done);
             }
         }
         Action::Teleport(to) => {
@@ -1296,6 +1482,7 @@ mod tests {
         link: Link,
         inbox: flume::Receiver<GameInput>,
         lines: Vec<(String, Reply<AdminOutput>)>,
+        grants: Vec<(GrantBatch, Reply<AdminOutput>)>,
     }
 
     impl Rig {
@@ -1348,11 +1535,14 @@ mod tests {
                 link: Link {
                     game,
                     session: SessionId(1),
+                    character: CharacterId(5),
                     name: "Rig".to_owned(),
                     seq: 0,
+                    grants: 0,
                 },
                 inbox,
                 lines: Vec::new(),
+                grants: Vec::new(),
             }
         }
 
@@ -1405,6 +1595,11 @@ mod tests {
                         assert_eq!(as_character.as_deref(), Some("Rig"));
                         self.lines.push((line, reply));
                     }
+                    GameInput::Admin {
+                        cmd: AdminCmd::GrantBatch(batch),
+                        reply,
+                        ..
+                    } => self.grants.push((batch, reply)),
                     _ => panic!("something else was sent"),
                 }
             }
@@ -1526,6 +1721,7 @@ mod tests {
                 count: 1,
                 worn: false,
                 part: None,
+                finish: Finish::default(),
             };
             rig.eyes.give(b);
         }
@@ -1710,6 +1906,7 @@ mod tests {
             ran: None,
             swing: OBJMSG_ATK1,
             left: 0,
+            request: None,
         }
     }
 
@@ -1782,6 +1979,197 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(rig.tick(vec![no]), only(two, End::Refused));
+    }
+
+    const RING: u32 = 40;
+
+    /// A bot in a world with one ring, and what it asks for.
+    fn for_a_ring() -> (Rig, Action) {
+        let mut data = GameData::default();
+        let ring = ItemProp {
+            id: RING,
+            pack_max: 1,
+            charged: -1,
+            ..Default::default()
+        };
+        let _ = data.items.insert(RING, ring);
+        let action = Action::GiveFinished {
+            item: RING,
+            count: 1,
+            finish: Finish::plus(4),
+            card: 0,
+        };
+        (Rig::of(data, 0), action)
+    }
+
+    /// The server puts a ring `+upgrade` into the bag.
+    fn a_ring(storage_id: u32, upgrade: i32) -> Msg {
+        Msg::CreateItem(Box::new(pb::CreateItem {
+            item_type: 0,
+            item: Some(pb::ItemElem {
+                item_id: RING,
+                ability_option: upgrade,
+                ..Default::default()
+            }),
+            obj_ids: vec![storage_id],
+            nums: vec![1],
+        }))
+    }
+
+    fn says(batch: &GrantBatch, outcome: GrantOutcome) -> AdminOutput {
+        use flyff_game::admin::actions::grants::{GrantedReport, RecipientResult};
+        AdminOutput::Granted(GrantedReport {
+            request_id: batch.request_id,
+            per_recipient: vec![RecipientResult {
+                character: CharacterId(5),
+                outcome,
+            }],
+            replayed: false,
+        })
+    }
+
+    fn delivered(batch: &GrantBatch) -> AdminOutput {
+        let (serials, gold) = (vec![1], 0);
+        says(batch, GrantOutcome::Delivered { serials, gold })
+    }
+
+    /// Takes the one grant that was sent since the last call.
+    fn one_grant(rig: &mut Rig) -> (GrantBatch, Reply<AdminOutput>) {
+        assert!(rig.sent().is_empty());
+        assert_eq!(rig.grants.len(), 1, "grants sent");
+        rig.grants.pop().unwrap()
+    }
+
+    #[test]
+    fn a_finished_item_is_done_when_the_server_said_so_and_it_is_in_the_bag() {
+        let (mut rig, ring) = for_a_ring();
+        assert_eq!(rig.take(ring), []);
+        let (batch, reply) = one_grant(&mut rig);
+        assert_eq!(batch.mode, GrantMode::Direct);
+        let [to] = &batch.grants[..] else {
+            panic!("{batch:?}")
+        };
+        assert_eq!((to.character, to.gold), (CharacterId(5), 0));
+        let expected = ItemSpec {
+            item_id: RING,
+            count: 1,
+            upgrade: 4,
+            keep_until: KeepUntil::None,
+            ..Default::default()
+        };
+        assert_eq!(to.items, [expected]);
+        // it has the item, and no answer; one of another finish is no reason either
+        assert_eq!(rig.tick(vec![a_ring(1, 4), a_ring(2, 0)]), []);
+        let _ = reply.send(delivered(&batch));
+        assert_eq!(rig.tick(vec![]), only(ring, End::Done));
+
+        // the other way round, with an equal one in the bag from before: it waits for the new one
+        rig.take(ring);
+        let (batch, reply) = one_grant(&mut rig);
+        let _ = reply.send(delivered(&batch));
+        assert_eq!(rig.tick(vec![]), []);
+        assert_eq!(rig.tick(vec![a_ring(3, 4)]), only(ring, End::Done));
+        assert!(rig.sent().is_empty() && rig.grants.is_empty(), "twice");
+
+        // delivered, and only the plain one is there
+        let (mut rig, ring) = for_a_ring();
+        rig.take(ring);
+        let (batch, reply) = one_grant(&mut rig);
+        let _ = reply.send(delivered(&batch));
+        assert_eq!(rig.tick(vec![a_ring(1, 0)]), []);
+        assert_eq!(rig.wait().1, only(ring, End::TimedOut));
+    }
+
+    #[test]
+    fn a_grant_that_nobody_answered_is_the_same_request_again() {
+        let (mut rig, ring) = for_a_ring();
+        rig.take(ring);
+        let (first, kept) = one_grant(&mut rig);
+        assert_eq!(rig.wait(), (LINE_TICKS + 1, only(ring, End::TimedOut)));
+        // another one in between is another request
+        let Action::GiveFinished {
+            item, count, card, ..
+        } = ring
+        else {
+            unreachable!()
+        };
+        let other = Action::GiveFinished {
+            item,
+            count,
+            finish: Finish::plus(5),
+            card,
+        };
+        rig.take(other);
+        let (second, reply) = one_grant(&mut rig);
+        assert_ne!(first.request_id, second.request_id);
+        let _ = reply.send(delivered(&second));
+        assert_eq!(rig.tick(vec![a_ring(1, 5)]), only(other, End::Done));
+        // It was given late, and nobody was told. The server says so when it is asked again
+        rig.tick(vec![a_ring(2, 4)]);
+        rig.take(ring);
+        let (again, reply) = one_grant(&mut rig);
+        assert_eq!(again, first);
+        let _ = reply.send(delivered(&again));
+        assert_eq!(rig.wait().1, only(ring, End::Done));
+        // answered: whoever asks now wants one more
+        rig.take(ring);
+        let (more, _reply) = one_grant(&mut rig);
+        assert_ne!(more.request_id, first.request_id);
+        drop(kept);
+    }
+
+    #[test]
+    fn a_grant_whose_answer_is_lost_is_asked_again_at_once() {
+        let (mut rig, ring) = for_a_ring();
+        rig.take(ring);
+        let (first, reply) = one_grant(&mut rig);
+        drop(reply);
+        assert_eq!(rig.tick(vec![]), []);
+        let (again, reply) = one_grant(&mut rig);
+        assert_eq!(again, first);
+        let _ = reply.send(delivered(&again));
+        assert_eq!(rig.tick(vec![a_ring(1, 4)]), only(ring, End::Done));
+    }
+
+    #[test]
+    fn a_grant_the_server_refuses_gives_nothing() {
+        use flyff_game::admin::{AdminErrorCode, AdminFailure};
+        let (mut rig, ring) = for_a_ring();
+        rig.take(ring);
+        let (batch, reply) = one_grant(&mut rig);
+        let full = AdminFailure {
+            code: AdminErrorCode::NoSpace,
+            message: String::new(),
+        };
+        let _ = reply.send(says(&batch, GrantOutcome::Failed(full)));
+        assert_eq!(rig.tick(vec![]), only(ring, End::Refused));
+        // these are not even asked for
+        for (item, count, cards) in [(RING, 0, 0), (9, 1, 0), (RING, 70_000, 0), (RING, 1, 2)] {
+            let finish = Finish::default().with_cards(cards);
+            let no = Action::GiveFinished {
+                item,
+                count,
+                finish,
+                card: 0,
+            };
+            assert_eq!(rig.take(no), [End::Refused], "{no:?}");
+        }
+        assert!(rig.sent().is_empty() && rig.grants.is_empty());
+    }
+
+    /// One after the other with the other gifts: each is told by what comes into the bag.
+    #[test]
+    fn finished_items_wait_for_their_turn() {
+        let (mut rig, ring) = for_a_ring();
+        rig.take(Action::Give {
+            item: RING,
+            count: 1,
+        });
+        rig.take(ring);
+        assert!(rig.sent().is_empty());
+        assert_eq!((rig.lines.len(), rig.grants.len()), (1, 0));
+        rig.tick(vec![a_ring(1, 0)]);
+        one_grant(&mut rig);
     }
 
     #[test]

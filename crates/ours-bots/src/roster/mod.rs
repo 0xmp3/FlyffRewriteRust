@@ -14,7 +14,8 @@ pub mod levels;
 pub mod names;
 pub mod store;
 
-use crate::types::{BotIndex, Class, Identity, Place, Shares};
+use crate::brain::kit::kit;
+use crate::types::{BotIndex, Class, Finery, Identity, Place, Shares};
 use accounts::{Found, Removed, Trouble};
 use bands::Home;
 use classes::Seat;
@@ -78,6 +79,8 @@ pub struct Wanted {
     pub level_spread: u32,
     /// How many of each class. Who has been in the game keeps its class.
     pub shares: Shares,
+    /// Whether the sets that new bots start with are upgraded.
+    pub finery: Finery,
 }
 
 impl Wanted {
@@ -88,6 +91,7 @@ impl Wanted {
             level_lowest: 1,
             level_spread: levels::TOP_LEVEL,
             shares: Shares::default(),
+            finery: Finery::default(),
         }
     }
 }
@@ -390,8 +394,9 @@ impl Met {
             index, found, last, ..
         } = self;
         let Found { account, entry, .. } = found;
+        let set = kit(data, index, class, entry.sex, level, &wanted.finery);
         Bot {
-            start: Start::of(data, index, class, entry.sex, level),
+            start: Start::of(data, index, class, entry.sex, level).finished(set),
             identity: Identity {
                 index,
                 name: entry.name,

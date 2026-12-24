@@ -24,12 +24,25 @@
 use crate::common;
 
 use common::start;
-use flyff_common::defs::itemkind::{IK3_WAND, IK3_YOYO};
-use flyff_common::defs::job::{JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY, JOB_VAGRANT};
-use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_RWEAPON};
+use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
+use flyff_common::defs::itemkind::{
+    IK3_AXE, IK3_BCHARM, IK3_CHEERSTICK, IK3_CLOTH, IK3_EARRING, IK3_GLOVE, IK3_HAT, IK3_HELMET,
+    IK3_KNUCKLEHAMMER, IK3_NECKLACE, IK3_RING, IK3_SHIELD, IK3_SHOES, IK3_SOCKETCARD,
+    IK3_SOCKETCARD2, IK3_SUIT, IK3_SWD, IK3_WAND, IK3_YOYO,
+};
+use flyff_common::defs::job::{
+    JOB_ACROBAT, JOB_ASSIST, JOB_BILLPOSTER, JOB_BLADE, JOB_KNIGHT, JOB_MAGICIAN, JOB_MERCENARY,
+    JOB_VAGRANT,
+};
+use flyff_common::defs::neuz::{
+    PARTS_BOOTS, PARTS_BULLET, PARTS_CAP, PARTS_CLOTH, PARTS_EARRING1, PARTS_EARRING2, PARTS_GLOVE,
+    PARTS_HAT, PARTS_LWEAPON, PARTS_NECKLACE1, PARTS_RING1, PARTS_RING2, PARTS_RWEAPON,
+    PARTS_SHIELD, PARTS_UPPER_BODY,
+};
 use flyff_common::defs::obj::MI_AIBATT1;
 use flyff_common::rt::reply_pair;
 use flyff_common::{AccountId, CharacterId, ObjId};
+use flyff_data::props::item::ItemProp;
 use flyff_game::GameInput;
 use flyff_game::admin::events::EntityDetail;
 use flyff_game::admin::map::EntityKind;
@@ -41,10 +54,10 @@ use flyff_sim::types::{OBJMSG_ATK1, OBJMSG_SITDOWN};
 use ours_actor::Actor;
 use ours_actor::systems::combat;
 use ours_actor::systems::{gm, items};
-use ours_bots::body::act::reach;
+use ours_bots::body::act::{goes_to, reach};
 use ours_bots::body::{Body, Out, Parts, Stage};
 use ours_bots::types::{
-    Action, Actions, BagItem, BuffKind, End, Ended, Me, Monster, Npc, Place, Stats, View,
+    Action, Actions, BagItem, BuffKind, End, Ended, Finish, Me, Monster, Npc, Place, Stats, View,
 };
 use ours_testkit::TestServer;
 use parking_lot::Mutex;
@@ -203,6 +216,23 @@ fn sheet(
     }
 }
 
+/// Upgrade, element, its level and cards.
+fn numbers(f: Finish) -> [u32; 4] {
+    [f.upgrade, f.element, f.element_level, f.cards].map(u32::from)
+}
+
+/// The same of the server's own item.
+fn finish_of(i: &pb::ItemElem) -> [u32; 4] {
+    let cards = i.piercing.iter().flat_map(|p| &p.card_item_ids);
+    let n = |v: i32| u32::try_from(v).unwrap();
+    [
+        n(i.ability_option),
+        i.item_resist,
+        n(i.resist_ability_option),
+        u32::try_from(cards.filter(|c| **c != 0).count()).unwrap(),
+    ]
+}
+
 /// The view of the bot itself against the server's own sheet.
 fn same_as_server(server: &TestServer, body: &mut Body, c: CharacterId) {
     // the maxima come with its own position, which a bot that stands still asks for now and then
@@ -229,13 +259,18 @@ fn same_as_server(server: &TestServer, body: &mut Body, c: CharacterId) {
     assert_eq!((me.hp.now, me.hp.max), (n(d.hp), n(d.hp_max)), "HP");
     assert_eq!((me.mp.now, me.mp.max), (n(d.mp), n(d.mp_max)), "MP");
     assert_eq!((me.fp.now, me.fp.max), (n(d.fp), n(d.fp_max)), "FP");
-    let mut seen: Vec<_> = me.bag.iter().map(|b| (b.worn, b.item, b.count)).collect();
+    let mut seen: Vec<_> = me
+        .bag
+        .iter()
+        .map(|b| (b.worn, b.item, b.count, numbers(b.finish)))
+        .collect();
     let mut real: Vec<_> = [(false, &bag), (true, &worn)]
         .into_iter()
         .flat_map(|(w, c)| {
-            c.items
-                .iter()
-                .map(move |i| (w, i.item_id, u32::try_from(i.num).unwrap()))
+            c.items.iter().map(move |i| {
+                let count = u32::try_from(i.num).unwrap();
+                (w, i.item_id, count, finish_of(i))
+            })
         })
         .collect();
     seen.sort_unstable();
@@ -1866,6 +1901,320 @@ fn the_server_gives_items_a_job_and_a_place() {
     };
     let end = run(&server, &mut body, Action::Teleport(nowhere));
     assert_eq!(end, End::Refused);
+}
+
+/// `Actor::spawn` makes men.
+const MAN: u32 = 0;
+
+/// The first item of the data that `is` it.
+fn first_item(server: &TestServer, what: &str, is: impl Fn(&ItemProp) -> bool) -> u32 {
+    let data = server.handle().data();
+    let mut all: Vec<_> = data.items.values().filter(|p| is(p)).collect();
+    all.sort_by_key(|p| p.id);
+    all.first().unwrap_or_else(|| panic!("no {what}")).id
+}
+
+/// Has the server give a finished item and returns it.
+fn finished(server: &TestServer, body: &mut Body, item: u32, finish: Finish, card: u32) -> BagItem {
+    let known: Vec<u32> = view(body).me.bag.iter().map(|b| b.storage_id).collect();
+    let give = Action::GiveFinished {
+        item,
+        count: 1,
+        finish,
+        card,
+    };
+    assert_eq!(run(server, body, give), End::Done, "{give:?}");
+    let mut new = view(body).me.bag.clone();
+    new.retain(|b| !known.contains(&b.storage_id));
+    let [new] = new[..] else {
+        panic!("{} new items", new.len())
+    };
+    assert_eq!((new.item, new.count, new.worn), (item, 1, false));
+    assert_eq!(new.finish, finish);
+    new
+}
+
+#[test]
+fn the_server_gives_finished_items_all_or_nothing() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodykit");
+    let mut body = joined(&server, who);
+    line(&server, &mut body, "/lv mercenary 60").unwrap();
+    let data = server.handle().data();
+    let first = |what: &str, is: &dyn Fn(&ItemProp) -> bool| first_item(&server, what, is);
+    let sword = first("sword", &|p| {
+        p.item_kind3 == IK3_SWD && p.item_job == JOB_MERCENARY && p.limit_level1 == 15
+    });
+    let suit = first("suit", &|p| {
+        p.item_kind3 == IK3_SUIT && p.item_job == JOB_MERCENARY && p.limit_level1 == 15
+    });
+    let ring = first("ring", &|p| {
+        p.item_kind3 == IK3_RING && data.accessory.items.iter().any(|a| a.item == p.id)
+    });
+    let hat = first("hat", &|p| {
+        p.parts == PARTS_HAT && p.charged == 1 && p.item_sex == MAN
+    });
+    let (card, suit_card) = (
+        first("weapon card", &|p| p.item_kind3 == IK3_SOCKETCARD2),
+        first("suit card", &|p| p.item_kind3 == IK3_SOCKETCARD),
+    );
+    let finish = |upgrade, element, level, cards| {
+        let plain = Finish::plus(upgrade);
+        plain.with_element(element, level).with_cards(cards)
+    };
+    let plain = Finish::default();
+    let blade = finished(&server, &mut body, sword, finish(10, 1, 10, 3), card);
+    finished(&server, &mut body, suit, finish(4, 0, 0, 4), suit_card);
+    finished(&server, &mut body, ring, finish(20, 0, 0, 0), 0);
+    let costume = finished(&server, &mut body, hat, plain, 0);
+    same_as_server(&server, &mut body, who.1);
+
+    // no: another's card, too high, an element on a ring, sockets on a ring, more than a stack, no such item
+    let arrow = data.defines.get("II_WEA_SEC_ACR_ARROW").unwrap();
+    let arrow = arrow.cast_unsigned();
+    let pack = data.item(arrow).unwrap().pack_max;
+    let give = |item, count, finish, card| Action::GiveFinished {
+        item,
+        count,
+        finish,
+        card,
+    };
+    let before = view(&body).me.bag.clone();
+    for no in [
+        give(sword, 1, finish(0, 0, 0, 1), suit_card),
+        give(sword, 1, finish(11, 0, 0, 0), 0),
+        give(suit, 1, finish(0, 0, 0, 5), suit_card),
+        give(ring, 1, finish(0, 1, 1, 0), 0),
+        give(ring, 1, finish(0, 0, 0, 1), card),
+        give(sword, 2, plain, 0),
+        give(arrow, pack + 1, plain, 0),
+        give(9_999_999, 1, plain, 0),
+    ] {
+        assert_eq!(run(&server, &mut body, no), End::Refused, "{no:?}");
+        assert_eq!(view(&body).me.bag, before, "{no:?}");
+    }
+
+    // put on and changed by the server: still told right
+    let wear_it = Action::Equip {
+        storage_id: costume.storage_id,
+        part: PARTS_HAT,
+    };
+    assert_eq!(run(&server, &mut body, wear_it), End::Done);
+    let (id, upgraded) = (blade.storage_id, finish(5, 3, 2, 3));
+    line(&server, &mut body, &format!("/ritem {id} 3 2 5")).unwrap();
+    let held = |body: &Body, item| {
+        let bag = &view(body).me.bag;
+        let b = bag.iter().find(|b| b.item == item).copied();
+        b.unwrap_or_else(|| panic!("{item} is gone"))
+    };
+    assert_eq!(held(&body, sword).finish, upgraded);
+    same_as_server(&server, &mut body, who.1);
+
+    // Nothing of it has an end, the worn costume neither, also not after some time
+    for _ in 0..60 {
+        tick(&server, &mut body);
+    }
+    let (_, bag, worn) = sheet(&server, who.1);
+    let all: Vec<&pb::ItemElem> = bag.items.iter().chain(&worn.items).collect();
+    assert!(all.iter().all(|i| i.keep_time_at == 0 && i.flag & 1 == 0));
+    let of = |item| all.iter().find(|i| i.item_id == item).unwrap();
+    assert!(of(hat).charged && !of(sword).charged && !of(ring).charged);
+
+    // and all of it is there at the next login
+    body.step();
+    body.leave();
+    assert_eq!(settle(&server, &mut body), Stage::Out(Out::Left));
+    let mut body = joined(&server, who);
+    assert_eq!(held(&body, sword).finish, upgraded);
+    assert_eq!(held(&body, suit).finish, finish(4, 0, 0, 4));
+    assert_eq!(held(&body, hat).part, Some(PARTS_HAT));
+    same_as_server(&server, &mut body, who.1);
+
+    // a full bag, with room for seven arrows on a stack that is there
+    let arrows = |count| give(arrow, count, plain, 0);
+    assert_eq!(run(&server, &mut body, arrows(pack - 7)), End::Done);
+    let mut swords = 0;
+    while run(&server, &mut body, give(sword, 1, plain, 0)) == End::Done {
+        swords += 1;
+        assert!(swords < 200, "the bag is never full");
+    }
+    assert!(swords > 10, "{swords} swords");
+    // eight are too many, and then not even the seven come
+    let bag = view(&body).me.bag.clone();
+    assert_eq!(run(&server, &mut body, arrows(8)), End::Refused);
+    assert_eq!(view(&body).me.bag, bag);
+    assert_eq!(run(&server, &mut body, arrows(7)), End::Done);
+    same_as_server(&server, &mut body, who.1);
+}
+
+/// Puts a new `item` on, on the part the body says the server will choose: that has to be `part`.
+fn dress(server: &TestServer, body: &mut Body, item: u32, part: u32) -> u32 {
+    let new = finished(server, body, item, Finish::default(), 0);
+    let to = goes_to(&server.handle().data(), &view(body).me, item);
+    assert_eq!(to, Some(part), "item {item}");
+    let storage_id = new.storage_id;
+    let end = run(server, body, Action::Equip { storage_id, part });
+    assert_eq!(end, End::Done, "item {item} on {part}");
+    storage_id
+}
+
+/// What is on `part`: its storage id.
+fn on(body: &Body, part: u32) -> Option<u32> {
+    let bag = &view(body).me.bag;
+    let worn = bag.iter().find(|b| b.part == Some(part));
+    worn.map(|b| b.storage_id)
+}
+
+/// All that a grown bot wears, with what the server makes room for and what it does not.
+#[test]
+fn it_puts_on_weapons_for_both_hands_jewellery_and_costumes() {
+    let Some(server) = start() else { return };
+    let who = character(&server, "Bodydress");
+    let mut body = joined(&server, who);
+    let weapon = |job: u32, kind: u32, handed: u32| {
+        first_item(&server, "weapon", |p| {
+            (p.item_job, p.item_kind3, p.handed) == (job, kind, handed) && p.limit_level1 <= 60
+        })
+    };
+    let shield = first_item(&server, "shield", |p| {
+        p.item_kind3 == IK3_SHIELD && p.limit_level1 == 15
+    });
+    let off = |body: &mut Body, id| {
+        let end = run(&server, body, Action::TakeOff { storage_id: id });
+        assert_eq!(end, End::Done);
+        assert!(
+            !view(body)
+                .me
+                .bag
+                .iter()
+                .any(|b| b.storage_id == id && b.worn)
+        );
+    };
+
+    // a Blade: a weapon in each hand
+    line(&server, &mut body, "/lv blade 60").unwrap();
+    assert_eq!(view(&body).me.job, JOB_BLADE);
+    if let Some(id) = on(&body, PARTS_RWEAPON) {
+        off(&mut body, id);
+    }
+    let axe = weapon(JOB_MERCENARY, IK3_AXE, HD_ONE);
+    let one = dress(&server, &mut body, axe, PARTS_RWEAPON);
+    let two = dress(&server, &mut body, axe, PARTS_LWEAPON);
+    let hands = |body: &Body| (on(body, PARTS_RWEAPON), on(body, PARTS_LWEAPON));
+    assert_eq!(hands(&body), (Some(one), Some(two)));
+    // new ones for both: the server replaces the left one, so the right one has to come off first
+    let three = dress(&server, &mut body, axe, PARTS_LWEAPON);
+    assert_eq!(hands(&body), (Some(one), Some(three)));
+    off(&mut body, one);
+    assert_eq!(hands(&body), (Some(three), None), "it moves over");
+    let four = dress(&server, &mut body, axe, PARTS_LWEAPON);
+    assert_eq!(hands(&body), (Some(three), Some(four)));
+    same_as_server(&server, &mut body, who.1);
+    // a shield takes the place of the left one
+    let guard = dress(&server, &mut body, shield, PARTS_SHIELD);
+    assert_eq!(hands(&body), (Some(three), None));
+
+    // a Knight: one for both hands over weapon and shield
+    line(&server, &mut body, "/lv knight 60").unwrap();
+    assert_eq!(view(&body).me.job, JOB_KNIGHT);
+    assert_eq!(on(&body, PARTS_SHIELD), Some(guard));
+    let big = dress(
+        &server,
+        &mut body,
+        weapon(JOB_KNIGHT, IK3_SWD, HD_TWO),
+        PARTS_RWEAPON,
+    );
+    assert_eq!(hands(&body), (Some(big), None));
+    assert_eq!(on(&body, PARTS_SHIELD), None);
+    same_as_server(&server, &mut body, who.1);
+
+    // a Billposter: knuckles, shield and the cards for its posters; then its stick, for both hands
+    line(&server, &mut body, "/lv billposter 60").unwrap();
+    assert_eq!(view(&body).me.job, JOB_BILLPOSTER);
+    let knuckles = weapon(JOB_ASSIST, IK3_KNUCKLEHAMMER, HD_ONE);
+    dress(&server, &mut body, knuckles, PARTS_RWEAPON);
+    dress(&server, &mut body, shield, PARTS_SHIELD);
+    let posters = first_item(&server, "poster", |p| p.item_kind3 == IK3_BCHARM);
+    let posters = dress(&server, &mut body, posters, PARTS_BULLET);
+    let stick = weapon(JOB_ASSIST, IK3_CHEERSTICK, HD_TWO);
+    dress(&server, &mut body, stick, PARTS_RWEAPON);
+    assert_eq!(on(&body, PARTS_SHIELD), None);
+    assert_eq!(on(&body, PARTS_BULLET), Some(posters));
+
+    // two rings and two earrings: the second one on the free part, a third on the first
+    for (kind, first, second) in [
+        (IK3_RING, PARTS_RING1, PARTS_RING2),
+        (IK3_EARRING, PARTS_EARRING1, PARTS_EARRING2),
+    ] {
+        let item = first_item(&server, "jewel", |p| {
+            p.item_kind3 == kind && p.limit_level1 <= 60
+        });
+        let one = dress(&server, &mut body, item, first);
+        let two = dress(&server, &mut body, item, second);
+        assert_eq!(
+            (on(&body, first), on(&body, second)),
+            (Some(one), Some(two))
+        );
+        let three = dress(&server, &mut body, item, first);
+        assert_eq!(
+            (on(&body, first), on(&body, second)),
+            (Some(three), Some(two))
+        );
+        // the second one is replaced after it was taken off
+        off(&mut body, two);
+        assert_eq!((on(&body, first), on(&body, second)), (Some(three), None));
+        let four = dress(&server, &mut body, item, second);
+        assert_eq!(
+            (on(&body, first), on(&body, second)),
+            (Some(three), Some(four))
+        );
+    }
+    let necklace = first_item(&server, "necklace", |p| {
+        p.item_kind3 == IK3_NECKLACE && p.limit_level1 <= 60
+    });
+    for _ in 0..2 {
+        let id = dress(&server, &mut body, necklace, PARTS_NECKLACE1);
+        assert_eq!(on(&body, PARTS_NECKLACE1), Some(id));
+    }
+
+    // a costume over the armour, which stays on
+    let armour = [(IK3_SUIT, PARTS_UPPER_BODY), (IK3_HELMET, PARTS_CAP)].map(|(kind, part)| {
+        let item = first_item(&server, "armour", |p| {
+            let fits = p.item_job == JOB_ASSIST && p.limit_level1 <= 60;
+            fits && p.item_kind3 == kind && p.item_sex == MAN
+        });
+        (part, dress(&server, &mut body, item, part))
+    });
+    for (kind, part) in [
+        (IK3_HAT, PARTS_HAT),
+        (IK3_CLOTH, PARTS_CLOTH),
+        (IK3_GLOVE, PARTS_GLOVE),
+        (IK3_SHOES, PARTS_BOOTS),
+    ] {
+        let item = first_item(&server, "costume", |p| {
+            p.item_kind3 == kind && p.parts == part && p.charged == 1 && p.item_sex == MAN
+        });
+        dress(&server, &mut body, item, part);
+    }
+    for (part, id) in armour {
+        assert_eq!(on(&body, part), Some(id), "the armour on {part} came off");
+    }
+    same_as_server(&server, &mut body, who.1);
+
+    // taken off already, not there, and without a free slot
+    let take_off = |storage_id| Action::TakeOff { storage_id };
+    assert_eq!(run(&server, &mut body, take_off(guard)), End::Done);
+    assert_eq!(run(&server, &mut body, take_off(9_999)), End::Refused);
+    let give = Action::GiveFinished {
+        item: axe,
+        count: 1,
+        finish: Finish::default(),
+        card: 0,
+    };
+    while run(&server, &mut body, give) == End::Done {}
+    let ring = on(&body, PARTS_RING1).unwrap();
+    assert_eq!(run(&server, &mut body, take_off(ring)), End::Refused);
+    assert_eq!(on(&body, PARTS_RING1), Some(ring));
 }
 
 /// Players are told of a bot's buff as of a player's: the one near by at the cast, one who comes later at first sight.

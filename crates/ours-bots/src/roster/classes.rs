@@ -1,4 +1,7 @@
-//! The nine classes: first job, weapon and stat split of each, and which bot gets which by the shares (#179).
+//! The nine classes: jobs, weapons and stat split of each, and which bot gets which by the shares (#179, #214).
+//!
+//! **Two times of life.** [`job_at`], [`weapon`], [`has_shield`] and [`spare_weapon`] are for a bot with its first job.
+//! [`second_job`] and [`second_arms`] are for the time after the second job change, [`grown_job`] for any level.
 //!
 //! The builds are those of the old line's playerbots, a decision of the project like the shares. No retail rule.
 
@@ -7,11 +10,16 @@ use flyff_common::defs::itemkind::{
     IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_STAFF, IK3_SWD, IK3_WAND, IK3_YOYO,
 };
 use flyff_common::defs::job::{
-    JOB_ACROBAT, JOB_ASSIST, JOB_MAGICIAN, JOB_MERCENARY, JOB_VAGRANT, MAX_JOB_LEVEL,
+    JOB_ACROBAT, JOB_ASSIST, JOB_BILLPOSTER, JOB_BLADE, JOB_ELEMENTOR, JOB_JESTER, JOB_KNIGHT,
+    JOB_MAGICIAN, JOB_MERCENARY, JOB_PSYCHIKEEPER, JOB_RANGER, JOB_RINGMASTER, JOB_VAGRANT,
+    MAX_EXP_LEVEL, MAX_JOB_LEVEL, MAX_LEVEL,
 };
 
 /// The level of the first job change: a bot that starts at it or above starts with its first job.
 pub const FIRST_JOB_LEVEL: u32 = MAX_JOB_LEVEL;
+
+/// The level of the second job change. No first job gets any further ([`job_top`]).
+pub const SECOND_JOB_LEVEL: u32 = MAX_JOB_LEVEL + MAX_EXP_LEVEL;
 
 /// How many bots there are of each class, by the order of [`Class::ALL`].
 pub type Counts = [u32; Class::ALL.len()];
@@ -26,7 +34,41 @@ pub fn first_job(class: Class) -> u32 {
     }
 }
 
-/// The job a bot of `class` has at `level`, up to the second job.
+/// The second job of `class` (`JOB_*`). A Full Assist becomes a Ringmaster too.
+pub fn second_job(class: Class) -> u32 {
+    match class {
+        Class::Blade => JOB_BLADE,
+        Class::Knight => JOB_KNIGHT,
+        Class::Ranger => JOB_RANGER,
+        Class::Jester => JOB_JESTER,
+        Class::Psykeeper => JOB_PSYCHIKEEPER,
+        Class::Elementor => JOB_ELEMENTOR,
+        Class::Billposter => JOB_BILLPOSTER,
+        Class::Ringmaster | Class::FullAssist => JOB_RINGMASTER,
+    }
+}
+
+/// The job a bot of `class` has at `level`, 1 to 120: the second one from [`SECOND_JOB_LEVEL`] on.
+pub fn grown_job(class: Class, level: u32) -> u32 {
+    if level < SECOND_JOB_LEVEL {
+        job_at(class, level)
+    } else {
+        second_job(class)
+    }
+}
+
+/// The last level somebody of `job` can have: a Vagrant 15, a first job 60, a second one 120. No EXP leads any further, and
+/// the server gives nobody a higher one (`/lv`).
+pub fn job_top(job: u32) -> u32 {
+    match job {
+        JOB_VAGRANT => FIRST_JOB_LEVEL,
+        JOB_MERCENARY..JOB_KNIGHT => SECOND_JOB_LEVEL,
+        _ => MAX_LEVEL,
+    }
+}
+
+/// The job a bot of `class` has at `level`, without the second job: at 60 and above it is still the first one. With it:
+/// [`grown_job`].
 pub fn job_at(class: Class, level: u32) -> u32 {
     if level < FIRST_JOB_LEVEL {
         JOB_VAGRANT
@@ -35,18 +77,26 @@ pub fn job_at(class: Class, level: u32) -> u32 {
     }
 }
 
-/// How the server's GM lines call `job`, the Vagrant or a first job.
+/// How the server's GM lines call `job`: the Vagrant, a first or a second job. The names are the data's (`etc.inc`).
 pub fn job_name(job: u32) -> &'static str {
     match job {
         JOB_MERCENARY => "Mercenary",
         JOB_ACROBAT => "Acrobat",
         JOB_ASSIST => "Assist",
         JOB_MAGICIAN => "Magician",
+        JOB_KNIGHT => "Knight",
+        JOB_BLADE => "Blade",
+        JOB_JESTER => "Jester",
+        JOB_RANGER => "Ranger",
+        JOB_RINGMASTER => "Ringmaster",
+        JOB_BILLPOSTER => "Billposter",
+        JOB_PSYCHIKEEPER => "Psykeeper",
+        JOB_ELEMENTOR => "Elementor",
         _ => "Vagrant",
     }
 }
 
-/// What bot `index` of `class` fights with from its first job on (`IK3_*`). Half of the Mercenaries take a sword, the
+/// What bot `index` of `class` fights with from its first job on (`IK3_*`), after the second one too. Half of the Mercenaries take a sword, the
 /// others an axe: the axes of the data are a little better at every level, and else nobody would have a sword.
 pub fn weapon(class: Class, index: BotIndex) -> u32 {
     match class {
@@ -67,9 +117,57 @@ pub fn spare_weapon(class: Class) -> Option<u32> {
     (class == Class::Billposter).then_some(IK3_CHEERSTICK)
 }
 
-/// It wears a shield beside its weapon from the first job on.
+/// It wears a shield beside its weapon from the first job on. After the second one: [`second_arms`].
 pub fn has_shield(class: Class) -> bool {
     matches!(class, Class::Knight | Class::Psykeeper | Class::Billposter)
+}
+
+/// What somebody has in its left hand or on its arm, beside the main weapon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beside {
+    /// Nothing: the weapon takes both hands.
+    Nothing,
+    /// A second weapon of the main one's kind.
+    Weapon,
+    /// A shield.
+    Shield,
+}
+
+/// What a class fights with after its second job change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arms {
+    /// The kind of its main weapon (`IK3_*`), the one it had with its first job.
+    pub main: u32,
+    /// Its main weapon is one for both hands (`HD_TWO`). Of swords and axes there are both sorts.
+    pub two_handed: bool,
+    /// What goes with it.
+    pub beside: Beside,
+    /// A weapon of another kind (`IK3_*`) that it carries in its bag.
+    pub spare: Option<u32>,
+}
+
+/// What bot `index` of `class` fights with after its second job change.
+///
+/// By the skills of V15 (`propSkill.txt`): a Blade's need a weapon in each hand (`HD_DUAL`), a Knight's one for both hands, so
+/// it lays its shield down. Half of the skills are for swords and half for axes, so both weapons of a Blade are of one kind. The
+/// others go on with what they have; the sticks, bows, yoyos and staffs of V15 are all for both hands.
+pub fn second_arms(class: Class, index: BotIndex) -> Arms {
+    let (two_handed, beside) = match class {
+        Class::Blade => (false, Beside::Weapon),
+        Class::Psykeeper | Class::Billposter => (false, Beside::Shield),
+        Class::Knight
+        | Class::Ranger
+        | Class::Jester
+        | Class::Elementor
+        | Class::Ringmaster
+        | Class::FullAssist => (true, Beside::Nothing),
+    };
+    Arms {
+        main: weapon(class, index),
+        two_handed,
+        beside,
+        spare: spare_weapon(class),
+    }
 }
 
 /// The share of each stat (STR, STA, DEX, INT) in the points of `class`, out of 100.
@@ -96,7 +194,7 @@ pub struct Seat {
     pub level: u32,
     /// The class it has and keeps.
     pub class: Option<Class>,
-    /// What its character is already (`JOB_*`): with a first job only that job's classes are left.
+    /// What its character is already (`JOB_*`): with a job only that job's classes are left.
     pub job: u32,
 }
 
@@ -114,7 +212,9 @@ pub fn deal(seats: &[Seat], shares: &Shares) -> Vec<Class> {
     // who has a job already takes what is left of it
     for (seat, class) in seats.iter().zip(&mut all) {
         if class.is_none() && seat.job != JOB_VAGRANT {
-            let c = shortest(&counts, shares, seats.len(), |c| first_job(c) == seat.job);
+            let c = shortest(&counts, shares, seats.len(), |c| {
+                first_job(c) == seat.job || second_job(c) == seat.job
+            });
             add(&mut counts, c);
             *class = Some(c);
         }
@@ -192,6 +292,32 @@ fn shortest(counts: &Counts, shares: &Shares, n: usize, open: impl Fn(Class) -> 
         .unwrap_or(Class::Blade)
 }
 
+/// A question that [`luck`] answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Does it wear a costume ([`Finery::costume_chance`](crate::types::Finery::costume_chance))?
+    Costume,
+    /// How far is its set upgraded, among those of its level?
+    Upgrade,
+    /// At level 120: is everything it has as high as it goes ([`Finery::maxed`](crate::types::Finery::maxed))?
+    Maxed,
+}
+
+/// The number of bot `index` for a question, 0 to 99: the same at every start and at every level, and another one for each
+/// question. With a chance of `n` percent the answer is yes when the number is below `n`.
+pub fn luck(index: BotIndex, ask: Ask) -> u32 {
+    let salt = match ask {
+        Ask::Costume => SALT_COSTUME,
+        Ask::Upgrade => SALT_UPGRADE,
+        Ask::Maxed => SALT_MAXED,
+    };
+    // (less than 100)
+    (mix(index, salt) % 100) as u32
+}
+
+const SALT_COSTUME: u64 = 0x434F_5354;
+const SALT_UPGRADE: u64 = 0x5550_4752;
+const SALT_MAXED: u64 = 0x4D41_5844;
 const SALT_WEAPON: u64 = 0x5745_4150;
 const SALT_TIE: u64 = 0x4445_414C;
 const SALT_ORDER: u64 = 0x4F52_4452;
@@ -326,6 +452,81 @@ mod tests {
         // no share is left for its job: all the same
         all[50].job = JOB_MAGICIAN;
         assert_eq!(first_job(deal(&all, &shares)[50]), JOB_MAGICIAN);
+    }
+
+    #[test]
+    fn who_has_a_second_job_gets_a_class_of_it() {
+        let shares = Shares::default();
+        for class in Class::ALL {
+            let mut all = seats(20);
+            all[7].job = second_job(class);
+            let got = deal(&all, &shares)[7];
+            assert_eq!(second_job(got), second_job(class), "{class:?}");
+        }
+        // many Ringmasters: some of them are Full Assists
+        let mut all = seats(30);
+        for s in &mut all {
+            s.job = JOB_RINGMASTER;
+        }
+        let [.., other, ringmasters, assists] = count(&deal(&all, &shares));
+        assert_eq!((other, ringmasters + assists), (0, 30));
+        assert!(ringmasters > assists && assists > 0);
+    }
+
+    #[test]
+    fn each_class_has_its_second_job_and_what_it_fights_with() {
+        use Beside::{Nothing, Shield, Weapon};
+        let all = Class::ALL.map(|c| {
+            let a = second_arms(c, BotIndex(0));
+            assert_eq!(a.main, weapon(c, BotIndex(0)));
+            assert_eq!(a.spare, spare_weapon(c));
+            (job_name(second_job(c)), a.two_handed, a.beside)
+        });
+        assert_eq!(
+            all,
+            [
+                ("Blade", false, Weapon),
+                ("Knight", true, Nothing),
+                ("Ranger", true, Nothing),
+                ("Jester", true, Nothing),
+                ("Psykeeper", false, Shield),
+                ("Elementor", true, Nothing),
+                ("Billposter", false, Shield),
+                ("Ringmaster", true, Nothing),
+                ("Ringmaster", true, Nothing),
+            ]
+        );
+        for c in Class::ALL {
+            let jobs = [1, 14, 15, 59, 60, 120].map(|level| grown_job(c, level));
+            let (first, second) = (first_job(c), second_job(c));
+            let vagrant = JOB_VAGRANT;
+            assert_eq!(jobs, [vagrant, vagrant, first, first, second, second]);
+            // whoever asks this one knows no second job
+            assert_eq!([60, 120].map(|level| job_at(c, level)), [first; 2]);
+            assert_eq!([vagrant, first, second].map(job_top), [15, 60, 120]);
+        }
+    }
+
+    /// Changed numbers would give the bots that are there other costumes and sets.
+    #[test]
+    fn a_bot_has_one_luck_for_each_question() {
+        const ASKS: [Ask; 3] = [Ask::Costume, Ask::Upgrade, Ask::Maxed];
+        let of = |i| ASKS.map(|a| luck(BotIndex(i), a));
+        assert_eq!([0, 1, 2].map(of), [[54, 45, 20], [23, 34, 1], [40, 42, 39]]);
+        for ask in ASKS {
+            let all: Vec<u32> = (0..10_000).map(|i| luck(BotIndex(i), ask)).collect();
+            for n in 0..100 {
+                let times = all.iter().filter(|l| **l == n).count();
+                assert!((60..140).contains(&times), "{ask:?} {n}: {times} times");
+            }
+            assert!(all.iter().all(|l| *l < 100));
+        }
+        // the questions have nothing to do with each other: of those with a costume no more are maxed
+        let both = (0..10_000).filter(|i| {
+            let [costume, _, maxed] = of(*i);
+            costume < 50 && maxed < 50
+        });
+        assert!((2300..2700).contains(&both.count()));
     }
 
     #[test]

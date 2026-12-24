@@ -236,6 +236,7 @@ fn the_first_start_creates_and_the_second_finds() {
         level_lowest: 1,
         level_spread: 60,
         shares: only(Class::Jester),
+        ..Wanted::new(22)
     };
     let third = open_as(&s, &more);
     for (i, class) in classes_of(&third).into_iter().enumerate() {
@@ -289,6 +290,7 @@ fn only_who_was_never_in_the_game_is_dealt_again() {
         level_lowest: level,
         level_spread: level,
         shares: only(class),
+        ..Wanted::new(4)
     };
     let mut r = open_as(&s, &as_wanted(Class::Blade, 20));
     let home = Home {
