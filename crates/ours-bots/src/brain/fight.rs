@@ -9,7 +9,7 @@
 //! monster is open, and else walks on until it is.
 //!
 //! **A monster that hits the bot from where the map knows no way** (on a steep slope, for example: monsters stand there) is
-//! tried once without the map: up to it goes mostly well enough. If nothing comes of it either, the bot runs some way off, and
+//! tried once without the map, unless a portal is in between: up to it goes mostly well enough. If nothing comes of it either, the bot runs some way off, and
 //! the monster comes after it to where it can be hit. Else it would take it for its attacker again and again, and stand there
 //! until it is dead.
 
@@ -281,8 +281,9 @@ impl Fight {
         }
         let following = following.is_some();
         if self.blind {
-            // one try, straight on
-            return (self.blocked == 0).then(|| {
+            // one try, straight on, but never into a portal
+            let stop = self.blocked > 0 || mind.shared.is_portal_between(view, m.place);
+            return (!stop).then(|| {
                 if following {
                     Actions::none()
                 } else {

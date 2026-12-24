@@ -238,6 +238,12 @@ impl Shared {
         self.spent.lines.add(began);
         open
     }
+
+    /// The straight way from the bot to `to` leads into a portal.
+    fn is_portal_between(&self, view: &View, to: Place) -> bool {
+        let search = self.maps.search(view.me.place, view.me.y, to);
+        search.is_ok_and(|s| s.meets_portal())
+    }
 }
 
 /// What the dearest looks at the map have cost all bots together, for measurements.

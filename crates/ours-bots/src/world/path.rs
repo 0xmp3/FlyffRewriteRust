@@ -682,6 +682,11 @@ impl Search {
         self.line(self.a, self.b)
     }
 
+    /// Whether the straight line leads into a portal.
+    pub fn meets_portal(&self) -> bool {
+        self.map.meets_portal(self.a, self.b.x, self.b.z, WIDE)
+    }
+
     /// Looks at up to `cells` more cells, fewer among many objects ([`ASKED`]). 100 take about 2 ms, but the call that finds the
     /// goal also straightens the legs, up to 80 ms on a long way. `None`: no answer yet, go on. After the answer
     /// the search is over: a further call may start it again.
