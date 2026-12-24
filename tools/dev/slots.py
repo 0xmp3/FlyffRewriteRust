@@ -44,12 +44,13 @@ else:
     import fcntl
 
 # How many slots, and the free disk a new one needs (#42, 2026-12-18; 8 -> 16 on 2026-12-19, #65: parallel and
-# nested sessions ran out of slots). A slot's target/ grows to ~10-20 GB (~9 GB with incremental builds, #200, 2026-12-24); on 2026-12-19 all
+# nested sessions ran out of slots). A slot's target/ grows to ~10-15 GB (README, "How many slots"); on 2026-12-19 all
 # worktrees together used 15.2 GB with 416 GB free, and MIN_FREE_GB still stops a new slot on a full drive. The CPU
 # is the real limit: every cargo build uses all cores, and several sessions building at once slow each other down
 # (README, "How many slots").
 MAX_SLOTS = 16
 MIN_FREE_GB = 50
+WARN_FREE_GB = 100  # below it `status` and `add` say so: the owner wants to know (2026-12-24)
 
 EXIT_ERROR = 1
 EXIT_ALL_TAKEN = 2
@@ -563,12 +564,22 @@ def owner_refusal(m, *, holder=None, force=False, release_lead=False):
 
 
 # ------------------------------------------------------------------ commands
+def disk_warning(gb):
+    """The line for a drive that gets full, or None."""
+    if gb >= WARN_FREE_GB:
+        return None
+    return (f"NOTE: only {gb:.0f} GB free on the worktrees' drive (under {WARN_FREE_GB}): tell the user. A slot takes 10 to 15 GB, "
+            f"and up to 11 more under .breaks if it runs break sets")
+
+
 def cmd_status(_args):
     main = main_checkout()
     wt = worktrees_dir(main)
     rows = scan(main, wt)
     rec = load_records(wt)
     print(f"slots in {wt} (limit {MAX_SLOTS}; a new one needs {MIN_FREE_GB} GB free, {free_gb(wt):.0f} GB free now)")
+    if disk_warning(free_gb(wt)):
+        print(disk_warning(free_gb(wt)))
     for r in rows:
         pre = rec.get(r["name"])
         warm = f"prebuilt {pre['date']} ({pre['seconds']} s)" if pre else ""
@@ -602,6 +613,8 @@ def cmd_add(args):
             print(f"only {gb:.0f} GB free on the worktrees' drive (a slot needs {MIN_FREE_GB} GB): ask the user, "
                   f"and check for slots left over after a merge (`status`).", file=sys.stderr)
             sys.exit(EXIT_LOW_DISK)
+        if disk_warning(gb):
+            print(disk_warning(gb), file=sys.stderr)
         with slots_lock(wt):
             got = take(main, wt, slot, args.base)
             if got:  # marked inside the lock: `remove` checks under it too, so it never sees the slot unmarked
@@ -777,6 +790,7 @@ def cmd_remove(args):
 
 # ------------------------------------------------------------------ tests
 def self_test_helpers():
+    assert disk_warning(WARN_FREE_GB) is None and "only 99 GB free" in disk_warning(99.4)
     text = ("worktree C:/x/FlyffRewriteRust\nHEAD aaa\nbranch refs/heads/vs19-base\n\n"
             "worktree C:/x/worktrees/slot-1\nHEAD bbb\nbranch refs/heads/fix/1-a\n\n"
             "worktree C:/x/worktrees/slot-3\nHEAD ccc\ndetached\n\n"

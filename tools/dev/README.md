@@ -2,7 +2,7 @@
 
 How a developer PC is set up so that every parallel session (one issue = one branch = one worktree = one PR)
 builds fast. Nothing here is in the repo's own cargo config: CI and other clones don't need it.
-`setup-build-cache.ps1` (next to this file) writes the three settings below and checks them.
+`setup-build-cache.ps1` (next to this file) writes the first two settings below, removes an old third one, and checks them.
 
 ## What it does
 
@@ -10,7 +10,7 @@ builds fast. Nothing here is in the repo's own cargo config: CI and other clones
 |---|---|---|
 | `[build] rustc-wrapper = "sccache"` | `~/.cargo/config.toml` (user level) | one compiler cache shared by every checkout and worktree |
 | `[cache.disk] size` (40 GiB) | sccache's own config: `%APPDATA%\Mozilla\sccache\config\config` | the default is 10 GiB; an `[env]` line in the cargo config does **not** reach the sccache server |
-| `[build] incremental = true` | `<parent of the checkout>\worktrees\.cargo\config.toml` | a change builds in about 30 s instead of 2.5 to 4 minutes (#200, below); cargo reads this file for every worktree below `worktrees\`. The main checkout (not below it) builds incrementally by cargo's default, and CI never does |
+| **no** `[build] incremental` | `<parent of the checkout>\worktrees\.cargo\config.toml` | the slots build like the main checkout: `dev` and `fasttest` incrementally by cargo's default (a change builds in about 30 s instead of 2.5 to 4 minutes, #200, below), `release` as its profile says. Until 2026-12-24 the script wrote `false` there; now it takes the key out. A key there would go before every profile's own setting |
 
 Plus one rule: **worktrees are reused slots**, `worktrees\slot-1` … `slot-16` (the first free one), never a new
 folder name per issue. The issue number lives in the branch name (`fix/5-...`), the claim comment and the board.
@@ -116,8 +116,9 @@ The build of [`tools/test/fast.py`](../test/README.md) (the whole workspace with
 - **Changing the setting** makes every slot compile our own crates once more at its next build (285 s): cargo reads the file at every
   call, also for sessions that are at work. Change it when nobody is.
 
-**The way back:** `incremental = false` in `worktrees\.cargo\config.toml`, nothing else. Set the environment variable
-`CARGO_INCREMENTAL` for a single run only together with `SCCACHE_ALLOW_INCREMENTAL=1`: sccache refuses it otherwise.
+**The way back:** `[build]` with `incremental = false` in `worktrees\.cargo\config.toml`. **A single build without:** the environment variable
+`CARGO_INCREMENTAL=0`, for example when an incremental build looks wrong. (`CARGO_INCREMENTAL=1` is refused by sccache unless
+`SCCACHE_ALLOW_INCREMENTAL=1` is set too.) For the break driver: `BREAKS_INCREMENTAL=0`.
 
 The first measurements (2026-12-18, `flyff-server` bin + `ours-actor` tests), when a fresh worktree was the common case: no cache 418 s,
 sccache with incremental 379 s, without 403 s in a new folder and **103 s** in a reused slot. An edit in `flyff-game` took 49 s with and
@@ -146,10 +147,13 @@ when five sessions had already gone past the old 1..4, one by making up `slot-5`
   **164 s**. `prebuild`
   checks each slot again right before it takes it: a session that grabs a slot meanwhile wins, and that slot is
   skipped (it happened with slot-7 on the first run).
-- **Disk:** count on 10 GB per *active* worktree, more after many builds with other packages (its `target\`: 9 GB after a day's kind of
-  changes, 7 GB in slot-9 on 2026-12-24), 160 GB with all 16. The 50 GB that a new slot needs still fit about five of them, freed when it's removed: removing the slot after the merge is what keeps the disk from
-  filling (the main checkout's own `target\` once reached 95 GB). The sccache cache is shared and capped at 40 GiB
-  (2.2 GB used on 2026-12-18, after five slots); every slot path adds its own copy of the crates above the C code.
+- **Disk:** count on **10 to 15 GB per active worktree, and up to 25 GB when it also runs break sets.** On 2026-12-24 slot-6 had 11 GB and
+  slot-9 15.5 GB. About 9 GB of that is the fixed build of `fast.py` with its incremental data, which does not grow much with more changes
+  (9.1 GB after two, 9.2 GB after seven); the rest of slot-9 is left over from builds with other packages (`-p ...`), another reason to
+  use the one build. The break driver keeps another 4 to 11 GB per slot in `worktrees\.breaks`. Removing the slot after the merge frees
+  its `target\`, not the driver's (below). So the 50 GB that a new slot needs are room for two full slots, and 16 full ones would need
+  400 GB: `status` and `add` say so when the drive has under 100 GB free. The sccache cache is shared and capped at 40 GiB (39 of it used on
+  2026-12-24); every slot path adds its own copy of the crates above the C code.
 - **The real limit is the PC, not the slot count:** every cargo build uses all CPU cores. Sessions don't build all
   the time (they read, write, wait for CI or review), but several building at once slow each other down. 16 slots
   is room for sessions waiting on CI or review, not 16 builds at once: move work to cloud sessions when the PC is
@@ -164,7 +168,7 @@ when five sessions had already gone past the old 1..4, one by making up `slot-5`
    key, an inline table, a related table) is reported for a manual edit. Before replacing a file, cargo parses
    the new text in a throwaway project, so the script can't leave a config cargo refuses (a broken
    `~/.cargo/config.toml` stops every cargo command on the PC). Its tests:
-   `powershell -ExecutionPolicy Bypass -File tools\dev\test-setup-build-cache.ps1` (16 cases, temp folders only).
+   `powershell -ExecutionPolicy Bypass -File tools\dev\test-setup-build-cache.ps1` (22 cases, temp folders only).
 3. Restart the sccache server so it reads its config: `sccache --stop-server` (it starts again on the next build).
 4. Check: `sccache --show-stats` shows `Max cache size 40 GiB`; after two builds in the same slot, hits.
 

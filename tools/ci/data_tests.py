@@ -93,7 +93,7 @@ def unit_modules(package, crates=CRATES):
     for root in ("lib.rs", "main.rs"):
         try:
             with open(os.path.join(crates, package, "src", root), encoding="utf-8") as f:
-                out |= set(re.findall(r"^(?:pub(?:\([^)]*\))? )?mod (\w+)", f.read(), re.MULTILINE))
+                out |= set(re.findall(r"^(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod (\w+)", f.read(), re.MULTILINE))
         except OSError:
             continue
     return out
@@ -261,7 +261,7 @@ def main():
     if code == 0:
         try:
             count, nothing, units = what_ran(packages, args.test, FAST.listing())
-        except (SystemExit, Exception) as e:  # whatever it is: the status must not stay on "pending"
+        except BaseException as e:  # whatever it is, Ctrl+C too: the status must not stay on "pending"
             count, nothing, units = 0, [f"the choice (no list of the tests: {type(e).__name__})"], []
         if nothing:
             code, ran = 1, f"no test ran of {' '.join(nothing)}, "

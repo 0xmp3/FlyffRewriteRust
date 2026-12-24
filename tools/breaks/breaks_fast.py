@@ -162,6 +162,8 @@ def cargo_env(root=None):
     env.pop("OURS_BREAK", None)
     env.pop("OURS_ALLOW_SKIP", None)  # a skipped test passes: every break would read GREEN
     tgt = own_target(root) if root else None
+    # said either way: left out, cargo's default and the slots' config would decide, and both are incremental (#200)
+    env["CARGO_INCREMENTAL"] = "0"
     if tgt:
         env["CARGO_TARGET_DIR"] = tgt
         if os.environ.get("BREAKS_INCREMENTAL", "1") == "1":

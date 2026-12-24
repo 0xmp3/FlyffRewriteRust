@@ -23,8 +23,8 @@ function Test-CargoParses([string]$Path) {
 }
 
 # $Cargo / $Sccache / $Worktrees: the files' content before the run ($null = no file). $Expect: regexes that must each match
-# some output line. $Exit: the expected exit code. $Untouched: files that must keep their bytes.
-function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [string[]]$Untouched = @(), [switch]$DryRun, $Worktrees = $null) {
+# some output line. $After: what the worktrees' file must hold afterwards. $Exit: the expected exit code. $Untouched: files that must keep their bytes.
+function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [string[]]$Untouched = @(), [switch]$DryRun, $Worktrees = $null, $After = $null) {
     $t = Join-Path ([System.IO.Path]::GetTempPath()) ('setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $files = @{ cargo = "$t\cargo\config.toml"; sccache = "$t\sccache\config"; worktrees = "$t\worktrees\.cargo\config.toml" }
     foreach ($k in 'cargo', 'sccache', 'worktrees') {
@@ -53,7 +53,8 @@ function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [stri
         if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $why += "$k has a BOM" }
         if (-not (Test-CargoParses $files[$k])) { $why += "cargo refuses $k" }
     }
-    if ($DryRun -and (Get-ChildItem $t -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -eq $files.worktrees })) { $why += 'dry run wrote a file' }
+    if ($null -ne $After -and [System.IO.File]::ReadAllText($files.worktrees) -cne $After) { $why += 'the worktrees file is not what it should be' }
+    if ($DryRun -and $null -eq $Worktrees -and (Get-ChildItem $t -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.FullName -eq $files.worktrees })) { $why += 'dry run wrote a file' }
     Remove-Item -Recurse -Force -LiteralPath $t -ErrorAction SilentlyContinue
     if ($why) {
         $script:failed++
@@ -66,8 +67,8 @@ function Test-Case($Name, $Cargo, $Sccache, [string[]]$Expect, [int]$Exit, [stri
 }
 
 $W = 'rustc-wrapper = "sccache"'
-Test-Case 'C1 nothing there, dry run: writes nothing' $null $null @('would create.*rustc-wrapper', 'would create.*incremental') 0 -DryRun
-Test-Case 'C2 nothing there: creates all three' $null $null @('created.*rustc-wrapper', 'created.*cache\.disk', 'created.*incremental = true') 0
+Test-Case 'C1 nothing there, dry run: writes nothing' $null $null @('would create.*rustc-wrapper', 'ok .*incremental.*not set') 0 -DryRun
+Test-Case 'C2 nothing there: creates both' $null $null @('created.*rustc-wrapper', 'created.*cache\.disk', 'ok .*incremental.*not set') 0
 Test-Case 'C3 all set already: ok' "[build]`n$W`n" "[cache.disk]`nsize = 42949672960`n" @('ok .*rustc-wrapper', 'ok .*cache\.disk') 0 @('cargo', 'sccache')
 Test-Case 'C4 different value: left alone' "[build]`n$W`n" "[cache.disk]`nsize = 1073741824`n" @('DIFFERENT.*cache\.disk') 1 @('sccache')
 Test-Case 'C5 [build] without the key: manual' "[build]`njobs = 4`n" $null @('MANUAL.*has \[build\] but not rustc-wrapper') 1 @('cargo')
@@ -82,8 +83,14 @@ Test-Case 'C13 unrelated broken file: refused, not written' "[alias]`nx = `n" $n
 Test-Case 'C14 no table, no final newline: appended' "[alias]`nx = `"run`"" $null @('added.*rustc-wrapper') 0
 Test-Case 'C15 CRLF file with the setting: ok' "[build]`r`n$W`r`n" $null @('ok .*rustc-wrapper') 0 @('cargo')
 Test-Case 'C16 trailing comment after the value: ok' "[build]`n$W  # cache`n" $null @('ok .*rustc-wrapper') 0 @('cargo')
-Test-Case 'C17 a PC set up before #200: reported, left alone' "[build]`n$W`n" $null @('DIFFERENT.*incremental = false \(wanted true\)') 1 @('cargo', 'worktrees') -Worktrees "[build]`nincremental = false`n"
-Test-Case 'C18 incremental set already: ok' "[build]`n$W`n" $null @('ok .*incremental = true') 0 @('cargo', 'worktrees') -Worktrees "[build]`nincremental = true`n"
+# the worktrees' file: an old `incremental` goes, the rest stays (#200)
+$ok = "[build]`n$W`n"
+Test-Case 'C17 old value false: taken out, the rest stays' $ok $null @('removed .*incremental = false') 0 @('cargo') -Worktrees "# why`n[build]`nincremental = false`njobs = 4`n" -After "# why`n[build]`njobs = 4`n"
+Test-Case 'C18 value true: taken out too, the table may end up empty' $ok $null @('removed .*incremental = true') 0 @('cargo') -Worktrees "[build]`r`nincremental = true  # x`r`n" -After "[build]`r`n"
+Test-Case 'C19 not set, only in a comment: untouched' $ok $null @('ok .*incremental.*not set') 0 @('cargo', 'worktrees') -Worktrees "# incremental = false`n[build]`njobs = 4`n"
+Test-Case 'C20 dotted key: manual' $ok $null @('MANUAL.*incremental') 1 @('cargo', 'worktrees') -Worktrees "build.incremental = false`n"
+Test-Case 'C21 another table has one: manual, that one is not ours' $ok $null @('MANUAL.*incremental') 1 @('cargo', 'worktrees') -Worktrees "[build]`njobs = 4`n[profile.x]`nincremental = false`n"
+Test-Case 'C22 dry run: says it, writes nothing' $ok "[cache.disk]`nsize = 42949672960`n" @('would remove.*incremental = false') 0 @('cargo', 'worktrees') -Worktrees "[build]`nincremental = false`n" -DryRun
 
 if ($failed) { Write-Output "$failed case(s) failed"; exit 1 }
 Write-Output 'all cases passed'

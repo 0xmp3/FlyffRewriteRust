@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
   Sets up the local build cache for parallel worktree sessions (#17): sccache as the rustc wrapper, sccache's
-  cache size, and incremental builds for every worktree under <parent of the main checkout>\worktrees (#200; until
-  2026-12-24 it was non-incremental).
+  cache size, and no `incremental` setting for the worktrees under <parent of the main checkout>\worktrees: an older
+  version of this script wrote one, and it is taken out (#200).
   Details and measurements: tools\dev\README.md. Tests: tools\dev\test-setup-build-cache.ps1.
 
 .DESCRIPTION
-  Writes three settings, each only if it is missing. A setting that is already there with the same value is
+  Writes two settings, each only if it is missing, and removes the old third one. A setting that is already there with the same value is
   reported as ok; one with a different value is reported and left alone (exit code 1), never overwritten.
   The table is only added to a file that has it in NO form (a header, a dotted key, an inline table, a parent or
   child table): any other spelling is reported for a manual edit (exit code 1). Before replacing a file, cargo
@@ -127,6 +127,34 @@ function Set-TomlSetting([string]$Path, [string]$Table, [string]$Key, [string]$V
     Write-Output "$($done.PadRight(13)) $label = $Value"
 }
 
+# `[build] incremental` goes before every profile's own setting. Without it dev and fasttest are incremental by cargo's
+# default (a change builds in ~30 s, not 2.5 to 4 min), and release keeps its `incremental = false`. So: no key at all.
+function Remove-OldIncremental([string]$Path) {
+    $label = "$Path [build] incremental"
+    $text = if (Test-Path $Path) { [System.IO.File]::ReadAllText($Path) } else { '' }
+    if ($text -notmatch '(?m)^[^#\r\n]*\bincremental\b') { Write-Output "ok            ${label}: not set, as it should be"; return }
+    $line = [regex]::Matches($text, '(?m)^[ \t]*incremental[ \t]*=[ \t]*(true|false)[ \t]*(#[^\r\n]*)?(\r?\n|\z)')
+    $others = [regex]::Matches($text, '(?m)^[^#\r\n]*\bincremental\b').Count
+    $form = Get-TableForm $text 'build'
+    $inBuild = $form.Form -eq 'header' -and $line.Count -eq 1 -and $line[0].Index -gt $form.Header.Index -and
+        -not [regex]::IsMatch($text.Substring($form.Header.Index + $form.Header.Length, [Math]::Max(0, $line[0].Index - $form.Header.Index - $form.Header.Length)), '(?m)^[ \t]*\[')
+    if (-not $inBuild -or $others -ne 1) {
+        Write-Output "MANUAL        ${label}: spelled in a form this script does not edit; take it out by hand"
+        $script:problems++
+        return
+    }
+    $new = $text.Remove($line[0].Index, $line[0].Length)
+    $err = Test-CargoParses $new
+    if ($err) {
+        Write-Output "REFUSED       ${label}: the result would not parse ($err); file left as it is"
+        $script:problems++
+        return
+    }
+    if ($DryRun) { Write-Output "would remove  $label = $($line[0].Groups[1].Value)"; return }
+    Write-Utf8NoBom $Path $new
+    Write-Output "removed       $label = $($line[0].Groups[1].Value) (every slot builds our crates once more if it was false)"
+}
+
 if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
     Write-Output 'sccache is not on PATH. Install it first (a download from crates.io, ~6 min):'
     Write-Output '    cargo install sccache --locked'
@@ -135,7 +163,7 @@ if (-not (Get-Command sccache -ErrorAction SilentlyContinue)) {
 
 Set-TomlSetting $CargoConfig 'build' 'rustc-wrapper' '"sccache"' 'sccache: one compiler cache for every checkout and worktree (FlyffRewriteRust tools/dev/README.md)'
 Set-TomlSetting $SccacheConfig 'cache.disk' 'size' ([string]([int64]$CacheSizeGiB * 1GB)) "sccache's disk cache limit: $CacheSizeGiB GiB"
-Set-TomlSetting (Join-Path $WorktreesDir '.cargo\config.toml') 'build' 'incremental' 'true' 'worktree slots build incrementally: a change builds in ~30 s, not 2.5 to 4 min (FlyffRewriteRust tools/dev/README.md)'
+Remove-OldIncremental (Join-Path $WorktreesDir '.cargo\config.toml')
 
 if ($script:problems -gt 0) { exit 1 }
 if (-not $DryRun) {

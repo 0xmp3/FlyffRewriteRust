@@ -25,6 +25,8 @@ out of date (a stale name, or a fast test that is slow).
 """
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -120,6 +122,14 @@ def read_report(path):
             red = case.find("failure") is not None or case.find("error") is not None
             out.append((suite.get("name"), case.get("name"), float(case.get("time", 0)), red))
     return out
+
+
+def skipped_in(path):
+    """The tests of a report that only skipped: they pass in milliseconds, and as the shortest time counts, one such report (CI's, or
+    any run with OURS_ALLOW_SKIP) would make every slow test a fast one. The line is ours_testkit::skip_or_fail's, as in
+    tools/ci/test_counts.py; the `ci` profile keeps it."""
+    line = re.compile(r"^skipped: .+ is not set \(", re.MULTILINE)
+    return [c.get("name") for c in ET.parse(path).getroot().iter("testcase") if line.search("".join(c.itertext()))]
 
 
 # ---- the filter ----
@@ -305,8 +315,11 @@ def rebuild(paths):
     for path in paths:
         try:
             reports.append(read_report(path))
+            skipped = skipped_in(path)
         except (OSError, ET.ParseError) as e:
             die(f"{path}: {e}")
+        if skipped:
+            die(f"{path}: {len(skipped)} tests skipped for want of game data, their times say nothing: {', '.join(skipped[:5])}")
         red = [t for _, t, _, bad in reports[-1] if bad]
         if red:
             die(f"{path}: {len(red)} tests are red, their times say nothing: {', '.join(red[:5])}")
@@ -382,6 +395,22 @@ def self_test():
                 '<testcase name="f::two" time="21"><failure/></testcase></testsuite></testsuites>'
             )
         results = read_report(path)
+        assert skipped_in(path) == []
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                '<testsuites><testsuite name="x::all"><testcase name="f::one" time="0.1"><system-err>noise\n'
+                "skipped: FLYFF_RESOURCE_VS19 is not set (OURS_ALLOW_SKIP allows the skip)\n</system-err></testcase>"
+                '<testcase name="f::two" time="9"><system-err>it skipped: nothing is not set (</system-err></testcase>'
+                "</testsuite></testsuites>"
+            )
+        assert skipped_in(path) == ["f::one"], skipped_in(path)
+        # and the command refuses it, before it builds anything
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                rebuild([path])
+            raise AssertionError("a report with skipped tests was taken")
+        except SystemExit:
+            assert "1 tests skipped" in said.getvalue(), said.getvalue()
     assert results == [(*a, 1.5, False), (*b, 21.0, True)], results
     # the ending
     lines, code = ending(results, 30, set())

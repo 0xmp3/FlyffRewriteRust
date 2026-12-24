@@ -195,5 +195,33 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.run_with("auto", busy=5.0), min(load.MAX_JOBS, 12))
 
 
+class CargoEnv(unittest.TestCase):
+    """Which builds are incremental is always said, never left to cargo's default or a config file (#200)."""
+
+    def env(self, **given):
+        names = ("BREAKS_TARGET", "BREAKS_INCREMENTAL", "CARGO_INCREMENTAL")
+        old = {n: os.environ.pop(n, None) for n in names}
+        os.environ.update(given)
+        try:
+            return breaks_fast.cargo_env("C:/w/slot-1")
+        finally:
+            for n in names:
+                os.environ.pop(n, None)
+                if old[n] is not None:
+                    os.environ[n] = old[n]
+
+    def test_its_own_target_is_incremental(self):
+        env = self.env()
+        self.assertEqual((env["CARGO_INCREMENTAL"], env["SCCACHE_ALLOW_INCREMENTAL"]), ("1", "1"))
+        self.assertIn(".breaks", env["CARGO_TARGET_DIR"])
+
+    def test_switched_off(self):
+        self.assertEqual(self.env(BREAKS_INCREMENTAL="0")["CARGO_INCREMENTAL"], "0")
+        self.assertEqual(self.env(BREAKS_INCREMENTAL="0", CARGO_INCREMENTAL="1")["CARGO_INCREMENTAL"], "0")
+
+    def test_the_shared_target(self):
+        self.assertEqual(self.env(BREAKS_TARGET="shared")["CARGO_INCREMENTAL"], "0")
+
+
 if __name__ == "__main__":
     unittest.main()
