@@ -1492,7 +1492,8 @@ mod tests {
         assert_eq!(rig.sent().len(), 1, "it does not walk");
         let stun = pb::SetStun { duration_ms: 1000 };
         tick(&mut rig, vec![Msg::SetStun(stun)]);
-        // what it is told to do now would end that walk first
+        // its walk has just come to nothing, so it is to stand still; and it is told to do something else
+        rig.hands.stop = true;
         rig.take(Action::SitDown);
         let mut quiet = 0;
         while rig.sent().is_empty() {
