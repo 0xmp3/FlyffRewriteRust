@@ -373,6 +373,91 @@ fn spawn<'h>(server: &'h ours_testkit::TestServer, name: &str) -> Actor<'h> {
 
 // ---- the tests ------------------------------------------------------------------------------------------------------
 
+/// B186: the odds built into the code, which count when `ItemUpgrade.lua`, `s.txt` or one of their tables is missing, are
+/// the files'.
+#[test]
+fn the_built_in_odds_are_retails() {
+    if ours_testkit::needs_resource_vs19().is_none() {
+        return;
+    }
+    let (built_in, l) = (UpgradeTables::default(), lua());
+    assert_eq!(built_in.general, l.general, "tGeneral");
+    let attribute: BTreeMap<i32, i32> = built_in.attribute.into_iter().collect();
+    assert_eq!(attribute, l.attribute, "tAttribute");
+    assert_eq!(built_in.piercing_suit, l.suit, "tSuitProb");
+    assert_eq!(built_in.piercing_weapon, l.weapon, "tWeaponProb");
+    let s = no_comments(&res("s.txt"));
+    let block = |name: &str| {
+        let at = s.find(name).unwrap_or_else(|| panic!("no {name}"));
+        numbers(s[at..].split(['{', '}']).nth(1).unwrap())
+    };
+    let accessory = block("Accessory_Probability");
+    assert_eq!(accessory.len(), 20);
+    assert_eq!(built_in.accessory, accessory, "Accessory_Probability");
+    let collector = block("Collecting_Enchant");
+    assert_eq!(built_in.collector, collector, "Collecting_Enchant");
+}
+
+/// B186: with an `ItemUpgrade.lua` that cannot be run the server starts all the same, says so once in its log, and rolls
+/// with retail's odds. (The other cases of the warning: `flyff-server/src/ours/upgrade_odds.rs`.)
+#[test]
+fn a_broken_file_starts_with_retails_odds_and_a_warning() {
+    if ours_testkit::needs_resource_vs19().is_none() {
+        return;
+    }
+    let (_dir, path) = broken_file();
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let server = tracing::subscriber::with_default(subscriber, || {
+        common::start_with(&[("paths.overrides_dir", path)])
+    })
+    .unwrap();
+    let data = server.handle().data();
+    assert!(data.lua.item_upgrade.is_none(), "the file was not run");
+    let t = UpgradeTables::from_data(None, &data.accessory, &data.collecting);
+    let l = lua();
+    for ao in 0..=11 {
+        assert_eq!(t.general_prob(ao), general_prob(&l, ao), "general at +{ao}");
+    }
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let said: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("ours::upgrade_odds"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("WARN") && said[0].contains("ItemUpgrade.lua could not be run"),
+        "{said:?}"
+    );
+}
+
+/// An overrides folder with an `ItemUpgrade.lua` that cannot be run (removed on drop, also when the test fails), and the
+/// config value that names it.
+fn broken_file() -> (tempfile::TempDir, toml::Value) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ItemUpgrade.lua"), "tGeneral = { 1, 2").unwrap();
+    let path = dir.path().display().to_string().replace('\\', "/");
+    (dir, toml::Value::String(path))
+}
+
+/// What the server logs while it starts.
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Upstream's loaded tables (the subject) against the files: refine, element, piercing, ultimate odds, the gems.
 #[test]
 fn odds_and_tables_as_retail() {
@@ -1257,52 +1342,76 @@ fn piercing_size_odds_of_the_request() {
     else {
         return;
     };
-    let mut a = spawn(&server, "UpgPierce");
-    upgrade::set_pace(&mut a, 1);
     // 600 tries a kind: 4.5 sd around 0.5001 is 0.092; the other kind's table is 0.25 or more off, a 2000-point shift 0.2
-    const N: u32 = 600;
+    roll_sockets(&mut spawn(&server, "UpgPierce"), 600);
+}
+
+/// B186: the same with an `ItemUpgrade.lua` that cannot be run: the request rolls with the built-in odds, which are
+/// retail's (it read only the file, so every socket failed and an unprotected item was lost).
+#[test]
+fn a_broken_file_leaves_sockets_their_odds() {
+    if ours_testkit::needs_resource_vs19().is_none() {
+        return;
+    }
+    let (_dir, path) = broken_file();
+    let server = common::start_with(&[
+        ("paths.overrides_dir", path),
+        ("gameplay.upgrade_min_interval_ms", toml::Value::Integer(0)),
+    ])
+    .unwrap();
+    assert!(
+        server.handle().data().lua.item_upgrade.is_none(),
+        "the file was not run"
+    );
+    // 200 tries a kind: 4.5 sd around 0.5001 is 0.16
+    roll_sockets(&mut spawn(&server, "UpgSockets"), 200);
+}
+
+/// `n` protected tries for a suit's second socket and as many for a weapon's first, against the odds of retail's file.
+fn roll_sockets(a: &mut Actor<'_>, n: u32) {
+    upgrade::set_pace(a, 1);
     const PROT: &str = "II_SYS_SYS_SCR_PIEPROT";
-    ci(&mut a, SUIT, 1);
-    ci(&mut a, GENERAL, 1);
-    ci(&mut a, MOON, 2 * N);
-    ci(&mut a, PROT, 2 * N);
-    must(gm::line(&mut a, "/gg 200000000"));
+    ci(a, SUIT, 1);
+    ci(a, GENERAL, 1);
+    ci(a, MOON, 2 * n);
+    ci(a, PROT, 2 * n);
+    must(gm::line(a, "/gg 200000000"));
     let l = lua();
     for (name, from, p, other) in [
         (SUIT, 1, l.suit[1], l.weapon[1]),
         (GENERAL, 0, l.weapon[0], l.suit[0]),
     ] {
         assert!((p - other).abs() >= 2_000, "setup: the tables differ");
-        let w = obj(&a, name);
+        let w = obj(a, name);
         let sockets = |a: &mut Actor<'_>| {
             let e = elem(a, name).expect("a protected failure keeps the item");
             e.piercing.unwrap_or_default().card_item_ids.len()
         };
-        must(gm::line(&mut a, &format!("/pier {w} {from}")));
-        assert_eq!(sockets(&mut a), from, "/pier {name}");
+        must(gm::line(a, &format!("/pier {w} {from}")));
+        assert_eq!(sockets(a), from, "/pier {name}");
         let mut wins = 0_u32;
-        for i in 0..N {
-            let (moon, prot) = (obj(&a, MOON), obj(&a, PROT));
-            let r = must(upgrade::piercing_size(&mut a, w, moon, Some(prot)));
-            if has_text(&a, &r, "TID_MMI_PIERCINGSUCCESS") {
+        for i in 0..n {
+            let (moon, prot) = (obj(a, MOON), obj(a, PROT));
+            let r = must(upgrade::piercing_size(a, w, moon, Some(prot)));
+            if has_text(a, &r, "TID_MMI_PIERCINGSUCCESS") {
                 wins += 1;
-                assert_eq!(sockets(&mut a), from + 1, "{name} attempt {i}");
-                must(gm::line(&mut a, &format!("/pier {w} {from}")));
+                assert_eq!(sockets(a), from + 1, "{name} attempt {i}");
+                must(gm::line(a, &format!("/pier {w} {from}")));
             } else {
-                assert!(has_text(&a, &r, "TID_MMI_PIERCINGFAIL"), "{}", r.to_json());
+                assert!(has_text(a, &r, "TID_MMI_PIERCINGFAIL"), "{}", r.to_json());
             }
         }
-        assert_eq!(sockets(&mut a), from, "{name}: a failure adds no socket");
+        assert_eq!(sockets(a), from, "{name}: a failure adds no socket");
         let chance = f64::from(p + 1) / 10_000.0;
-        let got = f64::from(wins) / f64::from(N);
-        let sd = (chance * (1.0 - chance) / f64::from(N)).sqrt();
+        let got = f64::from(wins) / f64::from(n);
+        let sd = (chance * (1.0 - chance) / f64::from(n)).sqrt();
         eprintln!("{name} from {from}: {got:.4}, retail {chance:.4} (sd {sd:.4})");
         assert!(
             (got - chance).abs() < 4.5 * sd,
-            "{name}: {wins} of {N} = {got:.4}, retail {chance:.4}"
+            "{name}: {wins} of {n} = {got:.4}, retail {chance:.4}"
         );
     }
-    assert_eq!((count(&a, MOON), count(&a, PROT)), (0, 0), "all used");
+    assert_eq!((count(a, MOON), count(a, PROT)), (0, 0), "all used");
 }
 
 /// Outcomes without chance for [`start_certain`], `(file, retail's text, ours)`: the ultimate refine always fails at +0 and

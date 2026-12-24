@@ -50,6 +50,7 @@ use flyff_rules::item::piercing::{
     PIERCING_REMOVE_COST, PIERCING_SIZE_COST, PIERCING_SIZE_DENOM, cards_apply, first_empty,
     is_pierce_able, last_filled, size_prob, size_roll_fails,
 };
+use flyff_rules::item::refine::UpgradeTables; // ours: B186
 use serde_json::{Value, json};
 
 /// What a piercing request did (for the callers and the tests).
@@ -227,17 +228,10 @@ pub fn piercing_size(
     let size = target.piercing.cards.len();
     let before = target.clone();
     let stone_item = stone.item_id;
-    let suit_prob = data
-        .lua
-        .item_upgrade
-        .as_ref()
-        .map_or(&[][..], |c| c.suit_prob.as_slice());
-    let weapon_prob = data
-        .lua
-        .item_upgrade
-        .as_ref()
-        .map_or(&[][..], |c| c.weapon_prob.as_slice());
-    let prob = size_prob(prop, size, suit_prob, weapon_prob);
+    // ours: the odds with the built-in ones for a missing table, as in the other upgrades (B186)
+    let lua = data.lua.item_upgrade.as_ref();
+    let t = UpgradeTables::from_data(lua, &data.accessory, &data.collecting);
+    let prob = size_prob(prop, size, &t.piercing_suit, &t.piercing_weapon);
     if crate::item::gold::core::gold(m) < i64::from(PIERCING_SIZE_COST) {
         fx.text(TID_GAME_LACKMONEY);
         return Outcome::Refused;

@@ -3,9 +3,10 @@
 //! handlers use (`flyff_rules::item::{refine, smelt}`).
 //!
 //! The probability tables of the server (`ItemUpgrade.lua`, `s.txt`) are not part of the client bundles (Plan/19
-//! OQ8); [`upgrade_odds`](RulesCore::upgrade_odds) answers from the shipped tables of this data set
-//! (`UpgradeTables::default`), which equal the loaded ones (`res_the_loaded_odds_tables_equal_the_shipped_
-//! constants` in `flyff-game`). The Rust core has no `JsValue` and is tested natively (`tests/rules_upgrades_a.rs`);
+//! OQ8); [`upgrade_odds`](RulesCore::upgrade_odds) answers from the built-in tables
+//! (`UpgradeTables::default`). ours: they equal retail V15's files (`the_built_in_odds_are_retails` in
+//! `ours-actor/tests/upgrade_full.rs`, B186).
+//! The Rust core has no `JsValue` and is tested natively (`tests/rules_upgrades_a.rs`);
 //! the `#[wasm_bindgen]` block at the end only converts.
 //!
 //! | export | answer |
