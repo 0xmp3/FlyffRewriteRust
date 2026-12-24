@@ -25,11 +25,6 @@
 //! counts as being there, and there it comes in, wherever it left the world. Without a ground that has room it stays away until
 //! one has. A bot that has outgrown its ground, by hunting or by its time away, gets another one before it logs in. At every
 //! login ([`Arrival`]) it is told its EXP ceiling first, and then gets the EXP for its time away. Only then it has a brain.
-//!
-//! **A start that nobody can have** (`Cell::waits`). The server gives no first job a level above 60. A new bot whose start asked
-//! for that would log in, fail and come back for ever. None is dealt since [`Start::of`] gives the second job from level 60 on;
-//! should one come up all the same, it stays away and takes no place on a hunting ground. It stays a bot that has never been in
-//! the game, and is dealt anew at every start of the server.
 
 pub mod config;
 pub mod gate;
@@ -361,13 +356,6 @@ impl Cell {
             given: false,
             out: None,
         }
-    }
-
-    /// It is new, and the server would not give it the start it was dealt: that job never has such a level. A safety net:
-    /// [`Start::of`] deals no such start.
-    fn waits(&self) -> bool {
-        let start = &self.bot.start;
-        self.bot.new && start.level > job_top(start.job)
     }
 
     /// Where the bot is by the time it logs in at tick `now`, and the EXP it gets for the time until then.
@@ -835,8 +823,7 @@ struct Lives {
 }
 
 impl Lives {
-    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them. One that
-    /// waits ([`Cell::waits`]) gets none: it would take the place of a bot that can play.
+    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them.
     fn deal(shared: Arc<Shared>, roster: &mut Roster, crew: &Crew, now: u64) -> Self {
         let mut lives = Self {
             homes: Homes::new(crew.cells.len()),
@@ -845,9 +832,6 @@ impl Lives {
         };
         for (slot, cell) in crew.cells.iter().enumerate() {
             let cell = cell.lock();
-            if cell.waits() {
-                continue;
-            }
             let home = roster.home(cell.bot.identity.index);
             if let Some(spot) = home.and_then(|h| h.ground) {
                 lives.homes.restore(&lives.shared.grounds, slot, spot);
@@ -856,9 +840,6 @@ impl Lives {
         let mut homeless = 0;
         for (slot, cell) in crew.cells.iter().enumerate() {
             let mut cell = cell.lock();
-            if cell.waits() {
-                continue;
-            }
             lives.settle(slot, &mut cell, roster, now);
             homeless += u32::from(cell.homeless);
         }
@@ -1296,13 +1277,6 @@ impl Director {
     /// was down does not count.
     fn begin(&self, roster: &mut Roster, crew: &Crew) {
         let now = self.now();
-        let waiting = crew.cells.iter().filter(|c| c.lock().waits()).count();
-        if waiting > 0 {
-            tracing::warn!(
-                target: TARGET,
-                "{waiting} playerbots stay away: they were dealt a start level above that of their job"
-            );
-        }
         for cell in &crew.cells {
             let mut cell = cell.lock();
             let bot = &cell.bot;
@@ -1362,7 +1336,6 @@ impl Director {
             let place = seen.map_or(cell.bot.place, |s| s.place);
             wishes.push(Wish {
                 open: !cell.homeless
-                    && !cell.waits()
                     && desk.gate.look(rules, place, players, now)
                     // one that waits after a failed login takes nobody's place meanwhile
                     && (rules.most == 0 || cell.player.is_some() || now >= desk.not_before),
@@ -1578,7 +1551,7 @@ mod tests {
     use super::*;
     use crate::types::{Finish, Gauge, Stats};
     use flyff_common::ObjId;
-    use flyff_common::defs::job::{JOB_ASSIST, JOB_RINGMASTER};
+    use flyff_common::defs::job::JOB_ASSIST;
 
     #[test]
     fn a_bot_that_keeps_failing_tries_less_and_less_often() {
@@ -1974,26 +1947,6 @@ mod tests {
             ceiling: Some(level + 3),
             ..Cell::new(bot)
         }
-    }
-
-    /// The server's `/lv` gives a first job no level above 60, without a word.
-    #[test]
-    fn a_new_bot_whose_job_cannot_have_its_level_stays_away() {
-        let new = |level, job| {
-            let mut cell = unseen(level, job);
-            cell.bot.new = true;
-            (cell.bot.start.level, cell.bot.start.job) = (level, job);
-            cell
-        };
-        assert!(!new(60, JOB_ASSIST).waits());
-        assert!(new(61, JOB_ASSIST).waits());
-        // with a second job it may come
-        assert!(!new(61, JOB_RINGMASTER).waits());
-        assert!(!new(120, JOB_RINGMASTER).waits());
-        // whoever has played is where it is, whatever would be dealt today
-        let mut old = new(61, JOB_ASSIST);
-        old.bot.new = false;
-        assert!(!old.waits());
     }
 
     #[test]

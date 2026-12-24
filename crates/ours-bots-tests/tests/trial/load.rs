@@ -54,7 +54,7 @@ use flyff_sim::types::{OBJMSG_ATK1, OBJSTA_STAND};
 use ours_actor::EventLog;
 use ours_actor::systems::{gm, items};
 use ours_bots::roster::bands::Homes;
-use ours_bots::roster::classes::{FIRST_JOB_LEVEL, job_name};
+use ours_bots::roster::classes::{FIRST_JOB_LEVEL, SECOND_JOB_LEVEL, job_name};
 use ours_bots::roster::levels::{Start, level_within};
 use ours_bots::roster::names;
 use ours_bots::types::BotIndex;
@@ -257,7 +257,8 @@ impl<'h> Players<'h> {
             ..Self::default()
         };
         for (i, home) in (0..).zip(homes) {
-            let level = level_of(i);
+            // (59 at most: a Blade's second weapon would need the first sword to come off)
+            let level = level_of(i).min(SECOND_JOB_LEVEL - 1);
             let start = Start::of(&data, BotIndex(i), Class::Blade, 0, level);
             let mut a = Actor::spawn(s, &format!("Load{i:03}")).unwrap_or_else(|e| panic!("{e}"));
             let line = |a: &mut Actor<'_>, l: &str| {
