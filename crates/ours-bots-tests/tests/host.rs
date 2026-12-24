@@ -42,7 +42,7 @@ use ours_bots::host::status::Status;
 use ours_bots::host::{BOTS_A_THREAD, BotHost, Brains, NewBrain, Stand};
 use ours_bots::roster::bands::Home;
 use ours_bots::roster::classes::{first_job, job_name, second_job, weapon};
-use ours_bots::roster::levels::{Start, start_level};
+use ours_bots::roster::levels::{Start, level_between, start_level};
 use ours_bots::roster::{Bot, Roster, Wanted, store};
 use ours_bots::types::{
     Action, Actions, BotIndex, Brain, Class, End, Finery, Gauge, Monster, Place, Shares, View,
@@ -207,11 +207,21 @@ fn has_its_start(s: &TestServer, index: u32, character: CharacterId) {
 
 /// The start of a bot that is online, at `level`.
 fn start_of(s: &TestServer, index: u32, character: CharacterId, level: u32) -> Start {
+    start_with(s, index, character, level, &Finery::default())
+}
+
+fn start_with(
+    s: &TestServer,
+    index: u32,
+    character: CharacterId,
+    level: u32,
+    finery: &Finery,
+) -> Start {
     let sex = u8::from(sheet_is_female(s, character));
     let known = file(s.home());
     let class = known.iter().find(|k| k.character == character).unwrap();
     let (data, index) = (s.data(), BotIndex(index));
-    let set = kit(&data, index, class.class, sex, level, &Finery::default());
+    let set = kit(&data, index, class.class, sex, level, finery);
     Start::of(&data, index, class.class, sex, level).finished(set)
 }
 
@@ -793,6 +803,123 @@ fn each_class_starts_with_its_second_job_and_lives_at_its_level() {
         }
     }
     stopped(&s, host);
+}
+
+/// A bot for each level from 70 to 120, as they are dealt: all classes, men and women. Each gets its whole start through the host,
+/// is saved with it and lives at home; after another login it has the same things. What the start is, the finished set or (while
+/// there is none) the shops' gear, does not matter here.
+fn all_from_70_to_120_get_their_start_once(finery: Finery) {
+    const BOTS: usize = 51;
+    // no monsters: they would kill who stands about
+    let quiet = |o: TestServerOptions| o.with("events.respawn", toml::Value::from(0));
+    let Some(s) = start_as("", quiet) else {
+        return;
+    };
+    let mut shares = Shares::default();
+    for c in Class::ALL {
+        shares.set(c, 1);
+    }
+    let config = Config {
+        on: true,
+        count: BOTS as u32,
+        active_radius: 0.0,
+        level_lowest: 70,
+        level_spread: 120,
+        shares,
+        finery,
+        ..Config::default()
+    };
+    let begin = || {
+        let collision = s.handle().derived().collision.clone();
+        let hunters = Hunters::make(s.data(), collision, None, SpawnRates::default()).unwrap();
+        let brains = Brains {
+            new: Arc::new(|_| Box::new(Stand)),
+            ..hunters.brains()
+        };
+        let parts = Parts::of(&s, s.handle().derived().bounds.clone());
+        let limits = NameLimits::default();
+        BotHost::start(parts, limits, s.home(), &config, brains, Box::new(|| {})).unwrap()
+    };
+    let host = begin();
+    // from the first tick in the world to the start that is saved and written down
+    let mut since = BTreeMap::new();
+    let mut took = BTreeMap::new();
+    until(&s, LONG, "all have their start", || {
+        for e in online(&s) {
+            since.entry(e.character_id).or_insert(Host::now(&s));
+        }
+        for k in file(s.home()).iter().filter(|k| !k.new) {
+            let from = since.get(&k.character).copied().unwrap_or_default();
+            took.entry(k.character)
+                .or_insert(Host::now(&s).saturating_sub(from));
+        }
+        took.len() == BOTS
+    });
+    let ticks: Vec<u64> = took.values().copied().collect();
+    eprintln!(
+        "a start took {} to {} ticks, {} on average",
+        ticks.iter().min().unwrap(),
+        ticks.iter().max().unwrap(),
+        ticks.iter().sum::<u64>() / ticks.len() as u64
+    );
+    let ids = all_in(&s, BOTS);
+    let levels: Vec<u32> = (0..BOTS as u32)
+        .map(|i| level_between(BotIndex(i), 70, 120))
+        .collect();
+    let everything = |id: CharacterId| -> Vec<(u32, i32, i32)> {
+        let own = [ContainerLoc::Equipment, ContainerLoc::Inventory].map(|c| items(&s, id, c));
+        let all = own.iter().flat_map(|c| &c.items);
+        let mut all: Vec<_> = all.map(|i| (i.item_id, i.num, i.ability_option)).collect();
+        all.sort_unstable();
+        all
+    };
+    let check = |when: &str| {
+        let store = store::Store::open(s.home());
+        for (i, id) in (0..).zip(&ids) {
+            let level = levels[i as usize];
+            let start = start_with(&s, i, *id, level, &finery);
+            has_start(&s, i, *id, &start);
+            let ground = store.get(BotIndex(i)).unwrap().home.unwrap().ground;
+            let ground = ground.expect("a home");
+            let e = online(&s).into_iter().find(|e| e.character_id == *id);
+            let at = e.unwrap().pos;
+            let far = (at[0] - ground.entry.x).hypot(at[2] - ground.entry.z);
+            assert!(far < 120.0, "{when}: bot {i} is {far} m from home");
+        }
+    };
+    check("after the start");
+    let before: Vec<_> = ids.iter().map(|id| everything(*id)).collect();
+    let mut kinds = HashSet::new();
+    for (id, k) in ids.iter().zip(file(s.home())) {
+        kinds.insert((k.class, sheet_is_female(&s, *id)));
+    }
+    assert_eq!(kinds.len(), 18, "every class, men and women");
+    // out and in again
+    stopped(&s, host);
+    let host = begin();
+    assert_eq!(all_in(&s, BOTS), ids);
+    steps(&s, 100);
+    check("after another login");
+    let after: Vec<_> = ids.iter().map(|id| everything(*id)).collect();
+    assert_eq!(after, before);
+    stopped(&s, host);
+}
+
+/// (Whoever is of level 120 has everything as high as it goes.)
+#[test]
+fn all_from_70_to_120_get_their_start_once_upgraded() {
+    all_from_70_to_120_get_their_start_once(Finery {
+        maxed: 100,
+        ..Finery::default()
+    });
+}
+
+#[test]
+fn all_from_70_to_120_get_their_start_once_without_upgrades() {
+    all_from_70_to_120_get_their_start_once(Finery {
+        upgrades: false,
+        ..Finery::default()
+    });
 }
 
 /// The server's own sheet of a bot that is online. Takes a tick.

@@ -657,10 +657,10 @@ enum Want {
     Penya,
     /// To have nothing in its right hand that is not of its start: this item (by its place in the bag) comes off.
     Bare(u32),
-    /// To have so many of this item. The last number: how many equal pieces of the start come before it (a Blade's second
-    /// weapon has one), so that each is waited for by itself.
-    Item(u32, u32, usize),
-    /// To wear it, with as many equal ones before it.
+    /// To have so many of this item.
+    Item(u32, u32),
+    /// To wear it. The second number: how many equal pieces of the start come before it (a Blade's second weapon has one). Both may
+    /// be in the bag already, and each is waited for by itself.
     Worn(u32, usize),
     /// To have this piece of its set, by its place in [`Start::kit`].
     Piece(usize),
@@ -709,7 +709,7 @@ impl Gift {
             let before = start.gear.iter().take(i).filter(equal).count();
             let held = me.bag.iter().filter(|b| b.item == p.item);
             if held.clone().count() <= before {
-                Some(Want::Item(p.item, p.count, before))
+                Some(Want::Item(p.item, p.count))
             } else if p.worn && held.filter(|b| b.worn).count() <= before {
                 Some(Want::Worn(p.item, before))
             } else {
@@ -771,7 +771,7 @@ impl Gift {
             // only what is missing: a new character may have some
             Want::Penya => Next::Line(format!("/gg {}", start.penya - me.gold)),
             Want::Bare(storage_id) => Next::Do(Action::TakeOff { storage_id }),
-            Want::Item(item, count, _) => Next::Line(format!("/ci {item} {count}")),
+            Want::Item(item, count) => Next::Line(format!("/ci {item} {count}")),
             Want::Worn(item, _) => match me.bag.iter().find(|b| b.item == item && !b.worn) {
                 Some(b) => Next::Do(Action::UseItem {
                     storage_id: b.storage_id,
@@ -1762,9 +1762,11 @@ mod tests {
         }
         let both = me(6, &[(21, true), (21, true)]);
         assert!(gift.may_pack(&start, &both));
-        // cut short with both in the bag: none is given again
-        let next = |bag| Gift::default().next(&start, HOME, &me(6, bag), 5);
-        assert_eq!(next(&[(21, false), (21, false)]), wear(40));
+        // cut short with both in the bag: none is given again, and they are put on one right after the other
+        let mut gift = Gift::default();
+        let mut next = |now, bag| gift.next(&start, HOME, &me(6, bag), now);
+        assert_eq!(next(5, &[(21, false), (21, false)]), wear(40));
+        assert_eq!(next(6, &[(21, true), (21, false)]), wear(41));
         // supplies that have joined one stack are not waited for
         let start = Start {
             gear: vec![piece(23, 9, false), piece(23, 9, false)],
