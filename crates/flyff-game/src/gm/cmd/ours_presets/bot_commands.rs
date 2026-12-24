@@ -1,7 +1,7 @@
 //! ours: the commands the server runs for a playerbot (#176), on the character the line runs as:
 //!
-//! * `/npcjob <job>`: the first job change as the job NPC's script does it (`ChangeJob`, then `InitStat`), with the skill
-//!   points of the job quest that it skips;
+//! * `/npcjob <job>`: the first or second job change as the job NPC's script does it (`ChangeJob`, and for a first job
+//!   `InitStat`), with the skill points of the job quest that it skips;
 //! * `/expceiling <level | off>`: the EXP ceiling (`stats/ours_ceiling.rs`), gone at the next login;
 //! * `/giveexp <amount>`: EXP for time spent logged out, with level-ups, without the EXP rates.
 //!
@@ -16,8 +16,8 @@ use crate::stats::ours_ceiling::MAX_CEILING;
 use crate::stats::progression::{ExpGrant, add_skill_points, emit_experience, grant_experience};
 use crate::stats::{Out, jobs, points};
 use flyff_common::gm::Authority;
-use flyff_rules::consts::MAX_JOB_LEVEL;
-use flyff_rules::jobs::{fast_job_targets, sp_init_for};
+use flyff_rules::consts::{MAX_EXP_LEVEL, MAX_JOB_LEVEL};
+use flyff_rules::jobs::{fast_job_targets, is_base, sp_init_for};
 use flyff_rules::progression::RESTAT_BASE;
 
 /// The most EXP one line gives: far above any EXP bar, and far from an overflow when it is added to one.
@@ -50,7 +50,7 @@ const fn row(
 pub const NPC_JOB: CommandSpec = row(
     "npcjob",
     "<job>",
-    "ours: change a Vagrant of level 15 to a first job as the job NPC does: stats back to 15, the job quest's skill points given",
+    "ours: change to a first job at level 15 (stats back to 15) or a second job at 60 (stats stay) as the job NPC does, the job quest's skill points given",
     npc_job,
 );
 
@@ -108,12 +108,14 @@ fn living(cx: &CmdCtx<'_, '_>) -> Result<PlayerRef, CmdError> {
     Ok(who)
 }
 
-/// `/npcjob <job>`: `ChangeJob(job); InitStat();` of the first-job scripts (`mafl_hyuit_8`), so (level - 1) * 2 stat
-/// points. The later changes have other steps (no `InitStat` for the second job) and are refused here.
+/// `/npcjob <job>`: the scripts of the job NPCs. A first job (`mafl_hyuit_8`) is `ChangeJob(job); InitStat();`, so
+/// (level - 1) * 2 stat points; a second job (`mada_boneper_8`) is `ChangeJob(job);` alone: stats and points stay. Master
+/// and hero have other steps and are refused here.
 ///
-/// The quest before it pays skill points (`QUEST_VOC*_TRN3`, `SetEndRewardSkillPoint`: Mercenary 40, Acrobat 50, Assist
-/// 60, Magician 90), so they are given here too, as what `InitLevel` counts for the job. Who did the quest gets them
-/// twice. Its items are not given.
+/// The quest before it pays skill points (`SetEndRewardSkillPoint` of `QUEST_VOC*_TRN3`: Mercenary 40, Acrobat 50, Assist
+/// 60, Magician 90; of the `QUEST_HERO*` chains: Knight and Blade 80, Jester, Ranger and Ringmaster 100, Billposter 120,
+/// Psykeeper 90, Elementor 300), so they are given here too, as what `InitLevel` counts for the job. Who did the quest
+/// gets them twice. Its items are not given.
 fn npc_job(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     let name = only(args)?;
     let job = crate::gm::lookup::job(cx.ctx.data, &name)
@@ -126,14 +128,20 @@ fn npc_job(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
         .player(who)
         .map(|m| (m.mv.level, m.mv.job))
         .ok_or(CmdError::NeedsSelf)?;
-    if !fast_job_targets(&core.rules, MAX_JOB_LEVEL, now).contains(&job) {
+    let first = is_base(&core.rules, now);
+    let needs = if first {
+        MAX_JOB_LEVEL
+    } else {
+        MAX_JOB_LEVEL + MAX_EXP_LEVEL
+    };
+    if !fast_job_targets(&core.rules, needs, now).contains(&job) {
         return Err(CmdError::Refused(format!(
-            "{name} is not a first job of job {now}"
+            "{name} is not a first or second job for job {now}"
         )));
     }
-    if level < MAX_JOB_LEVEL {
+    if level < needs {
         return Err(CmdError::Refused(format!(
-            "level {level}, the job change needs {MAX_JOB_LEVEL}"
+            "level {level}, the job change needs {needs}"
         )));
     }
     let mut out = Out::new();
@@ -146,20 +154,22 @@ fn npc_job(cx: &mut CmdCtx<'_, '_>, args: &mut CmdArgs<'_>) -> CmdResult {
     if !jobs::change_job(cx.svc, cx.ctx, who, job as i32) {
         return Err(CmdError::Internal(format!("job {job} was rejected")));
     }
-    // `InitStat` (`npc/helpers.rs`), told with `SetState`: there is no dialog window to tell it
-    let mut out = Out::new();
-    if let Some(m) = cx.ctx.worlds.player_mut(who.0) {
-        m.mv.base.str = RESTAT_BASE;
-        m.mv.base.sta = RESTAT_BASE;
-        m.mv.base.dex = RESTAT_BASE;
-        m.mv.base.int = RESTAT_BASE;
-        if let Some(p) = m.player_mut() {
-            p.progression.stat_points = (level - 1) * 2;
+    if first {
+        // `InitStat` (`npc/helpers.rs`), told with `SetState`: there is no dialog window to tell it
+        let mut out = Out::new();
+        if let Some(m) = cx.ctx.worlds.player_mut(who.0) {
+            m.mv.base.str = RESTAT_BASE;
+            m.mv.base.sta = RESTAT_BASE;
+            m.mv.base.dex = RESTAT_BASE;
+            m.mv.base.int = RESTAT_BASE;
+            if let Some(p) = m.player_mut() {
+                p.progression.stat_points = (level - 1) * 2;
+            }
+            points::stats_changed(m, &core);
+            points::emit_state(m, &mut out);
         }
-        points::stats_changed(m, &core);
-        points::emit_state(m, &mut out);
+        out.flush(cx.ctx, who.0);
     }
-    out.flush(cx.ctx, who.0);
     cx.out.text(format!("job {now} -> {job}"));
     Ok(CmdDone::default())
 }
