@@ -1096,8 +1096,7 @@ pub struct Skills {
     at: Option<u64>,
     /// With this level, job and points there was nothing to raise.
     nothing: Option<(u32, u32, u32)>,
-    /// The server did not raise one: it waits with nothing for that any more.
-    failed: bool,
+    first: super::points::First,
 }
 
 impl Skills {
@@ -1107,13 +1106,12 @@ impl Skills {
         let failed = |e: &crate::types::Ended| raise(&e.action) && e.end != End::Done;
         if view.ended.iter().any(failed) {
             self.at = Some(now + AGAIN);
-            self.failed = true;
         }
         let state = (me.level, me.job, me.skill_points);
+        let first = self.first.waits(me.skill_points, now);
         if me.skill_points == 0 || self.nothing == Some(state) {
             return None;
         }
-        let first = me.skill_points >= super::points::MANY && !self.failed;
         let wait = || first.then(Actions::none);
         if view.pending.iter().any(raise) {
             return wait();

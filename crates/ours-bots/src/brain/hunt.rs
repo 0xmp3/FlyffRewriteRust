@@ -248,7 +248,8 @@ impl Way {
         self.aside(view, mind, next)
     }
 
-    /// A few steps to one side of the way to `next`.
+    /// A few steps to one side of the way to `next`: where the way is open or, if need be, where the map says it is not, but never into
+    /// a portal. Then it stays where it is, and looks again from there.
     fn aside(&mut self, view: &View, mind: &mut Mind, next: Place) -> WayStep {
         let me = view.me.place;
         let ahead = (next.z - me.z).atan2(next.x - me.x);
@@ -263,10 +264,17 @@ impl Way {
         for _ in 0..4 {
             let (sin, cos) = (ahead + side * (1.6 + mind.dice.unit() * 0.8)).sin_cos();
             let far = low + mind.dice.unit() * (high - low);
-            to.x = me.x + cos * far;
-            to.z = me.z + sin * far;
-            if mind.shared.clear(view, to) {
+            let spot = Place {
+                x: me.x + cos * far,
+                z: me.z + sin * far,
+                ..me
+            };
+            if mind.shared.clear(view, spot) {
+                to = spot;
                 break;
+            }
+            if !mind.shared.is_portal_between(view, spot) {
+                to = spot;
             }
         }
         let walk = Action::Walk { x: to.x, z: to.z };

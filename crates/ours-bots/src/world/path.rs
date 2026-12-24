@@ -77,6 +77,8 @@ const ASKED: u32 = 24;
 const WIDE: f32 = 0.8;
 /// The same for a second try, when there is no way with [`WIDE`]: a walker pressed against a wall, a goal beside one.
 const SLIM: f32 = 0.3;
+/// Who walks without a route keeps this far from portals, metres.
+const OFF_PORTALS: f32 = 1.5;
 /// The longest leg of a route that is not one straight line, metres.
 const MAX_LEG: f32 = 60.0;
 /// The search gives up after looking at this many cells.
@@ -682,9 +684,10 @@ impl Search {
         self.line(self.a, self.b)
     }
 
-    /// Whether the straight line leads into a portal.
+    /// Whether the straight line leads into a portal, or near enough to one that a walker may end up in it.
     pub fn meets_portal(&self) -> bool {
-        self.map.meets_portal(self.a, self.b.x, self.b.z, WIDE)
+        self.map
+            .meets_portal(self.a, self.b.x, self.b.z, OFF_PORTALS)
     }
 
     /// Looks at up to `cells` more cells, fewer among many objects ([`ASKED`]). 100 take about 2 ms, but the call that finds the

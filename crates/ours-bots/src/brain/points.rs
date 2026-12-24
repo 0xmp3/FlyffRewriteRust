@@ -13,7 +13,9 @@ const CLICK: (u64, u64) = (10, 40);
 const AGAIN: u64 = 5 * SECOND;
 /// With so many points or more, stat or skill points, it starts no fight before they are spent: a bot that has just had its start,
 /// or its job change, would fight like a beginner (#185). A new level brings fewer.
-pub(super) const MANY: u32 = 10;
+const MANY: u32 = 10;
+/// But it waits no longer than this for that, whatever comes of it.
+const PATIENCE: u64 = 10 * SECOND;
 /// What every character starts with in each stat.
 const START: u32 = 15;
 
@@ -22,8 +24,25 @@ pub struct Points {
     personality: Personality,
     /// It spends some at this tick.
     at: Option<u64>,
-    /// The server did not take some: it waits with nothing for them any more.
-    failed: bool,
+    first: First,
+}
+
+/// Many points come before the first fight.
+#[derive(Default)]
+pub(super) struct First {
+    /// It waits until this tick at the latest.
+    until: Option<u64>,
+}
+
+impl First {
+    /// Whether everything else waits now, with so many `points` unspent.
+    pub fn waits(&mut self, points: u32, now: u64) -> bool {
+        if points < MANY {
+            self.until = None;
+            return false;
+        }
+        now < *self.until.get_or_insert(now + PATIENCE)
+    }
 }
 
 /// The share of each stat (STR, STA, DEX, INT) in all points.
@@ -56,7 +75,7 @@ impl Points {
         Self {
             personality,
             at: None,
-            failed: false,
+            first: First::default(),
         }
     }
 }
@@ -107,15 +126,14 @@ impl Behaviour for Points {
                     mind.tally.points += s.str + s.sta + s.dex + s.int;
                 } else {
                     self.at = Some(now + AGAIN);
-                    self.failed = true;
                 }
             }
         }
         let pending = |a: &Action| matches!(a, Action::SpendPoints(_));
+        let first = self.first.waits(view.me.stat_points, now);
         if view.me.stat_points == 0 {
             return None;
         }
-        let first = view.me.stat_points >= MANY && !self.failed;
         let wait = || first.then(Actions::none);
         if view.pending.iter().any(pending) {
             return wait();
@@ -153,8 +171,8 @@ mod tests {
         share(build(p, class, &me), now, n)
     }
 
-    /// It does not go hunting with the points of a whole start in its hand, but for those of one level it does not stop. And after a
-    /// refusal it waits for nothing.
+    /// It does not go hunting with the points of a whole start in its hand, but for those of one level it does not stop. And it does
+    /// not stand there for ever when nothing comes of them.
     #[test]
     fn many_points_are_spent_before_the_first_fight() {
         let shared = Arc::new(crate::brain::tests::shared());
@@ -179,12 +197,16 @@ mod tests {
         v.pending = vec![*action];
         assert_eq!(points.step(&v, &mut bot.mind), wait);
         v.pending.clear();
-        let (action, end) = (*action, End::Refused);
-        v.ended = vec![crate::types::Ended { action, end }];
-        assert_eq!(points.step(&v, &mut bot.mind), None, "for ever");
+        v.tick = 100 + PATIENCE - 1;
+        assert!(points.step(&v, &mut bot.mind).is_some(), "too soon");
+        // (now and then it tries again meanwhile)
+        let goes_on = |_| {
+            v.tick += 1;
+            points.step(&v, &mut bot.mind).is_none()
+        };
+        assert!((0..CLICK.0).all(goes_on), "for ever");
 
         let mut skills = super::super::skills::Skills::default();
-        v.ended.clear();
         v.me.skill_points = MANY - 1;
         assert_eq!(skills.step(&v, &mut bot.mind), None);
         v.me.skill_points = MANY;
