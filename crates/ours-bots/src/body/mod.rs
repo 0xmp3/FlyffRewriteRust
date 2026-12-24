@@ -19,7 +19,7 @@ pub mod view;
 
 pub use view::cast_of;
 
-pub use join::{Out, Stage};
+pub use join::{Out, Stage, is_bot_session};
 
 use crate::types::{Actions, Ended, View};
 use act::{Hands, Link};

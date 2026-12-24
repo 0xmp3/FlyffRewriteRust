@@ -6,9 +6,10 @@ use crate::runtime::ServerHandle;
 use crate::shutdown::ShutdownTrigger;
 use flyff_common::WorldId;
 use flyff_common::defs::define::OT_MOVER;
+use flyff_game::NetEvent;
 use flyff_rules::names::NameLimits;
 use ours_actor::LiveHost;
-use ours_bots::body::Parts;
+use ours_bots::body::{Parts, is_bot_session};
 use ours_bots::host::config::Config;
 use ours_bots::host::run::Hunters;
 use ours_bots::host::{BotHost, Brains, NewBrain, TARGET};
@@ -19,6 +20,19 @@ use ours_bots::world::shops::Placed;
 /// The playerbots of this server, or `None`: switched off, and then nothing was started or written.
 pub fn start(server: &ServerHandle) -> Option<BotHost> {
     start_from(server, |server| hunters(server).map(Hunters::brains))
+}
+
+/// A bot's own event, which the lobby must not get. A bot comes in without a login, so the lobby has nothing about it to
+/// update and took each leave for an error. On an account that a player has logged in to meanwhile it would even take the
+/// bot's leave for the player's. The bot itself sees by its sink that a join was refused, and waits for its last save.
+///
+/// Asked by `gateway/router.rs` (marked `ours:`).
+pub fn is_bots(ev: &NetEvent) -> bool {
+    match ev {
+        NetEvent::JoinFailed { session, .. } | NetEvent::Left { session, .. } => {
+            is_bot_session(*session)
+        }
+    }
 }
 
 /// The brains of the bots: hunters that know this server's monsters, maps and shops.
@@ -126,5 +140,108 @@ pub fn start_from(
             tracing::warn!(target: TARGET, "playerbots not started: {e}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::gateway::{
+        GatewaySession, HelloOutcome, LobbyOutcome, LobbyPort, run_net_event_router,
+    };
+    use crate::lobby::online::{LobbyClock, OnlineRegistry};
+    use flyff_common::rt::LostCause;
+    use flyff_common::{AccountId, CharacterId, SaveGen, SessionId};
+    use flyff_game::input::{AfterLeave, JoinFailReason};
+    use flyff_proto::pb;
+    use parking_lot::Mutex;
+    use std::sync::Arc;
+
+    /// The real registry behind the router, without the rest of the lobby.
+    struct Registry(OnlineRegistry);
+
+    #[async_trait::async_trait]
+    impl LobbyPort for Registry {
+        async fn hello(&self, _: &mut GatewaySession, _: pb::Hello) -> HelloOutcome {
+            unreachable!("no sockets here")
+        }
+        async fn char_select(
+            &self,
+            _: &mut GatewaySession,
+            _: pb::client_envelope::Msg,
+        ) -> LobbyOutcome {
+            unreachable!("no sockets here")
+        }
+        fn on_net_event(&self, ev: NetEvent) {
+            self.0.on_net_event(&ev);
+        }
+        fn on_session_end(&self, _: &GatewaySession, _: LostCause) {}
+    }
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What the server logs when both events of `session` go through the router.
+    fn logged(session: u64) -> String {
+        let session = SessionId(session);
+        let (tx, rx) = flume::unbounded();
+        tx.send(NetEvent::JoinFailed {
+            session,
+            reason: JoinFailReason::AlreadyOnline,
+        })
+        .unwrap();
+        tx.send(NetEvent::Left {
+            session,
+            account: AccountId(49),
+            character: CharacterId(48),
+            final_gen: SaveGen(462),
+            next: AfterLeave::Close,
+        })
+        .unwrap();
+        drop(tx);
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish();
+        let lobby = Arc::new(Registry(OnlineRegistry::new(LobbyClock::manual(0), 60)));
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        tracing::subscriber::with_default(subscriber, || {
+            rt.block_on(run_net_event_router(rx, lobby));
+        });
+        let bytes = log.0.lock().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// Without the line in the router both bot events reach the lobby, which has no entry for the bot.
+    #[test]
+    fn a_bots_events_do_not_reach_the_lobby() {
+        assert_eq!(logged(u64::MAX / 4 - 52), "");
+    }
+
+    /// For anybody else a leave without an entry stays an error: there it means a bug.
+    #[test]
+    fn a_players_leave_without_an_entry_is_still_an_error() {
+        let log = logged(7);
+        let error = |l: &&str| {
+            l.contains("ERROR") && l.contains("NetEvent::Left for an account without a registry")
+        };
+        assert_eq!(log.lines().filter(error).count(), 1, "{log}");
+        assert!(log.contains("JoinFailed for an unknown session"), "{log}");
     }
 }
