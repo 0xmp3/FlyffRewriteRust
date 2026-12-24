@@ -199,6 +199,13 @@ fn the_first_start_creates_and_the_second_finds() {
         x: f32::NAN,
         ..there
     };
+    // (as the host does, before anybody plays)
+    let level = first.bots()[3].start.level;
+    let home = Home {
+        level,
+        ground: None,
+    };
+    first.set_home(BotIndex(3), home);
     assert!(first.remember(BotIndex(3), there, 5));
     assert!(!first.remember(BotIndex(3), nowhere, 6), "a NaN was taken");
     assert!(
