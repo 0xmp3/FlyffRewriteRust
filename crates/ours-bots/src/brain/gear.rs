@@ -12,7 +12,11 @@
 //! changes, with the level or the settings, the new piece is there before the old one comes off. The old ones are sold.
 //!
 //! What counts is always read from the bag, so a new login goes on where the last one ended. From asking for a piece until it is on,
-//! the bot does nothing else but fight and rest: on a trip to town the piece would be sold with the loot. On a trip it asks for none.
+//! the bot does not go to town, travel or look for the next monster: on a trip the piece would be sold with the loot. What comes before
+//! gear goes on: death, rest, a fight, loot, the job, points and skills. On a trip it asks for none.
+//!
+//! **What does not go on** is tried [`TRIES`] times, and then neither tried nor asked for again until the set changes. Once something went on, its
+//! failed tries are forgotten. Without room for what comes off it does not try, and is free to go to town and sell.
 //!
 //! [`supplies`]: super::supplies
 
@@ -37,6 +41,7 @@ use flyff_data::props::item::ItemProp;
 use flyff_game::item::inventory::BAG_SLOTS_42;
 use flyff_rules::consts::NULL_ID;
 use flyff_rules::data::RulesData;
+use flyff_rules::equip_rules::{Worn, displaced_parts};
 use flyff_rules::jobs::is_interiority_job;
 
 /// A piece so many levels below the bot is behind. Not 10: at 43 and 53 the shops' next suit comes exactly 10 levels after the
@@ -397,6 +402,37 @@ impl<'a> Who<'a> {
         step.or_else(|| self.arrows(refused))
     }
 
+    /// The bag has room for all that comes off with `step`.
+    fn has_room(&self, step: &Step) -> bool {
+        let off = match step {
+            Step::Off(_) => 1,
+            Step::On(b, part) => {
+                let mut worn = Worn::empty();
+                for (b, p) in self.items() {
+                    let part = b.part.and_then(|p| usize::try_from(p).ok());
+                    if let Some(on) = part.and_then(|p| worn.parts.get_mut(p)) {
+                        *on = Some(p);
+                    }
+                }
+                let new = self.data.item(b.item);
+                new.map_or(0, |p| displaced_parts(p, *part, &worn).len())
+            }
+        };
+        off <= self.free_slots()
+    }
+
+    /// An item in its bag that belongs on a part where something else is, after [`Who::dresses`] found nothing to do for it.
+    fn left_over(&self, set: &[Piece], refused: &[u32]) -> Option<u32> {
+        let bag = &self.me.bag;
+        let open = |p: &&Piece| !bag.iter().any(|b| b.part == p.part && p.is(b));
+        let worn = set
+            .iter()
+            .filter(|p| p.part.is_some() && p.part != Some(PARTS_BULLET));
+        worn.filter(open)
+            .find(|p| !refused.contains(&p.item) && bag.iter().any(|b| !b.worn && p.is(b)))
+            .map(|p| p.item)
+    }
+
     /// The first piece of `set` that it has not, on or in the bag, and that `may` be asked for. Of two equal ones it needs two.
     pub fn misses<'s>(&self, set: &'s [Piece], may: impl Fn(&Piece) -> bool) -> Option<&'s Piece> {
         let missing = |(i, piece): &(usize, &'s Piece)| {
@@ -454,7 +490,8 @@ pub struct Gear {
     look_at: u64,
     /// Its set, and for which level and settings.
     set: Option<((u32, Finery), Vec<Piece>)>,
-    /// Pieces of the set that did not come, and not again before this tick.
+    /// Items of the set that did not come, and not again before this tick. (The second of two equal ones waits too: to ask for it would
+    /// be to ask for the same again.)
     late: Vec<(u32, u64)>,
 }
 
@@ -473,6 +510,7 @@ impl Gear {
         let mut same = who.me.bag.iter().filter(|b| b.storage_id == stack);
         if same.any(|b| b.worn) == on {
             counts.equipped += u32::from(on);
+            self.failed.retain(|(f, ..)| *f != item);
             return;
         }
         let end = view.ended.iter().find_map(|e| match e.action {
@@ -483,7 +521,7 @@ impl Gear {
             }
             _ => None,
         });
-        // a clear no, and not for want of room: never again
+        // a clear no, and not for want of room: no further try
         let no = end == Some(End::Refused) && who.free_slots() >= RESERVE && !who.me.dead;
         let known = self.failed.iter().position(|(f, ..)| *f == item);
         let (_, tries, _) = known.map_or((item, 0, 0), |i| self.failed.swap_remove(i));
@@ -603,6 +641,7 @@ impl Gear {
             let set = kit(who.data, who.index, who.class, who.sex, of.0, &of.1);
             self.set = Some((of, set));
             self.look_at = now;
+            self.failed.clear();
         }
         if let Some(item) = self.unwrap_gift(who.me, counts) {
             tracing::debug!(target: "ours::bots", bot = who.index.0, item, "a piece of its set did not come");
@@ -611,6 +650,9 @@ impl Gear {
         let refused = self.refused(now);
         let set = self.set.as_ref().map_or(&[][..], |(_, set)| set);
         if let Some(step) = who.dresses(set, &refused) {
+            if !who.has_room(&step) {
+                return None;
+            }
             return self.change(step, now, dice).map(Actions::one).or(holds);
         }
         // one that was not put on is tried again in a moment
@@ -618,7 +660,15 @@ impl Gear {
         if self.failed.iter().any(again) {
             return holds;
         }
-        if now < self.look_at || who.is_buffing() {
+        if who.is_buffing() {
+            return None;
+        }
+        // The old piece does not come off for it. It will be sold, and must not be asked for again
+        if let Some(item) = who.left_over(set, &refused) {
+            self.failed.push((item, TRIES, now));
+            return None;
+        }
+        if now < self.look_at {
             return None;
         }
         self.look_at = now + LOOK;

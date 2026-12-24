@@ -279,6 +279,8 @@ struct Closet<'a> {
     sells: bool,
     /// It is on a trip to town.
     away: bool,
+    /// So many times it is not told what became of putting on a weapon, and it did not go on.
+    lost: u32,
 }
 
 impl<'a> Closet<'a> {
@@ -314,6 +316,7 @@ impl<'a> Closet<'a> {
             fails: |_| false,
             sells: true,
             away: false,
+            lost: 0,
         }
     }
 
@@ -352,6 +355,10 @@ impl<'a> Closet<'a> {
             finish,
         });
         storage_id
+    }
+
+    fn take(&mut self, item: u32) {
+        self.view.me.bag.retain(|b| b.item != item);
     }
 
     fn on(&self, part: u32) -> Option<BagItem> {
@@ -406,6 +413,13 @@ impl<'a> Closet<'a> {
     fn does(&mut self, action: Action) -> End {
         if (self.fails)(&action) {
             return End::Refused;
+        }
+        if let Action::Equip { part, .. } = action
+            && part == PARTS_RWEAPON
+            && self.lost > 0
+        {
+            self.lost -= 1;
+            return End::TimedOut;
         }
         let room = self.who().free_slots() > 0;
         let done = match action {
@@ -679,6 +693,175 @@ fn a_piece_that_does_not_come_is_no_loop() {
     c.away = false;
     c.run(200 * SECOND);
     c.is_dressed();
+}
+
+/// Tries that fail now and then, hours apart, do not add up: after each change of its set it wears the new one.
+#[test]
+fn a_failed_try_is_forgotten() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut c = Closet::new(&kit, Class::Elementor, 0, 0, 119);
+    for n in 0..8 {
+        c.finery.upgrades = n % 2 == 1;
+        c.lost = 1;
+        c.run(200 * SECOND);
+        assert_eq!(c.lost, 0);
+        c.is_dressed();
+    }
+    // two in a row for each of the two weapons of a Blade, which are the same item
+    let mut c = Closet::new(&kit, Class::Blade, 0, 0, 72);
+    c.lost = 2;
+    c.run(200 * SECOND);
+    c.is_dressed();
+    c.view.me.bag.retain(|b| b.part != Some(PARTS_LWEAPON));
+    let on = c.on(PARTS_RWEAPON).unwrap().storage_id;
+    c.view.me.bag.retain(|b| b.storage_id != on);
+    c.lost = 2;
+    c.run(200 * SECOND);
+    c.is_dressed();
+    // given up in one set, tried again in the next
+    let necklace = |a: &Action| matches!(a, Action::Equip { part, .. } if *part == PARTS_NECKLACE1);
+    let mut c = Closet::new(&kit, Class::Elementor, 0, 0, 80);
+    c.fails = necklace;
+    c.run(400 * SECOND);
+    assert_eq!(c.on(PARTS_NECKLACE1), None);
+    c.fails = |_| false;
+    c.run(400 * SECOND);
+    assert_eq!(c.on(PARTS_NECKLACE1), None);
+    c.view.me.level = 81;
+    c.run(200 * SECOND);
+    c.is_dressed();
+}
+
+/// The bag is full just when a piece should go on: it waits, free to go to town, and puts it on once there is room.
+#[test]
+fn a_full_bag_is_no_failed_try() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut c = Closet::new(&kit, Class::Elementor, 0, 0, 72);
+    c.run(200 * SECOND);
+    c.is_dressed();
+    c.sells = false;
+    c.view.me.level = 73;
+    c.log.clear();
+    while c.asked().is_empty() {
+        c.run(1);
+    }
+    c.run(4);
+    let set = c.set();
+    let new = |c: &Closet<'_>| {
+        let mut bag = c.view.me.bag.iter();
+        bag.any(|b| !b.worn && set.iter().any(|p| p.is(b)))
+    };
+    assert!(new(&c), "the new ring is not there yet");
+    let loot = kit.id("II_WEA_SWO_WOODEN");
+    while c.who().free_slots() > 0 {
+        c.add(loot, 1, Finish::default());
+    }
+    c.log.clear();
+    c.run(300 * SECOND);
+    assert_eq!(c.log, []);
+    c.take(loot);
+    c.run(200 * SECOND);
+    c.is_dressed();
+    // the same when the loot is sold on a trip, and the ring with it
+    let mut c = Closet::new(&kit, Class::Elementor, 0, 0, 72);
+    c.run(200 * SECOND);
+    c.view.me.level = 73;
+    while !new(&c) {
+        c.run(1);
+    }
+    while c.who().free_slots() > 0 {
+        c.add(loot, 1, Finish::default());
+    }
+    c.run(200 * SECOND);
+    c.is_dressed();
+}
+
+/// The old right weapon and the second ring do not come off: that is tried once each, the rest goes on, and what has no place is
+/// not asked for again and again when it is sold.
+#[test]
+fn an_old_piece_that_does_not_come_off_is_no_loop() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for sells in [false, true] {
+        let mut c = Closet::new(&kit, Class::Blade, 0, 0, 72);
+        c.run(200 * SECOND);
+        c.is_dressed();
+        let old = c.set();
+        let [weapon, ring] = [PARTS_RWEAPON, PARTS_RING2].map(|p| c.on(p).unwrap());
+        c.sells = sells;
+        c.fails = |a| matches!(a, Action::TakeOff { .. });
+        c.log.clear();
+        c.view.me.level = 75;
+        c.run(1000 * SECOND);
+        let log = std::mem::take(&mut c.log);
+        let off = log.iter().filter(|a| matches!(a, Action::TakeOff { .. }));
+        assert_eq!(off.count(), 2, "sells: {sells}");
+        let gives = |a: &&Action| matches!(a, Action::GiveFinished { .. });
+        let gives = log.iter().filter(gives).count();
+        assert_eq!(gives, differ(&old, &c.set()), "sells: {sells}");
+        for p in c.set() {
+            let on = c.on(p.part.unwrap()).unwrap();
+            let stays = [weapon, ring].contains(&on);
+            assert!(p.is(&on) || stays, "{p:?}");
+        }
+        assert_eq!(c.on(PARTS_RWEAPON), Some(weapon));
+        assert_eq!(c.on(PARTS_RING2), Some(ring));
+        // the next set comes on as ever
+        c.fails = |_| false;
+        c.view.me.level = 90;
+        c.run(300 * SECOND);
+        c.is_dressed();
+    }
+}
+
+/// A new login remembers nothing. What the bot has, worn or in the bag, is not asked for again.
+#[test]
+fn a_new_login_asks_only_for_what_is_missing() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for (class, level) in Class::ALL.into_iter().flat_map(|c| [(c, 72), (c, 120)]) {
+        let mut c = Closet::new(&kit, class, 1, 0, level);
+        c.run(200 * SECOND);
+        c.is_dressed();
+        let (dressed, set) = (c.view.me.clone(), c.set());
+        c.log.clear();
+        // all of it on
+        c.gear = Gear::default();
+        c.run(400 * SECOND);
+        assert_eq!(c.log, [], "{class:?} of {level}");
+        assert_eq!(c.view.me.bag, dressed.bag, "{class:?} of {level}");
+        // all of it in the bag: it only puts it on
+        c.gear = Gear::default();
+        for b in &mut c.view.me.bag {
+            (b.worn, b.part) = (false, None);
+        }
+        c.run(200 * SECOND);
+        c.is_dressed();
+        let only_on = |a: &Action| matches!(a, Action::Equip { .. });
+        assert!(
+            c.log.iter().all(only_on),
+            "{class:?} of {level}: {:?}",
+            c.log
+        );
+        c.log.clear();
+        // every second piece is missing, also one of two equal ones
+        c.gear = Gear::default();
+        c.view.me = dressed;
+        let gone: Vec<Piece> = set.iter().skip(1).step_by(2).copied().collect();
+        for p in &gone {
+            let mut bag = c.view.me.bag.iter();
+            let at = bag.position(|b| p.is(b) && b.part == p.part).unwrap();
+            c.view.me.bag.remove(at);
+        }
+        c.run(200 * SECOND);
+        c.is_dressed();
+        let gifts: Vec<Action> = gone.iter().map(Piece::gift).collect();
+        assert_eq!(c.asked(), gifts, "{class:?} of {level}");
+        c.run(400 * SECOND);
+        assert_eq!(c.log, [], "{class:?} of {level}");
+    }
 }
 
 /// What it finds is sold, and what belongs to its set never, also while the stick is out.

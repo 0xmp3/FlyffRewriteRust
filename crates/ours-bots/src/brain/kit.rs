@@ -298,8 +298,8 @@ impl<'a> Pick<'a> {
         })
     }
 
-    /// The best weapon or armour of `kind`, held with `hands` (`HD_*`). The armour of its second job goes before that of the first, also
-    /// where that is a little better: so all four parts are of one set.
+    /// The best weapon or armour of `kind`, held with `hands` (`HD_*`). What is made for its second job goes before the rest, also where
+    /// that is a little better: so all four parts of the armour are of one set. (No weapons or shields are for both, so there it changes nothing.)
     fn gear(&self, kind: u32, hands: Option<u32>) -> Option<&'a ItemProp> {
         let own = second_job(self.class);
         self.all(kind)
