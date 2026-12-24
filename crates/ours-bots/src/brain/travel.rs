@@ -16,8 +16,8 @@
 //! the only ones there are.
 //!
 //! **Back after a death.** The dead wake in the town of their continent, and those of Rhisis and Darkon 3, which have none, on the
-//! next one. The bot goes back to the ground it died on or was on its way to, or else the last one it was on, if that still suits
-//! it, has room and has not killed it twice. From another continent the server puts it there at once. On the same one it walks;
+//! next one. The bot goes back to the ground it died on or was on its way to, or else the last one it was on, if that is still one
+//! that [`super::hunt`] could give it, has room and has not killed it twice. From another continent the server puts it there at once. On the same one it walks;
 //! when it finds no way, the server puts it there, and after its next death at once.
 //!
 //! **Before players.** The server never takes a bot out of a fight that a real player sees. With one in sight the bot stands
@@ -27,7 +27,7 @@
 //! suit it either, and the host gives it another one at its next login.
 
 use super::gear::Who;
-use super::hunt::{DEATHS, EDGE_M, takes, within};
+use super::hunt::{DEATHS, EDGE_M, WIDER, takes, within};
 use super::supplies::{held, wing_ticks};
 use super::{Behaviour, Mind, SECOND};
 use crate::types::{Action, Actions, Place, View};
@@ -235,7 +235,11 @@ impl Travel {
             self.too_far.push((ground, woke));
         }
         self.back = None;
-        let want = want(view, mind);
+        // it may hunt on an easier ground because its own are full
+        let want = Want {
+            takes: takes(&mind.habits, view.me.level, WIDER),
+            ..want(view, mind)
+        };
         let deadly = mind.killer.is_some_and(|(i, n)| i == ground && n >= DEATHS);
         if deadly || want.skip.contains(&ground) || !grounds.suits(ground, &want) {
             return None;
@@ -821,6 +825,11 @@ mod tests {
         let woke = bot.view.tick;
         bot.run(2);
         assert_eq!(bot.put.len(), 0, "it did not even try to walk");
+        // that it found no way to another one says nothing about this one
+        bot.brain.mind.lost.push(1);
+        bot.run(2);
+        assert_eq!(bot.put.len(), 0, "for want of a way to another ground");
+        bot.brain.mind.lost.clear();
         while bot.put.is_empty() {
             bot.run(1);
             assert!(
@@ -864,7 +873,7 @@ mod tests {
     fn it_does_not_go_back_to_a_ground_that_is_nothing_for_it_any_more() {
         // a bot of 25 that hunted on the second island. `change`: what happens while it lies there
         let after = |change: fn(&mut Bot)| {
-            let shared = world(&[(24, 9), (30, 9)], &[(25, 1)]);
+            let shared = world(&[(24, 9), (32, 9)], &[(25, 1)]);
             let mut bot = Bot::new(&shared, 1, 25, 10_100.0);
             bot.run(5 * SECOND);
             assert_eq!(bot.level_of_ground(), Some(25));
@@ -889,7 +898,8 @@ mod tests {
             bot.brain.mind.deadly.push((ground, until));
         });
         assert_eq!(deadly.0, 0);
-        assert_eq!(after(|bot| bot.view.me.level = 30), (0, Some(30)));
+        // (at 31 it would still take one of 25 in need)
+        assert_eq!(after(|bot| bot.view.me.level = 32), (0, Some(32)));
         // its place was given up, and is taken
         let full = after(|bot| {
             bot.brain.mind.release_ground();
@@ -897,6 +907,18 @@ mod tests {
             shared.settle(BotIndex(7), bot.view.tick, |_, _| Some(2));
         });
         assert_eq!(full.0, 0);
+    }
+
+    /// Its own levels are full there, so it hunts on an easier ground.
+    #[test]
+    fn it_goes_back_to_an_easier_ground_too() {
+        let shared = world(&[(18, 9)], &[(25, 0), (21, 9)]);
+        let mut bot = Bot::new(&shared, 1, 25, 10_200.0);
+        bot.run(5 * SECOND);
+        assert_eq!(bot.level_of_ground(), Some(21));
+        bot.die();
+        bot.run(2);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(21), 1));
     }
 
     /// It has grown, is on its way to a better ground of the second island, and never got there.
@@ -973,6 +995,12 @@ mod tests {
         bot.die();
         bot.run(2);
         assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(119), 1));
+        // 117 is still one of a Noob's own levels then, as at 119: it does not leave for a better one
+        let shared = world(&[(117, 9)], &[(119, 9)]);
+        let mut bot = Bot::new(&shared, 7, 120, 150.0);
+        bot.brain.mind.habits = Habits::of(Personality::Noob);
+        bot.run(2 * FULL);
+        assert_eq!((bot.put.len(), bot.level_of_ground()), (0, Some(117)));
         // a master does
         let shared = world(&[(119, 9)], &[(121, 9)]);
         let mut bot = Bot::new(&shared, 9, 121, 150.0);

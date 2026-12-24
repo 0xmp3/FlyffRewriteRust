@@ -331,7 +331,7 @@ impl Watched {
             from,
             to: me.place,
             ground: hunter.ground(),
-            full: full && how != "server, no way",
+            full: full && !matches!(how, "server, no way" | "server, back after a death"),
             slots,
         })
     }

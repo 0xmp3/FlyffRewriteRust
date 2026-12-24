@@ -28,26 +28,26 @@ const FAILS: u32 = 4;
 const STROLL_M: f32 = 15.0;
 const NO_GROUND: u64 = 10 * SECOND;
 /// By how many levels it widens what it takes, step by step, when there is no ground.
-const WIDER: u32 = 4;
+pub(super) const WIDER: u32 = 4;
 /// The last level of a second job, and the last one of the monsters for bots up to there: Madrigal has none of 120, and those above
-/// are for masters and heroes. The second has to stay equal to `HOME_TOP` in `roster::bands`, the last level a bot's home may have.
+/// are for masters and heroes.
 const TOP: u32 = 120;
-const TOP_MONSTERS: u32 = 119;
+pub(crate) const TOP_MONSTERS: u32 = 119;
 
 /// The monster levels a bot of `level` looks for a ground by, here and in [`super::travel`]: those of its habits, `wider` by so many
-/// steps. Up to level [`TOP`] they end at [`TOP_MONSTERS`], however full the others are.
-pub(super) fn takes(habits: &Habits, level: u32, wider: u32) -> RangeInclusive<u32> {
+/// steps. Up to level [`TOP`] they end at [`TOP_MONSTERS`], however full the others are, and a bot of 120 takes what one of 119 does.
+/// A bot's home is to go by the same rule.
+pub(crate) fn takes(habits: &Habits, level: u32, wider: u32) -> RangeInclusive<u32> {
+    // masters and heroes: their own rule goes here (stage 3b)
+    let (level, top) = if level > TOP {
+        (level, u32::MAX)
+    } else {
+        (level.min(TOP_MONSTERS), TOP_MONSTERS)
+    };
     let own = habits.takes(level);
     // easier ones first
-    let (low, high) = (
-        own.start().saturating_sub(wider).max(1),
-        own.end() + wider / 2,
-    );
-    if level > TOP {
-        // masters and heroes: their own rule goes here (stage 3b)
-        return low..=high;
-    }
-    low.min(TOP_MONSTERS)..=high.min(TOP_MONSTERS)
+    let low = own.start().saturating_sub(wider).max(1);
+    low..=(own.end() + wider / 2).min(top)
 }
 
 // ---- a way ----
@@ -560,7 +560,61 @@ impl Behaviour for Hunt {
 mod tests {
     use super::super::tests::{hunter, shared, view};
     use super::*;
+    use crate::brain::Shared;
+    use crate::types::Personality;
+    use flyff_data::GameData;
+    use flyff_data::props::mover::MoverProp;
     use std::sync::Arc;
+
+    #[test]
+    fn the_levels_it_looks_for_a_ground_by() {
+        let all = [Personality::Noob, Personality::Casual, Personality::Pro];
+        let of = |level, wider| all.map(|p| takes(&Habits::of(p), level, wider));
+        assert_eq!(of(25, 0), [23..=25, 23..=26, 25..=27]);
+        assert_eq!(of(25, WIDER), [19..=27, 19..=28, 21..=29]);
+        assert_eq!(of(118, 0), [116..=118, 116..=119, 118..=119]);
+        // one of 120 as one of 119
+        for level in [119, 120] {
+            assert_eq!(of(level, 0), [117..=119, 117..=119, 119..=119]);
+            assert_eq!(of(level, WIDER), [113..=119, 113..=119, 115..=119]);
+        }
+        assert_eq!(of(121, 0), [119..=121, 119..=122, 121..=123]);
+    }
+
+    /// Right beside it, on its own ground of 119.
+    #[test]
+    fn it_leaves_a_monster_of_121_alone() {
+        let mut data = GameData::default();
+        data.movers
+            .insert(
+                1,
+                MoverProp {
+                    id: 1,
+                    killable: 1,
+                    ..MoverProp::default()
+                },
+            )
+            .unwrap();
+        let old = shared();
+        let shared = Arc::new(Shared::new(Arc::new(data), old.maps, old.grounds));
+        let mut bot = hunter(&shared, 1);
+        bot.mind.habits = Habits::of(Personality::Pro);
+        let mut v = view(100, &[]);
+        v.me.level = 120;
+        let mut goes_for = |level| {
+            v.monsters = vec![Monster {
+                id: ObjId(level),
+                kind: 1,
+                level,
+                place: v.me.place,
+                aggressive: false,
+                fighting: None,
+            }];
+            Hunt::default().prey(&v, &bot.mind, true).is_some()
+        };
+        assert!(goes_for(119));
+        assert!(!goes_for(121));
+    }
 
     #[test]
     fn a_ground_that_killed_it_stays_left_out_when_nothing_else_is_left() {
