@@ -26,7 +26,7 @@ use crate::roster::levels::Start;
 use crate::types::{Action, Actions, BagItem, BotIndex, Class, Me, View};
 use flyff_common::defs::itemkind::{IK3_ARROW, IK3_SHIELD};
 use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_common::defs::neuz::{PARTS_LWEAPON, PARTS_RWEAPON};
+use flyff_common::defs::neuz::{PARTS_LWEAPON, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
 use flyff_game::item::inventory::BAG_SLOTS_42;
@@ -203,7 +203,8 @@ fn second(who: &Who<'_>, new: Option<u32>) -> Option<Action> {
             let storage_id = b.storage_id;
             return Some(Action::Equip { storage_id, part });
         }
-        Some(Step::Off(b)) if of_hands(b.part) => {
+        // (or the shield, which is in the way of the second weapon)
+        Some(Step::Off(b)) if of_hands(b.part) || b.part == Some(PARTS_SHIELD) => {
             let storage_id = b.storage_id;
             return Some(Action::TakeOff { storage_id });
         }

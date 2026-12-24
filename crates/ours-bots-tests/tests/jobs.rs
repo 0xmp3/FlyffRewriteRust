@@ -166,18 +166,18 @@ impl Stage {
         bag.find(|b| b.part == Some(part)).map(|b| b.item)
     }
 
-    /// The best weapon of the shops for its first job that is held like this, below level 60. It has this one now, and nothing
-    /// else for its hands.
-    fn holds(&mut self, handed: u32) -> u32 {
+    /// It has the best weapon of the shops for its first job below level 50 now, which is worse than any that the second job
+    /// brings, maybe a shield, and nothing else for its hands. (No Mercenary can hold a weapon for both hands.)
+    fn holds(&mut self, shield: bool) -> u32 {
         let data = self.data();
         let kind = classes::weapon(self.who.class, self.who.index);
         let job = classes::first_job(self.who.class);
         let all = data.items.values().filter(|p| {
             p.item_kind3 == kind
-                && p.handed == handed
+                && p.handed == HD_ONE
                 && p.item_job == job
                 && p.shop_able == 1
-                && p.limit_level1 < 60
+                && p.limit_level1 < 50
         });
         let best = all.max_by_key(|p| (score(p), p.id)).unwrap().id;
         let hands = [PARTS_RWEAPON, PARTS_LWEAPON, PARTS_SHIELD].map(Some);
@@ -185,6 +185,13 @@ impl Stage {
         self.carry(best, 1);
         let new = self.view.me.bag.last_mut().unwrap();
         (new.worn, new.part) = (true, Some(PARTS_RWEAPON));
+        if shield {
+            let knight = me(&data, &self.shared.rules, Class::Knight, 0, 59).bag;
+            let mut its = knight.iter().filter(|b| b.part == Some(PARTS_SHIELD));
+            self.carry(its.next().unwrap().item, 1);
+            let new = self.view.me.bag.last_mut().unwrap();
+            (new.worn, new.part) = (true, Some(PARTS_SHIELD));
+        }
         best
     }
 
@@ -635,8 +642,8 @@ fn a_blade_gets_two_weapons_and_a_knight_one_for_both_hands() {
     let Some(server) = start() else { return };
     for (class, handed) in [(Class::Blade, HD_ONE), (Class::Knight, HD_TWO)] {
         for (index, kind) in mercenaries(class).into_iter().zip([IK3_SWD, IK3_AXE]) {
-            // whatever it held before
-            for before in [HD_ONE, HD_TWO] {
+            // also with a shield, which gives way
+            for before in [false, true] {
                 let mut s = Stage::grown(&server, index, class);
                 let old = s.holds(before);
                 let new = s.new_weapon().unwrap();
@@ -664,7 +671,7 @@ fn a_blade_gets_two_weapons_and_a_knight_one_for_both_hands() {
 fn a_second_job_that_a_logout_cut_short_goes_on() {
     let Some(server) = start() else { return };
     for class in [Class::Blade, Class::Knight] {
-        for before in [HD_ONE, HD_TWO] {
+        for before in [false, true] {
             let stage = || {
                 let mut s = Stage::grown(&server, 0, class);
                 s.holds(before);
@@ -694,7 +701,7 @@ fn a_second_job_that_a_logout_cut_short_goes_on() {
 fn a_second_job_waits_for_room_and_a_no_is_no_loop() {
     let Some(server) = start() else { return };
     let mut s = Stage::grown(&server, 0, Class::Knight);
-    s.holds(HD_ONE);
+    s.holds(true);
     s.fill(MOST - 1);
     assert_eq!(s.within(100 * SECOND), None, "no room for its weapon");
     assert_ne!(s.brain.doing(), "jobs", "it does not wait for room");
@@ -720,7 +727,7 @@ fn good_weapons_are_kept_for_the_second_job() {
     let Some(server) = start() else { return };
     for has in [1, 2] {
         let mut s = Stage::grown(&server, 0, Class::Blade);
-        s.holds(HD_ONE);
+        s.holds(false);
         let new = s.new_weapon().unwrap();
         for _ in 0..has {
             s.carry(new, 1);
@@ -896,7 +903,7 @@ fn a_vagrant_becomes_an_assist() {
 }
 
 /// A Mercenary of level 59 in its gear, hunting. It gets EXP until it is 60, and no more helps. By itself it changes and arms
-/// itself; then EXP takes it past 60, and it lands a hit with its new weapon. (It is healed all the time: how it fights is
+/// itself and lands a hit with its new weapon; then EXP takes it past 60. (It is healed all the time: how it fights is
 /// tested elsewhere.)
 fn grows_past_60(class: Class) {
     let Some(server) = start() else { return };
@@ -955,9 +962,10 @@ fn grows_past_60(class: Class) {
     // its stats when it changed, and hits with the new weapon
     let (mut before, mut hits) = (None, 0);
     for tick in 0..300 * SECOND {
-        // more EXP than any level needs; after the change only once it is armed, as from 70 on it would have a set
+        // more EXP than any level needs; after the change that is all levels at once, and from 70 on it
+        // has a set: so only once it has hit with its new weapon
         let me = &body.view().unwrap().me;
-        let exp = me.job == first || armed(me);
+        let exp = me.job == first || hits > 0;
         if exp && tick % 30 == 15 {
             body.run_line("/giveexp 1000000000000");
         } else if tick % 30 == 0 {
