@@ -56,6 +56,7 @@ mod shop_chat;
 mod shop_sweep;
 mod skill_sweep;
 mod stats;
+mod stun;
 mod tax;
 mod time_skip;
 mod upgrade;
