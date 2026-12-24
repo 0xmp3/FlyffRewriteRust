@@ -18,11 +18,11 @@ use ours_bots::world::shops::Placed;
 
 /// The playerbots of this server, or `None`: switched off, and then nothing was started or written.
 pub fn start(server: &ServerHandle) -> Option<BotHost> {
-    start_from(server, hunters)
+    start_from(server, |server| hunters(server).map(Hunters::brains))
 }
 
-/// The brains of the bots: hunters that know this server's monsters and maps.
-fn hunters(server: &ServerHandle) -> std::io::Result<Brains> {
+/// The brains of the bots: hunters that know this server's monsters, maps and shops.
+pub fn hunters(server: &ServerHandle) -> std::io::Result<Hunters> {
     let ops = server.admin_ops();
     let rates = {
         let config = ops.current.lock();
@@ -33,9 +33,7 @@ fn hunters(server: &ServerHandle) -> std::io::Result<Brains> {
     };
     let derived = server.derived();
     let (collision, motions) = (derived.collision.clone(), derived.motions.clone());
-    let hunters =
-        Hunters::make_with_shops(server.data(), collision, motions, rates, placed(server))?;
-    Ok(hunters.brains())
+    Hunters::make_with_shops(server.data(), collision, motions, rates, placed(server))
 }
 
 /// Where the townspeople stand, from the worlds' `.dyo` files: the loaded data does not have it. A world whose file is missing
@@ -83,7 +81,8 @@ pub fn start_with(
     start_from(server, |server| brains(server).map(Brains::from))
 }
 
-fn start_from(
+/// [`start`] with other brains, for tests; with homes when the brains share hunting grounds.
+pub fn start_from(
     server: &ServerHandle,
     brains: impl FnOnce(&ServerHandle) -> std::io::Result<Brains>,
 ) -> Option<BotHost> {

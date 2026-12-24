@@ -743,15 +743,6 @@ fn first_step(grounds: &Grounds, continent: u8) -> Place {
 const BOTS: u32 = 2;
 const SECOND_TRIES: usize = 1;
 
-/// Grounds so far off, by a way so winding, that a bot at the start does not find it in the 10 s it takes for a look
-/// (`brain::hunt`, `THINK_FAR`): it gives them up, and after several such the server moves it (`brain::travel`).
-const LATE: &[(&str, i32, i32)] = &[
-    ("Red Bang Troupe Member", 7794, 4489),
-    ("Rough Wheelem", 9522, 4069),
-    ("Wheelem", 9571, 4133),
-    ("Bouncing Wheelem", 9632, 4207),
-];
-
 fn key(g: &Ground) -> (&str, i32, i32) {
     (g.name.as_str(), g.entry.x as i32, g.entry.z as i32)
 }
@@ -822,20 +813,14 @@ fn high(grounds: &Grounds) -> impl Iterator<Item = (usize, &Ground)> {
     all.filter(|(_, g)| g.area.world == WorldId(1) && (15..=60).contains(&g.level))
 }
 
-/// A bot gets to every ground for levels 15 to 60 but those in [`LATE`], nearly always at the first of [`BOTS`] tries. (Until #201 one of eight had to
-/// do, and to six grounds hardly any bot came.)
+/// A bot gets to every ground for levels 15 to 60, nearly always at the first of [`BOTS`] tries. (Until #201 one of eight had to
+/// do, and to six grounds hardly any bot came. Until #185 four were too far off for the time that a bot looks for a way.)
 fn bots_up_to_60(part: usize) {
     let Some(server) = empty_world() else {
         return;
     };
     let shared = Shared::new(server.handle().data(), maps(&server), grounds(&server));
     let shared = Arc::new(shared);
-    for late in LATE {
-        assert!(
-            high(&shared.grounds).any(|(_, g)| key(g) == *late),
-            "no such ground: {late:?}"
-        );
-    }
     let mut a = must(Actor::spawn(&server, "Walker"));
     must(a.leave());
     let parts = Parts::of(&server, server.handle().derived().bounds.clone());
@@ -845,11 +830,6 @@ fn bots_up_to_60(part: usize) {
     for (i, g) in high(&shared.grounds).skip(part).step_by(PARTS) {
         let start = first_step(&shared.grounds, shared.grounds.continent(g.entry));
         walked += 1;
-        if LATE.contains(&key(g)) {
-            let way = bot_walks(&server, &mut body, &shared, i, start, 0);
-            assert!(way.is_err(), "{:?} is not late any more: {way:?}", key(g));
-            continue;
-        }
         let tries = (0..BOTS).take_while(|bot| {
             let way = bot_walks(&server, &mut body, &shared, i, start, *bot);
             println!("bot {bot} to {:?}: {way:?}", key(g));
@@ -911,7 +891,7 @@ fn up_to_60(part: usize) {
 
 /// By hand: what the searches cost. Every ground of Madrigal with its entry; the search from where a bot begins to each ground
 /// for levels 1 to 60; and from each entry to four places on its ground. `cells` is what a bot's tick counts (`brain::hunt`: 300
-/// a tick, 45,000 before it gives a far search up, 9,000 for one near by).
+/// a tick, 90,000 before it gives a far search up, 9,000 for one near by).
 /// `cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only -E 'test(/^grounds::search_cost/)' --no-capture`
 #[test]
 #[ignore = "a measurement, by hand"]

@@ -17,7 +17,9 @@ use crate::types::{
     View as BotView,
 };
 use flyff_common::defs::attribute::KT_MAGIC;
-use flyff_common::defs::attribute::{DST_FP, DST_GOLD, DST_HP, DST_MP, DST_SPEED};
+use flyff_common::defs::attribute::{
+    CHS_STUN, DST_CHRSTATE, DST_FP, DST_GOLD, DST_HP, DST_MP, DST_SPEED,
+};
 use flyff_common::defs::neuz::{
     AII_EGG, AII_HUMAN, AII_MONSTER, AII_MOVER, AII_NONE, AII_PET, PARTS_LWEAPON, PARTS_RWEAPON,
 };
@@ -422,6 +424,8 @@ pub(super) struct Eyes {
     slots: Vec<Skill>,
     /// On its way up from its seat, standing at this tick.
     up_at: Option<u64>,
+    /// How long the server said it would be stunned ([`Eyes::stunned`]).
+    stunned_until: u64,
     /// What the last shop that opened sells.
     wares: Vec<Ware>,
     motions: Option<Arc<MotionTable>>,
@@ -462,6 +466,7 @@ impl Eyes {
             npcs: BTreeMap::new(),
             slots: slots_of(&own.job_skills),
             up_at: None,
+            stunned_until: 0,
             wares: Vec::new(),
             motions,
             model: obj.index,
@@ -746,6 +751,9 @@ impl Eyes {
                 self.view.me.buffs.retain(|b| (b.kind, b.id) != gone);
             }
             Msg::RemoveAllSkillInfluence(_) if mine => self.view.me.buffs.clear(),
+            Msg::SetStun(s) if mine => {
+                self.stunned_until = tick + u64::from(s.duration_ms) * TICKS_A_SECOND / 1000;
+            }
             Msg::MotionNtf(m) if mine => {
                 match m.obj_msg {
                     OBJMSG_SITDOWN => {
@@ -977,6 +985,30 @@ impl Eyes {
     fn stands(&mut self) {
         self.view.me.sitting = false;
         self.up_at = None;
+    }
+
+    /// Puts something into the bag.
+    #[cfg(test)]
+    pub fn give(&mut self, b: BagItem) {
+        self.bag.insert(b.storage_id, b);
+    }
+
+    /// It is stunned. A skill's stun ends with its buff, up to a second later than was said.
+    pub fn stunned(&self) -> bool {
+        let stuns = |b: &Buff| {
+            let skill = self.data.skill(b.id).filter(|_| b.kind == BuffKind::Skill);
+            let Some(p) = skill else {
+                return false;
+            };
+            let add = self.data.add_skill(p.sub_define, b.level);
+            (0..2).any(|i| {
+                let (dst, adj) = add.map_or((p.dest_param[i], p.adj_param_val[i]), |a| {
+                    (a.dest_param[i], a.adj_param_val[i] as i32)
+                });
+                dst == DST_CHRSTATE && adj as u32 & CHS_STUN != 0
+            })
+        };
+        self.view.tick < self.stunned_until || self.view.me.buffs.iter().any(stuns)
     }
 
     /// A buff began, or began anew.

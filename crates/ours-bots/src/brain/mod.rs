@@ -53,6 +53,8 @@ use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 /// Ticks in a second.
 pub(crate) const SECOND: u64 = 15;
@@ -101,6 +103,8 @@ pub struct Shared {
     pub shops: Shops,
     /// The animations: how long a cast takes and how often it hits ([`Shared::with_motions`]).
     pub motions: Option<Arc<MotionTable>>,
+    /// What looks at the map have cost.
+    pub spent: Spent,
     board: Mutex<Board>,
 }
 
@@ -135,6 +139,7 @@ impl Shared {
             grounds,
             shops: Shops::default(),
             motions: None,
+            spent: Spent::default(),
             board: Mutex::default(),
         }
     }
@@ -225,11 +230,47 @@ impl Shared {
 
     /// The straight way from the bot to `to` is open. Without a map every way is.
     fn clear(&self, view: &View, to: Place) -> bool {
-        match self.maps.search(view.me.place, view.me.y, to) {
-            // the first look of a search is at the straight line
-            Ok(mut s) => matches!(s.go_on(0), Some(Ok(_))),
+        let began = Instant::now();
+        let open = match self.maps.search(view.me.place, view.me.y, to) {
+            Ok(s) => s.is_straight(),
             Err(why) => why == NoRoute::NoMap,
-        }
+        };
+        self.spent.lines.add(began);
+        open
+    }
+
+    /// The straight way from the bot to `to` leads into a portal.
+    fn is_portal_between(&self, view: &View, to: Place) -> bool {
+        let search = self.maps.search(view.me.place, view.me.y, to);
+        search.is_ok_and(|s| s.meets_portal())
+    }
+}
+
+/// What the dearest looks at the map have cost all bots together, for measurements.
+#[derive(Debug, Default)]
+pub struct Spent {
+    /// Whether a straight way is open.
+    pub lines: Clocked,
+    /// The last step of a search for a way, which also straightens its legs.
+    pub legs: Clocked,
+}
+
+/// How often something was done, and the nanoseconds of all times and of the longest.
+#[derive(Debug, Default)]
+pub struct Clocked([AtomicU64; 3]);
+
+impl Clocked {
+    fn add(&self, began: Instant) {
+        let ns = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        let [times, all, longest] = &self.0;
+        times.fetch_add(1, Ordering::Relaxed);
+        all.fetch_add(ns, Ordering::Relaxed);
+        longest.fetch_max(ns, Ordering::Relaxed);
+    }
+
+    /// Times, all nanoseconds and the longest since the last call.
+    pub fn take(&self) -> [u64; 3] {
+        self.0.each_ref().map(|n| n.swap(0, Ordering::Relaxed))
     }
 }
 

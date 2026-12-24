@@ -11,6 +11,11 @@ const BURST: u32 = 10;
 const CLICK: (u64, u64) = (10, 40);
 /// After points that were not taken.
 const AGAIN: u64 = 5 * SECOND;
+/// With so many points or more, stat or skill points, it starts no fight before they are spent: a bot that has just had its start,
+/// or its job change, would fight like a beginner (#185). A new level brings fewer.
+const MANY: u32 = 10;
+/// But it waits no longer than this for that, whatever comes of it.
+const PATIENCE: u64 = 10 * SECOND;
 /// What every character starts with in each stat.
 const START: u32 = 15;
 
@@ -19,6 +24,25 @@ pub struct Points {
     personality: Personality,
     /// It spends some at this tick.
     at: Option<u64>,
+    first: First,
+}
+
+/// Many points come before the first fight.
+#[derive(Default)]
+pub(super) struct First {
+    /// It waits until this tick at the latest.
+    until: Option<u64>,
+}
+
+impl First {
+    /// Whether everything else waits now, with so many `points` unspent.
+    pub fn waits(&mut self, points: u32, now: u64) -> bool {
+        if points < MANY {
+            self.until = None;
+            return false;
+        }
+        now < *self.until.get_or_insert(now + PATIENCE)
+    }
 }
 
 /// The share of each stat (STR, STA, DEX, INT) in all points.
@@ -51,6 +75,7 @@ impl Points {
         Self {
             personality,
             at: None,
+            first: First::default(),
         }
     }
 }
@@ -105,16 +130,23 @@ impl Behaviour for Points {
             }
         }
         let pending = |a: &Action| matches!(a, Action::SpendPoints(_));
-        if view.me.stat_points == 0 || view.pending.iter().any(pending) {
+        let first = self.first.waits(view.me.stat_points, now);
+        if view.me.stat_points == 0 {
             return None;
+        }
+        let wait = || first.then(Actions::none);
+        if view.pending.iter().any(pending) {
+            return wait();
         }
         let at = *self.at.get_or_insert_with(|| now + mind.dice.ticks(CLICK));
         // clicking needs no hands: it walks on meanwhile
         if now < at {
-            return None;
+            return wait();
         }
         self.at = None;
-        let n = view.me.stat_points.min(BURST);
+        // those of a start all at once: it is not to stand there for long
+        let most = if first { u32::MAX } else { BURST };
+        let n = view.me.stat_points.min(most);
         Some(Actions::one(Action::SpendPoints(share(
             build(self.personality, mind.class, &view.me),
             view.me.stats,
@@ -126,6 +158,7 @@ impl Behaviour for Points {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     fn stats(str: u32, sta: u32, dex: u32, int: u32) -> Stats {
         Stats { str, sta, dex, int }
@@ -136,6 +169,52 @@ mod tests {
         let mut me = crate::brain::tests::view(0, &[]).me;
         (me.level, me.job) = (level, job);
         share(build(p, class, &me), now, n)
+    }
+
+    /// It does not go hunting with the points of a whole start in its hand, but for those of one level it does not stop. And it does
+    /// not stand there for ever when nothing comes of them.
+    #[test]
+    fn many_points_are_spent_before_the_first_fight() {
+        let shared = Arc::new(crate::brain::tests::shared());
+        let mut bot = crate::brain::tests::hunter(&shared, 1);
+        let mut v = crate::brain::tests::view(100, &[]);
+        let wait = Some(Actions::none());
+        let mut points = Points::new(Personality::Casual);
+        v.me.stat_points = MANY - 1;
+        assert_eq!(points.step(&v, &mut bot.mind), None);
+        v.me.stat_points = 82;
+        let mut points = Points::new(Personality::Casual);
+        assert_eq!(points.step(&v, &mut bot.mind), wait);
+        v.tick += CLICK.1;
+        let spend = points.step(&v, &mut bot.mind).expect("it spends some");
+        let [action] = spend.as_slice() else {
+            panic!("{spend:?}")
+        };
+        let Action::SpendPoints(s) = action else {
+            panic!("{action:?}")
+        };
+        assert_eq!(s.str + s.sta + s.dex + s.int, 82, "not all at once");
+        v.pending = vec![*action];
+        assert_eq!(points.step(&v, &mut bot.mind), wait);
+        v.pending.clear();
+        v.tick = 100 + PATIENCE - 1;
+        assert!(points.step(&v, &mut bot.mind).is_some(), "too soon");
+        // (now and then it tries again meanwhile)
+        let goes_on = |_| {
+            v.tick += 1;
+            points.step(&v, &mut bot.mind).is_none()
+        };
+        assert!((0..CLICK.0).all(goes_on), "for ever");
+
+        let mut skills = super::super::skills::Skills::default();
+        v.me.skill_points = MANY - 1;
+        assert_eq!(skills.step(&v, &mut bot.mind), None);
+        v.me.skill_points = MANY;
+        let mut skills = super::super::skills::Skills::default();
+        assert_eq!(skills.step(&v, &mut bot.mind), wait);
+        // there is nothing it could raise
+        v.tick += 100 * CLICK.1;
+        assert_eq!(skills.step(&v, &mut bot.mind), None, "for ever");
     }
 
     const FRESH: Stats = Stats {
