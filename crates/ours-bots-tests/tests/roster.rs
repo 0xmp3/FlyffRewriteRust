@@ -6,7 +6,7 @@
 //! bot taken by players, two bots drawing the same first name (the
 //! game refuses it like a player's).
 //!
-//! `FLYFF_RESOURCE_VS19` set: `cargo nextest run --cargo-profile fasttest -p ours-bots -E 'test(/^roster::/)'`.
+//! `FLYFF_RESOURCE_VS19` set: `cargo nextest run --cargo-profile fasttest -p ours-bots-tests -E 'test(/^roster::/)'`.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr)]
 
