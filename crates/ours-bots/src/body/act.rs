@@ -762,9 +762,8 @@ impl Hands {
 
     /// Ends whatever walk the server has the bot on (`CORR` clears the destination). `false`: not sent.
     ///
-    /// **Never while it is stunned.** The server takes over the state that a client reports, as retail does. "Standing" in place
-    /// of "stunned" makes it forget the stun but not that the character may do nothing: that ends only with the stun, and the
-    /// bot stands there until it dies (#185).
+    /// **Never while it is stunned**, as retail's client. Until PR 209 such a report made the server forget the stun but not that
+    /// the character may do nothing, and the bot stood there until it died (#185). The server keeps the stun now.
     fn stand(&mut self, eyes: &Eyes, link: &mut Link) -> bool {
         if !fresh(eyes) || eyes.view.tick < self.stunned_until {
             return false;
@@ -1476,7 +1475,7 @@ mod tests {
         assert_eq!(rig.motions(), [0; 0]);
     }
 
-    /// A walking bot is stunned for a second. A single "I stand" in that time and the server never lets it move again.
+    /// A walking bot is stunned for a second. It reports nothing in that time, as retail's client (see `stand`).
     #[test]
     fn a_stunned_bot_sends_nothing_that_moves_it() {
         let mut rig = Rig::new();

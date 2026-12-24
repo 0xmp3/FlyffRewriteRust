@@ -21,7 +21,7 @@ def case(test, *breaks):
 
 SETS = {
     "stun_report": case("a_report_during_a_stun_does_not_freeze", REPORT,
-        ("the report counts for nothing", M, "        ObjState(rest | OBJSTA_STUN)\n", "        server\n")),
+        ("the report counts for nothing", M, "    ObjState(rest | (server.bits() & OBJSTA_ACTION_ALL))\n", "    server\n")),
     "stun_click_ground": case("a_click_on_the_ground_during_a_stun_does_not_freeze", CLICK,
         ("the stun does not hold", S, "        fx: SimFx::Stun,", "        fx: SimFx::ResetAttack,")),
     "stun_click_player": case("a_click_on_a_player_during_a_stun_does_not_freeze", CLICK),
@@ -38,5 +38,7 @@ SETS = {
         ("the client's stun holds nothing", ROOT + "crates/flyff-sim/src/act/msg_ground.rs",
          "            m.set_state(cx, OBJSTA_ACTION_ALL, OBJSTA_STUN);\n            m.mvrf.add(MVRF_NOACTION);\n", "")),
     "stun_late": case("a_late_report_does_not_free_a_collector",
-        ("a late report stuns again", M, "    } else if stunned(reported) {\n", "    } else if false {\n")),
+        ("a late report stuns again", M, "    if !stunned(server) && !stunned(reported) {\n", "    if !stunned(server) {\n"),
+        ("a late report ends the collecting", M, "    ObjState(rest | (server.bits() & OBJSTA_ACTION_ALL))\n",
+         "    ObjState(rest | (server.bits() & OBJSTA_STUN))\n")),
 }

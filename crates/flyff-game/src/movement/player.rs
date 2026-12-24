@@ -130,19 +130,17 @@ fn state_update(m: &pb::PlayerMoveState, pos: Vec3, delta: Vec3) -> StateUpdate 
 
 /// ours: the state a report may set. Whether a player is stunned is the server's word: a report sent before the stun reached the client
 /// must not end the stun state, which alone lifts the stun's lock (`MVRF_NOACTION`; without it the character stood still for good, B192),
-/// and a late one must not start it again (its end would lift the lock of a collecting begun since). The rest of the report counts.
+/// and a late one must not start it again (its end would lift the lock of a collecting begun since), nor end what the server does now.
+/// The rest of the report counts.
 /// For a report that is more than retail, by the owner's decision: there `ActionForceSet` replaces the word, and only the client, which
 /// is in the stun itself, keeps the stun bit in what it sends.
 fn with_server_stun(server: ObjState, reported: ObjState) -> ObjState {
     let stunned = |s: ObjState| s.bits() & OBJSTA_ACTION_ALL == OBJSTA_STUN;
-    let rest = reported.bits() & !OBJSTA_ACTION_ALL;
-    if stunned(server) {
-        ObjState(rest | OBJSTA_STUN)
-    } else if stunned(reported) {
-        ObjState(rest)
-    } else {
-        reported
+    if !stunned(server) && !stunned(reported) {
+        return reported;
     }
+    let rest = reported.bits() & !OBJSTA_ACTION_ALL;
+    ObjState(rest | (server.bits() & OBJSTA_ACTION_ALL))
 }
 
 /// `PlayerMoveState` (18 §4.2): the acceptance matrix, the 1 km guard on the ground variants, the stamp

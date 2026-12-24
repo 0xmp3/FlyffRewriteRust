@@ -373,8 +373,8 @@ fn death_ends_a_stun() {
     acts(&mut a);
 }
 
-/// A stun that is over does not come back with a late report: its end would lift the lock of a collector, who then walks about while it
-/// collects.
+/// A stun that is over does not come back with a late report, and that report does not touch a collecting begun since: its stop is
+/// answered and the character walks after it, and until then it stands. (Two rounds: a click ends a collecting without its lock, B193.)
 #[test]
 fn a_late_report_does_not_free_a_collector() {
     let Some((server, _dir)) = start() else {
@@ -395,6 +395,12 @@ fn a_late_report_does_not_free_a_collector() {
     let (x, z) = (f32::midpoint(left, right), f32::midpoint(top, bottom));
     must(gm::line(&mut a, &format!("/teleport 1 {x} {z}")));
     must(a.wait_ticks(5));
+
+    must(collecting::start(&mut a));
+    report(&mut a, pb::MoveReason::Moved, OBJSTA_STAND | OBJSTA_STUN);
+    must(a.wait_ticks(2));
+    must(collecting::stop(&mut a));
+    assert!(walks(&mut a), "locked after the collecting");
 
     must(collecting::start(&mut a));
     let from = must(movement::position(&mut a));
