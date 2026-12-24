@@ -811,7 +811,6 @@ impl Hands {
                     self.cast_asked = None;
                 }
                 Note::Died(id) if id == eyes.view.me.id.0 => {
-                    self.stunned_until = 0;
                     self.casts_until = 0;
                     self.cast_asked = None;
                     self.sit_asked = None;
@@ -1520,7 +1519,24 @@ mod tests {
             total_ms: 1000,
         };
         tick(&mut rig, vec![Msg::SetSkillState(on), Msg::SetStun(stun)]);
+        // nor does it use or put on anything: the server allows neither
+        for storage_id in [1, 2] {
+            let b = crate::types::BagItem {
+                storage_id,
+                item: 9,
+                count: 1,
+                worn: false,
+                part: None,
+            };
+            rig.eyes.give(b);
+        }
+        let part = 10;
         rig.take(walk(120.0));
+        rig.take(Action::UseItem { storage_id: 1 });
+        rig.take(Action::Equip {
+            storage_id: 2,
+            part,
+        });
         for _ in 0..25 {
             tick(&mut rig, vec![]);
             assert!(rig.sent().is_empty(), "the buff is still there");
@@ -1533,7 +1549,7 @@ mod tests {
         for _ in 0..=STUN_ON {
             tick(&mut rig, vec![]);
         }
-        assert_eq!(rig.sent().len(), 1, "it never goes on");
+        assert_eq!(rig.sent().len(), 3, "it never goes on");
     }
 
     /// The server tells the start of a cast only. What it would lose or refuse meanwhile is sent when the cast is over.

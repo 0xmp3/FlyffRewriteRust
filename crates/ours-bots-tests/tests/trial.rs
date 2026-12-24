@@ -1,6 +1,6 @@
 //! All parts of the playerbots together, as the server runs them (#165): the switch, the host, bodies and brains.
 //!
-//! - **The trial:** twenty bots of all classes from level 1 to 60 for ten minutes of game time, and two more after a restart of
+//! - **The trial:** twenty bots of all classes from level 1 to 60 for ten minutes of game time, and three more after a restart of
 //!   the server. A short one runs with the other tests. By hand too: the same bots, but all begin in Flaris, so that most of
 //!   them travel.
 //! - **A live clock:** the same bots on a server that ticks by itself, on several threads.
@@ -77,6 +77,8 @@ const MINUTE: u64 = 60 * SECOND;
 const STILL: u64 = 24 * SECOND;
 /// The same in town, where a bot stands beside a shopkeeper for up to 40 seconds, and on a journey.
 const BUSY: u64 = 45 * SECOND;
+/// Who dies far out revives in town and walks back: about three minutes.
+const WALK_BACK: u64 = 3 * MINUTE;
 /// The slots of a bag.
 const BAG: usize = 42;
 /// The highest level a bot starts at (`level_spread`).
@@ -831,7 +833,8 @@ struct Trial {
     homes: bool,
     /// Of game time, before a restart of the server and after it.
     minutes: [u64; 2],
-    /// Each bot must kill at least so many monsters before the restart, and never be without a kill for longer than this.
+    /// Each bot must kill at least so many monsters before the restart (one that died: one), and never be without a kill for longer
+    /// than this, and [`WALK_BACK`] for each death in that time. After the restart nine of ten must kill.
     kills: u32,
     pause: u64,
 }
@@ -886,6 +889,7 @@ fn trial(how: &Trial) {
             early(&seen)
         );
         let now = s.handle().telemetry().tick.load(Ordering::Relaxed);
+        let mut idle = 0;
         for (i, b) in &seen {
             // all other checks sit in the brain's step: a bot that is not asked any more would pass them
             assert!(
@@ -893,14 +897,25 @@ fn trial(how: &Trial) {
                 "{half}, bot {i}: last asked in tick {} of {now}",
                 b.thought
             );
-            let least = if first { how.kills } else { 0 };
+            // who died spends much of the time on its way back
+            let least = if b.tally.deaths > 0 { 1 } else { how.kills };
+            let least = if first { least.min(how.kills) } else { 0 };
             assert!(b.kills() >= least, "{half}, bot {i}: {} kills", b.kills());
+            idle += usize::from(b.kills() == 0);
+            let pause = how
+                .pause
+                .saturating_add(u64::from(b.no_kill.1.deaths) * WALK_BACK);
             assert!(
-                b.no_kill.0 <= how.pause,
+                b.no_kill.0 <= pause,
                 "{half}, bot {i}: no kill for {:?} ticks",
                 b.no_kill
             );
         }
+        // all kill, but for one or two of twenty: who has just died far out may still be on its way back
+        assert!(
+            how.kills == 0 || idle <= n / 10,
+            "{half}: {idle} without a kill"
+        );
         if first && how.even {
             every_class_casts(&seen);
         }
@@ -979,24 +994,24 @@ fn every_class_and_level(homes: bool, kills: u32, pause: u64) {
         spread: TOP,
         even: true,
         homes,
-        minutes: [minutes, 2],
+        minutes: [minutes, 3],
         kills,
         pause,
     });
 }
 
-/// The longest time without a kill: who dies far out revives in town and walks back for three minutes or so.
+/// Measured with six seeds, in ten minutes: 17 kills and more for each bot that did not die, never 110 seconds without one.
 #[test]
-#[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
+#[ignore = "thirteen minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_of_every_class_and_level() {
-    every_class_and_level(true, 3, 6 * MINUTE);
+    every_class_and_level(true, 5, 4 * MINUTE);
 }
 
 /// All of them begin in Flaris, so those above level 20 or so have to travel first: more journeys than in hours of play.
 /// How often each kills is only told: from where the Blinkwing lands in Darkon some walk for seven minutes, and who dies on the
 /// way begins again.
 #[test]
-#[ignore = "twelve minutes of game time, minutes of real time: run by hand, on a quiet PC"]
+#[ignore = "thirteen minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_travel_from_flaris() {
     every_class_and_level(false, 0, u64::MAX);
 }
@@ -1010,7 +1025,7 @@ fn a_few_bots_for_a_few_minutes() {
         even: false,
         homes: true,
         minutes: [4, 4],
-        kills: 1,
+        kills: 5,
         pause: 4 * MINUTE,
     });
 }

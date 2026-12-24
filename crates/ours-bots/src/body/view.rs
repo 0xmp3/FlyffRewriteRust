@@ -987,7 +987,12 @@ impl Eyes {
         self.up_at = None;
     }
 
-    /// A buff began, or began anew.
+    /// Puts something into the bag.
+    #[cfg(test)]
+    pub fn give(&mut self, b: BagItem) {
+        self.bag.insert(b.storage_id, b);
+    }
+
     /// It is stunned. A skill's stun ends with its buff, up to a second later than was said.
     pub fn stunned(&self) -> bool {
         let stuns = |b: &Buff| {
@@ -1006,6 +1011,7 @@ impl Eyes {
         self.view.tick < self.stunned_until || self.view.me.buffs.iter().any(stuns)
     }
 
+    /// A buff began, or began anew.
     fn buffed(&mut self, tick: u64, b: &pb::SetSkillState) {
         let (kind, id, level) = (buff_kind(b.buff_type), b.buff_id, count(b.level));
         let buffs = &mut self.view.me.buffs;

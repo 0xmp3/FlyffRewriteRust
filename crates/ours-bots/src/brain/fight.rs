@@ -126,6 +126,24 @@ fn away(view: &View, mind: &Mind, danger: Place, metres: f32) -> Option<Place> {
         .find(|to| mind.shared.clear(view, *to))
 }
 
+/// Where to when the map calls every way from here closed: by turns where the bot came from, and any way that leads away from
+/// `danger`, another one each time. Not into a portal.
+fn out_of_here(view: &View, mind: &mut Mind, danger: Place) -> Option<Place> {
+    let me = view.me.place;
+    let back = mind.crumbs.first().copied();
+    let back = back.filter(|p| far(view, *p) > super::CRUMB_M);
+    let to = back.filter(|_| mind.dice.unit() < 0.5).unwrap_or_else(|| {
+        let from = (me.z - danger.z).atan2(me.x - danger.x);
+        let (sin, cos) = (from + (mind.dice.unit() - 0.5) * std::f32::consts::PI).sin_cos();
+        Place {
+            x: me.x + cos * RUN_M / 3.0,
+            z: me.z + sin * RUN_M / 3.0,
+            ..me
+        }
+    });
+    Some(to).filter(|to| !mind.shared.is_portal_between(view, *to))
+}
+
 impl Fight {
     fn begin(&mut self, target: &Target, now: u64) {
         *self = Self {
@@ -183,8 +201,14 @@ impl Fight {
     fn give_up(&mut self, view: &View, mind: &mut Mind, m: &Monster) -> Option<Actions> {
         mind.stuck(view, StuckKind::Fight, m.place, None);
         let hits = m.fighting == Some(view.me.id) && mind.is_hurt(view.tick);
-        let to = |metres| away(view, mind, m.place, metres);
-        match to(RUN_M).or_else(|| to(RUN_M / 3.0)).filter(|_| hits) {
+        let known = |metres| away(view, mind, m.place, metres);
+        let to = known(RUN_M).or_else(|| known(RUN_M / 3.0));
+        let to = if hits {
+            to.or_else(|| out_of_here(view, mind, m.place))
+        } else {
+            None
+        };
+        match to {
             Some(to) => {
                 self.of = None;
                 Some(self.run_to(to, view.tick, mind))
@@ -450,15 +474,16 @@ mod tests {
     use flyff_sim::num::Vec3;
     use std::sync::Arc;
 
-    /// A monster stands behind walls on all sides, 3 m from the bot, and hits it. (On a server it is a steep slope.)
-    #[test]
-    fn it_does_not_stand_there_and_die_when_it_cannot_reach_what_hits_it() {
+    /// A monster hits the bot from 4 m away, and there are walls on all sides of a square around `x`, `half` as wide as that in
+    /// metres. What the bot asks for until it runs, and where to and when that is.
+    fn hit_from_behind_walls(x: f32, half: f32) -> (Vec<Action>, Option<(u64, f32)>) {
         let wall = |x1, z1, x2, z2| (Vec3::new(x1, 45.0, z1), Vec3::new(x2, 55.0, z2));
+        let (a, b, c, d) = (x - half, x + half, 100.0 - half, 100.0 + half);
         let walls = [
-            wall(102.0, 97.0, 102.2, 103.0),
-            wall(107.8, 97.0, 108.0, 103.0),
-            wall(102.0, 97.0, 108.0, 97.2),
-            wall(102.0, 102.8, 108.0, 103.0),
+            wall(a, c, a + 0.2, d),
+            wall(b - 0.2, c, b, d),
+            wall(a, c, b, c + 0.2),
+            wall(a, d - 0.2, b, d),
         ];
         let shared = Shared::new(
             Arc::default(),
@@ -497,7 +522,10 @@ mod tests {
             // the walls stop it at once
             for a in actions.iter().flat_map(|a| a.as_slice()) {
                 asked.push(*a);
-                if let Action::Walk { x, z } = *a {
+                // (steps aside on a way are walks too)
+                if let Action::Walk { x, z } = *a
+                    && bot.mind.tally.fled > 0
+                {
                     ran = Some((tick, Place { x, z, ..v.me.place }));
                 }
                 let end = End::TimedOut;
@@ -507,13 +535,23 @@ mod tests {
                 break;
             }
         }
-        let follow = |a: &Action| matches!(a, Action::Follow { target, .. } if *target == m.id);
-        assert!(
-            asked.first().is_some_and(follow),
-            "no try without the map: {asked:?}"
-        );
-        let (tick, to) = ran.unwrap_or_else(|| panic!("it stands there: {asked:?}"));
-        assert!(tick < 100 + 3 * SECOND, "only at {tick}");
-        assert!(to.distance(m.place).unwrap() > RUN_M, "to {to:?}");
+        let ran = ran.map(|(tick, to)| (tick - 100, to.distance(m.place).unwrap()));
+        (asked, ran)
+    }
+
+    /// On a server it is a steep slope that the monster stands on, or the bot.
+    #[test]
+    fn it_does_not_stand_there_and_die_when_it_cannot_reach_what_hits_it() {
+        for (around, x, half) in [("the monster", 105.0, 3.0), ("the bot", 100.0, 1.5)] {
+            let (asked, ran) = hit_from_behind_walls(x, half);
+            let follow = |a: &Action| matches!(a, Action::Follow { .. });
+            assert!(
+                asked.iter().any(follow),
+                "{around}: no try without the map: {asked:?}"
+            );
+            let (tick, far) = ran.unwrap_or_else(|| panic!("{around}: it stands there: {asked:?}"));
+            assert!(tick < 3 * SECOND, "{around}: only after {tick}");
+            assert!(far > 8.0, "{around}: {far} m");
+        }
     }
 }

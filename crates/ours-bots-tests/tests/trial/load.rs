@@ -7,7 +7,8 @@
 //! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(/^trial::load::/)'
 //! ```
 //!
-//! **The places.** Test players and bots have the same levels, 1 to 60 as the roster gives them. The bots are of all classes, go
+//! **The places.** Test players and bots have the same levels, 1 to 60 as the roster gives them (`OURS_LEVELS=14`: as in the first
+//! version's check, though the bots have homes now and play longer before the measuring). The bots are of all classes, go
 //! to town and travel. The test players have the gear of their level too, but from level 15 on all are Mercenaries: they only
 //! swing, and use no skills.
 //! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
@@ -17,16 +18,20 @@
 //!   `many_players.rs`, `/cn` keeps one living monster there for each player.
 //!
 //! - **travel**, bots only: all begin in Flaris and are measured from the start on, for two minutes. That is the worst that
-//!   trips and journeys can cost: nearly everybody goes to town, two in three leave for another continent, and all look for
-//!   the way to their ground.
+//!   trips and journeys can cost: two in three leave for another continent, most of them by way of a shop that sells the
+//!   Blinkwing, and all look for the way to their ground.
 //!
 //! **The measuring** is that of `ours-actor`'s `many_players.rs`: the server's own time for a tick, in real time, one
 //! tick every 66.7 ms; every [`POLL`]th tick is left out, for bots too. Before it they play seven minutes of game time as
-//! fast as the PC can and 20 seconds in real time: at the start all bots go to town at once, and then not for five minutes.
+//! fast as the PC can and 20 seconds in real time: by then the first of them run out of something and go to town.
 //!
 //! **A round of thinking** begins when the server's tick has ended, and is over when the last of all bots has had its
 //! look at that tick: with the wait until its thread wakes up, the work of all bodies, and all brains. **A thread's time** is
-//! from the beginning of its first bot's thoughts to the end of its last one's.
+//! from the beginning of its first bot's thoughts to the end of its last one's. Where one bot's look came a tick late, that tick in
+//! between counts too: the worst values look worse than they are.
+//!
+//! **Lines and legs** are the two dearest questions to the map: whether a straight way is open, and the last step of a search that
+//! found a way, which also straightens its legs. The steps before that one, and searches that fail, are not in it.
 //!
 //! **Processor time** is that of the whole process. With test players that contains the harness which plays them on one
 //! thread, with bots the bots themselves.
@@ -117,7 +122,7 @@ fn bots_travel() {
 
 /// One kind of monster for each level from 1 to the last, or of the nearest level that has one: of Madrigal's hunting grounds.
 fn kinds(grounds: &Grounds) -> Vec<u32> {
-    (1..=TOP)
+    (1..=top())
         .map(|level| {
             let here = grounds.list().iter().filter(|g| g.area.world.0 == 1);
             let g = here.min_by_key(|g| g.level.abs_diff(level));
@@ -148,9 +153,14 @@ fn one_field(data: &GameData, kinds: &[u32]) -> GameData {
     data
 }
 
+/// The levels go from 1 to this: `OURS_LEVELS`, or [`TOP`].
+fn top() -> u32 {
+    std::env::var("OURS_LEVELS").map_or(TOP, |l| l.parse().unwrap())
+}
+
 /// The level of bot and test player `i`.
 fn level_of(i: u32) -> u32 {
-    level_within(BotIndex(i), TOP)
+    level_within(BotIndex(i), top())
 }
 
 /// The ground on which the server lets each new bot live, by the host's own rule.
@@ -307,7 +317,7 @@ impl<'h> Players<'h> {
                             && let Some(m) = data.mover(o.index)
                             && m.killable != 0
                             && m.flying == 0
-                            && (1..=TOP + 4).contains(&m.level)
+                            && (1..=top() + 4).contains(&m.level)
                         {
                             self.monsters.entry(e.obj_id).or_insert(Beast {
                                 at: [at.x, at.z],
@@ -508,8 +518,10 @@ fn gm_line(s: &TestServer, name: &str, line: String) {
 
 fn run(who: &str, layout: Layout) {
     let bots = who == "bots";
-    let ours =
-        format!("[bots]\non = {bots}\ncount = {COUNT}\nactive_radius = 0\nlevel_spread = {TOP}\n");
+    let ours = format!(
+        "[bots]\non = {bots}\ncount = {COUNT}\nactive_radius = 0\nlevel_spread = {}\n",
+        top()
+    );
     let Some(s) = server(&ours, &[]) else { return };
     let data = s.handle().data();
     let collision = s.handle().derived().collision.clone();
