@@ -142,6 +142,18 @@ impl Maps {
             .map(|(x, z)| at(x, z))
     }
 
+    /// A walker can stand at `p` and come there from around it. Without a map: yes.
+    pub(super) fn is_open(&self, p: Place) -> bool {
+        let only = Area {
+            world: p.world,
+            x1: p.x,
+            z1: p.z,
+            x2: p.x,
+            z2: p.z,
+        };
+        self.entry(&only).is_some()
+    }
+
     fn of(&self, p: Place) -> Option<Map> {
         let world = self.collision.as_ref()?.world(p.world.0)?;
         let portals = self.portals.iter().filter(|a| a.world == p.world);
