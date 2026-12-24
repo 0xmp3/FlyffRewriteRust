@@ -373,6 +373,86 @@ fn spawn<'h>(server: &'h ours_testkit::TestServer, name: &str) -> Actor<'h> {
 
 // ---- the tests ------------------------------------------------------------------------------------------------------
 
+/// B186: the odds built into the code, which count when `ItemUpgrade.lua`, `s.txt` or one of their tables is missing, are
+/// the files'.
+#[test]
+fn the_built_in_odds_are_retails() {
+    if ours_testkit::needs_resource_vs19().is_none() {
+        return;
+    }
+    let (built_in, l) = (UpgradeTables::default(), lua());
+    assert_eq!(built_in.general, l.general, "tGeneral");
+    let attribute: BTreeMap<i32, i32> = built_in.attribute.into_iter().collect();
+    assert_eq!(attribute, l.attribute, "tAttribute");
+    assert_eq!(built_in.piercing_suit, l.suit, "tSuitProb");
+    assert_eq!(built_in.piercing_weapon, l.weapon, "tWeaponProb");
+    let s = no_comments(&res("s.txt"));
+    let block = |name: &str| {
+        let at = s.find(name).unwrap_or_else(|| panic!("no {name}"));
+        numbers(s[at..].split(['{', '}']).nth(1).unwrap())
+    };
+    let accessory = block("Accessory_Probability");
+    assert_eq!(accessory.len(), 20);
+    assert_eq!(built_in.accessory, accessory, "Accessory_Probability");
+    let collector = block("Collecting_Enchant");
+    assert_eq!(built_in.collector, collector, "Collecting_Enchant");
+}
+
+/// B186: with an `ItemUpgrade.lua` that cannot be run the server starts all the same, says so once in its log, and rolls
+/// with retail's odds. (The other cases of the warning: `flyff-server/src/ours/upgrade_odds.rs`.)
+#[test]
+fn a_broken_file_starts_with_retails_odds_and_a_warning() {
+    if ours_testkit::needs_resource_vs19().is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ours-upgrade-{}-broken", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ItemUpgrade.lua"), "tGeneral = { 1, 2").unwrap();
+    let path = dir.display().to_string().replace('\\', "/");
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let server = tracing::subscriber::with_default(subscriber, || {
+        common::start_with(&[("paths.overrides_dir", toml::Value::String(path))])
+    })
+    .unwrap();
+    let data = server.handle().data();
+    assert!(data.lua.item_upgrade.is_none(), "the file was not run");
+    let t = UpgradeTables::from_data(None, &data.accessory, &data.collecting);
+    let l = lua();
+    for ao in 0..=11 {
+        assert_eq!(t.general_prob(ao), general_prob(&l, ao), "general at +{ao}");
+    }
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let said: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("ours::upgrade_odds"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        said[0].contains("WARN") && said[0].contains("ItemUpgrade.lua could not be run"),
+        "{said:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What the server logs while it starts.
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Upstream's loaded tables (the subject) against the files: refine, element, piercing, ultimate odds, the gems.
 #[test]
 fn odds_and_tables_as_retail() {

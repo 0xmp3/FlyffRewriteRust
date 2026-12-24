@@ -1707,6 +1707,8 @@ dependencies = [
  "prost",
  "serde_json",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

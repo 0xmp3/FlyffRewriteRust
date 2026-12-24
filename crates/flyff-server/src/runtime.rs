@@ -976,6 +976,7 @@ pub fn start(mut opts: ServerOptions) -> Result<ServerHandle, StartupError> {
     // ours: warns when Resource/ is not the VS22 base (never refuses; switch in <home>/ours.toml).
     if opts.data == DataMode::Load {
         ours_basecheck::run_at_start(&paths.home, &paths.resource);
+        crate::ours::upgrade_odds::warn(&vfs, &game_data); // ours: the built-in upgrade odds are used (B186)
     }
     // test hook: a start-up that takes long enough for a signal to arrive between the database and the assets
 

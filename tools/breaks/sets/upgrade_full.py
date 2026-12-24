@@ -1,5 +1,5 @@
 """Break sets for crates/ours-actor/tests/upgrade_full.rs (format: ../README.md)."""
-from paths import G, R
+from paths import G, R, ROOT
 
 SETS = {
     "prog_pierce": ("upgrade_full", "piercing_size_odds_of_the_request", [
@@ -27,6 +27,23 @@ SETS = {
         ("a used SMELPROT blocks a new one until the pass (retail)", G + "item/upgrade/refine.rs",
          "    remove_real(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);",
          "    crate::buff::core::remove_fake(m, &bcx, BuffKey::new(BuffKind::Item, id), fx);"),
+    ]),
+    # B186: the odds built into the code, and the warning that they are used
+    "upg_builtin": ("upgrade_full", "the_built_in_odds_are_retails", [
+        ("general: the repack's", R + "item/refine.rs", "[10000, 10000, 7000, 5000, 4000, 3000, 2000, 1000, 500, 200];",
+         "[10000, 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 500];"),
+        ("element: the repack's last levels", R + "item/refine.rs", "    200, 150, 120, 100,\n", "    700, 550, 520, 500,\n"),
+        ("accessory: the repack's last levels", R + "item/refine.rs", "    100, 70, 10,\n", "    550, 520, 500,\n"),
+        ("collector +5 at 5 %", R + "item/refine.rs", "[100, 100, 100, 100, 100]", "[100, 100, 100, 100, 50]"),
+        ("suit socket 4 at 10 %", R + "item/refine.rs", "[8000, 5000, 2000, 500]", "[8000, 5000, 2000, 1000]"),
+        ("weapon: the repack's", R + "item/refine.rs", "[5000, 2500, 1250, 625, 313, 156, 78, 39, 20, 10];",
+         "[10000, 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 500];"),
+    ]),
+    "upg_builtin_start": ("upgrade_full", "a_broken_file_starts_with_retails_odds_and_a_warning", [
+        ("no warning at start", ROOT + "crates/flyff-server/src/runtime.rs",
+         "        crate::ours::upgrade_odds::warn(&vfs, &game_data);", "        let _ = (&vfs, &game_data);"),
+        ("general: the repack's", R + "item/refine.rs", "[10000, 10000, 7000, 5000, 4000, 3000, 2000, 1000, 500, 200];",
+         "[10000, 10000, 7000, 6000, 5000, 4000, 3000, 2000, 1000, 500];"),
     ]),
     # item 10, upgrades in full (upgrade_full.rs)
     "upg_odds": ("upgrade_full", "odds_and_tables_as_retail", [
