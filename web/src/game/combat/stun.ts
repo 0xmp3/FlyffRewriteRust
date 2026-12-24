@@ -9,9 +9,16 @@
 // The server sends `SetStun` only when the stun took, so the rank and immunity refusals of the client's `SetStun`
 // (`RANK_SUPER`, `RANK_MIDBOSS`, `DST_IMMUNITY & CHS_STUN`) need no client rule. A stun that comes from a BUFF's `DST_CHRSTATE` on
 // ANOTHER player is not shown: the client evaluates no foreign DST (RESUME, doc 41 section 19.3).
+//
+// ours (B192): the own character enters the stun, as retail's (`OnSetStun` -> `SetStun` -> `OBJMSG_STUN`): its sim then refuses walking,
+// turning, jumping and attacks, and its reports carry the stun. A skill's stun ends with `ResetDestParam(DST_CHRSTATE, CHS_STUN)`, any
+// other with `SetStun` 0. The copies of other players stay out of it: the state of a relayed report would end their stun, not its lock.
 
 import type { ClientContext } from '../../app/context';
+import { CHS_STUN, DST_CHRSTATE } from '../../gen/defs/attribute';
 import { Phase } from '../../net/registry';
+import { worldRuntime } from '../world/runtime';
+import { OBJMSG } from './constants';
 
 const OWNER = 'stun';
 
@@ -72,6 +79,21 @@ export function stunOf(ctx: ClientContext): StunTable {
 export function registerStunHandlers(ctx: ClientContext): void {
   const { registry } = ctx.net;
   const table = stunOf(ctx);
+  // ours: see the header. The parameters go first: the sim leaves a stun whose `CHS_STUN` is not on
+  const setOwn = (objId: number, frame: number, on: boolean): void => {
+    const self = ctx.entities.self();
+    if (!self || (objId !== 0 && objId !== self.objId)) return;
+    const written = worldRuntime(ctx).params.setStunned(self.objId, on);
+    if (on && written) ctx.sim.cmd.act(self.objId, frame, OBJMSG.STUN, [0, 0, 0, 0, 0], false);
+  };
+  registry.on('setStun', Phase.Sim, OWNER, (objId, m, mctx) => {
+    setOwn(objId, mctx.serverFrame, m.durationMs > 0);
+  });
+  registry.on('resetDestParam', Phase.Sim, OWNER, (objId, m, mctx) => {
+    if (m.dst !== DST_CHRSTATE || (m.adj & CHS_STUN) === 0) return;
+    setOwn(objId, mctx.serverFrame, false);
+    table.delete(objId === 0 ? (ctx.entities.self()?.objId ?? 0) : objId); // the icon of a stun that ends early
+  });
   registry.on('setStun', Phase.Feature, OWNER, (objId, m) => {
     table.set(objId, m.durationMs, ctx.now());
   });

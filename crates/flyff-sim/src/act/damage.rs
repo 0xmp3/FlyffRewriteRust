@@ -52,7 +52,12 @@ pub fn set_damaged_motion(
     if m.skill.casting_end_frame > cx.frame() && m.skill.casting_skill == defs::SI_KNT_HERO_DRAWING
     {
         m.skill.casting_end_frame = 0;
+        let stunned = m.act.state.bits() & OBJSTA_ACTION_ALL == OBJSTA_STUN; // ours
         m.clear_state(cx);
+        // ours: B192. The end of the cast is not the end of a stun: without its state its lock stayed for good (retail has this too)
+        if stunned {
+            m.set_state(cx, OBJSTA_ACTION_ALL, OBJSTA_STUN);
+        }
     }
     let st = m.act.state;
     if st.is_act_jump() || st.is_act_attack() || st.is_action() {

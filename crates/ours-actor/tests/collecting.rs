@@ -87,7 +87,7 @@ fn block(s: &str, name: &str) -> Vec<String> {
 }
 
 /// The collecting areas of Madrigal: left, top, right, bottom.
-fn areas(ra_collecting: u32) -> Vec<[f32; 4]> {
+pub fn areas(ra_collecting: u32) -> Vec<[f32; 4]> {
     read("World/WdMadrigal/WdMadrigal.rgn")
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>())

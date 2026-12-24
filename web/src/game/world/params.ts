@@ -10,7 +10,7 @@
 
 import type { ClientDataIndex } from '../../data/clientData';
 import type { DrainRow } from '../../rules';
-import { HD_TWO } from '../../gen/defs/attribute';
+import { CHS_STUN, HD_TWO } from '../../gen/defs/attribute';
 import { OT_MOVER } from '../../gen/defs/define';
 import { PARTS_RIDE, PARTS_RWEAPON } from '../../gen/defs/neuz';
 import {
@@ -236,6 +236,8 @@ export class MoverParamsManager {
   private readonly dirty = new Set<number>();
   /** The last row of the rules context per mover (the DST-derived parameters). */
   private readonly derived = new Map<number, DrainRow>();
+  /** ours: movers in a stun (`setStunned`). */
+  private readonly stunned = new Set<number>();
   private readonly boundsCache: { for: unknown; index: BoundsIndex } = {
     for: null,
     index: NO_BOUNDS,
@@ -255,6 +257,18 @@ export class MoverParamsManager {
     this.dirty.add(id);
   }
 
+  /**
+   * ours: a stun starts or ends (B192). The server sets `CHS_STUN` without a `SetDestParam` (retail: `CMover::SetStun` passes FALSE), so
+   * the derived row never has the bit. The sim holds a mover in its stun only while the bit is on. Writes the record at once; returns
+   * whether it was written.
+   */
+  setStunned(id: number, on: boolean): boolean {
+    if (on) this.stunned.add(id);
+    else if (!this.stunned.delete(id)) return false;
+    this.dirty.add(id);
+    return this.flushOne(id);
+  }
+
   /** The derived row of `id`, `undefined` before the rules answered. */
   derivedOf(id: number): DrainRow | undefined {
     return this.derived.get(id);
@@ -263,11 +277,13 @@ export class MoverParamsManager {
   forget(id: number): void {
     this.dirty.delete(id);
     this.derived.delete(id);
+    this.stunned.delete(id); // ours
   }
 
   clear(): void {
     this.dirty.clear();
     this.derived.clear();
+    this.stunned.clear(); // ours
   }
 
   get pending(): number {
@@ -301,6 +317,7 @@ export class MoverParamsManager {
         continue;
       }
       const params = buildMoverParams(rec, data, this.derived.get(id));
+      if (this.stunned.has(id)) params.chrState |= CHS_STUN; // ours
       const entries = boundsEntriesFor(index, boundsFilesOf(rec, data, parts));
       if (!entries) continue;
       params.boundsEntries = entries;

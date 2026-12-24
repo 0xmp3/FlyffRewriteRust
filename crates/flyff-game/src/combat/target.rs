@@ -26,6 +26,7 @@ use flyff_common::defs::skill::{SI_KNT_HERO_DRAWING, SI_RIG_HERO_RETURN};
 use flyff_data::GameData;
 use flyff_proto::pb;
 use flyff_rules::consts::dst::RANK_SUPER;
+use flyff_sim::types::{OBJSTA_ACTION_ALL, OBJSTA_STUN};
 
 /// `process_target`'s radius: a claim or a remembered attacker farther away than this is dropped (`IsValidArea
 /// (other, 32.0f)`).
@@ -81,10 +82,16 @@ pub fn on_set_target(
     });
     if cancel {
         with_action(s, ctx, me, |cx| {
+            let mut stunned = false; // ours
             if let Some(m) = cx.mover_mut(me) {
+                stunned = m.sim.act.state.bits() & OBJSTA_ACTION_ALL == OBJSTA_STUN; // ours
                 m.sim.skill.casting_end_frame = 0;
             }
             cx.arb.fx.sim.push((me, SimFx::ClearState));
+            // ours: B192. The end of the cast is not the end of a stun: without its state its lock stayed for good (retail has this too)
+            if stunned {
+                cx.arb.fx.sim.push((me, SimFx::Stun));
+            }
         });
     }
 }

@@ -24,7 +24,8 @@ use flyff_sim::sync::{
     apply_player_state, fast_forward,
 };
 use flyff_sim::types::{
-    ACT_OK, OBJMSG_SITDOWN, OBJMSG_STANDUP, OBJSTA_ATK_ALL, OBJSTAF_FLY, ObjState, StateFlags,
+    ACT_OK, OBJMSG_SITDOWN, OBJMSG_STANDUP, OBJSTA_ACTION_ALL, OBJSTA_ATK_ALL, OBJSTA_STUN,
+    OBJSTAF_FLY, ObjState, StateFlags,
 };
 
 /// The bit test of the `BEHAVIOR` rule: `state & 0x000F0000 != 0` (`CASTING1|CASTING2|MAGIC1|RANGE1|
@@ -127,6 +128,21 @@ fn state_update(m: &pb::PlayerMoveState, pos: Vec3, delta: Vec3) -> StateUpdate 
     }
 }
 
+/// ours: the state a report may set. Whether a player is stunned is the server's word: a report sent before the stun reached the client
+/// must not end the stun state, which alone lifts the stun's lock (`MVRF_NOACTION`; without it the character stood still for good, B192),
+/// and a late one must not start it again (its end would lift the lock of a collecting begun since), nor end what the server does now.
+/// The rest of the report counts.
+/// For a report that is more than retail, by the owner's decision: there `ActionForceSet` replaces the word, and only the client, which
+/// is in the stun itself, keeps the stun bit in what it sends.
+fn with_server_stun(server: ObjState, reported: ObjState) -> ObjState {
+    let stunned = |s: ObjState| s.bits() & OBJSTA_ACTION_ALL == OBJSTA_STUN;
+    if !stunned(server) && !stunned(reported) {
+        return reported;
+    }
+    let rest = reported.bits() & !OBJSTA_ACTION_ALL;
+    ObjState(rest | (server.bits() & OBJSTA_ACTION_ALL))
+}
+
 /// `PlayerMoveState` (18 §4.2): the acceptance matrix, the 1 km guard on the ground variants, the stamp
 /// conversion, the forced set of the state at `S`, the fast-forward to `now` and the relay of the reported
 /// state to the observers (`NearExclSelf`) with `server_frame = S`.
@@ -187,7 +203,8 @@ pub fn on_player_move_state(
 
     // 3. the stamp, the forced set and the fast-forward
     let stamp = convert_stamp(msg.client_frame, offset, now);
-    let upd = state_update(&msg, pos, delta);
+    let mut upd = state_update(&msg, pos, delta);
+    upd.state = with_server_stun(m.sim.act.state, upd.state); // ours: B192
     let dest = m.sim.dest.obj;
     let world = m.core.world;
     let dynamic = ctx.worlds.dynamic_of(world, m.core.layer);
@@ -354,6 +371,9 @@ fn apply_dest_request(
     } else {
         (s, u32::try_from(now.0.saturating_sub(stamp.0)).unwrap_or(0))
     };
+    // ours: B192. As in retail, whose click carries no state (`OnPlayerDestPos`, `OnPlayerSetDestObj`): it does not end a stun.
+    let mut s = s;
+    s.state = with_server_stun(m.sim.act.state, s.state);
     apply_intent(
         &mut m.sim,
         &env,
