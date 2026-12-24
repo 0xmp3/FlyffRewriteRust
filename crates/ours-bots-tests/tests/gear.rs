@@ -16,7 +16,7 @@ use flyff_common::defs::itemkind::{
 use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
 use flyff_common::defs::neuz::{
     PARTS_BULLET, PARTS_LWEAPON, PARTS_NECKLACE1, PARTS_RING1, PARTS_RING2, PARTS_RWEAPON,
-    PARTS_SHIELD,
+    PARTS_SHIELD, PARTS_UPPER_BODY,
 };
 use flyff_rules::consts::NULL_ID;
 use flyff_rules::consts::job::JTYPE_PRO;
@@ -632,6 +632,9 @@ fn a_set_follows_the_settings_without_end() {
             }
             c.run(400 * SECOND);
             assert_eq!(c.log, [], "{class:?}: {finery:?}");
+            // what came off is sold, also when it was upgraded further
+            let left = c.view.me.bag.len();
+            assert!(!sells || left == c.set().len(), "{class:?}: {left} left");
         }
     }
 }
@@ -698,6 +701,12 @@ fn a_find_takes_no_place_in_a_set() {
                 None
             );
         }
+        // nor does it buy a suit when its own is missing
+        let suit = c.on(PARTS_UPPER_BODY).unwrap();
+        c.view.me.bag.retain(|b| *b != suit);
+        let shops = c.who().better(Slot::Suit, kit.stock(), |_| true);
+        assert!(shops.is_none(), "{class:?}");
+        c.view.me.bag.push(suit);
         // the same without an upgrade, and the best of ten levels later
         c.sells = false;
         let later = set_of(&kit.data, c.index, class, 0, 90, &c.finery);
