@@ -3,37 +3,47 @@
 //! What is sold and bought, and when a trip is due, is asked of [`Who`] directly. The trip itself is played by a whole
 //! brain in a made-up town ([`Town`]) that answers for the body: no server ticks. One test at the end runs a trip on the server.
 //!
+//! **From level 60 on** a test sets the job, the skills and the gear itself ([`second`]). The HP, MP and FP there are those that bots
+//! had on a test server, see [`GROWN`].
+//!
 //! The numbers are decisions of the project (the issue), not of retail. Prices, levels and what a shop sells are the data's.
 //!
-//! Not covered: how high a tax or `rates.shop_cost` makes a price (only that one is higher), a bag of 168 slots, second jobs, a bot that is attacked on its trip.
+//! Not covered: how high a tax or `rates.shop_cost` makes a price (only that one is higher), a bag of 168 slots, a bot that is attacked on its trip.
 
 #![allow(clippy::unwrap_used, clippy::print_stderr, clippy::panic)]
 
 use crate::common::start;
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
-    IK2_BLINKWING, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SWD,
-    IK3_TOWNBLINKWING,
+    IK1_ARMOR, IK1_WEAPON, IK2_BLINKWING, IK2_CHARM, IK2_CLOTH, IK2_CLOTHETC, IK2_CLOTHWIG,
+    IK2_JEWELRY, IK3_BCHARM, IK3_BOOTS, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SHIELD,
+    IK3_SWD, IK3_TOWNBLINKWING,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
-use flyff_common::defs::neuz::PARTS_RWEAPON;
+use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_MASK, PARTS_RING1, PARTS_RING2, PARTS_RWEAPON};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
+use flyff_rules::consts::{NULL_ID, dst::DST_HP};
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{SkillSource, init_level_skill_layout, sp_init_for};
+use flyff_rules::regen::potion_restore;
 use ours_actor::Actor;
 use ours_bots::body::act::goes_to;
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::gear::{RESERVE, Slot, Who};
 use ours_bots::brain::jobs;
-use ours_bots::brain::rest::heals;
+use ours_bots::brain::kit::{Piece, kit as set_of};
+use ours_bots::brain::rest::{heals, is_pill};
 use ours_bots::brain::skills;
-use ours_bots::brain::supplies::{ARROWS, Buy, DRINKS, HEALS, LONGEST, Purse, WINGS, Want, Why};
+use ours_bots::brain::supplies::{
+    ARROWS, BEST_FOOD, BEST_FP, BEST_MP, Buy, DRINKS, HEALS, LONGEST, PILLS, PILLS_AGAIN,
+    PILLS_FIRST, POSTERS, Purse, WINGS, Want, Why, first,
+};
 use ours_bots::brain::{Hunter, Shared};
 use ours_bots::roster::classes;
-use ours_bots::roster::levels::Start;
+use ours_bots::roster::levels::{Start, penya};
 use ours_bots::types::{
-    Action, Actions, BagItem, BotIndex, Brain, Class, End, Ended, Gauge, Identity, Me, Npc,
+    Action, Actions, BagItem, BotIndex, Brain, Class, End, Ended, Finery, Gauge, Identity, Me, Npc,
     Personality, Place, Skill, Stats, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
@@ -170,8 +180,8 @@ impl Bot<'_> {
         assert_ne!(std::mem::replace(&mut b.unwrap().item, weak), weak);
     }
 
-    /// It learns what a bot of its class and level has learned.
-    fn learn(&mut self) {
+    /// It has the skills of its job and all its points, and has spent none.
+    fn unlearned(&mut self) {
         let n = |v: u32| i32::try_from(v).unwrap();
         let (data, rules) = (&*self.kit.data, &self.kit.rules);
         let (level, job) = (n(self.me.level), n(self.me.job));
@@ -187,6 +197,12 @@ impl Bot<'_> {
         };
         self.me.skills = all.map(skill).collect();
         self.me.skill_points = sp_init_for(level, job).cast_unsigned();
+    }
+
+    /// It learns what a bot of its class and level has learned.
+    fn learn(&mut self) {
+        self.unlearned();
+        let (data, rules) = (&*self.kit.data, &self.kit.rules);
         for (skill, to) in skills::plan(data, rules, None, &self.me, self.class, self.index) {
             let mut all = self.me.skills.iter_mut();
             all.find(|s| s.skill == skill).unwrap().level = to;
@@ -214,7 +230,7 @@ impl Bot<'_> {
     }
 
     pub fn due(&self) -> Option<Why> {
-        self.who().due(self.kit.stock(), &[])
+        self.who().due(self.kit.stock(), &[], &[])
     }
 
     /// With all the supplies it can want, and its skills.
@@ -229,6 +245,128 @@ impl Bot<'_> {
         self.learn();
         self
     }
+}
+
+/// HP, MP and FP of a man of each class at 60, 70, 85, 100 and 120, with his second job and the points of a casual, in the set of
+/// `BotIndex` 0 to 8 (below 70: the gear of the shops), and with the buffs he keeps up himself. Read from a test server on 2026-12-25.
+/// (The Knight of 120 has everything as high as it goes.)
+type Pools = [(i32, i32, i32); 5];
+const LEVELS: [u32; 5] = [60, 70, 85, 100, 120];
+const GROWN: [(Class, Pools); 9] = [
+    (
+        Class::Blade,
+        [
+            (1772, 175, 334),
+            (2883, 192, 378),
+            (4291, 215, 441),
+            (7462, 233, 499),
+            (9708, 257, 556),
+        ],
+    ),
+    (
+        Class::Knight,
+        [
+            (3428, 175, 669),
+            (6912, 192, 845),
+            (10018, 210, 998),
+            (16195, 228, 1138),
+            (57685, 263, 2238),
+        ],
+    ),
+    (
+        Class::Ranger,
+        [
+            (1772, 169, 235),
+            (2977, 197, 281),
+            (4463, 203, 333),
+            (6928, 218, 359),
+            (9708, 261, 417),
+        ],
+    ),
+    (
+        Class::Jester,
+        [
+            (1772, 149, 295),
+            (3152, 182, 353),
+            (4291, 183, 388),
+            (5863, 198, 439),
+            (11752, 223, 491),
+        ],
+    ),
+    (
+        Class::Psykeeper,
+        [
+            (1691, 2244, 157),
+            (3143, 2986, 184),
+            (4304, 4017, 208),
+            (7417, 5352, 236),
+            (12713, 5668, 278),
+        ],
+    ),
+    (
+        Class::Elementor,
+        [
+            (2237, 1830, 221),
+            (4082, 2518, 263),
+            (5748, 3627, 300),
+            (9149, 4006, 346),
+            (15878, 5786, 409),
+        ],
+    ),
+    (
+        Class::Billposter,
+        [
+            (2639, 331, 387),
+            (4456, 396, 460),
+            (6222, 408, 515),
+            (10336, 474, 620),
+            (19350, 541, 731),
+        ],
+    ),
+    (
+        Class::Ringmaster,
+        [
+            (2711, 2003, 249),
+            (4688, 2655, 285),
+            (7001, 4144, 348),
+            (11598, 4205, 385),
+            (18623, 6104, 437),
+        ],
+    ),
+    (
+        Class::FullAssist,
+        [
+            (1848, 2570, 151),
+            (3254, 3319, 170),
+            (4113, 5000, 174),
+            (7879, 5209, 236),
+            (11742, 7543, 255),
+        ],
+    ),
+];
+
+/// A bot of `class` with its second job at `level`, in its whole set from 70 on, and nothing else.
+fn second(kit: &Kit, class: Class, level: u32) -> Bot<'_> {
+    let mut bot = kit.bot(class, level, 59);
+    bot.me.job = classes::second_job(class);
+    let set = set(kit, &bot);
+    if !set.is_empty() {
+        bot.me.bag.clear();
+    }
+    for p in set {
+        let id = bot.add(p.item, p.count);
+        bot.me.bag.last_mut().unwrap().finish = p.finish;
+        if p.part.is_some() {
+            bot.wear(id);
+        }
+    }
+    bot
+}
+
+/// The set that a bot is to have.
+fn set(kit: &Kit, bot: &Bot<'_>) -> Vec<Piece> {
+    let (index, level) = (bot.index, bot.me.level);
+    set_of(&kit.data, index, bot.class, 0, level, &Finery::default())
 }
 
 fn add(me: &mut Me, item: u32, count: u32) -> u32 {
@@ -355,7 +493,7 @@ fn a_trip_is_due_when_something_runs_out() {
         // nor for what it could not buy a moment ago
         bot.me.gold = 20_000;
         let all: Vec<u32> = kit.stock().to_vec();
-        assert_eq!(bot.who().due(kit.stock(), &all), None);
+        assert_eq!(bot.who().due(kit.stock(), &[], &all), None);
     }
     // penya for one meal only: it would be back at once
     let mut bot = ranger();
@@ -412,7 +550,7 @@ fn a_trip_is_due_when_something_runs_out() {
     bot.me.gold = 1_000_000;
     assert_eq!(bot.due(), Some(Why::Gear(Slot::Weapon)));
     // no shop in this world
-    assert_eq!(bot.who().due(&[], &[]), None);
+    assert_eq!(bot.who().due(&[], &[], &[]), None);
 }
 
 /// Who drinks for what is decided in `brain/skills.rs`. A bot has drinks for its buffs, for its heals, and a mage for its spells.
@@ -549,17 +687,18 @@ fn it_buys_within_its_means() {
     assert_eq!((b.count, gives(b) >= 300), (HEALS.upto, true));
     let b = bot.buys(Want::Heals, 3000).unwrap();
     assert!(b.count < HEALS.upto && cost(b) <= 1000 && cost(b) + 300 > 1000);
-    // a third of its penya pays no three pills: rather enough of something smaller
-    let bot = empty(Class::Knight, 60, 6000);
+    // a third of its penya pays no three of the best: rather enough of something smaller
+    let bot = empty(Class::Knight, 59, 3900);
     let (poor, rich) = (
-        bot.buys(Want::Heals, 6000).unwrap(),
+        bot.buys(Want::Heals, 2400).unwrap(),
         bot.buys(Want::Heals, 1_000_000).unwrap(),
     );
     assert!(
-        gives(rich) >= 1500 && gives(poor) < 1500,
+        gives(rich) == BEST_FOOD && gives(poor) < BEST_FOOD,
         "{poor:?} {rich:?}"
     );
-    assert!(poor.count >= HEALS.low && cost(poor) <= 2000);
+    assert!(poor.count >= HEALS.low && cost(poor) <= 800);
+    assert_eq!(rich.count, HEALS.upto);
     // it fills up, and does not go for the last few
     let mut bot = empty(Class::Blade, 40, 1200);
     bot.add(b.item, 15);
@@ -646,6 +785,288 @@ fn it_buys_within_its_means() {
     let b = bot.list(10_000_000);
     let b: Vec<_> = b.iter().map(|b| (b.item, b.count)).collect();
     assert_eq!(b, [(food, HEALS.upto - 1)]);
+}
+
+// ---- from level 60 on ----
+
+const POSTER: [(Class, &str, &str); 3] = [
+    (
+        Class::Ringmaster,
+        "II_WEA_SEC_RIN_CHARM",
+        "SI_RIN_SUP_SPIRITUREFORTUNE",
+    ),
+    (
+        Class::FullAssist,
+        "II_WEA_SEC_RIN_CHARM",
+        "SI_RIN_SUP_SPIRITUREFORTUNE",
+    ),
+    (
+        Class::Billposter,
+        "II_WEA_SEC_BIL_CHARM",
+        "SI_BIL_PST_ASMODEUS",
+    ),
+];
+
+/// What the shopkeepers who stand in Madrigal have for the high levels. (KePe_Rocbin, KePe_Shun and KePe_Ciel stand nowhere.)
+#[test]
+fn how_far_the_shops_of_madrigal_go() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let all = || kit.stock().iter().filter_map(|i| kit.data.item(*i));
+    let top = |kind: u32, shield: bool| {
+        let same = all().filter(|p| p.item_kind1 == kind && p.limit_level1 != NULL_ID);
+        let same = same.filter(|p| (p.item_kind3 == IK3_SHIELD) == shield);
+        same.map(|p| p.limit_level1).max()
+    };
+    assert_eq!(top(IK1_WEAPON, false), Some(85));
+    assert_eq!(top(IK1_ARMOR, false), Some(83));
+    assert_eq!(top(IK1_ARMOR, true), Some(58));
+    let food = all().filter(|p| !is_pill(p)).map(heals).max();
+    let drink = |dst| all().map(|p| skills::gives(p, dst)).max();
+    assert_eq!(
+        (food, drink(DST_MP), drink(DST_FP)),
+        (Some(BEST_FOOD), Some(BEST_MP), Some(BEST_FP))
+    );
+    let pills: BTreeSet<i32> = all().filter(|p| is_pill(p)).map(heals).collect();
+    assert_eq!(pills, [1200, 2000, 4000, 8000].into());
+    for (_, poster, _) in POSTER {
+        assert!(kit.stock().contains(&kit.id(poster)), "{poster}");
+    }
+}
+
+#[test]
+fn posters_are_bought_by_who_casts_with_them_and_never_sold() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for (class, poster, skill) in POSTER {
+        let (poster, skill) = (kit.id(poster), kit.id(skill));
+        let other = POSTER.map(|(_, p, _)| kit.id(p));
+        let other = other.into_iter().find(|p| *p != poster).unwrap();
+        let mut bot = second(&kit, class, 90).supplied();
+        bot.me.gold = 1_000_000;
+        // a bot of 90 has learned it, by the plan of its class
+        let level = |bot: &Bot<'_>| {
+            bot.me
+                .skills
+                .iter()
+                .find(|s| s.skill == skill)
+                .unwrap()
+                .level
+        };
+        assert!(level(&bot) > 0, "{class:?}");
+        let b = bot.buys(Want::Posters, 1_000_000).unwrap();
+        assert_eq!((b.item, b.count, b.go), (poster, POSTERS.upto, true));
+        assert_eq!(bot.due(), Some(Why::Low(Want::Posters)), "{class:?}");
+        // those of the other job are no use
+        bot.add(other, 500);
+        assert_eq!(bot.who().count(Want::Posters), 0);
+        assert_eq!(bot.junk(), [other], "{class:?}");
+        bot.take(other);
+        bot.add(poster, POSTERS.low - 1);
+        assert_eq!(bot.due(), Some(Why::Low(Want::Posters)), "{class:?}");
+        bot.add(poster, 1);
+        assert_eq!(bot.due(), None, "{class:?}");
+        assert!(bot.junk().is_empty(), "{class:?}");
+        // without the skill it buys none, and keeps those it has
+        for s in &mut bot.me.skills {
+            if kit.data.skill(s.skill).unwrap().link_kind_bullet == IK2_CHARM {
+                s.level = 0;
+            }
+        }
+        assert_eq!(bot.buys(Want::Posters, 1_000_000), None, "{class:?}");
+        assert!(bot.junk().is_empty(), "{class:?}");
+    }
+    // nobody else, nor before the second job
+    for class in Class::ALL {
+        let mut young = kit.bot(class, 59, 59);
+        young.me.job = classes::first_job(class);
+        let mut all = vec![young];
+        if !POSTER.iter().any(|(c, ..)| *c == class) {
+            all.push(second(&kit, class, 90));
+        }
+        for mut bot in all {
+            bot.learn();
+            assert_eq!(bot.buys(Want::Posters, 1_000_000), None, "{class:?}");
+        }
+    }
+}
+
+/// Above 60 the pools grow and the food of the shops does not: more of it, for as much of the whole as before (five times all HP, ten times
+/// all MP or FP).
+#[test]
+fn a_grown_bot_has_food_and_drinks_for_its_size() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    // what the server gives for it at 40 % of the pool, where a bot begins to eat and drink
+    let real = |item: u32, dst: u32, max: i32, share: f32| {
+        let p = kit.data.item(item).unwrap();
+        let gives = if dst == DST_HP {
+            heals(p)
+        } else {
+            skills::gives(p, dst)
+        };
+        let now = (max as f32 * share) as i32;
+        let least = p.ability_min.cast_signed();
+        potion_restore(dst, now, gives, max, least, false).0 - now
+    };
+    for (class, pools) in GROWN {
+        for (level, (hp, mp, fp)) in LEVELS.into_iter().zip(pools) {
+            let who = format!("{class:?} of {level}");
+            let mut bot = second(&kit, class, level);
+            bot.learn();
+            let full = |max| Gauge { now: max, max };
+            (bot.me.hp, bot.me.mp, bot.me.fp) = (full(hp), full(mp), full(fp));
+            bot.me.gold = penya(level);
+            for (want, dst, max, best, times) in [
+                (Want::Heals, DST_HP, hp, BEST_FOOD, 5),
+                (Want::Drinks(DST_MP), DST_MP, mp, BEST_MP, 10),
+                (Want::Drinks(DST_FP), DST_FP, fp, BEST_FP, 10),
+            ] {
+                let Some(b) = bot.buys(want, penya(level)) else {
+                    assert_ne!(want, Want::Heals, "{who} has no food");
+                    continue;
+                };
+                let p = kit.data.item(b.item).unwrap();
+                assert!(!is_pill(p), "{who} buys pills");
+                let gives = if dst == DST_HP {
+                    heals(p)
+                } else {
+                    skills::gives(p, dst)
+                };
+                let n = b.count.cast_signed();
+                assert!(
+                    gives * n >= times * max,
+                    "{who}: {n} times {gives} for {max}"
+                );
+                // a quarter, or the best there is
+                assert!(gives >= max / 4 || gives == best, "{who}: {gives} of {max}");
+                // Food always gives all it promises, even to the biggest. A drink gives a mage only a third of that until its MP
+                // are lower: then nothing else in the shops would give more either
+                let got = real(b.item, dst, max, 0.4);
+                if want == Want::Heals && max < 50_000 {
+                    assert_eq!(got, gives, "{who}");
+                } else {
+                    let all = kit.stock().iter();
+                    let good = |i: &&u32| {
+                        let p = kit.data.item(**i).unwrap();
+                        !is_pill(p) && (skills::gives(p, dst) > 0)
+                    };
+                    let most = all.filter(good).map(|i| real(*i, dst, max, 0.4)).max();
+                    let least = most.unwrap_or(0).min(max / 4);
+                    assert!(got >= least, "{who}: {got}, {most:?}");
+                }
+                bot.add(b.item, b.count);
+            }
+            // then it has enough: no trip for food or drinks
+            let due = bot.due();
+            assert!(
+                !matches!(due, Some(Why::Low(Want::Heals | Want::Drinks(_)))),
+                "{who}: {due:?}"
+            );
+            let food = |b: &u32| heals(kit.data.item(*b).unwrap()) > 0;
+            assert!(!bot.junk().iter().any(food), "{who} sells its food");
+        }
+    }
+    // the trap is there: a mage of 60 that drinks at 40 % gets 37 MP out of 125
+    let fifth = kit.id("II_GEN_REF_REF_FIFTH");
+    assert_eq!(real(fifth, DST_MP, 2244, 0.4), 37);
+    assert_eq!(real(fifth, DST_MP, 2244, 0.3), 125);
+    // one below 60 buys as many as ever, however big it is
+    let mut bot = kit.bot(Class::Knight, 59, 59);
+    bot.me.hp.max = 8000;
+    assert_eq!(bot.buys(Want::Heals, 1_000_000).unwrap().count, HEALS.upto);
+}
+
+#[test]
+fn pills_are_no_food_and_suit_the_hp() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let gold = kit.id("II_GEN_FOO_PIL_GOLD");
+    for (hp, pill) in [
+        (2883, "II_GEN_FOO_PIL_YELLOW"),
+        (3600, "II_GEN_FOO_PIL_YELLOW"),
+        (4291, "II_GEN_FOO_PIL_BLUE"),
+        (7001, "II_GEN_FOO_PIL_RED"),
+        (16195, "II_GEN_FOO_PIL_GOLD"),
+        (57685, "II_GEN_FOO_PIL_GOLD"),
+    ] {
+        let mut bot = second(&kit, Class::Knight, 90);
+        bot.me.hp = Gauge { now: hp, max: hp };
+        let pill = kit.id(pill);
+        let asks = |bot: &Bot<'_>| bot.who().pills(kit.stock());
+        assert_eq!(asks(&bot), Some((pill, PILLS.1)), "{hp}");
+        let id = bot.add(pill, PILLS.0 - 1);
+        assert_eq!(asks(&bot), Some((pill, PILLS.1 - PILLS.0 + 1)), "{hp}");
+        let mut bag = bot.me.bag.iter_mut();
+        bag.find(|b| b.storage_id == id).unwrap().count = PILLS.0;
+        assert_eq!(asks(&bot), None, "{hp}");
+        // it buys food as if it had none, and sells none of them
+        assert_eq!(bot.who().count(Want::Heals), 0);
+        assert!(bot.buys(Want::Heals, 1_000_000).unwrap().count >= HEALS.upto);
+        assert!(bot.junk().is_empty());
+    }
+    // without a set none are given
+    for (level, job) in [
+        (69, classes::second_job(Class::Knight)),
+        (90, classes::first_job(Class::Knight)),
+    ] {
+        let mut bot = second(&kit, Class::Knight, level);
+        bot.me.job = job;
+        assert_eq!(bot.who().pills(kit.stock()), None, "{level}");
+    }
+    // one that is found below that level is kept, and is no food
+    let mut bot = kit.bot(Class::Blade, 30, 30);
+    bot.add(gold, 5);
+    assert_eq!(bot.who().count(Want::Heals), 0);
+    assert!(bot.junk().is_empty());
+}
+
+#[test]
+fn its_jewels_and_all_costumes_are_no_junk() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for class in Class::ALL {
+        let mut bot = second(&kit, class, 90);
+        let set = set(&kit, &bot);
+        let sells = |bot: &Bot<'_>| {
+            let all = bot.who().sells(&set, &[]);
+            all.iter().map(|b| b.storage_id).collect::<Vec<_>>()
+        };
+        assert!(sells(&bot).is_empty(), "{class:?}");
+        // nothing is on: each piece of the set stays all the same, the second of two equal ones too
+        for b in &mut bot.me.bag {
+            (b.worn, b.part) = (false, None);
+        }
+        assert!(sells(&bot).is_empty(), "{class:?}");
+        // a third one goes, and so do a jewel that is not its own and what it has outgrown
+        let ring = set.iter().find(|p| p.part == Some(PARTS_RING1)).unwrap();
+        assert_eq!(set.iter().filter(|p| p.item == ring.item).count(), 2);
+        let third = bot.add(ring.item, 1);
+        let mut jewels: Vec<_> = kit.data.items.values().collect();
+        jewels.retain(|p| p.item_kind2 == IK2_JEWELRY && p.charged <= 0 && price(p).is_some());
+        jewels.retain(|p| set.iter().all(|s| s.item != p.id));
+        let other = bot.add(jewels.iter().map(|p| p.id).min().unwrap(), 1);
+        let old = set_of(&kit.data, bot.index, class, 0, 70, &Finery::default());
+        let old = old.iter().find(|p| set.iter().all(|s| s.item != p.item));
+        let old = old.unwrap();
+        let old_id = bot.add(old.item, 1);
+        bot.me.bag.last_mut().unwrap().finish = old.finish;
+        assert_eq!(sells(&bot), [third, other, old_id], "{class:?}");
+    }
+    // costumes, also those that nobody paid for
+    let mut bot = kit.bot(Class::Blade, 30, 30);
+    let mut costumes: Vec<_> = kit.data.items.values().collect();
+    costumes.retain(|p| {
+        matches!(p.item_kind2, IK2_CLOTH | IK2_CLOTHETC | IK2_CLOTHWIG)
+            && p.charged <= 0
+            && price(p).is_some()
+    });
+    let parts: BTreeSet<u32> = costumes.iter().map(|p| p.parts).collect();
+    assert!(parts.contains(&PARTS_MASK) && parts.len() >= 5, "{parts:?}");
+    for p in costumes {
+        bot.add(p.id, 1);
+    }
+    assert!(bot.junk().is_empty());
 }
 
 // ---- a trip in a made-up town ----
@@ -1212,6 +1633,184 @@ fn a_vagrant_with_a_full_bag_sells_and_then_changes_its_job() {
     }
 }
 
+/// On a trip that it makes for its full bag it sells the loot, and neither a ring of its set that would not go on nor a mask.
+#[test]
+fn a_ring_that_did_not_go_on_is_not_sold_in_town() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut bot = second(&kit, Class::Ranger, 90).supplied();
+    let ring = |b: &BagItem| b.part == Some(PARTS_RING2);
+    let b = bot.me.bag.iter_mut().find(|b| ring(b)).unwrap();
+    (b.worn, b.part) = (false, None);
+    let own = b.storage_id;
+    let masks = kit.data.items.values().filter(|p| p.parts == PARTS_MASK);
+    let mask = masks.filter(|p| p.charged <= 0 && price(p).is_some());
+    let mask = bot.add(mask.map(|p| p.id).min().unwrap(), 1);
+    let loot = kit.id("II_WEA_SWO_WOODEN");
+    while bot.who().free_slots() > 1 {
+        bot.add(loot, 1);
+    }
+    let mut t = Town::new(&kit, bot, Grounds::default());
+    t.fails = |a| matches!(a, Action::Equip { .. });
+    t.until(true, 120 * SECOND);
+    t.until(false, 60 * SECOND);
+    let bag = &t.view.me.bag;
+    assert!(!bag.iter().any(|b| b.item == loot), "it sold nothing");
+    for id in [own, mask] {
+        assert!(bag.iter().any(|b| b.storage_id == id), "{id} is sold");
+    }
+}
+
+/// A new bot of a job with posters has them from the start, with a set also pills. It puts the posters on by itself and does not
+/// leave for town.
+#[test]
+fn a_new_bot_begins_with_posters_and_pills() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for (class, poster, _) in POSTER {
+        let (_, pools) = GROWN.into_iter().find(|(c, _)| *c == class).unwrap();
+        for (level, (hp, mp, fp)) in LEVELS.into_iter().zip(pools) {
+            // (Spirit Fortune comes at 65)
+            let level = level.max(66);
+            let mut bot = second(&kit, class, level);
+            let full = |max| Gauge { now: max, max };
+            (bot.me.hp, bot.me.mp, bot.me.fp) = (full(hp), full(mp), full(fp));
+            bot.me.gold = penya(level);
+            bot.unlearned();
+            let who = Identity {
+                index: bot.index,
+                name: String::new(),
+                sex: 0,
+                personality: Personality::Casual,
+                class,
+            };
+            let shared = Shared::new(Arc::clone(&kit.data), Maps::default(), Grounds::default());
+            let shared = shared.with_shops(kit.shops.clone());
+            let given = first(&shared, &bot.me, &who);
+            let poster = kit.id(poster);
+            assert!(given.contains(&(poster, POSTERS.upto)), "{class:?} {level}");
+            let pill = |(i, _): &&(u32, u32)| is_pill(kit.data.item(*i).unwrap());
+            let pills: Vec<u32> = given.iter().filter(pill).map(|(_, n)| *n).collect();
+            let some: &[u32] = if level >= 70 { &[PILLS.1] } else { &[] };
+            assert_eq!(pills, some, "{class:?} {level}");
+            for (item, count) in given {
+                bot.add(item, count);
+            }
+            bot.learn();
+            assert_eq!(first(&shared, &bot.me, &who), [], "a second time");
+            let mut t = Town::new(&kit, bot, Grounds::default());
+            t.run(65 * SECOND);
+            assert_eq!(t.brain.tally().town.trips, 0, "{class:?} {level}");
+            let mut bag = t.view.me.bag.iter();
+            let on = bag.find(|b| b.part == Some(PARTS_BULLET)).map(|b| b.item);
+            assert_eq!(on, Some(poster), "{class:?} {level}");
+        }
+    }
+}
+
+/// The server does not let the posters on: one try in five minutes, and in between everything goes on, the stick for the buffs too.
+#[test]
+fn posters_that_do_not_go_on_are_no_loop() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut bot = second(&kit, Class::Billposter, 90).supplied();
+    let posters = bot.add(kit.id("II_WEA_SEC_BIL_CHARM"), 100);
+    let stick = bot.who().has(Slot::Spare).unwrap().0.storage_id;
+    let mut t = Town::new(&kit, bot, Grounds::default());
+    t.fails = |a| {
+        matches!(
+            a,
+            Action::Equip {
+                part: PARTS_BULLET,
+                ..
+            }
+        )
+    };
+    t.run(14 * 60 * SECOND);
+    let tries = |id: u32| {
+        let on = |(_, a): &&(u64, Action)| matches!(a, Action::Equip { storage_id, .. } if *storage_id == id);
+        t.log.iter().filter(on).map(|(t, _)| *t).collect::<Vec<_>>()
+    };
+    let asked = tries(posters);
+    assert_eq!(asked.len(), 3, "{asked:?}");
+    assert!(!tries(stick).is_empty(), "no stick for its buffs");
+    // and when nothing is wrong once
+    let mut bot = second(&kit, Class::Billposter, 90).supplied();
+    let posters = bot.add(kit.id("II_WEA_SEC_BIL_CHARM"), 100);
+    let mut t = Town::new(&kit, bot, Grounds::default());
+    t.run(14 * 60 * SECOND);
+    let on = |(_, a): &&(u64, Action)| matches!(a, Action::Equip { storage_id, .. } if *storage_id == posters);
+    assert_eq!(t.log.iter().filter(on).count(), 1);
+}
+
+/// Pills come some minutes after the login when there are few, and then not for long.
+#[test]
+fn pills_are_given_now_and_then() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let red = kit.id("II_GEN_FOO_PIL_RED");
+    let town = |level| {
+        let mut bot = second(&kit, Class::Knight, level);
+        bot.me.hp = Gauge {
+            now: 8000,
+            max: 8000,
+        };
+        bot.add(kit.id("II_GEN_FOO_INS_STARCANDY"), 99);
+        Town::new(&kit, bot, Grounds::default())
+    };
+    let asked = |t: &Town<'_>| {
+        let all = t.log.iter().filter_map(|(at, a)| match a {
+            Action::Give { item, count } if *item == red => Some((*at - 100, *count)),
+            _ => None,
+        });
+        all.collect::<Vec<_>>()
+    };
+    let near = |at: u64, due: u64| (due..due + 5).contains(&at);
+    let mut t = town(90);
+    t.run(PILLS_FIRST - 5);
+    assert_eq!(asked(&t), []);
+    t.run(60 * SECOND);
+    let got = asked(&t);
+    assert!(
+        got.len() == 1 && near(got[0].0, PILLS_FIRST) && got[0].1 == PILLS.1,
+        "{got:?}"
+    );
+    // two are gone at once
+    let held = |t: &mut Town<'_>, n| {
+        let mut bag = t.view.me.bag.iter_mut();
+        bag.find(|b| b.item == red).unwrap().count = n;
+    };
+    held(&mut t, 1);
+    t.run(PILLS_AGAIN - 90 * SECOND);
+    assert_eq!(asked(&t).len(), 1, "too soon");
+    t.run(60 * SECOND);
+    let got = asked(&t);
+    assert!(
+        got.len() == 2 && near(got[1].0, PILLS_FIRST + PILLS_AGAIN),
+        "{got:?}"
+    );
+    assert_eq!(got[1].1, 2);
+    // enough is enough
+    t.run(PILLS_AGAIN + 60 * SECOND);
+    assert_eq!(asked(&t).len(), 2);
+
+    // they do not come: no new try for half an hour
+    let mut t = town(90);
+    t.fails = |a| matches!(a, Action::Give { .. });
+    t.run(PILLS_FIRST + PILLS_AGAIN - 60 * SECOND);
+    assert_eq!(asked(&t).len(), 1);
+    // no room for them
+    let mut t = town(90);
+    while t.who().free_slots() > RESERVE {
+        add(&mut t.view.me, kit.id("II_GEN_FOO_PIL_YELLOW"), 1);
+    }
+    t.run(PILLS_FIRST + 60 * SECOND);
+    assert_eq!(asked(&t), []);
+    let mut t = town(69);
+    t.run(PILLS_FIRST + 60 * SECOND);
+    assert_eq!(asked(&t), [], "without a set");
+}
+
 fn gift(a: &Action) -> Option<u32> {
     match a {
         Action::Give { item, .. } => Some(*item),
@@ -1367,4 +1966,105 @@ fn a_whole_trip_on_the_server() {
     assert!(seen.has(Slot::Weapon).unwrap().1.limit_level1 == 22);
     assert!(seen.gifts(kit.stock()).is_empty());
     assert_eq!(seen.to_wear(&[]), None);
+}
+
+/// A Billposter on the server: it puts its posters on, casts with them, and has them on still after its stick was out. A pill and a meal
+/// work right after each other, and a second pill does not.
+#[test]
+fn posters_and_pills_on_the_server() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut a = Actor::spawn(&server, "Posterman").unwrap_or_else(|e| panic!("{e}"));
+    a.leave().unwrap_or_else(|e| panic!("{e}"));
+    let derived = server.handle().derived();
+    let parts = Parts::of(&server, derived.bounds.clone()).with_motions(derived.motions.clone());
+    let mut body = Body::join(parts, a.account, a.character);
+    settle(&server, &mut body);
+    line(&server, &mut body, "/lv Billposter 72");
+    let (candy, poster) = (
+        kit.id("II_GEN_FOO_INS_STARCANDY"),
+        kit.id("II_WEA_SEC_BIL_CHARM"),
+    );
+    line(&server, &mut body, &format!("/ci {candy} 99"));
+    line(&server, &mut body, &format!("/ci {poster} 100"));
+    let pill = kit.id("II_GEN_FOO_PIL_BLUE");
+    line(&server, &mut body, &format!("/ci {pill} 3"));
+    let who = Identity {
+        index: BotIndex(0),
+        name: "Posterman".to_owned(),
+        sex: 0,
+        personality: Personality::Casual,
+        class: Class::Billposter,
+    };
+    let shared = Shared::new(Arc::clone(&kit.data), kit.maps.clone(), Grounds::default());
+    let shared = shared
+        .with_shops(kit.shops.clone())
+        .with_motions(derived.motions.clone());
+    let mut brain = Hunter::new(Arc::new(shared), &who, a.character);
+    let asmodeus = kit.id("SI_BIL_PST_ASMODEUS");
+    let held = |body: &Body, item: u32| {
+        let bag = &body.view().unwrap().me.bag;
+        let same = bag.iter().filter(|b| b.item == item);
+        same.map(|b| b.count).sum::<u32>()
+    };
+    let hand = |body: &Body, part: u32| {
+        let bag = &body.view().unwrap().me.bag;
+        let on = bag.iter().find(|b| b.part == Some(part))?;
+        Some(kit.data.item(on.item).unwrap().item_kind3)
+    };
+    let (mut casts, mut sticks, mut out) = (0, 0, false);
+    for _ in 0..200 * SECOND {
+        server.step(1).unwrap();
+        assert_eq!(body.step(), Stage::InWorld);
+        let view = body.view().unwrap();
+        for e in &view.ended {
+            if matches!(e.action, Action::CastSkill { skill, .. } if skill == asmodeus) {
+                casts += u32::from(e.end == End::Done);
+            }
+        }
+        let stick = hand(&body, PARTS_RWEAPON) == Some(IK3_CHEERSTICK);
+        sticks += u32::from(stick && !out);
+        out = stick;
+        // (with its knuckles back in hand)
+        if casts >= 2 && sticks >= 1 && hand(&body, PARTS_RWEAPON) == Some(IK3_KNUCKLEHAMMER) {
+            break;
+        }
+        let actions = brain.step(view);
+        body.act(&actions);
+    }
+    eprintln!("{casts} casts, the stick was out {sticks} times");
+    assert!(casts >= 2 && sticks >= 1, "{casts} {sticks}");
+    assert_eq!(hand(&body, PARTS_BULLET), Some(IK3_BCHARM));
+    assert_eq!(hand(&body, PARTS_RWEAPON), Some(IK3_KNUCKLEHAMMER));
+    // each cast took one. (No trip: it has no penya)
+    assert_eq!(held(&body, poster), 100 - casts);
+
+    // a meal, a pill and another pill, one right after the other
+    body.act(&Actions::none());
+    server.step(60).unwrap();
+    body.step();
+    let before = held(&body, candy);
+    let mut ends = Vec::new();
+    for item in [candy, pill, pill] {
+        let mut bag = body.view().unwrap().me.bag.iter();
+        let storage_id = bag.find(|b| b.item == item).unwrap().storage_id;
+        let eat = Action::UseItem { storage_id };
+        body.act(&Actions::one(eat));
+        let end = (0..150).find_map(|_| {
+            server.step(1).unwrap();
+            body.step();
+            let mut ended = body.view().unwrap().ended.iter();
+            let end = ended.find(|e| e.action == eat).map(|e| e.end);
+            body.act(&Actions::none());
+            end
+        });
+        ends.push(end);
+    }
+    assert_eq!(ends[..2], [Some(End::Done); 2]);
+    assert!(
+        matches!(ends[2], Some(End::Refused | End::TimedOut)),
+        "{ends:?}"
+    );
+    assert_eq!(held(&body, candy), before - 1);
+    assert_eq!(held(&body, pill), 2);
 }
