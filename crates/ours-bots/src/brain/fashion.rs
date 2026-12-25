@@ -137,9 +137,12 @@ pub fn look(own: &Wardrobe, index: BotIndex, december: bool) -> Vec<(u32, u32)> 
     let mut dice = Dice(u64::from(index.0) << 32 | 0x4452_4553);
     // (every number is drawn, needed or not: so December changes nothing for the others)
     let [christmas, full, which] = [(); 3].map(|()| dice.next());
-    let festive = pick(&own.christmas, which).filter(|_| december && christmas % 2 == 0);
-    let set = festive.or_else(|| pick(&own.sets, which).filter(|_| full % 3 < 2));
-    if let Some(set) = set {
+    if full % 3 < 2 {
+        // three of four of these: half of all. (Those who mix would keep the Santa hat on when they have no other)
+        let festive = pick(&own.christmas, which).filter(|_| december && christmas % 4 < 3);
+        let Some(set) = festive.or_else(|| pick(&own.sets, which)) else {
+            return Vec::new();
+        };
         return set.into_iter().zip(PARTS).collect();
     }
     let mixed = own.pieces.iter().zip(PARTS).filter_map(|(all, part)| {

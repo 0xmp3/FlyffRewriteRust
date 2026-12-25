@@ -146,7 +146,9 @@ fn each_bot_has_its_own_look() {
         let santas = all.iter().filter(|[_, l]| is(&own.christmas, l)).count();
         assert!((47..=53).contains(&share(santas)), "{santas} for Christmas");
         for [usual, december] in &all {
-            assert!(usual == december || is(&own.christmas, december));
+            // for Christmas only who has something else for each of the parts afterwards
+            let changes = usual.len() == 4 && is(&own.christmas, december);
+            assert!(usual == december || changes);
             // a suit, and nothing twice on one part
             assert_eq!(usual[0].1, PARTS_CLOTH);
             let parts: BTreeSet<u32> = usual.iter().map(|(_, part)| *part).collect();
