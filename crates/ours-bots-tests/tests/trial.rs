@@ -1282,7 +1282,7 @@ fn a_death_and_the_way_back_are_written_down() {
     };
     let me = view.me.id;
     let foe = |fights: bool| ours_bots::types::Monster {
-        id: flyff_common::ObjId(7),
+        id: ObjId(7),
         kind: ground.monster,
         level: 115,
         place: ground.entry,
