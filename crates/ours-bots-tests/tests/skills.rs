@@ -2214,6 +2214,15 @@ fn blades_and_knights_cast_the_skills_of_their_second_job() {
     for class in [Class::Blade, Class::Knight] {
         let mut s = Stage::second(&server, class, sword, 69).buffed();
         s.view.me.bag = me(s.data(), &s.shared.rules, class, sword, 59).bag;
+        // (without room for the weapons of its second job, which `brain::jobs` would ask for)
+        let boots = *s.view.me.bag.last().unwrap();
+        let full = (0..42).map(|i| BagItem {
+            storage_id: 800 + i,
+            worn: false,
+            part: None,
+            ..boots
+        });
+        s.view.me.bag.extend(full);
         assert_eq!(s.shield(), class == Class::Knight);
         let arms = skills::Arms::of(s.data(), &s.view.me, class, BotIndex(sword));
         let flurry = s.data().skill(s.id("SI_VAG_ONE_BRANDISH")).unwrap();
