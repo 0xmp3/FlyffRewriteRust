@@ -7,9 +7,9 @@
 //! The rules are those of our own old bots. No retail rule.
 
 use crate::brain::Habits;
+use crate::brain::hunt::{TOP_MONSTERS, takes};
 use crate::types::{BotIndex, Ground, Personality, Place};
 use crate::world::grounds::Grounds;
-use flyff_common::defs::job::{JOB_VAGRANT, MAX_EXP_LEVEL, MAX_JOB_LEVEL};
 use flyff_common::defs::world::WI_WORLD_MADRIGAL;
 use flyff_data::GameData;
 use flyff_game::stats::ours_ceiling::MAX_CEILING;
@@ -164,6 +164,7 @@ impl Homes {
             // Madrigal only: a bot knows no way back to another world after it died
             .filter(|(_, (g, n))| {
                 g.area.world.0 == WI_WORLD_MADRIGAL
+                    && g.level <= TOP_MONSTERS
                     && g.level.abs_diff(level) <= HOME_LEVELS
                     && *n < g.room
             })
@@ -182,10 +183,11 @@ impl Homes {
     }
 }
 
-/// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once.
+/// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once. By the very rule it looks for a
+/// ground by ([`takes`]), or it would leave its home, or get another one at every login.
 fn suits(g: &Ground, level: u32, habits: &Habits) -> bool {
-    g.level.abs_diff(level) <= HOME_LEVELS
-        && habits.takes(level).contains(&g.level)
+    takes(habits, level, 0).contains(&g.level)
+        && g.level.abs_diff(level) <= HOME_LEVELS
         && (habits.bold || !g.aggressive || g.level <= level)
 }
 
@@ -215,15 +217,6 @@ pub struct Progress {
     pub level: u32,
     /// The EXP inside it.
     pub exp: i64,
-}
-
-/// The last level a job can reach: no EXP leads any further.
-pub fn job_top(job: u32) -> u32 {
-    if job == JOB_VAGRANT {
-        MAX_JOB_LEVEL
-    } else {
-        MAX_JOB_LEVEL + MAX_EXP_LEVEL
-    }
 }
 
 impl Away {
@@ -351,10 +344,5 @@ pub(crate) mod tests {
         assert_eq!(gain(at(2, 0)), (at(2, 0), 0));
         // above it: a bot whose band was made narrower
         assert_eq!(gain(at(3, 50)), (at(3, 50), 0));
-    }
-
-    #[test]
-    fn a_job_ends_somewhere() {
-        assert_eq!([JOB_VAGRANT, 1, 4].map(job_top), [15, 60, 60]);
     }
 }

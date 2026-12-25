@@ -17,15 +17,19 @@ use flyff_db::queries;
 use flyff_game::GameInput;
 use flyff_game::input::CreateCharacterRequest;
 use flyff_rules::names::NameLimits;
+use ours_actor::systems::{gm, stats};
 use ours_actor::{Actor, Host};
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::Habits;
 use ours_bots::roster::accounts::Removed;
-use ours_bots::roster::bands::{Away, HOME_LEVELS, Home, Homes, Progress, Spot, ground_at};
+use ours_bots::roster::bands::{
+    Away, HOME_LEVELS, Home, Homes, Progress, Spot, ceiling, ground_at,
+};
+use ours_bots::roster::classes::{SECOND_JOB_LEVEL, job_name, job_top, second_job};
 use ours_bots::roster::levels::level_within;
 use ours_bots::roster::store::{self, Reset};
 use ours_bots::roster::{Roster, Wanted, accounts, names, reset};
-use ours_bots::types::{BotIndex, Ground, Personality};
+use ours_bots::types::{BotIndex, Class, Ground, Personality};
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
 use ours_testkit::TestServer;
@@ -137,6 +141,142 @@ fn every_bot_gets_a_home_of_its_level_and_no_ground_is_too_full() {
     );
 }
 
+/// Madrigal has no monsters of level 120, and those above are for masters and heroes: who is of 120 lives with those of 117 to 119.
+#[test]
+fn there_is_a_home_for_each_level_up_to_120() {
+    let Some(s) = common::start() else { return };
+    let grounds = grounds(&s);
+    let above = grounds.list().iter().filter(|g| g.area.world.0 == 1);
+    assert!(above.map(|g| g.level).max() > Some(120));
+    for level in 1..=120 {
+        // some of each personality
+        for i in 0..12 {
+            let mut homes = Homes::new(i + 1);
+            let home = homes.settle(&grounds, i, who(i), level);
+            let g = grounds.get(home.expect("a home")).unwrap();
+            let far = g.level.abs_diff(level);
+            assert!(far <= HOME_LEVELS, "bot {i} of {level}: {g:?}");
+            assert_eq!(g.area.world.0, 1, "bot {i} of {level}: {g:?}");
+            assert!(g.level <= 119, "bot {i} of {level}: {g:?}");
+            // asked again, it does not go back and forth
+            assert_eq!(homes.settle(&grounds, i, who(i), level), home);
+        }
+    } // more of 120 than there is room for: nobody is sent up, the rest waits
+    let mut homes = Homes::new(80);
+    let all: Vec<u32> = (0..80)
+        .filter_map(|i| homes.settle(&grounds, i, who(i), 120))
+        .map(|g| grounds.get(g).unwrap().level)
+        .collect();
+    assert!(all.iter().all(|l| (117..=119).contains(l)), "{all:?}");
+    assert!((30..80).contains(&all.len()), "{}", all.len());
+}
+
+/// At the top it keeps its home as well, though another ground of the same level has become emptier. (V15 has only one ground of
+/// level 119, so another monster's lines become one here.)
+#[test]
+fn who_is_of_the_highest_levels_keeps_its_home() {
+    let Some(s) = common::start() else { return };
+    let mut data = (*s.handle().data()).clone();
+    let (from, to) = {
+        let all = grounds(&s);
+        let of = |level| {
+            let mut all = all.list().iter();
+            let g = all.find(|g| g.area.world.0 == 1 && g.level == level);
+            g.unwrap().monster
+        };
+        (of(113), of(119))
+    };
+    let folder = data.worlds.folders.get_mut("wdmadrigal").unwrap();
+    for line in folder.respawns.iter_mut().filter(|l| l.index == from) {
+        line.index = to;
+    }
+    let maps = Maps::new(s.handle().derived().collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    let mut top: Vec<u32> = grounds
+        .list()
+        .iter()
+        .filter(|g| g.monster == to)
+        .map(|g| g.room)
+        .collect();
+    top.sort_unstable();
+    assert!(top.len() >= 2 && top[top.len() - 2] >= 2, "{top:?}");
+    for level in [118, 119, 120] {
+        for how in [Personality::Noob, Personality::Casual, Personality::Pro] {
+            let what = format!("{how:?} of {level}");
+            let who = (BotIndex(0), how);
+            let mut homes = Homes::new(20);
+            let home = homes.settle(&grounds, 0, who, level).expect("a home");
+            let g = grounds.get(home).unwrap();
+            // what it hunts by itself. (A Casual takes 119 at 118 too, but not monsters that attack first; one of 120 hunts as one
+            // of 119)
+            let own = match (how, level) {
+                (Personality::Pro, 118) => 118..=119,
+                (Personality::Pro, _) => 119..=119,
+                (_, 118) => 116..=118,
+                _ => 117..=119,
+            };
+            assert!(own.contains(&g.level), "{what}: {g:?}");
+            // it stays on every ground of these levels, and on no other near by
+            for lives in level - HOME_LEVELS..=119 {
+                let there = |g: &&Ground| g.area.world.0 == 1 && g.level == lives;
+                let old = grounds.list().iter().position(|g| there(&g)).unwrap();
+                let mut other = Homes::new(1);
+                other.restore(&grounds, 0, Spot::of(grounds.get(old).unwrap()));
+                assert_eq!(other.ground(0), Some(old), "{what}");
+                let now = other.settle(&grounds, 0, who, level).unwrap();
+                assert_eq!(now == old, own.contains(&lives), "{what} at {lives}");
+                let now = grounds.get(now).unwrap();
+                assert!(own.contains(&now.level), "{what} from {lives}: {now:?}");
+            }
+            // others take all places but its own: now the other ground of that level is emptier
+            for bot in 1..g.room as usize {
+                homes.restore(&grounds, bot, Spot::of(g));
+                assert_eq!(homes.ground(bot), Some(home), "{what}");
+            }
+            let again = homes.settle(&grounds, 0, who, level);
+            assert_eq!(again, Some(home), "{what}");
+        }
+    }
+}
+
+/// Spread over all levels, as the host deals them: one after the other.
+#[test]
+fn bots_of_all_levels_find_homes_and_no_ground_is_too_full() {
+    let Some(s) = common::start() else { return };
+    let grounds = grounds(&s);
+    for bots in [100, 200, 300, 500] {
+        let mut homes = Homes::new(bots);
+        let level = |i: usize| level_within(BotIndex(u32::try_from(i).unwrap()), 120);
+        let mut without = Vec::new();
+        for i in 0..bots {
+            match homes.settle(&grounds, i, who(i), level(i)) {
+                Some(g) => {
+                    let g = grounds.get(g).unwrap();
+                    assert!(g.level.abs_diff(level(i)) <= HOME_LEVELS, "bot {i}: {g:?}");
+                }
+                None => without.push(level(i)),
+            }
+        }
+        without.sort_unstable();
+        eprintln!(
+            "{bots} bots from level 1 to 120: {} without a home, levels {without:?}",
+            without.len()
+        );
+        for (i, g) in grounds.list().iter().enumerate() {
+            let n = (0..bots).filter(|b| homes.ground(*b) == Some(i)).count();
+            assert!(
+                n <= g.room as usize,
+                "{n} bots on {}, room {}",
+                g.name,
+                g.room
+            );
+        }
+        if bots <= 200 {
+            assert_eq!(without, [0; 0], "of {bots} bots");
+        }
+    }
+}
+
 #[test]
 fn a_home_is_found_again_while_it_has_room() {
     let Some(s) = common::start() else { return };
@@ -175,7 +315,8 @@ fn two_hours_away_give_some_exp_at_every_level() {
     let away = Away::new(&s.handle().data(), &grounds(&s));
     const HOUR: u64 = 3600 * 15;
     let mut line = String::new();
-    for level in 1..=60 {
+    // (a first job ends at 60, a second one at 120)
+    for level in 1..=119 {
         let from = Progress { level, exp: 0 };
         let (to, exp) = away.gain(from, 2 * HOUR, Some(level + 3));
         assert!(exp > 0, "level {level}");
@@ -183,6 +324,48 @@ fn two_hours_away_give_some_exp_at_every_level() {
         line += &format!("{level}->{} ", to.level);
     }
     eprintln!("two hours away, with a band of 3: {line}");
+    let last = Progress { level: 120, exp: 0 };
+    let top = job_top(second_job(Class::Blade));
+    assert_eq!(away.gain(last, 2 * HOUR, Some(top)), (last, 0));
+}
+
+/// The amounts are large up there. `/giveexp` takes each, and the server comes to the same level and EXP.
+#[test]
+fn the_server_gives_a_grown_bot_what_was_reckoned() {
+    let Some(s) = common::start() else { return };
+    let away = Away::new(&s.handle().data(), &grounds(&s));
+    const HOUR: u64 = 3600 * 15;
+    let mut a = Actor::spawn(&s, "Grown").unwrap();
+    let job = second_job(Class::Blade);
+    let mut crossed = 0;
+    for level in [SECOND_JOB_LEVEL, 70, 85, 100, 110, 117, 119] {
+        let stop = ceiling(level, 3).unwrap();
+        gm::line(&mut a, &format!("/lv {} {level}", job_name(job))).unwrap();
+        gm::line(&mut a, &format!("/expceiling {stop}")).unwrap();
+        // so near to the next level that the time away crosses it
+        let need = s.handle().data().exp.character[level as usize + 1].exp1;
+        gm::line(&mut a, &format!("/giveexp {}", need - 1000)).unwrap();
+        assert_eq!(stats::progress(&a).level, level);
+        for ticks in [HOUR / 7, 2 * HOUR] {
+            let p = stats::progress(&a);
+            let from = Progress {
+                level: p.level,
+                exp: p.exp,
+            };
+            let (to, exp) = away.gain(from, ticks, Some(stop.min(job_top(job))));
+            assert!(exp > 0, "{from:?}");
+            gm::line(&mut a, &format!("/giveexp {exp}")).unwrap();
+            let p = stats::progress(&a);
+            eprintln!("{from:?} + {exp} = {to:?}");
+            assert_eq!((p.level, p.exp), (to.level, to.exp), "{from:?} + {exp}");
+            crossed += to.level - from.level;
+            if to.level == 120 {
+                break;
+            }
+        }
+    }
+    assert_eq!(crossed, 7);
+    a.leave().unwrap();
 }
 
 // ---- the reset ----
