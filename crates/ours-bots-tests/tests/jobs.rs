@@ -11,6 +11,7 @@
 
 use crate::common::{start, start_with};
 use crate::skills::{line, me, settle};
+use crate::supplies::{Kit, Town};
 use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
 use flyff_common::defs::itemkind::{
     IK1_GOLD, IK3_ARROW, IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SHIELD,
@@ -25,7 +26,7 @@ use flyff_rules::equip_rules::{Worn, displaced_parts};
 use ours_actor::Actor;
 use ours_bots::body::act::goes_to;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
-use ours_bots::brain::gear::{Who, score};
+use ours_bots::brain::gear::{Slot, Who, score};
 use ours_bots::brain::jobs::{self, MOST};
 use ours_bots::brain::{Hunter, Shared};
 use ours_bots::roster::{classes, levels::Start};
@@ -152,16 +153,20 @@ impl Stage {
         s
     }
 
-    /// What its second job brings.
-    fn new_weapon(&self) -> Option<u32> {
-        jobs::new_weapon(&Who {
+    fn as_who(&self) -> Who<'_> {
+        Who {
             data: &self.shared.data,
             rules: &self.shared.rules,
             me: &self.view.me,
             sex: 0,
             class: self.who.class,
             index: self.who.index,
-        })
+        }
+    }
+
+    /// What its second job brings.
+    fn new_weapon(&self) -> Option<u32> {
+        jobs::new_weapon(&self.as_who())
     }
 
     /// What it has on `part`.
@@ -751,6 +756,76 @@ fn good_weapons_are_kept_for_the_second_job() {
         let asked = s.look();
         assert!(!matches!(asked, Some(Action::Give { .. })), "{asked:?}");
         assert_ne!(s.brain.doing(), "jobs");
+    }
+}
+
+/// Other changes of its gear come first. And once its new weapons are on, better ones are the business of `gear`, which takes
+/// its time.
+#[test]
+fn the_second_job_keeps_out_of_the_way_of_gear() {
+    let Some(server) = start() else { return };
+    let mut s = Stage::grown(&server, 0, Class::Blade);
+    s.holds(false);
+    let boots = s.view.me.bag.iter().find(|b| b.worn).unwrap();
+    let off = Action::TakeOff {
+        storage_id: boots.storage_id,
+    };
+    let costume = Action::GiveFinished {
+        item: boots.item,
+        count: 1,
+        finish: Default::default(),
+        card: 0,
+    };
+    for other in [off, costume] {
+        s.view.pending = vec![other];
+        assert_eq!(s.within(3 * SECOND), None, "beside {other:?}");
+        s.view.pending.clear();
+    }
+    s.all();
+    assert_eq!(s.given.len(), 2);
+    s.view.me.level = 69;
+    let data = s.data();
+    let all: Vec<u32> = data.items.values().map(|p| p.id).collect();
+    let better = s.as_who().better(Slot::Weapon, &all, |_| true);
+    let better = better.expect("a better weapon of level 69").id;
+    s.carry(better, 1);
+    for _ in 0..SECOND / 2 {
+        assert_eq!(s.look(), None);
+        assert_ne!(s.brain.doing(), "jobs");
+    }
+    assert!(matches!(
+        s.next(),
+        Action::TakeOff { .. } | Action::Equip { .. }
+    ));
+}
+
+/// Its bag is full, so it goes to town first. It changes when that is over, not as soon as there is room: what is not on yet
+/// would be sold.
+#[test]
+fn a_second_job_waits_for_the_end_of_a_trip() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    let mut bot = kit.bot(Class::Blade, 60, 59);
+    bot.me.job = classes::first_job(Class::Blade);
+    while bot.who().free_slots() > 0 {
+        bot.add(kit.id("II_WEA_SWO_WOODEN"), 1);
+    }
+    let mut t = Town::new(&kit, bot, Grounds::default());
+    t.run(120 * SECOND);
+    let at = |f: fn(&Action) -> bool| {
+        let all = t.log.iter().enumerate();
+        all.filter(|(_, (_, a))| f(a))
+            .map(|(i, _)| i)
+            .collect::<Vec<_>>()
+    };
+    let change = at(|a| matches!(a, Action::ChangeJob { .. }));
+    let sold = at(|a| matches!(a, Action::Sell { .. }));
+    assert_eq!(change.len(), 1, "{:?}", t.log);
+    assert!(sold.len() > MOST, "{} sold", sold.len());
+    assert!(sold.last() < change.first(), "{:?}", t.log);
+    assert_eq!(t.view.me.job, classes::second_job(Class::Blade));
+    for part in [PARTS_RWEAPON, PARTS_LWEAPON] {
+        assert!(on(&kit.data, &t.view.me, part).is_some());
     }
 }
 
