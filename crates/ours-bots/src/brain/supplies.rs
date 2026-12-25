@@ -17,22 +17,30 @@
 //!
 //! **A purchase can fail without a word:** the price does not show a tax or the server's rates. Nothing is planned with more than
 //! two thirds of the penya, and an item that did not come is left alone for a while ([`NOT_AGAIN`]).
+//!
+//! **Posters** are to a Ringmaster and a Billposter what arrows are to an archer: some of their skills are cast with one in hand, and
+//! each cast takes one. They are bought, and put on here when there are none on.
+//!
+//! **Pills** are too dear to buy. A bot with a finished set is given a few ([`Who::pill`]), for emergencies ([`super::rest`]).
 
 use super::gear::{Dice, RESERVE, Slot, Who, can_use};
-use super::rest::heals;
+use super::kit::{Piece, kit};
+use super::rest::{heals, is_pill};
 use super::skills::{Arms, Use, gives, plan, use_of};
 use super::{Behaviour, Mind, SECOND, Shared};
-use crate::roster::classes;
-use crate::types::{Action, Actions, Area, BagItem, Ground, Identity, Me, Place, View};
+use crate::roster::classes::{self, SECOND_JOB_LEVEL};
+use crate::types::{Action, Actions, Area, BagItem, Finery, Ground, Identity, Me, Place, View};
 use crate::world::shops::{Shops, price};
 use flyff_common::defs::attribute::{DST_FP, DST_MP};
 use flyff_common::defs::itemkind::{
-    IK2_BLINKWING, IK2_RIDING, IK3_ARROW, IK3_BOW, IK3_EVENTMAIN, IK3_QUEST, IK3_STAFF,
-    IK3_TOWNBLINKWING, IK3_WAND,
+    IK2_BLINKWING, IK2_CHARM, IK2_CLOTH, IK2_CLOTHETC, IK2_CLOTHWIG, IK2_RIDING, IK3_ARROW,
+    IK3_BOW, IK3_EVENTMAIN, IK3_QUEST, IK3_STAFF, IK3_TOWNBLINKWING, IK3_WAND,
 };
 use flyff_common::defs::job::JOB_VAGRANT;
+use flyff_common::defs::neuz::PARTS_BULLET;
 use flyff_data::props::item::ItemProp;
 use flyff_rules::consts::NULL_ID;
+use flyff_rules::jobs::is_interiority_job;
 
 /// How a supply is kept up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,14 +53,14 @@ pub struct Stock {
     pub share: u32,
 }
 
-/// Food and pills.
+/// Food. From level 60 on there are more of them, see [`Stock::of_small`].
 pub const HEALS: Stock = Stock {
     low: 3,
     upto: 20,
     share: 3,
 };
 /// Drinks, for MP and for FP each. A bot drinks only when it pays (the rule in [`super::skills`]): 2 to 6 times in 8 minutes in
-/// short runs, so 40 last for about an hour or more. The share of the penya is that of our old bots.
+/// short runs, so 40 last for about an hour or more. From level 60 on there are more, as with food. The share of the penya is that of our old bots.
 pub const DRINKS: Stock = Stock {
     low: 5,
     upto: 40,
@@ -64,6 +72,13 @@ pub const ARROWS: Stock = Stock {
     upto: 1000,
     share: 2,
 };
+/// Posters. No buff that lasts under 30 seconds is kept up (`LASTING_MS` in [`super::skills`]), so a bot casts at most two a minute with one:
+/// these last for two hours or more, and it goes for new ones with a quarter of an hour left.
+pub const POSTERS: Stock = Stock {
+    low: 30,
+    upto: 240,
+    share: 6,
+};
 /// Town Blinkwings. Too few are no reason for a trip.
 pub const WINGS: Stock = Stock {
     low: 5,
@@ -74,6 +89,19 @@ pub const WINGS: Stock = Stock {
 /// is bought. Food for less than a tenth of the HP does not count as a heal at all.
 const ENOUGH: i32 = 4;
 const CRUMB: i32 = 10;
+/// The most that anything from Madrigal's shops gives back: food, a drink for MP, and one for FP (V15's data; a test compares them).
+pub const BEST_FOOD: i32 = 975;
+pub const BEST_MP: i32 = 125;
+pub const BEST_FP: i32 = 150;
+/// With fewer pills than the first number a bot with a set is given new ones, up to the second.
+pub const PILLS: (u32, u32) = (2, 3);
+/// A pill should give back at least one part in so many of all its HP.
+const PILL_SHARE: i32 = 3;
+/// From its login to the first pills, and from one gift to the next: no endless supply, also for one that comes and goes.
+pub const PILLS_FIRST: u64 = 10 * 60 * SECOND;
+pub const PILLS_AGAIN: u64 = 30 * 60 * SECOND;
+/// From one try to put posters on to the next.
+const WEAR_AGAIN: u64 = 300 * SECOND;
 /// Gear is bought for at most two thirds of the penya.
 const GEAR_SHARE: (u32, u32) = (2, 3);
 /// With fewer free slots than this the bag is nearly full.
@@ -141,12 +169,14 @@ pub enum Why {
 /// Something to buy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Want {
-    /// Food or pills.
+    /// Food.
     Heals,
     /// Drinks for MP (`DST_MP`) or FP (`DST_FP`).
     Drinks(u32),
     /// Arrows.
     Arrows,
+    /// Posters.
+    Posters,
     /// A piece of gear.
     Gear(Slot),
     /// Town Blinkwings.
@@ -157,9 +187,10 @@ pub enum Want {
 
 impl Want {
     /// The supplies, the most urgent first.
-    const SUPPLIES: [Self; 5] = [
+    const SUPPLIES: [Self; 6] = [
         Self::Heals,
         Self::Arrows,
+        Self::Posters,
         Self::Drinks(DST_MP),
         Self::Drinks(DST_FP),
         Self::Wings,
@@ -233,11 +264,62 @@ fn worth<'a>(all: &[(&'a ItemProp, i32)], enough: i32) -> Option<&'a ItemProp> {
     best.or_else(most).map(|(p, _)| *p)
 }
 
+impl Stock {
+    /// For `whole` HP, MP or FP, when the `best` in the shops gives back less than a quarter of that: as many more, so that all of them
+    /// give as much of the whole as before. Above level 60 the pools go on to grow, and what the shops sell does not.
+    fn of_small(self, whole: i32, best: i32) -> Self {
+        let n = |v: i32| u32::try_from(v).unwrap_or(0);
+        let more = |k: u32| (k * n(whole)).div_ceil(n(best * ENOUGH)).max(k);
+        Self {
+            low: more(self.low),
+            upto: more(self.upto),
+            share: self.share,
+        }
+    }
+}
+
 impl<'a> Who<'a> {
-    /// `p` is a heal worth carrying for this bot, also when its level is still too low for it.
+    /// `p` is food worth carrying for this bot, also when its level is still too low for it. However much HP it has, half of the
+    /// [`BEST_FOOD`] is worth it.
     fn is_heal(&self, p: &ItemProp) -> bool {
         let hp = heals(p);
-        hp > 0 && hp >= self.me.hp.max / CRUMB
+        hp > 0 && !is_pill(p) && hp >= (self.me.hp.max / CRUMB).min(BEST_FOOD / 2)
+    }
+
+    /// Posters for its job.
+    fn is_poster(&self, p: &ItemProp) -> bool {
+        let n = |job: u32| i32::try_from(job).unwrap_or(-1);
+        p.item_kind2 == IK2_CHARM && is_interiority_job(self.rules, n(self.me.job), n(p.item_job))
+    }
+
+    /// It has learned a skill that is cast with posters.
+    fn needs_posters(&self) -> bool {
+        let learned = self.me.skills.iter().filter(|s| s.level > 0);
+        let mut skills = learned.filter_map(|s| self.data.skill(s.skill));
+        skills.any(|p| p.link_kind_bullet == IK2_CHARM)
+    }
+
+    /// The pill of `stock` that suits its HP: the smallest that gives a third back, else the biggest.
+    pub fn pill(&self, stock: &[u32]) -> Option<&'a ItemProp> {
+        let data = self.data;
+        let all = stock.iter().filter_map(|i| data.item(*i));
+        let mut all: Vec<_> = all
+            .filter(|p| is_pill(p) && can_use(p, self.me.level))
+            .collect();
+        all.sort_by_key(|p| (heals(p), p.id));
+        let enough = |p: &&&ItemProp| heals(p) >= self.me.hp.max / PILL_SHARE;
+        all.iter().find(enough).or(all.last()).copied()
+    }
+
+    /// The pills it is to be given, item and how many. `None`: it has no set, or enough of them.
+    pub fn pills(&self, stock: &[u32]) -> Option<(u32, u32)> {
+        let pill = self.pill(stock).filter(|_| self.has_set())?;
+        let good = |(_, p): &(&BagItem, &ItemProp)| {
+            is_pill(p) && can_use(p, self.me.level) && heals(p) >= heals(pill)
+        };
+        let has: u32 = self.items().filter(good).map(|(b, _)| b.count).sum();
+        let (low, upto) = PILLS;
+        (has < low).then(|| (pill.id, upto - has))
     }
 
     /// Its class shoots with a bow.
@@ -273,6 +355,7 @@ impl<'a> Who<'a> {
                 Want::Heals => self.is_heal(p),
                 Want::Drinks(dst) => gives(p, dst) > 0,
                 Want::Arrows => p.item_kind3 == IK3_ARROW,
+                Want::Posters => self.is_poster(p),
                 Want::Wings => is_town_wing(p),
                 Want::Gear(slot) => self.wears(p) == Some(slot),
                 Want::Errand => false,
@@ -288,9 +371,23 @@ impl<'a> Who<'a> {
     /// How it keeps up `want`. `None`: it has no use for it, or it is gear.
     fn keeps(&self, want: Want) -> Option<Stock> {
         let job = self.me.job != JOB_VAGRANT;
+        let of = |k: Stock, whole, best| {
+            if self.me.level < SECOND_JOB_LEVEL {
+                k
+            } else {
+                k.of_small(whole, best)
+            }
+        };
         match want {
-            Want::Heals => Some(HEALS),
-            Want::Drinks(dst) => (job && self.drinks(dst)).then_some(DRINKS),
+            Want::Heals => Some(of(HEALS, self.me.hp.max, BEST_FOOD)),
+            Want::Drinks(dst) => (job && self.drinks(dst)).then(|| {
+                if dst == DST_MP {
+                    of(DRINKS, self.me.mp.max, BEST_MP)
+                } else {
+                    of(DRINKS, self.me.fp.max, BEST_FP)
+                }
+            }),
+            Want::Posters => self.needs_posters().then_some(POSTERS),
             Want::Arrows => (job && self.shoots()).then_some(ARROWS),
             Want::Wings => Some(WINGS),
             Want::Gear(_) | Want::Errand => None,
@@ -403,7 +500,26 @@ impl<'a> Who<'a> {
         want != Want::Wings && self.keeps(want).is_some_and(|k| self.count(want) < k.low)
     }
 
-    /// What it sells: everything but supplies, quest items, Blinkwings, rides, paid items, and gear that is or will be the
+    /// Those of its items that are its finished `set`, each piece once, worn or not.
+    fn own(&self, set: &[Piece]) -> Vec<u32> {
+        let mut left: Vec<&BagItem> = self.me.bag.iter().collect();
+        left.sort_by_key(|b| !b.worn);
+        let found = |p: &Piece| {
+            let i = left.iter().position(|b| p.is(b))?;
+            Some(left.remove(i).storage_id)
+        };
+        set.iter().filter_map(found).collect()
+    }
+
+    /// What it sells: its [`Who::junk`] without the pieces of its finished `set`.
+    pub fn sells(&self, set: &[Piece], unsold: &[u32]) -> Vec<BagItem> {
+        let own = self.own(set);
+        let mut junk = self.junk(unsold);
+        junk.retain(|b| !own.contains(&b.storage_id));
+        junk
+    }
+
+    /// Everything but supplies, pills, quest items, Blinkwings, rides, paid items, costumes, and gear that is or will be the
     /// best it has for its class. Without the items in `unsold`.
     pub fn junk(&self, unsold: &[u32]) -> Vec<BagItem> {
         let best = |b: &BagItem, slot| {
@@ -428,7 +544,10 @@ impl<'a> Who<'a> {
                 || (p.charged > 0)
                 || matches!(p.item_kind3, IK3_QUEST | IK3_EVENTMAIN)
                 || matches!(p.item_kind2, IK2_BLINKWING | IK2_RIDING)
+                || matches!(p.item_kind2, IK2_CLOTH | IK2_CLOTHETC | IK2_CLOTHWIG)
                 || self.is_heal(p)
+                || is_pill(p)
+                || self.is_poster(p)
                 || gives(p, DST_MP) > 0
                 || gives(p, DST_FP) > 0
                 || p.item_kind3 == IK3_ARROW && self.shoots()
@@ -463,12 +582,12 @@ impl<'a> Who<'a> {
         cost.saturating_add(food) <= purse.gear
     }
 
-    /// Why a trip is due now, if it is. `skip`: items it could not buy or sell lately.
-    pub fn due(&self, stock: &[u32], skip: &[u32]) -> Option<Why> {
+    /// Why a trip is due now, if it is. `set`: its finished one. `skip`: items it could not buy or sell lately.
+    pub fn due(&self, stock: &[u32], set: &[Piece], skip: &[u32]) -> Option<Why> {
         if stock.is_empty() {
             return None;
         }
-        let junk = self.junk(skip);
+        let junk = self.sells(set, skip);
         if self.free_slots() < BAG_LOW && !junk.is_empty() {
             return Some(Why::Bag);
         }
@@ -492,7 +611,7 @@ impl<'a> Who<'a> {
     }
 }
 
-/// The supplies that a new bot begins with, item and how many: what a trip to town would choose for it, as many as it keeps.
+/// The supplies that a new bot begins with, item and how many: what a trip to town would choose for it, as many as it keeps, and pills.
 /// Without them nearly every bot would leave for town in its first half minute. `me`: the bot with its whole gear and penya. Its
 /// skill points are not spent yet, so the skills it will have count.
 pub fn first(shared: &Shared, me: &Me, who: &Identity) -> Vec<(u32, u32)> {
@@ -521,7 +640,7 @@ pub fn first(shared: &Shared, me: &Me, who: &Identity) -> Vec<(u32, u32)> {
         let pack = data.item(item)?.pack_max.max(1);
         Some((item, lacks.min(pack)))
     });
-    all.collect()
+    all.chain(who.pills(stock)).collect()
 }
 
 /// Where a bot that left from `here` is put back after a trip: there, if that is on its ground, else at the ground's entry.
@@ -601,6 +720,12 @@ pub struct Supplies {
     failed: Vec<(u32, u64)>,
     /// The Blinkwing it is to buy.
     errand: Option<u32>,
+    /// Its finished set, and for which level and settings. Without one: empty.
+    set: Option<((u32, Finery), Vec<Piece>)>,
+    /// No try to put posters on before this tick.
+    wear_at: u64,
+    /// No pills before this tick; 0: it has just logged in.
+    pills_at: u64,
 }
 
 /// What to do next in town.
@@ -649,6 +774,10 @@ impl Supplies {
             }
             return actions;
         }
+        let own = self.put_on_posters(view, who);
+        if let Some(action) = own.or_else(|| self.ask_for_pills(view, who, shops)) {
+            return Some(Actions::one(action));
+        }
         if self.look_at == 0 {
             // not all bots at once
             self.look_at = now + dice((1, LOOK));
@@ -665,7 +794,7 @@ impl Supplies {
         let mut why = None;
         if errand.is_none() {
             self.look_at = now + LOOK;
-            why = Some(who.due(stock, &self.skip())?);
+            why = Some(who.due(stock, self.set(), &self.skip())?);
         }
         tracing::debug!(target: "ours::bots", bot = who.index.0, ?why, ?errand, gold = who.me.gold, "to town");
         counts.trips += 1;
@@ -696,6 +825,41 @@ impl Supplies {
         };
         self.trip = Some(trip);
         Some(actions)
+    }
+
+    /// Posters go on when there are none on. (While some are, the server takes the next stack by itself.)
+    fn put_on_posters(&mut self, view: &View, who: &Who<'_>) -> Option<Action> {
+        let on = who.me.bag.iter().any(|b| b.part == Some(PARTS_BULLET));
+        if on || view.tick < self.wear_at {
+            return None;
+        }
+        let mut bag = who.items();
+        let (b, _) = bag.find(|(b, p)| !b.worn && who.serves(Want::Posters, p))?;
+        self.wear_at = view.tick + WEAR_AGAIN;
+        Some(Action::Equip {
+            storage_id: b.storage_id,
+            part: PARTS_BULLET,
+        })
+    }
+
+    /// Asks the server for pills, when they are few and the last ones are long ago. Whether they came the bag tells the next time.
+    fn ask_for_pills(&mut self, view: &View, who: &Who<'_>, shops: &Shops) -> Option<Action> {
+        let now = view.tick;
+        if self.pills_at == 0 {
+            self.pills_at = now + PILLS_FIRST;
+        }
+        let given = |a: &Action| matches!(a, Action::Give { .. } | Action::GiveFinished { .. });
+        if now < self.pills_at || view.pending.iter().any(given) || who.free_slots() <= RESERVE {
+            return None;
+        }
+        let (item, count) = who.pills(shops.stock(view.me.place))?;
+        self.pills_at = now + PILLS_AGAIN;
+        tracing::debug!(target: "ours::bots", bot = who.index.0, item, count, "given pills");
+        Some(Action::Give { item, count })
+    }
+
+    fn set(&self) -> &[Piece] {
+        self.set.as_ref().map_or(&[], |(_, set)| set)
     }
 
     fn skip(&self) -> Vec<u32> {
@@ -920,9 +1084,9 @@ impl Supplies {
                 };
                 *p
             }
-            (None, None) => who.after_sale(&who.junk(&skip)),
+            (None, None) => who.after_sale(&who.sells(self.set(), &skip)),
             (None, Some(_)) => {
-                if let Some(b) = who.junk(&skip).first() {
+                if let Some(b) = who.sells(self.set(), &skip).first() {
                     return Next::Sell(*b);
                 }
                 *trip.purse.insert(Purse::new(gold, who.free_slots()))
@@ -986,6 +1150,13 @@ impl Behaviour for Supplies {
         let who = Who::of(&shared, mind, view);
         let ground = mind.ground.and_then(|i| shared.grounds.get(i));
         self.errand = mind.errand;
+        let of = (view.me.level, shared.finery());
+        if !who.has_set() {
+            self.set = None;
+        } else if self.set.as_ref().is_none_or(|(known, _)| *known != of) {
+            let set = kit(who.data, who.index, who.class, who.sex, of.0, &of.1);
+            self.set = Some((of, set));
+        }
         let Mind { dice, tally, .. } = &mut *mind;
         let mut dice = |between| dice.ticks(between);
         let (shops, town) = (&shared.shops, &mut tally.town);
@@ -1053,7 +1224,7 @@ mod tests {
         let mut v = view(0, &[]);
         (v.me.level, v.me.gold) = (8, 6400);
         v.me.hp = Gauge { now: 200, max: 200 };
-        let due = |v: &View| Who::of(&shared, &bot.mind, v).due(&[1, 2, 3], &[]);
+        let due = |v: &View| Who::of(&shared, &bot.mind, v).due(&[1, 2, 3], &[], &[]);
         assert_eq!(due(&v), Some(Why::Low(Want::Heals)));
         let who = Identity {
             index: bot.mind.index,
