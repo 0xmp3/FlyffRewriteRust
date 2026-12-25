@@ -356,7 +356,10 @@ impl<'a> Who<'a> {
             });
             let stays = |b: &BagItem| all.iter().any(|(a, _)| a.storage_id == b.storage_id);
             let new = all.iter().filter(|(b, _)| !b.worn);
-            let step = new.filter_map(|(b, _)| self.put_on(**b, stays)).next();
+            // (what does not come off does not make room)
+            let stuck = |s: &Step| matches!(s, Step::Off(old) if refused.contains(&old.item));
+            let mut steps = new.filter_map(|(b, _)| self.put_on(**b, stays));
+            let step = steps.find(|s| !stuck(s));
             if step.is_some() {
                 return step;
             }
@@ -403,7 +406,7 @@ impl<'a> Who<'a> {
     }
 
     /// The bag has room for all that comes off with `step`.
-    fn has_room(&self, step: &Step) -> bool {
+    pub(super) fn has_room(&self, step: &Step) -> bool {
         let off = match step {
             Step::Off(_) => 1,
             Step::On(b, part) => {
@@ -583,8 +586,17 @@ impl Gear {
         if super::skills::arming(view) {
             return None;
         }
+        // (what became of it is not to be seen yet)
+        let takes_off = |a: &Action| matches!(a, Action::TakeOff { .. });
+        if view.pending.iter().any(takes_off) {
+            return holds;
+        }
         self.hear(view, who, counts);
         if let Some(step) = who.next_step(&self.refused(now)) {
+            // it is free to go to town and sell: with a full bag nothing comes off, however often it is asked for
+            if !who.has_room(&step) {
+                return None;
+            }
             // it goes on with something else until then
             return self.change(step, now, dice).map(Actions::one).or(holds);
         }
