@@ -60,6 +60,8 @@ pub struct Fight {
     good: u64,
     /// The first tick of the fight.
     first: u64,
+    /// The last tick in which it could hit the monster: not while it heals itself.
+    turn: u64,
     nearest: f32,
     /// It has come up to the monster this near: the range of its last walk there. 0: beside it.
     near: Option<f32>,
@@ -151,6 +153,7 @@ impl Fight {
             began: now,
             good: now,
             first: now,
+            turn: now,
             nearest: f32::MAX,
             no_run_before: self.no_run_before,
             ..Self::default()
@@ -369,6 +372,11 @@ impl Behaviour for Fight {
         let now = view.tick;
         // whatever it asked for now would take the place of the cast
         if casting(view) {
+            let on_itself =
+                |a: &Action| matches!(a, Action::CastSkill { target, .. } if *target == view.me.id);
+            if !view.pending.iter().any(on_itself) {
+                self.turn = now;
+            }
             return Some(Actions::none());
         }
         if let Some(run) = self.run(view, mind) {
@@ -392,6 +400,12 @@ impl Behaviour for Fight {
         if self.of != Some((target.id, target.from)) {
             self.begin(&target, now.max(target.from));
         }
+        // Healing itself takes a second, and in a hard fight it does so ten times in a row. That is no sign that it cannot reach the
+        // monster: the clock stands still meanwhile (not that of the whole fight)
+        let healed = now.saturating_sub(self.turn + 1);
+        self.good += healed;
+        self.began += healed;
+        self.turn = self.turn.max(now);
         self.hear(view, &mut target);
         mind.target = Some(target);
         let Some(m) = view.monsters.iter().find(|m| m.id == target.id) else {
@@ -465,7 +479,7 @@ impl Behaviour for Fight {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{hunter, view};
+    use super::super::tests::{hunter, shared, view};
     use super::super::{HURT_TICKS, Shared};
     use super::*;
     use crate::types::{End, Ended};
@@ -537,6 +551,53 @@ mod tests {
         }
         let ran = ran.map(|(tick, to)| (tick - 100, to.distance(m.place).unwrap()));
         (asked, ran)
+    }
+
+    /// A Ringmaster of 118 heals itself ten times and more in a row, and stands beside its monster all the while (#229).
+    #[test]
+    fn healing_itself_for_long_is_no_reason_to_give_a_monster_up() {
+        // the first look at the monster, `pause` seconds in which no hit lands, and then: does it fight on?
+        let fights_on = |heals: bool, pause: u64| {
+            let mut bot = hunter(&Arc::new(shared()), 1);
+            let mut fight = Fight::default();
+            let mut v = view(100, &[]);
+            v.monsters.push(Monster {
+                id: ObjId(7),
+                kind: 1,
+                level: 1,
+                place: v.me.place,
+                aggressive: true,
+                fighting: Some(v.me.id),
+            });
+            bot.mind.target = Some(Target {
+                id: ObjId(7),
+                hit: true,
+                place: v.me.place,
+                from: 0,
+            });
+            fight.step(&v, &mut bot.mind);
+            if heals {
+                v.pending.push(Action::CastSkill {
+                    skill: 44,
+                    target: v.me.id,
+                });
+            }
+            for _ in 0..pause * SECOND {
+                v.tick += 1;
+                fight.step(&v, &mut bot.mind);
+            }
+            v.pending.clear();
+            v.tick += 1;
+            fight.step(&v, &mut bot.mind);
+            bot.mind.target.is_some() && bot.mind.tally.stuck.is_empty()
+        };
+        assert!(fights_on(true, 20));
+        // longer than any approach may take
+        assert!(fights_on(true, 90));
+        assert!(fights_on(false, 9));
+        assert!(!fights_on(false, 20), "it hits nothing, and stays");
+        // but not for ever
+        assert!(!fights_on(true, 301));
     }
 
     /// On a server it is a steep slope that the monster stands on, or the bot.
