@@ -88,11 +88,11 @@ export const GEAR_TEXTS: Readonly<Record<string, Text>> = {
   costumes_high: { label: 'With a costume, from level 70 on', hint: 'Up to level 120.', unit: '%' },
   upgrades: {
     label: 'Upgraded sets',
-    hint: 'For the finished sets that bots with a second job have from level 70 on. Off: the same sets without upgrades, elements and cards. Bots that have a set change it piece by piece and sell the old one.',
+    hint: 'For the finished sets that bots with a second job have from level 70 on. Off: the same sets without upgrades, elements and cards. A change here makes the bots swap the set they have, piece by piece, and sell the old one.',
   },
   maxed: {
     label: 'Maxed, at level 120',
-    hint: 'So many of the bots of level 120 have everything as high as it goes; only with upgraded sets. Bots change their gear for this too.',
+    hint: 'So many of the bots of level 120 have everything as high as it goes; only with upgraded sets. A change here makes those it is about swap their set too, and sell the old one.',
     unit: '%',
   },
 };
@@ -170,7 +170,8 @@ export function check(doc: BotsDoc, draft: Draft): Checked {
     errors['level_lowest'] = 'Not above the highest start level';
   COSTUMES.forEach((key, i) => {
     const above = COSTUMES.slice(i + 1).find((k) => Number(values[key]) > Number(values[k]));
-    if (above !== undefined) errors[key] ??= `Not above "${GEAR_TEXTS[above]?.label ?? above}"`;
+    if (above !== undefined)
+      errors[key] ??= `Not above the ${String(values[above])} % further down`;
   });
   if (shareTotal(values) === 0) errors['shares'] = 'At least one class needs a share above 0';
   return { changes, errors, values };
