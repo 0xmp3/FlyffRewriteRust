@@ -33,18 +33,32 @@ pub(super) const WIDER: u32 = 4;
 /// are for masters and heroes.
 const TOP: u32 = 120;
 pub(crate) const TOP_MONSTERS: u32 = 119;
+/// Up to level [`TOP`] nobody hunts by a higher level than this. The monsters from about 117 on are too strong for a bot alone: five of
+/// six Blades of 117 to 119, in their proper sets, killed 2 to 7 there in ten minutes and died 2 to 6 times (#231). By this level, that
+/// of a Blade who does well, they kill 10 to 36 and die at most twice (#232).
+const HUNTS_AS: u32 = 114;
+
+/// The level by which a bot of `level` chooses its monsters, its ground and its home.
+pub fn hunts_as(level: u32) -> u32 {
+    // masters and heroes: their own rule goes here (stage 3b)
+    if level > TOP {
+        level
+    } else {
+        level.min(HUNTS_AS)
+    }
+}
+
+/// The monster level it likes best.
+pub(crate) fn likes(habits: &Habits, level: u32) -> u32 {
+    hunts_as(level).saturating_add_signed(habits.likes).max(1)
+}
 
 /// The monster levels a bot of `level` looks for a ground by, here and in [`super::travel`]: those of its habits, `wider` by so many
-/// steps. Up to level [`TOP`] they end at [`TOP_MONSTERS`], however full the others are, and a bot of 120 takes what one of 119 does.
+/// steps, for the level that it [`hunts_as`]. Up to level [`TOP`] they end at [`TOP_MONSTERS`], however full the others are.
 /// A bot's home is to go by the same rule.
 pub(crate) fn takes(habits: &Habits, level: u32, wider: u32) -> RangeInclusive<u32> {
-    // masters and heroes: their own rule goes here (stage 3b)
-    let (level, top) = if level > TOP {
-        (level, u32::MAX)
-    } else {
-        (level.min(TOP_MONSTERS), TOP_MONSTERS)
-    };
-    let own = habits.takes(level);
+    let top = if level > TOP { u32::MAX } else { TOP_MONSTERS };
+    let own = habits.takes(hunts_as(level));
     // easier ones first
     let low = own.start().saturating_sub(wider).max(1);
     low..=(own.end() + wider / 2).min(top)
@@ -367,7 +381,7 @@ impl Hunt {
                     &Want {
                         from: view.me.place,
                         level,
-                        likes: level.saturating_add_signed(habits.likes).max(1),
+                        likes: likes(habits, level),
                         takes: takes(habits, level, wider),
                         bold: habits.bold,
                         at,
@@ -572,18 +586,19 @@ mod tests {
         let of = |level, wider| all.map(|p| takes(&Habits::of(p), level, wider));
         assert_eq!(of(25, 0), [23..=25, 23..=26, 25..=27]);
         assert_eq!(of(25, WIDER), [19..=27, 19..=28, 21..=29]);
-        assert_eq!(of(118, 0), [116..=118, 116..=119, 118..=119]);
-        // one of 120 as one of 119
-        for level in [119, 120] {
-            assert_eq!(of(level, 0), [117..=119, 117..=119, 119..=119]);
-            assert_eq!(of(level, WIDER), [113..=119, 113..=119, 115..=119]);
+        assert_eq!(of(113, 0), [111..=113, 111..=114, 113..=115]);
+        // from 115 on as one of 114
+        for level in 114..=120 {
+            assert_eq!(of(level, 0), [112..=114, 112..=115, 114..=116]);
+            assert_eq!(of(level, WIDER), [108..=116, 108..=117, 110..=118]);
+            assert_eq!(all.map(|p| likes(&Habits::of(p), level)), [113, 114, 115]);
         }
         assert_eq!(of(121, 0), [119..=121, 119..=122, 121..=123]);
     }
 
-    /// Right beside it, on its own ground of 119.
+    /// A Pro of 120, right beside it.
     #[test]
-    fn it_leaves_a_monster_of_121_alone() {
+    fn it_leaves_what_is_too_strong_for_the_highest_levels_alone() {
         let mut data = GameData::default();
         data.movers
             .insert(
@@ -612,7 +627,8 @@ mod tests {
             }];
             Hunt::default().prey(&v, &bot.mind, true).is_some()
         };
-        assert!(goes_for(119));
+        assert!(goes_for(116));
+        assert!(!goes_for(117));
         assert!(!goes_for(121));
     }
 

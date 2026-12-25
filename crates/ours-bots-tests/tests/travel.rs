@@ -469,11 +469,7 @@ fn nobody_up_to_120_goes_to_a_ground_above_it() {
         let (had, travel) = run(level, how, 60 * SECOND);
         eprintln!("{how:?} of {level}: {had:?}");
         let own = had.last().unwrap().expect("a ground");
-        assert!(
-            (level - 3..=119).contains(&own),
-            "{how:?} of {level}: {had:?}"
-        );
-        assert!(level < 120 || own == 119, "{how:?} of {level}: {had:?}");
+        assert!((111..=117).contains(&own), "{how:?} of {level}: {had:?}");
         assert!(had.iter().flatten().all(|l| *l <= 119), "{had:?}");
         assert_eq!(travel, Counts::default());
     }

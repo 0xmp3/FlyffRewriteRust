@@ -765,7 +765,8 @@ fn each_class_starts_with_its_second_job_and_lives_at_its_level() {
         let ground = home.ground.expect("a home");
         let monster = s.data().mover(ground.monster).unwrap().level;
         assert!(
-            monster.abs_diff(level) <= 3,
+            // (from 115 on they live where one of 114 does)
+            monster.abs_diff(level.min(114)) <= 3,
             "bot {i} of {level}: {monster}"
         );
         let e = online(&s).into_iter().find(|e| e.character_id == *id);

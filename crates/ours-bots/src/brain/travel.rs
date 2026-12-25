@@ -27,7 +27,7 @@
 //! suit it either, and the host gives it another one at its next login.
 
 use super::gear::Who;
-use super::hunt::{DEATHS, EDGE_M, WIDER, takes, within};
+use super::hunt::{DEATHS, EDGE_M, WIDER, likes, takes, within};
 use super::kit::kit;
 use super::supplies::{held, wing_ticks};
 use super::{Behaviour, Mind, SECOND};
@@ -185,7 +185,7 @@ fn want(view: &View, mind: &Mind) -> Want {
     Want {
         from: view.me.place,
         level,
-        likes: level.saturating_add_signed(habits.likes).max(1),
+        likes: likes(habits, level),
         takes: takes(habits, level, 0),
         bold: habits.bold,
         at: mind.ground,
@@ -965,27 +965,22 @@ mod tests {
         assert_eq!((bot.put.len(), bot.counts().back), (1, 1));
     }
 
-    /// The first island is Shaduwar, the second has the monsters for masters and heroes.
+    /// The first island is Shaduwar, the second has the monsters for masters and heroes. Those of 119 are too strong as well
+    /// (`hunt::hunts_as`).
     #[test]
     fn no_bot_up_to_120_goes_to_the_monsters_above() {
         let all = [Personality::Noob, Personality::Casual, Personality::Pro];
         for (n, how) in (0..).zip(all) {
-            for level in 117..=120 {
-                let low = [(116, 9), (117, 9), (118, 9), (119, 1), (121, 9), (122, 9)];
+            for level in 114..=120 {
+                let low = [(113, 9), (114, 9), (115, 9), (119, 9), (121, 9), (122, 9)];
                 let shared = world(&low, &[(121, 9), (122, 9), (123, 9)]);
                 let mut bot = Bot::new(&shared, n, level, 420.0);
                 bot.brain.mind.habits = Habits::of(how);
                 bot.run(5 * SECOND);
                 let first = bot.level_of_ground().unwrap();
-                assert!(
-                    (level - 3..=119).contains(&first),
-                    "{how:?} of {level}: {first}"
-                );
-                if level == 120 {
-                    assert_eq!(first, 119, "{how:?}");
-                }
+                assert!((113..=115).contains(&first), "{how:?} of {level}: {first}");
                 // everything below is full: it waits, however long
-                let low = [(116, 0), (117, 0), (118, 0), (119, 0), (121, 9), (122, 9)];
+                let low = [(113, 0), (114, 0), (115, 0), (119, 9), (121, 9), (122, 9)];
                 let shared = world(&low, &[(121, 9), (122, 9), (123, 9)]);
                 let mut bot = Bot::new(&shared, n, level, 420.0);
                 bot.brain.mind.habits = Habits::of(how);
@@ -997,20 +992,20 @@ mod tests {
                 );
             }
         }
-        // 119 is a Pro's own level at 120, not one it takes in need: so it goes back there after a death too
-        let shared = world(&[(118, 9)], &[(119, 9), (121, 9)]);
+        // 116 is a Pro's own level at 120, not one it takes in need: so it goes back there after a death too
+        let shared = world(&[(113, 9)], &[(116, 9), (121, 9)]);
         let mut bot = Bot::new(&shared, 8, 120, 10_100.0);
         bot.brain.mind.habits = Habits::of(Personality::Pro);
         bot.run(5 * SECOND);
         bot.die();
         bot.run(2);
-        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(119), 1));
-        // 117 is still one of a Noob's own levels then, as at 119: it does not leave for a better one
-        let shared = world(&[(117, 9)], &[(119, 9)]);
+        assert_eq!((bot.level_of_ground(), bot.counts().back), (Some(116), 1));
+        // 112 is still one of a Noob's own levels then, as at 114: it does not leave for a better one
+        let shared = world(&[(112, 9)], &[(114, 9)]);
         let mut bot = Bot::new(&shared, 7, 120, 150.0);
         bot.brain.mind.habits = Habits::of(Personality::Noob);
         bot.run(2 * FULL);
-        assert_eq!((bot.put.len(), bot.level_of_ground()), (0, Some(117)));
+        assert_eq!((bot.put.len(), bot.level_of_ground()), (0, Some(112)));
         // a master does
         let shared = world(&[(119, 9)], &[(121, 9)]);
         let mut bot = Bot::new(&shared, 9, 121, 150.0);
