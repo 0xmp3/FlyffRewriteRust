@@ -25,10 +25,6 @@
 //! counts as being there, and there it comes in, wherever it left the world. Without a ground that has room it stays away until
 //! one has. A bot that has outgrown its ground, by hunting or by its time away, gets another one before it logs in. At every
 //! login ([`Arrival`]) it is told its EXP ceiling first, and then gets the EXP for its time away. Only then it has a brain.
-//!
-//! **A start that nobody can have** (`Cell::waits`). The server gives no first job a level above 60. A new bot whose start asks
-//! for that would log in, fail and come back for ever, so it stays away, and takes no place on a hunting ground. It stays a bot that has never been in the game, and is
-//! dealt anew at every start of the server.
 
 pub mod config;
 pub mod gate;
@@ -42,9 +38,10 @@ use crate::roster::bands::{self, Away, Home, Homes, Progress, Spot};
 use crate::roster::classes::{FIRST_JOB_LEVEL, job_name, job_top};
 use crate::roster::levels::{Piece, Start};
 use crate::roster::{self, Bot, NURSERY, Roster, Wanted, same_place};
-use crate::types::{Action, Actions, Area, Brain, Me, Place, View};
+use crate::types::{Action, Actions, Area, BagItem, Brain, Me, Place, View};
 use config::Config;
 use flyff_common::defs::job::JOB_VAGRANT;
+use flyff_common::defs::neuz::{PARTS_LWEAPON, PARTS_RWEAPON};
 use flyff_common::rt::{HealthState, ReplyRx, Telemetry, reply::ReplyError, reply_pair};
 use flyff_common::{CharacterId, WorldId};
 use flyff_data::GameData;
@@ -361,12 +358,6 @@ impl Cell {
         }
     }
 
-    /// It is new, and the server would not give it the start it was dealt: that job never has such a level.
-    fn waits(&self) -> bool {
-        let start = &self.bot.start;
-        self.bot.new && start.level > job_top(start.job)
-    }
-
     /// Where the bot is by the time it logs in at tick `now`, and the EXP it gets for the time until then.
     fn grown(&self, away: &Away, now: u64) -> (Progress, i64) {
         let level = if self.bot.new {
@@ -652,10 +643,13 @@ enum Want {
     Job,
     /// Its penya.
     Penya,
+    /// To have nothing in its right hand that is not of its start: this item (by its place in the bag) comes off.
+    Bare(u32),
     /// To have so many of this item.
     Item(u32, u32),
-    /// To wear it.
-    Worn(u32),
+    /// To wear it. The second number: how many equal pieces of the start come before it (a Blade's second weapon has one). Both may
+    /// be in the bag already, and each is waited for by itself.
+    Worn(u32, usize),
     /// To have this piece of its set, by its place in [`Start::kit`].
     Piece(usize),
     /// To wear that one on its part.
@@ -694,12 +688,18 @@ impl Gift {
         if me.gold < start.penya {
             return Some(Want::Penya);
         }
-        let gear = start.gear.iter().find_map(|p| {
-            let mut held = me.bag.iter().filter(|b| b.item == p.item).peekable();
-            if held.peek().is_none() {
+        if let Some(b) = in_the_way(start, me) {
+            return Some(Want::Bare(b.storage_id));
+        }
+        let gear = start.gear.iter().enumerate().find_map(|(i, p)| {
+            // two equal weapons are two pieces. What stays in the bag may have joined a stack that is there: one will do
+            let equal = |q: &&Piece| p.worn && q.worn && q.item == p.item;
+            let before = start.gear.iter().take(i).filter(equal).count();
+            let held = me.bag.iter().filter(|b| b.item == p.item);
+            if held.clone().count() <= before {
                 Some(Want::Item(p.item, p.count))
-            } else if p.worn && !held.any(|b| b.worn) {
-                Some(Want::Worn(p.item))
+            } else if p.worn && held.filter(|b| b.worn).count() <= before {
+                Some(Want::Worn(p.item, before))
             } else {
                 None
             }
@@ -758,8 +758,9 @@ impl Gift {
             Want::Job => Next::Line(format!("/npcjob {}", job_name(start.job))),
             // only what is missing: a new character may have some
             Want::Penya => Next::Line(format!("/gg {}", start.penya - me.gold)),
+            Want::Bare(storage_id) => Next::Do(Action::TakeOff { storage_id }),
             Want::Item(item, count) => Next::Line(format!("/ci {item} {count}")),
-            Want::Worn(item) => match me.bag.iter().find(|b| b.item == item) {
+            Want::Worn(item, _) => match me.bag.iter().find(|b| b.item == item && !b.worn) {
                 Some(b) => Next::Do(Action::UseItem {
                     storage_id: b.storage_id,
                 }),
@@ -795,6 +796,23 @@ impl Gift {
     }
 }
 
+/// What is in the right hand of a bot that is to have a weapon in each, when it is none of them. A new character has a sword
+/// there. The server puts a Blade's next weapon into the left hand then, and the one after that into the left again.
+fn in_the_way<'a>(start: &Start, me: &'a Me) -> Option<&'a BagItem> {
+    let twice = |i: usize, p: &Piece| {
+        let mut later = start.gear.iter().skip(i + 1);
+        p.worn && later.any(|q| q.worn && q.item == p.item)
+    };
+    let two = start.gear.iter().enumerate().any(|(i, p)| twice(i, p))
+        || start.kit.iter().any(|p| p.part == Some(PARTS_LWEAPON));
+    let of_it = |b: &BagItem| {
+        let mut right = start.kit.iter().filter(|p| p.part == Some(PARTS_RWEAPON));
+        start.gear.iter().any(|p| p.worn && p.item == b.item) || right.any(|p| p.is(b))
+    };
+    let right = me.bag.iter().find(|b| b.part == Some(PARTS_RWEAPON));
+    right.filter(|b| two && !of_it(b))
+}
+
 // ---- where the bots live ----
 
 /// The homes of all bots, once there are hunting grounds.
@@ -805,8 +823,7 @@ struct Lives {
 }
 
 impl Lives {
-    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them. One that
-    /// waits ([`Cell::waits`]) gets none: it would take the place of a bot that can play.
+    /// Gives every bot a home: those that have one keep it, if it still has room; the others are dealt around them.
     fn deal(shared: Arc<Shared>, roster: &mut Roster, crew: &Crew, now: u64) -> Self {
         let mut lives = Self {
             homes: Homes::new(crew.cells.len()),
@@ -815,9 +832,6 @@ impl Lives {
         };
         for (slot, cell) in crew.cells.iter().enumerate() {
             let cell = cell.lock();
-            if cell.waits() {
-                continue;
-            }
             let home = roster.home(cell.bot.identity.index);
             if let Some(spot) = home.and_then(|h| h.ground) {
                 lives.homes.restore(&lives.shared.grounds, slot, spot);
@@ -826,9 +840,6 @@ impl Lives {
         let mut homeless = 0;
         for (slot, cell) in crew.cells.iter().enumerate() {
             let mut cell = cell.lock();
-            if cell.waits() {
-                continue;
-            }
             lives.settle(slot, &mut cell, roster, now);
             homeless += u32::from(cell.homeless);
         }
@@ -957,19 +968,21 @@ impl Saving {
                         && !same_place(Place { world, x, z }, NURSERY)
                         && u32::from(e.level) >= start.level
                         && u32::from(e.job) == start.job
-                        && start
-                            .gear
-                            .iter()
-                            .all(|p| !p.worn || e.equipment_preview.contains(&p.item))
-                        && start
-                            .kit
-                            .iter()
-                            .all(|p| p.part.is_none() || e.equipment_preview.contains(&p.item))
+                        && is_dressed(&start, &e.equipment_preview)
                 }))
             }));
         }
         (now > self.until).then_some(false)
     }
+}
+
+/// `worn` (items by part) has all that a bot of this start puts on, equal pieces as often as the start has them.
+fn is_dressed(start: &Start, worn: &[u32]) -> bool {
+    let gear = start.gear.iter().filter(|p| p.worn).map(|p| p.item);
+    let kit = start.kit.iter().filter(|p| p.part.is_some());
+    let all: Vec<u32> = gear.chain(kit.map(|p| p.item)).collect();
+    let count = |list: &[u32], item| list.iter().filter(|i| **i == item).count();
+    all.iter().all(|i| count(worn, *i) >= count(&all, *i))
 }
 
 impl Desk {
@@ -1264,13 +1277,6 @@ impl Director {
     /// was down does not count.
     fn begin(&self, roster: &mut Roster, crew: &Crew) {
         let now = self.now();
-        let waiting = crew.cells.iter().filter(|c| c.lock().waits()).count();
-        if waiting > 0 {
-            tracing::warn!(
-                target: TARGET,
-                "{waiting} playerbots stay away: they were dealt a start level above that of their job"
-            );
-        }
         for cell in &crew.cells {
             let mut cell = cell.lock();
             let bot = &cell.bot;
@@ -1330,7 +1336,6 @@ impl Director {
             let place = seen.map_or(cell.bot.place, |s| s.place);
             wishes.push(Wish {
                 open: !cell.homeless
-                    && !cell.waits()
                     && desk.gate.look(rules, place, players, now)
                     // one that waits after a failed login takes nobody's place meanwhile
                     && (rules.most == 0 || cell.player.is_some() || now >= desk.not_before),
@@ -1544,9 +1549,9 @@ impl Host for Quittable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{BagItem, Finish, Gauge, Stats};
+    use crate::types::{Finish, Gauge, Stats};
     use flyff_common::ObjId;
-    use flyff_common::defs::job::{JOB_ASSIST, JOB_RINGMASTER};
+    use flyff_common::defs::job::JOB_ASSIST;
 
     #[test]
     fn a_bot_that_keeps_failing_tries_less_and_less_often() {
@@ -1707,6 +1712,106 @@ mod tests {
         assert_eq!(next, Next::Done);
     }
 
+    /// A Blade's weapons are two equal pieces. Each is asked for and put on by itself, with its own time to show.
+    #[test]
+    fn two_equal_weapons_are_two_pieces() {
+        let start = Start {
+            gear: vec![piece(21, 1, true), piece(21, 1, true)],
+            ..start()
+        };
+        let mut gift = Gift::default();
+        for (now, bag, next) in [
+            (10, &[][..], line("/ci 21 1")),
+            (60, &[(21, false)], wear(40)),
+            (110, &[(21, true)], line("/ci 21 1")),
+            // (the first one's time is long over)
+            (111, &[(21, true)], Next::Wait),
+            (160, &[(21, true), (21, false)], wear(41)),
+            (161, &[(21, true), (21, false)], Next::Wait),
+            (220, &[(21, true), (21, false)], Next::Wait),
+        ] {
+            let next_is = gift.next(&start, HOME, &me(6, bag), now);
+            assert_eq!(next_is, next, "tick {now}");
+        }
+        let both = me(6, &[(21, true), (21, true)]);
+        assert!(gift.may_pack(&start, &both));
+        // cut short with both in the bag: none is given again, and they are put on one right after the other
+        let mut gift = Gift::default();
+        let mut next = |now, bag| gift.next(&start, HOME, &me(6, bag), now);
+        assert_eq!(next(5, &[(21, false), (21, false)]), wear(40));
+        assert_eq!(next(6, &[(21, true), (21, false)]), wear(41));
+        // supplies that have joined one stack are not waited for
+        let start = Start {
+            gear: vec![piece(23, 9, false), piece(23, 9, false)],
+            ..start
+        };
+        assert!(Gift::default().may_pack(&start, &me(6, &[(23, false)])));
+    }
+
+    /// The sword of a new character. Beside it both new weapons would go to the left hand, one after the other.
+    #[test]
+    fn who_gets_a_weapon_for_each_hand_lays_its_old_one_down_first() {
+        let with = |item, finish| {
+            let mut me = me(6, &[(9, true), (item, true)]);
+            me.bag[1].part = Some(PARTS_RWEAPON);
+            me.bag[1].finish = finish;
+            me
+        };
+        let old = with(7, Finish::default());
+        let off = Next::Do(Action::TakeOff { storage_id: 41 });
+        let next = |start: &Start, me: &Me| Gift::default().next(start, HOME, me, 5);
+        let two = Start {
+            gear: vec![piece(21, 1, true), piece(21, 1, true)],
+            ..start()
+        };
+        assert_eq!(next(&two, &old), off);
+        assert_eq!(next(&two, &with(21, Finish::default())), line("/ci 21 1"));
+        // one weapon takes its place by itself
+        assert_eq!(next(&start(), &old), line("/ci 21 1"));
+        // a finished set: the same weapon without its upgrade is in the way too
+        let sword = kit::Piece {
+            item: 21,
+            count: 1,
+            finish: Finish::plus(3),
+            card: 0,
+            part: Some(PARTS_RWEAPON),
+        };
+        let left = kit::Piece {
+            part: Some(PARTS_LWEAPON),
+            ..sword
+        };
+        let set = two.clone().finished(vec![sword, left]);
+        assert_eq!(next(&set, &with(21, Finish::default())), off);
+        let given = Next::Do(sword.gift());
+        assert_eq!(next(&set, &with(21, sword.finish)), given);
+        let one = two.finished(vec![sword]);
+        assert_eq!(next(&one, &old), given);
+    }
+
+    #[test]
+    fn a_saved_start_has_equal_pieces_as_often_as_they_are_worn() {
+        let ring = kit::Piece {
+            item: 50,
+            count: 1,
+            finish: Finish::default(),
+            card: 0,
+            part: Some(20),
+        };
+        let stick = kit::Piece {
+            item: 51,
+            part: None,
+            ..ring
+        };
+        let start = Start {
+            gear: vec![piece(21, 1, true), piece(21, 1, true), piece(22, 1, false)],
+            kit: vec![ring, ring, stick],
+            ..start()
+        };
+        assert!(is_dressed(&start, &[0, 21, 50, 21, 50]));
+        assert!(!is_dressed(&start, &[0, 21, 50, 0, 50]), "one weapon");
+        assert!(!is_dressed(&start, &[0, 21, 50, 21, 0]), "one ring");
+    }
+
     /// A Billposter: a job, penya, something for the bag and something to wear.
     fn with_job(level: u32) -> Start {
         Start {
@@ -1842,26 +1947,6 @@ mod tests {
             ceiling: Some(level + 3),
             ..Cell::new(bot)
         }
-    }
-
-    /// The server's `/lv` gives a first job no level above 60, without a word.
-    #[test]
-    fn a_new_bot_whose_job_cannot_have_its_level_stays_away() {
-        let new = |level, job| {
-            let mut cell = unseen(level, job);
-            cell.bot.new = true;
-            (cell.bot.start.level, cell.bot.start.job) = (level, job);
-            cell
-        };
-        assert!(!new(60, JOB_ASSIST).waits());
-        assert!(new(61, JOB_ASSIST).waits());
-        // with a second job it may come
-        assert!(!new(61, JOB_RINGMASTER).waits());
-        assert!(!new(120, JOB_RINGMASTER).waits());
-        // whoever has played is where it is, whatever would be dealt today
-        let mut old = new(61, JOB_ASSIST);
-        old.bot.new = false;
-        assert!(!old.waits());
     }
 
     #[test]

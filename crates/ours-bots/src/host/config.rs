@@ -8,7 +8,7 @@ use std::path::Path;
 /// The most bots `count` may ask for.
 pub const MAX_COUNT: u32 = 1000;
 
-/// The highest level a bot may start at. One that is dealt a level its job cannot have stays away (`host`).
+/// The highest level a bot may start at.
 pub const MAX_SPREAD: u32 = 120;
 
 /// The most levels `level_band` may ask for.

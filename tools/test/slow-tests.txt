@@ -65,6 +65,8 @@ ours-bots-tests::all brain::it_eats_when_it_is_hurt 21
 ours-actor::all secret_room::the_run 21
 ours-actor::all secret_room::dropout_lineup_entry_timeout 20
 ours-actor::all instance_dungeons::the_dungeon_cap 19
+ours-bots-tests::all host::all_from_70_to_120_get_their_start_once_without_upgrades
+ours-bots-tests::all host::all_from_70_to_120_get_their_start_once_upgraded
 ours-bots-tests::all host::bots_come_with_a_player_and_go_after_them 19
 ours-bots-tests::all roster::every_class_starts_with_a_weapon_and_armour_it_can_use 18
 ours-actor::all couples::the_higher_id_asks_for_the_exp 18
