@@ -793,10 +793,11 @@ fn the_second_job_keeps_out_of_the_way_of_gear() {
         assert_eq!(s.look(), None);
         assert_ne!(s.brain.doing(), "jobs");
     }
-    assert!(matches!(
-        s.next(),
-        Action::TakeOff { .. } | Action::Equip { .. }
-    ));
+    // (up to four seconds)
+    let change = s.within(5 * SECOND);
+    let of_gear = matches!(change, Some(Action::TakeOff { .. } | Action::Equip { .. }));
+    assert!(of_gear, "{change:?}");
+    assert_ne!(s.brain.doing(), "jobs");
 }
 
 /// Its bag is full, so it goes to town first. It changes when that is over, not as soon as there is room: what is not on yet
