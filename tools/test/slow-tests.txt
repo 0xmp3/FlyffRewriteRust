@@ -168,6 +168,7 @@ ours-bots-tests::all roster::the_first_start_creates_and_the_second_finds 6
 ours-actor::all upgrade_full::one_scroll_covers_one_quick_attempt_and_a_new_one_works_at_once 6
 ours-actor::all death_revival::scroll_and_resurrection_skill 6
 ours-actor::all economy::mail_fee_by_day 6
+ours-actor::all bot_commands::the_second_job_swings_at_its_own_speed_at_once 6
 ours-actor::all guilds::kills_give_no_contribution 5
 ours-actor::all instance_dungeons::the_continents_spawn 5
 ours-bots-tests::all roster::a_players_name_and_account_stay_the_players 5

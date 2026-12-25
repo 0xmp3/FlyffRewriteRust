@@ -14,6 +14,9 @@
 //! The arithmetic of the ceiling at rates 1, 10 and 1000, for masters and heroes and for regained levels, and the
 //! commands' argument checks are unit tests in `flyff-game` (`stats/ours_ceiling.rs`, `gm/cmd/ours_presets/`).
 //!
+//! A new job swings at its own speed at once: retail works `CMover::GetAttackSpeed` (`MoverAttack.cpp:156`) out from the
+//! job at every swing (`CMover::ProcessAniSpeed`, `Mover.cpp`; `ActionMoverMsg.cpp:661`) and stores nothing.
+//!
 //! Not covered: a party with a member at its ceiling, the angel, rest points and PK propensity of a cut gain, the browser
 //! client.
 //!
@@ -228,6 +231,107 @@ fn the_second_job_change_is_the_npcs() {
             must(a.leave());
         }
     }
+}
+
+/// `CMover::GetAttackSpeed` for a character without a bonus (`MoverAttack.cpp:69` and `:156`): the job's and the weapon's
+/// `fAttackSpeed`, DEX and level.
+fn retail_speed(job: f32, weapon: f32, dex: u32, level: u32) -> f32 {
+    const PLUS: [f32; 18] = [
+        0.08, 0.16, 0.24, 0.32, 0.40, 0.48, 0.56, 0.64, 0.72, 0.80, 0.88, 0.96, 1.04, 1.12, 1.20,
+        1.30, 1.38, 1.50,
+    ];
+    let a = (job + weapon * (4.0 * dex as f32 + level as f32 / 8.0) - 3.0) as i32;
+    let a = a.min(187);
+    let speed = 50.0 / (200.0 - a as f32) / 2.0 + PLUS[(a / 10).clamp(0, 17) as usize];
+    speed.clamp(0.1, 2.0)
+}
+
+/// The speed of `a`'s next swing at `target`, as the server tells it to `witness`.
+fn swing_speed(a: &mut Actor<'_>, witness: &mut Actor<'_>, target: u32) -> f32 {
+    // the last swing is over
+    must(a.wait_ticks(60));
+    must(witness.drain());
+    let (me, mark) = (a.obj_id, witness.log.len());
+    must(a.send(ClientMsg::MeleeAttackReq(pb::MeleeAttackReq {
+        atk_msg: combat::ATK1,
+        target,
+        param2: 0,
+        param3: 0,
+    })));
+    let speed = |e: &Event| match &e.msg {
+        Msg::MeleeAttackNtf(n) if e.obj_id == me => Some(n.ani_speed),
+        _ => None,
+    };
+    must(witness.settle(mark, 30, None, |_, ev| {
+        ev.iter().find_map(speed).map(|_| "swing".to_owned())
+    }));
+    witness.log[mark..]
+        .iter()
+        .find_map(speed)
+        .expect("the witness saw no swing")
+}
+
+#[test]
+fn the_second_job_swings_at_its_own_speed_at_once() {
+    let Some(server) = server() else { return };
+    let data = server.handle().data();
+    let of_job = |job: u32| data.jobs.prop(job).unwrap().attack_speed;
+    let mut witness = must(Actor::spawn(&server, "Witness"));
+    // `/ud`: neither the actors nor the fight get in the way
+    line(&mut witness, "/ud");
+    let (mut wrong, mut changed) = (Vec::new(), 0);
+    for (first, old, name, job) in [
+        ("Mercenary", 1, "Knight", 6),
+        ("Mercenary", 1, "Blade", 7),
+        ("Acrobat", 2, "Jester", 8),
+        ("Acrobat", 2, "Ranger", 9),
+        ("Assist", 3, "Ringmaster", 10),
+        ("Assist", 3, "Billposter", 11),
+        ("Magician", 4, "JOB_PSYCHIKEEPER", 12),
+        ("Magician", 4, "Elementor", 13),
+    ] {
+        let character = format!("Swing{job}");
+        let mut a = must(Actor::spawn(&server, &character));
+        line(&mut a, "/ud");
+        line(&mut a, &format!("/lv {first} 60"));
+        for worn in items::held(&a).iter().filter(|i| i.worn) {
+            must(items::unequip(&mut a, worn.obj_id));
+        }
+        let hand = data
+            .item(must(a.define("II_WEA_HAN_HAND")))
+            .unwrap()
+            .attack_speed;
+        let target = must(combat::spawn(&mut a, MONSTER, 1, false)).0[0];
+        let dex = state(&mut a).stats[2];
+        let retail = |job| retail_speed(of_job(job), hand, dex, 60);
+
+        let before = swing_speed(&mut a, &mut witness, target);
+        assert!((before - retail(old)).abs() < 1e-4, "{first}: {before}");
+        line(&mut a, &format!("/npcjob {name}"));
+        let after = swing_speed(&mut a, &mut witness, target);
+        // a login works everything out anew
+        must(a.leave());
+        drop(a);
+        let mut a = must(Actor::spawn(&server, &character));
+        assert!(a.rejoined);
+        assert_eq!(state(&mut a).job, job);
+        let login = swing_speed(&mut a, &mut witness, target);
+        eprintln!(
+            "{first} -> {name}: {before:.4}, after the change {after:.4}, after a login {login:.4}, retail {:.4}",
+            retail(job)
+        );
+        assert!((login - retail(job)).abs() < 1e-4, "{name}: {login}");
+        changed += u32::from(of_job(old) != of_job(job));
+        if (after - login).abs() > 1e-4 {
+            wrong.push(format!("{name} {after} instead of {login}"));
+        }
+        must(a.leave());
+    }
+    assert_eq!(
+        changed, 6,
+        "second jobs with another speed than their first"
+    );
+    assert!(wrong.is_empty(), "the first job's speed: {wrong:?}");
 }
 
 #[test]
