@@ -42,11 +42,11 @@
     clippy::cast_precision_loss
 )]
 
-use flyff_common::CharacterId;
 use flyff_common::defs::job::JOB_VAGRANT;
 use flyff_common::gm::ModeFlags;
 use flyff_common::rt::{Telemetry, reply_pair};
 use flyff_common::time::UnixMs;
+use flyff_common::{CharacterId, ObjId};
 use flyff_game::GameInput;
 use flyff_game::admin::watch::CharacterDetail;
 use flyff_game::admin::{AdminConnId, AdminQuery, AdminQueryResult, AdminViewOp};
@@ -177,6 +177,10 @@ struct Seen {
     /// Ticks at each level.
     levels: BTreeMap<u32, u64>,
     deaths: Vec<Death>,
+    /// The fight it is in, with a monster it has hit: which, its level and kind, since when, and the kills before.
+    fight: Option<Fight>,
+    /// Those that are over: ticks, whether the monster died, its level.
+    fights: Vec<(u64, bool, u32)>,
     /// It is dead.
     lies: bool,
     /// Its next death is the trial's doing.
@@ -219,6 +223,24 @@ impl Seen {
             {
                 *self.used.entry(b.item).or_default() += 1;
             }
+        }
+    }
+
+    /// The monster it has hit and goes on with. Another one, or none: the fight before is over.
+    fn fights(&mut self, view: &View, with: Option<ObjId>, kills: u32) {
+        if let Some(f) = self.fight.take_if(|f| Some(f.with) != with) {
+            let won = kills > f.kills;
+            self.fights.push((view.tick - f.since, won, f.level));
+        }
+        if self.fight.is_none()
+            && let Some(m) = with.and_then(|id| view.monsters.iter().find(|m| m.id == id))
+        {
+            self.fight = Some(Fight {
+                with: m.id,
+                level: m.level,
+                since: view.tick,
+                kills,
+            });
         }
     }
 
@@ -283,6 +305,15 @@ fn is_on(a: &Area, p: Place) -> bool {
     a.world == p.world
         && (a.x1 - EDGE_M..=a.x2 + EDGE_M).contains(&p.x)
         && (a.z1 - EDGE_M..=a.z2 + EDGE_M).contains(&p.z)
+}
+
+/// A fight with a monster that it has hit.
+#[derive(Clone, Copy, Debug)]
+struct Fight {
+    with: ObjId,
+    level: u32,
+    since: u64,
+    kills: u32,
 }
 
 /// One death, and the way back.
@@ -720,6 +751,8 @@ impl Brain for Watched {
                 tally.stuck_log.last(),
             )
         };
+        let with = self.brain.hunter().and_then(|h| h.target());
+        let with = with.filter(|t| t.hit).map(|t| t.id);
         let own = self.brain.hunter().and_then(|h| h.ground());
         let own = own.and_then(|i| Some((i, self.watch.shared().grounds.get(i)?.area)));
         let mut all = self.watch.bots.lock();
@@ -759,6 +792,7 @@ impl Brain for Watched {
             seen.began = now;
         }
         seen.count(view);
+        seen.fights(view, with, tally.kills);
         let put = [tally.travel.back, tally.town.trips];
         seen.fate(view, own, put, no_kill.1.deaths);
         seen.last = Some(view.me.clone());
@@ -928,6 +962,7 @@ fn report(what: &str, watch: &Watch, seen: &BTreeMap<u32, Seen>) -> Vec<String> 
     report_penya(watch, seen);
     report_travel(watch, seen);
     report_deaths(watch, seen);
+    report_fights(seen);
     let longest = seen.values().max_by_key(|b| b.longest.0).unwrap();
     eprintln!("longest still: {}: {:?}", longest.name, longest.longest);
     let gap = seen.values().max_by_key(|b| b.no_kill.0).unwrap();
@@ -1034,6 +1069,29 @@ fn land(grounds: &Grounds, p: Place) -> &'static str {
         CONT_DARKON3 => "Darkon 3",
         CONT_HARMONIN => "Shaduwar",
         _ => "nowhere",
+    }
+}
+
+/// How long the fights of each bot took, by level.
+fn report_fights(seen: &BTreeMap<u32, Seen>) {
+    let mut all: Vec<_> = seen.values().collect();
+    all.sort_by_key(|b| b.last.as_ref().map(|me| me.level));
+    for b in all {
+        let of = |won: bool| {
+            let these = b.fights.iter().filter(|f| f.1 == won);
+            let mut s: Vec<_> = these.map(|(t, _, l)| (t / SECOND, *l)).collect();
+            s.sort_unstable();
+            s
+        };
+        let (won, lost) = (of(true), of(false));
+        eprintln!(
+            "fights of {:?} {}: {} won, in the middle {:?} s, longest {:?}; not won, seconds and level: {lost:?}",
+            b.class.unwrap(),
+            b.last.as_ref().unwrap().level,
+            won.len(),
+            won.get(won.len() / 2).map(|f| f.0),
+            won.last(),
+        );
     }
 }
 
