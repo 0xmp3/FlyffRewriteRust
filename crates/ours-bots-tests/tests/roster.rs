@@ -18,6 +18,7 @@ use flyff_common::defs::item::{
     II_ARM_M_VAG_HELMET02, II_ARM_M_VAG_HELMET03, II_ARM_M_VAG_SUIT02, II_ARM_M_VAG_SUIT03,
     II_WEA_SWO_CRIMSON, II_WEA_SWO_HANDCLAW, II_WEA_SWO_LONG,
 };
+use flyff_common::defs::neuz::PARTS_RWEAPON;
 use flyff_common::rt::reply_pair;
 use flyff_common::time::UnixTime;
 use flyff_common::{AccountId, CharacterId, WorldId};
@@ -700,8 +701,11 @@ fn the_starting_gear_is_the_shops_best_and_can_be_worn() {
     }
 }
 
-/// Every tenth level, and those of the job change and the last one.
-const JOB_LEVELS: [u32; 7] = [15, 16, 20, 30, 40, 50, 60];
+/// Every tenth level of the first jobs, that of the job change and the last one.
+const JOB_LEVELS: [u32; 7] = [15, 16, 20, 30, 40, 50, 59];
+
+/// Levels of the second jobs: the first one, before and after new gear, the last one.
+const SECOND_LEVELS: [u32; 6] = [60, 65, 69, 70, 90, 120];
 
 /// The parts of a start's gear, as `(IK3, worn)` in the order they are given.
 fn kinds(data: &flyff_data::GameData, start: &Start) -> Vec<(u32, bool)> {
@@ -751,7 +755,7 @@ fn every_class_starts_with_a_weapon_and_armour_it_can_use() {
             assert!(young.gear.iter().all(|p| p.worn && p.count == 1));
         }
         // good for the level: of the weapons and suits of the class, one of the last 15 levels
-        for level in [20, 30, 40, 50, 60] {
+        for level in [20, 30, 40, 50, 59] {
             for p in of(i, class, 0, level).gear {
                 let item = data.item(p.item).unwrap();
                 if item.item_kind3 != IK3_ARROW {
@@ -799,4 +803,139 @@ fn every_class_starts_with_a_weapon_and_armour_it_can_use() {
         }
         a.leave().unwrap();
     }
+}
+
+/// What the shops sell for a second job. (From level 70 on a finished set takes its place, once there is one: `kit.rs`.)
+#[test]
+fn every_second_job_starts_with_what_its_skills_need() {
+    use flyff_common::defs::attribute::{HD_ONE, HD_TWO};
+    use flyff_common::defs::itemkind::*;
+    let Some(s) = common::start() else {
+        return;
+    };
+    let data = s.data();
+    // sword and axe fighters of both kinds
+    for (i, class) in (0..4).flat_map(|i| Class::ALL.map(|c| (i, c))) {
+        let index = BotIndex(i);
+        let main = classes::weapon(class, index);
+        // the hands, as (kind, worn, how it is held)
+        let hands: &[(u32, bool, u32)] = match class {
+            Class::Blade => &[(main, true, HD_ONE), (main, true, HD_ONE)],
+            Class::Knight => &[(main, true, HD_TWO)],
+            Class::Ranger => &[(IK3_BOW, true, HD_TWO)],
+            Class::Jester => &[(IK3_YOYO, true, HD_TWO)],
+            Class::Psykeeper => &[(IK3_WAND, true, HD_ONE), (IK3_SHIELD, true, HD_ONE)],
+            Class::Elementor => &[(IK3_STAFF, true, HD_TWO)],
+            Class::Billposter => &[
+                (IK3_CHEERSTICK, false, HD_TWO),
+                (IK3_KNUCKLEHAMMER, true, HD_ONE),
+                (IK3_SHIELD, true, HD_ONE),
+            ],
+            Class::Ringmaster | Class::FullAssist => &[(IK3_CHEERSTICK, true, HD_TWO)],
+        };
+        for (sex, level) in [0, 1].iter().flat_map(|s| SECOND_LEVELS.map(|l| (*s, l))) {
+            let what = format!("{class:?} {i}, level {level}, sex {sex}");
+            let start = Start::of(&data, index, class, sex, level);
+            assert_eq!(start.job, classes::second_job(class), "{what}");
+            let items = || {
+                let item = |p: &levels::Piece| (data.item(p.item).unwrap(), *p);
+                start.gear.iter().map(item)
+            };
+            let is_hand = |k| !matches!(k, IK3_HELMET | IK3_SUIT | IK3_GAUNTLET | IK3_BOOTS);
+            let held: Vec<_> = items()
+                .filter(|(p, _)| is_hand(p.item_kind3) && p.item_kind3 != IK3_ARROW)
+                .map(|(p, g)| (p.item_kind3, g.worn, p.handed))
+                .collect();
+            assert_eq!(held, hands, "{what}");
+            let arrows: Vec<u32> = items()
+                .filter(|(p, g)| p.item_kind3 == IK3_ARROW && g.worn)
+                .map(|(_, g)| g.count)
+                .collect();
+            let expected: &[u32] = if class == Class::Ranger { &[1000] } else { &[] };
+            assert_eq!(arrows, expected, "{what}");
+            let armour: Vec<_> = items()
+                .filter(|(p, g)| !is_hand(p.item_kind3) && g.worn)
+                .map(|(p, _)| p.item_kind3)
+                .collect();
+            let suit = [IK3_HELMET, IK3_SUIT, IK3_GAUNTLET, IK3_BOOTS];
+            assert_eq!(armour, suit, "{what}");
+            // its own job's. (The Acrobat's helmet for 60 is better than the Ranger's for 59)
+            let own = items().filter(|(p, _)| p.item_job == start.job).count();
+            assert!(own >= 3, "{what}: {own} pieces of its own job");
+            // the best that the data marks for the shops: the last weapon is for 85, the last armour for 83, the last shield for 58
+            for (p, _) in items().filter(|(p, _)| !matches!(p.item_kind3, IK3_ARROW | IK3_SHIELD)) {
+                assert!(p.limit_level1 + 12 > level.min(83), "{what}: {}", p.name);
+            }
+        }
+    }
+    // two equal ones, not a better and a worse
+    let blade = Start::of(&data, BotIndex(0), Class::Blade, 0, 65).gear;
+    assert_eq!(blade[0], blade[1]);
+    // a Knight's is for both hands, also when there is a better one for one hand (in V15 there never is)
+    let mut other = (*data).clone();
+    other.items.get_mut(blade[0].item).unwrap().ability_max = 9999;
+    let knight = Start::of(&other, BotIndex(0), Class::Knight, 0, 65).gear;
+    let sword = data.item(knight[0].item).unwrap();
+    let kind = data.item(blade[0].item).unwrap().item_kind3;
+    assert_eq!((sword.item_kind3, sword.handed), (kind, HD_TWO));
+}
+
+/// The server lets everybody of `sex` wear its whole second job's start at once.
+fn second_jobs_can_wear_it(sex: u8) {
+    let Some(s) = common::start() else {
+        return;
+    };
+    let data = s.data();
+    for (i, class) in (0..).zip(Class::ALL) {
+        let mut before = None;
+        for level in SECOND_LEVELS {
+            let start = Start::of(&data, BotIndex(i), class, sex, level);
+            // (90 and 120 are the same)
+            if before.as_ref() == Some(&start.gear) {
+                continue;
+            }
+            before = Some(start.gear.clone());
+            // a new one for each: whoever has a weapon in each hand gets a new one into the left only
+            let mut a = Actor::spawn_as(&s, &format!("Second{i}x{level}"), sex).unwrap();
+            let job = classes::job_name(start.job);
+            gm::line(&mut a, &format!("/lv {job} {level}")).unwrap();
+            let d = a.detail().unwrap();
+            assert_eq!((d.job, d.level), (start.job, level), "{class:?}");
+            // (the sword of a new character: a Blade's new ones would both go to the left hand)
+            let old = items::held(&a).into_iter().filter(|h| h.worn);
+            let kind = |h: &items::Held| data.item(h.item_id).unwrap().parts;
+            for h in old.filter(|h| kind(h) == PARTS_RWEAPON) {
+                items::unequip(&mut a, h.obj_id).unwrap();
+            }
+            for p in &start.gear {
+                gm::line(&mut a, &format!("/ci {} {}", p.item, p.count)).unwrap();
+                let held = holds(&a, p.item, false).expect("the item in the bag");
+                if p.worn {
+                    items::equip(&mut a, held.obj_id).unwrap();
+                }
+            }
+            let sorted = |mut all: Vec<(u32, bool)>| {
+                all.sort_unstable();
+                all
+            };
+            let mine = |h: &items::Held| start.gear.iter().any(|p| p.item == h.item_id);
+            let held = items::held(&a).into_iter().filter(mine);
+            assert_eq!(
+                sorted(held.map(|h| (h.item_id, h.worn)).collect()),
+                sorted(start.gear.iter().map(|p| (p.item, p.worn)).collect()),
+                "{class:?}, level {level}"
+            );
+            a.leave().unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_men_of_the_second_jobs_can_wear_their_start() {
+    second_jobs_can_wear_it(0);
+}
+
+#[test]
+fn the_women_of_the_second_jobs_can_wear_their_start() {
+    second_jobs_can_wear_it(1);
 }

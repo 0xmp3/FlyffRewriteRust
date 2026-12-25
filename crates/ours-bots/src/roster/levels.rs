@@ -1,6 +1,6 @@
 //! Start levels, and what a bot starts with: job, gear and penya for its class and level (#162, #179).
 
-use super::classes::{self, FIRST_JOB_LEVEL};
+use super::classes::{self, Beside, FIRST_JOB_LEVEL, SECOND_JOB_LEVEL};
 use crate::brain::kit;
 use crate::types::{BotIndex, Class};
 use flyff_common::defs::attribute::HD_TWO;
@@ -35,12 +35,13 @@ const SLOTS: [&[u32]; 5] = [
 pub struct Start {
     /// Its level.
     pub level: u32,
-    /// Its job (`JOB_*`): the Vagrant below [`FIRST_JOB_LEVEL`], from there on the first job of its class.
+    /// Its job (`JOB_*`): the Vagrant below [`FIRST_JOB_LEVEL`], from there on the first job of its class, and the second one
+    /// from [`SECOND_JOB_LEVEL`] on.
     pub job: u32,
     /// Penya, once: a bot earns the rest by itself.
     pub penya: u32,
     /// Its gear in the order it is given: what stays in the bag, then the weapon (arrows need a bow in hand), then the
-    /// rest. At most one piece per part of the body.
+    /// rest. At most one piece per part of the body; a Blade's two weapons are two equal pieces.
     pub gear: Vec<Piece>,
     /// Its finished set, in the order it is given and put on ([`kit::kit`]). Empty: it has none, and wears [`Start::gear`].
     pub kit: Vec<kit::Piece>,
@@ -62,7 +63,7 @@ impl Start {
     pub fn of(data: &GameData, index: BotIndex, class: Class, sex: u8, level: u32) -> Self {
         Self {
             level,
-            job: classes::job_at(class, level),
+            job: classes::grown_job(class, level),
             penya: penya(level),
             gear: class_gear(data, index, class, sex, level),
             kit: Vec::new(),
@@ -130,8 +131,14 @@ fn class_gear(data: &GameData, index: BotIndex, class: Class, sex: u8, level: u3
     if level < FIRST_JOB_LEVEL {
         return gear(data, level, sex).into_iter().map(worn).collect();
     }
-    let job = classes::first_job(class);
-    let best = |kind| best(data, &[kind], job, level, sex);
+    // a second job wears what its first one could, too
+    let mut jobs = vec![JOB_VAGRANT, classes::first_job(class)];
+    let arms = (level >= SECOND_JOB_LEVEL).then(|| classes::second_arms(class, index));
+    if arms.is_some() {
+        jobs.push(classes::second_job(class));
+    }
+    let best_held = |kind, two_handed| best(data, &[kind], &jobs, level, sex, two_handed);
+    let best = |kind| best_held(kind, None);
     let kind = classes::weapon(class, index);
     let spare = classes::spare_weapon(class).and_then(best);
     let mut all: Vec<Piece> = spare
@@ -141,15 +148,22 @@ fn class_gear(data: &GameData, index: BotIndex, class: Class, sex: u8, level: u3
         })
         .into_iter()
         .collect();
-    let weapon = best(kind);
+    let weapon = best_held(kind, arms.map(|a| a.two_handed));
     all.extend(weapon.map(|p| worn(p.id)));
+    if arms.is_some_and(|a| a.beside == Beside::Weapon) {
+        all.extend(weapon.map(|p| worn(p.id)));
+    }
     if kind == IK3_BOW {
         all.extend(best(IK3_ARROW).map(|p| Piece {
             count: ARROWS.min(p.pack_max),
             ..worn(p.id)
         }));
     }
-    if classes::has_shield(class) && weapon.is_none_or(|w| w.handed != HD_TWO) {
+    let shield = match arms {
+        Some(a) => a.beside == Beside::Shield,
+        None => classes::has_shield(class) && weapon.is_none_or(|w| w.handed != HD_TWO),
+    };
+    if shield {
         all.extend(best(IK3_SHIELD).map(|p| worn(p.id)));
     }
     let armour = [IK3_HELMET, IK3_SUIT, IK3_GAUNTLET, IK3_BOOTS];
@@ -162,23 +176,26 @@ fn class_gear(data: &GameData, index: BotIndex, class: Class, sex: u8, level: u3
 pub fn gear(data: &GameData, level: u32, sex: u8) -> Vec<u32> {
     SLOTS
         .iter()
-        .filter_map(|kinds| best(data, kinds, JOB_VAGRANT, level, sex))
+        .filter_map(|kinds| best(data, kinds, &[JOB_VAGRANT], level, sex, None))
         .map(|p| p.id)
         .collect()
 }
 
-/// The best item of these kinds (`IK3_*`) that somebody of `job`, `level` and `sex` can use and that the data marks for the
-/// shops. A Vagrant's items are for every job (all shields are).
+/// The best item of these kinds (`IK3_*`) for one of these `jobs` that somebody of `level` and `sex` can use and that the data
+/// marks for the shops. A Vagrant's items are for every job (all shields are). `two_handed`: only what takes both hands
+/// (`HD_TWO`), or only what does not; `None`: either.
 fn best<'a>(
     data: &'a GameData,
     kinds: &[u32],
-    job: u32,
+    jobs: &[u32],
     level: u32,
     sex: u8,
+    two_handed: Option<bool>,
 ) -> Option<&'a ItemProp> {
     let fits = |p: &&ItemProp| {
         kinds.contains(&p.item_kind3)
-            && (p.item_job == job || p.item_job == JOB_VAGRANT)
+            && jobs.contains(&p.item_job)
+            && two_handed.is_none_or(|two| two == (p.handed == HD_TWO))
             && (p.item_sex == NULL_ID || p.item_sex == u32::from(sex))
             // an item without a level is a toy (a parasol, a bamboo stick)
             && p.limit_level1 != NULL_ID

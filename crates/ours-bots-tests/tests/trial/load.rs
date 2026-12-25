@@ -10,7 +10,8 @@
 //! **The places.** Test players and bots have the same levels, 1 to 60 as the roster gives them (`OURS_LEVELS=14`: as in the first
 //! version's check, though the bots have homes now and play longer before the measuring). The bots are of all classes, go
 //! to town and travel. The test players have the gear of their level too, but from level 15 on all are Mercenaries: they only
-//! swing, and use no skills.
+//! swing, and use no skills. They are of level 59 at most: before a check with starts above 60 they have to be brought up to the bots'
+//! levels.
 //! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
 //!   its number ([`homes_of_bots`]).
 //! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed
@@ -54,7 +55,7 @@ use flyff_sim::types::{OBJMSG_ATK1, OBJSTA_STAND};
 use ours_actor::EventLog;
 use ours_actor::systems::{gm, items};
 use ours_bots::roster::bands::Homes;
-use ours_bots::roster::classes::{FIRST_JOB_LEVEL, job_name};
+use ours_bots::roster::classes::{FIRST_JOB_LEVEL, SECOND_JOB_LEVEL, job_name};
 use ours_bots::roster::levels::{Start, level_within};
 use ours_bots::roster::names;
 use ours_bots::types::BotIndex;
@@ -257,7 +258,8 @@ impl<'h> Players<'h> {
             ..Self::default()
         };
         for (i, home) in (0..).zip(homes) {
-            let level = level_of(i);
+            // (59 at most: a Blade's second weapon would need the first sword to come off)
+            let level = level_of(i).min(SECOND_JOB_LEVEL - 1);
             let start = Start::of(&data, BotIndex(i), Class::Blade, 0, level);
             let mut a = Actor::spawn(s, &format!("Load{i:03}")).unwrap_or_else(|e| panic!("{e}"));
             let line = |a: &mut Actor<'_>, l: &str| {
