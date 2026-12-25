@@ -25,6 +25,7 @@ flyff-server = { path = "../flyff-server" }
 flyff-sim = { workspace = true }
 ours-actor = { path = "../ours-actor" }
 ours-bots = { path = "../ours-bots" }
+ours-testbot = { path = "../ours-testbot" }
 ours-testkit = { path = "../ours-testkit" }
 parking_lot = { workspace = true }
 serde_json = { workspace = true }

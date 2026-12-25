@@ -1202,6 +1202,52 @@ fn no_more_bots_are_online_than_the_panel_says() {
     assert!(Status::of(s.home()).is_none());
 }
 
+/// Saving costumes and sets on the page (piece 11) reaches the host that runs, and the page shows what is in force. (That the brains
+/// have it then: `fashion.rs`.)
+#[test]
+fn costumes_and_sets_saved_on_the_page_count_at_once() {
+    const PAGE: &str = "/admin/api/ours/play-settings";
+    let Some(s) = start("[bots]\non = true\ncount = 1\nlevel_spread = 5\n") else {
+        return;
+    };
+    let host = hook(&s);
+    let status = Status::of(s.home()).expect("it runs");
+    assert_eq!(status.finery(), Finery::default());
+    let put = |set: serde_json::Value| {
+        let body = serde_json::json!({ "body": { "ours_set": set } });
+        ours_testbot::put_json(s.addr(), PAGE, &body).unwrap()
+    };
+    let (code, doc) = put(serde_json::json!({
+        "bots.costumes": false, "bots.costumes_to": 90, "bots.costumes_high": 95, "bots.upgrades": false, "bots.maxed": 50,
+        "bots.level_spread": 9,
+    }));
+    assert_eq!(code, 200, "{doc}");
+    let wanted = Finery {
+        costumes: false,
+        costumes_to: 90,
+        costumes_high: 95,
+        upgrades: false,
+        maxed: 50,
+        ..Finery::default()
+    };
+    assert_eq!(status.finery(), wanted);
+    let fields = doc["bots"]["fields"].as_array().unwrap();
+    let of = |key: &str| {
+        let f = fields.iter().find(|f| f["key"] == key).unwrap();
+        (f["applies"].as_str().unwrap(), f["running"].clone())
+    };
+    assert_eq!(of("costumes"), ("now", false.into()));
+    assert_eq!(of("maxed"), ("now", 50.into()));
+    // (this one waits)
+    assert_eq!(of("level_spread"), ("new_bots", 5.into()));
+    // what is refused changes nothing
+    let (code, doc) = put(serde_json::json!({"bots.costumes_low": 6, "bots.maxed": 1}));
+    assert!(code >= 400, "{doc}");
+    assert_eq!(status.finery(), wanted);
+    drop(status);
+    stopped(&s, host);
+}
+
 /// A player sees the bots that live where the player is, and no more than the ground holds.
 #[test]
 fn a_bot_without_a_home_stays_away_until_one_is_free() {

@@ -1778,6 +1778,7 @@ dependencies = [
  "flyff-sim",
  "ours-actor",
  "ours-bots",
+ "ours-testbot",
  "ours-testkit",
  "parking_lot",
  "serde_json",

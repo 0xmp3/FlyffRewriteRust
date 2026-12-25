@@ -5,12 +5,12 @@ import { useState } from 'react';
 import { Badge, Button, NumberInput, Select, Table, type Column } from '../../components';
 import {
   APPLIES,
-  BOT_TEXTS,
-  CLASS_TEXTS,
+  GEAR_TEXTS,
   check,
   nextStart,
   shareTotal,
   SHARE,
+  textOf,
   waiting,
   type BotField,
   type BotsDoc,
@@ -18,6 +18,8 @@ import {
 } from './bots';
 
 const show = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v));
+const isGear = (f: BotField): boolean => f.key in GEAR_TEXTS;
+const isShare = (f: BotField): boolean => f.key.startsWith(SHARE);
 
 export function BotSettings({
   doc,
@@ -39,7 +41,7 @@ export function BotSettings({
 
   const editor = (f: BotField) => {
     const text = draft[f.key] ?? String(f.saved);
-    const label = (BOT_TEXTS[f.key] ?? CLASS_TEXTS[f.key])?.label ?? f.key;
+    const { label = f.key, unit } = textOf(f.key) ?? {};
     const set = (value: string): void => {
       setDraft((d) => ({ ...d, [f.key]: value }));
     };
@@ -58,17 +60,20 @@ export function BotSettings({
             <option value="false">off</option>
           </Select>
         ) : (
-          <NumberInput
-            aria-label={label}
-            aria-invalid={errors[f.key] !== undefined}
-            min={f.least}
-            max={f.most ?? undefined}
-            value={text}
-            disabled={disabled}
-            onChange={(e) => {
-              set(e.target.value);
-            }}
-          />
+          <>
+            <NumberInput
+              aria-label={unit === undefined ? label : `${label} (${unit})`}
+              aria-invalid={errors[f.key] !== undefined}
+              min={f.least}
+              max={f.most ?? undefined}
+              value={text}
+              disabled={disabled}
+              onChange={(e) => {
+                set(e.target.value);
+              }}
+            />
+            {unit !== undefined && ` ${unit}`}
+          </>
         )}
         {errors[f.key] !== undefined && (
           <div className="adm-field__error" role="alert">
@@ -80,7 +85,7 @@ export function BotSettings({
   };
 
   const name = (f: BotField) => {
-    const text = BOT_TEXTS[f.key] ?? CLASS_TEXTS[f.key];
+    const text = textOf(f.key);
     return (
       <>
         <strong>{text?.label ?? f.key}</strong>
@@ -104,7 +109,11 @@ export function BotSettings({
     header: 'Running',
     cell: (f) => (
       <span className="adm-mono">
-        {f.key === 'on' ? show(doc.running) : f.running === null ? '–' : show(f.running)}
+        {f.key === 'on'
+          ? show(doc.running)
+          : f.running === null
+            ? '–'
+            : [show(f.running), textOf(f.key)?.unit].filter(Boolean).join(' ')}
       </span>
     ),
     width: '90px',
@@ -143,7 +152,18 @@ export function BotSettings({
       <Table
         label="Playerbots"
         columns={[{ id: 'name', header: 'Setting', cell: name }, running, applies, edit('Value')]}
-        rows={doc.fields.filter((f) => !f.key.startsWith(SHARE))}
+        rows={doc.fields.filter((f) => !isGear(f) && !isShare(f))}
+        rowKey={(f) => f.key}
+      />
+      <Table
+        label="Costumes and sets of the playerbots"
+        columns={[
+          { id: 'name', header: 'Costumes and sets', cell: name },
+          running,
+          applies,
+          edit('Value'),
+        ]}
+        rows={doc.fields.filter(isGear)}
         rowKey={(f) => f.key}
       />
       <Table
@@ -163,7 +183,7 @@ export function BotSettings({
           applies,
           edit('Share'),
         ]}
-        rows={doc.fields.filter((f) => f.key.startsWith(SHARE))}
+        rows={doc.fields.filter(isShare)}
         rowKey={(f) => f.key}
       />
       <p className="adm-muted adm-small">

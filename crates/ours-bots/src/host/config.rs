@@ -26,6 +26,18 @@ pub const MAX_STAY_S: u32 = 86_400;
 /// The setting that removes all bots: not one for the admin panel.
 pub const RESET: &str = "reset";
 
+/// The chances of a costume, from the lowest levels to the highest: none may be above a later one, else a bot would be promised a
+/// costume and lose the chance again by growing.
+const COSTUMES: [&str; 4] = [
+    "costumes_low",
+    "costumes_from",
+    "costumes_to",
+    "costumes_high",
+];
+
+/// A share of a hundred bots.
+const PERCENT: Takes = Takes::Whole(0, 100);
+
 /// How the names of the shares begin.
 const SHARE: &str = "share_";
 
@@ -100,6 +112,13 @@ pub fn fields() -> Vec<Field> {
         field("level_lowest", Takes::Whole(1, MAX_SPREAD), NewBots),
         field("level_spread", Takes::Whole(1, MAX_SPREAD), NewBots),
         field("level_band", Takes::Whole(0, MAX_BAND), Restart),
+        field("costumes", Takes::Switch, Now),
+        field("costumes_low", PERCENT, Now),
+        field("costumes_from", PERCENT, Now),
+        field("costumes_to", PERCENT, Now),
+        field("costumes_high", PERCENT, Now),
+        field("upgrades", Takes::Switch, Now),
+        field("maxed", PERCENT, Now),
         field(RESET, Takes::Switch, Restart),
     ];
     let share = |c: Class| {
@@ -139,7 +158,8 @@ impl std::fmt::Display for Wrong {
 /// logout_after_s = 60   # how long it stays when nobody is near any more
 ///
 /// # For new bots, and for those that have never been in the game. Any other keeps its class and level:
-/// level_lowest = 1      # 1 to 120: start levels are spread evenly from this ...
+/// level_lowest = 1      # 1 to 120: start levels are spread evenly from this ... (from 60 on with the second job, from 70 on
+///                       # with a finished set)
 /// level_spread = 14     # 1 to 120: ... to this
 /// share_blade = 12      # 0 to 100: how many bots are of a class, out of the sum of all nine; 0: none
 /// share_knight = 12
@@ -150,6 +170,17 @@ impl std::fmt::Display for Wrong {
 /// share_billposter = 12
 /// share_ringmaster = 8
 /// share_full_assist = 4 # becomes a Ringmaster too, but all for its buffs
+///
+/// # Costumes. They only show. Who has one keeps it, also when these go down:
+/// costumes = true       # false: nobody gets one any more
+/// costumes_low = 3      # 0 to 100: so many of a hundred bots below level 30 wear one. No number may be above a later one
+/// costumes_from = 5     # of those of level 30 ...
+/// costumes_to = 20      # ... rising evenly to this at level 69
+/// costumes_high = 80    # from level 70 on
+///
+/// # The finished sets that bots with a second job have from level 70 on. When these change, the bots change their gear:
+/// upgrades = true       # false: the same sets without upgrades, elements and cards
+/// maxed = 5             # 0 to 100: so many of a hundred bots of level 120 have everything as high as it goes
 ///
 /// # For all bots:
 /// level_band = 3        # 0 to 120: a bot stops growing this many levels above its home level; 0: it never stops
@@ -182,7 +213,7 @@ pub struct Config {
     pub reset: Option<bool>,
     /// How many bots there are of each class; never all 0.
     pub shares: Shares,
-    /// Costumes and upgraded sets. **Not read from the file yet**: always the default there.
+    /// Costumes and upgraded sets.
     pub finery: Finery,
 }
 
@@ -278,6 +309,7 @@ impl Config {
             });
             c.level_lowest = c.level_spread;
         }
+        wrong.extend(c.finery_in_order());
         if c.shares.total() == 0 {
             c.shares = Shares::default();
             wrong.push(Wrong {
@@ -286,6 +318,33 @@ impl Config {
             });
         }
         (c, wrong)
+    }
+
+    /// Lowers each chance of a costume that is above a later one to the lowest of those, and says so.
+    fn finery_in_order(&mut self) -> Vec<Wrong> {
+        let f = &mut self.finery;
+        let chances = [
+            &mut f.costumes_low,
+            &mut f.costumes_from,
+            &mut f.costumes_to,
+            &mut f.costumes_high,
+        ];
+        let mut wrong = Vec::new();
+        let mut least = (u32::MAX, "");
+        for (chance, key) in chances.into_iter().zip(COSTUMES).rev() {
+            if *chance > least.0 {
+                let why = format!(" = {chance}: above {}; using {}", least.1, least.0);
+                wrong.push(Wrong {
+                    key: key.to_owned(),
+                    why,
+                });
+                *chance = least.0;
+            } else {
+                least = (*chance, key);
+            }
+        }
+        wrong.reverse();
+        wrong
     }
 
     /// Takes over a value if it is one that the setting takes.
@@ -297,7 +356,11 @@ impl Config {
                 };
                 match key {
                     "on" => self.on = b,
-                    _ => self.reset = Some(b),
+                    "costumes" => self.finery.costumes = b,
+                    "upgrades" => self.finery.upgrades = b,
+                    // it removes all bots: only ever by its own name
+                    RESET => self.reset = Some(b),
+                    _ => return false,
                 }
             }
             Takes::UpTo(most) => {
@@ -319,6 +382,11 @@ impl Config {
                     "level_lowest" => self.level_lowest = n,
                     "level_spread" => self.level_spread = n,
                     "level_band" => self.level_band = n,
+                    "costumes_low" => self.finery.costumes_low = n,
+                    "costumes_from" => self.finery.costumes_from = n,
+                    "costumes_to" => self.finery.costumes_to = n,
+                    "costumes_high" => self.finery.costumes_high = n,
+                    "maxed" => self.finery.maxed = n,
                     _ => match class_of(key) {
                         Some(class) => self.shares.set(class, n),
                         None => return false,
@@ -342,6 +410,13 @@ impl Config {
             "level_lowest" => whole(self.level_lowest),
             "level_spread" => whole(self.level_spread),
             "level_band" => whole(self.level_band),
+            "costumes" => Some(toml::Value::Boolean(self.finery.costumes)),
+            "costumes_low" => whole(self.finery.costumes_low),
+            "costumes_from" => whole(self.finery.costumes_from),
+            "costumes_to" => whole(self.finery.costumes_to),
+            "costumes_high" => whole(self.finery.costumes_high),
+            "upgrades" => Some(toml::Value::Boolean(self.finery.upgrades)),
+            "maxed" => whole(self.finery.maxed),
             _ => class_of(key).and_then(|c| whole(self.shares.of(c))),
         }
     }
@@ -423,7 +498,8 @@ mod tests {
     fn every_setting_is_read() {
         let (c, warnings) = read(
             "[bots]\non = true\ncount = 600\nmax_online = 40\nactive_radius = 0\nlogout_after_s = 5\nlevel_lowest = 20\nlevel_spread = 60\n\
-             level_band = 0\nreset = true\nshare_blade = 0\nshare_full_assist = 100\n",
+             level_band = 0\nreset = true\nshare_blade = 0\nshare_full_assist = 100\ncostumes = false\ncostumes_low = 1\n\
+             costumes_from = 2\ncostumes_to = 30\ncostumes_high = 40\nupgrades = false\nmaxed = 100\n",
         );
         let mut shares = Shares::default();
         shares.set(Class::Blade, 0);
@@ -439,7 +515,15 @@ mod tests {
             level_band: 0,
             reset: Some(true),
             shares,
-            finery: Finery::default(),
+            finery: Finery {
+                costumes: false,
+                costumes_low: 1,
+                costumes_from: 2,
+                costumes_to: 30,
+                costumes_high: 40,
+                upgrades: false,
+                maxed: 100,
+            },
         };
         assert_eq!((c, warnings), (expected, vec![]));
         assert_eq!(read("[bots]\nactive_radius = 62.5\n").0.active_radius, 62.5);
@@ -496,6 +580,11 @@ mod tests {
             ("level_spread", &["0", "-1", "121", "2.5", "\"60\""]),
             ("level_band", &["-1", "121", "0.5", "false"]),
             ("reset", &["1", "\"true\""]),
+            ("costumes", &["1", "\"on\""]),
+            ("upgrades", &["0", "\"off\""]),
+            ("costumes_low", &["-1", "101", "2.5"]),
+            ("costumes_high", &["-1", "101", "true"]),
+            ("maxed", &["-1", "101", "0.5"]),
             ("share_ringmaster", &["-1", "101", "0.5", "\"many\""]),
         ] {
             for v in values {
@@ -531,6 +620,61 @@ mod tests {
         );
         let (c, warnings) = read("[bots]\nlevel_lowest = 20\nlevel_spread = 20\n");
         assert_eq!((c.level_lowest, warnings), (20, vec![]));
+    }
+
+    /// A bot keeps its luck, so with a chance that falls it would lose by growing what it was promised.
+    #[test]
+    fn the_chances_of_a_costume_never_fall_with_the_level() {
+        let chances = |text: &str| {
+            let (c, warnings) = read(&format!("[bots]\n{text}"));
+            let f = c.finery;
+            assert!((1..120).all(|l| f.costume_chance(l) <= f.costume_chance(l + 1)));
+            let all = [
+                f.costumes_low,
+                f.costumes_from,
+                f.costumes_to,
+                f.costumes_high,
+            ];
+            (all, warnings)
+        };
+        let even = "costumes_low = 7\ncostumes_from = 7\ncostumes_to = 7\ncostumes_high = 7\n";
+        assert_eq!(chances(even), ([7; 4], vec![]));
+        let (all, warnings) = chances("costumes_from = 40\n");
+        assert_eq!(all, [3, 20, 20, 80]);
+        assert_eq!(
+            warnings,
+            ["[bots] costumes_from = 40: above costumes_to; using 20"]
+        );
+        // each is told with the one that is too low for it
+        let (all, warnings) = chances("costumes_low = 50\ncostumes_high = 4\n");
+        assert_eq!(all, [4; 4]);
+        assert_eq!(
+            warnings,
+            [
+                "[bots] costumes_low = 50: above costumes_high; using 4",
+                "[bots] costumes_from = 5: above costumes_high; using 4",
+                "[bots] costumes_to = 20: above costumes_high; using 4",
+            ]
+        );
+    }
+
+    /// `reset` removes all bots: no other switch, and no unknown one, may turn into it.
+    #[test]
+    fn no_other_switch_is_a_reset() {
+        let switches = fields().into_iter().filter(|f| f.takes == Takes::Switch);
+        let mut keys: Vec<String> = switches.map(|f| f.key).filter(|k| k != RESET).collect();
+        assert_eq!(keys, ["on", "costumes", "upgrades"]);
+        keys.push("new".to_owned());
+        for key in keys {
+            for b in [true, false] {
+                let mut c = Config {
+                    reset: None,
+                    ..Config::default()
+                };
+                let known = c.set(&key, Takes::Switch, &toml::Value::Boolean(b));
+                assert_eq!((c.reset, known), (None, key != "new"), "{key} = {b}");
+            }
+        }
     }
 
     /// What the admin panel shows of a setting is what the bots use.
@@ -591,5 +735,16 @@ mod tests {
                 .contains("share")
         );
         assert!(check("share_mage = 1", &["share_mage"]).is_err());
+        assert_eq!(
+            check("costumes_to = 81", &["costumes_to"]).unwrap_err(),
+            "[bots] costumes_to = 81: above costumes_high"
+        );
+        let both = check(
+            "costumes_to = 81\ncostumes_high = 90",
+            &["costumes_to", "costumes_high"],
+        );
+        assert_eq!(both, Ok(()));
+        // the one that is changed need not be the one that is told
+        assert!(check("costumes_high = 10", &["costumes_high"]).is_err());
     }
 }
