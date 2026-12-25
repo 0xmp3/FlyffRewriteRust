@@ -11,6 +11,9 @@ ours-actor::all upgrade_full::safe_refine_and_its_odds 149
 ours-bots-tests::all trial::they_hunt_on_a_live_clock_on_two_threads 118
 ours-bots-tests::all trial::bots_stop_at_their_ceiling_with_nothing_else_switched_on 90
 ours-bots-tests::all trial::a_few_bots_for_a_few_minutes 80
+ours-bots-tests::all trial::bots_change_their_sets_when_the_page_changes_the_settings 24
+ours-bots-tests::all trial::load::there_is_a_home_for_everybody_in_the_load_check 7
+ours-bots-tests::all trial::load::test_players_are_as_grown_as_the_bots 6
 ours-actor::all events_lua::keep_connect_mails_while_its_event_runs 68
 ours-actor::all events_games::quiz_runs_its_rounds_and_mails_the_winner 64
 ours-bots-tests::all brain::a_noob_hunts_for_ten_minutes 64
