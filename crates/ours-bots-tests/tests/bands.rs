@@ -21,12 +21,13 @@ use ours_actor::systems::{gm, stats};
 use ours_actor::{Actor, Host};
 use ours_bots::body::{Body, Parts, Stage};
 use ours_bots::brain::Habits;
+use ours_bots::brain::hunt::hunts_as;
 use ours_bots::roster::accounts::Removed;
 use ours_bots::roster::bands::{
     Away, HOME_LEVELS, Home, Homes, Progress, Spot, ceiling, ground_at,
 };
 use ours_bots::roster::classes::{SECOND_JOB_LEVEL, job_name, job_top, second_job};
-use ours_bots::roster::levels::level_within;
+use ours_bots::roster::levels::{level_between, level_within};
 use ours_bots::roster::store::{self, Reset};
 use ours_bots::roster::{Roster, Wanted, accounts, names, reset};
 use ours_bots::types::{BotIndex, Class, Ground, Personality};
@@ -141,7 +142,7 @@ fn every_bot_gets_a_home_of_its_level_and_no_ground_is_too_full() {
     );
 }
 
-/// Madrigal has no monsters of level 120, and those above are for masters and heroes: who is of 120 lives with those of 117 to 119.
+/// Madrigal has no monsters of level 120, and those above are for masters and heroes: from 115 on they live where one of 114 does.
 #[test]
 fn there_is_a_home_for_each_level_up_to_120() {
     let Some(s) = common::start() else { return };
@@ -154,7 +155,7 @@ fn there_is_a_home_for_each_level_up_to_120() {
             let mut homes = Homes::new(i + 1);
             let home = homes.settle(&grounds, i, who(i), level);
             let g = grounds.get(home.expect("a home")).unwrap();
-            let far = g.level.abs_diff(level);
+            let far = g.level.abs_diff(hunts_as(level));
             assert!(far <= HOME_LEVELS, "bot {i} of {level}: {g:?}");
             assert_eq!(g.area.world.0, 1, "bot {i} of {level}: {g:?}");
             assert!(g.level <= 119, "bot {i} of {level}: {g:?}");
@@ -162,17 +163,18 @@ fn there_is_a_home_for_each_level_up_to_120() {
             assert_eq!(homes.settle(&grounds, i, who(i), level), home);
         }
     } // more of 120 than there is room for: nobody is sent up, the rest waits
-    let mut homes = Homes::new(80);
-    let all: Vec<u32> = (0..80)
+    const MANY: usize = 300;
+    let mut homes = Homes::new(MANY);
+    let all: Vec<u32> = (0..MANY)
         .filter_map(|i| homes.settle(&grounds, i, who(i), 120))
         .map(|g| grounds.get(g).unwrap().level)
         .collect();
-    assert!(all.iter().all(|l| (117..=119).contains(l)), "{all:?}");
-    assert!((30..80).contains(&all.len()), "{}", all.len());
+    assert!(all.iter().all(|l| (111..=117).contains(l)), "{all:?}");
+    assert!((100..MANY).contains(&all.len()), "{}", all.len());
 }
 
-/// At the top it keeps its home as well, though another ground of the same level has become emptier. (V15 has only one ground of
-/// level 119, so another monster's lines become one here.)
+/// At the top it keeps its home as well, though another ground of the same level has become emptier. (Another monster's lines become
+/// one more of level 114 here.)
 #[test]
 fn who_is_of_the_highest_levels_keeps_its_home() {
     let Some(s) = common::start() else { return };
@@ -184,7 +186,7 @@ fn who_is_of_the_highest_levels_keeps_its_home() {
             let g = all.find(|g| g.area.world.0 == 1 && g.level == level);
             g.unwrap().monster
         };
-        (of(113), of(119))
+        (of(119), of(114))
     };
     let folder = data.worlds.folders.get_mut("wdmadrigal").unwrap();
     for line in folder.respawns.iter_mut().filter(|l| l.index == from) {
@@ -207,17 +209,15 @@ fn who_is_of_the_highest_levels_keeps_its_home() {
             let mut homes = Homes::new(20);
             let home = homes.settle(&grounds, 0, who, level).expect("a home");
             let g = grounds.get(home).unwrap();
-            // what it hunts by itself. (A Casual takes 119 at 118 too, but not monsters that attack first; one of 120 hunts as one
-            // of 119)
-            let own = match (how, level) {
-                (Personality::Pro, 118) => 118..=119,
-                (Personality::Pro, _) => 119..=119,
-                (_, 118) => 116..=118,
-                _ => 117..=119,
+            // what it hunts by itself: all of them as one of 114
+            let own = match how {
+                Personality::Noob => 112..=114,
+                Personality::Casual => 112..=115,
+                Personality::Pro => 114..=116,
             };
             assert!(own.contains(&g.level), "{what}: {g:?}");
-            // it stays on every ground of these levels, and on no other near by
-            for lives in level - HOME_LEVELS..=119 {
+            // it stays on every ground of these levels, and on no other: so who lived at 117 or 118 by the older rule moves
+            for lives in 114 - HOME_LEVELS..=118 {
                 let there = |g: &&Ground| g.area.world.0 == 1 && g.level == lives;
                 let old = grounds.list().iter().position(|g| there(&g)).unwrap();
                 let mut other = Homes::new(1);
@@ -239,6 +239,32 @@ fn who_is_of_the_highest_levels_keeps_its_home() {
     }
 }
 
+/// The home of the play test: two bots of each level from 60 to 120, and as many again at the top. All of those from 115 on live
+/// where one of 114 does.
+#[test]
+fn many_bots_of_the_highest_levels_all_find_homes() {
+    let Some(s) = common::start() else { return };
+    let grounds = grounds(&s);
+    let number = |i: usize| BotIndex(u32::try_from(i).unwrap());
+    let two_of_each = (0..122).map(|i| level_between(number(i), 60, 120));
+    let more = (0..60).map(|i| level_between(number(i), 115, 120));
+    let levels: Vec<u32> = two_of_each.chain(more).collect();
+    let mut homes = Homes::new(levels.len());
+    for (i, level) in levels.into_iter().enumerate() {
+        let home = homes.settle(&grounds, i, who(i), level);
+        let g = grounds.get(home.expect("a home for each")).unwrap();
+        // (one takes in need what it does not hunt by itself: up to three levels away)
+        assert!(
+            level < 115 || (111..=117).contains(&g.level),
+            "bot {i} of {level}: {g:?}"
+        );
+        assert!(
+            g.level.abs_diff(level.min(114)) <= HOME_LEVELS,
+            "bot {i} of {level}: {g:?}"
+        );
+    }
+}
+
 /// Spread over all levels, as the host deals them: one after the other.
 #[test]
 fn bots_of_all_levels_find_homes_and_no_ground_is_too_full() {
@@ -252,7 +278,10 @@ fn bots_of_all_levels_find_homes_and_no_ground_is_too_full() {
             match homes.settle(&grounds, i, who(i), level(i)) {
                 Some(g) => {
                     let g = grounds.get(g).unwrap();
-                    assert!(g.level.abs_diff(level(i)) <= HOME_LEVELS, "bot {i}: {g:?}");
+                    assert!(
+                        g.level.abs_diff(hunts_as(level(i))) <= HOME_LEVELS,
+                        "bot {i}: {g:?}"
+                    );
                 }
                 None => without.push(level(i)),
             }

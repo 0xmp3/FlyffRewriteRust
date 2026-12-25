@@ -59,6 +59,7 @@ use flyff_server::ours::bots;
 use flyff_server::runtime::{LoggingMode, ServerHandle, ServerOptions};
 use flyff_server::shutdown::ShutdownTrigger;
 use ours_actor::Actor;
+use ours_bots::brain::hunt::hunts_as;
 use ours_bots::brain::kit::{Piece, kit};
 use ours_bots::brain::rest::is_pill;
 use ours_bots::brain::{Habits, Shared, StuckKind, Tally, travel};
@@ -545,8 +546,7 @@ impl Watched {
                 from: me.place,
                 level: me.level,
                 likes: me.level,
-                // (there are no monsters of 120, and those above are not for bots: `hunt::takes`)
-                takes: self.habits.takes(me.level.min(119)),
+                takes: self.habits.takes(hunts_as(me.level)),
                 bold: self.habits.bold,
                 at: None,
                 skip: Vec::new(),
@@ -625,7 +625,7 @@ impl Watched {
         let hunter = self.brain.hunter()?;
         let hit = |id| hunter.target().is_some_and(|t| t.id == id && t.hit);
         // without a ground of its levels it takes one up to 4 levels easier, or 2 harder
-        let takes = self.habits.takes(level);
+        let takes = self.habits.takes(hunts_as(level));
         let takes = takes.start().saturating_sub(4)..=takes.end() + 2;
         actions.as_slice().iter().find_map(|a| {
             let target = match a {

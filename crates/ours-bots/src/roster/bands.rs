@@ -7,7 +7,7 @@
 //! The rules are those of our own old bots. No retail rule.
 
 use crate::brain::Habits;
-use crate::brain::hunt::{TOP_MONSTERS, takes};
+use crate::brain::hunt::{TOP_MONSTERS, hunts_as, likes, takes};
 use crate::types::{BotIndex, Ground, Personality, Place};
 use crate::world::grounds::Grounds;
 use flyff_common::defs::world::WI_WORLD_MADRIGAL;
@@ -16,7 +16,7 @@ use flyff_game::stats::ours_ceiling::MAX_CEILING;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 
-/// A home ground is at most this many levels away from its bot's.
+/// A home ground is at most this many levels away from the level that its bot hunts by ([`hunts_as`]).
 pub const HOME_LEVELS: u32 = 3;
 /// The longest time away that gives EXP, in ticks: two hours.
 pub const AWAY_MOST: u64 = 2 * HOUR;
@@ -155,7 +155,7 @@ impl Homes {
                 *n += 1;
             }
         }
-        let likes = level.saturating_add_signed(habits.likes).max(1);
+        let likes = likes(&habits, level);
         let best = grounds
             .list()
             .iter()
@@ -165,7 +165,7 @@ impl Homes {
             .filter(|(_, (g, n))| {
                 g.area.world.0 == WI_WORLD_MADRIGAL
                     && g.level <= TOP_MONSTERS
-                    && g.level.abs_diff(level) <= HOME_LEVELS
+                    && g.level.abs_diff(hunts_as(level)) <= HOME_LEVELS
                     && *n < g.room
             })
             .min_by_key(|(i, (g, n))| {
@@ -187,7 +187,7 @@ impl Homes {
 /// ground by ([`takes`]), or it would leave its home, or get another one at every login.
 fn suits(g: &Ground, level: u32, habits: &Habits) -> bool {
     takes(habits, level, 0).contains(&g.level)
-        && g.level.abs_diff(level) <= HOME_LEVELS
+        && g.level.abs_diff(hunts_as(level)) <= HOME_LEVELS
         && (habits.bold || !g.aggressive || g.level <= level)
 }
 
