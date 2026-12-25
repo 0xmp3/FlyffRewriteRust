@@ -30,7 +30,7 @@ use ours_bots::brain::jobs::{self, MOST};
 use ours_bots::brain::{Hunter, Shared};
 use ours_bots::roster::{classes, levels::Start};
 use ours_bots::types::{
-    Action, Actions, BagItem, BotIndex, Brain, Class, End, Ended, GroundItem, Identity, Me,
+    Action, Actions, BagItem, BotIndex, Brain, Class, End, Ended, Finery, GroundItem, Identity, Me,
     Monster, Personality, Stats, View,
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
@@ -117,6 +117,10 @@ impl Stage {
     fn new(server: &TestServer, index: u32, class: Class) -> Self {
         let data = server.handle().data();
         let shared = Shared::new(data, Maps::default(), Grounds::default());
+        shared.set_finery(Finery {
+            costumes: false,
+            ..Finery::default()
+        });
         let shared = Arc::new(shared);
         let mut me = me(&shared.data, &shared.rules, class, index, 14);
         (me.level, me.skill_points) = (15, 0);

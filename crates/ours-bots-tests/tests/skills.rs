@@ -435,6 +435,10 @@ impl Stage {
         let motions = server.handle().derived().motions.clone();
         let motions = motions.filter(|_| animated);
         let shared = Shared::new(data, maps, Grounds::default()).with_motions(motions);
+        shared.set_finery(Finery {
+            costumes: false,
+            ..Finery::default()
+        });
         let shared = Arc::new(shared);
         let (data, rules) = (&shared.data, &shared.rules);
         let mut me = me(data, rules, class, index, level);
