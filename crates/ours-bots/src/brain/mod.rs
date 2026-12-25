@@ -13,7 +13,7 @@
 //! | 6 | [`points`] | spends stat points |
 //! | 7 | [`skills`] | spends skill points, keeps its own buffs up |
 //! | 8 | [`gear`] | wears what is better than what it has on; is given what is far behind |
-//! | 9 | [`fashion`] | wears a costume (nothing yet) |
+//! | 9 | [`fashion`] | wears a costume |
 //! | 10 | [`supplies`] | goes to town, to sell and to buy |
 //! | 11 | [`travel`] | goes to another continent when this one has no ground for it; is put on a ground it finds no way to |
 //! | 12 | [`hunt`] | picks a ground, walks there, roams it and chooses the next monster |
