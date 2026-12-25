@@ -97,7 +97,8 @@ pub const BEST_FP: i32 = 150;
 pub const PILLS: (u32, u32) = (2, 3);
 /// A pill should give back at least one part in so many of all its HP.
 const PILL_SHARE: i32 = 3;
-/// From its login to the first pills, and from one gift to the next: no endless supply, also for one that comes and goes.
+/// From its login to the first pills, and from one gift to the next: no endless supply. The time starts anew at each login, so one
+/// that comes and goes gets some after every ten minutes, but never more than it may carry, and it cannot sell them.
 pub const PILLS_FIRST: u64 = 10 * 60 * SECOND;
 pub const PILLS_AGAIN: u64 = 30 * 60 * SECOND;
 /// From one try to put posters on to the next.
@@ -574,10 +575,10 @@ impl<'a> Who<'a> {
         Purse::new(gold, self.free_slots() + junk.len())
     }
 
-    /// Once its junk is sold it can pay something for `cost` beside the food it lacks. As always two thirds of the penya have to
-    /// be enough: a price may be higher than the data says.
-    pub(super) fn pays_beside_food(&self, cost: u32, stock: &[u32]) -> bool {
-        let purse = self.after_sale(&self.junk(&[]));
+    /// Once it has sold what it [sells](Who::sells) it can pay something for `cost` beside the food it lacks. As always two thirds of
+    /// the penya have to be enough: a price may be higher than the data says. `set`: its finished one.
+    pub(super) fn pays_beside_food(&self, cost: u32, stock: &[u32], set: &[Piece]) -> bool {
+        let purse = self.after_sale(&self.sells(set, &[]));
         let food = self.supply(Want::Heals, stock, &purse, &[]);
         let food = food.map_or(0, |b| {
             let one = self.data.item(b.item).and_then(price).unwrap_or(0);
@@ -1190,7 +1191,7 @@ mod tests {
     use flyff_data::GameData;
     use std::sync::Arc;
 
-    /// A shop sells bread, a feast that costs too much, and Town Blinkwings.
+    /// A shop sells bread, a feast that costs too much, and Town Blinkwings. Item 4 is worth 1000 to it.
     fn shared() -> Arc<Shared> {
         let mut data = GameData::default();
         let item = |id, cost| ItemProp {
@@ -1210,6 +1211,7 @@ mod tests {
         let mut wing = item(3, 50);
         (wing.item_kind2, wing.item_kind3) = (IK2_BLINKWING, IK3_TOWNBLINKWING);
         let _ = data.items.insert(3, wing);
+        let _ = data.items.insert(4, item(4, 4000));
         let place = view(0, &[]).me.place;
         let keeper = Keeper {
             key: "baker".into(),
@@ -1252,5 +1254,32 @@ mod tests {
         }
         assert_eq!(due(&v), None, "off to town all the same");
         assert_eq!(first(&shared, &v.me, &who), [], "a second time");
+    }
+
+    /// A piece of its finished set in the bag is not sold, so it is no money for a Blinkwing either.
+    #[test]
+    fn its_own_set_pays_for_no_blinkwing() {
+        let shared = shared();
+        let bot = hunter(&shared, 1);
+        let mut v = view(0, &[]);
+        v.me.gold = 30;
+        v.me.bag.push(BagItem {
+            storage_id: 1,
+            item: 4,
+            count: 1,
+            worn: false,
+            part: None,
+            finish: Default::default(),
+        });
+        let own = Piece {
+            item: 4,
+            count: 1,
+            finish: Default::default(),
+            card: 0,
+            part: None,
+        };
+        let who = Who::of(&shared, &bot.mind, &v);
+        assert!(who.pays_beside_food(50, &[1, 2, 3], &[]), "it sells it");
+        assert!(!who.pays_beside_food(50, &[1, 2, 3], &[own]), "its own");
     }
 }

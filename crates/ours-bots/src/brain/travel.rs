@@ -28,6 +28,7 @@
 
 use super::gear::Who;
 use super::hunt::{DEATHS, EDGE_M, WIDER, takes, within};
+use super::kit::kit;
 use super::supplies::{held, wing_ticks};
 use super::{Behaviour, Mind, SECOND};
 use crate::types::{Action, Actions, Place, View};
@@ -294,11 +295,20 @@ impl Travel {
             if let Some(Far { ground, landing }) = far {
                 let full = some_here.then_some(here);
                 let who = Who::of(&shared, mind, view);
+                let pays = |w: &Wing| {
+                    let set = kit(
+                        who.data,
+                        who.index,
+                        who.class,
+                        who.sex,
+                        who.me.level,
+                        &shared.finery(),
+                    );
+                    who.pays_beside_food(w.cost, shared.shops.stock(want.from), &set)
+                };
                 let doing = match landing.and_then(|n| wings.get(n)) {
                     Some(w) if held(&who, w.item) > 0 => Doing::Use(*w),
-                    Some(w) if who.pays_beside_food(w.cost, shared.shops.stock(want.from)) => {
-                        Doing::Buy(*w)
-                    }
+                    Some(w) if pays(w) => Doing::Buy(*w),
                     Some(_) => self.put(mind, ground, Why::Poor),
                     None => self.put(mind, ground, Why::Unsold),
                 };
