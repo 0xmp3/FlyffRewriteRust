@@ -1513,9 +1513,10 @@ fn trial(how: &Trial) {
             idle += usize::from(b.kills() == 0 && !on_its_way);
             let ways = b.deaths.iter().map(|d| d.allowed(watch.shared()));
             let way = ways.filter(|_| grown).max().unwrap_or(0).max(WALK_BACK);
-            let pause = how
-                .pause
-                .saturating_add(u64::from(b.no_kill.1.deaths) * way);
+            // (one that kills something on its way back, and walks on for minutes: that way counts too)
+            let died = u32::from(grown && !b.deaths.is_empty());
+            let ways_back = u64::from(b.no_kill.1.deaths.max(died));
+            let pause = how.pause.saturating_add(ways_back * way);
             assert!(
                 b.no_kill.0 <= pause,
                 "{half}, bot {i}: no kill for {:?} ticks",
