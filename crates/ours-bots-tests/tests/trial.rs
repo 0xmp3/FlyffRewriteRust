@@ -164,8 +164,9 @@ struct Seen {
     trips: Vec<u64>,
     /// Its journeys.
     journeys: Vec<Journey>,
-    /// Its penya at its first look and after each minute, and all that came and went.
+    /// Its penya at its first look and after each minute, its MP then, and all penya that came and went.
     purse: Vec<u32>,
+    mp: Vec<i32>,
     earned: u64,
     paid: u64,
     /// What it used up: food, drinks, pills, Blinkwings.
@@ -204,6 +205,7 @@ impl Seen {
         let minute = (view.tick - self.began) / MINUTE;
         if self.purse.len() as u64 <= minute {
             self.purse.push(me.gold);
+            self.mp.push(me.mp.now);
         }
         let free = free_slots(me);
         self.full += u64::from(free == 0);
@@ -1003,7 +1005,7 @@ fn report_penya(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
             .iter()
             .filter(|(id, _)| data.item(**id).is_some_and(is_pill));
         eprintln!(
-            "penya {i}, {:?} of {}: {} -> {}, a minute +{} -{}; each minute {:?}; {} drinks, {} pills of its {} meals; used {}",
+            "penya {i}, {:?} of {}: {} -> {}, a minute +{} -{}; each minute {:?}, with MP {:?}; {} drinks, {} pills of its {} meals; used {}",
             b.class.unwrap(),
             last.level,
             first.gold,
@@ -1011,6 +1013,7 @@ fn report_penya(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
             a_minute(b.earned),
             a_minute(b.paid),
             b.purse,
+            b.mp,
             b.tally.drinks,
             pills.map(|(_, n)| n).sum::<u32>(),
             b.tally.meals,
