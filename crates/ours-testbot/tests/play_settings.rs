@@ -202,6 +202,12 @@ fn the_playerbots_settings_are_checked_and_leave_the_file_as_it_is() {
     let expected = json!({"key": "count", "least": 1, "most": 1000, "applies": "restart",
         "default": 20, "saved": 100, "running": null});
     assert_eq!(field(bots, "count"), Some(expected), "{bots}");
+    let expected = json!({"key": "costumes_high", "least": 0, "most": 100, "applies": "now",
+        "default": 80, "saved": 80, "running": null});
+    assert_eq!(field(bots, "costumes_high"), Some(expected), "{bots}");
+    let expected = json!({"key": "upgrades", "least": null, "most": null, "applies": "now",
+        "default": true, "saved": true, "running": null});
+    assert_eq!(field(bots, "upgrades"), Some(expected), "{bots}");
     assert_eq!(field(bots, "reset"), None);
     assert_eq!(
         (&bots["running"], &bots["reset_waits"], &bots["fates"]),
@@ -221,6 +227,11 @@ fn the_playerbots_settings_are_checked_and_leave_the_file_as_it_is() {
             "level_lowest",
         ),
         (json!({"bots.share_mage": 1}), "share_mage"),
+        (json!({"bots.maxed": 101}), "maxed"),
+        (json!({"bots.costumes": 1}), "costumes"),
+        // a chance that falls with the level
+        (json!({"bots.costumes_from": 21}), "above costumes_to"),
+        (json!({"bots.costumes_high": 10}), "above costumes_high"),
         // it would remove all bots
         (json!({"bots.reset": false}), "reset"),
         (
@@ -238,14 +249,18 @@ fn the_playerbots_settings_are_checked_and_leave_the_file_as_it_is() {
     assert!(status >= 400);
     assert_eq!(file(), text, "nothing written");
 
-    let change = json!({"bots.count": 50, "bots.on": true, "bots.active_radius": 62.5});
+    let change = json!({"bots.count": 50, "bots.on": true, "bots.active_radius": 62.5, "bots.costumes": false,
+        "bots.costumes_low": 4, "bots.maxed": 0, "bots.upgrades": false});
     let (status, doc) = put(s.addr(), json!({"ours_set": change}));
     assert_eq!(status, 200, "{doc}");
     assert_eq!(field(&doc["bots"], "count").unwrap()["saved"], 50);
     let expected = text
         .replace("false", "true")
         .replace("100", "50")
-        .replace("reset = true\n", "reset = true\nactive_radius = 62.5\n");
+        .replace("reset = true\n", "reset = true\nactive_radius = 62.5\ncostumes = false\ncostumes_low = 4\nmaxed = 0\nupgrades = false\n");
     assert_eq!(file(), expected);
+    // of these switches none is `reset`
+    assert_eq!(field(&doc["bots"], "costumes").unwrap()["saved"], false);
+    assert_eq!(doc["bots"]["reset_waits"], true, "{doc}");
     assert_eq!(s.shutdown(), 0);
 }

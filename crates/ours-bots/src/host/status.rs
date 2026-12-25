@@ -76,8 +76,9 @@ impl Status {
         *self.finery.lock()
     }
 
-    /// Takes over the settings of `config` that count at once ([`super::config::Applies::Now`]), and its [`Config::finery`]: the
-    /// brains have that a moment later. The start of a new bot was made when the server started, and stays as it is.
+    /// Takes over the settings of `config` that count at once ([`super::config::Applies::Now`]). The brains have its
+    /// [`Config::finery`] a moment later. The start of a new bot was made when the server started, and stays as it is: its brain
+    /// changes the set once the bot is in the game.
     pub fn apply(&self, config: &Config) {
         *self.rules.lock() = config.rules();
         *self.finery.lock() = config.finery;
