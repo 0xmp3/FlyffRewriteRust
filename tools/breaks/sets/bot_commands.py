@@ -26,6 +26,11 @@ SETS = {
         ("no skill points of the quest", CMD, "        add_skill_points(m, &core, quest);\n", ""),
         ("the client is not told the skill points", CMD, "        emit_experience(m, &mut out);\n", ""),
     ]),
+    "bot_job_speed": ("bot_commands", "the_second_job_swings_at_its_own_speed_at_once", [
+        ("the first job's attack speed stays", G + "stats/jobs.rs",
+         "        refresh_sim_params(m, &core);\n        emit_job_changed(m, &core, &mut out);\n",
+         "        emit_job_changed(m, &core, &mut out);\n"),
+    ]),
     "bot_exp": ("bot_commands", "exp_is_given_without_the_rate_and_stops_at_the_ceiling", [
         ("the rate applies", CMD, "ExpGrant::reward(n, false)", "ExpGrant::reward(n, true)"),
         ("a gain goes past the ceiling", TOP, LAND, "    let Some(top) = None::<i32> else {"),

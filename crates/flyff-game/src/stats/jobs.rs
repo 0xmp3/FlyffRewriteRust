@@ -257,6 +257,8 @@ pub fn change_job(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, job
         if !add_change_job(m, &core, job) {
             return false;
         }
+        // ours: the attack speed is the new job's at once, as in retail (`GetAttackSpeed` reads the job at every swing)
+        refresh_sim_params(m, &core);
         emit_job_changed(m, &core, &mut out);
         (old, m.mv.level)
     };

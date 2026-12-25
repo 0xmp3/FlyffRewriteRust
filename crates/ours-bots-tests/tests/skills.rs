@@ -435,6 +435,10 @@ impl Stage {
         let motions = server.handle().derived().motions.clone();
         let motions = motions.filter(|_| animated);
         let shared = Shared::new(data, maps, Grounds::default()).with_motions(motions);
+        shared.set_finery(Finery {
+            costumes: false,
+            ..Finery::default()
+        });
         let shared = Arc::new(shared);
         let (data, rules) = (&shared.data, &shared.rules);
         let mut me = me(data, rules, class, index, level);
@@ -812,12 +816,12 @@ fn it_keeps_its_buffs_up() {
         (Class::Ranger, 45, vec!["SI_ACR_SUP_BOWMASTER"]),
         (
             Class::Ranger,
-            60,
+            59,
             vec!["SI_ACR_SUP_BOWMASTER", "SI_ACR_YOYO_ABSOLUTEBLOCK"],
         ),
         (
             Class::Jester,
-            60,
+            59,
             vec!["SI_ACR_SUP_YOYOMASTER", "SI_ACR_YOYO_ABSOLUTEBLOCK"],
         ),
         (Class::Elementor, 45, vec![]),
@@ -2210,6 +2214,15 @@ fn blades_and_knights_cast_the_skills_of_their_second_job() {
     for class in [Class::Blade, Class::Knight] {
         let mut s = Stage::second(&server, class, sword, 69).buffed();
         s.view.me.bag = me(s.data(), &s.shared.rules, class, sword, 59).bag;
+        // (without room for the weapons of its second job, which `brain::jobs` would ask for)
+        let boots = *s.view.me.bag.last().unwrap();
+        let full = (0..42).map(|i| BagItem {
+            storage_id: 800 + i,
+            worn: false,
+            part: None,
+            ..boots
+        });
+        s.view.me.bag.extend(full);
         assert_eq!(s.shield(), class == Class::Knight);
         let arms = skills::Arms::of(s.data(), &s.view.me, class, BotIndex(sword));
         let flurry = s.data().skill(s.id("SI_VAG_ONE_BRANDISH")).unwrap();

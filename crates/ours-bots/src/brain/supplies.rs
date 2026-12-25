@@ -526,6 +526,8 @@ impl<'a> Who<'a> {
             let has = self.has(slot);
             has.is_some_and(|(h, _)| h.storage_id == b.storage_id)
         };
+        // a Blade's two weapons are both for the same slot
+        let second = |b: &BagItem, slot| slot == Slot::Weapon && best(b, Slot::Second);
         // for later: the best one, if it is better than what it has now
         let later = |b: &BagItem, slot| {
             let now = self.has(slot).map_or(0, |(_, p)| super::gear::score(p));
@@ -551,7 +553,9 @@ impl<'a> Who<'a> {
                 || gives(p, DST_MP) > 0
                 || gives(p, DST_FP) > 0
                 || p.item_kind3 == IK3_ARROW && self.shoots()
-                || self.wears(p).is_some_and(|slot| best(b, slot))
+                || self
+                    .wears(p)
+                    .is_some_and(|slot| best(b, slot) || second(b, slot))
                 || self.will_wear(p).is_some_and(|slot| later(b, slot))
         };
         let junk = self.items().filter(|(b, p)| !keeps(b, p));
