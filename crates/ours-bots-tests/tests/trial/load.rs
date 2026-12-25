@@ -8,9 +8,9 @@
 //! ```
 //!
 //! **The places.** Test players and bots have the same levels, 1 to 120 as the roster gives them (`OURS_LEVELS=60`: as in the check
-//! of stage 2, `14`: of the first version, though the bots have homes now and play longer before the measuring). The bots are of
-//! all classes, go to town and travel. The test players have what a bot of their level has too, a second weapon from 60 on and the
-//! finished set from 70 on, but all are Mercenaries from level 15 on and Blades from 60 on: they only swing, and use no skills.
+//! of stage 2, but then the crowd's field has not enough homes any more). The bots are of all classes, go to town and travel. The
+//! test players have what a bot of their level has too, a second weapon from 60 on and the finished set from 70 on, but all are
+//! Mercenaries from level 15 on and Blades from 60 on: they only swing, and use no skills.
 //! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
 //!   its number ([`homes_of_bots`]).
 //! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed
@@ -134,11 +134,11 @@ fn kinds(grounds: &Grounds) -> Vec<u32> {
         .collect()
 }
 
-/// Every kind of monster that Madrigal has a hunting ground of, up to level `top`. Each keeps room for one bot when all live on
+/// Every kind of monster that Madrigal has a hunting ground of, up to the highest level. Each keeps room for one bot when all live on
 /// one spot.
-fn all_kinds(grounds: &Grounds, top: u32) -> BTreeSet<u32> {
+fn all_kinds(grounds: &Grounds) -> BTreeSet<u32> {
     let all = grounds.list().iter();
-    all.filter(|g| g.area.world.0 == 1 && g.level <= top)
+    all.filter(|g| g.area.world.0 == 1 && g.level <= top())
         .map(|g| g.monster)
         .collect()
 }
@@ -175,12 +175,12 @@ fn level_of(i: u32) -> u32 {
 }
 
 /// The ground on which the server lets each new bot live, by the host's own rule.
-fn homes_of_bots(grounds: &Grounds, top: u32) -> Vec<Ground> {
+fn homes_of_bots(grounds: &Grounds) -> Vec<Ground> {
     let mut homes = Homes::new(COUNT as usize);
     (0..COUNT)
         .map(|i| {
             let who = (BotIndex(i), names::personality(BotIndex(i)));
-            let home = homes.settle(grounds, i as usize, who, level_within(BotIndex(i), top));
+            let home = homes.settle(grounds, i as usize, who, level_of(i));
             grounds.get(home.expect("a home for each")).unwrap().clone()
         })
         .collect()
@@ -387,22 +387,24 @@ fn test_players_are_as_grown_as_the_bots() {
     }
 }
 
-/// The crowd's field has a home for each of the hundred, and all of Madrigal has: with the levels of now, and with those of stage 2.
+/// The crowd's field has a home for each of the hundred, and half as many places again: a bot that leaves its ground has to find
+/// another one. All of Madrigal has a home for each, too.
 #[test]
 fn there_is_a_home_for_everybody_in_the_load_check() {
     let Some(s) = server("", &[]) else { return };
     let data = s.handle().data();
     let maps = Maps::new(s.handle().derived().collision.clone(), &data);
     let grounds = Grounds::build(&data, &maps, SpawnRates::default());
-    for top in [TOP, HIGHEST] {
-        assert_eq!(homes_of_bots(&grounds, top).len(), COUNT as usize);
-        let field = one_field(&data, &all_kinds(&grounds, top));
-        let field = Grounds::build(&field, &maps, SpawnRates::default());
-        let homes = homes_of_bots(&field, top);
-        assert_eq!(homes.len(), COUNT as usize);
-        let mut on = homes.iter().map(|g| on_field(g.entry.x, g.entry.z));
-        assert!(on.all(|far| far < 0.0), "levels 1 to {top}");
-    }
+    assert_eq!(homes_of_bots(&grounds).len(), COUNT as usize);
+    let field = one_field(&data, &all_kinds(&grounds));
+    let field = Grounds::build(&field, &maps, SpawnRates::default());
+    let homes = homes_of_bots(&field);
+    assert_eq!(homes.len(), COUNT as usize);
+    let mut on = homes.iter().map(|g| on_field(g.entry.x, g.entry.z));
+    assert!(on.all(|far| far < 0.0));
+    let here = field.list().iter().filter(|g| g.area.world.0 == 1);
+    let room: u32 = here.map(|g| g.room).sum();
+    assert!(room >= COUNT * 3 / 2, "room for {room}");
 }
 
 impl<'h> Players<'h> {
@@ -650,7 +652,7 @@ fn run(who: &str, layout: Layout) {
     let (theirs, changed) = match layout {
         Layout::Spread | Layout::Travel => (grounds, None),
         Layout::Crowd => {
-            let changed = Arc::new(one_field(&data, &all_kinds(&grounds, top())));
+            let changed = Arc::new(one_field(&data, &all_kinds(&grounds)));
             let g = Grounds::build(&changed, &maps, SpawnRates::default());
             (g, Some(changed))
         }
@@ -675,7 +677,7 @@ fn run(who: &str, layout: Layout) {
         assert!(host.is_some());
         all_in(&s, &watch, COUNT as usize);
     } else {
-        players = Players::new(&s, &homes_of_bots(&theirs, top()));
+        players = Players::new(&s, &homes_of_bots(&theirs));
     }
 
     let telemetry = s.handle().telemetry();
