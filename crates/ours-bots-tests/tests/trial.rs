@@ -1229,9 +1229,12 @@ fn a_death_and_the_way_back_are_written_down() {
         fighting: fights.then_some(me),
     };
     view.monsters = vec![foe(true)];
-    look(&mut seen, &mut view, [0, 0], 0, 10);
+    look(&mut seen, &mut view, [0, 0], 0, 8);
+    // (the monster has let go of it a moment before)
+    view.monsters = vec![foe(false)];
+    look(&mut seen, &mut view, [0, 0], 0, 2);
     // it lies on its ground for 5 s, and is up again a moment before it is in town: neither is a way back
-    (view.me.dead, view.monsters) = (true, vec![foe(false)]);
+    view.me.dead = true;
     look(&mut seen, &mut view, [0, 0], 1, 5 * SECOND);
     view.me.dead = false;
     look(&mut seen, &mut view, [0, 0], 1, 2);
