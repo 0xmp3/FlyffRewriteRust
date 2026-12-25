@@ -3,6 +3,9 @@
 //! - **The trial:** twenty bots of all classes from level 1 to 60 for ten minutes of game time, and three more after a restart of
 //!   the server. A short one runs with the other tests. By hand too: the same bots, but all begin in Flaris, so that most of
 //!   them travel.
+//! - **The trial of the grown bots** (#229): the same for twenty bots from level 60 to 119, so that all eight second jobs hunt. Its
+//!   report also tells the penya over time, full bags, the deaths by level, and the way back after each death ([`Death`]).
+//! - **A change of the settings:** bots of 119 and 120 change their sets while they hunt, and sell the old ones.
 //! - **A live clock:** the same bots on a server that ticks by itself, on several threads.
 //! - **The ceiling and the homes:** with nothing but `[bots]` switched on.
 //! - **The load check:** [`load`], a hundred bots beside a hundred test players, by hand.
@@ -27,6 +30,9 @@
 //!
 //! `OURS_SEED` gives the server other random numbers, `OURS_MINUTES` changes the ten minutes.
 //!
+//! **Pills:** the first new ones come ten minutes after a login, so these trials only show those that a bot starts with. In
+//! `Tally::meals` a pill is a meal; the report counts them apart, too.
+//!
 //! Not covered: the game client, more than 100 bots, real players who hunt beside the bots.
 
 #![allow(
@@ -44,26 +50,34 @@ use flyff_common::time::UnixMs;
 use flyff_game::GameInput;
 use flyff_game::admin::watch::CharacterDetail;
 use flyff_game::admin::{AdminConnId, AdminQuery, AdminQueryResult, AdminViewOp};
-use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, OnlineEntry};
+use flyff_game::input::{AdminActor, AdminCmd, AdminOutput, OnlineEntry, OwnerVia};
 use flyff_game::tick::WallClockSource;
-use flyff_game::world::continent::{CONT_DARKON12, CONT_FLARIS, CONT_SAINTMORNING};
+use flyff_game::world::continent::{
+    CONT_DARKON3, CONT_DARKON12, CONT_FLARIS, CONT_HARMONIN, CONT_RICIS, CONT_SAINTMORNING,
+};
 use flyff_server::ours::bots;
 use flyff_server::runtime::{LoggingMode, ServerHandle, ServerOptions};
 use flyff_server::shutdown::ShutdownTrigger;
 use ours_actor::Actor;
+use ours_bots::brain::kit::{Piece, kit};
+use ours_bots::brain::rest::is_pill;
 use ours_bots::brain::{Habits, Shared, StuckKind, Tally, travel};
+use ours_bots::host::config::Config;
 use ours_bots::host::run::{Hunters, Hunting};
 use ours_bots::host::{BotHost, Brains};
+use ours_bots::roster::classes::second_job;
 use ours_bots::roster::levels::start_level;
 use ours_bots::roster::store::Store;
 use ours_bots::types::{
-    Action, Actions, BotIndex, Brain, Class, End, Ground, Me, Personality, Place, View,
+    Action, Actions, Area, BotIndex, Brain, Class, End, Finery, Ground, Me, Personality, Place,
+    View,
 };
-use ours_bots::world::grounds::Want;
+use ours_bots::world::grounds::{Grounds, SpawnRates, Want};
 use ours_testkit::{TestServer, TestServerOptions};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -79,10 +93,32 @@ const STILL: u64 = 24 * SECOND;
 const BUSY: u64 = 45 * SECOND;
 /// Who dies far out revives in town and walks back: about three minutes.
 const WALK_BACK: u64 = 3 * MINUTE;
-/// The slots of a bag.
+/// Who has died twice in a row on Shaduwar leaves that ground alone, and may look at one after the other that is too far to find a way
+/// to: about two minutes.
+const SEARCH: u64 = 130 * SECOND;
+/// The parts of a way back ([`Death::allowed`]): it lies there and gets up; it wakes with little HP, has not more than ten pieces of
+/// food and rests (70 to 90 s); it looks for a way twice; it fights what it meets.
+const LIES: u64 = 20 * SECOND;
+const RESTS: u64 = 90 * SECOND;
+const LOOKS: u64 = 45 * SECOND;
+const MEETS: u64 = MINUTE;
+/// Ticks for a metre at a run.
+const TICKS_A_METRE: f32 = 2.5;
+/// It is up again a moment before it is in town.
+const MOMENT: u64 = 3 * SECOND;
+/// So far around its ground it is there, metres.
+const EDGE_M: f32 = 8.0;
+/// Where the ways back are looked at: Darkon 3, whose dead wake on the next continent, and Shaduwar, half of whose grounds are too
+/// far from its town to find a way.
+const FAR: [u8; 2] = [CONT_DARKON3, CONT_HARMONIN];
+/// The slots of a bag, and with fewer free ones than this a bot goes to sell.
 const BAG: usize = 42;
-/// The highest level a bot starts at (`level_spread`).
+const BAG_LOW: usize = 5;
+/// The highest level a bot of the first trials starts at (`level_spread`).
 const TOP: u32 = 60;
+/// The levels of the grown bots. To 119, not 120: only so are there some of 68 and 69 and one of 105 among the first twenty, the
+/// levels whose deaths are to be watched. Those of 120 hunt in the test of the settings.
+const GROWN: RangeInclusive<u32> = 60..=119;
 /// So far from where it stood is not standing still, metres.
 const MOVED_M: f32 = 1.0;
 /// Levels from a bot's home level, where it started, to its ceiling: the default setting.
@@ -98,6 +134,7 @@ struct Seen {
     name: String,
     personality: Option<Personality>,
     class: Option<Class>,
+    sex: u8,
     logins: u32,
     /// It has a brain now.
     thinks: bool,
@@ -127,6 +164,24 @@ struct Seen {
     trips: Vec<u64>,
     /// Its journeys.
     journeys: Vec<Journey>,
+    /// Its penya at its first look and after each minute, and all that came and went.
+    purse: Vec<u32>,
+    earned: u64,
+    paid: u64,
+    /// What it used up: food, drinks, pills, Blinkwings.
+    used: BTreeMap<u32, u32>,
+    /// Ticks without a free slot in its bag, and with fewer than [`BAG_LOW`].
+    full: u64,
+    tight: u64,
+    /// Ticks at each level.
+    levels: BTreeMap<u32, u64>,
+    deaths: Vec<Death>,
+    /// It is dead.
+    lies: bool,
+    /// Its next death is the trial's doing.
+    staged: bool,
+    /// The monsters that fought it last, level and kind.
+    foes: Vec<(u32, u32)>,
     /// What must not be.
     wrong: Vec<String>,
     /// When each thought ended, by the server's clock, and how long the brain took, ns. Only while [`Watch::timed`].
@@ -138,6 +193,148 @@ struct Seen {
 impl Seen {
     fn kills(&self) -> u32 {
         self.before.iter().map(|t| t.kills).sum::<u32>() + self.tally.kills
+    }
+
+    /// Its penya, its bag and its level in this tick. Before [`Seen::last`] is set.
+    fn count(&mut self, view: &View) {
+        let me = &view.me;
+        let was = self.last.as_ref().map_or(me.gold, |l| l.gold);
+        self.earned += u64::from(me.gold.saturating_sub(was));
+        self.paid += u64::from(was.saturating_sub(me.gold));
+        let minute = (view.tick - self.began) / MINUTE;
+        if self.purse.len() as u64 <= minute {
+            self.purse.push(me.gold);
+        }
+        let free = free_slots(me);
+        self.full += u64::from(free == 0);
+        self.tight += u64::from(free < BAG_LOW);
+        *self.levels.entry(me.level).or_default() += 1;
+        for e in view.ended.iter().filter(|e| e.end == End::Done) {
+            // (the last one of a stack is not in the bag any more)
+            if let Action::UseItem { storage_id } = e.action
+                && let Some(last) = &self.last
+                && let Some(b) = last.bag.iter().find(|b| b.storage_id == storage_id)
+            {
+                *self.used.entry(b.item).or_default() += 1;
+            }
+        }
+    }
+
+    /// Writes down when it dies, gets up, and is on a ground of its own again. `own`: the ground it has now. `put`: how often the
+    /// server has put it back after a death, and its trips to town, from which it is put on its ground too. `in_a_row`: its deaths
+    /// since its last kill.
+    fn fate(&mut self, view: &View, own: Option<(usize, Area)>, put: [u32; 2], in_a_row: u32) {
+        let (me, now) = (&view.me, view.tick);
+        if me.dead {
+            if !std::mem::replace(&mut self.lies, true) {
+                self.deaths.push(Death {
+                    tick: now,
+                    level: me.level,
+                    at: me.place,
+                    ground: own.map(|(i, _)| i),
+                    by: std::mem::take(&mut self.foes),
+                    staged: std::mem::take(&mut self.staged),
+                    again: in_a_row > 1,
+                    put,
+                    up: None,
+                    town: None,
+                    back: None,
+                });
+            }
+            return;
+        }
+        self.lies = false;
+        // they let go of it in the tick in which it dies
+        let mut foes = view.monsters.iter().filter(|m| m.fighting == Some(me.id));
+        if let Some(first) = foes.next() {
+            self.foes.clear();
+            let all = std::iter::once(first).chain(foes);
+            self.foes.extend(all.map(|m| (m.level, m.kind)));
+        }
+        let Some(d) = self.deaths.last_mut().filter(|d| d.back.is_none()) else {
+            return;
+        };
+        if now < *d.up.get_or_insert(now) + MOMENT {
+            return;
+        }
+        d.town.get_or_insert((me.place, me.y));
+        if let Some((i, area)) = own
+            && is_on(&area, me.place)
+        {
+            let how = if put[0] > d.put[0] {
+                "put on"
+            } else if put[1] > d.put[1] {
+                "by a trip to town to"
+            } else {
+                "walked to"
+            };
+            d.back = Some((now, i, how));
+        }
+    }
+}
+
+fn free_slots(me: &Me) -> usize {
+    BAG.saturating_sub(me.bag.iter().filter(|b| !b.worn).count())
+}
+
+fn is_on(a: &Area, p: Place) -> bool {
+    a.world == p.world
+        && (a.x1 - EDGE_M..=a.x2 + EDGE_M).contains(&p.x)
+        && (a.z1 - EDGE_M..=a.z2 + EDGE_M).contains(&p.z)
+}
+
+/// One death, and the way back.
+#[derive(Clone, Debug)]
+struct Death {
+    tick: u64,
+    level: u32,
+    at: Place,
+    /// The ground it hunted on or was on its way to.
+    ground: Option<usize>,
+    /// The monsters that fought it last, level and kind.
+    by: Vec<(u32, u32)>,
+    /// The trial killed it, to see its way back.
+    staged: bool,
+    /// It had killed nothing since the death before.
+    again: bool,
+    /// How often the server had put it back before, and its trips to town.
+    put: [u32; 2],
+    /// When it was up again, and where it stood a moment later.
+    up: Option<u64>,
+    town: Option<(Place, f32)>,
+    /// When it was on a ground of its own again, on which, and how it got there.
+    back: Option<(u64, usize, &'static str)>,
+}
+
+impl Death {
+    /// So long it may take until it is on a ground again. It walks when it can find a way from where it woke, and the way round a
+    /// mountain can be eight times the straight line: so the way itself is measured. Without one the server puts it back.
+    fn allowed(&self, shared: &Shared) -> u64 {
+        let goal = self.ground.and_then(|i| shared.grounds.get(i));
+        let walk = goal.zip(self.town).map_or(0.0, |(g, (from, y))| {
+            let Ok(mut search) = shared.maps.search(from, y, g.entry) else {
+                return 0.0;
+            };
+            let found = loop {
+                if let Some(found) = search.go_on(1000) {
+                    break found;
+                }
+            };
+            let mut at = from;
+            let mut metres = 0.0;
+            for leg in found.unwrap_or_default() {
+                metres += at.distance(leg).unwrap_or(0.0);
+                at = leg;
+            }
+            metres * TICKS_A_METRE
+        });
+        let again = if self.again { SEARCH } else { 0 };
+        LIES + RESTS + LOOKS + MEETS + again + walk as u64
+    }
+
+    /// It took longer than that, or has taken longer by `end` (its next death, or the end of the trial).
+    fn is_late(&self, shared: &Shared, end: u64) -> bool {
+        self.back.map_or(end, |(at, ..)| at) - self.tick > self.allowed(shared)
     }
 }
 
@@ -227,6 +424,7 @@ impl Watch {
             seen.name.clone_from(&bot.identity.name);
             seen.personality = Some(bot.identity.personality);
             seen.class = Some(bot.identity.class);
+            seen.sex = bot.identity.sex;
             seen.logins += 1;
             seen.thinks = true;
             seen.thought = watch.telemetry.tick.load(Ordering::Relaxed);
@@ -314,7 +512,8 @@ impl Watched {
                 from: me.place,
                 level: me.level,
                 likes: me.level,
-                takes: self.habits.takes(me.level),
+                // (there are no monsters of 120, and those above are not for bots: `hunt::takes`)
+                takes: self.habits.takes(me.level.min(119)),
                 bold: self.habits.bold,
                 at: None,
                 skip: Vec::new(),
@@ -441,7 +640,7 @@ impl Brain for Watched {
         let wrong = self.wrong(view, &actions);
         let tally = self.tally();
         let journey = self.journey(view, &tally);
-        let limit = if self.is_busy() { BUSY } else { STILL };
+        let busy = self.is_busy();
         let doing = self.brain.hunter().map_or("", |h| h.doing());
         let (kills, at, deaths, gap) =
             self.killed
@@ -454,6 +653,15 @@ impl Brain for Watched {
             _ => gap.hunts += 1,
         }
         let no_kill = (now - *at, *gap);
+        let limit = if busy {
+            BUSY
+        } else if gap.deaths > 1
+            && self.watch.shared().grounds.continent(view.me.place) == CONT_HARMONIN
+        {
+            SEARCH
+        } else {
+            STILL
+        };
         let (mut goes, mut swings) = (None, None);
         if doing == "rest" || view.me.dead {
             self.after_kill = None;
@@ -510,9 +718,11 @@ impl Brain for Watched {
                 tally.stuck_log.last(),
             )
         };
+        let own = self.brain.hunter().and_then(|h| h.ground());
+        let own = own.and_then(|i| Some((i, self.watch.shared().grounds.get(i)?.area)));
         let mut all = self.watch.bots.lock();
         let seen = all.get_mut(&self.index).unwrap();
-        if still > seen.longest.0 && limit == STILL {
+        if still > seen.longest.0 && limit != BUSY {
             seen.longest = (still, what());
         }
         // once for each time it stands still
@@ -546,6 +756,9 @@ impl Brain for Watched {
             seen.first = Some(view.me.clone());
             seen.began = now;
         }
+        seen.count(view);
+        let put = [tally.travel.back, tally.town.trips];
+        seen.fate(view, own, put, no_kill.1.deaths);
         seen.last = Some(view.me.clone());
         seen.tally = tally;
         seen.thoughts += 1;
@@ -710,7 +923,9 @@ fn report(what: &str, watch: &Watch, seen: &BTreeMap<u32, Seen>) -> Vec<String> 
         );
     }
     report_town(watch, seen);
+    report_penya(watch, seen);
     report_travel(watch, seen);
+    report_deaths(watch, seen);
     let longest = seen.values().max_by_key(|b| b.longest.0).unwrap();
     eprintln!("longest still: {}: {:?}", longest.name, longest.longest);
     let gap = seen.values().max_by_key(|b| b.no_kill.0).unwrap();
@@ -727,19 +942,18 @@ fn early(seen: &BTreeMap<u32, Seen>) -> usize {
     seen.values().filter(soon).count()
 }
 
+/// Items by name, and how many.
+fn names(watch: &Watch, items: &BTreeMap<u32, u32>) -> String {
+    let name = |id: &u32| {
+        let p = watch.shared().data.item(*id);
+        p.map_or("?", |p| p.name.as_str())
+    };
+    let all = items.iter().map(|(id, n)| format!("{n} {}", name(id)));
+    all.collect::<Vec<_>>().join(", ")
+}
+
 /// The trips to town, and what came of them.
 fn report_town(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
-    let names = |items: &BTreeMap<u32, u32>| {
-        let name = |id: &u32| {
-            watch
-                .shared()
-                .data
-                .item(*id)
-                .map_or("?", |p| p.name.as_str())
-        };
-        let all = items.iter().map(|(id, n)| format!("{n} {}", name(id)));
-        all.collect::<Vec<_>>().join(", ")
-    };
     eprintln!(
         "{} bots left for town in their first two minutes",
         early(seen)
@@ -752,8 +966,130 @@ fn report_town(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
                 "town {i}: {trips} trips, {} stacks sold, {} put on; bought {}; given {}",
                 all().map(|t| t.sold).sum::<u32>(),
                 all().map(|t| t.equipped).sum::<u32>(),
-                names(&b.bought),
-                names(&b.given),
+                names(watch, &b.bought),
+                names(watch, &b.given),
+            );
+        }
+    }
+    // (only what it wore does not count)
+    let full: Vec<String> = seen
+        .iter()
+        .filter(|(_, b)| b.tight > 0)
+        .map(|(i, b)| {
+            let now = b.last.as_ref().map_or(0, free_slots);
+            let (full, tight) = (b.full / SECOND, b.tight / SECOND);
+            format!(
+                "{i}: {full} s ({tight} s with fewer than {BAG_LOW} free slots), {now} free now"
+            )
+        })
+        .collect();
+    eprintln!("full bags: {full:?}");
+}
+
+/// The penya of each bot, those first who pay the most for drinks.
+fn report_penya(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
+    let mut all: Vec<_> = seen.iter().collect();
+    let mage = |b: &Seen| matches!(b.class, Some(Class::Psykeeper | Class::Elementor));
+    all.sort_by_key(|(i, b)| (!mage(b), **i));
+    for (i, b) in all {
+        let Some((first, last)) = b.first.as_ref().zip(b.last.as_ref()) else {
+            continue;
+        };
+        let ticks: u64 = b.levels.values().sum();
+        let a_minute = |n: u64| n * MINUTE / ticks.max(1);
+        let data = &watch.shared().data;
+        let pills = b
+            .used
+            .iter()
+            .filter(|(id, _)| data.item(**id).is_some_and(is_pill));
+        eprintln!(
+            "penya {i}, {:?} of {}: {} -> {}, a minute +{} -{}; each minute {:?}; {} drinks, {} pills of its {} meals; used {}",
+            b.class.unwrap(),
+            last.level,
+            first.gold,
+            last.gold,
+            a_minute(b.earned),
+            a_minute(b.paid),
+            b.purse,
+            b.tally.drinks,
+            pills.map(|(_, n)| n).sum::<u32>(),
+            b.tally.meals,
+            names(watch, &b.used),
+        );
+    }
+    eprintln!(
+        "(new pills come ten minutes after a login: before that only those of the start are used)"
+    );
+}
+
+fn land(grounds: &Grounds, p: Place) -> &'static str {
+    match grounds.continent(p) {
+        CONT_FLARIS => "Flaris",
+        CONT_SAINTMORNING => "Saint Morning",
+        CONT_RICIS => "Rhisis",
+        CONT_DARKON12 => "Darkon",
+        CONT_DARKON3 => "Darkon 3",
+        CONT_HARMONIN => "Shaduwar",
+        _ => "nowhere",
+    }
+}
+
+/// The deaths by level, and the way back after each.
+fn report_deaths(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
+    let shared = watch.shared();
+    let grounds = &shared.grounds;
+    let mut levels: BTreeMap<u32, (u32, u64)> = BTreeMap::new();
+    for b in seen.values() {
+        for (level, ticks) in &b.levels {
+            levels.entry(*level).or_default().1 += ticks;
+        }
+        for d in b.deaths.iter().filter(|d| !d.staged) {
+            levels.entry(d.level).or_default().0 += 1;
+        }
+    }
+    for (level, (deaths, ticks)) in &levels {
+        let minutes = *ticks as f64 / MINUTE as f64;
+        eprintln!("deaths at level {level}: {deaths} in {minutes:.1} minutes");
+    }
+    let name = |i: usize| {
+        let g = grounds.get(i);
+        g.map_or_else(String::new, |g| format!("{} {}", g.level, g.name))
+    };
+    for (i, b) in seen {
+        for d in &b.deaths {
+            let by = |(level, kind): &(u32, u32)| {
+                let m = shared.data.mover(*kind);
+                format!("{level} {}", m.map_or("?", |m| m.name.as_str()))
+            };
+            let by: Vec<String> = d.by.iter().map(by).collect();
+            let way = match (d.town, d.back) {
+                (None, _) => "not up yet".to_owned(),
+                (Some((town, _)), None) => format!("woke on {}, not back", land(grounds, town)),
+                (Some((town, _)), Some((at, ground, how))) => format!(
+                    "woke on {}, after {} s {how} {}",
+                    land(grounds, town),
+                    (at - d.tick) / SECOND,
+                    name(ground),
+                ),
+            };
+            eprintln!(
+                "death of {i}, {:?} of {}, tick {} on {}, ground {}{}{}: {way} (allowed: {} s)",
+                b.class.unwrap(),
+                d.level,
+                d.tick,
+                land(grounds, d.at),
+                d.ground.map_or_else(|| "none".to_owned(), name),
+                if d.again {
+                    ", again without a kill"
+                } else {
+                    ""
+                },
+                if d.staged {
+                    ", by the trial".to_owned()
+                } else {
+                    format!(", by {by:?}")
+                },
+                d.allowed(shared) / SECOND,
             );
         }
     }
@@ -762,13 +1098,7 @@ fn report_town(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
 /// The journeys by kind and by bot, and the grounds that no way was found to.
 fn report_travel(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
     let grounds = &watch.shared().grounds;
-    let on = |p: Place| match grounds.continent(p) {
-        CONT_FLARIS => "Flaris",
-        CONT_SAINTMORNING => "Saint Morning",
-        CONT_DARKON12 => "Darkon",
-        0 => "nowhere",
-        _ => "Rhisis",
-    };
+    let on = |p: Place| land(grounds, p);
     let ground = |g: &Ground| {
         let (x, z) = (g.entry.x as i32, g.entry.z as i32);
         format!("{} {} ({x}, {z}) in {}", g.level, g.name, on(g.entry))
@@ -827,8 +1157,8 @@ fn report_travel(watch: &Watch, seen: &BTreeMap<u32, Seen>) {
 /// How a trial goes.
 struct Trial {
     count: u32,
-    /// `level_spread`.
-    spread: u32,
+    /// `level_lowest` and `level_spread`. From [`FIRST_GROWN`] on it is a trial of grown bots.
+    levels: RangeInclusive<u32>,
     /// As many bots of each class, not the default shares.
     even: bool,
     homes: bool,
@@ -840,12 +1170,217 @@ struct Trial {
     pause: u64,
 }
 
+/// What the report of the grown bots rests on, with a made-up bot: its deaths and ways back, its penya, its bag.
+#[test]
+fn a_death_and_the_way_back_are_written_down() {
+    let Some(server) = crate::common::start() else {
+        return;
+    };
+    let kit = crate::supplies::Kit::new(&server);
+    let grounds = Grounds::build(&kit.data, &kit.maps, SpawnRates::default());
+    let shared = Shared::new(Arc::clone(&kit.data), kit.maps.clone(), grounds);
+    let grounds = &shared.grounds;
+    let far = grounds.list().iter().position(|g| g.name == "Araknoid");
+    let far = far.expect("on Shaduwar");
+    let ground = grounds.get(far).unwrap().clone();
+    let town = Place {
+        x: 5946.0,
+        z: 5406.0,
+        ..ground.entry
+    };
+    let mut me = kit.bot(Class::Blade, 70, 60).me;
+    (me.place, me.gold) = (ground.entry, 1000);
+    let collision = server.handle().derived().collision.clone();
+    let madrigal = collision
+        .as_ref()
+        .and_then(|c| c.world(1))
+        .expect("the maps");
+    me.y = madrigal.land_height(town.x, town.z);
+    let mut view = View {
+        tick: 100,
+        me,
+        monsters: Vec::new(),
+        npcs: Vec::new(),
+        players: Vec::new(),
+        items: Vec::new(),
+        pending: Vec::new(),
+        ended: Vec::new(),
+    };
+    let mut seen = Seen {
+        began: 100,
+        ..Seen::default()
+    };
+    // (as `Watched::step` does)
+    let look = |seen: &mut Seen, view: &mut View, put: [u32; 2], in_a_row: u32, ticks: u64| {
+        for _ in 0..ticks {
+            seen.count(view);
+            seen.fate(view, Some((far, ground.area)), put, in_a_row);
+            seen.last = Some(view.me.clone());
+            view.tick += 1;
+        }
+    };
+    let me = view.me.id;
+    let foe = |fights: bool| ours_bots::types::Monster {
+        id: flyff_common::ObjId(7),
+        kind: ground.monster,
+        level: 115,
+        place: ground.entry,
+        aggressive: true,
+        fighting: fights.then_some(me),
+    };
+    view.monsters = vec![foe(true)];
+    look(&mut seen, &mut view, [0, 0], 0, 10);
+    // it lies on its ground for 5 s, and is up again a moment before it is in town: neither is a way back
+    (view.me.dead, view.monsters) = (true, vec![foe(false)]);
+    look(&mut seen, &mut view, [0, 0], 1, 5 * SECOND);
+    view.me.dead = false;
+    look(&mut seen, &mut view, [0, 0], 1, 2);
+    view.me.place = town;
+    look(&mut seen, &mut view, [0, 0], 1, 100 * SECOND);
+    let [d] = &seen.deaths[..] else {
+        panic!("{:?}", seen.deaths)
+    };
+    assert_eq!((d.tick, d.level, d.ground), (110, 70, Some(far)));
+    assert_eq!(d.by, [(115, ground.monster)]);
+    assert_eq!((d.town, d.back), (Some((town, view.me.y)), None));
+    assert!(!d.staged && !d.again);
+    // no way is found to there, so the server is to put it back: only what else takes its time counts
+    let allowed = d.allowed(&shared) / SECOND;
+    assert_eq!(allowed, 215);
+    // to one that it can walk to it has the time for that. (The road to the first grounds is about 1 km long.)
+    let on = |g: &Ground| grounds.continent(g.entry) == CONT_HARMONIN;
+    let near = (0..grounds.list().len()).filter(|i| on(&grounds.list()[*i]));
+    let near = Death {
+        ground: near.min_by_key(|i| grounds.list()[*i].level),
+        ..d.clone()
+    };
+    let walk = near.allowed(&shared) / SECOND - allowed;
+    assert!((60..400).contains(&walk), "{walk} s");
+    assert!(!d.is_late(&shared, 110 + allowed * SECOND));
+    assert!(d.is_late(&shared, 110 + (allowed + 2) * SECOND));
+    // the server puts it back
+    view.me.place = ground.entry;
+    let at = view.tick;
+    look(&mut seen, &mut view, [1, 0], 1, 10);
+    assert_eq!(seen.deaths[0].back, Some((at, far, "put on")));
+    assert!(!seen.deaths[0].is_late(&shared, u64::MAX / 2));
+    // the next one at once, by the trial: it may take longer
+    (view.me.dead, seen.staged) = (true, true);
+    look(&mut seen, &mut view, [1, 0], 2, 10);
+    let again = &seen.deaths[1];
+    assert!(again.staged && again.again && !seen.staged);
+    assert_eq!(
+        again.allowed(&shared),
+        LIES + RESTS + LOOKS + MEETS + SEARCH
+    );
+
+    // the penya: 500 earned, then 200 paid
+    let earned = view.me.gold + 500;
+    view.me.gold = earned;
+    look(&mut seen, &mut view, [1, 0], 2, 1);
+    view.me.gold = earned - 200;
+    look(&mut seen, &mut view, [1, 0], 2, MINUTE);
+    assert_eq!((seen.earned, seen.paid), (500, 200));
+    assert_eq!(seen.purse.first(), Some(&1000));
+    assert_eq!(seen.purse.last(), Some(&1300));
+    assert_eq!(seen.purse.len() as u64, (view.tick - 101) / MINUTE + 1);
+    // the bag: nearly full, then full
+    assert_eq!((seen.full, seen.tight), (0, 0));
+    let mut item = view.me.bag[0];
+    (item.worn, item.part) = (false, None);
+    for free in [BAG_LOW, BAG_LOW - 1, 0] {
+        while free_slots(&view.me) > free {
+            item.storage_id += 1000;
+            view.me.bag.push(item);
+        }
+        look(&mut seen, &mut view, [1, 0], 2, 10);
+    }
+    assert_eq!((seen.full, seen.tight), (10, 20));
+    let ticks: u64 = seen.levels.values().sum();
+    assert_eq!((seen.levels.len(), ticks), (1, view.tick - 100));
+    // a pill that is used up
+    let gone = view.me.bag.pop().unwrap();
+    view.ended = vec![ours_bots::types::Ended {
+        action: Action::UseItem {
+            storage_id: gone.storage_id,
+        },
+        end: End::Done,
+    }];
+    look(&mut seen, &mut view, [1, 0], 2, 1);
+    assert_eq!(seen.used, BTreeMap::from([(gone.item, 1)]));
+}
+
+/// From this level on all have their second job.
+const FIRST_GROWN: u32 = 60;
+/// The minute after which the trial kills one of the bots on each of [`FAR`] where nobody has died yet.
+const STAGED: u64 = 3;
+
+/// Kills a bot on each of [`FAR`] where nobody has died yet: the ways back from there are to be seen in every trial.
+fn stage_deaths(s: &TestServer, watch: &Watch) {
+    let grounds = &watch.shared().grounds;
+    for land in FAR {
+        let mut all = watch.bots.lock();
+        let on = |p: Place| grounds.continent(p) == land;
+        if all.values().any(|b| b.deaths.iter().any(|d| on(d.at))) {
+            continue;
+        }
+        let lives = |b: &&mut Seen| b.last.as_ref().is_some_and(|me| !me.dead && on(me.place));
+        if let Some(b) = all.values_mut().find(lives) {
+            b.staged = true;
+            gm_line(s, &b.name, format!("/kill {}", b.name));
+        }
+    }
+}
+
+/// Runs a GM line as `name`, without waiting for the answer.
+fn gm_line(s: &TestServer, name: &str, line: String) {
+    let (reply, _) = reply_pair();
+    let input = GameInput::Admin {
+        cmd: AdminCmd::RunLine {
+            line,
+            as_character: Some(name.to_owned()),
+        },
+        actor: AdminActor::Owner {
+            via: OwnerVia::Local,
+            remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        },
+        reply,
+    };
+    s.handle().game_sender().send(input).unwrap();
+}
+
+/// Somebody died on each of [`FAR`], and all who did were back in time.
+fn all_come_back(watch: &Watch, seen: &BTreeMap<u32, Seen>, now: u64) {
+    let shared = watch.shared();
+    let grounds = &shared.grounds;
+    let mut died = [0; FAR.len()];
+    for (i, b) in seen {
+        for (n, d) in b.deaths.iter().enumerate() {
+            let Some(at) = FAR.iter().position(|c| *c == grounds.continent(d.at)) else {
+                continue;
+            };
+            died[at] += 1;
+            let end = b.deaths.get(n + 1).map_or(now, |next| next.tick);
+            assert!(
+                !d.is_late(shared, end),
+                "bot {i} is not back in time: {d:?}"
+            );
+        }
+    }
+    assert!(
+        died.iter().all(|n| *n > 0),
+        "deaths on Darkon 3 and Shaduwar: {died:?}"
+    );
+}
+
 /// The bots hunt, the server restarts, and they go on.
 fn trial(how: &Trial) {
-    let (count, spread) = (how.count, how.spread);
+    let (count, lowest, spread) = (how.count, *how.levels.start(), *how.levels.end());
+    let grown = lowest >= FIRST_GROWN;
     let n = count as usize;
-    let mut ours =
-        format!("[bots]\non = true\ncount = {count}\nactive_radius = 0\nlevel_spread = {spread}\n");
+    let mut ours = format!(
+        "[bots]\non = true\ncount = {count}\nactive_radius = 0\nlevel_lowest = {lowest}\nlevel_spread = {spread}\n"
+    );
     if how.even {
         let shares = Class::ALL.map(|c| format!("share_{} = 1\n", c.key()));
         ours.extend(shares);
@@ -865,13 +1400,17 @@ fn trial(how: &Trial) {
             for _ in 0..MINUTE {
                 tick(&s, &watch);
             }
+            if grown && first && m + 1 == STAGED {
+                stage_deaths(&s, &watch);
+            }
             // by the server's own list: all of them are there, as ordinary players, and none is above the highest ceiling
             let there = online(&s, || tick(&s, &watch));
             assert_eq!(there.len(), n, "{half}, minute {m}");
             let bad: Vec<_> = there
                 .iter()
                 .filter(|e| {
-                    e.authority != 'F' || u32::from(e.level) > spread + BAND || e.world != 1
+                    let levels = lowest..=spread + BAND;
+                    e.authority != 'F' || !levels.contains(&u32::from(e.level)) || e.world != 1
                 })
                 .collect();
             assert!(bad.is_empty(), "{half}, minute {m}: {bad:?}");
@@ -902,10 +1441,17 @@ fn trial(how: &Trial) {
             let least = if b.tally.deaths > 0 { 1 } else { how.kills };
             let least = if first { least.min(how.kills) } else { 0 };
             assert!(b.kills() >= least, "{half}, bot {i}: {} kills", b.kills());
-            idle += usize::from(b.kills() == 0);
+            // from the far grounds of the grown ones the way back is longer than three minutes
+            let on_its_way = grown && {
+                let was = halves.first().and_then(|h| h[i].deaths.last());
+                !b.deaths.is_empty() || was.is_some_and(|d| d.back.is_none())
+            };
+            idle += usize::from(b.kills() == 0 && !on_its_way);
+            let ways = b.deaths.iter().map(|d| d.allowed(watch.shared()));
+            let way = ways.filter(|_| grown).max().unwrap_or(0).max(WALK_BACK);
             let pause = how
                 .pause
-                .saturating_add(u64::from(b.no_kill.1.deaths) * WALK_BACK);
+                .saturating_add(u64::from(b.no_kill.1.deaths) * way);
             assert!(
                 b.no_kill.0 <= pause,
                 "{half}, bot {i}: no kill for {:?} ticks",
@@ -919,6 +1465,12 @@ fn trial(how: &Trial) {
         );
         if first && how.even {
             every_class_casts(&seen);
+        }
+        if grown {
+            every_second_job_hunts(&seen);
+        }
+        if grown && first {
+            all_come_back(&watch, &seen, now);
         }
         halves.push(seen);
         if halves.len() == 1 {
@@ -987,12 +1539,24 @@ fn every_class_casts(seen: &BTreeMap<u32, Seen>) {
     }
 }
 
-/// The trial of stage 2: two or three bots of each class, levels 1 to 60.
-fn every_class_and_level(homes: bool, kills: u32, pause: u64) {
+/// All have the second job of their class, and at least one of each kills and casts.
+fn every_second_job_hunts(seen: &BTreeMap<u32, Seen>) {
+    let mut jobs: BTreeMap<u32, u32> = BTreeMap::new();
+    for b in seen.values() {
+        let job = b.last.as_ref().unwrap().job;
+        assert_eq!(job, second_job(b.class.unwrap()), "{}", b.name);
+        *jobs.entry(job).or_default() += u32::from(b.kills() > 0 && b.tally.casts > 0);
+    }
+    assert_eq!(jobs.len(), 8, "{jobs:?}");
+    assert!(jobs.values().all(|n| *n > 0), "{jobs:?}");
+}
+
+/// The trials of all classes: two or three bots of each.
+fn every_class_and_level(levels: RangeInclusive<u32>, homes: bool, kills: u32, pause: u64) {
     let minutes = std::env::var("OURS_MINUTES").map_or(10, |m| m.parse().unwrap());
     trial(&Trial {
         count: 20,
-        spread: TOP,
+        levels,
         even: true,
         homes,
         minutes: [minutes, 3],
@@ -1005,7 +1569,14 @@ fn every_class_and_level(homes: bool, kills: u32, pause: u64) {
 #[test]
 #[ignore = "thirteen minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_of_every_class_and_level() {
-    every_class_and_level(true, 5, 4 * MINUTE);
+    every_class_and_level(1..=TOP, true, 5, 4 * MINUTE);
+}
+
+/// The trial of stage 3a: all eight second jobs, levels 60 to 119, with the limits of the one above.
+#[test]
+#[ignore = "thirteen minutes of game time, minutes of real time: run by hand, on a quiet PC"]
+fn twenty_grown_bots_of_every_second_job() {
+    every_class_and_level(GROWN, true, 5, 4 * MINUTE);
 }
 
 /// All of them begin in Flaris, so those above level 20 or so have to travel first: more journeys than in hours of play.
@@ -1014,7 +1585,7 @@ fn twenty_bots_of_every_class_and_level() {
 #[test]
 #[ignore = "thirteen minutes of game time, minutes of real time: run by hand, on a quiet PC"]
 fn twenty_bots_travel_from_flaris() {
-    every_class_and_level(false, 0, u64::MAX);
+    every_class_and_level(1..=TOP, false, 0, u64::MAX);
 }
 
 /// The same with fewer bots, for less long.
@@ -1022,13 +1593,186 @@ fn twenty_bots_travel_from_flaris() {
 fn a_few_bots_for_a_few_minutes() {
     trial(&Trial {
         count: 6,
-        spread: 14,
+        levels: 1..=14,
         even: false,
         homes: true,
         minutes: [4, 4],
         kills: 5,
         pause: 4 * MINUTE,
     });
+}
+
+// ---- a change of the settings ----
+
+/// The longest a bot may take to change its whole set, between its fights.
+const DRESSES: u64 = 5 * MINUTE;
+
+/// The set that each bot is to have on now.
+fn sets(watch: &Watch, finery: &Finery) -> BTreeMap<u32, Vec<Piece>> {
+    let data = &watch.shared().data;
+    let of = |i: u32, b: &Seen| {
+        let level = b.last.as_ref().unwrap().level;
+        kit(data, BotIndex(i), b.class.unwrap(), b.sex, level, finery)
+    };
+    let all = watch.bots.lock();
+    all.iter().map(|(i, b)| (*i, of(*i, b))).collect()
+}
+
+/// It wears all of `set` that is to be worn. Of what stays in the bag, a Billposter's stick, it also keeps a better one.
+fn wears(me: &Me, set: &[Piece]) -> bool {
+    set.iter().all(|p| {
+        me.bag.iter().any(|b| match p.part {
+            Some(_) => b.part == p.part && p.is(b),
+            None => b.item == p.item && b.finish.upgrade >= p.finish.upgrade,
+        })
+    })
+}
+
+/// Goes on second by second until `done` says so of every bot. Returns the seconds.
+fn until_all(
+    s: &TestServer,
+    watch: &Watch,
+    what: &str,
+    most: u64,
+    done: impl Fn(u32, &Seen) -> bool,
+) -> u64 {
+    for second in 0..most / SECOND {
+        if watch.bots.lock().iter().all(|(i, b)| done(*i, b)) {
+            return second;
+        }
+        for _ in 0..SECOND {
+            tick(s, watch);
+        }
+    }
+    let all = watch.bots.lock();
+    let late = all.iter().filter(|(i, b)| !done(**i, b));
+    let late: Vec<String> = late
+        .map(|(i, b)| {
+            let me = b.last.as_ref();
+            let bag = me.map_or(&[][..], |me| &me.bag[..]);
+            let bag = bag.iter().map(|b| (b.item, b.part, b.finish));
+            let bag: Vec<_> = bag.collect();
+            format!(
+                "{i} {} {:?}, deaths {:?}, {:?}, bag {bag:?}",
+                b.name, b.class, b.deaths, b.tally
+            )
+        })
+        .collect();
+    panic!("{what}: not within {} s: {late:#?}", most / SECOND);
+}
+
+/// The admin page switches the upgrades off, and then on again with everybody of 120 maxed. Bots that hunt meanwhile put each new
+/// set on piece by piece, and sell what came off on their next trip to town. Among them the one with two equal weapons, and the
+/// one that carries a stick.
+#[test]
+fn bots_change_their_sets_when_the_page_changes_the_settings() {
+    const PAGE: &str = "/admin/api/ours/play-settings";
+    const COUNT: u32 = 4;
+    // (by default one of these four is maxed from the start)
+    let mut ours = format!(
+        "[bots]\non = true\ncount = {COUNT}\nactive_radius = 0\nlevel_lowest = 119\nlevel_spread = 120\nmaxed = 0\n"
+    );
+    let some = [
+        Class::Blade,
+        Class::Jester,
+        Class::Psykeeper,
+        Class::Billposter,
+    ];
+    ours.extend(Class::ALL.map(|c| {
+        let share = u32::from(some.contains(&c));
+        format!("share_{} = {share}\n", c.key())
+    }));
+    let Some(s) = server(&ours, &[]) else {
+        return;
+    };
+    let (watch, host) = hook(s.handle(), true);
+    all_in(&s, &watch, COUNT as usize);
+    until_all(&s, &watch, "a first look", MINUTE, |_, b| b.last.is_some());
+    let page = |set: serde_json::Value| -> Finery {
+        let body = serde_json::json!({ "body": { "ours_set": set } });
+        let (code, doc) = ours_testbot::put_json(s.addr(), PAGE, &body).unwrap();
+        assert_eq!(code, 200, "{doc}");
+        // what the page wrote is what the next start reads
+        let (cfg, wrong) = Config::read(s.home());
+        assert!(wrong.is_empty(), "{wrong:?}");
+        cfg.finery
+    };
+    let on_all = |sets: &BTreeMap<u32, Vec<Piece>>, what: &str| {
+        let on = |i: u32, b: &Seen| b.last.as_ref().is_some_and(|me| wears(me, &sets[&i]));
+        let seconds = until_all(&s, &watch, what, DRESSES, on);
+        eprintln!("{what}: all have it on after {seconds} s");
+    };
+    let started = sets(&watch, &Config::read(s.home()).0.finery);
+    on_all(&started, "the set of the start");
+    let plain = page(serde_json::json!({ "bots.upgrades": false }));
+    let plain = sets(&watch, &plain);
+    on_all(&plain, "without upgrades");
+    let maxed = page(serde_json::json!({ "bots.upgrades": true, "bots.maxed": 100 }));
+    assert_eq!((maxed.upgrades, maxed.maxed), (true, 100));
+    let maxed = sets(&watch, &maxed);
+    on_all(&maxed, "all of 120 maxed");
+    for (i, set) in &maxed {
+        let of_120 = watch.bots.lock()[i].last.as_ref().unwrap().level == 120;
+        let same = set == &started[i];
+        assert_ne!(
+            same, of_120,
+            "bot {i}: only those of 120 change with this one"
+        );
+        assert!(set != &plain[i] && plain[i] != started[i], "bot {i}");
+    }
+
+    // What came off is sold on the next trip. A full bag is what sends them
+    let old = |i: u32, me: &Me| -> usize {
+        let was = started[&i].iter().chain(&plain[&i]);
+        let was: Vec<_> = was
+            .filter(|p| {
+                !maxed[&i]
+                    .iter()
+                    .any(|m| (m.item, m.finish) == (p.item, p.finish))
+            })
+            .collect();
+        me.bag
+            .iter()
+            .filter(|b| was.iter().any(|p| p.is(b)))
+            .count()
+    };
+    let loot = watch
+        .shared()
+        .data
+        .defines
+        .get("II_WEA_SWO_WOODEN")
+        .unwrap();
+    let mut before = BTreeMap::new();
+    for (i, b) in watch.bots.lock().iter() {
+        let me = b.last.as_ref().unwrap();
+        before.insert(*i, (old(*i, me), b.earned));
+        for _ in BAG_LOW - 2..free_slots(me) {
+            gm_line(&s, &b.name, format!("/ci {loot} 1"));
+        }
+    }
+    // (there are five minutes between two trips)
+    let sold = |i: u32, b: &Seen| {
+        let me = b.last.as_ref().unwrap();
+        b.tally.town.ended > 0 && old(i, me) == 0 && wears(me, &maxed[&i])
+    };
+    let seconds = until_all(&s, &watch, "the old sets are sold", 8 * MINUTE, sold);
+    let seen = watch.seen();
+    let wrong = report("after the change of the sets", &watch, &seen);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    for (i, b) in &seen {
+        let (pieces, earned) = before[i];
+        eprintln!(
+            "bot {i}, {:?}: {pieces} old pieces before the trip, {} penya since, {} kills",
+            b.class.unwrap(),
+            b.earned - earned,
+            b.kills()
+        );
+        assert!(b.earned > earned, "bot {i} sold nothing");
+        // (a monster of their level takes them half a minute and more: one that died has perhaps killed none)
+        assert!(b.strikes > 0, "bot {i} does not hunt");
+    }
+    eprintln!("all sold after {seconds} s");
+    s.stepping(3000, || host.stop());
 }
 
 // ---- the ceiling and the homes ----

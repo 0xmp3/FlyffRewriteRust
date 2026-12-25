@@ -7,16 +7,16 @@
 //! cargo nextest run --cargo-profile fasttest -p ours-bots-tests --run-ignored only --no-capture -E 'test(/^trial::load::/)'
 //! ```
 //!
-//! **The places.** Test players and bots have the same levels, 1 to 60 as the roster gives them (`OURS_LEVELS=14`: as in the first
-//! version's check, though the bots have homes now and play longer before the measuring). The bots are of all classes, go
-//! to town and travel. The test players have the gear of their level too, but from level 15 on all are Mercenaries: they only
-//! swing, and use no skills. They are of level 59 at most: before a check with starts above 60 they have to be brought up to the bots'
-//! levels.
+//! **The places.** Test players and bots have the same levels, 1 to 120 as the roster gives them (`OURS_LEVELS=60`: as in the check
+//! of stage 2, `14`: of the first version, though the bots have homes now and play longer before the measuring). The bots are of
+//! all classes, go to town and travel. The test players have what a bot of their level has too, a second weapon from 60 on and the
+//! finished set from 70 on, but all are Mercenaries from level 15 on and Blades from 60 on: they only swing, and use no skills.
 //! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
 //!   its number ([`homes_of_bots`]).
 //! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed
 //!   data, in which all monsters live on that field ([`one_field`]); the server's own data are not changed. As in
-//!   `many_players.rs`, `/cn` keeps one living monster there for each player.
+//!   `many_players.rs`, `/cn` keeps one living monster there for each player. One spot has room for 15 bots, but at least one for
+//!   each kind of monster: so every kind of Madrigal lives there, not only one of each level.
 //!
 //! - **travel**, bots only: all begin in Flaris and are measured from the start on, for two minutes. That is the worst that
 //!   trips and journeys can cost: two in three leave for another continent, most of them by way of a shop that sells the
@@ -44,10 +44,11 @@
 
 use super::*;
 use flyff_common::defs::define::OT_MOVER;
+use flyff_common::defs::neuz::{PARTS_LWEAPON, PARTS_RWEAPON};
 use flyff_common::rt::ReplyRx;
 use flyff_common::{ObjId, WorldId};
 use flyff_data::GameData;
-use flyff_game::input::OwnerVia;
+use flyff_game::admin::actions::grants::{GrantBatch, GrantMode, GrantNow, ItemSpec, KeepUntil};
 use flyff_proto::pb;
 use flyff_proto::pb::client_envelope::Msg as Req;
 use flyff_proto::pb::server_msg::Msg;
@@ -55,15 +56,16 @@ use flyff_sim::types::{OBJMSG_ATK1, OBJSTA_STAND};
 use ours_actor::EventLog;
 use ours_actor::systems::{gm, items};
 use ours_bots::roster::bands::Homes;
-use ours_bots::roster::classes::{FIRST_JOB_LEVEL, SECOND_JOB_LEVEL, job_name};
+use ours_bots::roster::classes::{FIRST_JOB_LEVEL, job_name};
 use ours_bots::roster::levels::{Start, level_within};
 use ours_bots::roster::names;
 use ours_bots::types::BotIndex;
-use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
 use std::collections::BTreeSet;
 
 const COUNT: u32 = 100;
+/// The highest level of bots and test players.
+const HIGHEST: u32 = 120;
 /// Game time before the measuring: as fast as it goes, then in real time.
 const PLAY: u64 = 7 * MINUTE;
 const CALM: u64 = 20 * SECOND;
@@ -132,13 +134,21 @@ fn kinds(grounds: &Grounds) -> Vec<u32> {
         .collect()
 }
 
-/// The data with all of Madrigal's monsters on [`FIELD`], enough of each kind for the most bots a ground can hold.
-fn one_field(data: &GameData, kinds: &[u32]) -> GameData {
+/// Every kind of monster that Madrigal has a hunting ground of, up to the highest level. Each keeps room for one bot when all live on
+/// one spot.
+fn all_kinds(grounds: &Grounds) -> BTreeSet<u32> {
+    let all = grounds.list().iter();
+    all.filter(|g| g.area.world.0 == 1 && g.level <= top())
+        .map(|g| g.monster)
+        .collect()
+}
+
+/// The data with these monsters on [`FIELD`], enough of each kind for the most bots a ground can hold, and no others in Madrigal.
+fn one_field(data: &GameData, kinds: &BTreeSet<u32>) -> GameData {
     let mut data = data.clone();
     let folder = data.worlds.folders.get_mut(MADRIGAL).unwrap();
     let line = folder.respawns.iter().find(|r| r.obj_type == OT_MOVER);
     let line = line.unwrap().clone();
-    let kinds: BTreeSet<u32> = kinds.iter().copied().collect();
     folder.respawns = kinds
         .iter()
         .map(|kind| {
@@ -154,9 +164,9 @@ fn one_field(data: &GameData, kinds: &[u32]) -> GameData {
     data
 }
 
-/// The levels go from 1 to this: `OURS_LEVELS`, or [`TOP`].
+/// The levels go from 1 to this: `OURS_LEVELS`, or [`HIGHEST`].
 fn top() -> u32 {
-    std::env::var("OURS_LEVELS").map_or(TOP, |l| l.parse().unwrap())
+    std::env::var("OURS_LEVELS").map_or(HIGHEST, |l| l.parse().unwrap())
 }
 
 /// The level of bot and test player `i`.
@@ -250,36 +260,157 @@ fn stamp(now: u64, at: [f32; 3]) -> pb::ClientStamp {
     }
 }
 
+fn line(a: &mut Actor<'_>, l: &str) {
+    gm::line(a, l).unwrap_or_else(|e| panic!("{l}: {e}"));
+}
+
+/// What test player `i` starts with at `level`: as a bot's own start, a finished set from level 70 on.
+fn start_of(data: &GameData, i: u32, level: u32) -> Start {
+    let set = kit(
+        data,
+        BotIndex(i),
+        Class::Blade,
+        0,
+        level,
+        &Finery::default(),
+    );
+    Start::of(data, BotIndex(i), Class::Blade, 0, level).finished(set)
+}
+
+/// Test player `i` with the job and gear of `level`, its points spent. It cannot die.
+fn grown<'h>(s: &'h TestServer, i: u32, level: u32) -> Actor<'h> {
+    let data = s.handle().data();
+    let start = start_of(&data, i, level);
+    let mut a = Actor::spawn(s, &format!("Load{i:03}")).unwrap_or_else(|e| panic!("{e}"));
+    // (up to the level of the job change this line makes Vagrants)
+    line(&mut a, &format!("/lv {} {level}", job_name(start.job)));
+    if level == FIRST_JOB_LEVEL {
+        line(&mut a, &format!("/npcjob {}", job_name(start.job)));
+    }
+    // the sword of a new character: with it in the right hand a weapon for each hand goes into the left one, both of them
+    let twice = |i: usize| start.gear[i + 1..].contains(&start.gear[i]);
+    if (0..start.gear.len()).any(twice) || start.kit.iter().any(|p| p.part == Some(PARTS_LWEAPON)) {
+        let mut worn = items::held(&a).into_iter().filter(|h| h.worn);
+        let right = |id| data.item(id).is_some_and(|p| p.parts == PARTS_RWEAPON);
+        if let Some(sword) = worn.find(|h| right(h.item_id)) {
+            items::unequip(&mut a, sword.obj_id).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+    let wear = |a: &mut Actor<'_>, id: u32| {
+        let held = items::held(a);
+        let new = held.iter().find(|h| h.item_id == id && !h.worn);
+        let new = new.unwrap_or_else(|| panic!("no item {id}")).obj_id;
+        items::equip(a, new).unwrap_or_else(|e| panic!("{e}"));
+    };
+    for id in start.gear.iter().map(|p| p.item) {
+        line(&mut a, &format!("/ci {id} 1"));
+        wear(&mut a, id);
+    }
+    for (n, p) in (0..).zip(&start.kit) {
+        give(s, &mut a, n, p);
+        wear(&mut a, p.item);
+    }
+    // a bot has spent its points by the time it is measured
+    line(&mut a, &format!("/stat str {}", 15 + 2 * (level - 1)));
+    line(&mut a, "/undying2");
+    a
+}
+
+/// Gives the finished piece `p`, the `n`th one of this player.
+fn give(s: &TestServer, a: &mut Actor<'_>, n: u128, p: &Piece) {
+    let item = ItemSpec {
+        item_id: p.item,
+        count: u16::try_from(p.count).unwrap(),
+        upgrade: p.finish.upgrade,
+        element: p.finish.element,
+        element_level: p.finish.element_level,
+        piercing: vec![p.card; usize::from(p.finish.cards)],
+        keep_until: KeepUntil::None,
+        ..Default::default()
+    };
+    let (reply, answer) = reply_pair();
+    let batch = GrantBatch {
+        request_id: u128::from(a.character.0) << 32 | n,
+        mode: GrantMode::Direct,
+        grants: vec![GrantNow {
+            character: a.character,
+            items: vec![item],
+            gold: 0,
+        }],
+    };
+    let input = GameInput::Admin {
+        cmd: AdminCmd::GrantBatch(batch),
+        actor: AdminActor::Owner {
+            via: OwnerVia::Local,
+            remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        },
+        reply,
+    };
+    s.handle().game_sender().send(input).unwrap();
+    a.wait_ticks(2).unwrap_or_else(|e| panic!("{e}"));
+    let answer = answer.try_recv().unwrap();
+    assert!(matches!(answer, AdminOutput::Granted(_)), "{answer:?}");
+}
+
+/// Test players have the levels, the job and the gear of the bots: all of it on, both weapons of a Blade too.
+#[test]
+fn test_players_are_as_grown_as_the_bots() {
+    let Some(s) = server("", &[]) else { return };
+    let data = s.handle().data();
+    assert_eq!((0..COUNT).map(level_of).max(), Some(120));
+    for (i, level) in [
+        (0, 14),
+        (1, 15),
+        (2, 59),
+        (3, 60),
+        (4, 69),
+        (5, 70),
+        (6, 105),
+        (7, 120),
+    ] {
+        let mut a = grown(&s, i, level);
+        let sheet = a.detail().unwrap_or_else(|e| panic!("{e}"));
+        let start = start_of(&data, i, level);
+        assert_eq!((sheet.level, sheet.job), (level, start.job));
+        let gear = start.gear.iter().map(|p| (p.item, 0));
+        let set = start
+            .kit
+            .iter()
+            .map(|p| (p.item, u32::from(p.finish.upgrade)));
+        let mut wanted: Vec<_> = gear.chain(set).collect();
+        let worn = items::held(&a).into_iter().filter(|h| h.worn);
+        let mut worn: Vec<_> = worn.map(|h| (h.item_id, h.level)).collect();
+        wanted.sort_unstable();
+        worn.sort_unstable();
+        assert_eq!(worn, wanted, "level {level}");
+        a.leave().unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// The crowd's field has a home for each of the hundred, and all of Madrigal has.
+#[test]
+fn there_is_a_home_for_everybody_in_the_load_check() {
+    let Some(s) = server("", &[]) else { return };
+    let data = s.handle().data();
+    let maps = Maps::new(s.handle().derived().collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    assert_eq!(homes_of_bots(&grounds).len(), COUNT as usize);
+    let field = one_field(&data, &all_kinds(&grounds));
+    let field = Grounds::build(&field, &maps, SpawnRates::default());
+    let homes = homes_of_bots(&field);
+    assert_eq!(homes.len(), COUNT as usize);
+    assert!(homes.iter().all(|g| on_field(g.entry.x, g.entry.z) < 0.0));
+}
+
 impl<'h> Players<'h> {
     fn new(s: &'h TestServer, homes: &[Ground]) -> Self {
-        let data = s.handle().data();
         let mut players = Self {
             rng: 0x9e37_79b9_7f4a_7c15,
             ..Self::default()
         };
         for (i, home) in (0..).zip(homes) {
-            // (59 at most: a Blade's second weapon would need the first sword to come off)
-            let level = level_of(i).min(SECOND_JOB_LEVEL - 1);
-            let start = Start::of(&data, BotIndex(i), Class::Blade, 0, level);
-            let mut a = Actor::spawn(s, &format!("Load{i:03}")).unwrap_or_else(|e| panic!("{e}"));
-            let line = |a: &mut Actor<'_>, l: &str| {
-                gm::line(a, l).unwrap_or_else(|e| panic!("{l}: {e}"));
-            };
-            // (up to the level of the job change this line makes Vagrants)
-            line(&mut a, &format!("/lv {} {level}", job_name(start.job)));
-            if level == FIRST_JOB_LEVEL {
-                line(&mut a, &format!("/npcjob {}", job_name(start.job)));
-            }
-            for id in start.gear.iter().map(|p| p.item) {
-                line(&mut a, &format!("/ci {id} 1"));
-                let held = items::held(&a);
-                let new = held.iter().find(|h| h.item_id == id && !h.worn);
-                let new = new.unwrap_or_else(|| panic!("no item {id}")).obj_id;
-                items::equip(&mut a, new).unwrap_or_else(|e| panic!("{e}"));
-            }
-            // a bot has spent its points by the time it is measured
-            line(&mut a, &format!("/stat str {}", 15 + 2 * (level - 1)));
-            line(&mut a, "/undying2");
+            let level = level_of(i);
+            let mut a = grown(s, i, level);
             line(
                 &mut a,
                 &format!("/teleport 1 {:.0} {:.0}", home.entry.x, home.entry.z),
@@ -501,23 +632,6 @@ fn ms(ns: u64) -> f64 {
     ns as f64 / 1e6
 }
 
-/// Runs a GM line as `name`, without waiting for the answer.
-fn gm_line(s: &TestServer, name: &str, line: String) {
-    let (reply, _) = reply_pair();
-    let input = GameInput::Admin {
-        cmd: AdminCmd::RunLine {
-            line,
-            as_character: Some(name.to_owned()),
-        },
-        actor: AdminActor::Owner {
-            via: OwnerVia::Local,
-            remote: IpAddr::V4(Ipv4Addr::LOCALHOST),
-        },
-        reply,
-    };
-    s.handle().game_sender().send(input).unwrap();
-}
-
 fn run(who: &str, layout: Layout) {
     let bots = who == "bots";
     let ours = format!(
@@ -533,7 +647,7 @@ fn run(who: &str, layout: Layout) {
     let (theirs, changed) = match layout {
         Layout::Spread | Layout::Travel => (grounds, None),
         Layout::Crowd => {
-            let changed = Arc::new(one_field(&data, &kinds));
+            let changed = Arc::new(one_field(&data, &all_kinds(&grounds)));
             let g = Grounds::build(&changed, &maps, SpawnRates::default());
             (g, Some(changed))
         }
