@@ -8,15 +8,15 @@
 //! ```
 //!
 //! **The places.** Test players and bots have the same levels, 1 to 120 as the roster gives them (`OURS_LEVELS=60`: as in the check
-//! of stage 2, but then the crowd's field has not enough homes any more). The bots are of all classes, go to town and travel. The
+//! of stage 2). The bots are of all classes, go to town and travel. The
 //! test players have what a bot of their level has too, a second weapon from 60 on and the finished set from 70 on, but all are
 //! Mercenaries from level 15 on and Blades from 60 on: they only swing, and use no skills.
 //! - **spread**: at the homes that the server deals the bots, all over Madrigal. Each test player gets the home of the bot of
 //!   its number ([`homes_of_bots`]).
 //! - **crowd**: everybody on one field of 48 m. The bots get there because their hunting grounds are made from changed
 //!   data, in which all monsters live on that field ([`one_field`]); the server's own data are not changed. As in
-//!   `many_players.rs`, `/cn` keeps one living monster there for each player. One spot has room for 15 bots, but at least one for
-//!   each kind of monster: so every kind of Madrigal lives there, not only one of each level.
+//!   `many_players.rs`, `/cn` keeps one living monster there for each player. Every kind of Madrigal lives there, not only one of
+//!   each level, and each in its part of the field ([`PARTS`]): so there are homes for all.
 //!
 //! - **travel**, bots only: all begin in Flaris and are measured from the start on, for two minutes. That is the worst that
 //!   trips and journeys can cost: two in three leave for another continent, most of them by way of a shop that sells the
@@ -77,6 +77,9 @@ const POLL: u64 = 17;
 const TICK: Duration = Duration::from_nanos(66_666_667);
 /// The crowd's field: the flat one south of Flaris.
 const FIELD: [i32; 4] = [6898, 2918, 6946, 2966];
+/// The field is dealt out in so many parts a side. Each is a spot of its own with a few kinds of monsters: one spot has room for 15 bots
+/// only, and those of the highest levels all hunt the same few levels (`hunt::hunts_as`).
+const PARTS: i32 = 4;
 /// Madrigal's data.
 const MADRIGAL: &str = "wdmadrigal";
 /// Ticks without a hit after which a test player gives its monster up.
@@ -134,8 +137,7 @@ fn kinds(grounds: &Grounds) -> Vec<u32> {
         .collect()
 }
 
-/// Every kind of monster that Madrigal has a hunting ground of, up to the highest level. Each keeps room for one bot when all live on
-/// one spot.
+/// Every kind of monster that Madrigal has a hunting ground of, up to the highest level.
 fn all_kinds(grounds: &Grounds) -> BTreeSet<u32> {
     let all = grounds.list().iter();
     all.filter(|g| g.area.world.0 == 1 && g.level <= top())
@@ -149,15 +151,18 @@ fn one_field(data: &GameData, kinds: &BTreeSet<u32>) -> GameData {
     let folder = data.worlds.folders.get_mut(MADRIGAL).unwrap();
     let line = folder.respawns.iter().find(|r| r.obj_type == OT_MOVER);
     let line = line.unwrap().clone();
-    folder.respawns = kinds
-        .iter()
-        .map(|kind| {
+    let [x, z, x2, _] = FIELD;
+    let side = (x2 - x) / PARTS;
+    folder.respawns = (0..)
+        .zip(kinds)
+        .map(|(n, kind)| {
             let mut l = line.clone();
             l.index = *kind;
             l.max_count = 60;
             l.max_attack_num = 0;
             l.time_s = 20;
-            l.rect = FIELD;
+            let (x, z) = (x + n % PARTS * side, z + n / PARTS % PARTS * side);
+            l.rect = [x, z, x + side, z + side];
             l
         })
         .collect();
@@ -562,7 +567,9 @@ impl<'h> Players<'h> {
             Doing::Roaming => {
                 let middle = [p.home.entry.x, p.home.entry.z];
                 let away = |m: &Beast, from: [f32; 2]| (m.at[0] - from[0]).hypot(m.at[1] - from[1]);
-                let levels = p.level.saturating_sub(4).max(1)..=p.level + 3;
+                // (they live and hunt where the bots do)
+                let level = hunts_as(p.level);
+                let levels = level.saturating_sub(4).max(1)..=level + 3;
                 let free = self.monsters.iter_mut().filter(|(id, m)| {
                     !m.taken
                         && levels.contains(&m.level)
@@ -728,7 +735,7 @@ fn run(who: &str, layout: Layout) {
                 }
                 for i in here.iter().take(missing) {
                     let (name, level) = &names[*i as usize];
-                    let kind = kinds[*level as usize - 1];
+                    let kind = kinds[hunts_as(*level) as usize - 1];
                     gm_line(&s, name, format!("/cn {kind} 1 0"));
                 }
             }
