@@ -13,6 +13,9 @@
 //! at hand, casting time included. A skill that is clearly worse than plain hits is not cast, and only one that is clearly
 //! better is worth drinks. With a second job the best skill and the best one of that job come by turns.
 //!
+//! **No drink is wasted** ([`drink`]): from a certain MP or FP on (each drink has its own, `ability_min`) the server gives only
+//! 30 % of it. A bot with a big pool waits until it is below that.
+//!
 //! **The stick of a knuckle fighter.** Its buffs and heals need a stick in hand. [`Casts`] remembers what gave way to it, and
 //! [`rearm`] puts that back on, as often as it takes: after the buffs, and before anything else in a fight.
 
@@ -46,6 +49,7 @@ use flyff_rules::consts::NULL_ID;
 use flyff_rules::consts::job::{JTYPE_BASE, JTYPE_EXPERT, JTYPE_PRO};
 use flyff_rules::data::RulesData;
 use flyff_rules::jobs::{EMPTY_SKILLS, SkillTable, sp_init_for};
+use flyff_rules::regen::potion_restore;
 use flyff_rules::skill_points::{sp_cost, validate_skill_plan};
 use flyff_sim::anim::motion_table::MotionTable;
 use std::collections::BTreeMap;
@@ -77,7 +81,7 @@ const LASTING_MS: u32 = 30_000;
 const SHORT_MS: u32 = 60_000;
 /// Those who fight from afar want no attack skill of a shorter reach than this, metres.
 const AFAR_M: f32 = 9.0;
-/// It drinks when its MP or FP is below this share.
+/// It drinks when its MP or FP is below this share, and low enough for the whole drink ([`drink`]).
 const THIRSTY: f32 = 0.4;
 /// The least time between two drinks. A drink's own cooldown is never taken for longer than the second value.
 const SIP: u64 = SECOND;
@@ -1086,6 +1090,9 @@ pub(super) fn rearm(view: &View, mind: &mut Mind) -> Option<Actions> {
 
 /// Drinks for MP or FP: when they run low, for a heal and for the attack skills that are worth it ([`WORTH_DRINKS`]); and
 /// between fights when there is not enough for a buff that has run out.
+///
+/// It waits while the server would give only a part of the drink ([`restores`]). It can pay for each of its skills until then: the
+/// smallest drink gives all below 250 MP or FP, and no skill costs as much (V15's data; a test compares them).
 pub(super) fn drink(view: &View, mind: &mut Mind) -> Option<Action> {
     let (me, now) = (&view.me, view.tick);
     if now < mind.casts.drink_at || casting(view) {
@@ -1134,7 +1141,8 @@ pub(super) fn drink(view: &View, mind: &mut Mind) -> Option<Action> {
                     let p = data.item(b.item)?;
                     let may = p.limit_level1 == NULL_ID || p.limit_level1 <= me.level;
                     let gives = gives(p, dst);
-                    (may && gives > 0).then_some((gives, *b, p.skill_ready))
+                    let whole = restores(p, dst, gauge) >= gives.min(missing);
+                    (may && gives > 0 && whole).then_some((gives, *b, p.skill_ready))
                 })
                 .collect();
             all.sort_by_key(|(gives, b, _)| (*gives, b.storage_id));
@@ -1163,6 +1171,13 @@ pub fn gives(p: &ItemProp, dst: u32) -> i32 {
         .filter(|(d, v)| **d == dst && **v > 0)
         .map(|(_, v)| *v)
         .sum()
+}
+
+/// What the server really gives for the drink `p` with so much of `dst`: 30 % from its `ability_min` on, unless that fills the pool.
+/// (With `features.remove_max_recover_rate` it always gives all. The brains do not know that setting; who waits loses nothing.)
+fn restores(p: &ItemProp, dst: u32, of: Gauge) -> i32 {
+    let least = p.ability_min.cast_signed();
+    potion_restore(dst, of.now, gives(p, dst), of.max, least, false).0 - of.now
 }
 
 /// The buff `p` of its second job would end another one, or be ended by it, that is the better one to keep: the server lets a Jester have only one of the three

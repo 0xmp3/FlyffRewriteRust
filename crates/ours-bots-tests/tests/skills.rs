@@ -21,7 +21,7 @@
 )]
 
 use crate::common::start;
-use flyff_common::defs::attribute::{HD_ONE, HD_TWO, RANK_NORMAL};
+use flyff_common::defs::attribute::{DST_FP, DST_MP, HD_ONE, HD_TWO, RANK_NORMAL};
 use flyff_common::defs::itemkind::{
     IK3_ARROW, IK3_AXE, IK3_BOW, IK3_CHEERSTICK, IK3_KNUCKLEHAMMER, IK3_SHIELD, IK3_STAFF, IK3_SWD,
     IK3_WAND,
@@ -30,6 +30,7 @@ use flyff_common::defs::job::{JOB_ACROBAT, JOB_VAGRANT};
 use flyff_common::defs::neuz::{PARTS_BULLET, PARTS_LWEAPON, PARTS_RWEAPON, PARTS_SHIELD};
 use flyff_common::{CharacterId, ObjId, WorldId};
 use flyff_data::GameData;
+use flyff_data::mover_ex::DropType;
 use flyff_data::props::item::ItemProp;
 use flyff_data::props::mover::MoverProp;
 use flyff_proto::pb::server_msg::Msg;
@@ -44,9 +45,10 @@ use ours_bots::body::act::{goes_to, reach};
 use ours_bots::body::cast_of;
 use ours_bots::body::{Body, Parts, Stage as BodyStage};
 use ours_bots::brain::damage::{self, Fighter};
+use ours_bots::brain::gear::Who;
 use ours_bots::brain::kit;
 use ours_bots::brain::skills::{self, Use};
-use ours_bots::brain::{Hunter, Shared, StuckKind};
+use ours_bots::brain::{Hunter, Shared, StuckKind, Tally};
 use ours_bots::roster::classes::{self, Beside, SECOND_JOB_LEVEL};
 use ours_bots::roster::levels::Start;
 use ours_bots::types::{
@@ -55,6 +57,7 @@ use ours_bots::types::{
 };
 use ours_bots::world::grounds::{Grounds, SpawnRates};
 use ours_bots::world::path::Maps;
+use ours_bots::world::shops::price;
 use ours_testkit::TestServer;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -538,6 +541,28 @@ impl Stage {
 
     fn next(&mut self) -> Action {
         self.within(10 * SECOND).expect("it asks for nothing")
+    }
+
+    /// Puts nine of the drink `name` into its bag.
+    fn carries(&mut self, storage_id: u32, name: &str) {
+        let item = self.id(name);
+        self.view.me.bag.push(BagItem {
+            storage_id,
+            item,
+            count: 9,
+            worn: false,
+            part: None,
+            finish: Default::default(),
+        });
+    }
+
+    /// What it drinks within three seconds.
+    fn drinks(&mut self) -> Option<u32> {
+        let drink = |a| match a {
+            Action::UseItem { storage_id } => Some(storage_id),
+            _ => None,
+        };
+        (0..3 * SECOND).find_map(|_| self.look().into_iter().find_map(drink))
     }
 
     /// The body's answer to `action`.
@@ -1043,29 +1068,11 @@ fn an_assist_heals_itself() {
 fn it_drinks_when_its_mp_or_fp_run_low() {
     let Some(server) = start() else { return };
     let drinks = |s: &mut Stage| {
-        for (storage_id, name) in [
-            (901, "II_GEN_REF_REF_FIRST"),
-            (902, "II_GEN_REF_REF_TENTH"),
-            (903, "II_GEN_POT_DRI_VITAL100"),
-        ] {
-            let item = s.id(name);
-            s.view.me.bag.push(BagItem {
-                storage_id,
-                item,
-                count: 9,
-                worn: false,
-                part: None,
-                finish: Default::default(),
-            });
-        }
+        s.carries(901, "II_GEN_REF_REF_FIRST");
+        s.carries(902, "II_GEN_REF_REF_TENTH");
+        s.carries(903, "II_GEN_POT_DRI_VITAL100");
     };
-    let drink = |s: &mut Stage| {
-        let drink = |a| match a {
-            Action::UseItem { storage_id } => Some(storage_id),
-            _ => None,
-        };
-        (0..3 * SECOND).find_map(|_| s.look().into_iter().find_map(drink))
-    };
+    let drink = |s: &mut Stage| s.drinks();
     let low = Gauge { now: 30, max: 100 };
     // a mage for its spells, in a fight and between two
     for fights in [false, true] {
@@ -1099,6 +1106,113 @@ fn it_drinks_when_its_mp_or_fp_run_low() {
     assert_eq!(drink(&mut s), None, "between fights");
     s.view.me.buffs.clear();
     assert_eq!(drink(&mut s), Some(903), "for a buff");
+}
+
+/// From a drink's `ability_min` on the server gives only 30 % of it (`potion_restore`), and the pools of grown bots are far bigger than
+/// that. So they wait. A small pool never comes that far with less than 40 % in it.
+#[test]
+fn it_waits_until_it_gets_the_whole_drink() {
+    let Some(server) = start() else { return };
+    // the best drinks of the shops, and one that only monsters drop
+    let (mp, fp) = ("II_GEN_REF_REF_FIFTH", "II_GEN_POT_DRI_VITAL500");
+    let dropped = "II_GEN_REF_REF_TENTH";
+    // what a mage of 45, or a Knight of 70 (its own skills cost FP), drinks in a fight and between two
+    let drinks = |class, bag: &[&str], now, max| {
+        let of = |fights| {
+            let mut s = if class == Class::Knight {
+                Stage::second(&server, class, 0, 70).buffed()
+            } else {
+                Stage::new(&server, Maps::default(), class, 0, 45).buffed()
+            };
+            for (storage_id, name) in (901..).zip(bag) {
+                s.carries(storage_id, name);
+            }
+            if fights {
+                s.foe(12.0);
+            }
+            let me = &mut s.view.me;
+            let gauge = if class == Class::Knight {
+                &mut me.fp
+            } else {
+                &mut me.mp
+            };
+            *gauge = Gauge { now, max };
+            s.drinks()
+        };
+        let (rests, fights) = (of(false), of(true));
+        assert_eq!(rests, fights, "{class:?}: {now} of {max}");
+        rests
+    };
+    for (class, drink, limit) in [(Class::Elementor, mp, 750), (Class::Knight, fp, 680)] {
+        let of = |now, max| drinks(class, &[drink], now, max).is_some();
+        // a big pool: 40 % are 2000
+        assert!(!of(1999, 5000), "{class:?}: far too early");
+        assert!(
+            !of(limit, 5000),
+            "{class:?}: at the limit it still gets 30 %"
+        );
+        assert!(of(limit - 1, 5000), "{class:?}: now it gets all");
+        // a small one: at 40 % as ever
+        assert!(!of(400, 1000), "{class:?}");
+        assert!(of(399, 1000), "{class:?}");
+    }
+    // each drink by its own limit: that one gives all below 1800
+    let both = |now| drinks(Class::Elementor, &[mp, dropped], now, 5000);
+    assert_eq!(both(1800), None);
+    assert_eq!(both(1799), Some(902));
+    let small = "II_GEN_REF_REF_FIRST";
+    let first = |now| drinks(Class::Elementor, &[small, mp], now, 5000);
+    assert_eq!(first(749), Some(902), "the small one would give 7 of 25");
+}
+
+/// Who waits for a drink can pay for each skill until then, also for a buff between two fights: none costs as much as the limit of the
+/// smallest drink.
+#[test]
+fn no_skill_costs_more_than_what_it_waits_for() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    for (dst, name) in [(DST_MP, "MP"), (DST_FP, "FP")] {
+        let drinks = data.items.values().filter(|p| skills::gives(p, dst) > 0);
+        let least = drinks.map(|p| p.ability_min).min().unwrap();
+        let mut dearest = (0, String::new());
+        for class in Class::ALL {
+            let mut me = second(&data, &rules, class, 0, 120);
+            spend(&data, &rules, None, &mut me, class, 0);
+            for s in me.skills.iter().filter(|s| s.level > 0) {
+                let p = data.skill(s.skill).unwrap();
+                // at its highest level, whatever the bot has
+                let add = data.add_skill(p.sub_define, p.expert_max).unwrap();
+                let cost = if dst == DST_MP {
+                    add.req_mp
+                } else {
+                    add.req_fp
+                };
+                dearest = dearest.max((cost, p.name.clone()));
+            }
+        }
+        eprintln!(
+            "{name}: the smallest drink gives all below {least}, the dearest skill is {dearest:?}"
+        );
+        assert!(dearest.0 > 0 && dearest.0 < least.cast_signed(), "{name}");
+    }
+    // a Ringmaster of 90 with nothing but a buff to pay for
+    let mut s = Stage::second(&server, Class::Ringmaster, 0, 90).buffed();
+    let heal = s.id("SI_ASS_HEAL_HEALING");
+    s.view.me.skills.retain(|o| o.skill != heal);
+    let buff = s.id("SI_ASS_CHEER_HASTE");
+    s.view.me.buffs.retain(|b| b.id != buff);
+    s.carries(901, "II_GEN_REF_REF_FIFTH");
+    s.view.me.mp = Gauge { now: 5, max: 5000 };
+    assert_eq!(s.drinks(), Some(901), "for a buff");
+    // and with enough for it it casts, and drinks no more
+    s.view.pending.clear();
+    s.view.me.mp.now = 700;
+    let cast = Action::CastSkill {
+        skill: buff,
+        target: s.view.me.id,
+    };
+    assert_eq!(s.next(), cast);
 }
 
 /// The estimate for each hit is the server's own formula. What it was measured against on a test server (24 casts each on a
@@ -2250,7 +2364,7 @@ fn blades_and_knights_cast_the_skills_of_their_second_job() {
     }
 }
 
-/// Nobody buys posters yet: without one it leaves these skills alone, and does not drink for them.
+/// A bot may run out of posters: without one it leaves these skills alone, and does not drink for them.
 #[test]
 fn a_skill_with_posters_is_cast_only_with_posters() {
     let Some(server) = start() else { return };
@@ -2654,6 +2768,211 @@ fn a_billposter_fights_on_after_asmodeus() {
     let hunt = bot.hunts(&server, 65, 400, |h| buffed(h) >= 2 && h.kills.len() >= 6);
     eprintln!("{hunt:?}");
     assert!(buffed(&hunt) >= 2 && hunt.kills.len() >= 6, "{hunt:?}");
+}
+
+/// By hand: what mages from 60 on spend on drinks and earn. First by the data: the two skills that come by turns against a monster of
+/// their level, and what the monsters on the grounds up to three levels below it drop (penya and the items of the table, sold; the gear
+/// they drop by kind is not in it). Then a hunt on the server, eight minutes from the first drink on, with its set and the best drinks of the shops.
+/// `cargo nextest run --workspace --cargo-profile fasttest --run-ignored only -E 'test(/^skills::what_a_mage/)' --no-capture`
+#[test]
+#[ignore = "a measurement, by hand"]
+fn what_a_mage_spends_and_earns() {
+    let Some(server) = start() else { return };
+    let data = server.handle().data();
+    let rules = RulesData::from_game_data(&data);
+    let motions = server.handle().derived().motions.clone();
+    // what a shop pays for one, if a bot like `me` sells it at all
+    let sold = |me: &Me, class, item: u32| {
+        let mut me = me.clone();
+        me.bag.retain(|b| b.worn);
+        me.bag.push(BagItem {
+            storage_id: 900,
+            item,
+            count: 1,
+            worn: false,
+            part: None,
+            finish: Default::default(),
+        });
+        let who = Who {
+            data: &data,
+            rules: &rules,
+            me: &me,
+            sex: 0,
+            class,
+            index: BotIndex(0),
+        };
+        let sells = who.sells(&[], &[]).iter().any(|b| b.storage_id == 900);
+        let price = data.item(item).and_then(price).filter(|_| sells);
+        price.map_or(0, |p| (p / 4).max(1))
+    };
+    let derived = server.handle().derived();
+    let maps = Maps::new(derived.collision.clone(), &data);
+    let grounds = Grounds::build(&data, &maps, SpawnRates::default());
+    for class in [Class::Psykeeper, Class::Elementor] {
+        for level in [60, 75, 90, 105, 120] {
+            let mut s = Stage::second(&server, class, 0, level).buffed();
+            s.foe(12.0);
+            let foe = data.mover(s.view.monsters[0].kind).unwrap();
+            let mut casts = s.casts_at_foe(6);
+            casts.sort_unstable();
+            casts.dedup();
+            let me = &s.view.me;
+            let hand = me.bag.iter().find(|b| b.part == Some(PARTS_RWEAPON));
+            let who = Fighter {
+                level,
+                job: me.job,
+                stats: me.stats,
+                weapon: hand.and_then(|b| data.item(b.item)),
+                left: None,
+            };
+            let all: Vec<String> = casts
+                .iter()
+                .map(|id| {
+                    let p = data.skill(*id).unwrap();
+                    let add = data.add_skill(p.sub_define, self::level(me, *id)).unwrap();
+                    let motions = motions.as_deref();
+                    let (damage, ticks) =
+                        skills::cast_does(&data, &rules, motions, &who, foe, p, add);
+                    format!(
+                        "{} {} MP {ticks} ticks {damage:.0} damage",
+                        p.name, add.req_mp
+                    )
+                })
+                .collect();
+            let near = grounds.list().iter();
+            let near = near.filter(|g| (level - 3..=level).contains(&g.level));
+            let foes: HashSet<u32> = near.map(|g| g.monster).collect();
+            let (mut hp, mut penya, mut loot, mut rare) = (0.0, 0.0, 0.0, 0.0);
+            for foe in foes.iter().filter_map(|m| data.mover(*m)) {
+                hp += f64::from(foe.add_hp);
+                for d in &foe.ex.drops.items {
+                    if d.dtype == DropType::Seed {
+                        penya += f64::from(d.number + d.number2) / 2.0;
+                    } else {
+                        let most = if d.number == u32::MAX {
+                            1
+                        } else {
+                            d.number.max(1)
+                        };
+                        let chance = (f64::from(d.probability) / 3e9).min(1.0);
+                        let pays = sold(me, class, d.item);
+                        *(if pays < 10_000 { &mut loot } else { &mut rare }) +=
+                            chance * f64::from(most + 1) / 2.0 * f64::from(pays);
+                    }
+                }
+            }
+            let n = foes.len() as f64;
+            eprintln!(
+                "DATA {class:?} {level}: {}; {n} kinds of monsters, on average {:.0} HP, {:.0} penya, loot {:.0} (and {:.0} for what is worth over 10,000 and drops hardly ever)",
+                all.join(", "),
+                hp / n,
+                penya / n,
+                loot / n,
+                rare / n
+            );
+        }
+    }
+    let (class, level) = (Class::Psykeeper, 90);
+    let mut bot = Second::new(&server, "Thirsty", class, 0, level);
+    let set = kit::kit(&data, BotIndex(0), class, 0, level, &Finery::default());
+    for p in &set {
+        assert_eq!(bot.does(&server, p.gift()), End::Done, "{p:?}");
+        let new = |b: &&BagItem| p.is(b) && !b.worn;
+        let storage_id = bot.me().bag.iter().find(new).unwrap().storage_id;
+        if let Some(part) = p.part {
+            let end = bot.does(&server, Action::Equip { storage_id, part });
+            assert_eq!(end, End::Done, "{p:?}");
+        }
+    }
+    let drink = id(&data, "II_GEN_REF_REF_FIFTH");
+    for _ in 0..9 {
+        line(&server, &mut bot.body, &format!("/ci {drink} 99"));
+    }
+    let near = grounds.list().iter().filter(|g| g.level < level);
+    let ground = near.max_by_key(|g| (g.level, g.room)).unwrap().clone();
+    let shared = Shared::new(Arc::clone(&data), maps, grounds);
+    let shared = Arc::new(shared.with_motions(derived.motions.clone()));
+    let who = Identity {
+        index: BotIndex(0),
+        name: String::new(),
+        sex: 0,
+        personality: Personality::Casual,
+        class,
+    };
+    let mut brain = Hunter::new(shared, &who, bot.character);
+    let at = ground.entry;
+    let there = format!("/teleport {} {} {}", at.world.0, at.x, at.z);
+    line(&server, &mut bot.body, &there);
+    // from the first drink on: MP spent on casts, given by drinks, come back by themselves
+    let (mut spent, mut drunk, mut back) = (0, 0, 0);
+    let (mut casts, mut lowest) = (0, i32::MAX);
+    let mut from: Option<(u64, Me, Tally)> = None;
+    let mut actions = Actions::none();
+    for tick in 0..20 * 60 * SECOND {
+        let before = bot.me().mp.now;
+        let ended = bot.tick(&server, &actions);
+        let sips = |a: &Action| matches!(a, Action::UseItem { .. });
+        if from.is_some() {
+            let mut paid = 0;
+            for e in ended.iter().filter(|e| e.end == End::Done) {
+                if let Action::CastSkill { skill, .. } = e.action {
+                    let p = data.skill(skill).unwrap();
+                    let add = data.add_skill(p.sub_define, self::level(bot.me(), skill));
+                    paid += add.unwrap().req_mp.max(0);
+                    casts += 1;
+                }
+            }
+            spent += paid;
+            let more = bot.me().mp.now - before;
+            if more > 0 {
+                let sip = ended.iter().any(|e| sips(&e.action))
+                    || bot.body.view().unwrap().pending.iter().any(sips);
+                *(if sip { &mut drunk } else { &mut back }) += more;
+            }
+            lowest = lowest.min(bot.me().mp.now);
+        }
+        actions = brain.step(bot.body.view().unwrap());
+        if from.is_none() && brain.tally().drinks > 0 {
+            from = Some((tick, bot.me().clone(), brain.tally().clone()));
+        }
+        if from.as_ref().is_some_and(|f| tick >= f.0 + 8 * 60 * SECOND) {
+            break;
+        }
+    }
+    let (begun, then, t) = from.expect("it never drank");
+    let (now, me) = (brain.tally(), bot.me());
+    let had = |of: &Me, item| {
+        let same = of.bag.iter().filter(|b| b.item == item);
+        same.map(|b| b.count).sum::<u32>()
+    };
+    let items: HashSet<u32> = me.bag.iter().map(|b| b.item).collect();
+    let loot: u32 = items
+        .into_iter()
+        .filter(|i| *i != drink)
+        .map(|i| had(me, i).saturating_sub(had(&then, i)) * sold(me, class, i))
+        .sum();
+    let a_minute = |n: f64| n / 8.0;
+    let drinks = now.drinks - t.drinks;
+    eprintln!(
+        "HUNT {class:?} {level} on {} of {}, {} MP, first drink after {} s with {} MP, never below {lowest} MP",
+        ground.name,
+        ground.level,
+        me.mp.max,
+        begun / SECOND,
+        then.mp.now
+    );
+    eprintln!(
+        "HUNT a minute: {:.1} casts, {:.1} kills, {:.0} MP spent, {:.0} drunk, {:.0} back by themselves, {:.1} drinks for {:.0} penya; {:.0} penya found, loot worth {:.0}",
+        a_minute(f64::from(casts)),
+        a_minute(f64::from(now.kills - t.kills)),
+        a_minute(f64::from(spent)),
+        a_minute(f64::from(drunk)),
+        a_minute(f64::from(back)),
+        a_minute(f64::from(drinks)),
+        a_minute(f64::from(drinks)) * f64::from(data.item(drink).and_then(price).unwrap()),
+        a_minute(f64::from(me.gold) - f64::from(then.gold)),
+        a_minute(f64::from(loot)),
+    );
 }
 
 /// Swings with two weapons and with one for both hands: the damage and the time are as the bot thinks before it has measured
