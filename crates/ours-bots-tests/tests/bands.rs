@@ -161,7 +161,14 @@ fn there_is_a_home_for_each_level_up_to_120() {
             // asked again, it does not go back and forth
             assert_eq!(homes.settle(&grounds, i, who(i), level), home);
         }
-    }
+    } // more of 120 than there is room for: nobody is sent up, the rest waits
+    let mut homes = Homes::new(80);
+    let all: Vec<u32> = (0..80)
+        .filter_map(|i| homes.settle(&grounds, i, who(i), 120))
+        .map(|g| grounds.get(g).unwrap().level)
+        .collect();
+    assert!(all.iter().all(|l| (117..=119).contains(l)), "{all:?}");
+    assert!((30..80).contains(&all.len()), "{}", all.len());
 }
 
 /// At the top it keeps its home as well, though another ground of the same level has become emptier. (V15 has only one ground of
@@ -200,24 +207,27 @@ fn who_is_of_the_highest_levels_keeps_its_home() {
             let mut homes = Homes::new(20);
             let home = homes.settle(&grounds, 0, who, level).expect("a home");
             let g = grounds.get(home).unwrap();
-            // one that it hunts on by itself, as far as there are any
-            let least = match how {
-                Personality::Pro => level.min(119),
-                _ => level - 2,
+            // what it hunts by itself. (A Casual takes 119 at 118 too, but not monsters that attack first; one of 120 hunts as one
+            // of 119)
+            let own = match (how, level) {
+                (Personality::Pro, 118) => 118..=119,
+                (Personality::Pro, _) => 119..=119,
+                (_, 118) => 116..=118,
+                _ => 117..=119,
             };
-            assert!((least..=119).contains(&g.level), "{what}: {g:?}");
-            // one a level below that is no home for long
-            let below = grounds.list().iter().find(|g| {
-                g.area.world.0 == 1
-                    && g.level == least - 1
-                    && g.level.abs_diff(level) <= HOME_LEVELS
-            });
-            let mut other = Homes::new(1);
-            other.restore(&grounds, 0, Spot::of(below.unwrap()));
-            assert!(other.ground(0).is_some(), "{what}");
-            let moved = other.settle(&grounds, 0, who, level).unwrap();
-            let moved = grounds.get(moved).unwrap();
-            assert!((least..=119).contains(&moved.level), "{what}: {moved:?}");
+            assert!(own.contains(&g.level), "{what}: {g:?}");
+            // it stays on every ground of these levels, and on no other near by
+            for lives in level - HOME_LEVELS..=119 {
+                let there = |g: &&Ground| g.area.world.0 == 1 && g.level == lives;
+                let old = grounds.list().iter().position(|g| there(&g)).unwrap();
+                let mut other = Homes::new(1);
+                other.restore(&grounds, 0, Spot::of(grounds.get(old).unwrap()));
+                assert_eq!(other.ground(0), Some(old), "{what}");
+                let now = other.settle(&grounds, 0, who, level).unwrap();
+                assert_eq!(now == old, own.contains(&lives), "{what} at {lives}");
+                let now = grounds.get(now).unwrap();
+                assert!(own.contains(&now.level), "{what} from {lives}: {now:?}");
+            }
             // others take all places but its own: now the other ground of that level is emptier
             for bot in 1..g.room as usize {
                 homes.restore(&grounds, bot, Spot::of(g));

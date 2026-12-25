@@ -7,6 +7,7 @@
 //! The rules are those of our own old bots. No retail rule.
 
 use crate::brain::Habits;
+use crate::brain::hunt::{TOP_MONSTERS, takes};
 use crate::types::{BotIndex, Ground, Personality, Place};
 use crate::world::grounds::Grounds;
 use flyff_common::defs::world::WI_WORLD_MADRIGAL;
@@ -17,9 +18,6 @@ use std::cmp::Reverse;
 
 /// A home ground is at most this many levels away from its bot's.
 pub const HOME_LEVELS: u32 = 3;
-/// No bot lives with monsters above this level. Madrigal has some of 121 to 126, for masters and heroes: nobody has tried whether
-/// a bot finds its way there.
-pub const HOME_TOP: u32 = 119;
 /// The longest time away that gives EXP, in ticks: two hours.
 pub const AWAY_MOST: u64 = 2 * HOUR;
 
@@ -166,7 +164,7 @@ impl Homes {
             // Madrigal only: a bot knows no way back to another world after it died
             .filter(|(_, (g, n))| {
                 g.area.world.0 == WI_WORLD_MADRIGAL
-                    && g.level <= HOME_TOP
+                    && g.level <= TOP_MONSTERS
                     && g.level.abs_diff(level) <= HOME_LEVELS
                     && *n < g.room
             })
@@ -185,11 +183,10 @@ impl Homes {
     }
 }
 
-/// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once. What it takes is cut at [`HOME_TOP`] at
-/// both ends: a Pro of 120, who takes 120 and more, would have no ground else, and get another home at every login.
+/// A bot of `level` hunts on this ground by itself: it does not walk off to a better one at once. By the very rule it looks for a
+/// ground by ([`takes`]), or it would leave its home, or get another one at every login.
 fn suits(g: &Ground, level: u32, habits: &Habits) -> bool {
-    let (from, to) = habits.takes(level).into_inner();
-    (from.min(HOME_TOP)..=to.min(HOME_TOP)).contains(&g.level)
+    takes(habits, level, 0).contains(&g.level)
         && g.level.abs_diff(level) <= HOME_LEVELS
         && (habits.bold || !g.aggressive || g.level <= level)
 }
