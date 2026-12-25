@@ -408,9 +408,39 @@ fn a_full_bag_is_no_failed_try_of_a_costume() {
     fill(&mut m, 0);
     m.run(60 * SECOND);
     assert!(m.free && !wears(&m.bot.me, (new, part)));
+    // but a later piece goes onto an empty part, and leaves its slot to the first one
+    let hat = m.look()[1];
+    let old = m.bot.me.bag.iter().find(|b| b.part == Some(hat.1));
+    m.bot.take(old.unwrap().item);
+    m.bot.take(junk);
+    m.bot.add(hat.0, 1);
+    fill(&mut m, 0);
+    m.run(60 * SECOND);
+    assert!(wears(&m.bot.me, hat) && wears(&m.bot.me, (new, part)));
     m.bot.take(junk);
     m.run(60 * SECOND);
     assert!(m.is_dressed());
+}
+
+/// The server never lets it put on a piece that needs no room: it gives up, however full the bag is.
+#[test]
+fn a_lasting_no_leaves_the_bot_free_with_a_full_bag_too() {
+    let Some(server) = start() else { return };
+    let kit = Kit::new(&server);
+    for free in [0, 1] {
+        let mut m = Mirror::new(&kit);
+        m.fails = |a| matches!(a, Action::Equip { .. });
+        m.bot.add(m.look()[0].0, 1);
+        while m.bot.who().free_slots() > free {
+            m.bot.add(kit.id("II_WEA_SWO_WOODEN"), 1);
+        }
+        m.run(60 * SECOND);
+        assert_eq!(m.asked(), (0, TRIES as usize), "{free} free slots");
+        for _ in 0..600 * SECOND {
+            m.run(1);
+            assert!(m.free, "{free} free slots");
+        }
+    }
 }
 
 /// A whole brain on the real server: a costume over the armour, each piece once, also with a new login in the middle.

@@ -15,7 +15,7 @@
 //! Without room nothing is tried: the bot is free to go to town and sell.
 //!
 //! **What changes later.** Nothing is ever taken off without something else for the same part. When the settings say that a bot has no costume, it is
-//! left as it is: what it wears stays on, and it gets nothing new. When its look changes, for Christmas and back, the old
+//! left as it is: what it wears stays on, a set for Christmas too, and it gets nothing new. When its look changes, for Christmas and back, the old
 //! piece stays in the bag (what was paid for is never sold) and is put on again from there. So these are four slots at most.
 
 use super::gear::{RESERVE, Who};
@@ -167,14 +167,16 @@ pub fn is_december(days: u64) -> bool {
     (275..306).contains(&of_year)
 }
 
-fn december_now() -> bool {
+/// The days since 1970-01-01 (UTC).
+fn today() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.is_ok_and(|t| is_december(t.as_secs() / 86_400))
+    since.map_or(0, |t| t.as_secs() / 86_400)
 }
 
 /// See the module.
-#[derive(Default)]
 pub struct Fashion {
+    /// Tells the day, as [`today`] does.
+    today: fn() -> u64,
     /// Its look, and whether it is that of December.
     look: Option<(bool, Vec<(u32, u32)>)>,
     /// The stack it is about to put on, and when.
@@ -185,6 +187,18 @@ pub struct Fashion {
     failed: Vec<(u32, u32, u64)>,
 }
 
+impl Default for Fashion {
+    fn default() -> Self {
+        Self {
+            today,
+            look: None,
+            next: None,
+            asked: None,
+            failed: Vec::new(),
+        }
+    }
+}
+
 impl Fashion {
     /// What came of the last asking. Told by the bag, as in [`super::gear`].
     fn hear(&mut self, view: &View, who: &Who<'_>) {
@@ -192,16 +206,18 @@ impl Fashion {
             return;
         };
         let mut bag = view.me.bag.iter();
-        let (came, pause) = match action {
-            Action::Equip { storage_id, .. } => {
-                (bag.any(|b| b.storage_id == storage_id && b.worn), AGAIN)
-            }
-            _ => (bag.any(|b| b.item == item), NO_GIFT),
+        let (came, needs_room, pause) = match action {
+            Action::Equip { storage_id, part } => (
+                bag.clone().any(|b| b.storage_id == storage_id && b.worn),
+                bag.any(|b| b.part == Some(part)),
+                AGAIN,
+            ),
+            _ => (bag.any(|b| b.item == item), true, NO_GIFT),
         };
         let known = self.failed.iter().position(|(f, ..)| *f == item);
         let tries = known.map_or(0, |i| self.failed.swap_remove(i).1);
-        // (for want of room is no failed try)
-        if !came && who.free_slots() > 0 {
+        // (for want of room is no failed try; onto an empty part a piece needs none)
+        if !came && !(needs_room && who.free_slots() == 0) {
             tracing::debug!(target: "ours::bots", bot = who.index.0, item, ?action, "no costume");
             self.failed.push((item, tries + 1, view.tick + pause));
         }
@@ -241,13 +257,12 @@ impl Fashion {
         });
         // what it has goes on before it asks for more
         let has = |item| bag.iter().find(|b| b.item == item && !b.worn);
+        let has_room = |part| on(part).is_none() || who.free_slots() > 0;
         let ready = open
             .clone()
+            .filter(|(_, part)| has_room(*part))
             .find_map(|(item, part)| Some((has(item)?, part)));
         if let Some((b, part)) = ready {
-            if on(part).is_some() && who.free_slots() == 0 {
-                return None;
-            }
             let storage_id = b.storage_id;
             let at = match self.next {
                 Some((stack, at)) if stack == storage_id => at,
@@ -287,13 +302,19 @@ impl Behaviour for Fashion {
         let shared = std::sync::Arc::clone(&mind.shared);
         let who = Who::of(&shared, mind, view);
         let (away, dice) = (mind.trip.is_some(), &mut mind.dice);
-        self.dress(view, &who, away, december_now(), |c| dice.ticks(c))
+        let december = is_december((self.today)());
+        self.dress(view, &who, away, december, |c| dice.ticks(c))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{hunter, view};
     use super::*;
+    use crate::brain::Shared;
+    use crate::world::grounds::Grounds;
+    use crate::world::path::Maps;
+    use std::sync::Arc;
 
     const ALL: [Personality; 3] = [Personality::Noob, Personality::Casual, Personality::Pro];
 
@@ -376,5 +397,68 @@ mod tests {
         assert_eq!([21_518, 21_519].map(is_december), [false, true]);
         let all = (0..146_097).filter(|d| is_december(*d)).count();
         assert_eq!(all, 400 * 31);
+    }
+
+    /// A set for all year (1 to 4) and one for Christmas (11 to 14), for men.
+    fn costumes() -> Arc<Shared> {
+        let mut data = GameData::default();
+        let words = ["Suit", "Hat", "Gloves", "Shoes"];
+        for (first, name) in [(1, "Spy"), (11, "Santa")] {
+            for ((id, word), parts) in (first..).zip(words).zip(PARTS) {
+                let item = ItemProp {
+                    id,
+                    parts,
+                    icon: format!("itm_mClo{name}{word}.dds"),
+                    item_sex: 0,
+                    item_job: NULL_ID,
+                    charged: 1,
+                    dest_param: [NULL_ID; 3],
+                    limit_level1: NULL_ID,
+                    ..Default::default()
+                };
+                let _ = data.items.insert(id, item);
+            }
+        }
+        let (maps, grounds) = (Maps::default(), Grounds::default());
+        Arc::new(Shared::new(Arc::new(data), maps, grounds))
+    }
+
+    /// The first piece that bot `i` of level 80 asks for on that day, on a trip or not.
+    fn asks_for(shared: &Arc<Shared>, i: u32, today: fn() -> u64, trip: bool) -> Option<u32> {
+        let mut bot = hunter(shared, i);
+        bot.mind.trip = trip.then_some(1000);
+        let mut fashion = Fashion {
+            today,
+            ..Fashion::default()
+        };
+        let mut view = view(0, &[]);
+        view.me.level = 80;
+        let actions = fashion.step(&view, &mut bot.mind)?;
+        match actions.as_slice() {
+            [Action::GiveFinished { item, .. }] => Some(*item),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn it_goes_by_the_day_and_asks_for_nothing_on_a_trip() {
+        let shared = costumes();
+        let own = Wardrobe::of(&shared.data, 0);
+        let festive = |i: &u32| {
+            let i = BotIndex(*i);
+            is_dressed(i, 80, &Finery::default()) && look(&own, i, true)[0].0 == 11
+        };
+        let i = (0..).find(festive).expect("one for Christmas");
+        // 25 December 2026, and a month later
+        assert_eq!(asks_for(&shared, i, || 20_812, false), Some(11));
+        assert_eq!(asks_for(&shared, i, || 20_843, false), Some(1));
+        assert_eq!(asks_for(&shared, i, || 20_812, true), None);
+        // outside of tests it is the real day (midnight may pass in between)
+        let now = || {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            since.expect("after 1970").as_secs() / 86_400
+        };
+        let (before, day, after) = (now(), (Fashion::default().today)(), now());
+        assert!(day == before || day == after, "{day}");
     }
 }

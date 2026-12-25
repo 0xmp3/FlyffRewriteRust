@@ -1106,6 +1106,11 @@ pub struct Town<'a> {
 impl<'a> Town<'a> {
     pub fn new(kit: &'a Kit, bot: Bot<'a>, grounds: Grounds) -> Self {
         let shared = Shared::new(Arc::clone(&kit.data), kit.maps.clone(), grounds);
+        // (it would dress first: `fashion.rs`)
+        shared.set_finery(Finery {
+            costumes: false,
+            ..Finery::default()
+        });
         let shared = Arc::new(shared.with_shops(kit.shops.clone()));
         let who = Identity {
             index: bot.index,
