@@ -17,7 +17,7 @@
 //!
 //! **Room.** Nobody changes its job without room in the bag for all of that: a mage with a sword would be worse off than the
 //! Vagrant it was. So that there is room, a Vagrant leaves the last slots free ([`keeps_room`]). A bot of 60 does not: it goes to
-//! town when its bag is full, and has room after that.
+//! town when its bag is nearly full, and has room once it has sold its loot. The same when the bag fills up between its new weapons.
 
 use super::gear::{self, Slot, Step, Who};
 use super::{Behaviour, Mind, SECOND};
@@ -198,7 +198,12 @@ fn second(who: &Who<'_>, new: Option<u32>) -> Option<Action> {
         return None;
     }
     let of_hands = |part: Option<u32>| matches!(part, Some(PARTS_RWEAPON | PARTS_LWEAPON));
-    match who.next_step(&[]) {
+    let step = who.next_step(&[]);
+    // with a full bag nothing comes off. It hunts on until it has sold something
+    if step.as_ref().is_some_and(|s| !who.has_room(s)) {
+        return None;
+    }
+    match step {
         Some(Step::On(b, part)) if of_hands(Some(part)) => {
             let storage_id = b.storage_id;
             return Some(Action::Equip { storage_id, part });

@@ -759,6 +759,59 @@ fn good_weapons_are_kept_for_the_second_job() {
     }
 }
 
+/// The bag fills up at any point of the change. Nothing comes off then, and it is free for everything else, a trip to town too,
+/// where the weapons it needs are not sold. With room again it goes on.
+#[test]
+fn a_bag_that_fills_up_in_between_holds_nobody() {
+    let Some(server) = start() else { return };
+    for class in [Class::Blade, Class::Knight] {
+        for shield in [false, true] {
+            let stage = || {
+                let mut s = Stage::grown(&server, 0, class);
+                s.holds(shield);
+                s
+            };
+            let steps = stage().all().len();
+            for cut in 1..steps {
+                let mut s = stage();
+                for _ in 0..cut {
+                    let a = s.next();
+                    s.does(a);
+                }
+                let new = s.new_weapon().unwrap();
+                let boots = s.view.me.bag[0].item;
+                let mut held = 0;
+                for _ in 0..300 * SECOND {
+                    while s.as_who().free_slots() > 0 {
+                        s.carry(boots, 1);
+                    }
+                    // (`does` looks whether there was room for it)
+                    if let Some(a) = s.look() {
+                        s.does(a);
+                    }
+                    held += u32::from(matches!(s.brain.doing(), "jobs" | "gear"));
+                    let junk = s.as_who().junk(&[]);
+                    assert!(junk.iter().all(|b| b.item != new), "{class:?}: sold");
+                }
+                assert!(
+                    held < 20 * SECOND as u32,
+                    "{class:?} after {cut} steps: held for {held} ticks"
+                );
+                s.view.me.bag.retain(|b| b.worn || b.item != boots);
+                for _ in 0..100 * SECOND {
+                    if let Some(a) = s.look() {
+                        s.does(a);
+                    }
+                }
+                let left = (class == Class::Blade).then_some(new);
+                let hands = [PARTS_RWEAPON, PARTS_LWEAPON, PARTS_SHIELD].map(|p| s.on(p));
+                assert_eq!(hands, [Some(new), left, None], "{class:?} after {cut}");
+                assert_eq!(s.given.len(), 1 + usize::from(left.is_some()));
+            }
+        }
+    }
+}
+
 /// Other changes of its gear come first. And once its new weapons are on, better ones are the business of `gear`, which takes
 /// its time.
 #[test]
